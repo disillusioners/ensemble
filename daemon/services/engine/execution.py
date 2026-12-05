@@ -618,6 +618,14 @@ class EngineExecutionLoop:
             host_pid=self.host_pid,
             consecutive_skips=cs,
             dead=dead,
+            # THE INSTANCE ENTERS SCOPE ON THE JOB'S SPEC (learning-
+            # engine Phase 4, T4.4 — amended): the spec → TerminalStamp
+            # → EngineRun path is NEVER resolved-then-dropped
+            # (D4.10). The field is P5's deliverable (D5.4a / T5.3)
+            # and is NOT landed, so the value is None today — P4
+            # CONSUMES the field and does NOT invent it, and
+            # ``spec.py`` stays untouched in this phase.
+            instance_id=getattr(spec, "instance_id", None),
         )
         # off-loop DB write
         await asyncio.to_thread(stamp_terminal, self.repository, stamp)

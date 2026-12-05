@@ -44,6 +44,15 @@ LEDGER_SQL = VERSIONS_DIR / "20261124_060000_create_pok_write_gate_ledger.sql"
 GATE_CHAIN_INDEX_SQL = (
     VERSIONS_DIR / "20261124_093000_add_pok_ledger_gate_chain_unique_index.sql"
 )
+#: Learning-engine Phase 4 (T4.1) — the ``instance_id`` column + its
+#: index ride their OWN migration file (the same house rule). The
+#: column-parity and index-lockstep tests below read it too, so the
+#: model↔``.sql`` contract is the UNION of the CREATE file and the
+#: later ALTER file — exactly as the index lockstep already reads the
+#: CREATE file plus the gate-chain-index file.
+INSTANCE_ID_SQL = (
+    VERSIONS_DIR / "20261204_192500_add_pok_ledger_instance_id.sql"
+)
 
 #: The 7 merge-proposal fields the plan's §13.5 "no-pick-foreclosed
 #: rule" requires UP FRONT — a schema that cannot represent a
@@ -234,6 +243,29 @@ def _sql_columns(sql_path: Path, table: str) -> dict[str, dict[str, object]]:
     return cols
 
 
+def _sql_alter_columns(sql_path: Path, table: str) -> dict[str, dict[str, object]]:
+    """The columns a migration ADDS via ``ALTER TABLE ... ADD COLUMN``.
+
+    Each schema change rides its OWN ``.sql`` file (the house rule),
+    so the model↔``.sql`` parity is the UNION of the CREATE file and
+    the later ALTER file — the same shape the index lockstep test
+    below already uses (CREATE file + gate-chain-index file).
+    """
+    up = _up_section(sql_path.read_text())
+    cols: dict[str, dict[str, object]] = {}
+    for match in re.finditer(
+        rf"ALTER\s+TABLE\s+{re.escape(table)}\s+ADD\s+COLUMN\s+(\w+)\s+(\w+)",
+        up,
+        re.IGNORECASE,
+    ):
+        cols[match.group(1)] = {
+            "type": match.group(2).upper(),
+            "not_null": False,
+            "primary_key": False,
+        }
+    return cols
+
+
 def _model_kind(column) -> str:
     t = column.type
     if isinstance(t, Text):
@@ -291,12 +323,23 @@ class TestLedgerMigration:
         assert "project_operating_knowledge" not in down
 
     def test_column_names_match_the_model(self) -> None:
+        """The model↔``.sql`` parity is the UNION of the CREATE file and
+        the later ALTER file (each schema change rides its own file).
+
+        MUTATION (drop the ALTER file): the sets differ ⇒ red.
+        """
         sql_cols = _sql_columns(LEDGER_SQL, "pok_write_gate_ledger")
+        sql_cols.update(
+            _sql_alter_columns(INSTANCE_ID_SQL, "pok_write_gate_ledger")
+        )
         model_cols = {c.name for c in POKWriteGateLedger.__table__.columns}
         assert model_cols == set(sql_cols)
 
     def test_column_types_and_nullability_match_the_model(self) -> None:
         sql_cols = _sql_columns(LEDGER_SQL, "pok_write_gate_ledger")
+        sql_cols.update(
+            _sql_alter_columns(INSTANCE_ID_SQL, "pok_write_gate_ledger")
+        )
         for column in POKWriteGateLedger.__table__.columns:
             spec = sql_cols[column.name]
             assert spec["type"] == _SQL_TOKEN_BY_MODEL_KIND[_model_kind(column)], (
@@ -318,11 +361,12 @@ class TestLedgerMigration:
             i["name"]: tuple(i["column_names"])
             for i in inspect(eng).get_indexes("pok_write_gate_ledger")
         }
-        # The index set is the union of the CREATE migration and the
-        # Wave-2 T8.16 gate-chain-index migration (each schema change
-        # rides its own .sql file — the house rule).
+        # The index set is the union of the CREATE migration, the
+        # Wave-2 T8.16 gate-chain-index migration and the Phase-4
+        # T4.1 instance-id migration (each schema change rides its
+        # own .sql file — the house rule).
         sql_idx: dict[str, tuple[str, ...]] = {}
-        for sql_path in (LEDGER_SQL, GATE_CHAIN_INDEX_SQL):
+        for sql_path in (LEDGER_SQL, GATE_CHAIN_INDEX_SQL, INSTANCE_ID_SQL):
             up = _up_section(sql_path.read_text())
             sql_idx.update(
                 {

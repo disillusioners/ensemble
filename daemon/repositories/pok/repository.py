@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterable, Sequence
 
 from sqlmodel import Session, select
+from sqlalchemy import func
 
 from daemon.repositories.pok.models import (
     POKWriteGateLedger,
@@ -775,6 +776,7 @@ class POKRepository:
         phase: str | None = None,
         entry_id: str | None = None,
         source: str | None = None,
+        instance_id: str | None = None,
         limit: int | None = 100,
     ) -> list[POKWriteGateLedger]:
         """The ledger READ surface (T1.7) — read-only-cheap queries.
@@ -788,6 +790,11 @@ class POKRepository:
         "the whole chain for one gate", "every retrieval for one row",
         "every retrieval from one source" and "every phase for one
         project".
+
+        ``instance_id`` (learning-engine Phase 4, T4.1/T4.3) is
+        ADDITIVE: it filters the RETRIEVAL rows by the instance that
+        RECEIVED the block. It changes NO default behaviour — with the
+        filter omitted the read surface is byte-for-byte what it was.
         """
         stmt = select(POKWriteGateLedger).where(
             POKWriteGateLedger.project_id == project_id
@@ -800,11 +807,68 @@ class POKRepository:
             stmt = stmt.where(POKWriteGateLedger.entry_id == entry_id)
         if source is not None:
             stmt = stmt.where(POKWriteGateLedger.source == source)
+        if instance_id is not None:
+            stmt = stmt.where(POKWriteGateLedger.instance_id == instance_id)
         stmt = stmt.order_by(POKWriteGateLedger.created_at, POKWriteGateLedger.id)
         if limit is not None and limit >= 0:
             stmt = stmt.limit(limit)
         with Session(self._engine) as session:
             return list(session.exec(stmt).all())
+
+    def count_ledger_instance_coverage(
+        self,
+        project_id: str,
+        *,
+        source: str,
+        since: str,
+        until: str,
+    ) -> tuple[int, int]:
+        """The per-instance COVERAGE read (learning-engine P4, T4.8).
+
+        Returns ``(rows_with_non_null_instance_id, total_rows)`` over
+        the ``phase="RETRIEVAL"`` rows of one project, filtered on
+        ``source`` and on a HALF-OPEN ``created_at`` window
+        ``[since, until)``.
+
+        WHY THIS SHAPE: the pair answers "how many of this project's
+        retrieval events actually carry a receiving instance?" — the
+        denominator is every retrieval in the window, the numerator is
+        the subset whose ``instance_id`` is populated. A row whose
+        ``instance_id`` is NULL is a retrieval whose receiving
+        instance was never passed in; it is REPORTED, never invented.
+
+        THE WINDOW IS HALF-OPEN: a row created exactly AT ``until`` is
+        EXCLUDED. ``created_at`` is TEXT on both drivers, so the
+        comparison is a STRING comparison over the ISO-8601 UTC
+        strings the column stores — the same representation the
+        half-open window is expressed in.
+
+        READ-ONLY: no write, no new table, no new row kind. This is
+        the COUNT half only — the pure computation over the pair lives
+        in the other lane.
+        """
+        base_filters = (
+            POKWriteGateLedger.project_id == project_id,
+            POKWriteGateLedger.phase == "RETRIEVAL",
+            POKWriteGateLedger.source == source,
+            POKWriteGateLedger.created_at >= since,
+            POKWriteGateLedger.created_at < until,
+        )
+        total_stmt = select(func.count()).select_from(POKWriteGateLedger).where(
+            *base_filters
+        )
+        covered_stmt = (
+            select(func.count())
+            .select_from(POKWriteGateLedger)
+            .where(
+                *base_filters,
+                POKWriteGateLedger.instance_id.is_not(None),
+            )
+        )
+        with Session(self._engine) as session:
+            total = int(session.execute(total_stmt).scalar_one())
+            covered = int(session.execute(covered_stmt).scalar_one())
+        return (covered, total)
 
     def ledger_gate_chain(
         self, project_id: str, gate_id: str

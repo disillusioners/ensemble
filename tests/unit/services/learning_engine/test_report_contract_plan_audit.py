@@ -175,11 +175,25 @@ def test_g2_12_the_metrics_kill_switch_reads_its_unoverridden_default(monkeypatc
 #:   rule: "every new SQLModel table requires its own ``*.sql`` file").
 #:
 #: A later phase (P4's receipt ledger) EXTENDS the declared list.
+#:
+#: EXTENDED AGAIN (learning-engine P4 / T4.1 + T4.4, 2026-12-04): P4
+#: adds NO table — it adds TWO COLUMNS to EXISTING tables
+#: (``pok_write_gate_ledger.instance_id`` and
+#: ``engine_runs.instance_id``). Each column rides its OWN ``.sql``
+#: file (the same house rule), and the three repository files P4
+#: touches are declared below.
 DECLARED_LATER_MIGRATIONS = (
     "daemon/migrations/versions/20261203_224715_create_llm_token_ledger.sql",
+    "daemon/migrations/versions/20261204_192500_add_pok_ledger_instance_id.sql",
+    "daemon/migrations/versions/20261204_193000_add_engine_runs_instance_id.sql",
 )
 DECLARED_LATER_REPOSITORY_SURFACES = (
     "daemon/repositories/llm_token_ledger/",
+    # ── Phase 4 (T4.1 / T4.4 / T4.8): the ledger column + index, the
+    #    ledger read surface, and the engine run's column.
+    "daemon/repositories/pok/models.py",
+    "daemon/repositories/pok/repository.py",
+    "daemon/repositories/engine/models.py",
 )
 
 

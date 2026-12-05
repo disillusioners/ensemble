@@ -190,6 +190,13 @@ async def maybe_inject_ari_pok_block(
                     project_id,
                     agent_id=ARI_AGENT_ID,
                     source="injection",
+                    # The RECEIVING instance (learning-engine Phase 4,
+                    # T4.2): the seam that OWNS the instance id passes
+                    # it in (AMD-4 — the value is threaded, never
+                    # derived inside the recorder). It is what makes
+                    # the ledger's per-instance coverage read (T4.8)
+                    # answerable.
+                    instance_id=current_instance_id,
                 ),
             )
             body = render_pok_block(result)

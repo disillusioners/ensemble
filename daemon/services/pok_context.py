@@ -209,6 +209,13 @@ async def _maybe_pok_context_message(
                     project_id,
                     agent_id=getattr(agent_meta, "id", None),
                     source="injection",
+                    # The RECEIVING instance (learning-engine Phase 4,
+                    # T4.2): the seam that OWNS the instance id passes
+                    # it in (AMD-4 — the value is threaded, never
+                    # derived inside the recorder). It is what makes
+                    # the ledger's per-instance coverage read
+                    # (T4.8) answerable.
+                    instance_id=instance_id,
                 ),
             )
             return build_pok_context_message(

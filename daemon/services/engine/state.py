@@ -129,6 +129,14 @@ class TerminalStamp:
     host_pid: Optional[int] = None
     consecutive_skips: Optional[int] = None
     dead: Optional[int] = None
+    #: The instance this run belongs to (learning-engine Phase 4,
+    #: T4.4). The engine does NOT drop it at its own ledger boundary
+    #: — the writer's SIGNATURE carries it, so a writer that cannot
+    #: name an instance cannot silently lose one. ``None`` means "the
+    #: caller had no instance in scope" (the production caller today:
+    #: the engine is a service-level poller and NO instance id is in
+    #: scope at the call site — the binding is P5's).
+    instance_id: Optional[str] = None
 
 
 def stamp_terminal(repository: EngineRepository, stamp: TerminalStamp) -> Optional[EngineJob]:
@@ -151,6 +159,7 @@ def stamp_terminal(repository: EngineRepository, stamp: TerminalStamp) -> Option
         error_digest=stamp.error_digest,
         boot_id=stamp.boot_id,
         host_pid=stamp.host_pid,
+        instance_id=stamp.instance_id,
     )
     # D2.12: each write is independently diagnosed. A failure logs a
     # dedicated ERROR naming the job and the write class, then re-raises so

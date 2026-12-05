@@ -28,6 +28,14 @@ VERSIONS_DIR = REPO_ROOT / "daemon" / "migrations" / "versions"
 
 ENGINE_JOBS_SQL = VERSIONS_DIR / "20261121_120000_create_engine_jobs.sql"
 ENGINE_RUNS_SQL = VERSIONS_DIR / "20261121_120001_create_engine_runs.sql"
+#: Learning-engine Phase 4 (T4.4) — the ``instance_id`` column rides
+#: its OWN migration file (the house rule: every schema change gets
+#: its own ``.sql``). The column-parity tests below read it too, so
+#: the model↔``.sql`` contract is the UNION of the CREATE file and the
+#: later ALTER file.
+ENGINE_RUNS_INSTANCE_ID_SQL = (
+    VERSIONS_DIR / "20261204_193000_add_engine_runs_instance_id.sql"
+)
 
 MANAGER_PY = REPO_ROOT / "daemon" / "manager.py"
 
@@ -137,6 +145,28 @@ def _sql_table_columns(sql_path: Path, table: str) -> dict[str, dict[str, object
             "type": tokens[1].upper(),
             "not_null": "NOT NULL" in upper,
             "primary_key": "PRIMARY KEY" in upper,
+        }
+    return columns
+
+
+def _sql_alter_columns(sql_path: Path, table: str) -> dict[str, dict[str, object]]:
+    """The columns a migration ADDS via ``ALTER TABLE ... ADD COLUMN``.
+
+    Each schema change rides its OWN ``.sql`` file (the house rule),
+    so the model↔``.sql`` parity is the UNION of the CREATE file and
+    the later ALTER file.
+    """
+    up = _up_section(sql_path.read_text())
+    columns: dict[str, dict[str, object]] = {}
+    for match in re.finditer(
+        rf"ALTER\s+TABLE\s+{re.escape(table)}\s+ADD\s+COLUMN\s+(\w+)\s+(\w+)",
+        up,
+        re.IGNORECASE,
+    ):
+        columns[match.group(1)] = {
+            "type": match.group(2).upper(),
+            "not_null": False,
+            "primary_key": False,
         }
     return columns
 
@@ -367,14 +397,45 @@ class TestIndexLockstep:
         }
 
     def test_no_ensure_postgres_columns_mirror(self):
-        """Brand-new tables: create_all OWNS them; no ensure entry."""
+        """Brand-new tables: create_all OWNS them; no ensure CREATE.
+
+        NARROWED (learning-engine Phase 4, T4.4): the rule is about
+        the TABLE, not about every statement that names it. A column
+        ADDED to an EXISTING table can only arrive through the mirror
+        — ``create_all`` never adds a column to a table that already
+        exists — so Phase 4 adds the FIRST ``engine_runs`` mirror
+        statement (an ALTER, not a CREATE). The CREATE TABLE for
+        either engine table must still be absent from the mirror.
+        """
         manager = MANAGER_PY.read_text()
         assert "def _ensure_postgres_columns" in manager
         body = manager.split("def _ensure_postgres_columns", 1)[1]
         # The next method definition bounds the ensure body.
         body = body.split("\n    def ", 1)[0]
         assert "engine_jobs" not in body
-        assert "engine_runs" not in body
+        assert "CREATE TABLE IF NOT EXISTS engine_runs" not in body
+        assert "CREATE TABLE IF NOT EXISTS engine_jobs" not in body
+
+    def test_the_engine_runs_instance_id_mirror_is_present_and_idempotent(self):
+        """Phase 4 (T4.4) — the FIRST ``engine_runs`` mirror statement.
+
+        MUTATION (drop the ALTER): the assertion fails ⇒ red.
+        """
+        manager = MANAGER_PY.read_text()
+        assert "def _ensure_postgres_columns" in manager
+        body = manager.split("def _ensure_postgres_columns", 1)[1]
+        body = body.split("\n    def ", 1)[0]
+        assert (
+            "ALTER TABLE engine_runs ADD COLUMN IF NOT EXISTS instance_id TEXT"
+            in body
+        )
+        # The companion .sql file (the house rule: every schema change
+        # rides its own file) — the 2-site pin.
+        assert ENGINE_RUNS_INSTANCE_ID_SQL.is_file()
+        assert (
+            "ALTER TABLE engine_runs ADD COLUMN instance_id TEXT"
+            in ENGINE_RUNS_INSTANCE_ID_SQL.read_text()
+        )
 
 
 # ── AC2: COLUMN-LEVEL parity — name + type + nullability ───────────────
@@ -406,26 +467,33 @@ class TestColumnTypeParity:
     """
 
     @pytest.mark.parametrize(
-        "model, sql_path, table, named_text_fields",
+        "model, sql_path, table, named_text_fields, alter_sql_path",
         [
             (
                 EngineJob,
                 ENGINE_JOBS_SQL,
                 "engine_jobs",
                 ENGINE_JOB_TEXT_FIELDS,
+                None,
             ),
             (
                 EngineRun,
                 ENGINE_RUNS_SQL,
                 "engine_runs",
                 ENGINE_RUN_TEXT_FIELDS,
+                ENGINE_RUNS_INSTANCE_ID_SQL,
             ),
         ],
     )
     def test_column_names_match_the_migration(
-        self, model, sql_path, table, named_text_fields
+        self, model, sql_path, table, named_text_fields, alter_sql_path
     ):
         sql_columns = _sql_table_columns(sql_path, table)
+        if alter_sql_path is not None:
+            # Each schema change rides its OWN ``.sql`` file (the house
+            # rule), so the parity is the UNION of the CREATE file and
+            # the later ALTER file.
+            sql_columns.update(_sql_alter_columns(alter_sql_path, table))
         model_columns = {c.name for c in model.__table__.columns}
         assert model_columns == set(sql_columns), (
             f"{table}: model columns {sorted(model_columns)} != "
@@ -436,16 +504,30 @@ class TestColumnTypeParity:
         assert set(named_text_fields) <= model_columns
 
     @pytest.mark.parametrize(
-        "model, sql_path, table, named_text_fields",
+        "model, sql_path, table, named_text_fields, alter_sql_path",
         [
-            (EngineJob, ENGINE_JOBS_SQL, "engine_jobs", ENGINE_JOB_TEXT_FIELDS),
-            (EngineRun, ENGINE_RUNS_SQL, "engine_runs", ENGINE_RUN_TEXT_FIELDS),
+            (
+                EngineJob,
+                ENGINE_JOBS_SQL,
+                "engine_jobs",
+                ENGINE_JOB_TEXT_FIELDS,
+                None,
+            ),
+            (
+                EngineRun,
+                ENGINE_RUNS_SQL,
+                "engine_runs",
+                ENGINE_RUN_TEXT_FIELDS,
+                ENGINE_RUNS_INSTANCE_ID_SQL,
+            ),
         ],
     )
     def test_column_types_match_the_migration(
-        self, model, sql_path, table, named_text_fields
+        self, model, sql_path, table, named_text_fields, alter_sql_path
     ):
         sql_columns = _sql_table_columns(sql_path, table)
+        if alter_sql_path is not None:
+            sql_columns.update(_sql_alter_columns(alter_sql_path, table))
         for column in model.__table__.columns:
             kind = _model_kind(column)
             expected = _SQL_TOKEN_BY_MODEL_KIND.get(kind)
@@ -459,16 +541,30 @@ class TestColumnTypeParity:
             )
 
     @pytest.mark.parametrize(
-        "model, sql_path, table, named_text_fields",
+        "model, sql_path, table, named_text_fields, alter_sql_path",
         [
-            (EngineJob, ENGINE_JOBS_SQL, "engine_jobs", ENGINE_JOB_TEXT_FIELDS),
-            (EngineRun, ENGINE_RUNS_SQL, "engine_runs", ENGINE_RUN_TEXT_FIELDS),
+            (
+                EngineJob,
+                ENGINE_JOBS_SQL,
+                "engine_jobs",
+                ENGINE_JOB_TEXT_FIELDS,
+                None,
+            ),
+            (
+                EngineRun,
+                ENGINE_RUNS_SQL,
+                "engine_runs",
+                ENGINE_RUN_TEXT_FIELDS,
+                ENGINE_RUNS_INSTANCE_ID_SQL,
+            ),
         ],
     )
     def test_column_nullability_matches_the_migration(
-        self, model, sql_path, table, named_text_fields
+        self, model, sql_path, table, named_text_fields, alter_sql_path
     ):
         sql_columns = _sql_table_columns(sql_path, table)
+        if alter_sql_path is not None:
+            sql_columns.update(_sql_alter_columns(alter_sql_path, table))
         for column in model.__table__.columns:
             spec = sql_columns[column.name]
             sql_not_null = bool(spec["not_null"]) or bool(spec["primary_key"])

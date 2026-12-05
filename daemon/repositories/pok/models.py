@@ -513,6 +513,21 @@ class POKWriteGateLedger(SQLModel, table=True):
         Index("idx_pok_ledger_project_created", "project_id", "created_at"),
         Index("idx_pok_ledger_gate_id", "gate_id"),
         Index("idx_pok_ledger_entry_id", "entry_id"),
+        # ── instance-id index (learning-engine Phase 4, T4.1) ──
+        # A RETRIEVAL row records WHICH instance received the block;
+        # the per-instance coverage read (T4.8) filters on it. The
+        # index is NON-UNIQUE and carries NO partial predicate (a
+        # RETRIEVAL row belongs to no chain, so no chain predicate
+        # applies here — the gate-chain partial UNIQUE above is a
+        # different index for a different population).
+        #
+        # 3-SITE PIN (byte-identical name):
+        #   * this declaration (fresh databases via ``create_all``),
+        #   * ``daemon/migrations/versions/20261204_192500_add_pok_
+        #     ledger_instance_id.sql`` (SQLite),
+        #   * ``daemon/manager.py::_ensure_postgres_columns`` (the
+        #     PostgreSQL mirror — the .sql runner is a NO-OP on PG).
+        Index("idx_pok_ledger_instance_id", "instance_id"),
         # DB-LEVEL GATE-CHAIN IDEMPOTENCY (pok-write-gate Phase 8,
         # T8.16): at most ONE row per (project_id, gate_id, phase).
         # The appender used to be app-level read-then-append only, so
@@ -639,6 +654,21 @@ class POKWriteGateLedger(SQLModel, table=True):
     #: The acting agent (attribution — never authorization).
     agent_id: Optional[str] = Field(
         default=None, sa_column=Column("agent_id", Text, nullable=True)
+    )
+    #: The RECEIVING instance for a RETRIEVAL row (learning-engine
+    #: Phase 4, T4.1). NULLABLE and NEVER backfilled: a row written
+    #: before this column existed has no receiving instance, and
+    #: inventing one would be a fabrication. The value is PASSED IN
+    #: by the seam that owns it (AMD-4) — no derivation happens
+    #: inside the writer.
+    #:
+    #: This is the JOIN KEY for the per-instance coverage read (T4.8):
+    #: a RETRIEVAL row's ``created_at`` IS its injection time (there
+    #: is no separate ``injected_at`` column), so
+    #: ``(instance_id, candidate_slug, created_at)`` is the real
+    #: column set of that join.
+    instance_id: Optional[str] = Field(
+        default=None, sa_column=Column("instance_id", Text, nullable=True)
     )
     created_at: str = Field(
         default_factory=_utc_now_iso,

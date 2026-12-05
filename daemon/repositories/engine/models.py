@@ -422,6 +422,25 @@ class EngineRun(SQLModel, table=True):
         default=None,
         description="os.getpid() at write time.",
     )
+    #: The instance this run belongs to (learning-engine Phase 4,
+    #: T4.4). NULLABLE and NEVER backfilled.
+    #:
+    #: WHY IT IS HERE AND NOT DERIVED: the engine is a SERVICE-LEVEL
+    #: poller — ``JobSpec`` carries no instance/project/owner field,
+    #: so NO production caller can supply an instance id today (R4.8
+    #: is real). The column exists so the binding is RECORDED the
+    #: moment one exists, and so the drop pattern this column exists
+    #: to detect cannot recur: ``daemon/services/
+    #: tool_usage_observation.py`` has NO instance parameter even
+    #: though the value is live at its fan-out site.
+    #:
+    #: LABELLED LIMIT: in production this column is NULL until P5
+    #: binds a run to an instance.
+    instance_id: str | None = Field(
+        default=None,
+        sa_column=Column("instance_id", Text, nullable=True),
+        description="The instance this run belongs to (NULL until P5 binds one).",
+    )
 
 
 __all__ = [

@@ -67,6 +67,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -89,12 +90,17 @@ from daemon.services.pok_service import (
 __all__ = [
     "AdmissionResult",
     "DEFAULT_AUDIENCE_SETS",
+    "OmissionReceipt",
     "POK_BLOCK_TITLE",
     "POK_ENTRY_TEMPLATE",
     "POK_FAMILY_RE",
     "POK_HEADER_LINE",
     "POK_INJECTION_FLAG",
+    "POK_OMISSION_RECEIPT_MAX_ENTRIES",
+    "POK_RETRIEVAL_OMISSION_REASONS",
     "POK_TAIL_TEMPLATE",
+    "RETRIEVAL_APPEND_DROP_APPEND_FAILED",
+    "RETRIEVAL_APPEND_DROP_RECEIPT_UNBUILDABLE",
     "StaleMark",
     "ViewEntry",
     "admit_view",
@@ -102,6 +108,8 @@ __all__ = [
     "make_retrieval_recorder",
     "pok_block_present",
     "render_pok_block",
+    "retrieval_append_drop_modes",
+    "retrieval_append_drops",
     "row_is_visible",
     "stale_days",
 ]
@@ -112,6 +120,135 @@ logger = logging.getLogger(__name__)
 #: (``instance_messaging.py``, the AM-22 discipline), read fresh by
 #: the seam every assembly (revive-safe). The builder NEVER writes it.
 POK_INJECTION_FLAG = "pok_injected"
+
+#: ── RETRIEVAL-OMISSION REASON TOKENS (learning-engine Phase 4, T4.2) ──
+#:
+#: ONE LABEL, ONE POPULATION: these tokens name WHAT THE VIEW LEFT
+#: OUT — the units a per-view admission did not render. They are a
+#: DIFFERENT population from the WRITE-GATE refusal lexemes
+#: (``daemon/services/learning_engine/signals.py`` —
+#: ``PUBLISHED_REFUSAL_REASON_LEXEMES``: ``pok_gate_reject``,
+#: ``pok_active_cap``, ``pok_family_full``, ``pok_dispute_laundering``,
+#: ``pok_slug_conflict``), which name WHY A WRITE WAS REFUSED. The two
+#: vocabularies are DISJOINT by construction and a test pins that.
+#:
+#: The meanings, one line each:
+#:
+#: * ``pok_view_unit_over_budget`` — the unit that did NOT FIT the
+#:   block budget (the entry cap or the char cap); it is the FIRST
+#:   unit the budget rejected.
+#: * ``pok_view_tail_after_cut`` — the units AFTER the cut: the ranked
+#:   scan had already stopped (``stop`` was already True), so this
+#:   unit was never even measured against the budget.
+#: * ``pok_view_family_remainder`` — the family members that never
+#:   rendered (the family was not reached by the ranked scan).
+#:
+#: ── UNREACHABILITY OF THE THIRD TOKEN (reported, not fixed) ──────
+#: ``pok_view_family_remainder`` is CORRECT but CANNOT FIRE today: the
+#: family-remainder site counts a family only when the ranked scan
+#: never reached it, which requires every one of its members to be in
+#: ``consumed_ids`` — and every CONSUMED member is also ADMITTED (the
+#: pinned drag admits the whole block; the curated band admits the
+#: single row it consumes). So the site's count is always 0. The token
+#: and its mint site are kept CORRECT (a future admission change can
+#: reach them); no fixture pretends to reach them.
+POK_RETRIEVAL_OMISSION_REASONS: tuple[str, ...] = (
+    "pok_view_unit_over_budget",
+    "pok_view_tail_after_cut",
+    "pok_view_family_remainder",
+)
+
+#: The CAP on the omission receipt's NAMED list (learning-engine Phase
+#: 4, T4.2 — the cap is T4.2's to fix).
+#:
+#: WHY THE ARRAY IS BOUNDED: the receipt rides the SHARED INJECTION
+#: PATH — every agent's every turn. An unbounded slug array there is a
+#: DEFECT (G4.5): the omission count is unbounded (a view can hold
+#: hundreds of visible rows against an 8-entry budget), so an
+#: unbounded array would put an arbitrarily large object on the hot
+#: path.
+#:
+#: WHY THIS VALUE: twice the block's own entry cap
+#: (``POK_BLOCK_MAX_ENTRIES`` = 8) — a single-block overflow is
+#: ALWAYS fully named, and the array stays a small, FIXED size on the
+#: shared path. The units beyond the cap are NOT dropped: the exact
+#: count stays in ``AdmissionResult.omitted`` and the remainder count
+#: in ``AdmissionResult.omissions_remaining`` (the reader renders
+#: "and N more").
+POK_OMISSION_RECEIPT_MAX_ENTRIES = 16
+
+#: ── the counted-drop counter (learning-engine Phase 4, G4.12) ──
+#:
+#: PROCESS-LOCAL and NON-DURABLE: an in-process integer, guarded by a
+#: lock, incremented ONLY inside the injection-side receipt path's
+#: never-raise containment. It is NOT a ledger row — the T4.1 ALTER
+#: costs zero new rows and zero new commits, and this counter adds
+#: none either. It exists so "the retrieval metric was lost" is
+#: COUNTABLE without a durable write.
+#:
+#: ONE POPULATION: the INJECTION-side receipt path only. The
+#: query-side recorder (``daemon/services/pok_service.py``) is a
+#: DIFFERENT population and stays LOG-ONLY — the asymmetry is
+#: deliberate and reported, not an oversight.
+#:
+#: ONE COUNTER, TWO MODES — the MODE says WHICH containment fired:
+#:
+#: * ``append_failed`` — the ledger append raised (the recorder's
+#:   except branch);
+#: * ``receipt_unbuildable`` — the omission receipt could not be
+#:   BUILT or SERIALISED (the receipt build's own containment).
+#:
+#: There is NO second counter: the modes are metadata about the SAME
+#: drops, not a second population (one label, one population).
+RETRIEVAL_APPEND_DROP_APPEND_FAILED = "append_failed"
+RETRIEVAL_APPEND_DROP_RECEIPT_UNBUILDABLE = "receipt_unbuildable"
+
+_retrieval_append_drops = 0
+_retrieval_append_drop_modes: list[str] = []
+_retrieval_append_drops_lock = threading.Lock()
+
+
+def _count_retrieval_append_drop(mode: str) -> None:
+    """Count ONE dropped retrieval event, with its MODE.
+
+    Process-local and non-durable (see the module-level note). The
+    caller MUST already be inside a never-raise containment — this
+    function never raises.
+    """
+    global _retrieval_append_drops
+    with _retrieval_append_drops_lock:
+        _retrieval_append_drops += 1
+        _retrieval_append_drop_modes.append(mode)
+
+
+def retrieval_append_drops() -> int:
+    """How many INJECTION-side retrieval events have been dropped.
+
+    PROCESS-LOCAL, NON-DURABLE counter (see the module-level note).
+    There is deliberately NO reset function: a test reads the DELTA
+    (before/after), so a reset would be a foot-gun that could hide a
+    real drop.
+
+    Returns:
+        The process-local count of dropped injection-side events.
+    """
+    with _retrieval_append_drops_lock:
+        return _retrieval_append_drops
+
+
+def retrieval_append_drop_modes() -> tuple[str, ...]:
+    """The MODE of each counted drop, in the order they happened.
+
+    The reader of a counter that says "one drop" needs to know WHICH
+    containment fired — ``append_failed`` (the ledger append raised)
+    or ``receipt_unbuildable`` (the receipt could not be built or
+    serialised).
+
+    Returns:
+        The tuple of drop modes, oldest first.
+    """
+    with _retrieval_append_drops_lock:
+        return tuple(_retrieval_append_drop_modes)
 
 #: The block title — ``_make_context_message`` renders the canonical
 #: ``[SYSTEM CONTEXT: <title>]`` wrapper around it (47 chars:
@@ -296,6 +433,29 @@ class ViewEntry:
         )
 
 
+@dataclass(frozen=True)
+class OmissionReceipt:
+    """ONE omitted unit — the identity of what a view left out.
+
+    The receipt is a RETURN VALUE, NOT a durable row: there is NO
+    ledger row, NO table, NO phase token and NO write behind it. It
+    rides the :class:`AdmissionResult` and dies with it.
+
+    A receipt names the omitted row's SLUG (the identity an operator
+    reads), the REASON TOKEN (which of
+    :data:`POK_RETRIEVAL_OMISSION_REASONS` applied) and, when it is
+    cheap, the entry id (the row's own identity, so a caller can
+    resolve the omitted row without a second lookup).
+
+    FROZEN: a receipt is a fact about one admission, not a mutable
+    accumulator.
+    """
+
+    slug: str
+    reason: str
+    entry_id: str | None = None
+
+
 @dataclass
 class AdmissionResult:
     """The per-view admission outcome (render-ready, ordered).
@@ -306,6 +466,22 @@ class AdmissionResult:
     view key (stable id ``pok:{project_id}`` is minted by the
     builder, per project — the audience dimension is per-view state,
     not per-block identity).
+
+    ``omissions`` is the RECEIPT for those omissions (learning-engine
+    Phase 4, T4.2): up to
+    :data:`POK_OMISSION_RECEIPT_MAX_ENTRIES` named
+    :class:`OmissionReceipt` entries — the omitted units' SLUGS, not
+    merely a count — plus ``omissions_remaining``, the number of
+    omitted units the receipt did NOT name (the reader renders "and N
+    more").
+
+    THE INVARIANT (G4.5, amended): ``len(omissions) <=
+    POK_OMISSION_RECEIPT_MAX_ENTRIES`` AND ``len(omissions) +
+    omissions_remaining == omitted``. The receipt carries the SAME
+    population the counter counts — the units the in-band count
+    covers. The populations the counter does NOT cover (non-active
+    rows, audience-invisible rows, disputed rows) stay OUT of the
+    receipt: they are REPORTED as an accounting gap, never invented.
     """
 
     entries: list[ViewEntry] = field(default_factory=list)
@@ -313,6 +489,58 @@ class AdmissionResult:
     visible_total: int = 0
     agent_id: str | None = None
     degraded: bool = False
+    omissions: list[OmissionReceipt] = field(default_factory=list)
+    omissions_remaining: int = 0
+
+
+def _attach_omission_receipt(
+    result: AdmissionResult,
+    omitted_units: list[tuple[str, str, str | None]],
+) -> None:
+    """Build and CAP the omission receipt onto the admission result.
+
+    NEVER-RAISE (Fence 7): the receipt sits on the shared injection
+    path, so a receipt that CANNOT BE BUILT OR SERIALISED must cost a
+    counted drop — never the POK block, never an exception into the
+    caller. The posture is EXACTLY the recorder's: the block still
+    renders, the count is still exact, and the drop is counted with
+    the ``receipt_unbuildable`` MODE.
+
+    The NAMED list is capped at
+    :data:`POK_OMISSION_RECEIPT_MAX_ENTRIES`; the units beyond the
+    cap are not dropped — they are counted in ``omissions_remaining``
+    (the reader renders "and N more"), and the exact total stays in
+    ``omitted``.
+
+    The invariant, in BOTH the success and the failure path:
+    ``len(result.omissions) + result.omissions_remaining ==
+    result.omitted``.
+    """
+    try:
+        receipts = [
+            OmissionReceipt(slug=slug, reason=reason, entry_id=entry_id)
+            for slug, reason, entry_id in omitted_units
+        ]
+    except Exception as exc:  # noqa: BLE001 — Fence 7 never-raise
+        # The receipt could not be built or serialised: the exact
+        # count survives, the named list is empty, and ONE drop is
+        # counted with its mode.
+        _count_retrieval_append_drop(
+            RETRIEVAL_APPEND_DROP_RECEIPT_UNBUILDABLE
+        )
+        logger.warning(
+            "[POK:Degraded] omission receipt could not be built (%s) — "
+            "%d omitted unit(s) stay uncounted by name; the POK block "
+            "is unaffected",
+            exc,
+            len(omitted_units),
+        )
+        result.omissions = []
+        result.omissions_remaining = len(omitted_units)
+        return
+    capped = receipts[:POK_OMISSION_RECEIPT_MAX_ENTRIES]
+    result.omissions = capped
+    result.omissions_remaining = len(receipts) - len(capped)
 
 
 def admit_view(
@@ -423,6 +651,11 @@ def admit_view(
             used_chars += c
 
         admitted: list[ViewEntry] = []
+        #: The omitted units, collected as PLAIN tuples first — the
+        #: receipt OBJECTS are built later, in one contained step (see
+        #: :func:`_attach_omission_receipt`), so a receipt that cannot
+        #: be built costs a counted drop and never the POK block.
+        omitted_units: list[tuple[str, str, str | None]] = []
         consumed_ids: set[str] = set()
         consumed_fams: set[str] = set()
 
@@ -557,11 +790,23 @@ def admit_view(
                     continue
                 members = [row]
             n, c = _unit_cost(members)
+            # The PRIOR value of ``stop`` decides the reason token:
+            # ``stop`` False ⇒ this is the unit the budget REJECTED;
+            # ``stop`` already True ⇒ this unit came after the cut
+            # and was never measured against the budget.
+            was_stopped = stop
             if stop or not _fits(n, c):
                 # F5 rider: this unit (and everything after it in the
                 # ranked scan) is the omitted tail.
                 stop = True
                 result.omitted += len(members)
+                reason = (
+                    "pok_view_tail_after_cut"
+                    if was_stopped
+                    else "pok_view_unit_over_budget"
+                )
+                for m in members:
+                    omitted_units.append((m.slug, reason, m.id))
                 continue
             _admit(members, tier="ranked")
             consumed_ids.update(m.id for m in members)
@@ -576,7 +821,19 @@ def admit_view(
         for fam, members in families.items():
             if fam in counted_fams:
                 continue
-            result.omitted += sum(1 for m in members if m.id not in admitted_ids)
+            remainder = [m for m in members if m.id not in admitted_ids]
+            result.omitted += len(remainder)
+            for m in remainder:
+                omitted_units.append(
+                    (m.slug, "pok_view_family_remainder", m.id)
+                )
+
+        # ── the omission receipt (T4.2, G4.5) ──
+        # Built and CAPPED in one contained step, after the admission
+        # is settled: the block's content does not depend on the
+        # receipt, so a receipt that cannot be built costs a counted
+        # drop and nothing else (Fence 7).
+        _attach_omission_receipt(result, omitted_units)
 
         result.entries = admitted
         # RETRIEVAL-EVENT CAPTURE (T1.5): the rows that were actually
@@ -648,6 +905,7 @@ def make_retrieval_recorder(
     *,
     agent_id: str | None = None,
     source: str = "injection",
+    instance_id: str | None = None,
 ) -> Callable[[list["ViewEntry"]], None]:
     """Build the ``on_retrieval`` callback that RECORDS the retrieval.
 
@@ -661,6 +919,13 @@ def make_retrieval_recorder(
     whether a row was read by a search or injected into a context
     block, and the two demand opposite treatments (design-amendments-v2
     §13.2 fork J, amendment 1).
+
+    ``instance_id`` (learning-engine Phase 4, T4.1/T4.2) is the
+    RECEIVING instance, PASSED IN by the caller that owns it (AMD-4:
+    the value is threaded, NEVER derived here — no second wrapper, no
+    derivation inside the writer). ``None`` means "the caller had no
+    instance in scope"; the row is still written, with a NULL
+    ``instance_id`` — the column is nullable and is NEVER invented.
 
     The recorder is deliberately LAZY about failures: it never raises
     into the admission path (§4.9 never-raise) — a capture that fails
@@ -695,9 +960,20 @@ def make_retrieval_recorder(
                         candidate_slug=row.slug,
                         source=source,
                         agent_id=agent_id,
+                        instance_id=instance_id,
                     )
                 )
             except Exception as exc:  # noqa: BLE001 — §4.9 never-raise
+                # THE COUNTED DROP (learning-engine Phase 4, G4.12):
+                # the EXISTING except branch is the only place the
+                # injection-side append failure is counted. The
+                # counter is PROCESS-LOCAL and NON-DURABLE (it is NOT
+                # a ledger row — the T4.1 ALTER costs zero new rows
+                # and zero new commits) and it carries the MODE
+                # ``append_failed``.
+                _count_retrieval_append_drop(
+                    RETRIEVAL_APPEND_DROP_APPEND_FAILED
+                )
                 logger.warning(
                     "[POK:Degraded] retrieval ledger append failed for "
                     "%s (%s) — the retrieval metric is lost; the POK "

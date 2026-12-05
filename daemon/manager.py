@@ -10568,6 +10568,40 @@ class InstanceManager:
                 "ON pok_write_gate_ledger (project_id, gate_id, phase) "
                 "WHERE gate_id IS NOT NULL"
             ),
+            # ── POK write-gate ledger — the instance-id column + index
+            # (learning-engine Phase 4, T4.1). The RETRIEVAL rows carry
+            # the RECEIVING instance, which is the JOIN KEY for the
+            # per-instance coverage read (T4.8).
+            #
+            # The ALTER is needed HERE because
+            # ``SQLModel.metadata.create_all(checkfirst=True)`` does
+            # NOT add a column to a table that already exists — a
+            # PostgreSQL database that already carries
+            # ``pok_write_gate_ledger`` would otherwise never get the
+            # column. The INDEX is needed for the same reason: a
+            # pre-existing table keeps the indexes it was created with,
+            # and the per-instance coverage read filters on this
+            # column.
+            #
+            # 3-SITE PIN (byte-identical index name): this mirror, the
+            # SQLModel ``__table_args__`` declaration in
+            # ``daemon/repositories/pok/models.py``, and the SQLite
+            # companion
+            # (``daemon/migrations/versions/20261204_192500_add_pok_
+            # ledger_instance_id.sql``).
+            #
+            # IDEMPOTENT ACROSS TWO CONSECUTIVE BOOTS: both statements
+            # carry ``IF NOT EXISTS``. They ride the SHARED STATEMENT
+            # LOOP at the end of this method — one ``conn.execute`` per
+            # statement, once per boot.
+            (
+                "ALTER TABLE pok_write_gate_ledger ADD COLUMN IF NOT EXISTS "
+                "instance_id TEXT"
+            ),
+            (
+                "CREATE INDEX IF NOT EXISTS idx_pok_ledger_instance_id "
+                "ON pok_write_gate_ledger (instance_id)"
+            ),
             # ── Critical-notes lifecycle columns (Phase 1, 2026-09-15) ──
             # Additive columns on ``critical_notes`` per
             # architecture-recommendation §5.1. The SQLite companion is
@@ -10716,6 +10750,30 @@ class InstanceManager:
             (
                 "CREATE INDEX IF NOT EXISTS idx_llm_token_ledger_instance_id "
                 "ON llm_token_ledger (instance_id)"
+            ),
+            # ── engine_runs instance-id column (learning-engine P4 / T4.4) ──
+            # PostgreSQL counterpart of migration
+            # ``20261204_193000_add_engine_runs_instance_id.sql`` (the .sql
+            # runner is a NO-OP on PG), so the ALTER runs here at
+            # startup for EXISTING PG databases. A FRESH PG database
+            # picks the column up from ``SQLModel.metadata.create_all()``
+            # via the ``EngineRun`` model.
+            #
+            # THIS IS THE FIRST MIRROR STATEMENT FOR ``engine_runs``:
+            # the table itself is brand-new (create_all OWNS it — a
+            # CREATE TABLE for a brand-new table would be wrong), but a
+            # column added to an EXISTING table can only arrive
+            # through this path. The statement is idempotent
+            # (``IF NOT EXISTS``), so a second boot is a no-op, and it
+            # rides the SHARED STATEMENT LOOP at the end of this
+            # method — one ``conn.execute`` per boot.
+            #
+            # ``instance_id`` is NULLABLE and never backfilled: the
+            # engine is a service-level poller and NO production caller
+            # supplies an instance id today (R4.8 is real) — the
+            # run→instance binding is P5's.
+            (
+                "ALTER TABLE engine_runs ADD COLUMN IF NOT EXISTS instance_id TEXT"
             ),
             # ── maintenance_runs.expected_bytes int4 → int8 widening ──
             # (incident 2026-09-28). The original ``INTEGER`` column
