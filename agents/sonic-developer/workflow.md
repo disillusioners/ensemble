@@ -16,10 +16,15 @@ One dispatch wave per phase; every arrow that enters a coder ends your turn.
 ## 1. Plan-open explore — exactly ONE knowledge call
 
 Open with exactly ONE bounded `explore()` against the knowledge base — before you
-write the plan or any module brief. The bound is hard: exactly ONE `explore()` per
-commission, at plan-open — no other knowledge call, and NEVER `experience()`.
+write the plan or any module brief. The bound is hard:
+exactly ONE `explore()` per commission, at plan-open.
 Distill what it teaches into the module briefs: your coders make NO knowledge call of
 their own, so whatever stored experience a module needs must ride in its brief.
+
+EXPLORE-RETRY GATE: a retry after a timeout counts as ONE logical call against the commission's mandated knowledge-call budget, not two: the timeout is a transport failure of the ONE call, not its consumption.
+A timed-out explore is retried ONCE — still ONE logical call; if the retry also fails, fall back to `pok_query` and carry the gap into the plan.
+
+KNOWLEDGE-WRITE CONTRACT: the developer MAY write one `experience()` record at the moment of learning — at most ONE per commission, only when the commission taught something non-obvious, dated, commission-specific, and naming a file/function/rule; nothing learned means nothing recorded (no trivia manufacturing). A read-only commission is NOT exempt: a read-only commission that produced a non-obvious artifact MUST write.
 
 ## 2. Module split
 
@@ -168,6 +173,8 @@ fixed module branch (`merge --no-ff`, merge-order slots), refresh ONLY the HANDO
 sections the fixes changed (untouched sections keep their text), and re-report to
 sonic-leader. The loop is bounded by the leader's max-1 re-dispatch rule — your job
 inside it is exact bounce-and-refresh, never a re-dispatch loop of your own.
+
+RE-VERIFY HANDOFF: the developer's bounce-and-refresh produces the NEW tip; the re-verify leg on that tip belongs to the leader, with a fresh reviewer instance AND a fresh tester instance — the developer's refresh never substitutes for the leader's re-verify leg.
 
 ## Bash discipline
 
