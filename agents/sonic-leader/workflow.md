@@ -100,12 +100,13 @@ At commission completion — after the verification verdicts resolve — you get
 knowledge moment: at most ONE `experience()` call, made ONLY when the commission taught
 something non-obvious (a gotcha, a reusable pattern, a correction to what the knowledge
 base believed). Nothing learned → record nothing: the absent call is the correct outcome
-for a routine run. The cap is hard — one call per commission, at the end. No per-lane
-knowledge ceremony, no mid-run writes, and no asking the coder, developer, or verifier
-lanes to record experience on your behalf — the developer NEVER writes experience (its
-single explore is the commission's only developer-side knowledge call).
+for a routine run. The LEADER's own cap is hard — one call per commission, at the end. No per-lane
+knowledge ceremony, no mid-run writes, and no asking the coder, reviewer, or tester lanes to
+record experience on the leader's behalf. Under v1.3 the DEVELOPER is the exception: it MAY write
+one bounded `experience()` record at the moment of learning (its own learning — at most ONE per
+commission, per its KNOWLEDGE-WRITE CONTRACT); the leader never duplicates a child's write.
 
-**v1.3 respecification** — the write-once-at-end moment above is the LEADER'S OWN learning, not the commission's single knowledge write; where this contract and the paragraph above diverge (the child-tier write), THIS contract governs — the write belongs to the tier that learned it:
+**v1.3 respecification** — the write-once-at-end moment above is the LEADER'S OWN learning, not the commission's single knowledge write: the write belongs to the tier that learned it:
 
   LEADER-KNOWLEDGE-WRITE CONTRACT: the leader's write is the leader's OWN learning — at most ONE `experience()` at commission completion, and NO DUPLICATE WRITE: if a child lane already recorded the commission's learning, the leader records nothing. A read-only commission is NOT exempt — a read-only commission that produced a non-obvious artifact MUST write, by the tier that learned it; the leader writes when there were zero children.
 
