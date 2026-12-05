@@ -79,6 +79,7 @@ from .job_queue_service import DemandState, TERMINAL_CANCEL_STATUSES, TERMINAL_S
 from .language_utils import get_language_preference, is_auto_language
 from .llm_load_balancer import _select_weighted_model
 from .project_normalizer import normalize_project_id
+from .sonic_preflight import run_sonic_preflight
 from .turn_transitions import ResumeTurn, SuspendTurn, TransitionResult
 from .user_timezone_utils import get_user_timezone_preference
 
@@ -2261,6 +2262,31 @@ class InstanceLifecycleService:
             # Priority 4: global default
             resolved_model = self._config.llm.model
             resolved_source = "default"
+
+        # ── Sonic Pre-Flight Provider-Permission Check (2026-12-05) ────────
+        # Refuses the spawn BEFORE any DB mutation / instance-row write
+        # when the effective model is not permitted, is incompatible with
+        # the agent's tool profile, or is not servable by the group that
+        # backs it.  Position: AFTER model resolution (we need the
+        # resolved model) and BEFORE ``_build_llm_config`` — at this
+        # point NO row has been written (the instance row is written
+        # later, inside ``_spawn_instance_db_sync``).
+        # Early-exit for every agent outside the configured set keeps the
+        # hot path free — this block costs nothing for developer/coder/
+        # etc. (no probe is made for them).
+        #
+        # The check is MEMBER-level, not alias-level: a failover group's
+        # behaviour is its WORST member, so every member of the serving
+        # group is probed and a permission-defective member refuses the
+        # spawn BY NAME.  See ``daemon/services/sonic_preflight.py`` for
+        # the full contract (config-side member map, the cold-path cache
+        # rule, and the enumeration completeness gap).
+        run_sonic_preflight(
+            agent_id=resolved_agent_id,
+            model=resolved_model,
+            metadata=metadata,
+            config=self._config,
+        )
 
         # Build LLM config. The caller (this function) has already done the
         # full resolution chain — _build_llm_config is a pure config-builder
