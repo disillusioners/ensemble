@@ -4,6 +4,13 @@ Pins the strict-superset contract of the new revision against the captured
 v1.2.2 body, the version agreement between the skill frontmatter and
 agents/ari/skill-set.yaml, the seven ranked reclaim classes, the velocity
 trigger, and FIXTURE 6 (ceiling vs bytes).
+
+It also pins the EXECUTABILITY dimension of the per-class budget table: the
+``Executability`` column (spelled exactly), the three-value closed
+vocabulary, the class ORDER that encodes it (executable-now, then
+needs-one-time-step, then not-executable), the two one-time steps the
+Unblock-ruling cells must carry, and the retire rule's ROLE-based keep
+membership (never a pinned literal version).
 """
 
 from __future__ import annotations
@@ -26,6 +33,39 @@ BUDGET_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_class_budget.py"
 
 #: The policy body's machine-readable constant block: ``NAME = value`` lines.
 POLICY_CONST_RE = re.compile(r"^(VELOCITY_[A-Z_]+) = ([0-9]+(?:\.[0-9]+)?)$")
+
+#: The executability verdict pinned per class key — the machine-side value.
+EXECUTABILITY_BY_CLASS = {
+    "journald-vacuum-keep-1GiB": "needs-one-time-step",
+    "orphaned-run-dir-scratch": "not-executable",
+    "shakedown-fleet-tmp": "executable-now",
+    "superseded-release-stage-trees": "executable-now",
+    "pytest-scratch-residue": "not-executable",
+    "user-caches": "needs-one-time-step",
+    "tmp-test-clones": "not-executable",
+    "leak-detection": "not-executable",
+    "xdg-state-share": "not-executable",
+    "ephemeral-dir": "not-executable",
+}
+#: The rank the class order must encode (lower ranks come first).
+EXECUTABILITY_RANK = {
+    "executable-now": 0,
+    "needs-one-time-step": 1,
+    "not-executable": 2,
+}
+#: The class order the body states: the machine's own executability order.
+CLASS_ORDER = [
+    "shakedown-fleet-tmp",
+    "superseded-release-stage-trees",
+    "journald-vacuum-keep-1GiB",
+    "user-caches",
+    "orphaned-run-dir-scratch",
+    "pytest-scratch-residue",
+    "xdg-state-share",
+    "ephemeral-dir",
+    "tmp-test-clones",
+    "leak-detection",
+]
 
 
 def _budget_table_rows() -> list[tuple[str, int]]:
@@ -62,6 +102,94 @@ def _budget_table_rows() -> list[tuple[str, int]]:
         if header is not None and not stripped.startswith("|"):
             header = None
     return rows
+
+
+def _policy_tables() -> list[tuple[list[str], list[list[str]]]]:
+    """Every markdown table in the policy body as (header_cells, [row_cells, ...])."""
+    tables: list[tuple[list[str], list[list[str]]]] = []
+    header: list[str] | None = None
+    rows: list[list[str]] = []
+    for line in SKILL.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|") and "|" in stripped[1:]:
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if header is None:
+                header = cells
+                continue
+            if all(set(c) <= set("-: ") and "-" in c for c in cells if c):
+                continue
+            rows.append(cells)
+            continue
+        if header is not None:
+            tables.append((header, rows))
+            header = None
+            rows = []
+    if header is not None:
+        tables.append((header, rows))
+    return tables
+
+
+def _budget_table() -> tuple[list[str], list[list[str]]]:
+    """The per-class budget table: the one whose header names a byte-budget column."""
+    for header, rows in _policy_tables():
+        if rows and any("budget" in c.lower() for c in header):
+            return header, rows
+    raise AssertionError("the policy body carries no per-class budget table")
+
+
+def _policy_executability() -> dict[str, str]:
+    """The policy's ``Executability`` column as {class_key: verdict}.
+
+    Parsed the way the machine side parses it: the table whose header names
+    an executability column; the key cell is the backticked slug in the
+    first column, the verdict cell is the exact string.
+    """
+    out: dict[str, str] = {}
+    for header, rows in _policy_tables():
+        idx = next(
+            (i for i, c in enumerate(header) if "executability" in c.lower()), None
+        )
+        if idx is None:
+            continue
+        for row in rows:
+            if len(row) <= idx:
+                continue
+            key = row[0].strip("`").strip()
+            if not key or set(key) <= set("-: "):
+                continue
+            out[key] = row[idx].strip().strip("`").strip()
+    return out
+
+
+def _narrative_classes() -> list[tuple[str, str]]:
+    """(class_key, executability verdict) for the narrative class sections.
+
+    The sections are read in document order; a class key is resolved through
+    the budget table's class-name cell, which the heading carries, and the
+    verdict is the heading's trailing ``— <verdict>``.
+    """
+    text = SKILL.read_text()
+    header, rows = _budget_table()
+    name_idx = 1 if len(header) > 1 and header[1].strip() else 0
+    name_to_key: dict[str, str] = {}
+    for row in rows:
+        if len(row) > name_idx:
+            name_to_key[row[name_idx].strip()] = row[0].strip("`").strip()
+    out: list[tuple[str, str]] = []
+    for m in re.finditer(r"^### Class (\d+) — (.+)$", text, re.M):
+        heading = m.group(2)
+        key = None
+        for name, k in name_to_key.items():
+            if heading.startswith(name):
+                key = k
+                break
+        assert key, "narrative class heading matches no table row: %r" % heading
+        em = re.search(
+            r" — (executable-now|needs-one-time-step|not-executable)\s*$", heading
+        )
+        assert em, "narrative class states no executability verdict: %r" % heading
+        out.append((key, em.group(1)))
+    return out
 
 
 def _frontmatter_version(text: str) -> str:
@@ -154,18 +282,7 @@ def test_budget_table_has_ten_rows_and_the_pinned_budgets():
     text = SKILL.read_text()
     table = _budget_table_rows()
     assert len(table) == 10, "the budget table must carry exactly ten rows, got %d" % len(table)
-    assert [r[0] for r in table] == [
-        "journald-vacuum-keep-1GiB",
-        "orphaned-run-dir-scratch",
-        "shakedown-fleet-tmp",
-        "superseded-release-stage-trees",
-        "pytest-scratch-residue",
-        "user-caches",
-        "tmp-test-clones",
-        "leak-detection",
-        "xdg-state-share",
-        "ephemeral-dir",
-    ]
+    assert [r[0] for r in table] == CLASS_ORDER
     budgets = {r[0]: r[1] for r in table}
     assert budgets == {
         "journald-vacuum-keep-1GiB": 1073741824,
@@ -179,6 +296,150 @@ def test_budget_table_has_ten_rows_and_the_pinned_budgets():
         "xdg-state-share": 0,
         "ephemeral-dir": 0,
     }
+
+
+def test_executability_column_is_spelled_exactly_and_sits_after_the_unblock_ruling():
+    """The budget table carries the column, spelled EXACTLY, in the right place."""
+    header, rows = _budget_table()
+    low = [c.lower() for c in header]
+    assert "executability" in low, (
+        "the budget table carries no Executability column: %s" % header
+    )
+    idx = low.index("executability")
+    assert header[idx] == "Executability", (
+        "the column header must be spelled EXACTLY 'Executability', got %r"
+        % header[idx]
+    )
+    assert "unblock ruling" in low[:idx], (
+        "the Executability column must come AFTER the Unblock ruling column: %s"
+        % header
+    )
+    assert idx == len(header) - 1, (
+        "the Executability column must be the LAST column of the table: %s" % header
+    )
+    for row in rows:
+        assert len(row) == len(header), (
+            "a row does not carry a cell for every column: %r" % (row,)
+        )
+
+
+def test_executability_column_parses_to_the_pinned_values():
+    """The Executability column parses to the ten pinned verdicts."""
+    parsed = _policy_executability()
+    assert set(parsed) == set(EXECUTABILITY_BY_CLASS), (
+        "executability key set drift: %s" % sorted(parsed)
+    )
+    assert parsed == EXECUTABILITY_BY_CLASS, (
+        "executability value drift: %s" % parsed
+    )
+
+
+def test_the_class_order_encodes_executability():
+    """The class order is EXECUTABILITY order, in the table and in the narrative."""
+    header, rows = _budget_table()
+    table_order = [r[0].strip("`").strip() for r in rows]
+    assert table_order == CLASS_ORDER, (
+        "the budget table's class order changed: %s" % table_order
+    )
+    narrative = _narrative_classes()
+    assert [k for k, _ in narrative] == CLASS_ORDER, (
+        "the narrative class order does not match the table's: %s" % narrative
+    )
+    ranks = [EXECUTABILITY_RANK[v] for _, v in narrative]
+    assert ranks == sorted(ranks), (
+        "the class order does not encode executability (executable-now, then "
+        "needs-one-time-step, then not-executable): %s" % narrative
+    )
+    # the unauthorized class does not outrank the authorized one
+    assert narrative.index(("orphaned-run-dir-scratch", "not-executable")) > (
+        narrative.index(("shakedown-fleet-tmp", "executable-now"))
+    ), "the unauthorized orphaned-run-dir-scratch outranks the authorized class"
+    # the narrative and the table state the same verdict per class
+    table_exec = _policy_executability()
+    for key, verdict in narrative:
+        assert table_exec[key] == verdict, (
+            "the narrative and the table disagree for %s: %s vs %s"
+            % (key, verdict, table_exec[key])
+        )
+    numbers = [
+        int(m.group(1))
+        for m in re.finditer(r"^### Class (\d+) — ", SKILL.read_text(), re.M)
+    ]
+    assert numbers == list(range(1, 11)), (
+        "the narrative class numbering is not consecutive: %s" % numbers
+    )
+
+
+def test_the_two_one_time_steps_are_carried_by_the_unblock_ruling_cells():
+    """Authorization is not execution: the cells carry the ONE-TIME STEP."""
+    header, rows = _budget_table()
+    idx = header.index("Unblock ruling")
+    cells = {r[0].strip("`").strip(): r[idx] for r in rows}
+    journald = cells["journald-vacuum-keep-1GiB"]
+    for needle in (
+        "one-time step",
+        "SystemMaxUse=1G",
+        "/etc/systemd/journald.conf",
+        "restart systemd-journald",
+        "NOT enforced",
+        "commented out",
+    ):
+        assert needle in journald, (
+            "the journald unblock-ruling cell does not carry %r: %r"
+            % (needle, journald)
+        )
+    caches = cells["user-caches"]
+    for needle in (
+        "one-time step",
+        "run the fence over them",
+        "fence's verdict sets the budget",
+    ):
+        assert needle in caches, (
+            "the user-caches unblock-ruling cell does not carry %r: %r"
+            % (needle, caches)
+        )
+    # the narrative states the same two steps
+    text = SKILL.read_text()
+    assert "authorization is NOT execution" in text, (
+        "the journald class must say that authorization is not execution"
+    )
+    assert "the ONE-TIME STEP is to run the fence over them" in text, (
+        "the user-caches class must carry its one-time step"
+    )
+
+
+def test_the_retire_rule_states_membership_by_role_never_by_a_pinned_version():
+    """Keep membership is by ROLE; a retired tree needs a PROVEN successful promote."""
+    text = SKILL.read_text()
+    section = text.split("## Per-class budget + retire path", 1)[1].split("\n## ", 1)[0]
+    for role in (
+        "the CURRENT release's tree",
+        "the DESIGNATED ROLLBACK TARGET's tree",
+        "the STAGED, not-yet-promoted release's tree",
+    ):
+        assert role in section, "the retire rule does not state the keep role %r" % role
+    assert "PROMOTED SUCCESSFULLY" in section, (
+        "the retire rule must require the successor's successful promote"
+    )
+    assert "PROVEN, never inferred" in section, (
+        "the retire rule must say the promote is proven, never inferred"
+    )
+    assert "absence from the keep roles is not proof" in section, (
+        "the retire rule must reject the 'not current and not rollback' inference"
+    )
+    assert not re.search(r"v0\.\d+\.\d+", section), (
+        "the retire section still pins a literal version: %s"
+        % re.findall(r"v0\.\d+\.\d+", section)
+    )
+    # the rest of the retire rule and the tag-lineage precedent are intact
+    assert "Tag-lineage precedent:" in section
+    assert "scripts/maintenance/retire_stage_trees.sh" in section
+    assert "never on a per-event human ruling" in section
+    # the whole body names no release version at all — membership is by role
+    assert not re.search(r"v0\.\d+\.\d+", text), (
+        "the policy body still names a literal release version: %s"
+        % re.findall(r"v0\.\d+\.\d+", text)
+    )
 
 
 def test_janitor_semantics_section_present():
@@ -367,4 +628,74 @@ def test_velocity_policy_names_the_code_contract_version():
     assert version, "the velocity module declares no VELOCITY_CONTRACT_VERSION"
     assert version in SKILL.read_text(), (
         "the policy body does not name the velocity contract version %s" % version
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The executability drift tripwires — the policy table against the CODE side.
+# The sibling module that owns the machine-side `executability` field may not
+# have merged into this tree yet; each leg below then SKIPS EXPLICITLY,
+# naming what is missing, and the policy side is verified by the local
+# extractor above either way.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_policy_table_read_back_with_the_sibling_modules_own_extractor():
+    """The sibling module's OWN extractor must read the policy's executability."""
+    budget = _load_budget_module()
+    extractor = getattr(budget, "parse_policy_executability", None)
+    if extractor is None:
+        pytest.skip(
+            "SIBLING EXECUTABILITY EXTRACTOR ABSENT on this tree: "
+            "scripts/maintenance/disk_class_budget.py does not expose "
+            "parse_policy_executability() yet (the sibling module that owns "
+            "the machine-side executability field has not merged into this "
+            "branch), so the policy table cannot be read back with the "
+            "machine's own extractor — it is unverified until that module lands"
+        )
+    parsed = extractor(SKILL)
+    assert parsed == EXECUTABILITY_BY_CLASS, (
+        "the sibling extractor read %s, not the pinned verdicts" % parsed
+    )
+
+
+def test_policy_executability_matches_the_code_side_field():
+    """DRIFT TRIPWIRE (executability side) — the policy table mirrors the code."""
+    budget = _load_budget_module()
+    entries = getattr(budget, "BUDGET_TABLE", [])
+    if not entries or not hasattr(entries[0], "executability"):
+        pytest.skip(
+            "CODE-SIDE EXECUTABILITY FIELD ABSENT on this tree: the machine-side "
+            "BudgetEntry carries no 'executability' field yet (the sibling "
+            "module that owns it has not merged into this branch), so the "
+            "policy/code executability drift tripwire cannot compare anything "
+            "— the policy's verdicts are unverified until that module lands"
+        )
+    code = {e.class_key: e.executability for e in entries}
+    assert code == EXECUTABILITY_BY_CLASS, (
+        "code-side executability differs from the pinned values: %s" % code
+    )
+    assert _policy_executability() == code, (
+        "policy/code executability drift: %s vs %s"
+        % (_policy_executability(), code)
+    )
+
+
+def test_the_policy_class_order_is_the_machines_executability_order():
+    """The policy's class order IS the machine's executability order."""
+    budget = _load_budget_module()
+    sorter = getattr(budget, "sort_by_executability", None)
+    if sorter is None:
+        pytest.skip(
+            "SIBLING EXECUTABILITY SORTER ABSENT on this tree: "
+            "scripts/maintenance/disk_class_budget.py does not expose "
+            "sort_by_executability() yet (the sibling module that owns the "
+            "machine-side executability field has not merged into this "
+            "branch), so the policy's class order cannot be compared with the "
+            "machine's own order"
+        )
+    code_order = [e.class_key for e in sorter(budget.BUDGET_TABLE)]
+    assert code_order == CLASS_ORDER, (
+        "the policy's class order is not the machine's executability order: "
+        "policy=%s code=%s" % (CLASS_ORDER, code_order)
     )
