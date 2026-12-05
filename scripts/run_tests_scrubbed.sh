@@ -19,6 +19,15 @@
 
 set -euo pipefail
 
+# The repo root, resolved from THIS SCRIPT's own location (never from the
+# cwd): the canonical PG test-credential helper lives at
+# tests/helpers/pg_test_credentials.sh relative to it, and the pre-flight
+# below resolves the named test paths against it — the runner cd's to the
+# repo root before it exec's pytest, so pytest's relative paths resolve
+# against the same root.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
 # 0. ENSEMBLE_SELF_ENV entry gate (house-safety blind spot, 2026-10-21
 #    + 2026-11-11 gap). Daemon child shells on this host inherit an ambient
 #    ENSEMBLE_SELF_ENV=live value; letting it reach a test invocation makes
@@ -147,23 +156,73 @@ fi
 #    fail ONE clear way — dozens of legs each ERROR at setup with a wall
 #    of confusing failures, and the real cause (a missing env var) is
 #    invisible in the noise. So: when the requested invocation SELECTS a
-#    PostgreSQL leg (the `postgres` marker, or a path under
-#    tests/postgres/) and PG_TEST_PASSWORD is unset, print the ONE
-#    canonical message ONCE and exit 78 (EX_CONFIG — the convention this
-#    script already uses for its other refusals).
+#    PostgreSQL leg (the `postgres` marker, a path under tests/postgres/,
+#    or a named file that resolves the canonical credential — the scope is
+#    enumerated exactly below) and PG_TEST_PASSWORD is unset, print the
+#    ONE canonical message ONCE and exit 78 (EX_CONFIG — the convention
+#    this script already uses for its other refusals).
 #
 #    A plain non-PG pytest run with the var unset MUST still work exactly
 #    as before: the repo's default addopts already deselect the postgres
 #    marker (`-m 'not integration and not postgres and ...'`), so the
 #    pre-flight stays silent for it.
 #
-#    SELECTION DETECTION (deliberately conservative — a false refusal
-#    would break a working non-PG run):
-#      * any argument that is a path under tests/postgres/;
-#      * a marker expression (`-m <expr>` / `-m=<expr>`) that MENTIONS
-#        postgres and does not DESELECT it (`not postgres`).
+#    THE MESSAGE IS NOT INLINED HERE. It is the ONE canonical string of
+#    the CANONICAL HELPER — the shell twin of
+#    tests/helpers/pg_test_credentials.py — which is SOURCED below. That
+#    twin is the single source of truth for BOTH the message and the mask;
+#    a second inline copy here would fork the contract inside this lane's
+#    own diff and could drift silently.
+#
+#    SELECTION DETECTION — the ACTUAL scope, stated exactly (the previous
+#    comment OVERSTATED it: it read as if every PG-reaching leg in the
+#    tree were detected, which was never true):
+#      (1) any argument that is a path under tests/postgres/;
+#      (2) a marker expression (`-m <expr>` / `-m=<expr>`) that MENTIONS
+#          postgres and does not DESELECT it (`not postgres`);
+#      (3) an explicitly named FILE that RESOLVES THE CANONICAL PG
+#          CREDENTIAL — it references the canonical helper
+#          (tests/helpers/pg_test_credentials.py, or its accessors
+#          pg_test_password / pg_test_dsn). This is what catches the
+#          UNMARKED PG-reaching legs, which live OUTSIDE tests/postgres/
+#          and carry no `-m postgres` expression:
+#          tests/unit/test_anomaly_cluster_assignment.py,
+#          tests/unit/test_anomaly_report_models.py,
+#          tests/unit/metrics/test_metrics_family_w4.py,
+#          tests/e2e/test_p2_8_list_instances_consumer_pin.py.
+#
+#    WHAT IT DELIBERATELY DOES NOT COVER: a DIRECTORY argument (`tests/`,
+#    `tests/unit/`) or a bare `pytest`. The pre-flight does NOT walk the
+#    tree to hunt for PG-reaching legs, because a false refusal would
+#    break an ordinary non-PG run — `pytest tests/unit/` with the var
+#    unset MUST keep working exactly as before. Name the PG leg BY PATH
+#    and the pre-flight sees it; a whole-tree run still reaches the PG
+#    legs (and still produces the setup-error wall) — that is the KNOWN,
+#    DISCLOSED limit of this scope, not an oversight.
+PG_TEST_CREDENTIALS_HELPER="$REPO_ROOT/tests/helpers/pg_test_credentials.sh"
+if [ ! -f "$PG_TEST_CREDENTIALS_HELPER" ]; then
+    echo "ENV-SCRUB FAILURE: the canonical PG test-credential helper is missing:" >&2
+    echo "  $PG_TEST_CREDENTIALS_HELPER" >&2
+    exit 78  # EX_CONFIG — mirrors lib.sh exit-78 convention
+fi
+# shellcheck source=tests/helpers/pg_test_credentials.sh
+. "$PG_TEST_CREDENTIALS_HELPER"
+
+# A NAMED FILE that resolves the CANONICAL PG credential. The canonical
+# helper is the ONE place the credential is resolved, so a file that
+# references it needs PG_TEST_PASSWORD in the environment. The pattern is
+# case-SENSITIVE on purpose: the canonical accessor is `pg_test_password`
+# (lower case), while a file that only NAMES the env var
+# (`PG_TEST_PASSWORD`) does not resolve a credential by itself.
+pg_file_resolves_pg_credential() {
+    local path="$1"
+    [ -f "$path" ] || return 1
+    grep -qE 'pg_test_credentials|pg_test_password|pg_test_dsn' -- "$path" 2>/dev/null || return 1
+    return 0
+}
+
 pg_leg_selected() {
-    local prev="" arg expr
+    local prev="" arg expr candidate
     for arg in "$@"; do
         case "$arg" in
             tests/postgres|tests/postgres/*)
@@ -184,19 +243,36 @@ pg_leg_selected() {
                 *postgres*) return 0 ;;
             esac
         fi
+        # (3) an explicitly named FILE that resolves the canonical PG
+        #     credential. A pytest nodeid (`path::test_name`) is stripped
+        #     to its path; a DIRECTORY is NOT inspected (see the scope
+        #     note above).
+        case "$arg" in
+            -*) : ;;
+            *)
+                candidate="${arg%%::*}"
+                case "$candidate" in
+                    /*) : ;;
+                    *) candidate="$REPO_ROOT/$candidate" ;;
+                esac
+                if pg_file_resolves_pg_credential "$candidate"; then
+                    return 0
+                fi
+                ;;
+        esac
         prev="$arg"
     done
     return 1
 }
 
 if [ -z "${PG_TEST_PASSWORD:-}" ] && pg_leg_selected "$@"; then
-    echo "PG_TEST_PASSWORD is not set — required to run the PostgreSQL legs (export the password for PG_TEST_USER; the SQLite legs run without it)" >&2
+    echo "$PG_TEST_PASSWORD_MISSING_MESSAGE" >&2
     exit 78  # EX_CONFIG — mirrors lib.sh exit-78 convention
 fi
 
 # 3. Run the venv pytest with the supplied args. The cwd must stay
 #    inside the repo so pytest discovers pyproject.toml.
-cd "$(dirname "$0")/.."
+cd "$REPO_ROOT"
 
 # Stale pytest-lock sweep (disk-levers-stage module A, 2026-12-03).
 #

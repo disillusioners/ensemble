@@ -14,9 +14,12 @@
 #     - the PINNED known-credential digest check (a password-position value
 #       whose SHA-256 matches a pinned digest REDs the gate)
 #     - the controls: a synthetic offender MUST be reported (the gate can
-#       RED), the S1 / S2 / S3 password shapes MUST be detected, and the
-#       sqlite-file-path and bare-name-at-host false-positive guards MUST
-#       stay GREEN
+#       RED), the S1 / S2 / S3 password shapes MUST be detected, the
+#       scheme-less `user:TOKEN@host` shape MUST be reported as a PASSWORD
+#       position (while the bare `TOKEN@host` stays a NAME), the
+#       PINNED-digest check MUST harvest the S1 / S2 positional shapes,
+#       and the sqlite-file-path and bare-name-at-host false-positive
+#       guards MUST stay GREEN
 #     - the census of what the verdict measured (tracked file count)
 #
 # USAGE:
