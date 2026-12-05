@@ -24,7 +24,9 @@ Verifies the two halves of the JSON → JSONB migration:
    ``JSONBType`` (not plain ``JSON``).
 
 PostgreSQL-only tests skip with a clear reason when the test DB is
-not reachable. SQLite tests always run.
+not reachable, or when PG_TEST_PASSWORD is unset (the skip reason then
+names PG_TEST_PASSWORD and carries the canonical missing-credential
+message, reported at import/collection time). SQLite tests always run.
 
 Test markers::
 
@@ -73,7 +75,7 @@ from daemon.repositories.infra import models as _infra_models  # noqa: F401
 # `JSONB_MIGRATION_PAIRS` list below (15 active pairs after Phase C,
 # formerly 17).
 from daemon.repositories.infra.types import JSONBType
-from tests.helpers.pg_test_credentials import pg_test_password
+from tests.helpers.pg_test_credentials import pg_test_password, PG_TEST_PASSWORD_MISSING_MESSAGE
 
 # Shared-ensemble_test PG hazard: the ``fresh_pg_schema`` fixture below
 # DROPs/CREATEs the public schema. Under ``-n auto`` these tests land on
@@ -132,8 +134,10 @@ def _pg_url(driver: str = "psycopg") -> str:
     """Build a sync PG URL (psycopg driver by default).
 
     The password comes from the canonical helper (no committed
-    default); it is resolved at the POINT OF USE so a missing
-    PG_TEST_PASSWORD surfaces at fixture setup, not at import.
+    default); it is resolved at the POINT OF USE.  When the
+    credential is missing the skip reason reported at import/collection
+    time names ``PG_TEST_PASSWORD`` (see ``_pg_available``); the URL
+    itself is only built on the non-skipped path.
     """
     return (
         f"postgresql+{driver}://{PG_USER}:{pg_test_password()}"
@@ -141,19 +145,31 @@ def _pg_url(driver: str = "psycopg") -> str:
     )
 
 
-def _pg_available() -> bool:
-    """Probe whether the test PG is reachable. Skip otherwise.
+_PG_CREDENTIAL_MISSING_REASON = PG_TEST_PASSWORD_MISSING_MESSAGE
+_PG_CREDENTIAL_MISSING_REASON = PG_TEST_PASSWORD_MISSING_MESSAGE
 
-    Collection-safe: the module-level ``skipif`` markers call this at
-    import time, so an unset PG_TEST_PASSWORD is reported as "not
-    available" here (never a collection error). The PG-leg fixture
-    resolves the credential separately, so the canonical RuntimeError
-    surfaces at fixture setup.
+
+def _probe_pg() -> tuple[bool, str]:
+    """Probe whether the test PG is reachable. Returns (available, skip_reason).
+
+    The credential is checked FIRST via the canonical helper
+    ``pg_test_password()``: an unset/empty ``PG_TEST_PASSWORD`` is
+    reported by name (carrying the canonical missing-credential
+    message) and is NEVER reported as "PostgreSQL test DB not
+    reachable".  A genuinely unreachable database still skips with
+    the reachability reason.
     """
+    # Credential check first — through the ONE canonical helper.
+    try:
+        pg_test_password()
+    except RuntimeError:
+        return False, _PG_CREDENTIAL_MISSING_REASON
+    # psycopg availability.
     try:
         import psycopg  # type: ignore[import-not-found]
     except ImportError:
-        return False
+        return False, "psycopg is not installed"
+    # Reachability probe.
     try:
         # Probe with the libpq-style URL; psycopg accepts the
         # ``postgresql://`` scheme directly.
@@ -165,16 +181,27 @@ def _pg_available() -> bool:
             with conn.cursor() as cur:
                 cur.execute("SELECT 1")
                 cur.fetchone()
-        return True
+        return True, ""
     except Exception as e:  # pragma: no cover — diagnostic only
         print(f"[jsonb-migration] PG probe failed: {type(e).__name__}: {e}")
-        return False
+        return False, (
+            f"PostgreSQL test DB not reachable at {PG_HOST}:{PG_PORT}/{PG_DB} "
+            f"as user {PG_USER!r}"
+        )
 
 
-_PG_SKIP_REASON = (
-    f"PostgreSQL test DB not reachable at {PG_HOST}:{PG_PORT}/{PG_DB} "
-    f"as user {PG_USER!r}"
-)
+_PG_AVAILABLE, _PG_SKIP_REASON = _probe_pg()
+
+
+def _pg_available() -> bool:
+    """Report whether the test PG is available (cached import-time probe).
+
+    Collection-safe: the module-level ``skipif`` markers call this at
+    import time.  A missing ``PG_TEST_PASSWORD`` is reported as a skip
+    (reason names ``PG_TEST_PASSWORD``) rather than a collection error;
+    see ``_probe_pg``.
+    """
+    return _PG_AVAILABLE
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -193,9 +220,11 @@ def fresh_pg_schema() -> Iterator[Engine]:
     with other test modules that may also be running against the
     same DB.
     """
-    # Resolve the credential FIRST: an unset PG_TEST_PASSWORD must
-    # surface as the canonical RuntimeError at fixture setup, not as a
-    # silent skip.
+    # The credential is already reported at import/collection time via
+    # ``_pg_available()`` (reason names PG_TEST_PASSWORD); here we only
+    # build the URL on the non-skipped path.  ``_pg_url()`` still
+    # resolves the credential through the canonical helper, so any
+    # non-skipped run surfaces the canonical RuntimeError at setup.
     url = _pg_url()
     if not _pg_available():
         pytest.skip(_PG_SKIP_REASON)
