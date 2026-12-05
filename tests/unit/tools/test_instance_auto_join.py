@@ -28,7 +28,10 @@ FUNNEL: frozenset[tuple[str, int]] = frozenset({
     # subagent helper, the job observer and the job processor).
     # RE-DERIVED (Phase 1, T1.9): the guarded index helper + its call
     # site shift every daemon/manager.py line below them by +149.
-    ("daemon/manager.py", 12442),
+    # RE-DERIVED AGAIN (review follow-up — the guarded helper's
+    # conflict-count guard, W-cheap-2): the guard adds 21 lines ABOVE
+    # both sites ⇒ every daemon/manager.py line below it shifts by +21.
+    ("daemon/manager.py", 12463),
 })
 
 WHITELISTED: frozenset[tuple[str, int]] = frozenset({
@@ -41,7 +44,8 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
     # ``manager.spawn_instance`` itself — the shared lifecycle delegate
     # (``self._lifecycle_service.spawn_instance``); NOT an entry point of
     # its own (hooking it would double-fire every funnel caller).
-    ("daemon/manager.py", 12300),
+    # RE-DERIVED (review follow-up): +21 — see the FUNNEL note above.
+    ("daemon/manager.py", 12321),
 })
 
 #: The proven reason for each WHITELISTED site (the one-line reason the
@@ -49,7 +53,7 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
 WHITELIST_REASONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4558): "convene_council — literal agent_id='governor'",
     ("daemon/tools/instance.py", 4770): "convene_council_with_skill — literal agent_id='governor'",
-    ("daemon/manager.py", 12300): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
+    ("daemon/manager.py", 12321): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
 }
 
 #: The enclosing function each classified site MUST sit in. The
@@ -65,8 +69,8 @@ CLASSIFIED_SITE_FUNCTIONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4770): "convene_council_with_skill",
     ("daemon/routers/mappings.py", 119): "create_mapping",
     ("daemon/sources/adapters/slack/thread_manager.py", 219): "get_or_create_instance",
-    ("daemon/manager.py", 12442): "spawn_instance_with_mcp",
-    ("daemon/manager.py", 12300): "spawn_instance",
+    ("daemon/manager.py", 12463): "spawn_instance_with_mcp",
+    ("daemon/manager.py", 12321): "spawn_instance",
 }
 
 
@@ -295,6 +299,13 @@ async def test_reclaim_terminal_member(tmp_path):
     seed_instance(eng, "live-1", "root-1", status="idle")
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
+    # ⚠️ A-7 — VACUOUS RE-PIN SITE. This fixture holds EXACTLY ONE ACTIVE
+    # `ari_room` row, so the partial unique index
+    # (``uq_chatrooms_system_kind_active``) NEVER FIRES here: the create
+    # below cannot be refused by the index, and the reclaim assertion
+    # that follows says NOTHING about it. The index's own behaviour is
+    # proven in ``tests/unit/repositories/test_room_system_room_index_guard.py``
+    # (the guarded creation) — not here.
     r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
                          owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
                          owner_member_name="system", owner_agent_id="ari",
@@ -335,14 +346,19 @@ async def test_duplicate_markers_newest_wins(tmp_path):
 
     The lookup is SCOPE-KEYED (D-XR-15): the canonical global room is
     the SENTINEL-owned row, so a LEGACY per-tree marker is invisible to
-    it and can never be adopted. Two legs:
+    it and can never be adopted.
 
-    1. while a legacy marker is still ACTIVE, the global room's
-       creation is refused by the DB-level invariant ⇒ the child SKIPS
-       (the fail-closed intermediate state, R-XR-1 — Phase 3's
-       reconcile resolves it) and joins NOTHING;
-    2. once the legacy marker is retired, the canonical materializes
-       and the child joins THE CANONICAL room — never a legacy one.
+    ⚠️ PHASE 3 CORRECTION (this docstring used to describe the
+    PRE-Phase-3 shape: "while a legacy marker is still ACTIVE … the
+    child SKIPS and joins NOTHING"). On the FINAL tree there is NO
+    "joins NOTHING" leg: the reconcile runs INSIDE the auto-join, so by
+    the time the child's join is resolved the legacy ACTIVE marker is
+    ALREADY RETIRED (the reconcile retires every legacy row BEFORE the
+    global room is created — AMD-XR-1) and the GLOBAL room has
+    materialized. The child therefore joins THE GLOBAL room on the
+    FIRST run — never a legacy marker — and the SECOND run is a no-op
+    that joins the SAME global room. The body's LEG 1 / LEG 2 assert
+    exactly that.
     """
     from tests.helpers.room_harness import make_room_engine, seed_instance
     from daemon.repositories.instance import SQLModelInstanceRepository
@@ -416,8 +432,15 @@ async def test_duplicate_markers_newest_wins(tmp_path):
     canonical = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
     assert canonical is not None, canonical
     assert active[0].room_id == canonical["room_id"], (active, canonical)
-    assert closed[0].room_id == r2["room"]["room_id"], (closed, r2)
-    assert closed[1].room_id == r1["room"]["room_id"], (closed, r1)
+    # ⚠️ W7 — THE CLOSED ROWS ARE ASSERTED ON THE **SET**, NEVER ON THE
+    # POSITION. The `closed` query above is an UNORDERED SELECT (no
+    # ORDER BY) ⇒ the row order is a property of the storage engine, not
+    # a contract of the code under test — an index-based assertion would
+    # be green-or-red BY ACCIDENT. The set assertion above (both seeded
+    # markers are closed, and no other room is) IS the proof; the
+    # positional pair that used to live here was the order-dependent
+    # duplicate of it.
+    assert {r.room_id for r in closed} == {r2["room"]["room_id"], r1["room"]["room_id"]}
     # LEG 1 — the legacy marker is NOT adopted: the scope-keyed lookup
     # cannot see it, and the RECONCILE retires it (the fail-closed
     # intermediate state, R-XR-1 — resolved in Phase 3) ⇒ the global room
@@ -476,6 +499,14 @@ async def test_closed_marker_rematerializes(tmp_path):
     seed_instance(eng, "root-1", None)
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
+    # ⚠️ A-7 — VACUOUS RE-PIN SITE (the second of the two). This fixture
+    # holds EXACTLY ONE ACTIVE `ari_room` row at any moment — the marker
+    # below is created ACTIVE and then CLOSED — so the partial unique
+    # index (``uq_chatrooms_system_kind_active``) NEVER FIRES here: no
+    # create can be refused by the index, and the re-materialization
+    # assertions that follow say NOTHING about it. The index's own
+    # behaviour is proven in
+    # ``tests/unit/repositories/test_room_system_room_index_guard.py``.
     r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
                          owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
     # close it

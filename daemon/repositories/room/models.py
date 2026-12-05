@@ -191,7 +191,9 @@ def is_global_system_room(room: Any) -> bool:
     """ONE definition of the global-system-room predicate (D1 / W4).
 
     THE predicate of this lane: the room is the ONE global system room
-    of its kind. It is used at EVERY site that must recognise the
+    of the HARDCODED kind — ``SYSTEM_ROOM_KIND_ARI`` ('ari_room'), the
+    one kind this lane defines — NOT "the room of whatever kind it
+    carries". It is used at EVERY site that must recognise the
     global room (the join carve-out, the two read branches, the
     decision gate, the notice target, the default-room resolver's
     consumer) — a second COPY of it would drift (the W4 finding: two

@@ -767,15 +767,36 @@ class InstanceManager:
                             "index": index_name,
                             "conflicting_active_system_kind_rows": 0,
                         }
-                    conflicting = int(
-                        conn.execute(
-                            text(
-                                "SELECT count(*) FROM chatrooms "
-                                "WHERE system_kind IS NOT NULL AND state = 'active'"
-                            )
-                        ).scalar()
-                        or 0
-                    )
+                    # ⚠️ THE COUNT MUST NEVER RAISE OUT OF THIS HANDLER.
+                    # This query runs INSIDE the failure path, so a fault
+                    # here (a missing table, a lost connection, or a
+                    # non-DBAPIError that the outer ``except DBAPIError``
+                    # would NOT catch) would escape the handler and
+                    # brick the very boot this helper exists to protect
+                    # (R-W3: the boot survives EVERY database fault).
+                    # The count is an OPERATOR SIGNAL, not a
+                    # precondition: the uniqueness conflict is ALREADY
+                    # established by the caught exception, so a faulted
+                    # count degrades to 0, is disclosed as its OWN
+                    # warning, and the run continues.
+                    conflicting = 0
+                    try:
+                        conflicting = int(
+                            conn.execute(
+                                text(
+                                    "SELECT count(*) FROM chatrooms "
+                                    "WHERE system_kind IS NOT NULL AND state = 'active'"
+                                )
+                            ).scalar()
+                            or 0
+                        )
+                    except Exception as count_exc:  # noqa: BLE001 — the boot must survive
+                        logger.warning(
+                            "system-room unique index conflict count failed: "
+                            "index=%s error_class=%s reconcile required",
+                            index_name,
+                            type(count_exc).__name__,
+                        )
                     if isinstance(exc, IntegrityError):
                         # CLASS 1 — the uniqueness conflict: the count of
                         # conflicting ACTIVE system_kind rows is the

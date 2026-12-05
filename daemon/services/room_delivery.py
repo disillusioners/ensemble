@@ -1286,7 +1286,7 @@ class RoomDeliveryService:
         self,
         room: dict[str, Any],
         member_instance_id: str,
-    ) -> str | None:
+    ) -> str:
         # SYSTEM-LEVEL COMMISSION #2 (leader ruling D4 / D-XR-16): the
         # target of the terminal-member notice.
         #
@@ -1304,6 +1304,22 @@ class RoomDeliveryService:
         # `owner_instance_id` conjunct, which would have matched a
         # LEGACY per-tree ari_room row too.
         #
+        # ⚠️ W6 (review follow-up) — THE BOUNDARY NORMALIZES ``None``.
+        # Every caller of this helper feeds the result straight into
+        # ``get_instance_status`` (or into ``_terminal_outcome`` →
+        # ``_route_proposal_to_parent`` → ``get_instance_status``), and
+        # ``session.get(Instance, None)`` raises the SQLAlchemy
+        # "fully NULL primary key identity" SAWarning and reads a
+        # NULL-keyed row. The resolver returns ``str | None``
+        # (``get_tree_root_id`` answers None for a missing Instance
+        # row) and a room payload's ``owner_instance_id`` may be absent
+        # ⇒ BOTH branches normalize with ``or ""`` — the SAME shape the
+        # re-route site already used (``room_delivery.py:741``). An
+        # empty string resolves to "no instance row" (a plain SELECT
+        # that matches nothing) ⇒ the parent-target matrix takes the
+        # same "the parent row is gone" posture it took for None, with
+        # no warning and no NULL-keyed read.
+        #
         # Normal rooms keep the owner target verbatim.
         if is_global_system_room(room):
             from daemon.repositories.instance.repository import (
@@ -1311,10 +1327,10 @@ class RoomDeliveryService:
             )
 
             repo = SQLModelInstanceRepository(engine=self._room._repo._engine)
-            return await asyncio.to_thread(
+            return (await asyncio.to_thread(
                 repo.get_tree_root_id, member_instance_id
-            )
-        return room.get("owner_instance_id")
+            )) or ""
+        return room.get("owner_instance_id") or ""
 
     async def _emit_delivery_event(
         self,

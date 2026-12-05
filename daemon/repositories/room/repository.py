@@ -962,7 +962,7 @@ class RoomRepository:
         (``active_only=False`` returns them).
 
         SYSTEM-LEVEL COMMISSION #2 (leader ruling D6 / D-XR-17): the
-        ROOM-state filter. A RETIRED (closed) legacy SYSTEM room must
+        ROOM-state filter. A RETIRED (closed) legacy room must
         never surface in a live view — the joined-room block, the
         rosters, the digests. The membership rows stay ACTIVE (the
         former members keep their 14-day readable history, Q-XR-5), so

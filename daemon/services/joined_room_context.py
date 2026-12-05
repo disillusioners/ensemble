@@ -429,10 +429,22 @@ async def _reconcile_legacy_per_tree_ari_rooms(
     process-local _SYSTEM_INDEX_CREATED flag is set, so the steady state
     costs no probe at all (revision 5, N2).
 
-    FAULT ISOLATION: each ROOM's step is isolated (a room-level failure
-    is disclosed and the loop continues — W5) and each MEMBER's step is
-    isolated (a member-level failure is disclosed and the loop
-    continues).
+    FAULT ISOLATION — THE TRUTH, PRECISELY (review follow-up): NOT
+    every room's step is isolated. The ISOLATED steps are the READS and
+    the per-MEMBER carry: the legacy member read (a room-level failure
+    is disclosed and the loop continues — W5), the duplicate member read
+    (same), the per-room carry read (same) and every per-member carry
+    step (a member-level failure is disclosed and the loop continues).
+    The THREE STEPS THAT ARE **NOT** ISOLATED PER ROOM are: the legacy
+    retire (``repo.retire_system_room`` — a fault there PROPAGATES and
+    aborts the run), the duplicate retire (same) and the BATCHED
+    agent-id read (``_instance_agent_ids_for_rooms`` — one fault for the
+    whole batch PROPAGATES). Those three abort the reconcile by design:
+    the retire is what frees the unique-index slot, and the agent-id
+    read is what decides WHO is carried — a partial answer would carry
+    the wrong set. The run stays RECOVERABLE: the enumeration covers
+    every state, the disclosure is persisted BEFORE the carry (D-XR-18)
+    and the next run re-enumerates and retries.
 
     DURABLE DISCLOSURE (D-XR-18): the dict is PERSISTED, not logged
     only; a later no-op run records no_op: true and LEAVES THE LAST

@@ -2066,6 +2066,52 @@ async def test_system_room_left_renamed_member_fails_closed(security_stack):
     assert _decision_rows(engine) == [], "the refusal changed state"
 
 
+async def test_left_child_target_active_root_can_decide_r_xr_45(security_stack):
+    """R-XR-45 (DISCLOSED residual) — a LEFT **child** target's still-ACTIVE
+    tree root **CAN** decide the proposal about that former member.
+
+    THE PROOF THIS COMPLEMENTS: the E2 proof
+    (``test_system_room_left_renamed_member_fails_closed``) covers only
+    the LEFT-**ROOT** case — there the authority IS the LEFT instance
+    itself ⇒ the CALLER-SIDE membership gate refuses it. That refusal
+    is a property of the FIXTURE, not of the resolver: the resolver
+    resolves the target's tree root WITHOUT re-checking the target's
+    membership state (``active_only=False`` — the plan's own G2.12).
+
+    THIS is the other half of the disclosed residual: the target is a
+    LEFT CHILD ⇒ its authority is its (still ACTIVE) tree root ⇒ that
+    root CAN decide. It is a BEHAVIOUR-PRESERVING pin: the residual is
+    DISCLOSED, not fixed (the leader's ruling: DISCLOSE — no behaviour
+    amendment is specified), so the pin must keep asserting what the
+    code does TODAY; a future change that CLOSES the residual would
+    show up here as a change of the pin (and would need its own ruling).
+
+    No cross-tree escalation: the decider is the target's OWN tree root
+    — the same authority the E3 proof pins for a non-LEFT child.
+    """
+    engine, repo, svc, global_rid, normal_rid = security_stack
+    manager = _tool_manager(engine, svc)
+    # the TARGET ('ari-child', the child of ARI_ROOT_A) LEFT the room; its
+    # tree root (ARI_ROOT_A) is still an ACTIVE member.
+    with Session(engine) as s:
+        row = s.get(ChatRoomMember, (global_rid, ARI_CHILD))
+        row.state = "left"
+        s.add(row)
+        s.commit()
+    assert repo.get_member(global_rid, ARI_CHILD)["state"] == "left"
+    assert repo.get_member(global_rid, ARI_ROOT_A)["state"] == "active"
+
+    seq = await _mint_proposal(svc, global_rid, "target")  # about ARI_CHILD
+    tools = _room_tools(manager, ARI_ROOT_A, "ari")
+    raw = await tools["room_task_decision"].ainvoke(
+        {"room_id": global_rid, "proposal_seq": seq, "decision": "approved"}
+    )
+    assert not raw.startswith("Error:"), raw
+    assert '"recorded": true' in raw, raw
+    decisions = _decision_rows(engine)
+    assert len(decisions) == 1, decisions
+
+
 async def test_system_room_non_root_child_target_fails_closed(security_stack):
     """E3 — the target member is a CHILD instance, not a tree root ⇒ the
     authority is the TARGET'S OWN TREE ROOT, never the child ⇒ the child

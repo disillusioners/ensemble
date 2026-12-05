@@ -1230,7 +1230,15 @@ def test_sqlite_branch_has_no_jsonb_token():
     assert "json_each" in sql
 
 
-def test_get_system_room_owner_conjunct_and_tiebreak(repo, tree):
+def test_get_system_room_owner_conjunct_refuses_foreign_owned_marker(repo, tree):
+    """The OWNER conjunct refuses the foreign-owned marker — and the
+    tie-break across TWO ACTIVE markers is UNREACHABLE (the database
+    refuses the second ACTIVE row of that kind).
+
+    The old name promised a tie-break leg that the DB-level invariant
+    makes unconstructible; this name states what the test actually
+    asserts.
+    """
     root = tree["root"]
     # A-7 re-pin (SYSTEM-LEVEL COMMISSION #2): the DB-level invariant
     # ``uq_chatrooms_system_kind_active`` admits AT MOST ONE ACTIVE row
