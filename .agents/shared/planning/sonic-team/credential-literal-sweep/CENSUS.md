@@ -287,5 +287,8 @@ to be stored in the tracked tree.
 - ACTION NOT TAKEN: ROTATION. Rotation changes a live credential value and in-flight worktrees
   depend on the current default — that is the Emperor's call, not this lane's.
 - The regression gate pins the digest and FAILS if any tracked file contains a password-position
-  candidate hashing to it, so the value cannot come back.
+  candidate hashing to it. That is TRUE for the NINE shapes the gate enumerates in `PINNED_NET_SHAPES`
+  (pinned by a control through the real `scan_tree()` path since v0.32.23) and is NOT a claim about every
+  conceivable shape — the gate's docstring states the known limit (a value containing `@`, `/` or `:` inside
+  a URI userinfo is truncated at the first such character).
 

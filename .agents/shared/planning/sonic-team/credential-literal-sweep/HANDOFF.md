@@ -205,7 +205,8 @@ REDACTED (value-only, in place, across all three files). Its SHA-256
 (`8f4de5d2f2a08aa23572e840ad42caa28ed7750f905cbbc63f8a5311d7acb063`) is pinned in the regression gate, so the
 secret itself never has to be stored in the tracked tree.
 
-**AND THE VALUE CANNOT COME BACK — now true for the shapes that matter, and no longer an overclaim.** The
+**AND THE VALUE CANNOT COME BACK — true for the NINE shapes the PINNED net enumerates in `PINNED_NET_SHAPES`
+(see the `pinned-net-dsn-coverage` handoff); it is NOT an unqualified claim.** The
 gate pins that digest and FAILS if any tracked file yields a password-position candidate hashing to it. The
 re-dispatch CLOSED A REAL BLIND SPOT here: the digest check had been harvesting candidates with a DIFFERENT,
 narrower extractor than the main detector, so the S1 dsn-tail and S2 user-pair shapes yielded NOTHING and a
@@ -214,6 +215,13 @@ positional rules as the detector and is a strict SUPERSET of the detector's posi
 occurrence where the detector reports the first), so it covers the credential-governed shapes AND S1 AND S2.
 Two new positive controls prove it: a pinned credential re-committed in the S1 shape and in the S2 shape
 each RED the digest check.
+**The follow-on commission `pinned-net-dsn-coverage` (v0.32.23) found the preceding paragraph STILL an overclaim
+and closed four more holes in the same net:** both admission layers blocked DSN-only files/lines, the scheme-less
+`user:VALUE@host` slot had no shape, and credential-governed values carried shape punctuation (`VALUE)`,
+`VALUE&mode=x`) into the hash. The gate now enumerates the nine shapes it is contracted to catch in
+`PINNED_NET_SHAPES` and pins them with a control through the real `scan_tree()` path; its docstring states the
+one known limit (a value containing `@`, `/` or `:` inside a URI userinfo is truncated at the first such
+character). The claim above is true for those nine and for nothing else.
 **ROTATION WAS NOT TAKEN** — rotation changes a live credential value and in-flight worktrees depend on the
 current default; that is the Emperor's call. It is escalated in the report.
 
@@ -253,7 +261,7 @@ gets its db name, while the fixture caller still raises the canonical message at
 collects `45,165` with the SAME single pre-existing error as the base (`tests/e2e/test_context_injection_hybrid.py`
 — a live HTTP call to `localhost:8079` at import, untouched by this sweep), and the +17 is this gate's own nodes.
 
-**THE REGRESSION GATE (requirement 5).** `tests/unit/test_credential_literal_scan.py` — **22 nodes** (17 + the
+**THE REGRESSION GATE (requirement 5).** `tests/unit/test_credential_literal_scan.py` — **22 nodes at this release; 23 from v0.32.23, when the follow-on commission added the nine-shape contract** (17 + the
 5 positive controls added by the re-dispatch: the digest extractor now harvests S1/S2, and the bare
 `TOKEN@host` guard implements its own documented colon rule), whole
 tracked tree, enumerated with `git ls-files` (NOT a filesystem walk, so an untracked scratch file cannot
@@ -384,7 +392,7 @@ Run on the MERGED tree (the tip), not on a module branch:
 cd <worktree> && timeout 900 env PYTHON_BIN=<canonical-venv>/bin/python \
   bash test/packs/credential_literal_scan_test.sh        # => RESULT: PASS, rc=0
 
-# 2. the gate as pytest (22 nodes: 13 positive/negative controls + census + pinned digest)
+# 2. the gate as pytest (22 nodes at this release; 23 from v0.32.23 — 13 positive/negative controls + census + pinned digest + the nine-shape contract)
 cd <worktree> && timeout 900 <canonical-venv>/bin/python -m pytest \
   tests/unit/test_credential_literal_scan.py -q -rs --override-ini="addopts=" -p no:cacheprovider
 
@@ -438,7 +446,7 @@ No command in this lane exceeded the 600 s default, so no raise was requested or
 |---|---|---|
 | F1 | `tests/unit/test_anomaly_report_tool_registration.py:1088` — a surviving committed password-position default on the canonical var, missed by the first census | **FIXED** — migrated to the canonical helper (the file now carries NO committed password-position default); the site was ADDED to the census's redaction set and the counts re-stated |
 | F2 | `scripts/run_tests_scrubbed.sh` inlined a third copy of the canonical message | **FIXED** — the runner sources `tests/helpers/pg_test_credentials.sh` and echoes `$PG_TEST_PASSWORD_MISSING_MESSAGE`; it still neither sets nor scrubs the var, and its leak gate is untouched |
-| F3 | the pinned-digest check used a narrower extractor than the main detector, so S1/S2 shapes harvested nothing | **FIXED** — the extractor now applies the same positional rules and is a strict superset of the detector's positions; the false "SAME positional extractor" docstrings were rewritten; TWO new positive controls prove the digest check REDs on the S1 and S2 shapes |
+| F3 | the pinned-digest check used a narrower extractor than the main detector, so S1/S2 shapes harvested nothing | **FIXED** — the extractor now applies the same positional rules and is a strict superset of the detector's positions; the false "SAME positional extractor" docstrings were rewritten; TWO new positive controls prove the digest check REDs on the S1 and S2 shapes. The follow-on `pinned-net-dsn-coverage` commission (v0.32.23) closed four MORE holes in this same net — DSN admission at both layers, the scheme-less userinfo shape, shape-punctuation variants — and pinned the nine-shape contract; see that handoff |
 | F4 | the bare `TOKEN@host` guard fired on any `@` tail while its docstring required "no scheme AND no colon separator" — a scheme-less `user:TOKEN@host` was a FALSE NEGATIVE | **FIXED** — the documented rule is implemented and pinned by a new positive control; the existing negatives (sqlite file path, genuine `DATABASE@host`, legitimate DB-name and role-name sites) still pass |
 | F5 | `tests/migration/test_jsonb_migration.py` swallowed the canonical RuntimeError, reporting a missing credential as "DB not reachable" | **FIXED** — the credential is probed first and a missing one is reported BY NAME (carrying the canonical message) at skip time, while a genuinely unreachable database still skips with the reachability reason; the file's docstring now matches |
 | F6 | the two v0.32.17 files carried a forked inline lookup and a SECOND unset-`PG_TEST_PASSWORD` message variant | **FIXED** — both now import the canonical helper; the variant is gone from the code tree and the tree carries exactly ONE distinct message (the historical `.md` records that quote the old wording remain — they quote a MESSAGE, not a credential, and carry no literal) |
