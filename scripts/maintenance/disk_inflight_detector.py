@@ -309,6 +309,63 @@ sample exists AND is fresh (age < ``--max-sample-age-s``, default 2h); else
                      Phase-2 skill lane; the Phase-2 skill FILES are a separate
                      commission (do not write them from the detector lane).
 
+VELOCITY TRIGGER (the burst the level trigger cannot see)
+-------------------------------------------------------
+On 2026-12-05 the filesystem holding the project home fell from 71.15 GiB free
+to 52.57 GiB free inside 34 minutes, peaking at 13.9 GiB/h — and the driver
+ENDED before 90% was reached.  The LEVEL trigger never fired, and it CANNOT:
+a level trigger is structurally blind to a burst that starts AND finishes
+between two samples.  So the detector grew a SECOND trigger, on the VELOCITY
+of the free bytes.
+
+THE RULES (the math lives in ``scripts/maintenance/disk_velocity.py`` — PURE
+functions, no I/O; this file is the wiring):
+
+* FREE-BYTES SAMPLING: every sample carries the filesystem's FREE BYTES
+  (bytes, never a percentage) with the sample's OWN timestamp.  ONE sampler:
+  ``disk_usage_pct`` returns a float that ALSO carries the byte counts of the
+  SAME ``statvfs`` call, so the percentage and the free bytes can never
+  disagree and the tree is never counted twice.
+* A RATE IS A BAND, NEVER A POINT: the same event reads as 7.63 GiB/h in one
+  window and 1.26 GiB/h net in another (df sawtooths; one 209-second window
+  moved -143 KB net).  Every rate is reported as ``low..high`` WITH the
+  window and the sample count stated alongside.
+* A RATE FROM ONE INTERVAL IS FORBIDDEN: the window must hold at least
+  ``VELOCITY_MIN_SAMPLES`` (4) samples, and the peak leg must span at least
+  2 adjacent intervals.  Below the floor the rate is ``None`` — unknown,
+  never a guess.
+* THE ACTION SELECTS ON BYTES: the threshold is derived in bytes (the
+  percentage is the ceiling, never the selector).
+* THE TRIGGER THRESHOLD IS DERIVED, NOT INVENTED: the reference peak is the
+  measured 13.9 GiB/h of the 2026-12-05 event, and the stated headroom is
+  half of it, so the trigger fires at 6.95 GiB/h of SUSTAINED depletion (or
+  at a projection that reaches 90% within 6 h, or at 6.95 GiB of
+  event-attributed consumption).  A trigger pinned AT the reference peak
+  would have missed the very event it was derived from; the headroom is
+  what makes the reference peak a TRIGGER and not a memorial.
+* The VELOCITY trigger is a SECOND, ADDITIVE trigger: it ORs into
+  ``action_needed`` (still with the ``in_flight == []`` conjunct, so two
+  destructive passes can never overlap).  It does NOT touch ``relay_needed``:
+  the relay stays the human-facing level gate at >= 95%, and the velocity
+  trigger exists precisely so the ACTION happens WITHOUT waiting for a human.
+
+EVENT-DRIVEN TRIGGER INPUTS: the detector CONSUMES an event-input file
+(``--events-file``; default ``$XDG_STATE_HOME/ensemble/disk-events.json``)
+carrying the four inputs the system knows about — a lane cut a new stage
+tree, a run completed leaving residue, a test leaking faster than the
+recency floor, and a stage tree superseded by a successful promote.  Each
+event contributes DETERMINISTICALLY to the trigger (a byte floor, a rate
+floor, or a reclamation).  This is an INPUT SURFACE, not a new dispatcher.
+An unknown event kind is EXCLUDED, never coerced.
+
+POLLING CADENCE CONTRACT: the detector runs on the house's hourly disk
+threshold schedule.  That cadence is a MEASUREMENT cadence, not a watch: the
+periodic check exists ONLY to IMPROVE THE SYSTEM, it is NOT the mechanism.
+The mechanism is the system's own detector, which drives the action itself.
+Nothing here may become another manual periodic-check pattern, and the skill
+must not depend on a HUMAN WATCH: no human is required to notice anything
+and no human is required to run the check.
+
 REPORTING-ONLY FIELD (``recent_reclaim_lanes``)
 ----------------------------------------------
 ``recent_reclaim_lanes`` lists the cleanup lanes (kind ``reclaim`` or
@@ -396,6 +453,7 @@ python3 with psycopg installed.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -1682,8 +1740,47 @@ def detect(
 # Disk usage + state file
 # ─────────────────────────────────────────────────────────────────────────────
 
+class DiskUsagePct(float):
+    """The Use% of a filesystem, carrying the FREE BYTES of the SAME sample.
+
+    It IS a float — every existing comparison, ``min()`` and JSON encoding
+    behaves exactly as before — but it also carries the byte counts the ONE
+    ``statvfs`` call produced.  The free bytes MUST come from the same
+    sample as the percentage: a second sampler would count the same tree
+    twice and could disagree with the first by the bytes written between the
+    two calls.
+    """
+
+    free_bytes: int
+    used_bytes: int
+    total_bytes: int
+    avail_bytes: int
+
+    def __new__(
+        cls,
+        pct: float,
+        *,
+        free_bytes: int,
+        used_bytes: int,
+        total_bytes: int,
+        avail_bytes: int,
+    ) -> "DiskUsagePct":
+        obj = super().__new__(cls, pct)
+        obj.free_bytes = int(free_bytes)
+        obj.used_bytes = int(used_bytes)
+        obj.total_bytes = int(total_bytes)
+        obj.avail_bytes = int(avail_bytes)
+        return obj
+
+
 def disk_usage_pct(path: str) -> float:
-    """Use% of the filesystem holding ``path`` (df semantics, statvfs)."""
+    """Use% of the filesystem holding ``path`` (df semantics, statvfs).
+
+    ONE sampler: the returned float ALSO carries the free bytes, the used
+    bytes and the total bytes of the SAME ``statvfs`` call (see
+    :class:`DiskUsagePct`).  The percentage is a CEILING; the action selects
+    on BYTES.
+    """
     stat = os.statvfs(path)
     total = stat.f_blocks * stat.f_frsize
     used = (stat.f_blocks - stat.f_bfree) * stat.f_frsize
@@ -1691,7 +1788,14 @@ def disk_usage_pct(path: str) -> float:
     denominator = used + avail
     if denominator <= 0:
         raise OSError(f"statvfs on {path!r} reported an empty filesystem")
-    return round(100.0 * used / denominator, 1)
+    pct = round(100.0 * used / denominator, 1)
+    return DiskUsagePct(
+        pct,
+        free_bytes=avail,
+        used_bytes=used,
+        total_bytes=total,
+        avail_bytes=avail,
+    )
 
 
 def default_state_file() -> str:
@@ -1779,6 +1883,255 @@ def sustained_pct(
     if age_s < 0 or age_s >= max_sample_age_s:
         return None
     return round(min(prev_pct, current_pct), 1)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The VELOCITY half: the sibling module, the free-bytes history, the events
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: The contract version this detector speaks.  A sibling module carrying a
+#: different version is REFUSED: a stale installed copy must never be mixed
+#: silently with a newer detector.
+VELOCITY_CONTRACT_VERSION = "disk-velocity/v1"
+
+#: The cadence contract, stated HERE as well as in the velocity module.  The
+#: velocity module is PURE and must not import the detector, so the sentence
+#: lives in both files — and a unit test pins the two copies EQUAL (two
+#: copies that drift are a contract that lies).
+CADENCE_CONTRACT = (
+    "the periodic check IMPROVES the system; it is NOT the mechanism — the "
+    "system's own detector drives the action. The cadence is a MEASUREMENT "
+    "cadence, not a human watch: no human is required to notice anything and "
+    "no human is required to run the check."
+)
+
+#: The free-bytes HISTORY the state file keeps.  The window matches the
+#: analysis window (the state file must not keep evidence the analysis
+#: would refuse) and the cap bounds the file's size.
+VELOCITY_HISTORY_WINDOW_S = 6 * 3600
+VELOCITY_HISTORY_MAX_ROWS = 32
+
+
+def state_history(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """The free-bytes sample HISTORY carried by the state file.
+
+    A state file written before the velocity lane existed carries no
+    free-bytes history: the runway then starts from zero and the rate stays
+    UNKNOWN until the samples accumulate.  It is never back-filled from
+    anywhere else — an invented sample would be invented evidence.
+    """
+    rows = state.get("samples")
+    if isinstance(rows, list):
+        return [row for row in rows if isinstance(row, dict)]
+    if state.get("free_bytes") is not None:
+        return [{
+            "sampled_at": state.get("sampled_at"),
+            "disk_pct": state.get("disk_pct"),
+            "free_bytes": state.get("free_bytes"),
+        }]
+    return []
+
+
+def velocity_history_rows(
+    previous_rows: list[dict[str, Any]],
+    *,
+    sampled_at: str,
+    disk_pct: float,
+    free_bytes: int | None,
+    window_s: int = VELOCITY_HISTORY_WINDOW_S,
+    max_rows: int = VELOCITY_HISTORY_MAX_ROWS,
+) -> list[dict[str, Any]]:
+    """The free-bytes history to persist: the previous rows (PRUNED) plus
+    the CURRENT sample.
+
+    Pruning is by the sample's OWN timestamp: a row older than the window
+    is evidence the analysis would refuse, so keeping it would grow the
+    state file with rows nobody may quote.
+    """
+    rows: list[tuple[datetime, dict[str, Any]]] = []
+    for row in previous_rows or ():
+        if not isinstance(row, dict):
+            continue
+        stamp = _parse_iso(row.get("sampled_at"))
+        if stamp is None:
+            continue
+        rows.append((stamp, dict(row)))
+    current: dict[str, Any] = {"sampled_at": sampled_at, "disk_pct": disk_pct}
+    if free_bytes is not None:
+        current["free_bytes"] = int(free_bytes)
+    rows.append((_parse_iso(sampled_at) or datetime.now(timezone.utc), current))
+    rows.sort(key=lambda item: item[0])
+    newest = rows[-1][0]
+    pruned: list[dict[str, Any]] = []
+    for stamp, row in rows:
+        if (newest - stamp).total_seconds() > window_s:
+            continue
+        pruned.append({
+            key: row[key]
+            for key in ("sampled_at", "disk_pct", "free_bytes")
+            if key in row
+        })
+    return pruned[-max_rows:]
+
+
+def default_events_file(state_path: str) -> str:
+    """The event-input file: BESIDE the state file.
+
+    The state file lives at ``$XDG_STATE_HOME/ensemble/disk-inflight-state.json``,
+    so the event file is ``$XDG_STATE_HOME/ensemble/disk-events.json`` — the
+    same directory.  Deriving it from the state path (instead of reading the
+    environment a second time) keeps ONE place that knows where the detector
+    keeps its evidence.
+    """
+    directory = os.path.dirname(os.path.abspath(state_path)) or "."
+    return os.path.join(directory, "disk-events.json")
+
+
+def read_event_records(path: str | None, *, state_path: str) -> tuple[list[Any], list[str]]:
+    """Read the event-input file.  Returns ``(records, warnings)``.
+
+    An ABSENT file is the NORMAL case (no events) — never a warning.  A
+    CORRUPT file is a LOUD warning: the evidence we would have used is
+    unreadable, and swallowing that would hide an event input.
+    """
+    target = path if path else default_events_file(state_path)
+    try:
+        with open(target, "r", encoding="utf-8") as handle:
+            body = json.load(handle)
+    except FileNotFoundError:
+        return [], []
+    except (OSError, ValueError) as exc:
+        return [], [
+            f"event file {target!r} is CORRUPT ({type(exc).__name__}) — the event "
+            "inputs are IGNORED (the evidence we would have used is unreadable)"
+        ]
+    if isinstance(body, dict):
+        rows = body.get("events")
+    elif isinstance(body, list):
+        rows = body
+    else:
+        rows = None
+    if not isinstance(rows, list):
+        return [], [
+            f"event file {target!r} does not carry an event list — the event inputs are IGNORED"
+        ]
+    return list(rows), []
+
+
+def _velocity_candidate_paths(override: str | None = None) -> list[tuple[str, str]]:
+    """``(source-label, path)`` candidates for the sibling velocity module.
+
+    The production envelope (``run_disk_inflight_detector.sh``) extracts the
+    detector from a pinned commit and runs it ALONE, so the sibling is not
+    beside it.  The resolver therefore searches, in order: an explicit
+    ``--velocity-module`` override, the tree the detector itself lives in,
+    and the INSTALLED tree (where the sibling ships next to the detector).
+    The source that was used is REPORTED in the output, so a skew between a
+    pinned detector and an installed sibling is VISIBLE rather than silent.
+
+    No environment variable is read here on purpose: the script's env reads
+    are budgeted (the script must never go fishing through the environment),
+    and an explicit flag is auditable where an env var is not.
+    """
+    candidates: list[tuple[str, str]] = []
+    if override:
+        candidates.append(("cli:--velocity-module", override))
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+    except NameError:  # pragma: no cover - __file__ is always set in practice
+        here = ""
+    if here:
+        candidates.append(("sibling", os.path.join(here, "disk_velocity.py")))
+    candidates.append((
+        "installed",
+        "/home/nea/agents-ensemble/current/scripts/maintenance/disk_velocity.py",
+    ))
+    return candidates
+
+
+def load_velocity_module(override: str | None = None) -> tuple[Any | None, str, list[str]]:
+    """Load the sibling velocity module.  Returns ``(module, source, warnings)``.
+
+    A sibling that will not load, or that carries a different contract
+    version, is REFUSED with a warning — the level trigger is then
+    UNAFFECTED and the velocity block says so out loud.  A missing sibling
+    must never crash the detector: the level trigger is the older, live
+    behaviour and it keeps working.
+    """
+    warnings: list[str] = []
+    for label, path in _velocity_candidate_paths(override):
+        if not os.path.isfile(path):
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("disk_velocity_runtime", path)
+            if spec is None or spec.loader is None:
+                continue
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module
+            spec.loader.exec_module(module)
+        except Exception as exc:  # noqa: BLE001 - a sibling that will not load is a warning, not a crash
+            warnings.append(
+                f"velocity module at {path!r} failed to load: {type(exc).__name__}"
+            )
+            continue
+        version = getattr(module, "VELOCITY_CONTRACT_VERSION", None)
+        if version != VELOCITY_CONTRACT_VERSION:
+            warnings.append(
+                f"velocity module at {path!r} carries contract {version!r}, expected "
+                f"{VELOCITY_CONTRACT_VERSION!r} -> REFUSED"
+            )
+            continue
+        return module, f"{label}:{path}", warnings
+    warnings.append(
+        "the velocity module (disk_velocity.py) could not be located — the VELOCITY "
+        "trigger did not run (the level trigger is unaffected)"
+    )
+    return None, "", warnings
+
+
+def velocity_unavailable_payload(reason: str) -> dict[str, Any]:
+    """The velocity block when the sibling module could not be loaded.
+
+    The shape is the SAME as a measured verdict (a consumer never has to
+    special-case a missing key) and it says plainly that the velocity
+    trigger did NOT run: silence would read as "no burst".
+    """
+    return {
+        "status": "module_unavailable",
+        "band": None,
+        "projection": None,
+        "trigger": {
+            "fired": False,
+            "reasons": [],
+            "trigger_rate_bytes_per_hour": None,
+            "trigger_rate_gib_per_hour": None,
+            "trigger_bytes": None,
+            "horizon_s": None,
+            "threshold_pct": None,
+        },
+        "events": {
+            "count": 0,
+            "applied_count": 0,
+            "superseded_count": 0,
+            "consumed_bytes": 0,
+            "reclaimed_bytes": 0,
+            "net_bytes": 0,
+            "rate_bytes_per_hour": 0.0,
+            "rate_gib_per_hour": 0.0,
+            "applied": [],
+            "superseded": [],
+        },
+        "window_s": None,
+        "window_hours": None,
+        "min_samples_required": None,
+        "min_sustained_intervals": None,
+        "sample_count": 0,
+        "sampling_cadence_s": None,
+        "sampling_interval_hours": None,
+        "cadence_contract": CADENCE_CONTRACT,
+        "human_watch_required": False,
+        "notes": [reason],
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2504,6 +2857,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="path whose filesystem usage is measured (default: %(default)s)")
     parser.add_argument("--state-file", default=None,
                         help="sample state file (default: $XDG_STATE_HOME/ensemble/...)")
+    parser.add_argument("--events-file", default=None, metavar="PATH",
+                        help=("event-input file (JSON) the VELOCITY trigger consumes: the "
+                              "stage-tree cut, the run residue, the test leak, the "
+                              "superseded tree (default: $XDG_STATE_HOME/ensemble/"
+                              "disk-events.json; an absent file means NO events)"))
+    parser.add_argument("--velocity-module", default=None, metavar="PATH",
+                        help=("explicit path to the sibling velocity module "
+                              "(disk_velocity.py); by default it is looked up beside "
+                              "the detector and in the installed tree"))
     parser.add_argument("--no-state-write", action="store_true",
                         help="dry run: do not persist the sample")
     parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD_PCT,
@@ -2615,12 +2977,18 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     warnings: list[str] = []
 
     try:
-        pct = disk_usage_pct(args.path)
+        usage = disk_usage_pct(args.path)
     except OSError as exc:
         emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
               "error": f"statvfs failed on {args.path!r}: {type(exc).__name__}",
               "db_target": target.name or None, "warnings": warnings})
         return EXIT_FAILURE
+    # ONE sampler: the percentage and the free bytes come from the SAME
+    # statvfs call, so they cannot disagree and the tree is never counted
+    # twice.  A patched sampler that carries no bytes yields ``None``.
+    pct = float(usage)
+    free_bytes = getattr(usage, "free_bytes", None)
+    used_bytes = getattr(usage, "used_bytes", None)
 
     if args.transport == "psycopg":
         factory = adapter_factory or (lambda dsn: PostgresAdapter(dsn))
@@ -2722,7 +3090,70 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
             "read (treated as NO evidence; the two-sample rule restarts)"
         )
     sustained = sustained_pct(previous_state, pct, now=now, max_sample_age_s=args.max_sample_age_s)
-    action_needed = bool(sustained is not None and sustained >= args.threshold and not in_flight)
+
+    # ── the VELOCITY half (the burst the LEVEL trigger cannot see) ─────────
+    # The math lives in the sibling module (PURE functions); this is the
+    # wiring.  A sibling that cannot be loaded leaves the LEVEL trigger
+    # untouched and says so out loud — silence would read as "no burst".
+    velocity_module, velocity_source, velocity_warnings = load_velocity_module(
+        getattr(args, "velocity_module", None)
+    )
+    warnings.extend(velocity_warnings)
+    velocity_payload: dict[str, Any]
+    velocity_action = False
+    if velocity_module is None:
+        velocity_payload = velocity_unavailable_payload(
+            "the velocity module could not be loaded — the VELOCITY trigger did not run"
+        )
+    else:
+        history = state_history(previous_state)
+        # The CURRENT sample is part of the band: the window must end at the
+        # newest evidence, not one sample before it.  A sampler that carries
+        # no free bytes contributes no sample (it is not evidence).
+        current_row: dict[str, Any] = {"sampled_at": _iso(now), "disk_pct": pct}
+        if free_bytes is not None:
+            current_row["free_bytes"] = int(free_bytes)
+        event_records, event_warnings = read_event_records(
+            args.events_file, state_path=state_path
+        )
+        warnings.extend(event_warnings)
+        parsed_events, parse_warnings = velocity_module.parse_events(event_records)
+        warnings.extend(parse_warnings)
+        # THE EVENT LINE: the newest PERSISTED sample (the previous run's
+        # measurement).  An event reported after it has not been counted by
+        # an earlier run; an event at or before it HAS been, and counting it
+        # again would make the trigger fire on the same report for ever.
+        persisted = velocity_module.parse_samples(history)
+        event_boundary = persisted[-1].sampled_at if persisted else None
+        try:
+            verdict = velocity_module.evaluate_velocity(
+                samples=velocity_module.parse_samples(history + [current_row]),
+                events=parsed_events,
+                event_boundary=event_boundary,
+                now=now,
+                used_bytes=used_bytes,
+                free_bytes=free_bytes,
+                threshold_pct=args.threshold,
+            )
+        except Exception as exc:  # noqa: BLE001 - a broken sibling must not take the level trigger down
+            warnings.append(f"the velocity evaluation FAILED ({type(exc).__name__}) — the trigger did not run")
+            velocity_payload = velocity_unavailable_payload(
+                f"the velocity evaluation failed ({type(exc).__name__}) — the VELOCITY trigger did not run"
+            )
+        else:
+            velocity_payload = verdict.as_dict()
+            velocity_payload["module_source"] = velocity_source
+            velocity_action = bool(verdict.trigger_fired)
+
+    # THE VELOCITY TRIGGER IS A SECOND, ADDITIVE TRIGGER.  It ORs into
+    # ``action_needed``; the ``in_flight == []`` conjunct is KEPT, so a
+    # velocity burst can never start a second destructive pass beside a live
+    # one.  ``relay_needed`` is NOT touched: the relay stays the human-facing
+    # LEVEL gate at >= 95%, and the velocity trigger exists precisely so the
+    # ACTION happens without waiting for a human.
+    action_needed = bool(
+        (sustained is not None and sustained >= args.threshold) or velocity_action
+    ) and not in_flight
     relay_needed = bool(sustained is not None and sustained >= args.relay_threshold and not in_flight)
     # LEADER RULING (2026-12-01, recorded) — THIS LINE keeps the
     # ``not in_flight`` conjunct: ``relay_needed`` is conservative and matches
@@ -2736,6 +3167,8 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     # rule consumes exactly this verdict.
     if in_flight:
         suppression_reason = "cleanup_in_flight"
+    elif velocity_action:
+        suppression_reason = "velocity_trigger"
     elif sustained is None:
         suppression_reason = "no_sustained_sample"
     elif sustained < args.threshold:
@@ -2748,6 +3181,16 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
             write_state(state_path, {
                 "sampled_at": _iso(now),
                 "disk_pct": pct,
+                # THE FREE BYTES of the SAME sample (one sampler).  The
+                # history is what the VELOCITY band rests on; the two-sample
+                # rule above keeps reading the top-level keys.
+                "free_bytes": free_bytes,
+                "samples": velocity_history_rows(
+                    state_history(previous_state),
+                    sampled_at=_iso(now),
+                    disk_pct=pct,
+                    free_bytes=free_bytes,
+                ),
                 "db_target": target.name,
                 "in_flight": in_flight,
             })
@@ -2758,6 +3201,8 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     warnings_dropped = len(warnings) - len(warnings_out)
     payload: dict[str, Any] = {
         "disk_pct": pct,
+        # THE FREE BYTES of the same sample (bytes, not a percentage).
+        "free_bytes": free_bytes,
         "transport": transport,
         "token_coverage": token_coverage,
         "legacy_boundary_seam": seam,
@@ -2786,6 +3231,10 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
             }
             for d in detections if d.live
         ],
+        # THE VELOCITY TRIGGER: the band, the projection, the trigger, and the
+        # EVIDENCE they rest on (the window and the sample count).  A rate
+        # without its window and its sample count is not a claim.
+        "velocity": velocity_payload,
     }
     if recent is not None:
         # REPORTING ONLY — the cleanup lanes CREATED in the last 24 h.  It is
