@@ -786,13 +786,15 @@ def fleet_db():
     under test, not weakening an assertion.
     """
     tmpdir = tempfile.mkdtemp(prefix="shakedown-fleet-")
-    engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
-    SQLModel.metadata.create_all(engine)
-    create_checkpoints_table(engine)
+    engine = None
     try:
+        engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
+        SQLModel.metadata.create_all(engine)
+        create_checkpoints_table(engine)
         yield engine
     finally:
-        engine.dispose()
+        if engine is not None:
+            engine.dispose()
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
