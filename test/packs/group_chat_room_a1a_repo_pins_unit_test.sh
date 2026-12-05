@@ -55,7 +55,7 @@
 set -u
 
 PACK_NAME="group_chat_room_a1a_repo_pins_unit_test"
-EXPECTED_NODES=119
+EXPECTED_NODES=122
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 
