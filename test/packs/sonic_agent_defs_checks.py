@@ -341,22 +341,18 @@ SONIC_BASELINE_PATHS = tuple(
     for artifact in SONIC_ARTIFACTS
 )  # 20 rows
 
-# ---- FROZEN [sonic-llm-pins-v4] (combined spec §1/§2.2 + D-B + the
-# 2026-12-05 model-pin re-pin: the TESTER joins the judgment class at
-# "agentic" — its "coding" pin resolved onto the opencode-backed
-# "coding-free" row of the coding group (2026-12-03 training-gate
-# incident); leader/developer/reviewer stay "agentic"; the CODER stays
-# "coding" — re-pinning the coder is NOT authorized by that commission,
-# the fleet guard covers it) ----
+# ---- FROZEN [sonic-llm-pins-v3] (combined spec §1/§2.2 + D-B: developer
+# joins the judgment class at "agentic"; coder/tester stay "coding";
+# leader/reviewer stay "agentic") ----
 EXPECTED_LLM_MODEL = {
     "sonic-leader": "agentic",
     "sonic-developer": "agentic",
     "sonic-coder": "coding",
     "sonic-reviewer": "agentic",
-    "sonic-tester": "agentic",
+    "sonic-tester": "coding",
 }
 EXPECTED_MODELS_IN_DEFAULT_SET = ("agentic", "coding")
-# ---- END FROZEN [sonic-llm-pins-v4] ----
+# ---- END FROZEN [sonic-llm-pins-v3] ----
 
 # This lane's base — the A9 steady-team fence is judged relative to it.
 AGENTS_FENCE_BASE = "3f45cd6dd"
@@ -672,16 +668,7 @@ def a3_allow_deny(fx: Fixture) -> None:
 
 
 def a4_llm_model(fx: Fixture) -> None:
-    """A4: per-agent llm_model pin map (FROZEN [sonic-llm-pins-v4]:
-    leader/developer/reviewer/tester = "agentic", coder = "coding"); BOTH pin
-    values in the in-tree set.
-
-    v4 (2026-12-05): the tester moved OFF the "coding" alias onto "agentic"
-    (its "coding" pin resolved onto the opencode-backed "coding-free" row of
-    the coding group — the 2026-12-03 training-gate incident).  The coder
-    STAYS on "coding" (re-pinning it is not authorized by that commission),
-    so BOTH aliases remain in the default set.
-    """
+    """A4: per-agent llm_model pin map; BOTH pin values in the in-tree set."""
     for agent in SONIC_AGENTS:
         meta = json.loads(fx.metas[agent])
         model = meta.get("llm_model")
@@ -998,7 +985,7 @@ ASSERTIONS = (
     ("A1", a1_meta_parse, "meta.json parse + id==dirname x5"),
     ("A2", a2_team_members, "team_members exact sets (leader=4 sonic + giter + devops + maintenancer; developer=[coder, giter])"),
     ("A3", a3_allow_deny, "frozen allow/deny arrays + effective spawn sets"),
-    ("A4", a4_llm_model, "llm_model pin map [sonic-llm-pins-v4: leader/developer/reviewer/tester=agentic, coder=coding] + both in default set"),
+    ("A4", a4_llm_model, "llm_model pin map + both in default set"),
     ("A5", a5_recursion, "multiplier 7 on coder + developer; absent on leader/reviewer/tester"),
     ("A6", a6_integration_surfaces, "HANDOFF-v2 headers in developer workflow + shared-planning HANDOFF_PATH three-way + coder module-report template"),
     ("A8", a8_ari_pins, "Ari plane==1 + seal + baseline 217/20"),
@@ -1165,8 +1152,8 @@ def build_good_fixture() -> Fixture:
             "team_members": [],
         },
         "sonic-tester": {
-            "id": "sonic-tester", "name": "Sonic Tester", "version": "1.1.1",
-            "llm_model": "agentic", "innate_skills": [], "skill_injection": False,
+            "id": "sonic-tester", "name": "Sonic Tester", "version": "1.1.0",
+            "llm_model": "coding", "innate_skills": [], "skill_injection": False,
             "tools": {"allow": list(FROZEN_TOOLS["sonic-tester"]["allow"]),
                       "deny": list(FROZEN_TOOLS["sonic-tester"]["deny"])},
             "team_members": [],
@@ -1388,10 +1375,6 @@ def _mutation_legs():
         _mutate_meta(fixture, "sonic-reviewer",
                      lambda m: m.__setitem__("llm_model", "coding"))
 
-    def a4_tester_model_coding(fixture):
-        _mutate_meta(fixture, "sonic-tester",
-                     lambda m: m.__setitem__("llm_model", "coding"))
-
     def a5_coder_drop_multiplier(fixture):
         _mutate_meta(fixture, "sonic-coder",
                      lambda m: m.pop("recursion_limit_multiplier"))
@@ -1567,7 +1550,6 @@ def _mutation_legs():
         ("A4-developer-model-coding", a4_developer_model_coding),
         ("A4-coder-model-agentic", a4_coder_model_agentic),
         ("A4-reviewer-model-coding", a4_reviewer_model_coding),
-        ("A4-tester-model-coding", a4_tester_model_coding),
         ("A5-coder-drop-multiplier", a5_coder_drop_multiplier),
         ("A5-developer-drop-multiplier", a5_developer_drop_multiplier),
         ("A5-leader-add-multiplier", a5_leader_add_multiplier),
