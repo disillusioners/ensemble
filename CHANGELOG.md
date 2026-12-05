@@ -5,6 +5,32 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.23] — 2026-12-05
+
+### Security — the PINNED-digest net now catches the live credential in DSN shapes (lane `sonic/pinned-net-dsn-coverage`)
+
+- **The gate's second net had a DSN blind spot.** The pinned-digest check — the only net that can catch the
+  LIVE credential, because it is value-anchored rather than token-scoped — harvested nothing from a DSN unless
+  the line also happened to carry a credential word: both of its admission pre-filters (file-level and
+  line-level) keyed on a credential keyword or a known-user/slash signature, so a DSN-only file was never
+  scanned and a DSN-only line was skipped even inside an admitted file; and the scheme-less `user:VALUE@host`
+  slot had no shape at all. Two further holes surfaced during replication: credential-governed values carried
+  their SHAPE punctuation into the hash (`password=VALUE)` → `VALUE)`; `?password=VALUE&mode=x` →
+  `VALUE&mode=x`). Measured on the base with a synthetic value and an injected digest: **4 of 9 shapes caught**.
+- **Fixed, and the gate now PINS its contract.** Admission is by SHAPE at both layers (a DSN-userinfo slot is a
+  credential position by construction — still a credential-position admission, not "scan everything"); the
+  scheme-less userinfo shape exists; credential-governed values are also hashed with URL separators cut and edge
+  punctuation trimmed (the raw value is never dropped — superset-safe, and a false positive is impossible by
+  construction because only a sha256 EQUAL to a pin REDs). The gate enumerates the NINE shapes it is contracted
+  to catch in `PINNED_NET_SHAPES`, and a new control fails if any one of them stops being harvested through the
+  REAL `scan_tree()` path, with a negative half proving the widened admission invents nothing. The gate is
+  22 → **23 nodes**; the registered pack row is re-registered. The MAIN (token) net is byte-identical: 41 of
+  its symbols AST-compared unchanged, tree census unchanged (0 password-position hits / 1,839 occurrences).
+  Known limit, stated in the gate: a value containing `@`, `/` or `:` inside a URI userinfo is truncated at the
+  first such character.
+- **Docs made true rather than weaker.** The previous handoff's "the value cannot come back" is now scoped to
+  the enumerated nine (both the sweep HANDOFF and CENSUS corrected); the new handoff states the list the gate pins.
+
 ## [v0.32.22] — 2026-12-05
 
 ### Security — the credential-literal sweep, re-dispatch #1: the gate is now stricter than the census that seeded it (lane `sonic/credential-literal-sweep`)
