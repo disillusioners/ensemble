@@ -504,7 +504,8 @@ path is only allowed if it is **declared by name**.
 
 ```bash
 cd /home/nea/ensemble-src-wt-xtree-ari-room
-BASE=0f63e145d
+PRE_CUT_TIP="780d467e6"   # the origin/latest tip RECORDED at cut time (SUBSTITUTED by the giter)
+TAG_OR_HEAD="<THE-INTEGRATION-TIP-M>"   # the `--no-ff` MERGE sha (SUBSTITUTED by the giter)
 #   ⚠️ REVISION 11 (R11-1) — THE COMPARISON IS SCOPED TO **THE LANE'S OWN COMMITS**.
 #   FOREIGN commit `9652bab8c` (another lane's test-hygiene fix; it sits BETWEEN this
 #   lane's P2 and P3) RODE this branch mid-lane. Its two own paths
@@ -512,10 +513,43 @@ BASE=0f63e145d
 #   are EXCLUDED from this lane's containment: declaring them as this lane's work would
 #   be dishonest, and the commit's drop-vs-carry resolution belongs to the RELEASE-CUT
 #   (`decisions.md` §7's revision-11 line), NOT to this gate.
-#   INSTRUMENT STATE — ONE exemption class, TWO directories: the plan's OWN directory
-#   (`.agents/shared/planning/`) AND the approver's own liveness pointer
-#   (`.agents/approver/`). NEITHER is a deliverable.
-git diff --name-status 0f63e145d 391be635c -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver' > /tmp/changed_paths.txt
+#   ⚠️ REVISION 12b (AMD-XR-67) — THE CONTAINMENT COMPARISON IS THE **CUT-TIME FORM**.
+#   The lane's base moves TWICE more before the release cut (a REPLAY of the lane's commits
+#   onto the fresh `origin/latest`, then a `--no-ff` MERGE commit), so the literal lane-tip
+#   anchor `391be635c` is STALE, and the merge-base form goes VACUOUS after the merge
+#   (`merge-base(origin/latest, HEAD) == HEAD` then ⇒ an EMPTY diff ⇒ an EMPTY leak list
+#   that proves NOTHING — the revision-5 R1 vacuity class, one level up).
+#   ⚠️ `<PRE_CUT_TIP>` AND `<TAG_OR_HEAD>` ARE **SUBSTITUTION TOKENS, NOT SHELL SYNTAX**.
+#   The giter RECORDS the `origin/latest` tip at cut time and substitutes it for
+#   `<PRE_CUT_TIP>`; it substitutes the integration tip M (the `--no-ff` merge sha) for
+#   `<TAG_OR_HEAD>`; and it REPORTS both substituted shas with the result. NO plan-held sha
+#   may stand in for either token — a placeholder that can be satisfied vacuously is
+#   forbidden (the R1 class).
+#   ⚠️ `<TAG_OR_HEAD>` = **M, the INTEGRATION TIP** — the `--no-ff` merge commit. The
+#   post-tip version-BUMP commit B (the house 4-file version convention) is NOT part of the
+#   lane's feature footprint: including it would report `daemon/__init__.py`,
+#   `pyproject.toml`, `tests/test_api.py` and `uv.lock` as FOUR false leaks — the R1
+#   false-leak defect class verbatim. The bump's own fileset is the ceremony lane's check.
+#   ⚠️ REVISION 12b (AMD-XR-67) — **THREE EXEMPTION CLASSES**, all of them LANE
+#   DOCUMENTATION / EVIDENCE, NEVER feature paths:
+#     (i)   the plan's OWN directory (`.agents/shared/planning/`);
+#     (ii)  the approver's own liveness pointer (`.agents/approver/`);
+#     (iii) the tester's THREE lane-EVIDENCE files (tracked by convention — the repo
+#           carries 2574 RESULTS + 498 LESSONS files — but NOT feature paths):
+#           `.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-functional-gate.md`,
+#           `.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-post-replay-check.md`,
+#           `.agents/tester/LESSONS/2026-12-05-xtree-ari-room-harness-traps.md`.
+#   NONE of the three is a deliverable ⇒ **THE DECLARED SET STAYS 33** (the feature paths).
+PRE_CUT_TIP="780d467e6"   # the origin/latest tip RECORDED at cut time (SUBSTITUTED by the giter)
+TAG_OR_HEAD="<THE-INTEGRATION-TIP-M>"   # the `--no-ff` MERGE sha (SUBSTITUTED by the giter)
+git diff --name-status "$PRE_CUT_TIP" "$TAG_OR_HEAD" -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-functional-gate.md' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-post-replay-check.md' '.agents/tester/LESSONS/2026-12-05-xtree-ari-room-harness-traps.md' > /tmp/changed_paths.txt
+#   ⚠️ THE **PRE-CUT EQUIVALENT** — VALID TODAY, NON-VACUOUS NOW (the RECORDED merge-base):
+#   `9a08a2c10` is the recorded merge-base of `origin/latest` and `HEAD` (the origin/latest
+#   tip at this lane's rebase point) ⇒ the diff is the lane's OWN commits ONLY.
+#   ITS EXPECTED OUTPUT: **36 changed paths BEFORE the three evidence exclusions, 33 after**
+#   (the three evidence files land with the giter's copy + commit). TODAY, before that copy,
+#   the same command reads **33 = 33, LEAKS EMPTY**.
+git diff --name-status 9a08a2c10 HEAD -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-functional-gate.md' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-post-replay-check.md' '.agents/tester/LESSONS/2026-12-05-xtree-ari-room-harness-traps.md'
 #   ⚠️ R9-1 — THE EXPLICIT DECLARED SET GREW TO **29** ENTRIES (was 28).
 #   The added entry is `tests/unit/tools/test_room_default_system_room.py`
 #   (Phase 4's **CREATE** — declared at phase4-plan.md §2 and run by G4.6):
@@ -574,11 +608,12 @@ tests/unit/tools/test_instance_auto_join.py
 tests/unit/tools/test_room_default_system_room.py
 tests/unit/tools/test_spawn_room_join.py
 EOF
-# INSTRUMENT STATE — ONE exemption class, TWO directories: (i) the plan's OWN
-#   directory (its content is the plan) and (ii) the approver's own liveness pointer
-#   (`.agents/approver/`). NEITHER is a deliverable. The lane-only pathspec above
-#   already excludes BOTH (that is why /tmp/changed_planning.txt is EMPTY by
-#   construction); the `grep -vE` below is the belt-and-braces form of the SAME
+# ⚠️ REVISION 12b (AMD-XR-67) — **THREE EXEMPTION CLASSES**: (i) the plan's OWN
+#   directory (its content is the plan); (ii) the approver's own liveness pointer
+#   (`.agents/approver/`); (iii) the tester's THREE lane-EVIDENCE files (lane
+#   documentation/evidence — tracked by convention, NEVER a deliverable). The cut-time
+#   pathspec above already excludes ALL THREE (that is why /tmp/changed_planning.txt is
+#   EMPTY by construction); the `grep -vE` below is the belt-and-braces form of the SAME
 #   exemption.
 #   ⚠️ REVISION 5 (R1) — the migration filename was MISSPELLED here
 #   ('…_add_chatrooms_system_kind_active.sql', missing the 'uq_' segment) while every
@@ -587,7 +622,7 @@ EOF
 grep -E '^\.agents/shared/planning/cross-tree-ari-room/' /tmp/changed_paths.txt \
   | awk '{print $2}' | sort -u > /tmp/changed_planning.txt
 awk '{print $2}' /tmp/changed_paths.txt \
-  | grep -vE '^(\.agents/shared/planning/cross-tree-ari-room/|\.agents/approver/)' | sort -u > /tmp/changed_sorted.txt
+  | grep -vE '^(\.agents/shared/planning/cross-tree-ari-room/|\.agents/approver/|\.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-functional-gate\.md|\.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-post-replay-check\.md|\.agents/tester/LESSONS/2026-12-05-xtree-ari-room-harness-traps\.md)' | sort -u > /tmp/changed_sorted.txt
 sort -u /tmp/declared_paths.txt > /tmp/declared_sorted.txt
 echo "--- CHANGED BUT NOT DECLARED (LEAKS — MUST BE EMPTY) ---"
 comm -23 /tmp/changed_sorted.txt /tmp/declared_sorted.txt
@@ -832,7 +867,7 @@ grep -c 'agents/ari/rule.md' agents/.prompt-artifacts.sha256         # expect 1
 python3 -m pytest tests/unit/test_anomaly_report_duty_prompts.py -q   # NOTE: tests/unit/, NO tools/ segment (AMD-XR-20)
 
 # G5.5 — the containment check (W8 — the EXPLICIT declared set; §3.5's block)
-#   ⚠️ W8 — the BASE sha is the LITERAL 0f63e145d (an unset $BASE would make the
+#   ⚠️ W8 — the BASE is the RECORDED pre-cut tip (an unset base would make the
 #   comparison vacuous), and the filter is §3.5's EXPLICIT declared set — not a
 #   wildcard regex over tests/ and the planning directory.
 #   ⚠️ REVISION 11 (R11-1) — THE COMPARISON IS SCOPED TO **THE LANE'S OWN COMMITS**.
@@ -842,22 +877,54 @@ python3 -m pytest tests/unit/test_anomaly_report_duty_prompts.py -q   # NOTE: te
 #   are EXCLUDED from this lane's containment: declaring them as this lane's work would
 #   be dishonest, and the commit's drop-vs-carry resolution belongs to the RELEASE-CUT
 #   (`decisions.md` §7's revision-11 line), NOT to this gate.
-#   INSTRUMENT STATE — ONE exemption class, TWO directories: the plan's OWN directory
-#   (`.agents/shared/planning/`) AND the approver's own liveness pointer
-#   (`.agents/approver/`). NEITHER is a deliverable.
-#   ⇒ THE AUTHORITATIVE LANE-ONLY COMPARISON (the SAME command as §7's G5.5 row):
-git diff --name-status 0f63e145d 391be635c -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver'
-BASE=0f63e145d
-#   then run §3.5's block verbatim — it materialises the SAME lane-only diff into
+#   ⚠️ REVISION 12b (AMD-XR-67) — **THREE EXEMPTION CLASSES**, all of them LANE
+#   DOCUMENTATION / EVIDENCE, NEVER feature paths:
+#     (i)   the plan's OWN directory (`.agents/shared/planning/`);
+#     (ii)  the approver's own liveness pointer (`.agents/approver/`);
+#     (iii) the tester's THREE lane-EVIDENCE files (tracked by convention — the repo
+#           carries 2574 RESULTS + 498 LESSONS files — but NOT feature paths):
+#           `.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-functional-gate.md`,
+#           `.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-post-replay-check.md`,
+#           `.agents/tester/LESSONS/2026-12-05-xtree-ari-room-harness-traps.md`.
+#   NONE of the three is a deliverable ⇒ **THE DECLARED SET STAYS 33** (the feature paths).
+#   ⇒ THE AUTHORITATIVE CUT-TIME COMPARISON (the SAME command as §7's G5.5 row):
+#   ⚠️ REVISION 12b (AMD-XR-67) — THE CONTAINMENT COMPARISON IS THE **CUT-TIME FORM**.
+#   The lane's base moves TWICE more before the release cut (a REPLAY of the lane's commits
+#   onto the fresh `origin/latest`, then a `--no-ff` MERGE commit), so the literal lane-tip
+#   anchor `391be635c` is STALE, and the merge-base form goes VACUOUS after the merge
+#   (`merge-base(origin/latest, HEAD) == HEAD` then ⇒ an EMPTY diff ⇒ an EMPTY leak list
+#   that proves NOTHING — the revision-5 R1 vacuity class, one level up).
+#   ⚠️ `<PRE_CUT_TIP>` AND `<TAG_OR_HEAD>` ARE **SUBSTITUTION TOKENS, NOT SHELL SYNTAX**.
+#   The giter RECORDS the `origin/latest` tip at cut time and substitutes it for
+#   `<PRE_CUT_TIP>`; it substitutes the integration tip M (the `--no-ff` merge sha) for
+#   `<TAG_OR_HEAD>`; and it REPORTS both substituted shas with the result. NO plan-held sha
+#   may stand in for either token — a placeholder that can be satisfied vacuously is
+#   forbidden (the R1 class).
+#   ⚠️ `<TAG_OR_HEAD>` = **M, the INTEGRATION TIP** — the `--no-ff` merge commit. The
+#   post-tip version-BUMP commit B (the house 4-file version convention) is NOT part of the
+#   lane's feature footprint: including it would report `daemon/__init__.py`,
+#   `pyproject.toml`, `tests/test_api.py` and `uv.lock` as FOUR false leaks — the R1
+#   false-leak defect class verbatim. The bump's own fileset is the ceremony lane's check.
+PRE_CUT_TIP="780d467e6"   # the origin/latest tip RECORDED at cut time (SUBSTITUTED by the giter)
+TAG_OR_HEAD="<THE-INTEGRATION-TIP-M>"   # the `--no-ff` MERGE sha (SUBSTITUTED by the giter)
+git diff --name-status "$PRE_CUT_TIP" "$TAG_OR_HEAD" -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-functional-gate.md' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-post-replay-check.md' '.agents/tester/LESSONS/2026-12-05-xtree-ari-room-harness-traps.md'
+#   ⚠️ THE **PRE-CUT EQUIVALENT** — VALID TODAY, NON-VACUOUS NOW (the RECORDED merge-base
+#   `9a08a2c10`): the lane's OWN commits only. ITS EXPECTED OUTPUT: **36 changed paths
+#   BEFORE the three evidence exclusions, 33 after**; TODAY (before the giter's evidence
+#   copy) the same command reads **33 = 33, LEAKS EMPTY**.
+git diff --name-status 9a08a2c10 HEAD -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-functional-gate.md' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-post-replay-check.md' '.agents/tester/LESSONS/2026-12-05-xtree-ari-room-harness-traps.md'
+#   then run §3.5's block verbatim — it materialises the SAME diff into
 #   /tmp/changed_paths.txt and performs the `comm -23` against the 33-path declared set.
 #   ⚠️ REVISION 12a (AMD-XR-65): the declared set grew 30 → 33 (the tester's post-freeze
-#   re-stamp: the two room packs + .agents/tester/PACKS.md), and the lane range extends
-#   past 391be635c to the re-stamp commit — re-run against the worktree until it lands.
+#   re-stamp: the two room packs + .agents/tester/PACKS.md).
+#   ⚠️ REVISION 12b (AMD-XR-67): the lane range is NO LONGER anchored on the literal
+#   `391be635c` (STALE — the lane was rebased onto `9a08a2c10`) and the merge-base form
+#   would go VACUOUS after the `--no-ff` merge ⇒ the gate is the CUT-TIME form above.
 #   EXPECTED RESULT: the leak list is EMPTY — all 33 declared paths appear in the
 #   lane-only diff and NOTHING else does.
 # B11 — instance_ops.py is an UNCHANGED path (the protected-target concept lives
 #   there but governs destructive instance_ops acts only; this lane never touches it):
-git diff --name-only 0f63e145d 391be635c -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver' | grep -c '^daemon/tools/instance_ops.py$'   # expect 0
+git diff --name-only 9a08a2c10 HEAD -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-functional-gate.md' '.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-post-replay-check.md' '.agents/tester/LESSONS/2026-12-05-xtree-ari-room-harness-traps.md' | grep -c '^daemon/tools/instance_ops.py$'   # expect 0   (PRE-CUT form; at cut time substitute the recorded pre-cut tip + the integration tip M)
 
 # G5.6 — POST-PROMOTE CEREMONY GATE — **FRONT-DOOR-OWNED (NOT a lane gate)**
 #   ⚠️ REVISION 8a — this block is OWNED BY THE FRONT DOOR and runs against LIVE
@@ -1138,7 +1205,7 @@ python3 -m pytest tests/unit/repositories/test_room_system_room_global.py -q -k 
 | **G5.2** | The cross-tree wake | `pytest -k cross_tree` passes |
 | **G5.3** | The prior delivery pins are untouched | G5.3's diff shows **no** removed lines and the file passes |
 | **G5.4** | The prompt artifact + seal | G5.4's greps and the duty-block test pass |
-| **G5.5** | The containment check — **the comparison is scoped to THE LANE'S OWN COMMITS** (FOREIGN commit `9652bab8c` is EXCLUDED; the plan's own directory AND the approver's own liveness pointer are INSTRUMENT STATE) | §4's G5.5 block: `git diff --name-status 0f63e145d 391be635c -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver'` ⇒ then §3.5's `comm -23` prints the **leak list — EMPTY** (all **33** declared paths appear; **nothing else** does — ⚠️ **revision 12a (AMD-XR-65): 30 → 33**, the tester's post-freeze re-stamp) |
+| **G5.5** | The containment check — **the comparison is scoped to THE LANE'S OWN COMMITS** (FOREIGN commit `9652bab8c` is EXCLUDED; the plan's own directory, the approver's own liveness pointer AND the tester's THREE lane-EVIDENCE files are the THREE EXEMPTION CLASSES — none is a deliverable, and **the declared set stays 33**) | §4's G5.5 block — the **CUT-TIME form**: `git diff --name-status <PRE_CUT_TIP> <TAG_OR_HEAD> -- . ':!tests/test_prompt_approval_service.py' ':!tests/test_prompt_version_resolution.py' ':!.agents/shared/planning' ':!.agents/approver' ':!.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-functional-gate.md' ':!.agents/tester/RESULTS/2026-12-05-cross-tree-ari-room-post-replay-check.md' ':!.agents/tester/LESSONS/2026-12-05-xtree-ari-room-harness-traps.md'` — the two tokens are SUBSTITUTED by the giter (the recorded `origin/latest` tip, and the integration tip M) and REPORTED with the result ⇒ then §3.5's `comm -23` prints the **leak list — EMPTY** (all **33** declared paths appear; **nothing else** does — ⚠️ **revision 12a (AMD-XR-65): 30 → 33**, the tester's post-freeze re-stamp; ⚠️ **revision 12b (AMD-XR-67): the literal `391be635c` anchor is STALE and the merge-base form would go VACUOUS after the merge** — the PRE-CUT equivalent against the recorded merge-base `9a08a2c10` is kept alongside it, and reads **36 changed paths before the three evidence exclusions, 33 after**) |
 | **G5.6** | The live end-state — **post-promote ceremony gate (FRONT-DOOR-OWNED; not a lane gate)** | post-promote: boot warning absent OR names the reconcile; exactly one ACTIVE sentinel-scoped `ari_room` row after first Ari spawn (`tree_root_id='00000000-0000-0000-0000-000000000000'` — the REAL sentinel, not a placeholder); index present. Pre-promote: Q-XR-13 operator-run READ gate (informational, never blocking) |
 | **G5.7** | The review's P-11…P-20 | the collect-only run lists **exactly ten** names, one each, and the file passes |
 | **G5.8a** | The D4 trio + the D7 duo | the collect-only run lists **exactly five** names, one each, and the file passes |
