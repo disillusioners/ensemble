@@ -77,7 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v0.32.20] — 2026-12-04
 
 ### Fixed — pytest basetemp hygiene: the per-session scratch-root tap is closed at source (commission `pytest-basetemp-tap`)
-- **Every pytest session is pinned off the shared numbered-root path.** A new repo-root `conftest.py` pins each session's basetemp under a per-worktree `.pytest-scratch/` root with a per-session subdir; xdist workers inherit per-worker subdirs; an explicit `--basetemp`/`PYTEST_ADDOPTS` always wins. No session can mint `/tmp/pytest-of-<user>/pytest-N` any more.
+- **Every pytest session is pinned off the shared numbered-root path.** A new repo-root `conftest.py` pins each session's basetemp under a per-worktree `.pytest-scratch/` root with a per-session subdir; xdist workers inherit per-worker subdirs; an explicit `--basetemp`/`PYTEST_ADDOPTS` always wins. No in-tree session mints `/tmp/pytest-of-<user>/pytest-N` while the pin holds; the documented unwritable-root fallback and any config-bypassing entry point other than the two pinned sites still can.
 - **The two structural bypass sites are pinned explicitly** — `tests/test_upgrade_overhaul_all.sh` (`--noconftest`) and `scripts/conformance/run.sh` (`--confcutdir=tests/conformance`), each under its own per-run `mktemp -d` root.
 - **Bounded retention.** `scripts/pytest_scratch.py sweep` keeps the newest-3 dead + every live session dir (PID-aware via `/proc`; it never touches pytest's own numbered roots).
 - **Docs.** The scratch-hygiene rule is now in the three tester recipe bodies (`blast-radius-leg`, `whole-tree-base-proven-diff`, `regression-ab-partition-run`) and in the house pytest entry-point docs (`docs/development.md`, `README.md`).
