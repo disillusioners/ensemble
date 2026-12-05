@@ -40,7 +40,7 @@
 # ============================================================================
 
 # --- pinned values (re-pin whenever the detector changes) -------------------
-: "${ENSEMBLE_PINNED_COMMIT_SHA:=b4d001d2536cdef06efcb3a3f348ac2d38beeaf2}"
+: "${ENSEMBLE_PINNED_COMMIT_SHA:=00fda63df21fe2df0a99791eebf921cb6635ab82}"
 : "${ENSEMBLE_PINNED_BLOB_SHA256:=5193e6dfc0484f7388b5f50d22b0a125cdb149b4b3b1fabe370702d01a4b9f32}"
 : "${ENSEMBLE_PINNED_PATH:=scripts/maintenance/disk_inflight_detector.py}"
 

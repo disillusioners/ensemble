@@ -56,7 +56,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WRAPPER = REPO_ROOT / "scripts" / "maintenance" / "run_disk_inflight_detector.sh"
-PINNED_SHA = "b4d001d2536cdef06efcb3a3f348ac2d38beeaf2"
+PINNED_SHA = "00fda63df21fe2df0a99791eebf921cb6635ab82"
 PINNED_BLOB = "5193e6dfc0484f7388b5f50d22b0a125cdb149b4b3b1fabe370702d01a4b9f32"
 ENSEMBLE_PINNED_PATH = "scripts/maintenance/disk_inflight_detector.py"
 
@@ -644,10 +644,10 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
 def test_pinned_constants_are_real_and_verifiable():
     """The pinned values must match the committed detector blob (sanity).
 
-    The pinned commit is the blob-carrying LANDING commit — an ancestor of
-    HEAD; the follow-up re-pin commit re-points the COMMIT pin to it (a sha
-    cannot name the commit that carries it) without touching the detector
-    blob.  The drift guard is
+    The pinned commit (00fda63df) is the blob-carrying LANDING commit — an
+    ancestor of HEAD; the follow-up commit re-pointed the COMMIT pin to it
+    (a sha cannot name the commit that carries it) without touching the
+    detector blob.  The drift guard is
     test_pinned_blob_is_the_blob_head_actually_runs (blob@HEAD == pin).
     """
     import subprocess as sp
