@@ -96,6 +96,18 @@ Neither node is in the quarantine ledger (`.agents/tester/QUARANTINE.md`); both 
 
 **NOT performed:** push, promote, daemon restart, tag, release cut, stage, any schedule row, any live store write, any code edit. No production file was modified by this run.
 
+## Re-dispatch #1 re-run — the F1 fix merged
+
+Measured on the MERGED tree `671f056f1` (the integration tip carrying the F1 board-authorization fix; base `8fed4bbcb`).
+
+| Leg | Result | Counts |
+|---|---|---|
+| the 4 no-regression files (`test_pok_gate_unit.py` + `test_pok_gate_tool_unit.py` + `test_pok_tools_unit.py` + `test_pok_census_route_unit.py`) | **PASS** | **267 passed** — gate 129 + gate-tool 75 + tools 41 + census-route 22 |
+| `bash test/packs/pok_gate_heuristic_fallback_sonic_test.sh` (registered pack; runs 3 of the 4 files: 129 + 75 + 41) | **RESULT: PASS** | **245 passed** (node count moved 241 → 245 with the F1 fix's four new gate-tool pins) |
+| `bash test/packs/pok_gate_bypass_placement_sonic_test.sh` (the placement pack) | **RESULT: PASS** | **56 passed / 0 failed / 56 checks** |
+
+**RED → GREEN evidence (the load-bearing pins).** The 6 authorization pins — `PIN1.a`, `PIN1.c`, `PIN1.d`, `PIN1.e`, `PIN2.d`, `PIN3.b` — were **RED against the pre-fix base** (50 pass / 6 RED) and are **GREEN on the merged tree** (56/56): the board landing now requires the EXPLICIT `board` grant AND board authority, so a `shared_meta_kv`-only agent parks the fact, an authorized agent lands it, and `created_by_instance` carries the instance id — **the F1 bug itself is the mutation that reds them**.
+
 ## Result
 
 TEST: PASS
