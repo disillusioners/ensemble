@@ -42,6 +42,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Sequence
 
 import pytest
@@ -500,3 +501,295 @@ class TestLedgerNegativeControls:
         assert not any(token in blob for token in _DONE_TOKENS), (
             f"a FAILED task was recorded as done: {blob}"
         )
+
+
+# ─── the read-only contract: a read-only command NEVER creates the table ─────
+#
+# WHY THESE LIVES HERE AND NOT BEHIND THE SIBLING SKIP
+# ----------------------------------------------------
+# The sibling modules (catalog / engine / ledger) land in their own
+# branches, so every leg that needs them SKIPS in this worktree (see the
+# module docstring).  The READ-ONLY CONTRACT, though, is the CLI's OWN
+# half: the fence, the repository opening and the printing.  So the three
+# sibling SEAMS are stubbed here and the CLI's own code is exercised for
+# real: a read-only command against a database whose ledger table is
+# ABSENT must still work, must SAY that it read an empty ledger, and must
+# leave the database byte-identical — no CREATE TABLE, not even an empty
+# database file.
+
+
+class _StubCatalog:
+    """A catalog stand-in (the sibling module is not in this tree yet)."""
+
+    path = "stub-catalog.yaml"
+    version = "1.0.0"
+    sha256 = "0" * 64
+    tasks = (
+        {"id": "otl-selftest-run-once", "type": "run-once", "title": "stub task"},
+        {"id": "otl-selftest-check-config", "type": "check-config", "title": "stub task"},
+    )
+
+
+class _StubRepo:
+    """A ledger stand-in — the reads answer 'empty', the writes are counted."""
+
+    def __init__(self) -> None:
+        self.writes: list[str] = []
+
+    def get_row(self, task_id: str, window_key: str) -> None:
+        return None
+
+    def list_rows(self, task_id: str | None = None) -> list:
+        return []
+
+    def latest_success(self, task_id: str) -> None:
+        return None
+
+    def count(self) -> int:
+        return 0
+
+    def upsert(self, *args: Any, **kwargs: Any) -> None:
+        self.writes.append("upsert")
+        return None
+
+    def prune(self, *args: Any, **kwargs: Any) -> int:
+        self.writes.append("prune")
+        return 0
+
+
+class _StubFactoryModule:
+    """The repository factory stand-in.
+
+    It mirrors the REAL sibling factory's contract: ``create_tables=True``
+    CREATES the ledger table (the sibling runs ``SQLModel.metadata
+    .create_all``), ``create_tables=False`` creates nothing.  The flag is
+    recorded so the test can see what the CLI asked for.
+    """
+
+    def __init__(self) -> None:
+        self.create_tables_flags: list[bool] = []
+
+    def create_maintenance_task_ledger_repository(self, engine, create_tables=True):
+        from sqlalchemy import text
+
+        self.create_tables_flags.append(bool(create_tables))
+        if create_tables:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "CREATE TABLE IF NOT EXISTS maintenance_task_ledger ("
+                        "task_id TEXT, window_key TEXT, status TEXT, "
+                        "completed_at TEXT, attempts INTEGER)"
+                    )
+                )
+        return _StubRepo()
+
+
+class _StubEngineModule:
+    """The engine stand-in — it reads the ledger exactly like the real one."""
+
+    def __init__(self) -> None:
+        self.repo: Any = None
+
+    def plan(self, tasks, repo, *, now_iso: str) -> list:
+        self.repo = repo
+        decisions = []
+        for task in tasks:
+            latest = repo.latest_success(task["id"])
+            row = repo.get_row(task["id"], "once")
+            decisions.append(
+                SimpleNamespace(
+                    task_id=task["id"],
+                    task_type=task["type"],
+                    selected=latest is None,
+                    reason="never-verified" if latest is None else "verified-done",
+                    detail="stub decision",
+                    window_key="once",
+                    attempts=int((row or {}).get("attempts") or 0),
+                    last_success_at=None,
+                    next_action="run",
+                )
+            )
+        return decisions
+
+    def seed(self, tasks, repo, *, now_iso: str) -> list:
+        self.repo = repo
+        return []
+
+
+def _stub_siblings(cli, monkeypatch) -> tuple[_StubEngineModule, _StubFactoryModule]:
+    """Stub the three sibling seams; return the engine + factory stand-ins."""
+    engine = _StubEngineModule()
+    factory = _StubFactoryModule()
+    monkeypatch.setattr(cli, "_load_catalog", lambda path: _StubCatalog())
+    monkeypatch.setattr(cli, "_load_engine_module", lambda: engine)
+    monkeypatch.setattr(cli, "_load_factory_module", lambda: factory)
+    return engine, factory
+
+
+def _dump_hash(dump: dict[str, list[tuple[Any, ...]]]) -> str:
+    """A content hash of a table dump (the row count + the content)."""
+    import hashlib
+
+    blob = repr(sorted((name, sorted(map(repr, rows))) for name, rows in dump.items()))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+class TestReadOnlyCommandsNeverCreateTheLedgerTable:
+    """A read-only command must not CREATE the ledger table — no DDL at all."""
+
+    def test_plan_against_a_database_without_the_table_creates_nothing(
+        self, cli, scratch, capsys, monkeypatch
+    ) -> None:
+        engine, factory = _stub_siblings(cli, monkeypatch)
+        db = scratch / "ledger.db"
+        assert not db.exists()
+
+        rc = cli.main(["plan", "--db-url", f"sqlite:///{db}", "--allow-db", str(db)])
+        out = capsys.readouterr().out
+
+        assert rc == 0, "plan must succeed against a database with no ledger table"
+        assert "ledger table absent on this database" in out
+        assert "plan created nothing" in out
+        # The engine was handed the NULL ledger — not a repository that
+        # had to create the table in order to exist.
+        assert isinstance(engine.repo, cli._NullLedger)
+        # The factory was never asked to create anything.
+        assert factory.create_tables_flags == []
+        # The database FILE was never created either: a read-only command
+        # must not even open (and thereby create) a missing SQLite file.
+        assert not db.exists(), "plan created the database file"
+
+    def test_the_ledger_table_is_absent_after_a_plan_against_a_fresh_database(
+        self, cli, scratch, monkeypatch
+    ) -> None:
+        from sqlalchemy import create_engine, inspect
+
+        _stub_siblings(cli, monkeypatch)
+        db = scratch / "ledger.db"
+        rc = cli.main(["plan", "--db-url", f"sqlite:///{db}", "--allow-db", str(db)])
+        assert rc == 0
+
+        # The inspector is the TEST's own inspection (it opens the file).
+        sql_engine = create_engine(f"sqlite:///{db}")
+        try:
+            assert inspect(sql_engine).has_table("maintenance_task_ledger") is False
+            assert "maintenance_task_ledger" not in inspect(sql_engine).get_table_names()
+        finally:
+            sql_engine.dispose()
+
+    def test_plan_against_an_existing_database_without_the_table_leaves_the_file_unchanged(
+        self, cli, scratch, capsys, monkeypatch
+    ) -> None:
+        db = scratch / "ledger.db"
+        db.write_bytes(b"")  # an existing, EMPTY sqlite database
+        before_bytes = db.read_bytes()
+        before_mtime = db.stat().st_mtime_ns
+
+        _stub_siblings(cli, monkeypatch)
+        rc = cli.main(["plan", "--db-url", f"sqlite:///{db}", "--allow-db", str(db)])
+        out = capsys.readouterr().out
+
+        assert rc == 0
+        assert "ledger table absent on this database" in out
+        assert db.read_bytes() == before_bytes, "plan wrote to the database file"
+        assert db.stat().st_mtime_ns == before_mtime, "plan touched the database file"
+
+    def test_plan_against_a_database_that_has_the_table_mutates_nothing(
+        self, cli, scratch, capsys, monkeypatch
+    ) -> None:
+        from sqlalchemy import create_engine, text
+
+        db = scratch / "ledger.db"
+        sql_engine = create_engine(f"sqlite:///{db}")
+        try:
+            with sql_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "CREATE TABLE maintenance_task_ledger ("
+                        "task_id TEXT, window_key TEXT, status TEXT, "
+                        "completed_at TEXT, attempts INTEGER)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO maintenance_task_ledger VALUES "
+                        "('otl-selftest-run-once', 'once', 'done', "
+                        "'2026-12-01T00:00:00+00:00', 1)"
+                    )
+                )
+        finally:
+            sql_engine.dispose()
+
+        before = _dump_tables(db)
+        before_hash = _dump_hash(before)
+        assert before, "the fixture must have created the ledger table"
+
+        engine, factory = _stub_siblings(cli, monkeypatch)
+        rc = cli.main(["plan", "--db-url", f"sqlite:///{db}", "--allow-db", str(db)])
+        out = capsys.readouterr().out
+
+        assert rc == 0
+        assert "ledger table absent" not in out, (
+            "the table IS present — the empty-ledger line must not be printed"
+        )
+        # The read-only path asks the factory for create_tables=False.
+        assert factory.create_tables_flags == [False]
+        assert not isinstance(engine.repo, cli._NullLedger)
+
+        after = _dump_tables(db)
+        assert sum(len(rows) for rows in after.values()) == sum(
+            len(rows) for rows in before.values()
+        ), "plan changed the row count"
+        assert _dump_hash(after) == before_hash, "plan changed the row content"
+
+    def test_the_json_mode_reports_the_absent_table_instead_of_printing_a_line(
+        self, cli, scratch, capsys, monkeypatch
+    ) -> None:
+        import json
+
+        _stub_siblings(cli, monkeypatch)
+        db = scratch / "ledger.db"
+        rc = cli.main(
+            ["plan", "--db-url", f"sqlite:///{db}", "--allow-db", str(db), "--json"]
+        )
+        out = capsys.readouterr().out
+
+        assert rc == 0
+        payload = json.loads(out)  # stdout is ONE json document
+        assert payload.get("ledger_table_present") is False
+
+    def test_the_null_ledger_refuses_every_write(self, cli) -> None:
+        ledger = cli._NullLedger()
+        assert ledger.get_row("t", "once") is None
+        assert ledger.list_rows() == []
+        assert ledger.list_rows("t") == []
+        assert ledger.latest_success("t") is None
+        assert ledger.count() == 0
+
+        writes = (
+            lambda: ledger.upsert(task_id="t", window_key="once"),
+            lambda: ledger.prune(keep_windows=12, now_iso="2026-12-06T00:00:00+00:00"),
+            lambda: ledger.some_unseen_write(),
+        )
+        for write in writes:
+            with pytest.raises(AssertionError, match="read-only command attempted a write"):
+                write()
+
+    def test_the_mutating_commands_still_ask_for_the_table(self, cli, scratch, monkeypatch) -> None:
+        _engine, factory = _stub_siblings(cli, monkeypatch)
+        db = scratch / "ledger.db"
+        rc = cli.main(["seed", "--db-url", f"sqlite:///{db}", "--allow-db", str(db)])
+        assert rc == 0
+        assert factory.create_tables_flags == [True], (
+            "the mutating path must keep create_tables=True"
+        )
+
+    def test_run_without_confirm_still_refuses_on_a_database_without_the_table(
+        self, cli, scratch, capsys
+    ) -> None:
+        db = scratch / "ledger.db"
+        rc = cli.main(["run", "--db-url", f"sqlite:///{db}", "--allow-db", str(db)])
+        assert rc == 2
+        assert "confirm" in capsys.readouterr().err.lower()
+        assert not db.exists(), "the refused run created the database file"

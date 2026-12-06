@@ -17,9 +17,12 @@ be selected and WHY before anything is executed.
 THE FOUR INVARIANTS THIS CLI ENFORCES
 --------------------------------------
 1. PLAN MODE FIRST.  ``plan`` mutates NOTHING — no ledger write, no file
-   write, no apply.  ``run`` REFUSES without ``--confirm`` (and it refuses
-   BEFORE the database is even resolved, so a refused run cannot touch a
-   database at all).
+   write, no apply, and NOT EVEN A ``CREATE TABLE``: a read-only command
+   NEVER issues DDL, so a database whose ledger table is absent is read as
+   an EMPTY ledger (the null ledger) and is left exactly as it was.
+   ``run`` REFUSES without ``--confirm`` (and it refuses BEFORE the
+   database is even resolved, so a refused run cannot touch a database at
+   all).
 2. THE DATABASE FENCE IS FAIL-CLOSED.  The target is resolved from an
    explicit ``--db-url`` or the ambient ``DATABASE_URL`` / ``POSTGRES_*``
    env, and the resolved DATABASE NAME must be named in ``--allow-db``.
@@ -105,6 +108,10 @@ EXIT_REFUSED = 2
 #: The retention bound of the ledger: the newest N monthly windows are
 #: kept.  Run-once rows are NEVER pruned (the engine owns that rule).
 DEFAULT_KEEP_WINDOWS = 12
+
+#: The ledger table's name — the ONE table this CLI reads.  A read-only
+#: command must never create it.
+LEDGER_TABLE_NAME = "maintenance_task_ledger"
 
 #: The pinned Decision field names (the engine's dataclass).
 _DECISION_FIELDS = (
@@ -454,14 +461,106 @@ def _find_ledger_model(ledger_module) -> Any | None:
     return None
 
 
-def _open_repository(engine):
+class _NullLedger:
+    """An ALWAYS-EMPTY ledger — the read-only path's stand-in.
+
+    When the ledger table does NOT exist on the target database, a
+    read-only command must still answer correctly ("nothing has run yet")
+    and must NOT create the table.  This object answers every read with
+    the empty answer and REFUSES every write, so a read-only command that
+    tries to write fails loudly instead of silently mutating.
+
+    The surface is the repository's published duck-typed surface: the
+    reads (``get_row`` / ``list_rows`` / ``latest_success`` / ``count``)
+    and the writes (``upsert`` / ``prune``).
+    """
+
+    #: The message every refused write raises.
+    WRITE_REFUSED = "read-only command attempted a write"
+
+    def get_row(self, task_id: str, window_key: str) -> None:
+        """No row — the ledger is empty."""
+        return None
+
+    def list_rows(self, task_id: str | None = None) -> list:
+        """No rows — the ledger is empty."""
+        return []
+
+    def latest_success(self, task_id: str) -> None:
+        """No successful run — the ledger is empty."""
+        return None
+
+    def count(self) -> int:
+        """Zero rows — the ledger is empty."""
+        return 0
+
+    def upsert(self, *args: Any, **kwargs: Any) -> None:
+        """REFUSE — a read-only command must never write."""
+        raise AssertionError(self.WRITE_REFUSED)
+
+    def prune(self, *args: Any, **kwargs: Any) -> None:
+        """REFUSE — a read-only command must never write."""
+        raise AssertionError(self.WRITE_REFUSED)
+
+    def __getattr__(self, name: str) -> Any:
+        """Any UNKNOWN method is refused too (fail closed).
+
+        Dunder probes (``__deepcopy__`` and friends) raise the ordinary
+        ``AttributeError`` so protocol lookups behave normally; every
+        other unknown method is treated as a possible write.
+        """
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        raise AssertionError(
+            f"{self.WRITE_REFUSED} (unknown ledger method {name!r})"
+        )
+
+
+def _ledger_table_present(engine) -> bool:
+    """Whether the ledger table exists on ``engine`` — READ-ONLY.
+
+    The inspector issues catalog SELECTs only (never DDL).  For SQLite
+    the database IS a file, so a MISSING file answers the question
+    WITHOUT connecting: connecting would CREATE the file, and a
+    read-only command must not write anything at all.
+    """
+    url = getattr(engine, "url", None)
+    if url is not None and url.get_backend_name() == "sqlite":
+        database = url.database
+        if not database or database == ":memory:":
+            return False
+        if not Path(database).exists():
+            return False
+    from sqlalchemy import inspect
+
+    return bool(inspect(engine).has_table(LEDGER_TABLE_NAME))
+
+
+def _empty_ledger_line(command: str) -> str:
+    """The line a read-only command prints when the ledger table is absent."""
+    return (
+        "ledger table absent on this database — treated as an empty ledger; "
+        f"{command} created nothing"
+    )
+
+
+def _open_repository(engine, *, create_tables: bool = True):
     """Open the maintenance-task-ledger repository on ``engine``.
 
-    The repository factory is asked to create its table (``create_tables``
-    when it declares that parameter); when it does not, the table is
-    created from the ledger model instead.  Either way the operation is
-    CHECKFIRST — an already-migrated database is never altered.
+    ``create_tables=True`` (the MUTATING commands) creates the ledger
+    table when it is missing: the repository factory is asked to create
+    its table (``create_tables`` when it declares that parameter); when it
+    does not, the table is created from the ledger model instead.  Either
+    way the operation is CHECKFIRST — an already-migrated database is
+    never altered.
+
+    ``create_tables=False`` (the READ-ONLY commands) NEVER issues DDL.
+    When the table is ABSENT the read-only path returns a NULL ledger (see
+    :class:`_NullLedger`): the command still answers correctly and the
+    database is left exactly as it was — not even an empty file.
     """
+    if not create_tables and not _ledger_table_present(engine):
+        return _NullLedger()
     factory_module = _load_factory_module()
     factory = getattr(factory_module, "create_maintenance_task_ledger_repository", None)
     if factory is None or not callable(factory):
@@ -471,8 +570,14 @@ def _open_repository(engine):
         )
     params = _signature_params(factory)
     if "create_tables" in params:
-        return _invoke(factory, {"engine": engine, "create_tables": True})
+        return _invoke(
+            factory, {"engine": engine, "create_tables": create_tables}
+        )
     repo = _invoke(factory, {"engine": engine})
+    if not create_tables:
+        # The factory cannot create the table for us — and the read-only
+        # path must never create it either.
+        return repo
     ledger_module = _load_ledger_module()
     model = _find_ledger_model(ledger_module)
     if model is not None:
@@ -574,11 +679,14 @@ def _cmd_plan(args) -> int:
     target = _resolve_and_fence(args)
     catalog = _load_catalog(args.catalog)
     engine = _create_engine(target.dsn)
-    repo = _open_repository(engine)
+    # READ-ONLY: the ledger table is NEVER created here.  A database whose
+    # table is absent is read as an EMPTY ledger (the null ledger).
+    repo = _open_repository(engine, create_tables=False)
     engine_module = _load_engine_module()
     decisions = engine_module.plan(
         _catalog_tasks(catalog), repo, now_iso=_now_iso()
     )
+    ledger_absent = isinstance(repo, _NullLedger)
     if getattr(args, "json", False):
         # ``--json`` means ONE machine-readable document on stdout and
         # nothing else — a consumer parses stdout, so the human lines
@@ -591,6 +699,7 @@ def _cmd_plan(args) -> int:
                 "sha256": catalog.sha256,
             },
             "database": target.name,
+            "ledger_table_present": not ledger_absent,
             "decisions": [_decision_to_dict(decision) for decision in decisions],
             "selected_count": sum(
                 1 for decision in decisions if _decision_to_dict(decision).get("selected")
@@ -601,6 +710,8 @@ def _cmd_plan(args) -> int:
         print(f"catalog: {catalog.path} (sha256 {catalog.sha256})")
         print(f"database: {target.name} (resolved from {target.origin})")
         print("PLAN — nothing below is executed; this command mutates nothing.")
+        if ledger_absent:
+            print(_empty_ledger_line("plan"))
         _print_decisions(decisions)
     return EXIT_OK
 
@@ -609,15 +720,17 @@ def _cmd_check(args) -> int:
     catalog = _load_catalog(args.catalog)
     task = _find_task(catalog, args.task)
     engine_module = _load_engine_module()
-    result = _run_single_task_check(engine_module, task, args)
+    result, repo = _run_single_task_check(engine_module, task, args)
     payload = _outcome_to_dict(result)
     print(f"[{args.task}] check result (nothing recorded)")
+    if isinstance(repo, _NullLedger):
+        print(_empty_ledger_line("check"))
     for key, value in payload.items():
         print(f"    {key}: {value}")
     return EXIT_OK
 
 
-def _run_single_task_check(engine_module, task: dict[str, Any], args) -> Any:
+def _run_single_task_check(engine_module, task: dict[str, Any], args) -> tuple[Any, Any]:
     """Run ONE task's checks and record NOTHING.
 
     The engine's single-task check entry point is not pinned by the
@@ -625,7 +738,13 @@ def _run_single_task_check(engine_module, task: dict[str, Any], args) -> Any:
     and calls the FIRST one the engine exposes.  If the chosen entry
     point REQUIRES the ledger repository, the repository is opened (behind
     the same fail-closed fence) — ``check`` accepts ``--db-url`` /
-    ``--allow-db`` for exactly that case.
+    ``--allow-db`` for exactly that case.  That repository is opened
+    READ-ONLY (``create_tables=False``): a check records nothing, so it
+    must not create the table either.
+
+    Returns:
+        The check result and the repository that was handed to the engine
+        (``None`` when the entry point needs no repository).
     """
     for name in _SINGLE_CHECK_NAMES:
         fn = getattr(engine_module, name, None)
@@ -636,11 +755,13 @@ def _run_single_task_check(engine_module, task: dict[str, Any], args) -> Any:
         needs_repo = (
             "repo" in params and params["repo"].default is inspect.Parameter.empty
         )
+        repo = None
         if needs_repo:
             target = _resolve_and_fence(args)
             engine = _create_engine(target.dsn)
-            candidates["repo"] = _open_repository(engine)
-        return _invoke(fn, candidates)
+            repo = _open_repository(engine, create_tables=False)
+            candidates["repo"] = repo
+        return _invoke(fn, candidates), repo
     raise LedgerDependencyError(
         "the task engine exposes no single-task check entry point (looked for: "
         + ", ".join(_SINGLE_CHECK_NAMES)
@@ -652,7 +773,8 @@ def _cmd_seed(args) -> int:
     target = _resolve_and_fence(args)
     catalog = _load_catalog(args.catalog)
     engine = _create_engine(target.dsn)
-    repo = _open_repository(engine)
+    # MUTATING: the ledger table is created when it is missing.
+    repo = _open_repository(engine, create_tables=True)
     engine_module = _load_engine_module()
     outcomes = engine_module.seed(
         _catalog_tasks(catalog), repo, now_iso=_now_iso()
@@ -672,7 +794,8 @@ def _cmd_run(args) -> int:
     target = _resolve_and_fence(args)
     catalog = _load_catalog(args.catalog)
     engine = _create_engine(target.dsn)
-    repo = _open_repository(engine)
+    # MUTATING: the ledger table is created when it is missing.
+    repo = _open_repository(engine, create_tables=True)
     engine_module = _load_engine_module()
     outcomes = engine_module.run(
         _catalog_tasks(catalog), repo, now_iso=_now_iso(), dry_run=False
@@ -686,7 +809,8 @@ def _cmd_run(args) -> int:
 def _cmd_prune(args) -> int:
     target = _resolve_and_fence(args)
     engine = _create_engine(target.dsn)
-    repo = _open_repository(engine)
+    # MUTATING: the ledger table is created when it is missing.
+    repo = _open_repository(engine, create_tables=True)
     engine_module = _load_engine_module()
     prune_fn = getattr(engine_module, "prune", None)
     if prune_fn is None or not callable(prune_fn):
