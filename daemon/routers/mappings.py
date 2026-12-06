@@ -116,7 +116,7 @@ async def create_mapping(source_id: str, mapping_create: InstanceMappingCreate, 
         # Thread the source's chat platform type: the USER-FACING ROOT gate
         # evaluates it, so without it a genuine chat root would lose
         # ``ask_questions``.
-        instance_id, _validated_model_override = manager.spawn_instance(
+        instance_id, _validated_model_override = await manager.spawn_instance_async(
             agent_id=resolved_agent_id,
             instance_id=instance_id,
             source_type=source.source_type,

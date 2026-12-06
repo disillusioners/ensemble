@@ -151,6 +151,15 @@ class FakeManager:
         self.instances[instance_id] = ("graph", "dir")
         return instance_id, None  # (instance_id, validated_model_override)
 
+    async def spawn_instance_async(self, **kwargs):
+        """The ASYNC facade the tool body awaits (f1-offloop-route).
+
+        Delegates to the same sync ``spawn_instance`` above — faithful to
+        the real facade for an agent OUTSIDE the sonic pre-flight set
+        (the real one calls ``self.spawn_instance`` directly on the loop).
+        """
+        return self.spawn_instance(**kwargs)
+
     async def ensure_mcp_preloaded(self, instance_id, *, agent_id=None,
                                    version_tag=None):
         if not self._mcp_service:

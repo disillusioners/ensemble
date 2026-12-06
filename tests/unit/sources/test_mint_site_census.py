@@ -29,6 +29,10 @@ UNSTAMPED_BY_DESIGN = {
         "daemon/manager.py",
         "self.spawn_instance(",
     ): "async facade — forwards **kwargs into the sync facade — stamped by its caller",
+    (
+        "daemon/manager.py",
+        "self.spawn_instance_async(",
+    ): "async facade entry — forwards **kwargs into the sync facade — stamped by its caller",
 }
 
 EXPECTED_SITES = {
@@ -127,7 +131,7 @@ def _calls() -> dict[str, list[tuple[int, ast.Call, str]]]:
                 if isinstance(func, ast.Name)
                 else None
             )
-            if name not in ("spawn_instance", "spawn_instance_with_mcp"):
+            if name not in ("spawn_instance", "spawn_instance_with_mcp", "spawn_instance_async"):
                 continue
             first_line = (ast.get_source_segment(source_text, node.func) or "?") + "("
             result[relative].append((node.lineno, node, first_line))
@@ -136,7 +140,7 @@ def _calls() -> dict[str, list[tuple[int, ast.Call, str]]]:
     return result
 
 
-def test_census_has_exactly_14_mint_sites_and_2_facades():
+def test_census_has_exactly_14_mint_sites_and_3_manager_forwards():
     calls = _calls()
     mint_sites = {
         path: items
@@ -154,7 +158,13 @@ def test_census_has_exactly_14_mint_sites_and_2_facades():
         "daemon/services/job_feedback_observer.py": 1,
     }
     assert sum(len(items) for items in mint_sites.values()) == 14
-    assert len(calls.get("daemon/manager.py", [])) == 2
+    # daemon/manager.py carries THREE forwards, all unstamped-by-design:
+    #   1. the sync facade's ``self._lifecycle_service.spawn_instance(``
+    #   2. the async facade's own ``self.spawn_instance(`` (kill-switch /
+    #      non-sonic branch)
+    #   3. ``spawn_instance_with_mcp``'s ``self.spawn_instance_async(``
+    # (the f1-offloop-route facade added #2 and re-routed #3)
+    assert len(calls.get("daemon/manager.py", [])) == 3
 
 
 def test_every_mint_site_carries_dispatch_intent_or_is_an_allowlisted_forward():
