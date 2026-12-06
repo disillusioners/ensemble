@@ -222,7 +222,7 @@ def _skillset_version(text: str) -> str:
 
 
 def test_strict_superset_of_v1_3_2():
-    """The live body must contain every line of its own captured v1.3.1 revision.
+    """The live body must contain every line of its own captured v1.3.2 revision.
 
     The fixture is a byte capture of the post-fix skill; a line dropped or
     changed in the live body without a RE-CAPTURE fails here.
@@ -232,7 +232,7 @@ def test_strict_superset_of_v1_3_2():
     for ln in fixture_lines:
         if ln.strip() == "version: 1.3.2":
             continue
-        assert ln in new_lines, "v1.3.1 line dropped from live body: %r" % ln
+        assert ln in new_lines, "v1.3.2 line dropped from live body: %r" % ln
 
 
 #: The EXACT v1.3.1 fixture lines the b13485f3d doctrine edit legitimately

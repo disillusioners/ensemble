@@ -1179,6 +1179,78 @@ def test_the_wrapper_never_accepts_a_flag_as_a_db_name(tmp_path, monkeypatch):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# A-10 — THE CALLER'S OWN --allow-db, PASSED THROUGH INTACT
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_caller_supplied_allow_db_reaches_the_detector_intact(
+        tmp_path, monkeypatch):
+    """A-10 — the CALLER's own ``--allow-db`` must survive the NO-DB MODE.
+
+    The wrapper's NO-DB MODE coverage line claims "the wrapper added no
+    --allow-db" — and that claim is explicitly about the WRAPPER, not about
+    the invocation: the wrapper's own comment says "the CALLER may still pass
+    --allow-db through ``$@``".  So a caller-supplied ``--allow-db NAME`` is
+    a LEGITIMATE invocation and must reach the detector INTACT — not
+    stripped, not duplicated, not reordered.  Nothing exercised that path:
+    the no-DB legs only ever passed ``--path``/``--threshold``.
+
+    THE INVARIANT, pinned here: in NO-DB MODE the wrapper adds NOTHING of its
+    own (``--allow-db`` exactly once, only because the CALLER passed it) and
+    passes the caller's arguments through in the order they were given.
+
+    THE REAL wrapper is driven with ``ENSEMBLE_PYTHON`` pointing at the
+    RECORDING STUB, so the constructed argv is captured verbatim.  NO
+    DATABASE IS EVER CONTACTED: the stub opens no connection, the subprocess
+    env carries no database target at all, and the credential variables are
+    scrubbed ONE BY ONE (never a glob idiom).
+    """
+    stub = _write_stub(tmp_path, "argv_recorder.sh", _ARGV_RECORDER_STUB)
+    (tmp_path / "home").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "xdg").mkdir(parents=True, exist_ok=True)
+    disk_dir = tmp_path / "disk"
+    disk_dir.mkdir(parents=True, exist_ok=True)
+
+    # the CALLER's args: an option-shaped $2 (the NO-DB MODE form) PLUS the
+    # caller's own --allow-db and its operand.
+    caller_args = ["--path", str(disk_dir), "--allow-db", "ensemble_fake"]
+    record = tmp_path / "argv_caller_allow_db.txt"
+    r = _run_wrapper_with_recorder(
+        tmp_path, monkeypatch,
+        [str(WRAPPER), str(REPO_ROOT)] + caller_args, record, stub)
+    assert r.returncode == 2, (
+        "the stub prints nothing: the wrapper must exit 2 on the empty "
+        f"stdout, got {r.returncode}")
+    assert "detector produced no output on stdout" in r.stderr, (
+        "the stub MUST have run — its empty stdout is what trips this guard")
+    invocations = _recorded_invocations(record)
+    assert len(invocations) == 1, (
+        f"expected exactly ONE recorded invocation, got {invocations!r}")
+    argv = invocations[0]
+
+    # NOT STRIPPED: the caller's flag reached the detector at all.
+    assert "--allow-db" in argv, (
+        f"the caller's own --allow-db was STRIPPED — it must reach the "
+        f"detector verbatim, got {argv!r}")
+    # NOT DUPLICATED: the wrapper added none of its own.
+    assert argv.count("--allow-db") == 1, (
+        f"--allow-db appears {argv.count('--allow-db')} times in {argv!r} — "
+        f"the NO-DB MODE wrapper must add NO --allow-db of its own; the "
+        f"caller's single flag must pass through exactly once")
+    # INTACT + IN ORDER: the operand follows the flag immediately, and the
+    # caller's arguments are not reordered.
+    i = argv.index("--allow-db")
+    assert i + 1 < len(argv), (
+        f"--allow-db has no operand in {argv!r}")
+    assert argv[i + 1] == "ensemble_fake", (
+        f"--allow-db's operand must be the caller's OWN name, got "
+        f"{argv[i + 1]!r}")
+    assert argv[1:] == caller_args, (
+        f"the caller's arguments must reach the detector in the order they "
+        f"were given and UNCHANGED, got {argv[1:]!r} (expected {caller_args!r})")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # THE MUTATION LEG — proof that the CONTROL is a control (D2, 2026-12-06)
 # ─────────────────────────────────────────────────────────────────────────────
 

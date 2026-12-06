@@ -5,9 +5,12 @@ selection (bytes, not percentage, as the action trigger).  Also carries the
 drift tripwire that compares this module's class keys against the policy side
 in ``agents/ari/skills-template/resource-threshold-response.md`` (v1.3.2).
 
-The drift tripwire SKIPS explicitly when the policy file is absent or its
-frontmatter version is not the expected new revision (1.3.2) — never silently
-passing, never failing for a reason that is not ours.
+The drift tripwire FAILS LOUDLY when the policy file is absent or its
+frontmatter version is not the expected revision (1.3.2).  A mismatch means
+the tripwire is DISARMED — the code side was left behind — and a DISARMED
+tripwire must NEVER read as a pass: it FAILS.  It never skips: a skip is a
+green-looking pass (pytest exits 0 with the leg skipped), which is exactly
+the failure mode this tripwire exists to prevent.
 """
 
 from __future__ import annotations
@@ -34,6 +37,42 @@ def _load():
 
 
 mod = _load()
+
+
+# ---------------------------------------------------------------------------
+# THE TRIPWIRE MUST FAIL, NEVER SKIP
+#
+# A version mismatch (or an absent policy file) means the tripwire is
+# DISARMED: the code side was left behind, so the comparison below would
+# never run.  A ``pytest.skip`` there is a GREEN-LOOKING PASS — pytest exits
+# 0 and the leg is reported as skipped — which is the exact failure mode
+# this tripwire exists to prevent (a future skill-only bump produced
+# "42 passed, 3 skipped, rc=0" and the disarm was invisible).
+# ---------------------------------------------------------------------------
+def _disarmed_message(observed: str, expected: str) -> str:
+    """The message for a DISARMED tripwire (a version mismatch)."""
+    return (
+        f"POLICY TRIPWIRE DISARMED, NOT PASSING: the live policy frontmatter "
+        f"version is {observed!r} but the module expects {expected!r} — the "
+        f"policy side and the code side disagree, so every drift comparison "
+        f"below would compare a policy revision this code was never written "
+        f"against. Re-pin BOTH sides together (the skill's frontmatter "
+        f"revision and scripts/maintenance/disk_class_budget.py's "
+        f"EXPECTED_POLICY_VERSION) — this leg must FAIL, never SKIP: a skip "
+        f"is a green-looking pass."
+    )
+
+
+def _absent_policy_message() -> str:
+    """The message for an ABSENT policy file (the tripwire is off)."""
+    return (
+        f"POLICY TRIPWIRE DISARMED, NOT PASSING: the policy file is ABSENT at "
+        f"{POLICY_PATH} — a DELETED policy file is a STRONGER 'the tripwire is "
+        f"off' condition than a version bump (there is nothing left to "
+        f"compare), and it fails by the SAME green-looking-skip route. "
+        f"Restore the policy file, or re-pin this module to the revision that "
+        f"is live — this leg must FAIL, never SKIP."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -350,15 +389,10 @@ def test_parse_frontmatter_version_none_without_frontmatter():
 
 
 def test_live_policy_version_matches_expected_when_present():
-    if not POLICY_PATH.exists():
-        pytest.skip("policy file absent")
+    assert POLICY_PATH.exists(), _absent_policy_message()
     v = mod.parse_frontmatter_version(POLICY_PATH.read_text(encoding="utf-8"))
-    if v != mod.EXPECTED_POLICY_VERSION:
-        pytest.skip(
-            f"policy frontmatter version {v!r} != expected "
-            f"{mod.EXPECTED_POLICY_VERSION!r}"
-        )
-    assert v == mod.EXPECTED_POLICY_VERSION
+    assert v == mod.EXPECTED_POLICY_VERSION, _disarmed_message(
+        v, mod.EXPECTED_POLICY_VERSION)
 
 
 def test_parse_policy_budget_table_returns_list():
@@ -370,16 +404,15 @@ def test_parse_policy_budget_table_returns_list():
 # Drift tripwire
 # ---------------------------------------------------------------------------
 def test_drift_tripwire():
-    if not POLICY_PATH.exists():
-        pytest.skip(
-            f"policy file absent; expected revision {EXPECTED_POLICY_VERSION}"
-        )
+    assert POLICY_PATH.exists(), _absent_policy_message()
     version = mod.parse_frontmatter_version(POLICY_PATH.read_text(encoding="utf-8"))
-    if version != EXPECTED_POLICY_VERSION:
-        pytest.skip(
-            f"policy frontmatter version {version!r} != expected "
-            f"{EXPECTED_POLICY_VERSION!r}"
-        )
+    # THE CODE SIDE is the authority: the live policy must satisfy the
+    # revision THIS MODULE was written against.  (The module's own constant
+    # is the one that moves when the code side is re-pinned; the test file's
+    # second copy of the pin is tripwired to it in
+    # test_policy_version_constant.)
+    assert version == mod.EXPECTED_POLICY_VERSION, _disarmed_message(
+        version, mod.EXPECTED_POLICY_VERSION)
     policy_keys = mod.parse_policy_budget_table(POLICY_PATH)
     own_keys = set(mod.CLASS_KEYS)
     policy_set = set(policy_keys)
@@ -428,11 +461,10 @@ def test_drift_tripwire():
 
 
 def test_drift_tripwire_executability():
-    if not POLICY_PATH.exists():
-        pytest.skip("policy file absent")
+    assert POLICY_PATH.exists(), _absent_policy_message()
     version = mod.parse_frontmatter_version(POLICY_PATH.read_text(encoding="utf-8"))
-    if version != EXPECTED_POLICY_VERSION:
-        pytest.skip(f"policy frontmatter version {version!r} != expected")
+    assert version == mod.EXPECTED_POLICY_VERSION, _disarmed_message(
+        version, mod.EXPECTED_POLICY_VERSION)
     policy_exec = mod.parse_policy_executability(POLICY_PATH)
     if not policy_exec:
         pytest.skip("policy body does not yet carry the Executability column")
@@ -446,4 +478,18 @@ def test_drift_tripwire_executability():
 
 
 def test_policy_version_constant():
+    # THE TWO-PLACE PIN, TRIPWIRED: this file's copy of the expected policy
+    # revision and the module's own constant MUST agree.  They are two
+    # copies of ONE pin, so a bump that touches only one of them is a silent
+    # divergence — and the tripwire legs above compare the LIVE policy
+    # against the MODULE's copy, so this assertion is what keeps the second
+    # copy honest instead of letting it drift into a second, unused truth.
+    assert mod.EXPECTED_POLICY_VERSION == EXPECTED_POLICY_VERSION, (
+        f"TWO-PLACE PIN DRIFT: the module's EXPECTED_POLICY_VERSION is "
+        f"{mod.EXPECTED_POLICY_VERSION!r} but this file's copy is "
+        f"{EXPECTED_POLICY_VERSION!r} — the two copies of the pin must be "
+        f"bumped together (the module's constant, this file's copy, and the "
+        f"literal below), or one of them is a second, silently divergent "
+        f"truth"
+    )
     assert mod.EXPECTED_POLICY_VERSION == "1.3.2"
