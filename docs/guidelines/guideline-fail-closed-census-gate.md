@@ -4,7 +4,7 @@
 **Feature:** documentation-only — the fail-closed census-gate doctrine binding the
 disk-sweep registration fence (`scripts/maintenance/disk_sweep_fence.sh`) and the
 disk in-flight detector (`scripts/maintenance/disk_inflight_detector.py`), written
-against the tree at base commit `7f2aaf960c41d6cd0fc3c9a05d8340c78f29c759`. No
+against the tree at base commit `69427d1eab9632e832b3bc32bbd0a093184c65bd`. No
 code changes and no release version in this commission; every pin in the §10
 register was machine-verified line-by-line at that base.
 **Audience:** both
@@ -253,15 +253,20 @@ lane must not lean on it.
   (candidate file missing/unreadable), `scripts/maintenance/disk_sweep_fence.sh:1417`
   (empty candidate set, classify mode), `scripts/maintenance/disk_sweep_fence.sh:1611`
   (empty candidate set, actions-lines mode). This is NOT one loud refusal line
-  per enumeration error: the census-unreadable/unresolved cases are
-  PER-CANDIDATE — per-candidate stderr diagnostics plus the `reason=` rows
-  (`scripts/maintenance/disk_sweep_fence.sh:1273`,
-  `scripts/maintenance/disk_sweep_fence.sh:1277`), counted in the receipt's
-  `refused_by_reason:` counter (`scripts/maintenance/disk_sweep_fence.sh:1423`) —
-  and the `--repos` listing failure exits 3 on the error itself
-  (`scripts/maintenance/disk_sweep_fence.sh:1204`) with no receipt. A silent
-  exit 0 with `# candidates=0` is false-clear-adjacent and is exactly what the
-  fence refuses to be.
+  per enumeration error — and the census failures are NOT per-candidate on
+  stderr either: the PER-CANDIDATE artifacts of a census failure are ONLY the
+  `reason=` rows (`scripts/maintenance/disk_sweep_fence.sh:1273`,
+  `scripts/maintenance/disk_sweep_fence.sh:1277`) and the receipt's per-reason
+  counter (`scripts/maintenance/disk_sweep_fence.sh:1423`), while the STDERR
+  diagnostics for those same failures are granulated DIFFERENTLY — PER CENSUS
+  FILE (`scripts/maintenance/disk_sweep_fence.sh:938` census unreadable,
+  `scripts/maintenance/disk_sweep_fence.sh:970` census yields no parseable
+  paths) and PER PATH (`scripts/maintenance/disk_sweep_fence.sh:989` relative
+  census path) — so one unreadable census file yields ONE stderr line however
+  many candidates that failure refuses. The `--repos` listing failure exits 3
+  on the error itself (`scripts/maintenance/disk_sweep_fence.sh:1204`) with no
+  receipt. A silent exit 0 with `# candidates=0` is false-clear-adjacent and is
+  exactly what the fence refuses to be.
 - **Fence refusal rows:** one `reason="enumeration_error:<clause>"` token per
   refused candidate (`scripts/maintenance/disk_sweep_fence.sh:1266-1329`) — the
   machine-readable verdict vocabulary, deliberately NOT a bare "ERROR" so the
@@ -316,26 +321,34 @@ to this guideline.
 ## 9. Status
 
 **draft** — 2026-12-06 — authored by sonic module `census-gate-doc`, revised by
-sonic module `census-gate-doc-r2` (sonic-developer commission), pins re-derived
-at the merged tip `7f2aaf960c41d6cd0fc3c9a05d8340c78f29c759`.
+sonic module `census-gate-doc-r2` (sonic-developer commission), revised again by
+sonic module `census-gate-doc-r3` (sonic-developer commission), pins re-derived
+at the origin/latest tip `69427d1eab9632e832b3bc32bbd0a093184c65bd`.
 No ratification yet; reviewer + tester own promotion to reviewed/canonical.
 
 **Honest gap line:**
 
 - Every pin in the §10 register was machine-verified against this tree: the
-  register was RE-DERIVED at the merged tip
-  `7f2aaf960c41d6cd0fc3c9a05d8340c78f29c759` (63 pins — 55 line pins
+  register was RE-DERIVED at the origin/latest tip
+  `69427d1eab9632e832b3bc32bbd0a093184c65bd` (66 pins — 58 line pins
   byte-matched at their exact lines; 6 existence pins present; 2 pack names
   found in `.agents/tester/PACKS.md`; 0 unresolved). Revision round 2 CHANGED
-  the register by design, per the reviewer's findings (59 → 63 pins: the
-  missing/unreadable-candidates-file pins `scripts/maintenance/disk_sweep_fence.sh:786`
+  the register by design, per the reviewer's findings — the register went from
+  59 to 63 pins THEN (the missing/unreadable-candidates-file pins
+  `scripts/maintenance/disk_sweep_fence.sh:786`
   / `scripts/maintenance/disk_sweep_fence.sh:787` and the receipt pins
   `scripts/maintenance/disk_sweep_fence.sh:1421` /
   `scripts/maintenance/disk_sweep_fence.sh:1423` ADDED; the OLD `--repos` pin
   — which sat on a comment line, not the behaviour — REPLACED by the
   `scripts/maintenance/disk_sweep_fence.sh:1204` behaviour pin; `:1610`/`:1611`
   regrouped) — a
-  deliberate change, not drift. NO pin is left UNVERIFIED.
+  deliberate change, not drift. Revision round 3 CHANGED it again by design,
+  per the reviewer's granulation finding — the register went from 63 to 66 pins
+  (the three census
+  stderr granulation pins `scripts/maintenance/disk_sweep_fence.sh:938`,
+  `scripts/maintenance/disk_sweep_fence.sh:970` and
+  `scripts/maintenance/disk_sweep_fence.sh:989` ADDED) — likewise a deliberate
+  change, not drift. NO pin is left UNVERIFIED.
 - §8's last bullet is the guideline's one UNVERIFIED claim area: field-proven
   detector-consumer refusal is not evidenced from the tree.
 - `agents/maintenancer/skills-template/lane-disk-sweep.md` was deliberately NOT
@@ -371,13 +384,25 @@ No ratification yet; reviewer + tester own promotion to reviewed/canonical.
   `scripts/maintenance/run_disk_inflight_detector.sh`.
 - **Pin register** — this file's own line-number source of truth, embedded
   verbatim below. Every ATOMIC `file:line` cite in this document IS one of
-  these pins. SIX cites are RANGES — `disk_sweep_fence.sh:1416-1418`,
+  these pins. The tree the pins were re-derived against is the origin/latest
+  tip `69427d1eab9632e832b3bc32bbd0a093184c65bd` (66 pins — 58 line pins,
+  6 existence pins, 2 pack-name pins; 0 unresolved). SIX cites are RANGES —
+  `disk_sweep_fence.sh:1416-1418`,
   `disk_sweep_fence.sh:1610-1611`, `disk_sweep_fence.sh:1266-1329`,
   `disk_sweep_fence.sh:1616-1620`, `disk_inflight_detector.py:3227-3230`,
   `run_disk_inflight_detector.sh:196-197` — and for those six RANGE cites only
   the ENDPOINTS are pins (the interior lines are pinned only where the register
   lists them individually). If a pin looks wrong, KEEP it and raise the doubt
   in §9 — never silently change it.
+- **Existence-pin honesty (the six):** the SIX EXISTENCE pins assert
+  EXISTENCE, NOT IDENTITY — `tests/unit/test_disk_inflight_detector.py`,
+  `tests/unit/test_disk_inflight_census_caller_contract.py`,
+  `tests/unit/test_disk_sweep_fence.py`,
+  `agents/maintenancer/skills-template/lane-disk-sweep.md`,
+  `scripts/maintenance/run_disk_inflight_detector.sh` and
+  `.agents/shared/planning/disk-cleanup-fence/README.md` are proven PRESENT,
+  so a file that still exists but whose CONTENT has drifted is NOT caught by
+  an existence pin — the content-drift exposure sits in exactly those six.
 
 <!-- pin-register: begin -->
 # --- fence: doctrine header + asymmetry ---
@@ -402,6 +427,10 @@ scripts/maintenance/disk_sweep_fence.sh:1311 :: reason="enumeration_error:git_mi
 scripts/maintenance/disk_sweep_fence.sh:1316 :: reason="enumeration_error:not_root_attributed"
 scripts/maintenance/disk_sweep_fence.sh:1327 :: reason="enumeration_error:enumeration_failed"
 scripts/maintenance/disk_sweep_fence.sh:1329 :: reason="enumeration_error:root_discovery_failed"
+# --- fence: census stderr diagnostics are PER CENSUS FILE / PER PATH, not per candidate (granulation pins) ---
+scripts/maintenance/disk_sweep_fence.sh:938 :: census unreadable: %s
+scripts/maintenance/disk_sweep_fence.sh:970 :: census yields no parseable paths
+scripts/maintenance/disk_sweep_fence.sh:989 :: census path is relative
 # --- fence: the empty-candidate-set token (both modes) ---
 scripts/maintenance/disk_sweep_fence.sh:1416 :: HAS_ENUM_ERROR=1
 scripts/maintenance/disk_sweep_fence.sh:1417 :: candidates file is EMPTY - nothing was checked (refusing)
