@@ -51,6 +51,18 @@ Pins NOT verified: **none** — 63/63 resolve; no UNVERIFIED mark was needed. Ra
 
 **The control (round-2 state, 29 nodes).** Round-1 parser/resolver/non-vacuity/mutation legs unchanged in substance. Round 2 added: `EXPECTED_PIN_COUNT = 63` asserted with `==` (deleting OR adding a pin goes RED), `MIN_PINS = 63`, and the **M5** leg that deletes EVERY one of the 63 pins in memory one at a time and asserts the exact-count control AND the floor break per deletion (63/63 proven RED; no repo bytes touched). Registered as the gate-verifiable pack **`guideline_fail_closed_census_gate_pins_unit_test`** (PACKS.md block `sonic-guideline-census-gate-20261206` at line 1, house shape, additions-only).
 
+**Fix-list confirmation — A through I (the re-report's item 7):**
+
+- **A — DONE.** `git ls-remote` → `7f2aaf960` at merge time; `git merge --no-ff origin/latest` → `0084017f4` BEFORE any edit (PACKS.md was edited only afterwards, on the r2 branch, on top of latest's version). Every pin re-derived at the merged tip: 63, BAD=0. Base references rewritten in the guideline (Feature line, §9, §10) and in this file.
+- **B — DONE.** Known risks (a) rewritten against the true tip with MEASURED numbers (83 passed with the outside-repo scratch root; 21F/62P without). The stale "route to the fence lane" line is gone.
+- **C — DONE.** §2: one row per cause (five), each naming its own token; the unreadable-file case produces NO receipt (the receipt starts at `disk_sweep_fence.sh:1421`). §4's loud-line over-generalization fixed; `:786` cited.
+- **D — DONE.** `:1203` dropped; `:1204` (`exit 3`) pinned; zero `1203` tokens remain in the document.
+- **E — DONE.** `MIN_PINS = 63` + `EXPECTED_PIN_COUNT = 63` (`==`) + the M5 delete-any-single-pin leg (63/63 RED). Disclosed finding: a line shift is invisible to the count controls — the resolution legs catch it.
+- **F — DONE.** §10 states the six range cites are endpoint-pinned-only and every atomic cite is a pin (measured: 16 range occurrences, both endpoints pinned; 55 distinct cites).
+- **G — DONE.** PACKS.md block `sonic-guideline-census-gate-20261206` at the top in the house shape; row `guideline_fail_closed_census_gate_pins_unit_test`; census 29 measured at `a5f7496f6`; the exact invocation (per-variable scrub, `ENSEMBLE_PYTEST_SCRATCH_ROOT="$(mktemp -d)"`, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` explicit); the RED record; last-run date + tip; additions-only (13/0); the fence row byte-identical to base.
+- **H — DONE.** The tester's gate record committed VERBATIM (`350cf9503`); sha256 before == committed blob `937964a1…`; not a byte edited.
+- **I — DONE.** At the merged tip (overlay of the exact merged blobs in B's r2 worktree — disk-forced, no new checkout; blob identity verified: tip guideline blob == A r2's `b71e6c9c5` blob): RED-first **9F/20P** with the verbatim message; a NEW class (line shift `:1418` → `:1417`) → **2F/27P** with the diagnostic above; sha256 before `222c44b9…` == the merged-tip digest this lane measured, perturbed `b339c151…`, restored `222c44b9…`; GREEN 29 restored; B's worktree clean and its tip unchanged (`cfa1512a1`).
+
 ## What is UNTESTED
 
 - **Module A r2:** docs-only; the control is the format authority.
@@ -113,15 +125,3 @@ none — the longest single command was the fence-suite run (40–45 s) inside a
 ## Complexity self-assessment
 
 **LOW** (verdict at §2.5 before the round-1 dispatch; unchanged for round 2). Round 2 was a one-file doctrine revision plus a two-file control/registry change, disjoint by construction; the register grammar (exactly 63) was the only coupling and held (A's register parses in B's control: 63, 0 errors). Both modules self-rated low. No handover raised; no override applied.
-
-## Fix-list confirmation — A through I (the re-report's item 7)
-
-- **A — DONE.** `git ls-remote` → `7f2aaf960` at merge time; `git merge --no-ff origin/latest` → `0084017f4` BEFORE any edit (PACKS.md was edited only afterwards, on the r2 branch, on top of latest's version). Every pin re-derived at the merged tip: 63, BAD=0. Base references rewritten in the guideline (Feature line, §9, §10) and in this file.
-- **B — DONE.** Known risks (a) rewritten against the true tip with MEASURED numbers (83 passed with the outside-repo scratch root; 21F/62P without). The stale "route to the fence lane" line is gone.
-- **C — DONE.** §2: one row per cause (five), each naming its own token; the unreadable-file case produces NO receipt (the receipt starts at `disk_sweep_fence.sh:1421`). §4's loud-line over-generalization fixed; `:786` cited.
-- **D — DONE.** `:1203` dropped; `:1204` (`exit 3`) pinned; zero `1203` tokens remain in the document.
-- **E — DONE.** `MIN_PINS = 63` + `EXPECTED_PIN_COUNT = 63` (`==`) + the M5 delete-any-single-pin leg (63/63 RED). Disclosed finding: a line shift is invisible to the count controls — the resolution legs catch it.
-- **F — DONE.** §10 states the six range cites are endpoint-pinned-only and every atomic cite is a pin (measured: 16 range occurrences, both endpoints pinned; 55 distinct cites).
-- **G — DONE.** PACKS.md block `sonic-guideline-census-gate-20261206` at the top in the house shape; row `guideline_fail_closed_census_gate_pins_unit_test`; census 29 measured at `a5f7496f6`; the exact invocation (per-variable scrub, `ENSEMBLE_PYTEST_SCRATCH_ROOT="$(mktemp -d)"`, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` explicit); the RED record; last-run date + tip; additions-only (13/0); the fence row byte-identical to base.
-- **H — DONE.** The tester's gate record committed VERBATIM (`350cf9503`); sha256 before == committed blob `937964a1…`; not a byte edited.
-- **I — DONE.** At the merged tip (overlay of the exact merged blobs in B's r2 worktree — disk-forced, no new checkout; blob identity verified: tip guideline blob == A r2's `b71e6c9c5` blob): RED-first **9F/20P** with the verbatim message; a NEW class (line shift `:1418` → `:1417`) → **2F/27P** with the diagnostic above; sha256 before `222c44b9…` == the merged-tip digest this lane measured, perturbed `b339c151…`, restored `222c44b9…`; GREEN 29 restored; B's worktree clean and its tip unchanged (`cfa1512a1`).
