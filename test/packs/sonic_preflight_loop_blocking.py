@@ -7,6 +7,18 @@ Driver for the registered pack ``sonic_preflight_loop_blocking``.  See
 NO network, NO DB, NO daemon boot, NO live-install contact.  A socket-level
 tripwire is armed over ``socket.connect`` / ``socket.getaddrinfo``; any hit
 is a hard FAIL.
+
+HERMETICITY (both halves are load-bearing):
+  * the driver CHDIR's into the TREE UNDER TEST before anything loads, so
+    ``load_config()`` reads THAT tree's config.yaml — never the caller's;
+  * the GATE-RELEVANT env is scrubbed PER VARIABLE (NEVER the glob form
+    ``env -u POSTGRES_*`` — bash does not glob env names, so that idiom is a
+    silent NO-OP): the gate's own knobs (kill-switch, agent set, deadlines,
+    member map, vision set, cache TTLs) and the provider coordinates it reads
+    (OPENAI_SELECTABLE_MODELS / OPENAI_MODEL / OPENAI_API_KEY /
+    OPENAI_BASE_URL) are popped ONE BY ONE, so the ambient environment cannot
+    change what the gate does.  The wrapper repeats the same scrub in the
+    shell.
 """
 from __future__ import annotations
 
@@ -36,6 +48,35 @@ elif os.environ.get("TREE_UNDER_TEST"):
     ROOT = Path(os.environ["TREE_UNDER_TEST"]).resolve()
 else:
     ROOT = Path(".").resolve()
+
+# ── hermeticity: the TREE UNDER TEST owns the CWD and the env ─────────────
+# ``load_config()`` reads ``./config.yaml`` from the PROCESS CWD, so the driver
+# chdir's into ROOT: the config under test is the TREE UNDER TEST's config.yaml
+# — never the caller's.  The GATE-RELEVANT env is scrubbed PER VARIABLE below
+# (NEVER the glob form) so the ambient environment cannot change the gate's
+# behaviour (kill-switch, agent set, deadlines, member map, allowed models).
+os.chdir(ROOT)
+
+GATE_ENV_VARS = (
+    # the gate's own knobs (env_prefix ENSEMBLE_SONIC_PREFLIGHT_)
+    "ENSEMBLE_SONIC_PREFLIGHT_ENABLED",
+    "ENSEMBLE_SONIC_PREFLIGHT_AGENTS",
+    "ENSEMBLE_SONIC_PREFLIGHT_DEADLINE_S",
+    "ENSEMBLE_SONIC_PREFLIGHT_PROBE_TIMEOUT_S",
+    "ENSEMBLE_SONIC_PREFLIGHT_MAX_TOKENS",
+    "ENSEMBLE_SONIC_PREFLIGHT_PROBE_MAX_TOKENS",
+    "ENSEMBLE_SONIC_PREFLIGHT_FAILURE_CACHE_TTL_S",
+    "ENSEMBLE_SONIC_PREFLIGHT_CATALOG_CACHE_TTL_S",
+    "ENSEMBLE_SONIC_PREFLIGHT_MEMBER_MAP",
+    "ENSEMBLE_SONIC_PREFLIGHT_VISION_CAPABLE_MODELS",
+    # the provider coordinates the gate reads
+    "OPENAI_SELECTABLE_MODELS",
+    "OPENAI_MODEL",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+)
+for _gate_var in GATE_ENV_VARS:
+    os.environ.pop(_gate_var, None)
 
 MUTATION = (os.environ.get("SONIC_LOOP_BLOCKING_MUTATION") or "").strip()
 
@@ -623,11 +664,20 @@ def leg_T4() -> bool:
 
 
 def leg_T5() -> bool:
+    """T5 SOURCE ROUTE — AST over the tree under test.
+
+    The "is it awaited" half is an AST ASSERTION, never a string match: for
+    every ``spawn_instance_async(...)`` Attribute-call in ``daemon/**/*.py``
+    the CALL NODE's parent must be an ``ast.Await``.  A dropped ``await``
+    therefore REDs this leg even when a NEIGHBOURING line carries the word
+    ``await`` (the string form false-passed exactly that way).
+    """
     global ALL_PASS
     import ast
-
-    # Path.read_text patch for mutation M5: revert one call site to direct sync call
     import pathlib
+
+    # Path.read_text patch for mutation M5 (in-process): revert one call site
+    # to the direct sync call — the mutated text is what the AST sees.
     orig_read_text = pathlib.Path.read_text
 
     def patched_read_text(self, *args, **kwargs):
@@ -638,30 +688,31 @@ def leg_T5() -> bool:
 
     pathlib.Path.read_text = patched_read_text  # type: ignore[assignment]
 
+    def build_parents(tree):
+        parents = {}
+        stack = list(ast.iter_child_nodes(tree))
+        while stack:
+            node = stack.pop()
+            for child in ast.iter_child_nodes(node):
+                parents[child] = node
+                stack.append(child)
+        return parents
+
     try:
         failures = []
+        notes = []
+        daemon_root = ROOT / "daemon"
 
-        # 1. zero .spawn_instance Attribute calls inside any async def except facade
-        async_spawn_instance_files = []
-        for py in (ROOT / "daemon").rglob("*.py"):
-            try:
-                src = py.read_text(encoding="utf-8")
-            except Exception:
-                continue
-            try:
-                tree = ast.parse(src)
-            except SyntaxError:
-                continue
-            for node in ast.walk(tree):
-                if isinstance(node, ast.AsyncFunctionDef):
-                    for sub in ast.walk(node):
-                        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
-                            if sub.func.attr == "spawn_instance":
-                                # allow only inside spawn_instance_async
-                                if node.name != "spawn_instance_async":
-                                    failures.append(f"{py}:{node.name} calls .spawn_instance")
-        # 2. eight named call sites contain AWAITED spawn_instance_async(
-        sites = [
+        # The 8 named call sites: each named FILE must carry its AWAITED
+        # spawn_instance_async calls.  The per-file count is the PIN (it is
+        # line-drift proof); the per-anchor distance is printed as evidence.
+        required = {
+            ROOT / "daemon" / "manager.py": 1,
+            ROOT / "daemon" / "tools" / "instance.py": 5,
+            ROOT / "daemon" / "routers" / "mappings.py": 1,
+            ROOT / "daemon" / "sources" / "adapters" / "slack" / "thread_manager.py": 1,
+        }
+        anchors = [
             (ROOT / "daemon" / "manager.py", 12563),
             (ROOT / "daemon" / "tools" / "instance.py", 3848),
             (ROOT / "daemon" / "tools" / "instance.py", 3857),
@@ -671,24 +722,93 @@ def leg_T5() -> bool:
             (ROOT / "daemon" / "routers" / "mappings.py", 119),
             (ROOT / "daemon" / "sources" / "adapters" / "slack" / "thread_manager.py", 222),
         ]
-        for fpath, lineno in sites:
-            try:
-                lines = fpath.read_text(encoding="utf-8").splitlines()
-            except Exception:
-                failures.append(f"missing {fpath}")
-                continue
-            if lineno - 1 >= len(lines):
-                failures.append(f"{fpath}:{lineno} out of range")
-                continue
-            window = " ".join(lines[max(0, lineno - 2):lineno + 1])
-            if "spawn_instance_async(" not in window or "await" not in window:
-                failures.append(f"{fpath}:{lineno} not an awaited spawn_instance_async call")
-        # 3. spawn_instance_with_mcp awaits self.spawn_instance_async(
-        mp = ROOT / "daemon" / "manager.py"
-        if "await self.spawn_instance_async(" not in mp.read_text(encoding="utf-8"):
-            failures.append("spawn_instance_with_mcp does not await self.spawn_instance_async(")
 
-        print(f"  T5: failures={len(failures)}")
+        awaited_by_file = {}
+        awaited_lines = {}
+        total_calls = 0
+        total_awaited = 0
+
+        for py in sorted(daemon_root.rglob("*.py")):
+            try:
+                src = py.read_text(encoding="utf-8")
+            except Exception:
+                continue
+            try:
+                tree = ast.parse(src)
+            except SyntaxError:
+                continue
+            parents = build_parents(tree)
+
+            # (1) route check — ZERO `.spawn_instance` Attribute-calls inside
+            #     any async def, EXCEPT the facade's own no-hop forward.
+            for node in ast.walk(tree):
+                if isinstance(node, ast.AsyncFunctionDef):
+                    for sub in ast.walk(node):
+                        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+                            if sub.func.attr == "spawn_instance" and node.name != "spawn_instance_async":
+                                failures.append(
+                                    f"{py}:{sub.lineno} async def {node.name}() calls "
+                                    f".spawn_instance directly"
+                                )
+
+            # (2) the AST await assertion — every spawn_instance_async call
+            #     node must be the operand of an ast.Await.
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "spawn_instance_async"):
+                    total_calls += 1
+                    parent = parents.get(node)
+                    if isinstance(parent, ast.Await):
+                        total_awaited += 1
+                        awaited_by_file[py] = awaited_by_file.get(py, 0) + 1
+                        awaited_lines.setdefault(py, []).append(node.lineno)
+                    else:
+                        failures.append(
+                            f"{py}:{node.lineno} spawn_instance_async() is NOT awaited "
+                            f"(parent={type(parent).__name__})"
+                        )
+
+        # (3) the 8 named call sites — each named FILE must carry its AWAITED
+        #     spawn_instance_async calls (the count is the pin).
+        for fpath, minimum in required.items():
+            got = awaited_by_file.get(fpath, 0)
+            if got < minimum:
+                failures.append(
+                    f"{fpath} carries {got} awaited spawn_instance_async() call(s), "
+                    f"expected at least {minimum}"
+                )
+
+        # (4) spawn_instance_with_mcp awaits self.spawn_instance_async( — AST.
+        mp = ROOT / "daemon" / "manager.py"
+        try:
+            mp_tree = ast.parse(mp.read_text(encoding="utf-8"))
+        except Exception as exc:  # pragma: no cover
+            failures.append(f"manager.py unreadable: {exc!r}")
+            mp_tree = ast.parse("async def f(): pass")
+        found_mcp_await = False
+        for node in ast.walk(mp_tree):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "spawn_instance_with_mcp":
+                for sub in ast.walk(node):
+                    if (isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)
+                            and isinstance(sub.value.func, ast.Attribute)
+                            and sub.value.func.attr == "spawn_instance_async"):
+                        found_mcp_await = True
+        if not found_mcp_await:
+            failures.append("spawn_instance_with_mcp does not AWAIT self.spawn_instance_async(")
+
+        # evidence: where each awaited call site actually lives
+        for fpath, lineno in anchors:
+            lines = sorted(awaited_lines.get(fpath, []))
+            if not lines:
+                notes.append(f"anchor {fpath.name}:{lineno} — file has no awaited call site")
+                continue
+            nearest = min(lines, key=lambda x: abs(x - lineno))
+            notes.append(f"anchor {fpath.name}:{lineno} nearest awaited call at line {nearest}")
+
+        print(f"  T5: failures={len(failures)} spawn_instance_async calls={total_calls} "
+              f"awaited={total_awaited}")
+        for n in notes:
+            print("    " + n)
         if failures:
             for f in failures[:10]:
                 print("    " + f)
