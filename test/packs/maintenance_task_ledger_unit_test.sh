@@ -325,25 +325,32 @@ def cli(*args: str, expect_rc: int = 0) -> subprocess.CompletedProcess:
     return proc
 
 
-def catalog_yaml(task_id: str, target: Path) -> str:
-    return (
-        "version: 1\n"
-        "tasks:\n"
-        f"  - id: {task_id}\n"
-        "    type: run-once\n"
-        '    title: "pack probe task"\n'
-        "    checks:\n"
-        "      - kind: json_key\n"
-        f"        path: {target}\n"
-        "        key: idleTimeout\n"
-        '        expected: "7200000"\n'
-        "        expected_present: true\n"
-        "    apply:\n"
-        "      kind: json_key_write\n"
-        f"      path: {target}\n"
-        "      key: idleTimeout\n"
-        '      value: "7200000"\n'
-    )
+def catalog_yaml(task_id, target, *, check_path=None, apply_path=None, include_apply=True):
+    check = check_path if check_path is not None else target
+    if apply_path is None and include_apply:
+        apply_path = check
+    lines = [
+        "version: 1",
+        "tasks:",
+        f"  - id: {task_id}",
+        "    type: run-once",
+        '    title: "pack probe task"',
+        "    checks:",
+        "      - kind: json_key",
+        f"        path: {check}",
+        "        key: idleTimeout",
+        '        expected: "7200000"',
+        "        expected_present: true",
+    ]
+    if include_apply:
+        lines += [
+            "    apply:",
+            "      kind: json_key_write",
+            f"      path: {apply_path}",
+            "      key: idleTimeout",
+            '      value: "7200000"',
+        ]
+    return "\n".join(lines) + "\n"
 
 
 def plan_handler_never_applies() -> None:
@@ -441,25 +448,33 @@ def main() -> int:
             ok("a DONE task is never re-selected (control 1)")
 
         # ── control 2: a FAILED task is NEVER recorded as done ──────────────
-        db2 = scratch / "ledger2.db"
-        catalog2 = scratch / "c2.yaml"
-        target2 = scratch / "b.json"  # never created => the check FAILS
-        catalog2.write_text(catalog_yaml("otl-pack-fail", target2), encoding="utf-8")
-        allow2 = str(db2)
+        # LEG A — an apply that CANNOT fix the check: the check reads a
+        # MISSING file, the apply writes a DIFFERENT file.  The apply must
+        # not be able to turn a failing check into a passing one, so the row
+        # must be recorded with status 'failed' (never 'done'), with at least
+        # one check reporting ok=false in the evidence.
+        db2a = scratch / "ledger2a.db"
+        catalog2a = scratch / "c2a.yaml"
+        target2a = scratch / "b.json"          # never created => the check FAILS
+        apply2a = scratch / "elsewhere.json"   # apply writes here, not to target2a
+        catalog2a.write_text(
+            catalog_yaml("otl-pack-fail-a", target2a, check_path=target2a, apply_path=apply2a),
+            encoding="utf-8",
+        )
+        allow2a = str(db2a)
 
         cli(
             "run",
-            "--catalog", str(catalog2),
-            "--db-url", f"sqlite:///{db2}",
-            "--allow-db", allow2,
+            "--catalog", str(catalog2a),
+            "--db-url", f"sqlite:///{db2a}",
+            "--allow-db", allow2a,
             "--confirm",
         )
-        rows2, _hash2 = snapshot(db2)
-        blob = ""
-        if db2.exists():
+        blob2a = ""
+        if db2a.exists():
             import sqlite3
 
-            conn = sqlite3.connect(str(db2))
+            conn = sqlite3.connect(str(db2a))
             try:
                 tables = [
                     row[0]
@@ -474,30 +489,72 @@ def main() -> int:
                     except sqlite3.Error:
                         continue
                     chunks.extend(repr(tuple(row)) for row in fetched)
-                blob = "\n".join(chunks).lower()
+                blob2a = "\n".join(chunks).lower()
             finally:
                 conn.close()
-        done_tokens = ("done", "verified", "success", "succeeded", "complete", "completed")
-        if "otl-pack-fail" in blob and any(token in blob for token in done_tokens):
-            bad(f"a FAILED task was recorded as done: {blob[:400]}")
-        elif "otl-pack-fail" in blob:
-            ok(f"a FAILED task is never recorded as done (control 2, {rows2} row(s))")
+        if "otl-pack-fail-a" not in blob2a:
+            bad("LEG A (unfixable apply) recorded no row for the failed task")
+        elif any(tok in blob2a for tok in done_tokens):
+            bad(f"LEG A (unfixable apply): a FAILED task was recorded as done: {blob2a[:400]}")
+        elif "'failed'" not in blob2a and '"failed"' not in blob2a:
+            bad(f"LEG A (unfixable apply): the row was not recorded as 'failed': {blob2a[:400]}")
+        elif '"ok": false' not in blob2a and "'ok': false" not in blob2a and "'ok': False" not in blob2a:
+            bad(f"LEG A (unfixable apply): evidence did not record a failing check: {blob2a[:400]}")
         else:
-            ok(
-                "a FAILED task produced no done row (control 2) — the engine "
-                "recorded nothing for it, which is also not a success"
-            )
-        if target2.exists():
-            note(
-                "the apply path DID write on the failing task — the plan-mode "
-                "file check above was therefore NOT vacuous"
-            )
+            ok("LEG A (unfixable apply): a failed task is recorded as 'failed' with ok=false evidence")
+
+        # LEG B — NO apply block at all: a run-once whose check fails and
+        # which declares no apply.  A pure failure must be recorded as 'failed'.
+        db2b = scratch / "ledger2b.db"
+        catalog2b = scratch / "c2b.yaml"
+        target2b = scratch / "b2.json"  # never created => the check FAILS
+        catalog2b.write_text(
+            catalog_yaml("otl-pack-fail-b", target2b, include_apply=False),
+            encoding="utf-8",
+        )
+        allow2b = str(db2b)
+
+        cli(
+            "run",
+            "--catalog", str(catalog2b),
+            "--db-url", f"sqlite:///{db2b}",
+            "--allow-db", allow2b,
+            "--confirm",
+        )
+        blob2b = ""
+        if db2b.exists():
+            import sqlite3
+
+            conn = sqlite3.connect(str(db2b))
+            try:
+                tables = [
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                ]
+                chunks = []
+                for table in sorted(tables):
+                    try:
+                        fetched = conn.execute(f'SELECT * FROM "{table}"').fetchall()
+                    except sqlite3.Error:
+                        continue
+                    chunks.extend(repr(tuple(row)) for row in fetched)
+                blob2b = "\n".join(chunks).lower()
+            finally:
+                conn.close()
+        if "otl-pack-fail-b" not in blob2b:
+            bad("LEG B (no apply) recorded no row for the failed task")
+        elif any(tok in blob2b for tok in done_tokens):
+            bad(f"LEG B (no apply): a FAILED task was recorded as done: {blob2b[:400]}")
+        elif "'failed'" not in blob2b and '"failed"' not in blob2b:
+            bad(f"LEG B (no apply): the row was not recorded as 'failed': {blob2b[:400]}")
+        elif '"ok": false' not in blob2b and "'ok': false" not in blob2b and "'ok': False" not in blob2b:
+            bad(f"LEG B (no apply): evidence did not record a failing check: {blob2b[:400]}")
         else:
-            note(
-                "the apply path did not write for the failing task (the engine "
-                "verifies before it applies) — the plan-mode file check is "
-                "corroborating, not discriminating; the row-hash proof stands alone"
-            )
+            ok("LEG B (no apply): a failed task is recorded as 'failed' with ok=false evidence")
+        # (the plan-mode file check and the row-hash proof stand on their own;
+        #  the apply path's behaviour is now pinned by LEG A / LEG B above)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
