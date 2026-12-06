@@ -136,6 +136,22 @@ hash prefix of the api_key) so a provider change invalidates it.  Default:
 a COLD probe per member per spawn — the cost is N probes per spawn,
 where N is the member count of the serving group.
 
+CACHE (the concurrency contract — f1-cachelocks)
+-------------------------------------------------
+The two module dicts (``_FAILURE_CACHE``, ``_CATALOG_CACHE``) are
+PROCESS-GLOBAL, and sonic spawns run on worker threads — so two spawns
+can hit them CONCURRENTLY.  Every read-modify-write on
+``_FAILURE_CACHE`` (lookup-with-expiry-pop, store, clear) holds
+``_FAILURE_CACHE_LOCK``; the WHOLE check→fetch→store sequence of the
+catalog drift check holds ``_CATALOG_LOCK``, which makes the public
+catalog fetch happen AT MOST ONCE per TTL even under a concurrent cold
+burst — a waiter blocks for at most one fetch timeout (≤ 5 s at the
+call site) and then hits the fresh cache, strictly less work than
+fetching itself.  The locks are never held together and never held
+while a member probe runs; ``__all__``, the dict names, and every
+injectable seam are unchanged (the packs patch ``sp.fetch_catalog`` and
+clear ``sp._CATALOG_CACHE`` directly).
+
 TESTABILITY
 -----------
 Every network-touching step goes through an injectable seam:
@@ -154,6 +170,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -1069,8 +1086,20 @@ def validate_member_map_against_catalog(
 # ─────────────────────────────────────────────────────────────────────────
 # Negative cache (fail-fast only — a cached PASS is NEVER a verdict)
 # ─────────────────────────────────────────────────────────────────────────
+# CONCURRENCY (f1-cachelocks): the two dicts below are PROCESS-GLOBAL
+# module state and — since sonic spawns run on worker threads — can be
+# touched by CONCURRENT ``run_sonic_preflight`` calls.  Every
+# read-modify-write on ``_FAILURE_CACHE`` holds ``_FAILURE_CACHE_LOCK``;
+# the whole check→fetch→store sequence in ``_catalog_drift_check`` holds
+# ``_CATALOG_LOCK`` (so the public catalog is fetched AT MOST ONCE per
+# TTL even under a concurrent cold burst — a waiter blocks at most one
+# fetch timeout, ≤ 5 s, then hits the fresh cache).  The locks are NEVER
+# held together, and ``_CATALOG_LOCK`` is never held while a member probe
+# runs (the probe path never enters ``_catalog_drift_check``).
 _FAILURE_CACHE: dict[str, CacheEntry] = {}
 _CATALOG_CACHE: dict[str, tuple[float, list[str], list[str]]] = {}
+_FAILURE_CACHE_LOCK = threading.Lock()
+_CATALOG_LOCK = threading.Lock()
 _ANNOUNCED_SKIPPED: set[str] = set()
 
 
@@ -1093,39 +1122,53 @@ def _catalog_drift_check(
     metadata, NOT a permission verdict — caching it does not weaken the
     cold-path rule).  A catalog that cannot be read degrades the drift
     detection only; the verdict still comes from the member probes.
+
+    CONCURRENCY CONTRACT (f1-cachelocks): the WHOLE check→fetch→store
+    sequence runs under the module-level ``_CATALOG_LOCK``, so a
+    concurrent cold burst performs EXACTLY ONE ``fetch_catalog`` call —
+    every waiter blocks for at most one fetch timeout (bounded by the
+    caller's ``timeout_s``, ≤ 5 s at the call site) and then hits the
+    fresh cache, which is strictly less work than fetching itself.  The
+    lock is never held while a member probe runs, and never held
+    together with ``_FAILURE_CACHE_LOCK``.
     """
     key_hash = hashlib.sha256(str(api_key or "").encode("utf-8")).hexdigest()[:12]
     key = f"{str(base_url).rstrip('/')}|{key_hash}"
-    now_ts = time.time()
-    cached = _CATALOG_CACHE.get(key)
-    if cached is not None and cached[0] > now_ts:
-        # The drift result is cached WITH the catalog — the warnings are
-        # emitted once per TTL, not once per spawn.
-        return cached[1], cached[2]
-    catalog = fetch_catalog(
-        base_url=base_url, api_key=api_key, timeout_s=timeout_s
-    )
-    if catalog is None:
-        _CATALOG_CACHE[key] = (now_ts + max(float(ttl_s), 0.0), [], [])
-        return [], []
-    stale, unmapped = validate_member_map_against_catalog(member_map, catalog)
-    if stale:
-        logger.warning(
-            "sonic_preflight: STALE mapped members (absent from the public "
-            "catalog): %s",
-            ", ".join(sorted(stale)),
-            extra={"event": "sonic_preflight_map_stale"},
+    with _CATALOG_LOCK:
+        now_ts = time.time()
+        cached = _CATALOG_CACHE.get(key)
+        if cached is not None and cached[0] > now_ts:
+            # The drift result is cached WITH the catalog — the warnings are
+            # emitted once per TTL, not once per spawn.
+            return cached[1], cached[2]
+        catalog = fetch_catalog(
+            base_url=base_url, api_key=api_key, timeout_s=timeout_s
         )
-    if unmapped:
-        logger.warning(
-            "sonic_preflight: UNMAPPED public catalog ids (no member-map "
-            "entry — a member added to the proxy after the map was written "
-            "is INVISIBLE to this check): %s",
-            ", ".join(unmapped),
-            extra={"event": "sonic_preflight_map_unmapped"},
-        )
-    _CATALOG_CACHE[key] = (now_ts + max(float(ttl_s), 0.0), stale, unmapped)
-    return stale, unmapped
+        if catalog is None:
+            _CATALOG_CACHE[key] = (
+                now_ts + max(float(ttl_s), 0.0),
+                [],
+                [],
+            )
+            return [], []
+        stale, unmapped = validate_member_map_against_catalog(member_map, catalog)
+        if stale:
+            logger.warning(
+                "sonic_preflight: STALE mapped members (absent from the public "
+                "catalog): %s",
+                ", ".join(sorted(stale)),
+                extra={"event": "sonic_preflight_map_stale"},
+            )
+        if unmapped:
+            logger.warning(
+                "sonic_preflight: UNMAPPED public catalog ids (no member-map "
+                "entry — a member added to the proxy after the map was written "
+                "is INVISIBLE to this check): %s",
+                ", ".join(unmapped),
+                extra={"event": "sonic_preflight_map_unmapped"},
+            )
+        _CATALOG_CACHE[key] = (now_ts + max(float(ttl_s), 0.0), stale, unmapped)
+        return stale, unmapped
 
 
 def provider_fingerprint(base_url: str, member_id: str, api_key: str) -> str:
@@ -1145,14 +1188,19 @@ def lookup_cached_outcome(key: str) -> CacheEntry | None:
     Expired entries are dropped.  Whether a cached entry may SETTLE the
     verdict is decided by :func:`cached_outcome_may_settle` — the cold
     path rule lives there, not here.
+
+    The get → expire-check → pop sequence is atomic under
+    ``_FAILURE_CACHE_LOCK`` (concurrent spawns share this process-global
+    dict).
     """
-    entry = _FAILURE_CACHE.get(key)
-    if entry is None:
-        return None
-    if entry.expires_at <= time.time():
-        _FAILURE_CACHE.pop(key, None)
-        return None
-    return entry
+    with _FAILURE_CACHE_LOCK:
+        entry = _FAILURE_CACHE.get(key)
+        if entry is None:
+            return None
+        if entry.expires_at <= time.time():
+            _FAILURE_CACHE.pop(key, None)
+            return None
+        return entry
 
 
 def cached_outcome_may_settle(entry: CacheEntry | None) -> bool:
@@ -1166,15 +1214,10 @@ def cached_outcome_may_settle(entry: CacheEntry | None) -> bool:
     return entry is not None and not entry.ok
 
 
-def store_cached_outcome(
+def _store_entry_unlocked(
     key: str, *, ok: bool, reason: str, detail: str, ttl_s: float
 ) -> None:
-    """Record a cache entry.
-
-    The normal path stores FAILURES only (:func:`store_failure_cache`).
-    A PASS entry may be stored (it is never served as a verdict) — the
-    pack uses that to prove the cold path wins.
-    """
+    """Write one ``_FAILURE_CACHE`` entry — CALLER HOLDS THE LOCK."""
     if ttl_s <= 0:
         return
     _FAILURE_CACHE[key] = CacheEntry(
@@ -1186,16 +1229,46 @@ def store_cached_outcome(
     )
 
 
+def store_cached_outcome(
+    key: str, *, ok: bool, reason: str, detail: str, ttl_s: float
+) -> None:
+    """Record a cache entry.
+
+    The normal path stores FAILURES only (:func:`store_failure_cache`).
+    A PASS entry may be stored (it is never served as a verdict) — the
+    pack uses that to prove the cold path wins.
+
+    The write is guarded by ``_FAILURE_CACHE_LOCK``.
+    """
+    with _FAILURE_CACHE_LOCK:
+        _store_entry_unlocked(
+            key, ok=ok, reason=reason, detail=detail, ttl_s=ttl_s
+        )
+
+
 def store_failure_cache(
     key: str, *, reason: str, detail: str, ttl_s: float
 ) -> None:
-    """Record a RECENT FAILURE (the only cacheable outcome)."""
-    store_cached_outcome(key, ok=False, reason=reason, detail=detail, ttl_s=ttl_s)
+    """Record a RECENT FAILURE (the only cacheable outcome).
+
+    The write is guarded by ``_FAILURE_CACHE_LOCK`` (same lock as
+    :func:`store_cached_outcome` — the delegation is inlined onto a
+    shared lock-held writer so one plain ``Lock`` never re-enters
+    itself).
+    """
+    with _FAILURE_CACHE_LOCK:
+        _store_entry_unlocked(
+            key, ok=False, reason=reason, detail=detail, ttl_s=ttl_s
+        )
 
 
 def clear_failure_cache() -> None:
-    """Drop every cache entry (used by the pack between scenarios)."""
-    _FAILURE_CACHE.clear()
+    """Drop every cache entry (used by the pack between scenarios).
+
+    The clear is guarded by ``_FAILURE_CACHE_LOCK``.
+    """
+    with _FAILURE_CACHE_LOCK:
+        _FAILURE_CACHE.clear()
 
 
 # ─────────────────────────────────────────────────────────────────────────

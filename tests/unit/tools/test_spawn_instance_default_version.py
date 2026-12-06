@@ -330,6 +330,11 @@ class TestSpawnInstanceForwardsTag:
         manager.spawn_instance = MagicMock(
             return_value=("new-instance-id", None)
         )
+        # The ASYNC facade the tool body awaits (f1-offloop-route) —
+        # delegates to the SAME sync stub (assertions keep their meaning).
+        manager.spawn_instance_async = AsyncMock(
+            side_effect=lambda **kw: manager.spawn_instance(**kw)
+        )
         manager._lifecycle_service._format_model_fallback_notice = MagicMock(
             return_value=""
         )
@@ -408,6 +413,11 @@ class TestSpawnInstanceForwardsTag:
         manager._instance_repository.get.return_value = None
         manager.spawn_instance = MagicMock(
             return_value=("new-instance-id", None)
+        )
+        # The ASYNC facade the tool body awaits (f1-offloop-route) —
+        # delegates to the SAME sync stub (assertions keep their meaning).
+        manager.spawn_instance_async = AsyncMock(
+            side_effect=lambda **kw: manager.spawn_instance(**kw)
         )
         manager._lifecycle_service._format_model_fallback_notice = MagicMock(
             return_value=""
