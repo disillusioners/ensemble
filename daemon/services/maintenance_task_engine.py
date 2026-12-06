@@ -57,6 +57,21 @@ RUN SEMANTICS (a task is DONE because it was VERIFIED, not because it ran)
    A secret-shaped checked name yields ``{"present": bool}`` instead of
    the value.
 
+7. A task that declares NO checks has had NOTHING verified, so it is NEVER
+   ``done``: ``run()`` reports it ``failed`` (and attempts no apply — there
+   is nothing to prove broken), ``seed()`` registers it ``unverified`` and
+   ``check_task()`` reports it ``failed``.  The catalog loader requires at
+   least one check; this is defence in depth for a direct API caller.
+
+DRY RUN (plan mode must provably mutate NOTHING)
+-------------------------------------------------
+``run(..., dry_run=True)`` performs the CHECKS ONLY.  It NEVER calls
+``apply_change`` (no file is written) and NEVER calls ``repo.upsert`` (no
+ledger row is written).  Its outcomes describe what WOULD have happened:
+``reason`` is ``"dry-run"``, ``status`` is NEVER ``"done"`` (nothing was
+verified-and-recorded) and the ``detail`` names the check outcome and says
+that the apply was withheld.
+
 SEED SEMANTICS (evidence-gated registration — the first-class deliverable)
 ---------------------------------------------------------------------------
 ``seed()`` registers the catalog's tasks in the ledger.  For each task it
@@ -80,6 +95,10 @@ from typing import Any
 
 CHECK_INTERVAL_DAYS = 30
 MAX_RUN_ONCE_ATTEMPTS = 3
+
+#: The message used whenever a task declares NO checks.  A task with no
+#: checks has had NOTHING verified, so it can never be recorded ``done``.
+_NO_CHECKS_DETAIL = "task declares no checks; nothing was verified"
 
 _SECRET_NAME_RE = None
 try:
@@ -372,10 +391,8 @@ def run(tasks: list[dict], repo, *, now_iso: str, dry_run: bool = False) -> list
         last_attempted = now_iso
 
         checks, results = _run_checks(task, now_iso=now_iso)
+        # A task with NO checks has verified NOTHING - it is never "done".
         all_pass = bool(checks) and all(getattr(r, "ok", False) for r in results)
-        # Handle empty checks: treat as pass? A task with no checks is trivially verified.
-        if not checks:
-            all_pass = True
 
         apply_block = task.get("apply")
         is_run_once = task_type == "run-once"
@@ -387,49 +404,101 @@ def run(tasks: list[dict], repo, *, now_iso: str, dry_run: bool = False) -> list
         final_checks = checks
         reason = None
         detail = None
+        # A dry run counts NO attempt (nothing is recorded).
+        attempts = prev_attempts if dry_run else new_attempts
 
-        if all_pass:
-            status = "done"
-            completed_at = now_iso
-            last_error = ""
-            reason = "verified"
-            detail = "all checks passed; nothing applied (never clobber)"
+        if not checks:
+            # Nothing was verified: never "done".  No apply is attempted -
+            # there is nothing to prove broken.
+            status = "failed"
+            completed_at = None
+            if dry_run:
+                reason = "dry-run"
+                detail = (
+                    f"{_NO_CHECKS_DETAIL}; apply withheld (dry run); "
+                    "no attempt counted and no ledger row written (dry run)"
+                )
+            else:
+                reason = "no-checks"
+                detail = _NO_CHECKS_DETAIL
+            last_error = _NO_CHECKS_DETAIL
+        elif all_pass:
+            if dry_run:
+                # DRY RUN: nothing applied, nothing recorded, never "done".
+                status = "unverified"
+                completed_at = None
+                reason = "dry-run"
+                detail = (
+                    "all checks passed; apply withheld (nothing applied); "
+                    "no attempt counted and no ledger row written (dry run); "
+                    "would be recorded as done"
+                )
+            else:
+                status = "done"
+                completed_at = now_iso
+                last_error = ""
+                reason = "verified"
+                detail = "all checks passed; nothing applied (never clobber)"
         else:
             # A check failed.
             if is_run_once and apply_block is not None:
-                # Apply then re-verify.
-                try:
-                    from daemon.services.maintenance_task_verifiers import apply_change
-
-                    ok_apply, src_apply, err_apply = apply_change(apply_block, now_iso=now_iso)
-                except Exception as exc:  # pragma: no cover - defensive
-                    ok_apply, err_apply = False, str(exc)
-                checks2, results2 = _run_checks(task, now_iso=now_iso)
-                final_checks = checks2
-                final_results = results2
-                all_pass2 = bool(checks2) and (not checks2 or all(getattr(r, "ok", False) for r in results2))
-                if not checks2:
-                    all_pass2 = True
-                if all_pass2:
-                    status = "done"
-                    completed_at = now_iso
-                    last_error = ""
-                    reason = "verified-after-apply"
-                    detail = "apply fixed the failing check(s)"
-                else:
+                if dry_run:
+                    # DRY RUN: the apply is WITHHELD - apply_change is NEVER
+                    # called, so a dry run cannot touch the filesystem.
+                    failing = _failing_summary(checks, results)
                     status = "failed"
                     completed_at = None
-                    reason = "apply-did-not-fix"
-                    detail = "apply did not make all checks pass"
-                    last_error = _failing_summary(checks2, results2)
-                    if err_apply and not ok_apply:
-                        last_error = (last_error + "; apply error: " + str(err_apply)).strip("; ")
+                    reason = "dry-run"
+                    detail = (
+                        f"check failed: {failing}; apply withheld (dry run); "
+                        "no attempt counted and no ledger row written (dry run)"
+                    )
+                    last_error = failing
+                else:
+                    # Apply then re-verify.
+                    try:
+                        from daemon.services.maintenance_task_verifiers import apply_change
+
+                        ok_apply, src_apply, err_apply = apply_change(apply_block, now_iso=now_iso)
+                    except Exception as exc:  # pragma: no cover - defensive
+                        ok_apply, err_apply = False, str(exc)
+                    checks2, results2 = _run_checks(task, now_iso=now_iso)
+                    final_checks = checks2
+                    final_results = results2
+                    # A re-verify with NO checks proves nothing.
+                    all_pass2 = bool(checks2) and all(getattr(r, "ok", False) for r in results2)
+                    if all_pass2:
+                        status = "done"
+                        completed_at = now_iso
+                        last_error = ""
+                        reason = "verified-after-apply"
+                        detail = "apply fixed the failing check(s)"
+                    else:
+                        status = "failed"
+                        completed_at = None
+                        reason = "apply-did-not-fix"
+                        detail = "apply did not make all checks pass"
+                        last_error = (
+                            _failing_summary(checks2, results2) if checks2 else _NO_CHECKS_DETAIL
+                        )
+                        if err_apply and not ok_apply:
+                            last_error = (last_error + "; apply error: " + str(err_apply)).strip("; ")
             else:
                 status = "failed"
                 completed_at = None
-                reason = "check-failed"
-                detail = "one or more checks failed"
-                last_error = _failing_summary(checks, results)
+                if dry_run:
+                    failing = _failing_summary(checks, results)
+                    reason = "dry-run"
+                    detail = (
+                        f"check failed: {failing}; apply withheld (dry run) - "
+                        "the task declares no apply block; no attempt counted "
+                        "and no ledger row written (dry run)"
+                    )
+                    last_error = failing
+                else:
+                    reason = "check-failed"
+                    detail = "one or more checks failed"
+                    last_error = _failing_summary(checks, results)
 
         if status == "failed" and not last_error:
             last_error = _failing_summary(final_checks, final_results)
@@ -438,7 +507,7 @@ def run(tasks: list[dict], repo, *, now_iso: str, dry_run: bool = False) -> list
         if status == "done" and not all_pass and not (is_run_once and apply_block):
             pass
 
-        # Dry run: do not mutate.
+        # Dry run: do not mutate (no ledger row is written at all).
         if not dry_run:
             repo.upsert(
                 task_id=task_id,
@@ -463,7 +532,7 @@ def run(tasks: list[dict], repo, *, now_iso: str, dry_run: bool = False) -> list
                 detail=detail or "",
                 evidence=evidence,
                 window_key=window_key,
-                attempts=new_attempts,
+                attempts=attempts,
             )
         )
     return out
@@ -479,7 +548,8 @@ def seed(tasks: list[dict], repo, *, now_iso: str) -> list[RunOutcome]:
         task_type = task["type"]
         window_key = "once" if task_type == "run-once" else _monthly_window(now_iso)
         checks, results = _run_checks(task, now_iso=now_iso)
-        all_pass = (not checks) or all(getattr(r, "ok", False) for r in results)
+        # A task with NO checks has proven NOTHING - it is never "done".
+        all_pass = bool(checks) and all(getattr(r, "ok", False) for r in results)
         evidence = _build_evidence(checks, results) if checks else {"checks": []}
 
         existing = repo.get_row(task_id, window_key)
@@ -548,7 +618,7 @@ def seed(tasks: list[dict], repo, *, now_iso: str) -> list[RunOutcome]:
                 )
             )
         else:
-            failing = _failing_summary(checks, results)
+            failing = _failing_summary(checks, results) if checks else _NO_CHECKS_DETAIL
             # Existing done row never downgraded.
             if existing_status == "done":
                 out.append(
@@ -599,8 +669,12 @@ def seed(tasks: list[dict], repo, *, now_iso: str) -> list[RunOutcome]:
                     task_id=task_id,
                     task_type=task_type,
                     status="unverified",
-                    reason="unverified",
-                    detail=f"checks failed: {failing}",
+                    reason="no-checks" if not checks else "unverified",
+                    detail=(
+                        _NO_CHECKS_DETAIL
+                        if not checks
+                        else f"checks failed: {failing}"
+                    ),
                     evidence=evidence,
                     window_key=window_key,
                     attempts=prev_attempts,
@@ -632,15 +706,21 @@ def prune(*args, tasks=None, repo=None, now_iso=None, keep_windows: int = 12, **
 
 def check_task(task, *, now_iso: str = "", repo=None, daemon_pid=None, **kwargs):
     checks, results = _run_checks(task if isinstance(task, dict) else {}, now_iso=now_iso, daemon_pid=daemon_pid)
-    all_pass = (not checks) or all(getattr(r, "ok", False) for r in results)
+    # A task with NO checks has proven NOTHING - it is never "done".
+    all_pass = bool(checks) and all(getattr(r, "ok", False) for r in results)
     evidence = _build_evidence(checks, results) if checks else {"checks": []}
-    status = "done" if all_pass else "failed"
+    if not checks:
+        status, reason, detail = "failed", "no-checks", _NO_CHECKS_DETAIL
+    elif all_pass:
+        status, reason, detail = "done", "verified", "all checks passed"
+    else:
+        status, reason, detail = "failed", "check-failed", _failing_summary(checks, results)
     return RunOutcome(
         task_id=(task.get("id") if isinstance(task, dict) else str(task)),
         task_type=(task.get("type") if isinstance(task, dict) else "check"),
         status=status,
-        reason="verified" if all_pass else "check-failed",
-        detail="all checks passed" if all_pass else _failing_summary(checks, results),
+        reason=reason,
+        detail=detail,
         evidence=evidence,
         window_key="once",
         attempts=0,
