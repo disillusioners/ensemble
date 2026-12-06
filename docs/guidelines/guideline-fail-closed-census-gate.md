@@ -4,7 +4,7 @@
 **Feature:** documentation-only — the fail-closed census-gate doctrine binding the
 disk-sweep registration fence (`scripts/maintenance/disk_sweep_fence.sh`) and the
 disk in-flight detector (`scripts/maintenance/disk_inflight_detector.py`), written
-against the tree at base commit `917c0bd520a6c880df36acf9b15cca76a8074b07`. No
+against the tree at base commit `7f2aaf960c41d6cd0fc3c9a05d8340c78f29c759`. No
 code changes and no release version in this commission; every pin in the §10
 register was machine-verified line-by-line at that base.
 **Audience:** both
@@ -58,9 +58,20 @@ The fence's verdict/exit model (what a consumer sees on stdout/stderr):
 | Exit | State | What it looks like | What is INERT in that state |
 |---|---|---|---|
 | **0 — clear** | every candidate cleared after a REAL enumeration; nothing failed, nothing was empty | receipt with `# fence_ok>0`, no error tokens | nothing inert — only here may a delete verdict proceed |
-| **3 — enumeration error** | the run could not even enumerate its inputs: missing/unreadable candidates file (`scripts/maintenance/disk_sweep_fence.sh:785`), EMPTY candidate set (`scripts/maintenance/disk_sweep_fence.sh:1416-1418`, `scripts/maintenance/disk_sweep_fence.sh:1610-1611`), empty repo set (`scripts/maintenance/disk_sweep_fence.sh:1173`), failed repo listing in `--repos` mode (`scripts/maintenance/disk_sweep_fence.sh:1203`) | receipt token `enumeration_error=empty_candidate_set` (`scripts/maintenance/disk_sweep_fence.sh:253` documents it) + a loud stderr line | **DELETE NOTHING** — "nothing was checked", never "everything is clear" |
+| **3 — enumeration error** | the run could not even enumerate its inputs. This state is NOT one shape: it has FIVE distinct causes, each carrying its OWN token and its OWN receipt outcome — the per-cause table below is the authoritative breakdown (masking them behind a single "empty candidate set" token is exactly the defect this table exists to prevent: **a census failure is a DISTINCT TOKEN**) | per-cause — see the table below; what the causes SHARE is only this: the fence refuses, and "nothing was checked" is never "everything is clear" | **DELETE NOTHING** — "nothing was checked", never "everything is clear" |
 | **4 — refusal** | at least one candidate REFUSED (`reason=` tokens, `scripts/maintenance/disk_sweep_fence.sh:1266-1329`) | per-candidate refusal rows | **DELETE NOTHING** — a refusal is the safe hard stop |
 | **non-zero, any** | binding mapping: `HAS_ENUM_ERROR` ⇒ `exit 3`, `HAS_REFUSAL` ⇒ `exit 4`, else `exit 0` (`scripts/maintenance/disk_sweep_fence.sh:1616-1620`) | — | **DELETE NOTHING** — the exit codes are the contract, not advisory |
+
+**The exit-3 causes, ONE ROW PER CAUSE** — each cause names its OWN token; the
+receipt outcome DIFFERS by cause (two of the five produce NO RECEIPT AT ALL):
+
+| cause | exit | ITS OWN token | receipt? |
+|---|---|---|---|
+| the candidate file held NO candidate (empty candidate set) | 3 (`scripts/maintenance/disk_sweep_fence.sh:1616`) | `enumeration_error=empty_candidate_set` printed IN the receipt (`scripts/maintenance/disk_sweep_fence.sh:1418`) + a loud stderr line (`scripts/maintenance/disk_sweep_fence.sh:1417`) | YES |
+| the candidate file is MISSING or UNREADABLE | 3 (`scripts/maintenance/disk_sweep_fence.sh:787`) | NO receipt token — a loud stderr line ONLY (`scripts/maintenance/disk_sweep_fence.sh:786`); the run dies before the receipt (the receipt starts at `scripts/maintenance/disk_sweep_fence.sh:1421`) | NO |
+| a census file/path is unreadable or unresolved | 3 (`scripts/maintenance/disk_sweep_fence.sh:1616`) | per-candidate `reason="enumeration_error:census_unreadable"` (`scripts/maintenance/disk_sweep_fence.sh:1273`) / `reason="enumeration_error:census_unresolved"` (`scripts/maintenance/disk_sweep_fence.sh:1277`) + the receipt's per-reason counter (`scripts/maintenance/disk_sweep_fence.sh:1423`) | YES |
+| the derived REPO SET is empty | 3 (`scripts/maintenance/disk_sweep_fence.sh:1616`) | per-candidate `reason="enumeration_error:no_repo_set"` (`scripts/maintenance/disk_sweep_fence.sh:1266`) + the receipt's per-reason counter (`scripts/maintenance/disk_sweep_fence.sh:1423`) | YES |
+| a repo listing failed in `--repos` mode | 3 (`scripts/maintenance/disk_sweep_fence.sh:1204`) | NO `empty_candidate_set` token — `--repos` exits 3 on the enumeration error itself (`scripts/maintenance/disk_sweep_fence.sh:1204`) | NO receipt in `--repos` mode |
 
 The detector's `measurement` token model (what a consumer reads FIRST in the
 stdout JSON):
@@ -163,7 +174,7 @@ reordered.
    consequence:** non-zero ⇒ DELETE NOTHING — the mapping is binding
    (`scripts/maintenance/disk_sweep_fence.sh:1616-1620`), and `--repos` mode
    must not exit 0 when a repo listing failed
-   (`scripts/maintenance/disk_sweep_fence.sh:1203`). **Signal:** the exit code
+   (`scripts/maintenance/disk_sweep_fence.sh:1204`). **Signal:** the exit code
    itself; a reader that swallows it has no second signal.
 7. **Wrong move:** assume an unlabelled detector payload defaults to clean, or
    that `"capture"` is a census. **Silent consequence:** `emit` fails CLOSED to
@@ -237,11 +248,20 @@ lane must not lean on it.
   (`scripts/maintenance/disk_sweep_fence.sh:253` documents the token's
   receipt placement). The digest line is the ONLY reader-layer proof that the
   fence saw exactly the candidate set a consumer bound.
-- **Fence stderr:** one loud refusal line per run-level enumeration error
-  (`scripts/maintenance/disk_sweep_fence.sh:1417`,
-  `scripts/maintenance/disk_sweep_fence.sh:1611`) — a silent exit 0 with `#
-  candidates=0` is false-clear-adjacent and is exactly what the fence refuses
-  to be.
+- **Fence stderr:** the run-level enumeration errors surface as THREE loud
+  stderr lines, named individually — `scripts/maintenance/disk_sweep_fence.sh:786`
+  (candidate file missing/unreadable), `scripts/maintenance/disk_sweep_fence.sh:1417`
+  (empty candidate set, classify mode), `scripts/maintenance/disk_sweep_fence.sh:1611`
+  (empty candidate set, actions-lines mode). This is NOT one loud refusal line
+  per enumeration error: the census-unreadable/unresolved cases are
+  PER-CANDIDATE — per-candidate stderr diagnostics plus the `reason=` rows
+  (`scripts/maintenance/disk_sweep_fence.sh:1273`,
+  `scripts/maintenance/disk_sweep_fence.sh:1277`), counted in the receipt's
+  `refused_by_reason:` counter (`scripts/maintenance/disk_sweep_fence.sh:1423`) —
+  and the `--repos` listing failure exits 3 on the error itself
+  (`scripts/maintenance/disk_sweep_fence.sh:1204`) with no receipt. A silent
+  exit 0 with `# candidates=0` is false-clear-adjacent and is exactly what the
+  fence refuses to be.
 - **Fence refusal rows:** one `reason="enumeration_error:<clause>"` token per
   refused candidate (`scripts/maintenance/disk_sweep_fence.sh:1266-1329`) — the
   machine-readable verdict vocabulary, deliberately NOT a bare "ERROR" so the
@@ -295,16 +315,27 @@ to this guideline.
 
 ## 9. Status
 
-**draft** — 2026-12-06 — authored by sonic module `census-gate-doc`
-(sonic-developer commission), tree at base `917c0bd520a6c880df36acf9b15cca76a8074b07`.
+**draft** — 2026-12-06 — authored by sonic module `census-gate-doc`, revised by
+sonic module `census-gate-doc-r2` (sonic-developer commission), pins re-derived
+at the merged tip `7f2aaf960c41d6cd0fc3c9a05d8340c78f29c759`.
 No ratification yet; reviewer + tester own promotion to reviewed/canonical.
 
 **Honest gap line:**
 
-- Every pin in the §10 register was machine-verified against this tree at this
-  base (51 line pins byte-matched at their exact lines; 6 existence pins
-  present; 2 pack names found in `.agents/tester/PACKS.md`). NO pin is left
-  UNVERIFIED, and no pin was altered, renumbered, or dropped.
+- Every pin in the §10 register was machine-verified against this tree: the
+  register was RE-DERIVED at the merged tip
+  `7f2aaf960c41d6cd0fc3c9a05d8340c78f29c759` (63 pins — 55 line pins
+  byte-matched at their exact lines; 6 existence pins present; 2 pack names
+  found in `.agents/tester/PACKS.md`; 0 unresolved). Revision round 2 CHANGED
+  the register by design, per the reviewer's findings (59 → 63 pins: the
+  missing/unreadable-candidates-file pins `scripts/maintenance/disk_sweep_fence.sh:786`
+  / `scripts/maintenance/disk_sweep_fence.sh:787` and the receipt pins
+  `scripts/maintenance/disk_sweep_fence.sh:1421` /
+  `scripts/maintenance/disk_sweep_fence.sh:1423` ADDED; the OLD `--repos` pin
+  — which sat on a comment line, not the behaviour — REPLACED by the
+  `scripts/maintenance/disk_sweep_fence.sh:1204` behaviour pin; `:1610`/`:1611`
+  regrouped) — a
+  deliberate change, not drift. NO pin is left UNVERIFIED.
 - §8's last bullet is the guideline's one UNVERIFIED claim area: field-proven
   detector-consumer refusal is not evidenced from the tree.
 - `agents/maintenancer/skills-template/lane-disk-sweep.md` was deliberately NOT
@@ -328,18 +359,25 @@ No ratification yet; reviewer + tester own promotion to reviewed/canonical.
   `agents/ari/skills-template/resource-threshold-response.md` +
   `agents/giter/skills-template/worktree-reclaim.md` (the two detector readers).
 - PACKS rows (BY NAME — never by line number, rows rot):
-  `disk_sweep_fence_unit_test` and
-  `disk_inflight_degraded_measurement_negative_control` in
+  `disk_sweep_fence_unit_test`,
+  `disk_inflight_degraded_measurement_negative_control`, and — registering via
+  this commission's module B — `guideline_fail_closed_census_gate_pins_unit_test`
+  (the pack that guards THIS guideline's own pin register) in
   `.agents/tester/PACKS.md`.
 - CHANGELOG: none — this is a docs-only addition and carries NO CHANGELOG
   entry, stated plainly per the template's pointer discipline.
 - Primary sources: `scripts/maintenance/disk_sweep_fence.sh`,
   `scripts/maintenance/disk_inflight_detector.py`,
   `scripts/maintenance/run_disk_inflight_detector.sh`.
-- **Pin register** — this file's own line-number source of truth; every
-  file:line reference in this guideline is one of these pins, embedded verbatim.
-  If a pin looks wrong, KEEP it and raise the doubt in §9 — never silently
-  change it.
+- **Pin register** — this file's own line-number source of truth, embedded
+  verbatim below. Every ATOMIC `file:line` cite in this document IS one of
+  these pins. SIX cites are RANGES — `disk_sweep_fence.sh:1416-1418`,
+  `disk_sweep_fence.sh:1610-1611`, `disk_sweep_fence.sh:1266-1329`,
+  `disk_sweep_fence.sh:1616-1620`, `disk_inflight_detector.py:3227-3230`,
+  `run_disk_inflight_detector.sh:196-197` — and for those six RANGE cites only
+  the ENDPOINTS are pins (the interior lines are pinned only where the register
+  lists them individually). If a pin looks wrong, KEEP it and raise the doubt
+  in §9 — never silently change it.
 
 <!-- pin-register: begin -->
 # --- fence: doctrine header + asymmetry ---
@@ -349,10 +387,13 @@ scripts/maintenance/disk_sweep_fence.sh:102 :: an enumeration error (exit 3), ne
 # --- fence: the DOCUMENTED enum in the HELP text (NOT an emission site) ---
 scripts/maintenance/disk_sweep_fence.sh:253 :: enumeration_error=empty_candidate_set
 scripts/maintenance/disk_sweep_fence.sh:351 :: enumeration_error:root_discovery_failed
-# --- fence: unreadable-census + empty-repo-set refusal ---
+# --- fence: a MISSING/UNREADABLE candidate file — loud line + exit 3, NO receipt ---
 scripts/maintenance/disk_sweep_fence.sh:785 :: [ ! -r "$CANDIDATES_FILE" ]
+scripts/maintenance/disk_sweep_fence.sh:786 :: candidates file missing or unreadable
+scripts/maintenance/disk_sweep_fence.sh:787 :: exit 3
+# --- fence: empty repo set + the --repos listing failure (behaviour line, not the comment) ---
 scripts/maintenance/disk_sweep_fence.sh:1173 :: NO_REPO_SET=1
-scripts/maintenance/disk_sweep_fence.sh:1203 :: --repos must not exit 0 when a repo listing failed
+scripts/maintenance/disk_sweep_fence.sh:1204 :: exit 3
 # --- fence: the reason= EMISSION sites (classify mode) ---
 scripts/maintenance/disk_sweep_fence.sh:1266 :: reason="enumeration_error:no_repo_set"
 scripts/maintenance/disk_sweep_fence.sh:1273 :: reason="enumeration_error:census_unreadable"
@@ -365,11 +406,14 @@ scripts/maintenance/disk_sweep_fence.sh:1329 :: reason="enumeration_error:root_d
 scripts/maintenance/disk_sweep_fence.sh:1416 :: HAS_ENUM_ERROR=1
 scripts/maintenance/disk_sweep_fence.sh:1417 :: candidates file is EMPTY - nothing was checked (refusing)
 scripts/maintenance/disk_sweep_fence.sh:1418 :: # enumeration_error=empty_candidate_set
-scripts/maintenance/disk_sweep_fence.sh:1610 :: HAS_ENUM_ERROR=1
-scripts/maintenance/disk_sweep_fence.sh:1611 :: candidates file is EMPTY - nothing was checked (refusing)
+# --- fence: the receipt (its FIRST line) + its per-reason counter ---
+scripts/maintenance/disk_sweep_fence.sh:1421 :: # candidates=%s
+scripts/maintenance/disk_sweep_fence.sh:1423 :: refused_by_reason:
 # --- fence: candidate-set digest + the binding exit-code mapping ---
 scripts/maintenance/disk_sweep_fence.sh:1229 :: CAND_SET_DIGEST="sha256:
 scripts/maintenance/disk_sweep_fence.sh:1433 :: # candidate-set-digest=%s
+scripts/maintenance/disk_sweep_fence.sh:1610 :: HAS_ENUM_ERROR=1
+scripts/maintenance/disk_sweep_fence.sh:1611 :: candidates file is EMPTY - nothing was checked (refusing)
 scripts/maintenance/disk_sweep_fence.sh:1616 :: exit 3
 scripts/maintenance/disk_sweep_fence.sh:1618 :: exit 4
 scripts/maintenance/disk_sweep_fence.sh:1620 :: exit 0
@@ -416,3 +460,4 @@ scripts/maintenance/run_disk_inflight_detector.sh
 .agents/tester/PACKS.md :: `disk_sweep_fence_unit_test`
 .agents/tester/PACKS.md :: `disk_inflight_degraded_measurement_negative_control`
 <!-- pin-register: end -->
+
