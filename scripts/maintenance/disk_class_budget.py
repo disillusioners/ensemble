@@ -10,7 +10,7 @@ class that is over its budget is an ACTION even when the disk is far from 90 %.
 
 This module OWNS the machine-side budget table (the enforced numbers).  The
 POLICY side of the same table lives in
-``agents/ari/skills-template/resource-threshold-response.md`` (v1.3.1, written
+``agents/ari/skills-template/resource-threshold-response.md`` (v1.3.2, written
 by a sibling module).  The drift tripwire in
 ``tests/unit/test_disk_class_budget.py`` parses that file when present and
 compares its class-key set to :data:`BUDGET_TABLE`.
@@ -120,7 +120,7 @@ KIB = 1024
 
 UNMEASURED = "UNMEASURED"
 
-EXPECTED_POLICY_VERSION = "1.3.1"
+EXPECTED_POLICY_VERSION = "1.3.2"
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY_PATH = _REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
