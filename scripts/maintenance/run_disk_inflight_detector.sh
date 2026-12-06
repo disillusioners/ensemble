@@ -194,7 +194,7 @@ if [ "$PY_RC" -ne 0 ]; then
         #     rides ONLY under the explicitly-named `disk_pct_measured`, which
         #     is NOT a census field and never rehabilitates the payload.
         if [ "$NO_DB_MODE" -eq 1 ] && "$PYTHON" -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('measurement') == 'degraded' else 1)" "$OUT_FILE" >/dev/null 2>&1; then
-            echo "wrapper: NO-DB MODE — the wrapper added no --allow-db; NOT covered: the dispatch ledger (never read, so in-flight state is UNKNOWN); the disk usage measurement is NOT a census reading (any real number rides only under disk_pct_measured); a degraded reading can only SUPPRESS, never AUTHORISE — a named DB is still required to authorise anything" >&2
+            echo 'wrapper: NO-DB MODE — the wrapper added no --allow-db; NOT covered: the dispatch ledger (never read, so in-flight state is UNKNOWN); the disk usage measurement is NOT a census reading (any real number rides only under disk_pct_measured); The degraded branch CANNOT prove in-flight (no ledger, no `token_coverage`) ⇒ degraded = UNKNOWN-in-flight, NOT nothing-in-flight ⇒ IT CAN ONLY SUPPRESS, NEVER AUTHORISE. A named DB is still required to authorise anything.' >&2
         fi
     elif [ -s "$OUT_FILE" ]; then
         cat "$OUT_FILE" >&2

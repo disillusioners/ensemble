@@ -38,9 +38,16 @@ alone do NOT save a truthiness-based consumer; the ``measurement`` token is
 what gates it.  That hazard is PINNED below on purpose (do not "fix" the
 assertion): it is the reason the token exists.
 
+THE SAME HAZARD HAS A SHELL TWIN: ``jq '.in_flight | length == 0'`` is ALSO
+TRUE on a degraded payload — jq's ``length`` of ``null`` is ``0``.  The
+Python trap is ``not None``; the jq trap is ``length(null) == 0``.  Both
+read a blind payload as an EMPTY population, so neither language's SHAPE
+can gate a destructive sweep — only the ``measurement`` token can.
+
 WHAT IS THE CONTROL, EXACTLY (D3 re-label, 2026-12-06):
-the four hazard predicates below — ``bare_truthiness_predicate`` and the
-three naive disk consumers — are DOCUMENTATION OF THE HAZARD.  They are
+the five hazard predicates below — ``bare_truthiness_predicate``, the
+jq-length consumer and the three naive disk consumers — are DOCUMENTATION
+OF THE HAZARD.  They are
 NOT the control and must never be counted as one: each of them evaluates
 IDENTICALLY on the degraded truth and on the reverted (shape- or token-)
 mutant, so none of them can detect the revert it appears to target.  They
@@ -119,6 +126,24 @@ SCRUBBED_KEYS = (
 #: the CENSUS FIELDS whose degraded value must be NULL — never a clean
 #: shape (``[]`` / ``false`` / ``0.0`` are the shapes of a clean reading).
 CENSUS_FIELDS = ("disk_pct", "sustained_pct", "in_flight", "action_needed")
+
+#: THE BINDING DEGRADED DOCTRINE — ONE byte-string, carried VERBATIM by
+#: EVERY placement: the ari skill, this module's own docstring, this
+#: constant, the v1.3.2 capture, the wrapper's NO-DB MODE stderr and the
+#: PACKS row.  The doctrine was once found in THREE different byte-strings
+#: (the FULL variant, a SHORTENED operative clause and the shortened clause
+#: plus a FALSE "verbatim in all four placements" self-claim); the FULL
+#: variant is canonical because it carries the REASON (no ledger, no
+#: ``token_coverage``) and the UNKNOWN-in-flight equation, and because it is
+#: the skill's EXISTING variant (so no new skill revision is cut).
+#: A drift in ANY placement must turn the byte-pinning test RED — never
+#: pass silently.
+DEGRADED_DOCTRINE = (
+    "The degraded branch CANNOT prove in-flight (no ledger, no "
+    "`token_coverage`) ⇒ degraded = UNKNOWN-in-flight, NOT "
+    "nothing-in-flight ⇒ IT CAN ONLY SUPPRESS, NEVER AUTHORISE. A named "
+    "DB is still required to authorise anything."
+)
 
 
 def _load_detector():
@@ -317,6 +342,28 @@ def bare_truthiness_predicate(payload: dict[str, Any]) -> bool:
     plus the mutation leg.
     """
     return (not payload["in_flight"]) and (not payload["action_needed"])
+
+
+def jq_length_predicate(payload: dict[str, Any]) -> bool:
+    """DOCUMENTATION OF THE HAZARD — NOT THE CONTROL.
+
+    The SHELL-shaped naive consumer: ``jq '.in_flight | length == 0'``.
+    jq's ``length`` of ``null`` is ``0`` (jq defines the length of null as
+    zero), so this expression is TRUE on a degraded payload — the shell
+    twin of the Python ``not None`` trap.  A sweep that gated on this jq
+    expression alone would read a blind payload as an EMPTY population and
+    proceed.  ``null`` stays the CORRECT semantic for UNKNOWN (it is never
+    rehabilitated into a clean ``[]``); the hazard lives in the CONSUMER,
+    and the ``measurement`` token is the only thing that gates it.
+
+    WHAT IT IS NOT: it evaluates TRUE on the degraded truth AND on the
+    shape-reverted mutant (``length`` of ``[]`` is also ``0``) — it is
+    INVARIANT under the revert it appears to target and cannot detect it.
+    It documents the hazard; the control is ``sweep_may_proceed`` plus the
+    per-site ``_assert_degraded_contract`` NULL assertions plus the
+    mutation leg.
+    """
+    return len(payload["in_flight"] or []) == 0
 
 
 def naive_disk_or_zero(payload: dict[str, Any]) -> bool:
@@ -583,6 +630,14 @@ def test_the_sweep_predicate_refuses_every_degraded_payload(
     assert bare_truthiness_predicate(sample) is True, (
         "the bare predicate IS True on a degraded payload — this is the "
         "hazard the measurement token exists to gate")
+    # THE SAME HAZARD IN ITS SHELL SHAPE — jq's `length` of `null` is 0, so
+    # `jq '.in_flight | length == 0'` is TRUE on a degraded payload exactly
+    # as `not None` is True in Python.  Pinned here too: the hazard must be
+    # documented where the next reader meets it, in BOTH languages.
+    assert jq_length_predicate(sample) is True, (
+        "the jq shape IS True on a degraded payload — jq's length of null is "
+        "0 — this is the shell twin of the truthiness hazard the "
+        "measurement token exists to gate")
     assert sweep_may_proceed(sample) is False, (
         "the contract-conformant consumer refuses where the bare one passes")
 
@@ -1311,3 +1366,49 @@ def test_the_control_catches_a_shape_revert_and_a_token_lie(
     assert digest == "5193e6dfc0484f7388b5f50d22b0a125cdb149b4b3b1fabe370702d01a4b9f32", (
         f"the detector blob was modified ({digest}) — the mutation must happen "
         "on the COPY, never on the pinned original")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE BYTE-PINNING LEG — ONE doctrine, ONE byte-string, in EVERY placement
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_degraded_doctrine_is_byte_identical_in_every_placement():
+    """A drift in ANY placement of the doctrine must turn this RED.
+
+    The doctrine was found in THREE different byte-strings across its
+    placements: the FULL variant (the ari skill, this module's own
+    docstring and the v1.3.2 capture), a SHORTENED operative clause in the
+    wrapper's NO-DB MODE stderr, and the shortened clause PLUS a FALSE
+    "verbatim in all four placements" self-claim in the PACKS row.  The
+    FULL variant is canonical — it carries the REASON (no ledger, no
+    ``token_coverage``) and the UNKNOWN-in-flight equation, and it is the
+    skill's EXISTING variant, so unifying on it cuts no new revision.
+
+    The assertions are EXACT SUBSTRING checks: no whitespace folding, no
+    case folding, no normalisation of any kind.  Byte-exact or nothing.
+    """
+    skill = (REPO_ROOT / "agents" / "ari" / "skills-template" /
+             "resource-threshold-response.md")
+    capture = (REPO_ROOT / "tests" / "fixtures" / "resource_threshold_response" /
+               "v1.3.2.md")
+    packs = REPO_ROOT / ".agents" / "tester" / "PACKS.md"
+
+    placements = (
+        ("the ari skill", skill),
+        ("the wrapper's NO-DB MODE stderr", WRAPPER),
+        ("the PACKS row", packs),
+        ("the v1.3.2 capture", capture),
+    )
+    for label, path in placements:
+        text = path.read_text(encoding="utf-8")
+        assert DEGRADED_DOCTRINE in text, (
+            f"the degraded doctrine DRIFTED in {label} ({path}) — the "
+            f"canonical byte-string is missing there. The doctrine must be "
+            f"byte-identical in EVERY placement:\n{DEGRADED_DOCTRINE}")
+
+    # SELF-CHECK: this module's own docstring must carry the SAME bytes as
+    # the constant, so the prose and the pin can never drift apart.
+    assert DEGRADED_DOCTRINE in (__doc__ or ""), (
+        "the degraded doctrine DRIFTED in this module's own docstring — the "
+        "constant and the prose must agree:\n" + DEGRADED_DOCTRINE)
