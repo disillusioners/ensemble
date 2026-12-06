@@ -17,8 +17,11 @@ HERMETICITY (both halves are load-bearing):
     member map, vision set, cache TTLs) and the provider coordinates it reads
     (OPENAI_SELECTABLE_MODELS / OPENAI_MODEL / OPENAI_API_KEY /
     OPENAI_BASE_URL) are popped ONE BY ONE, so the ambient environment cannot
-    change what the gate does.  The wrapper repeats the same scrub in the
-    shell.
+    change what the gate does.  ``ENSEMBLE_CONFIG`` is in that list for a
+    specific reason: it is the ONE variable that REDIRECTS the config load
+    (it points ``load_config()`` at another config file/path) — with it
+    scrubbed, the load resolves to the tree under test's ./config.yaml.
+    The wrapper repeats the same scrub in the shell.
 """
 from __future__ import annotations
 
@@ -58,6 +61,10 @@ else:
 os.chdir(ROOT)
 
 GATE_ENV_VARS = (
+    # the config-path redirector — IT points load_config() at ANOTHER config
+    # file, so it must be scrubbed PER VARIABLE: with it gone, load_config()
+    # reads ./config.yaml from the TREE UNDER TEST (the driver's chdir).
+    "ENSEMBLE_CONFIG",
     # the gate's own knobs (env_prefix ENSEMBLE_SONIC_PREFLIGHT_)
     "ENSEMBLE_SONIC_PREFLIGHT_ENABLED",
     "ENSEMBLE_SONIC_PREFLIGHT_AGENTS",
