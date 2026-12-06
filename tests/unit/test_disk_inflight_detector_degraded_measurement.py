@@ -41,6 +41,26 @@ ever named.
 FENCES ARE NOT TOUCHED: the ``--allow-db`` fence must keep refusing exactly
 as before, BEFORE any connection.  This suite changes what the instrument
 SAYS about its blindness, never what it is allowed to touch.
+
+THE DISK FIELDS CONTRACT (disk_pct vs disk_pct_measured) — pinned here so a
+consumer cannot rehabilitate a blind reading through the disk fields:
+
+* ``disk_pct`` is NULL on EVERY degraded path, INCLUDING the two sites where
+  the sampler DID run (S7 post-connect name mismatch, S9 ledger-read
+  failure).  The census field never carries a number on a blind reading.
+* ``disk_pct_measured`` is an explicitly-named EXTRA key that carries the
+  real statvfs number ONLY where the sampler actually ran (S7 and S9).  It is
+  NOT a census field, it is not a verdict, and it must NEVER be used to
+  decide the gate.  It is ABSENT everywhere the sampler never ran (S1, S2,
+  S3, S4, S5a, S5b, S6, S8).
+* WHEREVER ``disk_pct_measured`` is present, ``measurement`` is
+  ``"degraded"`` and every census field is NULL — the extra key can never
+  rehabilitate a payload into a clean read.
+* A CONSUMER MUST gate on ``measurement == "ok"`` before reading ANY field as
+  a population or a verdict.  The disk-reading naive consumers
+  (``naive_disk_or_zero``, ``naive_disk_get_default``,
+  ``naive_measured_get_default``) are gated by the SAME ``measurement`` token
+  as the census-reading ones.
 """
 
 from __future__ import annotations
@@ -263,6 +283,35 @@ def bare_truthiness_predicate(payload: dict[str, Any]) -> bool:
     return (not payload["in_flight"]) and (not payload["action_needed"])
 
 
+def naive_disk_or_zero(payload: dict[str, Any]) -> bool:
+    """Naive DISK consumer #1: treats a null ``disk_pct`` as a zero reading.
+    On a degraded payload ``None or 0`` is ``0``, which is below any sane
+    threshold, so this consumer concludes "the disk is fine, no action
+    needed".  This is EXACTLY why the ``measurement`` token exists: the null
+    census field alone does NOT save a consumer that coerces null to zero.
+    Pinned on purpose (RED-FIRST)."""
+    return (payload["disk_pct"] or 0) < 90
+
+
+def naive_disk_get_default(payload: dict[str, Any]) -> bool:
+    """Naive DISK consumer #2: uses ``.get("disk_pct", 0.0)``.  NOTE the
+    key EXISTS with value None on a degraded payload, so ``.get`` returns
+    None (NOT the default 0.0) and the comparison RAISES TypeError.  A crash
+    is not a clean read, but it is not a graceful refusal either — the actual
+    behaviour is pinned (TypeError), not pretended to be a refusal."""
+    return payload.get("disk_pct", 0.0) < 90
+
+
+def naive_measured_get_default(payload: dict[str, Any]) -> bool:
+    """Naive DISK consumer #3: reads the EXTRA ``disk_pct_measured`` key with
+    a default.  On S7/S9 this reads a REAL statvfs number and can conclude
+    "the disk is fine" — even though the payload is degraded and every census
+    field is null.  This is the hazard the contract closes: the extra key can
+    never rehabilitate a payload, and a consumer must still gate on
+    ``measurement == "ok"``."""
+    return payload.get("disk_pct_measured", 0.0) < 90
+
+
 def _assert_degraded_contract(payload: dict[str, Any]) -> None:
     """The degraded shape: the census fields are NULL, the measurement token
     is "degraded", and the scrubbed error is present and non-empty."""
@@ -482,6 +531,144 @@ def test_the_sweep_predicate_refuses_every_degraded_payload(
     assert ok_payload["action_needed"] is False
     assert sweep_may_proceed(ok_payload) is True, (
         "a REAL measured-empty population must still let the sweep proceed")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE ADVERSARIAL-DISK LEG — a consumer must not read ANY degraded payload
+# clean through the DISK fields either
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_the_disk_fields_never_read_a_degraded_payload_clean(
+        tmp_path, monkeypatch, capsys):
+    """The negative control's adversarial-consumer leg is COMPLETE only when
+    a consumer cannot read ANY degraded payload as clean by ANY combination of
+    fields, INCLUDING ``disk_pct`` / ``disk_pct_measured``.
+
+    RED-FIRST facts pinned here (do not soften):
+      * ``naive_disk_or_zero`` is TRUE on every degraded payload that carries
+        no ``disk_pct_measured`` (``None or 0`` -> ``0`` < 90), and also on
+        S7/S9 where ``disk_pct`` is still None.
+      * ``naive_disk_get_default`` RAISES TypeError on a degraded payload
+        (the key EXISTS with value None, so ``.get`` returns None, not the
+        default, and ``None < 90`` raises).
+      * ``naive_measured_get_default`` is TRUE on S7 and S9, where the extra
+        key carries a REAL statvfs number.
+    And the load-bearing assertion: ``sweep_may_proceed`` is False on EVERY
+    degraded payload — including S7 and S9, which carry a real
+    ``disk_pct_measured``.  A real disk number riding beside null census
+    fields must not read as clean.
+    """
+    degraded_payloads: list[tuple[str, dict[str, Any]]] = []
+
+    cases = [
+        ("S1", _base_argv(tmp_path, ["--legacy-agent-clause-until", "not-a-timestamp"]), None),
+        ("S2", _base_argv(tmp_path, ["--now", "definitely-not-a-date"]), None),
+        ("S3", _base_argv(tmp_path, ["--db-env-file", str(tmp_path / "missing.env")]), None),
+        ("S4", _base_argv(tmp_path, []), None),
+        ("S5a", _base_argv(tmp_path, [
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{NOT_ALLOWED_DB}"]), None),
+        ("S5b", _base_argv(tmp_path, [
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{NOT_ALLOWED_DB}",
+            "--allow-db", ALLOWED_DB]), None),
+        ("S6", ["--path", str(tmp_path / "no-such-dir"), "--threshold", "90",
+                "--relay-threshold", "95",
+                "--state-file", str(tmp_path / "state.json"),
+                "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+                "--allow-db", ALLOWED_DB], None),
+        ("S7", _base_argv(tmp_path, [
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+            "--allow-db", ALLOWED_DB]), LyingServerAdapter()),
+        ("S9", _base_argv(tmp_path, [
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+            "--allow-db", ALLOWED_DB]), ExplodingAdapter([])),
+    ]
+    for label, argv, adapter in cases:
+        code, payload, _calls = _run(monkeypatch, tmp_path, capsys, argv, adapter=adapter)
+        degraded_payloads.append((label, payload))
+
+    # disk_pct_measured invariant: present ONLY on S7 and S9.
+    sites_with_measured = {lbl for lbl, p in degraded_payloads
+                           if "disk_pct_measured" in p}
+    assert sites_with_measured == {"S7", "S9"}, (
+        f"disk_pct_measured must be present ONLY on S7 and S9, got "
+        f"{sorted(sites_with_measured)}")
+    for label, payload in degraded_payloads:
+        if label in ("S7", "S9"):
+            measured = payload.get("disk_pct_measured")
+            assert isinstance(measured, float) and measured > 0.0, (
+                f"{label}: a real statvfs number must survive under the key")
+        else:
+            assert "disk_pct_measured" not in payload, (
+                f"{label}: no sampler ran — the measured key must be absent")
+
+    # wherever disk_pct_measured is present: measurement == "degraded" and
+    # all four census fields are None.
+    for label, payload in degraded_payloads:
+        if "disk_pct_measured" in payload:
+            assert payload["measurement"] == "degraded", (
+                f"{label}: the extra key never rehabilitates the payload")
+            for field in CENSUS_FIELDS:
+                assert payload[field] is None, (
+                    f"{label}: {field!r} must be NULL beside a measured key")
+
+    # RED-FIRST: naive_disk_or_zero is TRUE on every degraded payload that
+    # carries no disk_pct_measured (and also where disk_pct is None).
+    payloads_without_measured = [p for lbl, p in degraded_payloads
+                                 if "disk_pct_measured" not in p]
+    for payload in payloads_without_measured:
+        assert naive_disk_or_zero(payload) is True, (
+            "naive_disk_or_zero IS True on a degraded payload — "
+            "None or 0 -> 0 < 90; this is the hazard the token gates")
+
+    # RED-FIRST: naive_disk_get_default RAISES TypeError on a degraded
+    # payload (the key EXISTS with value None, so .get returns None).
+    sample = dict(degraded_payloads[3][1])  # S4
+    with pytest.raises(TypeError):
+        naive_disk_get_default(sample)
+
+    # RED-FIRST: naive_measured_get_default is TRUE on S7 and S9.
+    for label in ("S7", "S9"):
+        payload = next(p for lbl, p in degraded_payloads if lbl == label)
+        assert naive_measured_get_default(payload) is True, (
+            f"{label}: the extra key carries a real number < 90 in this env, "
+            "so the naive consumer concludes 'disk is fine'")
+
+    # LOAD-BEARING: the contract-conformant consumer refuses EVERY degraded
+    # payload — including S7 and S9, which carry a real disk_pct_measured.
+    for label, payload in degraded_payloads:
+        assert sweep_may_proceed(payload) is False, (
+            f"{label}: a sweep must NOT proceed on a degraded payload, even "
+            "when disk_pct_measured carries a real number")
+
+    # ANY-COMBINATION statement: no field combination yields a clean read
+    # through the contract-conformant consumer.  Name the naive predicates
+    # that DO pass so the hazard stays visible rather than hidden.
+    for label, payload in degraded_payloads:
+        passing_naive: list[str] = []
+        if bare_truthiness_predicate(payload):
+            passing_naive.append("bare_truthiness_predicate")
+        try:
+            if naive_disk_or_zero(payload):
+                passing_naive.append("naive_disk_or_zero")
+        except Exception:  # pragma: no cover - naive_disk_or_zero never raises
+            pass
+        if "disk_pct_measured" in payload:
+            try:
+                if naive_measured_get_default(payload):
+                    passing_naive.append("naive_measured_get_default")
+            except Exception:  # pragma: no cover
+                pass
+        # the conformant consumer must still refuse regardless of which naive
+        # predicates pass on this payload's fields
+        assert sweep_may_proceed(payload) is False, (
+            f"{label}: contract-conformant consumer refused, but naive "
+            f"predicates that pass on its fields are {passing_naive!r} — "
+            "those passes are the hazard the measurement token gates")
+        # and the refusal must be due to the measurement token, not the
+        # census fields: confirm the token is "degraded" on this payload
+        assert payload.get("measurement") == "degraded", (
+            f"{label}: refusal rests on the measurement token being degraded")
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────
