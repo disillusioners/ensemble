@@ -438,6 +438,33 @@ RE_VERIFY_RECEIPT_LINE = (
     "re-verify: reviewer=<instance-id> tester=<instance-id> tip=<sha> "
     "not-verifiables: <list or none>"
 )
+# r2 (re-dispatch #1) — the §3 state-machine diagram is now a pinned surface:
+# the leader's verdict-handling lives in BOTH the diagram (STANDARD + FAST
+# lines) and the disposition table below it, so both surfaces are pinned
+# (anti-drift: a rewrite of either one REDs).  The NEW disposition segments
+# must each appear TWICE (STANDARD + FAST); the SUPERSEDED wording must be
+# ABSENT (the stale-rule guard).
+LEADER_DIAGRAM_DISPOSITION_SEGMENTS = (
+    "(REVIEW: PASS) REPORT",
+    "(REVIEW: NEEDS-REVISION or TEST: FAIL) one re-dispatch → RE-VERIFY on "
+    "the new tip with a FRESH reviewer instance AND a FRESH tester instance "
+    "(never a reused instance) → REPORT",
+    "(REVIEW: FAIL) TERMINAL — no re-dispatch, report SONIC-VERDICT: FAIL "
+    "with the reviewer block attached",
+    "(REVIEW: WITHDRAWN or a MALFORMED verdict) void the leg, re-run the "
+    "review once on a corrected surface with fresh instances",
+)
+LEADER_DIAGRAM_FRESH_SEGMENT = (
+    "RE-VERIFY on the new tip with a FRESH reviewer instance AND a FRESH "
+    "tester instance (never a reused instance)"
+)
+LEADER_DIAGRAM_STALE_STRINGS = (
+    "(NEEDS-REVISION/FAIL) one re-dispatch",
+    "re-verify once → REPORT",
+)
+LEADER_DIAGRAM_OLD_LINE = (
+    "(NEEDS-REVISION/FAIL) one re-dispatch to the developer → re-verify once → REPORT"
+)
 # ---- END FROZEN [sonic-contract-v1.3] ----
 
 # ---- FROZEN [sonic-fast-path-v1] (combined spec §7 / D-E) — the gate line
@@ -570,6 +597,11 @@ def _norm(text: str) -> str:
 
 def _contains(haystack: str, needle: str) -> bool:
     return _norm(needle) in _norm(haystack)
+
+
+def _count_norm(haystack: str, needle: str) -> int:
+    """Whitespace-normalized substring occurrence count (markdown re-wrap safe)."""
+    return _norm(haystack).count(_norm(needle))
 
 
 def _count_token(text: str, token: str) -> int:
@@ -1242,6 +1274,23 @@ def a25_review_verdict_vocabulary(fx: Fixture) -> None:
             raise CheckFailure("A25", f"leader MALFORMED VERDICT line missing in {rel}")
     if not _contains(fx.texts[LEADER_WORKFLOW], LEADER_REVIEW_LEG_OUTCOMES_LINE):
         raise CheckFailure("A25", "REVIEW LEG OUTCOMES line missing in leader workflow")
+    # r2 — §3 state-machine diagram DISPOSITION segments: each must appear
+    # TWICE (STANDARD + FAST diagram lines).  The leader's verdict handling
+    # now lives in the diagram as well as the disposition table, so both
+    # surfaces are pinned (anti-drift: a rewrite of either one REDs).
+    for seg in LEADER_DIAGRAM_DISPOSITION_SEGMENTS:
+        if _count_norm(fx.texts[LEADER_WORKFLOW], seg) < 2:
+            raise CheckFailure(
+                "A25",
+                f"leader workflow §3 diagram missing disposition segment (must "
+                f"appear in BOTH STANDARD and FAST lines): {seg!r}")
+    # stale-string guard — the superseded diagram wording must be ABSENT.
+    for stale in LEADER_DIAGRAM_STALE_STRINGS:
+        if _contains(fx.texts[LEADER_WORKFLOW], stale):
+            raise CheckFailure(
+                "A25",
+                f"leader workflow §3 diagram still carries superseded wording "
+                f"(anti-drift): {stale!r}")
     if not _contains(fx.texts[SPEC_FILE], SPEC_SET_MEMBERSHIP_ROW):
         raise CheckFailure(
             "A25", "spec §11.1 set-membership row missing or edited (the set is CLOSED)")
@@ -1289,6 +1338,15 @@ def a27_re_verify_gate(fx: Fixture) -> None:
         raise CheckFailure("A27", "§7 re-dispatch receipt line missing in leader workflow")
     if RE_VERIFY_RECEIPT_LINE not in fx.texts[LEADER_WORKFLOW]:
         raise CheckFailure("A27", "§7 re-verify receipt line missing in leader workflow")
+    # r2 — the diagram's FRESH-instance requirement is pinned in the diagram
+    # too (re-verify on the new tip with a fresh reviewer AND a fresh tester),
+    # so the freshness rule cannot be dropped from the operative flow.
+    if _count_norm(fx.texts[LEADER_WORKFLOW], LEADER_DIAGRAM_FRESH_SEGMENT) < 2:
+        raise CheckFailure(
+            "A27",
+            f"leader workflow §3 diagram missing the FRESH re-verify segment "
+            f"(must appear in BOTH STANDARD and FAST lines): "
+            f"{LEADER_DIAGRAM_FRESH_SEGMENT!r}")
     if not _contains(fx.texts[SPEC_FILE], "RE-VERIFY GATE"):
         raise CheckFailure("A27", "spec amend block missing the RE-VERIFY GATE marker")
 
@@ -1393,6 +1451,18 @@ def _good_leader_workflow() -> str:
         "# sonic-leader workflow\n\n"
         f"{FAST_PATH_GATE_LINE}\n\n"
         f"{EXPLORE_RETRY_GATE}\n\n"
+        "## State machine (fixture)\n\n"
+        "- **STANDARD:** `INTAKE → route: ... → (PASS) REPORT | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[1] + " | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[2] + " | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[3] + "`\n"
+        "- **FAST:** `INTAKE → route: ... → (PASS) REPORT | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[1] + " | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[2] + " | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[3] + "`\n\n"
+        # segment 0 ("(REVIEW: PASS) REPORT") must appear in both lines too
+        "- **STANDARD:** `... (REVIEW: PASS) REPORT`\n"
+        "- **FAST:** `... (REVIEW: PASS) REPORT`\n\n"
         "## Complexity handover\n\n"
         f"{LEADER_ACCEPT_SENTENCE}; {LEADER_REJECT_SENTENCE}.\n\n"
         "HANDOVER-REPORT: <task-slug>\n"
@@ -1894,6 +1964,15 @@ def _mutation_legs():
         fixture.texts[REVIEWER_WORKFLOW] += (
             "\nREVIEW: GOOD — the fix is obviously fine, ship it.\n")
 
+    def a25_restore_old_diagram(fixture):
+        fixture.texts[LEADER_WORKFLOW] += (
+            "\n- **STANDARD:** `DISPATCH sonic-developer → END TURN → "
+            "developer reports (modules merged OR handover suggestion) → "
+            "(handover: ADJUDICATE per section 2) | (merged: VERIFY HANDOFF-v2 "
+            "→ ONE-WAVE review+test (base..merged) → END TURN → (PASS) REPORT "
+            "| (NEEDS-REVISION/FAIL) one re-dispatch to the developer → "
+            "re-verify once → REPORT)`\n")
+
     def a25_drop_spec_set_row(fixture):
         _drop(fixture, SPEC_FILE, SPEC_SET_MEMBERSHIP_ROW)
 
@@ -2063,6 +2142,7 @@ def _mutation_legs():
         ("A25-drop-fail-handling", a25_drop_fail_handling),
         ("A25-drop-withdrawn-handling", a25_drop_withdrawn_handling),
         ("A25-mint-new-token", a25_mint_new_token),
+        ("A25-restore-old-diagram", a25_restore_old_diagram),
         ("A25-drop-spec-set-row", a25_drop_spec_set_row),
         ("A26-drop-invocation-contract", a26_drop_invocation_contract),
         ("A26-drop-not-a-verdict-authority", a26_drop_not_a_verdict_authority),
