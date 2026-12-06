@@ -12,9 +12,13 @@
 #     deadlines, member map, vision set, cache TTLs) and the provider
 #     coordinates the gate reads (OPENAI_SELECTABLE_MODELS / OPENAI_MODEL /
 #     OPENAI_API_KEY / OPENAI_BASE_URL) are unset ONE BY ONE, so the ambient
-#     environment cannot change what the gate does.  The driver repeats the
-#     same scrub IN-PROCESS (it must stay hermetic when the driver is run
-#     directly, without this wrapper).
+#     environment cannot change what the gate does.  ENSEMBLE_CONFIG is in
+#     that list for a specific reason: it is the ONE variable that REDIRECTS
+#     the config load (it points `load_config()` at another config
+#     file/path) — scrubbed PER VARIABLE, so the load resolves to the TREE
+#     UNDER TEST's ./config.yaml.  The driver repeats the same scrub
+#     IN-PROCESS (it must stay hermetic when the driver is run directly,
+#     without this wrapper).
 #   * the driver CHDIR's into the TREE UNDER TEST, so `load_config()` reads
 #     THAT tree's config.yaml (never the caller's).  This wrapper also cd's
 #     into the tree under test for the same reason.
@@ -45,6 +49,11 @@ unset DATABASE_URL ENSEMBLE_DB_DSN
 # Pin the image-generation purpose model so the pack is hermetic.
 unset IMAGE_GEN_MODEL
 # GATE-RELEVANT env — scrubbed PER VARIABLE (one unset per name).
+# ENSEMBLE_CONFIG is in this list because it is the ONE variable that
+# REDIRECTS the config load (it points load_config() at another config
+# file/path); with it scrubbed, the load resolves to the TREE UNDER TEST's
+# ./config.yaml (the driver chdir's there, the wrapper cd's there).
+unset ENSEMBLE_CONFIG
 unset ENSEMBLE_SONIC_PREFLIGHT_ENABLED
 unset ENSEMBLE_SONIC_PREFLIGHT_AGENTS
 unset ENSEMBLE_SONIC_PREFLIGHT_DEADLINE_S
