@@ -7467,6 +7467,28 @@ _SONIC_PREFLIGHT_PROVENANCE_20261205 = (
     "-> 502 insufficient_balance (wallet-dead)"
 )
 
+#: The upstream/wallet annotation tier vocabulary (see
+#: ``SonicPreflightMember``).  ⛔ The annotation is INFORMATION for the
+#: operator — the gate's verdict comes ONLY from the LIVE per-member probe.
+_SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED = (
+    "MEASURED 2026-12-05 (API-read fingerprint of the DIRECT member "
+    "request's response `model` field + error provenance) — NOT a store read"
+)
+_SONIC_PREFLIGHT_UPSTREAM_TIER_INFERRED = (
+    "HIGH-CONFIDENCE INFERENCE 2026-12-05 (API-read fingerprint of the "
+    "member's RESOLVED UPSTREAM + error provenance; the definitive read "
+    "needs the proxy's credential metadata (OAuth-gated) or a pod-direct "
+    "store dump) — NOT a store read"
+)
+_SONIC_PREFLIGHT_WALLET_ZAI = (
+    "ZAI Coding Plan wallet — the SAME wallet family as the 2026-12-04 "
+    "terminal fault (instance 775569b9, coder on coding)"
+)
+_SONIC_PREFLIGHT_WALLET_OWN = (
+    "its OWN wallet (NOT the ZAI Coding Plan) — measured 502 "
+    "insufficient_balance"
+)
+
 SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
     # ── agentic ────────────────────────────────────────────────────────
     # alias -> group: an INFERENCE from the naming plus the observed
@@ -7475,12 +7497,20 @@ SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
     "agentic": {
         "group": "agentic-group",
         "default_member": "agentic-Main",
-        "enumeration_complete": True,
+        "enumeration_complete": False,
         "note": (
             "alias->group mapping is an INFERENCE from the naming plus the "
             "observed behaviour (the proxy resolves the bare alias "
             "server-side); it is NOT a store read. Member roles come from "
-            "the documented 2026-11-14 topology."
+            "the documented 2026-11-14 topology. `agentic-mini` and "
+            "`agentic-turbo` were ADDED on 2026-12-05 after the drift "
+            "detector named them UNMAPPED: the commissioning authority's "
+            "API-read fingerprint measurement places both in THIS group, "
+            "and both resolve to glm-5.3-flash on the SAME ZAI Coding Plan "
+            "wallet as the 2026-12-04 terminal fault — i.e. two "
+            "poison-capable members that were invisible to the guard. "
+            "Their membership is an INFERENCE (not a store read), so this "
+            "group's enumeration is marked INCOMPLETE."
         ),
         "members": [
             {
@@ -7488,21 +7518,83 @@ SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
                 "default": True,
                 "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
                 "verified": "2026-11-14",
+                "resolved_upstream": "glm-5.4",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
             },
             {
                 "id": "agentic-go",
                 "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
                 "verified": "2026-11-14",
+                "resolved_upstream": "deepseek-v4.1-flash",
+                "wallet": "opencode-go gateway — a DIFFERENT provider",
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+            },
+            {
+                "id": "agentic-mini",
+                "provenance": (
+                    "GROUP MEMBERSHIP: HIGH-CONFIDENCE INFERENCE (measured "
+                    "2026-12-05 by an API-read of the member's RESOLVED "
+                    "UPSTREAM — response-body fingerprint + error "
+                    "provenance); the definitive read needs the proxy's "
+                    "credential metadata (OAuth-gated) or a pod-direct store "
+                    "dump. Added to the map because the drift detector "
+                    "named it UNMAPPED and it is poison-capable."
+                ),
+                "verified": "2026-12-05",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_INFERRED,
+                "upstream_verified": "2026-12-05",
+                "note": (
+                    "backup member (weight unknown — the documented topology "
+                    "predates it); a merely DEGRADED state here WARNS, a "
+                    "PERMISSION-DEFECTIVE state REFUSES"
+                ),
+            },
+            {
+                "id": "agentic-turbo",
+                "provenance": (
+                    "GROUP MEMBERSHIP: HIGH-CONFIDENCE INFERENCE (measured "
+                    "2026-12-05 by an API-read of the member's RESOLVED "
+                    "UPSTREAM — response-body fingerprint + error "
+                    "provenance); the definitive read needs the proxy's "
+                    "credential metadata (OAuth-gated) or a pod-direct store "
+                    "dump. Added to the map because the drift detector "
+                    "named it UNMAPPED and it is poison-capable."
+                ),
+                "verified": "2026-12-05",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_INFERRED,
+                "upstream_verified": "2026-12-05",
+                "note": (
+                    "backup member (weight unknown — the documented topology "
+                    "predates it); a merely DEGRADED state here WARNS, a "
+                    "PERMISSION-DEFECTIVE state REFUSES"
+                ),
             },
             {
                 "id": "9router-sonnet",
                 "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
                 "verified": "2026-11-14",
+                "resolved_upstream": "",
+                "wallet": _SONIC_PREFLIGHT_WALLET_OWN,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+                "note": "never served a successful completion on 2026-12-05",
             },
             {
                 "id": "opendesign-flash",
                 "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
                 "verified": "2026-11-14",
+                "resolved_upstream": "",
+                "wallet": _SONIC_PREFLIGHT_WALLET_OWN,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+                "note": "never served a successful completion on 2026-12-05",
             },
             {
                 "id": "coding-free2",
@@ -7510,6 +7602,10 @@ SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
                 "in_catalog": False,
                 "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
                 "verified": "2026-11-14",
+                "resolved_upstream": "",
+                "wallet": "",
+                "upstream_tier": "",
+                "upstream_verified": "",
                 "note": (
                     "DISABLED — negative control, never attempted (not in the "
                     "public catalog either). Not routable, therefore not "
@@ -7537,6 +7633,10 @@ SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
                 "default": True,
                 "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
                 "verified": "2026-12-05",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
                 "note": "catalog id; default of the coding family",
             },
             {
@@ -7544,6 +7644,10 @@ SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
                 "default": True,
                 "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
                 "verified": "2026-12-05",
+                "resolved_upstream": "hy4-flash",
+                "wallet": "UUID member id — a DIFFERENT provider",
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
                 "note": "catalog id",
             },
             {
@@ -7551,6 +7655,10 @@ SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
                 "default": True,
                 "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
                 "verified": "2026-12-05",
+                "resolved_upstream": "MiniMax-M3.1-Flash",
+                "wallet": "MiniMax",
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
                 "note": "catalog id",
             },
             {
@@ -7563,6 +7671,10 @@ SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
                     "the group can route to it intermittently."
                 ),
                 "verified": "2026-12-03",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
                 "note": "backup-only member; permission-defective on 2026-12-03",
             },
         ],
@@ -7585,6 +7697,10 @@ SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
                 "default": True,
                 "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
                 "verified": "2026-12-05",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
                 "note": "catalog id; default of the quick group",
             },
         ],
@@ -7626,6 +7742,15 @@ class SonicPreflightMember(BaseModel):
     marked ``disabled`` is not routable and is therefore NOT probed.
     ``in_catalog`` marks whether the member is expected to appear in the
     proxy's PUBLIC catalog (alias heads are not catalog ids).
+
+    ⓘ THE UPSTREAM/WALLET ANNOTATION IS INFORMATION, NEVER A VERDICT
+    INPUT.  ``resolved_upstream`` / ``wallet`` record what the member
+    resolved to when it was last MEASURED (labelled with its tier and
+    date in ``upstream_tier`` / ``upstream_verified``).  The gate's
+    verdict comes ONLY from the LIVE per-member probe — the response
+    ``model`` field of a DIRECT member request.  A member's recorded
+    upstream must NEVER substitute for probing it: the recorded value can
+    be stale, and the recorded tier can be an inference.
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -7637,6 +7762,15 @@ class SonicPreflightMember(BaseModel):
     provenance: str = ""
     verified: str = ""
     note: str = ""
+    #: The measured resolved upstream (the response ``model`` field of a
+    #: DIRECT member request). Empty when the member never served.
+    resolved_upstream: str = ""
+    #: The wallet family / provider the member rides on.
+    wallet: str = ""
+    #: The evidence tier of the upstream/wallet annotation.
+    upstream_tier: str = ""
+    #: The date of the upstream/wallet annotation.
+    upstream_verified: str = ""
 
 
 class SonicPreflightGroup(BaseModel):

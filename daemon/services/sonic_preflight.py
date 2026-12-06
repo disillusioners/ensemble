@@ -766,16 +766,47 @@ def member_failure_action(
     return "warn"
 
 
-def build_member_failure_detail(outcome: ProbeOutcome, cause_slug: str) -> str:
+def member_annotation(member: Any) -> tuple[str, str]:
+    """The RECORDED upstream/wallet annotation of a mapped member.
+
+    ⓘ INFORMATION ONLY — never a verdict input.  The gate's verdict comes
+    from the LIVE per-member probe (the response ``model`` field of a
+    DIRECT member request).  This helper exists so the operator can see
+    the recorded value next to the live one (and so a stale annotation is
+    visible), NOT so it can stand in for a probe.  A member whose
+    recorded upstream differs from the LIVE one is a DRIFT SIGNAL
+    (warning) — never a verdict change.
+    """
+    if isinstance(member, Mapping):
+        upstream = member.get("resolved_upstream", "")
+        wallet = member.get("wallet", "")
+    else:
+        upstream = getattr(member, "resolved_upstream", "")
+        wallet = getattr(member, "wallet", "")
+    return str(upstream or ""), str(wallet or "")
+
+
+def build_member_failure_detail(
+    outcome: ProbeOutcome,
+    cause_slug: str,
+    member: Any = None,
+) -> str:
     """The failure detail carried by the refusal.
 
-    It names the RESOLVED UPSTREAM (the response ``model`` field of the
-    DIRECT member request — measured: ``coding-free`` -> ``glm-5.3-flash``,
+    It names the RESOLVED UPSTREAM — ALWAYS the LIVE probe value
+    (``outcome.response_model``, the response ``model`` field of the
+    DIRECT member request: measured ``coding-free`` -> ``glm-5.3-flash``,
     ``coding2`` -> ``glm-5.3-flash``, ``coding3`` -> ``hy4-flash``,
     ``coding4`` -> ``MiniMax-M3.1-Flash``, ``agentic-Main`` -> ``glm-5.4``,
-    ``quick-main`` -> ``glm-5.3-flash``) together with the finish reason,
-    the token count and the status code, so a future false positive is
-    diagnosable from the error text alone.
+    ``quick-main`` -> ``glm-5.3-flash``) — together with the finish
+    reason, the token count and the status code, so a future false
+    positive is diagnosable from the error text alone.
+
+    ⓔ ``member`` is accepted ONLY as the counter-mutation seam: the
+    defect class guarded against here is a verdict that reads the
+    member's RECORDED upstream instead of the LIVE probe value.  The
+    implementation deliberately IGNORES the recorded annotation — the
+    upstream in this text is always ``outcome.response_model``.
     """
     return (
         f"cause={cause_slug}; status={outcome.status_code}; "
@@ -1385,6 +1416,28 @@ def run_sonic_preflight(
             else:
                 outcome = retry
         if outcome.ok:
+            # ⓘ INFORMATION ONLY: the RECORDED upstream/wallet annotation
+            # is compared against the LIVE probe value so a stale
+            # annotation is visible to the operator.  It NEVER changes the
+            # verdict — the verdict is the live probe, full stop.
+            recorded_upstream, recorded_wallet = member_annotation(member)
+            live_upstream = str(outcome.response_model or "")
+            if recorded_upstream and live_upstream and recorded_upstream != live_upstream:
+                report.warnings.append(
+                    f"member {member_id} resolved to {live_upstream} LIVE but the "
+                    f"map records {recorded_upstream} — the recorded annotation "
+                    "is stale (INFORMATION ONLY: the verdict is the live probe)"
+                )
+                logger.warning(
+                    "sonic_preflight: member %s upstream drift — live=%s "
+                    "recorded=%s wallet=%s (information only; the verdict is "
+                    "the live probe)",
+                    member_id,
+                    live_upstream,
+                    recorded_upstream,
+                    recorded_wallet or "unknown",
+                    extra={"event": "sonic_preflight_annotation_drift"},
+                )
             continue
 
         cause, permission_defective = classify_probe_failure(outcome)
@@ -1392,7 +1445,7 @@ def run_sonic_preflight(
         action = member_failure_action(
             member, cause, permission_defective, inconclusive=inconclusive
         )
-        detail = build_member_failure_detail(outcome, cause)
+        detail = build_member_failure_detail(outcome, cause, member)
         if action == "warn":
             if inconclusive:
                 report.warnings.append(
