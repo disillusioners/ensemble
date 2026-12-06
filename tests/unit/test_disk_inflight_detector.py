@@ -1201,13 +1201,15 @@ def test_an_owner_probe_error_holds_the_gate_instead_of_clearing_it(
 
     The owner data comes from the candidate query itself (ONE
     ``LEFT JOIN instances``).  When that query ERRORS the detector produces NO
-    verdict: the run exits 2 with ``action_needed=false`` — the destructive
-    action is NOT signalled — and the payload says so in its warning (the
-    empty ``in_flight`` means "nothing was read", NOT "no lane is running").
+    verdict: the run exits 2 with the census fields NULL (`measurement` ==
+    "degraded") — the destructive action is NOT signalled — and the payload
+    says so in its warning (``in_flight: null`` means "nothing was read",
+    NOT "no lane is running"; the 2026-12-05 degraded-measurement contract
+    replaced the old pass-shaped ``action_needed=false`` here).
 
     NON-VACUOUS: with a WORKING probe the SAME state file, thresholds and
-    reference time ARE actionable, so the error path's ``action_needed=false``
-    is caused by the ERROR and not by an accident of the population.
+    reference time ARE actionable, so the error path's null census is caused
+    by the ERROR and not by an accident of the population.
     """
     state = tmp_path / "state.json"
     detector.write_state(str(state), {
@@ -1224,9 +1226,12 @@ def test_an_owner_probe_error_holds_the_gate_instead_of_clearing_it(
     assert code == 2
     payload = json.loads(capsys.readouterr().out)
     assert payload["error"], "the failure must be reported"
-    assert payload["action_needed"] is False, "a probe error must NEVER be actionable"
+    assert payload["action_needed"] is None, (
+        "a probe error must NEVER be actionable — and NEVER pass-shaped: the "
+        "blind reading is null, not False")
+    assert payload["measurement"] == "degraded"
     assert any("gate is HELD" in w for w in payload.get("warnings", [])), (
-        "the error path must say the gate is HELD — an empty in_flight must "
+        "the error path must say the gate is HELD — a null in_flight must "
         "never read as 'no lane is running'"
     )
 
@@ -1415,8 +1420,13 @@ def test_post_connect_database_name_mismatch_is_refused(tmp_path, monkeypatch, c
     assert "database fence" in payload["error"]
     assert "fixture_db" in payload["error"], "the refusal must name the RESOLVED target"
     assert "some_other_database" in payload["error"], "the refusal must name the SERVER's name"
-    assert payload["in_flight"] == []
-    assert payload["action_needed"] is False
+    assert payload["in_flight"] is None
+    assert payload["action_needed"] is None
+    assert payload["measurement"] == "degraded"
+    assert payload["disk_pct"] is None, (
+        "the census field is null; the REAL statvfs reading survives under "
+        "disk_pct_measured")
+    assert isinstance(payload["disk_pct_measured"], float)
     assert adapter.rows_read == 0, "the refusal must happen BEFORE any row is read"
 
 
@@ -2129,7 +2139,8 @@ def test_cli_adapter_failure_exits_two_with_a_json_error(tmp_path, monkeypatch, 
     assert code == 2
     payload = json.loads(capsys.readouterr().out)
     assert payload["error"]
-    assert payload["action_needed"] is False
+    assert payload["action_needed"] is None
+    assert payload["measurement"] == "degraded"
 
 
 def test_cli_fence_without_allow_db_refuses(tmp_path, monkeypatch, capsys):
@@ -2143,7 +2154,8 @@ def test_cli_fence_without_allow_db_refuses(tmp_path, monkeypatch, capsys):
     assert payload["error"]
     assert "ensemble_prod" in payload["error"], "the refusal must name the resolved target"
     assert payload["db_target"] == "ensemble_prod"
-    assert payload["action_needed"] is False
+    assert payload["action_needed"] is None
+    assert payload["measurement"] == "degraded"
 
 
 def test_cli_fence_with_the_wrong_allow_db_refuses(tmp_path, monkeypatch, capsys):
@@ -2166,7 +2178,8 @@ def test_cli_fence_with_the_wrong_allow_db_refuses(tmp_path, monkeypatch, capsys
     assert code == 2
     payload = json.loads(capsys.readouterr().out)
     assert "ensemble_prod" in payload["error"]
-    assert payload["action_needed"] is False
+    assert payload["action_needed"] is None
+    assert payload["measurement"] == "degraded"
     # The refusal must be the PRE-CONNECTION fence refusal, not the
     # post-connect name mismatch.
     assert "not in --allow-db" in payload["error"]
@@ -2579,7 +2592,8 @@ def test_cli_adapter_failure_scrubs_a_credential_from_the_error_field(
     payload = json.loads(out)  # still valid JSON
     assert secret not in out, "a credential reached stdout"
     assert secret not in payload["error"]
-    assert payload["action_needed"] is False
+    assert payload["action_needed"] is None
+    assert payload["measurement"] == "degraded"
     # the scrubbed form stays INFORMATIVE: the exception TYPE is retained
     assert "RuntimeError" in payload["error"]
     assert "postgresql://ensemble:***@" in payload["error"]
