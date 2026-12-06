@@ -31,6 +31,24 @@ alone do NOT save a truthiness-based consumer; the ``measurement`` token is
 what gates it.  That hazard is PINNED below on purpose (do not "fix" the
 assertion): it is the reason the token exists.
 
+WHAT IS THE CONTROL, EXACTLY (D3 re-label, 2026-12-06):
+the four hazard predicates below — ``bare_truthiness_predicate`` and the
+three naive disk consumers — are DOCUMENTATION OF THE HAZARD.  They are
+NOT the control and must never be counted as one: each of them evaluates
+IDENTICALLY on the degraded truth and on the reverted (shape- or token-)
+mutant, so none of them can detect the revert it appears to target.  They
+document the hazard; they do not catch it.  THE CONTROL is:
+
+  * ``sweep_may_proceed`` — the token gate (``measurement != "ok"`` ⇒
+    refuse): the only thing that stops a destructive sweep;
+  * the per-site ``_assert_degraded_contract`` NULL assertions — the census
+    fields must be NULL on every degraded payload, so a clean SHAPE
+    (``[]`` / ``False`` / ``0.0``) fails even when the token is present;
+  * the MUTATION leg (``test_the_control_catches_a_shape_revert_and_a_token_lie``)
+    — which drives a mutated COPY of the real detector through the SAME
+    assertion set and proves the control turns RED on a shape revert and on
+    a token lie.
+
 NO REAL DATABASE IS EVER CONTACTED: every DB interaction goes through the
 ``adapter_factory`` seam with a spy adapter (mirrors
 tests/unit/test_disk_inflight_detector.py).  Credentials are scrubbed
@@ -65,6 +83,7 @@ consumer cannot rehabilitate a blind reading through the disk fields:
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -276,39 +295,78 @@ def sweep_may_proceed(payload: dict[str, Any]) -> bool:
 
 
 def bare_truthiness_predicate(payload: dict[str, Any]) -> bool:
-    """The HAZARD: what a naive consumer would evaluate.  On a degraded
-    payload this is TRUE because ``not None`` is True in Python — the null
-    fields alone do NOT protect a truthiness-based consumer.  Pinned on
-    purpose; see the module docstring."""
+    """DOCUMENTATION OF THE HAZARD — NOT THE CONTROL.
+
+    What a naive consumer would evaluate.  On a degraded payload this is
+    TRUE because ``not None`` is True in Python — the null fields alone do
+    NOT protect a truthiness-based consumer.  Pinned on purpose; see the
+    module docstring.
+
+    WHAT IT IS NOT: this predicate is INVARIANT under the revert it appears
+    to target — ``(not None and not None)`` and ``(not [] and not False)``
+    both evaluate True — so it CANNOT detect a shape revert and must not be
+    counted as the control.  The control is ``sweep_may_proceed`` (token
+    gated) plus the per-site ``_assert_degraded_contract`` NULL assertions
+    plus the mutation leg.
+    """
     return (not payload["in_flight"]) and (not payload["action_needed"])
 
 
 def naive_disk_or_zero(payload: dict[str, Any]) -> bool:
-    """Naive DISK consumer #1: treats a null ``disk_pct`` as a zero reading.
+    """DOCUMENTATION OF THE HAZARD — NOT THE CONTROL.
+
+    Naive DISK consumer #1: treats a null ``disk_pct`` as a zero reading.
     On a degraded payload ``None or 0`` is ``0``, which is below any sane
     threshold, so this consumer concludes "the disk is fine, no action
     needed".  This is EXACTLY why the ``measurement`` token exists: the null
     census field alone does NOT save a consumer that coerces null to zero.
-    Pinned on purpose (RED-FIRST)."""
+
+    WHAT IT IS NOT: it evaluates TRUE on the degraded truth AND on the
+    shape-reverted mutant (``0.0 or 0`` is also ``0``) — it is INVARIANT
+    under the revert it appears to target and cannot detect it.  It
+    documents the hazard; the control is ``sweep_may_proceed`` plus the
+    per-site ``_assert_degraded_contract`` NULL assertions plus the
+    mutation leg.
+    """
     return (payload["disk_pct"] or 0) < 90
 
 
 def naive_disk_get_default(payload: dict[str, Any]) -> bool:
-    """Naive DISK consumer #2: uses ``.get("disk_pct", 0.0)``.  NOTE the
+    """DOCUMENTATION OF THE HAZARD — NOT THE CONTROL.
+
+    Naive DISK consumer #2: uses ``.get("disk_pct", 0.0)``.  NOTE the
     key EXISTS with value None on a degraded payload, so ``.get`` returns
     None (NOT the default 0.0) and the comparison RAISES TypeError.  A crash
     is not a clean read, but it is not a graceful refusal either — the actual
-    behaviour is pinned (TypeError), not pretended to be a refusal."""
+    behaviour is pinned (TypeError), not pretended to be a refusal.
+
+    WHAT IT IS NOT: under the revert it appears to target (the token lie —
+    the census fields stay NULL) it raises exactly as it does on the truth:
+    it is INVARIANT and cannot detect the revert.  A crash is not a control
+    either; the control is ``sweep_may_proceed`` (which refuses gracefully)
+    plus the per-site ``_assert_degraded_contract`` NULL assertions plus
+    the mutation leg.
+    """
     return payload.get("disk_pct", 0.0) < 90
 
 
 def naive_measured_get_default(payload: dict[str, Any]) -> bool:
-    """Naive DISK consumer #3: reads the EXTRA ``disk_pct_measured`` key with
+    """DOCUMENTATION OF THE HAZARD — NOT THE CONTROL.
+
+    Naive DISK consumer #3: reads the EXTRA ``disk_pct_measured`` key with
     a default.  On S7/S9 this reads a REAL statvfs number and can conclude
     "the disk is fine" — even though the payload is degraded and every census
     field is null.  This is the hazard the contract closes: the extra key can
     never rehabilitate a payload, and a consumer must still gate on
-    ``measurement == "ok"``."""
+    ``measurement == "ok"``.
+
+    WHAT IT IS NOT: under the revert it appears to target (the token lie —
+    the census fields stay NULL and the measured key is untouched) it reads
+    the very same number as on the truth: it is INVARIANT and cannot detect
+    the revert.  It documents the hazard; the control is
+    ``sweep_may_proceed`` plus the per-site ``_assert_degraded_contract``
+    NULL assertions plus the mutation leg.
+    """
     return payload.get("disk_pct_measured", 0.0) < 90
 
 
@@ -505,12 +563,15 @@ def test_the_sweep_predicate_refuses_every_degraded_payload(
         assert sweep_may_proceed(payload) is False, (
             f"{label}: a sweep must NOT proceed on a degraded payload")
 
-    # THE HAZARD, PINNED (RED-FIRST fact — do not soften): the BARE
+    # THE HAZARD, PINNED (a fact — do not soften): the BARE
     # truthiness predicate evaluates TRUE on the degraded payload, because
     # ``not None`` is True in Python.  Null-valued fields alone do NOT save
     # a truthiness-based consumer; the ``measurement`` token is what gates
     # it.  This assertion documents the hazard so it stays visible; removing
-    # it would hide exactly why the token exists.
+    # it would hide exactly why the token exists.  It is DOCUMENTATION, NOT
+    # the control (see the module docstring): the predicate is invariant
+    # under the revert it appears to target, so it cannot detect that
+    # revert — ``sweep_may_proceed`` and the per-site NULL assertions can.
     sample = degraded_payloads[3][1]  # S4 (no db target)
     assert bare_truthiness_predicate(sample) is True, (
         "the bare predicate IS True on a degraded payload — this is the "
@@ -544,7 +605,9 @@ def test_the_disk_fields_never_read_a_degraded_payload_clean(
     a consumer cannot read ANY degraded payload as clean by ANY combination of
     fields, INCLUDING ``disk_pct`` / ``disk_pct_measured``.
 
-    RED-FIRST facts pinned here (do not soften):
+    HAZARD FACTS pinned here (do not soften) — DOCUMENTATION, NOT THE
+    CONTROL (see the module docstring: these predicates are invariant under
+    the revert they appear to target, so they cannot detect it):
       * ``naive_disk_or_zero`` is TRUE on every degraded payload that carries
         no ``disk_pct_measured`` (``None or 0`` -> ``0`` < 90), and also on
         S7/S9 where ``disk_pct`` is still None.
@@ -553,7 +616,8 @@ def test_the_disk_fields_never_read_a_degraded_payload_clean(
         default, and ``None < 90`` raises).
       * ``naive_measured_get_default`` is TRUE on S7 and S9, where the extra
         key carries a REAL statvfs number.
-    And the load-bearing assertion: ``sweep_may_proceed`` is False on EVERY
+    And the load-bearing assertion — THIS is the control: ``sweep_may_proceed``
+    is False on EVERY
     degraded payload — including S7 and S9, which carry a real
     ``disk_pct_measured``.  A real disk number riding beside null census
     fields must not read as clean.
@@ -611,8 +675,10 @@ def test_the_disk_fields_never_read_a_degraded_payload_clean(
                 assert payload[field] is None, (
                     f"{label}: {field!r} must be NULL beside a measured key")
 
-    # RED-FIRST: naive_disk_or_zero is TRUE on every degraded payload that
-    # carries no disk_pct_measured (and also where disk_pct is None).
+    # HAZARD DOCUMENTATION (NOT the control): naive_disk_or_zero is TRUE on
+    # every degraded payload that
+    # carries no disk_pct_measured (and also where disk_pct is None) — and
+    # it is TRUE on the shape-reverted mutant too, so it detects nothing.
     payloads_without_measured = [p for lbl, p in degraded_payloads
                                  if "disk_pct_measured" not in p]
     for payload in payloads_without_measured:
@@ -620,13 +686,17 @@ def test_the_disk_fields_never_read_a_degraded_payload_clean(
             "naive_disk_or_zero IS True on a degraded payload — "
             "None or 0 -> 0 < 90; this is the hazard the token gates")
 
-    # RED-FIRST: naive_disk_get_default RAISES TypeError on a degraded
-    # payload (the key EXISTS with value None, so .get returns None).
+    # HAZARD DOCUMENTATION (NOT the control): naive_disk_get_default RAISES
+    # TypeError on a degraded
+    # payload (the key EXISTS with value None, so .get returns None) — and
+    # it raises on the token-lie mutant too, so it detects nothing.
     sample = dict(degraded_payloads[3][1])  # S4
     with pytest.raises(TypeError):
         naive_disk_get_default(sample)
 
-    # RED-FIRST: naive_measured_get_default is TRUE on S7 and S9.
+    # HAZARD DOCUMENTATION (NOT the control): naive_measured_get_default is
+    # TRUE on S7 and S9 — and TRUE on the token-lie mutant too (the measured
+    # key is untouched by the token lie), so it detects nothing.
     for label in ("S7", "S9"):
         payload = next(p for lbl, p in degraded_payloads if lbl == label)
         assert naive_measured_get_default(payload) is True, (
@@ -835,3 +905,193 @@ def test_the_wrapper_puts_the_degraded_payload_on_stdout_and_keeps_rc_non_zero(
         "the refusal must be pre-connection — a ledger_read_failed would mean "
         "a connection was opened")
     assert payload.get("db_target") is None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE MUTATION LEG — proof that the CONTROL is a control (D2, 2026-12-06)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _mutated_copy(tmp_path: Path, name: str, old: str, new: str) -> Path:
+    """Copy the detector into tmp_path and mutate THE COPY.
+
+    THE PINNED BLOB IS NEVER TOUCHED: its sha256 is pinned by the wrapper
+    (5193e6df...), so an in-place edit would break the wrapper's pin chain
+    and every wrapper test.  The copy is mutated instead — and the caller
+    re-verifies the original's sha256 afterwards.
+
+    The anchor MUST be unique: an ambiguous anchor would mutate a DIFFERENT
+    emit site and make the proof vacuous, so the match count is ASSERTED,
+    not assumed.
+    """
+    source = SCRIPT_PATH.read_text(encoding="utf-8")
+    assert source.count(old) == 1, (
+        f"the mutation anchor must match EXACTLY ONCE in the detector source "
+        f"(matched {source.count(old)} times) — an ambiguous anchor could "
+        "mutate the wrong emit site and make this proof vacuous")
+    mutated = source.replace(old, new)
+    assert mutated != source, "the mutation changed nothing"
+    target = tmp_path / name
+    target.write_text(mutated, encoding="utf-8")
+    return target
+
+
+def _load_module(path: Path, name: str):
+    """Load a detector MODULE (the real one or a mutant) through the SAME
+    importlib seam this suite already uses.
+
+    The module is registered in ``sys.modules`` BEFORE ``exec_module`` — the
+    dataclass decorator resolves ``cls.__module__`` through ``sys.modules``,
+    so an unregistered module would fail to define its dataclasses.
+    """
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run_module(module, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys,
+                argv: list[str], adapter: Any = None):
+    """Run a detector MODULE in-process; return (code, payload, calls).
+
+    Same contract as ``_run`` — but the module is a PARAMETER, so the SAME
+    harness drives the real implementation and the mutants.
+    """
+    _scrub_env(monkeypatch, tmp_path)
+    calls: list[str] = []
+
+    def factory(dsn: str):
+        calls.append(dsn)
+        if adapter is None:
+            raise AssertionError(
+                "the adapter factory was invoked — a connection path was opened")
+        return adapter
+
+    code = module.main(argv, adapter_factory=factory)
+    payload = json.loads(capsys.readouterr().out.strip())
+    return code, payload, calls
+
+
+def test_the_control_catches_a_shape_revert_and_a_token_lie(
+        tmp_path, monkeypatch, capsys):
+    """D2 — THE MUTATION PROOF, PERMANENT AND CI-GUARDED.
+
+    The commission's requirement (d) demanded a mutation proof.  It was done
+    ONCE, BY HAND, and was therefore neither reproducible nor guarded by CI.
+    This leg makes it permanent WITHOUT touching the pinned blob: the
+    detector is COPIED into ``tmp_path``, THE COPY is mutated, the mutant is
+    loaded through the SAME importlib seam this suite already uses, and it is
+    driven through the SAME assertion set as the real implementation.
+
+    TWO REVERTS, TWO DIFFERENT CONTROLS:
+
+    * MUTANT A — SHAPE REVERT at ONE degraded emit site (S1, the invalid
+      ``--legacy-agent-clause-until`` site): the old pass-shaped literals
+      (``"in_flight": []``, ``"action_needed": False``) come back while
+      ``"measurement": "degraded"`` STAYS.  The token is PRESENT, so the
+      token alone would not notice — the per-site NULL assertions
+      (``_assert_degraded_contract``) must catch it.
+    * MUTANT B — TOKEN LIE at ONE blind emit site (S5a, the fence refusal):
+      ``"measurement": "ok"`` while every census field stays NULL.  This is
+      the lie that would let a destructive sweep proceed — the token-gated
+      consumer (``sweep_may_proceed``) returns TRUE on it — so the control
+      must catch it.
+
+    AND THE TRUTH: the REAL implementation still passes the very same
+    assertion set, so this test cannot pass by asserting that everything
+    raises.
+    """
+    # ── MUTANT A: shape revert, token KEPT ─────────────────────────────────
+    shape_argv = _base_argv(tmp_path, ["--legacy-agent-clause-until", "not-a-timestamp"])
+    shape_path = _mutated_copy(
+        tmp_path, "disk_inflight_detector_mutant_shape.py",
+        old=(
+            '        emit({"disk_pct": None, "sustained_pct": None, "in_flight": None, "action_needed": None,\n'
+            '              "measurement": "degraded",\n'
+            '              "error": f"invalid --legacy-agent-clause-until value: {args.legacy_agent_clause_until!r}",\n'
+        ),
+        new=(
+            '        emit({"disk_pct": None, "sustained_pct": None, "in_flight": [], "action_needed": False,\n'
+            '              "measurement": "degraded",\n'
+            '              "error": f"invalid --legacy-agent-clause-until value: {args.legacy_agent_clause_until!r}",\n'
+        ),
+    )
+    shape_module = _load_module(shape_path, "disk_inflight_detector_mutant_shape")
+    shape_code, shape_payload, shape_calls = _run_module(
+        shape_module, monkeypatch, tmp_path, capsys, shape_argv)
+
+    assert shape_code == 2
+    assert shape_calls == [], "a pre-target refusal must not open a connection"
+    # the mutation TOOK effect (non-vacuity):
+    assert shape_payload["in_flight"] == [], "the shape revert did not apply"
+    assert shape_payload["action_needed"] is False, "the shape revert did not apply"
+    # and the TOKEN IS STILL THERE — so the shape control, not the token, is
+    # what catches this revert:
+    assert shape_payload["measurement"] == "degraded", (
+        "the shape revert must KEEP the token — otherwise this leg would "
+        "prove nothing about the shape control")
+    # THE CONTROL CATCHES IT:
+    with pytest.raises(AssertionError):
+        _assert_degraded_contract(shape_payload)
+
+    # ── MUTANT B: token lie, census fields still NULL ───────────────────────
+    token_argv = _base_argv(tmp_path, [
+        "--db-url", f"postgresql://u:p@127.0.0.1:1/{NOT_ALLOWED_DB}"])
+    token_path = _mutated_copy(
+        tmp_path, "disk_inflight_detector_mutant_token.py",
+        old=(
+            '              "measurement": "degraded",\n'
+            '              "error": str(exc), "db_target": target.name or None,\n'
+            '              "suppression_reason": "db_fence_refused"})\n'
+        ),
+        new=(
+            '              "measurement": "ok",\n'
+            '              "error": str(exc), "db_target": target.name or None,\n'
+            '              "suppression_reason": "db_fence_refused"})\n'
+        ),
+    )
+    token_module = _load_module(token_path, "disk_inflight_detector_mutant_token")
+    token_code, token_payload, token_calls = _run_module(
+        token_module, monkeypatch, tmp_path, capsys, token_argv)
+
+    assert token_code == 2
+    assert token_calls == [], "the fence refusal must happen before any connection"
+    # the mutation TOOK effect (non-vacuity): the lie, with null census fields
+    assert token_payload["measurement"] == "ok", "the token lie did not apply"
+    assert token_payload["in_flight"] is None
+    assert token_payload["action_needed"] is None
+    assert token_payload["disk_pct"] is None
+    # THE HAZARD, PROVEN: the token-gated consumer WOULD let a destructive
+    # sweep proceed on a payload where nothing was ever read:
+    assert sweep_may_proceed(token_payload) is True, (
+        "the token lie is the hazard this whole suite exists to close — the "
+        "gate must OPEN on the mutant, otherwise the mutation proves nothing")
+    # ... AND THE CONTROL CATCHES IT:
+    with pytest.raises(AssertionError):
+        assert token_payload["measurement"] == "degraded"
+    with pytest.raises(AssertionError):
+        _assert_degraded_contract(token_payload)
+
+    # ── AND THE TRUTH: the REAL implementation passes the SAME set ──────────
+    real_code, real_shape_payload, real_shape_calls = _run_module(
+        detector, monkeypatch, tmp_path, capsys, shape_argv)
+    assert real_code == 2
+    assert real_shape_calls == []
+    _assert_degraded_contract(real_shape_payload)  # must NOT raise
+    assert real_shape_payload["measurement"] == "degraded"
+    assert sweep_may_proceed(real_shape_payload) is False
+
+    real_code, real_token_payload, real_token_calls = _run_module(
+        detector, monkeypatch, tmp_path, capsys, token_argv)
+    assert real_code == 2
+    assert real_token_calls == []
+    _assert_degraded_contract(real_token_payload)  # must NOT raise
+    assert real_token_payload["measurement"] == "degraded"
+    assert sweep_may_proceed(real_token_payload) is False
+
+    # ── THE PINNED BLOB IS UNTOUCHED ────────────────────────────────────────
+    digest = hashlib.sha256(SCRIPT_PATH.read_bytes()).hexdigest()
+    assert digest == "5193e6dfc0484f7388b5f50d22b0a125cdb149b4b3b1fabe370702d01a4b9f32", (
+        f"the detector blob was modified ({digest}) — the mutation must happen "
+        "on the COPY, never on the pinned original")

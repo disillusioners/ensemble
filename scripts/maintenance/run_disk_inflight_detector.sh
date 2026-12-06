@@ -72,7 +72,13 @@ case "$DB_NAME" in
     -*)
         NO_DB_MODE=1
         shift 1
-        echo "wrapper: NO-DB MODE — the invocation ran and the detector produced a machine-readable DEGRADED refusal (measurement=\"degraded\", every census field null) which the wrapper put on stdout with rc=2 (non-zero); NOT covered: the dispatch ledger (never read — no --allow-db given, the fence refuses before any connection) AND the disk usage measurement (the fence precedes the sampler — no disk_pct, no free bytes); in-flight state is UNKNOWN" >&2
+        # NO COVERAGE LINE HERE (2026-12-06, D1): at this point NOTHING has
+        # run — the interpreter is not resolved, the pinned object and blob
+        # sha256 are not verified, `git show` has not produced the script and
+        # the detector has not executed.  A coverage line printed HERE would
+        # claim a detector run that never happened.  The line is emitted
+        # INSIDE the detector-failure branch instead, where every claim it
+        # makes is true BY CONSTRUCTION.
         ;;
     *)
         shift 2
@@ -163,6 +169,33 @@ if [ "$PY_RC" -ne 0 ]; then
     if [ -s "$OUT_FILE" ] && "$PYTHON" -c "import json,sys; json.load(open(sys.argv[1]))" "$OUT_FILE" >/dev/null 2>&1; then
         cat "$OUT_FILE" >&2
         cat "$OUT_FILE"
+        # (D1) THE NO-DB COVERAGE LINE LIVES HERE AND NOWHERE ELSE.  At this
+        # point the detector HAS run, HAS produced a machine-readable payload,
+        # and the payload IS the degraded contract (measurement "degraded",
+        # every census field NULL) — so every claim below is true BY
+        # CONSTRUCTION.  Nothing is claimed when the run never happened (no
+        # interpreter, a bad pin, an empty `git show`) or when there is no
+        # valid JSON payload to describe.
+        #
+        # WHY EACH CLAIM CANNOT BE FALSE:
+        #   * "the wrapper added no --allow-db" — the NO-DB branch passes ONLY
+        #     "$@" to the detector; the wrapper itself never adds the flag.
+        #     (The CALLER may still pass --allow-db through "$@" — that is why
+        #     the claim is about the WRAPPER and not about the invocation.)
+        #   * "the dispatch ledger (never read)" — true for EVERY degraded
+        #     payload: the argument/env-file refusals, the target resolution
+        #     and the fence all precede the row scan, the post-connect name
+        #     mismatch precedes it too (zero rows scanned), and a raised
+        #     ledger read means it was not read.
+        #   * "in-flight state is UNKNOWN" — the census fields are NULL, so
+        #     the population is unknown, not empty.
+        #   * "the disk usage measurement is NOT a census reading" — on a
+        #     degraded payload `disk_pct` is NULL; any real statvfs number
+        #     rides ONLY under the explicitly-named `disk_pct_measured`, which
+        #     is NOT a census field and never rehabilitates the payload.
+        if [ "$NO_DB_MODE" -eq 1 ] && "$PYTHON" -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('measurement') == 'degraded' else 1)" "$OUT_FILE" >/dev/null 2>&1; then
+            echo "wrapper: NO-DB MODE — the wrapper added no --allow-db; NOT covered: the dispatch ledger (never read, so in-flight state is UNKNOWN); the disk usage measurement is NOT a census reading (any real number rides only under disk_pct_measured)" >&2
+        fi
     elif [ -s "$OUT_FILE" ]; then
         cat "$OUT_FILE" >&2
     fi
