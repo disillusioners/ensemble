@@ -187,6 +187,19 @@ from .custom_agent_configs import (
     make_custom_agent_id,
 )
 
+# Maintenance-task ledger (one-time-task-ledger commission, 2026-12-06).
+# Imported here so ``SQLModel.metadata.create_all()`` (called from
+# ``daemon/manager.py``) registers the ``maintenance_task_ledger``
+# table on fresh PostgreSQL databases — the ledger is the ONLY source
+# of truth for a task's done-ness, so a missing table would silently
+# void every proof. Fresh SQLite databases pick the table up from the
+# MigrationRunner via
+# ``daemon/migrations/versions/20261206_013000_create_maintenance_task_ledger.sql``.
+# Brand-new table — no _ensure_postgres_columns entry is needed (the
+# project_future / stored_watches precedent).
+from .maintenance_task_ledger.models import MaintenanceTaskLedger
+from .maintenance_task_ledger.repository import MaintenanceTaskLedgerRepository
+
 # Factory functions
 from .factory import (
     DatabaseConfig,
@@ -214,6 +227,7 @@ from .factory import (
     create_message_metadata_repository,
     create_prompt_version_repository,
     create_custom_agent_config_repository,
+    create_maintenance_task_ledger_repository,
     run_migrations,
 )
 
@@ -319,6 +333,9 @@ __all__ = [
     "PROMPT_STATES",
     "PROMPT_AUDIT_EVENT_TYPES",
     "PROMPT_ARTIFACTS",
+    # Maintenance-task ledger (one-time-task-ledger, 2026-12-06)
+    "MaintenanceTaskLedger",
+    "MaintenanceTaskLedgerRepository",
     # Factory
     "DatabaseConfig",
     "create_engine_from_config",
@@ -345,5 +362,6 @@ __all__ = [
     "create_message_metadata_repository",
     "create_prompt_version_repository",
     "create_custom_agent_config_repository",
+    "create_maintenance_task_ledger_repository",
     "run_migrations",
 ]
