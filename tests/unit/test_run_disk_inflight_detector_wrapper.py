@@ -380,6 +380,41 @@ def test_fence_refusal_json_is_surfaced_on_stderr(tmp_path):
     assert FAKE_DB in r.stderr, "the ALLOWED name must appear (the allow-list echo)"
 
 
+def test_pass_shaped_body_with_nonzero_rc_exits_two_and_names_the_rc(tmp_path):
+    """A PASS-SHAPED body does not make a non-zero run succeed.
+
+    The exit code is the OTHER half of the caller contract: the detector's
+    degraded body is pass-shaped (an empty ``in_flight``), so a caller that
+    ignores the rc can read a REFUSAL as a clean empty census.  This leg
+    pins the envelope side of that seam — a detector that prints a
+    pass-shaped JSON body and exits 2 must make the WRAPPER exit 2 and name
+    the rc on stderr.
+
+    The stub replaces the detector invocation with a SUBSHELL that writes the
+    body to ``$OUT_FILE`` and exits 2, so the wrapper's own rc guard is the
+    thing under test (the stub does not exit the wrapper itself).  It names
+    no database and carries no credential material.
+
+    No stdout shape is asserted: the sibling detector lane owns the payload
+    contract; this leg is about the rc envelope only.
+    """
+    stub = (
+        "( printf '{\"disk_pct\": 0.0, \"sustained_pct\": null, \"in_flight\": [], "
+        "\"action_needed\": false, \"error\": \"stub refusal\", "
+        "\"db_target\": null}' >\"$OUT_FILE\"; exit 2 )"
+    )
+    w = _mutate_wrapper(tmp_path, **{_DETECTOR_INVOCATION: stub})
+    env = _base_invocation_env(_synthetic_env(tmp_path))
+    r = subprocess.run(
+        [str(w), str(REPO_ROOT), FAKE_DB, "--no-state-write"],
+        capture_output=True, text=True, timeout=60, env=env, cwd=str(REPO_ROOT),
+    )
+    assert r.returncode == 2, r.stderr
+    assert "wrapper: detector exited non-zero (rc=2)" in r.stderr, (
+        f"the envelope must name the detector's non-zero rc on stderr, got: {r.stderr!r}"
+    )
+
+
 def test_trap_cleans_the_staged_script_file(tmp_path):
     """Minor 1: the trap must clean ``"$OUT_FILE.script"`` too — it leaks to
     $TMPDIR on HUP/INT/TERM (and after the staged-sha mismatch exit)."""
