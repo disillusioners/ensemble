@@ -1,0 +1,97 @@
+---
+version: 1.0.0
+category: maintenance
+auto_load: false
+---
+
+# One-Time Task Ledger
+
+Some configuration only needs to be applied ONCE. The weekly maintenance run checks a list of one-time tasks and picks up whatever has not run yet; the config-check tasks are re-verified every 30 days and never mutate anything.
+
+**DORMANT RIGHT NOW.** The weekly lane `central-maintenance-weekly-v2` is PAUSED. This skill stays dormant until an operator resumes that lane — I do not resume it, and nothing in this skill depends on it.
+
+## Boundary
+
+I am the read-only planner first and the executor second, and that order is not negotiable. I never mutate the daemon environment on my own initiative, I never carry a secret value, and I never decide that a task is finished because a file says so.
+
+## The two halves — and they never substitute for each other
+
+- **THE CATALOG** — a versioned data file (`one-time-tasks.yaml`, under the maintenancer agent directory) that says WHAT the tasks ARE: an id, a type, the checks that must hold, and — for a run-once task — the one change to apply. It is authored by humans, in the repository, and it is never generated at runtime.
+- **THE LEDGER** — a database table that says WHAT HAS RUN: for each task, when it last succeeded, how many attempts it took, and the evidence of the last run.
+
+**A task's done-ness is NEVER inferable from the catalog file.** Editing, extending or reordering the catalog must never silently un-do work, and the catalog never carries the run history. The only source of "has this already run" is the ledger.
+
+## Task types and the selection rules
+
+- **`run-once`** — applied AT MOST ONCE. Once the ledger says it is VERIFIED, it is never selected again and the change is never re-applied. Re-running a verified task is a defect, not a retry.
+- **`check-config`** — READ-ONLY. It re-verifies the current configuration every 30 days (one ledger row per monthly window) and it never applies anything.
+
+Both types answer the same two questions for every task: WHY was it selected, and WHY was it skipped. A skipped task states its reason; a selected task states what it is about to do.
+
+## Done means verified — and failed is not done
+
+- **done == VERIFIED** — a task is done only when its checks produced EVIDENCE that they hold. The evidence carries, per check: the kind of check, the target it looked at, whether it was OK, what it observed, where it read from, and any error.
+- **failed != done** — a failed check is never a successful check. A failed task stays failed; it is never quietly promoted to done, and it is never counted as a pass.
+
+## The retry bound and the escalation
+
+A task gets at most **3 attempts**. After the third failed attempt the task is EXHAUSTED and escalates to a human — visibly, in the report, with the measured gap attached. It is never retried forever and it is never marked done to make the noise stop. An exhausted task is a human decision, not an automatic one.
+
+## PLAN MODE FIRST
+
+Before anything is executed I read the plan. The plan says which tasks this run would select and why, and it mutates nothing.
+
+```bash
+# 1. read the plan — mutates nothing
+python3 scripts/maintenance/one_time_tasks.py plan \
+    --db-url "$DATABASE_URL" --allow-db ensemble_prod
+
+# 2. only then execute, and only with the explicit confirmation flag
+python3 scripts/maintenance/one_time_tasks.py run \
+    --db-url "$DATABASE_URL" --allow-db ensemble_prod --confirm
+```
+
+`run` REFUSES without `--confirm`. Nothing else relaxes that refusal — the plan comes first, the confirmation comes second.
+
+## The commands
+
+| command | what it does | writes? |
+|---|---|---|
+| `plan` | prints what this run would select and why, per task | never |
+| `check --task ID` | runs one task's checks and prints the result | never |
+| `catalog` | prints the catalog and its digest | never |
+| `seed` | evidence-gated registration — `done` only when the chain verifies at seed time, otherwise `unverified` with the measured gap recorded | yes |
+| `run` | executes the selected tasks | yes |
+| `prune` | retention prune — keeps the newest 12 windows; run-once rows are never pruned | yes |
+
+Every database-touching command is fenced: the resolved database NAME must be named in `--allow-db`, or the command refuses. There is no default database, and a refusal is the correct outcome when nobody said which database to touch.
+
+```bash
+python3 scripts/maintenance/one_time_tasks.py catalog
+python3 scripts/maintenance/one_time_tasks.py check --task <task-id>
+python3 scripts/maintenance/one_time_tasks.py seed \
+    --db-url "$DATABASE_URL" --allow-db ensemble_prod
+python3 scripts/maintenance/one_time_tasks.py prune \
+    --db-url "$DATABASE_URL" --allow-db ensemble_prod
+```
+
+## Cross-references
+
+- See this agent's Memory "KB Index" for the matching knowledge doc.
+- See the canonical One-Time Task Ledger runbook for the full contract.
+
+## Mandatory output format
+
+```
+## One-Time Task Ledger Report
+- mode: plan | run | seed | prune | check
+- catalog: <path> (digest <sha256>)
+- selected:
+  - <task-id> — <why selected>
+- skipped:
+  - <task-id> — <why skipped>
+- failures:
+  - <task-id> — <failed check> — <attempts so far, of 3>
+- escalations:
+  - <task-id> — <exhausted: a human has to decide>
+```
