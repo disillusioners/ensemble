@@ -1,9 +1,18 @@
-"""Revision guard for agents/ari/skills-template/resource-threshold-response.md (v1.3.0).
+"""Revision guard for agents/ari/skills-template/resource-threshold-response.md (v1.3.1).
 
-Pins the strict-superset contract of the new revision against the captured
-v1.2.2 body, the version agreement between the skill frontmatter and
-agents/ari/skill-set.yaml, the seven ranked reclaim classes, the velocity
-trigger, and FIXTURE 6 (ceiling vs bytes).
+Pins TWO containment contracts, the version agreement between the skill
+frontmatter and agents/ari/skill-set.yaml, the seven ranked reclaim classes,
+the velocity trigger, and FIXTURE 6 (ceiling vs bytes).
+
+- ``test_strict_superset_of_v1_3_1`` pins the CAPTURED v1.3.1 revision
+  (tests/fixtures/resource_threshold_response/v1.3.1.md — a byte capture of
+  the post-fix skill) against the live body: the live skill must contain
+  every line of its own captured revision, or the body drifted without a
+  re-capture.
+- ``test_v1_2_2_lineage_preserved_minus_named_exemptions`` pins the
+  INHERITED v1.2.2 lineage against the live body, except for an explicit,
+  NAMED, exact-length list of the v1.2.2 fixture lines the v1.3.1
+  Measure-block truth fix legitimately changed.
 
 It also pins the EXECUTABILITY dimension of the per-class budget table: the
 ``Executability`` column (spelled exactly), the three-value closed
@@ -25,7 +34,12 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
 SKILL_SET = REPO_ROOT / "agents" / "ari" / "skill-set.yaml"
-FIXTURE = REPO_ROOT / "tests" / "fixtures" / "resource_threshold_response" / "v1.2.2.md"
+FIXTURE = REPO_ROOT / "tests" / "fixtures" / "resource_threshold_response" / "v1.3.2.md"
+#: The PRIOR captured revision (v1.2.2) — the lineage the v1.2.2-containment
+#: test pins against, minus the named Measure-block amendments.
+FIXTURE_V1_2_2 = (
+    REPO_ROOT / "tests" / "fixtures" / "resource_threshold_response" / "v1.2.2.md"
+)
 #: The VELOCITY machine whose constants the policy body must mirror (M3).
 VELOCITY_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_velocity.py"
 #: The machine-side per-class budget table whose numbers the policy mirrors (M5).
@@ -207,13 +221,121 @@ def _skillset_version(text: str) -> str:
     return m.group(1)
 
 
-def test_strict_superset_of_v1_2_2():
+def test_strict_superset_of_v1_3_2():
+    """The live body must contain every line of its own captured v1.3.2 revision.
+
+    The fixture is a byte capture of the post-fix skill; a line dropped or
+    changed in the live body without a RE-CAPTURE fails here.
+    """
     fixture_lines = [ln for ln in FIXTURE.read_text().splitlines() if ln.strip()]
     new_lines = SKILL.read_text().splitlines()
     for ln in fixture_lines:
+        if ln.strip() == "version: 1.3.2":
+            continue
+        assert ln in new_lines, "v1.3.2 line dropped from live body: %r" % ln
+
+
+#: The EXACT v1.3.1 fixture lines the b13485f3d doctrine edit legitimately
+#: compressed (byte-identical to the fixture lines they exempt):
+#:   1. the degraded-measurement line (fixture) — the long single line was
+#:      split into the compressed census-fields line plus the new doctrine
+#:      lines;
+#:   2. the headroom-factor line — tightened;
+#:   3. the projection-band line — tightened;
+#:   4. the ownership-gate line — tightened;
+#:   5. the percentage-ceiling line — tightened.
+V1_3_1_LEGITIMATE_AMENDMENTS = [
+    "Measures NOTHING: the fence precedes connection and sampler — no dispatch ledger, no disk percentage or free bytes; a labelled DEGRADED REFUSAL, not a disk reading. A DEGRADED MEASUREMENT MUST BE LABELLED `measurement: degraded` (now IMPLEMENTED in the detector). CONSUMER RULE: gate on `measurement == \"ok\"` before reading `in_flight` as a population — degraded census fields: NULL (`in_flight` = UNKNOWN-IN-FLIGHT, never \"nothing in flight\"); the bare predicate `not in_flight and not action_needed` is TRUE (`not None` is True): `measurement` is the load-bearing gate. stdout JSON only; degraded path exits NON-ZERO rc 2 — read the JSON AND honour the rc.",
+    "- HEADROOM FACTOR: 0.5 — the trigger fires at HALF the reference peak, because a trigger pinned AT the observed worst burst would miss an equally large burst with a different sawtooth shape. Half the reference peak still sits far above the ~1.3 GiB/h net average of ordinary churn, so it does not fire on the sawtooth's own noise.",
+    "2. PROJECTION BAND (`low_s` .. `high_s`, equivalently `low_hours` .. `high_hours`): the SOONEST the 90% threshold can be reached (at the fastest admissible sustained rate) and the LATEST (at the net rate). This is a TIME band to the threshold and is NOT the rate band.",
+    "Therefore: NEVER DELETE ANOTHER LANE'S LIVE SCRATCH. The ownership gate is an INDEPENDENT gate that NO BUDGET may bypass — a budget authorizes bytes, it never authorizes taking another lane's working state. The ownership gate is evaluated FIRST and separately, and a class budget cannot buy past it.",
+    "The percentage is a CEILING; the action selects on BYTES. Confirm the rule is present: df Use% rounds UP; the true ratio is used/size and can be a full point below the ceiling; never quote the ceiling as the ratio. The action is decided on FREE BYTES calibrated to the volume size; the percentage is retained ONLY as a coarse early warning and never selects the action.",
+]
+
+
+def test_v1_3_1_lineage_preserved_minus_named_exemptions():
+    """Every inherited v1.3.1 line survives VERBATIM, except the named amendments.
+
+    The v1.3.1 fixture is a captured revision: this test is the lineage pin
+    the v1.3.2 fixture cannot provide (a captured current revision trivially
+    contains itself). The exemption list is asserted non-empty and of EXACT
+    length so it can never silently widen.
+    """
+    fixture_v1_3_1 = (
+        REPO_ROOT / "tests" / "fixtures" / "resource_threshold_response" / "v1.3.1.md"
+    )
+    fixture_lines = [ln for ln in fixture_v1_3_1.read_text().splitlines() if ln.strip()]
+    new_lines = SKILL.read_text().splitlines()
+    assert V1_3_1_LEGITIMATE_AMENDMENTS, "exemption list must be non-empty"
+    assert len(V1_3_1_LEGITIMATE_AMENDMENTS) == 5, (
+        "exemption list must stay EXACTLY 5 lines — a wider list would let "
+        "the v1.3.1 lineage erode silently: %r" % (V1_3_1_LEGITIMATE_AMENDMENTS,)
+    )
+    for ex in V1_3_1_LEGITIMATE_AMENDMENTS:
+        assert ex in fixture_lines, (
+            "exemption names no verbatim v1.3.1 fixture line: %r" % ex
+        )
+    for ln in fixture_lines:
+        if ln.strip() == "version: 1.3.1":
+            continue
+        if ln in V1_3_1_LEGITIMATE_AMENDMENTS:
+            continue
+        assert ln in new_lines, (
+            "v1.3.1 lineage line dropped or changed without a named "
+            "exemption: %r" % ln
+        )
+
+
+
+#: The EXACT v1.2.2 fixture lines the v1.3.1 Measure-block truth fix
+#: legitimately changed (byte-identical to the fixture lines they exempt):
+#:   1. the wrapper-acceptance line (fixture line 33) — the wrapper's accepted
+#:      invocations are now all three forms (DB form; option-shaped-$2 no-DB
+#:      fallback; usage guard on a missing/empty `$2`), and the DB-name
+#:      requiredness is qualified to the DB form;
+#:   2. the fallback prose line (fixture line 37) — same truth, compressed;
+#:   3. the fallback coverage line (fixture line 41) — the old coverage claim
+#:      ("path scan, live processes, artifact mtimes") was FALSE on all three
+#:      counts; the fallback measures NOTHING (the fence precedes both the
+#:      connection and the sampler), and the line now carries the
+#:      implemented `measurement: degraded` promise plus the consumer rule.
+V1_2_2_LEGITIMATE_AMENDMENTS = [
+    "`--allow-db`/DB-name is REQUIRED — wrapper passes DB name; detector refuses any DB not allowed; never pass a live DB name. (detail: `worktree-reclaim`.)",
+    "The live deployment has exactly one DB (`ensemble_prod`) — so the REQUIRED invocation above CANNOT be run when the rule needs it. Documented fallback: the same detector WITHOUT the DB argument —",
+    "Covers: the path scan, live processes, artifact mtimes. Does NOT cover: the dispatch ledger (typed/legacy rows) or `token_coverage`. A DEGRADED MEASUREMENT MUST BE LABELLED `measurement: degraded` — never treated as a clean reading, never used to satisfy \"nothing is in flight\", never used to justify a relay. A degraded reading that cannot prove in-flight state is reported as unknown-in-flight — not the same as nothing in flight.",
+]
+
+
+def test_v1_2_2_lineage_preserved_minus_named_exemptions():
+    """Every inherited v1.2.2 line survives VERBATIM, except the named amendments.
+
+    The v1.2.2 fixture is a captured revision: this test is the lineage pin
+    the v1.3.1 fixture cannot provide (a captured current revision trivially
+    contains itself). The exemption list is asserted non-empty and of EXACT
+    length so it can never silently widen.
+    """
+    fixture_lines = [
+        ln for ln in FIXTURE_V1_2_2.read_text().splitlines() if ln.strip()
+    ]
+    new_lines = SKILL.read_text().splitlines()
+    assert V1_2_2_LEGITIMATE_AMENDMENTS, "exemption list must be non-empty"
+    assert len(V1_2_2_LEGITIMATE_AMENDMENTS) == 3, (
+        "exemption list must stay EXACTLY 3 lines — a wider list would let "
+        "the v1.2.2 lineage erode silently: %r" % (V1_2_2_LEGITIMATE_AMENDMENTS,)
+    )
+    for ex in V1_2_2_LEGITIMATE_AMENDMENTS:
+        assert ex in fixture_lines, (
+            "exemption names no verbatim v1.2.2 fixture line: %r" % ex
+        )
+    for ln in fixture_lines:
         if ln.strip() == "version: 1.2.2":
             continue
-        assert ln in new_lines, "v1.2.2 line dropped from new body: %r" % ln
+        if ln in V1_2_2_LEGITIMATE_AMENDMENTS:
+            continue
+        assert ln in new_lines, (
+            "v1.2.2 lineage line dropped or changed without a named "
+            "exemption: %r" % ln
+        )
 
 
 def test_versions_agree_and_bumped():
@@ -227,7 +349,7 @@ def test_versions_agree_and_bumped():
 
 def test_seven_ranked_classes_present():
     text = SKILL.read_text()
-    fixture_text = FIXTURE.read_text()
+    fixture_text = FIXTURE_V1_2_2.read_text()
     classes = [
         ("journald", "4,664,066,048 B"),
         ("orphaned run-dir scratch", "~9.5-10 GiB"),
