@@ -23,10 +23,11 @@ boot, no PostgreSQL, no live store, no network, no service mutation.
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlmodel import SQLModel
 
@@ -45,6 +46,8 @@ from daemon.repositories.maintenance_task_ledger.models import (
 from daemon.repositories.maintenance_task_ledger.repository import (
     MaintenanceTaskLedgerRepository,
 )
+
+from daemon.migrations import MigrationRunner
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION = (
@@ -534,3 +537,75 @@ def test_created_table_carries_the_composite_primary_key(engine):
         for index in inspector.get_indexes("maintenance_task_ledger")
     }
     assert index_names == EXPECTED_INDEX_NAMES
+
+
+def _table_exists(conn, table_name: str) -> bool:
+    row = conn.execute(
+        text(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=:n"
+        ),
+        {"n": table_name},
+    ).fetchone()
+    return bool(row[0])
+
+
+# ── leg 5 — real MigrationRunner round-trip ──────────────────────────
+
+
+def test_migration_round_trips_through_the_real_runner(tmp_path):
+    """The .sql is a real migration: apply → idempotent re-apply →
+    rollback → re-apply, all through the real MigrationRunner."""
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    shutil.copy2(MIGRATION, migrations_dir / MIGRATION.name)
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'scratch.db'}")
+    try:
+        runner = MigrationRunner(engine, migrations_dir=migrations_dir)
+        version = "20261206_013000"
+
+        # (1) before apply the table is absent
+        with engine.connect() as conn:
+            assert not _table_exists(conn, "maintenance_task_ledger")
+
+        # (2) apply => table exists (and the 3 named indexes)
+        applied = runner.run_pending_migrations()
+        assert applied == [version]
+        with engine.connect() as conn:
+            assert _table_exists(conn, "maintenance_task_ledger")
+            index_names = {
+                row[0]
+                for row in conn.execute(
+                    text(
+                        "SELECT name FROM sqlite_master WHERE type='index' "
+                        "AND tbl_name='maintenance_task_ledger'"
+                    )
+                ).fetchall()
+            }
+            assert EXPECTED_INDEX_NAMES.issubset(index_names)
+
+        # (3) second apply is idempotent
+        second = runner.run_pending_migrations()
+        assert second == []
+        with engine.connect() as conn:
+            assert _table_exists(conn, "maintenance_task_ledger")
+            rows = conn.execute(
+                text(
+                    "SELECT count(*) FROM schema_migrations WHERE version=:v"
+                ),
+                {"v": version},
+            ).fetchone()
+            assert rows[0] == 1
+
+        # (4) rollback => table gone
+        runner.rollback_migration(version)
+        with engine.connect() as conn:
+            assert not _table_exists(conn, "maintenance_task_ledger")
+
+        # (5) re-apply => table back
+        applied_again = runner.run_pending_migrations()
+        assert applied_again == [version]
+        with engine.connect() as conn:
+            assert _table_exists(conn, "maintenance_task_ledger")
+    finally:
+        engine.dispose()
