@@ -294,3 +294,163 @@ def test_check_config_age():
     decisions2 = E.plan(tasks, repo, now_iso=_now())
     assert decisions2[0].selected is False
     assert decisions2[0].reason == "checked-recently"
+
+
+# ── E1: a dry run is a dry run (plan mode mutates NOTHING) ────────────────
+
+
+def _spy_apply(monkeypatch):
+    """Patch the verifiers' apply_change with a spy that counts calls."""
+    import daemon.services.maintenance_task_verifiers as V
+
+    calls = []
+    orig = V.apply_change
+
+    def spy(*a, **k):
+        calls.append((a, k))
+        return orig(*a, **k)
+
+    monkeypatch.setattr(V, "apply_change", spy)
+    return calls
+
+
+def test_dry_run_withholds_apply_and_records_nothing(monkeypatch):
+    """A failing check WITH an apply block: dry run must NOT apply."""
+    repo = FakeRepo()
+    calls = _spy_apply(monkeypatch)
+    tmpdir = tempfile.mkdtemp()
+    path = os.path.join(tmpdir, "c.json")  # missing -> the check FAILS
+    tasks = [{
+        "id": "d1", "type": "run-once",
+        "checks": [{"kind": "json_key", "path": path, "key": "idleTimeout", "expected": "7200000"}],
+        "apply": {"kind": "json_key_write", "path": path, "key": "idleTimeout", "value": "7200000"},
+    }]
+    outcomes = E.run(tasks, repo, now_iso=_now(), dry_run=True)
+    # the apply was NEVER performed
+    assert calls == []
+    # the filesystem was NOT touched
+    assert os.path.exists(path) is False
+    # the repo records NO upsert
+    assert repo._mutating_calls == []
+    assert repo.rows == {}
+    # the outcome is honest: not 'done', and it says the apply was withheld
+    outcome = outcomes[0]
+    assert outcome.status != "done"
+    assert outcome.reason == "dry-run"
+    assert "apply withheld" in outcome.detail
+    assert "check failed" in outcome.detail
+
+
+def test_dry_run_passing_task_no_apply_no_upsert(monkeypatch):
+    """An already-passing task: dry run applies nothing and records nothing."""
+    repo = FakeRepo()
+    calls = _spy_apply(monkeypatch)
+    tmpdir = tempfile.mkdtemp()
+    path = _task_json(tmpdir)  # present and correct -> the check PASSES
+    tasks = [{
+        "id": "d2", "type": "run-once",
+        "checks": [{"kind": "json_key", "path": path, "key": "idleTimeout", "expected": "7200000"}],
+        "apply": {"kind": "json_key_write", "path": path, "key": "idleTimeout", "value": "999"},
+    }]
+    outcomes = E.run(tasks, repo, now_iso=_now(), dry_run=True)
+    assert calls == []
+    assert repo._mutating_calls == []
+    assert repo.rows == {}
+    outcome = outcomes[0]
+    assert outcome.status != "done"
+    assert outcome.reason == "dry-run"
+    assert "apply withheld" in outcome.detail
+    # the file is untouched
+    with open(path) as f:
+        assert json.load(f)["idleTimeout"] == "7200000"
+
+
+def test_dry_run_no_checks_is_not_done(monkeypatch):
+    """Dry run + a task with no checks: nothing applied, nothing 'done'."""
+    repo = FakeRepo()
+    calls = _spy_apply(monkeypatch)
+    tmpdir = tempfile.mkdtemp()
+    path = os.path.join(tmpdir, "c.json")
+    tasks = [{
+        "id": "d3", "type": "run-once",
+        "checks": [],
+        "apply": {"kind": "json_key_write", "path": path, "key": "idleTimeout", "value": "7200000"},
+    }]
+    outcomes = E.run(tasks, repo, now_iso=_now(), dry_run=True)
+    assert calls == []
+    assert repo._mutating_calls == []
+    outcome = outcomes[0]
+    assert outcome.status != "done"
+    assert outcome.reason == "dry-run"
+    assert "no checks" in outcome.detail
+
+
+# ── E2: a task with NO checks is never 'done' (nothing was verified) ──────
+
+
+def test_run_task_with_no_checks_is_not_done(monkeypatch):
+    """Zero checks -> nothing verified -> never 'done'."""
+    repo = FakeRepo()
+    calls = _spy_apply(monkeypatch)
+    tmpdir = tempfile.mkdtemp()
+    path = os.path.join(tmpdir, "c.json")
+    tasks = [{
+        "id": "n1", "type": "run-once",
+        "checks": [],
+        "apply": {"kind": "json_key_write", "path": path, "key": "idleTimeout", "value": "7200000"},
+    }]
+    outcomes = E.run(tasks, repo, now_iso=_now())
+    outcome = outcomes[0]
+    assert outcome.status != "done"
+    assert outcome.status == "failed"
+    assert "no checks" in outcome.detail
+    # no apply was attempted: there was nothing to prove broken
+    assert calls == []
+    assert os.path.exists(path) is False
+    # the recorded row is NOT done
+    row = repo.get_row("n1", "once")
+    assert row is not None
+    assert row["status"] != "done"
+    assert row["status"] == "failed"
+    assert row["completed_at"] is None
+    assert "no checks" in row["last_error"]
+
+
+def test_seed_task_with_no_checks_is_not_done():
+    """Zero checks -> the seed registers 'unverified', never 'done'."""
+    repo = FakeRepo()
+    tasks = [{"id": "n2", "type": "run-once", "checks": []}]
+    outcomes = E.seed(tasks, repo, now_iso=_now())
+    outcome = outcomes[0]
+    assert outcome.status != "done"
+    assert outcome.status == "unverified"
+    assert "no checks" in outcome.detail
+    row = repo.get_row("n2", "once")
+    assert row is not None
+    assert row["status"] != "done"
+    assert row["status"] == "unverified"
+    assert row["completed_at"] is None
+    assert "no checks" in row["last_error"]
+
+
+def test_check_task_with_no_checks_is_not_done():
+    """Zero checks -> the single-task check reports 'failed', never 'done'."""
+    outcome = E.check_task({"id": "n3", "type": "run-once", "checks": []}, now_iso=_now())
+    assert outcome.status != "done"
+    assert outcome.status == "failed"
+    assert "no checks" in outcome.detail
+
+
+def test_seed_never_downgrades_done_even_with_no_checks():
+    """The never-downgrade rule still holds for a zero-check task."""
+    repo = FakeRepo()
+    repo.rows[("n4", "once")] = {
+        "task_id": "n4", "window_key": "once", "task_type": "run-once", "status": "done",
+        "attempts": 1, "completed_at": _now(), "last_error": None, "evidence": {},
+        "first_attempted_at": _now(), "last_attempted_at": _now(),
+        "created_at": _now(), "updated_at": _now(),
+    }
+    tasks = [{"id": "n4", "type": "run-once", "checks": []}]
+    outcomes = E.seed(tasks, repo, now_iso=_now())
+    assert outcomes[0].status == "done"
+    assert repo.get_row("n4", "once")["status"] == "done"
