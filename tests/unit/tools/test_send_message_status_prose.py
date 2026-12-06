@@ -193,6 +193,11 @@ class TestConvenePaths:
         manager.config.llm = MagicMock()
         manager.config.llm.allowed_models = ["agentic", "coding", "vision"]
         manager.spawn_instance = MagicMock(return_value=("governor-instance-id", None))
+        # The ASYNC facade the tool body awaits (f1-offloop-route) —
+        # delegates to the SAME sync stub (assertions keep their meaning).
+        manager.spawn_instance_async = AsyncMock(
+            side_effect=lambda **kw: manager.spawn_instance(**kw)
+        )
         manager.enqueue_message = AsyncMock(return_value=_enqueue_result())
         manager._instance_repository = MagicMock()
         manager._instance_repository.get = MagicMock(return_value=None)

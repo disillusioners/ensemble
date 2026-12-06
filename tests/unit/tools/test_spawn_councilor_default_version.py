@@ -186,6 +186,12 @@ def _make_council_manager(
     manager._lifecycle_service = MagicMock()
     manager._lifecycle_service._resolve_model_override = MagicMock(side_effect=_resolve)
     manager.spawn_instance = MagicMock(return_value=spawn_result)
+    # The ASYNC facade the tool body awaits (f1-offloop-route) — it
+    # delegates to the SAME sync stub, so every assertion on
+    # ``spawn_instance`` (call counts, kwargs) keeps its meaning.
+    manager.spawn_instance_async = AsyncMock(
+        side_effect=lambda **kw: manager.spawn_instance(**kw)
+    )
     manager.enqueue_message = AsyncMock()
     manager._project_repository = (
         project_repository if project_repository is not None else MagicMock()
