@@ -1939,6 +1939,10 @@ def _mutation_legs():
         _mutate_meta(fixture, "sonic-reviewer",
                      lambda m: m.__setitem__("llm_model", "coding"))
 
+    def a4_tester_model_agentic(fixture):
+        _mutate_meta(fixture, "sonic-tester",
+                     lambda m: m.__setitem__("llm_model", "agentic"))
+
     def a5_coder_drop_multiplier(fixture):
         _mutate_meta(fixture, "sonic-coder",
                      lambda m: m.pop("recursion_limit_multiplier"))
@@ -2238,6 +2242,7 @@ def _mutation_legs():
         ("A4-developer-model-coding", a4_developer_model_coding),
         ("A4-coder-model-agentic", a4_coder_model_agentic),
         ("A4-reviewer-model-coding", a4_reviewer_model_coding),
+        ("A4-tester-model-agentic", a4_tester_model_agentic),
         ("A5-coder-drop-multiplier", a5_coder_drop_multiplier),
         ("A5-developer-drop-multiplier", a5_developer_drop_multiplier),
         ("A5-leader-add-multiplier", a5_leader_add_multiplier),
