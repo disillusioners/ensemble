@@ -1,0 +1,9 @@
+{
+  "git_head": "2d3474541e2322979d79e7a2fcfdd41ed3199dee",
+  "git_head_short": "2d3474541e23",
+  "git_dirty": false,
+  "build_at": "2026-12-05T21:33:59Z",
+  "build_tool": "npm run build:frontend",
+  "artifact_sha256": "77586ecd498a22cad57a9f824602e4856fe0fc2ffddfec80595913461a845fa7",
+  "artifact_path": "frontend/dist/frontend/browser/index.html"
+}
