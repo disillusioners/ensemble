@@ -138,34 +138,55 @@ def scratch(monkeypatch):
         shutil.rmtree(base, ignore_errors=True)
 
 
-def _write_catalog(path: Path, task_id: str, target: Path) -> None:
+def _write_catalog(
+    path: Path,
+    task_id: str,
+    target: Path,
+    *,
+    check_path: Path | None = None,
+    apply_path: str | Path = "__same__",
+    include_apply: bool = True,
+) -> None:
     """A minimal, schema-shaped catalog with ONE run-once task.
 
-    The task's check reads ``target`` — the file's presence decides
-    whether the check passes, which is how the two negative controls
-    (a done task / a failed task) are staged.
-    """
-    path.write_text(
-        "version: 1\n"
-        "tasks:\n"
-        f"  - id: {task_id}\n"
-        "    type: run-once\n"
-        '    title: "self-test task"\n'
-        '    description: "a task used by the delivery module\'s own unit test"\n'
-        "    checks:\n"
-        "      - kind: json_key\n"
-        f"        path: {target}\n"
-        "        key: idleTimeout\n"
-        '        expected: "7200000"\n'
-        "        expected_present: true\n"
-        "    apply:\n"
-        "      kind: json_key_write\n"
-        f"      path: {target}\n"
-        "      key: idleTimeout\n"
-        '      value: "7200000"\n',
-        encoding="utf-8",
-    )
+    The task's check reads ``check_path`` (default ``target``); the apply
+    block (when ``include_apply``) writes ``apply_path`` (default: the
+    same path the check reads).  ``target`` is kept for backwards
+    compatibility with the existing callers.
 
+    The default shape (apply writes the same path the check reads) is the
+    FIXABLE case used by the "done" control.  To stage a genuine failure
+    the caller must make the apply unable to fix the check — e.g. by
+    pointing ``apply_path`` at a DIFFERENT file, or by dropping the apply
+    block entirely (``include_apply=False``).
+    """
+    check = check_path if check_path is not None else target
+    if apply_path == "__same__":
+        apply_path = check
+
+    lines = [
+        "version: 1",
+        "tasks:",
+        f"  - id: {task_id}",
+        "    type: run-once",
+        '    title: "self-test task"',
+        '    description: "a task used by the delivery module\'s own unit test"',
+        "    checks:",
+        "      - kind: json_key",
+        f"        path: {check}",
+        "        key: idleTimeout",
+        '        expected: "7200000"',
+        "        expected_present: true",
+    ]
+    if include_apply:
+        lines += [
+            "    apply:",
+            "      kind: json_key_write",
+            f"      path: {apply_path}",
+            "      key: idleTimeout",
+            '      value: "7200000"',
+        ]
+    path.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
 
 def _dump_tables(db_path: Path) -> dict[str, list[tuple[Any, ...]]]:
     """Every table's rows in the scratch SQLite database."""
@@ -461,6 +482,17 @@ class TestLedgerNegativeControls:
         assert not selected, f"a done task was re-selected: {decisions}"
 
     def test_a_failed_task_is_never_recorded_as_done(self, cli, scratch) -> None:
+        """A task whose checks FAIL is never recorded as done — two legs.
+
+        LEG A — an apply that CANNOT fix the check: the check reads a MISSING
+        file, the apply writes a DIFFERENT file.  The apply must not be able
+        to turn a failing check into a passing one, so the row must be
+        recorded with status 'failed' (never 'done'), with at least one check
+        reporting ok=false in the evidence.
+
+        LEG B — NO apply block at all: a run-once whose check fails and which
+        declares no apply.  A pure failure must be recorded as 'failed'.
+        """
         _import_sibling(
             "daemon.services.maintenance_task_catalog", CATALOG_MODULE_PATHS, "the catalog module"
         )
@@ -473,11 +505,15 @@ class TestLedgerNegativeControls:
             "the ledger module",
         )
 
+        # ── LEG A: an apply that cannot fix the check ────────────────────
         db = scratch / "ledger.db"
         catalog = scratch / "c.yaml"
-        target = scratch / "missing.json"  # never created ⇒ the check FAILS
+        target = scratch / "missing.json"          # never created -> check FAILS
+        apply_target = scratch / "elsewhere.json"  # apply writes here, not to target
         task_id = "otl-selftest-failed"
-        _write_catalog(catalog, task_id, target)
+        _write_catalog(
+            catalog, task_id, target, check_path=target, apply_path=apply_target
+        )
 
         rc = cli.main(
             [
@@ -491,15 +527,55 @@ class TestLedgerNegativeControls:
                 "--confirm",
             ]
         )
-        # Either the engine refuses the failing task or it records a
-        # failure — but it must NEVER record a done/verified row.
+        assert rc == 0, "the confirmed run must succeed (failures are recorded, not aborted)"
         dump = _dump_tables(db)
         hits = _tables_mentioning(dump, task_id)
-        if not hits:
-            return  # nothing recorded at all — a failure is not a success
-        blob = repr(hits).lower()
-        assert not any(token in blob for token in _DONE_TOKENS), (
-            f"a FAILED task was recorded as done: {blob}"
+        assert hits, f"the run recorded no row for {task_id}: {dump}"
+        blob = repr(hits)
+        # The row must exist and its status must be 'failed' — never 'done'.
+        assert "'failed'" in blob, (
+            f"a failed task (unfixable apply) was not recorded as 'failed': {blob}"
+        )
+        assert not any(token in blob.lower() for token in _DONE_TOKENS), (
+            f"a FAILED task (unfixable apply) was recorded as done: {blob}"
+        )
+        # The evidence must record at least one check with ok=false.
+        assert '"ok": false' in blob.lower(), (
+            f"the failed run's evidence did not record a failing check: {blob}"
+        )
+
+        # ── LEG B: no apply block at all ─────────────────────────────────
+        db2 = scratch / "ledger2.db"
+        catalog2 = scratch / "c2.yaml"
+        target2 = scratch / "missing2.json"
+        task_id2 = "otl-selftest-failed-noapply"
+        _write_catalog(catalog2, task_id2, target2, include_apply=False)
+
+        rc = cli.main(
+            [
+                "run",
+                "--catalog",
+                str(catalog2),
+                "--db-url",
+                f"sqlite:///{db2}",
+                "--allow-db",
+                str(db2),
+                "--confirm",
+            ]
+        )
+        assert rc == 0, "the confirmed run must succeed (failures are recorded, not aborted)"
+        dump2 = _dump_tables(db2)
+        hits2 = _tables_mentioning(dump2, task_id2)
+        assert hits2, f"the run recorded no row for {task_id2}: {dump2}"
+        blob2 = repr(hits2)
+        assert "'failed'" in blob2, (
+            f"a failed task (no apply) was not recorded as 'failed': {blob2}"
+        )
+        assert not any(token in blob2.lower() for token in _DONE_TOKENS), (
+            f"a FAILED task (no apply) was recorded as done: {blob2}"
+        )
+        assert '"ok": false' in blob2.lower(), (
+            f"the failed run's (no apply) evidence did not record a failing check: {blob2}"
         )
 
 
