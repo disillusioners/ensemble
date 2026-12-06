@@ -148,7 +148,7 @@ def test_kb_curator_only_auto_load_skill() -> None:
 
 
 def test_manifest_skill_set_is_exact() -> None:
-    """P2 T2.7 — exact 13-skill SET EQUALITY (name-level, not count-level).
+    """P2 T2.7 — exact 14-skill SET EQUALITY (name-level, not count-level).
 
     A missing or extra name reddens the pin deliberately; future additions
     must update this set explicitly rather than slip in unnoticed.
@@ -168,6 +168,7 @@ def test_manifest_skill_set_is_exact() -> None:
         "lane-abnormality-check",
         "lane-metrics-watch",
         "run-report-writer",
+        "one-time-task-ledger",
     }
     actual = {skill["name"] for skill in manifest["skills"]}
     assert actual == expected, (
