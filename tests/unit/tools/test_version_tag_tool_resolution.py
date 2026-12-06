@@ -1071,6 +1071,11 @@ class TestClosureLevelSpawnInstanceUsesVersionedMeta:
         manager.spawn_instance = MagicMock(
             return_value=("new-instance-id-12345", None)
         )
+        # The ASYNC facade the tool body awaits (f1-offloop-route) —
+        # delegates to the SAME sync stub (assertions keep their meaning).
+        manager.spawn_instance_async = AsyncMock(
+            side_effect=lambda **kw: manager.spawn_instance(**kw)
+        )
         manager._instance_repository = MagicMock()
         manager._instance_repository.get = MagicMock(return_value=None)
 
@@ -1258,6 +1263,11 @@ class TestClosureLevelConveneCouncilUsesVersionedMeta:
         manager.config.llm.allowed_models = []
         manager.spawn_instance = MagicMock(
             return_value=("governor-instance-id", None)
+        )
+        # The ASYNC facade the tool body awaits (f1-offloop-route) —
+        # delegates to the SAME sync stub (assertions keep their meaning).
+        manager.spawn_instance_async = AsyncMock(
+            side_effect=lambda **kw: manager.spawn_instance(**kw)
         )
         manager.enqueue_message = AsyncMock()
 
