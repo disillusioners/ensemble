@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import sys
 import threading
@@ -30,6 +31,33 @@ from pathlib import Path
 
 TREE = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(TREE))
+
+# ── hermeticity: the TREE UNDER TEST owns the config and the gate env ────
+# ``load_config()`` reads ./config.yaml from the CWD, and ``ENSEMBLE_CONFIG``
+# redirects the config load OFF the tree under test (the failure mode is a
+# loud FALSE-RED, never a false-pass).  Scrub the gate-relevant env PER
+# VARIABLE (never the glob form — ``env -u POSTGRES_*`` is a silent NO-OP in
+# bash) and chdir into the tree so the config load reads THIS tree's
+# config.yaml.
+os.chdir(TREE)
+for _var in (
+    "ENSEMBLE_CONFIG",
+    "ENSEMBLE_SONIC_PREFLIGHT_ENABLED",
+    "ENSEMBLE_SONIC_PREFLIGHT_AGENTS",
+    "ENSEMBLE_SONIC_PREFLIGHT_DEADLINE_S",
+    "ENSEMBLE_SONIC_PREFLIGHT_PROBE_TIMEOUT_S",
+    "ENSEMBLE_SONIC_PREFLIGHT_MAX_TOKENS",
+    "ENSEMBLE_SONIC_PREFLIGHT_PROBE_MAX_TOKENS",
+    "ENSEMBLE_SONIC_PREFLIGHT_FAILURE_CACHE_TTL_S",
+    "ENSEMBLE_SONIC_PREFLIGHT_CATALOG_CACHE_TTL_S",
+    "ENSEMBLE_SONIC_PREFLIGHT_MEMBER_MAP",
+    "ENSEMBLE_SONIC_PREFLIGHT_VISION_CAPABLE_MODELS",
+    "OPENAI_SELECTABLE_MODELS",
+    "OPENAI_MODEL",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+):
+    os.environ.pop(_var, None)
 
 # ── network tripwire (hermetic fence) ──────────────────────────────────────
 def _no_connect(self, *a, **k):

@@ -34,7 +34,7 @@
 | Pre-fix pattern ON the merged tree (T0, direct on-loop call) | merged tip | **6.962 s** | > 1.0 s ✔ |
 | Post-fix max loop gap during a sonic spawn (T1) | merged tip | **0.006 s** | ≤ 1.0 s ✔ (probe thread ≠ loop thread, `to_thread` calls = 1) |
 
-Improvement ≈ **1160×** (6.96 s → 0.006 s). The 1.0 s bound sits ~1160× above the measured residual and ~7× below the measured pre-fix block. Probe call count per spawn = 4 (the 4-member group probe); on the pre-fix trees the probe ran **on the loop thread** (`probe_thread == loop_thread`).
+Improvement ≈ **1160×** (6.96 s → 0.006 s). The 1.0 s bound sits **≈167× above the measured residual** (1.0 s ÷ 0.006 s) — but the wave-B tester's four samples on this shared host measured **0.006–0.029 s**, so the honest WORST-CASE headroom is **≈34×** (1.0 s ÷ 0.029 s), still a decisive margin — and **~7× below** the measured pre-fix block. The **1160×** is the defect→residual IMPROVEMENT factor (6.96 s ÷ 0.006 s), NOT the bound's headroom. Probe call count per spawn = 4 (the 4-member group probe); on the pre-fix trees the probe ran **on the loop thread** (`probe_thread == loop_thread`).
 
 ## 3. Requirement proofs
 

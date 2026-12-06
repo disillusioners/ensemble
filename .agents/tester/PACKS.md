@@ -16,6 +16,8 @@
 
 > **What this block registers.** The wave-A fresh sonic-tester's TWO INDEPENDENT instruments for the preflight-gate F1 bridge (the sonic pre-flight gate's SYNC network I/O on the event loop — 6.1–21.3 s per sonic spawn), LANDED VERBATIM together with the tester's PASS verdict (`.agents/tester/RESULTS/sonic-preflight-f1-bridge-results.md`). They are the TESTER's own, not the developer's: a behavioural KILL-SWITCH proof and a LINE-NUMBER-FREE route AST census. Both are hermetic — no network, no DB, no daemon boot, no live-install contact — and each takes the tree under test as `argv[1]`.
 >
+> **The wave-B census landed as EVIDENCE ONLY.** The wave-B tester's independent route census (`.agents/tester/RESULTS/sonic-preflight-f1-bridge-artifacts/waveb_independent_route_census.py`, sha256 `2f33d799…b2bc7c`, with its verdict in `sonic-preflight-f1-bridge-r2-waveb-results.md`, sha256 `a6fa117b…a068`) is NOT registered as a second pack: the REGISTERED census above ALREADY has the pre-fix-red property (it exits 1 with 13 failures on a pre-fix base — no facade definition, 0 awaited facade sites in all four files), so a second row would duplicate a gate that is already gate-verifiable. Both wave-B artefacts are LANDED (tracked) as evidence; the wave-B census also PASSES on the fixed tree (3 rules, 0 failures).
+>
 > **NAMING (binding).** The F1 named in this block is the **preflight-gate** event-loop stall. It is NOT the otl-r2 F1 (argv0 matching / explicit selectors / PPID tree-root collapse — CLOSED, shipped in v0.32.33/.34). No bare "F1" is used for either.
 
 | Pack / leg | Invocation | Scope | Last run | Status |
