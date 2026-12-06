@@ -148,8 +148,13 @@ def test_catalog_cold_burst_fetches_exactly_once(
         f"DEDUPE BROKEN under the real lock: {fetch_count} fetches for a "
         f"{WORKERS}-thread cold burst (want exactly 1)"
     )
-    # The cache now carries the fresh entry for the burst key.
-    assert len(sp._CATALOG_CACHE) == 1
+    # The cache now carries the fresh entry for the burst key.  The read is
+    # taken UNDER the lock (the dict is never read unguarded, anywhere in
+    # this file) — the workers are already joined here, so the value is
+    # stable, but the discipline is unconditional.
+    with sp._CATALOG_LOCK:
+        catalog_entries = dict(sp._CATALOG_CACHE)
+    assert len(catalog_entries) == 1
 
 
 def test_negative_control_burst_without_locks_breaks_dedupe(
@@ -162,15 +167,16 @@ def test_negative_control_burst_without_locks_breaks_dedupe(
     monkeypatch.setattr(sp, "_FAILURE_CACHE_LOCK", _NoOpLock())
     errors, fetch_count = _run_catalog_burst(fake)
     assert errors == [], f"no-op burst raised: {errors!r}"
+    # The POINT of the control: WITHOUT the locks the catalog is NOT
+    # fetched exactly once.  The EXACT count is NOT pinned — it depends on
+    # the size of the miss window (0.1 s) versus the workers' scheduling:
+    # on a loaded box some workers can dedupe by themselves and the count
+    # lands BELOW the worker count.  Pinning it would make this control
+    # fail for the WRONG reason (a timing artefact, not a lock removal).
     assert fetch_count > 1, (
         f"NEGATIVE CONTROL HAS NO TEETH: only {fetch_count} fetch(es) with "
         f"both locks replaced by no-ops — the dedupe check did NOT fail, "
         f"so this leg cannot detect a lock removal"
-    )
-    # Deterministic with the barrier + slow-fake design: every worker
-    # misses before the first store lands.  Record the measured count.
-    assert fetch_count == WORKERS, (
-        f"measured no-op fetch count drifted: {fetch_count} (want {WORKERS})"
     )
 
 
@@ -222,8 +228,26 @@ def test_failure_cache_thread_storm_is_consistent() -> None:
                     assert sp.lookup_cached_outcome(private_key) is None
                 else:
                     if round_ % 12 == 5:
+                        # The clear path, exercised under contention.  The
+                        # dict MUST NOT be read directly here: the other 15
+                        # workers are still storing, so an unguarded read
+                        # is a false red (and can raise "dictionary changed
+                        # size during iteration").  Snapshot UNDER the lock
+                        # and assert the SHAPE, not emptiness — a concurrent
+                        # store may legitimately re-populate the dict right
+                        # after the clear, so "is it empty?" is not a
+                        # well-posed question while workers run.  The
+                        # emptiness claim is asserted deterministically
+                        # AFTER the storm (single-threaded, below).
                         sp.clear_failure_cache()
-                        assert sp._FAILURE_CACHE == {}, "clear left residue"
+                        with sp._FAILURE_CACHE_LOCK:
+                            after_clear = dict(sp._FAILURE_CACHE)
+                        for cleared_key, cleared_entry in after_clear.items():
+                            assert cleared_entry.key == cleared_key, (
+                                f"torn entry after clear: dict key "
+                                f"{cleared_key!r} vs entry key "
+                                f"{cleared_entry.key!r}"
+                            )
                     else:
                         sp.store_failure_cache(
                             key, reason="quota", detail=f"w{idx}", ttl_s=60.0
@@ -260,6 +284,16 @@ def test_failure_cache_thread_storm_is_consistent() -> None:
         resolved = sp.lookup_cached_outcome(key)
         if resolved is not None:
             assert resolved.key == key
+
+    # The clear path, asserted DETERMINISTICALLY: every worker has been
+    # joined, so nothing writes concurrently here.  The read is taken under
+    # the lock (the dict is never read unguarded, anywhere in this file).
+    sp.clear_failure_cache()
+    with sp._FAILURE_CACHE_LOCK:
+        cleared = dict(sp._FAILURE_CACHE)
+    assert cleared == {}, (
+        f"clear_failure_cache left residue: {sorted(cleared)}"
+    )
 
 
 def test_mixed_cache_workload_never_deadlocks(
