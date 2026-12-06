@@ -94,6 +94,16 @@ tokens), A26 (C3 the maintenancer invocation contract), A27 (C5 the
 re-verify gate/sensitivity/receipt/leg + the §7 close-out receipt lines)
 are added.  The spec's top amend block's five frozen markers and its §11.1
 set-membership row are pinned in THAT file (SPEC_FILE).
+
+Addendum A sweep pins (r3): A29 — the swept verdict surfaces AGREE (the
+leader's soul.md terminal-FAIL + one-fix/FRESH sentences; the SUPERSEDED
+pointer markers on BOTH spec surfaces; the superseded soul rule sentence
+PROHIBITED).  A29's absence guards are MEASURED, not assumed: the
+superseded disposition string still REMAINS in the v1 spec's §3 (the v1
+record is amend-forward and deliberately unrewritten), so its ABSENCE is
+NOT guarded — the SUPERSEDED pointer marker that neutralises it is
+required instead (an absence guard there would be a permanently-RED
+check — a defect, not a pin).
 """
 
 from __future__ import annotations
@@ -467,6 +477,46 @@ LEADER_DIAGRAM_OLD_LINE = (
 )
 # ---- END FROZEN [sonic-contract-v1.3] ----
 
+# ---- FROZEN [sonic-sweep-r3] (addendum A — the swept verdict surfaces AGREE;
+# landed by leader-soul-r3 + spec-sweep-r3; measured 2026-12-05 on the merged
+# r3 tip).  A stale artifact that PRESCRIBES an action the new rule forbids is
+# the most dangerous kind of stale: the pack FAILS if it drifts again. ----
+LEADER_SOUL = "agents/sonic-leader/soul.md"
+SPEC_V1_FILE = ".agents/shared/planning/sonic-team/phase1-implementation-spec.md"
+# REQUIRED in the leader's soul.md (the sweep fix, verbatim):
+SOUL_TERMINAL_FAIL_SENTENCE = (
+    "A `REVIEW: FAIL` verdict is TERMINAL: no fix attempt, no re-dispatch — "
+    "I report `SONIC-VERDICT: FAIL` with the reviewer block attached."
+)
+SOUL_ONE_FIX_FRESH_SENTENCE = (
+    "only `REVIEW: NEEDS-REVISION` or `TEST: FAIL` earns the ONE fix "
+    "attempt, and the fixed tip is re-verified by a FRESH reviewer instance "
+    "AND a FRESH tester instance on the new tip"
+)
+# PROHIBITED (absent) in the leader's soul.md — the superseded rule sentence
+# (measured GONE at the r3 tip; its return is the drift the guard catches):
+SOUL_SUPERSEDED_RULE = "A failing change gets exactly one fix attempt"
+# REQUIRED pointer markers — the SUPERSEDED pointers that neutralise each
+# spec's own historical wording:
+SPEC_V11_SUPERSEDED_MARKER = (
+    "SUPERSEDED by AMENDMENT 2026-12-05 / §11.1 — the verdict vocabulary is "
+    "CLOSED at four tokens:"
+)
+SPEC_V1_SUPERSEDED_MARKER = (
+    "SUPERSEDED (v1 record — the operative flow is "
+    "`phase1-implementation-spec-v1.1.md` §3 + §11.1 + AMENDMENT 2026-12-05):"
+)
+# NOT guarded absent, by measurement: this superseded disposition string
+# REMAINS in the v1 spec (§3 state machine, line 274 — the v1 record is
+# amend-forward and deliberately unrewritten).  Its prescription is
+# neutralised by the SPEC_V1_SUPERSEDED_MARKER landed directly after it, so
+# A29 requires THAT marker instead of an absence guard (a guard here would
+# be a permanently-RED check — a defect, not a pin).
+SPEC_V1_SUPERSEDED_DIAGRAM = (
+    "(NEEDS-REVISION/FAIL) one re-dispatch → re-verify once → REPORT"
+)
+# ---- END FROZEN [sonic-sweep-r3] ----
+
 # ---- FROZEN [sonic-fast-path-v1] (combined spec §7 / D-E) — the gate line
 # pinned in the leader's rule.md AND workflow.md ----
 FAST_PATH_GATE_LINE = (
@@ -751,6 +801,7 @@ def build_real_fixture(root: Path = ROOT) -> Fixture:
         TESTER_RULE,
         PACKS_REGISTRY,
         SPEC_FILE,  # v1.3: the amend-block markers + §11.1 set-membership row
+        SPEC_V1_FILE,  # r3 sweep: the SUPERSEDED pointer marker on the v1 record
         ARI_RULE,
         "agents/ari/workflow.md",
         "agents/ari/soul.md",
@@ -1351,6 +1402,41 @@ def a27_re_verify_gate(fx: Fixture) -> None:
         raise CheckFailure("A27", "spec amend block missing the RE-VERIFY GATE marker")
 
 
+def a29_swept_verdict_surfaces(fx: Fixture) -> None:
+    """A29 (addendum A sweep, r3): the swept verdict surfaces AGREE — no
+    surface may still PRESCRIBE an action the v1.3 rule forbids.
+
+    REQUIRED: the leader's soul.md terminal-FAIL sentence + the one-fix /
+    FRESH-re-verify sentence; the v1.1 spec's SUPERSEDED pointer marker
+    (neutralising its own §6 verdict-format record); the v1 spec's
+    SUPERSEDED pointer marker (neutralising its §3 disposition string,
+    which REMAINS in the v1 record — measured, NOT guarded absent).
+    PROHIBITED: the superseded soul rule sentence (measured gone)."""
+    soul = fx.texts[LEADER_SOUL]
+    if not _contains(soul, SOUL_TERMINAL_FAIL_SENTENCE):
+        raise CheckFailure("A29", "leader soul.md missing the terminal-FAIL sentence")
+    if not _contains(soul, SOUL_ONE_FIX_FRESH_SENTENCE):
+        raise CheckFailure(
+            "A29", "leader soul.md missing the one-fix / FRESH-re-verify sentence")
+    if _contains(soul, SOUL_SUPERSEDED_RULE):
+        raise CheckFailure(
+            "A29",
+            "leader soul.md still carries the superseded 'one fix attempt' "
+            "rule sentence (anti-drift — it prescribed a fix attempt for a "
+            "kill verdict)")
+    if not _contains(fx.texts[SPEC_FILE], SPEC_V11_SUPERSEDED_MARKER):
+        raise CheckFailure(
+            "A29",
+            "v1.1 spec missing the SUPERSEDED pointer marker (it neutralises "
+            "the §6 verdict-format record sentence)")
+    if not _contains(fx.texts[SPEC_V1_FILE], SPEC_V1_SUPERSEDED_MARKER):
+        raise CheckFailure(
+            "A29",
+            "v1 spec missing the SUPERSEDED pointer marker (it neutralises "
+            "the §3 disposition string that REMAINS in the v1 record — an "
+            "unmarked prescription is the drift this pin exists to catch)")
+
+
 ASSERTIONS = (
     ("A1", a1_meta_parse, "meta.json parse + id==dirname x5"),
     ("A2", a2_team_members, "team_members exact sets (leader=4 sonic + giter + devops + maintenancer; developer=[coder, giter])"),
@@ -1378,6 +1464,7 @@ ASSERTIONS = (
     ("A25", a25_review_verdict_vocabulary, "v1.3 C2 CLOSED verdict vocabulary + scope block + non-contract declaration + leader FAIL/WITHDRAWN/MALFORMED handling + spec §11.1 set row + closed-set guard"),
     ("A26", a26_maintenancer_invocation_contract, "v1.3 C3 maintenancer invocation contract (leader rule+workflow, incl. NOT-a-verdict-authority + never-FAIL-into-PASS, spec marker)"),
     ("A27", a27_re_verify_gate, "v1.3 C5 re-verify gate/sensitivity/receipt/leg + §7 receipt lines (leader rule+workflow, spec marker)"),
+    ("A29", a29_swept_verdict_surfaces, "addendum A sweep: soul.md terminal-FAIL + one-fix/FRESH sentences; v1.1 + v1 SUPERSEDED pointer markers; superseded soul rule sentence absent"),
 )
 
 
@@ -1555,6 +1642,29 @@ def _good_spec_text() -> str:
         "- **C5 — RE-VERIFY GATE:** max-1 is a RE-DISPATCH cap, not a re-verify cap.\n\n"
         "### 11.1 v1.3 supersession rows (C1–C5)\n\n"
         f"| superseded wording | {SPEC_SET_MEMBERSHIP_ROW} |\n\n"
+        f"> {SPEC_V11_SUPERSEDED_MARKER} `REVIEW: PASS`, `REVIEW: NEEDS-REVISION`, "
+        "`REVIEW: FAIL` (terminal, no re-dispatch), `REVIEW: WITHDRAWN` (void the "
+        "leg, one re-run with fresh instances). The §6 sentence above stands as "
+        "the v1.1 record.\n\n"
+    )
+
+
+def _good_leader_soul() -> str:
+    return (
+        "# sonic-leader soul (fixture)\n\n"
+        "5. **One re-dispatch, then the truth.** Three paths, no conflation.\n"
+        f"{SOUL_TERMINAL_FAIL_SENTENCE} And the re-verify leg is FRESH: "
+        f"{SOUL_ONE_FIX_FRESH_SENTENCE} — never the same reviewer instance "
+        "re-messaged or revived.\n"
+    )
+
+
+def _good_spec_v1_text() -> str:
+    return (
+        "# Phase 1 Implementation Spec — v1 (fixture; the v1 historical record)\n\n"
+        f"> {SPEC_V1_SUPERSEDED_MARKER} `REVIEW: FAIL` is TERMINAL (no "
+        "re-dispatch); a re-verify leg uses a FRESH reviewer instance AND a "
+        "FRESH tester instance on the new tip.\n\n"
     )
 
 
@@ -1638,6 +1748,8 @@ def build_good_fixture() -> Fixture:
         "agents/sonic-reviewer/workflow.md": _good_reviewer_workflow(),
         REVIEWER_RULE: _good_reviewer_rule(),
         SPEC_FILE: _good_spec_text(),
+        LEADER_SOUL: _good_leader_soul(),
+        SPEC_V1_FILE: _good_spec_v1_text(),
         TESTER_WORKFLOW: (
             _good_workflow("sonic-tester", with_handoff=True)
             + f"\nWrite packs into the standard test tree; register in {PACKS_REGISTRY} — "
@@ -2012,6 +2124,26 @@ def _mutation_legs():
     def a27_drop_no_redispatch_statement(fixture):
         _drop(fixture, LEADER_WORKFLOW, RE_DISPATCH_RECEIPT_LINE)
 
+    # --- A29 (addendum A sweep, r3) ---
+    def a29_restore_soul_old_rule(fixture):
+        fixture.texts[LEADER_SOUL] += f"\n{SOUL_SUPERSEDED_RULE}.\n"
+
+    def a29_drop_v11_marker(fixture):
+        _drop(fixture, SPEC_FILE, SPEC_V11_SUPERSEDED_MARKER)
+
+    def a29_drop_v1_marker(fixture):
+        _drop(fixture, SPEC_V1_FILE, SPEC_V1_SUPERSEDED_MARKER)
+
+    def a29_restore_old_v1_diagram(fixture):
+        # The superseded disposition string REMAINS in the REAL v1 spec
+        # (line 274 — the amend-forward v1 record), so a bare absence guard
+        # would be permanently RED.  The prescription is neutralised by the
+        # SUPERSEDED pointer marker instead; this leg restores the old
+        # disposition string IN PLACE OF the pointer — the unmarked
+        # prescription drift — and REDs through the marker requirement.
+        _substitute(fixture, SPEC_V1_FILE, SPEC_V1_SUPERSEDED_MARKER,
+                    SPEC_V1_SUPERSEDED_DIAGRAM)
+
     def a13_workflow_drop_s1(fixture):
         fixture.texts["agents/sonic-coder/workflow.md"] = fixture.texts[
             "agents/sonic-coder/workflow.md"].replace(
@@ -2152,6 +2284,10 @@ def _mutation_legs():
         ("A27-drop-receipt-identity", a27_drop_receipt_identity),
         ("A27-drop-sensitivity-clause", a27_drop_sensitivity_clause),
         ("A27-drop-no-redispatch-statement", a27_drop_no_redispatch_statement),
+        ("A29-restore-soul-old-rule", a29_restore_soul_old_rule),
+        ("A29-drop-v11-marker", a29_drop_v11_marker),
+        ("A29-drop-v1-marker", a29_drop_v1_marker),
+        ("A29-restore-old-v1-diagram", a29_restore_old_v1_diagram),
         ("A13-workflow-drop-s1", a13_workflow_drop_s1),
         ("A13-rule-drop-s2", a13_rule_drop_s2),
         ("A13-toolsnote-drop-marker", a13_toolsnote_drop_marker),
