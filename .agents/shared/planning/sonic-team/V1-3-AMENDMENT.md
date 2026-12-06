@@ -126,7 +126,7 @@ Say it plainly: **the pack module (slot 5) implements these ids/legs**, and **th
 ### C3 — MAINTENANCER INVOCATION CONTRACT
 
 - **Gap:** the maintenancer has sat on the leader's roster (`meta.json` team_members, re-measured) and in rule 7 / workflow §5 as the repair escape hatch — its roster spot is pinned by `a2_leader_drop_maintenancer` — but NOTHING governed when it may be invoked or what it may not do.
-- **Edit:** the invocation contract — WHEN (wedged lane / exhausted NEEDS-REVISION-FAIL cycle / phantom surface), WHAT (repair-grade access beyond the sonic loop), NOT (not a verdict authority, not a reviewer substitute, never FAIL→PASS).
+- **Edit:** the invocation contract — WHEN (wedged lane / an exhausted NEEDS-REVISION cycle (the one fix attempt spent) / phantom surface), WHAT (repair-grade access beyond the sonic loop), NOT (not a verdict authority, not a reviewer substitute, never FAIL→PASS).
 - **Buys:** a repair lane can be dispatched inside the loop without becoming a verdict-laundering path.
 - **Pin:** A26 (planned, slot 5) requires the contract in leader rule.md + workflow.md, including both NOT-clauses.
 - **Mutation proof:** `A26-drop-not-a-verdict-authority` and `A26-drop-fail-conversion-clause` must RED.
