@@ -68,8 +68,9 @@ than comments.  Two layers:
   * M4 — the UNPERTURBED register (non-vacuity control)
   * M5 — deleting ANY SINGLE pin, one at a time across EVERY pin of
     the register, breaks the exact-count control (reviewer item E:
-    no shipped pin is dead weight; the loop also proves the ADD
-    direction of the same control)
+    the DELETE direction — no shipped pin is dead weight; the loop
+    also proves the ADD direction of the same control — a SURPLUS /
+    unexpected pin must break it too)
 
 No repo bytes are touched by any mutation leg: defects are planted into
 in-memory copies of the pin list only.
@@ -91,20 +92,20 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GUIDELINE_REL = "docs/guidelines/guideline-fail-closed-census-gate.md"
 GUIDELINE_PATH = REPO_ROOT / "docs" / "guidelines" / "guideline-fail-closed-census-gate.md"
 
-#: The register's EXACT shipped pin count at the r2 revision of the
-#: guideline: 55 line pins + 6 existence pins + 2 token/pack-name pins.
+#: The register's EXACT shipped pin count at the r3 revision of the
+#: guideline: 58 line pins + 6 existence pins + 2 token/pack-name pins.
 #: Asserted with ``==`` (not ``>=``): DELETING any pin REDs the suite,
 #: and ADDING any pin REDs it too.  If the count ever legitimately
 #: changes, this constant changes WITH the register — never silently
 #: loosened.
-EXPECTED_PIN_COUNT = 63
+EXPECTED_PIN_COUNT = 66
 
 #: The non-vacuity floor: a register that parses to fewer real pins
 #: than this is a register that silently rotted — fail, never pass.
 #: Held at the same value as :data:`EXPECTED_PIN_COUNT` so a truncated
 #: register trips BOTH the floor and the exact-count control (an empty
 #: or 1-pin register can never pass vacuously).
-MIN_PINS = 63
+MIN_PINS = 66
 
 _BEGIN = "<!-- pin-register: begin -->"
 _END = "<!-- pin-register: end -->"
@@ -681,9 +682,10 @@ class TestRegisterMutationLegs:
         RED.  ``proven_red`` is the ledger of which pin each iteration
         proved RED; the closing assertion pins the ledger to the FULL
         register, so a register that grew without this leg covering the
-        newcomer fails here.  The ADD direction of the same control is
-        proven once at the end.  No repo bytes are touched: every
-        deletion is an in-memory copy.
+        newcomer fails here.  The ADD direction of the same control —
+        a SURPLUS / unexpected pin, not a deleted one — is proven once
+        at the end.  No repo bytes are touched: every deletion is an
+        in-memory copy.
         """
         pins = _load_register()
         assert len(pins) > 1, "a 1-pin register has nothing to loop over"
@@ -708,12 +710,15 @@ class TestRegisterMutationLegs:
             f"{len(pins)} register pins RED:\n" + "\n".join(proven_red)
         )
         # ADD direction of the exact-count control (reviewer item E):
-        # appending ONE synthetic pin must break the same predicate —
-        # the control counts, it does not merely floor.
+        # appending ONE synthetic SURPLUS pin must break the same
+        # predicate — the control counts, it does not merely floor.
         appended = list(pins) + [
             replace(pins[0], path=pins[0].path + ".in-memory-appended-only")
         ]
         assert len(appended) != EXPECTED_PIN_COUNT, (
-            "appending a pin did NOT break the exact-count control "
+            "appending a SURPLUS / unexpected pin did NOT break the "
+            "exact-count control — an added pin is a surplus claim the "
+            "register does not ship, and it must break the control "
+            "exactly as a deleted pin does "
             f"(register {len(pins)} pins, appended {len(appended)})"
         )
