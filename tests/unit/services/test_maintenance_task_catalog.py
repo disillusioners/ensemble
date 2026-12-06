@@ -540,3 +540,72 @@ def test_catalog_dataclass_is_frozen_with_pinned_fields() -> None:
         catalog.version = 2  # type: ignore[misc]
     assert isinstance(catalog.tasks, tuple)  # plain dicts, no custom classes
     assert isinstance(catalog.tasks[0], dict)
+
+
+# --- pid / pidfile selector pins (F1 fix round 2) ---------------------------
+
+
+def _with_env_check_selector(selector: dict) -> dict:
+    """The base doc with `selector` merged into the env_var check."""
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][1] = {
+        **doc["tasks"][0]["checks"][1],
+        **selector,
+    }
+    return doc
+
+
+def test_env_check_pid_accepted(tmp_path) -> None:
+    """A check carrying a positive int `pid` loads clean."""
+    catalog = mtc.load_catalog(
+        _write_doc(tmp_path, _with_env_check_selector({"pid": 3217783}))
+    )
+    check = catalog.tasks[0]["checks"][1]
+    assert check["pid"] == 3217783
+
+
+def test_env_check_pidfile_accepted(tmp_path) -> None:
+    """A check carrying a str `pidfile` loads clean."""
+    catalog = mtc.load_catalog(
+        _write_doc(tmp_path, _with_env_check_selector({"pidfile": "/tmp/x.pid"}))
+    )
+    check = catalog.tasks[0]["checks"][1]
+    assert check["pidfile"] == "/tmp/x.pid"
+
+
+def test_env_check_pid_and_pidfile_together_rejected(tmp_path) -> None:
+    """pid and pidfile are MUTUALLY EXCLUSIVE — the error names BOTH."""
+    _expect_load_error(
+        tmp_path,
+        _with_env_check_selector({"pid": 3217783, "pidfile": "/tmp/x.pid"}),
+        "pid",
+        "pidfile",
+        "mutually exclusive",
+    )
+
+
+def test_env_check_pid_must_be_int(tmp_path) -> None:
+    _expect_load_error(
+        tmp_path,
+        _with_env_check_selector({"pid": "abc"}),
+        "pid",
+        "positive int",
+    )
+
+
+def test_env_check_pid_must_be_positive(tmp_path) -> None:
+    _expect_load_error(
+        tmp_path,
+        _with_env_check_selector({"pid": -1}),
+        "pid",
+        "positive int",
+    )
+
+
+def test_shipped_catalog_carries_no_pid_selector() -> None:
+    """The shipped catalog still loads clean and carries NO pid selector
+    (a pid is volatile; the explicit selector is the operator's tool)."""
+    catalog = mtc.load_catalog()
+    env_check = catalog.tasks[0]["checks"][1]
+    assert "pid" not in env_check
+    assert "pidfile" not in env_check

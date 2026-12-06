@@ -454,3 +454,86 @@ def test_seed_never_downgrades_done_even_with_no_checks():
     outcomes = E.seed(tasks, repo, now_iso=_now())
     assert outcomes[0].status == "done"
     assert repo.get_row("n4", "once")["status"] == "done"
+
+
+# --- daemon_pid forwarding + selector precedence pins (F1 fix round 2) ------
+
+
+def _spy_run_check(monkeypatch, seen_pids):
+    """Patch the verifier's run_check (the module the engine lazily
+    imports it from) with a spy that always passes."""
+    from types import SimpleNamespace
+
+    import daemon.services.maintenance_task_verifiers as V
+
+    def fake_run_check(check, *, now_iso="", daemon_pid=None):
+        seen_pids.append(daemon_pid)
+        return SimpleNamespace(
+            ok=True, kind=check.get("kind"), target="", observed="",
+            source="", error=None,
+        )
+
+    monkeypatch.setattr(V, "run_check", fake_run_check)
+
+
+def test_run_forwards_daemon_pid_to_every_check(monkeypatch):
+    seen = []
+    _spy_run_check(monkeypatch, seen)
+    repo = FakeRepo()
+    tasks = [{
+        "id": "t-pid-run", "type": "run-once",
+        "checks": [
+            {"kind": "json_key", "path": "/tmp/x", "key": "k"},
+            {"kind": "env_var", "name": "FOO", "source": "daemon-env"},
+        ],
+    }]
+    outcomes = E.run(tasks, repo, now_iso=_now(), daemon_pid=4242)
+    assert seen == [4242, 4242], "run must forward daemon_pid to EVERY run_check"
+    assert outcomes[0].status == "done"
+
+
+def test_seed_forwards_daemon_pid_to_every_check(monkeypatch):
+    seen = []
+    _spy_run_check(monkeypatch, seen)
+    repo = FakeRepo()
+    tasks = [{
+        "id": "t-pid-seed", "type": "check-config",
+        "checks": [
+            {"kind": "json_key", "path": "/tmp/x", "key": "k"},
+            {"kind": "env_var", "name": "FOO", "source": "daemon-env"},
+        ],
+    }]
+    outcomes = E.seed(tasks, repo, now_iso=_now(), daemon_pid=4242)
+    assert seen == [4242, 4242], "seed must forward daemon_pid to EVERY run_check"
+    assert outcomes[0].status == "done"
+
+
+def test_check_pid_honoured_when_caller_passes_none(monkeypatch):
+    """Precedence caller > check.pid > check.pidfile, end to end: with
+    daemon_pid=None the check's own `pid` reaches the resolver."""
+    import daemon.services.maintenance_task_verifiers as V
+
+    seen_explicit = []
+
+    def fake_resolve(explicit=None, *, pidfile=None, install_root=None):
+        seen_explicit.append(explicit)
+        return 7, "explicit", "explicit pid=7"
+
+    monkeypatch.setattr(V, "_resolve_daemon_pid", fake_resolve)
+    monkeypatch.setattr(V, "_read_proc_environ", lambda pid: {"FOO": "bar"})
+    repo = FakeRepo()
+    tasks = [{
+        "id": "t-pid-precedence", "type": "run-once",
+        "checks": [{"kind": "env_var", "name": "FOO", "source": "daemon-env", "pid": 111}],
+    }]
+
+    # daemon_pid=None -> the check's pid is honoured
+    outcomes = E.run(tasks, repo, now_iso=_now(), daemon_pid=None)
+    assert seen_explicit == [111]
+    assert outcomes[0].status == "done"
+    assert "(explicit)" in outcomes[0].evidence["checks"][0]["source"]
+
+    # an explicit caller pid still wins over the check's pid
+    seen_explicit.clear()
+    E.run(tasks, FakeRepo(), now_iso=_now(), daemon_pid=4242)
+    assert seen_explicit == [4242]

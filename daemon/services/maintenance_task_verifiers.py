@@ -188,6 +188,30 @@ def _derive_install_root() -> str | None:
     return root if root else None
 
 
+def _read_ppid(pid: int) -> int | None:
+    """Read /proc/<pid>/stat field 4 (the PPID), or None on failure.
+
+    comm (field 2) may contain spaces and parentheses, so parse after
+    the LAST ')' — the remaining tokens start at state (field 3), and
+    the token after it is ppid (field 4).
+    """
+    try:
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    close = raw.rfind(")")
+    if close == -1:
+        return None
+    rest = raw[close + 1:].split()
+    if len(rest) < 2:
+        return None
+    try:
+        return int(rest[1])
+    except (TypeError, ValueError):
+        return None
+
+
 def _resolve_daemon_pid(
     explicit: int | None = None,
     *,
@@ -291,6 +315,24 @@ def _resolve_daemon_pid(
         pid, argv0 = candidates[0]
         return pid, "scanned", "scanned: 1 candidate pid=%d argv0=%s" % (pid, argv0)
     if len(candidates) > 1:
+        # A daemon's children inherit its environ, so they are not a
+        # distinct environment: drop every candidate whose PPID is ALSO
+        # a candidate (the daemon's own children).  What remains are the
+        # tree roots — the actual daemon processes.
+        candidate_pids = {cpid for cpid, _ in candidates}
+        tree_roots = [
+            (cpid, cargv0)
+            for cpid, cargv0 in candidates
+            if _read_ppid(cpid) not in candidate_pids
+        ]
+        if len(tree_roots) == 1:
+            pid, argv0 = tree_roots[0]
+            return (
+                pid,
+                "scanned",
+                "scanned tree-root: pid=%d argv0=%s (of %d candidates)"
+                % (pid, argv0, len(candidates)),
+            )
         detail = "daemon-env unresolvable: %d candidates [%s] — pass --daemon-pid or set 'pid'/'pidfile' on the catalog check" % (
             len(candidates),
             "; ".join("pid=%d argv0=%s" % (pid, argv0) for pid, argv0 in candidates),
@@ -506,14 +548,14 @@ def run_check(check: dict, *, now_iso: str = "", daemon_pid: int | None = None) 
                 env = dict(os.environ)
                 source_desc = "self-process (self)"
             elif mode == "unresolvable":
-                if "candidates [" in detail:
-                    resolve_error = detail
-                else:
-                    resolve_error = "daemon-env-unresolvable"
+                # detail always carries the "daemon-env unresolvable" prefix
+                resolve_error = detail
             else:
                 env = _read_proc_environ(pid) if pid is not None else None
                 if env is None:
-                    resolve_error = "daemon-env-unresolvable"
+                    resolve_error = (
+                        "daemon-env unresolvable: /proc/%d/environ unreadable" % pid
+                    )
                 else:
                     selector = mode if mode in ("explicit", "pidfile", "scanned") else mode
                     # mode is explicit/pidfile/scanned here
