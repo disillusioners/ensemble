@@ -358,7 +358,7 @@ def plan(tasks: list[dict], repo, *, now_iso: str) -> list[Decision]:
 # ── run ────────────────────────────────────────────────────────────────────
 
 
-def run(tasks: list[dict], repo, *, now_iso: str, dry_run: bool = False) -> list[RunOutcome]:
+def run(tasks: list[dict], repo, *, now_iso: str, dry_run: bool = False, daemon_pid=None) -> list[RunOutcome]:
     decisions = plan(tasks, repo, now_iso=now_iso)
     dec_by_id = {d.task_id: d for d in decisions}
     out: list[RunOutcome] = []
@@ -390,7 +390,7 @@ def run(tasks: list[dict], repo, *, now_iso: str, dry_run: bool = False) -> list
         first_attempted = (existing.get("first_attempted_at") if existing else None) or now_iso
         last_attempted = now_iso
 
-        checks, results = _run_checks(task, now_iso=now_iso)
+        checks, results = _run_checks(task, now_iso=now_iso, daemon_pid=daemon_pid)
         # A task with NO checks has verified NOTHING - it is never "done".
         all_pass = bool(checks) and all(getattr(r, "ok", False) for r in results)
 
@@ -462,7 +462,7 @@ def run(tasks: list[dict], repo, *, now_iso: str, dry_run: bool = False) -> list
                         ok_apply, src_apply, err_apply = apply_change(apply_block, now_iso=now_iso)
                     except Exception as exc:  # pragma: no cover - defensive
                         ok_apply, err_apply = False, str(exc)
-                    checks2, results2 = _run_checks(task, now_iso=now_iso)
+                    checks2, results2 = _run_checks(task, now_iso=now_iso, daemon_pid=daemon_pid)
                     final_checks = checks2
                     final_results = results2
                     # A re-verify with NO checks proves nothing.
@@ -541,13 +541,13 @@ def run(tasks: list[dict], repo, *, now_iso: str, dry_run: bool = False) -> list
 # ── seed ───────────────────────────────────────────────────────────────────
 
 
-def seed(tasks: list[dict], repo, *, now_iso: str) -> list[RunOutcome]:
+def seed(tasks: list[dict], repo, *, now_iso: str, daemon_pid=None) -> list[RunOutcome]:
     out: list[RunOutcome] = []
     for task in tasks or []:
         task_id = task["id"]
         task_type = task["type"]
         window_key = "once" if task_type == "run-once" else _monthly_window(now_iso)
-        checks, results = _run_checks(task, now_iso=now_iso)
+        checks, results = _run_checks(task, now_iso=now_iso, daemon_pid=daemon_pid)
         # A task with NO checks has proven NOTHING - it is never "done".
         all_pass = bool(checks) and all(getattr(r, "ok", False) for r in results)
         evidence = _build_evidence(checks, results) if checks else {"checks": []}

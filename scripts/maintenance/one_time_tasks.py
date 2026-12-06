@@ -751,7 +751,7 @@ def _run_single_task_check(engine_module, task: dict[str, Any], args) -> tuple[A
         if fn is None or not callable(fn):
             continue
         params = _signature_params(fn)
-        candidates: dict[str, Any] = {"task": task, "now_iso": _now_iso()}
+        candidates: dict[str, Any] = {"task": task, "now_iso": _now_iso(), "daemon_pid": getattr(args, "daemon_pid", None)}
         needs_repo = (
             "repo" in params and params["repo"].default is inspect.Parameter.empty
         )
@@ -777,7 +777,8 @@ def _cmd_seed(args) -> int:
     repo = _open_repository(engine, create_tables=True)
     engine_module = _load_engine_module()
     outcomes = engine_module.seed(
-        _catalog_tasks(catalog), repo, now_iso=_now_iso()
+        _catalog_tasks(catalog), repo, now_iso=_now_iso(),
+        daemon_pid=getattr(args, "daemon_pid", None),
     )
     print(f"database: {target.name} (resolved from {target.origin})")
     print("SEED — evidence-gated registration (done | unverified).")
@@ -798,7 +799,8 @@ def _cmd_run(args) -> int:
     repo = _open_repository(engine, create_tables=True)
     engine_module = _load_engine_module()
     outcomes = engine_module.run(
-        _catalog_tasks(catalog), repo, now_iso=_now_iso(), dry_run=False
+        _catalog_tasks(catalog), repo, now_iso=_now_iso(), dry_run=False,
+        daemon_pid=getattr(args, "daemon_pid", None),
     )
     print(f"database: {target.name} (resolved from {target.origin})")
     print("RUN — the selected tasks have been executed.")
@@ -903,6 +905,7 @@ def build_parser() -> argparse.ArgumentParser:
     check_parser.add_argument("--task", required=True, metavar="ID", help="task id")
     add_catalog(check_parser)
     add_db(check_parser)
+    check_parser.add_argument("--daemon-pid", type=int, default=None, metavar="INT", help="explicit daemon pid")
     check_parser.set_defaults(handler=_cmd_check)
 
     seed_parser = sub.add_parser(
@@ -910,6 +913,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_catalog(seed_parser)
     add_db(seed_parser)
+    seed_parser.add_argument("--daemon-pid", type=int, default=None, metavar="INT", help="explicit daemon pid")
     seed_parser.set_defaults(handler=_cmd_seed)
 
     run_parser = sub.add_parser("run", help="EXECUTE the selected tasks (needs --confirm)")
@@ -920,6 +924,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="required: without it `run` refuses before touching anything",
     )
+    run_parser.add_argument("--daemon-pid", type=int, default=None, metavar="INT", help="explicit daemon pid")
     run_parser.set_defaults(handler=_cmd_run)
 
     prune_parser = sub.add_parser("prune", help="retention prune of the ledger")

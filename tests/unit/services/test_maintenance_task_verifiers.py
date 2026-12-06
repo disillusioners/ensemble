@@ -60,12 +60,18 @@ def test_env_var_process_env_present_absent():
 
 
 def test_env_var_daemon_env_explicit_pid():
-    # spawn a fake process environ? Instead, read self environ via pid of current process is not daemon. 
-    # Use explicit pid = current process and treat as daemon? The resolver with explicit pid reads /proc/pid/environ regardless.
-    pid = os.getpid()
-    r = V.run_check({"kind": "env_var", "name": "PATH", "source": "daemon-env", "expected_present": True}, now_iso="x", daemon_pid=pid)
-    assert r.ok is True
-    assert "proc-environ" in r.source or "pid=" in r.source
+    # Treat the current process as a daemon via the argv helper, so the
+    # explicit pid path exercises a successful /proc read.
+    orig = V._is_daemon_argv
+    V._is_daemon_argv = lambda c: True
+    try:
+        pid = os.getpid()
+        r = V.run_check({"kind": "env_var", "name": "PATH", "source": "daemon-env", "expected_present": True}, now_iso="x", daemon_pid=pid)
+        assert r.ok is True
+        assert "proc-environ" in r.source or "pid=" in r.source
+        assert "(explicit)" in r.source
+    finally:
+        V._is_daemon_argv = orig
 
 
 def test_env_var_daemon_env_no_daemon():
@@ -74,7 +80,7 @@ def test_env_var_daemon_env_no_daemon():
     r = V.run_check({"kind": "env_var", "name": "FOO", "source": "daemon-env", "expected_present": True}, now_iso="x")
     # In test environment, no ensemble-prod process and this process isn't daemon binary => unresolvable.
     assert r.ok is False
-    assert r.error == "daemon-env-unresolvable"
+    assert (r.error or "").startswith("daemon-env unresolvable")
 
 
 def test_json_key_write_create_preserve_idempotent():
@@ -116,3 +122,84 @@ def test_secret_marker():
         json.dump({"other": 1}, f)
     r2 = V.run_check({"kind": "json_key", "path": path2, "key": "password", "expected_present": True}, now_iso="x")
     assert r2.observed == {"present": False}
+
+
+# --- selector precedence pins (caller > check.pid > check.pidfile) ----------
+
+
+def test_daemon_env_selector_precedence(monkeypatch):
+    """run_check resolves EXACTLY one selector, in the pinned order."""
+    calls = []
+
+    def fake_resolve(explicit=None, *, pidfile=None, install_root=None):
+        calls.append((explicit, pidfile))
+        return 99, "explicit", "explicit pid=99"
+
+    monkeypatch.setattr(V, "_resolve_daemon_pid", fake_resolve)
+    monkeypatch.setattr(V, "_read_proc_environ", lambda pid: {"OTV_X": "v"})
+
+    base = {"kind": "env_var", "name": "OTV_X", "source": "daemon-env"}
+    # caller's daemon_pid wins over BOTH check fields
+    V.run_check({**base, "pid": 111, "pidfile": "/tmp/y.pid"}, now_iso="x", daemon_pid=4242)
+    assert calls[-1] == (4242, None)
+    # check.pid wins over check.pidfile
+    V.run_check({**base, "pid": 111, "pidfile": "/tmp/y.pid"}, now_iso="x")
+    assert calls[-1] == (111, None)
+    # pidfile used only when no pid
+    V.run_check({**base, "pidfile": "/tmp/y.pid"}, now_iso="x")
+    assert calls[-1] == (None, "/tmp/y.pid")
+    # nothing set -> the scan
+    V.run_check(dict(base), now_iso="x")
+    assert calls[-1] == (None, None)
+
+
+def test_is_daemon_argv_pins():
+    assert V._is_daemon_argv(b"/home/x/current/ensemble-prod\x00") is True
+    assert V._is_daemon_argv(b"/home/x/current/ensemble-prod\x00--flag") is True
+    assert V._is_daemon_argv(b"/bin/sh\x00-c\x00echo ensemble-prod") is False
+    assert V._is_daemon_argv(b"/bin/bash\x00/home/x/launcher.sh") is False
+    assert V._is_daemon_argv(b"/tmp/not-ensemble-prod-x\x00") is False
+
+
+def test_resolver_tree_root_and_rejections(monkeypatch):
+    """PPID collapse + the explicit/pidfile rejection pins."""
+    import io
+
+    real_open = open
+
+    cmdlines = {
+        1: b"/home/a/current/ensemble-prod\x00",
+        2: b"/home/a/current/ensemble-prod\x00",  # child of 1
+        3: b"/home/b/current/ensemble-prod\x00",
+        4: b"/home/b/current/ensemble-prod\x00",  # child of 3
+    }
+
+    def fake_open(path, *a, **k):
+        if path == "/proc/1/stat":
+            return io.StringIO("1 (daemon) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n")
+        if path == "/proc/2/stat":
+            return io.StringIO("2 (daemon) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n")
+        if path == "/proc/3/stat":
+            return io.StringIO("3 (daemon) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n")
+        if path == "/proc/4/stat":
+            return io.StringIO("4 (daemon) S 3 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n")
+        if str(path).endswith("/cmdline") and any(
+            f"/proc/{p}/cmdline" == str(path) for p in cmdlines
+        ):
+            pid = int(str(path).split("/")[2])
+            return io.BytesIO(cmdlines[pid])
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr(V.os, "listdir", lambda p: [str(x) for x in cmdlines] if p == "/proc" else __import__("os").listdir(p))
+    monkeypatch.setattr("builtins.open", fake_open)
+
+    # two tree roots survive the PPID collapse -> unresolvable, ALL 4 named
+    pid, mode, detail = V._resolve_daemon_pid()
+    assert pid is None and mode == "unresolvable"
+    for p in (1, 2, 3, 4):
+        assert f"pid={p}" in detail
+
+    # install_root isolates one tree; the PPID collapse picks the root
+    pid, mode, detail = V._resolve_daemon_pid(install_root="/home/a")
+    assert (pid, mode) == (1, "scanned")
+    assert "tree-root" in detail
