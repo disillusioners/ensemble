@@ -466,8 +466,16 @@ def test_drift_tripwire_executability():
     assert version == mod.EXPECTED_POLICY_VERSION, _disarmed_message(
         version, mod.EXPECTED_POLICY_VERSION)
     policy_exec = mod.parse_policy_executability(POLICY_PATH)
-    if not policy_exec:
-        pytest.skip("policy body does not yet carry the Executability column")
+    assert policy_exec, (
+        f"POLICY TRIPWIRE DISARMED, NOT PASSING: the policy body does not "
+        f"carry the 'Executability' column this leg compares against — "
+        f"parse_policy_executability() parsed 0 classes from {POLICY_PATH}, "
+        f"so the executability comparison below would compare NOTHING and "
+        f"the tripwire is OFF. Restore the Executability column in the live "
+        f"policy (v{mod.EXPECTED_POLICY_VERSION}) — this leg must FAIL, "
+        f"never SKIP: a skip is a green-looking pass (pytest exits 0 with "
+        f"the leg skipped)."
+    )
     own_exec = {e.class_key: e.executability for e in mod.BUDGET_TABLE}
     for k in mod.CLASS_KEYS:
         if k in policy_exec:
