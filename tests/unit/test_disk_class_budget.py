@@ -3,10 +3,10 @@
 Tests the per-class budget table, its evaluation, and the budget-aware
 selection (bytes, not percentage, as the action trigger).  Also carries the
 drift tripwire that compares this module's class keys against the policy side
-in ``agents/ari/skills-template/resource-threshold-response.md`` (v1.3.0).
+in ``agents/ari/skills-template/resource-threshold-response.md`` (v1.3.1).
 
 The drift tripwire SKIPS explicitly when the policy file is absent or its
-frontmatter version is not the expected new revision (1.3.0) — never silently
+frontmatter version is not the expected new revision (1.3.1) — never silently
 passing, never failing for a reason that is not ours.
 """
 
@@ -21,7 +21,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_class_budget.py"
 POLICY_PATH = REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
-EXPECTED_POLICY_VERSION = "1.3.0"
+EXPECTED_POLICY_VERSION = "1.3.1"
 
 
 def _load():
@@ -446,4 +446,4 @@ def test_drift_tripwire_executability():
 
 
 def test_policy_version_constant():
-    assert mod.EXPECTED_POLICY_VERSION == "1.3.0"
+    assert mod.EXPECTED_POLICY_VERSION == "1.3.1"
