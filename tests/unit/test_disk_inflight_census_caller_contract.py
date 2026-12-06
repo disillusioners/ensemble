@@ -42,6 +42,15 @@ WEEKLY_SWEEP_SKILL = (
     REPO_ROOT / "agents" / "maintenancer" / "skills-template" / "lane-disk-sweep.md"
 )
 
+#: The "nothing in flight" CONTRAST — the phrase a skill must carry to say
+#: that an unknown reading is NOT an empty population.  Hyphen-tolerant: the
+#: ari skill renders it SPACED ("nothing in flight") in one revision and
+#: HYPHENATED ("nothing-in-flight") in the next, and the RULE is identical in
+#: both.  A literal match would make the pin a hostage to that rewording, so
+#: the pin is the REGEX — and the regex's own tolerance is self-checked
+#: inside the ari test that uses it.
+NOTHING_IN_FLIGHT_RE = re.compile(r"nothing[\s\-]in[\s\-]flight", re.IGNORECASE)
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # The predicates — the caller contract, and the two forbidden naive variants
@@ -93,32 +102,40 @@ def naive_action_needed_permits_action(census: dict) -> bool:
 # ─────────────────────────────────────────────────────────────────────────────
 
 #: The LEGACY (pre-remediation) degraded body — the exact rc=2 host body the
-#: base detector emitted when the database target could not be resolved
-#: (``scripts/maintenance/disk_inflight_detector.py`` — the ``DbResolutionError``
-#: emit site; ``emit()`` defaults ``suppression_reason``).  It is PASS-SHAPED:
-#: ``in_flight`` is ``[]`` and ``action_needed`` is ``false``, so a truthiness
-#: consumer reads it as "nothing in flight".
+#: base detector emitted when the database target could not be resolved: the
+#: ``DbResolutionError`` catch at
+#: ``scripts/maintenance/disk_inflight_detector.py:2965-2968`` (this tree)
+#: emits ``error=str(exc)`` — the raise literal at ``:2213`` — and ``emit()``'s
+#: ``suppression_reason`` default at ``:2912`` supplies the reason.  It is
+#: PASS-SHAPED: ``in_flight`` is ``[]`` and ``action_needed`` is ``false``, so a
+#: truthiness consumer reads it as "nothing in flight".
 LEGACY_DEGRADED = {
     "disk_pct": 0.0,
     "sustained_pct": None,
     "in_flight": [],
     "action_needed": False,
-    "error": "no database target: POSTGRES_* unset and no --db-url",
+    "error": "no database target: pass --db-url or set DATABASE_URL / POSTGRES_HOST+POSTGRES_DB",
     "db_target": None,
     "suppression_reason": "no_sustained_sample",
 }
 
 #: The REMEDIATED degraded body — the sibling detector branch's shape: the
 #: census fields are NULL (never ``[]`` / ``false`` / ``0.0``) and the payload
-#: carries the explicit ``measurement: degraded`` label.
+#: carries the explicit ``measurement: degraded`` label.  Verified against the
+#: sibling detector's ``DbResolutionError`` emit site
+#: (``scripts/maintenance/disk_inflight_detector.py:3011-3016`` in that tree):
+#: ``error`` is ``str(exc)`` — the same raise literal as the base tree
+#: (``:2239-2241`` there) — and ``suppression_reason`` is the emitted
+#: ``db_target_unresolved``; ``emit()``'s fail-closed defaults are at
+#: ``:2949-2950`` there (``measurement`` defaults to ``degraded``).
 REMEDIATED_DEGRADED = {
     "disk_pct": None,
     "sustained_pct": None,
     "in_flight": None,
     "action_needed": None,
-    "error": "no database target",
+    "error": "no database target: pass --db-url or set DATABASE_URL / POSTGRES_HOST+POSTGRES_DB",
     "db_target": None,
-    "suppression_reason": "no_db_target",
+    "suppression_reason": "db_target_unresolved",
     "measurement": "degraded",
 }
 
@@ -236,6 +253,32 @@ def test_real_clean_reading_proceeds():
     assert census_permits_action(REAL_CLEAN) is True
 
 
+def test_positive_token_does_not_rescue_a_null_in_flight():
+    """The positive token does NOT rescue a null (or absent) population.
+
+    This pins the STRICT ``== []`` conjunct of the contract: a body that
+    carries ``measurement: "ok"`` and no error still fails when ``in_flight``
+    is null, and it still fails when ``in_flight`` is absent altogether.
+
+    A falsy ``not in_flight`` mutation returns True here, so this leg goes
+    RED under that mutation — it is what keeps the null/absent case from
+    being untested.
+    """
+    assert census_permits_action({"measurement": "ok", "error": None, "in_flight": None}) is False
+    assert census_permits_action({"measurement": "ok", "error": None}) is False
+
+
+def test_positive_token_does_not_rescue_a_non_empty_error():
+    """The positive token does NOT rescue a non-empty error.
+
+    This pins the ``error`` conjunct: a body that carries ``measurement:
+    "ok"`` and an empty ``in_flight`` still fails when the payload carries an
+    error.  Dropping the ``error`` conjunct returns True here, so this leg
+    goes RED under that mutation.
+    """
+    assert census_permits_action({"measurement": "ok", "error": "boom", "in_flight": []}) is False
+
+
 def test_giter_read_contract_requires_positive_token():
     """PROSE PIN — the giter skill's detector read contract.
 
@@ -269,7 +312,7 @@ def test_giter_read_contract_requires_positive_token():
         "the giter read contract must say what to do on an unknown reading: "
         "refuse to act (never act on it)"
     )
-    assert "nothing in flight" in section, (
+    assert NOTHING_IN_FLIGHT_RE.search(section), (
         'the giter read contract must keep the "nothing in flight" contrast — '
         "an unknown reading is NOT nothing in flight"
     )
@@ -283,9 +326,13 @@ def test_ari_read_contract_carries_degraded_rules():
     gate ``measurement == "ok"``) and an unreadable in-flight state is
     reported as UNKNOWN-IN-FLIGHT, never as "nothing in flight".
 
-    The phrasing is tolerant of the sibling branch's v1.3.1 rewording: the
-    rule is pinned by its MEANING (the two labelled tokens), not by its
-    sentence.
+    The phrasing is tolerant of the sibling branch's rewording (v1.3.1 and
+    v1.3.2): the rule is pinned by its MEANING, not by its sentence, and the
+    assertions carry NO line numbers.  The "nothing in flight" contrast is
+    matched HYPHEN-TOLERANTLY — the ari skill renders it SPACED in one
+    revision and HYPHENATED in the next, and the rule is identical in both —
+    so the third assertion uses ``NOTHING_IN_FLIGHT_RE`` rather than a
+    literal.
     """
     text = ARI_SKILL.read_text(encoding="utf-8")
     assert (re.search(r"measurement: degraded", text)
@@ -296,9 +343,16 @@ def test_ari_read_contract_carries_degraded_rules():
     assert re.search(r"[Uu]nknown-?[Ii]n-?[Ff]light", text), (
         "the ari skill must carry the unknown-in-flight rule"
     )
-    assert "nothing in flight" in text, (
+    assert NOTHING_IN_FLIGHT_RE.search(text), (
         'the ari skill must keep the "nothing in flight" contrast'
     )
+    # the TOLERANCE itself must not silently regress to a brittle literal:
+    assert NOTHING_IN_FLIGHT_RE.search(
+        "reported as unknown-in-flight — not the same as nothing in flight"
+    ), "the contrast must match the SPACED form"
+    assert NOTHING_IN_FLIGHT_RE.search(
+        "degraded = UNKNOWN-in-flight, NOT nothing-in-flight"
+    ), "the contrast must match the HYPHENATED form"
 
 
 def test_weekly_sweep_skill_binds_its_destructive_path_to_the_fence():
