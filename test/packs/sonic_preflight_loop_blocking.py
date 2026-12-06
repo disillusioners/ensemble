@@ -240,64 +240,91 @@ ALL_PASS = True
 
 
 def leg_T0() -> bool:
+    """T0 NEGATIVE CONTROL / PRE-FIX PATTERN.
+
+    TWO on-loop measurements of the SAME pre-fix pattern:
+      (a) ``gap_slow`` — the probe SLEEPS 1.5 s;
+      (b) ``gap_fast`` — the same run WITHOUT the probe sleep.
+    The leg asserts BOTH ``gap_slow > BOUND_S`` (the pre-fix pattern blocks
+    beyond the bound) AND ``gap_slow - gap_fast > BOUND_S`` (the excess is
+    PROBE-ATTRIBUTABLE, not the environment's own baseline).  M0 removes the
+    probe sleep globally, so the delta collapses to ~0 and the leg goes RED
+    REGARDLESS of how expensive the environment's baseline spawn is.
+    """
     global ALL_PASS
-    svc, mgr, sp, il, manager, cfg, reached = _make_env()
-    _clear_caches(sp)
 
-    probe_calls = {"n": 0}
-    probe_threads = []
+    def measure(with_sleep: bool):
+        svc, mgr, sp, il, manager, cfg, reached = _make_env()
+        _clear_caches(sp)
 
-    def slow_probe(*, base_url, api_key, member_id, timeout_s, max_tokens):
-        probe_calls["n"] += 1
-        probe_threads.append(threading.get_ident())
-        if MUTATION != "T0":
-            time.sleep(1.5)
-        return _healthy_outcome()
+        probe_calls = {"n": 0}
+        probe_threads = []
 
-    sp.default_probe = slow_probe
+        def slow_probe(*, base_url, api_key, member_id, timeout_s, max_tokens):
+            probe_calls["n"] += 1
+            probe_threads.append(threading.get_ident())
+            if with_sleep:
+                time.sleep(1.5)
+            return _healthy_outcome()
 
-    gaps = []
-    done = {"v": False}
+        sp.default_probe = slow_probe
 
-    async def ticker():
-        t = time.monotonic()
-        while True:
-            await asyncio.sleep(0.005)
-            now = time.monotonic()
-            gaps.append(now - t)
-            t = now
-            if done["v"]:
-                break
+        gaps = []
+        done = {"v": False}
 
-    async def main():
-        task = asyncio.create_task(ticker())
-        await asyncio.sleep(0.01)
-        loop_ident = threading.get_ident()
-        try:
-            mgr.spawn_instance("sonic-tester", instance_id="t0-probe")
-        except BaseException:
-            pass
-        done["v"] = True
-        try:
-            await asyncio.sleep(0.02)
-        except BaseException:
-            pass
-        task.cancel()
-        try:
-            await task
-        except BaseException:
-            pass
-        return loop_ident
+        async def ticker():
+            t = time.monotonic()
+            while True:
+                await asyncio.sleep(0.005)
+                now = time.monotonic()
+                gaps.append(now - t)
+                t = now
+                if done["v"]:
+                    break
 
-    loop_ident = asyncio.run(main())
-    max_gap = max(gaps) if gaps else 0.0
-    probe_thread = probe_threads[0] if probe_threads else None
-    print(f"  T0: max_loop_gap_s={max_gap:.3f} probe_thread={probe_thread} "
-          f"loop_thread={loop_ident} probe_calls={probe_calls['n']} bound={BOUND_S}")
+        async def main():
+            task = asyncio.create_task(ticker())
+            await asyncio.sleep(0.01)
+            loop_ident = threading.get_ident()
+            try:
+                mgr.spawn_instance("sonic-tester", instance_id="t0-probe")
+            except BaseException:
+                pass
+            done["v"] = True
+            try:
+                await asyncio.sleep(0.02)
+            except BaseException:
+                pass
+            task.cancel()
+            try:
+                await task
+            except BaseException:
+                pass
+            return loop_ident
 
-    ok = max_gap > BOUND_S
+        loop_ident = asyncio.run(main())
+        max_gap = max(gaps) if gaps else 0.0
+        probe_thread = probe_threads[0] if probe_threads else None
+        return max_gap, probe_thread, probe_calls["n"], loop_ident
+
+    # warmup run (UNMEASURED) — the FIRST spawn in a process pays the lazy-import
+    # cost; without this, the delta would measure warmup, not the probe.  Both
+    # readings below are therefore WARM, so the delta is purely probe-attributable.
+    measure(with_sleep=False)
+    # (a) the slow (pre-fix pattern) leg — M0 strips the sleep so the delta collapses
+    gap_slow, pt_slow, calls_slow, loop_ident = measure(with_sleep=(MUTATION != "T0"))
+    # (b) the fast leg — the same spawn WITHOUT the probe sleep
+    gap_fast, pt_fast, calls_fast, _ = measure(with_sleep=False)
+    delta = gap_slow - gap_fast
+
+    print(f"  T0: gap_slow={gap_slow:.3f}s gap_fast={gap_fast:.3f}s delta={delta:.3f}s "
+          f"bound={BOUND_S} loop_thread={loop_ident} "
+          f"probe_calls(slow/fast)={calls_slow}/{calls_fast}")
+
+    ok = (gap_slow > BOUND_S) and (delta > BOUND_S)
     if not ok:
-        print(f"LEG T0 FAIL: measured gap {max_gap:.3f}s <= {BOUND_S}s (blind instrument)")
+        print(f"LEG T0 FAIL: gap_slow={gap_slow:.3f}s delta={delta:.3f}s vs bound "
+              f"{BOUND_S}s (blind instrument or baseline-only block)")
         ALL_PASS = False
         return False
     print("LEG T0 PASS")
