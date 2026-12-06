@@ -1,5 +1,7 @@
 # Sonic pre-flight F1-bridge — FRESH TESTER RESULTS
 
+> **NAMING.** The "F1-bridge" in this record is the **preflight-gate F1** — the sonic pre-flight gate's SYNC network I/O on the event loop (6.1–21.3 s per sonic spawn). It is NOT the otl-r2 F1 (argv0 matching / explicit selectors — **CLOSED** in v0.32.33/.34).
+
 **TEST: PASS**
 
 - Commission: `sonic-preflight-f1-bridge` (the F1 bridge: the sonic pre-flight gate did SYNC NETWORK I/O ON THE EVENT LOOP — 6.1–21.3 s per sonic spawn).
