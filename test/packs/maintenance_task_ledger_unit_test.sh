@@ -448,7 +448,7 @@ def main() -> int:
             ok("a DONE task is never re-selected (control 1)")
 
         done_tokens = ("done", "verified", "success", "succeeded", "complete", "completed")
-        # ── control 2: a FAILED task is NEVER recorded as done ──────────────        # ── control 2: a FAILED task is NEVER recorded as done ──────────────
+        # ── control 2: a FAILED task is NEVER recorded as done ──────────────
         # LEG A — an apply that CANNOT fix the check: the check reads a
         # MISSING file, the apply writes a DIFFERENT file.  The apply must
         # not be able to turn a failing check into a passing one, so the row
