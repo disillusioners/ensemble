@@ -3,7 +3,7 @@
 # =============================================================================
 #
 # This file declares what maintenance tasks EXIST. Whether a task HAS RUN
-# lives in the run ledger (Postgres, `maintenance_one_time_runs`), NEVER
+# lives in the run ledger (Postgres, `maintenance_task_ledger`), NEVER
 # here: a task's done-ness must not be inferable from this file, and this
 # file must never be generated at runtime. It ships in the release payload
 # (scripts/upgrade/stage.sh copies the whole agents/ tree into
