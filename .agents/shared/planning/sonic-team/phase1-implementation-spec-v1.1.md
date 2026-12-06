@@ -464,6 +464,8 @@ verdict (report-only — shared `kb-writer` untouched).
 | developer zero-write: three never-`experience()` sentences pinned by A12 across rule.md + workflow.md + tools_note.md (pack `a12_developer_never_experience` + its counter-mutation legs at base `a3c10b9ce`) | **C4:** the developer MAY write ONE bounded `experience()` at the moment of learning (read-only commissions NOT exempt); the leader's write is re-specified as its OWN learning with NO DUPLICATE WRITE (the knowledge-write contract + the landed leader knowledge-write contract; developer rule.md + workflow.md + tools_note.md; leader rule.md rule 9 + workflow §6) |
 | re-verify as a soft, unpinned phrase (leader rule.md:17 "then re-verify the refreshed surface once" + workflow.md:43-44 "re-verify once → REPORT"; the pack carried ZERO re-verify / re-dispatch assertions at base; the spec had no gate) | **C5:** max-1 is a RE-DISPATCH cap, not a re-verify cap — a used re-dispatch requires a FRESH reviewer AND a FRESH tester on the new tip, the tester leg proves SENSITIVITY + a POSITIVE CONTROL, and the close-out carries the re-verify receipt (the re-verify gate; leader rule.md rule 12 + workflow §3/§7; developer workflow §8 re-verify handoff) |
 
+**C4 row — where the superseded v1.1 posture sits in THIS spec.** The superseded v1.1 posture it reverses sits in THIS spec at `:124` (the `sonic-developer` knowledge-posture row — "NEVER — the leader owns the single knowledge write") and `:174–175` (§2.3 — "NO further knowledge calls by the developer; NEVER `experience()`"; the sentence spans two lines, `:175` carries its tail).
+
 ---
 
 ## Amendment — v0.30.2 roster & support-parity (2026-11-13)

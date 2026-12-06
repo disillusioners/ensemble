@@ -57,7 +57,7 @@ All strings below are quoted VERBATIM from the landed artifacts on the merged tr
 
 **C3 — maintenancer invocation contract** (`agents/sonic-leader/rule.md` rule 7; identical in `agents/sonic-leader/workflow.md` §5):
 
-> MAINTENANCER INVOCATION CONTRACT: WHEN — a wedged lane, an exhausted NEEDS-REVISION/FAIL cycle, or a phantom or unverifiable verification surface; WHAT — repair-grade access (daemon-log forensics, controlled DB repair, gated live-system operations) beyond the sonic loop; NOT — the maintenancer is NOT a verdict authority, NOT a substitute for the sonic-reviewer verdict, and it never converts a FAIL into a PASS.
+> MAINTENANCER INVOCATION CONTRACT: WHEN — a wedged lane, an exhausted NEEDS-REVISION cycle (the one fix attempt spent), or a phantom or unverifiable verification surface; WHAT — repair-grade access (daemon-log forensics, controlled DB repair, gated live-system operations) beyond the sonic loop; NOT — the maintenancer is NOT a verdict authority, NOT a substitute for the sonic-reviewer verdict, and it never converts a FAIL into a PASS.
 
 **C4 — developer knowledge-write contract** (`agents/sonic-developer/rule.md`; identical in `agents/sonic-developer/workflow.md` §1 and `agents/sonic-developer/tools_note.md`):
 
