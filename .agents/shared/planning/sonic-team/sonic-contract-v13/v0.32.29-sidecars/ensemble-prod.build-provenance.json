@@ -1,0 +1,9 @@
+{
+  "git_head": "2d3474541e2322979d79e7a2fcfdd41ed3199dee",
+  "git_head_short": "2d3474541e23",
+  "git_dirty": false,
+  "build_at": "2026-12-05T21:36:44Z",
+  "build_tool": "pyinstaller:ensemble.spec",
+  "artifact_sha256": "0f1d09f58331b33d4b699781b0fe65ec1eefb1f7166194a51ff54ad52e971aa8",
+  "artifact_path": "dist/ensemble-prod"
+}

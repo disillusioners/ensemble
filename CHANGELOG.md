@@ -5,6 +5,18 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.32] — 2026-12-06
+
+### Added — sonic contract revision v1.3 (commission `sonic-contract-v13`)
+
+- **The sonic contract revision v1.3.** C1: an explore retry after a timeout counts as ONE logical call against the mandated knowledge-call budget. C2: the reviewer verdict vocabulary is CLOSED at four tokens — `REVIEW: PASS`, `REVIEW: NEEDS-REVISION`, `REVIEW: FAIL` (terminal, no re-dispatch), `REVIEW: WITHDRAWN` (void the leg, one re-run with fresh instances) — with a mandatory SCOPE BLOCK on a scoped subject; `REVIEW: APPROVE` / `REVIEW: DEFECT ABSENT` are declared NON-CONTRACT, and any out-of-set first line is a MALFORMED verdict. C3: the maintainer gains an invocation contract (WHEN / WHAT / NOT). C4: the developer's `experience()` prohibition is REVERSED into a bounded write at the moment of learning; read-only commissions are not exempt. C5: the re-verify leg is mandatory and observable — a FRESH reviewer instance AND a FRESH tester instance on the new tip, sensitivity + positive control, identity + NOT-VERIFIABLES on the receipt.
+- **The pins.** A12 rewritten (bidirectional), A24–A27, A29 (the swept verdict surfaces agree), the diagram anti-drift legs, the baseline regenerated (217 rows), the new `test/packs/sonic_contract_v13_integration_gate.sh` plus its `PACKS.md` row, and the tester's `RESULTS` receipt.
+- **The expanded verdict-surface sweep.** The leader's `soul.md`, the v1.1 spec and the v1 record are neutralised with pointer-style SUPERSEDED markers; the v1 record's header status is replaced with its TRUE status.
+
+### Release facts
+
+- **v0.32.32 is STAGED, not promoted.** The ceremony is the user's; this document takes no position on promotability.
+
 ## [v0.32.30] — 2026-12-06
 
 ### Added — a member-level provider-permission gate refuses a bad sonic spawn BEFORE the instance row is written; the sonic-tester re-pin is PLANNED and SEQUENCED, not executed (commission `sonic-model-pin-preflight`)
