@@ -106,6 +106,18 @@ from .notify_audit.models import NotifyAudit
 # in daemon/api.py is the PG path).
 from .prompt_assent.models import PromptAssentToken
 
+# Maintenance-task ledger (one-time-task-ledger commission, 2026-12-06).
+# Imported here so ``SQLModel.metadata.create_all()`` (called from
+# daemon/manager.py) registers the ``maintenance_task_ledger`` table on
+# fresh PostgreSQL databases — the ledger is the ONLY source of truth
+# for a task's done-ness, so a missing table would void every proof.
+# Fresh SQLite databases pick the table up from the MigrationRunner via
+# the 20261206_013000 migration. Brand-new table — no
+# _ensure_postgres_columns needed (the project_future / stored_watches
+# precedent).
+from .maintenance_task_ledger.models import MaintenanceTaskLedger
+from .maintenance_task_ledger.repository import MaintenanceTaskLedgerRepository
+
 if TYPE_CHECKING:
     from daemon.ensemble_config import EnsembleConfig
 
@@ -1452,6 +1464,56 @@ def create_custom_agent_config_repository(
     return CustomAgentConfigRepository(engine)
 
 
+def create_maintenance_task_ledger_repository(
+    config: DatabaseConfig | None = None,
+    engine: Engine | None = None,
+    create_tables: bool = True,
+) -> MaintenanceTaskLedgerRepository:
+    """Create a MaintenanceTaskLedgerRepository from config or engine.
+
+    Persistence layer for the ``maintenance_task_ledger`` table — the
+    durable proof store behind the one-time-task-ledger commission
+    (2026-12-06). ONE brand-new table:
+
+    * ``maintenance_task_ledger`` — one row per (catalog task, cadence
+      window): WHAT HAS RUN, WHEN, AND WITH WHAT RESULT. The composite
+      primary key is ``(task_id, window_key)``; ``completed_at`` is
+      stamped ONLY on a verified success.
+
+    The ledger is the ONLY source of truth for a task's done-ness, so
+    the table is created on first use via
+    ``SQLModel.metadata.create_all`` — a brand-new table needs no
+    ``_ensure_postgres_columns`` mirror (the project_future /
+    stored_watches precedent). Fresh SQLite databases pick the table up
+    from the MigrationRunner via
+    ``daemon/migrations/versions/20261206_013000_create_maintenance_task_ledger.sql``.
+
+    The repo is intentionally SYNC — async callers wrap the calls in
+    ``asyncio.to_thread`` (the shared engine factory contract).
+
+    Args:
+        config: Database configuration (required if engine not
+            provided).
+        engine: Shared engine instance (recommended to avoid lock
+            contention).
+        create_tables: If ``True``, run ``SQLModel.metadata.create_all``
+            before returning. Callers that already triggered the
+            manager-level create_all pass ``False``.
+
+    Returns:
+        Configured :class:`MaintenanceTaskLedgerRepository` instance.
+    """
+    if engine is None:
+        if config is None:
+            raise ValueError("Either config or engine must be provided")
+        engine = create_engine_from_config(config)
+
+    if create_tables:
+        SQLModel.metadata.create_all(engine)
+
+    return MaintenanceTaskLedgerRepository(engine)
+
+
 # Backward compatibility alias
 create_task_repository = create_job_repository
 
@@ -1479,5 +1541,6 @@ __all__ = [
     "create_message_metadata_repository",
     "create_prompt_version_repository",
     "create_custom_agent_config_repository",
+    "create_maintenance_task_ledger_repository",
     "run_migrations",
 ]

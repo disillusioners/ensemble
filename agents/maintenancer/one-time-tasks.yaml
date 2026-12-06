@@ -1,0 +1,51 @@
+# =============================================================================
+# One-time / config-check task CATALOG — the WHAT, never the WAS-RUN.
+# =============================================================================
+#
+# This file declares what maintenance tasks EXIST. Whether a task HAS RUN
+# lives in the run ledger (Postgres, `maintenance_task_ledger`), NEVER
+# here: a task's done-ness must not be inferable from this file, and this
+# file must never be generated at runtime. It ships in the release payload
+# (scripts/upgrade/stage.sh copies the whole agents/ tree into
+# releases/<ver>/agents/), so an installed tree reads it at
+# <install>/current/agents/maintenancer/one-time-tasks.yaml.
+#
+# SECRET RULE — this catalog is copied, quoted and summarised by every lane
+# that reads it, so copying it must be HARMLESS:
+#   * NO secret value, and NO hash of one, may appear anywhere in this
+#     file — not even a sha256 digest. The loader's secret lint
+#     (daemon/services/maintenance_task_catalog.lint_catalog_for_secrets)
+#     rejects secret-shaped field names and secret-shaped values.
+#   * Non-secret expected values ARE allowed when demonstrably harmless:
+#     timeouts, sizes, booleans, enum names.
+#   * A future task that genuinely needs a secret value takes it from the
+#     secret store at RUN TIME — never from this file.
+#
+# SEMANTICS — a `checks` entry NEVER mutates anything; it only observes.
+# A mutating action is a separate `apply` block on a run-once task.
+# =============================================================================
+version: 1
+tasks:
+  - id: agent-browser-idle-timeout-2h
+    type: run-once
+    title: "agent-browser idle timeout = 2h"
+    description: >
+      Register the agent-browser 2h idle timeout: the key "idleTimeout" in
+      ~/.agent-browser/config.json AND the daemon env var
+      AGENT_BROWSER_IDLE_TIMEOUT_MS present in the daemon process environment.
+      Configs are referenced by PATH + KEY NAME only — no value here is a secret.
+    checks:
+      - kind: json_key
+        path: ~/.agent-browser/config.json
+        key: idleTimeout
+        expected: "7200000"
+        expected_present: true
+      - kind: env_var
+        name: AGENT_BROWSER_IDLE_TIMEOUT_MS
+        source: daemon-env
+        expected_present: true
+    apply:
+      kind: json_key_write
+      path: ~/.agent-browser/config.json
+      key: idleTimeout
+      value: "7200000"

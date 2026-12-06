@@ -1,0 +1,611 @@
+"""Unit tests for the one-time / config-check task CATALOG module.
+
+Covers the pinned contract of
+``daemon/services/maintenance_task_catalog``:
+
+* the REAL shipped catalog (``agents/maintenancer/one-time-tasks.yaml``)
+  loads, validates and PASSES the secret lint — the known-positive control
+  every negative below is measured against;
+* the MANDATORY NEGATIVE CONTROLS: a fixture catalog with a planted
+  secret (and a second with a planted sha256 hex digest) is REJECTED by
+  the lint while the real catalog passes; duplicate ids, unknown task
+  types and malformed checks are rejected;
+* the frozen-vs-source path fork (``daemon/tools/guidelines.py`` house
+  shape) and the frozen ``Catalog`` dataclass.
+
+FIXTURE HYGIENE (the 2026-10-12 live-install deletions rule):
+    * every fixture lives under pytest's ``tmp_path`` (mktemp) — NO test
+      reads, resolves or writes any HOME-derived or live-shaped path;
+    * the only non-tmp path any test touches is the in-repo catalog via
+      ``default_catalog_path()`` (module-relative — inside this
+      worktree), read-only;
+    * every planted "secret" in this file is an obviously-fake pattern
+      (``sk-0123...``, ``cafe``-hex) — never real key material;
+    * every test carries a timeout: the module-level mark below AND the
+      repo-global ``timeout = 30`` (pyproject ``[tool.pytest.ini_options]``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import sys
+from dataclasses import FrozenInstanceError, fields
+from pathlib import Path
+
+import pytest
+import yaml
+
+from daemon.services import maintenance_task_catalog as mtc
+
+pytestmark = pytest.mark.timeout(20)
+
+# Obviously-fake planted material (never real key material).
+PLANTED_PROVIDER_KEY = "sk-" + "0123456789abcdef" * 3  # sk- + 48 alnum
+PLANTED_SHA256_HEX = "cafe" * 16  # 64 hex chars — the bare-digest case
+PLANTED_PEM_HEADER = "-----BEGIN RSA PRIVATE KEY-----"
+PLANTED_URL_CREDS = "https://unit:planted-password@fixture.invalid"
+
+
+def _base_doc() -> dict:
+    """A minimal VALID catalog doc — the mutation base for negatives."""
+    return {
+        "version": 1,
+        "tasks": [
+            {
+                "id": "unit-fixture-task",
+                "type": "run-once",
+                "title": "unit fixture task",
+                "checks": [
+                    {
+                        "kind": "json_key",
+                        "path": "/tmp/unit-fixture/config.json",
+                        "key": "enabled",
+                        "expected": True,
+                        "expected_present": True,
+                    },
+                    {
+                        "kind": "env_var",
+                        "name": "UNIT_FIXTURE_FLAG",
+                        "source": "daemon-env",
+                    },
+                ],
+                "apply": {
+                    "kind": "json_key_write",
+                    "path": "/tmp/unit-fixture/config.json",
+                    "key": "enabled",
+                    "value": True,
+                },
+            }
+        ],
+    }
+
+
+def _write_doc(tmp_path: Path, doc: object, name: str = "catalog.yaml") -> Path:
+    path = tmp_path / name
+    path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _expect_load_error(
+    tmp_path: Path, doc: object, *needles: str
+) -> str:
+    """Write a mutated doc, load it, assert CatalogError naming `needles`."""
+    path = _write_doc(tmp_path, doc)
+    with pytest.raises(mtc.CatalogError) as excinfo:
+        mtc.load_catalog(path)
+    message = str(excinfo.value)
+    for needle in needles:
+        assert needle in message, f"{needle!r} missing from: {message}"
+    return message
+
+
+# --- the REAL shipped catalog (known-positive control) ----------------------
+
+
+def test_real_catalog_loads_and_passes_secret_lint() -> None:
+    """The known-positive: the shipped catalog is valid AND lint-clean."""
+    catalog = mtc.load_catalog()  # repo-relative → inside this worktree
+    assert catalog.version == 1
+    assert len(catalog.tasks) == 1
+    task = catalog.tasks[0]
+    assert task["id"] == "agent-browser-idle-timeout-2h"
+    assert task["type"] == "run-once"
+    json_check, env_check = task["checks"]
+    assert json_check["kind"] == "json_key"
+    assert json_check["path"] == "~/.agent-browser/config.json"
+    assert json_check["key"] == "idleTimeout"
+    # The timeout constant is a NON-SECRET value — demonstrably harmless.
+    assert json_check["expected"] == "7200000"
+    assert env_check == {
+        "kind": "env_var",
+        "name": "AGENT_BROWSER_IDLE_TIMEOUT_MS",
+        "source": "daemon-env",
+        "expected_present": True,
+    }
+    assert task["apply"] == {
+        "kind": "json_key_write",
+        "path": "~/.agent-browser/config.json",
+        "key": "idleTimeout",
+        "value": "7200000",
+    }
+
+
+def test_real_catalog_sha256_matches_raw_file_bytes() -> None:
+    catalog = mtc.load_catalog()
+    raw = catalog.path.read_bytes()
+    assert catalog.sha256 == hashlib.sha256(raw).hexdigest()
+
+
+def test_real_catalog_validate_and_lint_idempotent() -> None:
+    """Both exported validators re-run clean on the loaded catalog."""
+    catalog = mtc.load_catalog()
+    assert mtc.validate_catalog(catalog) is None
+    assert mtc.lint_catalog_for_secrets(catalog) is None
+
+
+def test_real_catalog_prose_documenting_the_rule_passes() -> None:
+    """The shipped description contains the WORD 'secret' (it documents
+    the no-secrets rule) and still passes — prose is exempt from the
+    name-shape scan by design."""
+    catalog = mtc.load_catalog()
+    assert "secret" in catalog.tasks[0]["description"]
+    mtc.lint_catalog_for_secrets(catalog)  # no raise
+
+
+def test_long_kebab_task_id_is_not_a_false_positive(tmp_path: Path) -> None:
+    """A >=32 char kebab id is prose, not a credential — the id field is
+    exempt from the value-shape scan by design."""
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "enable-agent-browser-idle-timeout-two-hours"
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
+
+
+# --- mandatory negative controls: planted secret material -------------------
+
+
+def test_planted_provider_key_rejected_and_not_echoed(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][0]["expected"] = PLANTED_PROVIDER_KEY
+    message = _expect_load_error(
+        tmp_path,
+        doc,
+        "tasks[0].checks[0].expected",
+        "provider api key",
+    )
+    assert PLANTED_PROVIDER_KEY not in message  # never echoed back
+
+
+def test_planted_sha256_hex_rejected_and_not_echoed(tmp_path: Path) -> None:
+    """A bare sha256 digest (64 hex) in an apply value is rejected —
+    'NO hash of a secret, not even a sha256 digest'."""
+    doc = _base_doc()
+    doc["tasks"][0]["apply"]["value"] = PLANTED_SHA256_HEX
+    message = _expect_load_error(
+        tmp_path, doc, "tasks[0].apply.value", "opaque 32+ char run"
+    )
+    assert PLANTED_SHA256_HEX not in message
+
+
+def test_planted_sha256_hex_in_expected_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][1]["expected"] = PLANTED_SHA256_HEX
+    message = _expect_load_error(
+        tmp_path, doc, "tasks[0].checks[1].expected"
+    )
+    assert PLANTED_SHA256_HEX not in message
+
+
+def test_planted_pem_block_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["description"] = (
+        "load " + PLANTED_PEM_HEADER + " from somewhere"
+    )
+    _expect_load_error(
+        tmp_path, doc, "tasks[0].description", "private key block"
+    )
+
+
+def test_planted_url_credentials_rejected_and_not_echoed(
+    tmp_path: Path,
+) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["title"] = "check " + PLANTED_URL_CREDS
+    message = _expect_load_error(
+        tmp_path, doc, "tasks[0].title", "embedded credentials"
+    )
+    assert "planted-password" not in message
+
+
+def test_secret_named_key_path_rejected(tmp_path: Path) -> None:
+    """Rule (a): an ADDRESSING field may not name secret material."""
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][0]["key"] = "database.password"
+    message = _expect_load_error(
+        tmp_path, doc, "tasks[0].checks[0].key"
+    )
+    # The NAME text itself is echoed (a name is not a secret value).
+    assert "database.password" in message
+
+
+def test_secret_named_env_var_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][1]["name"] = "GITHUB_TOKEN"
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[1].name")
+
+
+def test_secret_named_path_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][0]["path"] = "~/.aws/credentials.json"
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0].path")
+
+
+def test_lint_standalone_on_hand_built_catalog(tmp_path: Path) -> None:
+    """The delivery module's reuse contract: lint_catalog_for_secrets
+    runs on a hand-built Catalog without load_catalog."""
+    planted = _base_doc()["tasks"][0]
+    planted["checks"][0]["expected"] = PLANTED_PROVIDER_KEY
+    catalog = mtc.Catalog(
+        version=1,
+        path=tmp_path / "hand-built.yaml",
+        tasks=(planted,),
+        sha256="0" * 64,
+    )
+    with pytest.raises(mtc.CatalogError) as excinfo:
+        mtc.lint_catalog_for_secrets(catalog)
+    assert "tasks[0].checks[0].expected" in str(excinfo.value)
+
+
+# --- mandatory negative controls: schema violations -------------------------
+
+
+def test_duplicate_task_id_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    dupe = dict(doc["tasks"][0])
+    dupe["title"] = "second task, same id"
+    doc["tasks"].append(dupe)
+    _expect_load_error(
+        tmp_path, doc, "tasks[1].id", "duplicate task id"
+    )
+
+
+def test_unknown_task_type_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["type"] = "monthly"
+    _expect_load_error(tmp_path, doc, "type", "monthly")
+
+
+def test_empty_checks_list_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = []
+    _expect_load_error(tmp_path, doc, "checks")
+
+
+def test_missing_checks_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    del doc["tasks"][0]["checks"]
+    _expect_load_error(tmp_path, doc, "checks")
+
+
+def test_unknown_check_kind_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][0]["kind"] = "file_exists"
+    _expect_load_error(tmp_path, doc, "kind", "file_exists")
+
+
+def test_check_is_not_a_mapping_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][0] = "json_key"
+    _expect_load_error(tmp_path, doc, "checks[0]")
+
+
+def test_env_var_lowercase_name_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][1]["name"] = "agent_browser_flag"
+    _expect_load_error(tmp_path, doc, "name")
+
+
+def test_unit_environment_requires_unit_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][1] = {
+        "kind": "env_var",
+        "name": "UNIT_FIXTURE_FLAG",
+        "source": "unit-environment",
+    }
+    _expect_load_error(tmp_path, doc, "unit")
+
+
+def test_env_file_requires_path_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][1] = {
+        "kind": "env_var",
+        "name": "UNIT_FIXTURE_FLAG",
+        "source": "env-file",
+    }
+    _expect_load_error(tmp_path, doc, "path")
+
+
+def test_unknown_env_source_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][1]["source"] = "process-env-2"
+    _expect_load_error(tmp_path, doc, "source")
+
+
+def test_env_var_expected_must_be_str_or_null(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][1]["expected"] = True
+    _expect_load_error(tmp_path, doc, "expected")
+
+
+def test_expected_present_must_be_bool(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][0]["expected_present"] = "yes"
+    _expect_load_error(tmp_path, doc, "expected_present")
+
+
+def test_expected_present_absent_is_valid(tmp_path: Path) -> None:
+    """The engine applies the documented default (True); the loader
+    accepts the field's absence without rewriting the file's dicts."""
+    doc = _base_doc()
+    del doc["tasks"][0]["checks"][0]["expected_present"]
+    catalog = mtc.load_catalog(_write_doc(tmp_path, doc))
+    assert "expected_present" not in catalog.tasks[0]["checks"][0]
+
+
+def test_json_key_expected_must_be_scalar(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][0]["expected"] = {"nested": "map"}
+    _expect_load_error(tmp_path, doc, "expected")
+
+
+def test_dotted_key_with_empty_segment_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][0]["key"] = "a..b"
+    _expect_load_error(tmp_path, doc, "key")
+
+
+def test_bad_task_id_shapes_rejected(tmp_path: Path) -> None:
+    for bad_id in ("Bad_ID", "ab", "-starts-dash", "has space"):
+        doc = _base_doc()
+        doc["tasks"][0]["id"] = bad_id
+        _expect_load_error(tmp_path, doc, "id")
+
+
+def test_empty_title_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["title"] = "   "
+    _expect_load_error(tmp_path, doc, "title")
+
+
+def test_apply_on_check_config_task_rejected(tmp_path: Path) -> None:
+    """A check-config task NEVER mutates — apply is run-once-only."""
+    doc = _base_doc()
+    doc["tasks"][0]["type"] = "check-config"
+    _expect_load_error(tmp_path, doc, "check-config task NEVER mutates")
+
+
+def test_apply_unknown_kind_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["apply"]["kind"] = "env_write"
+    _expect_load_error(tmp_path, doc, "kind")
+
+
+def test_apply_missing_value_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    del doc["tasks"][0]["apply"]["value"]
+    _expect_load_error(tmp_path, doc, "value")
+
+
+def test_unknown_task_field_rejected(tmp_path: Path) -> None:
+    """Strict schema: a `done` marker must never ride in the catalog —
+    done-ness lives in the ledger, NEVER in this file."""
+    doc = _base_doc()
+    doc["tasks"][0]["done"] = True
+    _expect_load_error(tmp_path, doc, "unknown field", "done")
+
+
+def test_unknown_field_inside_check_rejected(tmp_path: Path) -> None:
+    """The HARD RULE at schema level: a check carries no mutating shape."""
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][0]["apply"] = {"kind": "json_key_write"}
+    _expect_load_error(
+        tmp_path, doc, "tasks[0].checks[0]", "unknown field"
+    )
+
+
+def test_unknown_top_level_field_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["runs"] = []
+    _expect_load_error(tmp_path, doc, "unknown top-level field")
+
+
+def test_multiple_issues_reported_together(tmp_path: Path) -> None:
+    """The fail-soft collector names EVERY problem in one refusal."""
+    doc = _base_doc()
+    doc["tasks"][0]["type"] = "monthly"
+    doc["tasks"][0]["checks"] = []
+    message = _expect_load_error(tmp_path, doc, "monthly", "checks")
+    assert "\n  - " in message
+
+
+# --- container-level failures -----------------------------------------------
+
+
+def test_missing_file_rejected(tmp_path: Path) -> None:
+    with pytest.raises(mtc.CatalogError, match="unreadable"):
+        mtc.load_catalog(tmp_path / "absent.yaml")
+
+
+def test_bad_yaml_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "broken.yaml"
+    path.write_text("tasks: [unclosed", encoding="utf-8")
+    with pytest.raises(mtc.CatalogError, match="YAML parse failed"):
+        mtc.load_catalog(path)
+
+
+def test_non_mapping_top_level_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "scalar.yaml"
+    path.write_text("just a string", encoding="utf-8")
+    with pytest.raises(mtc.CatalogError, match="mapping"):
+        mtc.load_catalog(path)
+
+
+def test_missing_version_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    del doc["version"]
+    _expect_load_error(tmp_path, doc, "version")
+
+
+def test_unsupported_version_rejected(tmp_path: Path) -> None:
+    """This reader refuses a version it does not understand rather than
+    silently misinterpreting new fields."""
+    doc = _base_doc()
+    doc["version"] = 2
+    _expect_load_error(tmp_path, doc, "version", "1")
+
+
+def test_boolean_version_rejected(tmp_path: Path) -> None:
+    """True == 1 in Python — the bool guard must not let it through."""
+    doc = _base_doc()
+    doc["version"] = True
+    _expect_load_error(tmp_path, doc, "version")
+
+
+def test_task_not_a_mapping_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0] = "a task"
+    _expect_load_error(tmp_path, doc, "tasks[0]")
+
+
+def test_tasks_not_a_list_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"] = {"id": "not-a-list"}
+    _expect_load_error(tmp_path, doc, "tasks")
+
+
+def test_explicit_path_override_reads_given_file(
+    tmp_path: Path,
+) -> None:
+    real = mtc.default_catalog_path()
+    copy_path = tmp_path / "catalog-copy.yaml"
+    shutil.copyfile(real, copy_path)
+    catalog = mtc.load_catalog(copy_path)
+    assert catalog.path == copy_path
+    assert catalog.sha256 == mtc.load_catalog(real).sha256
+
+
+# --- path fork + dataclass contract -----------------------------------------
+
+
+def test_default_catalog_path_source_tree_shape() -> None:
+    path = mtc.default_catalog_path()
+    # daemon/services/maintenance_task_catalog.py → parents[2] = repo root
+    assert path == Path(mtc.__file__).resolve().parents[2] / mtc.CATALOG_RELPATH
+    assert path.name == "one-time-tasks.yaml"
+    assert path.parent.name == "maintenancer"
+    assert path.parent.parent.name == "agents"
+    assert path.is_file()  # the catalog ships in the tree
+
+
+def test_default_catalog_path_frozen_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_bin = tmp_path / "releases" / "v9.9.9"
+    fake_bin.mkdir(parents=True)
+    fake_exe = fake_bin / "ensemble-prod"
+    fake_exe.write_bytes(b"")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+    assert mtc.default_catalog_path() == (
+        fake_bin / "agents" / "maintenancer" / "one-time-tasks.yaml"
+    )
+
+
+def test_default_catalog_path_source_tree_when_not_frozen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    assert "agents/maintenancer" in str(mtc.default_catalog_path())
+
+
+def test_catalog_dataclass_is_frozen_with_pinned_fields() -> None:
+    assert [f.name for f in fields(mtc.Catalog)] == [
+        "version",
+        "path",
+        "tasks",
+        "sha256",
+    ]
+    catalog = mtc.load_catalog()
+    with pytest.raises(FrozenInstanceError):
+        catalog.version = 2  # type: ignore[misc]
+    assert isinstance(catalog.tasks, tuple)  # plain dicts, no custom classes
+    assert isinstance(catalog.tasks[0], dict)
+
+
+# --- pid / pidfile selector pins (F1 fix round 2) ---------------------------
+
+
+def _with_env_check_selector(selector: dict) -> dict:
+    """The base doc with `selector` merged into the env_var check."""
+    doc = _base_doc()
+    doc["tasks"][0]["checks"][1] = {
+        **doc["tasks"][0]["checks"][1],
+        **selector,
+    }
+    return doc
+
+
+def test_env_check_pid_accepted(tmp_path) -> None:
+    """A check carrying a positive int `pid` loads clean."""
+    catalog = mtc.load_catalog(
+        _write_doc(tmp_path, _with_env_check_selector({"pid": 3217783}))
+    )
+    check = catalog.tasks[0]["checks"][1]
+    assert check["pid"] == 3217783
+
+
+def test_env_check_pidfile_accepted(tmp_path) -> None:
+    """A check carrying a str `pidfile` loads clean."""
+    catalog = mtc.load_catalog(
+        _write_doc(tmp_path, _with_env_check_selector({"pidfile": "/tmp/x.pid"}))
+    )
+    check = catalog.tasks[0]["checks"][1]
+    assert check["pidfile"] == "/tmp/x.pid"
+
+
+def test_env_check_pid_and_pidfile_together_rejected(tmp_path) -> None:
+    """pid and pidfile are MUTUALLY EXCLUSIVE — the error names BOTH."""
+    _expect_load_error(
+        tmp_path,
+        _with_env_check_selector({"pid": 3217783, "pidfile": "/tmp/x.pid"}),
+        "pid",
+        "pidfile",
+        "mutually exclusive",
+    )
+
+
+def test_env_check_pid_must_be_int(tmp_path) -> None:
+    _expect_load_error(
+        tmp_path,
+        _with_env_check_selector({"pid": "abc"}),
+        "pid",
+        "positive int",
+    )
+
+
+def test_env_check_pid_must_be_positive(tmp_path) -> None:
+    _expect_load_error(
+        tmp_path,
+        _with_env_check_selector({"pid": -1}),
+        "pid",
+        "positive int",
+    )
+
+
+def test_shipped_catalog_carries_no_pid_selector() -> None:
+    """The shipped catalog still loads clean and carries NO pid selector
+    (a pid is volatile; the explicit selector is the operator's tool)."""
+    catalog = mtc.load_catalog()
+    env_check = catalog.tasks[0]["checks"][1]
+    assert "pid" not in env_check
+    assert "pidfile" not in env_check
