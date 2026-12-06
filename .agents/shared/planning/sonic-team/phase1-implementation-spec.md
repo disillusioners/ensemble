@@ -1,18 +1,22 @@
 # Phase 1 Implementation Spec — ENSEMBLE-31 "Sonic Team v1"
 
+> **NON-BINDING HISTORICAL RECORD (v1).** This file is the v1 spec and is SUPERSEDED — reference-only. Nothing below is an instruction to execute: every imperative is the historical v1 instruction set, quoted as the record of what v1 said. The operative contract is `phase1-implementation-spec-v1.1.md` (§11.1 supersession rows) + AMENDMENT 2026-12-05 + the landed prompts; the verdict vocabulary is the CLOSED four-token set and the re-verify flow is the v1.3 contract.
+
 **Phase:** 1 of the sonic-team plan (content-only agent roster + Ari front-door note)
-**Status:** READY FOR IMPLEMENTATION (design ~80% pre-decided and BINDING; this spec does not re-derive design)
+**Status:** SUPERSEDED — HISTORICAL RECORD, NON-BINDING, REFERENCE-ONLY. This v1 spec is NOT an instruction to execute; the operative contract is `phase1-implementation-spec-v1.1.md` §11.1 + AMENDMENT 2026-12-05.
 **Author:** W2 (plan fan-out worker), from steerings S1–S9 + adjudication A1 + Leg B/Leg C findings
 **Base:** worktree `/home/nea/ensemble-src-wt-sonic-v1`, branch `feature/sonic-team-v1` @ `ac9849bf7` (= `origin/latest`)
 **Evidence anchors:** `findings-B-infra.md` (B:§n), `findings-C-risk.md` (C:§n), and repo `path:line` citations below — all read at the worktree (which IS origin/latest).
 
-> **Implementer contract:** execute this spec top-to-bottom. Every value in a `FROZEN STRINGS` block is the single source of truth; restatements elsewhere must be character-for-character identical (POK `plan-body-ledger-agreement`). Where a FAILED premise is discovered, stop and report — do not improvise a design change.
+> **Implementer contract (VOID — superseded):** do NOT execute this spec. Every imperative below is the historical v1 instruction set, retained as the record of what v1 said. The operative verdict vocabulary and re-verify flow are the v1.3 contract — see the SUPERSEDED markers inline.
 
 ---
 
 ## 1. Header — Scope & Ground Rules
 
 **Deliverable:** 4 new agent directories under `agents/` (`sonic-leader`, `sonic-coder`, `sonic-reviewer`, `sonic-tester`), one triage note in `agents/ari/rule.md`, regenerated prompt-artifact baseline, and the mechanical ceremony updates the existing test packs require.
+
+> **SUPERSEDED (v1 record):** the v1 deliverable list above is the historical plan, not an instruction to execute. The v1.3 contract and the landed prompts are the operative spec; the roster and verdict vocabulary are defined by `phase1-implementation-spec-v1.1.md` §11.1 + AMENDMENT 2026-12-05.
 
 **Hard constraints (non-negotiable):**
 - **Zero daemon code changes** (B:§1 — dir-scan discovery; `daemon/registry.py:648-811`).
@@ -246,6 +250,8 @@ REVIEW: NEEDS-REVISION
 TEST: PASS
 TEST: FAIL
 # ---- END FROZEN [sonic-verdicts-v1] ----
+
+> **SUPERSEDED (v1 record):** the two-token `[sonic-verdicts-v1]` list is NOT the operative vocabulary. The CLOSED four-token set governs — `REVIEW: PASS`, `REVIEW: NEEDS-REVISION`, `REVIEW: FAIL` (terminal, no re-dispatch), `REVIEW: WITHDRAWN` (void the leg, one re-run with fresh instances); any other first line is a MALFORMED verdict. See `phase1-implementation-spec-v1.1.md` §11.1.
 ```
 
 ```text
@@ -263,6 +269,8 @@ bash rule: default <=600 s per command; a longer command requires an explicit ra
 2. **One-wave fan-out.** Dispatch `sonic-coder` alone → END TURN. On the coder's report: verify `HANDOFF.md` exists and carries all 7 headers → spawn `sonic-reviewer` **and** `sonic-tester` in ONE wave, each with the ABSOLUTE handoff path in `context` → END TURN.
 3. **Async ONLY.** Never `invoke_agent_and_wait` (default 300 s terminates the child, B:§4/`daemon/utils.py:670-686`). All coordination is spawn → END TURN → wake-on-report.
 4. **Max-1 re-dispatch.** On `NEEDS-REVISION`/`FAIL`, re-dispatch `sonic-coder` ONCE with both verdict blocks attached; after that, report `SONIC-VERDICT: FAIL`.
+
+> **SUPERSEDED (v1 record):** the disposition below is NOT operative. `REVIEW: FAIL` is TERMINAL — no re-dispatch; only `REVIEW: NEEDS-REVISION` or `TEST: FAIL` earns the ONE fix re-dispatch, and the fixed tip is re-verified by a FRESH reviewer instance AND a FRESH tester instance. See `phase1-implementation-spec-v1.1.md` §11.1 + AMENDMENT 2026-12-05.
 5. **Pre-approved giter.** Carry the commit/merge pre-approval in the giter dispatch envelope (B:§6: giter rule.md approval round-trips are latency, not capability) — "pre-approved: commit + `merge --no-ff` + worktree cleanup per Worktree Mode; no further approval round-trip".
 6. **Lightweight writes.** Write ONLY: dispatch messages, the shared-meta KV census rows (optional), and the final report. Zero kb-writer spawns, zero `experience()` calls, zero planning-dir ceremony (S8).
 7. **(d) report-scrutiny guidance** — REQUIRED by `tests/unit/test_report_integrity_prompts.py` (non-empty `team_members` ⇒ parent agent). Must contain the literal substrings `[REPORT SANITY:`, `interim, not completion`, and `send_message` (case-insensitive).
@@ -310,6 +318,8 @@ bash rule: default <=600 s per command; a longer command requires an explicit ra
 1. **Consume the handoff.** Read `<abs>/HANDOFF.md` FIRST; review ONLY the files in `## Files touched` plus their direct callers if named.
 2. **Read-only in the write sense.** No writes, no spawns; `bash` is granted for READ-ONLY inspection only — write tools are denied and the rule is the one prompt-enforced residual (§3.3).
 3. **Verdict-bearing, one line first:** `REVIEW: PASS` or `REVIEW: NEEDS-REVISION`, then ≤ 25 lines of findings, each with `path` + what is wrong + what would fix it. No style nits unless they hide a defect.
+
+> **SUPERSEDED (v1 record):** the two-token verdict format below is NOT operative — the CLOSED four-token set governs (see the `[sonic-verdicts-v1]` note above and `phase1-implementation-spec-v1.1.md` §11.1).
 4. **Blast check.** If any `## Files touched` entry matches FROZEN `[sonic-blast-radius-v1]` → `REVIEW: NEEDS-REVISION` with reason `blast-radius: <path> matches <glob>` (the leader escalates).
 5. Ends with the byte-identical duty block (§4.5).
 
