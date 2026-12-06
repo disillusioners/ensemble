@@ -104,6 +104,17 @@ record is amend-forward and deliberately unrewritten), so its ABSENCE is
 NOT guarded — the SUPERSEDED pointer marker that neutralises it is
 required instead (an absence guard there would be a permanently-RED
 check — a defect, not a pin).
+
+BCC (bounded completion cycle, r3): A29 EXTENDED — the v1 RECORD is now
+NEUTRALISED: its false header status is REPLACED
+(**Status:** SUPERSEDED — HISTORICAL RECORD, NON-BINDING, REFERENCE-ONLY.)
+and a NON-BINDING HISTORICAL RECORD (v1) banner sits under the title; both
+are REQUIRED, and the old executable wording ("READY FOR IMPLEMENTATION
+(design ~80% pre-decided and BINDING", "execute this spec top-to-bottom")
+is ABSENT.  A26's MAINTENANCER INVOCATION CONTRACT constant corrected to
+the landed C3 bytes ("exhausted NEEDS-REVISION cycle (the one fix attempt
+spent)").  Baseline regenerated: 217 rows, only agents/sonic-leader/rule.md +
+workflow.md shas moved (the C3 correction); --check rc=0.
 """
 
 from __future__ import annotations
@@ -381,11 +392,12 @@ SPEC_SET_MEMBERSHIP_ROW = (
 # C3 — MAINTENANCER INVOCATION CONTRACT (leader rule 7 / workflow §5).
 MAINTENANCER_INVOCATION_CONTRACT = (
     "MAINTENANCER INVOCATION CONTRACT: WHEN — a wedged lane, an exhausted "
-    "NEEDS-REVISION/FAIL cycle, or a phantom or unverifiable verification "
-    "surface; WHAT — repair-grade access (daemon-log forensics, controlled "
-    "DB repair, gated live-system operations) beyond the sonic loop; NOT — "
-    "the maintenancer is NOT a verdict authority, NOT a substitute for the "
-    "sonic-reviewer verdict, and it never converts a FAIL into a PASS."
+    "NEEDS-REVISION cycle (the one fix attempt spent), or a phantom or "
+    "unverifiable verification surface; WHAT — repair-grade access "
+    "(daemon-log forensics, controlled DB repair, gated live-system "
+    "operations) beyond the sonic loop; NOT — the maintenancer is NOT a "
+    "verdict authority, NOT a substitute for the sonic-reviewer verdict, and "
+    "it never converts a FAIL into a PASS."
 )
 
 # C4 — the REVERSED knowledge-write contract (the grant, REQUIRED) and the
@@ -506,6 +518,15 @@ SPEC_V1_SUPERSEDED_MARKER = (
     "SUPERSEDED (v1 record — the operative flow is "
     "`phase1-implementation-spec-v1.1.md` §3 + §11.1 + AMENDMENT 2026-12-05):"
 )
+# r3 BCC addendum — the v1 RECORD has been NEUTRALISED on this tip: its
+# false header status is REPLACED and a NON-BINDING banner sits under the
+# title.  Required (present) + absent (anti-drift) sets below.
+SPEC_V1_HEADER_STATUS = (
+    "**Status:** SUPERSEDED — HISTORICAL RECORD, NON-BINDING, REFERENCE-ONLY."
+)
+SPEC_V1_NONBINDING_BANNER = "NON-BINDING HISTORICAL RECORD (v1)"
+SPEC_V1_ABSENT_READY = "READY FOR IMPLEMENTATION (design ~80% pre-decided and BINDING"
+SPEC_V1_ABSENT_EXECUTABLE = "execute this spec top-to-bottom"
 # NOT guarded absent, by measurement: this superseded disposition string
 # REMAINS in the v1 spec (§3 state machine, line 274 — the v1 record is
 # amend-forward and deliberately unrewritten).  Its prescription is
@@ -1435,6 +1456,28 @@ def a29_swept_verdict_surfaces(fx: Fixture) -> None:
             "v1 spec missing the SUPERSEDED pointer marker (it neutralises "
             "the §3 disposition string that REMAINS in the v1 record — an "
             "unmarked prescription is the drift this pin exists to catch)")
+    # r3 BCC: the v1 RECORD has been NEUTRALISED on this tip (its false
+    # header status is REPLACED and a NON-BINDING banner sits under the
+    # title).  Both must be present, and the old "ready to execute" wording
+    # must be gone (anti-drift: a stale artifact that PRESCRIBES an action
+    # the new rule forbids is the most dangerous kind of stale).
+    if not _contains(fx.texts[SPEC_V1_FILE], SPEC_V1_HEADER_STATUS):
+        raise CheckFailure(
+            "A29",
+            "v1 spec missing the SUPERSEDED header status line (the false "
+            "'READY FOR IMPLEMENTATION' status must be REPLACED, not left in "
+            "place)")
+    if not _contains(fx.texts[SPEC_V1_FILE], SPEC_V1_NONBINDING_BANNER):
+        raise CheckFailure(
+            "A29",
+            "v1 spec missing the NON-BINDING HISTORICAL RECORD (v1) banner "
+            "under the title")
+    for stale in (SPEC_V1_ABSENT_READY, SPEC_V1_ABSENT_EXECUTABLE):
+        if _contains(fx.texts[SPEC_V1_FILE], stale):
+            raise CheckFailure(
+                "A29",
+                f"v1 spec still carries the superseded executable wording "
+                f"(anti-drift): {stale!r}")
 
 
 ASSERTIONS = (
@@ -1661,7 +1704,12 @@ def _good_leader_soul() -> str:
 
 def _good_spec_v1_text() -> str:
     return (
-        "# Phase 1 Implementation Spec — v1 (fixture; the v1 historical record)\n\n"
+        "# Phase 1 Implementation Spec — ENSEMBLE-31 \"Sonic Team v1\"\n\n"
+        f"> {SPEC_V1_NONBINDING_BANNER}. This file is the v1 spec and is "
+        "SUPERSEDED — reference-only.\n\n"
+        f"{SPEC_V1_HEADER_STATUS} This v1 spec is NOT an instruction to "
+        "execute; the operative contract is `phase1-implementation-spec-v1.1.md` "
+        "§11.1 + AMENDMENT 2026-12-05.\n\n"
         f"> {SPEC_V1_SUPERSEDED_MARKER} `REVIEW: FAIL` is TERMINAL (no "
         "re-dispatch); a re-verify leg uses a FRESH reviewer instance AND a "
         "FRESH tester instance on the new tip.\n\n"
@@ -2148,6 +2196,9 @@ def _mutation_legs():
         _substitute(fixture, SPEC_V1_FILE, SPEC_V1_SUPERSEDED_MARKER,
                     SPEC_V1_SUPERSEDED_DIAGRAM)
 
+    def a29_drop_v1_header_marker(fixture):
+        _drop(fixture, SPEC_V1_FILE, SPEC_V1_NONBINDING_BANNER)
+
     def a13_workflow_drop_s1(fixture):
         fixture.texts["agents/sonic-coder/workflow.md"] = fixture.texts[
             "agents/sonic-coder/workflow.md"].replace(
@@ -2293,6 +2344,7 @@ def _mutation_legs():
         ("A29-drop-v11-marker", a29_drop_v11_marker),
         ("A29-drop-v1-marker", a29_drop_v1_marker),
         ("A29-restore-old-v1-diagram", a29_restore_old_v1_diagram),
+        ("A29-drop-v1-header-marker", a29_drop_v1_header_marker),
         ("A13-workflow-drop-s1", a13_workflow_drop_s1),
         ("A13-rule-drop-s2", a13_rule_drop_s2),
         ("A13-toolsnote-drop-marker", a13_toolsnote_drop_marker),
