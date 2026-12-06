@@ -10,6 +10,13 @@ every payload the detector emits carries ``measurement``:
   ``0.0`` — those are the SHAPES of a clean reading and a blind run must
   never wear them).
 
+THE DEGRADED BRANCH'S STANDING — BINDING, and stated VERBATIM so no consumer
+may re-derive it loosely:
+
+The degraded branch CANNOT prove in-flight (no ledger, no `token_coverage`) ⇒ degraded = UNKNOWN-in-flight, NOT nothing-in-flight ⇒ IT CAN ONLY SUPPRESS, NEVER AUTHORISE. A named DB is still required to authorise anything.
+
+CONSUMER BRANCH RULE: `measurement == "ok"` authorises; anything else may only suppress.
+
 TWO DIRECTIONS — BOTH required, a one-direction control is vacuous:
 
 * DIRECTION 1 (the blind cannot pass): every early-return site that emits
@@ -905,6 +912,215 @@ def test_the_wrapper_puts_the_degraded_payload_on_stdout_and_keeps_rc_non_zero(
         "the refusal must be pre-connection — a ledger_read_failed would mean "
         "a connection was opened")
     assert payload.get("db_target") is None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE TYPE INVARIANT — the CONSTRUCTED ARGV (not the exit code)
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: The RECORDING STUB — the interpreter the wrapper is handed instead of a
+#: real python.  It prints NOTHING (so the wrapper's own "detector produced
+#: no output on stdout" guard fires — that guard is the PROOF the stub ran)
+#: and it appends every argv element it was handed to ``$ARGV_RECORD``, one
+#: per line, under an ``===INVOCATION===`` marker.  The wrapper's guards use
+#: ``git``, not python, so the recorded invocation IS the detector run.
+_ARGV_RECORDER_STUB = (
+    "#!/bin/sh\n"
+    "printf '===INVOCATION===\\n' >> \"$ARGV_RECORD\"\n"
+    "for a in \"$@\"; do printf '%s\\n' \"$a\" >> \"$ARGV_RECORD\"; done\n"
+    "exit 0\n"
+)
+
+#: The SAME recorder, but it also EMITS the detector's DEGRADED payload on
+#: stdout and exits 2 — the one shape that drives the wrapper into the
+#: branch where the NO-DB MODE coverage line is printed.  The ``-c`` calls
+#: (the wrapper's own JSON validation) are answered with exit 0, because the
+#: payload IS valid JSON and IS labelled ``degraded``.
+_ARGV_RECORDER_DEGRADED_STUB = (
+    "#!/bin/sh\n"
+    "printf '===INVOCATION===\\n' >> \"$ARGV_RECORD\"\n"
+    "for a in \"$@\"; do printf '%s\\n' \"$a\" >> \"$ARGV_RECORD\"; done\n"
+    "if [ \"$1\" = \"-c\" ]; then exit 0; fi\n"
+    "printf '%s\\n' '{\"measurement\": \"degraded\", \"in_flight\": null, "
+    "\"action_needed\": null, \"disk_pct\": null, \"sustained_pct\": null, "
+    "\"error\": \"stub\"}'\n"
+    "exit 2\n"
+)
+
+
+def _write_stub(tmp_path: Path, name: str, body: str) -> Path:
+    """Write an executable stub interpreter under ``tmp_path``."""
+    stub = tmp_path / name
+    stub.write_text(body)
+    stub.chmod(0o755)
+    return stub
+
+
+def _recorded_invocations(record: Path) -> list[list[str]]:
+    """Parse the recorder's log into one argv list PER invocation.
+
+    An EMPTY list means the stub was never invoked at all — a fact the
+    usage-guard leg depends on.
+    """
+    if not record.exists():
+        return []
+    invocations: list[list[str]] = []
+    current: list[str] | None = None
+    for line in record.read_text().splitlines():
+        if line == "===INVOCATION===":
+            current = []
+            invocations.append(current)
+            continue
+        assert current is not None, (
+            "the recorder log carries an argv element outside an invocation")
+        current.append(line)
+    return invocations
+
+
+def _assert_no_flag_is_a_db_name(argv: list[str], label: str) -> None:
+    """THE GENERAL INVARIANT, over ONE recorded invocation.
+
+    For EVERY index ``i`` where ``argv[i] == "--allow-db"``: the flag must
+    have an operand, and that operand must NOT be option-shaped.
+    """
+    for i, arg in enumerate(argv):
+        if arg != "--allow-db":
+            continue
+        assert i + 1 < len(argv), (
+            f"{label}: --allow-db is the LAST element of the constructed argv "
+            f"{argv!r} — it has NO operand at all")
+        assert not argv[i + 1].startswith("-"), (
+            f"{label}: --allow-db is immediately followed by {argv[i + 1]!r} — "
+            "a flag was accepted as a DB name — the original malformation "
+            "(the old non-emptiness guard let '--path' become --allow-db's "
+            "operand)")
+
+
+def _run_wrapper_with_recorder(tmp_path, monkeypatch, argv, record, stub):
+    """Drive the REAL wrapper with a recording stub in place of python."""
+    env = _wrapper_subprocess_env(monkeypatch, tmp_path)
+    env["ARGV_RECORD"] = str(record)
+    env["ENSEMBLE_PYTHON"] = str(stub)
+    return subprocess.run(
+        argv, capture_output=True, text=True, timeout=120, env=env,
+        cwd=str(REPO_ROOT),
+    )
+
+
+def test_the_wrapper_never_accepts_a_flag_as_a_db_name(tmp_path, monkeypatch):
+    """THE TYPE INVARIANT — pinned on the CONSTRUCTED ARGV, not the exit code.
+
+    THE ORIGINAL DEFECT: the wrapper read ``$2`` as the DB name, so the
+    option-shaped token ``--path`` (NON-EMPTY) passed a NON-EMPTINESS guard
+    and became ``--allow-db``'s OPERAND.  The fix refuses an option-shaped
+    ``$2`` (``case "$DB_NAME" in -*)``) — but NOTHING inspected the argv the
+    wrapper actually CONSTRUCTS, so a future edit could reintroduce the
+    malformation and every other leg in this file would still pass.
+
+    THE INVARIANT, pinned here: the wrapper must NEVER accept an option-shaped
+    value as a database name, and must NEVER construct ``--allow-db``
+    immediately followed by an option-shaped token.
+
+    THE REAL wrapper is driven with ``ENSEMBLE_PYTHON`` pointing at a
+    RECORDING STUB, so the constructed argv is captured verbatim.  NO DATABASE
+    IS EVER CONTACTED: the stub opens no connection, the subprocess env
+    carries no database target at all, and the credential variables are
+    scrubbed ONE BY ONE (never a glob idiom).
+    """
+    stub = _write_stub(tmp_path, "argv_recorder.sh", _ARGV_RECORDER_STUB)
+    stub_degraded = _write_stub(tmp_path, "argv_recorder_degraded.sh",
+                                 _ARGV_RECORDER_DEGRADED_STUB)
+    (tmp_path / "home").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "xdg").mkdir(parents=True, exist_ok=True)
+    disk_dir = tmp_path / "disk"
+    disk_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── CASE 1: a GENUINE db name is the operand of --allow-db ─────────────
+    record_db = tmp_path / "argv_db.txt"
+    r_db = _run_wrapper_with_recorder(
+        tmp_path, monkeypatch,
+        [str(WRAPPER), str(REPO_ROOT), "ensemble_fake"], record_db, stub)
+    assert r_db.returncode == 2, (
+        "the stub prints nothing: the wrapper must exit 2 on the empty "
+        f"stdout, got {r_db.returncode}")
+    assert "detector produced no output on stdout" in r_db.stderr, (
+        "the stub MUST have run — its empty stdout is what trips this guard")
+    db_invocations = _recorded_invocations(record_db)
+    assert len(db_invocations) == 1, (
+        f"expected exactly ONE recorded invocation, got {db_invocations!r}")
+    db_argv = db_invocations[0]
+    assert "--allow-db" in db_argv, (
+        f"the DB form must construct --allow-db, got {db_argv!r}")
+    i = db_argv.index("--allow-db")
+    assert i + 1 < len(db_argv), (
+        f"--allow-db has no operand in {db_argv!r}")
+    assert db_argv[i + 1] == "ensemble_fake", (
+        f"--allow-db's operand must be the NAMED db, got {db_argv[i + 1]!r}")
+    assert not db_argv[i + 1].startswith("-"), (
+        "the db operand must NOT be option-shaped")
+
+    # ── CASE 2: an option-shaped $2 is REFUSED as a db name ────────────────
+    record_flag = tmp_path / "argv_flag.txt"
+    r_flag = _run_wrapper_with_recorder(
+        tmp_path, monkeypatch,
+        [str(WRAPPER), str(REPO_ROOT), "--path", str(disk_dir),
+         "--threshold", "90"], record_flag, stub)
+    assert r_flag.returncode == 2, (
+        "the stub prints nothing: the wrapper must exit 2 on the empty "
+        f"stdout, got {r_flag.returncode}")
+    assert "detector produced no output on stdout" in r_flag.stderr, (
+        "the stub MUST have run — its empty stdout is what trips this guard")
+    flag_invocations = _recorded_invocations(record_flag)
+    assert len(flag_invocations) == 1, (
+        f"expected exactly ONE recorded invocation, got {flag_invocations!r}")
+    flag_argv = flag_invocations[0]
+    assert "--allow-db" not in flag_argv, (
+        "the wrapper must NOT construct --allow-db AT ALL in NO-DB MODE, got "
+        f"{flag_argv!r}")
+    assert "--path" in flag_argv, (
+        "the refused flag must reach the detector as an ARGUMENT (it was "
+        f"refused as a DB NAME), got {flag_argv!r}")
+    assert str(disk_dir) in flag_argv, (
+        f"the refused flag's operand must reach the detector, got {flag_argv!r}")
+
+    # ── CASE 3: NO $2 at all -> the usage guard, and NO invocation ─────────
+    record_absent = tmp_path / "argv_absent.txt"
+    r_absent = _run_wrapper_with_recorder(
+        tmp_path, monkeypatch, [str(WRAPPER), str(REPO_ROOT)], record_absent,
+        stub)
+    assert r_absent.returncode == 2, (
+        f"a missing $2 must exit 2 (the usage guard), got {r_absent.returncode}")
+    assert "usage:" in r_absent.stderr, (
+        f"a missing $2 must print the usage guard, stderr was "
+        f"{r_absent.stderr!r}")
+    assert not record_absent.exists(), (
+        "the stub must never be invoked when $2 is absent — the record file "
+        "must not exist at all")
+
+    # ── CASE 4: the GENERAL invariant, over EVERY recorded invocation ──────
+    for label, invocations in (("db-form", db_invocations),
+                               ("no-db-form", flag_invocations)):
+        for argv in invocations:
+            _assert_no_flag_is_a_db_name(argv, label)
+
+    # ── CASE 5: the NO-DB MODE must be NAMED on stderr (one code path) ─────
+    # The recorder that ALSO emits the degraded payload drives the wrapper
+    # into the branch that names the mode — the typed refusal and the
+    # fallback recognition are ONE code path, not two.
+    record_nodb = tmp_path / "argv_nodb_mode.txt"
+    r_nodb = _run_wrapper_with_recorder(
+        tmp_path, monkeypatch,
+        [str(WRAPPER), str(REPO_ROOT), "--path", str(disk_dir),
+         "--threshold", "90"], record_nodb, stub_degraded)
+    assert r_nodb.returncode == 2, (
+        "a degraded reading is NOT a successful measurement — the wrapper "
+        f"must exit 2, got {r_nodb.returncode}")
+    assert "NO-DB MODE" in r_nodb.stderr, (
+        "the no-DB fallback must be NAMED on stderr — the typed refusal and "
+        f"the fallback recognition are ONE code path; stderr was "
+        f"{r_nodb.stderr!r}")
+    for argv in _recorded_invocations(record_nodb):
+        _assert_no_flag_is_a_db_name(argv, "no-db-mode")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
