@@ -331,6 +331,8 @@ They do NOT consume per-module reports (those are the developer's aggregation in
   `blast-radius: <path> matches <glob>`). Verdict format unchanged
   (`REVIEW: PASS` / `REVIEW: NEEDS-REVISION`). Bash stays read-only (prompt-enforced
   residual; write tools mechanically denied).
+
+> **SUPERSEDED by AMENDMENT 2026-12-05 / §11.1 — the verdict vocabulary is CLOSED at four tokens:** `REVIEW: PASS`, `REVIEW: NEEDS-REVISION`, `REVIEW: FAIL` (terminal, no re-dispatch), `REVIEW: WITHDRAWN` (void the leg, one re-run with fresh instances); any other first line is a MALFORMED verdict. The sentence above stands as the v1.1 record.
 - **sonic-tester:** derive blast radius from `## Files touched across modules` + the
   merged diff; run blast-radius-scoped packs on the MERGED tree (scoped-test doctrine
   unchanged, timeout-wrapped, QUARANTINE-aware). Verdict `TEST: PASS` / `TEST: FAIL`;

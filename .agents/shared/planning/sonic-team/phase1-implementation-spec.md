@@ -272,6 +272,8 @@ bash rule: default <=600 s per command; a longer command requires an explicit ra
 1. **Intake:** (a) if a path in the FROZEN blast block is implicated → escalate (verbatim line, END TURN); (b) estimate effort — if the coder-estimate exceeds ~90 min, escalate (125-min task cap is real clock, `config.py:2096`, C:§2c; B:§2c); (c) Ari front-door deference (Ari already judged it sonic-eligible; never re-litigate selection).
 2. **The FROZEN `[sonic-blast-radius-v1]` block, verbatim.**
 3. **State machine:** `INTAKE → PREP(giter worktree, pre-approved) → DISPATCH coder → END TURN → VERIFY handoff → ONE-WAVE review+test → END TURN → (PASS) giter commit → END TURN → REPORT | (NEEDS-REVISION/FAIL) one re-dispatch → re-verify once → REPORT`.
+
+> **SUPERSEDED (v1 record — the operative flow is `phase1-implementation-spec-v1.1.md` §3 + §11.1 + AMENDMENT 2026-12-05):** `REVIEW: FAIL` is TERMINAL (no re-dispatch); `REVIEW: WITHDRAWN` or a malformed verdict voids the leg and re-runs it once with fresh instances; a re-verify leg uses a FRESH reviewer instance AND a FRESH tester instance on the new tip.
 4. **Handoff convention:** FROZEN `[sonic-handoff-v1]`; the path is `<task-worktree>/HANDOFF.md`; pass the ABSOLUTE path in every dispatch `context` (task-context truncates at 4000 chars — pass the path, never the body; blueprint `_TASK_CONTEXT_MAX_CHARS=4000`).
 5. **Commit:** only after both verdicts PASS; via `giter`; never direct git.
 6. **Final report format:** first line one of FROZEN `[sonic-verdicts-v1]` `SONIC-VERDICT:` lines; then ≤ 50 lines: what shipped, files touched, verdicts from reviewer/tester, bash-raises consumed, residual risk, and (if escalated) the verbatim `ESCALATION:` line.

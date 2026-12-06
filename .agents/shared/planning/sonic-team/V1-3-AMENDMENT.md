@@ -178,3 +178,31 @@ Every repo-measurable row below was RE-MEASURED by this module (git grep/show at
 - **Relayed (no tools to re-measure from this scope):** the POK rows (`sonic-explore-01-timeout-consumes-one-call`, `sonic-verify-01-dispatch-verification-leg`), the live-commission facts (job id, instance ids 728c02b8 / ee910e54, the emitted `REVIEW: DEFECT ABSENT` first line, the POK authorship timestamps), and the base pack run result (A1–A23 otherwise green, self-test PASS).
 - **Self-test note (honest arithmetic):** the brief's expected five-marker grep count (→ 5) reads **6** on the landed spec: the five markers sit one-per-line in the top amend block (lines 31–35), and the sixth match is the §11.1 set-membership row (line 460) — the verdict-row literal Part 1(c) mandates, which contains the C2 marker as its prefix. Each marker is present; the literal itself is exactly once (→ 1 ✓).
 - **Commit (this lane):** pathspec-limited to the three files in the module brief; no push, no merge, no tag, no stash.
+
+## 7. Verdict-surface sweep (addendum A, 2026-12-06)
+
+A stale artifact that PRESCRIBES an action the new rule forbids is the most dangerous kind of stale: it will be followed at 3am by an agent that trusts the diagram over the code. The sweep below is the measured result of checking every sonic-contract surface (and every non-sonic surface that could be mistaken for one) against the closed four-token vocabulary landed in v1.3. Nothing was rewritten except two pointer-style markers (see the table).
+
+| Artifact | What it names | Verdict |
+|---|---|---|
+| SONIC-CONTRACT SURFACES | | |
+| `agents/sonic-reviewer/rule.md` + `workflow.md` | the four-token closed set, SCOPE BLOCK, non-contract declaration, MALFORMED | AGREES (v1.3 landed) |
+| `agents/sonic-leader/rule.md` | rule 6 names only `REVIEW: NEEDS-REVISION` / `TEST: FAIL`; the four-token handling lines; the C5 rule 12 | AGREES |
+| `agents/sonic-leader/workflow.md` | §3 diagram (both lines), the disposition table, REVIEW LEG OUTCOMES, the two-caps paragraph | AGREES (re-dispatch #1 fixed the diagram) |
+| `agents/sonic-leader/soul.md` | "One re-dispatch, then the truth" | CORRECTED in this wave: it prescribed a fix attempt for a failing change without distinguishing the terminal `REVIEW: FAIL`; item 5 now separates `REVIEW: FAIL` (terminal) / `REVIEW: NEEDS-REVISION` + `TEST: FAIL` (the one fix attempt) / `REVIEW: WITHDRAWN` + malformed (void the leg, one re-run) and names the fresh-instance re-verify leg |
+| `agents/sonic-leader/tools_note.md` | generic verdict mentions only | AGREES |
+| `agents/sonic-developer/rule.md` + `workflow.md` + `tools_note.md` | the explore bound, the knowledge-write grant, the §8 re-verify handoff clause | AGREES |
+| `agents/sonic-tester/rule.md` + `workflow.md` | `TEST: PASS` / `TEST: FAIL` only | AGREES (the tester's own vocabulary; `TEST: FAIL` earns the ONE fix re-dispatch) |
+| `phase1-implementation-spec-v1.1.md` | §6's two-token verdict-format sentence | CORRECTED in this wave (pointer-style SUPERSEDED marker added; the body stands as the v1.1 record) |
+| `phase1-implementation-spec.md` (v1) | §3's state-machine sketch with the superseded disposition | CORRECTED in this wave (pointer-style SUPERSEDED marker added; the v1 record is NOT rewritten) |
+| RECORDS (historical; not rewritten, quoted only as the measured-at-BASE gap) | | |
+| `sonic-team/decisions.md` (R21–R25 + historical rows), `V1-3-AMENDMENT.md` §3–§5, `sonic-team/plan-overview.md`, `sonic-team/findings-B-infra.md`, `sonic-team/MORNING-REPORT.md`, `sonic-team/ari-instance-stop-grant/HANDOFF.md`, `.agents/tester/RESULTS/2026-11-13-sonic-v1-gate.md`, `.agents/tester/RESULTS/2026-11-13-sonic-v11-parallel-dryrun.md` | dated records quoting the old phrasing explicitly as what the base said; none prescribes a live flow | AGREES — historical |
+| DIFFERENT CONTRACTS (checked; no conflict; NOT touched — the steady/expert team is outside this commission) | | |
+| `agents/aegis/{skill-set.yaml, skills-template/aegis-strategy.md, workflow.md, soul.md, tools_note.md}` | the aegis finding-state machine (open \| in-remediation \| re-verify-pending \| resolved): a finding's re-verify round, NOT the sonic review leg | AGREES — DIFFERENT CONTRACT |
+| `agents/coder/skills-template/work-partition.md`, `agents/wanderer/skills-template/investigation-strategy.md` | the expert worker-pool re-dispatch cap (= 1) | AGREES — DIFFERENT CONTRACT |
+| `agents/designer/skills-template/design-strategy.md` | design verdicts carrying a `pinned_spec_sha` | AGREES — DIFFERENT CONTRACT |
+| `agents/maintenancer/growth.md` | an example growth entry ("re-dispatch before escalating") | AGREES — not a verdict flow |
+| `agents/{approver, approver[v2], architect, blueprinter, canary, cracker, critic, developer, developer[v2], doc-maintainer, leader, planner, planner[v2], project-manager, reviewer, reviewer[v2], sketcher, tidier, tidier[v2], video-producer}/**` | the expert team's own dispatch and verdict flows; they never name the sonic tokens | AGREES — DIFFERENT CONTRACT (steady team; untouched by this commission) |
+| `docs/agent-prompt-writing-guide.md`, `docs/plans/prompt-reviews/**`, `docs/runbooks/**`, `docs/{deployment, job-task-system, hallucination-protection, retry-architecture}.md` | the general "max re-dispatch = 1" prompt-writing doctrine and unrelated code | AGREES — not the sonic verdict flow |
+
+**What is now pinned so these cannot drift again:** the leader's `soul.md` correction (two pinned sentences separating the terminal / one-fix-attempt / void-and-re-run cases and naming the fresh-instance re-verify leg), the pointer-style SUPERSEDED marker in `phase1-implementation-spec-v1.1.md` §6, the pointer-style SUPERSEDED marker in `phase1-implementation-spec.md` §3, and the pack's new check **A29** (a pin module implements it in the same wave) — plus the anti-drift absence guards for the superseded strings in the two spec files. The v1.1 body and the v1 diagram are NOT rewritten; they stand as history, and the pointers are the operative hand-off to the v1.3 wording.
