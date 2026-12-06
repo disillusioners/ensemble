@@ -6,7 +6,7 @@ auto_load: false
 
 # One-Time Task Ledger
 
-Some configuration only needs to be applied ONCE. The weekly maintenance run checks a list of one-time tasks and picks up whatever has not run yet; the config-check tasks are re-verified every 30 days and never mutate anything.
+Some configuration only needs to be applied ONCE. The weekly maintenance run checks a list of one-time tasks and picks up whatever has not run yet; the config-check tasks are re-verified when their last successful check is 30+ days old and never mutate anything.
 
 **DORMANT RIGHT NOW.** The weekly lane `central-maintenance-weekly-v2` is PAUSED. This skill stays dormant until an operator resumes that lane — I do not resume it, and nothing in this skill depends on it.
 
@@ -24,9 +24,11 @@ I am the read-only planner first and the executor second, and that order is not 
 ## Task types and the selection rules
 
 - **`run-once`** — applied AT MOST ONCE. Once the ledger says it is VERIFIED, it is never selected again and the change is never re-applied. Re-running a verified task is a defect, not a retry.
-- **`check-config`** — READ-ONLY. It re-verifies the current configuration every 30 days (one ledger row per monthly window) and it never applies anything.
+- **`check-config`** — READ-ONLY. It is re-verified when its last SUCCESSFUL check is 30 days or older (one ledger row per monthly window) and it never applies anything. A failed check never starts the clock again and never satisfies the gate.
 
 Both types answer the same two questions for every task: WHY was it selected, and WHY was it skipped. A skipped task states its reason; a selected task states what it is about to do.
+
+**A `daemon-env` check is unambiguous only on a single-daemon host.** On a multi-daemon host the resolver refuses to guess — it reports `daemon-env unresolvable` — and an explicit selector is REQUIRED: `--daemon-pid <pid>` on the CLI, or `pid` / `pidfile` on the catalog check (mutually exclusive). The refusal is correct: a wrong daemon's environment would be a false pass.
 
 ## Done means verified — and failed is not done
 
@@ -35,7 +37,9 @@ Both types answer the same two questions for every task: WHY was it selected, an
 
 ## The retry bound and the escalation
 
-A task gets at most **3 attempts**. After the third failed attempt the task is EXHAUSTED and escalates to a human — visibly, in the report, with the measured gap attached. It is never retried forever and it is never marked done to make the noise stop. An exhausted task is a human decision, not an automatic one.
+The 3-attempt bound applies to **`run-once` only**. A `run-once` task gets at most **3 attempts**; after the third failed attempt the task is EXHAUSTED and escalates to a human — visibly, in the report, with the measured gap attached. It is never retried forever and it is never marked done to make the noise stop. An exhausted task is a human decision, not an automatic one.
+
+**`check-config` is deliberately NOT attempt-bounded.** It is READ-ONLY, and re-verification on its cadence IS its contract — a bound would retire the very checking that is its purpose. The 30-day gate decides when it is selected; until a check genuinely passes, a failing check-config is surfaced on EVERY run (status `failed`, `last_error`, evidence), never marked done and never silenced. Its `attempts` counter is informational only.
 
 ## PLAN MODE FIRST
 
@@ -91,7 +95,7 @@ python3 scripts/maintenance/one_time_tasks.py prune \
 - skipped:
   - <task-id> — <why skipped>
 - failures:
-  - <task-id> — <failed check> — <attempts so far, of 3>
+  - <task-id> — <failed check> — <attempts so far; of 3 when run-once>
 - escalations:
   - <task-id> — <exhausted: a human has to decide>
 ```

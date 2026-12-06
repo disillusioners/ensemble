@@ -26,7 +26,8 @@ has not run yet.
 The config-check half is the mirror image: those settings must not be
 re-applied, but they must still be **re-verified** — a configuration that
 somebody else changed months later needs to be looked at again. So they
-are re-checked monthly, read-only, and never applied.
+are re-checked (when their last successful check is 30 or more days
+old), read-only, and never applied.
 
 Two rules follow from the intent and they are the whole design:
 
@@ -147,7 +148,7 @@ A ledger row carries:
 | `window_key` | the cadence window: `once` for a `run-once` task, `YYYY-MM` for a `check-config` task |
 | `task_type` | `run-once` or `check-config` |
 | `status` | `pending` / `unverified` / `failed` / `done` — `done` is the ONLY status that means "verified" |
-| `attempts` | how many times the task has been tried (bounded — see §6) |
+| `attempts` | how many times the task has been tried — bounded (3) for `run-once`, informational only for `check-config` (§6) |
 | `first_attempted_at` / `last_attempted_at` | when the tries happened |
 | `completed_at` | stamped ONLY on a verified success |
 | `last_error` | the error of the last failure, when there was one |
@@ -170,6 +171,20 @@ A ledger row carries:
   proven-good history of every check-config task survives even when its
   window falls out of the retained set.
 
+**The bound is OPERATOR-ENFORCED — nothing invokes `prune`
+automatically.** The bounded shape is real in the repository
+(`prune()` in `daemon/repositories/maintenance_task_ledger/repository.py`:
+the newest 12 windows survive, run-once rows are never pruned, each
+`check-config` task's newest successful row is protected), but no code
+path calls it on its own: the engine's `run()` and `seed()` never
+prune, and the weekly maintenance lane is PAUSED by design — this
+feature must not depend on it. The operational consequence: the bound
+holds when an operator runs `one_time_tasks.py prune` (the command
+exists and is documented in §8). Until then the ledger grows one
+check-config row per task per monthly window, with run-once rows
+bounded by the catalog size. This feature does NOT claim automatic
+pruning.
+
 ## 5. Task types and the selection algorithm
 
 ### The types
@@ -178,7 +193,8 @@ A ledger row carries:
   `done` row for it, the task is selected; once the ledger carries one,
   the task is never selected again and its `apply` is never executed.
 - **`check-config`** — READ-ONLY. It carries no `apply` at all. It is
-  selected when the current window has no row for it.
+  selected when its last SUCCESSFUL check is 30 or more days old (or
+  when it has never succeeded) — see the algorithm below.
 
 ### The algorithm
 
@@ -188,22 +204,44 @@ For every task in the catalog:
 2. **`run-once`** — if a `done` row exists, the task is SKIPPED
    ("already verified — never re-applied"); otherwise the task is
    SELECTED;
-3. **`check-config`** — if a row exists for the CURRENT window, the task
-   is SKIPPED ("this window is already checked"); otherwise the task is
-   SELECTED;
+3. **`check-config`** — the gate is the LAST SUCCESSFUL CHECK, not the
+   newest row. The engine reads `latest_success(task_id)` — the
+   `status='done'` row with the greatest `completed_at` — and:
+   - no successful check yet → SELECTED (`never-checked`);
+   - age = now − that success's `completed_at` < 30 days → SKIPPED
+     (`checked-recently`, the age in the detail);
+   - age ≥ 30 days → SELECTED (`check-due`); the selected task's window
+     key is the current month (`YYYY-MM`, UTC).
+   Three consequences, stated plainly:
+   (a) **age is measured from the last SUCCESSFUL check** — a row that
+       is not `done` does not start the clock;
+   (b) **a row for the current window does NOT by itself skip the
+       task** — a `failed` or `unverified` row for this month leaves
+       the task due, because it is not a success;
+   (c) **a FAILED check never counts as a successful check**, so a
+       broken config can never silence itself: the task stays selected
+       on every run until a check genuinely passes.
 4. for a selected task, the engine runs its checks, then — for a
    `run-once` task only — applies its `apply` block once, then records
    the outcome.
 
-### The 30-day monthly gate
+### The 30-day gate, as implemented
 
-A `check-config` task is re-verified **every 30 days**. The window key
-is the gate: a `check-config` task's window key is its month (`YYYY-MM`),
-and a task whose newest window is the current one is done for that
-window; a task whose newest window is older than 30 days is due again.
-(A `run-once` task's window key is the constant `once`.) The window key
-is what makes the bound reproducible — "checked at least once in the last
-30 days" is a question about the ledger, not about a remembered run.
+A `check-config` task is re-verified when its last SUCCESSFUL check is
+at least 30 days old (`CHECK_INTERVAL_DAYS = 30` in
+`daemon/services/maintenance_task_engine.py`). The gate is the ledger's
+newest `status='done'` row (`latest_success`), compared against the run
+instant: no success yet selects the task (`never-checked`); an age
+under 30 days skips it (`checked-recently`); an age of 30 days or more
+selects it again (`check-due`), and the selected attempt is recorded
+under the current `YYYY-MM` window.
+
+The window key is the BOOKKEEPING UNIT — one row per task per month,
+the unit the retention bound keeps (§4) — not the skip condition.
+"Checked within the last 30 days" is a question about the newest `done`
+row's age, not about whether a row exists for the current month: a
+`failed` or `unverified` row, including one written this month, is not
+a success and never satisfies the gate.
 
 ### Why selected / why skipped — every task, every time
 
@@ -226,13 +264,23 @@ readable without cross-referencing the ledger by hand:
   later because the ledger happened to contain a row for it.
 - A failed check does not "count" as one successful check in any window:
   the window is only satisfied by a verified run.
-- **The retry bound is 3 attempts.** A task gets at most three tries.
-- **After the third failed attempt the task is EXHAUSTED and escalates to
-  a human** — visibly, in the run report, with the measured gap attached.
-  An exhausted task is:
+- **The retry bound applies to `run-once` ONLY.** A `run-once` task
+  gets at most **3 attempts** (`MAX_RUN_ONCE_ATTEMPTS = 3`; the
+  `retry-exhausted` branch in the engine's `plan()`). **After the third
+  failed attempt the task is EXHAUSTED and escalates to a human** —
+  visibly, in the run report, with the measured gap attached. An
+  exhausted task is:
   - never retried forever (the bound is a bound);
   - never marked done to make the noise stop;
   - a HUMAN DECISION, not an automatic one.
+- **`check-config` is deliberately NOT attempt-bounded.** It is
+  READ-ONLY, and re-verification on its cadence IS its contract — a
+  3-attempt bound would retire the very checking that is its purpose.
+  The 30-day gate (§5) governs when it is selected; until a check
+  genuinely passes, a failing check-config is surfaced on EVERY run —
+  status `failed`, `last_error`, and the evidence — and it is never
+  marked done and never silenced. Its `attempts` counter is
+  informational only.
 
 ## 7. Evidence
 
@@ -324,6 +372,28 @@ or the repository. The three-link chain is therefore **not reproducible
 here**: the proof may have run on another host, in a transient shell, or
 the state may have been lost.
 
+### daemon-env is unambiguous only on a SINGLE-daemon host
+
+The `env_var` check's `daemon-env` source reads a daemon's live
+environment. Its resolution is only unambiguous when exactly one
+`ensemble-prod` process exists on the host. When it cannot be
+unambiguous, the resolver **REFUSES to guess** — the check reports
+`daemon-env unresolvable` (with the candidate list) and FAILS rather
+than reading some daemon's environment at random. That refusal is the
+correct outcome: the environment of the WRONG daemon would turn a
+broken config into a false pass.
+
+On a multi-daemon host — this one carries the main daemon AND the demo
+daemon — an explicit selector is therefore REQUIRED:
+
+- **`--daemon-pid <pid>`** on the CLI command, or
+- **`pid`** / **`pidfile`** on the catalog check (the two are mutually
+  exclusive).
+
+Without an explicit selector on such a host, the check does not
+silently pick a process: it refuses. Fix the selector, not the
+refusal.
+
 ### The rule: the seed is EVIDENCE-GATED
 
 `seed` registers a task as `done` **only if the chain verifies at seed
@@ -354,9 +424,10 @@ This is the general rule, not a special case for entry #1:
 **The skill is a shipped artifact, not a description.** A skill that is
 not delivered is not a rule — it is a document. The shipped body teaches:
 the catalog vs the ledger; the selection rules (run-once at most once and
-never re-applied once verified; check-config re-verified every 30 days,
-read-only); done == verified and failed != done; the 3-attempt retry
-bound and the escalation to a human; PLAN MODE FIRST; the exact CLI
+never re-applied once verified; check-config re-verified when its last
+successful check is 30+ days old, read-only); done == verified and failed != done; the 3-attempt retry
+bound — run-once only; check-config is never attempt-bounded — and the
+escalation to a human; PLAN MODE FIRST; the exact CLI
 commands; and that the weekly lane is currently PAUSED, so the skill
 stays dormant until an operator resumes it.
 
@@ -399,4 +470,29 @@ PASS. A sibling module file that EXISTS but whose IMPORT fails is a
 - **It does not re-apply a verified change.** A `run-once` task whose
   ledger row says `done` is never selected again.
 - **It does not mark a failed task as done.** Failure is a recorded
-  state, bounded at three attempts, and then it is a human's problem.
+  state — bounded at three attempts for `run-once` (then it is a
+  human's problem), never silenced for `check-config`.
+- **It does not prune automatically.** The retention bound (§4) is
+  enforced only when an operator runs `one_time_tasks.py prune`; no
+  code path — not `run`, not `seed`, not the paused weekly lane —
+  invokes it on its own.
+
+### Known breadth: the mutating commands create tables BROADLY
+
+The three MUTATING commands — `seed`, `run`, `prune` — open the ledger
+repository with `create_tables=True`, and the repository factory
+(`daemon/repositories/factory.py`) responds by running
+`SQLModel.metadata.create_all(engine)` — which creates EVERY table in
+the SQLModel metadata, not just the ledger. This is a disclosed,
+bounded behaviour:
+
+- on a live, already-migrated database it is a NO-OP — every table
+  exists and creation is check-first, so nothing is altered;
+- on a brand-new database it is BROAD — the first mutating command
+  materialises the whole schema, not one table.
+
+The READ-ONLY commands (`plan`, `check`, `catalog`) avoid this
+entirely: they open with `create_tables=False`, never issue DDL, and —
+when the ledger table is absent — answer from a null ledger that
+refuses every write. A read-only command cannot create anything,
+including an empty SQLite file.
