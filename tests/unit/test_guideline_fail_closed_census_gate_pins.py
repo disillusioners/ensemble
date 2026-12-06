@@ -57,14 +57,19 @@ than comments.  Two layers:
   malformed pin line) and carries the in-memory mutation legs MS1..MS4.
   These run in EVERY tree, including one where the guideline is absent.
 * **Real register** — the guideline's own register must parse cleanly,
-  hold at least :data:`MIN_PINS` pins, and resolve GREEN against the
-  tree; the mutation legs M1..M4 perturb ONE pin of an IN-MEMORY copy
-  of the real register and prove the checker REDs:
+  hold EXACTLY :data:`EXPECTED_PIN_COUNT` pins (and at least the
+  :data:`MIN_PINS` floor), and resolve GREEN against the tree; the
+  mutation legs M1..M5 perturb an IN-MEMORY copy of the real register
+  and prove the checker REDs:
 
   * M1 — a line pin's line number shifted beyond EOF (brief leg a)
   * M2 — a line pin's anchor altered so it no longer matches (leg b)
   * M3 — a pin's path renamed to a non-existent file (leg c)
   * M4 — the UNPERTURBED register (non-vacuity control)
+  * M5 — deleting ANY SINGLE pin, one at a time across EVERY pin of
+    the register, breaks the exact-count control (reviewer item E:
+    no shipped pin is dead weight; the loop also proves the ADD
+    direction of the same control)
 
 No repo bytes are touched by any mutation leg: defects are planted into
 in-memory copies of the pin list only.
@@ -86,11 +91,20 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GUIDELINE_REL = "docs/guidelines/guideline-fail-closed-census-gate.md"
 GUIDELINE_PATH = REPO_ROOT / "docs" / "guidelines" / "guideline-fail-closed-census-gate.md"
 
-#: A register that parses to fewer real pins than this is a register
-#: that silently rotted — fail, never pass.  The shipped guideline
-#: carries 59 pins; the floor exists so an empty/truncated register
-#: cannot pass vacuously.
-MIN_PINS = 30
+#: The register's EXACT shipped pin count at the r2 revision of the
+#: guideline: 55 line pins + 6 existence pins + 2 token/pack-name pins.
+#: Asserted with ``==`` (not ``>=``): DELETING any pin REDs the suite,
+#: and ADDING any pin REDs it too.  If the count ever legitimately
+#: changes, this constant changes WITH the register — never silently
+#: loosened.
+EXPECTED_PIN_COUNT = 63
+
+#: The non-vacuity floor: a register that parses to fewer real pins
+#: than this is a register that silently rotted — fail, never pass.
+#: Held at the same value as :data:`EXPECTED_PIN_COUNT` so a truncated
+#: register trips BOTH the floor and the exact-count control (an empty
+#: or 1-pin register can never pass vacuously).
+MIN_PINS = 63
 
 _BEGIN = "<!-- pin-register: begin -->"
 _END = "<!-- pin-register: end -->"
@@ -579,6 +593,21 @@ class TestGuidelinePinRegister:
             "never pass vacuously"
         )
 
+    def test_register_holds_exactly_the_expected_pin_count(self):
+        # The floor alone cannot see a deletion above it: at a 30-pin
+        # floor, 29 of 59 shipped pins could be deleted and the suite
+        # stays GREEN (reviewer item E).  The EXACT-count control closes
+        # that hole — DELETING any pin REDs and ADDING any pin REDs.
+        pins = _load_register()
+        assert len(pins) == EXPECTED_PIN_COUNT, (
+            f"{GUIDELINE_REL} ships {len(pins)} pins; the register's "
+            f"shipped count is EXACTLY {EXPECTED_PIN_COUNT}.  A deleted pin "
+            "rots the fence silently; an added pin is an unpinned claim. "
+            "If the count legitimately changed, change EXPECTED_PIN_COUNT "
+            "WITH the register in the same change — never loosen it "
+            "silently."
+        )
+
     def test_every_register_pin_resolves_against_the_tree(self):
         pins = _load_register()
         problems = resolve_pins(pins)
@@ -640,4 +669,51 @@ class TestRegisterMutationLegs:
         problems = resolve_pins(pins)
         assert problems == [], "the UNPERTURBED register must resolve GREEN:\n" + "\n".join(
             problems
+        )
+
+    def test_M5_deleting_any_single_pin_reds_the_exact_count_control(self):
+        """Reviewer item E, delete-any-pin leg: EVERY shipped pin is
+        load-bearing.
+
+        Remove each pin of the register IN MEMORY, one at a time, and
+        prove the exact-count control reports the register broken —
+        no pin in the register may be deletable without the suite going
+        RED.  ``proven_red`` is the ledger of which pin each iteration
+        proved RED; the closing assertion pins the ledger to the FULL
+        register, so a register that grew without this leg covering the
+        newcomer fails here.  The ADD direction of the same control is
+        proven once at the end.  No repo bytes are touched: every
+        deletion is an in-memory copy.
+        """
+        pins = _load_register()
+        assert len(pins) > 1, "a 1-pin register has nothing to loop over"
+        proven_red: list[str] = []
+        for index, dropped in enumerate(pins):
+            remaining = [p for p in pins if p != dropped]
+            breaks_exact = len(remaining) != EXPECTED_PIN_COUNT
+            breaks_floor = len(remaining) < MIN_PINS
+            assert breaks_exact, (
+                f"DELETING register pin #{index + 1} {dropped.label()!r} left "
+                "the EXACT-count control GREEN — that pin is dead weight "
+                "and the register can lose it silently"
+            )
+            assert breaks_floor, (
+                f"DELETING register pin #{index + 1} {dropped.label()!r} left "
+                f"the floor control GREEN (floor {MIN_PINS}) — floor and "
+                "exact-count constants have drifted apart"
+            )
+            proven_red.append(dropped.label())
+        assert len(proven_red) == len(pins), (
+            f"the delete-any-pin leg proved only {len(proven_red)} of "
+            f"{len(pins)} register pins RED:\n" + "\n".join(proven_red)
+        )
+        # ADD direction of the exact-count control (reviewer item E):
+        # appending ONE synthetic pin must break the same predicate —
+        # the control counts, it does not merely floor.
+        appended = list(pins) + [
+            replace(pins[0], path=pins[0].path + ".in-memory-appended-only")
+        ]
+        assert len(appended) != EXPECTED_PIN_COUNT, (
+            "appending a pin did NOT break the exact-count control "
+            f"(register {len(pins)} pins, appended {len(appended)})"
         )
