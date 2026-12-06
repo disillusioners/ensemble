@@ -60,12 +60,18 @@ def test_env_var_process_env_present_absent():
 
 
 def test_env_var_daemon_env_explicit_pid():
-    # spawn a fake process environ? Instead, read self environ via pid of current process is not daemon. 
-    # Use explicit pid = current process and treat as daemon? The resolver with explicit pid reads /proc/pid/environ regardless.
-    pid = os.getpid()
-    r = V.run_check({"kind": "env_var", "name": "PATH", "source": "daemon-env", "expected_present": True}, now_iso="x", daemon_pid=pid)
-    assert r.ok is True
-    assert "proc-environ" in r.source or "pid=" in r.source
+    # Treat the current process as a daemon via the argv helper, so the
+    # explicit pid path exercises a successful /proc read.
+    orig = V._is_daemon_argv
+    V._is_daemon_argv = lambda c: True
+    try:
+        pid = os.getpid()
+        r = V.run_check({"kind": "env_var", "name": "PATH", "source": "daemon-env", "expected_present": True}, now_iso="x", daemon_pid=pid)
+        assert r.ok is True
+        assert "proc-environ" in r.source or "pid=" in r.source
+        assert "(explicit)" in r.source
+    finally:
+        V._is_daemon_argv = orig
 
 
 def test_env_var_daemon_env_no_daemon():
@@ -74,7 +80,7 @@ def test_env_var_daemon_env_no_daemon():
     r = V.run_check({"kind": "env_var", "name": "FOO", "source": "daemon-env", "expected_present": True}, now_iso="x")
     # In test environment, no ensemble-prod process and this process isn't daemon binary => unresolvable.
     assert r.ok is False
-    assert r.error == "daemon-env-unresolvable"
+    assert "unresolvable" in (r.error or "")
 
 
 def test_json_key_write_create_preserve_idempotent():

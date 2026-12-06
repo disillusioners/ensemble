@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,19 +153,118 @@ def _coerce_equal(catalog_value: Any, observed: Any) -> bool:
     return observed == catalog_value
 
 
-def _resolve_daemon_pid(explicit: int | None) -> tuple[int | None, str]:
-    """Resolve the daemon pid per the pinned 4-step rule.
+def _is_daemon_argv(cmdline: bytes) -> bool:
+    """Pure helper: does this NUL-separated cmdline belong to a daemon?
 
-    Returns ``(pid_or_None, mode)`` where mode is one of:
-        ``explicit``  - caller supplied a pid
-        ``scanned``   - exactly one ensemble-prod process found
-        ``self``      - this process IS the daemon binary
-        ``unresolvable`` - no pid could be determined
+    Split the cmdline on NUL, take argv[0], and return True iff its
+    BASENAME is exactly ``ensemble-prod``.  A bare substring test over
+    the whole cmdline is NEVER used.
     """
-    if explicit is not None:
-        return explicit, "explicit"
+    if not isinstance(cmdline, (bytes, bytearray)):
+        return False
+    parts = [p for p in bytes(cmdline).split(b"\x00")]
+    while parts and parts[-1] == b"":
+        parts.pop()
+    if not parts or not parts[0]:
+        return False
+    argv0 = parts[0]
+    try:
+        argv0_str = argv0.decode("utf-8", "surrogateescape")
+    except (UnicodeDecodeError, AttributeError):
+        argv0_str = argv0.decode("latin-1")
+    return os.path.basename(argv0_str) == "ensemble-prod"
+
+
+def _derive_install_root() -> str | None:
+    """Derive the running install root from ``sys.executable``."""
+    try:
+        exe = os.path.realpath(sys.executable)
+    except (OSError, RuntimeError):
+        return None
+    match = re.search(r"^(.*?)/(?:releases/[^/]+|current)(?:/|$)", exe)
+    if not match:
+        return None
+    root = match.group(1)
+    return root if root else None
+
+
+def _resolve_daemon_pid(
+    explicit: int | None = None,
+    *,
+    pidfile: str | None = None,
+    install_root: str | None = None,
+) -> tuple[int | None, str, str]:
+    """Resolve the daemon pid per the pinned selector precedence.
+
+    Returns ``(pid_or_None, mode, detail)`` where mode is one of
+    ``explicit`` / ``pidfile`` / ``scanned`` / ``self`` /
+    ``unresolvable``.
+    """
+    if install_root is None:
+        install_root = _derive_install_root()
+
     self_pid = os.getpid()
-    candidates: list[int] = []
+
+    def _read_cmdline(pid: int):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                return fh.read()
+        except OSError:
+            return None
+
+    def _argv0_of(cmd):
+        if not cmd:
+            return None
+        parts = [p for p in cmd.split(b"\x00")]
+        while parts and parts[-1] == b"":
+            parts.pop()
+        if not parts or not parts[0]:
+            return None
+        try:
+            return parts[0].decode("utf-8", "surrogateescape")
+        except (UnicodeDecodeError, AttributeError):
+            return parts[0].decode("latin-1")
+
+    # 1. Explicit pid.
+    if explicit is not None:
+        try:
+            pid = int(explicit)
+        except (TypeError, ValueError):
+            return None, "unresolvable", "daemon-env unresolvable: explicit pid %r is not an int" % (explicit,)
+        cmd = _read_cmdline(pid)
+        argv0 = _argv0_of(cmd)
+        if cmd is None or argv0 is None or not _is_daemon_argv(cmd):
+            shown = argv0 if argv0 is not None else "<unreadable>"
+            return (
+                None,
+                "unresolvable",
+                "daemon-env unresolvable: pid=%d argv0=%s — not an ensemble-prod daemon" % (pid, shown),
+            )
+        return pid, "explicit", "explicit pid=%d argv0=%s" % (pid, argv0)
+
+    # 2. pidfile.
+    if pidfile is not None:
+        expanded = _expand_path(pidfile) if isinstance(pidfile, str) else pidfile
+        pid = None
+        try:
+            with open(expanded, "r", encoding="utf-8") as fh:
+                raw = fh.read().strip()
+            pid = int(raw)
+        except (OSError, ValueError, TypeError):
+            return None, "unresolvable", "daemon-env unresolvable: pidfile unreadable or invalid: %s" % (expanded,)
+        cmd = _read_cmdline(pid)
+        argv0 = _argv0_of(cmd)
+        if cmd is None or argv0 is None or not _is_daemon_argv(cmd):
+            shown = argv0 if argv0 is not None else "<unreadable>"
+            return (
+                None,
+                "unresolvable",
+                "daemon-env unresolvable: pid=%d argv0=%s — not an ensemble-prod daemon" % (pid, shown),
+            )
+        return pid, "pidfile", "pidfile=%s pid=%d argv0=%s" % (expanded, pid, argv0)
+
+    # 3. Scan /proc.
+    candidates = []
     try:
         entries = os.listdir("/proc")
     except OSError:
@@ -175,24 +275,37 @@ def _resolve_daemon_pid(explicit: int | None) -> tuple[int | None, str]:
         pid = int(entry)
         if pid == self_pid:
             continue
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as fh:
-                cmd = fh.read()
-        except OSError:
+        cmd = _read_cmdline(pid)
+        if cmd is None or not _is_daemon_argv(cmd):
             continue
-        if b"ensemble-prod" in cmd:
-            candidates.append(pid)
+        argv0 = _argv0_of(cmd)
+        if argv0 is None:
+            continue
+        if install_root is not None:
+            resolved = os.path.realpath(argv0)
+            if not (resolved == install_root or resolved.startswith(install_root + os.sep)):
+                continue
+        candidates.append((pid, argv0))
+
     if len(candidates) == 1:
-        return candidates[0], "scanned"
-    # Step 3: is THIS process the daemon binary?
-    try:
-        with open(f"/proc/{self_pid}/cmdline", "rb") as fh:
-            self_cmd = fh.read()
-    except OSError:
-        self_cmd = b""
-    if b"ensemble-prod" in self_cmd:
-        return None, "self"
-    return None, "unresolvable"
+        pid, argv0 = candidates[0]
+        return pid, "scanned", "scanned: 1 candidate pid=%d argv0=%s" % (pid, argv0)
+    if len(candidates) > 1:
+        detail = "daemon-env unresolvable: %d candidates [%s] — pass --daemon-pid or set 'pid'/'pidfile' on the catalog check" % (
+            len(candidates),
+            "; ".join("pid=%d argv0=%s" % (pid, argv0) for pid, argv0 in candidates),
+        )
+        return None, "unresolvable", detail
+    # Zero candidates: is THIS process the daemon binary?
+    cmd = _read_cmdline(self_pid)
+    if cmd is not None and _is_daemon_argv(cmd):
+        argv0 = _argv0_of(cmd)
+        return None, "self", "self pid=%d argv0=%s" % (self_pid, argv0)
+    return (
+        None,
+        "unresolvable",
+        "daemon-env unresolvable: 0 candidates — pass --daemon-pid or set 'pid'/'pidfile' on the catalog check",
+    )
 
 
 def _read_proc_environ(pid: int) -> dict[str, str] | None:
@@ -378,18 +491,33 @@ def run_check(check: dict, *, now_iso: str = "", daemon_pid: int | None = None) 
             env = dict(os.environ)
             source_desc = "process-env"
         elif source_kind == "daemon-env":
-            pid, mode = _resolve_daemon_pid(daemon_pid)
+            effective_explicit = daemon_pid
+            effective_pidfile = None
+            if effective_explicit is None:
+                cpid = check.get("pid")
+                if isinstance(cpid, int) and not isinstance(cpid, bool) and cpid > 0:
+                    effective_explicit = cpid
+                elif isinstance(check.get("pidfile"), str):
+                    effective_pidfile = check.get("pidfile")
+            pid, mode, detail = _resolve_daemon_pid(
+                effective_explicit, pidfile=effective_pidfile
+            )
             if mode == "self":
                 env = dict(os.environ)
-                source_desc = "self-process"
+                source_desc = "self-process (self)"
             elif mode == "unresolvable":
-                resolve_error = "daemon-env-unresolvable"
+                if "candidates [" in detail:
+                    resolve_error = detail
+                else:
+                    resolve_error = "daemon-env-unresolvable"
             else:
                 env = _read_proc_environ(pid) if pid is not None else None
                 if env is None:
                     resolve_error = "daemon-env-unresolvable"
                 else:
-                    source_desc = f"proc-environ pid={pid}"
+                    selector = mode if mode in ("explicit", "pidfile", "scanned") else mode
+                    # mode is explicit/pidfile/scanned here
+                    source_desc = f"proc-environ pid={pid} ({selector})"
         elif source_kind == "env-file":
             path_raw = check.get("path")
             expanded = _expand_path(path_raw) if isinstance(path_raw, str) else str(path_raw)

@@ -688,9 +688,19 @@ class _StubEngineModule:
             )
         return decisions
 
-    def seed(self, tasks, repo, *, now_iso: str) -> list:
+    def seed(self, tasks, repo, *, now_iso: str, daemon_pid=None) -> list:
         self.repo = repo
+        self.daemon_pid = daemon_pid
         return []
+
+    def run(self, tasks, repo, *, now_iso: str, dry_run: bool = False, daemon_pid=None) -> list:
+        self.repo = repo
+        self.daemon_pid = daemon_pid
+        return []
+
+    def check_task(self, task, *, now_iso: str = "", repo=None, daemon_pid=None, **kwargs):
+        self.daemon_pid = daemon_pid
+        return SimpleNamespace(task_id=task.get("id"), status="done", reason="verified", detail="")
 
 
 def _stub_siblings(cli, monkeypatch) -> tuple[_StubEngineModule, _StubFactoryModule]:

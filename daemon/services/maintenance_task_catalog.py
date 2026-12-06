@@ -112,6 +112,8 @@ _ENV_VAR_CHECK_FIELDS = (
     "source",
     "unit",
     "path",
+    "pid",
+    "pidfile",
     "expected",
     "expected_present",
 )
@@ -435,6 +437,23 @@ def _collect_env_var_issues(
             f"{where}.expected: must be a str or null for env_var, "
             f"got {_type_name(check['expected'])}"
         )
+    # pid / pidfile optional selectors (mutually exclusive).
+    pid = check.get("pid")
+    pidfile = check.get("pidfile")
+    if pid is not None:
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            issues.append(
+                f"{where}.pid: must be a positive int, got {pid!r}"
+            )
+    if pidfile is not None:
+        if not isinstance(pidfile, str) or not pidfile.strip():
+            issues.append(
+                f"{where}.pidfile: must be a non-empty str, got {pidfile!r}"
+            )
+    if pid is not None and pidfile is not None:
+        issues.append(
+            f"{where}.pid and {where}.pidfile are mutually exclusive"
+        )
     issues.extend(_expected_present_issues(where, check))
     return issues
 
@@ -553,6 +572,7 @@ def _lint_check(task_index: int, check_index: int, check: object) -> list[str]:
         _value_hit(issues, f"{where}.source", check.get("source"))
         _name_and_value_hit(issues, f"{where}.unit", check.get("unit"))
         _name_and_value_hit(issues, f"{where}.path", check.get("path"))
+        _name_and_value_hit(issues, f"{where}.pidfile", check.get("pidfile"))
         _value_hit(issues, f"{where}.expected", check.get("expected"))
     return issues
 
