@@ -773,11 +773,29 @@ class TestShapeBTraps:
         assert _get_instance_row(engine, "trap-young").status == "running"
 
     @pytest.mark.asyncio
-    async def test_failed_only_shape_is_out_of_scope(self, srs_harness):
-        """A shape whose only work artifacts are FAILED is OUT OF
-        SCOPE: driving the completion chain there would stamp
-        ``completed`` over a turn that did not succeed. No positive
-        completion evidence ⇒ not a candidate."""
+    async def test_failed_only_shape_is_reaped_as_error_never_completed(
+        self, srs_harness
+    ):
+        """A shape whose only work artifacts are FAILED is REAPED — and
+        never stamped ``completed``.
+
+        ORIGINAL RATIONALE (preserved verbatim, and still load-bearing):
+        "driving the completion chain there would stamp ``completed``
+        over a turn that did not succeed."
+
+        The original pin also scoped the class OUT of the sweep
+        ("No positive completion evidence ⇒ not a candidate"). That
+        scope half is DELIBERATELY REVOKED: an instance whose last turn
+        died must not sit at ``running`` forever (it leaks state and
+        misleads every reader of ``subtree_status``). What survives from
+        the original pin is the part that mattered — the disposition:
+        the completion chain is NOT driven for a failed turn, so the row
+        is stamped ``error`` with the STRANDED reason and NEVER
+        ``completed``.
+
+        The positive expectations for this shape also live in
+        ``tests/unit/services/test_boot_sweep_reclaim_stranded.py``.
+        """
         engine = srs_harness.engine
         _insert_instance(
             engine, "trap-failed-only",
@@ -793,8 +811,20 @@ class TestShapeBTraps:
         )
         sweep = _make_sweep(srs_harness)
         result = await sweep.sweep_once()
-        assert result.candidates == 0, result
-        assert _get_instance_row(engine, "trap-failed-only").status == "running"
+        # SELECTED (the death-proof disjunct) and REAPED — as ``error``.
+        assert result.candidates >= 1, result
+        assert result.healed == 1, result
+        row = _get_instance_row(engine, "trap-failed-only")
+        assert row.status == InstanceStatus.ERROR.value, (
+            "a failed turn must never be stamped completed"
+        )
+        assert row.status != InstanceStatus.COMPLETED.value
+        # The typed reason is the STRANDED one, distinct from the
+        # completion-gap reason.
+        assert (
+            srs.DEATH_PROOF_TERMINAL_REASON_VALUE
+            != srs.TERMINAL_REASON_VALUE
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────────────

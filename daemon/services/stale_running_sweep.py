@@ -261,6 +261,13 @@ TERMINAL_REASON_METADATA_KEY = "terminal_transition_reason"
 #: The typed reason this lane stamps when it drives a row to terminal.
 TERMINAL_REASON_VALUE = "finalize_gap_steady_state"
 
+#: Typed reason for the STRANDED / death-proof disposition: the
+#: instance's LATEST task row is terminal FAILED or CANCELLED, so the
+#: turn did NOT succeed. DISTINCT from ``TERMINAL_REASON_VALUE``
+#: (``finalize_gap_steady_state``), which records a COMPLETION-gap
+#: heal. A failed turn must never carry a completion reason.
+DEATH_PROOF_TERMINAL_REASON_VALUE = "stranded_failed_turn"
+
 
 
 def _env_int(name: str, default: int) -> int:
@@ -337,6 +344,7 @@ def _candidate_selection_statement() -> TextClause:
         SELECT
             instance_id,
             task_completed_at,
+            task_failed_at,
             message_completed_at,
             parent_id,
             agent_id,
@@ -350,6 +358,12 @@ def _candidate_selection_statement() -> TextClause:
                    AND t2.completed_at IS NOT NULL
                  ORDER BY t2.completed_at DESC, t2.id DESC LIMIT 1
                 ) AS task_completed_at,
+                (SELECT t_fail.completed_at FROM task t_fail
+                 WHERE t_fail.instance_id = i.instance_id
+                   AND t_fail.status IN ('failed', 'cancelled')
+                   AND t_fail.completed_at IS NOT NULL
+                 ORDER BY t_fail.completed_at DESC, t_fail.id DESC LIMIT 1
+                ) AS task_failed_at,
                 (SELECT m2.completed_at FROM message_queue m2
                  WHERE m2.instance_id = i.instance_id
                    AND m2.status = 'completed'
@@ -402,6 +416,24 @@ def _candidate_selection_statement() -> TextClause:
                         ORDER BY t4.created_at DESC, t4.id DESC LIMIT 1
                     ) = 'completed'
                   )
+                  OR
+                  -- DEATH-PROOF disjunct (fix/boot-sweep-reclaim-stranded):
+                  -- the instance's LATEST task row is terminal FAILED or
+                  -- CANCELLED (the turn died: boot-wipe signature — task
+                  -- survived as failed, its message row was destroyed, the
+                  -- turn died with "Message <id> not found in message_queue",
+                  -- the instance was never flipped off 'running'). Applies to
+                  -- roots AND non-roots: the completed-latest ROOT-RESTING
+                  -- state is NOT matched here (this disjunct keys on
+                  -- 'failed'/'cancelled' only), so completed roots remain
+                  -- under the pre-existing disjuncts, untouched (V1).
+                  (
+                    (
+                        SELECT t5.status FROM task t5
+                        WHERE t5.instance_id = i.instance_id
+                        ORDER BY t5.created_at DESC, t5.id DESC LIMIT 1
+                    ) IN ('failed', 'cancelled')
+                  )
               )
         ) AS stale_candidates
         ORDER BY
@@ -434,11 +466,30 @@ def _candidate_selection_statement() -> TextClause:
             -- docstring) — PG rejects the same expression when it
             -- references the bare SELECT-list aliases.
             CASE
-                WHEN task_completed_at IS NULL THEN message_completed_at
-                WHEN message_completed_at IS NULL THEN task_completed_at
-                WHEN task_completed_at >= message_completed_at
+                WHEN task_completed_at IS NULL AND message_completed_at IS NULL
+                    THEN task_failed_at
+                WHEN task_completed_at IS NULL AND task_failed_at IS NULL
+                    THEN message_completed_at
+                WHEN message_completed_at IS NULL AND task_failed_at IS NULL
                     THEN task_completed_at
-                ELSE message_completed_at
+                WHEN task_completed_at IS NULL THEN
+                    CASE WHEN message_completed_at >= task_failed_at
+                         THEN message_completed_at ELSE task_failed_at END
+                WHEN message_completed_at IS NULL THEN
+                    CASE WHEN task_completed_at >= task_failed_at
+                         THEN task_completed_at ELSE task_failed_at END
+                WHEN task_failed_at IS NULL THEN
+                    CASE WHEN task_completed_at >= message_completed_at
+                         THEN task_completed_at ELSE message_completed_at END
+                ELSE
+                    CASE
+                        WHEN task_completed_at >= message_completed_at
+                             AND task_completed_at >= task_failed_at
+                            THEN task_completed_at
+                        WHEN message_completed_at >= task_failed_at
+                            THEN message_completed_at
+                        ELSE task_failed_at
+                    END
             END ASC
         LIMIT :cap
         """
@@ -452,6 +503,7 @@ class SweepResult:
     candidates: int = 0
     #: driven through the production chain and now terminal.
     healed: int = 0
+    stranded_error: int = 0
     #: the chain downgraded to ``waiting_children`` — a LEGITIMATE miss
     #: (bus-owned from then on; D14/D21).
     gate_downgraded: int = 0
@@ -1328,6 +1380,7 @@ class StaleRunningSweepService:
         stamps = [
             candidate.get("task_completed_at"),
             candidate.get("message_completed_at"),
+            candidate.get("task_failed_at"),
         ]
         ages = [
             self._age_seconds(stamp, now_naive)
@@ -1372,6 +1425,25 @@ class StaleRunningSweepService:
             return
 
         # ── Drive the PRODUCTION completion chain ─────────────────────
+        # ── The disposition fork ──────────────────────────
+        # A candidate with NO completion evidence at all can only have
+        # been selected by the DEATH-PROOF disjunct (the LATEST task row
+        # is terminal FAILED/CANCELLED). Its turn did NOT succeed, so
+        # the completion chain must NOT be driven: driving it stamps
+        # ``completed`` over a turn that did not succeed and emits a
+        # completion report for work that failed. Stamp a TRUTHFUL
+        # terminal status instead.
+        #
+        # Candidates that DO carry completion evidence (a completed task
+        # or a completed message) keep the pre-existing drive path
+        # untouched — the fork is exclusive to the death-proof class.
+        if (
+            candidate.get("task_completed_at") is None
+            and candidate.get("message_completed_at") is None
+        ):
+            await self._stamp_stranded_failure(instance_id, result)
+            return
+
         await self._drive(instance_id, candidate, result)
 
     @staticmethod
@@ -1437,6 +1509,67 @@ class StaleRunningSweepService:
                 str(instance_id)[:8], type(exc).__name__, exc,
             )
             return False
+
+    async def _stamp_stranded_failure(
+        self, instance_id: str, result: SweepResult
+    ) -> None:
+        """Stamp a TRUTHFUL terminal status on a stranded instance.
+
+        The instance's LATEST task row is terminal FAILED or CANCELLED:
+        the turn did not succeed, so the row must not say ``completed``.
+        The production completion chain is deliberately NOT driven here —
+        it would stamp ``completed`` over a failed turn and emit a
+        completion report for work that failed.
+
+        The write is a guarded CAS (``transition_status_if`` with
+        ``allowed_from=("running",)``): a concurrent terminal writer
+        (error / pause / terminate) is never clobbered, and a second
+        sweep tick is a no-op (idempotent).
+        """
+        repo = getattr(self._manager, "_instance_repository", None)
+        if repo is None:
+            result.drive_no_effect += 1
+            logger.warning(
+                "[STALE_RUNNING_SWEEP_STRANDED_ERROR] instance=%s "
+                "detail=instance repository unwired — not stamped",
+                str(instance_id)[:8],
+            )
+            return
+        try:
+            updated = await asyncio.to_thread(
+                repo.transition_status_if,
+                instance_id,
+                "error",
+                ("running",),
+            )
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            result.drive_no_effect += 1
+            logger.error(
+                "[STALE_RUNNING_SWEEP_STRANDED_ERROR] instance=%s "
+                "detail=transition raised %s: %s",
+                str(instance_id)[:8], type(exc).__name__, exc,
+            )
+            return
+        if updated is None:
+            # A concurrent writer already moved the row off ``running``
+            # (or the row is gone) — not this lane's to stamp.
+            result.drive_no_effect += 1
+            logger.info(
+                "[STALE_RUNNING_SWEEP] instance=%s class=stranded-error "
+                "detail=posture changed concurrently — not stamped",
+                str(instance_id)[:8],
+            )
+            return
+        await self._persist_terminal_reason(
+            instance_id, DEATH_PROOF_TERMINAL_REASON_VALUE,
+        )
+        result.stranded_error += 1
+        result.healed += 1
+        logger.warning(
+            "stale_running_sweep|stranded-error: instance=%s "
+            "transitioned=error reason=%s",
+            str(instance_id)[:8], DEATH_PROOF_TERMINAL_REASON_VALUE,
+        )
 
     async def _drive(
         self,
@@ -1601,6 +1734,7 @@ __all__ = [
     "NO_HOLDING_MESSAGE",
     "TERMINAL_REASON_METADATA_KEY",
     "TERMINAL_REASON_VALUE",
+    "DEATH_PROOF_TERMINAL_REASON_VALUE",
     "kill_switch_enabled",
     "is_proven_terminal_message_status",
 ]
