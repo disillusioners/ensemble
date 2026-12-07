@@ -153,6 +153,7 @@ from sqlalchemy.engine import Engine
 # :data:`_SECRET_KEY_MARKERS` below for why ``BASE``/``HEADERS`` are
 # excluded from the rewrite subset but kept in the presentation layer.
 from daemon.services.install_audit import (
+    INSTALL_AUDIT_COMMITTED_RELATIVE_PATH,
     INSTALL_AUDIT_RELATIVE_PATH,
     append_install_audit,
 )
@@ -301,13 +302,19 @@ def _audit_workdir(jsonl_path: Path) -> Path:
     path is a hard CLI error (fail loud) rather than silently writing
     somewhere else.
     """
-    rel_parts = INSTALL_AUDIT_RELATIVE_PATH.parts
     parts = jsonl_path.parts
-    if len(parts) >= len(rel_parts) and parts[-len(rel_parts):] == rel_parts:
-        return Path(*parts[: len(parts) - len(rel_parts)])
+    # I6: EITHER layout is accepted — the re-pointed one (`.ephemeral/…`)
+    # and the COMMITTED one (`.agents/…`, where the historical audit trail
+    # is tracked).  The audit trail must stay whole: a path that matches
+    # neither is a hard CLI error (fail loud).
+    for candidate in (INSTALL_AUDIT_RELATIVE_PATH, INSTALL_AUDIT_COMMITTED_RELATIVE_PATH):
+        rel_parts = candidate.parts
+        if len(parts) >= len(rel_parts) and parts[-len(rel_parts):] == rel_parts:
+            return Path(*parts[: len(parts) - len(rel_parts)])
     raise ValueError(
-        f"--jsonl-path must end with '{INSTALL_AUDIT_RELATIVE_PATH}' "
-        f"(the canonical install-audit lane); got: {jsonl_path}"
+        f"--jsonl-path must end with '{INSTALL_AUDIT_RELATIVE_PATH}' or "
+        f"'{INSTALL_AUDIT_COMMITTED_RELATIVE_PATH}' (the install-audit lane); "
+        f"got: {jsonl_path}"
     )
 
 

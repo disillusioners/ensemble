@@ -63,6 +63,15 @@ INSTALL_AUDIT_RELATIVE_PATH = Path(
     ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
 )
 
+#: The COMMITTED (pre-re-point) layout — the historical audit trail is
+#: tracked at this path (I6).  In a NON-ADOPTING checkout the re-point does
+#: not apply (nothing ignores `.ephemeral/` there), so the writer must keep
+#: using the committed path — otherwise every mint would create an
+#: unignored `.ephemeral/` tree (noise relocated, not new).
+INSTALL_AUDIT_COMMITTED_RELATIVE_PATH = Path(
+    ".agents/shared/planning/designer-agent/install-audit.jsonl"
+)
+
 #: Event vocabulary (day-1). ``kms_issue`` is reserved for the KMS side.
 EVENT_MCP_INSTALL = "mcp_install"
 EVENT_KMS_ISSUE = "kms_issue"
@@ -109,7 +118,20 @@ def resolve_install_audit_path(workdir: str | Path | None = None) -> tuple[Path,
     when the preferred location cannot be opened for append.
     """
     base = Path(workdir) if workdir else Path.cwd()
-    preferred = base / INSTALL_AUDIT_RELATIVE_PATH
+    # I6: the re-point applies ONLY in an ADOPTING checkout (the gate's ONE
+    # predicate — the router, the read side and the guard all use it).  A
+    # non-adopting checkout keeps the COMMITTED path (nothing ignores
+    # `.ephemeral/` there, so the re-point would only create noise).
+    try:
+        from daemon.services.ephemeral_leak_gate import checkout_is_adopting
+
+        adopting = checkout_is_adopting(str(base))
+    except Exception:
+        adopting = False
+    relative = (
+        INSTALL_AUDIT_RELATIVE_PATH if adopting else INSTALL_AUDIT_COMMITTED_RELATIVE_PATH
+    )
+    preferred = base / relative
     try:
         preferred.parent.mkdir(parents=True, exist_ok=True)
         # Probe writability with the same mode the append will use.

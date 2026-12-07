@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib
 import subprocess
+import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -51,9 +52,18 @@ class TestInstallAuditRepoint:
             "M-WRITER-1 RED signature: the install-audit lane is NOT "
             f"re-pointed ({INSTALL_AUDIT_RELATIVE_PATH})"
         )
-        path, is_fallback = resolve_install_audit_path(tmp_path)
+        # I6: the RESOLUTION is adoption-gated — in an ADOPTING checkout the
+        # lane resolves under the mirror (the re-point); in a non-adopting
+        # one it keeps the COMMITTED path (nothing ignores .ephemeral/ there).
+        adopting = tmp_path / "adopting"
+        adopting.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(adopting),
+                       capture_output=True, check=True)
+        (adopting / ".agents").mkdir()
+        (adopting / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
+        path, is_fallback = resolve_install_audit_path(adopting)
         assert is_fallback is False
-        assert path == tmp_path / INSTALL_AUDIT_RELATIVE_PATH
+        assert path == adopting / INSTALL_AUDIT_RELATIVE_PATH
         probe = tmp_path / ".ephemeral" / "shared" / "planning" / "designer-agent" / "x"
         assert str(INSTALL_AUDIT_RELATIVE_PATH).startswith(".ephemeral/")
         check = subprocess.run(
@@ -64,6 +74,48 @@ class TestInstallAuditRepoint:
         assert check.returncode == 0 and "/.ephemeral/" in check.stdout, (
             "the re-pointed lane must be git-ignored by the anchored rule"
         )
+
+    def test_a_non_adopting_checkout_keeps_the_committed_path(self, tmp_path):
+        """I6: in a NON-ADOPTING checkout nothing ignores `.ephemeral/`, so
+        the writer keeps the COMMITTED path — the re-point would only
+        create an unignored tree (noise relocated, not new)."""
+        from daemon.services.install_audit import (
+            INSTALL_AUDIT_COMMITTED_RELATIVE_PATH,
+            resolve_install_audit_path,
+        )
+
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(plain),
+                       capture_output=True, check=True)
+        path, is_fallback = resolve_install_audit_path(plain)
+        assert is_fallback is False
+        assert path == plain / INSTALL_AUDIT_COMMITTED_RELATIVE_PATH, (
+            "I6 RED signature: the re-point applied in a NON-ADOPTING checkout"
+        )
+
+    def test_the_migration_script_accepts_either_suffix(self, tmp_path):
+        """I6: the script accepts BOTH layouts — the re-pointed one and the
+        COMMITTED one (the historical audit trail is tracked there)."""
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "kms_lite_raw_row_migrate_under_test",
+            REPO_ROOT / "scripts" / "migrations" / "kms_lite_raw_row_migrate.py",
+        )
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+
+        from daemon.services.install_audit import (
+            INSTALL_AUDIT_COMMITTED_RELATIVE_PATH,
+            INSTALL_AUDIT_RELATIVE_PATH,
+        )
+
+        for layout in (INSTALL_AUDIT_RELATIVE_PATH, INSTALL_AUDIT_COMMITTED_RELATIVE_PATH):
+            target = tmp_path / "prefix" / layout
+            assert module._audit_workdir(target) == tmp_path / "prefix"
 
     def test_migration_script_repointed_together(self):
         """M-WRITER-1 leg 2: the migration script and install-audit share
