@@ -1966,6 +1966,87 @@ def _atomic_write_text(target: Path, content: str) -> None:
         raise
 
 
+# ── the ephemeral redirect hook (Phase 2 T2.1c/T2.2 — design.md §2.3) ───────
+#
+# POST-RESOLVE hook at the TWO write sites ONLY (write_file + edit_file) —
+# the same two sites where the prompt-artifact guard is wired.  The resolver
+# ``_resolve_within_workdir`` stays RESOLUTION-ONLY (it is shared with
+# reads; precedent: daemon/tools/prompt_artifacts.py — a resolver-INTERNAL
+# guard would fire on reads).  ORDER: resolve → redirect → check_write.
+# Absolute glob/grep roots bypass the resolver entirely via
+# ``_resolve_search_root`` and are untouched.
+
+
+def _apply_ephemeral_redirect(
+    file_path: Path, tool_name: str, *, cow_seed: bool = False
+) -> tuple[Path, str | None, dict | None]:
+    """Route one write path; on a redirect return the mirror + the note.
+
+    Returns ``(final_path, result_note, redirect_info)`` — ``note`` is the
+    ``[ephemeral]`` line the tool result carries; ``redirect_info`` is the
+    ``redirect: {from, to, class, manifest_version}`` payload field for
+    edit_file's structured envelope.
+
+    ``cow_seed=True`` (T2.2) seeds the mirror from the COMMITTED bytes via
+    ``_atomic_write_bytes`` BEFORE ``check_write`` AND before record
+    capture — an edit of a committed ephemeral-shaped file reads, CASes
+    and rolls back on the mirror, never on the committed original.
+    """
+    try:
+        from daemon.services.ephemeral_router import route_write_path, split_anchor
+
+        decision = route_write_path(file_path)
+    except Exception as exc:  # the router is a convenience — never fail a write
+        logger.error(
+            "ephemeral_router: routing failed for %s (%s: %s) — writing "
+            "where aimed",
+            file_path, type(exc).__name__, exc,
+        )
+        return file_path, None, None
+    if not decision.redirected:
+        return file_path, None, None
+    mirror = decision.final
+    if cow_seed and not mirror.exists() and file_path.is_file():
+        try:
+            data = file_path.read_bytes()
+            mirror.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write_bytes(mirror, data)
+        except OSError as exc:
+            # Seeding is best-effort: on failure the write proceeds against
+            # a FRESH mirror (the committed original is never touched).
+            logger.warning(
+                "ephemeral_router: COW seed failed for %s (%s: %s) — the "
+                "mirror starts fresh",
+                file_path, type(exc).__name__, exc,
+            )
+    # Observability (§2.4): ONE INFO line, repo-relative paths, no content.
+    try:
+        split = split_anchor(mirror)
+        base = split[0] if split else file_path.parent
+        orig_rel = os.path.relpath(decision.original, base)
+        target_rel = os.path.relpath(mirror, base)
+    except (ValueError, OSError):
+        orig_rel, target_rel = str(decision.original), str(mirror)
+    logger.info(
+        "ephemeral_redirect agent=%s tool=%s original=%s target=%s "
+        "class=%s manifest_version=%s",
+        current_caller_agent_id() or "unknown",
+        tool_name, orig_rel, target_rel,
+        decision.class_id, decision.manifest_token,
+    )
+    note = (
+        f"[ephemeral] {decision.original} → {mirror} "
+        f"(class={decision.class_id}, manifest={decision.manifest_token})"
+    )
+    info = {
+        "from": str(decision.original),
+        "to": str(mirror),
+        "class": decision.class_id,
+        "manifest_version": decision.manifest_token,
+    }
+    return mirror, note, info
+
+
 @register_tool_category("filesystem")
 @tool
 def write_file(
@@ -1978,6 +2059,15 @@ def write_file(
     file_path, err = _resolve_within_workdir(path, workdir)
     if err:
         return err
+
+    # Phase 2 T2.1c: the ephemeral redirect runs BEFORE the prompt-artifact
+    # guard (order: resolve → redirect → check_write — design.md §2.3.1;
+    # the two guards are structurally disjoint so the order changes no
+    # verdict).  append=True seeds the COW copy FIRST (T2.2) so the append
+    # lands on a mirror that carries the committed bytes.
+    file_path, redirect_note, _redirect_info = _apply_ephemeral_redirect(
+        file_path, "write_file", cow_seed=bool(append)
+    )
 
     # Phase A T9 (C3 binding): refuse writes targeting versioned prompt
     # artifacts under agents/<name>/*.md. Shared helper at the TWO post-resolve
@@ -2032,6 +2122,8 @@ def write_file(
                     )
 
         action = "Appended to" if append else "Written to"
+        if redirect_note:
+            return f"SUCCESS: {action} {file_path}\n{redirect_note}"
         return f"SUCCESS: {action} {file_path}"
 
     except Exception as e:
@@ -2463,6 +2555,14 @@ def edit_file(
             EditEngineError(INVALID_PATH, err), str(path)
         )
 
+    # Phase 2 T2.1c: the ephemeral redirect runs BEFORE the prompt-artifact
+    # guard (resolve → redirect → check_write, design.md §2.3.1).  COW seed
+    # (T2.2) happens HERE — before check_write AND before record capture —
+    # so read → apply → CAS commit → rollback all operate on ONE path.
+    file_path, redirect_note, redirect_info = _apply_ephemeral_redirect(
+        file_path, "edit_file", cow_seed=True
+    )
+
     guard_err = _check_prompt_artifact_write(file_path)
     if guard_err:
         if legacy_shape:
@@ -2518,7 +2618,10 @@ def edit_file(
                         "Re-read the file and retry."
                     )
 
-            return f"SUCCESS: {action} in {file_path}"
+            return (
+                f"SUCCESS: {action} in {file_path}"
+                + (f"\n{redirect_note}" if redirect_note else "")
+            )
 
         except Exception as e:
             return f"ERROR: {str(e)}"
@@ -2677,6 +2780,7 @@ def edit_file(
                 lock_target,
                 record,
                 outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used=outcome.strategy_used,
                 lines_added=outcome.lines_added,
@@ -2711,6 +2815,7 @@ def edit_file(
                 lock_target,
                 record,
                 outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used="lines",
                 lines_added=outcome.lines_added,
@@ -2735,6 +2840,7 @@ def edit_file(
                 lock_target,
                 record,
                 outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used="lines",
                 lines_added=outcome.lines_added,
@@ -2763,6 +2869,7 @@ def edit_file(
                 lock_target,
                 record,
                 outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used="insert",
                 lines_added=outcome.lines_added,
@@ -2796,6 +2903,7 @@ def edit_file(
                 lock_target,
                 record,
                 patch_outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used="patch",
                 lines_added=patch_outcome.lines_added,
@@ -2839,12 +2947,18 @@ def _commit_edit(
     patch_offsets=None,
     message="",
     verify=None,
+    redirect=None,
 ) -> str:
     """Shared write/CAS/read-back/verify commit path for all edit_file ops.
 
     `verify` is an optional callable taking the new text (str) and returning
     (ok: bool, failure_message: str). On failure the original bytes are
     restored and a VERIFICATION_FAILED envelope is returned.
+
+    ``redirect`` (Phase 2 T2.1c) carries the ephemeral-redirect provenance
+    ``{from, to, class, manifest_version}`` into the success envelope — the
+    design §2.4 requirement that edit_file's structured payload names the
+    redirection.
     """
     intended_bytes = record.encode("".join(new_lines))
     try:
@@ -2921,6 +3035,8 @@ def _commit_edit(
         kwargs["hunks_applied"] = hunks_applied
     if patch_offsets is not None:
         kwargs["patch_offsets"] = patch_offsets
+    if redirect:
+        kwargs["redirect"] = redirect
     return success_payload(**kwargs)
 
 

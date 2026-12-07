@@ -374,6 +374,7 @@ def success_payload(
     bom: bool | None = None,
     trailing_newline_added: bool | None = None,
     message: str = "",
+    redirect: dict | None = None,
 ) -> str:
     payload: dict = {
         "success": True,
@@ -403,6 +404,10 @@ def success_payload(
     if trailing_newline_added:
         payload["trailing_newline_added"] = True
     payload["message"] = message
+    # Phase 2 T2.1c: the ephemeral-redirect provenance (design.md §2.4 —
+    # edit_file's structured payload names the redirection).
+    if redirect:
+        payload["redirect"] = redirect
     return json.dumps(payload, ensure_ascii=False)
 
 
