@@ -198,6 +198,27 @@ class TestExclusions:
             f"match is exact-name, not prefix:\n{result}"
         )
 
+    def test_ephemeral_near_miss_names_stay_pruned(self, tmp_path):
+        """T2.4: the contextual `.ephemeral` admission is EXACT-NAME —
+        `.ephemeral-x` / `.ephemerals` stay pruned even when they are the
+        sibling of a `.agents` directory (the same exact-name discipline
+        the `.agents` allowlist pins above)."""
+        agents = tmp_path / ".agents"
+        agents.mkdir()
+        (agents / "x.py").write_text("x")
+        for near in (".ephemeral-x", ".ephemerals"):
+            d = tmp_path / near
+            d.mkdir()
+            (d / "leak.py").write_text("x")
+
+        result = fs.glob_files.invoke({"pattern": "**/*.py", "path": str(tmp_path)})
+        assert ".agents/x.py" in result
+        for near in (".ephemeral-x", ".ephemerals"):
+            assert f"{near}/leak.py" not in result, (
+                f"Near-miss '{near}/' leaked past the contextual rule — "
+                f"matching is exact-name, not prefix:\n{result}"
+            )
+
 
 class TestDepthCap:
     """WALK_MAX_DEPTH caps recursion at 10 levels (depths 0..10)."""

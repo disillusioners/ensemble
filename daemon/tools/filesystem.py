@@ -142,6 +142,17 @@ WALK_EXCLUDED_DIRS: frozenset[str] = frozenset({
 WALK_ALLOWED_HIDDEN_DIRS: frozenset[str] = frozenset({
     ".agents",
 })
+# Phase 2 T2.4 (design.md §2.6.3): `.ephemeral` is traversable CONTEXTUALLY,
+# not flat — only as the SIBLING of a `.agents` directory (see the
+# `_bounded_walk` pruning rule).  Exact-name matching: `.ephemeral-x` /
+# `.ephemerals` stay pruned by the hidden-dir rule.
+WALK_EPHEMERAL_DIR: str = ".ephemeral"
+# The mirror's OWN walk sub-budget (files + bytes) — the committed tree is
+# never starved of the 10,000-candidate cap by the mirror's share.  Walk
+# bounds themselves are UNCHANGED (depth 10, 10,000 files, 1.5 MB/file,
+# 20 s, 10,000 matches).
+WALK_EPHEMERAL_MAX_FILES: int = 2_000  # the mirror's file share of the walk
+WALK_EPHEMERAL_MAX_BYTES: int = 50_000_000  # the mirror's byte share (~50 MB)
 WALK_MAX_DEPTH: int = 10  # visit dirs at depths 0..N, scan files at depths 0..N
 WALK_MAX_FILE_COUNT: int = 10_000  # bound the materialized candidate list
 WALK_MAX_FILE_SIZE_BYTES: int = 1_500_000  # ~1.5 MB — grep_files per-file read cap
@@ -1085,7 +1096,9 @@ class WalkReport:
             those caps fires, the walk stops and the reason is recorded in
             ``stopped_reason``.
         stopped_reason: ``None`` if the walk completed normally; one of
-            ``"file_count"`` / ``"depth"`` / ``"timeout"`` if a cap fired.
+            ``"file_count"`` / ``"depth"`` / ``"timeout"`` /
+            ``"ephemeral_budget"`` (T2.4 — the mirror's own file+byte
+            sub-budget) if a cap fired.
             Drives the "Search incomplete" notice appended to tool results
             and pins WHERE the walker stalled — the only diagnostic callers
             need to act on (no separate path field).
@@ -1165,6 +1178,8 @@ def _bounded_walk(
     deadline = time.monotonic() + timeout_seconds
     timed_out = False
     saw_depth_cap = False
+    eph_files = 0
+    eph_bytes = 0
 
     for dirpath, dirs, fnames in os.walk(
         str(search_path), topdown=True, followlinks=False,
@@ -1187,12 +1202,21 @@ def _bounded_walk(
         # Hidden-dir allowlist (WALK_ALLOWED_HIDDEN_DIRS) takes precedence
         # over the startswith(".") rule — e.g. ".agents/" is allowlisted
         # because plans/conventions live there and must stay searchable.
+        # T2.4: `.ephemeral` is traversable CONTEXTUALLY — only as the
+        # SIBLING of a `.agents` directory, so `<checkout>/.ephemeral` is
+        # walkable and `<checkout>/src/.ephemeral` is not.  Exact-name
+        # matching: near-misses stay pruned by the hidden-dir rule.
         # Sorted for deterministic walk order — helps test reproducibility.
         allowed_hidden = globals()["WALK_ALLOWED_HIDDEN_DIRS"]
+        ephemeral_dir = globals()["WALK_EPHEMERAL_DIR"]
         kept_dirs = sorted(
             d for d in dirs
             if d not in excluded
-            and (not d.startswith(".") or d in allowed_hidden)
+            and (
+                not d.startswith(".")
+                or d in allowed_hidden
+                or (d == ephemeral_dir and (current / ".agents").is_dir())
+            )
         )
         dirs[:] = kept_dirs
 
@@ -1207,12 +1231,34 @@ def _bounded_walk(
             dirs[:] = []
 
         # Add files (don't follow symlinks — already enforced by followlinks=False).
+        # T2.4: the mirror's OWN sub-budget (files + bytes) bounds the
+        # `.ephemeral` share of the candidate list — the committed tree is
+        # never starved of the global 10,000-candidate cap by the mirror.
+        try:
+            in_mirror = ephemeral_dir in current.relative_to(search_path).parts
+        except ValueError:
+            in_mirror = False
         for fname in fnames:
             full = current / fname
             # is_file() filters out symlinks-to-directories, sockets, etc.
             if not full.is_file():
                 continue
             files.append(full)
+            if in_mirror:
+                eph_files += 1
+                try:
+                    eph_bytes += full.stat().st_size
+                except OSError:
+                    pass
+                if (
+                    eph_files >= globals()["WALK_EPHEMERAL_MAX_FILES"]
+                    or eph_bytes >= globals()["WALK_EPHEMERAL_MAX_BYTES"]
+                ):
+                    return WalkReport(
+                        files=files,
+                        stopped_reason="ephemeral_budget",
+                        deadline_monotonic=deadline,
+                    )
             # Stop-the-walk on count cap (don't keep walking to discard later).
             if len(files) >= max_file_count:
                 return WalkReport(
@@ -1300,6 +1346,13 @@ def _walk_truncation_notice(
         reasons.append(f"depth cap reached ({max_depth} levels)")
     elif report.stopped_reason == "timeout":
         reasons.append(f"timeout ({timeout_seconds:g}s)")
+    elif report.stopped_reason == "ephemeral_budget":
+        g_ = globals()
+        reasons.append(
+            "ephemeral mirror sub-budget reached "
+            f"({g_['WALK_EPHEMERAL_MAX_FILES']:,} files / "
+            f"{g_['WALK_EPHEMERAL_MAX_BYTES'] / 1_048_576:.0f}MB)"
+        )
     if report.post_walk_phase_timed_out == "read":
         # Grep read phase (file read_text + line scan) ran past the
         # walker's deadline. Reported as a separate reason so the caller
