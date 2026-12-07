@@ -42,8 +42,15 @@ def _branch(repo) -> str:
     return _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
 
 
-def _make_project_repo(tmp_path, name: str = "repo"):
-    """A project checkout: a ``.agents/`` tree + the ``/.ephemeral/`` ignore line."""
+def _make_project_repo(tmp_path, name: str = "repo", adopting: bool = True):
+    """A project checkout.
+
+    ``adopting=True`` (the default) makes the checkout ADOPTING under
+    BL-1: it carries the root ``.agents/`` anchor AND the root-anchored
+    ``/.ephemeral/`` ignore line (the router's activation switch).
+    ``adopting=False`` keeps the root ``.agents/`` anchor but drops the
+    ignore line — the NON-ADOPTING shape BL-1 leaves fully inert.
+    """
     repo = tmp_path / name
     repo.mkdir()
     _git(repo, "init", "-q")
@@ -51,7 +58,8 @@ def _make_project_repo(tmp_path, name: str = "repo"):
     _git(repo, "config", "user.name", "t")
     (repo / ".agents").mkdir()
     (repo / ".agents" / "x.md").write_text("hi\n")
-    (repo / ".gitignore").write_text("/.ephemeral/\n")
+    ignore = "/.ephemeral/\n" if adopting else "*.pyc\n"
+    (repo / ".gitignore").write_text(ignore)
     _git(repo, "add", ".agents/x.md", ".gitignore")
     _git(repo, "commit", "-q", "-m", "init")
     return repo
@@ -640,8 +648,10 @@ class TestFailClosedSemantics:
         assert "manifest=default:1.0.0+project:1.2.3" in r
 
     def test_git_absent_or_not_a_repository_refuses(self, tmp_path):
+        """An ADOPTING checkout that is not a git repository ⇒ fail closed."""
         root = tmp_path / "not-a-repo"
         (root / ".agents").mkdir(parents=True)
+        (root / ".gitignore").write_text("/.ephemeral/\n")
         r = ELG.check("git commit -m x", cwd=str(root))
         assert r is not None
         assert "cannot verify index" in r
@@ -836,6 +846,158 @@ class TestNoRawSubstring:
         r = ELG.check("git commit -m x .ephemeral/foo", cwd=str(repo))
         assert r is not None
         assert ".ephemeral/foo" in r
+
+
+# ── TestBL1Activation (BL-1: ONE activation set) ───────────────────────────
+
+
+class TestBL1Activation:
+    """BL-1: the guard activates ONLY under the router's TWO conditions.
+
+    (i)  the effective repository root R carries the ``.agents/`` anchor;
+    (ii) R's root ``.gitignore`` carries the ``/.ephemeral/`` ignore line.
+
+    Missing EITHER => a NON-ADOPTING checkout => the guard is FULLY INERT
+    (no check, no refusal, no fix line).
+    """
+
+    #: The three commands the closure re-review MEASURED as refused in a
+    #: non-adopting checkout (the blast radius BL-1 exists to remove).
+    BLAST_RADIUS_COMMANDS = (
+        "git pull origin latest",
+        "git add .agents/x.md && git commit -m x",
+        "git commit-tree HEAD",
+    )
+
+    def test_non_adopting_checkout_is_fully_inert(self, tmp_path):
+        repo = _make_project_repo(tmp_path, "plain", adopting=False)
+        assert (repo / ".agents").is_dir(), "the fixture keeps the root anchor"
+        ignore = (repo / ".gitignore").read_text()
+        assert "/.ephemeral/" not in ignore, "the fixture drops the ignore line"
+        for cmd in self.BLAST_RADIUS_COMMANDS:
+            assert ELG.check(cmd, cwd=str(repo)) is None, cmd
+
+    def test_adopting_checkout_still_refuses_the_same_commands(self, tmp_path):
+        """NEGATIVE CONTROL — the legs above must not pass vacuously."""
+        repo = _make_project_repo(tmp_path, "adopting")
+        assert "/.ephemeral/" in (repo / ".gitignore").read_text()
+        for cmd in self.BLAST_RADIUS_COMMANDS:
+            r = ELG.check(cmd, cwd=str(repo))
+            assert r is not None, cmd
+            assert r.startswith("REFUSED"), cmd
+
+    def test_checkout_without_any_project_root_stays_inert(self, tmp_path):
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        _git(plain, "init", "-q")
+        for cmd in self.BLAST_RADIUS_COMMANDS:
+            assert ELG.check(cmd, cwd=str(plain)) is None, cmd
+
+    def test_root_anchor_without_a_gitignore_is_inert(self, tmp_path):
+        """Condition (ii) needs the root ``.gitignore`` — without it, inert."""
+        repo = _make_project_repo(tmp_path, "noline", adopting=False)
+        (repo / ".gitignore").unlink()
+        for cmd in self.BLAST_RADIUS_COMMANDS:
+            assert ELG.check(cmd, cwd=str(repo)) is None, cmd
+
+    def test_refusal_states_the_adopting_status(self, tmp_path):
+        """N1b: an ADOPTING checkout's refusal says so explicitly."""
+        repo = _make_project_repo(tmp_path)
+        for cmd in self.BLAST_RADIUS_COMMANDS:
+            r = ELG.check(cmd, cwd=str(repo))
+            assert r is not None, cmd
+            assert "ADOPTED" in r, cmd
+            assert "/.ephemeral/" in r, cmd
+
+    def test_adoption_state_never_leaks_across_roots(self, tmp_path):
+        """Two roots, one process — root A's state must not decide root B."""
+        adopting = _make_project_repo(tmp_path, "adopting")
+        plain = _make_project_repo(tmp_path, "plain", adopting=False)
+        # non-adopting FIRST, then adopting
+        assert ELG.check("git pull", cwd=str(plain)) is None
+        assert ELG.check("git pull", cwd=str(adopting)) is not None
+        # ...and the other way round
+        assert ELG.check("git commit-tree HEAD", cwd=str(adopting)) is not None
+        assert ELG.check("git commit-tree HEAD", cwd=str(plain)) is None
+
+    def test_ignore_line_cache_is_invalidated_per_root(self, tmp_path):
+        """The ignore line is cached per root and re-read when it changes."""
+        repo = _make_project_repo(tmp_path, "cached", adopting=False)
+        assert ELG._checkout_is_adopting(str(repo)) is False
+        # the checkout adopts the split -> the predicate flips
+        (repo / ".gitignore").write_text("/.ephemeral/\n")
+        assert ELG._checkout_is_adopting(str(repo)) is True
+        # ...and it flips back when the line goes away
+        (repo / ".gitignore").write_text("*.pyc\n")
+        assert ELG._checkout_is_adopting(str(repo)) is False
+
+    @pytest.mark.parametrize(
+        "line",
+        ["/.ephemeral/", "/.ephemeral", "/.ephemeral/   # the mirror"],
+    )
+    def test_root_anchored_ignore_line_is_adoption(self, line):
+        assert ELG.root_ignore_line_adopts([line]) is True
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            ".ephemeral/",       # unanchored — broader than the mirror
+            "ephemeral/",
+            "**/.ephemeral/",   # unanchored glob
+            "/.agents/",        # would capture the committed tree
+            "/*",               # would capture the committed tree
+            "/.ephemeralx/",    # a different directory
+        ],
+    )
+    def test_broader_or_agents_capturing_pattern_is_not_adoption(self, line):
+        assert ELG.root_ignore_line_adopts([line]) is False
+
+    def test_anchor_is_required_not_only_the_ignore_line(self, tmp_path):
+        """Condition (i): the root ``.agents/`` anchor — the ignore line alone
+        does not adopt a checkout."""
+        repo = tmp_path / "anchorless"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        _git(repo, "config", "user.email", "t@t.com")
+        _git(repo, "config", "user.name", "t")
+        (repo / ".gitignore").write_text("/.ephemeral/\n")
+        _git(repo, "add", ".gitignore")
+        _git(repo, "commit", "-q", "-m", "ignore")
+        assert ELG._checkout_is_adopting(str(repo)) is False
+        for cmd in self.BLAST_RADIUS_COMMANDS:
+            assert ELG.check(cmd, cwd=str(repo)) is None, cmd
+
+
+# ── TestBL1LedgerRecord (N1c: the ledger tie-break record) ─────────────────
+
+
+class TestBL1LedgerRecord:
+    """N1c: the ledger carries the tie-break record (end-of-file append)."""
+
+    LEDGER = ".agents/shared/planning/ephemeral-split/decisions.md"
+    #: The four reviewer-read lines the ledger names (:266, :844, :960, :1269).
+    REVIEWER_READ_LINES = (266, 844, 960, 1269)
+    REVIEWER_READ_MD5 = "8357e589a53a9edf496167efdd418cab"
+
+    def test_ledger_carries_the_bl1_tiebreak_record(self):
+        text = open(self.LEDGER, encoding="utf-8").read()
+        assert "### 2Q.5 BL-1 tie-break" in text
+        assert "NON-ADOPTING" in text
+        assert "/.ephemeral/" in text
+        # END-OF-FILE APPEND ONLY: the record is the LAST section of the ledger
+        headings = [ln for ln in text.splitlines() if ln.startswith("### ")]
+        assert headings[-1].startswith("### 2Q.5 BL-1 tie-break"), headings[-1]
+
+    def test_the_four_reviewer_read_lines_are_untouched(self):
+        import hashlib
+
+        lines = open(self.LEDGER, encoding="utf-8").read().splitlines()
+        block = "".join(lines[n - 1] + "\n" for n in self.REVIEWER_READ_LINES)
+        digest = hashlib.md5(block.encode("utf-8")).hexdigest()
+        assert digest == self.REVIEWER_READ_MD5, (
+            "the four reviewer-read lines must stay byte-identical "
+            f"(md5 BEFORE = AFTER = {self.REVIEWER_READ_MD5})"
+        )
 
 
 # ── F1: the bash seam fails CLOSED ──────────────────────────────────────────

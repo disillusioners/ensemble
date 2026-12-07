@@ -14,9 +14,23 @@ Fail-closed semantics (design.md §3.4, architect §1.3 table — binding):
 * a commit whose delta touches neither ``.agents/`` nor ``.ephemeral/``
                                   => PROCEED (with a WARNING log line)
 
-The guard is INERT outside a project checkout (a repo root carrying a
-``.agents/`` or ``.ephemeral/`` directory) — M7(b): a fail-closed refuse
-in repos without ``.agents/`` would break every other project's commits.
+**Activation (BL-1 — the ONE activation set).** The guard (hence the
+``.ephemeral`` hard rule, the settled-index rule, the merge-family range
+check and the manifest fail-closed row) activates ONLY when BOTH hold
+for the command's EFFECTIVE repository root ``R``:
+
+  (i)  ``R`` carries the ``.agents/`` anchor (the anchor's parent is R);
+  (ii) ``R``'s root ``.gitignore`` carries the ``/.ephemeral/`` ignore
+       line — the router's activation switch (design.md §2.2 (ii)).
+
+Missing EITHER => the checkout is NON-ADOPTING and the guard is FULLY
+INERT: no check, no refusal, no fix line.  A non-adopting checkout must
+never see an unactionable refusal (decisions.md §2Q.1 BL-1 row).
+
+The ignore line is read ONCE per REPOSITORY ROOT and invalidated by that
+root ``.gitignore``'s ``(mtime_ns, size)`` — never process-wide (a
+process-wide flag would let the first checkout probed decide for every
+other checkout) and never leaked across roots.
 """
 
 from __future__ import annotations
@@ -44,11 +58,20 @@ GIT_TIMEOUT_S = 5.0
 #: ``.agents/``-only limiter could never return ``.ephemeral/**``).
 DELTA_PATHSPECS = (".agents/", ".ephemeral/")
 
-#: Directory names that make a repository root a PROJECT checkout.
-PROJECT_ROOT_MARKERS = (".agents", ".ephemeral")
-
 #: The exact fix line the ``git pull`` refusal carries (M7(a)).
 PULL_FIX_LINE = "git fetch origin latest && git merge --no-ff origin/latest"
+
+#: BL-1 (ii): the root-anchored ignore line that marks a checkout as
+#: ADOPTING the ephemeral split (design.md §2.2 (ii)).
+ADOPTION_IGNORE_LINE = "/.ephemeral/"
+
+#: The refusal's explicit adopting-status line (BL-1 sub-clause —
+#: design.md §3.4 refusal-text row: "in an ADOPTING checkout the refusal
+#: text must state the checkout's adopting status explicitly").
+ADOPTION_STATUS = (
+    "adoption: this checkout has ADOPTED the ephemeral split "
+    "(the root .gitignore carries the /.ephemeral/ ignore line)"
+)
 
 __all__ = [
     "check",
@@ -57,6 +80,7 @@ __all__ = [
     "resolve_manifest",
     "mirror_for",
     "refusal_text",
+    "root_ignore_line_adopts",
     "ManifestResolution",
 ]
 
@@ -262,14 +286,93 @@ def _effective_repo(intent, base_cwd: str) -> RepoContext:
     )
 
 
-def _is_project_checkout(root: str | None) -> bool:
-    """True when ``root`` carries a project ``.agents/`` or ``.ephemeral/``."""
-    if not root:
-        return False
-    for marker in PROJECT_ROOT_MARKERS:
-        if os.path.isdir(os.path.join(root, marker)):
+# ── BL-1: the activation predicate ──────────────────────────────────────────
+
+
+def _strip_trailing_comment(line: str) -> str:
+    """Drop a trailing ``# comment`` from an ignore line."""
+    marker = line.find("#")
+    if marker < 0:
+        return line
+    return line[:marker]
+
+
+def root_ignore_line_adopts(lines) -> bool:
+    """True when the root ``.gitignore`` lines carry the ADOPTION line.
+
+    Matcher discipline (BL-1 / design.md §2.2 (ii)):
+
+    * ACCEPTED — the root-anchored rule for ``.ephemeral``:
+      ``/.ephemeral/`` and ``/.ephemeral`` (a trailing ``/`` is tolerated),
+      with an optional trailing ``# comment``.
+    * NOT ACCEPTED — a broader or unanchored pattern (``.ephemeral/``,
+      ``**/.ephemeral/``, ``/*``): those match more than the mirror, so
+      they are not the activation switch.
+    * NOT ACCEPTED — any pattern that would capture ``.agents/``: the
+      committed tree must never be ignored by the switch that arms the
+      guard.
+    """
+    for raw in lines or ():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = _strip_trailing_comment(line).strip()
+        if not line:
+            continue
+        # Root-anchored only: a leading "/" is mandatory.
+        if not line.startswith("/"):
+            continue
+        remainder = line[1:].rstrip("/")
+        if remainder == ".ephemeral":
             return True
     return False
+
+
+#: Per-REPOSITORY-ROOT cache: root -> ((mtime_ns, size), adopted).
+#: Never process-wide: a process-wide flag would let the first checkout
+#: probed decide for every other checkout (design.md §2.2 (ii)).
+_IGNORE_LINE_CACHE: dict[str, tuple[tuple[int, int], bool]] = {}
+
+
+def _root_ignore_line_adopting(root: str) -> bool:
+    """Read (and cache) ``root``'s adoption line — keyed by root, invalidated
+    by that root ``.gitignore``'s ``(mtime_ns, size)``."""
+    gitignore = os.path.join(root, ".gitignore")
+    try:
+        stat = os.stat(gitignore)
+    except OSError:
+        _IGNORE_LINE_CACHE.pop(root, None)
+        return False
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    cached = _IGNORE_LINE_CACHE.get(root)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    try:
+        with open(gitignore, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        lines = []
+    adopted = root_ignore_line_adopts(lines)
+    _IGNORE_LINE_CACHE[root] = (stamp, adopted)
+    return adopted
+
+
+def _checkout_is_adopting(root: str | None) -> bool:
+    """BL-1: has this checkout ADOPTED the ephemeral split?
+
+    BOTH conditions must hold for the command's EFFECTIVE repository
+    root ``R``:
+
+    (i)  ``R`` carries the ``.agents/`` anchor (the anchor's parent is R);
+    (ii) ``R``'s root ``.gitignore`` carries the ``/.ephemeral/`` line.
+
+    Missing EITHER => NON-ADOPTING => the guard is FULLY INERT.
+    """
+    if not root or not os.path.isdir(root):
+        return False
+    if not os.path.isdir(os.path.join(root, ".agents")):
+        return False  # condition (i): no root anchor
+    return _root_ignore_line_adopting(root)  # condition (ii)
 
 
 # ── the delta ───────────────────────────────────────────────────────────────
@@ -378,6 +481,7 @@ def refusal_text(
     token: str | None = None,
     mirror: str | None = None,
     fix: str | None = None,
+    adoption: str | None = None,
 ) -> str:
     """Build the refusal string.
 
@@ -386,6 +490,9 @@ def refusal_text(
     carries the "relocate with mv, do NOT rm/discard" clause verbatim
     (design §2.3.2): the giter's Close Gate says "discard your own
     scratch", and without this line evidence gets destroyed.
+
+    In an ADOPTING checkout the refusal also states the checkout's
+    adopting status explicitly (BL-1 sub-clause, design.md §3.4).
     """
     parts = [f"REFUSED: {reason}"]
     if path:
@@ -398,6 +505,8 @@ def refusal_text(
         parts.append(f"mirror: {mirror}")
     if fix:
         parts.append(f"fix: {fix}")
+    if adoption:
+        parts.append(adoption)
     parts.append("relocate with mv, do NOT rm/discard.")
     return " — ".join(parts)
 
@@ -409,6 +518,7 @@ def _refuse(
     path: str | None = None,
     cls: str | None = None,
     fix: str | None = None,
+    adoption: str | None = None,
 ) -> str:
     mirror = mirror_for(path) if path else None
     return refusal_text(
@@ -418,6 +528,7 @@ def _refuse(
         token=resolution.token,
         mirror=mirror,
         fix=fix if fix is not None else (_fix_for(path, mirror) if path else None),
+        adoption=adoption,
     )
 
 
@@ -448,23 +559,32 @@ def check(
     if not intent.calls:
         return None
 
-    # Hole 13 — the tool-call env overlay may not redirect the repository.
-    if intent.env_redirect:
-        return refusal_text(
-            "the tool-call env overlay redirects the repository "
-            "(GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE are refused)",
-            cls="unknown",
-        )
-
     # The inert allowlist pays NOTHING (no index check, no timing cost).
     if intent.inert_only:
         return None
 
     base = workdir or cwd or os.getcwd()
     ctx = _effective_repo(intent, str(base))
-    if not _is_project_checkout(ctx.root):
-        # M7(b) — INERT outside a project checkout.
+
+    # BL-1 — the ONE activation set.  A NON-ADOPTING checkout (no root
+    # ``.agents/`` anchor, or no ``/.ephemeral/`` ignore line) is FULLY
+    # INERT: no check, no refusal, no fix line.  The guard can never fire
+    # an unactionable refusal in a checkout that never adopted the split.
+    if not _checkout_is_adopting(ctx.root):
         return None
+
+    # Every refusal below is raised in an ADOPTING checkout, so it states
+    # the checkout's adopting status explicitly (BL-1 sub-clause).
+    adoption = ADOPTION_STATUS
+
+    # Hole 13 — the tool-call env overlay may not redirect the repository.
+    if intent.env_redirect:
+        return refusal_text(
+            "the tool-call env overlay redirects the repository "
+            "(GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE are refused)",
+            cls="unknown",
+            adoption=adoption,
+        )
 
     try:
         resolution = resolve_manifest(ctx.root)
@@ -473,6 +593,7 @@ def check(
             "cannot verify index — the ephemeral manifest could not be "
             f"resolved ({type(exc).__name__}: {exc})",
             cls="unknown",
+            adoption=adoption,
         )
 
     # (1) Force-adding an .ephemeral literal — the leak vector itself.
@@ -483,6 +604,7 @@ def check(
             resolution=resolution,
             path=path,
             cls="ephemeral",
+            adoption=adoption,
         )
 
     # (2) The manifest-INDEPENDENT hard rule: a path whose FIRST segment
@@ -494,6 +616,7 @@ def check(
             resolution=resolution,
             path=path,
             cls="ephemeral",
+            adoption=adoption,
         )
 
     # (3) A work-tree redirect points the command at a DIFFERENT tree than
@@ -506,6 +629,7 @@ def check(
             "different directory than the repository",
             resolution=resolution,
             cls="unknown",
+            adoption=adoption,
         )
 
     # (4) The settled-index rule — a commit intent paired in the SAME
@@ -516,6 +640,7 @@ def check(
             "stage in a separate call",
             resolution=resolution,
             cls="unknown",
+            adoption=adoption,
         )
 
     # (5) `git pull` — a fetch+merge with an unknowable pre-state (M7(a)).
@@ -525,6 +650,7 @@ def check(
             resolution=resolution,
             cls="unknown",
             fix=PULL_FIX_LINE,
+            adoption=adoption,
         )
 
     # (6) Plumbing verbs are refused outright (hole 21).
@@ -533,6 +659,7 @@ def check(
             "git fast-import / git commit-tree are refused outright",
             resolution=resolution,
             cls="unknown",
+            adoption=adoption,
         )
 
     # (7) The delta check — the index / untracked / worktree / range legs.
@@ -542,6 +669,7 @@ def check(
             f"cannot verify index — {error}",
             resolution=resolution,
             cls="unknown",
+            adoption=adoption,
         )
 
     # L6: the ``add``-under-``.agents/`` trigger is an EARLY FEEDBACK
@@ -563,6 +691,7 @@ def check(
                 resolution=resolution,
                 path=path,
                 cls="ephemeral",
+                adoption=adoption,
             )
 
     # (9) The manifest fail-closed row — a manifest that cannot be read
@@ -579,6 +708,7 @@ def check(
                     resolution=resolution,
                     path=path,
                     cls="unknown",
+                    adoption=adoption,
                 )
 
     logger.info(
