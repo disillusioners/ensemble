@@ -1113,11 +1113,13 @@ def compose_system_prompt(
 #   * text > THRESHOLD: chunked sum, over-count <= n/CHUNK tokens (~0.1%),
 #     NEVER smaller than exact, monotone, non-negative, synchronous (no new
 #     await — the counting stays on the same thread it runs on today).
-#   * Known edge (disclosed, reference-only): tiktoken's encode() raises
-#     ValueError when the text contains a disallowed special token (e.g.
-#     "<|endoftext|>"); a special token SPLIT across a chunk boundary above
-#     the threshold is counted instead of raised. Below the threshold the
-#     raise behavior is byte-identical to today.
+#   * Special tokens (CLOSED 2026-12-07): this estimator is a COUNT, not a
+#     validator. tiktoken's encode() raises ValueError on a disallowed
+#     special token (e.g. "<|endoftext|>"); both the exact and the chunked
+#     paths now use encode_ordinary() (special-token agnostic), so such a
+#     payload is counted as ordinary text and NEVER raises. A token fully
+#     inside a chunk is no longer a raise; a straddling one was and remains
+#     counted as ordinary.
 _TOKEN_CHUNK_THRESHOLD_DEFAULT = 16 * 1024
 _TOKEN_CHUNK_SIZE_DEFAULT = 4 * 1024
 
@@ -1227,6 +1229,13 @@ def estimate_tokens(text: str) -> int:
     holds the over-count at the ~1-token-per-boundary bound instead of
     ~2 tokens per boundary.
 
+    Non-raising contract (2026-12-07): this is a COUNT, not a validator. Both
+    the exact and the chunked path use ``encoder.encode_ordinary`` (special-
+    token agnostic), so a payload that contains a cl100k special token (e.g.
+    ``"<|endoftext|>"``) is counted as ordinary text and never raises the
+    ``ValueError`` that bare ``encode`` raises under the default
+    ``disallowed_special="all"``.
+
     Env knobs (read at call time):
       * ENSEMBLE_TOKEN_COUNT_EXACT=1    kill-switch — exact path everywhere.
       * ENSEMBLE_TOKEN_COUNT_THRESHOLD  chunking threshold (default 16384).
@@ -1262,11 +1271,11 @@ def estimate_tokens(text: str) -> int:
         if len(text) > threshold:
             chunk_size = _token_count_env_int(_CHUNK_ENV, _TOKEN_CHUNK_SIZE_DEFAULT)
             return sum(
-                len(encoder.encode(chunk))
+                len(encoder.encode_ordinary(chunk))
                 for chunk in _iter_count_chunks(text, chunk_size)
             )
 
-    return len(encoder.encode(text))
+    return len(encoder.encode_ordinary(text))
 
 
 def estimate_messages_tokens(messages: list) -> int:
