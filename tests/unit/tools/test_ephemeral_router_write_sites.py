@@ -257,3 +257,30 @@ class TestEditSiteCOW:
         assert "[ephemeral]" not in out
         assert p.read_text() == "keep:2\n"
         assert not (root / ".ephemeral").exists()
+
+
+class TestDurableWriteOverMirror:
+    def test_durable_write_over_existing_mirror_prefers_committed(self, tmp_path):
+        """T2.2: a durable write bumps the committed mtime ⇒ the read rule
+        prefers the COMMITTED copy; the orphaned mirror is NOT deleted
+        (it is the janitor's — Phase 5)."""
+        root = _make_adopting_repo(tmp_path)
+        # A stale mirror exists for a path that classifies DURABLE today
+        # (e.g. the dated receipt class).
+        committed = root / ".agents" / "tester" / "RESULTS" / "2026-12-06-v.md"
+        mirror = root / ".ephemeral" / "tester" / "RESULTS" / "2026-12-06-v.md"
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        mirror.write_text("STALE MIRROR\n")
+        os.utime(mirror, ns=(2_000_000_000, 2_000_000_000))
+        committed.write_text("committed verdict\n")
+        # The committed mtime now exceeds the mirror's ⇒ committed wins.
+        out = fs.read_file.invoke({"path": str(committed), "workdir": str(root)})
+        assert "committed verdict" in out, (
+            "the durable write must prefer the committed copy on read "
+            "(RED signature: the stale mirror shadowed it)"
+        )
+        assert "[committed copy is newer than" in out
+        assert mirror.is_file(), (
+            "the orphaned mirror must NOT be deleted — it is the "
+            "janitor's (Phase 5), not the router's"
+        )

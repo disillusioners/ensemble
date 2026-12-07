@@ -1356,10 +1356,25 @@ def list_directory(
         
         if not dir_path.is_dir():
             return f"ERROR: Not a directory: {path}"
-        
+
+        # Phase 2 T2.3: the listing UNION (design.md §2.6.2) — the mirror
+        # entries of this directory join the committed entries; the `+`
+        # marker means "the mirror shadows this entry" (M newer by
+        # st_mtime_ns, tie ⇒ mirror per the read-side ruling).
+        mirror_dir = _ephemeral_read_through_dir(dir_path)
+        mirror_entries: dict = {}
+        if mirror_dir is not None and mirror_dir.is_dir():
+            try:
+                for entry in mirror_dir.iterdir():
+                    mirror_entries[entry.name] = entry
+            except OSError:
+                mirror_entries = {}
+
         entries = []
+        seen_names: set = set()
         for entry in sorted(dir_path.iterdir()):
             name = entry.name
+            seen_names.add(name)
 
             # D-N7: a SCOPED agent never sees a denied basename — not
             # even as a NAME (and regardless of ``show_hidden``).
@@ -1379,16 +1394,37 @@ def list_directory(
             if not show_hidden and name.startswith("."):
                 continue
             
-            # Add type indicator
+            # T2.3: the `+` marker — appended LAST after `/`, `@`, `*` —
+            # when the mirror entry shadows this committed entry.  The
+            # mirror lookup uses the RAW name (before any marker suffix).
+            m_entry = mirror_entries.get(entry.name)
+            shadowed = m_entry is not None and _mirror_shadows(entry, m_entry)
             if entry.is_dir():
                 name += "/"
             elif entry.is_symlink():
                 name += "@"
             elif os.access(entry, os.X_OK):
                 name += "*"
-            
+            if shadowed:
+                name += "+"
+
             entries.append(name)
-        
+
+        # Mirror-only entries (no committed counterpart) listed normally.
+        for m_name in sorted(set(mirror_entries) - seen_names):
+            m_entry = mirror_entries[m_name]
+            # D-N7 parity: a SCOPED agent never sees a denied basename.
+            if list_scope and _is_scope_denied_basename(m_name):
+                continue
+            m_display = m_name
+            if m_entry.is_dir():
+                m_display += "/"
+            elif m_entry.is_symlink():
+                m_display += "@"
+            elif os.access(m_entry, os.X_OK):
+                m_display += "*"
+            entries.append(m_display)
+
         if not entries:
             return f"(empty directory: {dir_path})"
         
@@ -1423,6 +1459,9 @@ Returns:
     - / suffix for directories
     - @ suffix for symlinks
     - * suffix for executables
+    - + suffix (appended LAST) when the .ephemeral/ mirror shadows the
+      committed entry (mirror newer by st_mtime_ns — the read-through
+      union; design.md §2.6.2). Mirror-only entries list normally.
 """
 
 @register_tool_category("filesystem")
@@ -1441,14 +1480,18 @@ def read_file(
     if err:
         return err
 
+    # Phase 2 T2.3: read-through shadow (design.md §2.6.1) — the resolver
+    # stays resolution-only; the shadow is a READ-side concern.
+    read_path, shadow_note = _ephemeral_read_through(file_path)
+
     try:
-        if not file_path.exists():
+        if not read_path.exists():
             return f"ERROR: File does not exist: {path}"
         
-        if not file_path.is_file():
+        if not read_path.is_file():
             return f"ERROR: Not a file: {path}"
         
-        lines = file_path.read_text(encoding="utf-8").splitlines()
+        lines = read_path.read_text(encoding="utf-8").splitlines()
         
         # Apply offset and limit (1-indexed offset)
         start = max(0, offset - 1)
@@ -1464,7 +1507,7 @@ def read_file(
             result.append(f"{i}: {line}")
         
         total_lines = len(lines)
-        header = f"File: {file_path} ({total_lines} lines total)\n{'-' * 40}\n"
+        header = f"File: {read_path} ({total_lines} lines total){shadow_note}\n{'-' * 40}\n"
         formatted_content = header + "\n".join(result)
         
         # Check if truncation needed (character limit for safety)
@@ -2045,6 +2088,86 @@ def _apply_ephemeral_redirect(
         "manifest_version": decision.manifest_token,
     }
     return mirror, note, info
+
+
+def _ephemeral_read_through(file_path: Path) -> tuple[Path, str]:
+    """Read-through shadow resolution (Phase 2 T2.3 — design.md §2.6.1).
+
+    Returns ``(read_path, header_suffix)``.  The mirror computation is
+    manifest-INDEPENDENT and ACTIVE only under the router's BL-1 predicate
+    (root anchor + adopting checkout + kill-switch on) — in a non-adopting
+    checkout the read side NEVER consults a mirror.  Shadow by NEWER
+    ``st_mtime_ns`` (architect §7):
+
+      M absent            ⇒ read C (byte-identical to today)
+      M present, C absent ⇒ read M
+      both                ⇒ M newer ⇒ read M (the shadow)
+                            C newer ⇒ read C (checkout bump ⇒ stale-copy
+                            hazard resolved)
+                            tie    ⇒ read M + a ``shadow_tie`` log line
+                            (leader ruling: the mirror wins a tie)
+    """
+    try:
+        from daemon.services.ephemeral_router import shadow_candidate
+
+        mirror = shadow_candidate(file_path)
+    except Exception as exc:  # reads must never fail over the shadow
+        logger.error(
+            "ephemeral read-through: shadow lookup failed for %s (%s: %s) "
+            "— reading the committed path",
+            file_path, type(exc).__name__, exc,
+        )
+        return file_path, ""
+    if mirror is None:
+        return file_path, ""
+    mirror_exists = mirror.is_file()
+    if not mirror_exists:
+        return file_path, ""
+    if not file_path.is_file():
+        return mirror, ""
+    try:
+        m_mirror = mirror.stat().st_mtime_ns
+        m_committed = file_path.stat().st_mtime_ns
+    except OSError:
+        return file_path, ""
+    if m_mirror > m_committed:
+        return mirror, f" [ephemeral shadow of {file_path}]"
+    if m_committed > m_mirror:
+        return file_path, f" [committed copy is newer than {mirror}; mirror ignored]"
+    # Tie: the mirror wins (leader ruling) + the diagnostic log line.
+    logger.info(
+        "shadow_tie mirror=%s committed=%s — mirror used",
+        mirror, file_path,
+    )
+    return mirror, (
+        f" [mirror and committed copy share an mtime; mirror used — shadow_tie]"
+    )
+
+
+def _ephemeral_read_through_dir(dir_path: Path) -> Path | None:
+    """The mirror DIRECTORY candidate for ``dir_path`` (list-side union).
+
+    Same BL-1 activation predicate as the file read-through (root anchor
+    + adopting checkout + kill-switch on); manifest-INDEPENDENT geometry.
+    """
+    try:
+        from daemon.services.ephemeral_router import shadow_candidate
+
+        return shadow_candidate(dir_path)
+    except Exception:
+        return None
+
+
+def _mirror_shadows(committed_entry: Path, mirror_entry: Path) -> bool:
+    """True when the mirror entry shadows the committed one (§2.6.2).
+
+    ``st_mtime_ns`` comparison; a TIE shadows (the read-side ruling — the
+    mirror wins ties — keeps the listing and the read consistent).
+    """
+    try:
+        return mirror_entry.stat().st_mtime_ns >= committed_entry.stat().st_mtime_ns
+    except OSError:
+        return False
 
 
 @register_tool_category("filesystem")

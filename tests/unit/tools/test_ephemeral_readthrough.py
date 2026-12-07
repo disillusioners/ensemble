@@ -1,0 +1,224 @@
+"""Phase 2 T2.3 — the read side (design.md §2.6.1/§2.6.2/§2.6.3).
+
+Shadow by NEWER ``st_mtime_ns``; the three header variants; the listing
+union with the ``+`` marker appended LAST; glob/grep v1 = allowlist only
+(NO walk-root union — Q-D ruled out).
+
+Mutations (test-strategy §4): M-SHADOW-1 — flip the shadow comparison
+(older-wins / committed-always) ⇒ ``test_both_present_*`` RED; drop the
+tie-break log ⇒ ``test_both_present_tie_*`` RED.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+from daemon.tools import filesystem as fs
+
+
+def _flush_caches() -> None:
+    from daemon.services import ephemeral_leak_gate as LG
+    from daemon.services import ephemeral_manifest as M
+    from daemon.services import ephemeral_router as R
+
+    R.reset_repo_root_cache()
+    M._MANIFEST_CACHE.clear()
+    LG._IGNORE_LINE_CACHE.clear()
+
+
+def _make_adopting_repo(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".agents" / "tester" / "RESULTS" / "raw").mkdir(parents=True)
+    (root / ".gitignore").write_text("/.ephemeral/\n")
+    _flush_caches()
+    return root
+
+
+OLD_NS = 1_000_000_000
+NEW_NS = 2_000_000_000
+
+
+def _touch(p: Path, ns: int) -> None:
+    os.utime(p, ns=(ns, ns))
+
+
+class TestReadThrough:
+    def test_mirror_absent_reads_committed(self, tmp_path):
+        root = _make_adopting_repo(tmp_path)
+        committed = root / ".agents" / "tester" / "RESULTS" / "raw" / "a.txt"
+        committed.write_text("committed bytes\n")
+        out = fs.read_file.invoke({"path": str(committed), "workdir": str(root)})
+        assert "committed bytes" in out
+        # No mirror ⇒ the header is UNCHANGED (no bracket variant).
+        assert "[ephemeral shadow" not in out
+        assert "shadow_tie" not in out
+        assert "mirror ignored" not in out
+
+    def test_mirror_present_committed_absent_reads_mirror(self, tmp_path):
+        root = _make_adopting_repo(tmp_path)
+        committed = root / ".agents" / "tester" / "RESULTS" / "raw" / "b.txt"
+        mirror = root / ".ephemeral" / "tester" / "RESULTS" / "raw" / "b.txt"
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        mirror.write_text("mirror-only bytes\n")
+        out = fs.read_file.invoke({"path": str(committed), "workdir": str(root)})
+        assert "mirror-only bytes" in out, (
+            "mirror present + committed absent ⇒ read the mirror"
+        )
+
+    def test_both_present_mirror_newer_shadows(self, tmp_path):
+        root = _make_adopting_repo(tmp_path)
+        committed = root / ".agents" / "tester" / "RESULTS" / "raw" / "c.txt"
+        mirror = root / ".ephemeral" / "tester" / "RESULTS" / "raw" / "c.txt"
+        committed.write_text("committed v1\n")
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        mirror.write_text("mirror v2\n")
+        _touch(committed, OLD_NS)
+        _touch(mirror, NEW_NS)
+        out = fs.read_file.invoke({"path": str(committed), "workdir": str(root)})
+        assert "mirror v2" in out, (
+            "M-SHADOW-1 RED signature: the committed bytes came back "
+            "although the mirror is newer"
+        )
+        assert f"[ephemeral shadow of {committed}]" in out
+
+    def test_both_present_committed_newer_wins(self, tmp_path):
+        root = _make_adopting_repo(tmp_path)
+        committed = root / ".agents" / "tester" / "RESULTS" / "raw" / "d.txt"
+        mirror = root / ".ephemeral" / "tester" / "RESULTS" / "raw" / "d.txt"
+        committed.write_text("committed v2\n")
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        mirror.write_text("mirror v1\n")
+        _touch(mirror, OLD_NS)
+        _touch(committed, NEW_NS)
+        out = fs.read_file.invoke({"path": str(committed), "workdir": str(root)})
+        assert "committed v2" in out, (
+            "M-SHADOW-1 RED signature: the stale mirror shadowed a newer "
+            "committed copy (the git pull/checkout bump hazard)"
+        )
+        assert f"[committed copy is newer than {mirror}; mirror ignored]" in out
+
+    def test_both_present_tie_prefers_mirror_and_logs_shadow_tie(self, tmp_path):
+        root = _make_adopting_repo(tmp_path)
+        committed = root / ".agents" / "tester" / "RESULTS" / "raw" / "e.txt"
+        mirror = root / ".ephemeral" / "tester" / "RESULTS" / "raw" / "e.txt"
+        committed.write_text("committed same-mtime\n")
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        mirror.write_text("mirror same-mtime\n")
+        _touch(committed, OLD_NS)
+        _touch(mirror, OLD_NS)
+        out = fs.read_file.invoke({"path": str(committed), "workdir": str(root)})
+        assert "mirror same-mtime" in out, (
+            "the TIE must prefer the MIRROR (leader ruling)"
+        )
+        assert (
+            f"[mirror and committed copy share an mtime; mirror used — shadow_tie]"
+            in out
+        )
+
+    def test_non_adopting_checkout_never_shadows(self, tmp_path):
+        root = tmp_path / "repo"
+        root.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / ".agents" / "tester" / "RESULTS" / "raw").mkdir(parents=True)
+        (root / ".gitignore").write_text("*.pyc\n")
+        _flush_caches()
+        committed = root / ".agents" / "tester" / "RESULTS" / "raw" / "f.txt"
+        mirror = root / ".ephemeral" / "tester" / "RESULTS" / "raw" / "f.txt"
+        committed.write_text("committed\n")
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        mirror.write_text("MIRROR MUST NOT SHADOW\n")
+        _touch(committed, OLD_NS)
+        _touch(mirror, NEW_NS)
+        out = fs.read_file.invoke({"path": str(committed), "workdir": str(root)})
+        assert "committed" in out and "MIRROR MUST NOT SHADOW" not in out, (
+            "M-ACTSET-1 read leg RED signature: a non-adopting checkout "
+            "consulted a mirror"
+        )
+        assert "[ephemeral shadow" not in out
+
+    def test_non_agents_path_unaffected(self, tmp_path):
+        root = _make_adopting_repo(tmp_path)
+        p = root / "daemon" / "plain.txt"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("plain\n")
+        out = fs.read_file.invoke({"path": str(p), "workdir": str(root)})
+        assert "plain" in out
+        assert "[" not in out.split("\n", 1)[0]
+
+
+class TestListingUnion:
+    def test_union_and_plus_marker_appended_last(self, tmp_path):
+        root = _make_adopting_repo(tmp_path)
+        base = root / ".agents" / "tester" / "RESULTS" / "raw"
+        mirror_base = root / ".ephemeral" / "tester" / "RESULTS" / "raw"
+        mirror_base.mkdir(parents=True, exist_ok=True)
+        # committed-only
+        (base / "committed_only.txt").write_text("c\n")
+        # both — mirror newer ⇒ `+`
+        (base / "shadowed.txt").write_text("c\n")
+        (mirror_base / "shadowed.txt").write_text("m\n")
+        _touch(base / "shadowed.txt", OLD_NS)
+        _touch(mirror_base / "shadowed.txt", NEW_NS)
+        # both — committed newer ⇒ NO `+`
+        (base / "stale_mirror.txt").write_text("c\n")
+        (mirror_base / "stale_mirror.txt").write_text("m\n")
+        _touch(mirror_base / "stale_mirror.txt", OLD_NS)
+        _touch(base / "stale_mirror.txt", NEW_NS)
+        # mirror-only
+        (mirror_base / "mirror_only.txt").write_text("m\n")
+
+        out = fs.list_directory.invoke({"path": str(base), "workdir": str(root)})
+        assert "committed_only.txt" in out
+        assert "shadowed.txt+" in out, (
+            "the mirror-newer entry must carry the `+` marker"
+        )
+        assert "stale_mirror.txt+" not in out, (
+            "a committed-newer entry must NOT carry the `+` marker"
+        )
+        assert "mirror_only.txt" in out
+
+    def test_plus_marker_ordered_after_dir_and_exec_markers(self, tmp_path):
+        root = _make_adopting_repo(tmp_path)
+        base = root / ".agents" / "tester" / "RESULTS" / "raw"
+        mirror_base = root / ".ephemeral" / "tester" / "RESULTS" / "raw"
+        # A DIRECTORY shadowed by a mirror directory ⇒ `dir/` + `+`.
+        (base / "subdir").mkdir()
+        (mirror_base / "subdir").mkdir(parents=True, exist_ok=True)
+        (mirror_base / "subdir" / "inner.txt").write_text("m\n")
+        out = fs.list_directory.invoke({"path": str(base), "workdir": str(root)})
+        assert "subdir/+" in out, (
+            "the `+` marker must be appended LAST after the `/` directory "
+            "marker"
+        )
+
+    def test_full_doc_states_the_plus_marker(self):
+        doc = fs.list_directory._full_doc_
+        assert "+" in doc and "mirror" in doc.lower(), (
+            "list_directory._full_doc_ must state the `+` shadow marker"
+        )
+
+
+class TestNoWalkRootUnion:
+    def test_no_walk_root_union_in_v1(self, tmp_path):
+        """Q-D ruled out: a grep rooted at ``.agents/`` must NOT return
+        matches from the sibling ``.ephemeral/`` mirror — v1 ships the
+        allowlist traversal, never a second walk root."""
+        root = _make_adopting_repo(tmp_path)
+        (root / ".agents" / "tester" / "RESULTS" / "raw" / "needle.txt").write_text(
+            "findme_token\n"
+        )
+        mirror = root / ".ephemeral" / "tester" / "RESULTS" / "raw"
+        mirror.mkdir(parents=True, exist_ok=True)
+        (mirror / "needle.txt").write_text("findme_token\n")
+        out = fs.grep_files.invoke({
+            "pattern": "findme_token", "path": ".agents",
+            "workdir": str(root),
+        })
+        assert ".agents/tester/RESULTS/raw/needle.txt" in out or "needle.txt" in out
+        assert ".ephemeral/" not in out, (
+            "RED signature: the walk unioned the mirror root into an "
+            ".agents-rooted search (Q-D ruled OUT for v1)"
+        )
