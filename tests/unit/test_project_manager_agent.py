@@ -574,21 +574,33 @@ class TestToolAllowanceSecurity:
         # explicit 28-verb keep-set literal names (A'.1). Those names resolve
         # to plane MCP tools only when the plane server is registered, which
         # does not happen in this test env; so the keep-set daemon names
-        # (gate-i-keep-set.json) are accepted as valid in addition.
+        # (gate-i-keep-set.json) are accepted as valid in addition — plus
+        # the one PM domain-completion verb (wi-dacd9111).
+        #
+        # The accepted plane set is the keep-set EXACTLY (28) +
+        # plane_create_project (1) = PM's 29 plane_* verbs. It is
+        # deliberately NOT the whole upstream catalog: a catalog verb PM was
+        # never granted (e.g. plane_delete_project) must FAIL this guard, so
+        # a swap mutation (granted verb replaced by an ungranted-but-real
+        # verb) stays RED instead of resolving.
+        _keep = (
+            PROJECT_ROOT
+            / ".agents" / "shared" / "planning" / "plane-pm-issue-tools"
+            / "gate-i-keep-set.json"
+        )
         try:
-            import json as _json
-            from pathlib import Path as _Path
-
-            _keep = _Path(
-                ".agents/shared/planning/plane-pm-issue-tools/gate-i-keep-set.json"
-            )
             if _keep.is_file():
-                _names = _json.loads(_keep.read_text(encoding="utf-8")).get(
+                _names = json.loads(_keep.read_text(encoding="utf-8")).get(
                     "keep_set_daemon_names", []
                 )
-                valid_names = valid_names | set(_names)
-        except Exception:  # pragma: no cover - defensive
-            pass
+                valid_names = (
+                    valid_names | set(_names) | {"plane_create_project"}
+                )
+        except (OSError, json.JSONDecodeError) as _exc:
+            raise AssertionError(
+                f"keep-set artifact unreadable or malformed: {_keep} "
+                f"({_exc})"
+            ) from _exc
         unresolved: list[str] = [
             entry for entry in allow_list if entry not in valid_names
         ]

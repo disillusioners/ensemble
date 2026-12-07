@@ -50,6 +50,7 @@
       "plane_complete_cycle",
       "plane_count_work_items",
       "plane_create_cycle",
+      "plane_create_project",
       "plane_create_work_item",
       "plane_create_work_item_comment",
       "plane_delete_cycle",
