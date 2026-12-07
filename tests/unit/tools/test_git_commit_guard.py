@@ -933,12 +933,48 @@ class TestBL1Activation:
         (repo / ".gitignore").write_text("*.pyc\n")
         assert ELG._checkout_is_adopting(str(repo)) is False
 
+    # I2 PIN FLIP (DISCLOSED): the pre-I2 pin accepted
+    # "/.ephemeral/   # the mirror" — WRONG.  Git treats '#' as a comment
+    # only at line START, so a trailing comment makes the line a PATTERN git
+    # would try to match, and such a line ignores NOTHING (measured: 0 of 38
+    # files ignored).  The invariant "redirect set ≡ ignore-rule set" needs
+    # git's own semantics, so the matcher is now EXACT (no comment strip, no
+    # leading strip) and the per-root cache consults `git check-ignore -v`
+    # as the authority.  decisions.md §2Q.5 is corrected in the SAME commit.
     @pytest.mark.parametrize(
         "line",
-        ["/.ephemeral/", "/.ephemeral", "/.ephemeral/   # the mirror"],
+        ["/.ephemeral/", "/.ephemeral"],
     )
     def test_root_anchored_ignore_line_is_adoption(self, line):
         assert ELG.root_ignore_line_adopts([line]) is True
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "/.ephemeral/   # the mirror",  # I2: a trailing comment = a pattern git ignores nothing with
+            "  /.ephemeral/",               # I2: indentation is not a comment
+        ],
+    )
+    def test_decorated_ignore_line_is_not_adoption(self, line):
+        assert ELG.root_ignore_line_adopts([line]) is False
+
+    def test_a_later_negation_unadopts(self):
+        """I2: git's LAST matching pattern wins — a later '!/.ephemeral/'
+        un-ignores the mirror, so the checkout is NOT adopting."""
+        assert ELG.root_ignore_line_adopts(["/.ephemeral/", "!/.ephemeral/"]) is False
+        # a negation BEFORE the accept is fine (the accept is the last match)
+        assert ELG.root_ignore_line_adopts(["!/.ephemeral/", "/.ephemeral/"]) is True
+
+    def test_check_ignore_is_the_authority_on_a_cache_miss(self, tmp_path):
+        """I2: the per-root cache consults GIT on a cache miss.  A
+        .gitignore whose trailing-comment line the STRICT fallback would
+        reject must NOT adopt even when git's rc is the authority."""
+        repo = _make_project_repo(tmp_path, "authority", adopting=False)
+        (repo / ".gitignore").write_text("/.ephemeral/   # the mirror\n")
+        assert ELG._checkout_is_adopting(str(repo)) is False
+        # and a HEALTHY root-anchored line adopts through the same path
+        (repo / ".gitignore").write_text("/.ephemeral/\n")
+        assert ELG._checkout_is_adopting(str(repo)) is True
 
     @pytest.mark.parametrize(
         "line",

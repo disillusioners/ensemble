@@ -501,32 +501,39 @@ def _strip_trailing_comment(line: str) -> str:
 def root_ignore_line_adopts(lines) -> bool:
     """True when the root ``.gitignore`` lines carry the ADOPTION line.
 
-    Matcher discipline (BL-1 / design.md §2.2 (ii)):
+    Matcher discipline (BL-1 / design.md §2.2 (ii); TIGHTENED by review I2 —
+    git honours a rule only as the WHOLE line):
 
-    * ACCEPTED — the root-anchored rule for ``.ephemeral``:
-      ``/.ephemeral/`` and ``/.ephemeral`` (a trailing ``/`` is tolerated),
-      with an optional trailing ``# comment``.
+    * ACCEPTED — the EXACT line ``/.ephemeral/`` or ``/.ephemeral``.
+      A trailing ``# comment`` makes the line a PATTERN git would try to
+      match (git treats ``#`` as a comment only at line START) — such a line
+      ignores NOTHING, so it is NOT adoption.  An indented line is likewise
+      NOT adoption.
     * NOT ACCEPTED — a broader or unanchored pattern (``.ephemeral/``,
       ``**/.ephemeral/``, ``/*``): those match more than the mirror, so
       they are not the activation switch.
     * NOT ACCEPTED — any pattern that would capture ``.agents/``: the
       committed tree must never be ignored by the switch that arms the
       guard.
+    * A LATER ``!``-negation naming ``.ephemeral`` ⇒ NOT adopted (git's
+      last-matching-pattern-wins).
+
+    This function is the STRICT FALLBACK; on a healthy checkout the
+    per-root cache consults ``git check-ignore`` instead (git's own
+    semantics are the authority — see ``_root_ignore_line_adopting``).
     """
-    for raw in lines or ():
-        line = raw.strip()
-        if not line or line.startswith("#"):
+    accepted_at: int | None = None
+    negated_after = False
+    for idx, raw in enumerate(lines or ()):
+        line = raw.rstrip("\n")
+        if line.startswith("!") and ".ephemeral" in line:
+            if accepted_at is not None:
+                negated_after = True
             continue
-        line = _strip_trailing_comment(line).strip()
-        if not line:
-            continue
-        # Root-anchored only: a leading "/" is mandatory.
-        if not line.startswith("/"):
-            continue
-        remainder = line[1:].rstrip("/")
-        if remainder == ".ephemeral":
-            return True
-    return False
+        if line in ("/.ephemeral/", "/.ephemeral"):
+            if accepted_at is None:
+                accepted_at = idx
+    return accepted_at is not None and not negated_after
 
 
 #: Per-REPOSITORY-ROOT cache: root -> ((mtime_ns, size), adopted).
@@ -536,8 +543,19 @@ _IGNORE_LINE_CACHE: dict[str, tuple[tuple[int, int], bool]] = {}
 
 
 def _root_ignore_line_adopting(root: str) -> bool:
-    """Read (and cache) ``root``'s adoption line — keyed by root, invalidated
-    by that root ``.gitignore``'s ``(mtime_ns, size)``."""
+    """Read (and cache) ``root``'s adoption verdict — keyed by root,
+    invalidated by that root ``.gitignore``'s ``(mtime_ns, size)``.
+
+    I2: GIT is the AUTHORITY — on a cache miss the gate runs ONE
+    ``git check-ignore -v -- .ephemeral/probe`` in the root and accepts the
+    adoption ONLY when the answer names the ROOT ``.gitignore`` with the
+    root-anchored ``/.ephemeral/`` (or ``/.ephemeral``) pattern.  A trailing
+    comment, an indentation, or a later ``!``-negation all change git's
+    answer, and git's answer is the truth the invariant
+    "redirect set ≡ ignore-rule set" needs.  When the subprocess FAILS the
+    gate falls back to the STRICT exact-line matcher
+    (:func:`root_ignore_line_adopts`) — no comment strip, no leading strip.
+    """
     gitignore = os.path.join(root, ".gitignore")
     try:
         stat = os.stat(gitignore)
@@ -548,12 +566,29 @@ def _root_ignore_line_adopting(root: str) -> bool:
     cached = _IGNORE_LINE_CACHE.get(root)
     if cached is not None and cached[0] == stamp:
         return cached[1]
-    try:
-        with open(gitignore, "r", encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        lines = []
-    adopted = root_ignore_line_adopts(lines)
+    probe = _run_git(
+        ["git", "check-ignore", "-v", "--", ".ephemeral/probe"],
+        root,
+        _git_env(None),
+    )
+    if probe.ok:
+        adopted = False
+        out = (probe.stdout or "").strip()
+        if out and "\t" in out:
+            meta = out.rsplit("\t", 1)[0]
+            parts = meta.split(":", 2)
+            if len(parts) == 3:
+                source, _line, pattern = parts
+                source_ok = source in (".gitignore", gitignore)
+                adopted = source_ok and pattern in ("/.ephemeral/", "/.ephemeral")
+    else:
+        # The subprocess FAILED — the strict exact-line fallback.
+        try:
+            with open(gitignore, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            lines = []
+        adopted = root_ignore_line_adopts(lines)
     _IGNORE_LINE_CACHE[root] = (stamp, adopted)
     return adopted
 
