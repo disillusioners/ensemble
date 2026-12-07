@@ -1,0 +1,4 @@
+# Per-project override for the ephemeral-split manifest (Phase 1 T1.2).
+# Omission never disables a default class; unmatched paths are durable.
+version: "1.0.0"
+classes: []
