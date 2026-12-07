@@ -223,3 +223,49 @@ def test_a_rename_into_the_mirror_is_refused(tmp_path):
     assert ".ephemeral/tester/RESULTS/raw/r.txt" in refusal, (
         "the rename's NEW path must be named verbatim"
     )
+
+
+# ---------------------------------------------------------------------------
+# F7 — the pathspec MAGIC (:(glob) / :(top) / :(icase)), the '..'
+# normalisation, and a relative pathspec from INSIDE the mirror
+# ---------------------------------------------------------------------------
+class TestF7PathspecMagic:
+    def _adopting_repo(self, tmp_path: Path) -> Path:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        env = {
+            "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "HOME": str(tmp_path),
+        }
+        subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
+                       capture_output=True, check=True, env=env)
+        (repo / ".agents").mkdir()
+        (repo / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
+        mirror = repo / ".ephemeral" / "raw"
+        mirror.mkdir(parents=True)
+        (mirror / "x.txt").write_text("x\n", encoding="utf-8")
+        sub = repo / "sub"
+        sub.mkdir()
+        return repo, sub, env
+
+    @pytest.mark.parametrize(
+        "cwd_rel,command",
+        [
+            (".", "git add -f ':(glob).ephemeral/raw/x.txt'"),
+            (".", "git add -f ':(top).ephemeral/raw/x.txt'"),
+            (".", "git add -f ':(icase).EPHEMERAL/raw/x.txt'"),
+            ("sub", "git add -f ../.ephemeral/raw/x.txt"),
+            (".ephemeral", "git add -f ."),
+            (".", "git add -f .agents/../.ephemeral/raw/x.txt"),
+            ("sub", "cd ../.ephemeral/raw && git add -f ."),
+        ],
+    )
+    def test_pathspec_magic_shapes_are_refused(self, tmp_path, cwd_rel, command):
+        repo, sub, env = self._adopting_repo(tmp_path)
+        cwd = repo / cwd_rel
+        refusal = mod.check(command, cwd=str(cwd))
+        assert refusal is not None, (
+            f"F7 RED signature: {command!r} (cwd={cwd_rel!r}) was ALLOWED"
+        )
+        assert ".ephemeral" in refusal

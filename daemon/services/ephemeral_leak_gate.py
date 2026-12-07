@@ -290,14 +290,37 @@ def _parse_name_status(stdout: str, *, nul: bool = False) -> list[tuple[str, str
     return pairs
 
 
+def _strip_pathspec_magic(path: str) -> tuple[str, bool]:
+    """Strip git's PATHSPEC MAGIC prefixes (``:(glob)``, ``:(top)``,
+    ``:(icase)``, ``:(exclude)`` and their combinations) — they are
+    matching MODES, not path text, and leaving them on defeated the
+    first-segment test (F7).  Returns ``(path, icase)``.
+    """
+    text = str(path or "").replace("\\", "/")
+    icase = False
+    while text.startswith(":("):
+        end = text.find(")", 2)
+        if end < 0:
+            break
+        mode = text[2:end].lower()
+        icase = icase or "icase" in mode
+        text = text[end + 1:]
+    return text, icase
+
+
 def _resolve_pathspec(path: str, base: str | None, root: str | None) -> str:
     """Resolve ONE pathspec against the CALL's cwd, then against the ROOT.
 
     A pathspec is relative to the command's cwd, not to the repository root
     (``cd sub && git add ../.ephemeral/x.txt`` targets
     ``<repo>/.ephemeral/x.txt``) — so the cwd is applied FIRST (C2).
+    Pathspec MAGIC is stripped first (F7); an ``icase`` pathspec is matched
+    case-insensitively (git stages the mirror regardless of the case the
+    command used).
     """
-    text = str(path or "").replace("\\", "/")
+    text, icase = _strip_pathspec_magic(path)
+    if icase:
+        text = text.lower()
     if text.startswith("/"):
         return _path_relative_to_root(text, root)
     if base:
