@@ -210,13 +210,16 @@ class ThreadManager:
                 self._threads[workspace_id].move_to_end(thread_ts)
                 return thread.instance_id
             
-            # Pre-generate the UUID and preload MCP before the sync spawn
-            # (designer OD-lane fix, 2026-10-06). ALSO fixes a latent
-            # TypeError: the facade ``spawn_instance`` is sync and returns
-            # a tuple — ``await`` on it would raise if this path ever ran.
+            # Pre-generate the UUID and preload MCP before the spawn
+            # (designer OD-lane fix, 2026-10-06). The spawn itself goes
+            # through the ASYNC facade ``spawn_instance_async`` (f1-offloop
+            # route) — the sync ``spawn_instance`` still returns a tuple
+            # and must never be awaited directly; the async facade keeps
+            # that contract while moving sonic pre-flight spawns off the
+            # event loop.
             instance_id = str(uuid.uuid4())
             await self._manager.ensure_mcp_preloaded(instance_id, agent_id=agent_id)
-            instance_id, _validated_model_override = self._manager.spawn_instance(
+            instance_id, _validated_model_override = await self._manager.spawn_instance_async(
                 agent_id=agent_id,
                 instance_id=instance_id,
                 dispatch_intent=build_intent(

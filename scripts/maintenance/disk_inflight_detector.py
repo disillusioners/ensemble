@@ -425,12 +425,39 @@ from this lane).  Both ``action_needed`` and ``relay_needed`` retain the
 
 EXIT CODES
 ----------
-    0  success (JSON on stdout)
-    2  failure / refusal (JSON on stdout with ``error``; ``action_needed``
-       false).  Never a bare traceback; the exception type + message are
-       logged to stderr with any DSN / password scrubbed — and the SAME
-       string is scrubbed before it lands in the stdout ``error`` field (a
-       credential-shaped exception message must never reach stdout).
+    0  success (JSON on stdout, ``measurement: "ok"``)
+    2  failure / refusal (JSON on stdout with ``error``; the census fields
+       ``disk_pct`` / ``sustained_pct`` / ``in_flight`` / ``action_needed``
+       are NULL and ``measurement`` is ``"degraded"`` — never a pass-shaped
+       ``[]`` / ``false`` / ``0.0``).  Never a bare traceback; the exception
+       type + message are logged to stderr with any DSN / password scrubbed
+       — and the SAME string is scrubbed before it lands in the stdout
+       ``error`` field (a credential-shaped exception message must never
+       reach stdout).
+
+MEASUREMENT CONTRACT (2026-12-05 — blindness may never read as health)
+----------------------------------------------------------------------
+Every payload carries ``measurement``:
+
+``"ok"``       a REAL read: the dispatch ledger was queried AND rows were
+               scanned.  This token is EXCLUSIVE to that path.
+``"capture"``  the ``--dump-fixture`` path: the ledger WAS read but NO
+               census verdict was produced (``suppression_reason:
+               "not_a_census"``).  ``disk_pct`` is a real statvfs
+               measurement; the census fields are null.
+``"degraded"`` EVERY blind path (fail-closed default in ``emit``): no
+               ledger read happened, or the read failed, or the disk
+               measurement itself failed.  The census fields
+               (``disk_pct`` / ``sustained_pct`` / ``in_flight`` /
+               ``action_needed``) are NULL — NEVER ``[]`` / ``false`` /
+               ``0.0``.  A degraded reading must never satisfy an in-flight
+               gate: a consumer that cannot distinguish "measured empty"
+               from "could not measure" must refuse on
+               ``measurement != "ok"`` (``not None`` is True in Python —
+               the null fields alone do NOT protect a truthiness-based
+               consumer).  Where statvfs DID run, the real reading is
+               preserved under ``disk_pct_measured``; where it never ran,
+               that key is absent.
 
 USAGE
 -----
@@ -2908,8 +2935,19 @@ def emit(payload: dict[str, Any]) -> None:
     ``suppression_reason`` is ALWAYS present — even on an error path —
     because the machine-readable contract must never carry a bare
     ``action_needed=false`` with no reason (deep review T8).
+
+    BLINDNESS IS NEVER HEALTH (2026-12-05 contract).  ``measurement`` is
+    ALWAYS present and FAILS CLOSED to ``"degraded"``: an emit site that
+    forgets to label itself is treated as NOT a measurement, never as a
+    clean one.  ``"ok"`` is EXCLUSIVE to a real read (ledger read AND rows
+    scanned); ``"capture"`` marks the --dump-fixture path (ledger read, no
+    census verdict).  Likewise the ``suppression_reason`` default can never
+    claim a sample was attempted — ``no_sustained_sample`` means a sample
+    WAS attempted and found nothing sustained, so it is SET EXPLICITLY by
+    the success path only; the fallback below names the blind truth.
     """
-    payload.setdefault("suppression_reason", "no_sustained_sample")
+    payload.setdefault("suppression_reason", "degraded_no_sample_attempted")
+    payload.setdefault("measurement", "degraded")
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=False) + "\n")
     sys.stdout.flush()
 
@@ -2931,13 +2969,19 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     now = _parse_iso(args.now) if args.now else datetime.now(timezone.utc)
     legacy_cutoff = _parse_iso(args.legacy_agent_clause_until)
     if legacy_cutoff is None:
-        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
+        # DEGRADED, not a measurement: no ledger was read, nothing was
+        # scanned — [] / False here would read as "nothing in flight".
+        emit({"disk_pct": None, "sustained_pct": None, "in_flight": None, "action_needed": None,
+              "measurement": "degraded",
               "error": f"invalid --legacy-agent-clause-until value: {args.legacy_agent_clause_until!r}",
+              "suppression_reason": "invalid_arguments",
               "transport": "unknown"})
         return EXIT_FAILURE
     if now is None:
-        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
-              "error": f"invalid --now value: {args.now!r}"})
+        emit({"disk_pct": None, "sustained_pct": None, "in_flight": None, "action_needed": None,
+              "measurement": "degraded",
+              "error": f"invalid --now value: {args.now!r}",
+              "suppression_reason": "invalid_arguments"})
         return EXIT_FAILURE
 
     scope = Scope(
@@ -2956,21 +3000,27 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
         try:
             env = read_env_file(args.db_env_file)
         except OSError as exc:
-            emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
+            emit({"disk_pct": None, "sustained_pct": None, "in_flight": None, "action_needed": None,
+                  "measurement": "degraded",
                   "error": f"cannot read --db-env-file {args.db_env_file!r}: {type(exc).__name__}",
-                  "db_target": None})
+                  "db_target": None,
+                  "suppression_reason": "db_target_unresolved"})
             return EXIT_FAILURE
     try:
         target = resolve_db_target(db_url=args.db_url, env=env)
     except DbResolutionError as exc:
-        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
-              "error": str(exc), "db_target": None})
+        emit({"disk_pct": None, "sustained_pct": None, "in_flight": None, "action_needed": None,
+              "measurement": "degraded",
+              "error": str(exc), "db_target": None,
+              "suppression_reason": "db_target_unresolved"})
         return EXIT_FAILURE
     try:
         check_fence(target, args.allow_db)
     except FenceRefused as exc:
-        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
-              "error": str(exc), "db_target": target.name or None})
+        emit({"disk_pct": None, "sustained_pct": None, "in_flight": None, "action_needed": None,
+              "measurement": "degraded",
+              "error": str(exc), "db_target": target.name or None,
+              "suppression_reason": "db_fence_refused"})
         return EXIT_FAILURE
 
     state_path = args.state_file or default_state_file()
@@ -2979,9 +3029,15 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     try:
         usage = disk_usage_pct(args.path)
     except OSError as exc:
-        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
+        # statvfs NEVER ran to completion here: ``disk_pct: 0.0`` was a
+        # FABRICATED sentinel (the defect this contract fixes).  A failed
+        # disk measurement is degraded with NO number at all — not a
+        # pass-shaped zero.
+        emit({"disk_pct": None, "sustained_pct": None, "in_flight": None, "action_needed": None,
+              "measurement": "degraded",
               "error": f"statvfs failed on {args.path!r}: {type(exc).__name__}",
-              "db_target": target.name or None, "warnings": warnings})
+              "db_target": target.name or None, "warnings": warnings,
+              "suppression_reason": "disk_measurement_failed"})
         return EXIT_FAILURE
     # ONE sampler: the percentage and the free bytes come from the SAME
     # statvfs call, so they cannot disagree and the tree is never counted
@@ -3012,10 +3068,17 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
             verify = getattr(adapter, "verify_database_name", None)
             verified = verify() if callable(verify) else target.name
             if verified and target.name and verified != target.name:
-                emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
+                # DEGRADED: connected, ZERO rows scanned.  The disk number is
+                # real (statvfs already ran) but the in-flight fields never
+                # were — they are null, with the real disk reading preserved
+                # under an explicitly-named key.
+                emit({"disk_pct": None, "sustained_pct": None, "in_flight": None, "action_needed": None,
+                      "measurement": "degraded",
                       "error": (f"database fence: resolved target {target.name!r} but the server "
                                 f"reports {verified!r}"),
-                      "db_target": verified, "warnings": warnings})
+                      "db_target": verified, "warnings": warnings,
+                      "disk_pct_measured": pct,
+                      "suppression_reason": "db_fence_refused"})
                 return EXIT_FAILURE
 
             if args.dump_fixture:
@@ -3037,10 +3100,17 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
                 write_state(args.dump_fixture, payload)  # atomic tmp + replace
                 os.chmod(args.dump_fixture, 0o644)
                 log(f"fixture written: {args.dump_fixture} ({len(payload['rows'])} rows)")
-                emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
+                # CAPTURE, not a census: the ledger WAS read (the fixture
+                # rows) but NO in-flight verdict was produced, so the
+                # census-shaped fields are null — an empty ``in_flight`` with
+                # ``action_needed: false`` here was the same pass-shaped lie.
+                # ``disk_pct`` IS a real measurement — it stays.
+                emit({"disk_pct": pct, "sustained_pct": None, "in_flight": None, "action_needed": None,
+                      "measurement": "capture",
                       "db_target": verified, "transport": transport,
                       "fixture": os.path.abspath(args.dump_fixture),
-                      "fixture_rows": len(payload["rows"])})
+                      "fixture_rows": len(payload["rows"]),
+                      "suppression_reason": "not_a_census"})
                 return EXIT_OK
 
             detections, warnings, token_coverage, seam = detect(
@@ -3059,13 +3129,16 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
         # would be the false-negative direction).  Say so explicitly.
         warnings.append(
             "the candidate/owner query FAILED — the gate is HELD: no verdict was "
-            "produced (in_flight is empty because nothing was read, NOT because "
+            "produced (in_flight is null because nothing was read, NOT because "
             "no lane is running)"
         )
-        emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
+        emit({"disk_pct": None, "sustained_pct": None, "in_flight": None, "action_needed": None,
+              "measurement": "degraded",
               "error": safe_diagnostic(f"{type(exc).__name__}: {exc}", target.dsn),
               "db_target": target.name or None,
-              "warnings": warnings})
+              "warnings": warnings,
+              "disk_pct_measured": pct,
+              "suppression_reason": "ledger_read_failed"})
         return EXIT_FAILURE
 
     # CROSS-KIND SUPPRESSION IS INTENDED POLICY (2026-12-01, item d1 — the
@@ -3203,6 +3276,11 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
         "disk_pct": pct,
         # THE FREE BYTES of the same sample (bytes, not a percentage).
         "free_bytes": free_bytes,
+        # "ok" is EXCLUSIVE to a real read: the ledger WAS read AND rows
+        # were scanned.  Every other emit site is "degraded" or "capture";
+        # a truthiness-based consumer must gate on THIS token, because
+        # ``not None`` is True and null fields alone cannot save it.
+        "measurement": "ok",
         "transport": transport,
         "token_coverage": token_coverage,
         "legacy_boundary_seam": seam,

@@ -94,6 +94,16 @@ tokens), A26 (C3 the maintenancer invocation contract), A27 (C5 the
 re-verify gate/sensitivity/receipt/leg + the §7 close-out receipt lines)
 are added.  The spec's top amend block's five frozen markers and its §11.1
 set-membership row are pinned in THAT file (SPEC_FILE).
+
+Addendum A sweep pins (r3): A29 — the swept verdict surfaces AGREE (the
+leader's soul.md terminal-FAIL + one-fix/FRESH sentences; the SUPERSEDED
+pointer markers on BOTH spec surfaces; the superseded soul rule sentence
+PROHIBITED).  A29's absence guards are MEASURED, not assumed: the
+superseded disposition string still REMAINS in the v1 spec's §3 (the v1
+record is amend-forward and deliberately unrewritten), so its ABSENCE is
+NOT guarded — the SUPERSEDED pointer marker that neutralises it is
+required instead (an absence guard there would be a permanently-RED
+check — a defect, not a pin).
 """
 
 from __future__ import annotations
@@ -438,7 +448,74 @@ RE_VERIFY_RECEIPT_LINE = (
     "re-verify: reviewer=<instance-id> tester=<instance-id> tip=<sha> "
     "not-verifiables: <list or none>"
 )
+# r2 (re-dispatch #1) — the §3 state-machine diagram is now a pinned surface:
+# the leader's verdict-handling lives in BOTH the diagram (STANDARD + FAST
+# lines) and the disposition table below it, so both surfaces are pinned
+# (anti-drift: a rewrite of either one REDs).  The NEW disposition segments
+# must each appear TWICE (STANDARD + FAST); the SUPERSEDED wording must be
+# ABSENT (the stale-rule guard).
+LEADER_DIAGRAM_DISPOSITION_SEGMENTS = (
+    "(REVIEW: PASS) REPORT",
+    "(REVIEW: NEEDS-REVISION or TEST: FAIL) one re-dispatch → RE-VERIFY on "
+    "the new tip with a FRESH reviewer instance AND a FRESH tester instance "
+    "(never a reused instance) → REPORT",
+    "(REVIEW: FAIL) TERMINAL — no re-dispatch, report SONIC-VERDICT: FAIL "
+    "with the reviewer block attached",
+    "(REVIEW: WITHDRAWN or a MALFORMED verdict) void the leg, re-run the "
+    "review once on a corrected surface with fresh instances",
+)
+LEADER_DIAGRAM_FRESH_SEGMENT = (
+    "RE-VERIFY on the new tip with a FRESH reviewer instance AND a FRESH "
+    "tester instance (never a reused instance)"
+)
+LEADER_DIAGRAM_STALE_STRINGS = (
+    "(NEEDS-REVISION/FAIL) one re-dispatch",
+    "re-verify once → REPORT",
+)
+LEADER_DIAGRAM_OLD_LINE = (
+    "(NEEDS-REVISION/FAIL) one re-dispatch to the developer → re-verify once → REPORT"
+)
 # ---- END FROZEN [sonic-contract-v1.3] ----
+
+# ---- FROZEN [sonic-sweep-r3] (addendum A — the swept verdict surfaces AGREE;
+# landed by leader-soul-r3 + spec-sweep-r3; measured 2026-12-05 on the merged
+# r3 tip).  A stale artifact that PRESCRIBES an action the new rule forbids is
+# the most dangerous kind of stale: the pack FAILS if it drifts again. ----
+LEADER_SOUL = "agents/sonic-leader/soul.md"
+SPEC_V1_FILE = ".agents/shared/planning/sonic-team/phase1-implementation-spec.md"
+# REQUIRED in the leader's soul.md (the sweep fix, verbatim):
+SOUL_TERMINAL_FAIL_SENTENCE = (
+    "A `REVIEW: FAIL` verdict is TERMINAL: no fix attempt, no re-dispatch — "
+    "I report `SONIC-VERDICT: FAIL` with the reviewer block attached."
+)
+SOUL_ONE_FIX_FRESH_SENTENCE = (
+    "only `REVIEW: NEEDS-REVISION` or `TEST: FAIL` earns the ONE fix "
+    "attempt, and the fixed tip is re-verified by a FRESH reviewer instance "
+    "AND a FRESH tester instance on the new tip"
+)
+# PROHIBITED (absent) in the leader's soul.md — the superseded rule sentence
+# (measured GONE at the r3 tip; its return is the drift the guard catches):
+SOUL_SUPERSEDED_RULE = "A failing change gets exactly one fix attempt"
+# REQUIRED pointer markers — the SUPERSEDED pointers that neutralise each
+# spec's own historical wording:
+SPEC_V11_SUPERSEDED_MARKER = (
+    "SUPERSEDED by AMENDMENT 2026-12-05 / §11.1 — the verdict vocabulary is "
+    "CLOSED at four tokens:"
+)
+SPEC_V1_SUPERSEDED_MARKER = (
+    "SUPERSEDED (v1 record — the operative flow is "
+    "`phase1-implementation-spec-v1.1.md` §3 + §11.1 + AMENDMENT 2026-12-05):"
+)
+# NOT guarded absent, by measurement: this superseded disposition string
+# REMAINS in the v1 spec (§3 state machine, line 274 — the v1 record is
+# amend-forward and deliberately unrewritten).  Its prescription is
+# neutralised by the SPEC_V1_SUPERSEDED_MARKER landed directly after it, so
+# A29 requires THAT marker instead of an absence guard (a guard here would
+# be a permanently-RED check — a defect, not a pin).
+SPEC_V1_SUPERSEDED_DIAGRAM = (
+    "(NEEDS-REVISION/FAIL) one re-dispatch → re-verify once → REPORT"
+)
+# ---- END FROZEN [sonic-sweep-r3] ----
 
 # ---- FROZEN [sonic-fast-path-v1] (combined spec §7 / D-E) — the gate line
 # pinned in the leader's rule.md AND workflow.md ----
@@ -570,6 +647,11 @@ def _norm(text: str) -> str:
 
 def _contains(haystack: str, needle: str) -> bool:
     return _norm(needle) in _norm(haystack)
+
+
+def _count_norm(haystack: str, needle: str) -> int:
+    """Whitespace-normalized substring occurrence count (markdown re-wrap safe)."""
+    return _norm(haystack).count(_norm(needle))
 
 
 def _count_token(text: str, token: str) -> int:
@@ -719,6 +801,7 @@ def build_real_fixture(root: Path = ROOT) -> Fixture:
         TESTER_RULE,
         PACKS_REGISTRY,
         SPEC_FILE,  # v1.3: the amend-block markers + §11.1 set-membership row
+        SPEC_V1_FILE,  # r3 sweep: the SUPERSEDED pointer marker on the v1 record
         ARI_RULE,
         "agents/ari/workflow.md",
         "agents/ari/soul.md",
@@ -1242,6 +1325,23 @@ def a25_review_verdict_vocabulary(fx: Fixture) -> None:
             raise CheckFailure("A25", f"leader MALFORMED VERDICT line missing in {rel}")
     if not _contains(fx.texts[LEADER_WORKFLOW], LEADER_REVIEW_LEG_OUTCOMES_LINE):
         raise CheckFailure("A25", "REVIEW LEG OUTCOMES line missing in leader workflow")
+    # r2 — §3 state-machine diagram DISPOSITION segments: each must appear
+    # TWICE (STANDARD + FAST diagram lines).  The leader's verdict handling
+    # now lives in the diagram as well as the disposition table, so both
+    # surfaces are pinned (anti-drift: a rewrite of either one REDs).
+    for seg in LEADER_DIAGRAM_DISPOSITION_SEGMENTS:
+        if _count_norm(fx.texts[LEADER_WORKFLOW], seg) < 2:
+            raise CheckFailure(
+                "A25",
+                f"leader workflow §3 diagram missing disposition segment (must "
+                f"appear in BOTH STANDARD and FAST lines): {seg!r}")
+    # stale-string guard — the superseded diagram wording must be ABSENT.
+    for stale in LEADER_DIAGRAM_STALE_STRINGS:
+        if _contains(fx.texts[LEADER_WORKFLOW], stale):
+            raise CheckFailure(
+                "A25",
+                f"leader workflow §3 diagram still carries superseded wording "
+                f"(anti-drift): {stale!r}")
     if not _contains(fx.texts[SPEC_FILE], SPEC_SET_MEMBERSHIP_ROW):
         raise CheckFailure(
             "A25", "spec §11.1 set-membership row missing or edited (the set is CLOSED)")
@@ -1289,8 +1389,52 @@ def a27_re_verify_gate(fx: Fixture) -> None:
         raise CheckFailure("A27", "§7 re-dispatch receipt line missing in leader workflow")
     if RE_VERIFY_RECEIPT_LINE not in fx.texts[LEADER_WORKFLOW]:
         raise CheckFailure("A27", "§7 re-verify receipt line missing in leader workflow")
+    # r2 — the diagram's FRESH-instance requirement is pinned in the diagram
+    # too (re-verify on the new tip with a fresh reviewer AND a fresh tester),
+    # so the freshness rule cannot be dropped from the operative flow.
+    if _count_norm(fx.texts[LEADER_WORKFLOW], LEADER_DIAGRAM_FRESH_SEGMENT) < 2:
+        raise CheckFailure(
+            "A27",
+            f"leader workflow §3 diagram missing the FRESH re-verify segment "
+            f"(must appear in BOTH STANDARD and FAST lines): "
+            f"{LEADER_DIAGRAM_FRESH_SEGMENT!r}")
     if not _contains(fx.texts[SPEC_FILE], "RE-VERIFY GATE"):
         raise CheckFailure("A27", "spec amend block missing the RE-VERIFY GATE marker")
+
+
+def a29_swept_verdict_surfaces(fx: Fixture) -> None:
+    """A29 (addendum A sweep, r3): the swept verdict surfaces AGREE — no
+    surface may still PRESCRIBE an action the v1.3 rule forbids.
+
+    REQUIRED: the leader's soul.md terminal-FAIL sentence + the one-fix /
+    FRESH-re-verify sentence; the v1.1 spec's SUPERSEDED pointer marker
+    (neutralising its own §6 verdict-format record); the v1 spec's
+    SUPERSEDED pointer marker (neutralising its §3 disposition string,
+    which REMAINS in the v1 record — measured, NOT guarded absent).
+    PROHIBITED: the superseded soul rule sentence (measured gone)."""
+    soul = fx.texts[LEADER_SOUL]
+    if not _contains(soul, SOUL_TERMINAL_FAIL_SENTENCE):
+        raise CheckFailure("A29", "leader soul.md missing the terminal-FAIL sentence")
+    if not _contains(soul, SOUL_ONE_FIX_FRESH_SENTENCE):
+        raise CheckFailure(
+            "A29", "leader soul.md missing the one-fix / FRESH-re-verify sentence")
+    if _contains(soul, SOUL_SUPERSEDED_RULE):
+        raise CheckFailure(
+            "A29",
+            "leader soul.md still carries the superseded 'one fix attempt' "
+            "rule sentence (anti-drift — it prescribed a fix attempt for a "
+            "kill verdict)")
+    if not _contains(fx.texts[SPEC_FILE], SPEC_V11_SUPERSEDED_MARKER):
+        raise CheckFailure(
+            "A29",
+            "v1.1 spec missing the SUPERSEDED pointer marker (it neutralises "
+            "the §6 verdict-format record sentence)")
+    if not _contains(fx.texts[SPEC_V1_FILE], SPEC_V1_SUPERSEDED_MARKER):
+        raise CheckFailure(
+            "A29",
+            "v1 spec missing the SUPERSEDED pointer marker (it neutralises "
+            "the §3 disposition string that REMAINS in the v1 record — an "
+            "unmarked prescription is the drift this pin exists to catch)")
 
 
 ASSERTIONS = (
@@ -1320,6 +1464,7 @@ ASSERTIONS = (
     ("A25", a25_review_verdict_vocabulary, "v1.3 C2 CLOSED verdict vocabulary + scope block + non-contract declaration + leader FAIL/WITHDRAWN/MALFORMED handling + spec §11.1 set row + closed-set guard"),
     ("A26", a26_maintenancer_invocation_contract, "v1.3 C3 maintenancer invocation contract (leader rule+workflow, incl. NOT-a-verdict-authority + never-FAIL-into-PASS, spec marker)"),
     ("A27", a27_re_verify_gate, "v1.3 C5 re-verify gate/sensitivity/receipt/leg + §7 receipt lines (leader rule+workflow, spec marker)"),
+    ("A29", a29_swept_verdict_surfaces, "addendum A sweep: soul.md terminal-FAIL + one-fix/FRESH sentences; v1.1 + v1 SUPERSEDED pointer markers; superseded soul rule sentence absent"),
 )
 
 
@@ -1393,6 +1538,18 @@ def _good_leader_workflow() -> str:
         "# sonic-leader workflow\n\n"
         f"{FAST_PATH_GATE_LINE}\n\n"
         f"{EXPLORE_RETRY_GATE}\n\n"
+        "## State machine (fixture)\n\n"
+        "- **STANDARD:** `INTAKE → route: ... → (PASS) REPORT | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[1] + " | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[2] + " | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[3] + "`\n"
+        "- **FAST:** `INTAKE → route: ... → (PASS) REPORT | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[1] + " | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[2] + " | "
+        + LEADER_DIAGRAM_DISPOSITION_SEGMENTS[3] + "`\n\n"
+        # segment 0 ("(REVIEW: PASS) REPORT") must appear in both lines too
+        "- **STANDARD:** `... (REVIEW: PASS) REPORT`\n"
+        "- **FAST:** `... (REVIEW: PASS) REPORT`\n\n"
         "## Complexity handover\n\n"
         f"{LEADER_ACCEPT_SENTENCE}; {LEADER_REJECT_SENTENCE}.\n\n"
         "HANDOVER-REPORT: <task-slug>\n"
@@ -1485,6 +1642,29 @@ def _good_spec_text() -> str:
         "- **C5 — RE-VERIFY GATE:** max-1 is a RE-DISPATCH cap, not a re-verify cap.\n\n"
         "### 11.1 v1.3 supersession rows (C1–C5)\n\n"
         f"| superseded wording | {SPEC_SET_MEMBERSHIP_ROW} |\n\n"
+        f"> {SPEC_V11_SUPERSEDED_MARKER} `REVIEW: PASS`, `REVIEW: NEEDS-REVISION`, "
+        "`REVIEW: FAIL` (terminal, no re-dispatch), `REVIEW: WITHDRAWN` (void the "
+        "leg, one re-run with fresh instances). The §6 sentence above stands as "
+        "the v1.1 record.\n\n"
+    )
+
+
+def _good_leader_soul() -> str:
+    return (
+        "# sonic-leader soul (fixture)\n\n"
+        "5. **One re-dispatch, then the truth.** Three paths, no conflation.\n"
+        f"{SOUL_TERMINAL_FAIL_SENTENCE} And the re-verify leg is FRESH: "
+        f"{SOUL_ONE_FIX_FRESH_SENTENCE} — never the same reviewer instance "
+        "re-messaged or revived.\n"
+    )
+
+
+def _good_spec_v1_text() -> str:
+    return (
+        "# Phase 1 Implementation Spec — v1 (fixture; the v1 historical record)\n\n"
+        f"> {SPEC_V1_SUPERSEDED_MARKER} `REVIEW: FAIL` is TERMINAL (no "
+        "re-dispatch); a re-verify leg uses a FRESH reviewer instance AND a "
+        "FRESH tester instance on the new tip.\n\n"
     )
 
 
@@ -1568,6 +1748,8 @@ def build_good_fixture() -> Fixture:
         "agents/sonic-reviewer/workflow.md": _good_reviewer_workflow(),
         REVIEWER_RULE: _good_reviewer_rule(),
         SPEC_FILE: _good_spec_text(),
+        LEADER_SOUL: _good_leader_soul(),
+        SPEC_V1_FILE: _good_spec_v1_text(),
         TESTER_WORKFLOW: (
             _good_workflow("sonic-tester", with_handoff=True)
             + f"\nWrite packs into the standard test tree; register in {PACKS_REGISTRY} — "
@@ -1757,6 +1939,10 @@ def _mutation_legs():
         _mutate_meta(fixture, "sonic-reviewer",
                      lambda m: m.__setitem__("llm_model", "coding"))
 
+    def a4_tester_model_agentic(fixture):
+        _mutate_meta(fixture, "sonic-tester",
+                     lambda m: m.__setitem__("llm_model", "agentic"))
+
     def a5_coder_drop_multiplier(fixture):
         _mutate_meta(fixture, "sonic-coder",
                      lambda m: m.pop("recursion_limit_multiplier"))
@@ -1894,6 +2080,15 @@ def _mutation_legs():
         fixture.texts[REVIEWER_WORKFLOW] += (
             "\nREVIEW: GOOD — the fix is obviously fine, ship it.\n")
 
+    def a25_restore_old_diagram(fixture):
+        fixture.texts[LEADER_WORKFLOW] += (
+            "\n- **STANDARD:** `DISPATCH sonic-developer → END TURN → "
+            "developer reports (modules merged OR handover suggestion) → "
+            "(handover: ADJUDICATE per section 2) | (merged: VERIFY HANDOFF-v2 "
+            "→ ONE-WAVE review+test (base..merged) → END TURN → (PASS) REPORT "
+            "| (NEEDS-REVISION/FAIL) one re-dispatch to the developer → "
+            "re-verify once → REPORT)`\n")
+
     def a25_drop_spec_set_row(fixture):
         _drop(fixture, SPEC_FILE, SPEC_SET_MEMBERSHIP_ROW)
 
@@ -1932,6 +2127,26 @@ def _mutation_legs():
 
     def a27_drop_no_redispatch_statement(fixture):
         _drop(fixture, LEADER_WORKFLOW, RE_DISPATCH_RECEIPT_LINE)
+
+    # --- A29 (addendum A sweep, r3) ---
+    def a29_restore_soul_old_rule(fixture):
+        fixture.texts[LEADER_SOUL] += f"\n{SOUL_SUPERSEDED_RULE}.\n"
+
+    def a29_drop_v11_marker(fixture):
+        _drop(fixture, SPEC_FILE, SPEC_V11_SUPERSEDED_MARKER)
+
+    def a29_drop_v1_marker(fixture):
+        _drop(fixture, SPEC_V1_FILE, SPEC_V1_SUPERSEDED_MARKER)
+
+    def a29_restore_old_v1_diagram(fixture):
+        # The superseded disposition string REMAINS in the REAL v1 spec
+        # (line 274 — the amend-forward v1 record), so a bare absence guard
+        # would be permanently RED.  The prescription is neutralised by the
+        # SUPERSEDED pointer marker instead; this leg restores the old
+        # disposition string IN PLACE OF the pointer — the unmarked
+        # prescription drift — and REDs through the marker requirement.
+        _substitute(fixture, SPEC_V1_FILE, SPEC_V1_SUPERSEDED_MARKER,
+                    SPEC_V1_SUPERSEDED_DIAGRAM)
 
     def a13_workflow_drop_s1(fixture):
         fixture.texts["agents/sonic-coder/workflow.md"] = fixture.texts[
@@ -2027,6 +2242,7 @@ def _mutation_legs():
         ("A4-developer-model-coding", a4_developer_model_coding),
         ("A4-coder-model-agentic", a4_coder_model_agentic),
         ("A4-reviewer-model-coding", a4_reviewer_model_coding),
+        ("A4-tester-model-agentic", a4_tester_model_agentic),
         ("A5-coder-drop-multiplier", a5_coder_drop_multiplier),
         ("A5-developer-drop-multiplier", a5_developer_drop_multiplier),
         ("A5-leader-add-multiplier", a5_leader_add_multiplier),
@@ -2063,6 +2279,7 @@ def _mutation_legs():
         ("A25-drop-fail-handling", a25_drop_fail_handling),
         ("A25-drop-withdrawn-handling", a25_drop_withdrawn_handling),
         ("A25-mint-new-token", a25_mint_new_token),
+        ("A25-restore-old-diagram", a25_restore_old_diagram),
         ("A25-drop-spec-set-row", a25_drop_spec_set_row),
         ("A26-drop-invocation-contract", a26_drop_invocation_contract),
         ("A26-drop-not-a-verdict-authority", a26_drop_not_a_verdict_authority),
@@ -2072,6 +2289,10 @@ def _mutation_legs():
         ("A27-drop-receipt-identity", a27_drop_receipt_identity),
         ("A27-drop-sensitivity-clause", a27_drop_sensitivity_clause),
         ("A27-drop-no-redispatch-statement", a27_drop_no_redispatch_statement),
+        ("A29-restore-soul-old-rule", a29_restore_soul_old_rule),
+        ("A29-drop-v11-marker", a29_drop_v11_marker),
+        ("A29-drop-v1-marker", a29_drop_v1_marker),
+        ("A29-restore-old-v1-diagram", a29_restore_old_v1_diagram),
         ("A13-workflow-drop-s1", a13_workflow_drop_s1),
         ("A13-rule-drop-s2", a13_rule_drop_s2),
         ("A13-toolsnote-drop-marker", a13_toolsnote_drop_marker),

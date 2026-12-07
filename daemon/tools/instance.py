@@ -3845,7 +3845,7 @@ def create_instance_tools(
                     room_join_spec.room_id
                 )
                 async with room_lock:
-                    new_instance_id, validated_model_override = manager.spawn_instance(
+                    new_instance_id, validated_model_override = await manager.spawn_instance_async(
                         **spawn_kwargs,
                         room_join=room_join_spec,
                         dispatch_intent=build_intent(
@@ -3854,7 +3854,7 @@ def create_instance_tools(
                         ),
                     )
             else:
-                new_instance_id, validated_model_override = manager.spawn_instance(
+                new_instance_id, validated_model_override = await manager.spawn_instance_async(
                     **spawn_kwargs,
                     dispatch_intent=build_intent(
                         "spawn-brief", "spawn-tool", current_instance_id,
@@ -4346,7 +4346,7 @@ Returns:
                 agent_id=resolved_agent_id,
                 version_tag=version_tag,
             )
-            new_instance_id, _returned_model = manager.spawn_instance(
+            new_instance_id, _returned_model = await manager.spawn_instance_async(
                 agent_id=resolved_agent_id,
                 instance_id=councilor_uuid,
                 parent_id=current_instance_id,
@@ -4555,7 +4555,7 @@ Returns:
             agent_id="governor",
             version_tag=gov_version_tag,
         )
-        gov_instance_id, _ = manager.spawn_instance(
+        gov_instance_id, _ = await manager.spawn_instance_async(
             instance_id=gov_uuid,
             agent_id="governor",
             parent_id=current_instance_id,
@@ -4767,7 +4767,7 @@ Returns:
             agent_id="governor",
             version_tag=gov_version_tag,
         )
-        gov_instance_id, _ = manager.spawn_instance(
+        gov_instance_id, _ = await manager.spawn_instance_async(
             instance_id=gov_uuid,
             agent_id="governor",
             parent_id=current_instance_id,

@@ -65,3 +65,8 @@ skills:
     auto_load: false
     category: maintenance
     description: "Weekly run report/receipt/INDEX authoring with writer ladder and run_id mint"
+  - name: one-time-task-ledger
+    version: "1.0.0"
+    auto_load: false
+    category: maintenance
+    description: "One-time / config-check task ledger — catalog + durable ledger; plan mode first; done == verified"

@@ -284,6 +284,17 @@ def build_manager(engine):
     # REAL lifecycle spawn (the guard lives here). Called through the same
     # ``manager.spawn_instance`` facade name the tools use.
     mgr.spawn_instance = mgr._lifecycle_service.spawn_instance
+
+    # The ASYNC facade the tool bodies await (f1-offloop-route: the sonic
+    # pre-flight spawn must not run its sync probe on the event loop).
+    # The real ``InstanceManager.spawn_instance_async`` mirrors the gate's
+    # Gate 0 predicate; this harness' agent ("governor") is OUTSIDE the
+    # sonic set, so production routes it DIRECTLY on the loop — the
+    # faithful stub is a plain async delegation to the same sync spawn.
+    async def _spawn_instance_async(**kwargs):
+        return mgr.spawn_instance(**kwargs)
+
+    mgr.spawn_instance_async = _spawn_instance_async
     # MCP preload seam (designer OD-lane fix, 2026-10-06): the council
     # tool lanes await ensure_mcp_preloaded before the sync spawn.
     mgr.ensure_mcp_preloaded = AsyncMock(return_value=None)

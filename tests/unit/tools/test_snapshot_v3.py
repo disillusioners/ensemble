@@ -239,6 +239,11 @@ class FakeManager:
         self.spawn_calls.append(kwargs)
         return ("new-inst-1", None)
 
+    async def spawn_instance_async(self, **kwargs) -> tuple[str, str | None]:
+        """The ASYNC facade the tool body awaits (f1-offloop-route) —
+        delegates to the same sync spawn (event order kept)."""
+        return self.spawn_instance(**kwargs)
+
     def set_metadata_many(self, instance_id: str, updates: dict[str, Any]) -> None:
         self.events.append("metadata")
         self.metadata_calls.append((instance_id, dict(updates)))
