@@ -1399,6 +1399,16 @@ async def bash(
             "only inside a fenced mirror. Scratch-sentinel/"
             "scratch-named targets are allowed without the marker."
         )
+    # ephemeral-split Phase 1 T1.4: commit-intent guard (bash seam).
+    try:
+        from daemon.tools import _git_commit_guard as _gcg
+        _guard_refusal = _gcg.check(
+            command, cwd=workdir, env=env, input=input, workdir=workdir,
+        )
+    except Exception:
+        _guard_refusal = None
+    if _guard_refusal is not None:
+        return _guard_refusal
     try:
         # start_new_session=True (Unix) creates a new process group so that
         # backgrounded children (e.g., `nohup ... &`) can be killed together

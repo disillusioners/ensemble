@@ -97,6 +97,7 @@ DOC_ALLOWLIST_BASENAMES: frozenset[str] = frozenset({
 # Paths NEVER allowed even if they would otherwise match (defense in depth).
 DOC_PATH_DENYLIST: tuple[str, ...] = (
     ".agents/",
+    ".ephemeral/",
     "daemon/tools/",
     "daemon/services/doc_",  # service code itself
     "frontend/",

@@ -2657,6 +2657,15 @@ def create_proc_tools(current_instance_id: str = "") -> list:
                 "targets are allowed without the marker."
             )
 
+        # ephemeral-split Phase 1 T1.4: commit-intent guard (proc seam, fail-closed).
+        try:
+            from daemon.tools import _git_commit_guard as _gcg
+            _proc_guard_refusal = _gcg.check(command, workdir=workdir)
+        except Exception as _ge:
+            _proc_guard_refusal = "REFUSED: guard unavailable (fail-closed)"
+        if _proc_guard_refusal is not None:
+            return _proc_guard_refusal
+
         # Defensive: timeout validation (matches ``bash`` semantics
         # of accepting 0 = no-timeout). No explicit upper bound here
         # because the user explicitly asked for a long-running

@@ -254,6 +254,14 @@ def create_service_tools(
         service_manager = getattr(manager, "_service_tool_manager", None)
         if service_manager is None:
             return {"name": name, **_manager_unavailable_marker()}
+        # ephemeral-split Phase 1 T1.4: commit-intent guard (service seam).
+        try:
+            from daemon.tools import _git_commit_guard as _gcg
+            _svc_refusal = _gcg.check(command)
+        except Exception:
+            _svc_refusal = "REFUSED: guard unavailable (fail-closed)"
+        if _svc_refusal is not None:
+            return {"status": "refused", "message": _svc_refusal}
         return await service_manager.start(
             name=name,
             argv=command,
