@@ -12,6 +12,7 @@ import openai
 from langchain_core.runnables import RunnableLambda
 
 from .response_validation import LLMResponseValidationError, validate_llm_response
+from ._special_token_fingerprint import fingerprint_special_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,9 @@ MAX_ERROR_LEN = 300
 
 def _truncate_error(error: Exception | str, max_len: int = MAX_ERROR_LEN) -> str:
     """Truncate error message, stripping HTML if present."""
-    error_str = str(error)
+    # Pre-pass: replace any cl100k special-token literal with a transport-safe
+    # fingerprint BEFORE the HTML strip (which would otherwise delete it).
+    error_str = fingerprint_special_tokens(str(error))
     # Strip HTML tags and reduce whitespace
     if "<" in error_str and ">" in error_str:
         error_str = error_str.replace("<", " <").replace(">", "> ")

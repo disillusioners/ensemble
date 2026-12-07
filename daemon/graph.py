@@ -8601,12 +8601,14 @@ async def _maybe_precall_compact_95(
             compacted_at=result.compacted_at,
         )
     except Exception as e:  # noqa: BLE001 — the hook must NEVER break the call
+        from ._special_token_fingerprint import fingerprint_special_tokens
+
         logger.warning(
             "[Compaction][precall-95] failed for %s: %s: %s — "
             "proceeding with the original payload",
             instance_short,
             type(e).__name__,
-            e,
+            fingerprint_special_tokens(str(e)),
         )
         return _PRECALL_NOOP
 

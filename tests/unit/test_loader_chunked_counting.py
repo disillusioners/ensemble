@@ -221,15 +221,57 @@ class TestGateAExactBelowThreshold:
         assert got >= _exact_count(above)  # never smaller (gate c)
         assert got - _exact_count(above) <= 2  # one boundary, at most ~1-2 tokens
 
-    def test_special_token_raise_behavior_preserved_below_threshold(self):
-        """Today's behavior preserved byte-for-byte BELOW the threshold:
-        encode() raises on a disallowed special token — both through the
-        primitive and straight off the encoder (same failure, same input)."""
+    def test_special_token_counts_as_ordinary_below_threshold(self, caplog):
+        """CLOSED DEFECT (2026-12-07) — NEW contract BELOW the threshold.
+
+        The estimate no longer raises on a cl100k special token; it counts
+        it as ordinary text and reports a transport-safe fingerprint at
+        WARNING. The old ``pytest.raises(ValueError)`` codified the defect;
+        the raw encoder still raises (contract unchanged), but the ESTIMATE
+        does not touch it on this path.
+        """
+        import logging
+
+        import daemon.loader as _loader_mod
+
+        _warn_state = getattr(_loader_mod, "_special_token_warn_last", None)
+        if _warn_state is not None:  # base-safe for mutation proof
+            _warn_state.clear()
+        caplog.set_level(logging.WARNING, logger="daemon.loader")
         text = "hello <|endoftext|> world"
-        with pytest.raises(ValueError):
-            estimate_tokens(text)
+
+        got = estimate_tokens(text)  # MUST NOT raise
+        assert isinstance(got, int) and got >= 0
+        assert got == len(_ENCODER.encode_ordinary(text))
+        # Raw encode() still raises — only the ESTIMATE is non-raising.
         with pytest.raises(ValueError):
             _exact_count(text)
+        # Transport-safe fingerprint on the WARNING; no raw token.
+        warn = [r for r in caplog.records if "cl100k_special" in r.getMessage()]
+        assert warn, "expected a special-token fingerprint WARNING"
+        assert "<|endoftext|>" not in warn[0].getMessage()
+
+
+class TestSpecialTokenChunkedPath:
+    def test_special_token_above_threshold_no_raise_chunked(self):
+        """CHUNKED PATH (>16 KiB): a cl100k special token in an above-
+        threshold payload does not raise and counts identically to
+        encode_ordinary per chunk. Every below-threshold test cannot
+        exercise the generator; this guards the inside/straddling-a-chunk
+        claim."""
+        text = (
+            ("The quick brown fox jumps over the lazy dog. " * 600)
+            + " <|endoftext|> "
+            + ("tail " * 100)
+        )
+        assert len(text) > _TOKEN_CHUNK_THRESHOLD_DEFAULT
+        got = estimate_tokens(text)  # MUST NOT raise on the chunked path
+        ref = sum(
+            len(_ENCODER.encode_ordinary(chunk))
+            for chunk in _iter_count_chunks(text, _TOKEN_CHUNK_SIZE_DEFAULT)
+        )
+        assert got == ref
+        assert got > 0
 
 
 # ---------------------------------------------------------------------------
@@ -491,6 +533,13 @@ class _SpyEncoder:
         self.calls += 1
         self.chars += len(text)
         return self._inner.encode(text, *args, **kwargs)
+
+    def encode_ordinary(self, text, *args, **kwargs):
+        # The fix routes counting through encode_ordinary(); the spy must
+        # mirror that surface or the structural pin errors before asserting.
+        self.calls += 1
+        self.chars += len(text)
+        return self._inner.encode_ordinary(text, *args, **kwargs)
 
 
 class TestStructuralNoReEncode:
