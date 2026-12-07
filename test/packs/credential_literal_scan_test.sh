@@ -68,18 +68,25 @@ export PYTHONDONTWRITEBYTECODE=1
 echo "[pack-fence] tree=$TREE"
 echo "[pack-fence] interpreter=$PY"
 
-GATE="tests/unit/test_credential_literal_scan.py"
-if [ ! -f "$TREE/$GATE" ]; then
-  echo "FAIL: gate target missing: $GATE (the scan-gate module is NOT in this tree)"
-  echo "RESULT: FAIL"
-  exit 1
-fi
+# ephemeral-split UPDATE (Phase 6 T6.1): the gate now ALSO runs the
+# module-parity file — the sweep IMPORTS the daemon classifier
+# daemon/services/credential_literal_scan.py (one truth, M8 API) and
+# tests/unit/test_credential_literal_scan_module.py pins that parity.
+# The outer `timeout 900` documented override in PACKS.md is KEPT.
+GATES="tests/unit/test_credential_literal_scan.py tests/unit/test_credential_literal_scan_module.py"
+for g in $GATES; do
+  if [ ! -f "$TREE/$g" ]; then
+    echo "FAIL: gate target missing: $g (the scan-gate module is NOT in this tree)"
+    echo "RESULT: FAIL"
+    exit 1
+  fi
+done
 
-echo "[pack-fence] node census: $(timeout 120 "$PY" -m pytest "$GATE" --collect-only -q -p no:cacheprovider 2>/dev/null | grep -E "collected|no tests ran" | tail -n 1)"
+echo "[pack-fence] node census: $(timeout 120 "$PY" -m pytest $GATES --collect-only -q -p no:cacheprovider 2>/dev/null | grep -E "collected|no tests ran" | tail -n 1)"
 
 # The gate walks the whole tracked tree twice — it needs a longer budget than
 # the repo-wide 30s ini pin.
-if timeout 600 "$PY" -m pytest "$GATE" \
+if timeout 600 "$PY" -m pytest $GATES \
       --override-ini="addopts=" --timeout=600 -v -rs -p no:cacheprovider; then
   echo "RESULT: PASS"
   exit 0
