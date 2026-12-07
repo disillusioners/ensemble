@@ -196,17 +196,144 @@ def _git_env(overrides: dict | None = None) -> dict:
     return env
 
 
-def _parse_name_status(stdout: str) -> list[tuple[str, str]]:
-    """Parse ``git diff --name-status`` output into ``(status, path)`` pairs."""
-    pairs: list[tuple[str, str]] = []
-    for line in (stdout or "").splitlines():
-        parts = line.split()
-        if not parts:
+#: Git's C-quoting escapes (the non-``-z`` fallback has to undo them).
+_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def _unquote_git_path(text: str) -> str:
+    """Undo git's C-quoting of a path (the non-``-z`` fallback).
+
+    Git quotes a path that carries a space, a quote, a control character or a
+    non-ASCII byte: ``"a b"`` / ``"\\346\\226\\207"``.  The octal escapes
+    are per BYTE, so the whole quoted body is decoded as UTF-8 at the end
+    (``\\346\\226\\207`` is ONE character, not three).  The ``-z`` form is
+    raw (no quoting at all), so this is only needed for the fallback.
+    """
+    if len(text) < 2 or not text.startswith('"') or not text.endswith('"'):
+        return text
+    body = text[1:-1]
+    out = bytearray()
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            if nxt in _C_ESCAPES:
+                out.append(_C_ESCAPES[nxt])
+                i += 2
+                continue
+            if nxt in "01234567":
+                digits = ""
+                j = i + 1
+                while j < len(body) and len(digits) < 3 and body[j] in "01234567":
+                    digits += body[j]
+                    j += 1
+                if digits:
+                    try:
+                        out.append(int(digits, 8) & 0xFF)
+                        i = j
+                        continue
+                    except ValueError:
+                        pass
+            out.extend(nxt.encode("utf-8"))
+            i += 2
             continue
-        status = parts[0]
-        path = parts[-1]
-        pairs.append((status, path))
+        out.extend(ch.encode("utf-8"))
+        i += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def _parse_name_status(stdout: str, *, nul: bool = False) -> list[tuple[str, str]]:
+    """Parse ``git diff --name-status`` output into ``(status, path)`` pairs.
+
+    WHY the ``-z`` form (C2): the whitespace-splitting parser took the LAST
+    whitespace-delimited token as the path, so a path carrying a SPACE lost
+    its prefix (``"A  .ephemeral/my file.md"`` parsed as ``("A", "file.md")``)
+    and a C-quoted path stayed quoted.  With ``-z`` the records are NUL
+    separated and RAW (never quoted), and a rename/copy record carries THREE
+    fields (status, old path, new path) — the NEW path is the one that can
+    leak.
+
+    The fallback (no ``-z``) slices the tab-separated COLUMNS and unquotes.
+    """
+    pairs: list[tuple[str, str]] = []
+    if nul:
+        fields = [f for f in (stdout or "").split("\0") if f != ""]
+        i = 0
+        while i < len(fields):
+            status = fields[i]
+            i += 1
+            if not status:
+                continue
+            if status[0] in ("R", "C"):
+                # status, OLD path, NEW path — the NEW path is the live one.
+                if i + 1 < len(fields):
+                    pairs.append((status, fields[i + 1]))
+                    i += 2
+                    continue
+                i += 1
+                continue
+            if i < len(fields):
+                pairs.append((status, fields[i]))
+                i += 1
+        return pairs
+    for line in (stdout or "").splitlines():
+        if not line.strip():
+            continue
+        columns = line.split("\t")
+        status = columns[0].split(" ")[0]
+        if not status:
+            continue
+        path = columns[-1]
+        pairs.append((status, _unquote_git_path(path)))
     return pairs
+
+
+def _resolve_pathspec(path: str, base: str | None, root: str | None) -> str:
+    """Resolve ONE pathspec against the CALL's cwd, then against the ROOT.
+
+    A pathspec is relative to the command's cwd, not to the repository root
+    (``cd sub && git add ../.ephemeral/x.txt`` targets
+    ``<repo>/.ephemeral/x.txt``) — so the cwd is applied FIRST (C2).
+    """
+    text = str(path or "").replace("\\", "/")
+    if text.startswith("/"):
+        return _path_relative_to_root(text, root)
+    if base:
+        return _path_relative_to_root(f"{str(base).rstrip('/')}/{text}", root)
+    return _path_relative_to_root(text, root)
+
+
+def _path_relative_to_root(path: str, root: str | None) -> str:
+    """The path RELATIVE to the repository root (C2).
+
+    The hard rule reads a path's FIRST SEGMENT — so an ABSOLUTE pathspec
+    (``/abs/.ephemeral/a.md``), a ``..`` pathspec (``../wt/.ephemeral/a.md``)
+    or a ``./``-prefixed one must be normalised against the ROOT first, or
+    the first segment reads ``abs`` / ``..`` / ``.`` and the rule never fires.
+    """
+    text = str(path or "").replace("\\", "/")
+    if root:
+        root_text = os.path.realpath(str(root)).replace("\\", "/").rstrip("/")
+        if text == root_text:
+            text = ""
+        elif text.startswith(root_text + "/"):
+            text = text[len(root_text) + 1:]
+    parts: list[str] = []
+    for segment in text.split("/"):
+        if segment in ("", "."):
+            continue
+        if segment == "..":
+            if parts:
+                parts.pop()
+            else:
+                # The path ESCAPES the root: it is not this repository's
+                # file (git refuses such a pathspec anyway) — the escape is
+                # preserved so the first segment never reads as ".ephemeral".
+                parts.append("..")
+            continue
+        parts.append(segment)
+    return "/".join(parts)
 
 
 # ── the effective repository (F2: redirection bypass) ───────────────────────
@@ -220,6 +347,11 @@ class RepoContext:
     git_env: dict
     overrides: dict
     work_tree_redirected: bool = False
+    #: The ROOT probe (`git rev-parse --show-toplevel`) FAILED — the root
+    #: could not be verified (C3).  The guard then fails CLOSED unless the
+    #: cwd is ITSELF an adopting root (the one case where the activation
+    #: predicate can still be evaluated).
+    root_unverified: bool = False
 
 
 def _effective_repo(intent, base_cwd: str) -> RepoContext:
@@ -243,6 +375,7 @@ def _effective_repo(intent, base_cwd: str) -> RepoContext:
 
     overrides: dict = {}
     project_root: str | None = None
+    root_unverified = False
     if git_dir:
         overrides["GIT_DIR"] = git_dir
         trimmed = git_dir.rstrip("/")
@@ -272,6 +405,12 @@ def _effective_repo(intent, base_cwd: str) -> RepoContext:
             project_root = probe.stdout.strip()
         elif project_root is None:
             project_root = cwd
+            # C3: the probe failed and no root was otherwise known — the
+            # root is UNVERIFIED.  Falling back to the cwd made the guard
+            # evaluate adoption against a SUBDIRECTORY, find it
+            # non-adopting and ALLOW — a transient probe failure silently
+            # disabled the only daemon-side leak-prevention layer.
+            root_unverified = True
 
     work_tree_redirected = False
     if work_tree:
@@ -280,6 +419,7 @@ def _effective_repo(intent, base_cwd: str) -> RepoContext:
         )
 
     return RepoContext(
+        root_unverified=root_unverified,
         root=project_root,
         git_env=env,
         overrides=overrides,
@@ -399,30 +539,30 @@ def _collect_delta(ctx: RepoContext, intent) -> tuple[list[tuple[str, str]], str
     # Leg 1 — the INDEX (staged) delta.  The pathspecs are EXPLICIT so
     # the leg neither enumerates the whole tree nor misses the mirror.
     res = _run_git(
-        ["git", "diff", "--cached", "--name-status", "--", *DELTA_PATHSPECS],
+        ["git", "diff", "--cached", "--name-status", "-z", "--", *DELTA_PATHSPECS],
         root,
         env,
     )
     if not res.ok:
         return pairs, f"index leg failed ({res.error or res.stderr.strip()[:200]})"
-    pairs.extend(_parse_name_status(res.stdout))
+    pairs.extend(_parse_name_status(res.stdout, nul=True))
 
     # Leg 2 — the UNTRACKED delta.
     res = _run_git(
-        ["git", "ls-files", "-o", "--exclude-standard", "--", *DELTA_PATHSPECS],
+        ["git", "ls-files", "-o", "--exclude-standard", "-z", "--", *DELTA_PATHSPECS],
         root,
         env,
     )
     if not res.ok:
         return pairs, f"untracked leg failed ({res.error or res.stderr.strip()[:200]})"
-    for line in (res.stdout or "").splitlines():
-        if line.strip():
-            pairs.append(("A", line.strip()))
+    for record in (res.stdout or "").split("\0"):
+        if record.strip():
+            pairs.append(("A", _unquote_git_path(record)))
 
     # Leg 3 — the WORKTREE delta, only when the commit sweeps it (-a).
     if any(call.commit_all for call in intent.calls):
         res = _run_git(
-            ["git", "diff", "--name-status", "--", *DELTA_PATHSPECS],
+            ["git", "diff", "--name-status", "-z", "--", *DELTA_PATHSPECS],
             root,
             env,
         )
@@ -430,7 +570,7 @@ def _collect_delta(ctx: RepoContext, intent) -> tuple[list[tuple[str, str]], str
             return pairs, (
                 f"worktree leg failed ({res.error or res.stderr.strip()[:200]})"
             )
-        pairs.extend(_parse_name_status(res.stdout))
+        pairs.extend(_parse_name_status(res.stdout, nul=True))
 
     # Leg 4 — the incoming RANGE of the merge family (the giter's landing
     # path).  An unresolvable operand fails CLOSED.
@@ -442,7 +582,7 @@ def _collect_delta(ctx: RepoContext, intent) -> tuple[list[tuple[str, str]], str
             return pairs, f"unresolvable merge operand ({call.subcommand})"
         res = _run_git(
             [
-                "git", "diff", "--name-status", f"HEAD...{operand}",
+                "git", "diff", "--name-status", "-z", f"HEAD...{operand}",
                 "--", *DELTA_PATHSPECS,
             ],
             root,
@@ -452,7 +592,7 @@ def _collect_delta(ctx: RepoContext, intent) -> tuple[list[tuple[str, str]], str
             return pairs, (
                 f"merge-range leg failed ({res.error or res.stderr.strip()[:200]})"
             )
-        pairs.extend(_parse_name_status(res.stdout))
+        pairs.extend(_parse_name_status(res.stdout, nul=True))
 
     return pairs, None
 
@@ -615,6 +755,16 @@ def check(
     # ``.agents/`` anchor, or no ``/.ephemeral/`` ignore line) is FULLY
     # INERT: no check, no refusal, no fix line.  The guard can never fire
     # an unactionable refusal in a checkout that never adopted the split.
+    if ctx.root_unverified and not _checkout_is_adopting(ctx.root):
+        # C3: the ROOT could not be verified (the probe failed) and the cwd
+        # is not ITSELF an adopting root — the guard cannot know whether the
+        # command runs in a protected checkout, so it FAILS CLOSED.
+        return refusal_text(
+            "cannot verify index — the repository root could not be "
+            "determined (the root probe failed)",
+            cls="unknown",
+            adoption=ADOPTION_STATUS,
+        )
     if not _checkout_is_adopting(ctx.root):
         return None
 
@@ -641,9 +791,27 @@ def check(
             adoption=adoption,
         )
 
+    # C2: the PATHSPEC side is re-normalized against the REPO ROOT before
+    # the first-segment test — an ABSOLUTE pathspec
+    # (``/abs/<repo>/.ephemeral/a.md``) or a ``./``-prefixed one must not
+    # read as "abs" / "." and slip past the hard rule.
+    root_ephemeral: list[str] = []
+    force_added_ephemeral = False
+    for call in intent.calls:
+        for path in call.paths:
+            rel = _resolve_pathspec(path, call.cwd, ctx.root)
+            first = rel.split("/", 1)[0] if rel else ""
+            if first == ".ephemeral":
+                root_ephemeral.append(path)
+                if call.subcommand == "add" and call.force:
+                    force_added_ephemeral = True
+    ephemeral_paths = list(intent.ephemeral_paths) + [
+        p for p in root_ephemeral if p not in intent.ephemeral_paths
+    ]
+
     # (1) Force-adding an .ephemeral literal — the leak vector itself.
-    if intent.force_add_ephemeral and intent.ephemeral_paths:
-        path = intent.ephemeral_paths[0]
+    if (intent.force_add_ephemeral or force_added_ephemeral) and ephemeral_paths:
+        path = ephemeral_paths[0]
         return _refuse(
             "force-adding an .ephemeral path would stage the ephemeral mirror",
             resolution=resolution,
@@ -654,8 +822,8 @@ def check(
 
     # (2) The manifest-INDEPENDENT hard rule: a path whose FIRST segment
     # is .ephemeral never reaches a commit.
-    if intent.ephemeral_paths:
-        path = intent.ephemeral_paths[0]
+    if ephemeral_paths:
+        path = ephemeral_paths[0]
         return _refuse(
             "an .ephemeral path is in the command's pathspec",
             resolution=resolution,
@@ -730,7 +898,8 @@ def check(
     for status, path in pairs:
         if status.startswith("D"):
             continue  # a deleted path is not a leak
-        if path.replace("\\", "/").split("/", 1)[0] == ".ephemeral":
+        relative = _path_relative_to_root(path, ctx.root)
+        if relative.split("/", 1)[0] == ".ephemeral":
             return _refuse(
                 f"{trigger_note}an .ephemeral path is in the commit delta",
                 resolution=resolution,
@@ -745,7 +914,7 @@ def check(
         for status, path in pairs:
             if status.startswith("D"):
                 continue
-            first = path.replace("\\", "/").split("/", 1)[0]
+            first = _path_relative_to_root(path, ctx.root).split("/", 1)[0]
             if first in (".agents", ".ephemeral"):
                 return _refuse(
                     "the ephemeral manifest could not be read — "

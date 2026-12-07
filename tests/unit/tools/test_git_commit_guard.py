@@ -398,7 +398,8 @@ class TestCommitVariants:
         repo = _make_project_repo(tmp_path)
         (repo / ".agents" / "x.md").write_text("changed\n")
         ELG.check("git commit -a -m x", cwd=str(repo))
-        worktree_leg = ["git", "diff", "--name-status", "--", ".agents/", ".ephemeral/"]
+        # C2: the delta legs run with -z (raw, NUL-separated records)
+        worktree_leg = ["git", "diff", "--name-status", "-z", "--", ".agents/", ".ephemeral/"]
         assert worktree_leg in git_calls, "the worktree delta leg must run for -a"
 
         git_calls.clear()
@@ -413,7 +414,8 @@ class TestCommitVariants:
         repo = _make_project_repo(tmp_path)
         (repo / ".agents" / "x.md").write_text("changed\n")
         ELG.check("git commit --amend -a -m x", cwd=str(repo))
-        worktree_leg = ["git", "diff", "--name-status", "--", ".agents/", ".ephemeral/"]
+        # C2: the delta legs run with -z (raw, NUL-separated records)
+        worktree_leg = ["git", "diff", "--name-status", "-z", "--", ".agents/", ".ephemeral/"]
         assert worktree_leg in git_calls
 
     def test_fast_import_and_commit_tree_refused_outright(self, tmp_path):
