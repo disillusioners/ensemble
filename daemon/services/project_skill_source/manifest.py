@@ -61,6 +61,10 @@ REQUIRED_KEYS = ("name", "description", "body")
 
 #: A5 fail-loud reason vocabulary (frozen — pinned by the validation matrix).
 REASON_BAD_COMPONENT = "bad_component"
+#: Phase 2b T2.7 (ephemeral-split): the DELIBERATE rejection reason for
+#: skills living under the ``.ephemeral/`` mirror — REJECTED, never
+#: silently missed.
+REASON_EPHEMERAL_DENY = "ephemeral_deny"
 REASON_PATH_ESCAPE = "path_escape"
 REASON_SYMLINK_ESCAPE = "symlink_escape"
 REASON_INVALID_JSON = "invalid_json"
@@ -157,7 +161,20 @@ def validate_containment(root: str, namespace: str, name: str) -> Optional[str]:
     Pure-filesystem check with NO manifest knowledge — this is the gate
     the service re-invokes on EVERY load-time read (serve-fresh never
     bypasses containment).
+
+    Phase 2b T2.7 (ephemeral-split): a root resolving INTO the
+    ``.ephemeral/`` mirror is REJECTED with the deliberate
+    ``ephemeral_deny`` reason (skills under the mirror are refused by
+    design, never silently missed), and a ``.ephemeral`` namespace/
+    skill-name component is denied explicitly rather than falling out of
+    the generic ``bad_component`` class.
     """
+    if namespace == ".ephemeral" or name == ".ephemeral":
+        return (
+            f"{REASON_EPHEMERAL_DENY}: {namespace!r}/{name!r} names the "
+            f"ephemeral mirror — skills under .ephemeral/ are rejected by "
+            f"design"
+        )
     reason = validate_component(namespace, "namespace")
     if reason:
         return reason
@@ -165,6 +182,12 @@ def validate_containment(root: str, namespace: str, name: str) -> Optional[str]:
     if reason:
         return reason
     root_real = os.path.realpath(root)
+    if _ephemeral_segment(root_real):
+        return (
+            f"{REASON_EPHEMERAL_DENY}: the project-skill root resolves "
+            f"into the ephemeral mirror ({root_real!r}) — skills under "
+            f".ephemeral/ are rejected by design"
+        )
     expected_prefix = os.path.join(root_real, ".agents")
     expected_real, _naive = skill_dir_paths(root, namespace, name)
     # (c) the REAL skill dir must sit under realpath(root)/.agents/... —
@@ -202,6 +225,13 @@ def _validate_file_inside_skill_dir(
     return None, resolved
 
 
+def _ephemeral_segment(path_real: str) -> bool:
+    """Phase 2b T2.7: True when the (real) path carries a ``.ephemeral``
+    SEGMENT — the mirror itself or anything nested inside it."""
+    parts = os.path.normpath(path_real).replace("\\", "/").split("/")
+    return ".ephemeral" in parts
+
+
 def discover_skill_dirs(root: str) -> tuple[list[tuple[str, str]], list[str]]:
     """A12 scanner: depth-exact ``<root>/.agents/<ns>/skills/<name>/`` glob.
 
@@ -210,9 +240,19 @@ def discover_skill_dirs(root: str) -> tuple[list[tuple[str, str]], list[str]]:
     ``skills`` is matched case-sensitively as a directory; a FILE named
     ``skills`` is skipped (no crash); there is NO recursion; caps are
     enforced (≤64 namespaces, ≤128 skill dirs/ns).
+
+    Phase 2b T2.7 (ephemeral-split): a root resolving INTO the
+    ``.ephemeral/`` mirror yields NO candidates and carries the LOUD
+    ``ephemeral_deny`` note — rejected by design, not silently missed.
     """
     candidates: list[tuple[str, str]] = []
     notes: list[str] = []
+    if _ephemeral_segment(os.path.realpath(root)):
+        return [], [
+            "ephemeral_deny: the project-skill root resolves into the "
+            f"ephemeral mirror ({os.path.realpath(root)!r}); no skills "
+            "are discovered (rejected by design)"
+        ]
     agents_dir = os.path.join(root, ".agents")
     if not os.path.isdir(agents_dir):
         return candidates, [f"no .agents tree under {root!r}"]

@@ -236,7 +236,12 @@ BARE_MD_RE = re.compile(r"\b(?:\d{4}-\d{2}-\d{2}-[\w-]+\.md|[a-zA-Z][\w./-]*\.md
 
 # Cross-agent path tokens like ``giter/workflow.md``.
 # Excludes `.agents/<agent>/memory.md` (operational own-memory path per §12.5 #0).
-CROSS_AGENT_PATH_RE = re.compile(r"(?<!agents/)\b[a-zA-Z][\w-]*/(rule|workflow|soul|tools_note|builder-prompt|growth)\.md\b")
+# Phase 2 T2.7 (ephemeral-split): also excludes `.ephemeral/<rest>` tokens —
+# a path under the ephemeral MIRROR (``.ephemeral/coder/rule.md``-shaped) is a
+# filesystem reference, not a prompt-section cross-reference.  Widened in the
+# SAME commit as OPERATIONAL_AGENTS_PATHS_RE (the ordering constraint: BOTH
+# widened, FIRST — before any prompt names `.ephemeral/`).
+CROSS_AGENT_PATH_RE = re.compile(r"(?<!agents/)(?<!\.ephemeral/)\b[a-zA-Z][\w-]*/(rule|workflow|soul|tools_note|builder-prompt|growth)\.md\b")
 
 # Bare ``agents/`` prefix tokens (added in the 2026-09-08 repair iteration).
 # This pattern catches the corruption class ``agents/See <agent>'s ...`` where
@@ -260,6 +265,7 @@ OPERATIONAL_AGENTS_PATHS_RE = re.compile(
     r"|\.agents/tester/packs/"             # tester's packs dir
     r"|\.agents/tester/RESULTS/"           # tester's RESULTS dir
     r"|\.agents/<agent>/memory\.md"        # own memory file reference (path)
+    r"|\.ephemeral/"                       # Phase 2 T2.7: the ephemeral MIRROR
     r"|agents/_prompt_system/"             # system hooks
     r"|agents/_mother/"                    # mother scaffolding
     r"|agents/_baby_template/"             # baby template scaffolding

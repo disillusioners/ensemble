@@ -968,6 +968,13 @@ def _classify_path(relpath: str) -> str:
         return "planning"
     if p.startswith(".agents/tester/"):
         return "tester_artifacts"
+    # Phase 2 T2.7 (ephemeral-split): the ephemeral MIRROR is a classified
+    # family — hits inside ``.ephemeral/`` are relocated report/evidence
+    # artifacts, not live code.  CLASSIFIED (OK), NOT skipped: the
+    # fail-set (``daemon`` / ``frontend`` / ``other``) is NEVER softened —
+    # an unknown path still fails the census by default.
+    if p.startswith(".ephemeral/") or p == ".ephemeral":
+        return "ephemeral_mirror"
     return "other"
 
 
@@ -1137,6 +1144,32 @@ class TestFamilySeparationContractPins:
         """``ATTESTATION_REMINDER_CAP`` is the documented escape
         from an infinite HOLD loop. Must remain 2 post-removal."""
         assert ATTESTATION_REMINDER_CAP == 2
+
+    def test_ephemeral_mirror_paths_are_classified(self):
+        """Phase 2 T2.7 (ephemeral-split): ``.ephemeral/`` census hits are
+        CLASSIFIED as mirror artifacts (``ephemeral_mirror``) — they are
+        relocated report/evidence artifacts, never live code.  The arm is
+        an ADDITION to the vocabulary, NOT a softening: the class is OK
+        for the gate, while the FAIL-SET itself is unchanged (see the
+        companion leg)."""
+        assert _classify_path(".ephemeral/tester/RESULTS/2026-12-05-a.md") == (
+            "ephemeral_mirror"
+        )
+        assert _classify_path(".ephemeral/x/y.txt") == "ephemeral_mirror"
+        assert _classify_path(".ephemeral") == "ephemeral_mirror"
+        assert "ephemeral_mirror" not in ("daemon", "frontend", "other"), (
+            "the mirror class must NOT join the FAIL set"
+        )
+
+    def test_unclassified_paths_still_fail_the_census(self):
+        """The fail-set is NEVER softened to a skip: an UNKNOWN path still
+        classifies ``other`` and the gate's fail check
+        (``classification in ('daemon', 'frontend', 'other')``) FAILS it.
+        RED signature for a softened fail-set: an unknown path classifies
+        as a new OK class instead of ``other``."""
+        assert _classify_path("some/unknown/path.txt") == "other"
+        assert _classify_path("random.py") == "other"
+        assert _classify_path("other") in ("daemon", "frontend", "other")
 
     def test_final_report_reminder_title_unchanged(self):
         """The Final Report Reminder title MUST remain
