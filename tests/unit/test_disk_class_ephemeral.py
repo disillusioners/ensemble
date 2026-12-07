@@ -596,13 +596,19 @@ class TestFiveLegs:
         subtree.mkdir(parents=True)
         unit = subtree / "a.txt"
         unit.write_text("x" * 10, encoding="utf-8")
+        # a dead-PID CREATOR_PID_MARKER in the unit's container: liveness is
+        # KNOWN (dead) — without it the unmarked-unit unknown would mask the
+        # canonical-root condition this leg exists to pin (F-1).
+        (subtree / ".session-pid").write_text("999\n", encoding="utf-8")
         monkeypatch.setattr(mod, "_pid_alive", lambda pid: False)
         census = write_census(tmp_path, census_rows(repo, "closed"))
         gate = mod.CensusGate.acquire(census)
         # the containing registered path is the NON-CANONICAL worktree
         probes = make_probes(repo, make_runner(worktrees=[str(repo), str(other_wt)]))
         decision, receipt = mod.evaluate_unit_legs(unit_candidate(unit, subtree), gate, probes, now=1_000.0)
+        assert receipt.liveness_verdict == elig.LIVENESS_DEAD  # the mask is off
         assert receipt.override_applied is False
+        assert receipt.override_reason == ""
         assert receipt.registration_raw_verdict == elig.REGISTRATION_DESCENDANT
         assert any(b.startswith("registration:REGISTERED_DESCENDANT") for b in decision.blockers)
         assert decision.reclaimable is False
