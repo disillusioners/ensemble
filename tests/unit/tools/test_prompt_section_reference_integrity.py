@@ -241,7 +241,21 @@ BARE_MD_RE = re.compile(r"\b(?:\d{4}-\d{2}-\d{2}-[\w-]+\.md|[a-zA-Z][\w./-]*\.md
 # filesystem reference, not a prompt-section cross-reference.  Widened in the
 # SAME commit as OPERATIONAL_AGENTS_PATHS_RE (the ordering constraint: BOTH
 # widened, FIRST — before any prompt names `.ephemeral/`).
-CROSS_AGENT_PATH_RE = re.compile(r"(?<!agents/)(?<!\.ephemeral/)\b[a-zA-Z][\w-]*/(rule|workflow|soul|tools_note|builder-prompt|growth)\.md\b")
+# I10: the exclusion is anchored at the PATH START.  The old
+# ``(?<!\.ephemeral/)`` lookbehind only saw the ten characters before the
+# MATCH — and the engine re-anchors after a hyphen, so
+# ``.ephemeral/sonic-leader/rule.md`` matched at "leader/rule.md" and was
+# FLAGGED (the mirror's own namespace forms were not excluded).  The path
+# TOKEN is matched whole now, so the first segment is visible: a path that
+# STARTS with ``.ephemeral/`` (or ``agents/`` / ``.agents/``) is excluded,
+# and a path that merely CONTAINS one (``x.ephemeral/…``,
+# ``foo/.ephemeral/…``) is NOT a sibling and stays flagged.
+CROSS_AGENT_PATH_RE = re.compile(
+    r"(?<![\w./-])"                       # a path-token boundary
+    r"(?!(?:\.?agents|\.ephemeral)/)"    # not a sibling of the mirror / the agents tree
+    r"[\w.-]+(?:/[\w.-]+)*"               # the path token
+    r"/(?:rule|workflow|soul|tools_note|builder-prompt|growth)\.md\b"
+)
 
 # Bare ``agents/`` prefix tokens (added in the 2026-09-08 repair iteration).
 # This pattern catches the corruption class ``agents/See <agent>'s ...`` where

@@ -79,6 +79,20 @@ class TestPromptRegexWidening:
         # so this leg cannot pass vacuously through a broken pattern.
         assert CROSS_AGENT_PATH_RE.search("see coder/rule.md") is not None
 
+    def test_the_ephemeral_exclusion_is_anchored_at_the_path_start(self):
+        """I10: the exclusion is anchored at the PATH START — the engine
+        re-anchors after a hyphen, so `.ephemeral/sonic-leader/rule.md` used
+        to match at "leader/rule.md" and was FLAGGED."""
+        assert CROSS_AGENT_PATH_RE.search(".ephemeral/coder/rule.md") is None
+        assert CROSS_AGENT_PATH_RE.search(".ephemeral/sonic-leader/rule.md") is None
+        assert CROSS_AGENT_PATH_RE.search(".ephemeral/project-manager/workflow.md") is None
+
+    def test_a_path_that_only_contains_the_mirror_is_not_a_sibling(self):
+        """I10: `x.ephemeral/…` and `foo/.ephemeral/…` are NOT siblings of the
+        mirror — they stay flagged."""
+        assert CROSS_AGENT_PATH_RE.search("x.ephemeral/coder/rule.md") is not None
+        assert CROSS_AGENT_PATH_RE.search("foo/.ephemeral/coder/rule.md") is not None
+
     def test_both_widened_single_sided_is_red(self):
         """M-PROMPT-2's structural form: BOTH regexes must carry the
         `.ephemeral` arm — widening only ONE leaves the OTHER flagging
