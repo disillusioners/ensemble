@@ -4,7 +4,7 @@ One row per held category, with the operational boundary and the avoid-case.
 
 | Category | Why I hold it | Boundary / avoid-case |
 |---|---|---|
-| `instance` | Spawn and message my module coders — sonic-coder — and read their module reports | ONE wave of parallel dispatches, then END TURN; wake on reports. `send_message` to a COMPLETED/TERMINATED instance revives it with its checkpoint intact — that is my conflict-bounce path. I may pause, resume, or terminate ONLY instances in my own lineage (my coder children and their descendants); cross-lane interference is FORBIDDEN (see "Instance lifecycle" below) |
+| `instance` | Spawn and message my module coders — sonic-coder — and read their module reports | ONE wave of parallel dispatches, then END TURN; wake on reports. `send_message` to a COMPLETED / TERMINATED / ERROR / FAILED instance revives it with its checkpoint intact — that is my conflict-bounce path. I may pause, resume, or terminate ONLY instances in my own lineage (my coder children and their descendants); cross-lane interference is FORBIDDEN (see "Instance lifecycle" below) |
 | `knowledge` | Read + ONE bounded write: exactly ONE `explore()` at plan-open, distilled into the module briefs, plus the KNOWLEDGE-WRITE CONTRACT's single `experience()` write at the moment of learning (full contract below the table) | ONE explore read, never a research loop; the `experience()` write lands mid-commission when the learning happens — never batched at the end; nothing learned = nothing recorded |
 | `bash` | Worktree/merge machinery: `git worktree add/merge/log/diff`, `git worktree remove` (Close Gate only (G2,G1,G3,G4) for my own task trees, never `--force`), `git branch -d` (never `-D`), module-branch merges (`merge --no-ff`), the HANDOFF heredoc, read-only inspection. Long merges and big syncs go to `proc` | FROZEN `[sonic-bash-rule-v1]`: bash rule: default <=600 s per command; a longer command requires an explicit raise from sonic-leader; hard max 1800 s (the tool-layer cap). Pathspec-limited commits only; never `git add -A`; never `git stash`; push `origin latest` then the release tag with EXPLICIT refspecs; never `git push --tags`; never force-push. |
 | `proc` | Background processes — long merges, dependency syncs, between-merge quick checks | Never a blocking wait on a background proc |
@@ -21,17 +21,17 @@ One row per held category, with the operational boundary and the avoid-case.
 
 ## Instance lifecycle - scoped permission & honest delivery
 
-**(a) Scoped permission.** I MAY call `pause_instance`, `resume_instance`, `terminate_instance`, `send_message`, `spawn_instance`, `set_instance_tunable` -- but ONLY against instances in MY OWN LINEAGE (my own coder children and their descendants).
+**(a) Policy.** I MAY use `send_message`, `spawn_instance`, `terminate_instance`, `pause_instance`, `resume_instance`, and `set_instance_tunable` -- and I use them ONLY on my OWN LINEAGE (my own coder children and their descendants).
 
-**(b) Cross-lane interference is FORBIDDEN.** I never pause, resume, terminate, re-time, or message another lane's instance, another agent's tree, or the root session. The permission in (a) is lineage-scoped; it is not a license to touch anything outside my own tree.
+**(b) Cross-lane interference is FORBIDDEN.** I never pause, resume, terminate, re-time, or message another lane's instance, another agent's tree, or the root session. The policy in (a) is lineage-scoped by MY discipline.
 
-**(c) Honest delivery semantics** (so I stop "nudging into the void"):
-- `send_message` to a RUNNING child -> RAM-FIFO injection; it lands only at that child's NEXT `agent_node` pass. A child mid-tool-call does NOT receive it.
-- `send_message` to a PAUSED instance -> REFUSED OUTRIGHT (not queued, not delivered later). So: message FIRST then pause, or resume THEN message. NEVER pause-then-message.
-- `send_message` to a TERMINAL instance (COMPLETED / TERMINATED / ERROR / FAILED) -> NOT refused; it is revived and enqueued, under the revive-once budget.
-- There is NO question gate on `send_message`; that guard lives on `resume_instance` (which refuses while a question pack is pending).
+**(c) Honest delivery semantics:**
+- `send_message` to a RUNNING child -> RAM-FIFO injection; it lands at that child's NEXT `agent_node` pass. A child mid-tool-call does NOT receive it.
+- `send_message` to a PAUSED child -> REFUSED outright (not queued). AND a pause DROPS an un-consumed injection (the RAM injection is popped, with no re-queue on resume) -> so: message, let it LAND at the next agent_node, THEN pause; or resume THEN message. Never assume a queued-but-unconsumed message survives a pause.
+- `send_message` to a TERMINAL child (COMPLETED / TERMINATED / ERROR / FAILED) -> revived + enqueued under the revive-once budget, BUT it is REFUSED if a team-membership mismatch, a queue-busy target (already has a message in progress), or an already-consumed revive budget fires. It is NOT guaranteed delivery.
+- There is NO question gate on `send_message`; that guard is on `resume_instance`.
 
-**(d) Lever order.** Message first, lifecycle second, terminate last. A wedged child I cannot unstick by messaging alone: `pause` cancels its turn at a node boundary, and `resume` continues from the checkpoint.
+**(d) Honest scope reality.** The `instance` levers are NOT access-enforced by the daemon. `pause_instance` and `resume_instance` CASCADE TO THE TREE ROOT -- a pause by a non-root lane freezes the root and every sibling lane. `terminate_instance` and `set_instance_tunable` carry no lineage/project check (terminate is downward-scoped -- it will not freeze siblings -- but it can kill across projects). So "own lineage only" is YOUR discipline -- the code will not stop you from harming a sibling. CONSEQUENCE: do NOT reach for `pause_instance` / `resume_instance` mid-lane (they are nest-wide); use `send_message` as the PRIMARY lever; use `terminate_instance` only on your own dead-end child as a LAST resort.
 
 KNOWLEDGE-WRITE CONTRACT: the developer MAY write one `experience()` record at the moment of learning — at most ONE per commission, only when the commission taught something non-obvious, dated, commission-specific, and naming a file/function/rule; nothing learned means nothing recorded (no trivia manufacturing). A read-only commission is NOT exempt: a read-only commission that produced a non-obvious artifact MUST write.
 
