@@ -707,17 +707,26 @@ def mirror_for(path: str) -> str:
     return normalized
 
 
-def _fix_for(path: str, mirror: str) -> str:
+def _fix_for(path: str, mirror: str, *, index_entry: bool = False) -> str:
+    """The fix line for a refused path.
+
+    ``index_entry=True`` means the path IS in the index (a commit-delta
+    refusal): the fix must name BOTH steps — the index entry must go AND
+    the file must move (a plain ``mv`` leaves the path tracked).  A
+    pathspec refusal (the file is not staged yet) and the kill-switch's
+    manual arm (redirect=off — there is no mirror mapping in play) keep the
+    plain ``mkdir -p … && mv …`` form.
+    """
     if path.replace("\\", "/").startswith(".ephemeral"):
         return (
             f"unstage it from the index only (git rm --cached -- {path}); "
             "the file stays in the .ephemeral/ mirror"
         )
-    # The fix line names BOTH steps: the index entry must go AND the file
-    # must move (a plain `mv` leaves the path tracked in the index).
-    return (
-        f"git rm --cached -- {path} && mkdir -p {mirror} && mv {path} {mirror}"
-    )
+    if index_entry:
+        return (
+            f"git rm --cached -- {path} && mkdir -p {mirror} && mv {path} {mirror}"
+        )
+    return f"mkdir -p {mirror} && mv {path} {mirror}"
 
 
 def refusal_text(
@@ -766,6 +775,7 @@ def _refuse(
     cls: str | None = None,
     fix: str | None = None,
     adoption: str | None = None,
+    index_entry: bool = False,
 ) -> str:
     mirror = mirror_for(path) if path else None
     text = refusal_text(
@@ -774,7 +784,9 @@ def _refuse(
         cls=cls,
         token=resolution.token,
         mirror=mirror,
-        fix=fix if fix is not None else (_fix_for(path, mirror) if path else None),
+        fix=fix if fix is not None else (
+            _fix_for(path, mirror, index_entry=index_entry) if path else None
+        ),
         adoption=adoption,
     )
     # Phase 2 T2.6 — the kill-switch's GATE arm: the gate is ENFORCING for
@@ -1056,6 +1068,7 @@ def check(
                 path=path,
                 cls="ephemeral",
                 adoption=adoption,
+                index_entry=True,
             )
         if relative.split("/", 1)[0] == ".agents":
             # F1 — the staged `.agents/` path is CLASSIFIED: an
@@ -1069,6 +1082,7 @@ def check(
                     path=path,
                     cls=class_id,
                     adoption=adoption,
+                    index_entry=True,
                 )
 
     # (9) The manifest fail-closed row — a manifest that cannot be read

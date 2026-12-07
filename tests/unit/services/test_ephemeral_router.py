@@ -484,7 +484,10 @@ class TestIgnoreRuleGate:
         # activation switch (root_ignore_line_adopts owns the rule).
         assert LG.root_ignore_line_adopts(["/.ephemeral/"]) is True
         assert LG.root_ignore_line_adopts(["/.ephemeral"]) is True
-        assert LG.root_ignore_line_adopts(["/.ephemeral/  # lane"]) is True
+        # I2 PIN FLIP (DISCLOSED — the same wrong pin the guard test carried):
+        # a trailing comment is NOT adoption (git treats '#' as a comment only
+        # at line START, so the line is a PATTERN that ignores NOTHING).
+        assert LG.root_ignore_line_adopts(["/.ephemeral/  # lane"]) is False
         assert LG.root_ignore_line_adopts([".ephemeral/"]) is False
         assert LG.root_ignore_line_adopts(["**/.ephemeral/"]) is False
         assert LG.root_ignore_line_adopts(["/*"]) is False
