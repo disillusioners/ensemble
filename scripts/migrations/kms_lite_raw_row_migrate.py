@@ -60,7 +60,7 @@ Options::
     --dry-run           Report what would migrate; change nothing; no audit lines.
     --jsonl-path PATH   Override the audit jsonl output path. Must end
                         with the canonical lane layout
-                        ``.agents/shared/planning/designer-agent/install-audit.jsonl``
+                        ``.ephemeral/shared/planning/designer-agent/install-audit.jsonl``
                         (treated as ``<workdir>/`` + that layout).
                         Default: the same canonical lane under the repo
                         root — the ONE file shared with the daemon's
@@ -230,7 +230,7 @@ DEFAULT_ACTOR = "migration:kms_lite_raw_row_migrate"
 
 # P3-WP12a audit-lane unification: the default audit path is the
 # CANONICAL lane owned by daemon/services/install_audit.py —
-# ``<repo>/.agents/shared/planning/designer-agent/install-audit.jsonl`` —
+# ``<repo>/.ephemeral/shared/planning/designer-agent/install-audit.jsonl`` —
 # the SAME file the daemon's configure-builtin + kms_issue writers use,
 # so §6 row 2 (mcp_install + kms_issue + migration lines in one lane)
 # holds by construction. The old script-private ``planning/designer-agent/``

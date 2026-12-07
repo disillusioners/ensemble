@@ -344,7 +344,7 @@ class TestKmsIssueAuditLine:
             pass
         audit_path = (
             tmp_path
-            / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+            / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         )
         assert audit_path.exists()
         lines = [

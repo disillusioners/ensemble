@@ -14,7 +14,7 @@ handles-not-secrets).
 
 Path resolution (documented contract, mirrored by tests):
 
-1. **Preferred** — ``<workdir>/.agents/shared/planning/designer-agent/install-audit.jsonl``
+1. **Preferred** — ``<workdir>/.ephemeral/shared/planning/designer-agent/install-audit.jsonl``
    where ``workdir`` is the explicit argument or, when omitted,
    ``os.getcwd()`` (the daemon's cwd is the project root in dev/ops
    lanes, so this resolves inside the feature's planning tree).
@@ -50,8 +50,17 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 #: Preferred audit-lane location, relative to the active project/workdir.
+#: Phase 2 T2.9 (ephemeral-split B4 / design.md §6.5): RE-POINTED to the
+#: ``.ephemeral/`` mirror — the install-audit.jsonl is an append-only
+#: operational lane (side-carred five times by lanes; exactly the churn
+#: class the split removes).  ``scripts/migrations/kms_lite_raw_row_migrate.py``
+#: imports THIS constant (one shared re-point; a single-sided re-point
+#: diverges the two consumers and is caught by
+#: ``tests/unit/services/test_ephemeral_code_writers.py``).  Accepted
+#: behaviour change (design §6.5): the lane stops being served at
+#: ``/views/planning/…`` — an audit log, not a served artifact.
 INSTALL_AUDIT_RELATIVE_PATH = Path(
-    ".agents/shared/planning/designer-agent/install-audit.jsonl"
+    ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
 )
 
 #: Event vocabulary (day-1). ``kms_issue`` is reserved for the KMS side.

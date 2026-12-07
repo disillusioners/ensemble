@@ -126,7 +126,7 @@ def mock_app(repo, monkeypatch) -> FastAPI:
 
     # The configure/reset SUCCESS legs reach ``_write_install_audit``,
     # whose real append targets the REPO's tracked
-    # ``.agents/shared/planning/designer-agent/install-audit.jsonl``
+    # ``.ephemeral/shared/planning/designer-agent/install-audit.jsonl``
     # (the audit service's preferred path). A test must never append
     # to a tracked repo file — stub the writer for the whole pack.
     monkeypatch.setattr(

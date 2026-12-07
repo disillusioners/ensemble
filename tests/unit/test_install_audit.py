@@ -2,7 +2,7 @@
 
 Pins the documented path-resolution contract:
 
-1. **Preferred** — ``<workdir>/.agents/shared/planning/designer-agent/install-audit.jsonl``.
+1. **Preferred** — ``<workdir>/.ephemeral/shared/planning/designer-agent/install-audit.jsonl``.
 2. **Fallback** — ``<data_dir>/install-audit.jsonl`` (ENSEMBLE_DATA_DIR
    precedence) when the preferred location is unwritable, logged at
    WARNING and flagged ``fallback_used=True``.
@@ -188,7 +188,7 @@ def test_fence_redirects_a_repo_cwd_into_a_temp_dir(tmp_path, monkeypatch):
 
     Before the fence, a unit run from a worktree CWD appended ``kms_issue``
     rows to the TRACKED
-    ``.agents/shared/planning/designer-agent/install-audit.jsonl``.
+    ``.ephemeral/shared/planning/designer-agent/install-audit.jsonl``.
     """
     repo_root = Path(__file__).resolve().parents[2]
     tracked = repo_root / INSTALL_AUDIT_RELATIVE_PATH

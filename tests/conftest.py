@@ -862,7 +862,7 @@ def _fence_install_audit_lane(tmp_path, monkeypatch):
     preferred base from ``Path.cwd()`` when no explicit ``workdir`` is given.
     A unit test that forgot to ``chdir`` therefore appends ``kms_issue`` /
     ``mcp_install`` rows to the TRACKED
-    ``.agents/shared/planning/designer-agent/install-audit.jsonl`` (nest
+    ``.ephemeral/shared/planning/designer-agent/install-audit.jsonl`` (nest
     anomaly ``ff69c247``; hand-restored once, verified clean sha).
 
     House rule: a test must NEVER resolve a live-shaped path. This fixture
