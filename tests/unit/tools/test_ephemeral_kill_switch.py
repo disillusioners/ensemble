@@ -291,3 +291,88 @@ class TestWriteSitePassThrough:
         assert "[ephemeral]" not in out
         assert target.is_file(), "the write must land where aimed"
         assert not (repo / ".ephemeral").exists()
+
+
+# ── the T2.5 arms (deferred from 2a, pinned NOW) ────────────────────────────
+
+
+class TestKillSwitchBashArms:
+    def test_zero_tripwire_is_trigger_only(self, monkeypatch, tmp_path):
+        """At redirect=off the tripwire STILL fires (it never prevents) —
+        but the RECONCILER it triggers stays OFF."""
+        from daemon.services.ephemeral_bash import reconcile, tripwire
+
+        repo = _make_adopting_repo(tmp_path)
+        _set_state(monkeypatch, "0")
+        leak = repo / ".agents" / "tester" / "RESULTS" / "raw" / "o.txt"
+        leak.parent.mkdir(parents=True, exist_ok=True)
+        leak.write_text("leaked\n")
+        assert tripwire("echo x > .agents/tester/RESULTS/raw/o.txt") is True, (
+            "at redirect=off the tripwire must stay ON (TRIGGER-ONLY)"
+        )
+        assert reconcile(workdir=str(repo)) is None, (
+            "at redirect=off the reconciler must be OFF"
+        )
+        assert leak.is_file(), "nothing may relocate at redirect=off"
+
+    def test_one_arms_the_reconciler(self, monkeypatch, tmp_path):
+        """At exactly \"1\" the reconciler is ON: an untracked
+        ephemeral-shaped file relocates."""
+        from daemon.services.ephemeral_bash import reconcile
+
+        repo = _make_adopting_repo(tmp_path)
+        _set_state(monkeypatch, "1")
+        leak = repo / ".agents" / "tester" / "RESULTS" / "raw" / "o.txt"
+        leak.parent.mkdir(parents=True, exist_ok=True)
+        leak.write_text("leaked\n")
+        note = reconcile(workdir=str(repo))
+        assert note is not None and "[ephemeral-reconciled]" in note, (
+            "the reconciler must be ON at \"1\""
+        )
+        assert (repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "o.txt").is_file()
+
+    def test_absent_arms_the_reconciler(self, monkeypatch, tmp_path):
+        from daemon.services.ephemeral_bash import reconcile
+
+        repo = _make_adopting_repo(tmp_path)
+        _reset_state(monkeypatch)
+        monkeypatch.delenv(cfg.EPHEMERAL_REDIRECT_ENV_VAR, raising=False)
+        leak = repo / ".agents" / "tester" / "RESULTS" / "raw" / "o.txt"
+        leak.parent.mkdir(parents=True, exist_ok=True)
+        leak.write_text("leaked\n")
+        note = reconcile(workdir=str(repo))
+        assert note is not None and "[ephemeral-reconciled]" in note, (
+            "the reconciler must be ON when the env var is ABSENT"
+        )
+
+    def test_garbage_arms_the_reconciler(self, monkeypatch, tmp_path):
+        """Garbage ⇒ ON: the reconciler arms (the ERROR is a startup
+        concern, pinned by TestParsingTable)."""
+        from daemon.services.ephemeral_bash import reconcile
+
+        repo = _make_adopting_repo(tmp_path)
+        _set_state(monkeypatch, " 0")
+        leak = repo / ".agents" / "tester" / "RESULTS" / "raw" / "o.txt"
+        leak.parent.mkdir(parents=True, exist_ok=True)
+        leak.write_text("leaked\n")
+        note = reconcile(workdir=str(repo))
+        assert note is not None and "[ephemeral-reconciled]" in note
+
+    def test_zero_reconciler_report_only_arm_also_inert(self, monkeypatch, tmp_path):
+        """At \"0\" even the REPORT-ONLY arm is silent: the whole
+        reconciler is off (the gate, not the reconciler, is the guard)."""
+        from daemon.services.ephemeral_bash import reconcile
+
+        repo = _make_adopting_repo(tmp_path)
+        _set_state(monkeypatch, "0")
+        tracked = repo / ".agents" / "tester" / "RESULTS" / "raw" / "t.txt"
+        tracked.parent.mkdir(parents=True, exist_ok=True)
+        tracked.write_text("v1\n")
+        subprocess.run(["git", "-C", str(repo), "add", str(tracked)], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "commit", "-q", "-m", "track"], check=True
+        )
+        tracked.write_text("v2\n")
+        assert reconcile(workdir=str(repo)) is None, (
+            "at redirect=off the reconciler emits NOTHING (both arms off)"
+        )

@@ -1,0 +1,252 @@
+"""Bash write-side instrument (Phase 2 T2.5 — design.md §2.8 (a)/(b)).
+
+Two complementary mechanisms on the bash seam:
+
+(a) **Pre-call TRIGGER-ONLY tripwire** — a pure, execution-position-aware
+scan of the command text that asks ONE question: does the command carry a
+write shape into an ephemeral-class ``.agents/`` path, or any ``.agents``
+literal at all?  Because EVERY manifest pattern is ``.agents/``-rooted,
+the literal disjunct subsumes the ephemeral-class disjunct — the trigger
+is therefore "a peeled, quote-respecting ``.agents`` token appears".
+The tripwire NEVER prevents: it is the COST GATE for the reconciler
+(unmatched commands pay nothing — no enumeration).
+
+(b) **Post-call reconciler** — after the command completes, ONE scoped
+``git status --porcelain -uall -- .agents`` delta is reconciled with two
+arms:
+
+  * NEW untracked ephemeral-shaped files ⇒ RELOCATE into the mirrored
+    path (``os.replace``, same-filesystem, under the filesystem module's
+    ``_canonical_path_lock``) and report
+    ``[ephemeral-reconciled] <orig> → <mirror>``;
+  * MODIFIED tracked ⇒ REPORT-ONLY with the exact
+    ``cp → mirror`` + ``git checkout --`` instruction (NO auto-restore
+    under a possibly-running writer).
+
+Idempotent (a relocated file is gone from ``.agents`` — the second run
+finds nothing).  Never touches a durable path.  Bound to BL-1's ONE
+activation predicate — the reconciler runs ONLY in an adopting checkout
+and consults ``ephemeral_leak_gate.checkout_is_adopting`` (no second
+check).  Kill-switch: ``ENSEMBLE_EPHEMERAL_REDIRECT=0`` ⇒ reconciler OFF
+(the tripwire stays TRIGGER-ONLY — it still fires, it never prevents).
+
+Roster note (design §2.8 R1'): the filesystem router covers the
+write_file/edit_file agents; **exactly 13 agents are bash-only writers**
+(aegis, approver, approver[v2], ari, canary, cracker, developer,
+developer[v2], hacker, sonic-developer, sonic-leader, sonic-reviewer,
+sweeper) and **3 deny bash as well** (maintenancer, project-manager,
+skill-keeper) with no file-write path at all — pinned by the roster test.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+
+from daemon.services import ephemeral_leak_gate as _elg
+from daemon.services.ephemeral_manifest import (
+    classify_path_detailed,
+    load_manifest_cached,
+)
+
+logger = logging.getLogger(__name__)
+
+#: The anchor's literal — any token carrying it TRIGGERS (see module doc).
+AGENTS_LITERAL = ".agents"
+
+
+# ── (a) the tripwire — TRIGGER ONLY ─────────────────────────────────────────
+
+
+def tripwire(command) -> bool:
+    """True when the command text carries a ``.agents`` literal.
+
+    Execution-position-aware: the command is lexed with the
+    ``_systemctl_guard`` machinery (``_scan`` — quote-aware, ``$()``/
+    backtick-aware; Q-A's reuse shape), segments split on operators, and
+    wrapper verbs (``env``, ``nohup``, ``timeout``, ``sudo``, ``bash -c``,
+    ``eval``…) peeled so a redirected target or a peeled operand is seen
+    as a command TOKEN, not prose.  No raw-substring test: a quoted
+    sentence mentioning ``.agents`` is one TOKEN and still triggers — an
+    acceptable false-positive (the trigger only costs the cheap
+    enumeration; it can never refuse).
+
+    Lexer unavailable ⇒ a bounded whitespace-token fallback that errs
+    TOWARD firing.  Never raises.
+    """
+    text = command if isinstance(command, str) else " ".join(str(c) for c in command)
+    try:
+        from daemon.tools._systemctl_guard import _scan
+
+        segments = _scan(text)
+    except Exception:
+        # Fallback: whitespace tokens (quote-imperfect, documented) —
+        # trigger-only, so over-firing costs at most one cheap enumeration.
+        return _token_carries_agents(text.split())
+    for segment in segments:
+        for word in segment:
+            # _Part is (kind, text); a merged word is one part (or a few).
+            token = "".join(t for _kind, t in word)
+            if AGENTS_LITERAL in token:
+                return True
+    return False
+
+
+def _token_carries_agents(tokens) -> bool:
+    return any(AGENTS_LITERAL in t for t in tokens)
+
+
+# ── (b) the post-call reconciler ────────────────────────────────────────────
+
+
+def _repo_root_for(workdir: str | None) -> str | None:
+    """The repository root for ``workdir`` (cached git derivation)."""
+    try:
+        from daemon.services.ephemeral_router import _git_repo_root
+
+        base = workdir or os.getcwd()
+        return _git_repo_root(base)
+    except Exception:
+        return None
+
+
+def _porcelain_delta(root: str) -> list[tuple[str, str]]:
+    """ONE scoped enumeration: ``git status --porcelain -uall -- .agents``.
+
+    Returns ``(status, repo_relative_path)`` pairs (rename/copy arrows
+    resolved to their NEW path).  Any git failure ⇒ empty (best-effort).
+    """
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["git", "status", "--porcelain", "-uall", "--", AGENTS_LITERAL],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    pairs: list[tuple[str, str]] = []
+    for line in proc.stdout.splitlines():
+        if len(line) < 4:
+            continue
+        status = line[:2]
+        path = line[3:]
+        if " -> " in path:  # rename/copy: evaluate the NEW path
+            path = path.split(" -> ", 1)[1]
+        pairs.append((status, path))
+    return pairs
+
+
+def _mirror_rel(repo_rel: str) -> str | None:
+    """``.agents/<rest>`` → ``.ephemeral/<rest>``; None when not anchored."""
+    normalized = repo_rel.replace("\\", "/")
+    if normalized == AGENTS_LITERAL:
+        return ".ephemeral"
+    if normalized.startswith(AGENTS_LITERAL + "/"):
+        return ".ephemeral/" + normalized[len(AGENTS_LITERAL) + 1:]
+    return None
+
+
+def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
+    """Atomically move ``root/<repo_rel>`` → ``root/<mirror_rel>``.
+
+    Same-filesystem ``os.replace`` under the filesystem module's
+    ``_canonical_path_lock`` (the same per-path serialization the write
+    tools use — a concurrent write_file to the same logical path
+    contends on ONE lock key).  Best-effort: any failure returns False
+    and the file stays put (the commit-intent guard remains the last
+    preventive layer).
+    """
+    src = Path(root) / repo_rel
+    dst = Path(root) / mirror_rel
+    try:
+        try:
+            from daemon.tools.filesystem import _canonical_path_lock
+
+            _src_canon, lock = _canonical_path_lock(src)
+        except Exception:
+            lock = None
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if lock is not None:
+            with lock:
+                os.replace(src, dst)
+        else:
+            os.replace(src, dst)
+        return True
+    except OSError as exc:
+        logger.warning(
+            "ephemeral reconciler: relocate failed for %s (%s: %s) — the "
+            "file stays put; the commit-intent guard remains the last layer",
+            repo_rel, type(exc).__name__, exc,
+        )
+        return False
+
+
+def reconcile(*, workdir: str | None = None) -> str | None:
+    """Post-call reconciliation. Returns a report note, or None.
+
+    Arms (design §2.8 (b)): untracked ephemeral-shaped files are
+    RELOCATED and reported; tracked-modified ephemeral-shaped files are
+    REPORT-ONLY with the exact manual instruction.  Inert unless: the
+    checkout is ADOPTING (the gate's ONE predicate), the kill-switch is
+    not "0", and the delta carries an ephemeral-shaped path.
+    """
+    # Kill-switch arm: reconciler OFF at exactly "0".
+    try:
+        from daemon.config import ephemeral_redirect_enabled
+
+        if not ephemeral_redirect_enabled():
+            return None
+    except Exception:
+        return None
+
+    root = _repo_root_for(workdir)
+    if not root or not os.path.isdir(root):
+        return None
+    # BL-1 — the ONE activation set.  Consulted THROUGH the gate's
+    # module namespace so the shared binding is provable (flipping the
+    # gate's predicate flips the reconciler — no second check).
+    if not _elg.checkout_is_adopting(root):
+        return None
+
+    merged, broken, _token = load_manifest_cached(root)
+    if broken or merged is None:
+        return None  # no vocabulary ⇒ route nothing, relocate nothing
+
+    notes: list[str] = []
+    for status, repo_rel in _porcelain_delta(root):
+        mirror_rel = _mirror_rel(repo_rel)
+        if mirror_rel is None:
+            continue  # not root-anchored (e.g. legacy/.agents) — never touched
+        if status.strip().startswith("D"):
+            continue  # a deleted path is not a leak (porcelain " D" / "D ")
+        try:
+            durability, class_id, _pending = classify_path_detailed(
+                os.path.join(root, repo_rel), merged
+            )
+        except Exception:
+            durability, class_id = "durable", None
+        if durability != "ephemeral":
+            continue  # never touch a durable path
+        if status == "??":
+            if _relocate(root, repo_rel, mirror_rel):
+                notes.append(
+                    f"[ephemeral-reconciled] {repo_rel} → {mirror_rel}  "
+                    f"(class={class_id})"
+                )
+        else:
+            # MODIFIED TRACKED ⇒ REPORT-ONLY: no auto-restore under a
+            # possibly-running writer.  The exact manual instruction.
+            notes.append(
+                f"[ephemeral-leak] {repo_rel} is tracked and modified — "
+                f"relocate manually: cp {repo_rel} {mirror_rel} && "
+                f"git checkout -- {repo_rel}"
+            )
+    if not notes:
+        return None
+    return "\n".join(notes)
