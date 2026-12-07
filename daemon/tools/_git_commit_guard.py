@@ -45,6 +45,7 @@ SHELL_INTERPRETERS = frozenset({
 #: Transparent wrappers peeled before the command word is read.
 COMMAND_WRAPPERS = frozenset({
     "sudo", "doas", "command", "nohup", "time", "nice", "ionice", "stdbuf",
+    "timeout",
 })
 
 #: Verbs that PRODUCE or PUBLISH a commit (the commit-intent family).
@@ -62,6 +63,48 @@ INDEX_MUTATING_VERBS = frozenset({
 
 #: Verbs whose incoming range is classified (``git diff --name-status``).
 MERGE_RANGE_VERBS = frozenset({"merge", "cherry-pick", "revert", "rebase"})
+
+#: Commands whose ARGUMENTS ARE EXECUTED — a script, a command line, or a
+#: payload the shell runs on the agent's behalf.  A commit intent hidden in
+#: one of these is still a commit intent: the payload is re-lexed and scanned
+#: (design.md §2.8(a) names ``bash -c``, ``sh -c``, ``eval``, ``xargs``,
+#: ``find -exec`` and ``parallel`` as wrappers to peel).
+SCRIPT_BEARING_COMMANDS = frozenset({
+    "bash", "sh", "zsh", "ksh", "dash", "ash", "eval", "exec",
+    "xargs", "parallel", "find", "watch",
+})
+
+#: ``timeout``'s duration operand (a number with an optional unit suffix).
+_DURATION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?[smhd]?$")
+
+#: Each transparent wrapper's OWN option words: (options taking a VALUE,
+#: options standing alone).  A wrapper's options are consumed so the
+#: COMMAND WORD is reached — ``timeout 60 git commit`` and ``env -u FOO git
+#: commit`` must both reduce to ``git commit``.
+_WRAPPER_OPTION_SPECS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "env": (
+        frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}),
+        frozenset({"-i", "--ignore-environment", "--null", "-0"}),
+    ),
+    "timeout": (
+        frozenset({"-s", "--signal", "-k", "--kill-after"}),
+        frozenset({"--foreground", "--preserve-status", "--verbose"}),
+    ),
+    "nice": (frozenset({"-n", "--adjustment"}), frozenset()),
+    "ionice": (frozenset({"-c", "-n", "-p"}), frozenset()),
+    "stdbuf": (frozenset({"-i", "-o", "-e"}), frozenset()),
+    "sudo": (
+        frozenset({
+            "-u", "--user", "-g", "--group", "-p", "--prompt", "-C", "--close-from",
+            "-D", "--chdir", "-r", "--role", "-t", "--type",
+        }),
+        frozenset({"-E", "-H", "-K", "-k", "-n", "-N", "-S", "-s", "-b", "-i", "-l", "-v"}),
+    ),
+    "doas": (frozenset({"-u", "-C"}), frozenset({"-n", "-L"})),
+    "nohup": (frozenset(), frozenset()),
+    "command": (frozenset(), frozenset()),
+    "time": (frozenset(), frozenset()),
+}
 
 #: Read-only verbs — the inert allowlist.  A command built ONLY from
 #: these pays nothing (no index check, no timing cost).
@@ -92,7 +135,10 @@ _HEREDOC_SCAN_RE = re.compile(
     r"(?:'([A-Za-z_][A-Za-z0-9_]*)'|\"([A-Za-z_][A-Za-z0-9_]*)\"|([A-Za-z_][A-Za-z0-9_]*))"
     r"[ \t]*(?=\n|$)"
 )
-_MAX_SCRIPT_DEPTH = 3
+#: The nesting cap for re-lexed script payloads (a shell inside a shell).
+#: Raised 3 → 6 by C1: the house's own `bash -lc` wrappers nest deeper than
+#: three, and a cap that is hit too early is a BYPASS, not a limit.
+_MAX_SCRIPT_DEPTH = 6
 
 
 # ── data shapes ─────────────────────────────────────────────────────────────
@@ -180,6 +226,14 @@ def _lex(text: str) -> list[list[str]]:
     while i < n:
         ch = text[i]
         if ch == "\\" and i + 1 < n:
+            # A backslash-newline is a LINE CONTINUATION: it emits NOTHING
+            # (C1) — the next line's word continues the current command.
+            if text[i + 1] == "\n":
+                i += 2
+                continue
+            if text[i + 1] == "\r" and i + 2 < n and text[i + 2] == "\n":
+                i += 3
+                continue
             cur.append(text[i + 1])
             i += 2
             continue
@@ -283,18 +337,187 @@ def _split_assignments(words: list[str]) -> tuple[dict[str, str], list[str]]:
     return env, words[i:]
 
 
+def _find_script_flag(rest: list[str]) -> int | None:
+    """The index of the SCRIPT flag (``-c`` / ``--command``) in ``rest``.
+
+    A SHORT-FLAG CLUSTER counts: ``bash -lc`` and ``sh -xc`` run a script
+    exactly like ``bash -c`` — the cluster's ``c`` is the script flag (C1).
+    """
+    for i, w in enumerate(rest):
+        if w in ("-c", "--command"):
+            return i
+        if w.startswith("-") and not w.startswith("--") and len(w) > 1 and "c" in w[1:]:
+            return i
+    return None
+
+
+def _skip_xargs_options(rest: list[str]) -> int:
+    """The index of the COMMAND in ``rest`` (xargs' own options skipped)."""
+    value_opts = {
+        "-n", "--max-args", "-I", "--replace", "-d", "--delimiter",
+        "-P", "--max-procs", "-L", "--max-lines", "-a", "--arg-file",
+        "-E", "--eof",
+    }
+    i = 0
+    while i < len(rest):
+        w = rest[i]
+        if w in value_opts:
+            i += 2
+            continue
+        if w.startswith("--") and "=" in w:
+            i += 1
+            continue
+        if w.startswith("-") and len(w) > 1:
+            i += 1
+            continue
+        break
+    return i
+
+
+def _script_payloads(words: list[str], cmd: str) -> list[str]:
+    """The EXECUTED payload(s) of a script-bearing command word.
+
+    ``eval``/``exec``/``xargs``/``find -exec``/``parallel``/``watch`` all
+    RUN something on the agent's behalf — the payload is re-lexed and
+    scanned, so a commit intent hidden in one of them is still detected
+    (C1).  A shell's payload is handled by the caller (``-c`` + cluster).
+    """
+    rest = words[1:]
+    payloads: list[str] = []
+    if cmd in ("eval", "exec", "parallel", "watch"):
+        if rest:
+            payloads.append(" ".join(rest))
+        return payloads
+    if cmd == "xargs":
+        idx = _skip_xargs_options(rest)
+        if idx < len(rest):
+            payloads.append(" ".join(rest[idx:]))
+        return payloads
+    if cmd == "find":
+        for i, w in enumerate(rest):
+            if w in ("-exec", "-execdir"):
+                cut: list[str] = []
+                for t in rest[i + 1:]:
+                    if t in (";", "+"):
+                        break
+                    cut.append(t)
+                if cut:
+                    payloads.append(" ".join(cut))
+                break
+        return payloads
+    return payloads
+
+
+def _substitution_payloads(text: str) -> list[str]:
+    """The EXECUTED payloads of ``$( )`` and backtick substitutions.
+
+    A substitution RUNS its content — ``echo `git commit -m x``` carries a
+    commit intent the lexical view could not see (C1).
+    """
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "`":
+            j = text.find("`", i + 1)
+            if j < 0:
+                break
+            out.append(text[i + 1:j])
+            i = j + 1
+            continue
+        if ch == "$" and i + 1 < n and text[i + 1] == "(":
+            depth = 0
+            j = i + 1
+            while j < n:
+                if text[j] == "(":
+                    depth += 1
+                elif text[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            out.append(text[i + 2:j])
+            i = j + 1
+            continue
+        i += 1
+    return out
+
+
 def _peel_wrappers(words: list[str]) -> list[str]:
-    """Peel transparent wrappers (``sudo``, ``env``, ...) off a segment."""
+    """Peel transparent wrappers (``sudo``, ``env``, ``timeout``, ...) off a segment.
+
+    A wrapper's OWN option words are consumed — the wrapper's options are not
+    the command, and stopping at them let ``timeout 60 git commit -m x`` and
+    ``env -u FOO git commit -m x`` sail past the guard entirely (C1).  The
+    peel consumes:
+
+      * ``env`` — ``-u VAR`` / ``--unset=VAR`` / ``-i`` / ``-C DIR`` /
+        ``-S STR`` and ``VAR=value`` assignments;
+      * ``timeout`` — its options (``-s``/``-k``/``--signal=``…) and the
+        DURATION operand;
+      * ``nice -n N`` / ``ionice -c N`` / ``stdbuf -o0`` / ``sudo -u USER``
+        / ``doas -u USER`` — their own option words;
+      * ``nohup`` / ``command`` / ``time`` — no options.
+
+    The peel stops at the first word that is not a wrapper (or a wrapper's
+    option) — the COMMAND WORD is then analysed as usual.
+    """
     i = 0
     while i < len(words):
         word = words[i]
         if word == "env":
             i += 1
-            while i < len(words) and _ASSIGNMENT_RE.match(words[i]):
+            while i < len(words):
+                w = words[i]
+                if _ASSIGNMENT_RE.match(w):
+                    i += 1
+                    continue
+                if w in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
+                    i += 2
+                    continue
+                if w.startswith(("--unset=", "--chdir=", "--split-string=")):
+                    i += 1
+                    continue
+                if w in ("-i", "--ignore-environment", "--null", "-0"):
+                    i += 1
+                    continue
+                break
+            continue
+        if word == "timeout":
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                w = words[i]
+                if w in ("-s", "--signal", "-k", "--kill-after"):
+                    i += 2
+                    continue
+                if w.startswith(("--signal=", "--kill-after=")):
+                    i += 1
+                    continue
                 i += 1
+            if i < len(words) and _DURATION_RE.match(words[i]):
+                i += 1  # the duration operand
             continue
         if word in COMMAND_WRAPPERS:
+            spec = _WRAPPER_OPTION_SPECS.get(word)
             i += 1
+            if spec:
+                value_opts, flag_opts = spec
+                while i < len(words):
+                    w = words[i]
+                    if w == "--":
+                        i += 1
+                        break
+                    if w in value_opts:
+                        i += 2
+                        continue
+                    if w in flag_opts:
+                        i += 1
+                        continue
+                    if w.startswith("-") and "=" in w:
+                        i += 1
+                        continue
+                    break
             continue
         break
     return words[i:]
@@ -380,7 +603,19 @@ def _parse_git_args(args: list[str], base_cwd: str | None) -> tuple[GitCall | No
     if subcommand in aliases:
         expanded = aliases[subcommand].split()
         if expanded:
-            subcommand = expanded[0]
+            # A shell alias whose body starts with `!` is the HISTORY form
+            # (`alias.x='!git commit -m x'`) — the `!` is not the command
+            # word, it is the history-expansion marker (C1).
+            head = expanded[0]
+            if head.startswith("!"):
+                head = head[1:]
+                expanded = ([head] if head else []) + expanded[1:]
+                # A history-style alias body is a FULL command line
+                # (`alias.x='!git commit -m x'`) — the leading `git` is
+                # implied by the alias invocation, so it is dropped (C1).
+                if expanded and expanded[0] == "git":
+                    expanded = expanded[1:]
+            subcommand = expanded[0] if expanded else head
             rest = expanded[1:] + rest
 
     call = _analyze_subcommand(subcommand, rest)
@@ -547,6 +782,7 @@ def detect_intent(
     calls: list[GitCall] = []
     ephemeral: list[str] = []
     agents: list[str] = []
+    pending_payloads: list[str] = []
     commit_verbs: list[str] = []
     index_mutating = False
     plumbing = False
@@ -598,15 +834,20 @@ def detect_intent(
                 effective_cwd = call.cwd
             continue
 
-        if cmd in SHELL_INTERPRETERS:
-            # `bash -c <script>` and a shell reading its script from
-            # stdin: the payload is EXECUTED, so it is scanned.
+        if cmd in SHELL_INTERPRETERS or cmd in SCRIPT_BEARING_COMMANDS:
+            # `bash -c <script>` (and a shell reading its script from
+            # stdin) plus the script-bearing commands (`eval`, `xargs`,
+            # `find -exec`, `parallel`, …): the payload is EXECUTED, so it
+            # is scanned (C1).
             script = None
             rest = words[1:]
-            if "-c" in rest:
-                idx = rest.index("-c")
-                if idx + 1 < len(rest):
+            if cmd in SHELL_INTERPRETERS:
+                idx = _find_script_flag(rest)
+                if idx is not None and idx + 1 < len(rest):
                     script = rest[idx + 1]
+            else:
+                for payload in _script_payloads(words, cmd):
+                    pending_payloads.append(payload)
             heredoc_script = None
             for word in words[1:]:
                 m = _HEREDOC_WORD_RE.match(word)
@@ -620,27 +861,38 @@ def detect_intent(
                 stdin_script = str(input)
                 consumed_input = True
             for payload in (script, heredoc_script, stdin_script):
-                if not payload:
-                    continue
-                if _depth >= _MAX_SCRIPT_DEPTH:
-                    # A shell script nested deeper than the cap is not
-                    # re-lexed (an unbounded recursion is not a detector).
-                    continue
-                sub = detect_intent(
-                    payload,
-                    env=None,
-                    input=None,
-                    base_cwd=effective_cwd,
-                    _depth=_depth + 1,
-                )
-                # The merged CALLS are re-derived below (commit verbs,
-                # index mutation, path classes) — only the lineage is
-                # carried here, so nothing is counted twice.
-                calls.extend(sub.calls)
-                unresolvable_cd = unresolvable_cd or sub.unresolvable_cd
-                if sub.cwd:
-                    effective_cwd = sub.cwd
+                if payload:
+                    pending_payloads.append(payload)
             continue
+
+    # The EXECUTED payloads of the raw text: ``$( )`` and backticks (C1).
+    if isinstance(command, (list, tuple)):
+        pass
+    else:
+        pending_payloads.extend(_substitution_payloads(str(command or "")))
+
+    for payload in pending_payloads:
+        if not payload:
+            continue
+        if _depth >= _MAX_SCRIPT_DEPTH:
+            # A shell script nested deeper than the cap is not re-lexed (an
+            # unbounded recursion is not a detector).  The cap is 6 (C1) —
+            # the house's own `bash -lc` wrappers nest deeper than three.
+            continue
+        sub = detect_intent(
+            payload,
+            env=None,
+            input=None,
+            base_cwd=effective_cwd,
+            _depth=_depth + 1,
+        )
+        # The merged CALLS are re-derived below (commit verbs, index
+        # mutation, path classes) — only the lineage is carried here, so
+        # nothing is counted twice.
+        calls.extend(sub.calls)
+        unresolvable_cd = unresolvable_cd or sub.unresolvable_cd
+        if sub.cwd:
+            effective_cwd = sub.cwd
 
     for call in calls:
         if call.commit_intent:
