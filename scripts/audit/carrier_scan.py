@@ -45,6 +45,10 @@ SAFETY
 * MEMORY: detection runs server-side (``strpos``/``replace``/``substr`` in
   SQL); only integers and identifiers are transferred, and hit rows are
   streamed through a server-side cursor. No table is loaded into memory.
+* COST: every surface runs a ``count(*)`` plus one hit query, and a table
+  with several scanned columns is re-scanned once per column -- roughly two
+  full passes per scanned column. On a live production database prefer an
+  off-peak window.
 
 EXIT CODES
 ----------
@@ -266,8 +270,10 @@ SURFACES: tuple[Surface, ...] = (
             analogous=True, note="agent prompt bodies"),
     Surface("snapshots.title", "snapshots", "title", "id", analogous=True),
     Surface("snapshots.task_summary", "snapshots", "task_summary", "id", analogous=True),
+    # ``digest`` is JSONB on PG (verified), so ::text is a REAL jsonb->text
+    # cast -- not a redundant text::text no-op. Same for meta_value below.
     Surface("snapshots.digest", "snapshots", "digest", "id", analogous=True,
-            expr="digest::text", note="digest JSON is injected on warm start"),
+            expr="digest::text", note="digest JSONB is injected on warm start; cast to text for strpos"),
     Surface("memoir_persona_versions.body", "memoir_persona_versions", "body", "id",
             ("agent_id",), analogous=True),
     Surface("memoir_syntheses.claim", "memoir_syntheses", "claim", "id", ("agent_id",),
@@ -292,7 +298,8 @@ SURFACES: tuple[Surface, ...] = (
     Surface("anomaly_reports.excerpt", "anomaly_reports", "excerpt", "id", analogous=True),
     Surface("event.data", "event", "data", "id", analogous=True),
     Surface("shared_context_metadata.meta_value", "shared_context_metadata", "meta_value",
-            "id", analogous=True, expr="meta_value::text"),
+            "id", analogous=True, expr="meta_value::text",
+            note="JSONB on PG (verified); cast to text for strpos"),
 )
 
 
@@ -354,7 +361,7 @@ class Target:
     port: str
     dbname: str
     user: str
-    password: str
+    password: str = field(repr=False)  # never in a repr/traceback
     dbname_source: str = field(default="env")
 
 
@@ -458,10 +465,35 @@ def _load_schema(conn) -> set[tuple[str, str]]:
         return {(row[0], row[1]) for row in cur.fetchall()}
 
 
+#: The ONLY ``Surface.expr`` values permitted. The cast itself is rebuilt from
+#: ``sql.Identifier`` + ``::text``; this allow-list is the second fence, so a
+#: future inventory edit can never smuggle raw SQL into the composed statement.
+_ALLOWED_CAST_EXPRS: frozenset[str] = frozenset({"digest::text", "meta_value::text"})
+
+
+def _column_expr(surface: Surface):
+    """Return a safe SQL column expression. Raw ``expr`` text is never
+    interpolated: the allow-list gates the shape, the identifier is quoted."""
+    from psycopg import sql  # local import: module must import without psycopg
+
+    if surface.expr is None:
+        return sql.Identifier(surface.column)
+    if surface.expr not in _ALLOWED_CAST_EXPRS:
+        raise RuntimeError(
+            f"surface {surface.label}: expr is not allow-listed; refusing to compose SQL"
+        )
+    base_column = surface.expr.split("::", 1)[0]
+    if base_column != surface.column:
+        raise RuntimeError(
+            f"surface {surface.label}: expr column does not match surface column"
+        )
+    return sql.SQL("{col}::text").format(col=sql.Identifier(base_column))
+
+
 def _build_hit_sql(surface: Surface):
     from psycopg import sql  # local import: module must import without psycopg
 
-    col = sql.SQL(surface.expr) if surface.expr else sql.Identifier(surface.column)
+    col = _column_expr(surface)
     select_parts: list[Any] = [sql.Identifier(surface.pk)]
     select_parts.extend(sql.Identifier(c) for c in surface.context)
     params: list[Any] = []
@@ -579,9 +611,11 @@ def _scan_surface(conn, surface: Surface, schema: set[tuple[str, str]]) -> dict[
 def run_scan(conn, only: str | None = None) -> dict[str, Any]:
     schema = _load_schema(conn)
     surfaces: list[dict[str, Any]] = []
-    for surface in SURFACES:
-        if only and only.lower() not in surface.label.lower():
-            continue
+    selected = [
+        s for s in SURFACES if not only or only.lower() in s.label.lower()
+    ]
+    filtered_out = len(SURFACES) - len(selected)
+    for surface in selected:
         try:
             surfaces.append(_scan_surface(conn, surface, schema))
         finally:
@@ -606,11 +640,21 @@ def run_scan(conn, only: str | None = None) -> dict[str, Any]:
             for tok in TOKENS
         ],
         "token_set_source": TOKEN_SET_SOURCE,
+        "scan_cost": (
+            "per-surface count(*) plus one hit query; multi-column tables are "
+            "re-scanned per column; off-peak recommended for live"
+        ),
+        "filter": {
+            "only": render_value(only) if only else None,
+            "surfaces_filtered": filtered_out,
+        },
         "surfaces": surfaces,
         "summary": {
+            "surfaces_in_inventory": len(SURFACES),
             "surfaces_total": len(surfaces),
             "surfaces_scanned": len(scanned),
             "surfaces_skipped": len(skipped),
+            "surfaces_filtered": filtered_out,
             "rows_scanned": rows_scanned,
             "hits": total_hits,
         },
@@ -658,6 +702,16 @@ def render_human(report: dict[str, Any], header_lines: Sequence[str] = ()) -> st
             f"  ordinal={tok['ordinal']} name={tok['name']} len={tok['len']} "
             f"sha256={tok['sha256_prefix']}"
         )
+    if report.get("scan_cost"):
+        lines.append(f"cost_note: {render_value(report['scan_cost'])}")
+    filter_meta = report.get("filter") or {}
+    if filter_meta.get("only") is not None:
+        lines.append(
+            f"FILTER only={render_value(filter_meta['only'])} "
+            f"surfaces_filtered={filter_meta.get('surfaces_filtered', 0)} "
+            f"surfaces_in_inventory="
+            f"{report['summary'].get('surfaces_in_inventory', 'UNKNOWN')}"
+        )
     for surface in report["surfaces"]:
         lines.append("")
         lines.append(
@@ -687,7 +741,9 @@ def render_human(report: dict[str, Any], header_lines: Sequence[str] = ()) -> st
     lines.append("")
     lines.append(
         "SUMMARY "
+        f"surfaces_in_inventory={summary.get('surfaces_in_inventory')} "
         f"surfaces_total={summary['surfaces_total']} "
+        f"surfaces_filtered={summary.get('surfaces_filtered', 0)} "
         f"surfaces_scanned={summary['surfaces_scanned']} "
         f"surfaces_skipped={summary['surfaces_skipped']} "
         f"rows_scanned={summary['rows_scanned']} "
@@ -876,11 +932,18 @@ def main(argv: Iterable[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
 
-    if args.json:
-        text = json.dumps(report, indent=2, sort_keys=False)
-        _assert_output_safe(text, "json_report")
-    else:
-        text = render_human(report)
+    try:
+        if args.json:
+            text = json.dumps(report, indent=2, sort_keys=False)
+            _assert_output_safe(text, "json_report")
+        else:
+            text = render_human(report)
+    except RuntimeError as exc:  # output contract violation -- fail closed
+        print(
+            "ERROR: output contract violation; refusing to emit report "
+            f"({type(exc).__name__})"
+        )
+        return 1
     print(text)
 
     if args.fail_on_hit and report["summary"]["hits"] > 0:
