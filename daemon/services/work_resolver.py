@@ -56,9 +56,21 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from sqlmodel import col, select
+from sqlmodel import Session as SQLModelSession
+from daemon.constants import (
+    LIVE_TASK_STATE_GONE,
+    LIVE_TASK_STATE_UNKNOWN,
+    MEASUREMENT_SOURCE_NONE,
+    MEASUREMENT_SOURCE_PRESERVED,
+    OWNER_RESOLVABLE_LOOKUP_ERROR,
+    OWNER_RESOLVABLE_NOT_FOUND,
+    OWNER_RESOLVABLE_RESOLVED,
+    RECONCILER_ACTOR,
+    RECONCILIATION_RESERVED_KEY,
+)
 from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -376,6 +388,16 @@ class WorkRecord:
     # linked instance or the lookup degraded (same fail-soft contract
     # as ``mission_liveness``).
     completion_gate_escalated: bool = False
+    # F10 drift-reconciler receipt block (additive). Machine-readable
+    # reconciliation discriminator derived from the linked Task row's
+    # reserved ``_ensemble_reconciliation`` key. ``None`` for
+    # naturally-completed tasks. The THREE fields alias the SAME dict
+    # object (F6: parsed once per record) so an in-place enrichment
+    # mutation (the flag sync in ``daemon/tools/job_queue.py``) is
+    # broadcast through all three aliases — INTENDED (documented).
+    reconciliation: dict[str, Any] | None = None
+    reconciliation_block: dict[str, Any] | None = None
+    drift_reconciliation: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize this :class:`WorkRecord` to a JSON-friendly dict.
@@ -412,7 +434,7 @@ class WorkRecord:
             A plain ``dict`` mirroring the WorkRecord fields, with
             ``created_at`` coerced to ISO-8601 (or ``None``).
         """
-        return {
+        result = {
             "work_id": self.work_id,
             "kind": self.kind,
             "status": self.status,
@@ -457,6 +479,48 @@ class WorkRecord:
             # 7d4a3bd9 Fix 1 — unverified-surface flag (additive).
             "completion_gate_escalated": self.completion_gate_escalated,
         }
+        # F10 — reconciliation block (additive). Surfaced ONLY when
+        # present, so a naturally-completed receipt serializes
+        # byte-for-byte as it did before this change (no reconciliation
+        # keys at all).
+        if self.reconciliation is not None:
+            result["reconciliation"] = self.reconciliation
+            result["reconciliation_block"] = self.reconciliation_block
+            result["drift_reconciliation"] = self.drift_reconciliation
+        return result
+
+
+@dataclass(frozen=True)
+class _TaskResultView:
+    """Read-only Task columns the reconciliation block derivation needs.
+
+    A duck-typed stand-in for the full ``Task`` row on the BATCHED
+    list path: ``list_work`` issues ONE ``SELECT … WHERE work_id IN
+    (…)`` per page and threads this view into
+    ``_parse_task_reconciliation``. It carries exactly the attributes
+    the block derivation reads (``result``, ``id``, ``status``,
+    ``work_id``, ``instance_id``) — nothing more, so the list path
+    stays one query and the block can ride a LIST surface, not only
+    the detail path.
+
+    It ALSO carries the D1 execution timing (``started_at`` /
+    ``completed_at``) so the same single fetch can serve the timing
+    the frozen ``TaskRepository.get_timing_by_work_ids`` used to
+    supply — merging the two keeps the task leg at ONE SELECT per
+    page (the S4 query budget the resolver's budget pins assert).
+
+    W-1 constraint: ``daemon/repositories/task/repository.py`` is
+    FROZEN, so the batch query is issued from the resolver against
+    the engine handle the resolver already holds (``self._task_repo.
+    engine``) — no method is added to the frozen repository.
+    """
+    id: int | None
+    work_id: str | None
+    status: str | None
+    instance_id: str | None
+    result: str | None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
 
 
 def _serialize_created_at(value: datetime | None) -> str | None:
@@ -815,15 +879,15 @@ def _parse_task_result_summary(task: Task) -> str | None:
     """Convert ``Task.result`` (JSON string) into a ``result_summary`` string.
 
     DIVERGES (intentionally) from the legacy rule in
-    ``daemon/routers/messages.py:854-866`` — the
-    ``GET /messages/{id}/status`` route still ``json.dumps`` the WHOLE
-    parsed payload, while this helper extracts the v0.13.9 envelope's
-    clean ``content`` text (DEFECT-1 fix, commit 1e12944a). The legacy
-    route is NOT refactored to match (known drift, backlog). This
+    ``daemon/routers/messages.py`` — the ``GET /messages/{id}/status``
+    route still ``json.dumps`` the WHOLE parsed payload (that route is
+    filtered separately so the reconciler's reserved block does not
+    leak there), while this helper extracts the v0.13.9 envelope's
+    clean ``content`` text (DEFECT-1 fix, commit 1e12944a). This
     helper's shape:
 
     * If ``Task.result`` is empty/None → ``None``.
-    * If ``Task.result`` is a valid JSON string already → keep it.
+    * If ``Task.result`` is not JSON → the raw string, verbatim.
     * If ``Task.result`` parses to a dict and carries a ``content``
       key with a non-None value (the guard is ``is not None`` —
       ``"content": null`` falls through to the whole-dict dump below;
@@ -832,26 +896,62 @@ def _parse_task_result_summary(task: Task) -> str | None:
       normally carries text) →
       surface the ``content`` text verbatim. This is the agent's
       last assistant message — the durable home per the v0.13.9 fix
-      (commit 540a5f16, ``fix/job-completed-result-arm``). Pre-fix
-      the helper dumped the whole JSON envelope, which slipped the
-      envelope into every ``[JOB_EVENT]`` watcher's ``Result:`` line
-      (live evidence: task-kind ``completed ✓`` bodies on
-      2026-09-24 E2E carried the envelope instead of the clean text —
-      DEFECT-1).
+      (commit 540a5f16, ``fix/job-completed-result-arm``).
+    * If ``Task.result`` parses to a RECONCILER-SETTLED payload (it
+      carries the reserved reconciliation key, the reconciler actor
+      marker, or a top-level ``reconciled: true``) AND carries no
+      ``content`` → ``""`` (the EMPTY STRING).
     * If ``Task.result`` parses to a dict WITHOUT a ``content`` key
-      (or with ``"content": null``) →
+      (or with ``"content": null``) and is NOT reconciler-settled →
       ``json.dumps`` the whole dict (the prior fallback) so callers
-      still receive a string.
+      still receive a string. This is BASE behaviour — e.g. an empty
+      dict ``{}`` renders ``"{}"``, NOT ``None``.
     * If ``Task.result`` parses to any non-dict JSON value →
       ``json.dumps`` it (so the frontend always receives a string)
       for scalars, or return verbatim if it parses to a string.
-    * If parsing fails → fall back to the raw ``Task.result`` string.
+
+    TWO SENTINELS, ONE MEANING EACH
+    -------------------------------
+    ``None`` means "there is NO RESULT AT ALL" (no ``task.result``).
+    ``""`` means "the result is KNOWN-EMPTY" — a reconciler-settled
+    task whose lane measurement the reconciler never had. The two
+    read surfaces key off the distinction:
+
+    * ``daemon/services/work_notifier.py`` (the watcher body builder):
+      the job-kind terminal branch fetches the authoritative
+      last-assistant-message ONLY when ``effective_result is not
+      None``. With ``None`` the branch is unreachable and the
+      reconciled receipt loses the measurement the lane actually
+      produced. With ``""`` the branch fires, the fetch replaces the
+      empty slot with the real measurement, and when the fetch yields
+      nothing the body renders NO ``Result:`` block (the envelope
+      builder tests truthiness) — an EMPTY summary, never the
+      reconciler's bookkeeping JSON.
+    * ``daemon/tools/job_queue.py`` (``_enrich_terminal_record``):
+      the ``needs_result`` gate tests ``result_summary is None`` OR
+      ``(result_summary == "" and the record carries a reconciliation
+      block)``. The gate is scoped (see that file) so a record carrying
+      a reconciliation block and an EMPTY summary still enriches.
+
+    Both surfaces therefore recover the lane's real measurement at
+    read time, and neither can render the reconciler's JSON.
+
+    LEGACY-COMPAT (accepted, deliberate): the reconciler detection is
+    BROAD — ANY top-level ``reconciled: true`` classifies a payload
+    as reconciler-settled, not just the reserved key / actor marker.
+    A pre-reserved-key reconciler payload (written by an older
+    reconciler) is still a reconciler payload, so the broad test is
+    the compatible one. The reserved key remains the WRITE-side
+    canonical location.
 
     Args:
         task: The Task row whose ``result`` field to parse.
 
     Returns:
-        A string summary, or ``None`` if ``task.result`` is empty.
+        A string summary; ``None`` ONLY when ``task.result`` is empty
+        (no result at all). A non-JSON ``task.result`` renders
+        verbatim; a dict renders its ``content`` value, or ``""`` for a
+        reconciler-settled payload, or the whole-dict JSON otherwise.
     """
     raw = task.result
     if not raw:
@@ -861,20 +961,385 @@ def _parse_task_result_summary(task: Task) -> str | None:
     except (ValueError, TypeError):
         return raw
     if isinstance(parsed, dict):
-        # DEFECT-1 fix (2026-09-24, fix/watch-notify-delivery-gaps):
-        # when ``task.result`` carries the v0.13.9 envelope shape, the
-        # ``content`` key holds the agent's last assistant message.
-        # The watcher body surfaces this directly so the ``Result:``
-        # line carries the assistant's text — not the whole envelope.
         content_value = parsed.get("content")
         if content_value is not None:
             if isinstance(content_value, str):
                 return content_value
             return json.dumps(content_value)
-        # No ``content`` key — fall back to the whole-dict dump so
-        # every caller still receives a string.
+
+        if _is_reconciler_payload(parsed):
+            return ""
+
+        # Whole-dict fallback — BASE behaviour. The reserved key is
+        # NOT stripped here, and that is DELIBERATE, not an oversight:
+        # the branch above already returned for ANY payload carrying
+        # it (``_is_reconciler_payload`` tests
+        # ``RECONCILIATION_RESERVED_KEY in parsed`` FIRST), so a strip
+        # below this point could never remove anything. The old
+        # comprehension was a SEMANTIC NO-OP that LOOKED load-bearing
+        # — and its comment described a behaviour the code did not
+        # have. The block therefore cannot leak here.
+        #
+        # NOTE: an EMPTY dict ``{}`` renders ``"{}"`` here — BASE
+        # behaviour, deliberately NOT ``None`` (the ``""`` sentinel
+        # applies ONLY to a reconciler payload).
         return json.dumps(parsed)
     return parsed if isinstance(parsed, str) else json.dumps(parsed)
+
+
+def _is_reconciler_payload(parsed: dict) -> bool:
+    """True when ``parsed`` is a reconciler-settled ``task.result`` envelope.
+
+    LEGACY-COMPAT (accepted, deliberate): the detection is BROAD —
+    ANY top-level ``reconciled: true`` classifies the payload, not
+    just the reserved key / actor marker. A payload written by an
+    older reconciler (before the reserved key existed) is still a
+    reconciler payload, so the broad test is the compatible one. The
+    reserved key remains the WRITE-side canonical location.
+    """
+    return (
+        RECONCILIATION_RESERVED_KEY in parsed
+        or parsed.get("completed_by") == RECONCILER_ACTOR
+        or parsed.get("reconciled") is True
+    )
+
+
+@dataclass(frozen=True)
+class _ReconciliationObserver:
+    """Read-time observations the reconciliation block needs.
+
+    Split out of :func:`_parse_task_reconciliation` so the LIST path can
+    serve BOTH observations from per-page BATCHED maps. W-1's hard
+    constraint: the list path issues ONE query per page (plus at most
+    ONE conditional owner-existence query) — NEVER a per-row ``get``
+    (the N+1 shape).
+
+    * ``live_task_state(task_id)`` -> ``(status, present)``:
+      ``status`` is a Task status string, ``LIVE_TASK_STATE_GONE``
+      (``"gone"``) or ``LIVE_TASK_STATE_UNKNOWN`` (``"unknown"``);
+      ``present`` is True / False / None (None == unknown — no
+      observation was made).
+    * ``owner_state(owner_job_id)`` -> one of the
+      ``OWNER_RESOLVABLE_*`` constants.
+
+    NO state is produced without an observation: a lookup that was never
+    made (or that failed) yields ``"unknown"`` / ``"lookup_error"``, NOT
+    ``"gone"`` / ``"not_found"``.
+    """
+
+    live_task_state: Callable[[int], "tuple[str | None, bool | None]"]
+    owner_state: Callable[[str | None], str]
+
+
+def _default_reconciliation_observer(
+    task_repo: "TaskRepository | None",
+    job_repo: "JobRepository | None",
+) -> _ReconciliationObserver:
+    """Build the DETAIL-path observer (direct repository lookups).
+
+    The DETAIL path resolves ONE record at a time, so a per-record
+    lookup is not an N+1 (accepted). The LIST path builds its own
+    observer from the per-page batched maps — see
+    :func:`_list_reconciliation_observer`.
+    """
+
+    def live_task_state(task_id: int) -> "tuple[str | None, bool | None]":
+        if task_repo is None:
+            return (LIVE_TASK_STATE_UNKNOWN, None)
+        try:
+            live_task = task_repo.get(task_id)
+        except Exception as exc:
+            # M6 / W-3: log the exception CLASS ONLY — the raw text can
+            # carry query fragments / connection strings.
+            logger.warning(
+                "work_resolver: live-task re-resolution failed for "
+                "task_id=%s (%s) — status is unknown",
+                task_id,
+                type(exc).__name__,
+            )
+            return (LIVE_TASK_STATE_UNKNOWN, None)
+        if live_task is None:
+            return (LIVE_TASK_STATE_GONE, False)
+        status = getattr(live_task, "status", None)
+        if status is None:
+            return (LIVE_TASK_STATE_UNKNOWN, None)
+        return (status, True)
+
+    def owner_state(owner_job_id: str | None) -> str:
+        if job_repo is None:
+            # NO OBSERVATION WAS MADE — the repository handle is
+            # absent, so there is NO evidence about the owner one way
+            # or the other. Ruling 4: no state without an observation.
+            # ``not_found`` is a POSITIVE claim of absence ("I looked
+            # and it was not there"); "I could not look" is not that
+            # claim. The live-task leg already reports ``unknown`` for
+            # the same no-observation case — the owner leg must agree.
+            return OWNER_RESOLVABLE_LOOKUP_ERROR
+        if not owner_job_id:
+            # Same class: there is no id to look up, so no lookup was
+            # made and no observation exists.
+            return OWNER_RESOLVABLE_LOOKUP_ERROR
+        try:
+            owner_job = job_repo.get(owner_job_id)
+        except Exception as exc:
+            logger.warning(
+                "work_resolver: owner resolution failed for owner_job_id=%s "
+                "(%s) — owner resolvability is unknown",
+                owner_job_id,
+                type(exc).__name__,
+            )
+            return OWNER_RESOLVABLE_LOOKUP_ERROR
+        if owner_job is None:
+            return OWNER_RESOLVABLE_NOT_FOUND
+        return OWNER_RESOLVABLE_RESOLVED
+
+    return _ReconciliationObserver(live_task_state, owner_state)
+
+
+def _list_reconciliation_observer(
+    task_status_by_id: "dict[int, str | None]",
+    known_job_ids: "set[str]",
+    existing_owner_ids: "set[str]",
+    owner_lookup_degraded: bool,
+) -> _ReconciliationObserver:
+    """Build the LIST-path observer from the per-page BATCHED maps.
+
+    W-1: the list path must not issue a per-row ``get``. Both
+    observations are therefore served from data the page ALREADY
+    fetched:
+
+    * the live task's read-time status comes from the page's batched
+      task payload (the same row the block was read from — the
+      reconciler writes the block INTO the live task's ``result``, so
+      ``live_task_id`` is that row's own id);
+    * the owner's resolvability comes from the job ids the page already
+      holds (every one of them is a real JobItem) plus the ids the
+      CONDITIONAL owner-existence batch confirmed.
+
+    A task id the page never observed is ``"unknown"`` — NOT
+    ``"gone"``: absence from a page is not evidence of absence from the
+    table.
+    """
+
+    def live_task_state(task_id: int) -> "tuple[str | None, bool | None]":
+        if task_id not in task_status_by_id:
+            return (LIVE_TASK_STATE_UNKNOWN, None)
+        status = task_status_by_id[task_id]
+        if status is None:
+            return (LIVE_TASK_STATE_UNKNOWN, None)
+        return (status, True)
+
+    def owner_state(owner_job_id: str | None) -> str:
+        if not owner_job_id:
+            # NO OBSERVATION — there is no id to look up. ``not_found``
+            # would be a positive claim of absence (Ruling 4 forbids a
+            # state without an observation).
+            return OWNER_RESOLVABLE_LOOKUP_ERROR
+        if owner_job_id in known_job_ids or owner_job_id in existing_owner_ids:
+            return OWNER_RESOLVABLE_RESOLVED
+        if owner_lookup_degraded:
+            return OWNER_RESOLVABLE_LOOKUP_ERROR
+        # The conditional owner-existence batch QUERIED this id and did
+        # not find it — a REAL observation of absence, so
+        # ``not_found`` is truthful here (unlike the branches above).
+        return OWNER_RESOLVABLE_NOT_FOUND
+
+    return _ReconciliationObserver(live_task_state, owner_state)
+
+
+def _owner_job_ids_in_result(result_text: str | None) -> "set[str]":
+    """Collect the owner job ids named by the reconciliation block.
+
+    Used by the LIST path to decide WHICH owner ids need a batched
+    existence check (the page's own job ids are already proven to
+    exist). Returns an empty set for anything that is not a
+    reconciler-settled payload.
+    """
+    if not result_text:
+        return set()
+    try:
+        parsed = json.loads(result_text)
+    except (ValueError, TypeError):
+        return set()
+    if not isinstance(parsed, dict):
+        return set()
+    block = parsed.get(RECONCILIATION_RESERVED_KEY)
+    if not isinstance(block, dict):
+        return set()
+    owner_job_id = block.get("owner_job_id")
+    if isinstance(owner_job_id, str) and owner_job_id:
+        return {owner_job_id}
+    return set()
+
+
+def _parse_task_reconciliation(
+    task: Task,
+    task_repo: "TaskRepository | None" = None,
+    job_repo: "JobRepository | None" = None,
+    *,
+    observer: "_ReconciliationObserver | None" = None,
+) -> "dict[str, Any] | None":
+    """Extract the reconciliation block from ``Task.result``, if any.
+
+    Returns the block dict persisted under the reserved key
+    ``RECONCILIATION_RESERVED_KEY``, normalised so all aliases carry
+    the same value. Returns ``None`` when the task row has no result
+    or no reconciliation block (natural completion).
+
+    Ruling 4: the block carries BOTH the historical claim
+    (``live_task_status_at_reconciliation`` — the task's status at
+    reconciliation time, a claim about then, not now) AND the
+    read-time re-derived state (``live_task_status_now`` /
+    ``live_task_present_now``). The latter is re-resolved through an
+    OBSERVER (see :class:`_ReconciliationObserver`): the DETAIL path's
+    observer reads the task row directly; the LIST path's observer is
+    backed by the per-page batched maps, so the list path issues no
+    per-row ``get`` (W-1).
+
+    The three read-time states are EXACTLY:
+
+    * a Task status string — the task row was OBSERVED.
+    * ``LIVE_TASK_STATE_GONE`` (``"gone"``) — the RECORDED task id no
+      longer resolves to a task row. STRUCTURAL NOTE: the block
+      itself lives INSIDE ``task.result``, so a DELETED task row
+      means there is NO receipt left to read at all. ``"gone"``
+      therefore means "the task id recorded in this block no longer
+      resolves", NOT "the row vanished under us".
+    * ``LIVE_TASK_STATE_UNKNOWN`` (``"unknown"``) — the lookup FAILED
+      (a DB error). A bare ``except`` used to label every DB failure
+      as ``"gone"``, which fabricated an observation that never
+      happened. NO state is produced without an observation.
+
+    ``owner_resolvable`` (W-2) carries the read-time owner-resolution
+    outcome: ``"resolved"`` / ``"not_found"`` / ``"lookup_error"``.
+    Computed ONLY when a block is present (the owner lookup fires
+    only for reconciler-settled records — never on the normal path).
+
+    ACCEPTED (documented, not defects):
+
+    * TWO JSON parses per record — this helper and
+      ``_parse_task_result_summary`` each parse ``Task.result`` once.
+      Kept: they are independent surfaces (the summary is the lane's
+      measurement, the block is the reconciler's discriminator) and
+      merging them would couple two different contracts.
+    * INNER-TYPE NORMALIZATION ASYMMETRY — ``_parse_task_result_summary``
+      coerces a non-string ``content`` value to JSON text; the block's
+      ``measurement`` keeps the raw value. Kept: the summary is a
+      display string, the block is machine-readable.
+    * N+1 ON RECONCILED DETAIL ROWS — the DETAIL path re-resolves the
+      live task and the owner per record (one record, so it is not an
+      N+1 in the page sense). The LIST path resolves BOTH from the
+      page's batched maps instead (see :func:`_list_reconciliation_
+      observer`) — W-1's batching does not worsen the detail cost.
+    """
+    raw = getattr(task, "result", None)
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    block = parsed.get(RECONCILIATION_RESERVED_KEY)
+    if not isinstance(block, dict):
+        if _is_reconciler_payload(parsed):
+            block = {
+                "reconciled": parsed.get("reconciled", True),
+                "completed_by": parsed.get("completed_by", RECONCILER_ACTOR),
+                "live_task_id": getattr(task, "id", None),
+                "live_task_status_at_reconciliation": parsed.get(
+                    "live_task_status", getattr(task, "status", None)
+                ),
+                "owner_job_id": getattr(task, "work_id", None),
+                "owner_instance_id": getattr(task, "instance_id", None),
+                "reason": parsed.get("reason"),
+                "measurement_recovered_at_reconciliation": bool(
+                    parsed.get("content") is not None
+                ),
+                "measurement_recovered": bool(parsed.get("content") is not None),
+                "measurement": parsed.get("content"),
+                "measurement_source": (
+                    MEASUREMENT_SOURCE_PRESERVED
+                    if parsed.get("content") is not None
+                    else MEASUREMENT_SOURCE_NONE
+                ),
+            }
+        else:
+            return None
+
+    historical = block.get("live_task_status_at_reconciliation")
+    if historical is None:
+        historical = block.get("live_task_status")  # legacy INPUT only
+    if historical is None:
+        historical = getattr(task, "status", None)
+
+    live_task_id = block.get("live_task_id", getattr(task, "id", None))
+
+    # W-1 / W-3: the read-time observations come from an OBSERVER. The
+    # DETAIL path uses the repository-backed default (one record, so a
+    # per-record lookup is not an N+1); the LIST path injects a
+    # page-scoped observer backed by per-page BATCHED maps, so the list
+    # path never issues a per-row ``get``.
+    if observer is None:
+        observer = _default_reconciliation_observer(task_repo, job_repo)
+        has_live_observer = task_repo is not None
+    else:
+        has_live_observer = True
+
+    if has_live_observer and live_task_id is not None:
+        current_status, present_now = observer.live_task_state(live_task_id)
+    else:
+        current_status = getattr(task, "status", None)
+        present_now = True
+        if current_status is None:
+            present_now = None
+            current_status = LIVE_TASK_STATE_UNKNOWN
+
+    owner_job_id = block.get("owner_job_id", getattr(task, "work_id", None))
+    owner_instance_id = block.get(
+        "owner_instance_id", getattr(task, "instance_id", None)
+    )
+    owner_resolvable = observer.owner_state(owner_job_id)
+
+    normalised = {
+        "reconciled": block.get("reconciled", True),
+        "completed_by": block.get("completed_by", RECONCILER_ACTOR),
+        "live_task_id": live_task_id,
+        "live_task_status_at_reconciliation": historical,
+        "live_task_status_now": current_status,
+        "live_task_present_now": present_now,
+        "owner_job_id": owner_job_id,
+        "owner_instance_id": owner_instance_id,
+        "owner_resolvable": owner_resolvable,
+        "reason": block.get("reason"),
+        "measurement_recovered_at_reconciliation": bool(
+            block.get(
+                "measurement_recovered_at_reconciliation",
+                block.get("measurement_recovered", parsed.get("content") is not None),
+            )
+        ),
+        "measurement_recovered": bool(
+            block.get("measurement_recovered", parsed.get("content") is not None)
+            or parsed.get("content") is not None
+        ),
+        "measurement": block.get("measurement", parsed.get("content")),
+        # W-3: WHERE the measurement came from. ``"preserved"`` — a
+        # pre-existing ``content`` survived the reconciler's write;
+        # ``"none"`` — no measurement existed; ``"recovered_at_read"``
+        # — the read-time enrichment seam recovered it. A legacy block
+        # with no marker is derived: a payload that DID carry a
+        # ``content`` had it preserved.
+        "measurement_source": block.get(
+            "measurement_source",
+            (
+                MEASUREMENT_SOURCE_PRESERVED
+                if parsed.get("content") is not None
+                else MEASUREMENT_SOURCE_NONE
+            ),
+        ),
+    }
+    return normalised
 
 
 def _serialize_instance_datetime(value: Any) -> str | None:
@@ -1461,6 +1926,7 @@ class WorkResolverService:
         # Map kind filter to a task_type set for the Task SELECT.
         task_type_filter: set[str] = set(REPORT_TASK_TYPES)
 
+        tasks: list = []
         if query_tasks_table:
             tasks = self._query_tasks(instance_id, source_statuses, task_type_filter)
             task_instance_ids = {
@@ -1494,7 +1960,10 @@ class WorkResolverService:
         _patch_instances_by_id = {}
         _patch_mission_fields_by_id = {}
         _patch_task_timing_by_work_id = {}
+        _patch_task_payload_by_work_id = {}
         _patch_absent_ids = set()
+        jobs: list = []
+        _task_payload_degraded = False
         # root_only child-instance ids for the Job branch: computed once in
         # the accumulation step below and REUSED by the ``ensure_job_ids``
         # patch-up (no extra SELECT). Empty when ``root_only`` is off.
@@ -1550,22 +2019,48 @@ class WorkResolverService:
                 mission_fields_by_id = self._batch_mission_fields(
                     instances_by_id
                 )
-                task_timing_by_work_id = (
-                    self._task_repo.get_timing_by_work_ids(
-                        {j.job_id for j in jobs}
-                    )
+                # W-1 + D1: ONE batched task query per page. The
+                # reconciliation payload AND the D1 execution timing
+                # come from the SAME ``WHERE work_id IN (...)`` fetch —
+                # merging them keeps the task leg at ONE SELECT (the
+                # S4 query budget the resolver's budget pins assert:
+                # task leg 1, total 5) while the block rides the LIST
+                # rows.
+                (
+                    task_payload_by_work_id,
+                    _task_payload_degraded,
+                ) = self._batch_task_payloads_by_work_ids(
+                    {j.job_id for j in jobs}
                 )
+                if _task_payload_degraded:
+                    # The merged fetch failed — fall back to the frozen
+                    # timing batch so the D1 timing behaviour is EXACTLY
+                    # as before (it raises on a DB error); only the
+                    # ADDITIVE block degrades.
+                    task_timing_by_work_id = (
+                        self._task_repo.get_timing_by_work_ids(
+                            {j.job_id for j in jobs}
+                        )
+                    )
+                else:
+                    task_timing_by_work_id = {
+                        _wid: (_p.started_at, _p.completed_at)
+                        for _wid, _p in task_payload_by_work_id.items()
+                    }
             else:
                 instances_by_id = {}
                 absent_ids = set()
                 mission_fields_by_id = {}
                 task_timing_by_work_id = {}
+                task_payload_by_work_id = {}
+                _task_payload_degraded = False
             # Both legs converge here: the trailing assignments cover the
             # empty-jobs case too (patch-up maps stay empty then).
             _patch_jobs = jobs if jobs else None
             _patch_instances_by_id = instances_by_id
             _patch_mission_fields_by_id = mission_fields_by_id
             _patch_task_timing_by_work_id = task_timing_by_work_id
+            _patch_task_payload_by_work_id = task_payload_by_work_id
             _patch_absent_ids = absent_ids
             if root_only and jobs:
                 child_job_instance_ids = self._batch_child_instance_ids(
@@ -1584,6 +2079,7 @@ class WorkResolverService:
                             mission_fields_by_id,
                             task_timing_by_work_id,
                             absent_ids,
+                            task_payload_by_work_id,
                         )
                     )
             else:
@@ -1598,8 +2094,41 @@ class WorkResolverService:
                             mission_fields_by_id,
                             task_timing_by_work_id,
                             absent_ids,
+                            task_payload_by_work_id,
                         )
                     )
+
+        # ── W-1: the PAGE observer ────────────────────────────────────────
+        # Serves the reconciliation block's read-time observations from
+        # the page's ALREADY-fetched data — NO per-row ``get`` (the N+1
+        # shape W-1 forbids). Bounded: at most ONE extra query (the
+        # CONDITIONAL owner-existence batch), and only when a block
+        # names an owner OUTSIDE the page's own job ids.
+        #
+        # The live-task observation comes from the page's batched task
+        # payload (job-kind rows) and from the Task rows themselves
+        # (task-kind rows) — the reconciler writes the block INTO the
+        # live task's ``result``, so ``live_task_id`` IS that row's id.
+        _page_job_ids = {j.job_id for j in jobs}
+        _task_status_by_id: dict[int, str | None] = {}
+        for _t in tasks:
+            _task_status_by_id[_t.id] = _t.status
+        for _p in _patch_task_payload_by_work_id.values():
+            _task_status_by_id[_p.id] = _p.status
+        _owner_candidates: set[str] = set()
+        for _t in tasks:
+            _owner_candidates |= _owner_job_ids_in_result(_t.result)
+        for _p in _patch_task_payload_by_work_id.values():
+            _owner_candidates |= _owner_job_ids_in_result(_p.result)
+        _existing_owner_ids, _owner_degraded = self._batch_existing_job_ids(
+            _owner_candidates - _page_job_ids
+        )
+        _page_observer = _list_reconciliation_observer(
+            _task_status_by_id,
+            _page_job_ids,
+            _existing_owner_ids,
+            _owner_degraded or _task_payload_degraded,
+        )
 
         # sort (stable) by created_at DESC, append order as tie-break
         source_rows.sort(key=lambda r: r[0], reverse=True)
@@ -1619,7 +2148,9 @@ class WorkResolverService:
                 # post-conversion root_only guard (disclosed)
                 if root_only and _instance is not None and _instance.parent_id:
                     continue
-                record = self._task_to_record(_task, instance=_instance)
+                record = self._task_to_record(
+                    _task, instance=_instance, observer=_page_observer
+                )
                 if project_id is not None and record.project_id != project_id:
                     continue
                 records.append(record)
@@ -1629,12 +2160,15 @@ class WorkResolverService:
                 _mission_fields_by_id = row[4]
                 _task_timing_by_work_id = row[5]
                 _absent_ids = row[6]
+                _task_payload_by_work_id = row[7]
                 record = self._job_to_record(
                     j,
                     instance=_instances_by_id.get(j.instance_id),
                     mission_fields=_mission_fields_by_id.get(j.instance_id),
                     task_timing=_task_timing_by_work_id.get(j.job_id),
                     instance_absent=(j.instance_id in _absent_ids),
+                    task_payload=_task_payload_by_work_id.get(j.job_id),
+                    observer=_page_observer,
                 )
                 records.append(record)
 
@@ -1672,6 +2206,8 @@ class WorkResolverService:
                     mission_fields=_patch_mission_fields_by_id.get(j.instance_id),
                     task_timing=_patch_task_timing_by_work_id.get(j.job_id),
                     instance_absent=(j.instance_id in _patch_absent_ids),
+                    task_payload=_patch_task_payload_by_work_id.get(j.job_id),
+                    observer=_page_observer,
                 )
                 records.append(record)
 
@@ -1683,6 +2219,7 @@ class WorkResolverService:
         self,
         task: Task,
         instance: "Instance | None" = None,
+        observer: "_ReconciliationObserver | None" = None,
     ) -> WorkRecord:
         """Build a :class:`WorkRecord` from a Task row.
 
@@ -1715,6 +2252,14 @@ class WorkResolverService:
         # terminal stamp) so detail and list surfaces agree (no NULL
         # asymmetry — DC-G).
         task_timing = (task.started_at, task.completed_at)
+        # F10 — parsed ONCE per record; the three fields alias the same
+        # object (F6) so the read-time task lookup fires at most once.
+        # W-1: on the LIST path ``observer`` is the page-scoped observer
+        # (per-page batched maps, NO per-row get); on the DETAIL path it
+        # is None and the repository-backed default is used.
+        _task_recon = _parse_task_reconciliation(
+            task, self._task_repo, self._job_repo, observer=observer
+        )
         return WorkRecord(
             # Symmetric with the JobItem-backed converter: normalize the
             # Task's work_id so both paths emit a clean canonical handle.
@@ -1751,6 +2296,10 @@ class WorkResolverService:
                 if instance is not None
                 else False
             ),
+            # F10 drift-reconciler receipt block (additive).
+            reconciliation=_task_recon,
+            reconciliation_block=_task_recon,
+            drift_reconciliation=_task_recon,
         )
 
     def _job_to_record(
@@ -1761,6 +2310,8 @@ class WorkResolverService:
         task_timing: "tuple[datetime | None, datetime | None] | None" = None,
         task: "Task | None" = None,
         instance_absent: bool = False,
+        task_payload: "_TaskResultView | None" = None,
+        observer: "_ReconciliationObserver | None" = None,
     ) -> WorkRecord:
         """Build a :class:`WorkRecord` from a JobItem row.
 
@@ -2070,6 +2621,28 @@ class WorkResolverService:
             result_summary = None
             error = None
 
+        # W-1: on the BATCHED list path the full Task row is not in
+        # hand — ``task_payload`` is the per-page shim (one query per
+        # page) and carries the SAME columns the block derivation
+        # reads. ``task`` (the detail path) wins when both are in
+        # hand; they are never both populated for one row.
+        #
+        # The read-time observations come from the page-scoped
+        # ``observer`` (per-page batched maps — NO per-row get). On the
+        # DETAIL path ``observer`` is None and the repository-backed
+        # default is used.
+        _recon_source = task if task is not None else task_payload
+        _job_recon = (
+            _parse_task_reconciliation(
+                _recon_source,
+                self._task_repo,
+                self._job_repo,
+                observer=observer,
+            )
+            if _recon_source is not None
+            else None
+        )
+
         return WorkRecord(
             # Normalize defensively so a pasted / whitespace-padded JobItem
             # PK still produces a clean, canonical work_id on the record —
@@ -2154,6 +2727,10 @@ class WorkResolverService:
                 if instance is not None
                 else False
             ),
+            # F10 drift-reconciler receipt block (additive).
+            reconciliation=_job_recon,
+            reconciliation_block=_job_recon,
+            drift_reconciliation=_job_recon,
         )
 
     def _lookup_instance(self, instance_id: str | None) -> "Instance | None":
@@ -2543,6 +3120,107 @@ class WorkResolverService:
                 Instance.parent_id.isnot(None),
             )
             return {row for row in session.exec(stmt)}
+
+    def _batch_task_payloads_by_work_ids(
+        self, work_ids: "set[str] | list[str]"
+    ) -> "tuple[dict[str, _TaskResultView], bool]":
+        """Batch-fetch the Task columns the reconciliation block needs.
+
+        W-1: the LIST surfaces (``/api/work`` via :meth:`list_work`,
+        ``/api/jobs`` via ``jobs_crud.list_jobs`` which delegates here)
+        must carry the reconciliation block too — a patrol scanning the
+        LIST for the orphan needs the structured discriminator, not
+        only the detail path. The detail path derives the block from
+        the full Task row; the list path previously passed ``task=None``
+        so the block was absent from every list row.
+
+        ONE ``SELECT … WHERE work_id IN (…)`` per page — the S4
+        query-budget pattern (same shape as
+        ``TaskRepository.get_timing_by_work_ids``, whose columns this
+        fetch ALSO carries so the two stay ONE query). Issued through
+        the engine handle the resolver ALREADY holds; the task
+        repository is frozen, so no method is added there.
+
+        ``Task.work_id`` is UNIQUE, so the ``IN`` fetch yields at most
+        one row per work id — the batched row is the SAME row the
+        detail path's ``get_by_work_id`` would return (both surfaces
+        therefore agree on which task backs a work id).
+
+        Returns:
+            ``(payloads_by_work_id, degraded)``. On a transient DB
+            failure the map degrades to empty and ``degraded`` is True
+            — the block is additive, so a degraded lookup loses ONLY
+            the block, never the rest of the record. The exception CLASS
+            is logged (never the raw text).
+        """
+        ids = [w for w in work_ids if w]
+        if not ids:
+            return {}, False
+        try:
+            with SQLModelSession(self._task_repo.engine) as db_session:
+                stmt = select(
+                    Task.work_id,
+                    Task.id,
+                    Task.status,
+                    Task.instance_id,
+                    Task.result,
+                    Task.started_at,
+                    Task.completed_at,
+                ).where(col(Task.work_id).in_(ids))
+                rows = db_session.exec(stmt).all()
+                return {
+                    row[0]: _TaskResultView(
+                        id=row[1],
+                        work_id=row[0],
+                        status=row[2],
+                        instance_id=row[3],
+                        result=row[4],
+                        started_at=row[5],
+                        completed_at=row[6],
+                    )
+                    for row in rows
+                }, False
+        except SQLAlchemyError as exc:
+            logger.warning(
+                "work_resolver: batched task-payload fetch degraded "
+                "(%s) — reconciliation blocks absent from this page",
+                type(exc).__name__,
+            )
+            return {}, True
+
+    def _batch_existing_job_ids(
+        self, job_ids: "set[str] | list[str]"
+    ) -> "tuple[set[str], bool]":
+        """Batch-fetch WHICH of the supplied job ids exist.
+
+        W-1 companion to :meth:`_batch_task_payloads_by_work_ids`: the
+        LIST path must resolve the reconciliation block's owner id
+        WITHOUT a per-row ``get``. The page's OWN job ids are already
+        proven to exist (they are the rows the page holds), so only the
+        ids that point OUTSIDE the page need this batch — ONE
+        ``SELECT … WHERE job_id IN (…)``, issued only when that set is
+        non-empty.
+
+        Returns:
+            ``(existing_job_ids, degraded)``.
+        """
+        ids = [j for j in job_ids if j]
+        if not ids:
+            return set(), False
+        try:
+            with SQLModelSession(self._job_repo.engine) as db_session:
+                stmt = select(JobItem.job_id).where(
+                    col(JobItem.job_id).in_(ids)
+                )
+                rows = db_session.exec(stmt).all()
+                return {row[0] for row in rows}, False
+        except SQLAlchemyError as exc:
+            logger.warning(
+                "work_resolver: batched owner-existence fetch degraded "
+                "(%s) — owner resolvability is unknown for this page",
+                type(exc).__name__,
+            )
+            return set(), True
 
     def _batch_instances(
         self,

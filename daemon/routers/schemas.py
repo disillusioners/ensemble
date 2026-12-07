@@ -158,6 +158,58 @@ class JobResponse(BaseModel):
             "surfaced status."
         ),
     )
+    # F10 drift-reconciler receipt block (additive). Machine-readable
+    # reconciliation discriminator derived from the linked Task row's
+    # reserved ``_ensemble_reconciliation`` key. ``None`` for
+    # naturally-completed tasks. Aliases for discoverability (the
+    # three fields carry the SAME dict object).
+    #
+    # The NORMALISED block always carries every key in
+    # ``daemon.constants.RECONCILIATION_BLOCK_KEYS``:
+    #
+    # * ``reconciled`` — always True on a reconciler-settled row.
+    # * ``completed_by`` — the reconciler actor (``RECONCILER_ACTOR``).
+    # * ``live_task_id`` — the task id that was live at reconciliation.
+    # * ``live_task_status_at_reconciliation`` — the HISTORICAL claim:
+    #   that task's status AT reconciliation time (not now).
+    # * ``live_task_status_now`` — the READ-TIME re-derived status: a
+    #   task status string, ``"gone"`` (the recorded task id no longer
+    #   resolves) or ``"unknown"`` (the lookup failed).
+    # * ``live_task_present_now`` — True / False / None (unknown).
+    # * ``owner_job_id`` — the owning lane's job id (= task.work_id).
+    # * ``owner_instance_id`` — the owning lane's instance id.
+    # * ``owner_resolvable`` — read-time owner resolution outcome:
+    #   "resolved" / "not_found" / "lookup_error".
+    # * ``reason`` — the reconciler's human-readable reason.
+    # * ``measurement_recovered`` — whether the lane's measurement is
+    #   present on the ASSEMBLED receipt.
+    # * ``measurement_recovered_at_reconciliation`` — whether it was
+    #   present at reconciliation time (the two facts differ).
+    # * ``measurement`` — the recovered measurement (or null).
+    # * ``measurement_source`` — where the measurement came from:
+    #   "preserved" (a pre-existing ``content`` SURVIVED the
+    #   reconciler's write), "none" (no measurement existed), or
+    #   "recovered_at_read" (the read-time enrichment seam recovered
+    #   the lane's authoritative last-assistant-message).
+    reconciliation: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "F10 drift-reconciler block: reconciled, completed_by, "
+            "live_task_id, live_task_status_at_reconciliation, "
+            "live_task_status_now, live_task_present_now, owner_job_id, "
+            "owner_instance_id, owner_resolvable, reason, "
+            "measurement_recovered, measurement_recovered_at_reconciliation, "
+            "measurement, measurement_source. None for natural completions."
+        ),
+    )
+    reconciliation_block: dict[str, Any] | None = Field(
+        default=None,
+        description="Alias of ``reconciliation`` (same dict object).",
+    )
+    drift_reconciliation: dict[str, Any] | None = Field(
+        default=None,
+        description="Alias of ``reconciliation`` (same dict object).",
+    )
     # M1 (mission-class, 2026-09-02) — additive mission projection
     # fields. Always-on since WS3 (the
     # M1 mission-projection kill-switch was removed);
@@ -338,6 +390,17 @@ class JobResponse(BaseModel):
             # — unverified)`` — see JobResponse.completion_gate_escalated
             # field docstring).
             "completion_gate_escalated": self.completion_gate_escalated,
+            # F10 drift-reconciler receipt block (additive). The three
+            # keys are ALWAYS present (the same always-on wire contract
+            # as the ``mission_*`` keys) so a consumer can key off the
+            # discriminator without a presence check; the value is
+            # ``None`` for a naturally-completed task. The three alias
+            # fields carry the SAME dict object (documented in
+            # ``WorkRecord``) — broadcast through all three is
+            # intentional.
+            "reconciliation": self.reconciliation,
+            "reconciliation_block": self.reconciliation_block,
+            "drift_reconciliation": self.drift_reconciliation,
             **mission_projection_to_dict(
                 mission_id=self.mission_id,
                 mission_epoch=self.mission_epoch,

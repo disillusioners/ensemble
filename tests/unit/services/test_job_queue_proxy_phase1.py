@@ -87,11 +87,23 @@ class _NoTaskRepo:
     ``list_work(kind='job')`` calls ``query_tasks_table = kind != 'job'``
     which evaluates ``False`` and skips the Task side entirely, so the
     stub needs no other methods.
+
+    ``engine`` IS exposed (W-1, F10 receipt-semantics): the jobs page
+    issues ONE batched ``SELECT … WHERE work_id IN (…)`` against the
+    task table so the reconciliation block rides the LIST rows. The
+    batch is issued through the repository's engine handle — the task
+    REPOSITORY file is frozen, so the resolver cannot add a bulk
+    method there. These fixtures have NO task rows, so the batch
+    returns empty and the block is simply absent (the JobItem-only
+    shape is unchanged).
     """
 
+    def __init__(self, engine):
+        self._engine = engine
+
     @property
-    def engine(self):  # pragma: no cover — never called under kind="job"
-        raise AttributeError("TaskRepo engine is not used in JobItem-only tests")
+    def engine(self):
+        return self._engine
 
     def get_by_work_id(self, work_id: str):  # noqa: ARG002
         return None
@@ -100,6 +112,11 @@ class _NoTaskRepo:
         """D1 batched timing lookup (tz fix, Phase 3) — no Task rows
         exist in these JobItem-only fixtures, so the timing map is
         empty (every job surfaces ``None`` timing, the PENDING shape).
+
+        NOTE: the list path now derives the timing from its MERGED
+        batched task fetch (the same ``work_id IN (…)`` query that
+        carries the reconciliation payload), so this fallback is only
+        reached when that fetch degrades.
         """
         return {}
 
@@ -148,6 +165,7 @@ def instance_repo(engine: Engine) -> SQLModelInstanceRepository:
 
 @pytest.fixture
 def resolver(
+    engine: Engine,
     job_repo: JobRepository,
     instance_repo: SQLModelInstanceRepository,
 ) -> WorkResolverService:
@@ -157,9 +175,15 @@ def resolver(
     the resolver union (JobItems only — the ``_job_to_record`` path
     under test). A MagicMock TaskRepository keeps the constructor
     happy without introducing a real Task table dependency.
+
+    The stub's ``engine`` handle is the SAME in-memory engine the
+    JobItem fixtures live in — the jobs page issues ONE batched task
+    query through it (W-1: the reconciliation block rides the LIST
+    rows). No task rows exist in these fixtures, so the batch returns
+    empty and the records are unchanged.
     """
     return WorkResolverService(
-        task_repo=_NoTaskRepo(),
+        task_repo=_NoTaskRepo(engine),
         job_repo=job_repo,
         instance_repo=instance_repo,
     )
@@ -818,7 +842,7 @@ class TestListWorkBatchEfficiency:
             sub_job_repo = JobRepository(sub_engine)
             sub_instance_repo = SQLModelInstanceRepository(sub_engine)
             sub_resolver = WorkResolverService(
-                task_repo=_NoTaskRepo(),
+                task_repo=_NoTaskRepo(sub_engine),
                 job_repo=sub_job_repo,
                 instance_repo=sub_instance_repo,
             )

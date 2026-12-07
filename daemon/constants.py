@@ -1864,3 +1864,88 @@ DB_OFFLOAD_QUEUE_WARN_DEPTH: int = 4
 # ── Instance list include_descendants defaults (wi-3f5bea95 Phase 2) ──────────
 INSTANCE_LIST_HTTP_INCLUDE_DESCENDANTS_DEFAULT: bool = True
 INSTANCE_LIST_INTERNAL_INCLUDE_DESCENDANTS_DEFAULT: bool = False
+
+
+# ── F10 drift-reconciler receipt semantics (fix/f10-receipt-semantics) ───────
+# SINGLE SOURCE for the reconciler's reserved payload key, its actor
+# marker, and the normalised block shape. The daemon modules AND the
+# acceptance tests import these — a raw literal in either place is a
+# drift bug (the reviewer counted 6 raw literals of each before this
+# hoist).
+#
+# The reserved key lives INSIDE the ``task.result`` envelope (the
+# PAYLOAD half of the receipt): the reconciler writes the block there
+# beside ``content`` (the lane's real measurement). It is never a
+# column and never a new ``terminal_reason`` / ``status`` /
+# ``mission_liveness`` token.
+
+#: Reserved key inside the ``task.result`` JSON envelope that carries
+#: the reconciliation block.
+RECONCILIATION_RESERVED_KEY: str = "_ensemble_reconciliation"
+
+#: The actor marker the reconciler stamps into the payload. Presence
+#: of this value (or of a top-level ``reconciled: true``) classifies a
+#: payload as reconciler-settled — see the LEGACY-COMPAT note on the
+#: marker detection in ``work_resolver._parse_task_result_summary``.
+RECONCILER_ACTOR: str = "drift_reconciler_f10"
+
+#: The normalised shape of the reconciliation block as surfaced on the
+#: receipt (WorkRecord / JobResponse). Every key is always present.
+RECONCILIATION_BLOCK_KEYS: tuple[str, ...] = (
+    "reconciled",
+    "completed_by",
+    "live_task_id",
+    "live_task_status_at_reconciliation",
+    "live_task_status_now",
+    "live_task_present_now",
+    "owner_job_id",
+    "owner_instance_id",
+    "owner_resolvable",
+    "reason",
+    "measurement_recovered",
+    "measurement_recovered_at_reconciliation",
+    "measurement",
+    "measurement_source",
+)
+
+#: Where the receipt's measurement came from — carried by
+#: ``RECONCILIATION_BLOCK_KEYS["measurement_source"]``.
+#:
+#: * ``"preserved"`` — a pre-existing ``content`` SURVIVED the
+#:   reconciler's write (the reconciler MERGES into the existing
+#:   ``task.result`` envelope; it never replaces it wholesale, so a
+#:   partial / streamed lane write is not destroyed).
+#: * ``"none"`` — no measurement existed at reconciliation time (and
+#:   none was recovered).
+#: * ``"recovered_at_read"`` — the read-time enrichment seam
+#:   recovered the lane's authoritative last-assistant-message.
+MEASUREMENT_SOURCE_NONE: str = "none"
+MEASUREMENT_SOURCE_PRESERVED: str = "preserved"
+MEASUREMENT_SOURCE_RECOVERED_AT_READ: str = "recovered_at_read"
+
+#: The read-time owner-resolution outcomes carried by
+#: ``RECONCILIATION_BLOCK_KEYS["owner_resolvable"]``.
+#:
+#: * ``"resolved"`` — the owner job id resolved to a real JobItem.
+#: * ``"not_found"`` — the owner job id resolved to NO JobItem (an
+#:   unresolvable owner is DETECTABLE, never silently accepted).
+#: * ``"lookup_error"`` — the lookup itself failed (DB error); the
+#:   owner is UNKNOWN, which is distinct from "resolved to nothing".
+OWNER_RESOLVABLE_RESOLVED: str = "resolved"
+OWNER_RESOLVABLE_NOT_FOUND: str = "not_found"
+OWNER_RESOLVABLE_LOOKUP_ERROR: str = "lookup_error"
+
+#: The read-time live-task states carried by
+#: ``RECONCILIATION_BLOCK_KEYS["live_task_status_now"]`` /
+#: ``["live_task_present_now"]``.
+#:
+#: * a Task status string — the task row was observed.
+#: * ``"gone"`` — the RECORDED task id no longer resolves to a task
+#:   row. NOTE: the block itself lives in ``task.result``, so a
+#:   DELETED task row means there is NO receipt to read at all;
+#:   ``"gone"`` therefore means "the task id recorded in this block no
+#:   longer resolves", not "the row vanished under us".
+#: * ``"unknown"`` — the lookup FAILED (DB error). Distinct from
+#:   ``"gone"`` — no state is produced without an observation.
+LIVE_TASK_STATE_GONE: str = "gone"
+LIVE_TASK_STATE_UNKNOWN: str = "unknown"

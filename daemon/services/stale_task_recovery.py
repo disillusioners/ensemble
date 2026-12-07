@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -10,6 +11,12 @@ from typing import Callable, TYPE_CHECKING
 
 from daemon.repositories.instance.models import InstanceStatus
 from daemon.repositories.task.models import TaskStatus
+from daemon.constants import (
+    MEASUREMENT_SOURCE_NONE,
+    MEASUREMENT_SOURCE_PRESERVED,
+    RECONCILER_ACTOR,
+    RECONCILIATION_RESERVED_KEY,
+)
 from daemon.services.boot_epoch import get_boot_epoch
 from daemon.services.event_registry import record as _event_registry_record
 from daemon.services.job_state_machine import InvalidTransitionError
@@ -39,6 +46,31 @@ _TERMINAL_INSTANCE_STATUSES = frozenset(
         InstanceStatus.FAILED.value,
     }
 )
+
+
+def _parse_result_envelope(result_text: str | None) -> "dict | None":
+    """Parse a ``Task.result`` column into a dict envelope, or ``None``.
+
+    W-3 (F10): ``TaskRepository.complete_task`` REPLACES ``task.result``
+    WHOLESALE (``result_json = json.dumps(result)``). Anything already
+    in that column is therefore DESTROYED by the write unless the
+    writer merges it forward first.
+
+    The reconciler merges: a pre-existing envelope (a partial /
+    streamed lane write) is read here BEFORE the write so its keys —
+    including its ``content`` (the lane's measurement) — survive. A
+    result that is not a JSON OBJECT is not an envelope (there is
+    nothing structured to preserve) and yields ``None``.
+    """
+    if not result_text:
+        return None
+    try:
+        parsed = json.loads(result_text)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return parsed
 
 
 class StaleTaskRecovery:
@@ -751,11 +783,107 @@ class StaleTaskRecovery:
             was no longer in RUNNING status (already transitioned by
             another actor — natural completion wins).
         """
-        result_payload = {
+        # Capture the live task's pre-terminal status BEFORE the
+        # transition flips it to ``completed`` — this is what
+        # ``live_task_status_at_reconciliation`` reports on the
+        # reconciliation block (Ruling 4: the historical claim; the
+        # read-time re-derived status is filled in by the resolver).
+        live_task_status = None
+        work_id = None
+        instance_id = None
+        existing_envelope: "dict | None" = None
+        try:
+            _task = self._task_repo.get(task_id)
+            if _task is not None:
+                live_task_status = getattr(_task, "status", None)
+                work_id = getattr(_task, "work_id", None)
+                instance_id = getattr(_task, "instance_id", None)
+                # W-3 (F10): ``complete_task`` REPLACES ``task.result``
+                # WHOLESALE, so the pre-existing envelope must be read
+                # BEFORE the write — otherwise the reconciler destroys
+                # a partial / streamed lane write (and its ``content``)
+                # outright.
+                existing_envelope = _parse_result_envelope(
+                    getattr(_task, "result", None)
+                )
+        except Exception as _lookup_err:
+            # M6: log the exception CLASS ONLY — the raw exception
+            # text can carry query fragments / connection strings.
+            logger.debug(
+                "force_complete_task: task lookup failed for task_id=%s "
+                "(%s)",
+                task_id,
+                type(_lookup_err).__name__,
+            )
+
+        # W-3 (F10): the measurement's TRUTH. A pre-existing
+        # ``content`` survived the reconciler's write, so the receipt
+        # MUST say "recovered: true" — reporting False would make
+        # "recovered nothing" indistinguishable from "never had
+        # anything", which is the exact disease this fix exists to end.
+        existing_content = (
+            existing_envelope.get("content")
+            if existing_envelope is not None
+            else None
+        )
+        if existing_content is not None:
+            measurement_recovered = True
+            measurement_source = MEASUREMENT_SOURCE_PRESERVED
+            measurement_value = existing_content
+        else:
+            measurement_recovered = False
+            measurement_source = MEASUREMENT_SOURCE_NONE
+            measurement_value = None
+
+        # RR2 reconciliation block — machine-readable discriminator
+        # persisted under the reserved key ``_ensemble_reconciliation``
+        # in ``task.result``. Carries the live task identity + the
+        # owning lane's job/instance ids so a patrol can find the
+        # orphan from structured fields without parsing prose.
+        #
+        # Ruling 4: ``live_task_status_at_reconciliation`` is the
+        # task's status AT RECONCILIATION TIME (a historical claim
+        # about then, not now); the read-time re-derived status is
+        # filled in by the resolver when the receipt is assembled.
+        # Ruling 1/N1: ``content`` (the lane's measurement) is NOT
+        # available at write time (the reconciler runs before the
+        # lane's own write lands) and is never FABRICATED; a
+        # pre-existing ``content`` is PRESERVED (never overwritten),
+        # and the read-time enrichment path fills ``result_summary``
+        # without disturbing this reserved key.
+        reconciliation_block = {
             "reconciled": True,
-            "completed_by": "drift_reconciler_f10",
+            "completed_by": RECONCILER_ACTOR,
+            "live_task_id": task_id,
+            "live_task_status_at_reconciliation": live_task_status,
+            "owner_job_id": work_id,
+            "owner_instance_id": instance_id,
             "reason": reason,
+            "measurement_recovered_at_reconciliation": measurement_recovered,
+            "measurement_recovered": measurement_recovered,
+            "measurement": measurement_value,
+            "measurement_source": measurement_source,
         }
+        if existing_envelope is not None:
+            # W-3: MERGE, DO NOT REPLACE. Every pre-existing key is
+            # preserved — the lane's data is not the reconciler's to
+            # destroy. The reconciler's IDENTITY markers are then set
+            # (they name the LAST writer); a pre-existing top-level
+            # ``reason`` is preserved (it may be the lane's) — the
+            # reconciler's own reason travels in the block, which is
+            # the authoritative carrier.
+            result_payload = dict(existing_envelope)
+            result_payload["reconciled"] = True
+            result_payload["completed_by"] = RECONCILER_ACTOR
+            result_payload.setdefault("reason", reason)
+        else:
+            # No envelope exists yet — synthesise one.
+            result_payload = {
+                "reconciled": True,
+                "completed_by": RECONCILER_ACTOR,
+                "reason": reason,
+            }
+        result_payload[RECONCILIATION_RESERVED_KEY] = reconciliation_block
         updated = self._task_repo.complete_task(task_id, result_payload)
         if updated is not None:
             logger.warning(

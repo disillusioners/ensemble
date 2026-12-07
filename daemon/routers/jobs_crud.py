@@ -355,6 +355,21 @@ def _job_to_response(
         # so the FE narrowings / analytics can key off the boolean
         # without suffix-matching the status.
         completion_gate_escalated=completion_gate_escalated,
+        # F10 drift-reconciler receipt block (additive). Sourced from
+        # the resolver-backed WorkRecord; legacy fallback (no
+        # work_record) yields None.
+        reconciliation=(
+            getattr(work_record, "reconciliation", None)
+            if work_record is not None else None
+        ),
+        reconciliation_block=(
+            getattr(work_record, "reconciliation_block", None)
+            if work_record is not None else None
+        ),
+        drift_reconciliation=(
+            getattr(work_record, "drift_reconciliation", None)
+            if work_record is not None else None
+        ),
     )
 
 

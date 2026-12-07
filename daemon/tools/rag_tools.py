@@ -1,10 +1,12 @@
 """RAG knowledge management tools for interacting with LightRAG."""
 
 import hashlib
+import json
 import logging
 import re
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
 
 from ._schema_registry import tool
 from ._tool_registry import register_tool_category
@@ -155,6 +157,50 @@ def _generate_file_source(
     return f"PROJECT_RAG_KB/{project_path}/docs/{category}/{filename}.md"
 
 
+def _get_field(obj: Any, key: str) -> Any:
+    """Read a field from either a dict or an attribute-bearing object."""
+    if isinstance(obj, dict):
+        return obj.get(key)
+    try:
+        return getattr(obj, key, None)
+    except Exception:
+        return None
+
+
+def _as_dict(obj: Any) -> dict[str, Any] | None:
+    if isinstance(obj, dict):
+        return obj
+    try:
+        if hasattr(obj, "model_dump"):
+            return obj.model_dump()
+    except Exception:
+        pass
+    try:
+        return vars(obj)
+    except Exception:
+        return None
+
+
+# R-4 (evidence discipline for destructive tools)
+# -----------------------------------------------
+# The RAG fork's delete contract is ``DeleteDocByIdResponse``
+# (lightrag/api/routers/document_routes.py:6488-6497): status / message /
+# doc_id -- NO count field. Its clear-all route is count-free too
+# (ClearDocumentsResponse, document_routes.py:961-981) and mentions a count
+# only in PROSE. The fork also performs the deletion in the BACKGROUND
+# (status="deletion_started"), so no response can attest a COMPLETED deletion
+# count. Every key name that merely LOOKS like a count ("count", "deleted",
+# "deleted_count", "num_deleted", ...) is therefore a guess, not evidence: a
+# payload such as ``{"count": 3, "kind": "matched"}`` would otherwise produce
+# a byte-identical "3 documents deleted." receipt with ZERO deletion evidence.
+# Consequence: no tool in this module reads a deletion count from a
+# count-shaped KEY, and the deletion-count extractor that used to live here
+# was removed. The daemon COMPOSES no count of its own -- it never invents
+# one. The server's own ``message`` is relayed VERBATIM, so untrusted prose
+# (including a count-shaped phrase such as "3 documents deleted.") can still
+# surface inside a relayed receipt: that prose is relayed, not asserted.
+
+
 def create_rag_tools(
     manager: Any,  # InstanceManager, avoid circular import
     current_instance_id: str,
@@ -222,6 +268,8 @@ def create_rag_tools(
             return f"Text inserted. Track ID: {getattr(result, 'track_id', '')}"
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_insert_text._full_doc_ = """Insert a single text into the RAG knowledge graph.
 
@@ -272,6 +320,8 @@ def create_rag_tools(
             return f"{len(texts)} texts inserted. Track ID: {getattr(result, 'track_id', '')}"
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_insert_texts._full_doc_ = """Insert multiple texts into the RAG knowledge graph.
 
@@ -351,6 +401,8 @@ def create_rag_tools(
             return getattr(result, 'response', '')
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_query._full_doc_ = """Query the RAG knowledge graph and get a generated response.
 
@@ -516,6 +568,8 @@ def create_rag_tools(
             return "\n".join(output_parts)
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_query_data._full_doc_ = """Query the RAG knowledge graph and get structured data.
 
@@ -571,6 +625,8 @@ def create_rag_tools(
             return "Matching labels:\n" + "\n".join(f"- {lbl}" for lbl in labels)
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_search_labels._full_doc_ = """Search for labels in the RAG knowledge graph.
 
@@ -647,6 +703,8 @@ def create_rag_tools(
             return "\n".join(output_parts)
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_get_graph._full_doc_ = """Get the knowledge graph or a subgraph from RAG.
 
@@ -699,6 +757,8 @@ def create_rag_tools(
             return f"Entity '{name}' created."
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_create_entity._full_doc_ = """Create a new entity in the RAG knowledge graph.
 
@@ -734,26 +794,74 @@ def create_rag_tools(
                 current_instance_id,
             )
         try:
-            result = await client.get_entity(entity_name=name, workspace=workspace)
+            # First discriminate existence using the fork's /graph/entity/exists
+            # route. The fork has NO GET /graph/entity route, so we must not
+            # silently map a missing route to "entity not found".
+            try:
+                exists_result = await client.entity_exists(entity_name=name, workspace=workspace)
+            except RAGError as e:
+                # If the exists route itself is absent, we cannot discriminate.
+                _sc = getattr(e, "status_code", None)
+                if _sc is None:
+                    # try parse from message
+                    if "404" in str(e):
+                        _sc = 404
+                if _sc == 404 or "404" in str(e):
+                    return (
+                        f"Error: the LightRAG fork exposes neither GET /graph/entity nor "
+                        f"/graph/entity/exists for '{name}'. Cannot determine existence. "
+                        f"This requires adding the missing route(s) to the fork."
+                    )
+                return f"RAG error: {e}"
+
+            exists = False
+            if isinstance(exists_result, dict):
+                exists = bool(exists_result.get("exists", False))
+            else:
+                exists = bool(_get_field(exists_result, "exists"))
+
+            if not exists:
+                return f"Entity '{name}' not found (entity does not exist in the knowledge graph)."
+
+            # Entity exists. Attempt to fetch full details via GET /graph/entity,
+            # which is absent on the fork -> surfaces as route-absent, loudly.
+            try:
+                result = await client.get_entity(entity_name=name, workspace=workspace)
+            except RAGError as e:
+                _sc = getattr(e, "status_code", None)
+                if _sc is None:
+                    # try parse from message
+                    if "404" in str(e):
+                        _sc = 404
+                if _sc == 404 or "404" in str(e):
+                    return (
+                        f"Entity '{name}' EXISTS in the knowledge graph, but the LightRAG "
+                        f"fork has no GET /graph/entity route to retrieve its details "
+                        f"(route absent, not entity absent). Retrieving full details "
+                        f"requires adding a GET /graph/entity endpoint to the fork; the "
+                        f"daemon will not hide this mismatch."
+                    )
+                return f"RAG error: {e}"
+
+            # If the route ever exists and returns data, format it.
+            if isinstance(result, dict):
+                r = result
+            else:
+                r = _as_dict(result) or {}
+            entity_name = r.get("entity_name", r.get("name", name))
+            entity_type = r.get("entity_type", r.get("type", "UNKNOWN"))
+            description = r.get("description", "")
 
             output_parts: list[str] = []
-
-            # Extract entity details from result
-            entity_name = result.get("entity_name", result.get("name", name))
-            entity_type = result.get("entity_type", "UNKNOWN")
-            description = result.get("description", "")
-
             output_parts.append(f"## Entity: {entity_name}")
             output_parts.append(f"**Type:** {entity_type}")
 
             if description:
-                # Keep first part before <SEP> separator
-                if "<SEP>" in description:
-                    description = description.split("<SEP>")[0].strip()
+                if "<SEP>" in str(description):
+                    description = str(description).split("<SEP>")[0].strip()
                 output_parts.append(f"\n**Description:**\n{description}")
 
-            # Include any additional properties
-            properties = {k: v for k, v in result.items()
+            properties = {k: v for k, v in r.items()
                           if k not in ("entity_name", "name", "entity_type", "type", "description")}
             if properties:
                 output_parts.append("\n**Properties:**")
@@ -763,6 +871,8 @@ def create_rag_tools(
             return "\n".join(output_parts)
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_get_entity._full_doc_ = """Get an entity from the RAG knowledge graph by name.
 
@@ -816,6 +926,8 @@ def create_rag_tools(
             return f"Relation created: {source} -[{relation_type}]-> {target}"
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_create_relation._full_doc_ = """Create a relation between two entities in the RAG knowledge graph.
 
@@ -881,6 +993,8 @@ def create_rag_tools(
             return f"Entity '{name}' updated."
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_update_entity._full_doc_ = """Update an existing entity in the RAG knowledge graph.
 
@@ -931,6 +1045,8 @@ def create_rag_tools(
             return f"Entities {source_entities} merged into '{target_entity_name}'."
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_merge_entities._full_doc_ = """Merge multiple entities into one in the RAG knowledge graph.
 
@@ -968,6 +1084,8 @@ def create_rag_tools(
             return f"Entity '{entity_name}' deleted."
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_delete_entity._full_doc_ = """Delete an entity from the RAG knowledge graph.
 
@@ -1012,6 +1130,8 @@ def create_rag_tools(
             return "Relation deleted."
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_delete_relation._full_doc_ = """Delete a relation between entities in the RAG knowledge graph.
 
@@ -1038,7 +1158,12 @@ def create_rag_tools(
             delete_llm_cache: Whether to delete LLM cache entries (default: False).
 
         Returns:
-            Success message with count of deleted documents.
+            The server's own status/message, or a loud error when the server
+            response carries no evidence of an accepted deletion. The daemon
+            composes no DELETION count of its own (the fork attests none); a
+            server-supplied message is relayed verbatim. A refusal states the
+            REQUESTED id count -- that is a request length, not a deletion
+            count.
         """
         if not is_rag_enabled():
             return "Error: RAG is not configured. Set LIGHTRAG_HOST environment variable."
@@ -1051,15 +1176,84 @@ def create_rag_tools(
                 current_instance_id,
             )
         try:
-            await client.delete_docs(
+            result = await client.delete_docs(
                 doc_ids=doc_ids,
                 delete_file=delete_file,
                 delete_llm_cache=delete_llm_cache,
                 workspace=workspace,
             )
-            return f"{len(doc_ids)} documents deleted."
+
+            # EVIDENCE DISCIPLINE (R-4). The fork's delete response model
+            # (DeleteDocByIdResponse, lightrag/api/routers/document_routes.py:6488-6497)
+            # attests exactly three fields: status / message / doc_id. There is NO
+            # deletion-count field in the fork's delete contract (the clear-all
+            # route has none either - ClearDocumentsResponse, document_routes.py:961-981
+            # - and only mentions a count inside PROSE). The fork also performs the
+            # deletion in the BACKGROUND (status="deletion_started"), so no
+            # response can attest a COMPLETED deletion count. Therefore the
+            # daemon NEVER composes a count of its own and NEVER reads one
+            # from a key NAME: "count", "deleted", "deleted_count" and friends
+            # are not evidence. The server's own `message` is relayed
+            # VERBATIM, so untrusted prose can still carry a count INSIDE a
+            # relayed receipt -- that prose is relayed, not asserted by the
+            # daemon.
+            status = _get_field(result, "status")
+            message = _get_field(result, "message")
+            server_doc_ids = _get_field(result, "doc_id")
+
+            parts = []
+            if status is not None:
+                parts.append(f"Status: {status}")
+            if message:
+                parts.append(f"Message: {message}")
+            if not parts:
+                parts.append(repr(result))
+
+            if status is None:
+                # No status: the envelope carries NO evidence that the server
+                # accepted the deletion. "Deletion initiated." here would be an
+                # unfalsifiable success signal on a destructive tool, so it MUST
+                # be a loud error, ALWAYS -- even if the server message's prose
+                # looks like success ("success: false", "success count 0", ...).
+                # The server message is quoted verbatim so nothing is hidden,
+                # but the tool NEVER asserts success based on parsing prose.
+                return (
+                    "Error: server returned no deletion status; "
+                    "deletion NOT confirmed — " + " ".join(parts)
+                )
+
+            # Only an attested success status may produce the positive relay.
+            success_statuses = {"deleted", "deletion_started", "success", "ok", "completed"}
+            if str(status).lower() not in success_statuses:
+                return "Error: deletion did not succeed. " + " ".join(parts)
+
+            # MISMATCH REFUSAL (fork-attested). The server echoes the document
+            # ids it accepted back in `doc_id` (document_routes.py:6589 and
+            # :6606 join the requested ids with ", "). An echo that differs from
+            # what we asked for means the server did not accept every requested
+            # id -> refuse loudly instead of reporting a successful deletion.
+            #
+            # NORMALISATION: the fork strips every id BEFORE echoing it
+            # (DeleteDocRequest.validate_doc_ids, document_routes.py:1077-1092:
+            # `validated_ids.append(doc_id.strip())`), so the expected echo must
+            # be built from the SAME normalisation. Comparing the raw ids would
+            # refuse a padded id ("a ") on an otherwise successful receipt.
+            if server_doc_ids is not None:
+                echoed = str(server_doc_ids).strip()
+                expected = ", ".join(d.strip() for d in doc_ids).strip()
+                if echoed != expected:
+                    return (
+                        "Error: server acknowledged a different document set than requested "
+                        f"(requested {len(doc_ids)} document ids: {expected!r}; "
+                        f"server acknowledged: {echoed!r}). Deletion NOT confirmed for "
+                        f"every requested id. Full server response: {result!r}"
+                    )
+
+            return "Deletion initiated. " + " ".join(parts)
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_delete_docs._full_doc_ = """Delete documents by their IDs from the RAG system.
 
@@ -1069,7 +1263,11 @@ def create_rag_tools(
         delete_llm_cache: Whether to delete LLM cache entries (default: False).
 
     Returns:
-        Success message with count of deleted documents.
+        The server's own status/message, or a loud error when the server
+        response carries no evidence of an accepted deletion. The daemon
+        composes no DELETION count of its own (the fork attests none); a
+        server-supplied message is relayed verbatim. A refusal states the
+        REQUESTED id count -- that is a request length, not a deletion count.
     """
 
     @register_tool_category("rag")
@@ -1117,25 +1315,61 @@ def create_rag_tools(
             )
 
             output_parts: list[str] = []
-            doc_page = getattr(result, 'page', 1) or 1
-            doc_page_size = getattr(result, 'page_size', page_size) or page_size
-            doc_total = getattr(result, 'total', 0) or 0
-            output_parts.append(f"## Documents (Page {doc_page}/{doc_page_size})")
-            output_parts.append(f"Total: {doc_total} documents\n")
 
-            documents = getattr(result, 'documents', []) or []
+            documents = _get_field(result, "documents") or []
+            if not isinstance(documents, list):
+                documents = []
+
+            # Pagination metadata lives under `pagination` in the fork's real
+            # response. Top-level total/page/page_size are legacy defaults and
+            # must NEVER be presented as counts.
+            pagination = _get_field(result, "pagination")
+            if isinstance(pagination, dict):
+                doc_page = pagination.get("page", 1)
+                doc_page_size = pagination.get("page_size", page_size)
+                doc_total = pagination.get("total_count", pagination.get("total"))
+                total_pages = pagination.get("total_pages")
+                has_next = pagination.get("has_next")
+                has_prev = pagination.get("has_prev")
+                output_parts.append(f"## Documents (Page {doc_page} of {total_pages if total_pages is not None else '?'})")
+                # A missing count must NEVER be presented as 0 - say it is absent.
+                total_text = (
+                    "Total: (absent in server response)"
+                    if doc_total is None
+                    else f"Total: {doc_total} documents"
+                )
+                output_parts.append(f"Page size: {doc_page_size}  |  {total_text}")
+                if has_next is not None or has_prev is not None:
+                    output_parts.append(f"Has next: {has_next}  |  Has prev: {has_prev}")
+                output_parts.append("")
+            else:
+                # No pagination metadata present: say so rather than printing defaults.
+                output_parts.append("## Documents")
+                output_parts.append("Pagination metadata absent from server response; counts unavailable.")
+                output_parts.append("")
+
             if not documents:
                 return "No documents found."
 
             for doc in documents:
-                doc_id = doc.get("id", "?")
+                if not isinstance(doc, dict):
+                    doc = _as_dict(doc) or {}
+                doc_id = doc.get("id", doc.get("doc_id", "?"))
                 doc_status = doc.get("status", "unknown")
-                doc_name = doc.get("name", doc.get("file_name", "unnamed"))
+                # Real fork field is file_path.
+                if "file_path" in doc and doc.get("file_path") is not None:
+                    doc_name = doc.get("file_path")
+                else:
+                    # Fallback only when genuinely absent; say so.
+                    doc_name = doc.get("name", doc.get("file_name", doc.get("id", "unnamed")))
+                    doc_name = f"{doc_name} (file_path absent in server response)"
                 output_parts.append(f"- **{doc_name}** (ID: {doc_id}, Status: {doc_status})")
 
             return "\n".join(output_parts)
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_list_docs._full_doc_ = """List documents in the RAG system with pagination.
 
@@ -1176,20 +1410,49 @@ def create_rag_tools(
             result = await client.track_status(track_id=track_id, workspace=workspace)
 
             output_parts: list[str] = []
-            output_parts.append(f"## Track Status: {getattr(result, 'track_id', track_id)}")
-            output_parts.append(f"Status: {getattr(result, 'status', 'unknown')}")
+            result_track_id = _get_field(result, "track_id")
+            if result_track_id is None:
+                result_track_id = track_id
+            output_parts.append(f"## Track Status: {result_track_id}")
 
-            progress = getattr(result, 'progress', None)
-            if progress is not None:
-                output_parts.append(f"Progress: {progress * 100:.1f}%")
+            total_count = _get_field(result, "total_count")
+            # Absence must stay distinguishable from a real zero: a server that
+            # omitted the count must NEVER be rendered as "Total: 0 documents".
+            if total_count is None:
+                output_parts.append("Total: (absent in server response)")
+            else:
+                output_parts.append(f"Total: {total_count} documents")
 
-            message = getattr(result, 'message', '') or ''
-            if message:
-                output_parts.append(f"Message: {message}")
+            status_summary = _get_field(result, "status_summary")
+            if status_summary:
+                output_parts.append(f"Status summary: {status_summary}")
+
+            documents = _get_field(result, "documents") or []
+            if not isinstance(documents, list):
+                documents = []
+
+            if not documents:
+                output_parts.append("Documents: none")
+            else:
+                output_parts.append("Documents:")
+                for doc in documents:
+                    if not isinstance(doc, dict):
+                        doc = _as_dict(doc) or {}
+                    d_id = doc.get("id", doc.get("doc_id", "?"))
+                    d_file_path = doc.get("file_path", doc.get("name", doc.get("file_name", "unknown")))
+                    d_track_id = doc.get("track_id", result_track_id)
+                    d_created_at = doc.get("created_at", "unknown")
+                    d_status = doc.get("status", "unknown")
+                    output_parts.append(
+                        f"- id={d_id} | file_path={d_file_path} | track_id={d_track_id} "
+                        f"| created_at={d_created_at} | status={d_status}"
+                    )
 
             return "\n".join(output_parts)
         except RAGError as e:
             return f"RAG error: {e}"
+        except (json.JSONDecodeError, ValidationError) as e:
+            return f"Error: malformed RAG response: {e}"
 
     rag_track_status._full_doc_ = """Track the status of an async RAG operation.
 

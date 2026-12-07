@@ -59,7 +59,7 @@ than comments.  Two layers:
 * **Real register** — the guideline's own register must parse cleanly,
   hold EXACTLY :data:`EXPECTED_PIN_COUNT` pins (and at least the
   :data:`MIN_PINS` floor), and resolve GREEN against the tree; the
-  mutation legs M1..M5 perturb an IN-MEMORY copy of the real register
+  mutation legs M1..M6 perturb an IN-MEMORY copy of the real register
   and prove the checker REDs:
 
   * M1 — a line pin's line number shifted beyond EOF (brief leg a)
@@ -71,6 +71,14 @@ than comments.  Two layers:
     the DELETE direction — no shipped pin is dead weight; the loop
     also proves the ADD direction of the same control — a SURPLUS /
     unexpected pin must break it too)
+  * M6 — a FULL-LINE pin placed OUTSIDE the register block is an
+    ERROR (the stray-pin assertion).  BEFORE it existed such a line
+    was silently IGNORED — not counted, not resolved, the suite
+    GREEN — because :func:`parse_register` reads only the lines
+    between the two markers.  Only a line whose ENTIRE stripped
+    content parses under the block grammar trips it; an embedded
+    ``file:line`` cite inside a sentence (the prose carries ~86)
+    never does.
 
 No repo bytes are touched by any mutation leg: defects are planted into
 in-memory copies of the pin list only.
@@ -231,6 +239,76 @@ def parse_register(text: str) -> tuple[list[Pin], list[str]]:
         else:
             pins.append(Pin(kind="token", path=left, needle=needle))
     return pins, errors
+
+
+# ---------------------------------------------------------------------------
+# Stray-pin detector (a FULL-LINE pin OUTSIDE the register block)
+# ---------------------------------------------------------------------------
+
+#: The bare-path existence form has no separator, so a prose bullet
+#: (``- `scripts/x.sh` ``) or a table cell could masquerade as a path.
+#: OUTSIDE the block a full-line existence pin must therefore also have the
+#: SHAPE of every path in the register — at least one directory component
+#: AND a file extension, no whitespace/backticks/list markers.  A wrapped
+#: sentence fragment that lands alone on a line (``reordered.``) is not a
+#: path; neither is a bare word.  The block parser needs no such guard:
+#: inside the block the extent is already known.
+_STRAY_PATH_RE = re.compile(r"^(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]+$")
+
+
+def _full_line_pin_kind(stripped: str) -> str | None:
+    """Return the pin kind a FULL LINE parses as under the block grammar.
+
+    Mirrors :func:`parse_register`'s per-line grammar exactly: blank and
+    comment lines are not pins; a malformed line is not a pin.  The one
+    addition is the path-shape guard (:data:`_STRAY_PATH_RE`) on the
+    separator-less existence form and on the path side of the other two
+    forms.  ``None`` means "not a full-line pin".
+    """
+    if not stripped or stripped.startswith("#"):
+        return None
+    parts = stripped.split(_SEP)
+    if len(parts) > 2:
+        return None  # more than one separator: malformed, not a pin
+    if len(parts) == 1:
+        if "::" in stripped or _STRAY_PATH_RE.fullmatch(stripped) is None:
+            return None
+        return "exists"
+    left, needle = parts
+    if not left or not needle or "::" in left:
+        return None
+    match = _LINE_PIN_LEFT_RE.fullmatch(left)
+    if match is not None:
+        if int(match.group(2)) < 1 or _STRAY_PATH_RE.fullmatch(match.group(1)) is None:
+            return None
+        return "line"
+    if ":" in left or _STRAY_PATH_RE.fullmatch(left) is None:
+        return None
+    return "token"
+
+
+def stray_pin_lines(text: str) -> list[tuple[int, str, str]]:
+    """Full-line pins OUTSIDE the register block as ``(1-based line, kind, raw)``.
+
+    The block's extent is computed exactly as :func:`parse_register` computes
+    it (the two marker lines, inclusive).  A block-shape error (zero or
+    several markers, end before begin) is ``parse_register``'s to report —
+    this detector returns nothing in that case rather than duplicating it.
+    """
+    lines = text.splitlines()
+    begins = [i for i, ln in enumerate(lines) if ln.strip() == _BEGIN]
+    ends = [i for i, ln in enumerate(lines) if ln.strip() == _END]
+    if len(begins) != 1 or len(ends) != 1 or begins[0] >= ends[0]:
+        return []
+    lo, hi = begins[0], ends[0]
+    out: list[tuple[int, str, str]] = []
+    for index, raw in enumerate(lines):
+        if lo <= index <= hi:
+            continue
+        kind = _full_line_pin_kind(raw.strip())
+        if kind is not None:
+            out.append((index + 1, kind, raw))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -721,4 +799,72 @@ class TestRegisterMutationLegs:
             "register does not ship, and it must break the control "
             "exactly as a deleted pin does "
             f"(register {len(pins)} pins, appended {len(appended)})"
+        )
+
+
+    def test_M6_a_full_line_pin_outside_the_register_block_is_an_error(self):
+        """The stray-pin assertion (Ari: "carried as an open risk is not
+        carried — it is lost").
+
+        BEFORE this assertion existed, a pin line placed OUTSIDE the
+        register block was silently IGNORED: :func:`parse_register` reads
+        only the lines between the two markers, so a stray pin was neither
+        counted (the 66-pin exact-count and floor controls never saw it)
+        nor resolved (the resolver never saw it), and the suite stayed
+        GREEN.  The delimiters are load-bearing — a pin outside them is a
+        pin the control does not carry.
+
+        A line outside the block is a STRAY PIN only when its ENTIRE
+        stripped content parses cleanly under the SAME grammar the block
+        parser uses.  The guideline's prose carries ~86 ``file:line`` cites
+        embedded in sentences; an embedded cite is NOT a full-line match
+        and MUST NOT trip this.  Proves both ways in-suite: the real
+        guideline yields no stray pin; a planted full-line stray pin (in
+        memory, one of each form) is detected and named; an embedded prose
+        cite is not.
+        """
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        strays = stray_pin_lines(text)
+        assert strays == [], (
+            "FULL-LINE pin(s) OUTSIDE the register block — a stray pin is "
+            "neither counted nor resolved, so the suite was GREEN while the "
+            "control did not carry it; move the line inside the block or "
+            "delete it:\n"
+            + "\n".join(f"  line {n} ({kind}): {raw!r}" for n, kind, raw in strays)
+        )
+
+        # BOTH ways, in memory (no repo bytes touched):
+        planted = (
+            "scripts/maintenance/disk_sweep_fence.sh:1616 :: exit 3",  # line-pin form
+            ".agents/tester/PACKS.md :: `disk_sweep_fence_unit_test`",  # token form
+            "tests/unit/test_disk_sweep_fence.py",  # bare-path existence form
+        )
+        assert text.count(_END) == 1
+        after_block = text.replace(_END, _END + "\n" + "\n".join(planted), 1)
+        detected = stray_pin_lines(after_block)
+        found = {raw.strip() for _, _, raw in detected}
+        assert set(planted) <= found, (
+            "a planted FULL-LINE stray pin outside the block was NOT detected "
+            f"— the assertion is decorative; found={sorted(found)}"
+        )
+        end_line = text[: text.index(_END)].count("\n") + 1
+        assert {end_line + 1, end_line + 2, end_line + 3} <= {n for n, _, _ in detected}, (
+            "the planted stray pins were not NAMED with their line numbers: "
+            f"{[n for n, _, _ in detected]}"
+        )
+
+        # an EMBEDDED prose cite is NOT a full-line pin and must not trip it
+        prose = (
+            "See `scripts/maintenance/disk_sweep_fence.sh:1616` for the exit map; "
+            "the wrapper's run_disk_inflight_detector.sh:196 prints the token, and "
+            "the receipt counter (disk_sweep_fence.sh:1423) counts per candidate."
+        )
+        # ...nor a wrapped sentence fragment that lands alone on a line
+        for fragment in ("reordered.", "  suite.", "  probe.", "lane-disk-sweep.md`", "(pointer only)"):
+            assert stray_pin_lines(text.replace(_END, _END + "\n" + fragment, 1)) == [], (
+                f"a wrapped prose fragment {fragment!r} tripped the stray-pin assertion"
+            )
+        assert stray_pin_lines(text.replace(_END, _END + "\n" + prose, 1)) == [], (
+            "an embedded prose cite tripped the stray-pin assertion — the "
+            "full-line boundary is wrong"
         )
