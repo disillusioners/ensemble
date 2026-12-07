@@ -406,6 +406,53 @@ class TestRootAnchorGate:
         assert d.redirected is False
         assert not (root / "legacy" / ".ephemeral").exists()
 
+    def test_nested_anchor_in_an_adopting_root_stays_inert(self, tmp_path):
+        """F-A (review): the DISCRIMINATING leg for the root-anchor
+        comparison itself.  The fixture builds the configuration where a
+        dropped comparison is observable: an ADOPTING root (root `.agents`
+        + `/.ephemeral/` in the root .gitignore) AND a REAL nested
+        `legacy/.agents/tester/RESULTS/raw/x.txt` tree.  With the
+        comparison dropped the router classifies against the ROOT's
+        vocabulary (anchor_parent <repo>/legacy ≠ show-toplevel <repo>),
+        the shape matches `tester_results_raw`, and the write redirects to
+        `<repo>/legacy/.ephemeral/...` — WRONG.
+        RED signature (M-ROOTANCHOR-1): leg (a) flips to `redirected is
+        True` with `final` naming `<repo>/legacy/.ephemeral/...`, and a
+        full write creates `legacy/.ephemeral/`, failing leg (b)."""
+        from daemon.tools import filesystem as fs
+
+        root = _make_repo(tmp_path)  # ADOPTING: root .agents + /.ephemeral/ line
+        nested = root / "legacy" / ".agents" / "tester" / "RESULTS" / "raw"
+        nested.mkdir(parents=True)
+        (nested / "x.txt").write_text("pre-existing committed shape\n")
+        _flush_caches()
+
+        # (a) the nested write is NOT redirected — it lands where written.
+        d = R.route_write_path(nested / "x.txt")
+        assert d.redirected is False, (
+            "M-ROOTANCHOR-1 RED signature: with the root-anchor comparison "
+            f"dropped, final={d.final} (a redirect under legacy/)"
+        )
+        assert d.durability == "durable"
+        # (b) a FULL write through the tool creates NOTHING under legacy/.
+        out = fs.write_file.invoke({
+            "content": "bulk\n",
+            "path": str(nested / "x.txt"),
+            "workdir": str(root),
+        })
+        assert out.startswith("SUCCESS"), out
+        assert (nested / "x.txt").read_text() == "bulk\n"
+        assert not (root / "legacy" / ".ephemeral").exists(), (
+            "M-ROOTANCHOR-1 RED signature: legacy/.ephemeral was created"
+        )
+        # the NEGATIVE CONTROL for this leg: the root-anchored sibling
+        # shape DOES redirect in the same repo, so the leg cannot pass
+        # vacuously through some global inertness.
+        root_shape = R.route_write_path(
+            root / ".agents" / "tester" / "RESULTS" / "raw" / "y.txt"
+        )
+        assert root_shape.redirected is True
+
 
 class TestIgnoreRuleGate:
     """§11 — the ignore line is the per-repository opt-in (M-IGNOREGATE-1)."""

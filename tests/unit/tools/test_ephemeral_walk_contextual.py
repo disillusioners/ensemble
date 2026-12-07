@@ -50,15 +50,23 @@ class TestContextualAllowlist:
             "traversed — the rule must stay contextual, not flat"
         )
 
-    def test_root_sibling_admitted_even_with_other_dot_dirs(self, tmp_path):
-        # The admitted case: the checkout-root sibling.  Negative control
-        # for the leg above (it cannot pass vacuously).
+    def test_unrelated_hidden_dirs_stay_pruned_beside_the_admitted_sibling(self, tmp_path):
+        # Named for what it ASSERTS: with a `.agents` sibling present (so
+        # `.ephemeral` is admissible), an UNRELATED hidden dir stays
+        # pruned — and the admission assertion pins the sibling really is
+        # walkable in the same tree (no vacuous pass).
         root = _agents_with_sibling(tmp_path)
+        (root / ".ephemeral" / "admitted.txt").write_text("admitted_needle\n")
         (root / ".other-hidden").mkdir()
         (root / ".other-hidden" / "n.txt").write_text("other_needle\n")
         out = fs.grep_files.invoke({
-            "pattern": "other_needle", "path": str(root), "workdir": str(root),
+            "pattern": "needle", "path": str(root), "workdir": str(root),
         })
+        # the ADMISSION the old name claimed — the sibling is walkable:
+        assert "admitted.txt" in out, (
+            "the admitted `.ephemeral` sibling must be traversable here"
+        )
+        # the negative control — an unrelated hidden dir stays pruned:
         assert "n.txt" not in out, (
             "NEGATIVE CONTROL: an unrelated hidden dir must stay pruned"
         )
