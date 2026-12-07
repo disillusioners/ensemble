@@ -6,7 +6,8 @@ overlay merge + classify primitives Phase 1 tests need.
 from __future__ import annotations
 
 import os
-from pathlib import Path
+import re
+from pathlib import Path, PurePath
 import yaml
 
 from daemon.services.ephemeral_default_manifest import (
@@ -143,11 +144,214 @@ def load_manifest(root):
     return merged
 
 
-def classify_path(path, manifest):
-    # manifest may be merged dict or raw; unmatched -> durable
-    # simple: match path against patterns? We don't implement full glob matching here;
-    # return durable by default (fail-safe). Real matching in Phase 2.
-    return "durable"
+# ── the real classifier (Phase 2 T2.1a) ─────────────────────────────────────
+#
+# Matching semantics (design.md §1.4):
+#   * patterns are ROOTED AT `.agents/` — the classified path is matched by
+#     its segments AFTER the outermost `.agents` anchor;
+#   * `**` crosses separators, `*` does not (PurePath.full_match, py3.13);
+#   * `<YYYY-MM-DD>` in a shipped pattern is a placeholder expanded to a
+#     digit-class glob at prepare time (the YAML text keeps the readable
+#     placeholder — the doc-parity tripwire pins THAT text);
+#   * most-specific-wins: more path segments, then LONGER LITERAL PREFIX
+#     (the pattern up to its first wildcard character);
+#   * a match-time tie with DIFFERING durability fails loud (§1.4 — a tie
+#     with differing durability means the vocabulary is ambiguous for that
+#     path, and an ambiguous vocabulary must not silently pick one);
+#   * UNMATCHED ⇒ DURABLE (§1.2 — the fail-safe rule);
+#   * a path with NO `.agents` anchor is not classified ⇒ DURABLE;
+#   * the manifest's OWN path is never classified (self-exclusion invariant).
+
+_PLACEHOLDER_RE = re.compile(r"<YYYY-MM-DD>")
+_DATE_CLASS = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
+_WILDCARD_CHARS = "*?[{"
+_MANIFEST_REL_SELF = "shared/ephemeral-manifest.yaml"
+
+
+def _expand_date_placeholder(pattern: str) -> str:
+    """Expand the shipped ``<YYYY-MM-DD>`` placeholder to a digit-class glob.
+
+    The YAML text keeps the readable placeholder (the doc-parity tripwire
+    pins that text); the matcher expands it.  The digit-class form mirrors
+    the one the shipped ``tester_results_dated_dir`` pattern already spells
+    out literally, so both dated shapes match with the SAME strictness.
+    """
+    return _PLACEHOLDER_RE.sub(_DATE_CLASS, pattern)
+
+
+class PreparedClass:
+    """One compiled class entry: expanded patterns + specificity."""
+
+    __slots__ = ("id", "patterns", "durability", "pending", "segments", "literal_len")
+
+    def __init__(self, cid, patterns, durability, pending):
+        self.id = cid
+        self.patterns = patterns
+        self.durability = durability
+        self.pending = pending
+        first = patterns[0] if patterns else ""
+        self.segments = first.count("/") + 1 if first else 0
+        self.literal_len = _literal_prefix_len(first)
+
+    def matches(self, rest: str) -> bool:
+        probe = PurePath(rest)
+        for pat in self.patterns:
+            try:
+                if probe.full_match(pat):
+                    return True
+            except (ValueError, re.error):
+                continue  # validated at prepare time; defensive only
+        return False
+
+
+def _literal_prefix_len(pattern: str) -> int:
+    """Length of the pattern's literal prefix (up to the first wildcard)."""
+    for i, ch in enumerate(pattern):
+        if ch in _WILDCARD_CHARS:
+            return i
+    return len(pattern)
+
+
+def _expand_braces(pattern: str) -> list[str]:
+    """Expand ALL single-level ``{a,b}`` groups (leftmost first, recursive)."""
+    open_idx = pattern.find("{")
+    if open_idx == -1:
+        return [pattern]
+    close_idx = pattern.find("}", open_idx + 1)
+    if close_idx == -1:
+        return [pattern]
+    inner = pattern.find("{", open_idx + 1)
+    if inner != -1 and inner < close_idx:
+        return [pattern]  # nested braces stay literal (Path.glob semantics)
+    head, tail = pattern[:open_idx], pattern[close_idx + 1:]
+    out: list[str] = []
+    for alt in pattern[open_idx + 1:close_idx].split(","):
+        out.extend(_expand_braces(head + alt + tail))
+    return out
+
+
+def _validate_glob(pattern: str) -> None:
+    """Fail loud on an invalid glob (design §1.4 fail-loud conditions).
+
+    Python 3.13's ``full_match`` is lenient (malformed classes do not
+    raise), so the validity rule is STRUCTURAL: a pattern may not be
+    empty, absolute (leading ``/``), carry a ``..`` segment (a containment
+    escape), or embed a NUL byte.  Patterns are ``.agents/``-rooted
+    relative globs; anything else is not a vocabulary this loader accepts.
+    """
+    if not pattern or "\x00" in pattern:
+        raise ManifestError(f"invalid glob {pattern!r}: empty or NUL byte")
+    if pattern.startswith("/"):
+        raise ManifestError(
+            f"invalid glob {pattern!r}: patterns are .agents/-rooted, not absolute"
+        )
+    if ".." in PurePath(pattern).parts:
+        raise ManifestError(
+            f"invalid glob {pattern!r}: '..' segment (containment escape)"
+        )
+
+
+def _prepare(data: dict) -> list:
+    """Compile a merged manifest into PreparedClass entries.
+
+    ``class: disabled`` entries contribute NO effective pattern (they are
+    the auditable removal of a default class).  The disable-is-not-a-lie
+    check: no effective pattern may NORMALIZE EQUAL to a disabled class's
+    pattern with a differing durability (narrow, documented: general
+    glob-set intersection is undecidable; the shipped vocabulary carries
+    no disabled rows).
+    """
+    disabled_norms = set()
+    for c in data["classes"]:
+        if c.get("class") == "disabled":
+            for pat in _expand_braces(_expand_date_placeholder(c.get("path_pattern", ""))):
+                disabled_norms.add((pat, c.get("id", "")))
+    prepared = []
+    for c in data["classes"]:
+        cid = c["id"]
+        durability = c["class"]
+        if durability == "disabled":
+            continue
+        pats = []
+        for pat in _expand_braces(_expand_date_placeholder(c.get("path_pattern", ""))):
+            _validate_glob(pat)
+            if (pat, cid) in disabled_norms:
+                raise ManifestError(
+                    f"effective class {cid!r} re-matches a disabled class's "
+                    f"pattern {pat!r} with a differing durability"
+                )
+            pats.append(pat)
+        if not pats:
+            raise ManifestError(f"class {cid!r} has no usable path_pattern")
+        prepared.append(PreparedClass(cid, pats, durability, bool(c.get("pending"))))
+    return prepared
+
+
+# Small memo: keyed by id(dict) with the dict kept alive by the entry itself.
+_PREPARE_CACHE = {}
+
+
+def _prepare_cached(data):
+    ent = _PREPARE_CACHE.get(id(data))
+    if ent is not None and ent[0] is data:
+        return ent[1]
+    prep = _prepare(data)
+    if len(_PREPARE_CACHE) > 8:
+        _PREPARE_CACHE.clear()
+    _PREPARE_CACHE[id(data)] = (data, prep)
+    return prep
+
+
+def _anchored_rest(path):
+    """The path's segments AFTER the OUTERMOST ``.agents`` anchor.
+
+    Normalization first (design §2.2 — realpath, because absolute branch
+    resolution may hand back an unresolved path).  ``None`` when the path
+    carries no ``.agents`` anchor at all (⇒ no classification ⇒ durable).
+    """
+    normalized = os.path.realpath(str(path))
+    parts = PurePath(normalized).parts
+    try:
+        idx = parts.index(".agents")
+    except ValueError:
+        return None
+    return "/".join(parts[idx + 1:])
+
+
+def classify_path_detailed(path, manifest=None):
+    """Classify ``path`` → ``(durability, class_id, pending)``.
+
+    ``manifest``: a merged manifest dict (the overlay product) — or None
+    to classify against the daemon default layer alone.  UNMATCHED /
+    un-anchored / self-excluded ⇒ ``("durable", None, False)``.
+    """
+    rest = _anchored_rest(path)
+    if rest is None or rest == "":
+        return "durable", None, False
+    # Self-exclusion invariant: the manifest's own path is never classified.
+    if rest == _MANIFEST_REL_SELF:
+        return "durable", None, False
+    data = manifest if manifest is not None else load_default_manifest()
+    prepared = _prepare_cached(data)
+    hits = [p for p in prepared if p.matches(rest)]
+    if not hits:
+        return "durable", None, False
+    best = max((p.segments, p.literal_len) for p in hits)
+    winners = [p for p in hits if (p.segments, p.literal_len) == best]
+    durs = sorted({p.durability for p in winners})
+    if len(durs) > 1:
+        raise ManifestError(
+            f"ambiguous classification tie for {rest!r} — matching classes "
+            f"{[p.id for p in winners]} disagree on durability ({durs})"
+        )
+    winner = winners[0]
+    return winner.durability, winner.id, winner.pending
+
+
+def classify_path(path, manifest=None):
+    """Classify ``path`` → ``"durable" | "ephemeral"`` (UNMATCHED ⇒ durable)."""
+    durability, _cls, _pending = classify_path_detailed(path, manifest)
+    return durability
 
 
 # aliases
@@ -159,3 +363,47 @@ def load(root=None):
     if root is None:
         return load_default_manifest()
     return load_manifest(root)
+
+
+# ── per-root manifest cache (Phase 2 T2.1a — design.md §2.7) ────────────────
+#
+# Keyed by REPOSITORY ROOT (never global), invalidated by the project
+# manifest's ``(mtime_ns, size)`` — one ``stat`` per call; an amendment
+# takes effect WITHOUT a daemon restart.  A BROKEN project layer caches a
+# sentinel bundle so the router routes NOTHING (all durable) — the default
+# layer never rescues routing (§2.5 test_broken_project_layer_routes_nothing).
+
+_MANIFEST_CACHE = {}
+_BROKEN = "broken-project-layer"
+
+
+def load_manifest_cached(root):
+    """Cached two-layer resolve for ``root`` → ``(merged, broken, token)``.
+
+    ``merged`` is the overlay product (or None when broken); ``broken``
+    marks an unparseable project layer; ``token`` is the version token
+    (``project:unparseable`` when broken).  Fail-loud parse errors are
+    CAUGHT here and converted into the broken bundle — the caller (the
+    router) degrades to route-nothing instead of raising per write.
+    """
+    root = str(root)
+    p = Path(root) / ".agents" / "shared" / "ephemeral-manifest.yaml"
+    try:
+        stat = os.stat(p)
+        stamp = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        stamp = None  # absent project layer — still cacheable per root
+    cached = _MANIFEST_CACHE.get(root)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    try:
+        merged = load_manifest(root)
+        bundle = (merged, False, merged["version_token"])
+    except ManifestError as exc:
+        default_data = load_default_manifest()
+        dv = default_data.get("version", DEFAULT_MANIFEST_VERSION)
+        # Broken: route NOTHING (merged=None) + carry the parse error so
+        # the loud note can name the manifest path and the parse error.
+        bundle = (None, True, f"manifest=default:{dv}+project:unparseable ({exc})")
+    _MANIFEST_CACHE[root] = (stamp, bundle)
+    return bundle

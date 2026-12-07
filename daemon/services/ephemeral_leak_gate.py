@@ -81,6 +81,7 @@ __all__ = [
     "mirror_for",
     "refusal_text",
     "root_ignore_line_adopts",
+    "checkout_is_adopting",
     "ManifestResolution",
 ]
 
@@ -373,6 +374,13 @@ def _checkout_is_adopting(root: str | None) -> bool:
     if not os.path.isdir(os.path.join(root, ".agents")):
         return False  # condition (i): no root anchor
     return _root_ignore_line_adopting(root)  # condition (ii)
+
+
+#: PUBLIC alias (Phase 2 T2.1b): the router and the read-through MUST
+#: activate under this SAME predicate — BL-1's ONE activation set (the
+#: leader's binding: "do NOT write a second activation check").  The gate
+#: OWNS the predicate; every other consumer imports it from here.
+checkout_is_adopting = _checkout_is_adopting
 
 
 # ── the delta ───────────────────────────────────────────────────────────────
