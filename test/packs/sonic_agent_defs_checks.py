@@ -160,7 +160,8 @@ FROZEN_TOOLS = {
     "sonic-leader": {
         "allow": ["instance", "bash", "filesystem", "time", "self", "help",
                   "context", "shared_meta_kv", "midflight", "knowledge", "image",
-                  "pok", "nest-report", "guidelines"],
+                  "job_pause", "job_resume", "pok", "nest-report", "guidelines",
+                  "room"],
         "deny": ["edit_file", "write_file", "image_save"],
     },
     "sonic-developer": {
