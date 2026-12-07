@@ -642,11 +642,12 @@ def render_human(report: dict[str, Any], header_lines: Sequence[str] = ()) -> st
     target_line = _render_target_line(report)
     if target_line:
         lines.append(target_line)
-    if "default_transaction_read_only" in report:
+    target_meta = report.get("target") or {}
+    if target_meta.get("default_transaction_read_only"):
         lines.append(
             "read_only_session: default_transaction_read_only="
-            f"{report['default_transaction_read_only']} "
-            f"transaction_read_only={report['transaction_read_only']}"
+            f"{target_meta['default_transaction_read_only']} "
+            f"transaction_read_only={target_meta.get('transaction_read_only')}"
         )
     lines.append(
         f"tokens: source={report['token_set_source']} count={len(report['tokens'])} "
@@ -860,7 +861,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                 report = run_scan(conn, only=args.only)
             finally:
                 conn.rollback()
-            report.update(summary)
+            report["target"] = summary
             report["summary"]["hits"] = sum(
                 len(s["hits"]) for s in report["surfaces"]
             )
