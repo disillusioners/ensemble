@@ -549,7 +549,10 @@ class TestClientTrackStatus:
 
         assert response.track_id == "track-12345"
         assert response.documents == []
-        assert response.total_count == 0
+        # The server payload omits total_count. The omission must SURVIVE as
+        # None -- a plain `int = 0` default would materialise it into a 0 and
+        # make every consumer's `is not None` presence check dead code.
+        assert response.total_count is None
 
 
 class TestClientPipelineStatus:
@@ -565,7 +568,9 @@ class TestClientPipelineStatus:
         response = await client_with_mock_transport.pipeline_status()
 
         assert response.busy == mock_pipeline_status_response.get("busy", False)
-        assert response.docs == mock_pipeline_status_response.get("docs", 0)
+        # The server payload omits "docs": the omission must survive as None
+        # (a plain `int = 0` default would turn an absent count into a 0).
+        assert response.docs == mock_pipeline_status_response.get("docs")
         assert response.job_name == mock_pipeline_status_response.get("job_name", "")
 
 
@@ -740,3 +745,115 @@ class TestBuildHeaders:
         client = AsyncLightRAGClient(config)
         headers = client._build_headers()
         assert headers["LIGHTRAG-WORKSPACE"] == "my-workspace"
+
+
+# =============================================================================
+# Entity Existence Probe (M3b pin)
+# =============================================================================
+
+
+class TestClientEntityExists:
+    """The existence probe must hit the fork's route, not a guessed one.
+
+    The fork exposes GET /graph/entity/exists (lightrag/api/routers/
+    graph_routes.py:320) with a `name` query parameter, returning
+    {"exists": bool}. This test pins the REQUEST, so a mutation that sends the
+    probe to a bogus path cannot ship green.
+    """
+
+    @pytest.mark.asyncio
+    async def test_entity_exists_hits_the_exists_route_with_the_name(
+        self, configured_config
+    ):
+        """entity_exists() requests exactly /graph/entity/exists?name=<name>."""
+        captured: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured["path"] = request.url.path
+            captured["method"] = request.method
+            captured["params"] = dict(request.url.params)
+            return httpx.Response(200, json={"exists": True})
+
+        client = AsyncLightRAGClient(configured_config)
+        client._client = httpx.AsyncClient(
+            base_url=configured_config.base_url,
+            timeout=httpx.Timeout(configured_config.timeout),
+            headers=client._build_headers(),
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            result = await client.entity_exists("PostgreSQL")
+        finally:
+            await client.close()
+
+        assert captured.get("method") == "GET", f"wrong method: {captured!r}"
+        assert (
+            captured.get("path") == "/graph/entity/exists"
+        ), f"existence probe hit the wrong route: {captured!r}"
+        assert captured.get("params", {}).get("name") == "PostgreSQL", (
+            f"entity name not sent as the 'name' parameter: {captured!r}"
+        )
+        assert result == {"exists": True}
+
+
+# =============================================================================
+# Delete-Docs Route (client-level pin)
+# =============================================================================
+
+
+class TestClientDeleteDocsRoute:
+    """delete_docs() must hit the fork's route with the requested ids.
+
+    The fork exposes DELETE /documents/delete_document
+    (lightrag/api/routers/document_routes.py:6497-6503, handler
+    delete_document at :6503). This test pins the REQUEST -- method, path and
+    body -- so a mutation that sends the deletion to a bogus path, or that
+    drops/mangles the requested ids, cannot ship green.
+    """
+
+    @pytest.mark.asyncio
+    async def test_delete_docs_hits_the_delete_document_route_with_the_requested_ids(
+        self, configured_config
+    ):
+        """delete_docs() sends DELETE /documents/delete_document with the ids."""
+        import json
+
+        captured: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured["method"] = request.method
+            captured["path"] = request.url.path
+            captured["body"] = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(
+                200,
+                json={
+                    "status": "deletion_started",
+                    "message": "Document deletion for 2 documents has been initiated.",
+                    "doc_id": "doc1, doc2",
+                },
+            )
+
+        client = AsyncLightRAGClient(configured_config)
+        client._client = httpx.AsyncClient(
+            base_url=configured_config.base_url,
+            timeout=httpx.Timeout(configured_config.timeout),
+            headers=client._build_headers(),
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            result = await client.delete_docs(["doc1", "doc2"])
+        finally:
+            await client.close()
+
+        assert captured.get("method") == "DELETE", f"wrong method: {captured!r}"
+        assert (
+            captured.get("path") == "/documents/delete_document"
+        ), f"deletion sent to the wrong route: {captured!r}"
+        assert captured.get("body", {}).get("doc_ids") == ["doc1", "doc2"], (
+            f"requested doc_ids not carried in the request body: {captured!r}"
+        )
+        assert result == {
+            "status": "deletion_started",
+            "message": "Document deletion for 2 documents has been initiated.",
+            "doc_id": "doc1, doc2",
+        }
