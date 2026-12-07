@@ -80,6 +80,16 @@ PINNED_KEEP_SET_SORTED_NAMES_SHA256: str = (
     "6bee850167039216624088e2c2fe2ef63042871c6bdebcdf8b9a34d103bebcbe"
 )
 
+#: PM DOMAIN COMPLETION (task wi-dacd9111): ``plane_create_project`` — the
+#: verb the A' prune dropped that PM needs to CREATE the Plane project a
+#: work item belongs to. Added to PM's ``tools.allow`` (28 → 29 plane_*
+#: verbs). The keep-set ARTIFACT is unchanged, so the A'.6(b) sha pin
+#: above still guards the original 28.
+PM_DOMAIN_EXTENSION: frozenset[str] = frozenset({"plane_create_project"})
+
+#: PM's shipped grant = the 28-verb keep-set + the domain-completion verb.
+PM_GRANT_COUNT: int = KEEP_SET_COUNT + len(PM_DOMAIN_EXTENSION)
+
 
 def _load_agent_metas() -> list[dict]:
     metas = []
@@ -100,6 +110,11 @@ def _keep_set_daemon_names() -> set[str]:
     """The A' keep-set in daemon-exposed form (``plane_<raw verb>``)."""
     ks = load_keep_set()
     return {e["daemon_name"] for e in ks["keep_set"]}
+
+
+def _pm_grant_daemon_names() -> set[str]:
+    """PM's shipped grant: the keep-set + the domain-completion verb."""
+    return _keep_set_daemon_names() | PM_DOMAIN_EXTENSION
 
 
 def _classifier():
@@ -204,10 +219,12 @@ class TestE1RegisteredCensus:
     def test_the_census_resolves_plane_tools_for_pm(self, agent_metas):
         """E1 — the census must resolve a REAL, NON-VACUOUS plane surface.
 
-        A'-restated: PM's grant is the explicit 28-verb keep-set (literal
-        names), so the resolved surface is the keep-set — a strict subset
-        of the catalog's 177 verbs. Non-vacuous means it resolves a REAL
-        set of verbs, not zero and not the whole catalog.
+        A'-restated (wi-dacd9111): PM's grant is the explicit 28-verb
+        keep-set (literal names) PLUS the domain-completion verb
+        ``plane_create_project`` (29 total) — so the resolved surface is
+        the 29-verb grant — a strict subset of the catalog's 177 verbs.
+        Non-vacuous means it resolves a REAL set of verbs, not zero and
+        not the whole catalog.
         """
         pm = next(m for m in agent_metas if m.get("id") == PM_AGENT)
         resolved = _resolved_plane_tools(pm)
@@ -215,8 +232,8 @@ class TestE1RegisteredCensus:
             "VACUOUS CENSUS: the plane server is not REGISTERED in the "
             "census — zero plane_* tools resolved for PM"
         )
-        assert resolved == _keep_set_daemon_names()
-        assert len(resolved) == KEEP_SET_COUNT
+        assert resolved == _pm_grant_daemon_names()
+        assert len(resolved) == PM_GRANT_COUNT
         # a strict subset of the catalog — the census measures a real,
         # NARROWED surface (the A' premise), not the full 177.
         assert resolved < _plane_daemon_names()
@@ -269,21 +286,23 @@ class TestE2WriteSurface:
         assert leaks == {}, f"plane WRITE surface leaked to: {leaks}"
 
     def test_pm_keeps_the_keep_set_write_surface(self, agent_metas):
-        """A'-restated: PM keeps the WRITE members of the keep-set.
+        """A'-restated (wi-dacd9111): PM keeps the WRITE members of the
+        keep-set plus the domain-completion verb ``plane_create_project``.
 
         The A' narrowing deliberately PRUNES the customer / release /
         project-admin / module / milestone / initiative / page / property
         families and the out-of-scope deletes — so PM no longer holds the
         whole 104-verb write set. What MUST hold is that every write verb
         the keep-set names is still PM's, and that PM's surface is exactly
-        the keep-set (no drift in either direction).
+        the keep-set plus ``plane_create_project`` (no drift in either
+        direction).
         """
         pm = next(m for m in agent_metas if m.get("id") == PM_AGENT)
         keep_set = _keep_set_daemon_names()
         keep_set_write = keep_set & {f"plane_{verb}" for verb in _write_verbs()}
         surface = _effective_surface(pm)
         assert keep_set_write <= surface
-        assert surface == keep_set
+        assert surface == _pm_grant_daemon_names()
 
 
 class TestE3ReadExposureDisclosure:
@@ -402,14 +421,16 @@ class TestFC8NarrowedGrant:
         assert len(resolved) >= len(keep_set)
 
     def test_b_the_grant_is_exactly_the_keep_set(self, agent_metas):
-        """(b) — the SHIPPED grant is exactly the keep-set (no drift)."""
+        """(b) — the SHIPPED grant is exactly the keep-set plus the
+        domain-completion verb ``plane_create_project`` (no drift)."""
         pm = next(m for m in agent_metas if m.get("id") == PM_AGENT)
         allow = list((pm.get("tools") or {}).get("allow") or [])
         granted = {n for n in allow if n.startswith("plane_")}
-        assert granted == _keep_set_daemon_names(), (
-            "the shipped grant drifted from the keep-set — extra: "
-            f"{sorted(granted - _keep_set_daemon_names())}, missing: "
-            f"{sorted(_keep_set_daemon_names() - granted)}"
+        assert granted == _pm_grant_daemon_names(), (
+            "the shipped grant drifted from the keep-set + "
+            "plane_create_project — extra: "
+            f"{sorted(granted - _pm_grant_daemon_names())}, missing: "
+            f"{sorted(_pm_grant_daemon_names() - granted)}"
         )
         # the CATEGORY entry was REPLACED, not supplemented
         assert "plane" not in allow
