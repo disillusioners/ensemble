@@ -1609,11 +1609,15 @@ class SQLModelMessageQueueRepository:
         """Synchronous coordinator: capture + DELETE in one shot.
 
         P3 / decision (f) — preserves the v0.18-era synchronous
-        semantics (capture + DELETE in a single Session, audit log
-        at :1136-1143) for non-boot callers and tests. The boot
-        path now goes through :meth:`capture_doomed_ids_and_audit`
-        + :meth:`delete_doomed_ids` separately so the DELETE moves
-        off the boot critical path (D-P3.9 / D-P3.10).
+        semantics (capture + DELETE in a single Session) for non-boot
+        callers and tests. This method has ZERO production callers:
+        the boot path is the capture/DELETE split —
+        :meth:`capture_doomed_ids_and_audit` (the ``InstanceManager``
+        constructor's ``discard_on_startup`` CAPTURE_PHASE,
+        ``daemon/manager.py``) then :meth:`delete_doomed_ids` (the
+        deferred DELETE_PHASE fired from ``daemon/api.py`` post-readyz)
+        — so the DELETE moves off the boot critical path
+        (D-P3.9 / D-P3.10).
 
         Args:
             preserve_in_flight: When ``False`` (default) every
@@ -1713,12 +1717,18 @@ class SQLModelMessageQueueRepository:
                 # hardcoded here to avoid a cross-repo import cycle.
                 #
                 # F-1 (durability-f1-f2 / phase1, plan §2, §13b) —
-                # queue-side ownership block: the wipe-side
-                # ``daemon/services/instance_lifecycle.py`` block
-                # (boot step 1: ``InstanceManager`` constructor's
-                # ``discard_on_startup`` wipe; plan §5). The
-                # ``_parent_errored`` flip in ``dependency_bus.py``
-                # and this wipe are the F-1 contract's two seams.
+                # queue-side ownership block. The BOOT wipe is the
+                # capture/DELETE split, NOT this method: CAPTURE_PHASE
+                # via ``capture_doomed_ids_and_audit`` (the
+                # ``InstanceManager`` constructor's ``discard_on_startup``
+                # step) and the deferred DELETE_PHASE via
+                # ``delete_doomed_ids`` (fired from ``daemon/api.py``
+                # post-readyz); this sync coordinator shares the same
+                # predicate and exists for non-boot callers and tests
+                # (zero production callers). The ``_parent_errored``
+                # flip in ``dependency_bus.py`` and the F-1 wipe
+                # predicate (identical on both paths) are the F-1
+                # contract's two seams.
                 result = session.exec(
                     text(
                         "DELETE FROM message_queue WHERE message_id NOT IN "

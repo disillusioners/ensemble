@@ -338,29 +338,51 @@ class TestStrandedNegatives:
     @pytest.mark.asyncio
     async def test_root_resting_completed_not_reaped(self, stranded_harness):
         """NEGATIVE (a): root resting — running + latest task COMPLETED.
-        Must NOT be reaped by the death-proof disjunct (and stays untouched
-        here because it is young, inside the age bound)."""
+
+        AGED past the bound, and carrying NO readable completion
+        evidence: the completed task row has ``completed_at = NULL`` and
+        there are no completed message rows, so the BASE
+        completion-evidence disjunct does not match. That makes the
+        DEATH-PROOF disjunct the only gate that could ever select this
+        shape — the control genuinely reaches it and must reject it:
+        the row is NOT selected at all (``candidates == 0``), hence
+        never reaped AND never stranded-stamped. If the disjunct were
+        broadened to include ``completed``, the row would be selected
+        (candidate-slot theft + a loud probe-error skip) and this test
+        FAILS on ``candidates == 0``.
+
+        (The previous young-fixture shape was vacuous: it was rejected
+        by the PYTHON age leg before the death-proof logic could matter,
+        and a completed root with a SET ``completed_at`` is masked by
+        the base disjunct at selection time either way.)
+        """
         engine = stranded_harness.engine
-        # young: inside age bound
-        now = datetime.now(timezone.utc)
+        aged = datetime.now(timezone.utc) - EVIDENCE_AGE
         _insert_instance(
             engine, "root-resting", status=InstanceStatus.RUNNING.value,
             agent_id="sonic-leader",
-            last_activity_at=now_utc_naive() - timedelta(hours=1),
+            last_activity_at=now_utc_naive() - timedelta(hours=30),
         )
         _insert_task(
             engine, instance_id="root-resting", status="completed",
-            completed_at=now, work_id="work-completed",
+            completed_at=None, created_at=aged, work_id="work-completed",
         )
         sweep = _make_sweep(stranded_harness)
-        with _patch_drive_seams():
-            result = await sweep.sweep_once()
+        result = await sweep.sweep_once()
+        # The death-proof disjunct is the gate that must reject this
+        # shape at SELECTION time — the row never becomes a candidate
+        # (this is the broadened-disjunct tripwire).
+        assert result.candidates == 0, result
         assert result.healed == 0, result
         # The death-proof disposition counter must not move for any
         # negative control. ``getattr`` keeps this assertion valid on
         # the pre-fix source too (the counter does not exist there),
         # so a negative control can only ever fail on BEHAVIOUR.
         assert getattr(result, "stranded_error", 0) == 0, result
+        # A broadened disjunct would select the row and then skip it at
+        # the unevaluatable-age leg — that mis-selection must also be
+        # pinned as absent.
+        assert getattr(result, "skipped_probe_error", 0) == 0, result
         assert _get_instance_row(engine, "root-resting").status == "running"
 
     @pytest.mark.asyncio
