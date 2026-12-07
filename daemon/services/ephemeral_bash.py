@@ -58,8 +58,10 @@ AGENTS_LITERAL = ".agents"
 # ── (a) the tripwire — TRIGGER ONLY ─────────────────────────────────────────
 
 
-def tripwire(command) -> bool:
-    """True when the command text carries a ``.agents`` literal.
+def tripwire(command, workdir=None) -> bool:
+    """True when the command text carries a ``.agents`` literal — or (F5)
+    the command is WRITE-ISH and the cwd is already INSIDE `.agents/` (a
+    relative write there carries no token at all).
 
     Execution-position-aware: the command is lexed with the
     ``_systemctl_guard`` machinery (``_scan`` — quote-aware, ``$()``/
@@ -74,6 +76,8 @@ def tripwire(command) -> bool:
     Lexer unavailable ⇒ a bounded whitespace-token fallback that errs
     TOWARD firing.  Never raises.
     """
+    if workdir and cwd_under_agents(workdir) and is_write_ish(command):
+        return True
     text = command if isinstance(command, str) else " ".join(str(c) for c in command)
     try:
         from daemon.tools._systemctl_guard import _scan
@@ -94,6 +98,30 @@ def tripwire(command) -> bool:
 
 def _token_carries_agents(tokens) -> bool:
     return any(AGENTS_LITERAL in t for t in tokens)
+
+
+#: The WRITE-ISH markers a command must carry for the reconciliation to act
+#: (F5): a read that merely MENTIONS `.agents` must never relocate anything.
+_WRITEISH_MARKERS = (
+    "touch ", "tee ", "sed -i", "truncate ", "mkdir ", "rmdir ", "unlink ",
+    "chmod ", "chown ", "mv ", "cp ", "rm ", "dd ", "install ", "apply ",
+)
+
+
+def is_write_ish(command) -> bool:
+    """True when the command plausibly WRITES (a redirect, or a write verb)."""
+    text = command if isinstance(command, str) else " ".join(str(c) for c in command)
+    if ">" in text:
+        return True
+    return any(marker in text for marker in _WRITEISH_MARKERS)
+
+
+def cwd_under_agents(workdir) -> bool:
+    """True when ``workdir`` is INSIDE an `.agents/` tree (F5)."""
+    if not workdir:
+        return False
+    text = str(workdir).replace("\\", "/")
+    return f"{AGENTS_LITERAL}/" in f"{text}/" or text.rstrip("/").endswith(AGENTS_LITERAL)
 
 
 # ── (b) the post-call reconciler ────────────────────────────────────────────
@@ -165,13 +193,46 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
     src = Path(root) / repo_rel
     dst = Path(root) / mirror_rel
     try:
+        import hashlib
+
+        # F4: COPY-VERIFY-DELETE.  A direct os.replace splits content under a
+        # concurrent writer: the copy lands PARTIAL (12 of 40 lines measured)
+        # and the writer re-creates the source under .agents/.  The arm now
+        # COPIES to the mirror, re-hashes the SOURCE, and deletes it ONLY
+        # when the source is unchanged (same size + same hash) — otherwise
+        # the source is LEFT in place for the writer to finish and the
+        # report says so ("writer active; relocate manually").
+        before_size = src.stat().st_size
+        before_hash = hashlib.sha256(src.read_bytes()).hexdigest()
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        data = src.read_bytes()
+        try:
+            from daemon.tools.filesystem import _atomic_write_bytes
+
+            _atomic_write_bytes(dst, data)
+        except Exception:
+            dst.write_bytes(data)
+        after_size = src.stat().st_size
+        after_hash = hashlib.sha256(src.read_bytes()).hexdigest()
+        if (before_size, before_hash) != (after_size, after_hash):
+            # A writer is still appending: LEAVE the source alone (its
+            # content is authoritative) and report the manual relocation.
+            try:
+                dst.unlink()
+            except OSError:
+                pass
+            logger.info(
+                "ephemeral reconciler: writer active on %s — the file was "
+                "left in place; relocate manually (F4)",
+                repo_rel,
+            )
+            return False
         try:
             from daemon.tools.filesystem import _canonical_path_lock
 
             _src_canon, lock = _canonical_path_lock(src)
         except Exception:
             lock = None
-        dst.parent.mkdir(parents=True, exist_ok=True)
         if lock is not None:
             with lock:
                 os.replace(src, dst)

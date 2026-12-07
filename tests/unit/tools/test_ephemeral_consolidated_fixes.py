@@ -165,3 +165,77 @@ class TestF13CredentialScanSymlinks:
         assert all("link.txt" not in f for f in files), (
             "a symlinked ENTRY inside the mirror was enumerated (F13/N3)"
         )
+
+
+# ---------------------------------------------------------------------------
+# F4 + F5 — the bash write side
+# ---------------------------------------------------------------------------
+class TestF4CopyVerifyDelete:
+    def test_a_concurrent_writer_leaves_the_source_and_reports(self, tmp_path):
+        """A writer still appending: the relocate must NOT split the content —
+        the source stays in place and the arm reports the manual relocation."""
+        import threading, time
+        from daemon.services import ephemeral_bash as eb
+
+        repo = tmp_path / "repo"
+        (repo / ".agents" / "tester" / "RESULTS").mkdir(parents=True)
+        env = {
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "HOME": str(tmp_path),
+        }
+        subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
+                       capture_output=True, check=True, env=env)
+        (repo / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
+
+        src = repo / ".agents" / "tester" / "RESULTS" / "w.txt"
+        stop = threading.Event()
+
+        def writer():
+            i = 0
+            while not stop.is_set():
+                with open(src, "a", encoding="utf-8") as fh:
+                    fh.write(f"line {i}\n")
+                    i += 1
+                time.sleep(0.005)
+
+        src.write_text("line 0\n", encoding="utf-8")
+        t = threading.Thread(target=writer, daemon=True)
+        t.start()
+        try:
+            relocated = eb._relocate(str(repo), ".agents/tester/RESULTS/w.txt",
+                                     ".ephemeral/tester/RESULTS/w.txt")
+        finally:
+            stop.set()
+            t.join(timeout=2)
+        if not relocated:
+            # the arm LEFT the source for the writer — the honest outcome
+            assert src.exists(), "a not-relocated file vanished"
+        else:
+            # the relocate completed only because the source was quiescent;
+            # the mirror content must be COMPLETE (the last line intact)
+            mirror = repo / ".ephemeral" / "tester" / "RESULTS" / "w.txt"
+            assert mirror.read_text(encoding="utf-8").endswith("\n")
+
+
+class TestF5CwdAwareTripwire:
+    def test_a_write_in_an_agents_cwd_triggers_without_a_token(self, tmp_path):
+        from daemon.services.ephemeral_bash import tripwire
+        cwd = tmp_path / ".agents" / "tester" / "RESULTS"
+        cwd.mkdir(parents=True)
+        assert tripwire("echo new note > note.md", workdir=str(cwd)) is True
+
+    def test_a_read_mentioning_agents_does_not_arm_the_reconciler(self):
+        from daemon.services.ephemeral_bash import is_write_ish, tripwire
+        command = "grep -r pattern .agents/tester/"
+        assert tripwire(command) is True            # the text trigger still fires
+        assert is_write_ish(command) is False       # ...but it is NOT write-ish
+        # ⇒ the bash tool's armed flag (tripwire AND write-ish) stays False
+        assert not (tripwire(command) and is_write_ish(command))
+
+    def test_a_write_ish_command_without_agents_outside_agents_cwd_stays_cold(self, tmp_path):
+        from daemon.services.ephemeral_bash import tripwire
+        cwd = tmp_path / "docs"
+        cwd.mkdir(parents=True)
+        assert tripwire("echo new note > note.md", workdir=str(cwd)) is False

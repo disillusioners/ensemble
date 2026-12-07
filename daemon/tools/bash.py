@@ -1451,7 +1451,12 @@ async def bash(
     try:
         from daemon.services.ephemeral_bash import tripwire as _eph_tripwire
 
-        _ephemeral_reconcile_armed = _eph_tripwire(command)
+        # F5: the reconciliation arms only for a WRITE-ISH command — a read
+        # that merely MENTIONS .agents must never relocate anything.
+        from daemon.services.ephemeral_bash import is_write_ish as _eph_write_ish
+        _ephemeral_reconcile_armed = (
+            _eph_tripwire(command, workdir) and _eph_write_ish(command)
+        )
     except Exception as _eph_trip_exc:
         logger.debug(
             "bash: ephemeral tripwire unavailable (%s) — no reconciliation",
