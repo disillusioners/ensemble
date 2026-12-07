@@ -1119,7 +1119,8 @@ def compose_system_prompt(
 #     paths now use encode_ordinary() (special-token agnostic), so such a
 #     payload is counted as ordinary text and NEVER raises. A token fully
 #     inside a chunk is no longer a raise; a straddling one was and remains
-#     counted as ordinary.
+#     counted as ordinary. Presence is reported separately as a transport-
+#     safe WARNING (rate-limited; the raw token is never logged).
 _TOKEN_CHUNK_THRESHOLD_DEFAULT = 16 * 1024
 _TOKEN_CHUNK_SIZE_DEFAULT = 4 * 1024
 
@@ -1210,6 +1211,39 @@ def _iter_count_chunks(text: str, chunk_size: int):
         start = end
 
 
+# Rate-limit for the estimate-path special-token WARNING: at most one line
+# per distinct token fingerprint per interval, so a message that persists in
+# checkpoint history (re-estimated every turn) cannot spam the log.
+_SPECIAL_TOKEN_WARN_INTERVAL_S = 60.0
+_special_token_warn_last: dict[str, float] = {}
+
+
+def _maybe_warn_special_tokens(text: str) -> None:
+    """Emit a transport-safe WARNING if ``text`` contains cl100k special tokens.
+
+    Cheap: one ``"<|"`` substring scan when no token is present. Reports each
+    distinct token's FINGERPRINT (never the raw token), rate-limited to once
+    per fingerprint per ``_SPECIAL_TOKEN_WARN_INTERVAL_S``.
+    """
+    from ._special_token_fingerprint import find_special_tokens
+
+    hits = find_special_tokens(text)
+    if not hits:
+        return
+    import time as _time
+
+    now = _time.monotonic()
+    for _tok, fingerprint in hits:
+        last = _special_token_warn_last.get(fingerprint)
+        if last is None or (now - last) >= _SPECIAL_TOKEN_WARN_INTERVAL_S:
+            _special_token_warn_last[fingerprint] = now
+            logger.warning(
+                "loader.estimate_tokens: payload contains a cl100k special "
+                "token %s; counted as ordinary text (non-raising)",
+                fingerprint,
+            )
+
+
 def estimate_tokens(text: str) -> int:
     """Estimate token count using tiktoken with cl100k_base encoding.
 
@@ -1234,7 +1268,9 @@ def estimate_tokens(text: str) -> int:
     token agnostic), so a payload that contains a cl100k special token (e.g.
     ``"<|endoftext|>"``) is counted as ordinary text and never raises the
     ``ValueError`` that bare ``encode`` raises under the default
-    ``disallowed_special="all"``.
+    ``disallowed_special="all"``. When a special token is present, its
+    transport-safe fingerprint is reported at WARNING (rate-limited; the raw
+    token is never logged).
 
     Env knobs (read at call time):
       * ENSEMBLE_TOKEN_COUNT_EXACT=1    kill-switch — exact path everywhere.
@@ -1270,12 +1306,16 @@ def estimate_tokens(text: str) -> int:
         threshold = _token_count_env_int(_THRESHOLD_ENV, _TOKEN_CHUNK_THRESHOLD_DEFAULT)
         if len(text) > threshold:
             chunk_size = _token_count_env_int(_CHUNK_ENV, _TOKEN_CHUNK_SIZE_DEFAULT)
-            return sum(
+            count = sum(
                 len(encoder.encode_ordinary(chunk))
                 for chunk in _iter_count_chunks(text, chunk_size)
             )
+            _maybe_warn_special_tokens(text)
+            return count
 
-    return len(encoder.encode_ordinary(text))
+    count = len(encoder.encode_ordinary(text))
+    _maybe_warn_special_tokens(text)
+    return count
 
 
 def estimate_messages_tokens(messages: list) -> int:

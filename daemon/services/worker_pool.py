@@ -27,6 +27,7 @@ from .usage_limit_schedule import (
     write_usage_limit_first_seen,
 )
 from .work_notifier import notify_work_watchers
+from daemon._special_token_fingerprint import fingerprint_special_tokens
 
 if TYPE_CHECKING:
     from daemon.services.task_processor import Task
@@ -47,6 +48,9 @@ DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 def _truncate_error(error: str, max_len: int = MAX_ERROR_LEN) -> str:
     """Truncate error message, stripping HTML if present."""
+    # Pre-pass: cl100k special-token literal -> transport-safe fingerprint
+    # (before the HTML strip, which would otherwise delete it entirely).
+    error = fingerprint_special_tokens(error)
     # Strip HTML tags and reduce whitespace
     if "<" in error and ">" in error:
         error = error.replace("<", " <").replace(">", "> ")

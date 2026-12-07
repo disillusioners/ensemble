@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any
 
 from daemon.constants import MAX_ERROR_LEN, RETRY_BUDGET_EXHAUSTED_MARKER
 from daemon.services.event_registry import record as _event_registry_record
+from daemon._special_token_fingerprint import fingerprint_special_tokens
 
 if TYPE_CHECKING:
     pass
@@ -62,6 +63,9 @@ def _truncate_error(error: str, max_len: int = MAX_ERROR_LEN) -> str:
     Returns:
         The cleaned, length-bounded error string.
     """
+    # Pre-pass: replace any cl100k special-token literal with a transport-safe
+    # fingerprint BEFORE the HTML strip (which would otherwise delete it).
+    error = fingerprint_special_tokens(error)
     if "<" in error and ">" in error:
         error = error.replace("<", " <").replace(">", "> ")
         error = re.sub(r"<[^>]+>", "", error)
