@@ -148,7 +148,11 @@ def _porcelain_delta(root: str) -> list[tuple[str, str]]:
 
     try:
         proc = subprocess.run(
-            ["git", "status", "--porcelain", "-uall", "--", AGENTS_LITERAL],
+            # I8: -z — the records are NUL separated and RAW (a path with a
+            # SPACE is not split, and a C-quoted path is never quoted).  The
+            # v1 parser split on whitespace, so a path with a space lost its
+            # prefix and the relocation hit a non-existent source.
+            ["git", "status", "--porcelain", "-uall", "-z", "--", AGENTS_LITERAL],
             cwd=root,
             capture_output=True,
             text=True,
@@ -159,13 +163,13 @@ def _porcelain_delta(root: str) -> list[tuple[str, str]]:
     if proc.returncode != 0:
         return []
     pairs: list[tuple[str, str]] = []
-    for line in proc.stdout.splitlines():
-        if len(line) < 4:
+    for record in (proc.stdout or "").split("\0"):
+        if len(record) < 3:
             continue
-        status = line[:2]
-        path = line[3:]
-        if " -> " in path:  # rename/copy: evaluate the NEW path
-            path = path.split(" -> ", 1)[1]
+        status = record[:2]
+        path = record[3:]
+        # a rename/copy record is "R  <new>\0<old>\0" — the NEW path is
+        # the live one and the OLD path follows in the next NUL record
         pairs.append((status, path))
     return pairs
 
@@ -248,6 +252,30 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
         return False
 
 
+def _unstage_and_relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
+    """Unstage a STAGED-NEW path and relocate it (I8).
+
+    ``git rm --cached -- <path>`` drops the INDEX entry (the file stays on
+    disk), then the file is relocated into the mirror.  Order matters: the
+    unstage first, so the relocation never leaves a tracked copy behind.
+    """
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["git", "rm", "--cached", "--", repo_rel],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+        )
+        if proc.returncode != 0:
+            return False
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return _relocate(root, repo_rel, mirror_rel)
+
+
 def reconcile(*, workdir: str | None = None) -> str | None:
     """Post-call reconciliation. Returns a report note, or None.
 
@@ -299,6 +327,22 @@ def reconcile(*, workdir: str | None = None) -> str | None:
                 notes.append(
                     f"[ephemeral-reconciled] {repo_rel} → {mirror_rel}  "
                     f"(class={class_id})"
+                )
+        elif status == "A ":
+            # STAGED-NEW (the file was created and `git add`ed in the SAME
+            # call): the index entry must GO and the file must move.  The old
+            # report-only arm handed out `git checkout -- <path>`, which
+            # CANNOT succeed for a path that is absent from HEAD (I8).
+            if _unstage_and_relocate(root, repo_rel, mirror_rel):
+                notes.append(
+                    f"[ephemeral-reconciled] {repo_rel} → {mirror_rel}  "
+                    f"(class={class_id}; unstaged)"
+                )
+            else:
+                notes.append(
+                    f"[ephemeral-leak] {repo_rel} is staged and new — "
+                    f"relocate manually: git rm --cached -- {repo_rel} && "
+                    f"mkdir -p {mirror_rel} && mv {repo_rel} {mirror_rel}"
                 )
         else:
             # MODIFIED TRACKED ⇒ REPORT-ONLY: no auto-restore under a

@@ -203,3 +203,68 @@ class TestCostMeasurement:
         # A generous sanity bound ONLY so a pathological regression (not a
         # budget miss) surfaces: the design's estimate × 20.
         assert warm < 1500.0, f"reconciler warm cost pathological: {warm:.1f} ms"
+
+
+# ---------------------------------------------------------------------------
+# I8 — the porcelain is NUL-parsed, and a STAGED-NEW path is unstaged+relocated
+# ---------------------------------------------------------------------------
+class TestI8PorcelainAndStagedNew:
+    def _adopting_repo(self, tmp_path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        env = {
+            "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "HOME": str(tmp_path),
+        }
+        subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
+                       capture_output=True, check=True, env=env)
+        (repo / ".agents" / "shared").mkdir(parents=True)
+        (repo / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
+        (repo / ".agents" / "shared" / "ephemeral-manifest.yaml").write_text(
+            'version: "1.0.0"\nclasses:\n'
+            '  - id: tester_results_raw\n    class: ephemeral\n    description: raw\n'
+            '    path_pattern: "tester/RESULTS/raw/**"\n    regenerability_test: "re-run"\n',
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "-A"], cwd=str(repo), capture_output=True, check=True, env=env)
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c0"],
+                       cwd=str(repo), capture_output=True, check=True, env=env)
+        return repo, env
+
+    def test_a_path_with_a_space_is_relocated(self, tmp_path):
+        """I8: the v1 parser split on whitespace — a path with a SPACE lost
+        its prefix and the relocation hit a non-existent source."""
+        from daemon.services import ephemeral_bash as eb
+        repo, env = self._adopting_repo(tmp_path)
+        raw = repo / ".agents" / "tester" / "RESULTS" / "raw"
+        raw.mkdir(parents=True)
+        (raw / "my file.txt").write_text("x", encoding="utf-8")
+        note = eb.reconcile(workdir=str(repo))
+        assert note and "my file.txt" in note, (
+            f"I8 RED signature: the spaced path was not relocated (note: {note!r})"
+        )
+        assert (repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "my file.txt").is_file()
+        assert not (raw / "my file.txt").exists()
+
+    def test_a_created_then_added_path_is_unstaged_and_relocated(self, tmp_path):
+        """I8: a file created AND `git add`ed in the same call is STAGED-NEW
+        (`A `) — the old arm handed out `git checkout -- <path>`, which
+        cannot succeed for a path absent from HEAD."""
+        from daemon.services import ephemeral_bash as eb
+        repo, env = self._adopting_repo(tmp_path)
+        raw = repo / ".agents" / "tester" / "RESULTS" / "raw"
+        raw.mkdir(parents=True)
+        target = raw / "added.txt"
+        target.write_text("x", encoding="utf-8")
+        subprocess.run(["git", "add", "-f", ".agents/tester/RESULTS/raw/added.txt"],
+                       cwd=str(repo), capture_output=True, check=True, env=env)
+        note = eb.reconcile(workdir=str(repo))
+        assert note and "added.txt" in note, (
+            f"I8 RED signature: the staged-new path was not handled (note: {note!r})"
+        )
+        # the index entry is GONE and the file moved to the mirror
+        ls = subprocess.run(["git", "ls-files", "--", ".agents/tester/RESULTS/raw/added.txt"],
+                            cwd=str(repo), capture_output=True, text=True, env=env)
+        assert ls.stdout.strip() == "", "the staged-new path is STILL in the index"
+        assert (repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "added.txt").is_file()
