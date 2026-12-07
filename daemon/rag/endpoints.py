@@ -15,6 +15,7 @@ GET_GRAPH = "/graphs"
 # Entity operations
 CREATE_ENTITY = "/graph/entity/create"
 GET_ENTITY = "/graph/entity"
+ENTITY_EXISTS = "/graph/entity/exists"
 UPDATE_ENTITY = "/graph/entity/edit"
 MERGE_ENTITIES = "/graph/entities/merge"
 DELETE_ENTITY = "/graph/entity/delete"
