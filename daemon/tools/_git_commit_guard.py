@@ -646,10 +646,12 @@ def _analyze_subcommand(subcommand: str, args: list[str]) -> GitCall:
 
     i = 0
     n = len(args)
+    ddash_paths = False
     while i < n:
         word = args[i]
         if after_ddash:
             paths.append(word)
+            ddash_paths = True
             i += 1
             continue
         if word == "--":
@@ -701,6 +703,11 @@ def _analyze_subcommand(subcommand: str, args: list[str]) -> GitCall:
         elif operand is None and subcommand in MERGE_RANGE_VERBS:
             operand = word
         i += 1
+
+    # I5: `git commit -- <path>` commits THAT path — the delta to verify is
+    # the pathspec, so the call is a pathspec commit (like `-o`).
+    if subcommand == "commit" and ddash_paths:
+        commit_only = True
 
     index_mutating = False
     if subcommand == "add" and (flags & {"--dry-run", "-n"}):

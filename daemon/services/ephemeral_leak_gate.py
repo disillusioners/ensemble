@@ -361,6 +361,14 @@ def _staging_paths(call, root: str | None) -> list[str]:
             if arg.startswith("-"):
                 continue
             paths.extend(_patch_paths(arg))
+    if call.subcommand == "am":
+        # `git am <mbox>` — the mbox's `+++ b/<path>` lines ARE the commit's
+        # delta (I5); the mbox is the first non-flag operand.
+        for arg in args:
+            if arg.startswith("-"):
+                continue
+            paths.extend(_patch_paths(arg))
+            break
     return paths
 
 
@@ -653,6 +661,23 @@ def _collect_delta(ctx: RepoContext, intent) -> tuple[list[tuple[str, str]], str
     for record in (res.stdout or "").split("\0"):
         if record.strip():
             pairs.append(("A", _unquote_git_path(record)))
+
+    # Leg 3 — the WORKTREE delta of a PATHSPEC commit (`git commit -- <p>`
+    # / `-o <p>`): the commit's delta is ITS pathspec, so the hard rule
+    # must see those paths (I5).  A `-a` commit sweeps the tree (below).
+    for call in intent.calls:
+        if not call.commit_only or not call.paths:
+            continue
+        res = _run_git(
+            ["git", "diff", "--name-status", "-z", "--", *call.paths],
+            root,
+            env,
+        )
+        if not res.ok:
+            return pairs, (
+                f"pathspec-delta leg failed ({res.error or res.stderr.strip()[:200]})"
+            )
+        pairs.extend(_parse_name_status(res.stdout, nul=True))
 
     # Leg 3 — the WORKTREE delta, only when the commit sweeps it (-a).
     if any(call.commit_all for call in intent.calls):

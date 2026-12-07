@@ -154,3 +154,62 @@ def test_red_proof_the_staging_paths_are_not_read(tmp_path):
     # the CURRENT behaviour: the gate reads the file and refuses
     refusal = mod.check(f"git add --pathspec-from-file={listing}", cwd=str(repo))
     assert refusal is not None, "the file inspection no longer refuses"
+
+
+# ---------------------------------------------------------------------------
+# I5 (code) — the pathspec commit and the `am` mbox
+# ---------------------------------------------------------------------------
+class TestI5PathspecCommitAndAm:
+    def _adopting_repo(self, tmp_path: Path) -> Path:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q", "-b", "latest")
+        (repo / ".agents" / "shared").mkdir(parents=True)
+        (repo / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "config", "user.email", "t@t.com")
+        _git(repo, "config", "user.name", "t")
+        _git(repo, "commit", "-q", "-m", "init")
+        return repo
+
+    def test_a_pathspec_commit_runs_the_hard_rule_on_its_paths(self, tmp_path):
+        """I5: `git commit -- .` commits the pathspec's delta — a TRACKED
+        `.ephemeral/` path inside it must be refused (the worktree leg did
+        not run for a pathspec commit)."""
+        repo = self._adopting_repo(tmp_path)
+        mirror = repo / ".ephemeral" / "tester" / "RESULTS" / "raw"
+        mirror.mkdir(parents=True)
+        tracked = mirror / "x.txt"
+        tracked.write_text("v1\n", encoding="utf-8")
+        _git(repo, "add", "-f", ".ephemeral/tester/RESULTS/raw/x.txt")
+        _git(repo, "commit", "-q", "-m", "track")
+        tracked.write_text("v2 modified\n", encoding="utf-8")
+        refusal = mod.check("git commit -- . -m x", cwd=str(repo))
+        assert refusal is not None, (
+            "I5 RED signature: a pathspec commit carried a tracked .ephemeral "
+            "path — the pathspec delta must run the hard rule"
+        )
+        assert ".ephemeral" in refusal
+
+    def test_am_inspects_the_mbox_paths(self, tmp_path):
+        """I5: `git am <mbox>` — the mbox's `+++ b/<path>` lines are the
+        commit's delta; a `.ephemeral/` path in the mbox is refused."""
+        repo = self._adopting_repo(tmp_path)
+        mbox = repo / "leak.mbox"
+        mbox.write_text(
+            "From nobody Mon Sep 17 00:00:00 2001\n"
+            "Subject: [PATCH] leak\n"
+            "\n"
+            "diff --git a/.ephemeral/tester/RESULTS/raw/y.txt b/.ephemeral/tester/RESULTS/raw/y.txt\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/.ephemeral/tester/RESULTS/raw/y.txt\n"
+            "@@ -0,0 +1 @@\n"
+            "+y\n",
+            encoding="utf-8",
+        )
+        refusal = mod.check(f"git am {mbox}", cwd=str(repo))
+        assert refusal is not None, (
+            "I5 RED signature: the mbox's .ephemeral path was not inspected"
+        )
+        assert ".ephemeral" in refusal
