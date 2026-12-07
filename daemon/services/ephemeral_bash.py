@@ -206,6 +206,17 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
         # when the source is unchanged (same size + same hash) — otherwise
         # the source is LEFT in place for the writer to finish and the
         # report says so ("writer active; relocate manually").
+        if dst.exists():
+            # N2: a mirror file already exists — the relocating arm never
+            # CLOBBERS router-written evidence silently.  The relocation
+            # declines (the source stays put) and the conflict is logged.
+            logger.warning(
+                "ephemeral reconciler: mirror %s already exists — the "
+                "relocation of %s is declined (a writer or the router "
+                "already wrote it)",
+                mirror_rel, repo_rel,
+            )
+            return False
         before_size = src.stat().st_size
         before_hash = hashlib.sha256(src.read_bytes()).hexdigest()
         dst.parent.mkdir(parents=True, exist_ok=True)

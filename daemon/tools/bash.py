@@ -1884,6 +1884,13 @@ async def bash(
 
         if timed_out:
             if ram_breach:
+                # N8: the RAM-breach branch runs the reconciler TOO — a
+                # timed-out command still WROTE what it wrote before the
+                # kill (the same completion path the plain timeout takes).
+                if _ephemeral_reconcile_armed:
+                    _eph_note = _ephemeral_post_call_reconcile(workdir)
+                    if _eph_note:
+                        output_parts.append(_eph_note)
                 # The COINCIDENCE — the timeout won the race against the
                 # guard (arch §17.5 / test-plan O7): the code follows the
                 # claim token and the observed breach is reported beside

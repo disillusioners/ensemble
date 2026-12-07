@@ -12,7 +12,10 @@ Fail-closed semantics (design.md §3.4, architect §1.3 table — binding):
 * a detected violation            => REFUSE (a hard refusal string)
 * a check that cannot run         => REFUSE ("cannot verify index")
 * a commit whose delta touches neither ``.agents/`` nor ``.ephemeral/``
-                                  => PROCEED (with a WARNING log line)
+                                  => PROCEED (with an INFO log line — the
+                                  design table's WARNING is the
+                                  redirect=off violation loudness, not the
+                                  allow path)
 
 **Activation (BL-1 — the ONE activation set).** The guard (hence the
 ``.ephemeral`` hard rule, the settled-index rule, the merge-family range
