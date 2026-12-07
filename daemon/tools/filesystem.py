@@ -1423,7 +1423,11 @@ def list_directory(
             except OSError:
                 mirror_entries = {}
 
-        entries = []
+        # F6: the union is keyed by NAME and rendered in SORT order — the
+        # mirror-only entries used to be APPENDED after the committed ones,
+        # so in a directory over the 150-line cap no mirror-only entry was
+        # ever visible (the truncation cut them).
+        display_by_name: dict = {}
         seen_names: set = set()
         for entry in sorted(dir_path.iterdir()):
             name = entry.name
@@ -1461,13 +1465,21 @@ def list_directory(
             if shadowed:
                 name += "+"
 
-            entries.append(name)
+            display_by_name[name] = name
 
         # Mirror-only entries (no committed counterpart) listed normally.
         for m_name in sorted(set(mirror_entries) - seen_names):
             m_entry = mirror_entries[m_name]
             # D-N7 parity: a SCOPED agent never sees a denied basename.
             if list_scope and _is_scope_denied_basename(m_name):
+                continue
+            # I9: the mirror-only branch applies the SAME two filters the
+            # committed branch applies — a SCOPED agent never sees a symlink
+            # (the anchor cannot be trusted to contain the TARGET), and a
+            # hidden name is hidden unless `show_hidden` was asked for.
+            if list_scope and m_entry.is_symlink():
+                continue
+            if not show_hidden and m_name.startswith("."):
                 continue
             m_display = m_name
             if m_entry.is_dir():
@@ -1476,11 +1488,14 @@ def list_directory(
                 m_display += "@"
             elif os.access(m_entry, os.X_OK):
                 m_display += "*"
-            entries.append(m_display)
+            display_by_name[m_display] = m_display
 
-        if not entries:
+        if not display_by_name:
             return f"(empty directory: {dir_path})"
-        
+
+        # F6: the union in SORT order (the `+`-suffixed committed names and
+        # the mirror-only names interleave by name)
+        entries = sorted(display_by_name.values())
         # Apply truncation for safety
         content = "\n".join(entries)
         result = truncate_output(

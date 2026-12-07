@@ -639,11 +639,21 @@ def ephemeral_files(repo_root: Path) -> list[str]:
     tree, for one, has none — the stream is vacuous there by construction).
     """
     root = Path(repo_root) / ".ephemeral"
-    if not root.is_dir():
+    # F13/N3: a SYMLINKED `.ephemeral` root is NOT scanned — `is_dir()`
+    # follows the link and rglob would enumerate the TARGET's contents
+    # (a tree outside the checkout the caller did not ask about).  The
+    # enumeration stays inside the checkout's own mirror.
+    if root.is_symlink() or not root.is_dir():
         return []
-    return sorted(
-        p.relative_to(repo_root).as_posix() for p in root.rglob("*") if p.is_file()
-    )
+    out: list[str] = []
+    for p in root.rglob("*"):
+        # F13/N3: symlinked ENTRIES are skipped too — a link inside the
+        # mirror could point anywhere (including out of the tree).
+        if p.is_symlink():
+            continue
+        if p.is_file():
+            out.append(p.relative_to(repo_root).as_posix())
+    return sorted(out)
 
 
 class SourceTagged(NamedTuple):

@@ -528,7 +528,13 @@ def _is_doc_path_allowed(rel_path: str) -> bool:
     """
     if not rel_path:
         return False
-    normalized = rel_path.replace("\\", "/").lstrip("./")
+    # I4: strip AT MOST ONE leading "./" (the sibling doc_write.py /
+    # comment_edit.py rule).  `lstrip("./")` stripped EVERY leading dot and
+    # slash, so ".ephemeral/README.md" normalized to "ephemeral/README.md"
+    # and the denylist entry ".ephemeral/" never matched.
+    normalized = rel_path.replace("\\", "/")
+    if normalized.startswith("./"):
+        normalized = normalized[2:]
     if not normalized:
         return False
 
