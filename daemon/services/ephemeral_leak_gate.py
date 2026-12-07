@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from daemon.services.ephemeral_default_manifest import DEFAULT_MANIFEST_VERSION
 from daemon.services.ephemeral_manifest import (
     ManifestError,
+    classify_path_detailed,
     load_default_manifest,
     load_project_manifest,
     merge_manifests,
@@ -796,6 +797,7 @@ def check(
     # (``/abs/<repo>/.ephemeral/a.md``) or a ``./``-prefixed one must not
     # read as "abs" / "." and slip past the hard rule.
     root_ephemeral: list[str] = []
+    root_agents: list[str] = []
     force_added_ephemeral = False
     for call in intent.calls:
         for path in call.paths:
@@ -805,9 +807,59 @@ def check(
                 root_ephemeral.append(path)
                 if call.subcommand == "add" and call.force:
                     force_added_ephemeral = True
+            elif first == ".agents":
+                root_agents.append(path)
     ephemeral_paths = list(intent.ephemeral_paths) + [
         p for p in root_ephemeral if p not in intent.ephemeral_paths
     ]
+
+    # ── F1: the `.agents/` CLASSIFICATION gate ─────────────────────────────
+    # EVERY staged/pathspec `.agents/` path is classified against the ACTIVE
+    # manifest classes — an ephemeral-class path is REFUSED with its CLASS
+    # id.  (The tester CRITICAL F1: the guard never classified `.agents/`
+    # paths at all, so an ephemeral-shaped file under `.agents/` was
+    # committed while the classifier called it ephemeral.)
+    # PENDING rows NEVER count (they are durable + pending), and an
+    # UNMATCHED path stays DURABLE (the fail-safe, design §1.2).
+    def _agents_classification(relative: str) -> tuple[str, str | None]:
+        if not resolution.ok or resolution.manifest is None:
+            return "unknown", None
+        absolute = (
+            path if os.path.isabs(path) else os.path.join(ctx.root, relative)
+        )
+        try:
+            durability, class_id, pending = classify_path_detailed(
+                absolute, resolution.manifest
+            )
+        except Exception:  # a classifier crash fails CLOSED
+            return "unknown", None
+        if pending:
+            return "durable", None  # a pending row never refuses
+        return durability, class_id
+
+    for path in root_agents:
+        relative = _resolve_pathspec(path, ctx.root, ctx.root)
+        if not resolution.ok:
+            # F1/rule 9 kept: an UNREADABLE manifest leaves no vocabulary, so
+            # an anchored pathspec is refused rather than allowed blind.
+            return _refuse(
+                "the ephemeral manifest could not be read — cannot classify "
+                f"the command's pathspec ({resolution.error})",
+                resolution=resolution,
+                path=path,
+                cls="unknown",
+                adoption=adoption,
+            )
+        durability, class_id = _agents_classification(relative)
+        if durability == "ephemeral":
+            return _refuse(
+                "an ephemeral-class file under .agents/ is in the command's "
+                "pathspec",
+                resolution=resolution,
+                path=path,
+                cls=class_id,
+                adoption=adoption,
+            )
 
     # (1) Force-adding an .ephemeral literal — the leak vector itself.
     if (intent.force_add_ephemeral or force_added_ephemeral) and ephemeral_paths:
@@ -907,6 +959,19 @@ def check(
                 cls="ephemeral",
                 adoption=adoption,
             )
+        if relative.split("/", 1)[0] == ".agents":
+            # F1 — the staged `.agents/` path is CLASSIFIED: an
+            # ephemeral-class shape is refused with its class id.
+            durability, class_id = _agents_classification(relative)
+            if durability == "ephemeral":
+                return _refuse(
+                    f"{trigger_note}an ephemeral-class file under .agents/ is "
+                    "in the commit delta",
+                    resolution=resolution,
+                    path=path,
+                    cls=class_id,
+                    adoption=adoption,
+                )
 
     # (9) The manifest fail-closed row — a manifest that cannot be read
     # leaves no vocabulary, so an anchored commit is refused.
