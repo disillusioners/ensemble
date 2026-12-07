@@ -117,6 +117,7 @@ scripts/maintenance/disk_inflight_detector.py
 scripts/maintenance/disk_class_budget.py
 scripts/maintenance/disk_reclaim_eligibility.py
 scripts/maintenance/disk_velocity.py
+scripts/maintenance/disk_class_ephemeral.py
 scripts/maintenance/promote_outcome.py
 scripts/maintenance/run_disk_inflight_detector.sh
 scripts/maintenance/retire_stage_trees.sh

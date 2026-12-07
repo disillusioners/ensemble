@@ -388,14 +388,27 @@ BUDGET_TABLE: List[BudgetEntry] = [
         measured_bytes=None,
         byte_budget=0,
         measured_label="UNMEASURED",
-        guard="reserved — class name held for the .ephemeral/ commission; no budget "
-        "and no janitor rule invented here",
-        needs="owned by the .ephemeral/ commission (5f863964)",
+        guard="never reclaim a live lane's subtree (ownership OWNED_BY_LIVE_LANE / "
+        "marker-PID live / owner-not-tapped => REFUSED); a TRACKED file under "
+        ".ephemeral/ => REFUSED; the D4 protect class stands; any UNKNOWN leg "
+        "=> REFUSED_UNKNOWN (no deletion)",
+        needs="byte budget pending the Emperor's class ruling for the .ephemeral/ "
+        "class — byte_budget stays 0 until then (the sibling's own unruled-class "
+        "precedent, disk_class_budget.py:421-422); owned by the .ephemeral/ "
+        "commission (5f863964)",
         executability=NOT_EXECUTABLE,
-        provenance="Reserved class name for the .ephemeral/ commission (5f863964), "
-        "which is mapping this module's class-registration seam, budget namespace, "
-        "and liveness predicate. No budget and no janitor rule invented here. "
-        "Growth: not applicable (reserved).",
+        provenance="Reserved class name EDITED IN PLACE by the .ephemeral/ "
+        "commission (5f863964): ONE class row, ONE byte budget. The per-subtree "
+        "allocation and the age policy live in "
+        "scripts/maintenance/disk_class_ephemeral.py (equal share derived at "
+        "runtime from byte_budget and the observed agent-subtree count; the "
+        "remainder is class headroom; age = st_btime / max_descendant_mtime, never "
+        "a root mtime; floor 6h, class threshold 24h, scratch keep-3 — all aliases "
+        "of sibling constants). Reclaim unit = the deepest classified leaf; the "
+        "owner's terminal event is the tap; the pump is a bounded safety net; "
+        "--apply refuses while byte_budget == 0 (measure-only until ruled). "
+        "No second budget table is authored here. Growth: not applicable "
+        "(unmeasured).",
     ),
     BudgetEntry(
         class_key="tmp-test-clones",
