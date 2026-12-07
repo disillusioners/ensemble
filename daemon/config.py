@@ -83,6 +83,107 @@ def substitute_env_vars(value: Any) -> Any:
     return value
 
 
+# ── the ephemeral-split kill-switch (Phase 2 T2.6 — design.md §9) ───────────
+#
+# ``ENSEMBLE_EPHEMERAL_REDIRECT`` — read ONCE at boot from the PROCESS env
+# (the bash tool-call ``env`` overlay is NOT a channel; the
+# ``ENSEMBLE_FENCED_TEST_CONTEXT`` ambient-only precedent).  Q1 NO-STRIP
+# (leader ruling, review cycle 2): the RAW value is compared for EXACT
+# equality with the two-character string ``"0"`` — no strip, no trim, no
+# coercion, no prefix match, no truthiness, no numeric parsing.
+#
+#   absent | exactly "1"  ⇒ all arms ON, one INFO startup line
+#   exactly "0"           ⇒ router OFF, reconciler OFF, tripwire
+#                           TRIGGER-ONLY (2b), gate STILL ENFORCING and
+#                           LOUDER; startup ERROR naming
+#                           "redirect=off, operator acknowledgement,
+#                           gate=enforcing"; health field "off"
+#   EVERYTHING ELSE       ⇒ garbage ⇒ all arms ON + startup ERROR naming
+#                           the literal (never silently parsed)
+#
+# No runtime break-glass exists (leader L2): the value is read once per
+# process at startup and no settings surface exposes it.
+
+EPHEMERAL_REDIRECT_ENV_VAR = "ENSEMBLE_EPHEMERAL_REDIRECT"
+EPHEMERAL_REDIRECT_OFF_PHRASE = (
+    "redirect=off, operator acknowledgement, gate=enforcing"
+)
+
+
+class EphemeralRedirectBootState(NamedTuple):
+    """The boot-time kill-switch verdict (captured ONCE per process)."""
+
+    raw: Optional[str]  # the RAW literal (None = absent)
+    enabled: bool  # the router + reconciler arm (True unless exactly "0")
+    garbage: bool  # True for a non-recognized literal (ON + ERROR)
+    health: str  # "off" | "on" — the health-surface field value
+
+
+def classify_ephemeral_redirect_value(raw: Optional[str]) -> EphemeralRedirectBootState:
+    """The NO-STRIP parsing table (exact match, no coercion of any kind)."""
+    if raw is None:
+        return EphemeralRedirectBootState(
+            raw=None, enabled=True, garbage=False, health="on"
+        )
+    if raw == "0":  # EXACT two-character match — " 0" is NOT "0"
+        return EphemeralRedirectBootState(
+            raw=raw, enabled=False, garbage=False, health="off"
+        )
+    if raw == "1":  # EXACT recognized-ON literal
+        return EphemeralRedirectBootState(
+            raw=raw, enabled=True, garbage=False, health="on"
+        )
+    # Garbage: " 0", "0.0", "false", "off", "", "00", "yes", ... ⇒ ON + ERROR
+    return EphemeralRedirectBootState(raw=raw, enabled=True, garbage=True, health="on")
+
+
+def _log_ephemeral_redirect_boot(state: EphemeralRedirectBootState) -> None:
+    """The ONE startup line (INFO when clean; ERROR when off or garbage)."""
+    if state.garbage:
+        logger.error(
+            "ephemeral redirect: UNRECOGNIZED %s=%r — garbage is treated as "
+            "ON (all arms on); fix the value to absent, \"1\" or exactly "
+            "\"0\"",
+            EPHEMERAL_REDIRECT_ENV_VAR, state.raw,
+        )
+    elif not state.enabled:
+        logger.error(
+            "ephemeral redirect: %s=%r — %s",
+            EPHEMERAL_REDIRECT_ENV_VAR, state.raw, EPHEMERAL_REDIRECT_OFF_PHRASE,
+        )
+    else:
+        logger.info(
+            "ephemeral redirect: ON (%s absent or \"1\") — router+reconciler "
+            "armed, leak gate enforcing",
+            EPHEMERAL_REDIRECT_ENV_VAR,
+        )
+
+
+_EPHEMERAL_REDIRECT_BOOT_STATE: Optional[EphemeralRedirectBootState] = None
+
+
+def ephemeral_redirect_boot_state() -> EphemeralRedirectBootState:
+    """Read-once accessor: the first call captures the PROCESS env value
+    (this is the boot read; later env changes do NOT take effect)."""
+    global _EPHEMERAL_REDIRECT_BOOT_STATE
+    if _EPHEMERAL_REDIRECT_BOOT_STATE is None:
+        _EPHEMERAL_REDIRECT_BOOT_STATE = classify_ephemeral_redirect_value(
+            os.environ.get(EPHEMERAL_REDIRECT_ENV_VAR)
+        )
+        _log_ephemeral_redirect_boot(_EPHEMERAL_REDIRECT_BOOT_STATE)
+    return _EPHEMERAL_REDIRECT_BOOT_STATE
+
+
+def ephemeral_redirect_enabled() -> bool:
+    """The router/reconciler arm: True unless the boot value was exactly "0"."""
+    return ephemeral_redirect_boot_state().enabled
+
+
+def ephemeral_redirect_health() -> str:
+    """The health-surface field: ``ephemeral_redirect`` ∈ {"on", "off"}."""
+    return ephemeral_redirect_boot_state().health
+
+
 def _parse_csv_or_json_list(value: Any) -> Any:
     """Parse a comma-separated string or JSON-array string into a list[str].
 

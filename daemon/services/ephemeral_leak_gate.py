@@ -529,7 +529,7 @@ def _refuse(
     adoption: str | None = None,
 ) -> str:
     mirror = mirror_for(path) if path else None
-    return refusal_text(
+    text = refusal_text(
         reason,
         path=path,
         cls=cls,
@@ -538,6 +538,43 @@ def _refuse(
         fix=fix if fix is not None else (_fix_for(path, mirror) if path else None),
         adoption=adoption,
     )
+    # Phase 2 T2.6 — the kill-switch's GATE arm: the gate is ENFORCING for
+    # EVERY switch value (never report-only), and at redirect=off each
+    # violation is LOUDER: the per-violation refusal PLUS a WARNING log
+    # PLUS a bounded journal row.  The manual fix line at redirect=off is
+    # mkdir+mv (the router is off — nothing auto-relocates).
+    try:
+        from daemon.config import ephemeral_redirect_boot_state
+
+        state = ephemeral_redirect_boot_state()
+        if not state.enabled:
+            logger.warning(
+                "ephemeral gate refusal at redirect=off: %s", text
+            )
+            if len(_OFF_REFUSAL_JOURNAL) >= _OFF_REFUSAL_JOURNAL_MAX:
+                _OFF_REFUSAL_JOURNAL.pop(0)
+            _OFF_REFUSAL_JOURNAL.append(
+                {
+                    "reason": reason,
+                    "path": path,
+                    "class": cls,
+                    "token": resolution.token,
+                    "redirect_off": True,
+                }
+            )
+    except Exception:  # the gate arm must never break the refusal itself
+        pass
+    return text
+
+
+#: Bounded journal of refusals emitted while redirect=off (T2.6 gate arm).
+_OFF_REFUSAL_JOURNAL: list = []
+_OFF_REFUSAL_JOURNAL_MAX = 200
+
+
+def off_refusal_journal() -> list:
+    """The journal rows recorded while the redirect was off (T2.6)."""
+    return list(_OFF_REFUSAL_JOURNAL)
 
 
 # ── the guard ───────────────────────────────────────────────────────────────
