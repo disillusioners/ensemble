@@ -1180,6 +1180,9 @@ def _bounded_walk(
     saw_depth_cap = False
     eph_files = 0
     eph_bytes = 0
+    # I3: the mirror's share hit its budget — the mirror subtree is PRUNED
+    # and the walk CONTINUES (the committed tree must never be starved).
+    mirror_pruned = False
 
     for dirpath, dirs, fnames in os.walk(
         str(search_path), topdown=True, followlinks=False,
@@ -1254,11 +1257,15 @@ def _bounded_walk(
                     eph_files >= globals()["WALK_EPHEMERAL_MAX_FILES"]
                     or eph_bytes >= globals()["WALK_EPHEMERAL_MAX_BYTES"]
                 ):
-                    return WalkReport(
-                        files=files,
-                        stopped_reason="ephemeral_budget",
-                        deadline_monotonic=deadline,
-                    )
+                    # I3: PRUNE the remaining `.ephemeral` subtree and CONTINUE.
+                    # The old shape RETURNED here, so the mirror's share
+                    # starved the COMMITTED tree of the whole walk (measured:
+                    # with the cap at 5, nine committed directories — every
+                    # one sorting AFTER `.ephemeral` — were never visited).
+                    # The mirror's share is capped; the walk goes on.
+                    mirror_pruned = True
+                    dirs[:] = [d for d in dirs if d != ephemeral_dir]
+                    break
             # Stop-the-walk on count cap (don't keep walking to discard later).
             if len(files) >= max_file_count:
                 return WalkReport(
@@ -1273,6 +1280,10 @@ def _bounded_walk(
         stopped_reason = "timeout"
     elif saw_depth_cap:
         stopped_reason = "depth"
+    elif mirror_pruned:
+        # the MIRROR's share hit its budget — the committed tree was still
+        # walked (the reason is recorded, not a walk-stop)
+        stopped_reason = "ephemeral_budget"
 
     return WalkReport(
         files=files,

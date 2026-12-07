@@ -131,6 +131,29 @@ class TestMirrorSubBudget:
             "the committed tree's share must survive the mirror's bulk"
         )
 
+    def test_a_committed_dir_sorting_after_the_mirror_is_still_visited(self, tmp_path, monkeypatch):
+        """I3: on the mirror-budget trip the walk PRUNES the mirror and
+        CONTINUES — a committed directory that sorts AFTER `.ephemeral`
+        must still be visited (the old shape returned, so the mirror starved
+        the committed tree of the whole walk)."""
+        root = _agents_with_sibling(tmp_path)
+        mirror = root / ".ephemeral"
+        for i in range(12):
+            (mirror / f"m{i}.txt").write_text("x")
+        # a committed directory that sorts AFTER `.ephemeral`
+        late = root / "zzz-late"
+        late.mkdir()
+        (late / "late.txt").write_text("late_token\n")
+
+        monkeypatch.setattr(fs, "WALK_EPHEMERAL_MAX_FILES", 3, raising=False)
+        out = fs.grep_files.invoke({
+            "pattern": "late_token", "path": str(root), "workdir": str(root),
+        })
+        assert "late.txt" in out, (
+            "I3 RED signature: the committed tree was starved by the mirror "
+            "budget — the walk must PRUNE the mirror and CONTINUE"
+        )
+
     def test_mirror_budget_counts_bytes(self, tmp_path, monkeypatch):
         root = _agents_with_sibling(tmp_path)
         mirror = root / ".ephemeral"
