@@ -57,8 +57,11 @@ COMMIT_INTENT_VERBS = frozenset({
 PLUMBING_VERBS = frozenset({"fast-import", "commit-tree"})
 
 #: Verbs that mutate the INDEX (the settled-index rule's family).
+#: ``update-index`` and ``read-tree`` are here for the SAME reason as
+#: ``add``: they stage paths, and a staged `.ephemeral/` path is a leak
+#: even when no commit verb is in the same command (tester F2).
 INDEX_MUTATING_VERBS = frozenset({
-    "add", "rm", "mv", "update-index", "reset",
+    "add", "rm", "mv", "update-index", "reset", "read-tree",
 })
 
 #: Verbs whose incoming range is classified (``git diff --name-status``).
@@ -673,6 +676,12 @@ def _analyze_subcommand(subcommand: str, args: list[str]) -> GitCall:
                         message_from_stdin = True
                     i += 2
                     continue
+            if word.startswith("--prefix="):
+                # `git read-tree --prefix=<dir>` — the prefix IS a path (F2)
+                if subcommand == "read-tree":
+                    paths.append(word.split("=", 1)[1])
+                i += 1
+                continue
             if word in _VALUE_FLAGS and i + 1 < n:
                 i += 2
                 continue
@@ -683,6 +692,12 @@ def _analyze_subcommand(subcommand: str, args: list[str]) -> GitCall:
             paths.append(word)
         elif subcommand in ("add", "rm", "mv"):
             paths.append(word)
+        elif subcommand == "update-index" and "--add" in flags:
+            # `git update-index --add <path>` stages the path (F2)
+            paths.append(word)
+        elif subcommand == "read-tree":
+            # `git read-tree --prefix=<dir>` writes the tree under <dir>
+            pass
         elif operand is None and subcommand in MERGE_RANGE_VERBS:
             operand = word
         i += 1

@@ -305,6 +305,65 @@ def _resolve_pathspec(path: str, base: str | None, root: str | None) -> str:
     return _path_relative_to_root(text, root)
 
 
+def _read_pathspec_file(path: str) -> list[str]:
+    """The pathspecs in a ``--pathspec-from-file`` file (one per line).
+
+    ``git add --pathspec-from-file=<f>`` stages whatever the FILE names —
+    the pathspec never appears in the command line, so the lexical view
+    cannot see it (tester F2).  The file is read HERE (the guard stays
+    PURE — no I/O in the detector); an unreadable file yields NO paths and
+    the leg fails closed by the manifest row.
+    """
+    out: list[str] = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                stripped = line.strip()
+                if stripped and not stripped.startswith("#"):
+                    out.append(stripped)
+    except OSError:
+        return []
+    return out
+
+
+def _patch_paths(path: str) -> list[str]:
+    """The paths a patch file touches (``+++ b/<path>`` lines).
+
+    ``git apply --index <patch>`` stages the patch's paths — the pathspec is
+    in the FILE, not in the command line (tester F2).
+    """
+    out: list[str] = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("+++ "):
+                    target = line[4:].strip().split("\t")[0]
+                    if target.startswith("b/"):
+                        target = target[2:]
+                    if target and target != "/dev/null":
+                        out.append(target)
+    except OSError:
+        return []
+    return out
+
+
+def _staging_paths(call, root: str | None) -> list[str]:
+    """The paths a call REALLY stages (the command line + the files it names)."""
+    paths = list(call.paths)
+    args = list(call.args)
+    for i, arg in enumerate(args):
+        if arg.startswith("--pathspec-from-file="):
+            paths.extend(_read_pathspec_file(arg.split("=", 1)[1]))
+        elif arg == "--pathspec-from-file" and i + 1 < len(args):
+            paths.extend(_read_pathspec_file(args[i + 1]))
+    if call.subcommand == "apply" and (call.flags & {"--index", "--cached"}):
+        for arg in args:
+            if arg.startswith("-"):
+                continue
+            paths.extend(_patch_paths(arg))
+    return paths
+
+
 def _path_relative_to_root(path: str, root: str | None) -> str:
     """The path RELATIVE to the repository root (C2).
 
@@ -800,7 +859,7 @@ def check(
     root_agents: list[str] = []
     force_added_ephemeral = False
     for call in intent.calls:
-        for path in call.paths:
+        for path in _staging_paths(call, ctx.root):
             rel = _resolve_pathspec(path, call.cwd, ctx.root)
             first = rel.split("/", 1)[0] if rel else ""
             if first == ".ephemeral":

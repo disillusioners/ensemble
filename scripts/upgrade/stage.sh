@@ -206,6 +206,23 @@ if [ "$GIT_DESCRIBE" != "$VERSION" ]; then
     exit 78
 fi
 
+# ── Standing L2 AT STAGE: no `.ephemeral/` path may be TRACKED ───────────────
+# The `.ephemeral/` mirror is IGNORED by construction (the anchored
+# `/.ephemeral/` rule) — but an ignore rule NEITHER untracks nor prevents a
+# later force-add (the `test-results/` trap: 40 tracked files despite
+# `.gitignore:68`).  The mirror is regenerable evidence, not release
+# payload: a TRACKED `.ephemeral/` path must never ship, so the stage
+# REFUSES (exit 78 — the stage-time half of the standing L2 leg; the pytest
+# half, `git ls-files -- .ephemeral` empty, runs on EVERY gate run).
+# The check runs BEFORE the build: a tracked mirror is a repository defect,
+# not a build artifact, and refusing early keeps the refusal cheap.
+_TRACKED_EPHEMERAL="$(git -C "$REPO_ROOT" ls-files -- .ephemeral 2>/dev/null | head -n 5)"
+if [ -n "$_TRACKED_EPHEMERAL" ]; then
+    _warn "tracked .ephemeral/ path(s) present — refusing to stage (the mirror is ignored, never tracked; remove with: git rm --cached <path>)"
+    printf '%s\n' "$_TRACKED_EPHEMERAL" >&2
+    exit 78
+fi
+
 # ── Stage freshness guard — L1: tip-identity (cn 0472b31f; 2026-10-04) ──────
 # Computed ONCE here, after the VERSION discipline, so both the tip-identity
 # check and the per-artifact provenance check see the same HEAD. The tip
