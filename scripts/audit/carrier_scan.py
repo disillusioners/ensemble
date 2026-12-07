@@ -248,7 +248,8 @@ SURFACES: tuple[Surface, ...] = (
     Surface("skills.description", "skills", "description", "id", analogous=True),
     Surface("skill_bank.content", "skill_bank", "content", "id", analogous=True),
     Surface("skill_bank.description", "skill_bank", "description", "id", analogous=True),
-    Surface("skill_lineage.content_diff", "skill_lineage", "content_diff", "id", analogous=True),
+    Surface("skill_lineage.content_diff", "skill_lineage", "content_diff", "skill_id",
+            ("parent_skill_id",), analogous=True, note="no id column; composite natural key"),
     Surface("project_history.details", "project_history", "details", "id", analogous=True),
     Surface("project_future.summary", "project_future", "summary", "id", analogous=True),
     Surface("project_future.details", "project_future", "details", "id", analogous=True),
@@ -534,7 +535,9 @@ def _scan_surface(conn, surface: Surface, schema: set[tuple[str, str]]) -> dict[
     query, params = _build_hit_sql(surface)
     hits: list[dict[str, Any]] = []
     try:
-        with conn.cursor(name="carrier_scan_hits", itersize=200) as cur:
+        with conn.cursor(name="carrier_scan_hits") as cur:
+            # psycopg3 sets fetch batching via the attribute, not a kwarg.
+            cur.itersize = 200
             cur.execute(query, params)
             n_ctx = len(surface.context)
             for row in cur:
