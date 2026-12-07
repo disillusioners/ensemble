@@ -63,7 +63,10 @@ from ._schema_registry import tool
 from ._tool_registry import register_tool_category
 from ._truncate import truncate_dict_result
 from daemon import constants
-from daemon.constants import INJECTION_ELIGIBLE_STATUSES
+from daemon.constants import (
+    INJECTION_ELIGIBLE_STATUSES,
+    MEASUREMENT_SOURCE_RECOVERED_AT_READ,
+)
 from daemon.models.common import ErrorCodes
 from daemon.repositories.instance.models import InstanceStatus
 from daemon.repositories.job_queue.watcher_models import ALL_TERMINAL_STATES
@@ -2633,8 +2636,25 @@ def create_job_tools(
         # producer-side threading covers the notifier hot path;
         # this enrichment is the second-chance catch for callers
         # who reached the watch tools with an un-enriched record.
+        # F10 receipt-semantics: a reconciler-settled task carries an
+        # EMPTY summary (never the reconciler's bookkeeping JSON) and
+        # the reconciliation block on the record. The resolver yields
+        # ``""`` (not ``None``) for that shape so the notifier's
+        # job-kind terminal branch can still fetch the authoritative
+        # last-assistant-message — hence the second clause here: a
+        # reconciliation-bearing record with an EMPTY summary ALSO
+        # needs the measurement recovered. Scoped to records that carry
+        # a reconciliation block, so a NORMAL record's summary
+        # semantics (including a genuinely empty one) are unchanged.
+        _recon_block = getattr(record, "reconciliation", None)
         needs_result = (
-            getattr(record, "result_summary", None) is None
+            (
+                getattr(record, "result_summary", None) is None
+                or (
+                    getattr(record, "result_summary", None) == ""
+                    and _recon_block is not None
+                )
+            )
             and getattr(record, "status", None) in {"completed", "settled"}
         )
         needs_error = (
@@ -2659,7 +2679,33 @@ def create_job_tools(
             return record
         if needs_result and fetched:
             record.result_summary = fetched
-        elif needs_result and record.status in {"completed", "settled"}:
+            # F10 receipt-semantics: keep the assembled receipt
+            # self-consistent — if enrichment recovered the
+            # measurement, the block must report recovered.
+            _recon = getattr(record, "reconciliation", None)
+            if isinstance(_recon, dict):
+                _recon["measurement_recovered"] = True
+                _recon["measurement"] = fetched
+                # W-3: WHERE the measurement came from — the read-time
+                # enrichment seam recovered it (as opposed to a
+                # pre-existing ``content`` that the reconciler
+                # PRESERVED, or no measurement at all).
+                _recon["measurement_source"] = (
+                    MEASUREMENT_SOURCE_RECOVERED_AT_READ
+                )
+        elif (
+            needs_result
+            and _recon_block is None
+            and record.status in {"completed", "settled"}
+        ):
+            # NORMAL records only. A RECONCILED receipt (the block is
+            # present) must NOT receive the generic placeholder: its
+            # summary stays EMPTY (``""``) with
+            # ``measurement_recovered`` False — consistent with the
+            # notifier seam (which renders NO ``Result:`` line when the
+            # authoritative fetch yields nothing) and with RR1's "or be
+            # empty". The placeholder would read as a lane-authored
+            # measurement the reconciler never had.
             # Match the observer's fallback so the ``Result:`` block
             # always renders a non-empty body for terminal jobs whose
             # instance produced no captureable assistant message.

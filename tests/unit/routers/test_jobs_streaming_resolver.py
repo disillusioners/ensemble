@@ -514,6 +514,14 @@ class TestStreamJobEventsResolverOn:
             # swaps to the distinct unverified string when
             # escalated). Older clients ignore the extra key.
             "completion_gate_escalated",
+            # F10 drift-reconciler receipt block (additive). The
+            # TERMINAL ``completed`` event MUST carry the block: it
+            # is the event a consumer reads to learn the row
+            # settled, so dropping the discriminator there would
+            # lose it exactly when it matters. ``None`` for a
+            # naturally-completed job. Older clients ignore the extra
+            # key (same additive contract as the keys above).
+            "reconciliation",
         }
         assert completed["job_id"] == jid
         assert completed["status"] == "completed"
