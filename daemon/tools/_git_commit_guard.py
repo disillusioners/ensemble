@@ -703,7 +703,13 @@ def _analyze_subcommand(subcommand: str, args: list[str]) -> GitCall:
         i += 1
 
     index_mutating = False
-    if subcommand in INDEX_MUTATING_VERBS:
+    if subcommand == "add" and (flags & {"--dry-run", "-n"}):
+        # F8/over-refusal ruling: `git add --dry-run .ephemeral/x` stages
+        # NOTHING — it is INERT, so it must not be refused (and it must
+        # not contribute its paths as staged paths).
+        index_mutating = False
+        paths = []
+    elif subcommand in INDEX_MUTATING_VERBS:
         index_mutating = True
     elif subcommand == "restore":
         index_mutating = "--staged" in flags

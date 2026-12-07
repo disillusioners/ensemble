@@ -239,3 +239,75 @@ class TestF5CwdAwareTripwire:
         cwd = tmp_path / "docs"
         cwd.mkdir(parents=True)
         assert tripwire("echo new note > note.md", workdir=str(cwd)) is False
+
+
+# ---------------------------------------------------------------------------
+# The over-refusal rulings (F8)
+# ---------------------------------------------------------------------------
+class TestOverRefusalRulings:
+    def test_git_add_dry_run_is_allowed(self, tmp_path):
+        """`git add --dry-run .ephemeral/x` stages NOTHING — it is inert and
+        must NOT be refused."""
+        from daemon.services import ephemeral_leak_gate as elg
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
+               "GIT_CONFIG_SYSTEM": "/dev/null", "HOME": str(tmp_path)}
+        subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
+                       capture_output=True, check=True, env=env)
+        (repo / ".agents").mkdir()
+        (repo / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
+        refusal = elg.check("git add --dry-run .ephemeral/x", cwd=str(repo))
+        assert refusal is None, f"an INERT dry-run add was refused: {refusal}"
+
+    def test_git_mv_into_the_mirror_stays_refused_with_the_two_step_fix(self, tmp_path):
+        """`git mv .agents/foo .ephemeral/foo` stays REFUSED (the ruling), and
+        the fix line names BOTH steps (unstage + move)."""
+        from daemon.services import ephemeral_leak_gate as elg
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
+               "GIT_CONFIG_SYSTEM": "/dev/null", "HOME": str(tmp_path)}
+        subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
+                       capture_output=True, check=True, env=env)
+        (repo / ".agents").mkdir()
+        (repo / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
+        refusal = elg.check("git mv .agents/foo.md .ephemeral/foo.md", cwd=str(repo))
+        assert refusal is not None, "the git mv shape was allowed"
+        assert "git rm --cached" in refusal, (
+            "the fix line must name the unstep step"
+        )
+        assert "mv" in refusal, "the fix line must name the move step"
+
+
+# ---------------------------------------------------------------------------
+# F9 — the root anchor self-materialises (documented + pinned)
+# ---------------------------------------------------------------------------
+class TestF9RootAnchorSelfMaterialises:
+    def test_write_one_is_inert_and_write_two_redirects(self, tmp_path):
+        """F9 (accepted, pinned): a checkout carrying ONLY the ignore line
+        flips to ADOPTING after its FIRST `.agents/` write (the write creates
+        the anchor) — so write #1 is inert and write #2 redirects."""
+        from daemon.tools.filesystem import write_file
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
+               "GIT_CONFIG_SYSTEM": "/dev/null", "HOME": str(tmp_path)}
+        subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
+                       capture_output=True, check=True, env=env)
+        (repo / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
+        # NO .agents/ anchor yet ⇒ NOT adopting
+        assert not (repo / ".agents").exists()
+        target = repo / ".agents" / "tester" / "RESULTS" / "raw" / "a.txt"
+        first = write_file.invoke(
+            {"path": str(target), "content": "one\n", "workdir": str(repo)}
+        )
+        # write #1 created the anchor (that IS the self-materialisation)
+        assert (repo / ".agents").is_dir()
+        mirror = repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "a.txt"
+        second = write_file.invoke(
+            {"path": str(target), "content": "two\n", "workdir": str(repo)}
+        )
+        # write #2 is redirected into the mirror
+        assert mirror.is_file(), "the second write was not redirected"
+        assert "[ephemeral]" in str(second) or mirror.is_file()

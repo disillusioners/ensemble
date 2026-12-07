@@ -71,6 +71,17 @@ BASE_SHA = "8894f86a853c5fcba2173ab29405f02c71c1f3ef"
 # and `daemon/services/orphan_watcher_sweep.py` (ONE newly declared row, added
 # by this lane with its sanctioning comment below).
 EXPECTED_DAEMON_PATHS: frozenset[str] = frozenset({
+    # --- EPHEMERAL-SPLIT LANE (2026-12-07) — the lane's OWN new daemon/ ------
+    # paths, registered the allowlist's proper way (an ownership-map row per
+    # path, with the owning lane named).  F3b: the lane's daemon/ footprint
+    # was 13 paths of OFFENDERS because these seven NEW files had no rows.
+    "daemon/services/credential_literal_scan.py",  # ephemeral-split T4.1 module move (the credential classifier, one truth)
+    "daemon/services/ephemeral_bash.py",  # ephemeral-split T2.5 bash write side (tripwire + reconciler)
+    "daemon/services/ephemeral_default_manifest.py",  # ephemeral-split T2.5 the daemon-side default manifest layer
+    "daemon/services/ephemeral_leak_gate.py",  # ephemeral-split T1.4 the commit-intent guard (the only daemon-side prevention layer)
+    "daemon/services/ephemeral_manifest.py",  # ephemeral-split T2.5 the two-layer manifest + overlay
+    "daemon/services/ephemeral_router.py",  # ephemeral-split T2.2 the write-path router
+    "daemon/tools/_git_commit_guard.py",  # ephemeral-split T1.4 the pure intent detector (the guard's lexical core)
     # --- P1: migrations (phase1 §0.3, two migration rows) -----------------
     "daemon/migrations/versions/20261121_120000_create_engine_jobs.sql",
     "daemon/migrations/versions/20261121_120001_create_engine_runs.sql",

@@ -713,7 +713,11 @@ def _fix_for(path: str, mirror: str) -> str:
             f"unstage it from the index only (git rm --cached -- {path}); "
             "the file stays in the .ephemeral/ mirror"
         )
-    return f"mkdir -p {mirror} && mv {path} {mirror}"
+    # The fix line names BOTH steps: the index entry must go AND the file
+    # must move (a plain `mv` leaves the path tracked in the index).
+    return (
+        f"git rm --cached -- {path} && mkdir -p {mirror} && mv {path} {mirror}"
+    )
 
 
 def refusal_text(
