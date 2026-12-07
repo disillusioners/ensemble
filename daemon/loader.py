@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -1214,7 +1215,14 @@ def _iter_count_chunks(text: str, chunk_size: int):
 # Rate-limit for the estimate-path special-token WARNING: at most one line
 # per distinct token fingerprint per interval, so a message that persists in
 # checkpoint history (re-estimated every turn) cannot spam the log.
+#
+# The loader warning is PROCESS-GLOBAL BY FINGERPRINT BY DESIGN: ``estimate_tokens``
+# receives only ``text`` (no instance id) and is intentionally context-free.
+# Per-instance diagnosability lives at the three ``_truncate_error`` sites and
+# ``graph.py``, which DO carry instance context. ``_special_token_warn_lock``
+# guards the check-then-set below (TOCTOU: two threads could otherwise log twice).
 _SPECIAL_TOKEN_WARN_INTERVAL_S = 60.0
+_special_token_warn_lock = threading.Lock()
 _special_token_warn_last: dict[str, float] = {}
 
 
@@ -1233,15 +1241,19 @@ def _maybe_warn_special_tokens(text: str) -> None:
     import time as _time
 
     now = _time.monotonic()
-    for _tok, fingerprint in hits:
-        last = _special_token_warn_last.get(fingerprint)
-        if last is None or (now - last) >= _SPECIAL_TOKEN_WARN_INTERVAL_S:
-            _special_token_warn_last[fingerprint] = now
-            logger.warning(
-                "loader.estimate_tokens: payload contains a cl100k special "
-                "token %s; counted as ordinary text (non-raising)",
-                fingerprint,
-            )
+    due: list[str] = []
+    with _special_token_warn_lock:
+        for _tok, fingerprint in hits:
+            last = _special_token_warn_last.get(fingerprint)
+            if last is None or (now - last) >= _SPECIAL_TOKEN_WARN_INTERVAL_S:
+                _special_token_warn_last[fingerprint] = now
+                due.append(fingerprint)
+    for fingerprint in due:
+        logger.warning(
+            "loader.estimate_tokens: payload contains a cl100k special "
+            "token %s; counted as ordinary text (non-raising)",
+            fingerprint,
+        )
 
 
 def estimate_tokens(text: str) -> int:
@@ -1273,7 +1285,12 @@ def estimate_tokens(text: str) -> int:
     token is never logged).
 
     Env knobs (read at call time):
-      * ENSEMBLE_TOKEN_COUNT_EXACT=1    kill-switch — exact path everywhere.
+      * ENSEMBLE_TOKEN_COUNT_EXACT=1    kill-switch — restores the exact
+                                        (non-chunked) PATH everywhere. It
+                                        does NOT restore the old raising
+                                        behavior: the estimate is
+                                        non-raising by design (special
+                                        tokens counted as ordinary).
       * ENSEMBLE_TOKEN_COUNT_THRESHOLD  chunking threshold (default 16384).
       * ENSEMBLE_TOKEN_COUNT_CHUNK      chunk size (default 4096).
 
