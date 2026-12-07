@@ -2659,9 +2659,16 @@ def create_proc_tools(current_instance_id: str = "") -> list:
 
         # ephemeral-split Phase 1 T1.4: commit-intent guard (proc seam, fail-closed).
         try:
-            from daemon.tools import _git_commit_guard as _gcg
-            _proc_guard_refusal = _gcg.check(command, workdir=workdir)
+            from daemon.services import ephemeral_leak_gate as _elg
+            _proc_guard_refusal = _elg.check(command, workdir=workdir)
         except Exception as _ge:
+            logger.error(
+                "proc_run: ephemeral commit-intent guard UNAVAILABLE "
+                "(%s: %s) — this spawn is NOT commit-checked. FAIL-CLOSED "
+                "by policy.",
+                type(_ge).__name__,
+                _ge,
+            )
             _proc_guard_refusal = "REFUSED: guard unavailable (fail-closed)"
         if _proc_guard_refusal is not None:
             return _proc_guard_refusal

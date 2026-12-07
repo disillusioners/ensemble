@@ -1400,13 +1400,25 @@ async def bash(
             "scratch-named targets are allowed without the marker."
         )
     # ephemeral-split Phase 1 T1.4: commit-intent guard (bash seam).
+    # FAIL-CLOSED: a broken guard import must never silently disable the
+    # leak preventer (N9's fail-open must not be inherited).
     try:
-        from daemon.tools import _git_commit_guard as _gcg
-        _guard_refusal = _gcg.check(
+        from daemon.services import ephemeral_leak_gate as _elg
+        _guard_refusal = _elg.check(
             command, cwd=workdir, env=env, input=input, workdir=workdir,
         )
-    except Exception:
-        _guard_refusal = None
+    except Exception as _guard_exc:
+        logger.error(
+            "bash: ephemeral commit-intent guard UNAVAILABLE (%s: %s) — "
+            "this command is NOT commit-checked. FAIL-CLOSED by policy.",
+            type(_guard_exc).__name__,
+            _guard_exc,
+        )
+        _guard_refusal = (
+            "REFUSED: the ephemeral commit-intent guard is unavailable "
+            f"({type(_guard_exc).__name__}) — failing closed; re-run once the "
+            "daemon's guard module is importable."
+        )
     if _guard_refusal is not None:
         return _guard_refusal
     try:

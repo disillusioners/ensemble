@@ -255,10 +255,12 @@ def create_service_tools(
         if service_manager is None:
             return {"name": name, **_manager_unavailable_marker()}
         # ephemeral-split Phase 1 T1.4: commit-intent guard (service seam).
+        # The service's own cwd is passed so the guard verifies the
+        # repository the service would run in — not the daemon's cwd.
         try:
-            from daemon.tools import _git_commit_guard as _gcg
-            _svc_refusal = _gcg.check(command)
-        except Exception:
+            from daemon.services import ephemeral_leak_gate as _elg
+            _svc_refusal = _elg.check(command, cwd=cwd, workdir=cwd)
+        except Exception as _ge:
             _svc_refusal = "REFUSED: guard unavailable (fail-closed)"
         if _svc_refusal is not None:
             return {"status": "refused", "message": _svc_refusal}
