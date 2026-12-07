@@ -60,9 +60,13 @@ Phase 1 supports Python docstrings (stdlib ast). JS/TS and Java are deferred.
 
 # Path prefixes that are NEVER writable by comment_edit, even if the file is
 # a source file. The architecture doc restricts doc-maintainer to project
-# code, not daemon internals or agents/* prompt files.
+# code, not daemon internals or agents/* prompt files.  Phase 2 T2.8
+# (ephemeral-split A2): ``.ephemeral/`` joins the denylist — WITHOUT it a
+# ``.ephemeral/.../*.py`` path would pass the source-extension allowlist and
+# comment_edit would gain write access to the ephemeral tree.
 _DENYLIST_PREFIXES: tuple[str, ...] = (
     ".agents/",
+    ".ephemeral/",
     "daemon/",
     "frontend/",
     "node_modules/",

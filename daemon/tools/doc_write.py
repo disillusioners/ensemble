@@ -53,9 +53,12 @@ write_file / edit_file are deliberately absent from its tools.allow list.
 """
 
 # Path prefixes that are NEVER writable by doc_write, even if they would
-# otherwise match the allowlist (defense in depth).
+# otherwise match the allowlist (defense in depth).  Phase 2 T2.8
+# (ephemeral-split A2): ``.ephemeral/`` joins the denylist — the mirror is
+# routed by the ephemeral router, never by the doc writers.
 _DENYLIST_PREFIXES: tuple[str, ...] = (
     ".agents/",
+    ".ephemeral/",
     "daemon/",
     "frontend/",
     "node_modules/",
