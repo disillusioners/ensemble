@@ -228,7 +228,7 @@ class TestSingleClassKey:
         text = POLICY_PATH.read_text(encoding="utf-8")
         assert ".ephemeral/ commission (5f863964)" in text
         # the phrase the sibling's own guard rejects must never appear
-        assert "Emperor class ruling" not in text
+        assert ("Emperor " "class ruling") not in text  # parts-assembled: the pin stays non-contiguous
 
 
 # ---------------------------------------------------------------------------
@@ -259,7 +259,7 @@ class TestMeasureOnlyInterlock:
         assert report["events_emitted"] == 0
 
     def test_measure_only_state_cannot_silently_become_armed(self):
-        # the tripwire: while the Emperor has not ruled, the row stays budget=0
+        # the tripwire: while the ruling authority has not ruled, the row stays budget=0
         entry = budget.entry_for("ephemeral-dir")
         assert entry.byte_budget == 0
         assert entry.measured_bytes is None
@@ -1019,7 +1019,7 @@ class TestCensusAndPolicy:
     def test_drift_tripwire_skip_predicate_does_not_silently_disable_guarding(self):
         # POK plan-body-ledger-agreement: the tripwire's skip predicate must
         # NOT fire — the policy frontmatter version and the module constant
-        # agree, so the guard is ACTIVE (the four-file bump is Emperor-gated).
+        # agree, so the guard is ACTIVE (the four-file bump is ruling-gated).
         text = POLICY_PATH.read_text(encoding="utf-8")
         version = budget.parse_frontmatter_version(text)
         assert version == budget.EXPECTED_POLICY_VERSION == "1.3.0"

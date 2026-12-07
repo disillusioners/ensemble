@@ -392,7 +392,7 @@ BUDGET_TABLE: List[BudgetEntry] = [
         "marker-PID live / owner-not-tapped => REFUSED); a TRACKED file under "
         ".ephemeral/ => REFUSED; the D4 protect class stands; any UNKNOWN leg "
         "=> REFUSED_UNKNOWN (no deletion)",
-        needs="byte budget pending the Emperor's class ruling for the .ephemeral/ "
+        needs="byte budget pending the ruling authority's class decision for the .ephemeral/ "
         "class — byte_budget stays 0 until then (the sibling's own unruled-class "
         "precedent, disk_class_budget.py:421-422); owned by the .ephemeral/ "
         "commission (5f863964)",

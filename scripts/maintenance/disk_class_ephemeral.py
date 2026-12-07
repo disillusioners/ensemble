@@ -4,7 +4,7 @@
 WHY THIS MODULE EXISTS: the ephemeral-split commission routed regenerable
 agent artifacts into a per-repository ``.ephemeral/`` tree.  Growth is
 UNBOUNDED while the class is unruled, so the tree needs a janitor — but the
-Emperor owns the byte budget, and until that ruling lands the class ships
+the ruling authority owns the byte budget, and until that ruling lands the class ships
 MEASURE-ONLY: ``--apply`` REFUSES (rc=2) while ``byte_budget == 0``.
 
 WHAT IT IS: a PEER of the sibling disk machinery
@@ -984,7 +984,7 @@ def run_pass(
 
     # ── APPLY gates, in order ───────────────────────────────────────────────
     if byte_budget == 0:
-        # v1 MEASURE-ONLY interlock — the Emperor owns the number.
+        # v1 MEASURE-ONLY interlock — the ruling authority owns the number.
         report["refusal"] = "byte-budget-zero:measure-only-until-the-class-ruling"
         return (EXIT_USAGE_REFUSED, report)
     if not gate.complete:
