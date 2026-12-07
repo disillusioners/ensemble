@@ -78,6 +78,12 @@ class _ResolvedWork:
     # ``getattr`` on partial rows / test doubles — same fail-soft
     # contract as the other WorkRecord readers.
     completion_gate_escalated: bool | None = None
+    # F10 drift-reconciler receipt block (additive). Threaded through
+    # BOTH serializers (``to_payload`` AND ``to_completed_payload``)
+    # — the TERMINAL ``completed`` event is where a consumer learns
+    # the row settled, so dropping the block there would lose the
+    # structured discriminator exactly when it matters.
+    reconciliation: dict[str, Any] | None = None
 
     # M1 (mission-class, 2026-09-02) — three additive mission
     # projection fields mirroring ``WorkRecord``. Always-on since WS3
@@ -159,6 +165,7 @@ class _ResolvedWork:
             completion_gate_escalated=bool(
                 getattr(record, "completion_gate_escalated", False)
             ),
+            reconciliation=getattr(record, "reconciliation", None),
         )
 
     def to_payload(self, *, work_id: str) -> dict[str, Any]:
@@ -210,6 +217,7 @@ class _ResolvedWork:
         payload["completion_gate_escalated"] = (
             self.completion_gate_escalated
         )
+        payload["reconciliation"] = self.reconciliation
         return payload
 
     def to_completed_payload(self, *, work_id: str) -> dict[str, Any]:
@@ -269,6 +277,14 @@ class _ResolvedWork:
         payload["completion_gate_escalated"] = (
             self.completion_gate_escalated
         )
+        # F10 — the reconciliation block MUST ride the TERMINAL
+        # completed event too. ``to_payload`` (the connected /
+        # status_update serializer) carries it, but the completed
+        # serializer builds a FRESH dict — without this the block is
+        # DROPPED on the terminal event, i.e. exactly when a consumer
+        # needs the structured discriminator. Additive on BOTH
+        # serializers (house convention — cf. the Fix-C surface pin).
+        payload["reconciliation"] = self.reconciliation
         return payload
 
 

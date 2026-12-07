@@ -16,6 +16,7 @@ from .endpoints import (
     DELETE_ENTITY,
     DELETE_RELATION,
     GET_ENTITY,
+    ENTITY_EXISTS,
     GET_GRAPH,
     INSERT_TEXT,
     INSERT_TEXTS,
@@ -521,6 +522,26 @@ class AsyncLightRAGClient:
         """
         params = {"name": entity_name}
         return await self._request("GET", GET_ENTITY, params=params, workspace=workspace)
+
+    async def entity_exists(
+        self,
+        entity_name: str,
+        workspace: str | None = None,
+    ) -> dict[str, Any]:
+        """Check whether an entity exists in the knowledge graph.
+
+        Uses the fork's ``/graph/entity/exists`` route (the only existence
+        probe available; there is no ``GET /graph/entity`` detail route).
+
+        Args:
+            entity_name: Name of the entity to check.
+            workspace: Optional workspace override.
+
+        Returns:
+            API response as dictionary, expected to contain an ``exists`` key.
+        """
+        params = {"name": entity_name}
+        return await self._request("GET", ENTITY_EXISTS, params=params, workspace=workspace)
 
     async def update_entity(
         self,

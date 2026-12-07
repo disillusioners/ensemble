@@ -356,16 +356,25 @@ class GraphResponse(BaseModel):
 class TrackStatusResponse(BaseModel):
     """Response model for tracking async operation status.
 
+    ``total_count`` is ``Optional[int] = None`` ON PURPOSE: a server that
+    omits the field must stay distinguishable from a server that reports a
+    real zero. A plain ``int = 0`` default destroys the omission into the
+    value 0 at construction time, which makes every consumer's ``is not None``
+    presence check dead code and renders an ABSENT count as
+    "Total: 0 documents".
+
     Attributes:
         track_id: The tracking ID for the operation.
         documents: List of document dictionaries.
-        total_count: Total number of documents.
+        total_count: Total number of documents (None when the server omitted it).
         status_summary: Summary of document statuses.
     """
 
     track_id: str = Field(..., description="Tracking ID")
     documents: list[dict] = Field(default_factory=list, description="Document list")
-    total_count: int = Field(default=0, description="Total document count")
+    total_count: int | None = Field(
+        default=None, description="Total document count (None when the server omitted it)"
+    )
     status_summary: dict = Field(default_factory=dict, description="Status summary")
 
 
@@ -374,7 +383,8 @@ class PaginatedDocsResponse(BaseModel):
 
     Attributes:
         documents: List of document dictionaries.
-        total: Total number of documents (for backwards compatibility).
+        total: Total number of documents (for backwards compatibility);
+            None when the server omitted it.
         page: Current page number (for backwards compatibility).
         page_size: Number of documents per page (for backwards compatibility).
         pagination: Pagination info dict with page, page_size, total_count,
@@ -383,7 +393,9 @@ class PaginatedDocsResponse(BaseModel):
     """
 
     documents: list[dict] = Field(default_factory=list, description="List of documents")
-    total: int = Field(default=0, description="Total document count")
+    total: int | None = Field(
+        default=None, description="Total document count (None when the server omitted it)"
+    )
     page: int = Field(default=1, description="Current page")
     page_size: int = Field(default=50, description="Documents per page")
     pagination: dict | None = Field(default=None, description="Pagination metadata")
@@ -401,13 +413,16 @@ class DocStatusResponse(BaseModel):
     Attributes:
         doc_id: Document ID.
         status: Current processing status.
-        chunks_count: Number of chunks in the document.
+        chunks_count: Number of chunks in the document (None when the server
+            omitted it).
         metadata: Optional document metadata.
     """
 
     doc_id: str = Field(default="", description="Document ID")
     status: str = Field(default="", description="Processing status")
-    chunks_count: int = Field(default=0, description="Number of chunks")
+    chunks_count: int | None = Field(
+        default=None, description="Number of chunks (None when the server omitted it)"
+    )
     metadata: dict | None = Field(default=None, description="Document metadata")
 
 
@@ -419,9 +434,9 @@ class PipelineStatusResponse(BaseModel):
         busy: Whether the pipeline is busy.
         job_name: Current job name.
         job_start: Job start time.
-        docs: Number of documents.
-        batchs: Number of batches.
-        cur_batch: Current batch number.
+        docs: Number of documents (None when the server omitted it).
+        batchs: Number of batches (None when the server omitted it).
+        cur_batch: Current batch number (None when the server omitted it).
         request_pending: Whether a request is pending.
         latest_message: Latest status message.
         history_messages: List of historical messages.
@@ -432,9 +447,15 @@ class PipelineStatusResponse(BaseModel):
     busy: bool = Field(default=False, description="Whether the pipeline is busy")
     job_name: str = Field(default="", description="Current job name")
     job_start: str | None = Field(default=None, description="Job start time")
-    docs: int = Field(default=0, description="Number of documents")
-    batchs: int = Field(default=0, description="Number of batches")
-    cur_batch: int = Field(default=0, description="Current batch number")
+    docs: int | None = Field(
+        default=None, description="Number of documents (None when the server omitted it)"
+    )
+    batchs: int | None = Field(
+        default=None, description="Number of batches (None when the server omitted it)"
+    )
+    cur_batch: int | None = Field(
+        default=None, description="Current batch number (None when the server omitted it)"
+    )
     request_pending: bool = Field(default=False, description="Whether a request is pending")
     latest_message: str = Field(default="", description="Latest status message")
     history_messages: list[str] | None = Field(default=None, description="Historical messages")

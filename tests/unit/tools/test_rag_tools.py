@@ -528,12 +528,20 @@ class TestRAGDeleteDocs:
 
     @pytest.mark.asyncio
     async def test_rag_delete_docs_success(self, rag_tools):
-        """Verify document deletion returns count."""
+        """Verify document deletion relays the status and adds no count phrase."""
         delete_tool = next(t for t in rag_tools if t.name == "rag_delete_docs")
 
         result = await delete_tool.ainvoke({"doc_ids": ["doc1", "doc2", "doc3"]})
 
-        assert "3 documents deleted" in result
+        # The mock returns {"status": "deleted"} with NO count field: the server
+        # status must be relayed verbatim, and the receipt must carry no
+        # "documents deleted" phrase. That is a literal-absence check on ONE
+        # phrase; it does not establish that no count of any wording is
+        # composed by the daemon. The general property is pinned in
+        # tests/unit/tools/test_rag_tool_defects.py by
+        # test_delete_docs_composes_no_count_of_its_own_when_the_server_sends_none.
+        assert "Status: deleted" in result
+        assert "documents deleted" not in result
 
 
 class TestRAGListDocs:

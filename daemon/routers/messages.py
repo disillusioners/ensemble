@@ -65,6 +65,49 @@ router = APIRouter(prefix="/instances", tags=["instances-messages"])
 # reports; the slot survives until the next agent turn resumes.
 
 
+
+
+def _legacy_result_summary(result_text: str | None) -> str | None:
+    """Render the LEGACY ``/messages/{id}/status`` ``result_summary``.
+
+    This route predates the canonical ``_parse_task_result_summary``
+    helper and re-serialises the WHOLE ``Task.result`` envelope (a
+    documented divergence). F10 (W-4): the reconciler's NEW reserved
+    block must not leak here — the canonical path returns the EMPTY
+    summary for a reconciler-settled task, and this route would have
+    rendered the whole block.
+
+    The filter is MINIMAL: drop ONLY the reserved key from a dict
+    payload. A NORMAL task's legacy semantics are unchanged (the whole
+    envelope still renders — BASE behaviour), and a reconciler task
+    renders exactly what it rendered at BASE (the pre-reserved-key
+    top-level markers).
+
+    Args:
+        result_text: The raw ``Task.result`` column value.
+
+    Returns:
+        The rendered summary string, or ``None`` when there is no
+        result at all.
+    """
+    if not result_text:
+        return None
+    try:
+        import json as _json
+        from daemon.constants import RECONCILIATION_RESERVED_KEY
+        parsed = _json.loads(result_text)
+        if isinstance(parsed, dict):
+            parsed = {
+                k: v for k, v in parsed.items()
+                if k != RECONCILIATION_RESERVED_KEY
+            }
+        # result_summary expects a string; serialize the parsed payload
+        # so the frontend gets a readable value regardless of the
+        # original shape.
+        return parsed if isinstance(parsed, str) else _json.dumps(parsed)
+    except Exception:
+        return result_text
+
 def _get_manager(request: Request) -> Any:
     """Get the InstanceManager from app state."""
     return request.app.state.manager
@@ -904,17 +947,7 @@ async def get_message_status(instance_id: str, message_id: str, request: Request
             # job_type-agnostic so these field names are preserved.
             result_summary = None
             if task_row.result:
-                try:
-                    import json as _json
-                    parsed = _json.loads(task_row.result)
-                    # result_summary expects a string; serialize the
-                    # parsed payload so the frontend gets a readable
-                    # value regardless of the original shape.
-                    result_summary = (
-                        parsed if isinstance(parsed, str) else _json.dumps(parsed)
-                    )
-                except Exception:
-                    result_summary = task_row.result
+                result_summary = _legacy_result_summary(task_row.result)
             # Critical Fix 3 (D13): map the Task.status enum back to
             # the pre-D13 JobItem status contract. ``Task.status``
             # values are ``pending``, ``running``, ``paused``,
