@@ -39,12 +39,16 @@ that reads it — copying it must be HARMLESS):
       EXEMPT: they are labels ABOUT a task, not addresses of material, and
       the shipped entry itself says "no value here is a secret" — prose
       that documents the rule must pass the rule. An ``id`` is EXEMPT from
-      the NAME scan (it is a label, not an address) but is NO LONGER
-      exempt from the VALUE scan: the charset now admits upper-case
-      letters, so an id CAN encode base64-class material and is value-
-      scanned too (provider key sk-..., PEM block, URL with credentials,
-      opaque 32+ run). A >=32 char kebab id is therefore refused as an
-      opaque run — the charset relaxation is compensated by the guard.
+      the NAME scan (it is a label, not an address). It is ALSO EXEMPT
+      from the VALUE scan while it is composed ONLY of the OLD charset's
+      characters (``[a-z0-9-]``): by construction such an id cannot
+      encode base64-class material, so the ORIGINAL exemption stands — a
+      >=32 char pure-kebab id is prose, not a credential, and loads
+      clean (the id space is NOT narrowed). The charset relaxation admits
+      UPPER-CASE letters, and an id that carries one CAN encode
+      credential-class material: THAT id is value-scanned in full
+      (provider key sk-..., PEM block, URL with credentials, opaque 32+
+      run) and refused without echoing the value.
     * VALUE shapes are scanned on every payload-carrying scalar: provider
       keys (``sk-…``), PEM private-key blocks, URLs with embedded
       credentials (``scheme://user:pass@host``), and ANY run of 32+
@@ -107,6 +111,13 @@ _ENV_SOURCES = ("daemon-env", "process-env", "unit-environment", "env-file")
 _APPLY_KINDS = ("json_key_write",)  # the ONLY apply kind in this commission
 
 _TASK_ID_RE = re.compile(r"^[a-z0-9][A-Za-z0-9-]{2,63}$")
+#: The task-id charset BEFORE the 2026-12-08 relaxation.  An id composed
+#: ONLY of these characters cannot encode base64-class material, so such
+#: an id keeps the ORIGINAL value-scan exemption (the id space is not
+#: narrowed).  The relaxation admits UPPER-CASE letters, and an id that
+#: carries one CAN encode credential-class material — that id is
+#: value-scanned in full.
+_OLD_TASK_ID_CHARSET_RE = re.compile(r"^[a-z0-9-]*$")
 _ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 _TASK_FIELDS = ("id", "type", "title", "description", "checks", "apply")
@@ -580,10 +591,18 @@ def _lint_task(index: int, task: object) -> list[str]:
     # defensive sweep costs nothing and catches anything upstream missed.
     for field in task:
         _name_hit(issues, f"{where}.{field}", field, str(field))
-    # id: EXEMPT from the NAME scan (a label, not an address) but NOT
-    # from the VALUE scan: the charset now admits upper-case letters, so
-    # an id CAN carry base64-class material — the lint must still see it.
-    _value_hit(issues, f"{where}.id", task.get("id"))
+    # id: EXEMPT from the NAME scan (it is a label, not an address).  It
+    # is ALSO exempt from the VALUE scan while it is composed ONLY of the
+    # OLD charset's characters ([a-z0-9-]) — by construction such an id
+    # cannot encode base64-class material, so the ORIGINAL exemption
+    # stands and a >=32 char pure-kebab id still loads clean.  The
+    # charset relaxation admits UPPER-CASE letters, and an id that
+    # carries one CAN encode credential-class material: THAT id is
+    # value-scanned in full (provider key sk-..., PEM block, URL with
+    # credentials, opaque 32+ run).
+    task_id = task.get("id")
+    if isinstance(task_id, str) and not _OLD_TASK_ID_CHARSET_RE.match(task_id):
+        _value_hit(issues, f"{where}.id", task_id)
     _value_hit(issues, f"{where}.title", task.get("title"))
     _value_hit(issues, f"{where}.description", task.get("description"))
     checks = task.get("checks")

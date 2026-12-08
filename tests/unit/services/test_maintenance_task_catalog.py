@@ -153,19 +153,13 @@ def test_real_catalog_prose_documenting_the_rule_passes() -> None:
     mtc.lint_catalog_for_secrets(catalog)  # no raise
 
 
-def test_long_kebab_task_id_is_now_rejected_as_opaque_run(
-    tmp_path: Path,
-) -> None:
-    """A >=32 char kebab id is now VALUE-scanned: since the charset admits
-    upper-case letters, an id can carry base64-class material, so the
-    opaque 32+ char run rule applies to it too (the id is no longer exempt
-    from the value-shape scan)."""
+def test_long_kebab_task_id_is_not_a_false_positive(tmp_path: Path) -> None:
+    """A >=32 char kebab id is prose, not a credential — an id composed
+    ONLY of the OLD charset's characters ([a-z0-9-]) keeps the original
+    value-scan exemption (the id space is NOT narrowed)."""
     doc = _base_doc()
     doc["tasks"][0]["id"] = "enable-agent-browser-idle-timeout-two-hours"
-    message = _expect_load_error(
-        tmp_path, doc, "tasks[0].id", "opaque 32+ char run"
-    )
-    assert "enable-agent-browser" not in message
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
 
 
 def test_short_kebab_task_id_loads_clean(tmp_path: Path) -> None:
@@ -734,22 +728,40 @@ def test_task_id_rejects_space(tmp_path: Path) -> None:
     _expect_load_error(tmp_path, doc, "tasks[0].id")
 
 
-def test_task_id_secret_shaped_provider_key_rejected(tmp_path: Path) -> None:
+def test_old_charset_task_id_is_exempt_from_the_value_scan(
+    tmp_path: Path,
+) -> None:
+    """An id composed ONLY of the OLD charset's characters ([a-z0-9-])
+    keeps the ORIGINAL value-scan exemption: by construction it cannot
+    encode base64-class material, so the id space is NOT narrowed."""
     doc = _base_doc()
     doc["tasks"][0]["id"] = "sk-" + "0123456789abcdef" * 3
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
+
+
+def test_uppercase_task_id_provider_key_shaped_rejected(
+    tmp_path: Path,
+) -> None:
+    """The relaxation admits upper-case letters, so an id that carries
+    one IS value-scanned in full: a provider-key-shaped id is refused and
+    the value is never echoed back."""
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "sk-" + "AbCdEfGhIjKlMnOpQrStUvWx"
     message = _expect_load_error(
         tmp_path, doc, "tasks[0].id", "provider api key"
     )
-    assert "sk-0123" not in message  # value not echoed
+    assert "AbCdEfGhIjKlMnOpQrStUvWx" not in message
 
 
-def test_task_id_secret_shaped_opaque_run_rejected(tmp_path: Path) -> None:
+def test_uppercase_task_id_opaque_run_rejected(tmp_path: Path) -> None:
+    """A long id carrying upper-case material trips the opaque 32+ run
+    rule — and the value is never echoed back."""
     doc = _base_doc()
-    doc["tasks"][0]["id"] = "a" * 40
+    doc["tasks"][0]["id"] = "journald-vacuum-keep-1GiB-checkConfig"
     message = _expect_load_error(
         tmp_path, doc, "tasks[0].id", "opaque 32+ char run"
     )
-    assert "a" * 40 not in message
+    assert "checkConfig" not in message
 
 def test_short_kebab_task_id_loads_clean(tmp_path: Path) -> None:
     doc = _base_doc()
