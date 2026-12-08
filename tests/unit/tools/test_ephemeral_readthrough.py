@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+
+import pytest
 from pathlib import Path
 
 from daemon.tools import filesystem as fs
@@ -254,6 +256,48 @@ class TestTruncationHeadTail:
         assert len(result.content) <= 1000 + 10, (
             f"RED signature: the content is {len(result.content)} chars for a "
             "1000-char budget (the char cap is 10x the budget)"
+        )
+
+    @pytest.mark.parametrize("max_lines", [100, 4])
+    def test_a_long_tail_line_respects_the_char_budget(self, max_lines):
+        """FINAL FIX — the char-budget breach in the head+tail branch: the
+        head-popping loop could exit with ``[marker, giant_tail_line]`` and
+        the over-budget tail line was returned WHOLE (10,002 chars for a
+        1,000-char budget, measured).  BOTH shapes are pinned."""
+        from daemon.tools._truncate import truncate_output
+
+        tail = "z" * 10000
+        content = "\n".join(["h" for _ in range(200)]) + "\n" + tail
+        result = truncate_output(content, max_chars=1000, max_lines=max_lines)
+        assert result.truncated is True
+        assert len(result.content) <= 1000 + 10, (
+            f"RED signature: the content is {len(result.content)} chars for a "
+            f"1000-char budget (max_lines={max_lines}) — the surviving tail "
+            "line was returned whole"
+        )
+
+    def test_the_marker_wording_matches_the_house_module(self):
+        """The marker wording is ACCEPTED from the house module
+        (``daemon/tools/_tail_truncate.py::LINE_TRUNCATION_MARKER``) and is
+        re-pinned here so it cannot drift silently."""
+        from daemon.tools._tail_truncate import LINE_TRUNCATION_MARKER as HOUSE
+        from daemon.tools._truncate import LINE_TRUNCATION_MARKER as MINE
+
+        # The HOUSE constant embeds the newlines (it is a string-level
+        # insert); this module's marker is ONE line in a "\n"-joined list,
+        # so the WORDING is what must match.
+        house_wording = HOUSE.strip("\n")
+        assert MINE == house_wording, (
+            "RED signature: the marker wording drifted from the house module "
+            f"({MINE!r} != {house_wording!r})"
+        )
+        # and the emitted marker carries the SAME wording
+        from daemon.tools._truncate import truncate_output
+
+        lines = [f"line{i}" for i in range(400)]
+        result = truncate_output("\n".join(lines), max_chars=100000, max_lines=50)
+        assert "[... " in result.content and "lines truncated ...]" in result.content, (
+            "the emitted marker does not carry the house wording"
         )
 
     def test_the_pagination_hint_still_names_the_first_unseen_item(self):
