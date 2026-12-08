@@ -17,6 +17,7 @@ Arms pinned here:
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -92,6 +93,80 @@ class TestPromptRegexWidening:
         mirror — they stay flagged."""
         assert CROSS_AGENT_PATH_RE.search("x.ephemeral/coder/rule.md") is not None
         assert CROSS_AGENT_PATH_RE.search("foo/.ephemeral/coder/rule.md") is not None
+
+    def test_the_re_anchoring_is_exercised_on_a_real_corpus_line(self):
+        """N7 — the widening is EXERCISED, not merely pinned.
+
+        The shipped corpus carries no ``.ephemeral/<agent>/<section>.md``
+        line (measured: the corpus-wide cross-agent match count is the
+        same WITH and WITHOUT the widening), so the re-anchoring had NO
+        positive corpus effect — the pin could not fail.
+
+        This leg takes a REAL corpus line (read from the shipped prompt
+        tree at test time — not a hand-typed one) and proves the
+        discrimination: the PRE-I10 regex FLAGS the mirror cross-reference
+        shape appended to that line, while the CURRENT regex exempts it.
+        The corpus therefore stays clean when such a line lands, and the
+        widening is load-bearing rather than decorative.
+        """
+        import re
+
+        pre_i10 = re.compile(
+            r"(?<!agents/)(?<!\.ephemeral/)\b[a-zA-Z][\w-]*/"
+            r"(rule|workflow|soul|tools_note|builder-prompt|growth)\.md\b"
+        )
+        corpus_line = None
+        for md in sorted((REPO_ROOT / "agents").rglob("*.md")):
+            try:
+                text = md.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for line in text.splitlines():
+                if ".ephemeral/" in line:
+                    corpus_line = line
+                    break
+            if corpus_line is not None:
+                break
+        assert corpus_line, (
+            "the shipped prompt corpus carries no line naming .ephemeral/ — "
+            "the re-anchoring probe has no real corpus line to ride"
+        )
+        probe = f"{corpus_line} see .ephemeral/sonic-leader/rule.md"
+        assert pre_i10.search(probe) is not None, (
+            "N7 RED signature: the PRE-I10 regex no longer flags the mirror "
+            "cross-reference — the probe no longer proves the re-anchoring's "
+            "positive effect"
+        )
+        assert CROSS_AGENT_PATH_RE.search(probe) is None, (
+            "N7 RED signature: the CURRENT regex FLAGS a real corpus line "
+            f"carrying the mirror cross-reference: {probe!r}"
+        )
+
+    def test_the_corpus_carries_no_mirror_cross_reference_today(self):
+        """N7 — the corpus fact, stated honestly (0 mirror shapes today).
+
+        The mirror cross-reference shape is EXEMPT (the re-anchoring), so
+        the corpus-wide count of such shapes is ZERO.  The pin above
+        proves the exemption is load-bearing; this leg pins the corpus
+        fact so a future mirror reference cannot land unnoticed.
+        """
+        hits: list[str] = []
+        for md in sorted((REPO_ROOT / "agents").rglob("*.md")):
+            try:
+                text = md.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if ".ephemeral/" in line and re.search(
+                    r"\.ephemeral/[\w.-]+/(rule|workflow|soul|tools_note|"
+                    r"builder-prompt|growth)\.md",
+                    line,
+                ):
+                    hits.append(f"{md.relative_to(REPO_ROOT)}:{lineno}")
+        assert not hits, (
+            "a shipped prompt now names a mirror cross-reference "
+            f"(the exemption is scoped, but the shape must stay reviewed): {hits}"
+        )
 
     def test_both_widened_single_sided_is_red(self):
         """M-PROMPT-2's structural form: BOTH regexes must carry the
