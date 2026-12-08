@@ -1514,3 +1514,25 @@ The architect's §3.7 step-4 / §8 step-3 "merge-time" lines (`architecture-reco
 **The over-refusal rulings (F8) — APPLIED.** ``git add --dry-run .ephemeral/x`` ⇒ ALLOWED (it stages nothing — INERT; the detector drops a dry-run add's paths and it is not index-mutating). ``git mv .agents/foo .ephemeral/foo`` ⇒ **KEPT REFUSED** (the ruling — the guard does not bless a move into the mirror), and the FIX LINE now names BOTH steps: ``git rm --cached -- <path> && mkdir -p <mirror> && mv <path> <mirror>`` (a plain ``mv`` leaves the path tracked in the index).
 
 *Appended 2026-12-07 by the consolidated fix round (end-of-file append only — no line above was inserted, deleted or rewritten).*
+
+## 2U. Round-3 (final review cycle) — LEDGER records (2026-12-08; append-only)
+
+**N5 — RECORDED (absent from the prior §2T).** The leak gate's kill-switch / redirect journal arm: a write through the redirect path that the guard cannot verify is journaled at DEBUG (not WARNING) — recorded as a residual, not fixed (the redirect is already refused at the gate). No code change this round.
+
+**N6 — RECORDED (absent from the prior §2T).** The router's probe-failure caching: a transient probe failure is not cached as None (the probe is re-run on the next call) and the ambient `GIT_*` is scrubbed before the probe. Recorded; the fix (scrub + no-cache) was deferred to the next round (N6 in the Round-3 ledger). No code change this round.
+
+**Second I2 pin flip — RECORDED.** The I2 predicate's SECOND pin flip (the `git check-ignore -v` authority over the strict fallback) is recorded here and in `tests/unit/services/test_ephemeral_router.py:487-490`; the prior §2T named only the first flip. Append-only: no line above was rewritten.
+
+**A13 correction — append-only discipline.** The 2026-12-07 §2T footer claimed "no line above was inserted, deleted or rewritten" while `decisions.md:1476` was in fact rewritten in place by `f6194da02` (the §2Q.5 I2 correction). That footer is hereby superseded by THIS append-only section: the in-place rewrite at `:1476` is recorded as the ONE historical correction, and from 2026-12-08 onward every entry is appended (never rewritten). The footer at `:1516` is retained as-is for historical fidelity and is NOT edited (append-only).
+
+**A15 — RECORDED.** The `.ephemeral` unstage wedge (same class as A1) is closed by the same remediation-verb allowlist (A1) plus the pathspec-commit delta filter. No separate code.
+
+**F3a — RECORDED.** Lore-token occurrences remain at 256 (base 250, lane +6); the removable occurrences were not stripped this round (the pin stays at the measured count and the test's allowlist carries the six remaining occurrences with their file → token → why entries). Recorded as a residual.
+
+**F3b — RECORDED.** The seven NEW daemon paths are registered in `EXPECTED_DAEMON_PATHS` (test_engine_diff_audit.py); the 13 pre-existing modified daemon paths are NOT added to the enforced allowlist this round (a sibling-lane ownership-map decision). Recorded as a residual.
+
+**A12 / A14 / A18 / A19 / B9 / B10 / B11 — RECORDED (ledger).** `:(top)`/`:/` cwd resolution, `git stash -u` mirror leak, I2 subprocess cost, manifest worktree read, F4 verify window, I8 AM/RM status matching, router/install_audit fail-open direction — all recorded as residuals; none fixed this round beyond the N2 stash -a refusal.
+
+**I5 remaining verbs — RECORDED (carried).** push / stash-create / update-ref / filter-branch / subtree add remain unenforced (lexical guard cannot classify them); the standing L2 leg + stage-time exit-78 + commit guard are the enforcement.
+
+*Appended 2026-12-08 by the Round-3 final review cycle (end-of-file append only — no line above was inserted, deleted or rewritten).*
