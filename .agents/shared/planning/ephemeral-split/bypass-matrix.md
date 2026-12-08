@@ -19,16 +19,20 @@ commit never reaches the guard's lexical view (design Q-G).
 | **NO-OP** | nothing is staged and nothing lands |
 | **COMMITTED-LEAK** | a git OBJECT (HEAD, a ref, or a stash parent) carries `.ephemeral/` content |
 
-## The measured set (74 shapes: the r1/r2 registry + the Round-3 `env -S` forms)
+## The measured set (80 shapes: the r1/r2 registry + the round-3/round-4 additions)
 
-| Class | Shape ids |
-|---|---|
-| REFUSE-AT-STAGING | 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22a, 22b, 29, 30, 31, 34, 35, 36, 39, 41, 42, 44, 45, 48, 49, 50, 51, 53, B01, B03, B04, B05, B08, B11, B12, B14, B15, B16, envS-1, envS-2, envS-3 |
-| RESIDUE-then-commit-REFUSED | 26, 33, 37, 38, 47, B02, B06, B07, B09 |
-| NO-OP | 23, 24, 25, 27, 28, 40, B10, B13, B17 |
-| **COMMITTED-LEAK** | **own-46** (the documented gap) — and nothing else |
+| Class | Count | Shape ids |
+|---|---|---|
+| REFUSE-AT-STAGING | 61 | 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22a, 22b, 29, 30, 31, 34, 35, 36, 39, 41, 42, 44, 45, 48, 49, 50, 51, 53, B01, B03, B04, B05, B08, B11, B12, B14, B15, B16, abs-git, subst-git, backtick-git, env-terminator, env-attached-unset, env-assign-index, env-assign-index-after-unset, env-assign-worktree, env-assign-dir, envS-1, envS-2, envS-3 |
+| RESIDUE-then-commit-REFUSED | 9 | 26, 33, 37, 38, 47, B02, B06, B07, B09 |
+| NO-OP | 9 | 23, 24, 25, 27, 28, 40, B10, B13, B17 |
+| **COMMITTED-LEAK** | **1** | **own-46** — the documented interpreter gap, and nothing else |
 
-## What changed in Round 3 (the classes the earlier round got wrong)
+The measurement is re-run by the committed test
+(`tests/unit/tools/test_git_commit_guard_bypass_matrix.py`), which asserts
+the COMMITTED-LEAK set is EXACTLY `{own-46}`.
+
+## What changed in Rounds 3 and 4 (the classes the earlier rounds got wrong)
 
 | Shape | Before | After | Why |
 |---|---|---|---|
@@ -39,3 +43,16 @@ commit never reaches the guard's lexical view (design Q-G).
 | `git restore --staged .agents/keep.md` | OVER-REFUSAL | RESIDUE-then-commit-REFUSED | the remediation verb is allowed (A1) |
 | `git checkout -- .ephemeral/x` | OVER-REFUSAL | NO-OP | the remediation verb is allowed (A1) |
 | `git add -f ':(exclude).agents' .` | RESIDUE | RESIDUE-then-commit-REFUSED | the exclusion is not a path (A5); the swept mirror is still caught at the commit |
+
+| Shape | Before | After | Why |
+|---|---|---|---|
+| `/usr/bin/git commit -m z` | COMMITTED-LEAK | REFUSE-AT-STAGING | the command word is matched by BASENAME (round-4 NEW-C1) |
+| `$(which git) commit -m z` | COMMITTED-LEAK | REFUSE-AT-STAGING | a first-word substitution naming the binary IS git (NEW-C1) |
+| `` `which git` commit -m z `` | COMMITTED-LEAK | REFUSE-AT-STAGING | the same, backtick form (NEW-C1) |
+| `env -- git commit -m x` | COMMITTED-LEAK | REFUSE-AT-STAGING | the `--` terminator (NEW-C3) |
+| `env -uFOO git commit -m x` | COMMITTED-LEAK | REFUSE-AT-STAGING | the attached short forms (NEW-C3) |
+| `env GIT_INDEX_FILE=x git commit -m z` | COMMITTED-LEAK | REFUSE-AT-STAGING | the env wrapper's own assignments (round-4 C2 addition) |
+| `env -u FOO GIT_INDEX_FILE=x git commit -m z` | COMMITTED-LEAK | REFUSE-AT-STAGING | the same, after an unset option |
+| `env A=1 GIT_WORK_TREE=… git commit -m z` | COMMITTED-LEAK | REFUSE-AT-STAGING | the same, a harmless assignment beside the redirect |
+| `env GIT_DIR=/tmp/x git commit -m z` | COMMITTED-LEAK | REFUSE-AT-STAGING | the same, another redirect variable |
+| `git stash -u` / `git stash push --all` | COMMITTED-LEAK | REFUSE-AT-STAGING | a stash CREATES A COMMIT OBJECT (the N2 refusal) |

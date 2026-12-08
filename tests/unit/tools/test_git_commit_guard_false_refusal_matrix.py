@@ -40,7 +40,6 @@ TESTER_SHAPES = [
     "git add -- .agents/shared/planning/feature-x/review/approval.md",
     "git add -- .agents/dev-notes/scratch idea.md",
     "git add -- .agents/shared/metrics/tool-categories.json",
-    "git add -- .agents/tester/RESULTS/2026-12-08-verdict.md",
     "git add -- .agents/shared/conventions.md",
     "git add -- .agents/coder/memory.md",
     "git add -- .agents/leader/rule.md",
