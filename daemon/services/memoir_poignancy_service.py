@@ -119,8 +119,15 @@ MEMOIR_POIGNANCY_BATCH_CAP = 10
 #: ever scored (V2-14 / §3-A3).
 MEMOIR_POIGNANCY_BACKFILL_MAX = 0
 
-#: The per-LLM-call timeout (V2-D 4.2).
-MEMOIR_POIGNANCY_CALL_TIMEOUT_S = 180.0
+#: The per-LLM-call timeout (V2-D 4.2). It STAYS 30 s by the ratified
+#: V2-44 decision (.agents/shared/planning/ari-memoir-store/v2-decisions.md):
+#: V2-D 4.2's 30 s is the PER-CALL timeout — a different knob — and the
+#: operator's lever is ENSEMBLE_MEMOIR_POIGNANCY_TICK_S, not a per-call
+#: knob. Every scoring call also runs under the tick's asyncio.wait_for
+#: (memoir_poignancy_worker.py), so a longer per-call timeout is
+#: unreachable inside a tick and would only lengthen an abandoned call's
+#: executor occupancy.
+MEMOIR_POIGNANCY_CALL_TIMEOUT_S = 30.0
 
 #: The prompt token budget — the composed INPUT is clamped to it.
 MEMOIR_POIGNANCY_MAX_PROMPT_TOKENS = 1200
@@ -720,10 +727,17 @@ class MemoirPoignancyService:
         # a separate lane with its own worker and config section, so it does
         # NOT borrow the reflection lane's knob); the cap moves with it.
         # transient_max=1 / timeout_max=1: the facade's convention is
-        # transient_max=N allows N-1 retries, so a 180 s per-call timeout
+        # transient_max=N allows N-1 retries, so a 30 s per-call timeout
         # is never multiplied by the retry ladder.  The facade's
         # stop_after_delay fires BETWEEN attempts, so the per-attempt
         # httpx timeout is the real mid-call cut.
+        # The cap TIGHTENS the previously inherited shared cap (the
+        # facade's 45.0 s default, daemon/services/llm_failover.py) down
+        # to the lane's own 30 s.  Because stop_after_delay fires BETWEEN
+        # attempts, the true worst case here is 30 s (the first attempt) +
+        # ~1-2 s backoff + 30 s (the last attempt) ≈ 62 s — and inside a
+        # tick the tick's own asyncio.wait_for
+        # (memoir_poignancy_worker.py) binds first anyway.
         return str(result)
 
 
