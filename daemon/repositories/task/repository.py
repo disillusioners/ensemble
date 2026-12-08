@@ -56,6 +56,7 @@ from ..job_queue.models import (
 from ..job_queue._idle_predicate_sql import (
     task_idle_witness_body,
     task_idle_witness_binds,
+    task_idle_witness_count_body,
     task_idle_witness_exists,
 )
 from .models import SuspensionReason, Task, TaskStatus, TaskType
@@ -504,18 +505,175 @@ class TaskRepository:
     unaffected by task-lane bypass growth (~26/episode).
     """
 
-    def __init__(self, engine: Engine, on_pending_task: Callable[[], None] | None = None):
+    def __init__(
+        self,
+        engine: Engine,
+        on_pending_task: Callable[[], None] | None = None,
+        background_bound_provider: Callable[[], Any] | None = None,
+    ):
         """Initialize repository with a database engine.
 
         Args:
             engine: SQLAlchemy database engine.
             on_pending_task: Optional callback to notify workers of new pending tasks.
+            background_bound_provider: Optional callable returning the
+                BACKGROUND admission bound in force (a
+                ``daemon.services.background_admission.BackgroundBound``).
+                The default resolves the managed key
+                ``limits.background_admission_bound`` through the settings
+                SSOT (a write-invalidated cache — see
+                ``daemon/services/background_admission.py``). The import is
+                DEFERRED (inside the method) so the repository module
+                keeps no import-time dependency on the settings service.
         """
         self.engine = engine
         self._on_pending_task = on_pending_task
+        # The BACKGROUND admission bound provider (bg-claim-gate-parity,
+        # 2026-12-08). ``None`` ⇒ the default provider (the managed-key
+        # resolution). The provider is consulted ONCE per claim call,
+        # OUTSIDE the claim transaction (a resolution may read the DB —
+        # it must never share the claim's transaction).
+        self._background_bound_provider = (
+            background_bound_provider or self._default_background_bound_provider
+        )
         # liveness-instrument-truth lane — P1-7: cumulative drift volume
         # counter; surfaced per call as ``turn_mirror_drift_count``.
         self._turn_mirror_drift_count = 0
+
+    @staticmethod
+    def _default_background_bound_provider() -> Any:
+        """The DEFAULT admission-bound provider (the managed key).
+
+        The import is deferred (call time, not import time) so the
+        repository keeps no import-time coupling to the settings
+        service — the same deferred-import discipline the house uses for
+        the model-layer service imports.
+        """
+        from daemon.services.background_admission import resolve_background_bound
+
+        return resolve_background_bound()
+
+    def _resolve_background_bound(self) -> Any:
+        """Resolve the BACKGROUND admission bound in force (defensive).
+
+        The provider is the house's ``resolve_background_bound`` by
+        default — the managed key ``limits.background_admission_bound``
+        through the settings SSOT (a write-invalidated cache).
+
+        Fail-SAFE: a provider that raises, or that returns a shape this
+        repository cannot read, degrades to the STRICT registry default
+        (``0`` — background work waits). A broken settings surface must
+        never silently LOOSEN the gate.
+        """
+        provider = self._background_bound_provider
+        try:
+            bound = provider()
+        except Exception as exc:  # noqa: BLE001 — fail-SAFE
+            logger.warning(
+                "event=background_admission_bound_unavailable "
+                "error=%s fallback=default",
+                type(exc).__name__,
+            )
+            return self._default_background_bound()
+        return self._coerce_background_bound(bound)
+
+    @staticmethod
+    def _default_background_bound() -> Any:
+        """The STRICT registry default bound (the fail-safe posture)."""
+        from daemon.services.background_admission import default_background_bound
+
+        return default_background_bound()
+
+    @staticmethod
+    def _coerce_background_bound(bound: Any) -> Any:
+        """Normalise the provider's return into a ``BackgroundBound``.
+
+        The canonical shape IS the ``BackgroundBound`` dataclass (one
+        value + one source + one pool). Any object exposing the same
+        three attributes is accepted (a test double); anything else
+        degrades to the strict default.
+        """
+        from daemon.services.background_admission import BackgroundBound
+
+        if isinstance(bound, BackgroundBound):
+            return bound
+        value = getattr(bound, "value", None)
+        source = getattr(bound, "source", None)
+        pool = getattr(bound, "pool", None)
+        if isinstance(value, int) and isinstance(source, str) and isinstance(pool, int):
+            return BackgroundBound(value=value, source=source, pool=pool)
+        logger.warning(
+            "event=background_admission_bound_unreadable "
+            "fallback=default",
+        )
+        return TaskRepository._default_background_bound()
+
+    def _emit_background_admission_receipt(
+        self,
+        conn: Any,
+        *,
+        bound: Any,
+        count_sql: str,
+    ) -> None:
+        """Emit the per-decision BACKGROUND admission receipt.
+
+        ONE flat ``logger.info`` line, house idiom (a single
+        ``event=<name>`` message with lazy ``%``-args — never an
+        f-string), fields IN THIS ORDER::
+
+            event=background_admission_decided count=%s bound=%s pool=%s decision=%s source=%s
+
+        * ``count`` — the FLEET-WIDE count of live non-background tasks
+          (the shared witness population), re-read inside the claim's
+          OWN transaction on the claim's OWN connection.
+        * ``bound`` — the admission bound in force.
+        * ``pool`` — the fleet's claim-slot count the bound was measured
+          against (a bound larger than the pool is still honoured — the
+          mismatch is visible HERE).
+        * ``decision`` — ``admit`` when ``count <= bound`` else
+          ``hold``.
+        * ``source`` — the tier the bound came from (``db`` / ``env`` /
+          ``yaml`` / ``default``).
+
+        Volume: one INFO line per claim call (both outcomes). The line
+        IS the receipt — there is deliberately NO Prometheus metric (an
+        event-value addition would be a label-vocabulary change).
+
+        Never raises: a failing count re-read logs a warning and skips
+        the receipt (a receipt citing a wrong number would be worse
+        than no receipt).
+        """
+        count: int | None = None
+        try:
+            raw = conn.execute(
+                text(count_sql),
+                {
+                    "status_running": TaskStatus.RUNNING.value,
+                    "status_paused": TaskStatus.PAUSED.value,
+                    "status_pending": TaskStatus.PENDING.value,
+                    "qi_queued": AdmissionState.QUEUED.value,
+                    "qi_done": AdmissionState.DONE.value,
+                    "qi_dead": AdmissionState.DEAD.value,
+                    "is_background_false": False,
+                },
+            ).scalar()
+            count = int(raw) if raw is not None else 0
+        except Exception as exc:  # noqa: BLE001 — the receipt never breaks the claim
+            logger.warning(
+                "event=background_admission_count_unavailable error=%s",
+                type(exc).__name__,
+            )
+            return
+        decision = "admit" if count <= int(bound.value) else "hold"
+        logger.info(
+            "event=background_admission_decided count=%s bound=%s pool=%s "
+            "decision=%s source=%s",
+            count,
+            bound.value,
+            bound.pool,
+            decision,
+            bound.source,
+        )
 
     # --------------------------------------------------------
     # D8 chokepoint helpers (Phase 4a, increment3-plan §6a/6b/6.5)
@@ -3896,6 +4054,16 @@ class TaskRepository:
         # enum string, not user input) so the predicate is identical
         # on both backends.
 
+        # The BACKGROUND admission bound ``B`` (bg-claim-gate-parity,
+        # 2026-12-08). Resolved BEFORE the claim transaction opens: the
+        # provider may read the settings DB tier on a cache miss, and
+        # that read must NEVER share the claim's transaction (a nested
+        # connection on the same engine would be a self-deadlock on a
+        # single-connection SQLite pool). The resolved value is a NAMED
+        # bind — it is never interpolated into the SQL text and never
+        # clamped.
+        background_bound = self._resolve_background_bound()
+
         with self.engine.begin() as conn:
             # The defer queue idle gate is folded INTO the atomic
             # claim's inner SELECT (not a separate Python pre-check).
@@ -3957,7 +4125,7 @@ class TaskRepository:
                     " )"
                 ),
             )
-            background_witness_sql = task_idle_witness_body(
+            background_witness_sql = task_idle_witness_count_body(
                 task_alias="t3",
                 instance_alias="i3",
                 flag_column="is_background",
@@ -3966,6 +4134,21 @@ class TaskRepository:
                 # gate is system-wide by design. A background candidate
                 # only claims when every project is idle on its
                 # non-background lanes.
+                #
+                # THRESHOLD (2026-12-08): the SHARED count wrapper
+                # (``SELECT COUNT(*)<shared body>``) now serves TWO
+                # consumers — the admission COUNT inside the claim's
+                # WHERE clause and the per-decision RECEIPT count (a
+                # second ``SELECT COUNT(*)<shared body>`` on the SAME
+                # connection, inside the SAME transaction). Both are
+                # rendered from the ONE shared witness body, so the
+                # receipt counts exactly what the gate compared — the
+                # receipt can never cite a different population than
+                # the decision used. The body stays UNCORRELATED with
+                # the candidate (its own aliases only) — the count is
+                # fleet-wide. NO recency predicate and NO row cap
+                # ride on it (the threshold count is the PLAIN shared
+                # population).
                 scope_sql="",
             )
             stmt = text(f"""
@@ -4047,11 +4230,60 @@ class TaskRepository:
                     -- preserves that: it filters on the lane flag ONLY
                     -- (``is_background = false``), never on
                     -- ``is_deferred``.
-                    AND NOT (
-                        task.is_background = :is_background_true
-                        AND EXISTS (
-                            SELECT 1{background_witness_sql}
-                        )
+                    --
+                    -- THRESHOLD ADMISSION (bg-claim-gate-parity,
+                    -- 2026-12-08): the gate is no longer a boolean
+                    -- "is the fleet idle" test — it is a COUNT
+                    -- comparison against a managed bound ``B``:
+                    --
+                    --   AND ( task.is_background = <is_background_false bind>
+                    --         OR <shared COUNT(*)<witness body>> <= <background_bound bind> )
+                    --
+                    --   * A NON-BACKGROUND candidate: the FIRST disjunct
+                    --   is TRUE, so the conjunct is TRUE whatever the
+                    --   count says. Ordinary admission is therefore
+                    --   UNCHANGED for every bound (0 included). The
+                    --   guarantee is about the RESULT, not the PLAN:
+                    --   SQL does not promise that a disjunction
+                    --   short-circuits, so the count subquery MAY still
+                    --   be evaluated for a non-background candidate (a
+                    --   performance property, never a semantic one).
+                    --   * A BACKGROUND candidate: admitted iff the
+                    --   FLEET-WIDE count of live non-background tasks is
+                    --   AT OR BELOW ``B``. The count is the SAME shared
+                    --   witness set the standalone probe
+                    --   (:meth:`has_active_non_background_work`) uses,
+                    --   so the claim path and the probe cannot disagree
+                    --   about WHAT is counted.
+                    --   * ``B = 0`` ⇒ ``count <= 0`` ≡ ``NOT EXISTS``
+                    --   over the same witness set ⇒ the pre-threshold
+                    --   gate EXACTLY. That is why 0 is the registry
+                    --   default: the deploy is inert until an operator
+                    --   sets a bound (and the pinned global-scope test
+                    --   plus commit 1's parity assertions stay green
+                    --   UNCHANGED).
+                    --   * The count subquery is UNCORRELATED with the
+                    --   candidate: the shared body references ONLY its
+                    --   own aliases (``t3`` / ``i3`` / ``_qi``) and
+                    --   never the outer ``task`` — so it is ONE
+                    --   fleet-wide evaluation per statement, not one
+                    --   per candidate row.
+                    --   * ``COUNT(*)`` enumerates the FULL witness set
+                    --   and carries NO ``IDLE_WITNESS_LIMIT`` cap: the
+                    --   cap exists to bound the TRANSPARENCY surfaces,
+                    --   not the admission gate. Capping here would be
+                    --   fail-OPEN (a capped count under-reports a busy
+                    --   fleet and admits background work early), and
+                    --   the strict direction is the safe one — a huge
+                    --   witness set means a busy fleet means HOLD.
+                    --   * The count carries NO recency/window filter
+                    --   either: the recency window belongs to the
+                    --   recency-bounded ENUMERATION surfaces, while the
+                    --   threshold count is the PLAIN shared population
+                    --   at every gate.
+                    AND (
+                        task.is_background = :is_background_false
+                        OR ({background_witness_sql}) <= :background_bound
                     )
                     -- Queue-awareness guard (FIFO concurrency fix,
                     -- 2026-07-26). The Task-claim path is
@@ -4421,8 +4653,24 @@ class TaskRepository:
                 # background: a paused background task is filtered out
                 # by the pause gate, and the next eligible non-
                 # background task is selected instead.
-                "is_background_true": True,
+                #
+                # THRESHOLD (bg-claim-gate-parity, 2026-12-08): the
+                # background gate is now a COUNT comparison against the
+                # managed bound ``B``. The first disjunct
+                # (``task.is_background = :is_background_false``) is
+                # TRUE for every ORDINARY candidate — ordinary
+                # admission is unchanged for every bound. The old
+                # ``:is_background_true`` bind is GONE with the boolean
+                # gate it served (the lane flag is now tested against
+                # the FALSE value instead).
                 "is_background_false": False,
+                # The admission bound ``B`` (managed key
+                # ``limits.background_admission_bound``). A NAMED bind —
+                # the value is NEVER interpolated into the SQL text, and
+                # it is NEVER clamped here: an operator-set bound is
+                # honoured as written (a bound unsafe for the pool is
+                # visible in the receipt's ``pool`` field instead).
+                "background_bound": background_bound.value,
                 # Shared idle-gate witness vocabulary (the two folded
                 # gates above render their witness bodies from
                 # ``_idle_predicate_sql.task_idle_witness_body``). The
@@ -4443,6 +4691,31 @@ class TaskRepository:
                 "qi_done": AdmissionState.DONE.value,
                 "qi_dead": AdmissionState.DEAD.value,
             }).fetchone()
+
+            # ── The BACKGROUND admission RECEIPT (bg-claim-gate-parity) ──
+            # ONE flat log line per claim call, on BOTH branches — the
+            # claim took a row (ADMIT) and the claim took nothing
+            # (HOLD). The receipt records the count, the bound, the
+            # pool, the decision and the source of the bound in force.
+            #
+            # THE COUNT COMES FROM THE SAME TRANSACTION AS THE
+            # DECISION: the claim's ``RETURNING *`` yields task columns
+            # only, so it cannot surface the count; the count is
+            # therefore RE-READ on the SAME connection, inside the SAME
+            # ``with self.engine.begin()`` block (the None-path
+            # diagnostic precedent). READ COMMITTED DISCLOSURE: the
+            # second statement takes its OWN snapshot, so the recorded
+            # count is a SAME-TRANSACTION RE-READ — not necessarily the
+            # exact value the WHERE clause compared (a transaction that
+            # commits between the two statements moves it). The
+            # re-read population is rendered from the SAME shared
+            # witness body the gate used, so the receipt can never
+            # cite a DIFFERENT population than the decision used.
+            self._emit_background_admission_receipt(
+                conn,
+                bound=background_bound,
+                count_sql=background_witness_sql,
+            )
 
             if row is None:
                 # Diagnostic observability (P5, 2026-08-02): the

@@ -7014,6 +7014,34 @@ class InstanceManager:
                         else None
                     )
                 )
+        # BACKGROUND admission THRESHOLD (bg-claim-gate-parity,
+        # 2026-12-08) — wire the runtime settings service + the pool
+        # provider into the bound module, so the claim path's admission
+        # bound resolves through the settings SSOT (DB > env > default)
+        # and takes effect on the next claim WITHOUT a daemon restart
+        # (the module's cache is invalidated by the settings WRITE
+        # path).
+        #
+        # DEFENSIVE: a test-double manager (or a service double without
+        # the registration seam) must NEVER break the boot wiring — the
+        # whole block is wrapped, and a failure degrades to the module's
+        # strict registry default (background work waits).
+        try:
+            from daemon.services import background_admission
+
+            background_admission.configure(
+                settings_service=service,
+                pool_provider=lambda: (
+                    self.config.limits.worker_pool_size
+                    + self.config.limits.chat_worker_pool_size
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 — defensive wiring
+            logger.warning(
+                "[BackgroundAdmission] boot wiring failed (%s) — the "
+                "admission bound falls back to the strict registry default",
+                type(exc).__name__,
+            )
 
     def set_pending_system_execution(self, instance_id: str, spec: dict) -> None:
         """Arm the post-turn executor trigger marker (D-FA1.4). Called by the

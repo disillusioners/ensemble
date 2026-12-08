@@ -31,6 +31,17 @@ an INLINE COPY of that predicate which was STRICTER than the probes, so
 the code comment asserting the two "cannot disagree" was false as
 written. They are now ONE definition, rendered from this module.
 
+An eighth consumer joined (background-admission threshold,
+bg-claim-gate-parity, 2026-12-08): the THRESHOLD-COUNT wrapper
+(:func:`task_idle_witness_count_body`) — ``SELECT COUNT(*)<body>`` over
+the SAME task-side witness definition. The BACKGROUND admission gate
+compares that count against a managed bound instead of testing a
+boolean, and the per-decision receipt re-reads the SAME population.
+Both the CLAIM gate and the QUEUE-admission gate consume this ONE
+helper (never an inline literal), so the two gates cannot disagree
+about what is counted — and neither count carries a recency window or
+a row cap (the threshold count is the PLAIN shared population).
+
 **I3 clarifying line (defer-gate post-settle window fix, 2026-09-03):**
 a settled mirror of a non-terminal instance counts as live for the
 defer/background gate, terminal for everything else.
@@ -992,6 +1003,64 @@ def task_idle_witness_exists(
             scope_sql=scope_sql,
         )
         + ")"
+    )
+
+
+def task_idle_witness_count_body(
+    *,
+    task_alias: str,
+    instance_alias: str,
+    flag_column: str,
+    flag_bind: str,
+    scope_sql: str = "",
+) -> str:
+    """``SELECT COUNT(*)<body>`` around the shared task-side predicate.
+
+    The THRESHOLD-COUNT shape (bg-claim-gate-parity, 2026-12-08): the
+    admission gate at the CLAIM path compares the FLEET-WIDE count of
+    this shared witness population against a managed bound, and the
+    per-decision RECEIPT re-reads the SAME population. Both consumers
+    splice THIS helper — never an inline literal — so the count the
+    receipt cites is the count the gate compared (one definition, one
+    population, one text).
+
+    NO RECENCY PREDICATE AND NO WITNESS CAP. The recency window
+    (``ENSEMBLE_IDLE_GATE_ACTIVITY_WINDOW_MINUTES``, default 30) and the
+    ``IDLE_WITNESS_LIMIT`` row cap belong to the RECENCY-BOUNDED
+    ENUMERATION surfaces (``idle_job_witness_*`` /
+    ``idle_task_witness_*``) — the recency filter is applied in Python
+    there so an unparseable timestamp can fail CLOSED. The THRESHOLD
+    COUNT is the PLAIN shared witness population at every gate: it
+    carries no window filter and no row cap. Capping it would be
+    fail-OPEN (a capped count under-reports a busy fleet and admits
+    background work early) — the strict direction is the safe one.
+
+    The body is UNCORRELATED with any outer candidate: it references
+    only its own aliases (``t``/``i``/``_qi``). Callers that splice it
+    into a candidate-scoped statement therefore evaluate ONE
+    fleet-wide population per statement, not one per candidate row.
+
+    Args:
+        task_alias: table alias for ``task`` in the consumer.
+        instance_alias: table alias for ``instances`` in the consumer.
+        flag_column: the boolean column that separates the two lanes.
+        flag_bind: the named bind carrying the OTHER lane's value.
+        scope_sql: optional trailing scope conjunct (empty = the
+            fleet-wide scope the BACKGROUND lane uses).
+
+    Returns:
+        The rendered ``SELECT COUNT(*)...`` text (a plain string — no
+        braces, safe to splice into an f-string-based ``text()`` call).
+    """
+    return (
+        "SELECT COUNT(*)"
+        + task_idle_witness_body(
+            task_alias=task_alias,
+            instance_alias=instance_alias,
+            flag_column=flag_column,
+            flag_bind=flag_bind,
+            scope_sql=scope_sql,
+        )
     )
 
 
