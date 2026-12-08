@@ -67,35 +67,37 @@ def truncate_output(
     else:
         truncation_type = "chars"
 
-    # Build result respecting both limits
-    # Prefer line-boundary truncation to preserve structure
-    # (e.g., file:line:content format is only parseable at line boundaries)
-    result_lines = []
-    char_count = 0
-
-    for i, line in enumerate(lines):
-        # Stop if we've hit line limit
-        if len(result_lines) >= max_lines:
-            break
-
-        remaining = max_chars - char_count
-        if remaining <= 0:
-            break
-
-        # Truncate at line end, not mid-line, to preserve structure
-        if len(line) >= remaining:
-            # Only add if there's room for at least something
-            if remaining > 10:
-                result_lines.append(line[:remaining - 3] + "...")
-            char_count = max_chars
-            break
-        else:
-            result_lines.append(line)
-            # Only add newline for non-last lines
-            if i < len(lines) - 1:
-                char_count += len(line) + 1
+    # Build result respecting both limits.
+    # B5 (house convention 10f4a0261): head+TAIL truncation, never a
+    # front slice — a late-sorting mirror-only entry must still be visible.
+    if total_lines > max_lines:
+        head = max_lines // 2
+        tail = max_lines - head
+        result_lines = list(lines[:head])
+        if tail > 0 and total_lines > head:
+            result_lines.append("... (truncated) ...")
+            result_lines.extend(lines[-tail:])
+        # char cap: trim if needed
+        while len("\n".join(result_lines)) > max_chars and len(result_lines) > 2:
+            result_lines.pop(1) if len(result_lines) > 3 else result_lines.pop()
+    else:
+        result_lines = list(lines)
+        char_count = 0
+        trimmed = []
+        for i, line in enumerate(lines):
+            remaining = max_chars - char_count
+            if remaining <= 0:
+                break
+            if len(line) >= remaining:
+                if remaining > 10:
+                    trimmed.append(line[:remaining - 3] + "...")
+                char_count = max_chars
+                break
             else:
-                char_count += len(line)
+                trimmed.append(line)
+                char_count += len(line) + 1
+        if trimmed and len(trimmed) < len(result_lines):
+            result_lines = trimmed
 
     shown_items = len(result_lines)
     truncated_content = '\n'.join(result_lines)

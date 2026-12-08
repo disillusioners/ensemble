@@ -217,21 +217,34 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
                 mirror_rel, repo_rel,
             )
             return False
+        # B3: streaming copy + size cap (no 3x RAM read). Hash via
+        # hashlib.file_digest (streaming). Cap: refuse above 64 MiB.
+        _SIZE_CAP = 64 * 1024 * 1024
         before_size = src.stat().st_size
-        before_hash = hashlib.sha256(src.read_bytes()).hexdigest()
+        if before_size > _SIZE_CAP:
+            logger.warning(
+                "ephemeral reconciler: %s too large (%d bytes) — relocate "
+                "manually", repo_rel, before_size,
+            )
+            return False
+        h = hashlib.sha256()
+        with open(src, "rb") as _f:
+            for _chunk in iter(lambda: _f.read(65536), b""):
+                h.update(_chunk)
+        before_hash = h.hexdigest()
         dst.parent.mkdir(parents=True, exist_ok=True)
-        data = src.read_bytes()
-        try:
-            from daemon.tools.filesystem import _atomic_write_bytes
-
-            _atomic_write_bytes(dst, data)
-        except Exception:
-            dst.write_bytes(data)
+        # stream copy
+        with open(src, "rb") as _s, open(dst, "wb") as _d:
+            import shutil as _shutil
+            _shutil.copyfileobj(_s, _d, length=65536)
         after_size = src.stat().st_size
-        after_hash = hashlib.sha256(src.read_bytes()).hexdigest()
+        h2 = hashlib.sha256()
+        with open(src, "rb") as _f:
+            for _chunk in iter(lambda: _f.read(65536), b""):
+                h2.update(_chunk)
+        after_hash = h2.hexdigest()
         if (before_size, before_hash) != (after_size, after_hash):
-            # A writer is still appending: LEAVE the source alone (its
-            # content is authoritative) and report the manual relocation.
+            # A writer is still appending: LEAVE the source alone.
             try:
                 dst.unlink()
             except OSError:
@@ -255,6 +268,13 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
             os.replace(src, dst)
         return True
     except OSError as exc:
+        # B4: EXDEV leaves an orphan mirror copy — remove it so the next
+        # reconcile can retry.
+        try:
+            if dst.exists():
+                dst.unlink()
+        except OSError:
+            pass
         logger.warning(
             "ephemeral reconciler: relocate failed for %s (%s: %s) — the "
             "file stays put; the commit-intent guard remains the last layer",
@@ -339,6 +359,19 @@ def reconcile(*, workdir: str | None = None) -> str | None:
                     f"[ephemeral-reconciled] {repo_rel} → {mirror_rel}  "
                     f"(class={class_id})"
                 )
+            else:
+                # N2 decline / writer-active / failure: report so the
+                # decline is visible (not silent).
+                if os.path.exists(os.path.join(root, mirror_rel)):
+                    notes.append(
+                        f"[ephemeral-declined] {repo_rel} — mirror "
+                        f"{mirror_rel} already exists; relocate manually"
+                    )
+                else:
+                    notes.append(
+                        f"[ephemeral-declined] {repo_rel} — relocation "
+                        f"failed; relocate manually"
+                    )
         elif status == "A ":
             # STAGED-NEW (the file was created and `git add`ed in the SAME
             # call): the index entry must GO and the file must move.  The old
@@ -350,10 +383,11 @@ def reconcile(*, workdir: str | None = None) -> str | None:
                     f"(class={class_id}; unstaged)"
                 )
             else:
+                _mdir = mirror_rel.rsplit("/", 1)[0] if "/" in mirror_rel else "."
                 notes.append(
                     f"[ephemeral-leak] {repo_rel} is staged and new — "
                     f"relocate manually: git rm --cached -- {repo_rel} && "
-                    f"mkdir -p {mirror_rel} && mv {repo_rel} {mirror_rel}"
+                    f"mkdir -p {_mdir} && mv {repo_rel} {mirror_rel}"
                 )
         else:
             # MODIFIED TRACKED ⇒ REPORT-ONLY: no auto-restore under a

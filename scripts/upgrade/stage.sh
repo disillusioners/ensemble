@@ -216,7 +216,14 @@ fi
 # half, `git ls-files -- .ephemeral` empty, runs on EVERY gate run).
 # The check runs BEFORE the build: a tracked mirror is a repository defect,
 # not a build artifact, and refusing early keeps the refusal cheap.
-_TRACKED_EPHEMERAL="$(git -C "$REPO_ROOT" ls-files -- .ephemeral 2>/dev/null | head -n 5)"
+_ls_err="$(mktemp)"; _TRACKED_EPHEMERAL="$(git -C "$REPO_ROOT" ls-files -- .ephemeral 2>"$_ls_err")"
+_ls_rc=$?
+if [ "$_ls_rc" -ne 0 ]; then
+    _warn "git ls-files failed (rc=$_ls_rc) while checking for tracked .ephemeral/ paths — refusing to stage (fail-closed)"
+    exit 78
+fi
+_TRACKED_EPHEMERAL="$(printf '%s\n' "$_TRACKED_EPHEMERAL" | head -n 5)"
+rm -f "$_ls_err"
 if [ -n "$_TRACKED_EPHEMERAL" ]; then
     _warn "tracked .ephemeral/ path(s) present — refusing to stage (the mirror is ignored, never tracked; remove with: git rm --cached <path>)"
     printf '%s\n' "$_TRACKED_EPHEMERAL" >&2

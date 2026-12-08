@@ -92,14 +92,14 @@ def test_red_proof_the_whitespace_split_parser():
 # The pathspec normalisation (root-relative + cwd-relative)
 # ---------------------------------------------------------------------------
 def test_absolute_pathspec_is_normalized_against_the_root():
-    root = "/home/nea/ensemble-src-wt-ephemeral-split"
+    root = "/tmp/fake-repo-root"
     assert mod._path_relative_to_root(f"{root}/.ephemeral/a.md", root) == ".ephemeral/a.md"
     assert mod._path_relative_to_root("./.ephemeral/a.md", root) == ".ephemeral/a.md"
     assert mod._path_relative_to_root("a/../.ephemeral/a.md", root) == ".ephemeral/a.md"
 
 
 def test_pathspec_outside_the_root_keeps_its_escape():
-    root = "/home/nea/ensemble-src-wt-ephemeral-split"
+    root = "/tmp/fake-repo-root"
     escaped = mod._path_relative_to_root("../sibling/.ephemeral/a.md", root)
     assert escaped.startswith(".."), "an escaping path must not read as inside the root"
 

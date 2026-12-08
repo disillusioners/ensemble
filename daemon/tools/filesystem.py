@@ -1264,7 +1264,11 @@ def _bounded_walk(
                     # one sorting AFTER `.ephemeral` — were never visited).
                     # The mirror's share is capped; the walk goes on.
                     mirror_pruned = True
-                    dirs[:] = [d for d in dirs if d != ephemeral_dir]
+                    # B2: prune at the PARENT (mirror) level — stop descending
+                    # into further mirror subdirectories.  The old form removed
+                    # only dirs named ".ephemeral", which never exists inside
+                    # the mirror, so the prune was a no-op.
+                    dirs[:] = []
                     break
             # Stop-the-walk on count cap (don't keep walking to discard later).
             if len(files) >= max_file_count:
