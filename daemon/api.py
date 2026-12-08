@@ -619,7 +619,32 @@ def _reflection_llm_config(config: Any) -> dict[str, Any]:
         The raw ``llm_config`` dict for
         :class:`~daemon.services.memoir_reflection_service.MemoirReflectionService`.
     """
-    return _memoir_lane_llm_config(config)
+    # THE SHARED BUILDER STAYS SHARED: the poignancy lane reads the same
+    # dict and is out of scope for this change — so the builder itself is
+    # NOT touched.  What THIS lane overrides is exactly ONE key: the
+    # MODEL.
+    #
+    # THE REFLECTION LANE IS PURPOSE-BOUND: it asks for the cheap
+    # ``quick`` lane (``ENSEMBLE_MEMOIR_REFLECTION_MODEL``, default
+    # ``quick``), NOT the global ``OPENAI_MODEL`` (= ``agentic`` on
+    # live) that the shared builder carries — a measured live call of the
+    # REAL reflection prompt took 78.1 s on ``agentic`` and 19.2 s on
+    # ``quick``.  The alias is resolved SERVER-SIDE by the proxy.
+    #
+    # THE OVERRIDE IS SCOPED TO A REAL CONFIG: the daemon's ``Config``
+    # ALWAYS carries the ``memoir_reflection`` section (it is a field
+    # with a default factory), so the production path always overrides.
+    # A config WITHOUT that section is not a daemon config (it is a
+    # hand-built stub), and there the shared builder's global model
+    # stands — the lane's own per-tick knob is the authoritative copy of
+    # the model anyway (``ReflectionSettings.model``), so the dict's
+    # value is a bookkeeping copy, not the source of truth.
+    section = getattr(config, "memoir_reflection", None)
+    data = _memoir_lane_llm_config(config)
+    if section is not None:
+        lane_model = str(getattr(section, "model", None) or "quick").strip() or "quick"
+        data["model"] = lane_model
+    return data
 
 
 def _poignancy_llm_config(config: Any) -> dict[str, Any]:
