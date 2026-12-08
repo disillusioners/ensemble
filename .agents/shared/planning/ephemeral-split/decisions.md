@@ -1581,3 +1581,5 @@ The lane's +6 hits are the five guideline marker occurrences and the one negativ
 **The `_stash_action` note — recorded, not fixed.** `_stash_action` takes the FIRST non-flag argument, so `--quiet=push`-style forms (an option that carries the action word as its value) are unmodelled: such a form is treated as the default `stash` action (creating), which is the SAFE direction (the refusal side), and the stash-creating forms it would miss are the ALLOWED ones. Recorded as a residual.
 
 *Appended 2026-12-08 by the FINAL FIX PASS (end-of-file append only — no line above was inserted, deleted or rewritten).*
+
+**Correction (the same append-only row, one commit later):** the §2X count "21" was measured BEFORE this ledger row's own commit — at the FINAL tip (`07017dff6`) the measured count for `d3cc4aecb..HEAD` is **22** (`git rev-list --count`). The lesson stands: count the range at the tip you certify.
