@@ -210,14 +210,21 @@ class TestIsActive:
 
 
 class TestReconcileOnStartup:
-    def test_reconcile_releases_when_no_queue_service(
+    def test_reconcile_KEEPS_when_no_queue_service(
         self, coordinator, pid, project_repo
     ):
-        """With no job_queue_service, every lease is treated as orphaned."""
+        """With no job_queue_service the read is INDETERMINATE ⇒ KEEP.
+
+        RE-PINNED to R2 (commit 7, 2026-12-08). The pre-R2 node asserted
+        "no queue ⇒ every lease orphaned ⇒ released". R2 rules that
+        fail-OPEN: "I could not look" must never license a release, so
+        the lease is KEPT (and a claim behind it coalesces rather than
+        re-enqueueing a duplicate build).
+        """
         _run(coordinator.try_claim(pid, "rebuild", "job-A"))
         released = _run(coordinator.reconcile_on_startup())
-        assert released == 1
-        assert project_repo.get_metadata(pid, LEASE_META_KEY) is None
+        assert released == 0
+        assert project_repo.get_metadata(pid, LEASE_META_KEY) is not None
 
     def test_reconcile_no_op_with_no_leases(self, coordinator):
         assert _run(coordinator.reconcile_on_startup()) == 0

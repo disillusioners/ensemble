@@ -792,9 +792,21 @@ class TestThreeGateAgreement:
     """
 
     @pytest.mark.parametrize("witnesses", [0, 8, 9])
+    @pytest.mark.parametrize("job_only_witnesses", [0, 2])
     async def test_the_three_gates_agree_on_count_and_boundary(
-        self, engine, caplog, witnesses
+        self, engine, caplog, witnesses, job_only_witnesses
     ):
+        """STRENGTHENED (commit 7, 2026-12-08): a JOB-SIDE witness is folded in.
+
+        The pre-commit-7 fixture seeded ONLY running tasks with no
+        JobItem, so a task-only count was numerically identical to the
+        union — the review's mutation "queue gates count task-only" left
+        this agreement test GREEN. A JOB-ONLY witness (a queued/active
+        non-background JobItem with NO task, plus its instance row) is in
+        the UNION and NOT in a task-only count, so the two populations
+        now DIFFER and the agreement test itself discriminates the
+        failure.
+        """
         bound = 8
         service = SettingsService(engine=engine)
         background_admission.configure(
@@ -804,19 +816,33 @@ class TestThreeGateAgreement:
 
         for _ in range(witnesses):
             _seed_witness(engine)
+        # JOB-ONLY witnesses — in the union, NOT in a task-only count.
+        for i in range(job_only_witnesses):
+            _insert_instance(engine, f"inst-jobonly-{i}", project_id="proj-A")
+            _insert_job_item(
+                engine,
+                job_id=f"jobonly-{i}",
+                instance_id=f"inst-jobonly-{i}",
+                project_id="proj-A",
+                admission_state=AdmissionState.ACTIVE.value,
+            )
         queue_candidate = _seed_queue_candidate(engine)
         task_candidate = _seed_background_task_candidate(engine)
 
         # THE INDEPENDENT ORACLE (hand-computed, NOT the shared
-        # renderer): each seeded witness is ONE work item — a RUNNING
-        # non-background task with NO linked JobItem, so it contributes
-        # exactly one id to the union (the job side contributes nothing:
-        # there are no job rows). The count is therefore exactly
-        # ``witnesses`` — and the background CANDIDATE contributes
-        # nothing (it is a background task, and its queue job row is a
-        # queued row on the background lane, which the population
-        # excludes).
-        expected_count = witnesses
+        # renderer): each TASK witness is ONE work item (a RUNNING
+        # non-background task with NO linked JobItem) and each JOB-ONLY
+        # witness is ONE work item (an ACTIVE non-background JobItem with
+        # NO task) — disjoint ids, so the union count is exactly
+        # ``witnesses + job_only_witnesses``. The background CANDIDATEs
+        # contribute nothing (the task candidate is a background task,
+        # and its queue job row is a queued row on the background lane,
+        # which the population excludes).
+        expected_count = witnesses + job_only_witnesses
+        assert job_only_witnesses == 0 or expected_count != witnesses, (
+            "the job-side witnesses must make the union differ from a "
+            "task-only count"
+        )
 
         # ── Gate A ──────────────────────────────────────────────────────
         processor = _make_job_processor(engine)
@@ -866,9 +892,10 @@ class TestThreeGateAgreement:
             "the three gates must flip at the SAME boundary "
             f"(A={gate_a_admits}, B={gate_b_admits}, claim={claim_admits})"
         )
-        assert gate_a_admits == (witnesses <= bound), (
-            f"count={witnesses} bound={bound} — the boundary is "
-            "count <= bound at every gate"
+        assert gate_a_admits == (expected_count <= bound), (
+            f"count={expected_count} bound={bound} — the boundary is "
+            "count <= bound at every gate (the union count, job-only "
+            "witnesses INCLUDED)"
         )
 
         # The claim gate took the CANDIDATE when it admitted.
@@ -1749,3 +1776,66 @@ class TestFailClosed:
             pending, candidate["project_id"]
         )
         assert result is None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (F) THE DEFER-LANE VERDICT — a deferred ADMIT reports `gate=defer`
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestDeferLaneVerdict:
+    """F (commit 7, 2026-12-08) — the DEFER lane's derivable verdict."""
+
+    async def test_a_deferred_admit_emits_gate_defer_decision_admit(
+        self, engine, caplog
+    ):
+        """A deferred job the gate ADMITS ⇒ a ``gate=defer decision=admit``
+        receipt (the verdict DERIVABLE from the row/branch)."""
+        service = SettingsService(engine=engine)
+        background_admission.configure(settings_service=service)
+        service.set_override(BACKGROUND_BOUND_KEY, 8)
+        candidate = _seed_queue_candidate(engine, queue_type="defer")
+        svc = _make_gate_b_service(engine)
+        pending = svc._repository.list_pending_by_queue(candidate["queue_id"])
+        with _info_logs(caplog):
+            result = await svc._select_next_eligible_job(
+                pending, candidate["project_id"]
+            )
+        assert result is not None
+        defer_receipts = [
+            r.getMessage()
+            for r in caplog.records
+            if "event=background_admission_defer_decided" in r.getMessage()
+            and "gate=defer" in r.getMessage()
+        ]
+        assert len(defer_receipts) == 1, (
+            "a deferred ADMIT must emit exactly ONE defer receipt; "
+            f"got {[r.getMessage() for r in caplog.records]!r}"
+        )
+        line = defer_receipts[0]
+        assert "decision=admit" in line
+        assert f"job_id={candidate['job_id']}" in line
+
+    async def test_a_deferred_hold_emits_NO_defer_receipt(self, engine, caplog):
+        """A defer HOLD is NOT attributable without a probe ⇒ NO receipt."""
+        service = SettingsService(engine=engine)
+        background_admission.configure(settings_service=service)
+        service.set_override(BACKGROUND_BOUND_KEY, 8)
+        candidate = _seed_queue_candidate(engine, queue_type="defer")
+        # A project-scoped non-deferred witness holds the defer gate.
+        _seed_witness(engine, project_id=candidate["project_id"])
+        svc = _make_gate_b_service(engine)
+        pending = svc._repository.list_pending_by_queue(candidate["queue_id"])
+        with _info_logs(caplog):
+            result = await svc._select_next_eligible_job(
+                pending, candidate["project_id"]
+            )
+        assert result is None, "the defer gate holds the candidate"
+        defer_receipts = [
+            r.getMessage()
+            for r in caplog.records
+            if "event=background_admission_defer_decided" in r.getMessage()
+        ]
+        assert defer_receipts == [], (
+            "a defer HOLD cannot be attributed without a probe — no receipt"
+        )

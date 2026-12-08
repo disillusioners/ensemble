@@ -27,46 +27,40 @@ default — a daemon-wide LLM semaphore, not a pool). The bound is
 calibrated in WITNESSES; the pool is calibrated in SLOTS; the two
 numbers must never be conflated in one string.
 
-JOB-ONLY WITNESSES ARE DELIBERATELY NOT COUNTED (a ``queued``/``active``
-non-background JOB row with no task; a settled ``done`` message mirror
-with no live task). That is a consequence of "the two gates must count
-the SAME population": the QUEUE-admission gate and the CLAIM gate count
-the SAME task-side witness set, so a job row can never hold the claim
-gate on its own. The mitigation: the claim gate RE-CHECKS the same count
-when an admitted build's task is claimed.
+THE POPULATION IS THE RECENCY-WINDOWED JOB+TASK UNION (R4, CORRECTED
+2026-12-08). An earlier revision of this docstring stated that JOB-ONLY
+witnesses (a ``queued``/``active`` non-background JOB row with no task)
+are DELIBERATELY NOT counted and that "the union is NOT implemented".
+Both statements are FALSE as shipped — the review confirmed it. R4
+OVERTURNED the task-only population: the live count is the recency-
+windowed JOB-side witnesses UNION the TASK-side witnesses, DE-DUPLICATED
+by work item (a running unit is both a job row and a task row sharing
+``work_id``, so it counts ONCE). The union's two EXPANDING binds are
+declared on the claim statement with care for the PG ``AmbiguousParameter``
+class (the 2026-09-04 trap); see the PG-leg note at the end of this
+docstring.
 
-WHY NOT THE UNION. A job row and its task row share ``work_id``, so a
-naive union DOUBLE-COUNTS every running unit (10 running tasks + their
-10 active jobs = 20 ⇒ B=8 would hold everything). A ``DISTINCT
-work_id`` union would fix the double-count but adds two EXPANDING
-IN-list binds (``terminal_statuses``, ``excluded_queue_types``) to the
-claim statement — the PG parameter-type trap this house already paid
-for once (the ``AmbiguousParameter`` incident, 2026-09-04) — and that
-is UNPROVABLE on PostgreSQL in this environment. The union is NOT
-implemented; if it is later ruled in, it is a ONE-PLACE change in
-``_idle_predicate_sql.task_idle_witness_count_body`` — the ONE helper
-all three gates render, so all three inherit it.
+THE POPULATION IS IMPLEMENTED TWICE — semantic agreement, NOT shared
+construction:
 
-THE ONE HELPER, THREE CONSUMERS (M2 — the contract is TRUE as of the
-queue-admission leg). ``_idle_predicate_sql
-.task_idle_witness_count_body`` is the ONLY definition of the threshold
-population, and it is consumed by ALL THREE gates:
+  * the CLAIM gate folds the SQL UNION count
+    (``_idle_predicate_sql.background_witness_union_count_sql``) into
+    its statement's WHERE clause;
+  * the two QUEUE gates read a PYTHON enumeration set-UNION
+    (``JobRepository.count_recent_non_background_work_items``) that
+    renders NO SQL count.
 
-  * the CLAIM gate renders it directly into the claim statement's
-    WHERE clause (``daemon/repositories/task/repository.py``);
-  * the QUEUE gates render it through
-    ``_idle_predicate_sql.background_witness_count_statement()``,
-    which is the SAME helper with the SAME alias set — so the
-    standalone count's SQL text is byte-identical to the claim path's.
+They agree BELOW the enumeration cap (``IDLE_WITNESS_LIMIT``) and
+diverge ABOVE it in the FAIL-CLOSED direction (the Python side returns
+``None`` ⇒ HOLD), so the gates cannot disagree about the BOUNDARY — but
+this is NOT one shared construction. A future change to the population
+must keep BOTH in step; the agreement test proves the agreement, not a
+shared definition.
 
-Until the queue-admission leg landed there was exactly ONE production
-consumer (the claim path) while the module's docstring already spoke
-of "both gates" — a false contract. The queue-admission leg is the
-commit that makes it true, and this docstring is updated in the SAME
-commit so the invariant and the code land together. The invariant is
-NOT weakened: neither gate may carry its own count, and no gate may
-mint a second bound, a second population or a second witness
-definition.
+``_idle_predicate_sql.task_idle_witness_count_body`` and
+``background_witness_count_statement`` are DEAD (zero production call
+sites — the TASK-ONLY cut they served was superseded by R4). Do not read
+them as the live definition.
 
 The witness set stays FLEET-WIDE (explicitly NOT project-scoped): the
 background lane waits for the WHOLE fleet, not for its own project.
@@ -127,7 +121,7 @@ receipt is written:
 * the CLAIM gate (``TaskRepository.claim_pending_task``) folds the
   count into the claim's own WHERE clause — an ATOMIC statement, so
   there is no TOCTOU window there;
-* Gate A (``JobProcessor._background_idle_check``) and Gate B
+* Gate A (``JobProcessor._background_admission_verdict``) and Gate B
   (``JobQueueService._select_next_eligible_job``) read the count
   STANDALONE, because the job side admits through a MULTI-STEP Python
   flow (pause → slot/lock → FIFO → instance spawn) that cannot be
@@ -161,25 +155,39 @@ BRANCH the gate actually took (an admitted background job ⇒ ``admit``;
 a gate-held one ⇒ ``hold``), never re-derived from the count at the
 receipt site. The receipt is emitted AFTER the branch, so it can never
 describe a state the gate did not take. Only the BACKGROUND lane emits
-one — an ordinary job never produces a background receipt. The HOLD
-branch is logged at WARNING: a background hold is a real, currently
-invisible starvation signal (it is what explains ``active_jobs: 0``
-against a non-empty pending queue). And the ``count`` field cites the
-value the gate COMPARED — at the queue gates the count is read ONCE,
-at evaluation time, and that same value is compared and cited (at the
-CLAIM gate the count is a post-UPDATE re-read inside the claim
-transaction — a separate, known caveat that the receipt-truthfulness
-follow-up owns).
+one — an ordinary job never produces a background receipt: the CLAIM
+gate additionally requires that an ELIGIBLE PENDING BACKGROUND candidate
+EXISTED (a report-only EXISTS probe) before it emits a HOLD, so an
+ordinary-only fleet emits NOTHING (commit 7, 2026-12-08 — without the
+guard, every unsuccessful ordinary claim at ``B = 0`` emitted a false
+HOLD WARNING, drowning the lane's only persisted evidence of a real
+hold). The HOLD branch is logged at WARNING: a background hold is a
+real, currently invisible starvation signal (it is what explains
+``active_jobs: 0`` against a non-empty pending queue). The ``count``
+field cites the value the gate COMPARED — at the queue gates the count
+is read ONCE at evaluation time and that same value is compared and
+cited; at the CLAIM gate the count is a SAME-TRANSACTION RE-READ (the
+claim's RETURNING yields task columns only, so the count is a second
+statement on the same connection) — a DISCLOSED, LEADER-ACCEPTED
+approximation, NOT tracked as a follow-up.
 
-``B = 0`` AT THE QUEUE GATES IS NOT BYTE-IDENTICAL to the pre-threshold
-admission, and the difference is stated rather than glossed: dropping
-the recency filter WIDENS the witness population (older task witnesses
-now count ⇒ the count RISES ⇒ the gate is STRICTER — fail-safe),
-while dropping the job-only rows LOOSENS it (a job row with no task no
-longer holds the gate). The net direction at ``B = 0`` is therefore not
-"identical to today": it is strict on the recency axis and loose on
-the job-only axis. At the CLAIM gate ``B = 0`` IS exact (``count <=
-0`` ≡ ``NOT EXISTS`` over the same witness set).
+``B = 0`` AND THE POPULATION (corrected for R4). The pre-threshold gate
+was a boolean over the DEFINITION OF THE DAY; ``B = 0`` makes the
+comparison ``count <= 0``, i.e. "NOT EXISTS over the R4 union witness
+set". That is NOT byte-identical to the old boolean gate, and the
+direction is stated rather than glossed:
+
+  * RECENCY — the R4 count IS recency-windowed (Gate A's 2026-11-24
+    cure). Older task witnesses AGE OUT, so at ``B = 0`` they no longer
+    hold the gate. (The earlier text here said "dropping the recency
+    filter WIDENS the population" — that described the SUPERSEDED
+    unbounded count and is now backwards.)
+  * JOB-ONLY WITNESSES — the R4 union COUNTS them; the old task-only
+    boolean did not, so a queued/active non-background JobItem with no
+    task now holds the gate where before it did not.
+  * So ``B = 0`` is NOT "identical to today" at any gate. The
+    aggregate direction is not claimed; the deploy stays INERT because
+    ``0`` is the registry default and the operator opts in.
 """
 
 from __future__ import annotations
@@ -248,6 +256,13 @@ _cache: BackgroundBound | None = None
 #: callback twice, while a re-``configure`` with a DIFFERENT service
 #: does register on the new one).
 _callback_service_id: int | None = None
+#: F-CACHE-3 — True when the invalidation callback could NOT be
+#: registered on the wired service. The cache is then DISABLED: every
+#: read re-resolves through the ladder, so a DB override is observed
+#: on the NEXT read even though no write-path callback exists. Serving
+#: the cached value here would pin a STALE bound until a daemon restart
+#: — the exact defect this flag closes.
+_cache_disabled: bool = False
 
 
 def _registry_default() -> int:
@@ -311,17 +326,29 @@ def configure(
     beyond dropping the cache. A ``None`` argument leaves the existing
     wiring untouched (it never CLEARS a configured service).
 
-    Defensive throughout: a test double that lacks
-    ``register_override_changed_callback`` (or raises in it) must never
-    break the caller — the module simply resolves the registry default
-    until a real service is wired.
+    F-CACHE-3 (2026-12-08). A service whose
+    ``register_override_changed_callback`` is MISSING or RAISES must
+    never leave the module serving a STALE cached bound: with no
+    invalidation callback a cached value would pin until a daemon
+    restart. In that case the cache is DISABLED (every read
+    re-resolves through the ladder) and the degraded mode is named in
+    the warning. The module still never breaks the caller — a broken
+    service simply degrades to uncached resolution (or, for a service
+    that also raises on ``get_overrides``, the strict registry default),
+    never to a stale bound.
     """
     global _settings_service, _pool_provider, _callback_service_id
+    global _cache_disabled
 
     if settings_service is not None:
         _settings_service = settings_service
     if pool_provider is not None:
         _pool_provider = pool_provider
+
+    # A re-configure with a service whose callback is already
+    # registered restores the cache: the invalidation seam is present,
+    # so the stale-bound hazard does not exist.
+    _cache_disabled = False
 
     # The write-invalidation callback — registered ONCE per service
     # object. Re-registering on the same service would append a second
@@ -333,14 +360,30 @@ def configure(
             try:
                 register(_on_override_changed)
             except Exception as exc:  # noqa: BLE001 — defensive wiring
+                # F-CACHE-3: no invalidation seam ⇒ the cache MUST be
+                # disabled. Serving it would pin a stale bound until a
+                # restart — the module would claim "re-resolved per
+                # read" while doing the opposite.
+                _cache_disabled = True
                 logger.warning(
                     "[BackgroundAdmission] override-changed callback "
-                    "registration failed (%s) — the bound is re-resolved "
-                    "per read (no cache invalidation)",
+                    "registration failed (%s) — the CACHE IS DISABLED: "
+                    "the bound is re-resolved on EVERY read (no stale "
+                    "bound, no restart needed)",
                     type(exc).__name__,
                 )
             else:
                 _callback_service_id = id(service)
+        else:
+            # F-CACHE-3: a service that exposes NO registration seam has
+            # no way to invalidate a cached bound ⇒ disable the cache.
+            _cache_disabled = True
+            logger.warning(
+                "[BackgroundAdmission] service exposes no "
+                "register_override_changed_callback — the CACHE IS "
+                "DISABLED: the bound is re-resolved on EVERY read (no "
+                "stale bound, no restart needed)"
+            )
 
     invalidate()
 
@@ -359,10 +402,12 @@ def reset_for_tests() -> None:
     the next test.
     """
     global _settings_service, _pool_provider, _cache, _callback_service_id
+    global _cache_disabled
     _settings_service = None
     _pool_provider = None
     _cache = None
     _callback_service_id = None
+    _cache_disabled = False
 
 
 def _resolve_uncached() -> BackgroundBound:
@@ -423,8 +468,16 @@ def resolve_background_bound() -> BackgroundBound:
 
     Never raises: a resolution failure degrades to the strict registry
     default (fail-SAFE).
+
+    F-CACHE-3: when the invalidation callback could not be registered
+    (:func:`configure`), the cache is DISABLED — every call resolves
+    uncached, so a DB override is observed on the next read even though
+    no write-path notification exists. Caching in that mode would serve
+    a stale bound until a restart.
     """
     global _cache
+    if _cache_disabled:
+        return _resolve_uncached()
     if _cache is not None:
         return _cache
     bound = _resolve_uncached()
@@ -436,7 +489,7 @@ def resolve_background_bound() -> BackgroundBound:
 #
 # The CLAIM gate folds the threshold into ONE atomic statement, so it
 # needs none of the helpers below. The QUEUE-admission gates (Gate A in
-# ``JobProcessor._background_idle_check`` / Gate B in
+# ``JobProcessor._background_admission_verdict`` / Gate B in
 # ``JobQueueService._select_next_eligible_job``) admit a job through a
 # MULTI-STEP Python flow — pause, slot / lock, FIFO, instance spawn —
 # so it cannot fold the count into a single WHERE clause. It therefore
@@ -568,7 +621,7 @@ def emit_admission_receipt(
     logger: Any,
     *,
     count: int | None,
-    bound: BackgroundBound,
+    bound: BackgroundBound | None = None,
     decision: str,
     gate: str,
     job_id: str | None = None,
@@ -586,6 +639,17 @@ def emit_admission_receipt(
     that was decided), two trailing identity fields::
 
         ... source=%s gate=%s job_id=%s project_id=%s
+
+    THE DEFER-LANE SHAPE. The DEFER gate (``gate="defer"``) is NOT
+    threshold-based — there is no count and no bound — so the emitter is
+    called with ``bound=None`` and ``count=None``, which renders::
+
+        event=background_admission_defer_decided decision=%s gate=%s job_id=%s project_id=%s
+
+    Only the ``admit`` verdict is derivable from the row/branch (a
+    deferred job the gate admitted). A defer HOLD cannot be attributed
+    without a probe, so the defer gate emits NOTHING on a hold — see
+    ``JobQueueService._select_next_eligible_job``.
 
     * ``count`` — the fleet-wide count of RECENT non-background WORK ITEMS
       (the shared witness population). THIS IS THE VALUE THE GATE
@@ -609,8 +673,12 @@ def emit_admission_receipt(
       ``yaml`` / ``default``).
     * ``gate`` — WHICH gate decided (``claim`` / ``queue_a`` /
       ``queue_b``). The trailing field makes the three-gate agreement
-      observable in production logs: the same population, the same
-      bound and the same boundary at every gate.
+      observable in production logs: the same bound and the same
+      boundary at every gate. (The population is IMPLEMENTED TWICE —
+      the claim gate folds an SQL union count, the queue gates a Python
+      enumeration set-union — so the agreement is SEMANTIC, below the
+      enumeration cap; above it the Python side returns ``None`` ⇒ HOLD,
+      the fail-closed direction.)
     * ``job_id`` / ``project_id`` — the IDENTITY of the thing that was
       decided (the queue job id and its project). Emitted only when
       supplied.
@@ -625,6 +693,26 @@ def emit_admission_receipt(
     stays on ``daemon.repositories.task.repository`` and each queue
     gate's receipt stays on its own service module.
     """
+    if bound is None:
+        # The DEFER-lane shape (no count, no bound) — see the docstring.
+        if job_id is None and project_id is None:
+            logger.log(
+                level,
+                "event=background_admission_defer_decided decision=%s gate=%s",
+                decision,
+                gate,
+            )
+            return
+        logger.log(
+            level,
+            "event=background_admission_defer_decided decision=%s gate=%s "
+            "job_id=%s project_id=%s",
+            decision,
+            gate,
+            job_id,
+            project_id,
+        )
+        return
     if job_id is None and project_id is None:
         logger.log(
             level,

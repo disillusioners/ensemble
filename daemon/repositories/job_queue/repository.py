@@ -18,8 +18,6 @@ from daemon.constants import NON_TERMINAL_TASK_STATUSES
 from ._idle_predicate_sql import (
     background_busy_binds,
     background_busy_statement,
-    background_witness_count_binds,
-    background_witness_count_statement,
     defer_busy_binds,
     defer_busy_statement,
     idle_job_witness_binds_all_queues,
@@ -1305,7 +1303,7 @@ class JobRepository:
             # treated as BUSY (return True) so defer/background queues
             # wait for the next 30s tick instead of admitting while work
             # is live. The two call-site wrappers
-            # (``JobProcessor._defer_idle_check`` / ``_background_idle_check``)
+            # (``JobProcessor._defer_idle_check`` / ``_background_admission_verdict``)
             # are also already fail-CLOSED, but the predicate call must
             # agree with them — returning False on error would silently
             # release the defer queue while the rest of the call chain
@@ -1436,7 +1434,7 @@ class JobRepository:
             # waits for the next 30s tick instead of admitting while
             # work is live. Symmetric with
             # ``has_active_non_deferred_work``. The higher-level
-            # ``JobProcessor._background_idle_check`` and
+            # ``JobProcessor._background_admission_verdict`` and
             # ``JobQueueService._select_next_eligible_job`` (background
             # branch) are also already fail-CLOSED; the predicate must
             # agree — a False return on error would silently release
@@ -1540,7 +1538,7 @@ class JobRepository:
         """Return True iff RECENT non-background work exists (system-wide).
 
         The BACKGROUND-queue gate's probe (Gate A in
-        ``JobProcessor._background_idle_check``). Semantically identical to
+        ``JobProcessor._background_admission_verdict``). Semantically identical to
         :meth:`has_active_non_background_work` (the shared busy-set, the
         Fix-2B deadlock carve-out, the background lane excluded so it
         cannot block itself) EXCEPT that a witness only counts when the

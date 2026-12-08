@@ -1750,6 +1750,24 @@ class JobFeedbackObserver:
         column is the source of truth and the metadata lookup is only a
         fallback for legacy rows.
 
+        THE RELEASE KEYS ON THE LEASE'S ``job_id``, NOT THE TOKEN
+        (commit 7, 2026-12-08). Each stranded build job carries a
+        ``run_token`` minted at ITS OWN scan time, and a later scan mints
+        a NEW token — so an admitted stranded job's token will NEVER
+        match the live lease. A token-keyed release therefore returns
+        ``False`` on mismatch and leaves the lease naming a *different*
+        job pinned forever. The daemon-side seam calls
+        ``coordinator.release_by_job(project_id, job_id)``, which deletes
+        the lease ONLY when ``existing["job_id"] == job_id`` — regardless
+        of its token. The AGENT-side :meth:`BlueprintTriggerCoordinator.release`
+        keeps its ``run_token`` check untouched (a stale agent token must
+        not free a later lease).
+
+        ``run_token`` is still read — NOT to authorise the release, but
+        to decide whether this job ever held a lease at all (a
+        blueprinter job enqueued WITHOUT a coordinator claim carries no
+        token and must not trigger a release attempt).
+
         Never raises: a release failure is logged and swallowed — it must
         not break the finalize chain.
 
@@ -1779,16 +1797,23 @@ class JobFeedbackObserver:
             )
             if not (run_token and project_id):
                 return False
-            released = await coordinator.release(project_id, run_token)
+            # DAEMON-SIDE RELEASE — keyed on the LEASE'S job_id, not the
+            # token (commit 7). The token check below is NOT an authz
+            # gate: it proves this job EVER held a lease (a job enqueued
+            # without a coordinator claim carries no token). The release
+            # itself names the terminalized job regardless of its token,
+            # so a stale-token stranded build is freed.
+            released = await coordinator.release_by_job(project_id, job_id)
             logger.info(
                 "Observer: blueprint lease release for project %s "
-                "(token=%s...): %s",
+                "(job_id=%s, token-%s...): %s",
                 project_id,
+                str(job_id)[:8],
                 str(run_token)[:8],
                 (
                     "released"
                     if released
-                    else "not found/already released"
+                    else "not found/already released/names another job"
                 ),
             )
             return released

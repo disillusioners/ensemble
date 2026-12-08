@@ -662,6 +662,68 @@ class TaskRepository:
             )
             return None
 
+    def _background_candidate_exists(
+        self, conn: Any, *, now_str: str
+    ) -> bool | None:
+        """REPORT-ONLY probe: is there an ELIGIBLE pending BACKGROUND task?
+
+        THE HOLD RECEIPT'S ATTRIBUTION GUARD (commit 7, 2026-12-08).
+        Until this probe existed, the claim gate's HOLD receipt fired on
+        ANY unsuccessful claim whose count exceeded the bound — including
+        ordinary-only fleets and fleets with NOTHING claimable. At the
+        default ``B = 0`` every unsuccessful ordinary claim then emitted
+        a WARNING asserting the BACKGROUND lane was held: false positives
+        that drown the receipt (the lane's ONLY persisted evidence of a
+        real background hold) and made the "BACKGROUND-ONLY" contract
+        false.
+
+        The HOLD attribution is therefore: **a background candidate
+        existed AND the fleet count exceeded the bound** — i.e. the
+        threshold was a POSSIBLE blocker. This is NOT per-gate blocker
+        attribution: the probe does not prove the BACKGROUND gate is what
+        blocked the claim (the per-instance / pause / cross-system guards
+        could have done so too); it only proves a background job was
+        actually waiting, so the receipt is about the background lane and
+        not about nothing.
+
+        NOT A DECISION INPUT: it is read AFTER the claim statement ran,
+        on the claim's own connection, and NOTHING it returns flows into
+        the claim's WHERE clause or its return value. The admission
+        decision remains 100% inside the claim statement.
+
+        Returns:
+            ``True`` when at least one PENDING ``is_background`` task is
+            eligible on its retry gate; ``False`` when there is none;
+            ``None`` when the probe could not run (the receipt is then
+            SKIPPED — a receipt that cannot attribute its hold is worse
+            than no receipt).
+        """
+        try:
+            raw = conn.execute(
+                text(
+                    "SELECT EXISTS ("
+                    "  SELECT 1 FROM task"
+                    "  WHERE status = :status_pending"
+                    "    AND is_background = :is_background_true"
+                    "    AND (next_retry_at IS NULL"
+                    "         OR next_retry_at <= :now_str)"
+                    ")"
+                ),
+                {
+                    "status_pending": TaskStatus.PENDING.value,
+                    "is_background_true": True,
+                    "now_str": now_str,
+                },
+            ).scalar()
+        except Exception as exc:  # noqa: BLE001 — report-only, never breaks the claim
+            logger.warning(
+                "event=background_admission_candidate_probe_unavailable "
+                "error=%s",
+                type(exc).__name__,
+            )
+            return None
+        return bool(raw)
+
     def _emit_background_admission_receipt(
         self,
         *,
@@ -677,24 +739,36 @@ class TaskRepository:
 
             event=background_admission_decided count=%s bound=%s pool=%s decision=%s source=%s gate=%s
 
-        * ``count`` — the FLEET-WIDE count of live non-background tasks
-          (the shared witness population), re-read inside the claim's
-          OWN transaction on the claim's OWN connection.
+        * ``count`` — the FLEET-WIDE count of RECENT non-background WORK
+          ITEMS (the recency-windowed JOB+TASK union, de-duplicated by
+          work item — R4), re-read inside the claim's OWN transaction on
+          the claim's OWN connection. It is a count of TASK WITNESSES,
+          NOT of occupied claim slots (a pending task with no JobItem is
+          a witness yet occupies no slot).
         * ``bound`` — the admission bound in force.
-        * ``pool`` — the fleet's claim-slot count the bound was measured
-          against (a bound larger than the pool is still honoured — the
-          mismatch is visible HERE).
-        * ``decision`` — ``admit`` when ``count <= bound`` else
-          ``hold``.
+        * ``pool`` — the fleet's CLAIM-SLOT count (default 7 = 5 worker
+          + 2 chat; the live host overrides the worker pool to 10 ⇒ 12
+          slots). A SLOT count, NOT a witness count and NOT
+          ``limits.llm_concurrency`` (a daemon-wide LLM semaphore). A
+          bound larger than the pool is still honoured — the mismatch is
+          visible HERE.
+        * ``decision`` — ``admit`` / ``hold``, DERIVED FROM THE BRANCH
+          the claim actually took (the claimed row for ADMIT; the
+          candidate-existence probe + count for HOLD), NEVER re-derived
+          from the count here.
         * ``source`` — the tier the bound came from (``db`` / ``env`` /
           ``yaml`` / ``default``).
         * ``gate`` — WHICH gate decided. ``claim`` here; the two
           queue-admission gates emit ``queue_a`` / ``queue_b`` with the
           SAME field order. The trailing field makes the three-gate
-          agreement observable in production logs: one population, one
-          bound, one boundary, three gates.
+          agreement observable in production logs: one bound, one
+          boundary, three gates (one population, implemented twice —
+          semantic agreement, not shared construction).
 
-        Volume: one INFO line per claim call (both outcomes). The line
+        Volume: BACKGROUND-ONLY. A background ADMIT fires once; a HOLD
+        fires only when a BACKGROUND candidate actually existed and the
+        count exceeded the bound (the attribution guard). An ordinary
+        claim fires NO background receipt. The line
         IS the receipt — there is deliberately NO Prometheus metric (an
         event-value addition would be a label-vocabulary change).
 
@@ -4311,59 +4385,54 @@ class TaskRepository:
                     --   be evaluated for a non-background candidate (a
                     --   performance property, never a semantic one).
                     --   * A BACKGROUND candidate: admitted iff the
-                    --   FLEET-WIDE count of live non-background TASKS
-                    --   is AT OR BELOW ``B``. THE POPULATION, stated
-                    --   precisely: a task whose lane flag is
-                    --   ``is_background = false`` (defer work counts),
-                    --   that JOINs an ``instances`` row, whose linked
-                    --   JobItem is not TERMINAL (``done``/``dead``, not
-                    --   soft-deleted), and whose status is
-                    --   ``running``/``paused`` — OR ``pending`` with a
-                    --   linked JobItem that is not still ``queued``. A
-                    --   task with NO linked JobItem at all COUNTS. It
-                    --   is NOT "all live work": it is this TASK-side
-                    --   witness set only (the shared definition the
-                    --   standalone probe
-                    --   :meth:`has_active_non_background_work` uses, so
-                    --   the claim path and the probe cannot disagree
-                    --   about WHAT is counted).
-                    --   * JOB-ONLY WITNESSES ARE NOT IN THE COUNT: a
-                    --   ``queued``/``active`` non-background JOB row
-                    --   with no task, and a settled (``done``) message
-                    --   mirror with no live task, do NOT count. That is
-                    --   deliberate — the QUEUE-admission gate and this
-                    --   gate must count the SAME population, so a job
-                    --   row can never hold the claim gate on its own.
-                    --   The mitigation: this gate RE-CHECKS the same
-                    --   count when an admitted build's task is claimed
-                    --   (the receipt's count is a fresh re-read at
-                    --   claim time).
+                    --   FLEET-WIDE count of RECENT non-background WORK
+                    --   ITEMS is AT OR BELOW ``B``. THE POPULATION
+                    --   (R4, 2026-12-08 — CORRECTED): the RECENCY-
+                    --   WINDOWED JOB+TASK witness UNION, DE-DUPLICATED
+                    --   by work item (:func:`background_witness_union_count_sql`).
+                    --   The JOB side is the background busy-set minus the
+                    --   background lane; the TASK side is the shared
+                    --   task-side idle-witness definition; a running unit
+                    --   (a job row AND a task row, same ``work_id``)
+                    --   counts ONCE.
+                    --
+                    --   THIS COMMENT PREVIOUSLY ASSERTED THE SUPERSEDED
+                    --   TASK-ONLY POPULATION (and "JOB-ONLY WITNESSES
+                    --   ARE NOT IN THE COUNT" / "no recency/window
+                    --   filter"). Those statements were FALSE as shipped
+                    --   — R4 overturned them. JOB-ONLY witnesses DO
+                    --   count now, and the count IS recency-windowed.
+                    --
                     --   * ``B = 0`` ⇒ ``count <= 0`` ≡ ``NOT EXISTS``
-                    --   over the same witness set ⇒ the pre-threshold
-                    --   gate EXACTLY. That is why 0 is the registry
-                    --   default: the deploy is inert until an operator
-                    --   sets a bound (and the pinned global-scope test
-                    --   plus commit 1's parity assertions stay green
-                    --   UNCHANGED).
+                    --   over the R4 union witness set. This is NOT the
+                    --   pre-threshold boolean gate verbatim: the boolean
+                    --   gate was the TASK-side set WITHOUT the recency
+                    --   window and WITHOUT the job side, so at B=0 the
+                    --   R4 count is STRICTER on the recency axis (older
+                    --   task witnesses now age out ⇒ fewer witnesses ⇒
+                    --   count LOWER ⇒ gate LOOSER on the recency axis)
+                    --   and counts JOB-ONLY witnesses too. ``0`` remains
+                    --   the registry default so the deploy is inert
+                    --   until an operator sets a bound; the claim-path
+                    --   behavioural parity at B=0 is NOT asserted (only
+                    --   the boundary ``count <= 0`` is).
                     --   * The count subquery is UNCORRELATED with the
-                    --   candidate: the shared body references ONLY its
-                    --   own aliases (``t3`` / ``i3`` / ``_qi``) and
-                    --   never the outer ``task`` — so it is ONE
-                    --   fleet-wide evaluation per statement, not one
-                    --   per candidate row.
+                    --   candidate: it references ONLY its own aliases
+                    --   (``j`` / ``i`` / ``t`` / ``_qi`` and the ``w_``
+                    --   renamed binds) and never the outer ``task`` — so
+                    --   it is ONE fleet-wide evaluation per statement,
+                    --   not one per candidate row.
                     --   * ``COUNT(*)`` enumerates the FULL witness set
-                    --   and carries NO ``IDLE_WITNESS_LIMIT`` cap: the
-                    --   cap exists to bound the TRANSPARENCY surfaces,
-                    --   not the admission gate. Capping here would be
-                    --   fail-OPEN (a capped count under-reports a busy
-                    --   fleet and admits background work early), and
-                    --   the strict direction is the safe one — a huge
+                    --   and carries NO ``IDLE_WITNESS_LIMIT`` cap: a
+                    --   capped count would under-report a busy fleet and
+                    --   admit background work early (fail-OPEN); the
+                    --   strict direction is the safe one — a huge
                     --   witness set means a busy fleet means HOLD.
-                    --   * The count carries NO recency/window filter
-                    --   either: the recency window belongs to the
-                    --   recency-bounded ENUMERATION surfaces, while the
-                    --   threshold count is the PLAIN shared population
-                    --   at every gate.
+                    --   * The recency window IS present (Gate A's
+                    --   2026-11-24 starvation cure). The variant is
+                    --   chosen IN PYTHON (the two-body split — never a
+                    --   NULL-typed bound-parameter trick, the PG
+                    --   ``AmbiguousParameter`` trap).
                     AND (
                         task.is_background = :is_background_false
                         OR ({background_witness_sql}) <= :background_bound
@@ -4818,6 +4887,13 @@ class TaskRepository:
                     conn, windowed=background_count_windowed
                 )
             )
+            # REPORT-ONLY: did a BACKGROUND candidate actually exist?
+            # Feeds the HOLD receipt's attribution GUARD only — never the
+            # decision (the claim statement already ran above). Read on
+            # the SAME connection, inside the SAME transaction.
+            background_candidate_exists = self._background_candidate_exists(
+                conn, now_str=now_str
+            )
 
             if row is None:
                 # Diagnostic observability (P5, 2026-08-02): the
@@ -4880,15 +4956,32 @@ class TaskRepository:
         # BACKGROUND-ONLY: an ORDINARY task must not emit a background
         # receipt. The receipt fires when a BACKGROUND candidate was
         # actually ADMITTED (the claimed row carries ``is_background``)
-        # or actually HELD (the count is above the bound ⇒ the
-        # background gate was the binding constraint).
+        # or actually HELD — where a HOLD now ALSO requires that a
+        # BACKGROUND candidate EXISTED (commit 7, 2026-12-08).
+        #
+        # THE HOLD ATTRIBUTION GUARD: before it, an ordinary-only fleet
+        # (or a fleet with nothing claimable at all) emitted a HOLD
+        # WARNING on every unsuccessful claim whose count exceeded the
+        # bound. At the default ``B = 0`` that meant a WARNING per
+        # ordinary claim misclaiming a background hold. The receipt is
+        # the background lane's ONLY persisted evidence of a real hold,
+        # so a false positive per ordinary claim destroys it.
+        #
+        # The attribution is: **a background candidate existed AND the
+        # count exceeded the bound** — the threshold was a POSSIBLE
+        # blocker. NOT per-gate blocker attribution (the probe proves a
+        # background job was waiting, not that the background gate is
+        # what blocked this particular claim).
         #
         # THE DECISION IS DERIVED FROM THE ROW / THE BRANCH — never
-        # re-derived from the count here.
+        # re-derived from the count here. The ADMIT branch stays
+        # row-derived; the HOLD branch additionally requires the
+        # existence probe.
         if row is not None and getattr(row, "is_background", False):
             background_decision = "admit"
         elif (
             row is None
+            and background_candidate_exists is True
             and background_admission_count is not None
             and background_admission_count > int(background_bound.value)
         ):

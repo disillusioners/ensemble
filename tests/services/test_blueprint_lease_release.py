@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -498,24 +499,27 @@ class TestLeaseExpiry:
     """The lease expires on an absolute TTL measured from ``claimed_at``."""
 
     def test_expired_lease_is_treated_as_free_by_try_claim(
-        self, coordinator, project_repo, pid, monkeypatch,
+        self, coordinator_with_queue, job_queue_service, project_repo, pid,
+        engine, monkeypatch,
     ):
-        """An expired lease does not coalesce forever — it is reclaimed."""
-        # A lease claimed 10 hours ago, with the TTL at 180 minutes.
-        old = "2020-01-01T00:00:00+00:00"
-        project_repo.set_metadata(
-            pid,
-            LEASE_META_KEY,
-            {
-                "run_token": "stale-token",
-                "job_id": "job-stale",
-                "mode": "rebuild",
-                "claimed_at": old,
-            },
-        )
-        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        """A LOST expired lease does not coalesce forever — it is reclaimed.
 
-        result = _run(coordinator.try_claim(pid, "rebuild", "job-NEW"))
+        RE-PINNED to the R2 semantics (commit 7, 2026-12-08). The old
+        node aged an ancient lease with NO queue service wired and
+        asserted the TTL reclaimed it. Under R2 a lease with no queue to
+        consult is INDETERMINATE ("I could not look") and is KEPT — so
+        the node now wires the REAL queue and makes the backing job
+        genuinely GONE (claimed, never enqueued), which is the positive
+        LOST proof. ``verdict is True`` (job row absent) ⇒ re-claim.
+        """
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = coordinator_with_queue
+        claim = _run(coord.try_claim(pid, "rebuild", "job-stale"))
+        assert claim.claimed is True
+        # No JobItem row was ever created for that job_id — GONE.
+        _age_current_lease(project_repo, pid)
+
+        result = _run(coord.try_claim(pid, "rebuild", "job-NEW"))
         assert result.claimed is True
         assert result.job_id == "job-NEW"
         assert result.coalesced is False
@@ -534,26 +538,27 @@ class TestLeaseExpiry:
         assert second.job_id == "job-A"
         assert first.run_token
 
-    def test_sweep_releases_an_expired_lease(
-        self, coordinator, project_repo, pid, monkeypatch,
+    def test_sweep_releases_an_expired_lost_lease(
+        self, coordinator_with_queue, project_repo, pid, monkeypatch,
     ):
-        """The periodic sweep frees leases past the TTL."""
-        project_repo.set_metadata(
-            pid,
-            LEASE_META_KEY,
-            {
-                "run_token": "stale-token",
-                "job_id": "job-stale",
-                "mode": "rebuild",
-                "claimed_at": "2020-01-01T00:00:00+00:00",
-            },
-        )
-        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        """The sweep frees a LOST lease past the TTL.
 
-        released = _run(coordinator.sweep_expired_leases())
+        RE-PINNED to R2 (commit 7): the old node relied on the no-service
+        arm aging the lease out. Under R2 that arm is INDETERMINATE and
+        KEEPS the lease, so this node now proves the positive LOST case —
+        an aged lease whose backing job row is GONE (claimed, never
+        enqueued) — which the sweep releases.
+        """
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = coordinator_with_queue
+        claim = _run(coord.try_claim(pid, "rebuild", "job-stale"))
+        assert claim.claimed is True
+        _age_current_lease(project_repo, pid)
+
+        released = _run(coord.sweep_expired_leases())
         assert released == 1
         assert project_repo.get_metadata(pid, LEASE_META_KEY) is None
-        assert _run(coordinator.is_active(pid)) is False
+        assert _run(coord.is_active(pid)) is False
 
     def test_sweep_keeps_a_live_lease(
         self, coordinator, project_repo, pid, monkeypatch,
@@ -567,29 +572,36 @@ class TestLeaseExpiry:
         assert _run(coordinator.is_active(pid)) is True
 
     def test_ttl_is_env_tunable_per_run(
-        self, coordinator, project_repo, pid, monkeypatch,
+        self, coordinator_with_queue, project_repo, pid, monkeypatch,
     ):
-        """``BLUEPRINT_LEASE_TTL_MINUTES`` is read PER RUN."""
-        project_repo.set_metadata(
-            pid,
-            LEASE_META_KEY,
-            {
-                "run_token": "stale-token",
-                "job_id": "job-stale",
-                "mode": "rebuild",
-                "claimed_at": "2020-01-01T00:00:00+00:00",
-            },
-        )
-        # A huge TTL keeps the (ancient) lease alive. ~19 years — the
-        # lease below is stamped 2020-01-01.
-        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "10000000")
-        assert _run(coordinator.sweep_expired_leases()) == 0
-        assert project_repo.get_metadata(pid, LEASE_META_KEY) is not None
+        """``BLUEPRINT_LEASE_TTL_MINUTES`` is read PER RUN.
 
-        # A tiny TTL expires it — the knob is read per run, not cached.
+        RE-PINNED to R2 (commit 7, 2026-12-08), then to LOST-LEASE-ONLY
+        (R1 withdrawn). The TTL knob lives on the ``_lease_is_lost``
+        surface (``is_active`` / ``try_claim`` / ``_maybe_release_expired``)
+        — NOT on the sweep's job-aware leg, which releases a GONE /
+        terminal job at ANY age. So the knob is exercised through
+        ``is_active`` against a GONE job: inside a huge TTL the aged lease
+        is ACTIVE (kept); under a 1-minute TTL it is LOST (absent).
+        """
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = coordinator_with_queue
+        claim = _run(coord.try_claim(pid, "rebuild", "job-gone-ttl"))
+        assert claim.claimed is True
+        # No JobItem row exists for that job_id — GONE (lost when aged).
+        _age_current_lease(project_repo, pid)
+
+        # A huge TTL keeps the (ancient) lease ACTIVE. ~19 years — the
+        # lease is stamped 2020-01-01.
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "10000000")
+        assert _run(coord.is_active(pid)) is True
+        assert _run(coord._lease_is_lost(pid, _lease(project_repo, pid))) is False
+
+        # A 1-minute TTL makes the (still ancient) lease LOST — the knob
+        # is read per run, not cached.
         monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "1")
-        assert _run(coordinator.sweep_expired_leases()) == 1
-        assert project_repo.get_metadata(pid, LEASE_META_KEY) is None
+        assert _run(coord._lease_is_lost(pid, _lease(project_repo, pid))) is True
+        assert _run(coord.is_active(pid)) is False
 
 
 # ── 5. Terminality is read from JobItem.admission_state ─────────────────
@@ -642,6 +654,18 @@ def _set_admission_state(engine, job_id: str, state: str) -> None:
                 "WHERE job_id = :job_id"
             ),
             {"state": state, "job_id": job_id},
+        )
+
+
+def _set_instance_id(engine, job_id: str, instance_id: str) -> None:
+    """Attach a holder instance to a JobItem row (raw SQL)."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE job_queue_items SET instance_id = :iid "
+                "WHERE job_id = :job_id"
+            ),
+            {"iid": instance_id, "job_id": job_id},
         )
 
 
@@ -1129,22 +1153,30 @@ class TestLostLeaseBackstop:
         assert second.coalesced is True
         assert second.job_id == "job-indeterminate"
 
-    def test_t5_old_lease_with_no_queue_service_ages_out(
+    def test_t5_old_lease_with_no_queue_service_is_KEPT(
         self, coordinator, project_repo, pid, monkeypatch,
     ):
-        """T5: with NO queue service the TTL ages the lease out.
+        """T5 (INVERTED): with NO queue service the aged lease is KEPT.
 
-        This is the unit-test default (the coordinator fixture has no
-        ``job_queue_service``) and is what fa2935f14's own TTL tests
-        exercise — they must stay green.
+        RE-PINNED to the R2 semantics (commit 7, 2026-12-08). fa2935f14
+        shipped the OPPOSITE arm: with no queue to consult the lease was
+        aged out. R2 rules that arm INDETERMINATE — "I could not look" is
+        NOT "nothing in flight" (``guideline-fail-closed-census-gate``),
+        so a release must never be licensed by it. The lease stays, at
+        ANY age, until a queue is wired or the agent releases it.
         """
         monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
         claim = _run(coordinator.try_claim(pid, "rebuild", "job-no-queue"))
         assert claim.claimed is True
         _age_current_lease(project_repo, pid)
 
-        assert _run(coordinator.sweep_expired_leases()) == 1
-        assert _lease(project_repo, pid) is None
+        assert _run(coordinator.sweep_expired_leases()) == 0
+        assert _lease(project_repo, pid) is not None
+        # ``try_claim`` also treats it as held (it coalesces, never
+        # re-claims behind an indeterminate probe).
+        again = _run(coordinator.try_claim(pid, "rebuild", "job-no-queue-2"))
+        assert again.claimed is False
+        assert again.coalesced is True
 
     def test_t6_lease_inside_the_ttl_with_a_live_job_coalesces(
         self,
@@ -1300,3 +1332,201 @@ class TestSoftDeletedJobIsGone:
         assert second.claimed is True
         assert second.coalesced is False
         assert second.job_id == "job-fresh-after-delete"
+
+
+class TestStaleTokenDaemonRelease:
+    """The STALE-TOKEN LEASE PIN — the daemon-side release keys on job_id."""
+
+    def test_a_lease_naming_a_terminalized_job_is_released_despite_a_token_mismatch(
+        self, coordinator, project_repo, pid,
+    ):
+        """(a) job_id matches, token does NOT ⇒ RELEASED daemon-side.
+
+        The stranded-build shape: each build job carried a token minted
+        at ITS scan time; a later scan minted a NEW token, so the live
+        lease names a DIFFERENT token. A token-keyed release returns
+        False on the mismatch and the lease pinning the terminal job is
+        never freed. ``release_by_job`` keys on the lease's ``job_id``.
+        """
+        # A lease whose token is from an EARLIER scan.
+        project_repo.set_metadata(
+            pid,
+            LEASE_META_KEY,
+            {
+                "run_token": "token-from-an-earlier-scan",
+                "job_id": "job-terminal",
+                "mode": "rebuild",
+                "claimed_at": "2026-12-08T00:00:00+00:00",
+            },
+        )
+        # The daemon-side release names the terminalized job.
+        assert _run(coordinator.release_by_job(pid, "job-terminal")) is True
+        assert project_repo.get_metadata(pid, LEASE_META_KEY) is None
+
+    def test_a_lease_naming_a_DIFFERENT_job_is_NOT_released(
+        self, coordinator, project_repo, pid,
+    ):
+        """(v) A lease naming ANOTHER job is NOT released (over-broad guard)."""
+        project_repo.set_metadata(
+            pid,
+            LEASE_META_KEY,
+            {
+                "run_token": "tok",
+                "job_id": "job-B",
+                "mode": "rebuild",
+                "claimed_at": "2026-12-08T00:00:00+00:00",
+            },
+        )
+        # Releasing by a DIFFERENT job_id must not touch job-B's lease.
+        assert _run(coordinator.release_by_job(pid, "job-A")) is False
+        assert project_repo.get_metadata(pid, LEASE_META_KEY) is not None
+
+    def test_a_release_by_job_with_no_lease_is_a_noop(self, coordinator, pid):
+        assert _run(coordinator.release_by_job(pid, "job-x")) is False
+
+    def test_the_agent_token_release_is_UNCHANGED_by_the_job_release(
+        self, coordinator, tool_manager, pid,
+    ):
+        """(b) A stale AGENT token still does NOT release a later lease.
+
+        ``release(project_id, run_token)`` keeps its token check — this is
+        the carried test that must stay green after the daemon-side
+        re-key.
+        """
+        first = _run(coordinator.try_claim(pid, "rebuild", "job-A"))
+        second_claim = _run(coordinator.try_claim(pid, "rebuild", "job-B"))
+        # A later run claimed the lease again.
+        assert second_claim.claimed is False  # still coalescing on job-A
+        release = _release_lease_tool(tool_manager)
+        assert "released" in _run(
+            release.ainvoke({"lease_token": first.run_token})
+        ).lower()
+        # A fresh claim now succeeds.
+        fresh = _run(coordinator.try_claim(pid, "rebuild", "job-B"))
+        assert fresh.claimed is True
+        # The STALE (first) token must NOT free the fresh lease.
+        stale = _run(release.ainvoke({"lease_token": first.run_token}))
+        assert "no lease" in stale.lower()
+        assert _run(coordinator.is_active(pid)) is True
+
+    def test_the_observer_releases_by_job_id_on_terminalization(
+        self, coordinator, job_queue_service, job_repo, project_repo, pid,
+    ):
+        """(a, seam-level) The observer's seam keys on the lease's job_id.
+
+        A real blueprinter job terminalizes; the observer's release runs
+        for real and frees the lease EVEN IF the lease's token differ
+        from the job's stored token (the stranded shape).
+        """
+        claim, job_id = _run(
+            _claim_and_enqueue(
+                coordinator=coordinator,
+                job_queue_service=job_queue_service,
+                project_id=pid,
+            )
+        )
+        # Simulate the stale-token shape: replace the lease's token with a
+        # DIFFERENT value while keeping its job_id.
+        lease = _lease(project_repo, pid)
+        stale = dict(lease)
+        stale["run_token"] = "token-from-an-earlier-scan"
+        project_repo.set_metadata(pid, LEASE_META_KEY, stale)
+
+        observer = _make_observer(job_repo=job_repo, coordinator=coordinator)
+        ctx = _ProcessingJobContext(instance_id="inst-1", job_id=job_id)
+        _run(observer._finalize_job(ctx, "inst-1", "completed"))
+
+        # Released daemon-side DESPITE the token mismatch.
+        assert _lease(project_repo, pid) is None
+        assert _run(coordinator.is_active(pid)) is False
+
+
+
+# ── 9. The R2/R3 hazard pin — _lease_is_lost NEVER raises (commit 7) ────
+#
+# The coordinator's existing except wraps ONLY the terminality call — a
+# probe that raises OUTSIDE that wrap would escape _lease_is_lost into
+# try_claim / is_active and become a NEW CRASH PATH in the claim path.
+# With NO liveness probe added (R1 withdrawn), the pin asserts the
+# SURVIVING contract: a raising queue service is INDETERMINATE, and
+# _lease_is_lost returns False (KEEP) without raising.
+
+
+class TestLeaseIsLostNeverRaises:
+    def test_a_raising_queue_service_never_escapes_lease_is_lost(
+        self, project_repo, pid, monkeypatch,
+    ):
+        """A raising queue ⇒ indeterminate ⇒ keep; NO exception escapes."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(raises=True),
+        )
+        claim = _run(coord.try_claim(pid, "rebuild", "job-raise"))
+        assert claim.claimed is True
+        lease = _lease(project_repo, pid)
+        _age_lease(project_repo, pid, lease, "2020-01-01T00:00:00+00:00")
+
+        # Direct call: must not raise, must answer False (keep).
+        lost = _run(coord._lease_is_lost(pid, _lease(project_repo, pid)))
+        assert lost is False
+
+        # And through the public surfaces: no crash, lease kept.
+        assert _run(coord.sweep_expired_leases()) == 0
+        assert _run(coord.reconcile_on_startup()) == 0
+        assert _run(coord.is_active(pid)) is True
+        assert _lease(project_repo, pid) is not None
+
+    def test_no_service_is_indeterminate_and_never_raises(
+        self, coordinator, project_repo, pid, monkeypatch,
+    ):
+        """No queue ⇒ indeterminate ⇒ keep; NO exception escapes (R2)."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        _run(coordinator.try_claim(pid, "rebuild", "job-no-svc"))
+        lease = _lease(project_repo, pid)
+        _age_lease(project_repo, pid, lease, "2020-01-01T00:00:00+00:00")
+        assert _run(coordinator._lease_is_lost(pid, _lease(project_repo, pid))) is False
+        assert _run(coordinator.sweep_expired_leases()) == 0
+        assert _lease(project_repo, pid) is not None
+
+
+class TestFirstBootSweepGuard:
+    """R2 — the TTL/lost-lease evaluation runs on the FIRST BOOT."""
+
+    def test_the_boot_pass_releases_an_aged_lost_lease(
+        self, coordinator_with_queue, project_repo, pid, monkeypatch,
+    ):
+        """reconcile_on_startup applies _maybe_release_expired (the guard)."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = coordinator_with_queue
+        claim = _run(coord.try_claim(pid, "rebuild", "job-boot-gone"))
+        assert claim.claimed is True
+        # No JobItem row — GONE (lost).
+        _age_current_lease(project_repo, pid)
+        assert _run(coord.reconcile_on_startup()) == 1, (
+            "the FIRST BOOT must apply the TTL/lost evaluation — waiting "
+            "for the 30-minute sweep would leave the project blocked"
+        )
+        assert _lease(project_repo, pid) is None
+
+    def test_the_boot_pass_never_expires_a_live_job_at_any_age(
+        self, coordinator_with_queue, job_queue_service, project_repo, pid, engine,
+        monkeypatch,
+    ):
+        """A LIVE job's aged lease is NOT expired by the boot pass."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = coordinator_with_queue
+        _claim, job_id = _run(
+            _claim_and_enqueue(
+                coordinator=coord,
+                job_queue_service=job_queue_service,
+                project_id=pid,
+                mode="rebuild",
+                trigger_type="rebuild",
+                job_id="job-boot-live",
+            )
+        )
+        _set_admission_state(engine, job_id, "active")
+        _age_current_lease(project_repo, pid)
+        assert _run(coord.reconcile_on_startup()) == 0
+        assert _lease(project_repo, pid) is not None

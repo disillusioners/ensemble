@@ -496,10 +496,15 @@ class JobProcessor:
     def _background_witness_repositories(self) -> list:
         """The repositories that can read the threshold population.
 
-        The TASK-side repository FIRST (the population is task-side),
-        then the job-side repository as the fallback. Both render the
-        SAME shared ``SELECT COUNT(*)<body>`` — the fallback is a
-        wiring fallback, not a different population.
+        The TASK-side repository FIRST, then the job-side repository as
+        the fallback. BOTH delegate to the SAME PYTHON counting function
+        (``JobRepository.count_recent_non_background_work_items`` — the
+        recency-windowed JOB+TASK union, de-duplicated) — the fallback is
+        a WIRING fallback, not a different population. This gate renders
+        NO SQL count; the CLAIM gate folds an SQL union count instead,
+        so the agreement is SEMANTIC (they agree below the enumeration
+        cap and diverge above it in the fail-closed direction), NOT one
+        shared construction.
 
         The resolution is delegated to
         ``background_admission.witness_repositories`` — the ONE place

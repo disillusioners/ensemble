@@ -34,6 +34,7 @@ raw-SQL seeding via ``_insert_instance`` / ``_insert_task`` /
 """
 
 import json
+import inspect
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -739,14 +740,19 @@ class TestManagedKeyAndLiveFlip:
         assert receipt["source"] == "db"
         assert receipt["decision"] == "admit"
 
-        # Clearing the override returns to the default.
+        # Clearing the override returns to the default. RE-PINNED
+        # (commit 7 attribution guard): the HOLD receipt now requires an
+        # ELIGIBLE background candidate to exist, so this node seeds a
+        # FRESH one (the earlier candidate was admitted to worker-2).
         service.clear_override(BACKGROUND_BOUND_KEY)
+        _seed_candidate(engine, is_background=True)
         caplog.clear()
         with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
-            repo.claim_pending_task("worker-3")
+            assert repo.claim_pending_task("worker-3") is None
         receipt = _parse_receipt(_receipt_lines(caplog)[-1])
         assert receipt["bound"] == 0
         assert receipt["source"] == "default"
+        assert receipt["decision"] == "hold"
 
     def test_a_write_to_another_key_does_not_invalidate_the_bound(
         self, engine, app_settings_table
@@ -1060,3 +1066,211 @@ class TestUncorrelatedFleetWideCount:
         assert receipt["count"] == 1, (
             "the count must be the FLEET count, not the candidate's project"
         )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (g) THE HOLD RECEIPT'S ATTRIBUTION GUARD (commit 7, 2026-12-08)
+#
+# The claim gate's HOLD receipt fired on ANY unsuccessful claim whose
+# count exceeded the bound — including ordinary-only fleets and fleets
+# with NOTHING claimable. At the default B=0 every unsuccessful ordinary
+# claim then emitted a WARNING asserting the background lane was held:
+# false positives that drown the receipt (the lane's ONLY persisted
+# evidence of a real hold) and made the "BACKGROUND-ONLY" contract false.
+#
+# The guard: a HOLD receipt now requires that an ELIGIBLE PENDING
+# BACKGROUND candidate actually EXISTED (a report-only EXISTS probe) AND
+# the count exceeds the bound. The ADMIT branch stays row-derived.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestHoldReceiptAttributionGuard:
+    def test_an_ordinary_only_fleet_with_nothing_claimable_emits_no_receipt(
+        self, engine, caplog
+    ):
+        """Probe A: no background candidate, nothing claimable ⇒ NO receipt.
+
+        The reviewer's Probe A: bound 0, one ordinary running witness, no
+        claimable candidate at all. Pre-fix this emitted a HOLD at
+        WARNING. Post-fix: NO background receipt — there was no
+        background candidate, so the background lane was not a possible
+        blocker.
+        """
+        repo = _repo_with_bound(engine, 0)
+        _seed_witness(engine)  # one ordinary running witness
+        # NO candidate of any lane exists.
+        with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is None
+        assert _receipt_lines(caplog) == [], (
+            "an ordinary-only fleet with nothing claimable must not emit a "
+            "background HOLD receipt (commit 7 attribution guard)"
+        )
+
+    def test_an_ordinary_candidate_blocked_by_the_guard_emits_no_receipt(
+        self, engine, caplog
+    ):
+        """Probe B: an ORDINARY candidate blocked ⇒ NO background receipt.
+
+        The reviewer's Probe B: bound 0, one ordinary running witness, an
+        ORDINARY pending candidate blocked by the per-instance guard.
+        Pre-fix this emitted a HOLD at WARNING. Post-fix: NO receipt —
+        the fleet is busy but there is no BACKGROUND candidate waiting.
+        """
+        repo = _repo_with_bound(engine, 0)
+        # An ordinary witness on the SAME instance as the ordinary
+        # candidate would trip the per-instance guard; but simpler: seed
+        # an ordinary witness (running) so the count exceeds 0 and seed
+        # an ORDINARY candidate that the claim CANNOT take because its
+        # instance already has a running task.
+        inst = f"inst-blocked-{uuid.uuid4().hex[:8]}"
+        _insert_instance(engine, inst, project_id="proj-A")
+        _insert_task(
+            engine,
+            instance_id=inst,
+            status=TaskStatus.RUNNING.value,
+            is_background=False,
+        )
+        # The ordinary PENDING candidate on the SAME instance.
+        _insert_task(
+            engine,
+            instance_id=inst,
+            status=TaskStatus.PENDING.value,
+            is_background=False,
+            next_retry_at=None,
+        )
+        with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is None, (
+            "the per-instance guard must block the ordinary candidate"
+        )
+        assert _receipt_lines(caplog) == [], (
+            "an ordinary blocked claim must not emit a background HOLD "
+            "receipt (no background candidate existed)"
+        )
+
+    def test_a_real_background_hold_still_emits_the_receipt(
+        self, engine, caplog
+    ):
+        """Control: a genuine background hold DOES emit the WARNING receipt."""
+        repo = _repo_with_bound(engine, 0)
+        _seed_witness(engine)  # ordinary running witness ⇒ count 1 > 0
+        _seed_candidate(engine, is_background=True)  # a background candidate
+        with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is None
+        lines = _receipt_lines(caplog)
+        assert len(lines) == 1, (
+            "a genuine background hold must still emit exactly ONE receipt"
+        )
+        receipt = _parse_receipt(lines[0])
+        assert receipt["decision"] == "hold"
+        assert receipt["gate"] == "claim"
+        # The HOLD is a WARNING (the returned starvation signal).
+        hold_records = [
+            r for r in caplog.records
+            if "event=background_admission_decided" in r.getMessage()
+            and "decision=hold" in r.getMessage()
+        ]
+        assert hold_records and hold_records[-1].levelno == logging.WARNING
+
+    def test_a_background_admit_still_emits_the_receipt(self, engine, caplog):
+        """Control: a background ADMIT stays row-derived (no probe needed)."""
+        repo = _repo_with_bound(engine, 8)
+        _seed_candidate(engine, is_background=True)
+        with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is not None
+        lines = _receipt_lines(caplog)
+        assert len(lines) == 1
+        assert _parse_receipt(lines[0])["decision"] == "admit"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (h) G-3 — the consumer fails SAFE on an unreadable / out-of-range bound
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestG3ConsumerFailsSafe:
+    """G-3: the registry REJECTS (never clamps) an out-of-range bound."""
+
+    def test_an_out_of_range_db_tier_is_SKIPPED_not_clamped(
+        self, engine, app_settings_table
+    ):
+        """A raw out-of-range row is skipped by the resolver, not clamped.
+
+        The authority is the REGISTRY range; the consumer must never
+        silently clamp (which would hide an operator's misconfiguration).
+        The resolver skips the invalid tier and the lower tier wins.
+        """
+        from sqlalchemy import text as _text
+
+        service = SettingsService(engine=engine)
+        # Write a RAW out-of-range row (bypassing set_override's validation)
+        # through a real SettingsService on the SAME engine so the module
+        # cache is dropped by the write-path callback.
+        with engine.begin() as conn:
+            conn.execute(
+                _text(
+                    "INSERT OR REPLACE INTO app_settings "
+                    "(key, value_json, value_type, updated_by, updated_at) "
+                    "VALUES (:k, :v, 'int', 'tester', '2026-12-08T00:00:00Z')"
+                ),
+                {"k": BACKGROUND_BOUND_KEY, "v": "999999"},
+            )
+        background_admission.configure(settings_service=service)
+        bound = background_admission.resolve_background_bound()
+        # The invalid DB tier was SKIPPED (source falls to default), NOT
+        # clamped to le=1000.
+        assert bound.value == 0, (
+            "an out-of-range DB tier must be SKIPPED (source=default), "
+            "never clamped to the registry ceiling"
+        )
+        assert bound.source == "default"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (i) F2 — the receipt's attribution probe is REPORT-ONLY
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestReceiptProbeIsReportOnly:
+    """F2: no SEPARATE count-then-decide query — the probe never decides."""
+
+    def test_the_candidate_exists_probe_never_reaches_a_return(self):
+        """AST: ``background_candidate_exists`` is report-only.
+
+        The attribution probe (an EXISTS read for an eligible PENDING
+        background candidate) is read AFTER the claim statement ran and
+        exists ONLY to gate whether a HOLD receipt is warranted. It must
+        never appear in a RETURN expression — that would turn it into a
+        decision input and re-open the count-then-claim TOCTOU class.
+        """
+        import ast
+        import textwrap
+
+        from daemon.repositories.task import repository as task_repo_mod
+
+        src = textwrap.dedent(
+            inspect.getsource(task_repo_mod.TaskRepository.claim_pending_task)
+        )
+        tree = ast.parse(src)
+        returns = [n for n in ast.walk(tree) if isinstance(n, ast.Return)]
+        assert returns
+        for node in returns:
+            segment = ast.get_source_segment(src, node) or ""
+            assert "background_candidate_exists" not in segment, (
+                "the attribution probe must NOT decide the claim's outcome "
+                "— it is report-only (F2)"
+            )
+
+    def test_the_probe_is_a_report_only_helper_with_markers(self):
+        """The helper documents REPORT-ONLY and is called from the receipt path."""
+        from daemon.repositories.task.repository import TaskRepository
+
+        helper_src = inspect.getsource(
+            TaskRepository._background_candidate_exists
+        )
+        assert "REPORT-ONLY" in helper_src
+        claim_src = inspect.getsource(TaskRepository.claim_pending_task)
+        assert "_background_candidate_exists" in claim_src

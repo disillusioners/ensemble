@@ -4110,8 +4110,18 @@ class JobQueueService:
         sits on a BACKGROUND queue.
 
         NOT a defer-lane guard: the DEFER gate's bypass on these paths
-        is a separate defect and is reported, not fixed here (the
-        defer-lane verdict is another lane's).
+        is a separate defect and is REPORTED, not fixed here. NAMED
+        RESIDUAL ``defer-gate-bypass-ungated-paths``: ``_get_next_job(
+        queue_id=…)`` and ``trigger_next_job_sync`` do NOT consult the
+        defer idle gate, so a DEFER job can be admitted on those paths
+        with non-deferred work active. It needs a named owner — the
+        defer-lane verdict is another lane's.
+
+        NOTE the log attribution: a hold emitted from HERE carries
+        ``gate="queue_b"`` (the shared receipt schema has no "bypass"
+        gate token), so a BYPASS-path hold is INDISTINGUISHABLE from a
+        normal Gate B hold in the logs. That is a disclosure, not a
+        defect in the receipt contract.
 
         Returns:
             True when the candidate must NOT be admitted.
@@ -4170,6 +4180,17 @@ class JobQueueService:
             )
             return await self._select_next_eligible_job(pending, project_id)
         else:
+            # NAMED RESIDUAL (commit 7, 2026-12-08) — the THIRD ungated
+            # path. With NEITHER queue_id NOR project_id this branch
+            # returns ``list_all_pending()[0]`` with NO threshold and NO
+            # receipt. Production callers always pass ``project_id``
+            # (job_feedback_observer, job_queue_service itself), so it is
+            # reachable only from tests today — but it is a real bypass
+            # if ever wired. Routed by name to the front door
+            # (``get-next-job-no-scope-ungated``); NOT closed here because
+            # a provably-safe closure is not trivial (the unscoped read
+            # would need a per-candidate gate over ALL queues, mirroring
+            # ``_select_next_eligible_job`` without a project scope).
             pending = await asyncio.to_thread(self._repository.list_all_pending)
             return pending[0] if pending else None
 
@@ -4459,7 +4480,25 @@ class JobQueueService:
                 # pending list with the same map — and its dead
                 # else-arm was removed; Phase-4 review Issue #3).
                 if await _resolve_defer_gate(candidate_requester):
+                    # A defer HOLD cannot be attributed from the row alone
+                    # (it would need a probe — which this lane deliberately
+                    # does not add), so no receipt is emitted here.
                     continue
+                # DEFER ADMIT — the only defer verdict derivable from the
+                # row/branch: this deferred job was ADMITTED, i.e. the
+                # defer gate found no non-deferred work. Emitted through
+                # the ONE shared emitter (``bound=None`` — the defer gate
+                # is not threshold-based, so there is no count/bound).
+                background_admission.emit_admission_receipt(
+                    logger,
+                    count=None,
+                    bound=None,
+                    decision="admit",
+                    gate="defer",
+                    job_id=getattr(job, "job_id", None),
+                    project_id=getattr(job, "project_id", None),
+                    level=logging.INFO,
+                )
                 return job
             if queue_type == "background":
                 # THE BRANCH — the receipt is emitted AFTER the
@@ -4535,25 +4574,33 @@ class JobQueueService:
         THE COUNT, THE BOUND, THE POPULATION — all three are the SAME
         ones the CLAIM gate and Gate A use:
 
-        * the count is the fleet-wide number of live non-background
-          **TASKS** — the shared witness definition
-          (``_idle_predicate_sql.task_idle_witness_count_body``),
-          uncorrelated, fleet-wide, with NO recency window and NO row
-          cap;
+        * the count is the fleet-wide number of RECENT non-background
+          **WORK ITEMS** — the RECENCY-WINDOWED JOB+TASK witness UNION,
+          de-duplicated by work item (R4). This gate reads it through a
+          PYTHON enumeration set-union
+          (``JobRepository.count_recent_non_background_work_items``) —
+          it renders NO SQL count. The CLAIM gate folds the SQL union
+          count instead; the two AGREE below the enumeration cap and
+          diverge above it in the fail-closed direction (⇒ HOLD). This
+          is SEMANTIC agreement, NOT one shared construction;
         * the bound is the managed key
           ``limits.background_admission_bound`` resolved through
           ``daemon.services.background_admission`` (the write-
           invalidated cache — a DB override flips this gate WITHOUT a
-          daemon restart);
+          daemon restart, or, if the invalidation callback could not be
+          registered, uncached resolution on every read — F-CACHE-3);
         * the boundary is ``count <= bound``.
 
         THE COUNTING REPOSITORY. The TASK-side repository is preferred
-        (the population IS task-side) and the job-side repository is
-        the fallback; both execute the SAME shared body on the SAME
-        engine, so the count is identical either way — and Gate A
-        (``JobProcessor._background_idle_check``) prefers the SAME
-        repository. The two gates therefore read the same population
-        from the same source and cannot disagree.
+        and the job-side repository is the fallback; both delegate to the
+        SAME shared counting function
+        (``count_recent_non_background_work_items``) on the SAME engine,
+        so the count is identical either way — and Gate A
+        (``JobProcessor._background_admission_verdict``) prefers the SAME
+        repository. ``count`` is a count of TASK WITNESSES, NOT of
+        occupied claim slots (a pending task with no JobItem is a witness
+        yet occupies no slot); ``pool`` is a CLAIM-SLOT count. The two
+        are never conflated.
 
         **FAIL-CLOSED.** A DB error, an unreadable count, or a
         repository that does not expose
@@ -4631,7 +4678,7 @@ class JobQueueService:
         then the job-side repository as the fallback. Both render the
         SAME shared ``SELECT COUNT(*)<body>`` — the fallback is a
         wiring fallback, not a different population. Gate A
-        (``JobProcessor._background_idle_check``) uses the same order.
+        (``JobProcessor._background_admission_verdict``) uses the same order.
 
         The resolution is delegated to
         ``background_admission.witness_repositories`` — the ONE place

@@ -4,7 +4,7 @@ Single source for the busy-set SQL consumed by
 ``JobRepository.has_active_non_deferred_work`` and
 ``JobRepository.has_active_non_background_work``. Those two predicates
 together serve five gate/maintenance sites — Gate A
-(``JobProcessor._defer_idle_check`` / ``_background_idle_check``), Gate B
+(``JobProcessor._defer_idle_check`` / ``_background_admission_verdict``), Gate B
 (the defer + background branches of
 ``JobQueueService._select_next_eligible_job``), and the
 ``MaintenanceService._is_idle`` probe — so centralizing the bodies makes
@@ -31,35 +31,46 @@ an INLINE COPY of that predicate which was STRICTER than the probes, so
 the code comment asserting the two "cannot disagree" was false as
 written. They are now ONE definition, rendered from this module.
 
-An eighth consumer joined (background-admission threshold,
-bg-claim-gate-parity, 2026-12-08): the THRESHOLD-COUNT wrapper
-(:func:`task_idle_witness_count_body`) — ``SELECT COUNT(*)<body>`` over
-the SAME task-side witness definition. The BACKGROUND admission gate
-compares that count against a managed bound instead of testing a
-boolean, and the per-decision receipt re-reads the SAME population.
-Neither count carries a recency window or a row cap (the threshold
-count is the PLAIN shared population).
+THE THRESHOLD POPULATION (bg-claim-gate-parity, R4, 2026-12-08 — CORRECTED).
 
-**THE ONE HELPER, THREE CONSUMERS (M2 — TRUE as of the
-queue-admission leg).** :func:`task_idle_witness_count_body` is the
-ONLY definition of the threshold population, and it is consumed by ALL
-THREE BACKGROUND admission gates:
+The BACKGROUND admission population is the **RECENCY-WINDOWED JOB+TASK
+witness UNION, DE-DUPLICATED BY WORK ITEM** (:func:`background_witness_union_count_sql`):
 
-  * the CLAIM gate renders it DIRECTLY into the claim statement's
-    WHERE clause (``daemon/repositories/task/repository.py`` —
-    ``claim_pending_task``);
-  * the QUEUE-admission gates render it through
-    :func:`background_witness_count_statement`, which is the SAME
-    helper with the SAME alias set (``t3`` / ``i3``) — so the
-    standalone count's SQL text is byte-identical to the claim path's.
+  * the JOB-side witnesses — the background busy-set, minus the
+    background lane itself (so the lane cannot block itself), the
+    Fix-2B carve-out preserved — anchored on ``job_queue_items.created_at``;
+  * the TASK-side witnesses — the SHARED task-side definition
+    (:func:`task_idle_witness_body`) — anchored on ``task.created_at``;
+  * a running unit is BOTH a job row and a task row (the same
+    ``work_id``), so the sides are UNIONed (never ``UNION ALL``): one
+    work item counts ONCE.
 
-Until the queue-admission leg landed there was exactly ONE production
-consumer (the claim path) while this module's docstring already spoke
-of "both gates" — a false contract. The queue-admission leg is the
-commit that makes it true, and this docstring is updated in the SAME
-commit so the invariant and the code land together. THE INVARIANT IS
-NOT WEAKENED: no gate may carry its own count, and no gate may mint a
-second bound, a second population or a second witness definition.
+THIS DOCSTRING PREVIOUSLY ASSERTED THE SUPERSEDED TASK-ONLY POPULATION
+and the review confirmed it was FALSE as shipped: it claimed the count
+"carries neither a recency window" and that
+:func:`task_idle_witness_count_body` was the ONLY definition "consumed by
+ALL THREE BACKGROUND admission gates", with "the union is NOT
+implemented". Under R4 the union IS implemented, the recency window IS
+present, and :func:`task_idle_witness_count_body` /
+:func:`background_witness_count_statement` are now DEAD (zero production
+call sites — the live definition is :func:`background_witness_union_count_sql`).
+
+THE POPULATION IS IMPLEMENTED TWICE — semantic agreement, NOT shared
+construction:
+
+  * the CLAIM gate folds the SQL UNION count
+    (:func:`background_witness_union_count_sql`) into its statement's
+    WHERE clause;
+  * the two QUEUE gates read a PYTHON enumeration set-UNION
+    (``JobRepository.count_recent_non_background_work_items``) that
+    renders NO SQL count.
+
+The two agree BELOW the enumeration cap (``IDLE_WITNESS_LIMIT``) and
+diverge ABOVE it in the FAIL-CLOSED direction (the Python side returns
+``None`` ⇒ HOLD) — so the gates cannot disagree about what is counted,
+but they do NOT share one construction. A future change must keep both
+in step (the agreement test proves the agreement; it does not prove a
+shared definition).
 
 **I3 clarifying line (defer-gate post-settle window fix, 2026-09-03):**
 a settled mirror of a non-terminal instance counts as live for the
@@ -597,7 +608,7 @@ def _unwrap_exists_body(gate_body: str) -> str:
     (``JobRepository.has_active_non_deferred_work`` /
     ``has_active_non_background_work``),
     ``JobProcessor._defer_idle_check`` /
-    ``_background_idle_check`` /
+    ``_background_admission_verdict`` /
     ``_select_next_eligible_job`` defer + background branches, the
     maintenance ``_is_idle`` probe, and the defer-blocked transparency
     surface (``daemon.services.defer_block_resolver``). In practice
@@ -754,7 +765,7 @@ def defer_busy_witness_binds(
 # ── Idle-gate ACTIVITY RECENCY (fix/idle-gate-recency, 2026-11-24) ─────────
 #
 # The two idle gates (the BACKGROUND-queue gate in
-# ``JobProcessor._background_idle_check`` and the MAINTENANCE-registry gate
+# ``JobProcessor._background_admission_verdict`` and the MAINTENANCE-registry gate
 # in ``MaintenanceService._is_idle``) used to answer "is the nest busy?"
 # with *"does a non-terminal row exist?"* — which is UNSATISFIABLE on a
 # nest whose normal shape is a set of always-on sessions (every settled
@@ -1034,34 +1045,30 @@ def task_idle_witness_count_body(
     flag_bind: str,
     scope_sql: str = "",
 ) -> str:
-    """``SELECT COUNT(*)<body>`` around the shared task-side predicate.
+    """``SELECT COUNT(*)<body>`` around the shared TASK-ONLY predicate.
 
-    The THRESHOLD-COUNT shape (bg-claim-gate-parity, 2026-12-08): the
-    admission gate at the CLAIM path compares the FLEET-WIDE count of
-    this shared witness population against a managed bound, and the
-    per-decision RECEIPT re-reads the SAME population. Both consumers
-    splice THIS helper — never an inline literal — so the count the
-    receipt cites is the count the gate compared (one definition, one
-    population, one text).
+    DEAD AS OF R4 (bg-claim-gate-parity, commit 6, 2026-12-08 — commit 7
+    correction). This helper has ZERO production call sites: the
+    threshold population was OVERTURNED from the TASK-ONLY set to the
+    RECENCY-WINDOWED JOB+TASK UNION (R4), and the live definition is
+    :func:`background_witness_union_count_sql`. The docstring below
+    described the SUPERSEDED task-only population as if it were live and
+    claimed three consumers that do not exist — the review confirmed it
+    was false. It is RETAINED (not deleted) only because deleting it
+    would ripple through the unit tests that pin its SHAPE
+    (``tests/job_queue/test_background_admission_threshold.py``); it is
+    marked DEAD here and MUST NOT gain a production caller. New code
+    that needs the threshold count uses
+    :func:`background_witness_union_count_sql` /
+    :func:`background_witness_union_count_statement`.
 
-    THREE CONSUMERS, ONE HELPER (M2). Since the queue-admission leg
-    landed, this helper is rendered by ALL THREE BACKGROUND admission
-    gates:
-
-    * the CLAIM gate splices it DIRECTLY into the claim statement's
-      WHERE clause (the DECISION is made inside the statement — the
-      count is never read in Python to gate the claim);
-    * the two QUEUE gates splice it through
-      :func:`background_witness_count_statement` (the SAME helper, the
-      SAME alias set — so the standalone count's SQL text is
-      byte-identical to the claim path's);
-    * the CLAIM gate's receipt re-reads it for the receipt's count.
-
-    No gate may carry its own count, and no gate may mint a second
-    bound, a second population or a second witness definition. (Before
-    the queue-admission leg there was exactly ONE production consumer
-    while this docstring spoke of "both gates" — a false contract,
-    corrected in the same commit that made it true.)
+    THE SUPERSEDED DESCRIPTION (kept for history only — NOT the live
+    population): the TASK-ONLY witness set — a task whose lane flag is
+    ``is_background = false``, JOINing ``instances``, whose linked
+    JobItem is not terminal, and whose status is ``running``/``paused``
+    OR ``pending`` with a linked JobItem not still ``queued``. This is
+    NOT what any gate counts today (the live union also counts
+    JOB-ONLY witnesses and is recency-windowed).
 
     THE POPULATION, STATED PRECISELY. The count is the number of live
     non-background **TASKS**:
@@ -1080,44 +1087,27 @@ def task_idle_witness_count_body(
 
     It is NOT "all live work": it is this TASK-side witness set only.
 
-    WHAT IS DELIBERATELY NOT IN THE COUNT — JOB-ONLY WITNESSES. A
-    ``queued``/``active`` non-background JOB row with no task, and a
-    settled (``done``) message mirror with no live task, are NOT
-    counted. This is a deliberate consequence of "the two gates must
-    count the SAME population": the QUEUE-admission gate and the CLAIM
-    gate count the SAME task-side witness set, so a job row can never
-    hold the claim gate on its own. The mitigation: the claim gate
-    RE-CHECKS the same count when an admitted build's task is claimed
-    (the receipt's count is a fresh re-read at claim time).
+    WHAT WAS DELIBERATELY NOT IN THIS (SUPERSEDED) COUNT — JOB-ONLY
+    WITNESSES. Under the TASK-ONLY population a ``queued``/``active``
+    non-background JOB row with no task did not count. R4 OVERTURNED
+    that: the live union (:func:`background_witness_union_count_sql`)
+    DOES count job-only witnesses. The task-only rationale ("the two
+    gates must count the SAME population") still holds as a PRINCIPLE,
+    but the population it defended was the wrong one.
 
-    WHY NOT THE UNION (job rows + task rows). A job row and its task
-    row share ``work_id``, so a naive union DOUBLE-COUNTS every
-    running unit (10 running tasks + their 10 active jobs = 20 ⇒ B=8
-    would hold everything). A ``DISTINCT work_id`` union would fix the
-    double-count but adds two EXPANDING IN-list binds
-    (``terminal_statuses``, ``excluded_queue_types``) to the claim
-    statement — the PG parameter-type trap this house already paid for
-    once (the ``AmbiguousParameter`` incident, 2026-09-04) — and that
-    is UNPROVABLE on PostgreSQL in this environment. The union is
-    therefore NOT implemented; if the leader later rules the job-side
-    witnesses into the count, it is a ONE-PLACE change (see below).
+    WHY THE UNION NOW EXISTS. Under R4 the job side and the task side
+    are UNIONed (not ``UNION ALL``) and DE-DUPLICATED by work item, so
+    a running unit — which is BOTH a job row and a task row sharing
+    ``work_id`` — counts ONCE. This is the live mechanism; see
+    :func:`background_witness_union_count_sql`. (The old "the union is
+    NOT implemented" note below is HISTORY: it records why the first
+    cut stuck to the task side, and is no longer the state of the code.)
 
-    ONE-PLACE RULE. This function is the ONLY definition of the
-    threshold population. The CLAIM gate and the QUEUE-admission gate
-    both call it, so ruling the job-side witnesses into the count later
-    is a change HERE ONLY — one fragment appended to the composed body —
-    and both gates inherit it. Neither gate may carry its own count.
-
-    NO RECENCY PREDICATE AND NO WITNESS CAP. The recency window
-    (``ENSEMBLE_IDLE_GATE_ACTIVITY_WINDOW_MINUTES``, default 30) and the
-    ``IDLE_WITNESS_LIMIT`` row cap belong to the RECENCY-BOUNDED
-    ENUMERATION surfaces (``idle_job_witness_*`` /
-    ``idle_task_witness_*``) — the recency filter is applied in Python
-    there so an unparseable timestamp can fail CLOSED. The THRESHOLD
-    COUNT is the PLAIN shared witness population at every gate: it
-    carries no window filter and no row cap. Capping it would be
-    fail-OPEN (a capped count under-reports a busy fleet and admits
-    background work early) — the strict direction is the safe one.
+    THE RECENCY WINDOW AND THE CAP. The live union count IS
+    recency-windowed (``ENSEMBLE_IDLE_GATE_ACTIVITY_WINDOW_MINUTES``,
+    default 30 — Gate A's 2026-11-24 starvation cure) and carries NO
+    row cap (a capped count would under-report ⇒ fail-OPEN). This
+    TASK-ONLY helper carries neither — it is dead.
 
     The body is UNCORRELATED with any outer candidate: it references
     only its own aliases (``t``/``i``/``_qi``). Callers that splice it
@@ -1149,24 +1139,23 @@ def task_idle_witness_count_body(
 
 
 def background_witness_count_statement() -> TextClause:
-    """The STANDALONE fleet-wide threshold COUNT over the shared body.
+    """DEAD (R4, 2026-12-08) — the TASK-ONLY standalone count statement.
 
-    The queue-admission leg (bg-claim-gate-parity, commit 5) reads the
-    threshold population OUTSIDE any candidate statement — the job
-    side admits a job through a multi-step Python flow (pause, slot /
-    lock, FIFO, instance spawn), not a single SQL statement, so the
-    count cannot be folded into a WHERE clause the way the CLAIM gate
-    folds it. This helper is that standalone read.
+    DEAD CODE, retained only for the shape-pinning unit tests. It has
+    ZERO production call sites: the queue gates read the count through
+    the PYTHON enumeration
+    (``JobRepository.count_recent_non_background_work_items``), NOT
+    through this SQL statement, and the live SQL definition (for the
+    CLAIM gate) is
+    :func:`background_witness_union_count_statement`. The earlier claim
+    that "the queue-admission gates render it through
+    :func:`background_witness_count_statement`" was FALSE as shipped —
+    the queue gates render NO SQL count at all. It is retained (not
+    deleted) so the tests that pin its shape keep compiling; it MUST
+    NOT gain a production caller.
 
-    IT RENDERS THE SAME TEXT THE CLAIM GATE COMPARES AGAINST: the
-    alias set is deliberately ``t3`` / ``i3`` (the claim gate's own
-    aliases) so the SQL string is BYTE-IDENTICAL to the claim path's
-    ``SELECT COUNT(*)<body>`` — the two gates therefore cannot differ
-    in what they count, not even in the table aliases.
-
-    NO recency predicate, NO row cap, NO project scope — see
-    :func:`task_idle_witness_count_body` for the full population
-    statement. The count is the PLAIN shared population at every gate.
+    See :func:`task_idle_witness_count_body` (also DEAD) for the
+    superseded task-only population description.
     """
     return text(
         task_idle_witness_count_body(
