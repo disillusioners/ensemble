@@ -4667,13 +4667,16 @@ class MemoirReflectionConfig(BaseSettings):
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_TICK_BUDGET_S.",
     )
     call_timeout_s: float = Field(
-        default=180.0,
-        description="The per-LLM-call timeout in seconds (§3.2). This is "
-                    "the call's WHOLE budget: it is the httpx timeout of "
-                    "the constructed client AND the facade's wall-clock "
-                    "cap for the retry cycle. The old 45 s default cut a "
-                    "healthy call mid-flight with an APITimeoutError on "
-                    "every pass. "
+        default=88.0,
+        description="The per-LLM-call timeout in seconds (§3.2). It is ONE "
+                    "ATTEMPT's httpx READ timeout AND the facade's "
+                    "between-attempts wall-clock cap (the cap is an INPUT "
+                    "to tenacity's stop predicate, NOT a hard total — it "
+                    "fires BETWEEN attempts, after the wait is computed), "
+                    "so the TOTAL worst case per call is "
+                    "C + backoff + T = 88 + ≤2 + 88 = 178 s ≤ 180 s. The "
+                    "old 45 s default cut a healthy call mid-flight with "
+                    "an APITimeoutError on every pass. "
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_CALL_TIMEOUT_S.",
     )
     model: str = Field(
