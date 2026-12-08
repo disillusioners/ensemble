@@ -176,16 +176,6 @@ FORWARDED_ENV_NAMES: Tuple[str, ...] = (
 TRACKING_ENV_BASH = "ENSEMBLE_BASH_TRACKING_ID"
 TRACKING_ENV_PROC = "ENSEMBLE_PROC_TRACKING_ID"
 
-#: The env names that must NEVER be forwarded into a unit's properties
-#: (they are daemon internals; the spawn boundary already strips them
-#: from the child's env, this is the belt to that suspenders).
-FORWARD_DENYLIST_PREFIXES: Tuple[str, ...] = (
-    "ENSEMBLE_AUTH_",
-    "POSTGRES_",
-    "DATABASE_URL",
-    "SYSTEM_ENCRYPTION_KEY",
-)
-
 #: The wrappers that may precede the real command token.  The tripwire
 #: looks past them.
 TRIPWIRE_TRANSPARENT_TOKENS = frozenset(
@@ -195,13 +185,6 @@ TRIPWIRE_TRANSPARENT_TOKENS = frozenset(
 #: The tripwire's target — a command that mints its OWN scope would
 #: leave the capped cgroup.
 TRIPWIRE_TOKEN = "systemd-run"
-
-
-def _is_denied(name: str) -> bool:
-    for prefix in FORWARD_DENYLIST_PREFIXES:
-        if name == prefix or name.startswith(prefix):
-            return True
-    return False
 
 
 def forward_env(
@@ -241,70 +224,13 @@ def forward_env(
 
 # ── The tripwire ────────────────────────────────────────────────────────────
 #
-# ⚠️ DEAD DUPLICATE (fix cycle B) — DO NOT TRUST THIS COPY.
-#
-# This module's ``leading_token_is_systemd_run`` has NO CALLER: the LIVE
-# copy is ``daemon/services/ram_guard/spawn.py``'s (the tripwire runs in
-# ``prepare_spawn``, which is the only caller).  This copy still carries
-# the M1 bug (its wrapper option-skip consumes the payload token, so
-# ``sudo -n systemd-run ...`` is ALLOWED) and it does not cover the LIST
-# command shape at all.
-#
-# It is marked here rather than deleted because the dead-code removal is
-# cluster D's item.  Until then: **the tripwire is spawn.py's.**
-
-
-def _shell_tokens(command: str) -> List[str]:
-    """A whitespace split of a shell command string (token SHAPE only).
-
-    The tripwire is a shape check, not a parser: it must never be
-    bypassable by quoting tricks, but it must also never mis-fire on an
-    ordinary command.  The token list is used ONLY for the leading-token
-    test.
-    """
-    return [token for token in re.split(r"[\s;&|()]+", command) if token]
-
-
-def leading_token_is_systemd_run(command: str) -> bool:
-    """Is the command's LEADING token ``systemd-run``?
-
-    The check looks past env assignments (``FOO=bar cmd``) and past the
-    transparent wrappers (``sudo``, ``nohup``, ``time``, ``nice``,
-    ``exec``, ``env``, ``command``, ``stdbuf``) and past a ``timeout N``
-    prefix.  It is a **tripwire, not a boundary** — D1 is explicit that
-    it narrows one escape, not all of them.
-    """
-    tokens = _shell_tokens(command)
-    index = 0
-    while index < len(tokens):
-        token = tokens[index]
-        if "=" in token and not token.startswith("=") and "/" not in token:
-            # An env assignment (``FOO=bar``) — skip it.
-            index += 1
-            continue
-        base = os.path.basename(token)
-        if base in TRIPWIRE_TRANSPARENT_TOKENS:
-            index += 1
-            # ``sudo -u user cmd`` / ``env FOO=bar cmd`` — skip the
-            # wrapper's own options.
-            while index < len(tokens) and tokens[index].startswith("-"):
-                index += 1
-                if index < len(tokens) and tokens[index] not in ("-u", "-g"):
-                    index += 1
-                    break
-                index += 1
-            continue
-        if base == "timeout":
-            index += 1
-            # ``timeout 1200 cmd`` / ``timeout --signal=KILL 1200 cmd``
-            while index < len(tokens) and (
-                tokens[index].startswith("-") or tokens[index].isdigit()
-            ):
-                index += 1
-            continue
-        return base == TRIPWIRE_TOKEN
-    return False
-
+# DELETED (fix cycle C1): this module carried a CALLER-LESS DUPLICATE of the
+# tripwire (``_shell_tokens`` + ``leading_token_is_systemd_run``).  The LIVE copy
+# is ``daemon/services/ram_guard/spawn.py``'s — the tripwire runs in
+# ``prepare_spawn``, which is the only caller.  The duplicate still carried the
+# M1 bug (its wrapper option-skip consumed the payload token, so
+# ``sudo -n systemd-run ...`` was ALLOWED) and it did not cover the LIST
+# command shape at all.  A marked fail-open copy is a loaded footgun.
 
 # ── The capability ──────────────────────────────────────────────────────────
 
@@ -868,6 +794,18 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         """The kernel decides — there is no sampling-based deciding value."""
         return 0
 
+    def unit_alive(self, handle: ArmedExecution) -> Optional[bool]:
+        """Is the unit's cgroup still there?
+
+        **Fix cycle C1 (M2).**  The unit's cgroup directory is the unit's
+        LIVENESS: while it exists the payload may still be running, so the
+        reservation must NOT go back to the fleet budget.  ``None`` ⇒ no
+        unit (the question does not apply).
+        """
+        if not handle.unit:
+            return None
+        return _cgroup_dir_for(handle.unit, self._cgroup_root) is not None
+
     # ── The kill ───────────────────────────────────────────────────────────
 
     def terminate(
@@ -971,7 +909,6 @@ __all__ = [
     "cleanup_unit",
     "forward_env",
     "kill_unit",
-    "leading_token_is_systemd_run",
     "LinuxCgroupEnforcer",
     "list_exec_units",
     "probe_capability",

@@ -38,6 +38,7 @@ from .platform import (
     MODE_TRACKED,
     resolve_enforcer,
 )
+from .platform import containment_label
 from .platform.base import (
     ArmedExecution,
     Capability,
@@ -57,7 +58,36 @@ logger = logging.getLogger(__name__)
 #: The wrappers that may precede the real command token.  The tripwire
 #: looks past them.
 TRIPWIRE_TRANSPARENT_TOKENS = frozenset(
-    {"sudo", "nohup", "time", "nice", "exec", "env", "command", "stdbuf"}
+    {
+        "sudo",
+        "nohup",
+        "time",
+        "nice",
+        "exec",
+        "env",
+        "command",
+        "stdbuf",
+        "timeout",
+        "xargs",
+    }
+)
+
+#: The interpreters whose ``-c`` payload is ONE level of nesting deep.
+#: ``sh -c "systemd-run ..."`` mints a unit exactly like ``sh -c`` does
+#: anything else, so the payload's COMMAND POSITION is inspected too.
+TRIPWIRE_INTERPRETER_TOKENS = frozenset(
+    {
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+        "ksh",
+        "python",
+        "python3",
+        "perl",
+        "ruby",
+        "node",
+    }
 )
 
 #: The tripwire's target — a command that mints its OWN scope would
@@ -128,6 +158,102 @@ def command_tokens(command: Any) -> List[str]:
     return _shell_tokens(str(command))
 
 
+def _tripwire_basename(token: str) -> str:
+    """The token's basename, with the surrounding quotes stripped."""
+    return str(token).strip("\"'").rsplit("/", 1)[-1]
+
+
+def _is_env_assignment(token: str) -> bool:
+    return (
+        "=" in token
+        and not token.startswith("=")
+        and "/" not in token
+        and not token.startswith("-")
+    )
+
+
+def _skip_wrapper_args(tokens: List[str], index: int, base: str) -> int:
+    """Skip a transparent wrapper's own arguments — never its payload.
+
+    **M1 (fix cycle B).**  Only the FLAG is consumed; ``-u``/``--user``
+    and ``-g``/``--group`` consume their value (and only their value);
+    ``timeout`` consumes its numeric duration.  The PAYLOAD token is
+    never consumed — that bug let ``sudo -n systemd-run ...`` through.
+    """
+    while index < len(tokens):
+        token = tokens[index]
+        if token.startswith("-") and token != "-":
+            flag = token
+            index += 1
+            if flag in ("-u", "--user", "-g", "--group"):
+                if index < len(tokens) and not tokens[index].startswith("-"):
+                    index += 1
+            continue
+        if base == "timeout" and token.isdigit():
+            index += 1
+            continue
+        break
+    return index
+
+
+def _interpreter_script(tokens: List[str], index: int) -> Optional[str]:
+    """The script of ``<interpreter> -c <script>`` — ONE level deep."""
+    while index < len(tokens):
+        token = tokens[index]
+        if token.startswith("-") and token != "-":
+            if token in ("-c", "--command"):
+                if index + 1 < len(tokens):
+                    return tokens[index + 1]
+                return None
+            index += 1
+            continue
+        return None
+    return None
+
+
+def command_positions(tokens: List[str], depth: int = 0) -> List[str]:
+    """The tokens that sit in a COMMAND POSITION.
+
+    **The tripwire keys on POSITION, not on any occurrence** (the
+    front-door ruling, fix cycle C1): refusing ``echo systemd-run`` — the
+    word as a plain ARGUMENT — is a usability regression with no safety
+    gain (agents legitimately grep this codebase for ``systemd-run``).
+
+    A command position is:
+
+    * the FIRST token of the command (after any env assignments);
+    * the token that FOLLOWS a transparent wrapper chain (``sudo``,
+      ``env``, ``nice``, ``nohup``, ``stdbuf``, ``exec``, ``time``,
+      ``timeout``, ``command``, ``xargs``), with the wrapper's own
+      flags and value-pairs consumed;
+    * ONE level of ``-c`` nesting: when the command-position token is a
+      shell/interpreter followed by ``-c`` and a script, the SCRIPT's
+      command position is inspected too.
+
+    Deeper nesting is the documented obfuscation residual — not a claim.
+    """
+    positions: List[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if _is_env_assignment(token):
+            index += 1
+            continue
+        base = _tripwire_basename(token)
+        positions.append(token)
+        if base in TRIPWIRE_TRANSPARENT_TOKENS:
+            index = _skip_wrapper_args(tokens, index + 1, base)
+            continue
+        if base in TRIPWIRE_INTERPRETER_TOKENS and depth < 1:
+            script = _interpreter_script(tokens, index + 1)
+            if script:
+                positions.extend(
+                    command_positions(_shell_tokens(script), depth + 1)
+                )
+        break
+    return positions
+
+
 def command_mints_unit(command: Any) -> str:
     """Does the command mint its OWN unit/scope?  → the offending token.
 
@@ -139,33 +265,26 @@ def command_mints_unit(command: Any) -> str:
     ``/system.slice/`` with no ``MemoryMax``: the payload escaped BOTH
     the cap and the accounting.
 
-    So the check now covers BOTH shapes and looks at EVERY token, not
-    just the first: ``sudo -n systemd-run ...``, ``env -i systemd-run
-    ...`` and ``sh -c 'systemd-run ...'`` are all refused.
+    **Fix cycle C1 — the over-strictness is NARROWED.**  The check keys
+    on COMMAND POSITION (``command_positions``), not on any occurrence:
+    ``echo systemd-run`` and ``grep systemd-run <file>`` are ALLOWED —
+    refusing a read-only grep is a usability regression with no safety
+    gain — while ``sudo -n systemd-run ...``, ``env -i systemd-run ...``,
+    ``xargs systemd-run ...`` and ``sh -c "systemd-run ..."`` are still
+    REFUSED.
 
     **The residual is stated, not hidden.**  This is a TEXT tripwire: an
-    obfuscated payload (a variable, a base64 blob, a shell function) can
-    still smuggle the call past it.  The real boundaries are the unit's
-    ``MemoryMax`` (the cap still applies) and the opt-in
-    ``InaccessiblePaths=-/run/dbus`` fence (``RAM_GUARD_EXEC_DENY_UNIT_SPAWN``,
-    which denies the SYSTEM bus — it does NOT cover the user bus).  The
-    tripwire narrows one escape; it is not a boundary.
-
-    The check is deliberately OVER-STRICT: any argv element whose
-    basename is ``systemd-run`` is refused, even as a plain argument to
-    another program (``echo systemd-run``).  A false refusal is visible
-    and harmless; a false pass is a containment bypass.
+    obfuscated payload (a variable, a base64 blob, a shell function, a
+    deeper ``-c`` nesting) can still smuggle the call past it.  The real
+    boundaries are the unit's ``MemoryMax`` (the cap still applies) and
+    the opt-in ``InaccessiblePaths=-/run/dbus`` fence
+    (``RAM_GUARD_EXEC_DENY_UNIT_SPAWN``, which denies the SYSTEM bus — it
+    does NOT cover the user bus).  The tripwire narrows one escape; it
+    is not a boundary.
     """
-    for token in command_tokens(command):
-        base = token.rsplit("/", 1)[-1]
-        if base == TRIPWIRE_TOKEN:
+    for token in command_positions(command_tokens(command)):
+        if _tripwire_basename(token) == TRIPWIRE_TOKEN:
             return token
-        # A list element may CARRY a shell command (``sh -c "systemd-run
-        # ..."``): scan its content too, so the shape is not a bypass.
-        if len(token.split()) > 1:
-            for inner in _shell_tokens(token):
-                if inner.rsplit("/", 1)[-1] == TRIPWIRE_TOKEN:
-                    return inner
     return ""
 
 
@@ -416,7 +535,12 @@ def prepare_spawn(
         ceiling_source=outcome.ceiling_source,
         budget=outcome.budget,
         lane_key=outcome.lane_key,
-        containment=getattr(enforcer, "name", "unknown"),
+        # The LABEL ("service" / "tracked"), NOT the enforcer's name
+        # ("linux-cgroup") — the record's ``containment`` is the value the
+        # ENVELOPE carries (the pinned set is "", "service", "tracked",
+        # "unavailable", "none") and the value the containment-aware
+        # liveness/kill branch keys on (fix cycle C1, M2/M4).
+        containment=containment_label(getattr(enforcer, "name", "unknown")),
         enforcer=enforcer,
         capability=capability,
         request=request,
@@ -521,6 +645,7 @@ __all__ = [
     "arm_prepared",
     "classify_armed",
     "command_mints_unit",
+    "command_positions",
     "command_tokens",
     "command_to_argv",
     "leading_token_is_systemd_run",

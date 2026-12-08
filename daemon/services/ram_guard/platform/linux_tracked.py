@@ -21,6 +21,14 @@ guard SAW all 18 members on every tick while ``members_killable`` was
 0, because the pgid-scoped signal could not reach a process that had
 left the group.
 
+**Fix cycle C1 (M3):** that paragraph described what the code did NOT
+do — ``terminate()`` passed an EMPTY union to the ladder, so a member
+that had left the process group was unreachable by the tool-timeout
+kill, while the guard's own sampling ladder could reach it.  Two
+different kill semantics under one name, and the ``auto`` fallback
+inherited the weaker one.  The union is now COMPUTED here (the same
+hardened relation the accounting uses) and passed to the ladder.
+
 **The accounting metric is RSS + swap.**  The Dec-7 fleet exhausted
 8 GiB of swap BEFORE the kernel OOM killed it; a pure-RSS accounting
 is blind to that.
@@ -63,6 +71,7 @@ from .linux_proc import (
     PROC_ROOT,
     RAM_GUARD_MAX_TREE_DEPTH,
     RAM_GUARD_MAX_TREE_NODES,
+    read_start_time,
     read_tree_pss_swap,
     read_tree_rss_swap,
     resolve_members,
@@ -147,6 +156,13 @@ class LinuxTrackedEnforcer(MemoryEnforcer):
                 "lane": request.lane,
                 "instance_id": request.instance_id,
                 "budget_bytes": int(budget_bytes),
+                # M3 (fix cycle C1): the leader's START TIME — the
+                # ladder's P5 identity check compares the live leader's
+                # stat against it, and a ``None`` made the ladder REFUSE
+                # (``refused:leader-unreadable``).  The tracked lane's
+                # tool-timeout kill was therefore a REFUSAL, never a
+                # kill.  Captured at arm time, while the leader exists.
+                "leader_start_time_jiffies": self._leader_start_time(proc.pid),
             },
             # C1 (fix cycle): the handle's way back to the mechanism.
             # Without this the three tool-side helpers
@@ -244,10 +260,21 @@ class LinuxTrackedEnforcer(MemoryEnforcer):
     def terminate(
         self, handle: ArmedExecution, *, force: bool = False
     ) -> bool:
-        """Kill the execution — the UNION, per pid AND by group."""
+        """Kill the execution — the UNION, per pid AND by group.
+
+        **Fix cycle C1 (M3).**  The union used to be EMPTY
+        (``union_pids=()``): a member that left the process group — the
+        Dec-7 escape — was NOT reachable by this kill, while the guard's
+        own sampling ladder could reach it.  The union is now computed
+        from the same hardened relation the accounting uses (pgid ∪ sid ∪
+        env-stamp ∪ ppid-closure), so the tool-timeout kill and the
+        guard's breach kill reach the SAME members.
+        """
+        union = self._union_pids(handle)
+        leader_start = handle.metadata.get("leader_start_time_jiffies")
         status, _reason = ram_kill_ladder(
             int(handle.pgid),
-            None,
+            None if leader_start is None else int(leader_start),
             self._grace_seconds,
             proc_root=self._proc_root,
             tracking_id=handle.tracking_id or None,
@@ -256,23 +283,56 @@ class LinuxTrackedEnforcer(MemoryEnforcer):
             guard_enabled=True,
             platform="linux",
             lane=str(handle.metadata.get("lane") or "") or None,
-            watched_pids=(),
-            union_pids=(),
+            watched_pids=union,
+            union_pids=union,
         )
         return status in ("killed", "already-dead")
 
-    def kill_union(self, handle: ArmedExecution, members) -> bool:
-        """The HARDENED kill — the union's members, per pid.
+    def _leader_start_time(self, pid: int) -> Optional[int]:
+        """The leader's start time (jiffies) — read while it still lives."""
+        try:
+            value = read_start_time(self._proc_root, int(pid))
+        except Exception:  # noqa: BLE001 — never raise into the spawn
+            return None
+        return None if value is None else int(value)
 
-        The tracked lane's own kill path (the guard's ladder calls this
-        when the enforcer is the tracked one).
+    def _union_pids(self, handle: ArmedExecution) -> tuple:
+        """The accounted union — the members this execution owns.
+
+        The SAME relation the accounting uses (``_union``), so the kill
+        and the accounting never disagree about who is owned.  An
+        incomplete scan yields an EMPTY union — the kill then falls back
+        to the process-group signal, never to a partial per-pid sweep.
         """
-        for pid in members or ():
-            try:
-                os.kill(int(pid), signal.SIGKILL)
-            except (ProcessLookupError, OSError):
-                continue
-        return True
+        table = scan_proc(self._proc_root)
+        if not table.scan_complete:
+            return ()
+        try:
+            stamp_index = scan_env_stamp_index(
+                self._proc_root,
+                markers=(
+                    {
+                        handle.tracking_id: OWNERSHIP_ENV_VAR_BY_LANE[
+                            str(handle.metadata.get("lane") or "")
+                        ]
+                    }
+                    if OWNERSHIP_ENV_VAR_BY_LANE.get(
+                        str(handle.metadata.get("lane") or "")
+                    )
+                    else {}
+                ),
+                uid=os.geteuid(),
+            )
+        except Exception:  # noqa: BLE001 — never raise into the tool
+            stamp_index = {}
+        return tuple(self._union(handle, table, stamp_index))
+
+    # NOTE (fix cycle C1, M3): ``kill_union`` was DELETED.  It had no
+    # caller, and the per-pid union kill it implemented is what the
+    # LADDER already does (``platform/ladder.py`` signals every union pid
+    # individually, then the group).  Keeping a second, unreferenced copy
+    # of the kill semantics under a second name is how the two drifted
+    # apart in the first place.
 
     # ── The verdict ────────────────────────────────────────────────────────
 

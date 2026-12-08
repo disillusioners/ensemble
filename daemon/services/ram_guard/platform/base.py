@@ -288,6 +288,21 @@ class MemoryEnforcer:
     def usage(self, handle: ArmedExecution) -> UsageBytes:  # pragma: no cover
         raise NotImplementedError
 
+    def unit_alive(self, handle: ArmedExecution) -> Optional[bool]:
+        """Is the CONTAINMENT UNIT still alive?  ``None`` ⇒ not applicable.
+
+        **Fix cycle C1 (M2) — the containment-aware liveness question.**
+        Under service containment the payload lives in the UNIT's cgroup,
+        so the CLIENT process group's emptiness says NOTHING about it: the
+        release gates used to fire when the ``systemd-run --wait`` client
+        exited, returning the reservation while the payload still ran —
+        "the orphaned ~7 GiB counted toward nothing".
+
+        The tracked lane has no unit ⇒ ``None`` (the pgid/sid/union
+        predicate answers the question there).
+        """
+        return None
+
     def terminate(
         self, handle: ArmedExecution, *, force: bool = False
     ) -> bool:  # pragma: no cover

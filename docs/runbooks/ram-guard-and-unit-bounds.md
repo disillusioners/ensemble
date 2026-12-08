@@ -890,6 +890,34 @@ cannot double-release):
 | the **step-3 refusal** (no enforcer could be armed) | the grant returns **before** the typed refusal is returned — so a `containment-unavailable` refusal is **never masked** as `budget-exhausted` |
 | the **spawn failure** (`arm()` raised or returned nothing) | the grant returns — `arm_prepared` does it |
 
+### K.1c The reservation is held until the CONTAINMENT unit is gone (fix cluster C1)
+
+Under **service** containment the payload lives in the transient unit's cgroup — a different session
+and process group from the `systemd-run --wait` **client**. The release predicate used to count
+only the CLIENT's group, so the release gates fired **when the client exited**, while the payload
+was still running inside the unit: the reservation went back to the fleet budget, a new spawn was
+admitted, and the live payload was no longer accounted for — *"the orphaned ~7 GiB counted toward
+nothing"*. The `MemoryMax` still capped that execution individually; what was unbounded was the
+**SUM** across concurrent executions, which is the thing the aggregate budget exists to bound.
+
+The liveness question is now **containment-aware**: for a service-contained record the **unit's**
+liveness decides (the unit's cgroup directory exists ⇒ the payload may still be running ⇒ the
+reservation is KEPT); the pgid/sid/union predicate still answers it for the `tracked` lane, which has
+no unit. Both release gates (the explicit release and the liveness sweep) read the same field, so
+they follow together.
+
+### K.3e Which kill runs, per containment (fix cluster C1)
+
+| Containment | The kill | Why |
+|---|---|---|
+| `service` | **the enforcer's `terminate()`** — the unit is stopped, so the whole cgroup goes with it | the sampling ladder's `os.killpg` targets the **CLIENT's** group; under service containment the payload is in the unit's cgroup, so that signal could not stop it |
+| `tracked` | the **sampling ladder** — per-pid over the hardened union, then the group | the tracked lane has no unit; the payload is in the tracked group |
+
+The tracked lane's **tool-timeout** kill now reaches the same members the guard's breach kill
+reaches: the union (pgid ∪ session ∪ ownership stamp ∪ ppid-closure) is computed and passed to the
+ladder, and the leader's start time is captured at arm time — without it the ladder's P5 identity
+check REFUSED (`refused:leader-unreadable`), so that kill was a refusal and never a kill.
+
 ### K.2 The fleet and lane budget — the corrected algebra
 
 ```
@@ -1011,10 +1039,22 @@ The tripwire refuses a command that would mint its own unit. **Fix cycle B (C3/M
 * it is a **TEXT tripwire**: an obfuscated payload (a variable, a base64 blob, a shell function) can
   still smuggle the call past it. The real boundaries are the unit's `MemoryMax` (the cap still
   applies to whatever the payload does) and the `InaccessiblePaths=-/run/dbus` fence;
-* the fence denies the **SYSTEM bus only** — it does **not** cover the **user bus**;
-* the check is deliberately **over-strict**: any argv element whose basename is `systemd-run` is
-  refused, even as a plain argument to another program (`echo systemd-run`). A false refusal is
-  visible and harmless; a false pass is a containment bypass.
+* the fence denies the **SYSTEM bus only** — it does **not** cover the **user bus**.
+
+**The tripwire keys on COMMAND POSITION, not on any occurrence** (the front-door ruling, fix
+cluster C1). An earlier revision refused *any* argv element whose basename was `systemd-run` — that
+refused `echo systemd-run` and `grep systemd-run <file>`, and agents legitimately grep this
+codebase for `systemd-run`. A visible false refusal on a read-only grep is worse than the residual
+it closes. The rule now is:
+
+| Refused | Allowed |
+|---|---|
+| the **first** token is `systemd-run` | `echo systemd-run` (the word as a plain ARGUMENT) |
+| the token that **follows a wrapper chain** — `sudo`/`env`/`nice`/`nohup`/`stdbuf`/`exec`/`time`/`timeout`/`command`/`xargs` — is `systemd-run` | `grep systemd-run docs.md`, `rg -n systemd-run .` |
+| **one level** of `-c` nesting: `sh -c "systemd-run …"` / `bash -c "systemd-run …"` | `cat docs.md \| grep systemd-run` |
+
+Deeper nesting (a variable, a base64 blob, a shell function, a nested `sh -c`) is the documented
+obfuscation residual — **not a claim**.
 
 #### K.3.b Why the sampling lane cannot be the primary (the measured burst)
 

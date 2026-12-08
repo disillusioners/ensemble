@@ -83,6 +83,7 @@ from .reasons import (
     REASON_BUDGET_EXHAUSTED,
     REASON_CONTAINMENT_UNAVAILABLE,
     REASON_KILL_FAILED,
+    REASON_LADDER,
     REASON_LEADER_UNREADABLE,
     REASON_PLATFORM_UNSUPPORTED,
     REASON_TREE_INCOMPLETE,
@@ -1182,6 +1183,54 @@ class RamGuard:
             record.ever_claimed = True
             self._pending.append((record.tracking_id, record.claim_token))
 
+    def _is_service_contained(self, record) -> bool:
+        """Is this record under SERVICE containment?
+
+        The record's ``containment`` is the LABEL ("service" / "tracked" /
+        "unavailable" / "none") — the value the envelope carries.  The
+        enforcer's own NAME ("linux-cgroup") is accepted too, so a record
+        registered by an older caller is still classified correctly.
+        """
+        containment = str(getattr(record, "containment", "") or "")
+        return containment in ("service", "linux-cgroup")
+
+    def _unit_alive(self, record) -> Optional[bool]:
+        """Is the CONTAINMENT UNIT still alive?  ``None`` ⇒ not applicable.
+
+        **Fix cycle C1 (M2).**  Under service containment the payload
+        lives in the UNIT's cgroup, so the CLIENT group's emptiness says
+        nothing about it.  The unit's liveness is the question that
+        matters: while the unit exists the payload may still be running
+        and the reservation must NOT go back to the fleet budget.
+        """
+        if not self._is_service_contained(record):
+            return None
+        enforcer = self._enforcer
+        if enforcer is None:
+            return None
+        checker = getattr(enforcer, "unit_alive", None)
+        if not callable(checker):
+            return None
+        unit = getattr(record, "unit", None)
+        if not unit:
+            return None
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            unit=str(unit),
+            tracking_id=str(record.tracking_id),
+            metadata={"lane": record.lane},
+        )
+        try:
+            return bool(checker(handle))
+        except Exception:  # noqa: BLE001 — the liveness question never raises
+            logger.error(
+                "ram-guard: the unit liveness probe FAILED (unit=%s) — the "
+                "record is treated as ALIVE (the reservation is kept)",
+                unit,
+                exc_info=True,
+            )
+            return True
+
     def _resolve_members(
         self, record: SpawnRecord, table, stamp_index: Optional[dict] = None
     ) -> tuple[tuple[int, ...], int, int]:
@@ -1232,6 +1281,19 @@ class RamGuard:
         group_count = sum(
             1 for pid in members if (table.entries.get(pid) is not None and table.entries[pid].pgrp == record.pgid)
         )
+        # ── M2 (fix cycle C1): CONTAINMENT-AWARE LIVENESS ──
+        # The pgid count is the CLIENT's group.  Under service containment
+        # the payload lives in the UNIT's cgroup (a different session), so
+        # the count is always 0 and the release gates fired when the
+        # `systemd-run --wait` CLIENT exited — while the payload still ran
+        # inside the unit.  The reservation then went back to the fleet
+        # budget and the SUM across concurrent executions (the thing the
+        # aggregate budget exists to bound) was no longer bounded.
+        # The UNIT's liveness is the question that matters.
+        if self._is_service_contained(record):
+            alive = self._unit_alive(record)
+            if alive is not None:
+                group_count = 1 if alive else 0
         # The HARDENED reachability: every member is signalled INDIVIDUALLY
         # (the per-pid union kill), so a member that left the pgid is
         # still REACHABLE.  Only an UNREADABLE member is unreachable.
@@ -1408,21 +1470,29 @@ class RamGuard:
         with self._lock:
             tracking_id = record.tracking_id
 
-        status, reason = ram_kill_ladder(
-            record.pgid,
-            record.start_time_jiffies,
-            self._grace_seconds,
-            proc_root=self._proc_root,
-            tracking_id=record.tracking_id,
-            captured_pgid=record.pgid,
-            registered=True,
-            guard_enabled=self._enabled,
-            platform=self._platform,
-            lane=record.lane,
-            on_ownership_unverified=lambda: self._bump("ownership_unverified"),
-            watched_pids=record.ever_members,
-            union_pids=record.members,
-        )
+        if self._is_service_contained(record):
+            # M4 (fix cycle C1): under SERVICE containment the sampling
+            # ladder is the WRONG TARGET — its ``os.killpg`` hits the
+            # CLIENT's process group, while the payload lives in the
+            # UNIT's cgroup.  The kill must go through the enforcer, which
+            # stops the unit (and therefore the whole cgroup).
+            status, reason = self._terminate_service(record)
+        else:
+            status, reason = ram_kill_ladder(
+                record.pgid,
+                record.start_time_jiffies,
+                self._grace_seconds,
+                proc_root=self._proc_root,
+                tracking_id=record.tracking_id,
+                captured_pgid=record.pgid,
+                registered=True,
+                guard_enabled=self._enabled,
+                platform=self._platform,
+                lane=record.lane,
+                on_ownership_unverified=lambda: self._bump("ownership_unverified"),
+                watched_pids=record.ever_members,
+                union_pids=record.members,
+            )
 
         # ── 0b. the OUTCOME correction (fix cycle C1 × item 4d) ──
         # The durable record was written BEFORE the signal (the ORDER
@@ -1663,6 +1733,50 @@ class RamGuard:
                 failure,
             )
         return ok
+
+    def _terminate_service(self, record: SpawnRecord) -> tuple[str, str]:
+        """The SERVICE kill — the UNIT, not the client's process group.
+
+        **Fix cycle C1 (M4).**  Under service containment the payload is
+        in the transient unit's cgroup; the sampling ladder's
+        ``os.killpg`` targets the CLIENT's group and cannot stop it.  The
+        kill therefore goes through the ENFORCER, which stops the unit —
+        the whole cgroup, with the payload inside it.
+
+        The reason is the generic kill reason (``killed:ladder``); the
+        ENVELOPE's ``containment`` field carries the mechanism
+        ("service").  A dedicated reason code would be a vocabulary
+        change (the set is pinned) — flagged, not taken here.
+        """
+        enforcer = self._enforcer
+        if enforcer is None:
+            logger.error(
+                "ram-guard: the service kill has NO enforcer (unit=%s) — "
+                "the kill was NOT delivered",
+                getattr(record, "unit", None),
+            )
+            return STATUS_KILL_FAILED, REASON_KILL_FAILED
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            pid=int(record.pid),
+            pgid=int(record.pgid),
+            unit=getattr(record, "unit", None),
+            tracking_id=str(record.tracking_id),
+            process=None,
+            metadata={"lane": record.lane},
+        )
+        try:
+            killed = bool(enforcer.terminate(handle, force=True))
+        except Exception:  # noqa: BLE001 — the kill never raises into the lane
+            logger.error(
+                "ram-guard: the service containment kill FAILED (unit=%s)",
+                getattr(record, "unit", None),
+                exc_info=True,
+            )
+            return STATUS_KILL_FAILED, REASON_KILL_FAILED
+        if killed:
+            return "killed", REASON_LADDER
+        return STATUS_KILL_FAILED, REASON_KILL_FAILED
 
     def _append_durable_outcome(
         self, record: SpawnRecord, status: str, reason: Optional[str]
