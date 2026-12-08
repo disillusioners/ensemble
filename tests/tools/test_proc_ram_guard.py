@@ -141,10 +141,20 @@ class _RecordingGuard:
     def admit(self, **kwargs):
         from tests.helpers.ram_guard_lane_doubles import guard_double_admission
 
+        from tests.helpers.ram_guard_lane_doubles import (
+            LANE_DOUBLE_CEILING_BYTES,
+        )
+
         return guard_double_admission(
             self,
             instance_id=kwargs.get("instance_id"),
             lane=kwargs.get("lane", "bash"),
+            # The REQUESTED ceiling (the internal/test seam) must reach
+            # the admission — the GRANTED ceiling is what the tools
+            # register (fix cluster C2).
+            ceiling_bytes=(
+                kwargs.get("ceiling_bytes") or LANE_DOUBLE_CEILING_BYTES
+            ),
         )
 
     def resolve_enforcer(self, mode=None):
@@ -763,10 +773,16 @@ class TestInternalCeilingSeam:
             await manager.cleanup_instance(unique_instance_id)
 
     @pytest.mark.asyncio
-    async def test_the_default_path_uses_the_guard_resolved_ceiling(
+    async def test_the_default_path_registers_the_granted_ceiling(
         self, unique_instance_id, recording_guard
     ):
-        """T1 — the default path passes NO override: the guard resolves."""
+        """T1 — the default path registers the GRANTED ceiling (fix cluster C2).
+
+        The registered ceiling is the one the admission awarded — which is
+        also the unit's ``MemoryMax``.  It used to be ``None`` ("the
+        guard's own resolved ceiling"), which diverged from the enforced
+        cap.
+        """
         from daemon.tools.proc_tools import get_background_process_manager
 
         manager = get_background_process_manager()
@@ -777,9 +793,16 @@ class TestInternalCeilingSeam:
             timeout_seconds=0,
         )
         try:
+            from tests.helpers.ram_guard_lane_doubles import (
+                LANE_DOUBLE_CEILING_BYTES,
+            )
+
             assert err is None
             assert len(recording_guard.registered) == 1
-            assert recording_guard.registered[0]["ceiling_bytes"] is None
+            assert (
+                recording_guard.registered[0]["ceiling_bytes"]
+                == LANE_DOUBLE_CEILING_BYTES
+            )
         finally:
             await manager.cleanup_instance(unique_instance_id)
 

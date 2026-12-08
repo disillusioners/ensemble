@@ -378,6 +378,10 @@ class _RefusingGuard:
             lane_key="i-1",
             requested_ceiling_bytes=512 * MIB,
             mem_available_bytes=8 * 1024 * MIB,
+            # The daemon's own ANONYMOUS footprint (D) must be KNOWN:
+            # an unknown D is fail-closed (the fleet budget is 0 and the
+            # admission is refused) — fix cluster C2.
+            daemon_anon_bytes=256 * MIB,
         )
         return AdmissionOutcome(
             admitted=result.admitted,

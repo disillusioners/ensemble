@@ -252,20 +252,32 @@ class BudgetLedger:
         """``max(0, min(fraction × A, A − D − R, hard cap))``.
 
         ``daemon_anon_bytes`` is the daemon's own ANONYMOUS footprint
-        (``D``).  ``None`` ⇒ UNKNOWN ⇒ ``D`` is treated as ZERO (the
-        STATED fallback: the ``fraction × A`` term still bounds the
-        grant, so the over-grant is at most the daemon's own
-        footprint).  ``reserve_bytes`` overrides ``R`` when given.
+        (``D``).  ``None`` ⇒ **UNKNOWN** ⇒ the HEADROOM term is unknown
+        ⇒ it is treated as **ZERO** ⇒ the fleet budget is **0** ⇒ every
+        admission is **REFUSED** (``budget-exhausted``).
+
+        **This is the fail-closed direction (fix cluster C2).**  The
+        earlier shape treated an unknown ``D`` as ``D = 0`` — the MOST
+        PERMISSIVE reading: it enlarged the headroom term by the
+        daemon's own footprint.  An unknown footprint must never ENLARGE
+        a budget; the operator sees the refusal and the footprint
+        provider's ERROR, and the daemon's own memory is not handed out
+        as if it were free.  ``reserve_bytes`` overrides ``R`` when
+        given.
         """
         available = max(0, int(mem_available_bytes))
-        footprint = 0 if daemon_anon_bytes is None else max(0, int(daemon_anon_bytes))
+        known_footprint = daemon_anon_bytes is not None
+        footprint = 0 if not known_footprint else max(0, int(daemon_anon_bytes))
         reserve = (
             self._fleet_reserve_bytes
             if reserve_bytes is None
             else max(0, int(reserve_bytes))
         )
         fraction_term = int(self._fleet_fraction * available)
-        headroom_term = available - footprint - reserve
+        # D UNKNOWN ⇒ the headroom is UNKNOWN ⇒ ZERO ⇒ the budget is 0.
+        headroom_term = (
+            0 if not known_footprint else available - footprint - reserve
+        )
         return max(
             0,
             min(fraction_term, headroom_term, self._fleet_hard_cap_bytes),

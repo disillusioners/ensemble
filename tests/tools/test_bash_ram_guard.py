@@ -211,10 +211,20 @@ class _RecordingGuard:
     def admit(self, **kwargs):
         from tests.helpers.ram_guard_lane_doubles import guard_double_admission
 
+        from tests.helpers.ram_guard_lane_doubles import (
+            LANE_DOUBLE_CEILING_BYTES,
+        )
+
         return guard_double_admission(
             self,
             instance_id=kwargs.get("instance_id"),
             lane=kwargs.get("lane", "bash"),
+            # The REQUESTED ceiling (the internal/test seam) must reach
+            # the admission — the GRANTED ceiling is what the tools
+            # register (fix cluster C2).
+            ceiling_bytes=(
+                kwargs.get("ceiling_bytes") or LANE_DOUBLE_CEILING_BYTES
+            ),
         )
 
     def resolve_enforcer(self, mode=None):
@@ -402,10 +412,25 @@ class TestSecurityRuling:
         assert len(fake_guard.registered) == 1
         assert fake_guard.registered[0]["ceiling_bytes"] == 12345678
 
-    async def test_no_override_uses_the_guard_resolved_ceiling(self, fake_guard):
+    async def test_no_override_registers_the_granted_ceiling(self, fake_guard):
+        """No override ⇒ the GRANTED ceiling is registered (fix cluster C2).
+
+        The registered ceiling is the one the admission awarded — which is
+        also the unit's ``MemoryMax``.  It used to be ``None`` ("the
+        guard's own resolved ceiling"), which diverged from the enforced
+        cap: the guard's resolved field is a BOOT-TIME snapshot, while the
+        granted ceiling is per-admission (the fleet budget can clamp it).
+        """
+        from tests.helpers.ram_guard_lane_doubles import (
+            LANE_DOUBLE_CEILING_BYTES,
+        )
+
         await bash_module.bash.coroutine(command="echo hi", instance_id=INSTANCE)
         assert len(fake_guard.registered) == 1
-        assert fake_guard.registered[0]["ceiling_bytes"] is None
+        assert (
+            fake_guard.registered[0]["ceiling_bytes"]
+            == LANE_DOUBLE_CEILING_BYTES
+        )
 
 
 # ── T2 — the kill-switch ───────────────────────────────────────────────────

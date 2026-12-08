@@ -95,6 +95,18 @@ def volatile_path_reason(path: Path) -> Optional[str]:
         resolved = resolved.expanduser()
     except (OSError, ValueError):
         pass
+    # ── fix cluster C2 ──
+    # RESOLVE before the component test.  The test was LEXICAL: a symlink
+    # pointing into /tmp (or onto a tmpfs) carried the NON-volatile name
+    # in its path parts, so it passed the check and the snapshot landed
+    # on volatile storage.  ``resolve()`` follows the symlink, so the
+    # REAL target is what is judged.
+    try:
+        resolved = resolved.resolve()
+    except (OSError, ValueError, RuntimeError):
+        # An unresolvable path cannot be proven durable — it is refused
+        # by the caller (the publisher counts the failure and says so).
+        return "the path could not be resolved to a durable location"
     parts = resolved.parts
     if FORBIDDEN_COMPONENT in parts:
         return (
@@ -107,8 +119,17 @@ def volatile_path_reason(path: Path) -> Optional[str]:
         try:
             if probe(resolved):
                 return "the path is on a RAM-backed (tmpfs) mount"
-        except Exception:  # noqa: BLE001 — the probe never breaks the check
-            pass
+        except Exception as probe_exc:  # noqa: BLE001 — never breaks the check
+            # ── fix cluster C2 ──
+            # "The probe is unavailable" is NOT a pass: an UNKNOWN
+            # volatility answer must be a WARN, never a silent accept.
+            logger.warning(
+                "ram-guard: the volatile-mount probe FAILED (%s: %s) — the "
+                "path's volatility is UNKNOWN; the /tmp + releases/ rules "
+                "still apply",
+                type(probe_exc).__name__,
+                probe_exc,
+            )
     for root in tmp_roots:
         try:
             if _is_under(resolved, root):

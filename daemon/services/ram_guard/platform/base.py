@@ -7,9 +7,11 @@ that day."*
 
 **The shape of the seam.**  Everything that is NOT a mechanism lives in
 the portable core (``ceiling.py`` — the derivation, ``budget.py`` — the
-reservation ledger, ``policy.py`` — the admission and the kill DECISION,
-``errors.py`` — the envelope, ``verdict.py`` — the records).  Everything
-that IS a mechanism lives behind the ONE interface below.
+reservation ledger AND the admission, ``verdict.py`` — the records and the
+kill DECISION, ``reasons.py`` — the reason vocabulary, ``errors.py`` — the
+envelope, ``spawn.py`` — the shared spawn preparation, ``support.py`` — the
+shared helpers).  Everything that IS a mechanism lives behind the ONE
+interface below.
 
 **The two interfaces.**
 

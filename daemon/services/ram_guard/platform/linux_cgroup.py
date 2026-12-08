@@ -242,8 +242,11 @@ class ContainmentCapability:
     available: bool
     reason: str = CAPABILITY_OK
     systemd_run_path: Optional[str] = None
-    uid: int = 0
-    gid: int = 0
+    #: The payload's uid/gid.  ``-1`` ⇒ "resolve at use time"
+    #: (``os.geteuid()`` / ``os.getegid()``).  **Never 0** — 0 is ROOT and
+    #: the system bus runs a payload as ROOT unless the uid is pinned.
+    uid: int = -1
+    gid: int = -1
 
     def as_dict(self) -> Dict[str, object]:
         return {
@@ -260,6 +263,11 @@ class ContainmentCapability:
         The shape: ``<classification> (platform=<platform>)`` — e.g.
         ``authorization-denied (platform=Linux)`` or
         ``no memory enforcer for Darwin (macos-rlimit not implemented)``.
+
+        **This is the SINGLE renderer of that shape** (fix cluster C2): the
+        PLATFORM goes in the platform slot — never a host path (the old
+        shape rendered ``(platform=/usr/bin/systemd-run)``, which broke the
+        contract and leaked a filesystem detail into the envelope).
         """
         name = platform_name or platform.system()
         return "%s (platform=%s)" % (self.reason or "unknown", name)
@@ -412,6 +420,14 @@ def build_service_argv(
     (``daemon/tools/upgrade_journal.py``'s ``build_service_argv``) with
     the containment properties added.
     """
+    if uid is not None and int(uid) < 0:
+        raise ValueError(
+            "the payload uid is unresolved (-1) — refusing to build the unit"
+        )
+    if gid is not None and int(gid) < 0:
+        raise ValueError(
+            "the payload gid is unresolved (-1) — refusing to build the unit"
+        )
     unit = build_unit_name(tracking_id)
     head: List[str] = [systemd_run_path]
     head.append("--unit=" + unit)
@@ -501,6 +517,14 @@ def read_unit_outcome(
             "ExecMainCode",
             "-p",
             "ExecMainStatus",
+            # ── fix cluster C2 ──
+            # On systemd 255 ``systemctl show <not-found>.service`` returns
+            # rc=0 with ``LoadState=not-found`` — so a GARBAGE-COLLECTED
+            # unit read as a phantom success (Result=""), and
+            # ``classify()`` (which checks ``vanished`` FIRST) published
+            # ``killed:sigkill-unattributed`` for a proven-0 run.
+            "-p",
+            "LoadState",
         ],
         timeout=10.0,
     )
@@ -515,6 +539,10 @@ def read_unit_outcome(
         if "=" in line:
             key, _, value = line.partition("=")
             fields[key.strip()] = value.strip()
+    # A unit that no longer exists (garbage-collected, or never created)
+    # is VANISHED — the cause is unprovable, never a phantom success.
+    if fields.get("LoadState", "").strip() == "not-found":
+        return UnitOutcome(unit=unit, vanished=True, error="unit-not-found")
     result = fields.get("Result", "")
     status: Optional[int] = None
     if fields.get("ExecMainStatus", "").lstrip("-").isdigit():
@@ -602,8 +630,15 @@ def list_exec_units(
     return units
 
 
+#: The BOOT SWEEP's cap — the number of lingering units ONE boot will
+#: stop.  Each stop has a 20 s timeout, so an unbounded sweep after a
+#: crash that left TERM-ignoring orphans is a Boot-SLO exposure (fix
+#: cluster C2).  The remainder is REPORTED, never silently kept.
+BOOT_SWEEP_MAX_UNITS = 32
+
+
 def boot_sweep(
-    *, prefix: str = UNIT_PREFIX, runner=None
+    *, prefix: str = UNIT_PREFIX, runner=None, max_units: int = BOOT_SWEEP_MAX_UNITS
 ) -> Tuple[int, List[str]]:
     """Stop + clean every lingering exec unit from a previous daemon life.
 
@@ -611,10 +646,23 @@ def boot_sweep(
     an ORPHAN that still holds a ``MemoryMax`` reservation against the
     host.  Returns ``(stopped_count, errors)``; a non-empty ``errors``
     list is an ERROR the caller must surface (never silent).
+
+    **BOUNDED (fix cluster C2):** at most ``max_units`` units are stopped
+    per boot; the units beyond the cap are reported as an ERROR (they
+    remain CAPPED — a leak, not a safety hole) instead of extending the
+    boot by 20 s each.
     """
     stopped = 0
     errors: List[str] = []
-    for unit in list_exec_units(prefix=prefix, runner=None):
+    units = list_exec_units(prefix=prefix, runner=None)
+    if max_units is not None and len(units) > int(max_units):
+        errors.append(
+            "boot sweep cap reached: %d lingering unit(s) beyond the "
+            "cap of %d were NOT stopped this boot"
+            % (len(units) - int(max_units), int(max_units))
+        )
+        units = units[: int(max_units)]
+    for unit in units:
         try:
             cleanup_unit(unit, runner=None)
             stopped += 1
@@ -702,10 +750,17 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         reason = self._capability.reason
         if self._capability.available:
             return Capability(available=True, reason=reason)
+        # ``describe()`` is the SINGLE renderer of the capability line.
+        # The PLATFORM goes in ``detail`` — never a host path: the old
+        # shape put ``systemd_run_path`` there, so the envelope rendered
+        # ``(platform=/usr/bin/systemd-run)`` and broke the contract
+        # ``capability=<classification> (platform=<platform>)``.
+        described = self._capability.describe(platform.system())
+        classification, _, platform_part = described.partition(" (platform=")
         return Capability(
             available=False,
-            reason=reason or "transient units unavailable",
-            detail=self._capability.systemd_run_path or "",
+            reason=classification or reason or "transient units unavailable",
+            detail=platform_part.rstrip(")").strip() or platform.system(),
         )
 
     # ── The launch ─────────────────────────────────────────────────────────
@@ -724,14 +779,17 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             argv=list(request.argv),
             memory_max_bytes=int(budget_bytes),
             swap_max_bytes=self._swap_max_bytes,
-            working_directory=request.cwd,
+            # The CURRENT directory, not ``/`` — systemd's default
+            # WorkingDirectory is ``/``, and the tool's contract says
+            # "current directory" (fix cluster C2).
+            working_directory=request.cwd or os.getcwd(),
             env=dict(request.env),
             extra_env=None,
             tracking_env_var=OWNERSHIP_ENV_VAR_BY_LANE.get(request.lane),
             systemd_run_path=getattr(self._capability, "systemd_run_path", None)
             or "systemd-run",
-            uid=getattr(self._capability, "uid", None),
-            gid=getattr(self._capability, "gid", None),
+            uid=self._resolved_uid(),
+            gid=self._resolved_gid(),
             deny_unit_spawn=self._deny_unit_spawn,
         )
         kwargs: dict = {}
@@ -771,6 +829,25 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         )
 
     # ── The accounting ─────────────────────────────────────────────────────
+
+    def _resolved_uid(self) -> Optional[int]:
+        """The payload's uid — the capability's, or the process's own.
+
+        ``-1`` (the "unset" marker) resolves to ``os.geteuid()``.  It is
+        NEVER 0: the system bus runs a payload as ROOT unless the uid is
+        pinned (fix cluster C2).
+        """
+        raw = getattr(self._capability, "uid", None)
+        if raw is None or int(raw) < 0:
+            return os.geteuid()
+        return int(raw)
+
+    def _resolved_gid(self) -> Optional[int]:
+        """The payload's gid — the capability's, or the process's own."""
+        raw = getattr(self._capability, "gid", None)
+        if raw is None or int(raw) < 0:
+            return os.getegid()
+        return int(raw)
 
     def usage(self, handle: ArmedExecution) -> UsageBytes:
         """The cgroup's own accounting — no sampling needed."""

@@ -18,11 +18,18 @@ hold right now?"  It is the ``D`` term of the fleet-budget algebra.
 Both sources are ANONYMOUS-only: a cache-like term never moves the
 budget.
 
-``None`` means UNKNOWN, and the core's rule is fail-closed: the caller
-treats the headroom as ZERO (so the fleet budget is 0 and every
+``None`` means UNKNOWN, and the core's rule is **fail-closed**: the
+caller treats the HEADROOM as ZERO (so the fleet budget is 0 and every
 admission is REFUSED with ``budget-exhausted``) and raises an ERROR
 event.  It never guesses ``D = 0`` — that would hand out memory the
 host does not have.
+
+**Fix cluster C2 — the code now matches this paragraph.**  The budget
+used to treat an unknown ``D`` as ``D = 0``, i.e. the MOST PERMISSIVE
+reading (it ENLARGED the headroom term by the daemon's own footprint)
+while this paragraph promised the opposite.  The choice is **REFUSE**:
+an unknown daemon footprint must never enlarge a budget, and the
+refusal is visible (``budget-exhausted`` plus the ERROR event).
 """
 
 from __future__ import annotations

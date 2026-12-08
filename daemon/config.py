@@ -1398,8 +1398,8 @@ class RamGuardConfig(BaseSettings):
 
     The containment family (D1):
 
-    * ``containment``               — ``auto`` | ``require`` | ``tracked``
-      (default ``auto``).
+    * ``containment``               — ``require`` | ``auto`` | ``tracked``
+      (default ``require`` — fail closed).
     * ``exec_swap_max_bytes``       — the child unit's ``MemorySwapMax``
       (default 0 — no swap escape).
     * ``exec_deny_unit_spawn``      — opt-in ``InaccessiblePaths`` fence on
@@ -1428,8 +1428,9 @@ class RamGuardConfig(BaseSettings):
         le=65536,
         description=(
             "Absolute per-command RAM ceiling in MiB. UNSET (None) ⇒ "
-            "the DYNAMIC 70 % default derived at guard start (§4.7; "
-            "floored at 64 MiB, never upper-clamped). An explicit value "
+            "the DYNAMIC default derived at spawn: 50 % of MemAvailable, "
+            "clamped to [256 MiB, 4 GiB] (never 70 % of MemTotal, never "
+            "upper-unclamped). An explicit value "
             "is validated [64, 65536] and an out-of-range one ABORTS "
             "boot while the guard is ON (never clamped). Env "
             "RAM_GUARD_CEILING_MIB."

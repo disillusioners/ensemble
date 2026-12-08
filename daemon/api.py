@@ -5565,31 +5565,39 @@ def _boot_ram_guard(app, manager, config):
     # reservation against the host.  The sweep stops + cleans them and
     # logs the count.  A failed sweep is an ERROR, never silent — the
     # units remain CAPPED, so the failure is a leak, not a safety hole.
-    try:
-        from daemon.services.ram_guard.platform.linux_cgroup import (
-            boot_sweep as _ram_boot_sweep,
-        )
+    #
+    # ── fix cluster C2 ──
+    # The sweep ran UNCONDITIONALLY and SYNCHRONOUSLY in the lifespan,
+    # BEFORE the OFF check — a Boot-SLO exposure after a crash that left
+    # TERM-ignoring orphans (each stop has a 20 s timeout).  It now runs
+    # ONLY when the guard is enabled, and it is BOUNDED (a capped number
+    # of units per boot; the rest are reported, never silently kept).
+    if config.ram_guard_derived_switch:
+        try:
+            from daemon.services.ram_guard.platform.linux_cgroup import (
+                boot_sweep as _ram_boot_sweep,
+            )
 
-        _swept, _sweep_errors = _ram_boot_sweep()
-        if _swept:
-            logger.info(
-                "[RamGuard] boot sweep: stopped %d lingering exec unit(s)",
-                _swept,
-            )
-        if _sweep_errors:
+            _swept, _sweep_errors = _ram_boot_sweep()
+            if _swept:
+                logger.info(
+                    "[RamGuard] boot sweep: stopped %d lingering exec unit(s)",
+                    _swept,
+                )
+            if _sweep_errors:
+                logger.error(
+                    "[RamGuard] boot sweep FAILED for %d unit(s) — they "
+                    "remain capped but are leaking: %s",
+                    len(_sweep_errors),
+                    ", ".join(_sweep_errors),
+                )
+        except Exception as _sweep_exc:  # noqa: BLE001 — never aborts boot
             logger.error(
-                "[RamGuard] boot sweep FAILED for %d unit(s) — they remain "
-                "capped but are leaking: %s",
-                len(_sweep_errors),
-                ", ".join(_sweep_errors),
+                "[RamGuard] boot sweep FAILED (%s: %s) — lingering exec "
+                "units were NOT cleaned; they remain capped",
+                type(_sweep_exc).__name__,
+                _sweep_exc,
             )
-    except Exception as _sweep_exc:  # noqa: BLE001 — the sweep never aborts boot
-        logger.error(
-            "[RamGuard] boot sweep FAILED (%s: %s) — lingering exec units "
-            "were NOT cleaned; they remain capped",
-            type(_sweep_exc).__name__,
-            _sweep_exc,
-        )
     if config.ram_guard_derived_switch:
         import sys as _sys
         from daemon.services.ram_guard.platform.ladder import platform_supported

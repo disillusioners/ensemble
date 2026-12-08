@@ -269,7 +269,7 @@ def build_refusal_envelope(
     capability_reason: str = "",
     capability: str = "",
 ) -> str:
-    """The typed envelope for a PRE-SPAWN refusal — the same 29-key shape.
+    """The typed envelope for a PRE-SPAWN refusal — the same 30-key shape.
 
     A refusal before the execution exists has no :class:`SpawnRecord` to
     project, but the agent's parser must not have to learn a second

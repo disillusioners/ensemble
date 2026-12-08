@@ -906,6 +906,32 @@ reservation is KEPT); the pgid/sid/union predicate still answers it for the `tra
 no unit. Both release gates (the explicit release and the liveness sweep) read the same field, so
 they follow together.
 
+### K.3.f The `ExecStart` exposure — the command body is world-readable (M5)
+
+**The window.** With the C1 cleanup the transient unit is stopped when the execution
+ends, so the exposure is now **the execution's lifetime** — not the daemon's (before
+the fix every execution leaked a unit row AND its `ExecStart` for the daemon's whole
+life). The unit's `ExecStart=` property is **world-readable**: any local user can run
+`systemctl show ensemble-exec-<tracking>.service` and read the command body.
+
+**The rule for operators and agents.** A command must **not** carry a credential
+inline. The environment is already allow-listed (`RAM_GUARD`'s `FORWARDED_ENV_NAMES`:
+`PATH`, `HOME`, `LANG`, `TMPDIR` plus the guard's own stamps — the daemon's live
+credentials never travel into the unit's `Environment=`), so a secret belongs in an
+**env var that is not forwarded** or in a **file** (0600, in a private directory), not
+in the command line.
+
+**(b) — the 0600 wrapper script — is OWED, and here is why.** The mitigation would write
+the command to a daemon-owned 0600 file and make `ExecStart` the interpreter plus that
+path. It is **not small for the LIST form**: a list command is an *argv*, and
+serialising an argv into a script changes the execution semantics (quoting, `$0`, the
+`exec` semantics) and therefore the `ExecStart` shape the guard is built around —
+exactly the destabilisation the front door warned against. The **string** form
+(`/bin/sh -c "<cmd>"`) could be wrapped without changing semantics, but a half-measure
+that protects one command shape and not the other would leave the operator with a
+false sense of coverage. **Recorded as future work**, with the string-only variant
+named as the candidate.
+
 ### K.3e Which kill runs, per containment (fix cluster C1)
 
 | Containment | The kill | Why |

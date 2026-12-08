@@ -1668,11 +1668,12 @@ async def bash(
                 pgid=pgid,
                 start_time_jiffies=bash_start_time_jiffies,
                 start_time_status=bash_start_time_status,
-                # The PER-CALL ceiling (the internal/test seam) is what
-                # is registered; ``None`` ⇒ the guard's own resolved
-                # ceiling (which the admission just set to the granted
-                # one) — the default path registers NO override.
-                ceiling_bytes=ram_ceiling_bytes,
+                # The GRANTED ceiling — the one the admission actually
+                # awarded, which is also the unit's ``MemoryMax``.  The
+                # REQUESTED ceiling (``ram_ceiling_bytes``) is what the
+                # caller asked for; registering it diverged from the
+                # cap the kernel enforces (fix cluster C2).
+                ceiling_bytes=prepared.ceiling_bytes,
                 unit=prepared.unit,
                 containment=prepared.containment,
                 ceiling_source=prepared.ceiling_source,

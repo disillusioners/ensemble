@@ -344,6 +344,16 @@ class RamGuard:
         self._daemon_instance_id = str(daemon_instance_id or "")
         self._boot_epoch = boot_epoch
         self._last_published_at = 0.0
+        #: A publish was requested but not yet performed (fix cluster C2:
+        #: the fsync happens on the TICK thread, never on the agent's
+        #: event loop).
+        self._snapshot_dirty = False
+        #: The platform seam has been resolved (the enforcer may be
+        #: ``None`` — the capability is then the answer).
+        self._enforcer_resolved = False
+        #: The last GRANTED per-execution ceiling (the admission's
+        #: outcome) — never written into the boot-time snapshot.
+        self._last_granted_ceiling_bytes = 0
 
         if resolved_ceiling is not None:
             self._resolved_ceiling_bytes, self._ceiling_source = resolved_ceiling
@@ -440,20 +450,35 @@ class RamGuard:
         spawn.
         """
         resolved_mode = str(mode or self._containment_mode)
-        if self._enforcer is not None:
-            return self._enforcer, self._enforcer_capability or Capability(True)
-        # C4 (fix cycle B): the operator's fence knobs MUST reach the
-        # enforcer — the factory used to build it with no arguments, so
-        # `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` was accepted and never
-        # applied (FALSE ASSURANCE).
-        enforcer, capability = resolve_enforcer(
-            resolved_mode,
-            swap_max_bytes=self._exec_swap_max_bytes,
-            deny_unit_spawn=self._exec_deny_unit_spawn,
-        )
-        self._enforcer = enforcer
-        self._enforcer_capability = capability
-        return enforcer, capability
+        # ── fix cluster C2 ──
+        # The cache was read and written WITHOUT the lock, so two
+        # concurrent first-spawns could both miss it and both run the
+        # capability probe — and the probe is a REAL transient unit (two
+        # units, two writes, two resolutions).
+        with self._lock:
+            # The cache is keyed on the RESOLUTION, not on the enforcer:
+            # when the capability is unavailable the enforcer is ``None``
+            # and a ``self._enforcer is not None`` test would miss every
+            # time — so EVERY spawn re-probed (and the probe is a REAL
+            # transient unit).
+            if self._enforcer_resolved:
+                return (
+                    self._enforcer,
+                    self._enforcer_capability or Capability(True),
+                )
+            # C4 (fix cycle B): the operator's fence knobs MUST reach the
+            # enforcer — the factory used to build it with no arguments,
+            # so `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` was accepted and never
+            # applied (FALSE ASSURANCE).
+            enforcer, capability = resolve_enforcer(
+                resolved_mode,
+                swap_max_bytes=self._exec_swap_max_bytes,
+                deny_unit_spawn=self._exec_deny_unit_spawn,
+            )
+            self._enforcer = enforcer
+            self._enforcer_capability = capability
+            self._enforcer_resolved = True
+            return enforcer, capability
 
     @property
     def enforcer(self) -> Optional[MemoryEnforcer]:
@@ -608,15 +633,35 @@ class RamGuard:
             )
             return False
 
+    def _request_snapshot_publish(self) -> None:
+        """ASK for a publish — the WRITE happens off the caller's thread.
+
+        **Fix cluster C2.**  ``admit()`` and ``release()`` run on the
+        agent's event loop; the publisher's write is a synchronous
+        ``fsync``, so under I/O pressure it stalls EVERY agent on the
+        loop.  The request is a dirty flag; the TICK thread performs the
+        write (at most one poll interval of latency).
+        """
+        with self._lock:
+            self._snapshot_dirty = True
+
     def _maybe_publish_snapshot(self) -> None:
-        """The BOUNDED refresh — the interval publish (a ledger mutation
-        publishes immediately; the interval covers the usage drift)."""
+        """The BOUNDED refresh — the dirty flag OR the interval.
+
+        The TICK thread is the only writer: it performs the pending
+        (dirty) publish and the interval refresh.
+        """
         if self._publisher is None:
             return
         now = time.time()
-        if now - self._last_published_at < self._publish_interval_seconds:
-            return
-        self._last_published_at = now
+        with self._lock:
+            dirty = bool(self._snapshot_dirty)
+            if not dirty and (
+                now - self._last_published_at < self._publish_interval_seconds
+            ):
+                return
+            self._snapshot_dirty = False
+            self._last_published_at = now
         self._publish_snapshot()
 
     def resolve_execution_ceiling(self) -> tuple[int, str]:
@@ -710,11 +755,19 @@ class RamGuard:
                 mem_available_bytes=available,
             )
         with self._lock:
-            self._resolved_ceiling_bytes = result.ceiling_bytes
-            self._ceiling_source = ceiling_source
+            # ── fix cluster C2 ──
+            # The shared fields were OVERWRITTEN on every admission, so
+            # the "ONE BOOT-TIME SNAPSHOT" they document was not one: it
+            # was a racy, per-admission value the NEXT admission could
+            # change under the reader.  The GRANTED ceiling travels with
+            # the admission outcome (the tools register
+            # ``prepared.ceiling_bytes``); the shared fields keep the
+            # boot-time snapshot.
+            self._last_granted_ceiling_bytes = int(result.ceiling_bytes)
         # The ledger MUTATED (a reservation was granted) — the observer's
-        # read-side is refreshed immediately.
-        self._publish_snapshot()
+        # read-side is refreshed by the TICK thread (the write is an fsync;
+        # it must not run on the agent's event loop).
+        self._request_snapshot_publish()
         return AdmissionOutcome(
             admitted=True,
             ceiling_bytes=result.ceiling_bytes,
@@ -917,8 +970,9 @@ class RamGuard:
             lane_key = getattr(record, "lane_key", "daemon")
         if reserved > 0:
             self._budget.release(lane_key=lane_key, reserved_bytes=reserved)
-            # The ledger MUTATED — the observer's read-side is refreshed.
-            self._publish_snapshot()
+            # The ledger MUTATED — the observer's read-side is refreshed by
+            # the TICK thread (never an fsync on the agent's event loop).
+            self._request_snapshot_publish()
 
     def release_reservation(self, *, lane_key: str, reserved_bytes: int) -> None:
         """Return a reservation taken by :meth:`admit` — the spawn paths.
@@ -934,7 +988,7 @@ class RamGuard:
         if reserved <= 0:
             return
         self._budget.release(lane_key=str(lane_key or "daemon"), reserved_bytes=reserved)
-        self._publish_snapshot()
+        self._request_snapshot_publish()
 
     def release(self, tracking_id: str, *, force: bool = False) -> bool:
         """The guard-side release API.

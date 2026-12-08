@@ -242,7 +242,7 @@ admission (serialized):
 
 **D is ANONYMOUS-only** — the daemon's own `anon` footprint (cgroup `memory.stat` `anon` line, or the `/proc` `RssAnon` sum), **never `memory.current`/`MemoryCurrent`**, which includes reclaimable page cache (`budget.py:43-47`, `platform/__init__.py:119-133`). `[verified here]`
 
-**Operator warning — a stale paragraph still lives in the module:** `budget.py:79-87` still describes a base of "MemAvailable + Σ live consumption". That text is **superseded** by the corrected algebra above (the `+ Σ live usage` term was removed deliberately: it handed out memory the host did not have). Derive from the **corrected** formula (`budget.py:15-32`), not from that paragraph. `[verified here — read 2026-12-08; the contradiction is in the source, not in this document]`
+**RESOLVED — the stale paragraph is GONE.** This warning used to point at `budget.py:79-87`, which described a base of "MemAvailable + Σ live consumption". That paragraph was **corrected** in commit `a3efd6883` (the `+ Σ live usage` term was removed deliberately: it handed out memory the host did not have). There is no contradictory text left in the module — derive from the corrected algebra above (`budget.py:15-47`), which is the only statement of the base. `[corrected 2026-12-08 — the earlier "[verified here]" stamp on the stale-paragraph claim is withdrawn: the code it described has moved]`
 
 ### 7.2 ENFORCEMENT (platform-specific kill, behind ONE seam)
 
@@ -296,7 +296,8 @@ The daemon publishes its budget snapshot **ATOMICALLY** to a file that **SURVIVE
 
 - **`ensemble-main.service` is NOT modified:** no `MemoryHigh` / `MemoryMax` / `OOMPolicy` / `Delegate=` change. The unit's memory policy is a **separate, Emperor-level decision**. `[verified here — the shipped code reads the daemon unit's own cgroup only to MEASURE its anonymous footprint (`platform/footprint.py`); it never writes unit properties]`
 - The **shared linux/ubuntu deployment document** is owned by **another lane** (the D2 census-helper job `90d5e723-35f3-4a9a-998c-1a939252874j`); this handover is the file the front door points at. **Do not edit the shared document from this lane.**
-- **No runbook edit, no unit-file edit, no source edit** beyond the guard's own modules — this document is a handover, not a change.
+- **This lane DOES edit the runbook** — `docs/runbooks/ram-guard-and-unit-bounds.md` grew a full **Appendix K** (the tool-level containment contract: the ceiling, the fleet algebra, the containment shape, the privilege surface, the modes, the roles, the durable channel, the overhead). The earlier "no runbook edit" line was **false** and is withdrawn.
+- **No unit-file edit**, and no source edit beyond the guard's own modules (plus the composition-root wiring in `daemon/api.py` and the two tool lanes' call sites).
 - **No version/release is cut** by this lane.
 
 ---

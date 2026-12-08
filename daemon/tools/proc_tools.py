@@ -1898,7 +1898,10 @@ class BackgroundProcessManager:
                 # is registered; ``None`` ⇒ the guard's own resolved
                 # ceiling (the admission just set it to the granted one)
                 # — the default path registers NO override.
-                ceiling_bytes=ram_ceiling_bytes,
+                # The GRANTED ceiling — the one the admission awarded,
+                # which is also the unit's ``MemoryMax`` (fix cluster C2:
+                # the REQUESTED ceiling diverged from the enforced cap).
+                ceiling_bytes=prepared.ceiling_bytes,
                 unit=prepared.unit,
                 containment=prepared.containment,
                 ceiling_source=prepared.ceiling_source,
