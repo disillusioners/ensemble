@@ -13,6 +13,13 @@ from typing import Literal
 DEFAULT_MAX_CHARS = 6000  # Safe for most LLM contexts
 DEFAULT_MAX_LINES = 100   # Reasonable line count before paging
 
+#: The marker line inserted between the head and the tail when the line
+#: budget is exceeded.  Same wording as the house module
+#: ``daemon/tools/_tail_truncate.py::LINE_TRUNCATION_MARKER`` (one truth for
+#: the TEXT); this module keeps its own single-line form because it joins
+#: lines with ``"\n"`` and the marker must occupy exactly one line.
+LINE_TRUNCATION_MARKER = "[... {omitted} lines truncated ...]"
+
 
 @dataclass
 class TruncationResult:
@@ -70,36 +77,54 @@ def truncate_output(
     # Build result respecting both limits.
     # B5 (house convention 10f4a0261): head+TAIL truncation, never a
     # front slice — a late-sorting mirror-only entry must still be visible.
+    # NEW-1: the marker is NOT an item — `shown_items` counts the CONTENT
+    # lines only, so the pagination hint keeps the house semantics
+    # ("showing N of M items", next offset = N+1 / N) that
+    # `tests/unit/test_truncate.py` pins.
+    marker_emitted = False
     if total_lines > max_lines:
         head = max_lines // 2
         tail = max_lines - head
         result_lines = list(lines[:head])
         if tail > 0 and total_lines > head:
-            result_lines.append("... (truncated) ...")
+            result_lines.append(
+                LINE_TRUNCATION_MARKER.format(omitted=total_lines - head - tail)
+            )
+            marker_emitted = True
             result_lines.extend(lines[-tail:])
-        # char cap: trim if needed
+        # char cap: trim if needed — the head goes first, the marker is
+        # never dropped, and the tail survives (the house convention keeps
+        # the bottom).
         while len("\n".join(result_lines)) > max_chars and len(result_lines) > 2:
-            result_lines.pop(1) if len(result_lines) > 3 else result_lines.pop()
+            if marker_emitted and head == 0:
+                result_lines.pop()
+            elif marker_emitted:
+                result_lines.pop(0)
+            else:
+                result_lines.pop(0)
     else:
-        result_lines = list(lines)
+        # The line budget is met — the CHAR budget applies.  The house
+        # contract is a LINE-boundary truncation (a ``file:line:content``
+        # payload stays parseable), so a long line is cut with an ellipsis.
+        result_lines = []
         char_count = 0
-        trimmed = []
         for i, line in enumerate(lines):
             remaining = max_chars - char_count
             if remaining <= 0:
                 break
             if len(line) >= remaining:
                 if remaining > 10:
-                    trimmed.append(line[:remaining - 3] + "...")
+                    result_lines.append(line[:remaining - 3] + "...")
                 char_count = max_chars
                 break
-            else:
-                trimmed.append(line)
+            result_lines.append(line)
+            if i < len(lines) - 1:
                 char_count += len(line) + 1
-        if trimmed and len(trimmed) < len(result_lines):
-            result_lines = trimmed
+            else:
+                char_count += len(line)
 
-    shown_items = len(result_lines)
+    # NEW-1: the marker line is NOT an item.
+    shown_items = len(result_lines) - (1 if marker_emitted else 0)
     truncated_content = '\n'.join(result_lines)
 
     return TruncationResult(

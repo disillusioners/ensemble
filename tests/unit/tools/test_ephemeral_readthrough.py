@@ -222,3 +222,41 @@ class TestNoWalkRootUnion:
             "RED signature: the walk unioned the mirror root into an "
             ".agents-rooted search (Q-D ruled OUT for v1)"
         )
+
+
+class TestTruncationHeadTail:
+    """B5 + NEW-1 — the listing union's truncation keeps the LATE entries
+    AND the house pagination hint keeps its semantics."""
+
+    def test_a_late_line_survives_the_cap(self):
+        """A late line must survive the line cap (head+tail, never a front
+        slice) — the lane's B5 requirement."""
+        from daemon.tools._truncate import truncate_output
+
+        lines = [f"line{i}" for i in range(400)]
+        content = "\n".join(lines)
+        result = truncate_output(content, max_chars=100000, max_lines=50)
+        assert result.truncated is True
+        assert "line0" in result.content, "the head survives"
+        assert "line399" in result.content, (
+            "RED signature: the late line was cut — the truncation is a "
+            "front slice, not head+tail"
+        )
+
+    def test_the_pagination_hint_still_names_the_first_unseen_item(self):
+        """NEW-1: the marker is NOT an item — the hint keeps the house
+        semantics (showing N of M, next offset = N+1 / N)."""
+        from daemon.tools._truncate import truncate_output
+
+        lines = [f"line{i}" for i in range(400)]
+        content = "\n".join(lines)
+        result = truncate_output(content, max_chars=100000, max_lines=50)
+        assert result.shown_items == 50, (
+            f"RED signature: shown_items={result.shown_items} — the marker "
+            "line was counted as an item"
+        )
+        assert "offset=51" in result.pagination_hint
+        indexed = truncate_output(
+            content, max_chars=100000, max_lines=50, offset_indexed=True
+        )
+        assert "offset=50" in indexed.pagination_hint
