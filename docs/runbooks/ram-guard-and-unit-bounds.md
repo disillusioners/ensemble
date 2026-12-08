@@ -964,6 +964,28 @@ admission (SERIALIZED):
 * **`D` is ANONYMOUS-only — never `memory.current` / `MemoryCurrent`.** Those include reclaimable
   page cache; a budget that grows as the daemon's cache grows is not a budget
   (`daemon/services/ram_guard/platform/footprint.py`).
+* **`D` is the DAEMON'S OWN footprint — not the raw unit-cgroup figure.** This is a measurement
+  hazard with a real consequence. `A` (`MemAvailable`) **already excludes every used anonymous
+  page** — the daemon's own *and* the live fleet's, whenever the fleet runs inside the daemon's
+  cgroup. The unit cgroup's `memory.stat` `anon` **includes** that same in-cgroup fleet. Subtracting
+  both from `A` **double-counts the fleet**, and `A − D − R` collapses.
+
+  **Measured on the reference host while the lane's own test fleets were running:** `D ≈ 5.14 GiB`
+  against `A ≈ 5.16 GiB` ⇒ `A − D − R < 0` ⇒ a budget of **0** ⇒ **every guarded spawn refused**.
+
+  So `D_own` = the measured figure **minus the anonymous usage (`RssAnon`) of the live guarded
+  executions whose payload is INSIDE the daemon's cgroup**. The caller decides which pids those are:
+  the `tracked` lane's payloads are in-cgroup and are excluded; the `linux-cgroup` lane's payloads
+  live in a **sibling** unit and contribute **nothing** to the measurement, so they are **never**
+  excluded — subtracting them would *under-count the daemon* and inflate the fleet's headroom beyond
+  what the host has. **The formula is not softened**: `A − D − R` stays, and an unknown `D` still
+  REFUSES.
+
+  **On the reference host at rest** (the test fleet gone): `A` = **8.656 GiB**, `D_own` = **1.767
+  GiB** (the raw unit anon is the same — no live tracked fleet), `R` = 0.500 GiB ⇒ `A − D_own − R` =
+  **6.389 GiB**, the fleet budget = **5.193 GiB** (the `0.60 × A` term binds), the per-execution
+  ceiling = **4.000 GiB** (the hard cap binds), the reserved total = **0**. The numbers do **not**
+  collapse at rest — the collapse was the fleet's own usage being counted twice.
 * **The "+ Σ live usage" term is GONE.** The earlier formula added the fleet's own consumption back
   to the base, i.e. it treated it as *spendable* headroom. Counter-example: at `A = 2 GiB` with a
   2.8 GiB baseline it computed **~2.9 GiB — more memory than the host has free**. The static

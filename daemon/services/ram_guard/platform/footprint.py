@@ -180,6 +180,42 @@ class LinuxDaemonFootprint(MemoryFootprint):
             return int(total)
         return None
 
+    def own_anon_bytes(
+        self, exclude_pids: tuple = (), **kwargs
+    ) -> Optional[int]:
+        """The daemon's OWN anonymous bytes — the fleet's in-cgroup usage OUT.
+
+        **The D-baseline measurement hazard (fix turn).**  ``A``
+        (``MemAvailable``) ALREADY excludes every used anonymous page —
+        the daemon's own AND the live fleet's, when the fleet runs inside
+        the daemon's cgroup.  The unit cgroup's ``memory.stat`` ``anon``
+        INCLUDES that same fleet.  Subtracting both from ``A``
+        double-counts the fleet, and the headroom term collapses: on the
+        reference host that read ``D ≈ 5.14 GiB`` against ``A ≈ 5.16
+        GiB`` ⇒ a budget of 0 ⇒ EVERY guarded spawn refused.
+
+        So ``D`` is the DAEMON'S OWN footprint: the measured value MINUS
+        the anonymous usage of the live guarded executions whose payload
+        is INSIDE the daemon's cgroup.  The CALLER decides which pids
+        those are — a sibling-unit payload (the ``linux-cgroup``
+        enforcer) contributes nothing to this measurement, so it is never
+        in ``exclude_pids``: subtracting it would under-count the daemon
+        and inflate the fleet's headroom beyond what the host has.
+
+        The per-pid exclusion uses ``RssAnon`` — the same anonymous-only
+        metric as the cgroup line, so the two never disagree about what
+        counts (a cache-like term is subtracted on neither side).
+        """
+        measured = self.anon_bytes()
+        if measured is None:
+            return None
+        excluded = 0
+        for pid in exclude_pids or ():
+            value = _read_rss_anon(self._proc_root, int(pid))
+            if value is not None:
+                excluded += int(value)
+        return max(0, int(measured) - excluded)
+
 
 __all__ = [
     "CGROUP_ANON_KEY",

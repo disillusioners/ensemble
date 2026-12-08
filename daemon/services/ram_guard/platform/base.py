@@ -222,16 +222,43 @@ class MemoryFootprint:
     ``MemoryInfo`` is the host's REAL headroom (``MemAvailable``),
     ``MemoryFootprint`` is the daemon's own claim on it.
 
-    ``None`` means UNKNOWN.  The core's rule is fail-closed with a
-    STATED fallback: an UNKNOWN footprint is treated as ZERO and raises
-    an ERROR event — the daemon's own footprint is bounded by the
-    ``fraction x MemAvailable`` term, so the fallback over-grants by at
-    most the daemon's own footprint and never past the host's headroom.
+    ``None`` means UNKNOWN, and the core's rule is **fail-closed**: an
+    UNKNOWN footprint makes the fleet budget **0** and every admission is
+    REFUSED (fix cluster C2 — an unknown footprint must never ENLARGE a
+    budget).
+
+    **``D`` must mean the DAEMON'S OWN footprint** (the D-baseline
+    measurement hazard, fix turn): ``A`` (``MemAvailable``) ALREADY
+    excludes all used anonymous memory — the daemon's own AND the live
+    fleet's, whenever the fleet runs inside the daemon's cgroup.  A
+    ``D`` read straight off the unit cgroup's ``memory.stat`` therefore
+    double-counts that fleet, and ``A − D − R`` collapses (measured on
+    the reference host: ``D ≈ 5.14 GiB`` against ``A ≈ 5.16 GiB`` ⇒ a
+    budget of 0 ⇒ every guarded spawn refused).  :meth:`own_anon_bytes`
+    is the term the algebra wants.
     """
 
     def anon_bytes(self) -> Optional[int]:
         """The daemon's own anonymous bytes (``None`` ⇒ UNKNOWN)."""
         raise NotImplementedError
+
+    def own_anon_bytes(
+        self, exclude_pids: tuple = (), **kwargs
+    ) -> Optional[int]:
+        """The daemon's OWN anonymous bytes — the ``D`` term of the algebra.
+
+        ``exclude_pids`` are the live guarded pids whose payload is INSIDE
+        the daemon's cgroup: their anonymous usage is PART of the measured
+        figure and is subtracted here, so the fleet does not eat its own
+        budget.  A payload in a SIBLING cgroup contributes nothing to the
+        measurement and must NOT be in this set — subtracting it would
+        under-count the daemon and inflate the fleet's headroom beyond
+        what the host has.
+
+        The default implementation has no per-pid knowledge and returns
+        the plain measurement.
+        """
+        return self.anon_bytes()
 
 
 class MemoryInfo:

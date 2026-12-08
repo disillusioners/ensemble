@@ -502,18 +502,44 @@ class RamGuard:
 
     # ── The OBSERVATION (addendum 4/5) ─────────────────────────────────────
 
+    def _in_cgroup_guarded_pids(self) -> tuple:
+        """The live guarded pids whose payload is INSIDE the daemon's cgroup.
+
+        **The D-baseline measurement hazard (fix turn).**  Only the
+        TRACKED lane's payloads are in-cgroup: the service lane runs its
+        payload in a SIBLING unit, which contributes NOTHING to the
+        daemon's cgroup ``anon``.  Subtracting a sibling payload would
+        under-count the daemon and inflate the fleet's headroom beyond
+        what the host has — so it is never in this set.
+        """
+        with self._lock:
+            pids: list = []
+            for record in self._registry.values():
+                if str(getattr(record, "containment", "") or "") != "tracked":
+                    continue
+                for pid in getattr(record, "members", ()) or ():
+                    pids.append(int(pid))
+        return tuple(pids)
+
     def _daemon_anon_bytes(self) -> Optional[int]:
-        """The daemon's own ANONYMOUS footprint (``D``) — ``None`` ⇒ UNKNOWN.
+        """The daemon's OWN anonymous footprint (``D``) — ``None`` ⇒ UNKNOWN.
+
+        ``D`` EXCLUDES the live in-cgroup fleet's usage (the tracked
+        lane's payloads).  Without that exclusion the fleet's own
+        consumption is subtracted twice — it is already out of ``A``
+        (MemAvailable) AND it is inside the measured ``D`` — and
+        ``A − D − R`` collapses: on the reference host that produced a
+        budget of 0 and EVERY guarded spawn was refused.
 
         The provider is the platform seam (``daemon_footprint()``) unless
         one is injected.  ``D`` is read from the daemon's own cgroup
         ``memory.stat`` ``anon`` line (or the ``/proc`` ``RssAnon`` sum)
         — NEVER ``memory.current``, which includes reclaimable cache.
 
-        UNKNOWN ⇒ the caller treats ``D`` as ZERO (the STATED fallback)
-        and an ERROR is raised ONCE: the ``fraction × MemAvailable``
-        term still bounds the grant, so the over-grant is at most the
-        daemon's own footprint.
+        UNKNOWN ⇒ the ledger makes the fleet budget **0** and every
+        admission is REFUSED (fix cluster C2 — fail closed; an unknown
+        footprint must never enlarge a budget), and an ERROR is raised
+        ONCE so the operator sees WHY.
         """
         provider = self._daemon_footprint_provider
         if provider is None:
@@ -526,7 +552,15 @@ class RamGuard:
         value = None
         if provider is not None:
             try:
-                value = provider.anon_bytes()
+                # ``own_anon_bytes`` EXCLUDES the live in-cgroup fleet's
+                # usage (the tracked lane's payloads) — the D-baseline
+                # measurement hazard.  A provider that predates the seam
+                # method falls back to the plain measurement.
+                own = getattr(provider, "own_anon_bytes", None)
+                if callable(own):
+                    value = own(exclude_pids=self._in_cgroup_guarded_pids())
+                else:
+                    value = provider.anon_bytes()
             except Exception:  # noqa: BLE001 — the seam never raises into the core
                 value = None
         if value is None:
@@ -534,9 +568,9 @@ class RamGuard:
                 self._footprint_unknown_logged = True
                 logger.error(
                     "ram-guard: the daemon's own ANONYMOUS footprint is "
-                    "UNKNOWN — the fleet budget is computed WITHOUT it "
-                    "(D=0, the STATED fallback); the fraction x MemAvailable "
-                    "term still bounds the grant"
+                    "UNKNOWN — the fleet budget is 0 and every admission "
+                    "will be REFUSED (fail closed: an unknown footprint "
+                    "must never enlarge a budget)"
                 )
             return None
         return int(value)

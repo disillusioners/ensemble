@@ -34,7 +34,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
-TARGETS="tests/unit/services/test_ram_guard_fix_cycle_a.py tests/unit/services/test_ram_guard_fix_cycle_b.py tests/unit/services/test_ram_guard_fix_cycle_c1.py tests/unit/services/test_ram_guard_fix_cycle_c2.py tests/unit/services/test_ram_guard_fix_cycle_d.py"
+TARGETS="tests/unit/services/test_ram_guard_fix_cycle_a.py tests/unit/services/test_ram_guard_fix_cycle_b.py tests/unit/services/test_ram_guard_fix_cycle_c1.py tests/unit/services/test_ram_guard_fix_cycle_c2.py tests/unit/services/test_ram_guard_fix_cycle_d.py tests/unit/services/test_ram_guard_d_baseline.py"
 PYTHON_BIN="${PYTHON_BIN:-${REPO_ROOT}/.venv/bin/python}"
 if [ ! -x "${PYTHON_BIN}" ]; then
     PYTHON_BIN="$(command -v python3)"
