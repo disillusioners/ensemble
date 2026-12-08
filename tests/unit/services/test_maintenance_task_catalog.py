@@ -153,11 +153,26 @@ def test_real_catalog_prose_documenting_the_rule_passes() -> None:
     mtc.lint_catalog_for_secrets(catalog)  # no raise
 
 
-def test_long_kebab_task_id_is_not_a_false_positive(tmp_path: Path) -> None:
-    """A >=32 char kebab id is prose, not a credential — the id field is
-    exempt from the value-shape scan by design."""
+def test_long_kebab_task_id_is_now_rejected_as_opaque_run(
+    tmp_path: Path,
+) -> None:
+    """A >=32 char kebab id is now VALUE-scanned: since the charset admits
+    upper-case letters, an id can carry base64-class material, so the
+    opaque 32+ char run rule applies to it too (the id is no longer exempt
+    from the value-shape scan)."""
     doc = _base_doc()
     doc["tasks"][0]["id"] = "enable-agent-browser-idle-timeout-two-hours"
+    message = _expect_load_error(
+        tmp_path, doc, "tasks[0].id", "opaque 32+ char run"
+    )
+    assert "enable-agent-browser" not in message
+
+
+def test_short_kebab_task_id_loads_clean(tmp_path: Path) -> None:
+    """A normal-length kebab id is still prose, not a credential, and
+    loads clean."""
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "agent-browser-idle-timeout-2h"
     mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
 
 
@@ -609,3 +624,134 @@ def test_shipped_catalog_carries_no_pid_selector() -> None:
     env_check = catalog.tasks[0]["checks"][1]
     assert "pid" not in env_check
     assert "pidfile" not in env_check
+
+
+# --- ini check kind (fence 1) ------------------------------------------------
+
+
+def test_ini_check_kind_accepted(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {
+            "kind": "ini",
+            "path": "/etc/systemd/journald.conf",
+            "section": "Journal",
+            "key": "SystemMaxUse",
+            "expected": "1G",
+            "expected_present": True,
+        }
+    ]
+    catalog = mtc.load_catalog(_write_doc(tmp_path, doc))
+    assert catalog.tasks[0]["checks"][0]["kind"] == "ini"
+
+
+def test_ini_check_without_section_accepted(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "expected": "v"}
+    ]
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
+
+
+def test_ini_check_unknown_field_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "unexpected": "v"}
+    ]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0]", "unknown field")
+
+
+def test_ini_check_path_must_be_non_empty_str(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [{"kind": "ini", "path": "", "key": "k"}]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0].path")
+
+
+def test_ini_check_key_must_be_non_empty_str(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [{"kind": "ini", "path": "/tmp/x.ini", "key": ""}]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0].key")
+
+
+def test_ini_check_section_must_be_non_empty_str_when_present(
+    tmp_path: Path,
+) -> None:
+    for bad in ("", 42):
+        doc = _base_doc()
+        doc["tasks"][0]["checks"] = [
+            {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "section": bad}
+        ]
+        _expect_load_error(tmp_path, doc, "tasks[0].checks[0].section")
+
+
+def test_ini_check_expected_must_be_scalar_or_null(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "expected": {"a": "b"}}
+    ]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0].expected")
+
+
+def test_ini_check_expected_present_must_be_bool(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "expected_present": "yes"}
+    ]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0].expected_present")
+
+
+# --- relaxed task-id charset + id secret-shape guard (fence 2) --------------
+
+
+def test_task_id_allows_uppercase_after_first_char(tmp_path: Path) -> None:
+    """The exact id from the journald task uses upper-case G/B."""
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "journald-vacuum-keep-1GiB"
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
+
+
+def test_task_id_rejects_leading_uppercase(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "Journald-vacuum-keep-1GiB"
+    _expect_load_error(tmp_path, doc, "tasks[0].id")
+
+
+def test_task_id_rejects_underscore(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "unit_fixture_task"
+    _expect_load_error(tmp_path, doc, "tasks[0].id")
+
+
+def test_task_id_rejects_too_short(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "ab"
+    _expect_load_error(tmp_path, doc, "tasks[0].id")
+
+
+def test_task_id_rejects_space(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "has space"
+    _expect_load_error(tmp_path, doc, "tasks[0].id")
+
+
+def test_task_id_secret_shaped_provider_key_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "sk-" + "0123456789abcdef" * 3
+    message = _expect_load_error(
+        tmp_path, doc, "tasks[0].id", "provider api key"
+    )
+    assert "sk-0123" not in message  # value not echoed
+
+
+def test_task_id_secret_shaped_opaque_run_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "a" * 40
+    message = _expect_load_error(
+        tmp_path, doc, "tasks[0].id", "opaque 32+ char run"
+    )
+    assert "a" * 40 not in message
+
+def test_short_kebab_task_id_loads_clean(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "agent-browser-idle-timeout-2h"
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
