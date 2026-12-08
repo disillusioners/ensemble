@@ -28,7 +28,7 @@ deployed host path. Edit here, redeploy to the host, and keep both in sync.
 | `ensemble-layer1-unit-drop-in.candidate.conf` (INERT candidate) | `/home/nea/.ensemble-layer1-unit-drop-in.candidate.conf` (staging; NOT under `/etc` until the arm window) | `cp ensemble-layer1-unit-drop-in.candidate.conf /home/nea/.ensemble-layer1-unit-drop-in.candidate.conf` | **DO NOT install as a live drop-in** before the arm-window chown — see runbook |
 | `ensemble-proc-census.py` (**D2 — AUTHORED 2026-12-08, NOT YET INSTALLED**) | `/usr/local/lib/ensemble/ensemble-proc-census.py` (root:root **0755**; a root-owned dir NOT on any PATH — the unit is the ONLY invocation path) | `sudo install -o root -g root -m 0755 ensemble-proc-census.py /usr/local/lib/ensemble/` | none — oneshot, NEVER boot-enabled; started only by the reclaim lane via the polkit rule below |
 | `ensemble-proc-census.sha256` (D2 pin) | `/usr/local/lib/ensemble/ensemble-proc-census.sha256` (root:root **0644**) | `sudo install -o root -g root -m 0644 ensemble-proc-census.sha256 /usr/local/lib/ensemble/` | checked by the unit's `ExecStartPre=` — a **python3 + hashlib** verifier (NOT a platform hash CLI; an external hash CLI is a fallback/human cross-check only) BEFORE the script runs — a drifted script refuses to run, and an UNVERIFIABLE pin refuses too |
-| `ensemble-proc-census-verify.py` (D2 **pin verifier**) | `/usr/local/lib/ensemble/ensemble-proc-census-verify.py` (root:root **0755**) | `sudo install -o root -g root -m 0755 ensemble-proc-census-verify.py /usr/local/lib/ensemble/` | runs as the unit's `ExecStartPre=`; root-owned and deliberately NOT itself pinned (a verifier pinned by the pin it enforces could not enforce itself) |
+| `ensemble-proc-census-verify.py` (D2 **pin verifier**) | `/usr/local/lib/ensemble/ensemble-proc-census-verify.py` (root:root **0755**) | `sudo install -o root -g root -m 0755 ensemble-proc-census-verify.py /usr/local/lib/ensemble/` | runs as the unit's `ExecStartPre=`; root-owned and NOT pinned by the instrument pin it enforces (circularity) — its digest of record is pinned OUT-OF-BAND by a SECOND `ExecStartPre=` against a literal in the unit file, and recorded as **`62f868ebb5ef55e916d108f50b8a6de97d68a26d19d53af72d3344f56b4ec6ac`** (recompute with `sha256sum scripts/protection/ensemble-proc-census-verify.py`) |
 | `ensemble-proc-census.service` (D2 unit) | `/etc/systemd/system/ensemble-proc-census.service` (root:root **0644**) | `sudo install -o root -g root -m 0644 ensemble-proc-census.service /etc/systemd/system/ && sudo systemctl daemon-reload` | **NO enable** (no `[Install]` section → `is-enabled` = static); `systemctl start` is the trigger |
 | `ensemble-proc-census.env` (D2 config, non-secret) | `/etc/ensemble-proc-census.env` (root:root **0644**) | `sudo install -o root -g root -m 0644 ensemble-proc-census.env /etc/` | read via `EnvironmentFile=-` |
 | `40-ensemble-proc-census.rules` (D2 trigger — polkit) | `/etc/polkit-1/rules.d/40-ensemble-proc-census.rules` (root:root **0644**) | `sudo install -o root -g root -m 0644 40-ensemble-proc-census.rules /etc/polkit-1/rules.d/` | grants `ensemble-admins` EXACTLY `start` on the one unit; sorts before `50-ensemble-units.rules` |
@@ -95,16 +95,17 @@ script `ensemble-proc-census.py` (Python 3 stdlib — the repo's instrument conv
 the sibling `scripts/protection/*.sh` artifacts are bash); pin
 `ensemble-proc-census.sha256`; **pin verifier** `ensemble-proc-census-verify.py`
 (python3 + hashlib); config `ensemble-proc-census.env`; trigger rule
-`40-ensemble-proc-census.rules`; receipt store `/run/ensemble-proc-census/` (tmpfs —
-**zero scratch on the disk volume**).
+`40-ensemble-proc-census.rules`; receipt store `/run/ensemble-proc-census/` (tmpfs,
+`RuntimeDirectoryPreserve=yes` — survives unit stops, not reboots; **zero scratch on the
+disk volume**).
 
 **PLATFORM BOUNDARY (Linux/systemd only; the macOS leg is a DOCUMENTED seam owned by
 the portability lane, NOT implemented here):** the source of the "held" signal sits
 behind the named interface `CensusSource`, which lives INSIDE the pinned script so the
 sha256 pin covers the whole script INCLUDING the seam
-(`scripts/protection/ensemble-proc-census.py:225`; dispatch `select_census_source()` at
-`:253`; Linux implementation `LinuxProcCensusSource` at `:745` — `source_fidelity =
-"blocking"`; macOS seam `MacosCensusSource` at `:778` — REFUSING: on darwin it reports
+(`scripts/protection/ensemble-proc-census.py:352`; dispatch `select_census_source()` at
+`:382`; Linux implementation `LinuxProcCensusSource` at `:924` — `source_fidelity =
+"blocking"`; macOS seam `MacosCensusSource` at `:957` — REFUSING: on darwin it reports
 `census_source=macos-unimplemented`, `source_fidelity="advisory"`,
 `source_available=false`, `source_error="…"`, `complete=false`
 and exits non-zero, never a silent empty holder list). `source_fidelity` is a CLOSED

@@ -33,9 +33,9 @@
 # `CensusSource` (defined INSIDE the pinned script, so the sha256 pin covers the
 # whole script INCLUDING the seam — a platform source added as a loose import
 # or an env-selected file is exactly the drift the pin refuses): the interface
-# at ensemble-proc-census.py:225, the dispatch select_census_source() at :253,
-# the Linux implementation LinuxProcCensusSource at :745 (source_fidelity =
-# "blocking"), the macOS seam MacosCensusSource at :778 (DOCUMENTED, NOT
+# at ensemble-proc-census.py:352, the dispatch select_census_source() at :382,
+# the Linux implementation LinuxProcCensusSource at :924 (source_fidelity =
+# "blocking"), the macOS seam MacosCensusSource at :957 (DOCUMENTED, NOT
 # IMPLEMENTED — on darwin it refuses: census_source=macos-unimplemented,
 # source_fidelity="advisory", source_available=false, source_error="…",
 # complete=false, non-zero exit, never a silent empty holder list).  The unit is
@@ -80,8 +80,18 @@
 # CAP_DAC_OVERRIDE, CAP_CHOWN, CAP_FOWNER, CAP_KILL, CAP_SETUID/SETGID,
 # CAP_SYS_ADMIN, CAP_SYS_MODULE, CAP_NET_*, CAP_MKNOD, CAP_SYS_BOOT,
 # CAP_SYS_TIME, CAP_AUDIT_*, CAP_SYSLOG, CAP_PERFMON, CAP_BPF — so even uid 0
-# inside this unit cannot write, chown, signal, mount, load a module, change
-# ids, or add a capability.  The ONE deliberate disclosure is path-level:
+# inside this unit cannot bypass DAC (write/chown where a mode denies it),
+# chown, mount, load a module, change ids, or add a capability; and under the
+# NARROW SystemCallFilter it cannot SEND a signal either (the whole kill family
+# — kill/tkill/tgkill/rt_sigqueueinfo/pidfd_send_signal — is omitted).  Three
+# facts stated plainly, not as slogans: (a) it DOES write — the receipt store is
+# its ONE writable path (root-owned RuntimeDirectory); "cannot write" would be
+# false, what is removed is CAP_DAC_OVERRIDE, not every write; (b) execve and
+# exit_group are in @default and therefore PERMITTED — the process may replace
+# its own image and must exit; only fork/clone (child creation) is blocked;
+# (c) the DOCUMENTED fallback (SystemCallFilter=@system-service) RE-ADMITS the
+# process/exec/kill syscalls, so "cannot signal / no child" holds ONLY under the
+# narrow filter.  The ONE deliberate disclosure is path-level:
 # the cwd / exe / open-file PATHS of root-owned processes appear in the
 # receipt (names only — no contents, no environ, redacted cmdlines).
 #
@@ -107,7 +117,11 @@
 #       (proc_pid_get_link → ptrace_may_access(PTRACE_MODE_READ_FSCREDS): the
 #       caller's uid must equal the target's uid AND the target be dumpable, OR
 #       the caller holds CAP_SYS_PTRACE in the target's user namespace —
-#       root-owned and non-dumpable processes are exactly the blind population)
+#       root-owned and non-dumpable processes are exactly the population BLIND TO
+#       THE UNPRIVILEGED DAEMON (the 89%-blind Close Gate read), and are exactly
+#       what this unit's CAP_SYS_PTRACE makes READABLE here — they are the unit's
+#       PURPOSE, not a residual blind spot; a target the unit still cannot read
+#       with CAP_SYS_PTRACE in place is counted UNREADABLE and fails the run closed)
 #   open /proc/<pid>/environ (open() only — content never read) ....... CAP_SYS_PTRACE
 #       (proc_mem_open(PTRACE_MODE_READ); the inode is 0444 so no DAC cap)
 #   listdir /proc/<pid>/fd + readlink /proc/<pid>/fd/N ............... CAP_SYS_PTRACE
@@ -156,13 +170,23 @@
 #                                 readlink, getdents64, rename/unlink/chmod,
 #                                 rt_sigaction…) + madvise mremap (glibc
 #                                 allocator) + ioctl (CPython's isatty probe on
-#                                 the script file).  NO @process (no fork/exec/
-#                                 kill), NO @network-io, NO @ipc, NO @timer,
+#                                 the script file).  NO @process group — so no
+#                                 fork/vfork/clone (child creation) and none of
+#                                 the kill family (kill/tkill/tgkill/
+#                                 rt_sigqueueinfo) — BUT note @default itself
+#                                 carries execve + exit/exit_group, so the
+#                                 process MAY replace its own image and MUST
+#                                 exit: "no exec" would be false.  Also NO
+#                                 @network-io, NO @ipc, NO @timer,
 #                                 NO @io-event, NO @privileged.  Unverified by
 #                                 execution at authoring time (creating a system
 #                                 unit was out of scope) — the first run under
-#                                 devops validates it; if the journal shows a
-#                                 seccomp EPERM, widen via a drop-in to
+#                                 devops validates it; if the run fails with a
+#                                 `PermissionError` / EPERM from a blocked
+#                                 syscall (SystemCallErrorNumber=EPERM makes the
+#                                 kernel RETURN EPERM to the process — there is NO
+#                                 SIGSYS kill and no `code=killed,signal=SYS` in
+#                                 the journal), widen via a drop-in to
 #                                 `@system-service` and record why.
 #   ProcSubset=pid                only /proc/<pid>/… is visible (no /proc/stat,
 #                                 /proc/meminfo…) — the census needs nothing else
@@ -184,6 +208,23 @@
 #                                 receipt on stdout).  /run is tmpfs — verified
 #                                 read-only: 1,253,355,520 B total,
 #                                 1,252,052,992 B Avail.
+#   RuntimeDirectoryPreserve=yes  (F1 — the receipt must OUTLIVE the run.)
+#                                 Type=oneshot + RemainAfterExit=no transitions
+#                                 the unit straight to `dead` the moment ExecStart
+#                                 exits, and WITHOUT this directive systemd would
+#                                 REMOVE /run/ensemble-proc-census at that same
+#                                 moment — so `systemctl start` (which returns only
+#                                 AFTER the run) would hand the lane a deleted
+#                                 directory: every lane run ends
+#                                 proc-receipt-missing → refuse, and a FAILED run
+#                                 loses the refuse_reasons the board item must
+#                                 quote.  Needs systemd >= 247 (host runs 255).
+#                                 NOT RemainAfterExit=yes: that leaves the unit
+#                                 `active (exited)`, a second start becomes a
+#                                 no-op (a permanently STALE census) and `stop` is
+#                                 not granted by the start-only polkit rule.  With
+#                                 Preserve=yes the receipt lives on tmpfs until
+#                                 the next reboot or the next run overwrites it.
 #   RuntimeDirectoryMode=0750     root:ensemble-admins r-x — the daemon user
 #                                 (a member) reads receipts, nobody else does
 #   Group=ensemble-admins        the receipt group; the daemon user is a member
@@ -217,6 +258,19 @@
 #                                 message.  "Cannot verify the pin" is NOT "the
 #                                 pin matched".  The digest covers the WHOLE
 #                                 file INCLUDING the platform seam.
+#   ExecStartPre= (SECOND)        (F3-control) the verifier's OWN digest of
+#                                 record — a non-circular self-check.  The
+#                                 verifier is root-owned and deliberately NOT
+#                                 pinned by the pin it enforces (circularity):
+#                                 a drifted VERIFIER would otherwise be
+#                                 undetectable at start.  This line re-computes
+#                                 sha256 of ensemble-proc-census-verify.py with
+#                                 python3+hashlib and compares it to a LITERAL
+#                                 embedded HERE in the unit file — the checker
+#                                 comes from the unit (root-owned /etc), never
+#                                 from the verifier, so it is not self-referential.
+#                                 It fails CLOSED (exit 78) on a drift OR an
+#                                 uncomputable digest (unreadable/absent file).
 #   ExecStart=                    the script DIRECTLY — no bash -c, no wrapper
 #                                 (the shebang is the ABSOLUTE
 #                                 /usr/bin/python3, never /usr/bin/env: a
@@ -233,11 +287,13 @@ RemainAfterExit=no
 User=root
 Group=ensemble-admins
 ExecStartPre=/usr/bin/python3 -B /usr/local/lib/ensemble/ensemble-proc-census-verify.py /usr/local/lib/ensemble/ensemble-proc-census.sha256 /usr/local/lib/ensemble/ensemble-proc-census.py
+ExecStartPre=/usr/bin/python3 -B -c "import hashlib,sys,os;p='/usr/local/lib/ensemble/ensemble-proc-census-verify.py';e='62f868ebb5ef55e916d108f50b8a6de97d68a26d19d53af72d3344f56b4ec6ac';ok=os.access(p,os.R_OK);o=hashlib.sha256(open(p,'rb').read()).hexdigest() if ok else '';sys.stderr.write('ensemble-proc-census: verifier-pin '+('ok sha256='+o if ok and o==e else ('DRIFT expected '+e+' observed sha256='+o if ok else 'CANNOT VERIFY VERIFIER: '+p+' unreadable'))+chr(10));sys.exit(0 if ok and o==e else 78)"
 ExecStart=/usr/local/lib/ensemble/ensemble-proc-census.py
 EnvironmentFile=-/etc/ensemble-proc-census.env
 Environment=PYTHONDONTWRITEBYTECODE=1
 RuntimeDirectory=ensemble-proc-census
 RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
 UMask=0077
 TimeoutStartSec=120
 TimeoutStopSec=15

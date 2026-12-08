@@ -46,10 +46,10 @@ logic is part of what is pinned, not a Linux-only fragment).
 **PLATFORM BOUNDARY (explicit, and it binds this runbook):** the unit
 `ensemble-proc-census.service` is **Linux/systemd-only** and is ONE **IMPLEMENTATION**
 of the named interface `CensusSource` (the interface itself lives in the pinned script:
-`scripts/protection/ensemble-proc-census.py:225`; the Linux implementation at `:745`;
-the dispatch `select_census_source()` at `:253`). The **macOS leg is a documented seam
+`scripts/protection/ensemble-proc-census.py:352`; the Linux implementation at `:924`;
+the dispatch `select_census_source()` at `:382`). The **macOS leg is a documented seam
 owned by the portability lane — NOT implemented here** (`MacosCensusSource`,
-`scripts/protection/ensemble-proc-census.py:778`): on darwin the helper reports
+`scripts/protection/ensemble-proc-census.py:957`): on darwin the helper reports
 `census_source=macos-unimplemented`, `source_fidelity="advisory"`,
 `source_available=false`, `source_error="…"`, `complete=false`
 and exits non-zero — never a silent empty holder list. Nothing in this runbook may be
@@ -131,10 +131,10 @@ census's own window is seconds long, so its own delta is ~0 by design: it is a c
 not a reclaim. **And the RETIRE it unblocks is the OPERATOR'S CALL** — this package
 supplies evidence, never the decision.
 
-**THE SCRIPT SHA256 OF RECORD (as authored, v1.0.0):**
+**THE SCRIPT SHA256 OF RECORD (as authored, v1.1.0):**
 
 ```
-e81688a5dacc3f75302335d12b4f191a427c9f4bf4ae8f8ae659b5ae5273b04e  /usr/local/lib/ensemble/ensemble-proc-census.py
+2f92c9d597ea73d05fe82581e17a257c079377ed672d467a8c69f90f13b5f614  /usr/local/lib/ensemble/ensemble-proc-census.py
 ```
 
 Every receipt must name this value under `instrument.sha256`; the pin file must contain
@@ -148,12 +148,18 @@ this line, STOP — the package is not the one this runbook was written for.
 ```bash
 # 0.1 you are on the Linux host, as a user that can sudo (devops), NOT as the daemon
 uname -s                                   # expect: Linux
-systemctl --version | head -1              # expect: systemd 255 (any systemd ≥ 219 with AmbientCapabilities works; this was authored against 255)
+systemctl --version | head -1              # expect: systemd 255 (needs systemd ≥ 247 for RuntimeDirectoryPreserve=; this was authored against 255)
 id -un                                     # expect: your devops user (not nea)
 
 # 0.2 the daemon user and the admin group exist (the receipt group + the polkit subject)
 getent group ensemble-admins               # expect: ensemble-admins:x:<gid>:nea   (nea MUST be a member)
 id -nG nea | tr ' ' '\n' | grep -x ensemble-admins   # expect: ensemble-admins
+# 0.2b the LIVE daemon's own supplementary groups — /etc/group is not enough: a
+#      daemon started before nea was added to the group will NOT have it in its
+#      process.  Read the RUNNING process's groups and expect ensemble-admins:
+grep -E '^Groups:' /proc/$(systemctl show -p MainPID --value ensemble-main.service)/status   # expect: Groups: … <gid> … where <gid> is ensemble-admins
+#      (compare against `getent group ensemble-admins | cut -d: -f3`; a miss ⇒
+#      restart the daemon to pick up the group BEFORE relying on the receipt)
 
 # 0.3 the daemon units are what the design assumes (read-only; recorded in docs/deployment.md §14.6)
 systemctl show ensemble-main.service -p Restart -p OOMPolicy -p OOMScoreAdjust -p UnitFileState
@@ -167,14 +173,16 @@ ls -l /usr/local/lib/ensemble/ensemble-proc-census.py \
       /etc/systemd/system/ensemble-proc-census.service \
       /etc/ensemble-proc-census.env 2>&1 | grep -c 'No such file'   # expect: 5
 # 0.4b the receipt store must NOT exist yet — it is a RuntimeDirectory on tmpfs,
-#       created by systemd when the unit runs and removed when it stops:
-test -e /run/ensemble-proc-census && echo "UNEXPECTED: a stale receipt store exists" || echo "ok: no receipt store"
+#       created by systemd when the unit first runs; RuntimeDirectoryPreserve=yes
+#       keeps it across the unit stopping (so a prior run's receipt could survive
+#       here until reboot — a stale one is not an error, just note it):
+test -e /run/ensemble-proc-census && echo "note: a prior receipt store exists (Preserve=yes keeps it across stops)" || echo "ok: no receipt store"
 
 # 0.5 the repo checkout you install FROM is on the branch that carries the package
 cd /home/nea/ensemble-src-wt-d2-reclaim-census-helper      # (after merge: /home/nea/ensemble-src)
 git rev-parse --abbrev-ref HEAD              # expect: feature/d2-reclaim-census-helper (after merge: latest)
 sha256sum scripts/protection/ensemble-proc-census.py
-# expect: e81688a5dacc3f75302335d12b4f191a427c9f4bf4ae8f8ae659b5ae5273b04e  scripts/protection/ensemble-proc-census.py
+# expect: 2f92c9d597ea73d05fe82581e17a257c079377ed672d467a8c69f90f13b5f614  scripts/protection/ensemble-proc-census.py
 ```
 
 If 0.2 fails: `groupadd --system ensemble-admins && usermod -aG ensemble-admins nea`
@@ -207,9 +215,13 @@ stat -c '%U:%G %a %n' /usr/local/lib/ensemble /usr/local/lib/ensemble/ensemble-p
 #   root:root 755 /usr/local/lib/ensemble/ensemble-proc-census.py
 #   root:root 755 /usr/local/lib/ensemble/ensemble-proc-census-verify.py
 sha256sum /usr/local/lib/ensemble/ensemble-proc-census.py
-# expect: e81688a5dacc3f75302335d12b4f191a427c9f4bf4ae8f8ae659b5ae5273b04e  /usr/local/lib/ensemble/ensemble-proc-census.py
+# expect: 2f92c9d597ea73d05fe82581e17a257c079377ed672d467a8c69f90f13b5f614  /usr/local/lib/ensemble/ensemble-proc-census.py
 head -1 /usr/local/lib/ensemble/ensemble-proc-census.py     # expect: #!/usr/bin/python3
 head -1 /usr/local/lib/ensemble/ensemble-proc-census-verify.py  # expect: #!/usr/bin/python3
+# the VERIFIER's own digest of record (root-owned, NOT pinned by the instrument pin
+# it enforces — circularity — so it is pinned OUT-OF-BAND by the unit's 2nd ExecStartPre):
+sha256sum /usr/local/lib/ensemble/ensemble-proc-census-verify.py
+# expect: 62f868ebb5ef55e916d108f50b8a6de97d68a26d19d53af72d3344f56b4ec6ac  /usr/local/lib/ensemble/ensemble-proc-census-verify.py
 ls -l /usr/bin/python3                                         # expect: a python3 ≥ 3.10 (authored on 3.12.3)
 ```
 
@@ -247,7 +259,8 @@ sudo install -o root -g root -m 0644 scripts/protection/ensemble-proc-census.sha
 | algorithm | **SHA-256** (`hashlib.sha256`, 64 hex chars) |
 | byte range | the **WHOLE** installed file — bytes `[0, EOF)` — **including the platform seam** (the seam-selection logic is part of what is pinned, not a Linux-only fragment) |
 | expected digest | the hex in `scripts/protection/ensemble-proc-census.sha256` (the value of record below) |
-| verifier | `/usr/local/lib/ensemble/ensemble-proc-census-verify.py` (python3 + hashlib), run by the unit's `ExecStartPre=` |
+| verifier | `/usr/local/lib/ensemble/ensemble-proc-census-verify.py` (python3 + hashlib), run by the unit's FIRST `ExecStartPre=` |
+| verifier's own digest | the verifier is NOT pinned by the instrument pin it enforces (circularity), so the unit's SECOND `ExecStartPre=` re-computes sha256 of it and compares to a literal in the unit file (`62f868eb…4ec6ac`); a drifted verifier exits **78** and refuses the run |
 | how a MISMATCH refuses the run | the verifier prints `PIN DRIFT: expected <hex>, observed <hex>` and exits **78**; `ExecStartPre` fails ⇒ the instrument **never starts**; `systemctl start` reports a failed unit; the refusal is in `journalctl -t ensemble-proc-census` |
 | how an UNVERIFIABLE pin refuses the run | the verifier prints `CANNOT VERIFY THE PIN: <why>` and exits **78** — same refusal. "Cannot verify the pin" is NOT "the pin matched" |
 | what you must NOT do | "fix" the pin to match whatever is on disk — redeploy the reviewed script AND the pin together from the repo |
@@ -256,7 +269,7 @@ Verify (this is exactly what the unit's `ExecStartPre=` runs):
 
 ```bash
 cat /usr/local/lib/ensemble/ensemble-proc-census.sha256
-# expect: e81688a5dacc3f75302335d12b4f191a427c9f4bf4ae8f8ae659b5ae5273b04e  /usr/local/lib/ensemble/ensemble-proc-census.py
+# expect: 2f92c9d597ea73d05fe82581e17a257c079377ed672d467a8c69f90f13b5f614  /usr/local/lib/ensemble/ensemble-proc-census.py
 sudo /usr/bin/python3 -B /usr/local/lib/ensemble/ensemble-proc-census-verify.py \
      /usr/local/lib/ensemble/ensemble-proc-census.sha256 \
      /usr/local/lib/ensemble/ensemble-proc-census.py
@@ -298,10 +311,13 @@ stat -c '%U:%G %a %n' /etc/ensemble-proc-census.env          # expect: root:root
 **The receipt store is on tmpfs, on purpose (REV-3).** `ENSEMBLE_PROC_CENSUS_STATE_DIR`
 must equal the unit's `RuntimeDirectory=` (`/run/ensemble-proc-census`): the census
 writes **nothing** to the disk volume — no receipt file, no temp file, no staging, no
-`__pycache__`. The receipt therefore does **not** survive a reboot; that is the
-accepted trade (the journal holds the same receipt on stdout, and a receipt is
-re-derivable by re-running), because a census that CANNOT RUN because the volume is
-full is an operational dead-end. Confirm `/run` is tmpfs before you rely on it:
+`__pycache__`. The unit sets `RuntimeDirectoryPreserve=yes`, so the receipt is NOT
+deleted when the oneshot exits — it is readable after `systemctl start` returns; it
+does **not** survive a reboot (tmpfs), and lives only until the next reboot or the next
+run overwrites `latest.json`. That is the accepted trade (the journal holds the same
+receipt on stdout, and a receipt is re-derivable by re-running), because a census that
+CANNOT RUN because the volume is full is an operational dead-end. Confirm `/run` is
+tmpfs before you rely on it:
 
 ```bash
 stat -f -c '%n type=%T block=%S' /run       # expect: /run type=tmpfs block=4096
@@ -343,7 +359,8 @@ systemctl is-enabled ensemble-proc-census.service     # expect: static     (exit
 systemctl is-active  ensemble-proc-census.service     # expect: inactive   (exit 3) — never started yet
 systemctl show ensemble-proc-census.service -p Type -p Restart -p OOMPolicy -p OOMScoreAdjust -p User -p Group \
     -p AmbientCapabilities -p CapabilityBoundingSet -p ProtectSystem -p ProtectHome -p NoNewPrivileges -p PrivateTmp \
-    -p SystemCallFilter -p TimeoutStartUSec -p RemainAfterExit -p FragmentPath -p RuntimeDirectory
+    -p SystemCallFilter -p TimeoutStartUSec -p RemainAfterExit -p FragmentPath -p RuntimeDirectory \
+    -p RuntimeDirectoryPreserve
 # expect (exact):
 #   Type=oneshot
 #   Restart=no
@@ -361,16 +378,25 @@ systemctl show ensemble-proc-census.service -p Type -p Restart -p OOMPolicy -p O
 #   TimeoutStartUSec=2min
 #   RemainAfterExit=no
 #   RuntimeDirectory=ensemble-proc-census        (NOT StateDirectory — tmpfs, zero scratch)
+#   RuntimeDirectoryPreserve=yes                 (F1: receipt survives the oneshot exiting)
 #   FragmentPath=/etc/systemd/system/ensemble-proc-census.service
 systemd-analyze verify ensemble-proc-census.service 2>&1 | grep -v 'ensemble-main.service'
 # expect: NO output (at authoring time the only finding was the not-yet-installed executable)
 ```
 
-**The `ExecStartPre=` line must name the verifier, not a hash CLI:**
+**The `ExecStartPre=` lines must name the verifier, not a hash CLI — and there are TWO
+(the SECOND pins the verifier's OWN digest):**
 
 ```bash
 grep -E '^ExecStartPre=' /etc/systemd/system/ensemble-proc-census.service
-# expect: ExecStartPre=/usr/bin/python3 -B /usr/local/lib/ensemble/ensemble-proc-census-verify.py /usr/local/lib/ensemble/ensemble-proc-census.sha256 /usr/local/lib/ensemble/ensemble-proc-census.py
+# expect TWO lines:
+#   ExecStartPre=/usr/bin/python3 -B /usr/local/lib/ensemble/ensemble-proc-census-verify.py /usr/local/lib/ensemble/ensemble-proc-census.sha256 /usr/local/lib/ensemble/ensemble-proc-census.py
+#   ExecStartPre=/usr/bin/python3 -B -c "…e='62f868ebb5ef55e916d108f50b8a6de97d68a26d19d53af72d3344f56b4ec6ac'…"
+# verify the verifier's digest matches its pin literal (recompute + compare):
+sha256sum /usr/local/lib/ensemble/ensemble-proc-census-verify.py
+# expect: 62f868ebb5ef55e916d108f50b8a6de97d68a26d19d53af72d3344f56b4ec6ac  /usr/local/lib/ensemble/ensemble-proc-census-verify.py
+#         (identical to the literal embedded in the SECOND ExecStartPre above; a
+#          drifted verifier makes that line exit 78 and refuses the run)
 ```
 
 **Do NOT run `systemctl enable`.** There is no `[Install]` section on purpose: the only
@@ -386,7 +412,7 @@ Verify (polkit reloads rules from `rules.d` automatically; a parse error lands i
 
 ```bash
 sudo stat -c '%U:%G %a %n' /etc/polkit-1/rules.d/40-ensemble-proc-census.rules   # expect: root:root 644 /etc/polkit-1/rules.d/40-ensemble-proc-census.rules
-sudo journalctl -u polkit --since '2 min ago' --no-pager | grep -i -E 'error|ensemble-reclaim' || echo "no polkit errors"
+sudo journalctl -u polkit --since '2 min ago' --no-pager | grep -i -E 'error|ensemble-proc' || echo "no polkit errors"
 # expect: no polkit errors
 ```
 
@@ -432,7 +458,8 @@ That is the fail-closed contract working, not an install error. Verify the recei
 ```bash
 sudo ls -la /run/ensemble-proc-census/
 # expect: drwxr-x--- root ensemble-admins .  and  two files: latest.json + receipt-<utc>-<invocation8>.json  (-rw-r----- root ensemble-admins)
-#         (the directory is a RuntimeDirectory: systemd removes it when the unit stops)
+#         (the directory is a RuntimeDirectory with RuntimeDirectoryPreserve=yes:
+#          it SURVIVES the oneshot exiting, so the receipt is here after start returns)
 sudo journalctl -t ensemble-proc-census --no-pager -n 3 | head -3
 # expect the ExecStartPre VERIFIER line first:
 #   ensemble-proc-census-verify: pin verified: sha256=<hex> (whole file, including the platform seam) against /usr/local/lib/ensemble/ensemble-proc-census.sha256
@@ -460,7 +487,7 @@ for d in r["df"]["delta"]:
           "free_delta", d["free_delta_bytes"], "avail_before", d["avail_before_bytes"], "avail_after", d["avail_after_bytes"],
           "exclusive_blocks", d["exclusive_blocks_before"], "root_reserve", d["root_reserve_bytes"],
           "used_ratio", d["used_ratio_pct_exact_before"], "->", d["used_ratio_pct_exact_after"])
-assert r["instrument"]["sha256"] == "e81688a5dacc3f75302335d12b4f191a427c9f4bf4ae8f8ae659b5ae5273b04e"
+assert r["instrument"]["sha256"] == "2f92c9d597ea73d05fe82581e17a257c079377ed672d467a8c69f90f13b5f614"
 assert r["census_source"] == "linux-proc" and r["source_fidelity"] == "blocking"
 assert r["source_fidelity"] in ("blocking", "advisory")          # CLOSED vocabulary
 assert r["pin"]["status"] == "match", r["pin"]
@@ -485,7 +512,7 @@ list is not evidence);
 `census_source: linux-proc`, `source_fidelity: blocking`, `platform: linux`;
 `cgroup_unit: system.slice/ensemble-proc-census.service`, `under_unit: True`;
 `caps: ['CAP_DAC_READ_SEARCH', 'CAP_SYS_PTRACE'] missing: []`; `nnp/secc: 1 filter`;
-`instrument: e81688a5…3b04e`; **`proc: complete(rows=N)` with unreadable cwd/exe/cmdline/fd
+`instrument: 2f92c9d5…5f614`; **`proc: complete(rows=N)` with unreadable cwd/exe/cmdline/fd
 all `0`** — THIS is the point of the unit: the population that is blind under
 `nea` is fully readable here. The `df delta` line shows the VOLUME-level free bytes
 before/after, the **Avail** bytes (`f_bavail` — what the unprivileged reclaim lane can
@@ -509,10 +536,13 @@ shows `ensemble-proc-census-verify: CANNOT VERIFY THE PIN: …` or
 bytes (or the pin could not be read at all) — reinstall §1 from the verified repo file,
 re-verify §2 with the verifier, do NOT "fix" the pin to match what is on disk.
 
-**If the journal shows a seccomp `EPERM` / `code=killed,signal=SYS`** (the
-`SystemCallFilter` is too narrow for this host's CPython): `sudo journalctl -t
-ensemble-proc-census -n 50` and `sudo journalctl -u ensemble-proc-census.service
--n 50`; record the syscall name, then add a drop-in
+**If the run fails with a `PermissionError` / EPERM from a blocked syscall** (the
+`SystemCallFilter` is too narrow for this host's CPython): because the unit sets
+`SystemCallErrorNumber=EPERM`, the kernel makes the blocked call RETURN EPERM to the
+process — there is **no SIGSYS kill and no `code=killed,signal=SYS`** in the journal;
+you will see a Python `PermissionError` (errno 1) traceback naming the syscall instead.
+`sudo journalctl -t ensemble-proc-census -n 50` and `sudo journalctl -u
+ensemble-proc-census.service -n 50`; record the syscall name, then add a drop-in
 `/etc/systemd/system/ensemble-proc-census.service.d/10-syscall-filter.conf` with
 `[Service]\nSystemCallFilter=@system-service` (the documented fallback), `daemon-reload`,
 re-run §6 and report the syscall that needed it so the unit can be corrected at source.
@@ -579,12 +609,14 @@ sudo -u nea touch /run/ensemble-proc-census/x 2>&1 | head -1
 
 1. **The digest of record.** The installed script's `sha256` (must equal the value of
    record above) **and the verifier's verdict line** — `ensemble-proc-census-verify: pin
-   verified: sha256=<hex> (whole file, including the platform seam)` (exit 0). Quote the
-   `sha256sum --check` line too, as a human cross-check only.
+   verified: sha256=<hex> (whole file, including the platform seam)` (exit 0) — **and the
+   verifier's OWN digest** (`sha256sum /usr/local/lib/ensemble/ensemble-proc-census-verify.py`
+   ⇒ `62f868eb…4ec6ac`, matching the literal in the unit's second `ExecStartPre=`). Quote
+   the `sha256sum --check` line too, as a human cross-check only.
 2. **The parse proof** (REV-2): the two `PARSE OK under /usr/bin/python3` lines and
    `find /usr/local/lib/ensemble -name '__pycache__' | wc -l` → `0`.
 3. `systemctl show … ` block from §4 and the two `systemctl is-enabled/is-active` lines
-   (including `RuntimeDirectory=ensemble-proc-census`).
+   (including `RuntimeDirectory=ensemble-proc-census` and `RuntimeDirectoryPreserve=yes`).
 4. The first-run assertion + the four unreadable counts + `capabilities.effective` +
    `no_new_privs/seccomp` + `census_source`/`source_fidelity` + `pin.status` +
    `occupancy_status`/`holders_known` + the `df delta` free-byte, **Avail** and

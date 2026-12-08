@@ -26,7 +26,7 @@
 // WHY polkit AND NOT sudo: the house precedent for the ensemble unit family
 // is polkit (the adoption lane, the promote executor's transient units); it
 // keeps the setuid `sudo` binary out of the daemon's path entirely; the
-// journal records the unit start under `_SYSTEMD_UNIT=ensemble-reclaim-
+// journal records the unit start under `_SYSTEMD_UNIT=ensemble-proc-
 // census.service` and the receipt carries its own invocation id.  A sudoers
 // alternative (exact-command, no args, NOPASSWD) is documented in the
 // handover runbook for hosts without the polkit rules engine — install ONE of

@@ -28,13 +28,13 @@ a loose import or an env-selected file is exactly the drift the pin refuses):
 
 | Piece | Where | State |
 |---|---|---|
-| the interface `CensusSource` | `scripts/protection/ensemble-proc-census.py:225` | PRESENT |
-| the dispatch `select_census_source()` | `…/ensemble-proc-census.py:253` | PRESENT — by platform NAME (never env, never an external file) |
-| `census_source_linux()` | `…/ensemble-proc-census.py:263` | PRESENT |
-| `census_source_macos()` | `…/ensemble-proc-census.py:268` | PRESENT as a REFUSING stub |
-| `LinuxProcCensusSource` | `…/ensemble-proc-census.py:745` | **IMPLEMENTED** — `/proc` cwd/exe/fd under `CAP_SYS_PTRACE` + `CAP_DAC_READ_SEARCH`; `source_fidelity = "blocking"` |
-| `MacosCensusSource` | `…/ensemble-proc-census.py:778` | **DOCUMENTED, NOT IMPLEMENTED** — on darwin: `census_source=macos-unimplemented`, `source_fidelity="advisory"`, `source_available=false`, `source_error="…"`, `complete=false`, non-zero exit; NEVER a silent empty holder list |
-| `UnsupportedPlatformCensusSource` | `…/ensemble-proc-census.py:845` | refuses (same contract) |
+| the interface `CensusSource` | `scripts/protection/ensemble-proc-census.py:352` | PRESENT |
+| the dispatch `select_census_source()` | `…/ensemble-proc-census.py:382` | PRESENT — by platform NAME (never env, never an external file) |
+| `census_source_linux()` | `…/ensemble-proc-census.py:402` | PRESENT |
+| `census_source_macos()` | `…/ensemble-proc-census.py:407` | PRESENT as a REFUSING stub |
+| `LinuxProcCensusSource` | `…/ensemble-proc-census.py:924` | **IMPLEMENTED** — `/proc` cwd/exe/fd under `CAP_SYS_PTRACE` + `CAP_DAC_READ_SEARCH`; `source_fidelity = "blocking"` |
+| `MacosCensusSource` | `…/ensemble-proc-census.py:957` | **DOCUMENTED, NOT IMPLEMENTED** — on darwin: `census_source=macos-unimplemented`, `source_fidelity="advisory"`, `source_available=false`, `source_error="…"`, `complete=false`, non-zero exit; NEVER a silent empty holder list |
+| `UnsupportedPlatformCensusSource` | `…/ensemble-proc-census.py:1025` | refuses (same contract) |
 
 **`source_fidelity` IS A CLOSED VOCABULARY (REV-5): EXACTLY `blocking` | `advisory`.**
 There is NO third value — in particular there is no "unimplemented" fidelity. The
@@ -89,7 +89,7 @@ source ⇒ **refuse to retire**, never "no holder found".
 |---|---|---|
 | The instrument | `scripts/protection/ensemble-proc-census.py` | `/usr/local/lib/ensemble/ensemble-proc-census.py` — root:root 0755 |
 | The sha pin | `scripts/protection/ensemble-proc-census.sha256` | `/usr/local/lib/ensemble/ensemble-proc-census.sha256` — root:root 0644 |
-| The **pin verifier** (REV-1) | `scripts/protection/ensemble-proc-census-verify.py` | `/usr/local/lib/ensemble/ensemble-proc-census-verify.py` — root:root 0755 — python3 + hashlib; the unit's `ExecStartPre=`; root-owned and deliberately NOT itself pinned (a verifier pinned by the pin it enforces could not enforce itself) |
+| The **pin verifier** (REV-1) | `scripts/protection/ensemble-proc-census-verify.py` | `/usr/local/lib/ensemble/ensemble-proc-census-verify.py` — root:root 0755 — python3 + hashlib; the unit's FIRST `ExecStartPre=`; not pinned by the instrument pin it enforces (circularity), so its OWN digest is pinned OUT-OF-BAND by a SECOND `ExecStartPre=` against a literal in the unit file (`62f868eb…`) |
 | The privileged boundary | `scripts/protection/ensemble-proc-census.service` | `/etc/systemd/system/ensemble-proc-census.service` — root:root 0644 |
 | The config (non-secret paths) | `scripts/protection/ensemble-proc-census.env` | `/etc/ensemble-proc-census.env` — root:root 0644 |
 | The narrow trigger (polkit) | `scripts/protection/40-ensemble-proc-census.rules` | `/etc/polkit-1/rules.d/40-ensemble-proc-census.rules` — root:root 0644 |
@@ -195,7 +195,9 @@ creates it only WHILE the unit runs — the inputs must exist before it starts);
 cannot live in `/dev/shm` (the unit runs with `PrivateDevices=yes`, which gives it a
 fresh, EMPTY `/dev/shm` — the lane's files would be invisible); and `/run` itself is a
 root-owned 0755 tmpfs the daemon user cannot write into, so there is no lane-writable
-tmpfs location that outlives neither the reboot nor the unit's lifetime. The daemon
+tmpfs location that outlives the reboot (a tmpfs dir is wiped at reboot regardless;
+the receipt store itself is root-owned and, with `RuntimeDirectoryPreserve=yes`,
+persists across unit stops only until the next reboot or the next run). The daemon
 user's own 0700 dir is therefore the right home for two small INPUT files.
 
 | Input | Path (env key) | Content | Written by |
@@ -417,10 +419,13 @@ the contract was finalised in place rather than forked. Consumers MUST read
 ```
 
 Receipt sizes on this host: ~150 KB for ~280 processes (unprivileged smoke, 2026-12-08).
-The store is a **tmpfs RuntimeDirectory**: it does NOT survive a reboot, and the
-journal's stdout copy is the durable one. Retention: 30 days of `receipt-*.json`
-within the unit's lifetime (the only housekeeping write the helper performs;
-`latest.json` is never pruned). The stdout copy is identical (minus `receipt_store`)
+The store is a **tmpfs RuntimeDirectory** with `RuntimeDirectoryPreserve=yes`: it
+survives the unit stopping (the directory is NOT deleted when the oneshot exits), so
+the lane can read the receipt after `systemctl start` returns; it does NOT survive a
+reboot, and the journal's stdout copy is the durable record. Retention: 30 days of
+`receipt-*.json` on tmpfs (the only housekeeping write the helper performs;
+`latest.json` is never pruned); the practical bound is the next reboot or the next run
+overwriting `latest.json`. The stdout copy is identical (minus `receipt_store`)
 and lands in the journal under `SyslogIdentifier=ensemble-proc-census`.
 
 What the receipt deliberately NEVER contains: environ CONTENT (a readability boolean
@@ -534,12 +539,16 @@ carries is a refusal the house re-derives by hand.
   names another artefact, or a python error) and `PIN DRIFT` (expected vs observed).
   Both exit **78**; the unit's `ExecStartPre` therefore fails and **the instrument never
   starts**. *"Cannot verify the pin" is NOT "the pin matched."*
-- **The verifier is root-owned and deliberately NOT itself pinned** — a verifier pinned
-  by the pin it enforces could not enforce itself. Its trust basis is the same as the
-  other root-owned artefacts around it (the unit file in `/etc`, the pin file,
-  `/usr/bin/python3`): the owner and mode of `/usr/local/lib/ensemble/`. What the PIN
-  protects is the INSTRUMENT — the artefact that reads the privileged boundary —
-  against drift (an accidental edit, a bad deploy, a mis-pinned release).
+- **The verifier is root-owned and is NOT pinned by the instrument pin it enforces** — a
+  verifier pinned by the pin it enforces could not enforce itself (the circularity). So
+  its DIGEST is pinned OUT-OF-BAND: a SECOND `ExecStartPre=` re-computes sha256 of
+  `ensemble-proc-census-verify.py` and compares it to a literal embedded in the UNIT FILE
+  (`/etc`, root-owned) — non-circular (the checker comes from the unit, not the verifier)
+  and fails CLOSED (exit 78) on a drift or an uncomputable digest. Its trust basis is the
+  same as the other root-owned artefacts around it (the unit file in `/etc`, the pin file,
+  `/usr/bin/python3`): the owner and mode of `/usr/local/lib/ensemble/`. What the
+  INSTRUMENT pin protects is the INSTRUMENT — the artefact that reads the privileged
+  boundary — against drift (an accidental edit, a bad deploy, a mis-pinned release).
 - **The digest covers the WHOLE file, INCLUDING the platform seam** (the seam-selection
   logic is part of what is pinned, not a Linux-only fragment).
 - **Value of record:** `docs/runbooks/ensemble-proc-census-install.md` (the handover)
@@ -653,14 +662,23 @@ user. This is the narrow grant the Emperor approved; it is paths, not contents.
     deliberate trade: the disk volume runs 84–94 % used and volatile, so a census that
     cannot RUN because the volume is full is an operational dead-end, while a receipt
     that dies with the boot is a bounded, re-derivable loss (the journal holds the same
-    receipt on stdout, and a re-run regenerates it). The cost: an audit that needs the
-    receipt after a reboot must take it from the journal. The two lane-written INPUT
-    files stay on the disk volume (they are inputs, not scratch — §4 says why).
-11. **THE PIN VERIFIER IS NOT ITSELF PINNED (REV-1).** Deliberate: a verifier pinned by
-    the pin it enforces could not enforce itself. Its trust basis is root ownership of
-    `/usr/local/lib/ensemble/` — the same basis as the unit file, the pin file and
-    `/usr/bin/python3`. The PIN protects the INSTRUMENT against drift; it is not a
-    defence against an attacker who can already write root-owned paths.
+    receipt on stdout, and a re-run regenerates it). The unit sets
+    `RuntimeDirectoryPreserve=yes` so the directory is NOT removed when the oneshot
+    exits — the receipt is readable after `systemctl start` returns, and lives on
+    tmpfs until the next reboot or the next run overwrites it. The cost: an audit that
+    needs the receipt after a reboot must take it from the journal. The two lane-written
+    INPUT files stay on the disk volume (they are inputs, not scratch — §4 says why).
+11. **THE INSTRUMENT PIN AND THE VERIFIER'S OWN DIGEST (REV-1 + F3-control).** The
+    verifier is root-owned and is NOT pinned by the pin it enforces (a verifier pinned
+    by the pin it enforces could not enforce itself — the circularity). So its DIGEST IS
+    PINNED OUT-OF-BAND instead: a SECOND `ExecStartPre=` re-computes sha256 of
+    `ensemble-proc-census-verify.py` and compares it to a literal embedded in the UNIT
+    FILE (`/etc`, root-owned) — non-circular (the checker comes from the unit, not from
+    the verifier) and fails CLOSED (exit 78) on a drift or an uncomputable digest. A
+    drifted verifier DEPLOYMENT is therefore detected at start. Its trust basis remains
+    root ownership of `/usr/local/lib/ensemble/` — the same basis as the unit file, the
+    pin file and `/usr/bin/python3`. The INSTRUMENT pin protects the instrument against
+    drift; neither pin defends against an attacker who can already write root-owned paths.
 
 ---
 

@@ -1281,6 +1281,7 @@ def write_receipt(receipt: dict[str, object], state_dir: str, keep_days: int,
                               "pruned": 0}
     try:
         os.makedirs(state_dir, mode=0o750, exist_ok=True)
+        os.chmod(state_dir, 0o750)  # UMask=0077 masks makedirs mode to 0700
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         inv = (invocation or "noinvocation")[:8]
         final = os.path.join(state_dir, f"receipt-{stamp}-{inv}.json")
