@@ -1,5 +1,5 @@
 ---
-version: 1.0.0
+version: 1.1.0
 category: maintenance
 auto_load: false
 ---
@@ -45,19 +45,29 @@ The 3-attempt bound applies to **`run-once` only**. A `run-once` task gets at mo
 
 Before anything is executed I read the plan. The plan says which tasks this run would select and why, and it mutates nothing.
 
-```bash
-# 1. read the plan — mutates nothing
-python3 scripts/maintenance/one_time_tasks.py plan \
-    --db-url "$DATABASE_URL" --allow-db ensemble_prod
+**WHERE THE COMMAND RUNS — one place, one interpreter, one catalog.**
 
+The CLI is a SOURCE-TREE tool: it imports the `daemon.*` package, which is frozen into `ensemble-prod` and is not shipped as source in the release payload. It runs from a **repository checkout at this release** — the tree that carries `daemon/` and the house venv — and never from the installed release tree.
+
+```bash
+# 0. the place — a source checkout at this release (never the installed tree)
+cd "$REPO_CHECKOUT"
+# the interpreter — the house venv (ENSEMBLE_PYTHON overrides it)
+# 1. read the plan — mutates nothing
+.venv/bin/python scripts/maintenance/one_time_tasks.py plan --db-url "$DATABASE_URL" --allow-db ensemble_prod
 # 2. only then execute, and only with the explicit confirmation flag
-python3 scripts/maintenance/one_time_tasks.py run \
-    --db-url "$DATABASE_URL" --allow-db ensemble_prod --confirm
+.venv/bin/python scripts/maintenance/one_time_tasks.py run --db-url "$DATABASE_URL" --allow-db ensemble_prod --confirm
 ```
 
 `run` REFUSES without `--confirm`. Nothing else relaxes that refusal — the plan comes first, the confirmation comes second.
 
+**THE CATALOG IS ONE PATH.** `agents/maintenancer/one-time-tasks.yaml` — the versioned source of truth, resolved from the checkout the command runs in. The release payload ships that same file into the installed tree as a delivered copy; it is never a second catalog to edit.
+
+**The installed tree ships the runner but cannot run it.** The runner ships at `scripts/maintenance/one_time_tasks.py` in the release payload, beside the catalog — but the `daemon.*` package it imports is frozen into the binary. Invoking it from the installed tree refuses with a typed `LedgerDependencyError` (never a bare traceback). That refusal is correct: fix the place, not the refusal.
+
 ## The commands
+
+Every command below runs from the source checkout with the house interpreter.
 
 | command | what it does | writes? |
 |---|---|---|
@@ -71,11 +81,11 @@ python3 scripts/maintenance/one_time_tasks.py run \
 Every database-touching command is fenced: the resolved database NAME must be named in `--allow-db`, or the command refuses. There is no default database, and a refusal is the correct outcome when nobody said which database to touch.
 
 ```bash
-python3 scripts/maintenance/one_time_tasks.py catalog
-python3 scripts/maintenance/one_time_tasks.py check --task <task-id>
-python3 scripts/maintenance/one_time_tasks.py seed \
+.venv/bin/python scripts/maintenance/one_time_tasks.py catalog
+.venv/bin/python scripts/maintenance/one_time_tasks.py check --task <task-id>
+.venv/bin/python scripts/maintenance/one_time_tasks.py seed \
     --db-url "$DATABASE_URL" --allow-db ensemble_prod
-python3 scripts/maintenance/one_time_tasks.py prune \
+.venv/bin/python scripts/maintenance/one_time_tasks.py prune \
     --db-url "$DATABASE_URL" --allow-db ensemble_prod
 ```
 

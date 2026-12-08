@@ -33,19 +33,28 @@ that reads it — copying it must be HARMLESS):
     * NAME shapes (``password|passwd|secret|token|api[_-]?key|credential|
       private[_-]?key|access[_-]?key|bearer|cookie|salt|signature``) are
       scanned in ADDRESSING fields only — mapping keys, ``key`` (dotted
-      target-file paths), ``name`` (env var names), ``unit`` and ``path``
-      (material locations). Prose fields (``title``, ``description``) are
-      deliberately EXEMPT: they are labels ABOUT a task, not addresses of
-      material, and the shipped entry itself says "no value here is a
-      secret" — prose that documents the rule must pass the rule. An
-      ``id`` is likewise exempt from BOTH scans: its charset is
-      ``[a-z0-9-]`` (it cannot encode base64-class material) and a >=32
-      char kebab id is prose, not a credential.
+      target-file paths or INI key names), ``name`` (env var names),
+      ``unit``, ``path`` (material locations) and ``section`` (INI section
+      names). Prose fields (``title``, ``description``) are deliberately
+      EXEMPT: they are labels ABOUT a task, not addresses of material, and
+      the shipped entry itself says "no value here is a secret" — prose
+      that documents the rule must pass the rule. An ``id`` is EXEMPT from
+      the NAME scan (it is a label, not an address). It is ALSO EXEMPT
+      from the VALUE scan while it is composed ONLY of the OLD charset's
+      characters (``[a-z0-9-]``): by construction such an id cannot
+      encode base64-class material, so the ORIGINAL exemption stands — a
+      >=32 char pure-kebab id is prose, not a credential, and loads
+      clean (the id space is NOT narrowed). The charset relaxation admits
+      UPPER-CASE letters, and an id that carries one CAN encode
+      credential-class material: THAT id is value-scanned in full
+      (provider key sk-..., PEM block, URL with credentials, opaque 32+
+      run) and refused without echoing the value.
     * VALUE shapes are scanned on every payload-carrying scalar: provider
       keys (``sk-…``), PEM private-key blocks, URLs with embedded
       credentials (``scheme://user:pass@host``), and ANY run of 32+
       ``[A-Za-z0-9+/=_-]`` characters (this also catches a bare sha256
-      hex digest and base64 blobs).
+      hex digest and base64 blobs). The ``ini`` check kind's ``expected``
+      is a payload-carrying scalar and is scanned too.
     * Non-secret expected values ARE allowed when demonstrably harmless:
       timeouts, sizes, booleans, enum names (the shipped ``"7200000"``
       idle-timeout constant is exactly that).
@@ -97,15 +106,23 @@ CATALOG_RELPATH = Path("agents") / "maintenancer" / "one-time-tasks.yaml"
 SUPPORTED_CATALOG_VERSION = 1
 
 _TASK_TYPES = ("run-once", "check-config")
-_CHECK_KINDS = ("json_key", "env_var")
+_CHECK_KINDS = ("json_key", "env_var", "ini")
 _ENV_SOURCES = ("daemon-env", "process-env", "unit-environment", "env-file")
 _APPLY_KINDS = ("json_key_write",)  # the ONLY apply kind in this commission
 
-_TASK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
+_TASK_ID_RE = re.compile(r"^[a-z0-9][A-Za-z0-9-]{2,63}$")
+#: The task-id charset BEFORE the 2026-12-08 relaxation.  An id composed
+#: ONLY of these characters cannot encode base64-class material, so such
+#: an id keeps the ORIGINAL value-scan exemption (the id space is not
+#: narrowed).  The relaxation admits UPPER-CASE letters, and an id that
+#: carries one CAN encode credential-class material — that id is
+#: value-scanned in full.
+_OLD_TASK_ID_CHARSET_RE = re.compile(r"^[a-z0-9-]*$")
 _ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 _TASK_FIELDS = ("id", "type", "title", "description", "checks", "apply")
 _JSON_KEY_CHECK_FIELDS = ("kind", "path", "key", "expected", "expected_present")
+_INI_CHECK_FIELDS = ("kind", "path", "section", "key", "expected", "expected_present")
 _ENV_VAR_CHECK_FIELDS = (
     "kind",
     "name",
@@ -313,7 +330,7 @@ def _collect_task_issues(
         if not _TASK_ID_RE.fullmatch(task_id):
             issues.append(
                 f"{where}.id {task_id!r}: must match "
-                f"^[a-z0-9][a-z0-9-]{{2,63}}$"
+                f"^[a-z0-9][A-Za-z0-9-]{{2,63}}$"
             )
         if task_id in seen_ids:
             issues.append(f"{where}.id {task_id!r}: duplicate task id")
@@ -371,9 +388,50 @@ def _collect_check_issues(
         return _collect_json_key_issues(task_index, check_index, check)
     if kind == "env_var":
         return _collect_env_var_issues(task_index, check_index, check)
+    if kind == "ini":
+        return _collect_ini_issues(task_index, check_index, check)
     return [
         f"{where}.kind: must be one of {_CHECK_KINDS}, got {kind!r}"
     ]
+
+
+def _collect_ini_issues(
+    task_index: int, check_index: int, check: dict
+) -> list[str]:
+    """All schema violations for ONE ``ini`` check dict.
+
+    The ``ini`` kind addresses a key inside an INI-style file (a
+    systemd-style ``[Section]`` file) by PATH + OPTIONAL SECTION + KEY
+    NAME.  ``section`` is OPTIONAL: when it is absent the key is read
+    from the file's pre-section (global) scope; when it is present the
+    key is read ONLY from that section.
+    """
+    where = f"tasks[{task_index}].checks[{check_index}]"
+    issues: list[str] = []
+    unknown = sorted(set(check) - set(_INI_CHECK_FIELDS))
+    if unknown:
+        issues.append(f"{where}: unknown field(s): {', '.join(unknown)}")
+    path = check.get("path")
+    if not isinstance(path, str) or not path.strip():
+        issues.append(f"{where}.path: must be a non-empty str, got {path!r}")
+    key = check.get("key")
+    if not isinstance(key, str) or not key.strip():
+        issues.append(f"{where}.key: must be a non-empty str, got {key!r}")
+    section = check.get("section")
+    if section is not None and (
+        not isinstance(section, str) or not section.strip()
+    ):
+        issues.append(
+            f"{where}.section: must be a non-empty str when present, "
+            f"got {section!r}"
+        )
+    if "expected" in check and not _is_scalar(check["expected"]):
+        issues.append(
+            f"{where}.expected: must be a scalar or null, "
+            f"got {_type_name(check['expected'])}"
+        )
+    issues.extend(_expected_present_issues(where, check))
+    return issues
 
 
 def _collect_json_key_issues(
@@ -533,8 +591,18 @@ def _lint_task(index: int, task: object) -> list[str]:
     # defensive sweep costs nothing and catches anything upstream missed.
     for field in task:
         _name_hit(issues, f"{where}.{field}", field, str(field))
-    # id: EXEMPT from both scans (charset-constrained kebab label —
-    # see the module docstring).
+    # id: EXEMPT from the NAME scan (it is a label, not an address).  It
+    # is ALSO exempt from the VALUE scan while it is composed ONLY of the
+    # OLD charset's characters ([a-z0-9-]) — by construction such an id
+    # cannot encode base64-class material, so the ORIGINAL exemption
+    # stands and a >=32 char pure-kebab id still loads clean.  The
+    # charset relaxation admits UPPER-CASE letters, and an id that
+    # carries one CAN encode credential-class material: THAT id is
+    # value-scanned in full (provider key sk-..., PEM block, URL with
+    # credentials, opaque 32+ run).
+    task_id = task.get("id")
+    if isinstance(task_id, str) and not _OLD_TASK_ID_CHARSET_RE.match(task_id):
+        _value_hit(issues, f"{where}.id", task_id)
     _value_hit(issues, f"{where}.title", task.get("title"))
     _value_hit(issues, f"{where}.description", task.get("description"))
     checks = task.get("checks")
@@ -573,6 +641,11 @@ def _lint_check(task_index: int, check_index: int, check: object) -> list[str]:
         _name_and_value_hit(issues, f"{where}.unit", check.get("unit"))
         _name_and_value_hit(issues, f"{where}.path", check.get("path"))
         _name_and_value_hit(issues, f"{where}.pidfile", check.get("pidfile"))
+        _value_hit(issues, f"{where}.expected", check.get("expected"))
+    elif check.get("kind") == "ini":
+        _name_and_value_hit(issues, f"{where}.path", check.get("path"))
+        _name_and_value_hit(issues, f"{where}.section", check.get("section"))
+        _name_and_value_hit(issues, f"{where}.key", check.get("key"))
         _value_hit(issues, f"{where}.expected", check.get("expected"))
     return issues
 

@@ -118,6 +118,9 @@ scripts/maintenance/disk_class_budget.py
 scripts/maintenance/disk_reclaim_eligibility.py
 scripts/maintenance/disk_velocity.py
 scripts/maintenance/promote_outcome.py
+scripts/maintenance/one_time_tasks.py
+scripts/maintenance/evidence_receipt_lint.py
+scripts/maintenance/evidence_df_summary.py
 scripts/maintenance/run_disk_inflight_detector.sh
 scripts/maintenance/retire_stage_trees.sh
 daemon/plugin_subsystem/promote_staleness.py
@@ -409,6 +412,102 @@ executor_family_verify_stamp_coverage() {
 $(executor_family_paths)
 EOF
     return "$missing"
+}
+
+# executor_family_verify_working_tree_census <root>
+#   THE BUILD-TIME ANTI-DRIFT CENSUS (tree -> list). Every REGULAR file that
+#   currently lives in a WORKING TREE under <root>/scripts/upgrade/ and
+#   <root>/scripts/maintenance/ must be a DECLARED member of
+#   executor_family_paths — or, for scripts/upgrade/ ONLY, one of the two
+#   explicit NON_SHIPPED siblings below. stage.sh runs this immediately before
+#   it assembles the payload, so a red census REFUSES TO STAGE: the next
+#   undeclared addition fails the BUILD, not weeks later as a mechanism that
+#   does not run.
+#
+#   The DIRECTION is tree -> list only. A DECLARED member that is ABSENT from
+#   the tree is NOT refused here: that direction is already fail-closed inside
+#   executor_family_install (it aborts naming the path). This census only asks
+#   "is every file that EXISTS declared?".
+#
+#   STRICT on scripts/maintenance/: there is NO allow-list for that directory
+#   (matching the suite's own census convention) — its emptiness is pinned.
+#
+#   NON-VACUOUS: an ABSENT or unreadable scripts/maintenance/ or
+#   scripts/upgrade/ directory is itself a REFUSAL. A census over a directory
+#   that does not exist proves nothing and must never pass silently.
+#
+#   Prints EVERY offending path (one per line) to stderr. rc 0 = clean;
+#   rc nonzero = offending path(s) and/or a missing census directory.
+executor_family_verify_working_tree_census() {
+    local root="${1:-}" dir f rel bad=0
+    # The explicit, per-FILE non-shipped siblings for scripts/upgrade/ (one
+    # entry per file, never a glob or a directory). Copied verbatim from the
+    # census in tests/test_executor_family_payload.sh, with their reasons:
+    #
+    #   scripts/upgrade/boot_smoke.sh
+    #     A PACKAGED-ARTIFACT boot smoke: devops/tester run it by hand against
+    #     the staged artifact. It resolves its own repo root (SCRIPT_DIR/../..)
+    #     and needs the checkout's config.yaml/agents, so it is a CHECKOUT-side
+    #     tool — the payload carries no artifact to smoke.
+    #   scripts/upgrade/pointer-alias-repair.sh
+    #     An OPERATOR repair CLI for the LIVE install dir's releases/current
+    #     alias (idempotent, operator-run by hand: it reads the live
+    #     releases/state.json and probes the live /livez) — it needs the live
+    #     install, not a payload.
+    local non_shipped_siblings="scripts/upgrade/boot_smoke.sh
+scripts/upgrade/pointer-alias-repair.sh"
+
+    if [ -z "$root" ] || [ ! -d "$root" ]; then
+        printf 'executor_family_verify_working_tree_census: %s is not a directory (usage: <root>)\n' "${root:-<empty>}" >&2
+        return 2
+    fi
+
+    # NON-VACUOUS: both census directories must exist and be readable.
+    for dir in "$root/scripts/maintenance" "$root/scripts/upgrade"; do
+        if [ ! -d "$dir" ] || [ ! -r "$dir" ]; then
+            printf 'executor_family_verify_working_tree_census: census directory ABSENT or unreadable: %s (non-vacuous refusal — a census over a missing tree proves nothing)\n' "$dir" >&2
+            bad=1
+        fi
+    done
+
+    # scripts/maintenance/: STRICT — every regular file is a declared member.
+    # (Recursive, skipping __pycache__/ — the suite's own convention.)
+    if [ -d "$root/scripts/maintenance" ] && [ -r "$root/scripts/maintenance" ]; then
+        while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            rel="scripts/maintenance/$f"
+            if executor_family_paths | grep -Fqx "$rel"; then
+                continue
+            fi
+            printf '%s\n' "$rel" >&2
+            bad=1
+        done <<EOF
+$( cd "$root/scripts/maintenance" && find . -type f -not -path '*/__pycache__/*' 2>/dev/null | sed 's|^\./||' | sort )
+EOF
+    fi
+
+    # scripts/upgrade/: every regular file is DECLARED, or one of the explicit
+    # NON_SHIPPED siblings above. (Directories/__pycache__ are not shipped
+    # members and are skipped.)
+    if [ -d "$root/scripts/upgrade" ] && [ -r "$root/scripts/upgrade" ]; then
+        while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            rel="scripts/upgrade/$f"
+            [ -f "$root/$rel" ] || continue
+            if executor_family_paths | grep -Fqx "$rel"; then
+                continue
+            fi
+            if printf '%s\n' "$non_shipped_siblings" | grep -Fqx "$rel"; then
+                continue
+            fi
+            printf '%s\n' "$rel" >&2
+            bad=1
+        done <<EOF
+$( cd "$root/scripts/upgrade" && find . -type f -not -path '*/__pycache__/*' 2>/dev/null | sed 's|^\./||' | sort )
+EOF
+    fi
+
+    return "$bad"
 }
 
 # ── D4 (self-service-promote Wave 5, §2.6): the STAGE-TIME scripts-pin
@@ -770,8 +869,12 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
             executor_family_staleness_entry_check "${1:-}"
             exit $?
             ;;
+        --working-tree-census)
+            executor_family_verify_working_tree_census "${1:-}"
+            exit $?
+            ;;
         *)
-            printf 'usage: %s --install <src_root> <dst_root> | --paths | --stamp-coverage <git_root> <stamp>\n' "$0" >&2
+            printf 'usage: %s --install <src_root> <dst_root> | --paths | --stamp-coverage <git_root> <stamp> | --working-tree-census <root>\n' "$0" >&2
             exit 2
             ;;
     esac

@@ -102,14 +102,73 @@ def _expect_load_error(
 
 # --- the REAL shipped catalog (known-positive control) ----------------------
 
+#: The known-good ids the SHIPPED catalog carries, in file order.  Entry
+#: #2 (``journald-vacuum-keep-1GiB``) ships with the journald check-config
+#: task module.  The id SET is pinned — never a COUNT: a count lets a
+#: wrong entry masquerade as the right one, and an id set does not.  The
+#: order is pinned too, and every task is looked up BY ID, so a second
+#: entry can never shift an existing one.
+SHIPPED_CATALOG_IDS = (
+    "agent-browser-idle-timeout-2h",
+    "journald-vacuum-keep-1GiB",
+)
+
+#: Entry #2 — the read-only journald check-config task, exactly as the
+#: shipped YAML declares it.
+JOURNALD_ENTRY = {
+    "id": "journald-vacuum-keep-1GiB",
+    "type": "check-config",
+    "title": "journald SystemMaxUse = 1G (vacuum keep 1GiB)",
+    "description": (
+        "READ-ONLY re-verification that systemd-journald's SystemMaxUse cap "
+        "is 1G in /etc/systemd/journald.conf. The cap was applied live on "
+        "2026-12-08T03:52Z (mutating leg B of the journald-cap receipt; the "
+        "applied value is line 198 of the raw evidence). This task NEVER "
+        "mutates anything: no apply block, monthly re-verification only."
+    ),
+    "checks": [
+        {
+            "kind": "ini",
+            "path": "/etc/systemd/journald.conf",
+            "section": "Journal",
+            "key": "SystemMaxUse",
+            "expected": "1G",
+            "expected_present": True,
+        }
+    ],
+}
+
+#: Entry #2's single check, as the shipped YAML declares it.
+JOURNALD_ENTRY_CHECK = JOURNALD_ENTRY["checks"][0]
+
+
+def _declared_task_ids(catalog_path: Path) -> list[str]:
+    """The task ids the catalog FILE declares, in file order."""
+    doc = yaml.safe_load(catalog_path.read_bytes())
+    return [t["id"] for t in doc["tasks"]]
+
 
 def test_real_catalog_loads_and_passes_secret_lint() -> None:
-    """The known-positive: the shipped catalog is valid AND lint-clean."""
+    """The known-positive: the shipped catalog is valid AND lint-clean.
+
+    The COUNT pin is gone.  The shipped catalog's ids are pinned as an
+    EXACT, order-pinned id SET against the known-good ids (a count would
+    let a wrong entry masquerade as the right one), the loaded ids must
+    equal the ids the FILE declares, and every task is looked up BY ID —
+    never by index — so a second entry can never shift an existing one.
+    """
     catalog = mtc.load_catalog()  # repo-relative → inside this worktree
     assert catalog.version == 1
-    assert len(catalog.tasks) == 1
-    task = catalog.tasks[0]
-    assert task["id"] == "agent-browser-idle-timeout-2h"
+    ids = [t["id"] for t in catalog.tasks]
+    # The loader sees exactly the tasks the file declares, in order.
+    assert ids == _declared_task_ids(catalog.path)
+    # The EXACT known-good id set, order-pinned: no unknown id may ship
+    # and no id may sit out of the known-good order.
+    assert ids == [i for i in SHIPPED_CATALOG_IDS if i in ids]
+    by_id = {t["id"]: t for t in catalog.tasks}
+
+    # Entry #1 — looked up BY ID (never by index).
+    task = by_id["agent-browser-idle-timeout-2h"]
     assert task["type"] == "run-once"
     json_check, env_check = task["checks"]
     assert json_check["kind"] == "json_key"
@@ -130,6 +189,97 @@ def test_real_catalog_loads_and_passes_secret_lint() -> None:
         "value": "7200000",
     }
 
+    # Entry #2 — the read-only journald check-config task.  It is pinned
+    # whenever the shipped file carries it (the journald task module
+    # ships that YAML); the merged shape is pinned exactly in
+    # test_merged_catalog_shape_loads_clean below.
+    journald = by_id.get("journald-vacuum-keep-1GiB")
+    if journald is not None:
+        assert journald["type"] == "check-config"
+        assert len(journald["checks"]) == 1
+        assert journald["checks"][0] == JOURNALD_ENTRY_CHECK
+        # A check-config task NEVER mutates — it carries NO apply block.
+        assert "apply" not in journald
+
+    # The known-positive half: the lint still runs CLEAN on the real
+    # shipped file (it never raises here).
+    mtc.lint_catalog_for_secrets(catalog)  # no raise
+
+
+def test_merged_catalog_shape_loads_clean(tmp_path: Path) -> None:
+    """The MERGED catalog shape (entry #1 + entry #2) loads clean, lints
+    clean, and carries EXACTLY those two ids in that order.
+
+    The merged shape is built HERE from the REAL shipped file plus the
+    journald entry, so the assertions hold on a branch that does not yet
+    carry the journald YAML as well as on the merged tree.
+    """
+    shipped = mtc.load_catalog()
+    tasks = list(yaml.safe_load(shipped.path.read_bytes())["tasks"])
+    if all(t["id"] != JOURNALD_ENTRY["id"] for t in tasks):
+        tasks.append(dict(JOURNALD_ENTRY))
+    doc = {"version": shipped.version, "tasks": tasks}
+    catalog = mtc.load_catalog(_write_doc(tmp_path, doc))
+    assert catalog.version == 1
+    # The EXACT id set, order-pinned.
+    assert [t["id"] for t in catalog.tasks] == list(SHIPPED_CATALOG_IDS)
+    by_id = {t["id"]: t for t in catalog.tasks}
+
+    # Entry #1 — looked up BY ID.
+    task = by_id["agent-browser-idle-timeout-2h"]
+    assert task["type"] == "run-once"
+    json_check, env_check = task["checks"]
+    assert json_check["kind"] == "json_key"
+    assert json_check["path"] == "~/.agent-browser/config.json"
+    assert json_check["key"] == "idleTimeout"
+    assert json_check["expected"] == "7200000"
+    assert env_check == {
+        "kind": "env_var",
+        "name": "AGENT_BROWSER_IDLE_TIMEOUT_MS",
+        "source": "daemon-env",
+        "expected_present": True,
+    }
+
+    # Entry #2 — the read-only journald check-config task.
+    journald = by_id["journald-vacuum-keep-1GiB"]
+    assert journald["type"] == "check-config"
+    assert len(journald["checks"]) == 1
+    assert journald["checks"][0] == JOURNALD_ENTRY_CHECK
+    # A check-config task NEVER mutates — it carries NO apply block.
+    assert "apply" not in journald
+
+    mtc.lint_catalog_for_secrets(catalog)  # no raise
+
+
+def test_shipped_journald_entry_is_exactly_the_shipped_yaml_shape() -> None:
+    """When the shipped file carries the journald entry, the REAL file is
+    pinned to the merged shape: EXACTLY the two known-good ids in order,
+    and the journald entry is EXACTLY the shipped-YAML shape (a
+    check-config task with exactly one ini check and NO apply block).
+
+    On a tree whose shipped file does not yet carry the journald entry
+    (the entry ships with the journald task module) the first half is
+    vacuous and the second half is covered by
+    test_merged_catalog_shape_loads_clean above.
+    """
+    catalog = mtc.load_catalog()
+    ids = [t["id"] for t in catalog.tasks]
+    by_id = {t["id"]: t for t in catalog.tasks}
+    journald = by_id.get("journald-vacuum-keep-1GiB")
+    if journald is None:
+        # The journald entry does not ship on this tree yet: the shipped
+        # file must still be EXACTLY the known-good ids it does ship, in
+        # the known-good order.
+        assert ids == [i for i in SHIPPED_CATALOG_IDS if i in ids]
+        return
+    # The journald entry ships: the REAL file carries EXACTLY the two
+    # known-good ids, in order.
+    assert ids == list(SHIPPED_CATALOG_IDS)
+    assert journald["type"] == "check-config"
+    assert len(journald["checks"]) == 1
+    assert journald["checks"][0] == JOURNALD_ENTRY_CHECK
+    assert "apply" not in journald
+
 
 def test_real_catalog_sha256_matches_raw_file_bytes() -> None:
     catalog = mtc.load_catalog()
@@ -149,15 +299,25 @@ def test_real_catalog_prose_documenting_the_rule_passes() -> None:
     the no-secrets rule) and still passes — prose is exempt from the
     name-shape scan by design."""
     catalog = mtc.load_catalog()
-    assert "secret" in catalog.tasks[0]["description"]
+    by_id = {t["id"]: t for t in catalog.tasks}
+    assert "secret" in by_id["agent-browser-idle-timeout-2h"]["description"]
     mtc.lint_catalog_for_secrets(catalog)  # no raise
 
 
 def test_long_kebab_task_id_is_not_a_false_positive(tmp_path: Path) -> None:
-    """A >=32 char kebab id is prose, not a credential — the id field is
-    exempt from the value-shape scan by design."""
+    """A >=32 char kebab id is prose, not a credential — an id composed
+    ONLY of the OLD charset's characters ([a-z0-9-]) keeps the original
+    value-scan exemption (the id space is NOT narrowed)."""
     doc = _base_doc()
     doc["tasks"][0]["id"] = "enable-agent-browser-idle-timeout-two-hours"
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
+
+
+def test_short_kebab_task_id_loads_clean(tmp_path: Path) -> None:
+    """A normal-length kebab id is still prose, not a credential, and
+    loads clean."""
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "agent-browser-idle-timeout-2h"
     mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
 
 
@@ -539,7 +699,7 @@ def test_catalog_dataclass_is_frozen_with_pinned_fields() -> None:
     with pytest.raises(FrozenInstanceError):
         catalog.version = 2  # type: ignore[misc]
     assert isinstance(catalog.tasks, tuple)  # plain dicts, no custom classes
-    assert isinstance(catalog.tasks[0], dict)
+    assert all(isinstance(t, dict) for t in catalog.tasks)
 
 
 # --- pid / pidfile selector pins (F1 fix round 2) ---------------------------
@@ -606,6 +766,157 @@ def test_shipped_catalog_carries_no_pid_selector() -> None:
     """The shipped catalog still loads clean and carries NO pid selector
     (a pid is volatile; the explicit selector is the operator's tool)."""
     catalog = mtc.load_catalog()
-    env_check = catalog.tasks[0]["checks"][1]
+    by_id = {t["id"]: t for t in catalog.tasks}
+    env_check = by_id["agent-browser-idle-timeout-2h"]["checks"][1]
     assert "pid" not in env_check
     assert "pidfile" not in env_check
+
+
+# --- ini check kind (fence 1) ------------------------------------------------
+
+
+def test_ini_check_kind_accepted(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {
+            "kind": "ini",
+            "path": "/etc/systemd/journald.conf",
+            "section": "Journal",
+            "key": "SystemMaxUse",
+            "expected": "1G",
+            "expected_present": True,
+        }
+    ]
+    catalog = mtc.load_catalog(_write_doc(tmp_path, doc))
+    by_id = {t["id"]: t for t in catalog.tasks}
+    assert by_id["unit-fixture-task"]["checks"][0]["kind"] == "ini"
+
+
+def test_ini_check_without_section_accepted(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "expected": "v"}
+    ]
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
+
+
+def test_ini_check_unknown_field_rejected(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "unexpected": "v"}
+    ]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0]", "unknown field")
+
+
+def test_ini_check_path_must_be_non_empty_str(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [{"kind": "ini", "path": "", "key": "k"}]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0].path")
+
+
+def test_ini_check_key_must_be_non_empty_str(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [{"kind": "ini", "path": "/tmp/x.ini", "key": ""}]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0].key")
+
+
+def test_ini_check_section_must_be_non_empty_str_when_present(
+    tmp_path: Path,
+) -> None:
+    for bad in ("", 42):
+        doc = _base_doc()
+        doc["tasks"][0]["checks"] = [
+            {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "section": bad}
+        ]
+        _expect_load_error(tmp_path, doc, "tasks[0].checks[0].section")
+
+
+def test_ini_check_expected_must_be_scalar_or_null(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "expected": {"a": "b"}}
+    ]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0].expected")
+
+
+def test_ini_check_expected_present_must_be_bool(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["checks"] = [
+        {"kind": "ini", "path": "/tmp/x.ini", "key": "k", "expected_present": "yes"}
+    ]
+    _expect_load_error(tmp_path, doc, "tasks[0].checks[0].expected_present")
+
+
+# --- relaxed task-id charset + id secret-shape guard (fence 2) --------------
+
+
+def test_task_id_allows_uppercase_after_first_char(tmp_path: Path) -> None:
+    """The exact id from the journald task uses upper-case G/B."""
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "journald-vacuum-keep-1GiB"
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
+
+
+def test_task_id_rejects_leading_uppercase(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "Journald-vacuum-keep-1GiB"
+    _expect_load_error(tmp_path, doc, "tasks[0].id")
+
+
+def test_task_id_rejects_underscore(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "unit_fixture_task"
+    _expect_load_error(tmp_path, doc, "tasks[0].id")
+
+
+def test_task_id_rejects_too_short(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "ab"
+    _expect_load_error(tmp_path, doc, "tasks[0].id")
+
+
+def test_task_id_rejects_space(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "has space"
+    _expect_load_error(tmp_path, doc, "tasks[0].id")
+
+
+def test_old_charset_task_id_is_exempt_from_the_value_scan(
+    tmp_path: Path,
+) -> None:
+    """An id composed ONLY of the OLD charset's characters ([a-z0-9-])
+    keeps the ORIGINAL value-scan exemption: by construction it cannot
+    encode base64-class material, so the id space is NOT narrowed."""
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "sk-" + "0123456789abcdef" * 3
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise
+
+
+def test_uppercase_task_id_provider_key_shaped_rejected(
+    tmp_path: Path,
+) -> None:
+    """The relaxation admits upper-case letters, so an id that carries
+    one IS value-scanned in full: a provider-key-shaped id is refused and
+    the value is never echoed back."""
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "sk-" + "AbCdEfGhIjKlMnOpQrStUvWx"
+    message = _expect_load_error(
+        tmp_path, doc, "tasks[0].id", "provider api key"
+    )
+    assert "AbCdEfGhIjKlMnOpQrStUvWx" not in message
+
+
+def test_uppercase_task_id_opaque_run_rejected(tmp_path: Path) -> None:
+    """A long id carrying upper-case material trips the opaque 32+ run
+    rule — and the value is never echoed back."""
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "journald-vacuum-keep-1GiB-checkConfig"
+    message = _expect_load_error(
+        tmp_path, doc, "tasks[0].id", "opaque 32+ char run"
+    )
+    assert "checkConfig" not in message
+
+def test_short_kebab_task_id_loads_clean(tmp_path: Path) -> None:
+    doc = _base_doc()
+    doc["tasks"][0]["id"] = "agent-browser-idle-timeout-2h"
+    mtc.load_catalog(_write_doc(tmp_path, doc))  # no raise

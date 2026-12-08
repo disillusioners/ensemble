@@ -5,9 +5,10 @@ WHY THIS MODULE EXISTS
 The one-time / config-check task ledger separates "what should be true"
 (the catalog) from "what has run" (the ledger) and "which task to pick"
 (the engine).  THIS module is the OBSERVATION layer: it reads the
-material a task points at (a JSON file key, an environment variable) and
-reports whether the declared expectation holds.  It is the only place
-that touches the filesystem or ``/proc`` for these tasks.
+material a task points at (a JSON file key, an environment variable, or
+an INI/conf key) and reports whether the declared expectation holds.  It
+is the only place that touches the filesystem or ``/proc`` for these
+tasks.
 
 A check NEVER mutates.  The only mutation this module performs is
 ``apply_change`` (the ``json_key_write`` apply kind), and even that is
@@ -53,7 +54,7 @@ class CheckResult:
 
     Attributes:
         ok: Whether the declared expectation held.
-        kind: The check kind (``json_key`` / ``env_var``).
+        kind: The check kind (``json_key`` / ``env_var`` / ``ini``).
         target: The path (for ``json_key``) or the variable name (for
             ``env_var``).
         observed: The value that was read, or ``"absent"`` /
@@ -402,6 +403,50 @@ def _parse_env_file(path: str) -> dict[str, str] | None:
     return env
 
 
+def _parse_ini(text: str) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """Parse an INI-style file into (global scope, per-section scopes).
+
+    The rules are deliberately small and systemd-shaped:
+
+    * blank lines are skipped;
+    * a line whose FIRST non-space character is ``#`` or ``;`` is a
+      COMMENT — a commented assignment is NOT an assignment;
+    * ``[Section]`` opens a section (the name is the text between the
+      brackets); assignments before the first section header belong to
+      the GLOBAL (pre-section) scope;
+    * ``key=value`` splits on the FIRST ``=``; both sides are stripped
+      and optional surrounding quotes are removed from the value;
+    * the LAST assignment of a key wins.
+
+    Returns ``(global_scope, sections)`` where ``sections`` maps a
+    section name to its own key/value map.
+    """
+    global_scope: dict[str, str] = {}
+    sections: dict[str, dict[str, str]] = {}
+    current = global_scope
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line[0] in ("#", ";"):
+            continue  # a commented assignment is NOT an assignment
+        if line.startswith("[") and line.endswith("]"):
+            name = line[1:-1].strip()
+            current = sections.setdefault(name, {})
+            continue
+        if "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if not key:
+            continue
+        current[key] = value
+    return global_scope, sections
+
+
 def run_check(check: dict, *, now_iso: str = "", daemon_pid: int | None = None) -> CheckResult:
     """Run ONE check and return its verdict.  Never mutates anything."""
     if not isinstance(check, dict):
@@ -511,6 +556,102 @@ def run_check(check: dict, *, now_iso: str = "", daemon_pid: int | None = None) 
         return CheckResult(
             ok=ok,
             kind="json_key",
+            target=target,
+            observed=observed,
+            source=target,
+            error=error,
+        )
+
+    if kind == "ini":
+        path_raw = check.get("path")
+        key = check.get("key")
+        section = check.get("section")
+        expected = check.get("expected", None)
+        target = _expand_path(path_raw) if isinstance(path_raw, str) else str(path_raw)
+        secret = _is_secret_name(key)
+        if not isinstance(key, str) or not key.strip():
+            return CheckResult(
+                ok=False,
+                kind="ini",
+                target=target,
+                observed="unreadable",
+                source=target,
+                error="key must be a str",
+            )
+        # The addressed setting: "<section>.<key>" when a section is
+        # given, the bare key otherwise.
+        section_name = section.strip() if isinstance(section, str) else ""
+
+        try:
+            with open(target, "r", encoding="utf-8") as fh:
+                text = fh.read()
+        except FileNotFoundError:
+            observed = {"present": False} if secret else "absent"
+            return CheckResult(
+                ok=False,
+                kind="ini",
+                target=target,
+                observed=observed,
+                source=target,
+                error=f"file not found: {target}",
+            )
+        except OSError as exc:
+            observed = {"present": False} if secret else "unreadable"
+            return CheckResult(
+                ok=False,
+                kind="ini",
+                target=target,
+                observed=observed,
+                source=target,
+                error=f"file unreadable: {exc}",
+            )
+
+        global_scope, sections = _parse_ini(text)
+        # A section scopes the lookup to that section only; without a
+        # section the lookup is the PRE-SECTION (global) scope.
+        scope = sections.get(section_name, {}) if section_name else global_scope
+        present = key in scope
+        value = scope.get(key)
+
+        if expected_present is False:
+            ok = not present
+            if secret:
+                observed = {"present": bool(present)}
+            else:
+                observed = "absent" if not present else value
+            error = None if ok else f"key {key!r} present but expected absent"
+            return CheckResult(
+                ok=ok,
+                kind="ini",
+                target=target,
+                observed=observed,
+                source=target,
+                error=error,
+            )
+
+        if not present:
+            observed = {"present": False} if secret else "absent"
+            return CheckResult(
+                ok=False,
+                kind="ini",
+                target=target,
+                observed=observed,
+                source=target,
+                error=f"key {key!r} absent",
+            )
+
+        if expected is None:
+            ok = True
+        else:
+            ok = str(expected).strip() == value.strip()
+        if secret:
+            observed = {"present": True}
+        else:
+            observed = value
+        error = None if ok else f"key {key!r}: expected {expected!r}, observed {value!r}"
+        return CheckResult(
+            ok=ok,
+            kind="ini",
             target=target,
             observed=observed,
             source=target,

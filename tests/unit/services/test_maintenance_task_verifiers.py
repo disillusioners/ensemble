@@ -203,3 +203,171 @@ def test_resolver_tree_root_and_rejections(monkeypatch):
     pid, mode, detail = V._resolve_daemon_pid(install_root="/home/a")
     assert (pid, mode) == (1, "scanned")
     assert "tree-root" in detail
+
+
+# --- ini checks (fence 3) ---------------------------------------------------
+
+
+def test_ini_key_present_matches_expected():
+    d = _tmpdir()
+    path = os.path.join(d, "j.conf")
+    with open(path, "w") as f:
+        f.write("[Journal]\nSystemMaxUse=1G\n")
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "SystemMaxUse", "expected": "1G"},
+        now_iso="x",
+    )
+    assert r.ok is True
+    assert r.observed == "1G"
+    assert r.kind == "ini"
+    assert r.source == path
+
+
+def test_ini_trap_commented_assignment_is_not_an_assignment():
+    d = _tmpdir()
+    path = os.path.join(d, "j.conf")
+    with open(path, "w") as f:
+        f.write("#SystemMaxUse=\n")
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "SystemMaxUse", "expected": "1G"},
+        now_iso="x",
+    )
+    assert r.ok is False
+    assert r.observed == "absent"
+
+
+def test_ini_semicolon_comment_is_skipped():
+    d = _tmpdir()
+    path = os.path.join(d, "j.conf")
+    with open(path, "w") as f:
+        f.write(";SystemMaxUse=1G\n")
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "SystemMaxUse"},
+        now_iso="x",
+    )
+    assert r.ok is False
+    assert r.observed == "absent"
+
+
+def test_ini_section_scoping():
+    d = _tmpdir()
+    path = os.path.join(d, "j.conf")
+    with open(path, "w") as f:
+        f.write("[Journal]\nSystemMaxUse=1G\n[Other]\nSystemMaxUse=2G\n")
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "SystemMaxUse", "expected": "1G"},
+        now_iso="x",
+    )
+    assert r.ok is True
+    # without a section: only the pre-section (global) scope is read
+    r2 = V.run_check(
+        {"kind": "ini", "path": path, "key": "SystemMaxUse"}, now_iso="x"
+    )
+    assert r2.ok is False
+    assert r2.observed == "absent"
+
+
+def test_ini_last_assignment_wins():
+    d = _tmpdir()
+    path = os.path.join(d, "j.conf")
+    with open(path, "w") as f:
+        f.write("[Journal]\nSystemMaxUse=1G\nSystemMaxUse=2G\n")
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "SystemMaxUse", "expected": "2G"},
+        now_iso="x",
+    )
+    assert r.ok is True
+    assert r.observed == "2G"
+
+
+def test_ini_quotes_stripped():
+    d = _tmpdir()
+    path = os.path.join(d, "j.conf")
+    with open(path, "w") as f:
+        f.write('[Journal]\nSystemMaxUse="1G"\n')
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "SystemMaxUse", "expected": "1G"},
+        now_iso="x",
+    )
+    assert r.ok is True
+    assert r.observed == "1G"
+
+
+def test_ini_splits_on_first_equals():
+    d = _tmpdir()
+    path = os.path.join(d, "j.conf")
+    with open(path, "w") as f:
+        f.write("[Journal]\nSystemMaxUse=a=b\n")
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "SystemMaxUse", "expected": "a=b"},
+        now_iso="x",
+    )
+    assert r.ok is True
+    assert r.observed == "a=b"
+
+
+def test_ini_expected_present_false():
+    d = _tmpdir()
+    path = os.path.join(d, "j.conf")
+    with open(path, "w") as f:
+        f.write("[Journal]\nSystemMaxUse=1G\n")
+    # absent key -> ok
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "Missing", "expected_present": False},
+        now_iso="x",
+    )
+    assert r.ok is True
+    assert r.observed == "absent"
+    # present key -> not ok
+    r2 = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "SystemMaxUse", "expected_present": False},
+        now_iso="x",
+    )
+    assert r2.ok is False
+
+
+def test_ini_missing_file():
+    d = _tmpdir()
+    path = os.path.join(d, "nope.conf")
+    r = V.run_check({"kind": "ini", "path": path, "key": "k", "expected": "v"}, now_iso="x")
+    assert r.ok is False
+    assert r.error is not None
+    assert "not found" in r.error
+
+
+def test_ini_secret_named_key_masked():
+    d = _tmpdir()
+    path = os.path.join(d, "s.conf")
+    with open(path, "w") as f:
+        f.write("[Section]\nPassword=hunter2\n")
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Section", "key": "Password", "expected": "hunter2"},
+        now_iso="x",
+    )
+    assert r.ok is True
+    assert r.observed == {"present": True}
+
+
+def test_ini_global_scope_only():
+    d = _tmpdir()
+    path = os.path.join(d, "g.conf")
+    with open(path, "w") as f:
+        f.write("Foo=bar\n[Journal]\nSystemMaxUse=1G\n")
+    r = V.run_check({"kind": "ini", "path": path, "key": "Foo", "expected": "bar"}, now_iso="x")
+    assert r.ok is True
+    r2 = V.run_check({"kind": "ini", "path": path, "key": "Foo", "section": "Journal"}, now_iso="x")
+    assert r2.ok is False
+    assert r2.observed == "absent"
+
+
+def test_ini_expected_as_stripped_string():
+    d = _tmpdir()
+    path = os.path.join(d, "j.conf")
+    with open(path, "w") as f:
+        f.write("[Journal]\nSystemMaxUse= 1G \n")
+    r = V.run_check(
+        {"kind": "ini", "path": path, "section": "Journal", "key": "SystemMaxUse", "expected": "1G"},
+        now_iso="x",
+    )
+    assert r.ok is True
+    assert r.observed == "1G"
