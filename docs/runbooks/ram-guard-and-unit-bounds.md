@@ -19,6 +19,28 @@ routed follow-ups, the T4 hand-off note, the persistence facts, and the negative
 
 ---
 
+> ## ⚠️ READ THIS FIRST — the 2026-12-08 tool-level rewrite
+>
+> **This memo's sections (a)–(j), Appendix C and the algebra in (d) describe the guard AS IT WAS
+> BEFORE 2026-12-08.** The tool-level lane
+> (`.agents/shared/planning/ram-guard-tool-level/`, branch `fix/ram-guard-tool-level`) replaced the
+> *per-execution-only, `MemTotal`-derived* guard with three things: an **available-memory** ceiling
+> with an absolute cap, a **fleet-wide reservation budget**, and **kernel-enforced containment** in a
+> transient systemd unit.
+>
+> * **Where this memo and Appendix K disagree, Appendix K wins.**
+> * The incident history in (b)/(c), the honesty set in Appendix A, the truth statement in Appendix B
+>   and the persistence/durability discussion in Appendix G remain **valid history**; read them as
+>   the record of *why* this exists, not as the current contract.
+> * The **deployment handover** — the ONE privilege, the verify commands, the grant-if-missing rule,
+>   the revert, and the measured probe receipts — lives in
+>   `.agents/shared/planning/ram-guard-tool-level/handover-deployment.md`. It is **not duplicated**
+>   here; §K.5 and §K.12 point at it.
+>
+> Sections marked `SUPERSEDED` below keep their bodies for the record only.
+
+---
+
 ## (a) Measured state — no memory cap exists today
 
 `MemoryMax=infinity` · `MemoryHigh=infinity` · `MemorySwapMax=infinity` · `MemoryAccounting=yes`
@@ -76,7 +98,12 @@ orphan-across-restarts class · the kernel global OOM is last.
 > unit's cgroup**. So E8 stands as the arch's finding *for the incident windows*, **not**
 > re-verified today; what today shows is the same class — unit memory no per-command guard owns.
 
-## (d) The interaction table — re-published with the measured R
+## (d) SUPERSEDED — the interaction table — re-published with the measured R
+
+> **SUPERSEDED 2026-12-08 — see §K.1 and §K.2.** Every term below derives from `MemTotal`
+> (`C = 0.7·T`, the `floor` sum, `X ≤ T − 2.79`). The shipped guard derives the ceiling from
+> **`MemAvailable` at spawn**, never from `MemTotal`, and the single `X` bound is replaced by the
+> fleet/lane reservation ledger. The body is retained as the record of the pre-fix reasoning.
 
 `F_max = C + A + Ω` (`A` 0.15625 GiB) · `floor = D_max 3.5 + F_max + O 1.0 + M_c 0.5` ·
 `X ≤ T − 2.79` · `Ω_typ/worst/contended(2) = R·0.45 / 0.70 / 1.21 s`. Here `T = 11.67 GiB` ⇒
@@ -166,7 +193,11 @@ containment layer, and above ~0.5 GiB/s it — not the guard — is the layer th
 > **superseded**: `8G` is below the frame floor (rejected as primary above) and the recommended
 > pair is `7G` / `8700M`.
 
-## (i) The default is dynamic — the fixed 8 GB figure is superseded
+## (i) SUPERSEDED — the default is dynamic — the fixed 8 GB figure is superseded
+
+> **SUPERSEDED 2026-12-08 — see §K.1.** The *intent* (a dynamic default) survives; the *formula*
+> does not. The dynamic default is now `clamp(0.50 × MemAvailable, 256 MiB, 4 GiB)` — a fraction of
+> AVAILABLE memory, hard-capped at 4 GiB. `0.7 × MemTotal` is the defect this rewrite removes.
 
 USER RULING #2 supersedes the commissioned fixed ceiling: with `RAM_GUARD_CEILING_MIB` **unset** the
 per-command ceiling is **70 % of the detected effective total RAM** (the daemon's cgroup limit when
@@ -291,7 +322,13 @@ commission report), never as an assertion.
 
 ## Appendix C — Operator documentation
 
-### C.1 The knobs — four `RAM_GUARD_*` fields plus the bare master switch
+### C.1 The knobs — the pre-2026-12-08 set (EXTENDED, see §K.1/K.2/K.9)
+
+> **EXTENDED 2026-12-08.** The knobs below are the original set and remain valid; the tool-level fix
+> added the ceiling / fleet / lane / containment / swap / snapshot knobs. The **complete and current**
+> table (with defaults and meanings) is the handover's §1
+> (`.agents/shared/planning/ram-guard-tool-level/handover-deployment.md`) and the source of truth is
+> `daemon/config.py:1400-1560`. The bare master switch is still `ENSEMBLE_RAM_GUARD`.
 
 | Knob | Default | Bounds | Notes |
 |---|---|---|---|
@@ -327,7 +364,13 @@ one INFO line at lifespan start — grep it as proof of intent:
 
 The bash and proc lanes then behave byte-identically to pre-feature output.
 
-### C.2b Supported platforms — Linux only
+### C.2b Supported platforms — Linux is the only IMPLEMENTED enforcer (the SEAM is general)
+
+> **UPDATED 2026-12-08 — see §K.7.** Linux is still the only platform with an enforcer
+> *implemented*. The difference: the platform is now a **seam**, and a platform with no enforcer is
+> **REFUSED by name** (`containment-unavailable: no memory enforcer for Darwin (macos-rlimit not
+> implemented)`) instead of the guard being silently inert. The pre-fix "inert on non-Linux"
+> behaviour is now reachable only by explicitly setting `RAM_GUARD_CONTAINMENT=tracked`.
 
 The RAM guard is **Linux-only**. On any non-Linux platform (`sys.platform` not starting with
 `linux`) the guard is completely inert: `_boot_ram_guard` does **not** construct a `RamGuard`,
@@ -350,11 +393,22 @@ an out-of-range `RAM_GUARD_CEILING_MIB` (env **or** yaml) **does not abort the b
 later with that bad value still aborts at *that* boot — a misconfigured guard cannot be silently
 enabled.
 
-### C.3 Counters — the exact ordered set, 16 keys, **no `p6`, no `p8`**
+### C.3 Counters — the exact ordered set, **19 keys**, **no `p6`, no `p8`**
+
+> **STALE as written (16) — 3 keys were APPENDED on 2026-12-08** and the original 16 keys and their
+> order are unchanged: `ram_kill_failures`, `ram_budget_refusals`, `ram_containment_fallbacks`.
+> The pin is `tests/unit/services/test_ram_guard_guard.py::test_counter_set_is_the_exact_ordered_set`
+> (`daemon/services/ram_guard/guard.py:145-167`). The mutation leg that proves it is `M12`.
 
 ```
 ram_kills, ram_breaches_detected, ram_kill_refusals_p0, ram_kill_refusals_p1, ram_kill_refusals_p2, ram_kill_refusals_p3, ram_kill_refusals_p4, ram_kill_refusals_p5, ram_kill_refusals_p7, ram_overcounted, ram_rearms, ram_confirm_failures, ram_events_emitted, ram_events_dropped, ownership_unverified, tree_incomplete
+# ── APPENDED 2026-12-08 (order preserved above) ──────────────────────────
+ram_kill_failures, ram_budget_refusals, ram_containment_fallbacks
 ```
+
+`ram_kill_failures` a kill that could not be delivered · `ram_budget_refusals` an admission refused
+by the fleet/lane ledger · `ram_containment_fallbacks` an execution that fell back from the cgroup
+enforcer to the sampling lane (`containment=tracked`).
 
 There is **no `ram_kill_refusals_p8`**: the refusal ladder is `p0…p7`, and the pre-kill
 predicates map onto the buckets as `p0` = not-registered / guard-disabled (platform-unsupported is
@@ -376,7 +430,7 @@ kills where enumeration could not reach every member.
 ### C.4 Endpoint contract — `GET /api/resources/ram-guard`
 
 Additive, read-only. Response = the **eleven-field heartbeat** (verbatim, ordered — arch `§15`
-B23) followed by the 17 counters above:
+B23) followed by the 19 counters above:
 
 ```
 enabled, thread_alive, last_tick_at, missed_samples, ticks, registry_depth, lane_alive, lane_pending, last_lane_progress_at, resolved_ceiling_bytes, ceiling_source
@@ -753,3 +807,370 @@ An external watchdog (outside the daemon) MAY:
 The daemon stays the only writer of live state; the published file is a
 durable projection of it, refreshed on every ledger mutation and on a
 bounded interval (`RAM_GUARD_BUDGET_PUBLISH_INTERVAL_MS`, default 5000).
+
+---
+
+## Appendix K — The tool-level containment contract (2026-12-08)
+
+> **THIS APPENDIX SUPERSEDES (d), (i) and C.3 where they disagree.** It is the operator contract for
+> what shipped. Code anchors are cited so a reader can verify rather than trust.
+>
+> **Status of the code:** the portable core + platform seam `70600d6ac` · the corrected budget +
+> durable publisher `7d9a3d3f8` · the test doubles + real-scope pack `19c362df4` · the handover doc
+> `a3efd6883` · the mutation re-cut `8c5f7ac3f`. **The shared durable-channel seam does NOT exist
+> yet** (§K.8) — that is the turn-budget lane's module.
+
+### K.0 The three sentences
+
+1. **The ceiling comes from AVAILABLE memory at spawn, never from total RAM**, and it is absolutely
+   capped at 4 GiB.
+2. **The fleet has a budget** — one execution can be legal while the *sum* of concurrent executions
+   kills the host, so admission is serialized and exhaustion is a **refusal, not a queue**.
+3. **Each execution runs inside its own transient systemd unit** whose `MemoryMax` is its
+   reservation, so the kernel — not a sampling thread — does the killing, and the blast radius is
+   that one unit.
+
+The failure that closed all three: on 2026-12-07 a host-global OOM took down the daemon and a
+neighbouring service. Root causes, in order: (1) a per-execution ceiling frozen at boot at
+`0.7 × MemTotal` = 8,773,462,835 B (8.17 GiB of an 11.67 GiB host); (2) **no bound on the SUM**
+across concurrent executions; (3) a take-down that was `PGSID`-scoped while measurement was
+tree-scoped — `timeout(1)` calls `setpgid`, so a `timeout 1200 pytest -n auto` sweep moved the whole
+fleet out of the tracked pgid, `killpg` reached only the shell, and `members_killable: 0` still
+published `KILLED` while the orphaned ~7 GiB counted toward nothing.
+
+### K.1 The per-execution ceiling — `MemAvailable` AT SPAWN, clamped
+
+```
+A = MemoryInfo.available_bytes()          # /proc/meminfo "MemAvailable" on Linux
+per_exec_ceiling = clamp( 0.50 × A , 256 MiB , 4 GiB )
+```
+
+`daemon/services/ram_guard/ceiling.py:95-160` (`derive_ceiling_bytes`, `resolve_execution_ceiling`).
+
+* **`MemTotal` is NEVER an input.** That was the defect: `0.7 × MemTotal` handed ONE execution 70 %
+  of the machine, and it was frozen at boot, so it never followed the host down.
+* **Three sources, never a silent fallback:**
+
+  | `ceiling_source` | When | Value |
+  |---|---|---|
+  | `explicit` | the operator set `RAM_GUARD_CEILING_MIB` (or bytes) | exactly what was asked |
+  | `floor-fallback` | the platform **cannot** answer | **256 MiB** + ONE ERROR line — a REDUCED ceiling, never unlimited, never the legacy `0.7 × MemTotal` |
+  | `mem-available` | normal | `clamp(0.50·A, 256 MiB, 4 GiB)` |
+
+* **Why 4 GiB is the right absolute cap on THIS host.** The measured worst case for a real command
+  shape is the `-n 4` xdist sweep: 4 × ~768 MiB workers + controller ≈ **3.1–3.2 GiB**. A 4 GiB cap
+  covers it with headroom and is **≈34 % of this host** (4.00 / 11.67 GiB) — against **70 %** before.
+  A **16-worker fleet (10–12 GiB) is blocked**: no single execution can be granted it (4 GiB cap) and
+  no fleet can be granted it (6 GiB cap, §K.2).
+* **The 256 MiB floor is an ADMISSION floor, not a grant** (§K.2).
+* **Worked values** (`RAM_GUARD_CEILING_FRACTION=0.50`):
+
+  | `A` (MemAvailable) | `0.50 × A` | ceiling |
+  |---|---|---|
+  | 512 MiB | 256 MiB | 256 MiB (the floor binds) |
+  | 4 GiB | 2 GiB | 2 GiB |
+  | 8 GiB | 4 GiB | 4 GiB (the hard cap binds) |
+  | 20 GiB | 10 GiB | 4 GiB (**the cap binds — this is the fix**) |
+
+### K.2 The fleet and lane budget — the corrected algebra
+
+```
+A = MemAvailable at spawn                    (the host's REAL headroom)
+D = the daemon's own ANONYMOUS footprint     (cgroup memory.stat "anon", or the /proc RssAnon sum)
+R = the safety reserve                        (RAM_GUARD_FLEET_RESERVE_BYTES, default 512 MiB)
+
+fleet_budget = max(0, min( 0.60 × A , A − D − R , 6 GiB ))
+lane_budget  = 0.75 × fleet_budget
+
+admission (SERIALIZED):
+    ceiling_i = min(per_exec_ceiling, lane_remaining, fleet_remaining)
+    if ceiling_i < 256 MiB:  REFUSE  (reason="budget-exhausted")
+```
+
+`daemon/services/ram_guard/budget.py:15-47`, `:70-95`.
+
+* **`D` is ANONYMOUS-only — never `memory.current` / `MemoryCurrent`.** Those include reclaimable
+  page cache; a budget that grows as the daemon's cache grows is not a budget
+  (`daemon/services/ram_guard/platform/footprint.py`).
+* **The "+ Σ live usage" term is GONE.** The earlier formula added the fleet's own consumption back
+  to the base, i.e. it treated it as *spendable* headroom. Counter-example: at `A = 2 GiB` with a
+  2.8 GiB baseline it computed **~2.9 GiB — more memory than the host has free**. The static
+  reservation ledger already accounts for the fleet's consumption (a reservation is held until the
+  execution is confirmed gone), so adding usage back would **double-spend** it.
+* **Worked examples** (`R = 512 MiB`; `D` illustrative at 2.8 GiB — **measure it on your host**, from
+  `anon`, never from `MemoryCurrent`):
+
+  | `A` | `A − D − R` | `0.60 × A` | 6 GiB cap | `fleet_budget` | what it means |
+  |---|---|---|---|---|---|
+  | **2 GiB** | **−1.3 GiB** | 1.2 GiB | 6 GiB | **0** | **EVERY spawn REFUSED** (`budget-exhausted`) — the **HEADROOM term binds, not the cap**; a "6 GiB ceiling" at 2 GiB available is fiction |
+  | **4 GiB** | 0.7 GiB | 2.4 GiB | 6 GiB | **0.7 GiB** | exactly ONE concurrent execution (`per_exec = min(clamp(2 GiB), 0.7) = 0.7 GiB`, above the floor); a second → remaining 0 → refused |
+  | **10 GiB** | 6.7 GiB | 6.0 GiB | 6.0 GiB | **6.0 GiB** | the **hard cap binds**; `per_exec = min(clamp(5 GiB → 4 GiB), 6.0) = 4 GiB` → exec A 4 GiB, exec B 2.0 GiB, exec C refused (0 < floor) |
+
+* **The two proofs, stated once so they can be checked:**
+  * **`fleet_budget ≤ A − D − R` always.** `min` over a set is ≤ each member, and the member
+    `A − D − R` is exactly the headroom bound. `max(0, ·)` only *lowers* it. So the fleet can never
+    be granted more than the host's headroom after the daemon and the reserve.
+  * **`fleet_budget ≤ 6 GiB` always.** The hard cap is the third member of the `min`.
+  * **`fleet_budget ≥ 0` always.** `max(0, ·)`.
+* **SATURATION is a feature.** As the fleet consumes memory, `A` falls ⇒ `fleet_budget` falls ⇒
+  `Σ reserved` can exceed it ⇒ `fleet_remaining < 0` ⇒ **new spawns are refused while the existing
+  executions continue** (each is kernel-capped by its own `MemoryMax`). A budget that shrinks as the
+  fleet grows is intended, not a defect.
+* **The lane split** (`lane_budget = 0.75 × fleet_budget`) is the per-INSTANCE bound: one instance
+  cannot consume the whole fleet. An instance's second concurrent execution competes with its own
+  lane remainder *and* the fleet remainder.
+
+### K.3 The containment shape — the transient service
+
+Each guarded execution (`bash.exec`, `proc.exec`) runs in **its own transient systemd unit**:
+
+```
+ensemble-exec-<tracking_id>.service          # unit name ↔ record map; non-[A-Za-z0-9_.:-] → "-"
+```
+
+```
+systemd-run --unit=ensemble-exec-<id>.service --wait --pipe --quiet \
+    --uid=<euid> --gid=<egid> \
+    --property=MemoryMax=<reservation> \
+    --property=MemorySwapMax=0 \
+    --property=OOMPolicy=stop \
+    --property=KillMode=control-group \
+    [--property=InaccessiblePaths=-/run/dbus]     # only when RAM_GUARD_EXEC_DENY_UNIT_SPAWN=1
+    --working-directory=<cwd> \
+    --setenv=<allow-listed name>=<value> ...      # PATH, HOME, LANG, TMPDIR + the guard's stamps ONLY
+    -- <payload argv>
+```
+
+`daemon/services/ram_guard/platform/linux_cgroup.py:448-506` (`build_unit_name`,
+`build_service_argv`), `:667-700` (the boot sweep).
+
+* **`MemoryMax` = the execution's RESERVATION**, which is also its granted ceiling. The kernel
+  enforces it; there is no sampling thread between the breach and the takedown.
+* **`MemorySwapMax=0` is MANDATORY, not cosmetic.** With this host's 8 GiB swap a 200 MiB hog was
+  **absorbed into swap** (`peak 146.5M`, `oom_kill=0`, `Result=success`) — **no OOM, no reaction**.
+  Without it the breach hides in swap and the guard sees nothing. The knob is
+  `RAM_GUARD_EXEC_SWAP_MAX_BYTES`, default `0`.
+* **`OOMPolicy=stop` is scoped to the service** — it is set on the transient unit, never on
+  `ensemble-main.service`.
+* **`--uid`/`--gid` pinning is MANDATORY:** on the system bus the payload defaults to **ROOT**
+  unless pinned. The shipped path pins `--uid=<euid> --gid=<egid>`.
+* **No `--collect` on the spawn path** — the unit's `Result` must be read *before* it is
+  garbage-collected. After the read: `stop` + `reset-failed`, so no unit rows leak.
+* **The cgroup is a SIBLING of the daemon unit's** (both under `/system.slice/`), which is the whole
+  safety argument (§K.4).
+* **Boot sweep:** the daemon stops and cleans any leftover `ensemble-exec-*.service` from a previous
+  life (their consumer is gone). **A failed sweep is an ERROR, never silent.**
+* **Reading the outcome:** `systemctl show <unit> -p Result` ⇒ **`Result=oom-kill` is the
+  discriminator**; the unit's `memory.events` `oom_kill` counter is the corroborator; `memory.peak`
+  supplies `observed_peak_bytes` for free (no sampling needed). The envelope maps it to
+  `reason="cgroup-oom-kill"`.
+* **The known escape hatch, named:** a guarded command that itself runs `systemd-run --scope` moves
+  out of the capped cgroup into a **sibling scope** and escapes the cap. The optional fence
+  `RAM_GUARD_EXEC_DENY_UNIT_SPAWN=1` denies the child unit `/run/dbus` so it cannot mint its own
+  scope — **leave it OFF unless needed**, because it also blinds legitimate `systemctl` reads inside
+  guarded executions.
+
+#### K.3.b Why the sampling lane cannot be the primary (the measured burst)
+
+The sampling lane (`linux-tracked`) is the **always-on second line**, not the primary, because it
+loses the race:
+
+* the measured allocation burst is **`R = 1187.7 MiB/s`** (median of four bounded runs, harness
+  `scripts/ram_guard_measurements.py`);
+* the measured detect→SIGKILL latency is **1.51 s**;
+* ⇒ an overshoot of **0.52–1.40 GiB** between "the guard decided" and "the process is dead".
+
+**A guard that can be overrun by 1.4 GiB does not prevent a host-global OOM; a cgroup `memory.max`
+cannot be overrun at all.** Hence containment is primary, sampling is second.
+
+#### K.3.c The wrapper finding — where the escape really comes from
+
+Both tool lanes spawn with `start_new_session=True` (`daemon/tools/bash.py:1477`,
+`daemon/tools/proc_tools.py:1762`), so `PGID == PID`. Neither tool uses `setsid(1)` or
+`preexec_fn`, and **the tool timeout is in-process** (`asyncio.wait_for` around `proc.wait()`).
+So the tools themselves do not move the fleet out of the tracked group.
+
+**The escape comes from the HOUSE convention:** **517 pack files** wrap their command in
+`timeout N` (measured 2026-12-08 across `tests/packs/` + `test/packs/`; the brief said 515 — the
+drift is pack churn, the fact stands). **`timeout(1)` calls `setpgid`**, so a
+`timeout 1200 pytest -n auto` sweep leaves the tracked pgid and `killpg` reaches only the shell.
+That is exactly the 2026-12-07 shape (`members_killable: 0` publishing `KILLED`).
+
+### K.4 Why a delegated subtree was RULED OUT — by measurement
+
+The alternative was `Delegate=memory` + `OOMPolicy=stop` on the **daemon's own unit**, with a child
+cgroup per execution. It was measured and rejected:
+
+* the **child** `memory.events`: `max=35 oom=1 oom_kill=1` (and its `.local` the same);
+* the **unit's HIERARCHICAL** `memory.events`: **`max=35 oom=1 oom_kill=1`** — **the child's event
+  ROLLED UP**, while the unit's own `memory.events.local` stayed **`0/0/0`** (its own cgroup had no
+  OOM; its own 192 MiB limit was never approached);
+* systemd logged **`A process of this unit has been killed by the OOM killer.`** → `Failed with
+  result 'oom-kill'`, and the payload received **SIGTERM 125 ms after the trigger while still alive**
+  (`Result=oom-kill`, `code=exited/status=143`);
+* a **control leg** (an OOM in the unit's OWN cgroup) produced the **identical** reaction, proving
+  the harness could observe it at all.
+
+⇒ **In that shape, ANY guarded execution's takedown takes the WHOLE daemon unit down.** A guard whose
+failure mode is "the daemon dies" is **worse than the OOM it prevents** — it reproduces the exact
+2026-12-07 blast radius. Two further nails: the delegate shape requires the daemon to move
+**itself** out of its own unit cgroup before a child's `memory.max` is enforceable (`EBUSY`, the
+no-internal-process rule), and `cgroup.subgroup_control` **does not exist on kernel 6.8** (the
+`+memory` enable needs the unit cgroup drained first).
+
+**The shipped shape is provably safe instead:** the transient unit's cgroup is a **SIBLING** of the
+daemon unit's, so the daemon unit never takes the hit. Reference probe: a `CONSTRAINT_MEMCG` event
+inside `/system.slice/probe-ramguard8-3597477.service` with `Finished with result: oom-kill`,
+`Memory peak: 128.0M`, and **no residue** afterwards.
+
+### K.5 The privilege surface — named
+
+**One right. No ambient capability. No root. No helper service. No unit-file change. No `Delegate=`.**
+
+| What | Value |
+|---|---|
+| D-Bus method | `org.freedesktop.systemd1.Manager.StartTransientUnit` |
+| polkit action | `org.freedesktop.systemd1.manage-units` |
+| Granted to uid 1000 by | the **shipped** rule `/usr/share/polkit-1/rules.d/49-ubuntu-admin.rules` → `polkit.addAdminRule(... ["unix-group:sudo","unix-group:admin"])` |
+| uid 1000's membership | in **`sudo`** (`sudo:x:27:nea`) ⇒ the `unix-group:sudo` arm applies |
+| Write it as | **`unix-group:sudo`** — and **NEVER "sudo/adm"**: the `admin` group has **NO members** on this host, and `adm` (which `nea` *is* in) is **NOT named by the shipped rule** |
+| The caveat | `/etc/polkit-1/rules.d` is `root:polkitd 0750` → **unreadable by uid 1000** (observed `Permission denied`). **A further LOCAL grant cannot be excluded, and cannot be enumerated.** The rule set that actually decided a probe is therefore only *partly* visible. |
+| The smallest gap-filler | a **polkit/account grant**, narrower than `Delegate=memory` — which is a **unit change** *and* was ruled out by measurement (§K.4) |
+
+`pkcheck --action-id org.freedesktop.systemd1.manage-units --process $$ ; echo "exit=$?"` → expect
+`exit=0`, **no prompt**. The verify commands, the exact grant-if-missing rule, and the revert are in
+the handover doc §3–§5 — **this appendix does not duplicate them** (§K.12).
+
+### K.6 The modes — `require` (default), `auto`, `tracked`
+
+| Mode | When the cgroup enforcer can be armed | When it CANNOT | Envelope `containment` |
+|---|---|---|---|
+| **`require`** (default) | the transient service; the kernel enforces | **REFUSE.** Nothing runs unguarded. `reason="containment-unavailable"`, `containment="unavailable"`, `capability=<classification> (platform=<platform>)`, **the command is never started** | `service` / `unavailable` |
+| **`auto`** | the transient service | a **STATED** fallback to the sampling lane, with an **ERROR** event and a `ram_containment_fallbacks` bump | `service` / `tracked` |
+| **`tracked`** | the sampling lane **always** (weaker; operator opt-in) | — | `tracked` |
+
+* **An unknown mode value ABORTS BOOT** — never a silent downgrade (`daemon/config.py:1381-1398`).
+* `require` is the default **because fail-closed is the safe default**: an unguarded execution on a
+  host that has already shown the failure mode is the thing this lane removes.
+* A platform with **no enforcer** is REFUSED **naming the platform and the missing enforcer**, e.g.
+  `containment-unavailable: no memory enforcer for Darwin (macos-rlimit not implemented)`.
+
+### K.7 The three roles, and the other platforms
+
+| Role | What it is | Where it lives |
+|---|---|---|
+| **ACCOUNTING** (portable) | the ceiling, the fleet/lane reservation ledger, the admission, the takedown DECISION, the envelope, the reason vocabulary | `daemon/services/ram_guard/{ceiling,budget,verdict,reasons,errors,spawn}.py` |
+| **ENFORCEMENT** (platform) | the takedown itself | `daemon/services/ram_guard/platform/` |
+| **OBSERVATION / SUPERVISION** (deployment) | the durable read-side an EXTERNAL watchdog reads **while the daemon is down** | `daemon/services/ram_guard/{snapshot,publisher}.py` + a watchdog OUTSIDE the daemon |
+
+| Platform | Enforcer | Status | Mechanism |
+|---|---|---|---|
+| Linux | `linux-cgroup` | **IMPLEMENTED** (primary) | the transient service + `MemoryMax` |
+| Linux | `linux-tracked` | **IMPLEMENTED** (fallback + always-on second line) | hardened pgid ∪ sid ∪ env-stamp ∪ ppid-closure tracking |
+| macOS | `macos-rlimit` | **NAMED, NOT IMPLEMENTED** | `setrlimit(RLIMIT_AS)` — enforced by the **parent**, **no privilege** |
+| Windows | `windows-jobobject` | **NAMED, NOT IMPLEMENTED** | a Job Object (`JOB_OBJECT_LIMIT_JOB_MEMORY`) owned by the **creating process**, **no elevation** |
+
+**PRINCIPLE: "enforce WITHOUT privilege" travels; "cgroup" is only its Linux implementation.** That
+is why the accounting is portable and the takedown is behind one `MemoryEnforcer` / `MemoryInfo` seam —
+an implementation is slotted under the seam, never a parallel interface.
+
+### K.8 The durable channel — the CONTRACT (and the two-`state.json` trap)
+
+> **The shared seam module DOES NOT EXIST YET** — it is the turn-budget lane's module. This section
+> documents the **CONTRACT**; the **file names are the seam's to define**. Until it lands, this lane's
+> publisher writes `ram_guard_budget.json` in the channel's directory (§K.9).
+
+**One directory on the INSTALL TREE.** Two files, deliberately decoupled:
+
+| File | Contract |
+|---|---|
+| **`state.json`** | the **SNAPSHOT**. Atomic: temp file in the same directory → `fsync` → `os.replace` → `fsync` the directory. A reader sees the complete previous snapshot **or** the complete new one — a half-written snapshot read by a watchdog is **worse than a missing one**. |
+| **`events.jsonl`** | **append-only**, `fsync`ed, **BOUNDED to one rotation generation** (rotation is **seam-owned**; this lane NEVER truncates or rotates it). A `kind` field distinguishes record kinds — a containment takedown, a trip, a loop termination. |
+
+* **Metadata only** — no payloads, no command text, no secrets.
+* **A reader of one needs NOTHING from the other.** The snapshot never depends on the log; the log
+  never depends on the snapshot. Reader-contract separation is the point.
+* It must survive **BOTH the daemon's death AND release eviction**, because the observer reads it
+  **precisely when the daemon is down** — when the daemon's own memory and in-memory ledger are
+  unreadable.
+* **The observer ANNOUNCES and never restarts.** It is decision support for an operator, not a
+  control surface. The daemon is the only writer of live state.
+
+#### ⚠️ TRAP 1 — TWO `state.json` FILES IN THE INSTALL TREE
+
+| Path | What it is | Readers |
+|---|---|---|
+| `<install_root>/.agents/shared/state/state.json` | **the RAM-guard channel's snapshot** (after the move) | the observer / watchdog |
+| `<install_root>/releases/state.json` | **the LOAD-BEARING upgrade/promote journal state** | `daemon/services/promote_txn_hold.py:37,141,172` · `daemon/services/attestation_gate.py:187` · `daemon/services/metrics_query/wiring/sources.py:113` · `daemon/mcp/init_guard.py:79,529` |
+
+⇒ **The seam's path must disambiguate BY PATH, never by filename. The two must NEVER alias.** A
+filename-keyed lookup in the install tree is a live-corruption hazard: the promote journal is what
+makes a promote resumable, and a RAM-guard snapshot overwriting it would be an outage dressed as an
+instrument.
+
+⇒ **This must be ASSERTED in a test when the channel move (item 4e) lands** — a test that resolves
+both paths and asserts they are distinct, and that the publisher never resolves to the
+`releases/state.json` path. *(Not yet written: the move is pending on the seam.)*
+
+### K.9 The publisher — path rules, the volatile refusal, and the counter
+
+* **Default path:** `<install_root>/.agents/shared/state/ram_guard_budget.json`, where
+  `<install_root>` is the directory that **CONTAINS `releases/`** — resolved by **definition**: walk
+  up from the running module's file (then the working directory) and stop at the first ancestor
+  containing a `releases/` child. Fallbacks: the configured data dir, then *no durable location at
+  all* ⇒ the publisher stays unpublished and says so.
+  `daemon/services/ram_guard/publisher.py:57,145-177`.
+* **The durable rule:** NEVER the current release directory, NEVER under `/tmp`. Two precedents: the
+  tool-usage digest was written into `releases/<v>/…` and **silently deleted by retention**
+  (`wi-1ca84e44`) — *a snapshot that dies with the next release is not a snapshot*; and house rule
+  **D10** — *an instrument in `/tmp` is an instrument that dies with the evidence*.
+* **A volatile path is REFUSED** (under `releases/`, under `/tmp`/`gettempdir()`, or under any
+  tmpfs mount): the publisher logs an **ERROR naming the resolved path**, increments
+  **`snapshot_publish_failures`**, reports `snapshot_volatile_reason`, and reports itself
+  unpublished (`snapshot_published: false`). **The enforcement path — admission, ceiling,
+  containment, takedown — is UNAFFECTED.** The observer's read-side degrades and says so.
+* **The write is atomic** (§K.8) and **the file is NEVER deleted** on exit.
+* **Refresh:** on every ledger mutation and on a bounded interval
+  (`RAM_GUARD_BUDGET_PUBLISH_INTERVAL_MS`, default 5000).
+
+### K.10 Measured overhead
+
+| Dimension | Finding |
+|---|---|
+| **per-call** | **≈43 ms** per transient-unit creation (measured: 5 × `systemd-run --scope --quiet true` = 215 ms total vs 2 ms for 5 × plain `true`). The transient-SERVICE path adds the `--wait` client handshake — same order. |
+| **relative** | **~0.005 %** of a 600–1200 s command budget — but it is **~43 ms more per call** than today's zero-cost `start_new_session=True`. |
+| **probe runtimes** | a 400 MiB allocation against a 64 MiB cap: `Result=oom-kill`, `Memory peak: 64.0M`, **197 ms**, host survived, no residue. |
+
+### K.11 Verifying a deployment
+
+The boot line is the at-a-glance posture (`daemon/api.py:5724-5740`):
+
+```
+[RamGuard] started (containment=service reason=capability=available per_exec_ceiling=... bytes source=...
+                   fleet=... bytes poll_ms=... grace_ms=... confirm_ms=... fail_closed=false snapshot_published=true)
+```
+
+| Field | Read it as |
+|---|---|
+| `containment=service` | the kernel-enforcing lane is **armed** |
+| `containment=unavailable` + `fail_closed=true` | **the guard is REFUSING everything** because no enforcer could be armed — the host lacks the capability (§K.5) |
+| `source=mem-available` | normal; `floor-fallback` means the platform could not answer and the ceiling was REDUCED to 256 MiB |
+| `snapshot_published=false` | the watchdog has **NO read-side** while the guard still enforces — fix the path / writability (§K.9) |
+| `fleet=<bytes>` | the fleet budget at boot |
+
+### K.12 What this lane did NOT change — and where the handover lives
+
+* **`ensemble-main.service` is NOT modified** — no `MemoryHigh` / `MemoryMax` / `OOMPolicy` /
+  `Delegate=` change. The unit's memory policy is a separate, Emperor-level decision. The shipped
+  code reads the daemon unit's own cgroup only to **MEASURE** its anonymous footprint
+  (`platform/footprint.py`); it never writes unit properties.
+* **The deployment handover is the file to read before deploying** — it owns the ONE privilege, the
+  verify commands, the grant-if-missing rule, the revert, and the measured probe receipts:
+  `.agents/shared/planning/ram-guard-tool-level/handover-deployment.md`
+  (committed `a3efd6883`). This appendix states the CONTRACT; the handover states the PROCEDURE.
+  *(Its §7.1 carries a warning that `budget.py:79-87` still describes the superseded
+  "MemAvailable + Σ live consumption" base — that paragraph was CORRECTED in `a3efd6883`; the
+  handover was committed verbatim and the warning is now historical.)*
+* **No version / release is cut by this lane.** The channel move (4e) and the takedown ordering (4d)
+  are still owed; until the release that carries them is promoted, a nest built from this tree has
+  **no durable lane-death surface** — the trip signal rides only the in-process bus.
