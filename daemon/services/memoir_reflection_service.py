@@ -39,24 +39,31 @@ THE BUDGETS (§3.2) are a CONTRACT, not a suggestion: partial-commit
 everywhere, abort nowhere, defer on time. Every bound has exactly one
 enforcement point and a named breach behaviour:
 
-======================  =====  ==========================================
+======================  =====  ========================================================
 Bound                   Value  Breach behaviour
-======================  =====  ==========================================
+======================  =====  ========================================================
 syntheses / pass        5      stop accepting, keep what is committed
 chars / synthesis        1000   REJECT the row (``claim_too_long``)
 LLM calls / pass        4      stop the pass, keep what is committed
 tick budget             180.0s defer the remainder to the next pass
-per-call timeout        180.0s the call fails, the pass continues
+per-call timeout        180.0s one attempt; the TRUE worst case per call is ~362 s
+                              (the cap fires BETWEEN attempts — see below)
 scan window             2 days the nightly catch-up ignores it (C2)
 nightly cap             30     the remainder is deferred
-======================  =====  ==========================================
+======================  =====  ========================================================
 
 THE TICK BUDGET IS A PRE-DISPATCH CHECK, NOT A MID-CALL ABORT: it is
 checked BETWEEN chunks, so it bounds how much of the pass is left to
 dispatch — it never interrupts an LLM call that is already in flight.
-The PER-CALL TIMEOUT is what bounds an in-flight call, and it is the
-SAME 180 s: the two must agree, or the pass budget would expire while
-a call that is still inside its own timeout is running.
+THE PASS MAKES TWO KINDS OF LLM CALL, EACH WITH ITS OWN BUDGET: the
+SYNTHESIS (the belief consolidation — capped by the pass's LLM-call
+cap) and the CONSTELLATION EXTRACTION (capped by its own DECOUPLED
+pool).  The PER-CALL TIMEOUT is the SAME 180 s for both, and it is
+what bounds an in-flight call.
+A CALL CAN THEREFORE OUTLIVE THE TICK BUDGET: the per-call WALL CLOCK
+is ≈362 s in the worst case (see below), so the tick budget can expire
+while a call is still running.  That is BY DESIGN — the tick budget
+defers what is left to dispatch; it never aborts what is in flight.
 
 THE 1000-CHARACTER BOUND REJECTS, NEVER TRUNCATES: a truncated claim is
 a FALSE proposition — it says something the model did not say, and it
@@ -141,15 +148,34 @@ MEMOIR_REFLECTION_TICK_BUDGET_S = 180.0
 
 #: The per-LLM-call timeout and its connect timeout (§3.2).
 #:
-#: THE PER-CALL TIMEOUT IS THIS CALL'S WHOLE BUDGET: it is the
-#: ``httpx`` timeout of the constructed client AND the facade's
-#: wall-clock cap for the whole retry cycle.  It is deliberately
-#: LARGE (180 s) because the reflection prompt is a long consolidation
-#: over many episodes, and the cheap ``quick`` lane (see
+#: THE PER-CALL TIMEOUT IS ONE ATTEMPT'S BUDGET: it is the ``httpx``
+#: READ timeout of the constructed client AND the facade's wall-clock
+#: cap for the whole retry cycle.  It is deliberately LARGE (180 s)
+#: because the reflection prompt is a long consolidation over many
+#: episodes, and the cheap ``quick`` lane (see
 #: :data:`MEMOIR_REFLECTION_MODEL`) answers it in ~19 s — the OLD 45 s
 #: budget killed a healthy call mid-flight with an
 #: ``APITimeoutError`` on EVERY pass (live journal:
 #: ``syntheses=0 llm_calls=1``, every run).
+#:
+#: THE WALL-CLOCK CAP FIRES BETWEEN ATTEMPTS, NOT MID-CALL:
+#: tenacity's ``stop_after_delay`` is a pure time check inside the
+#: retry loop (see ``daemon/services/llm_failover.py``), so it never
+#: cuts a call MID-FLIGHT — the per-attempt ``httpx`` timeout does
+#: that.  A sub-180 s failure on the primary therefore starts attempt
+#: 2 with a FRESH 180 s read timeout, and the TRUE WORST CASE per
+#: reflection LLM call is ≈362 s: 180 s (the primary attempt, just
+#: under the cap) + ~1-2 s of backoff + 180 s (the swap attempt).
+#:
+#: THE 180 s IS NEVER MULTIPLIED BY THE ATTEMPT COUNT — the ladder
+#: yields AT MOST 2 attempts (the primary plus ONE swap; see the
+#: call-site comment) — BUT IT CAN BE DOUBLED IN WALL CLOCK.  THE TWO
+#: ARE SEPARATE BOUNDS AND MUST NEVER BE CONFLATED: the ATTEMPT-COUNT
+#: bound is what the ladder controls, the WALL-CLOCK bound is what the
+#: elapsed time controls.  If a ≤180 s TOTAL bound is ever required,
+#: that is a DESIGN DECISION for the front door (tenacity's
+#: ``stop_before_delay``, or dropping the backup swap) — deliberately
+#: NOT taken here.
 #:
 #: THE CONNECT AXIS IS A DIFFERENT AXIS: TCP/TLS establishment to a
 #: LAN peer stays at 5.0 s — a dead peer must fail fast, while a SLOW
@@ -1442,12 +1468,30 @@ class MemoirReflectionService:
         # (the primary plus a single swap to the backup).  A wide
         # ladder would multiply the 180 s budget (6 x 180 s = 18 min
         # for a single reflection call) and the pass would never
-        # finish inside its own tick budget.
+        # finish inside its own tick budget.  THAT IS THE ATTEMPT-COUNT
+        # BOUND — the ladder multiplies the budget BY THE NUMBER OF
+        # ATTEMPTS — AND IT IS NOT THE WALL-CLOCK BOUND; see below.
         #
         # THE WALL-CLOCK CAP IS THE SAME 180 s AND IT FIRES BETWEEN
         # ATTEMPTS: tenacity's ``stop_after_delay`` is a pure time check
         # inside the retry loop, so it never cuts a call MID-FLIGHT —
         # the per-attempt ``httpx`` timeout does that.
+        #
+        # ... AND BECAUSE THE CAP FIRES BETWEEN ATTEMPTS, THE OTHER HALF
+        # OF THE CLAIM IS THE WALL-CLOCK ONE: a sub-180 s failure on
+        # the primary starts attempt 2 with a FRESH 180 s read timeout,
+        # so the TRUE WORST CASE per reflection LLM call is ≈362 s —
+        # 180 s (the primary attempt, just under the cap) + ~1-2 s of
+        # backoff + 180 s (the swap attempt).
+        #
+        # THE TWO BOUNDS ARE SEPARATE CLAIMS AND MUST NEVER BE
+        # CONFLATED: the ATTEMPT-COUNT bound is AT MOST 2 attempts (the
+        # primary plus ONE swap — the 180 s is NEVER multiplied by the
+        # attempt count), while the WALL-CLOCK bound is ≈362 s (the
+        # 180 s CAN be doubled).  If a ≤180 s TOTAL bound is ever
+        # required, that is a DESIGN DECISION for the front door
+        # (tenacity's ``stop_before_delay``, or dropping the backup
+        # swap) — deliberately NOT taken here.
         result = invoke_raw_with_failover(
             _factory,
             config,
