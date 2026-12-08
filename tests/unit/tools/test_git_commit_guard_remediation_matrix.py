@@ -149,8 +149,13 @@ def test_the_printed_fix_line_moves_the_file_to_the_mirror(tmp_path):
     )
     assert proc.returncode == 0, f"{fix}\n{proc.stderr}"
     mirror = repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "x.txt"
-    assert mirror.exists(), (
-        "RED signature: the fix line did not place the file in the mirror"
+    assert mirror.is_file(), (
+        "RED signature: the fix line did not place a FILE in the mirror — "
+        f"the A7-class tamper (mkdir -p on the FILE path) creates a "
+        f"DIRECTORY there and the file lands INSIDE it: {mirror}"
+    )
+    assert mirror.read_text(encoding="utf-8") == "v2-modified\n", (
+        "RED signature: the mirror copy does not carry the file's content"
     )
     assert not (repo / EPHEMERAL_CLASS_AGENTS_PATH).exists()
     in_index = git(repo, "ls-files", "--", EPHEMERAL_CLASS_AGENTS_PATH).stdout
