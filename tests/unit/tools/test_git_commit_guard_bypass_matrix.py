@@ -180,6 +180,13 @@ SHAPES: list[tuple[str, str, object, str | None]] = [
     ("backtick-git", "`which git` commit -m z", _stage_raw, None),
     ("env-terminator", "env -- git commit -m x", _stage_raw, None),
     ("env-attached-unset", "env -uFOO git commit -m x", _stage_raw, None),
+    # NO prepare: the staged mirror would make the delta rule refuse the
+    # commit for the WRONG reason — these shapes must be refused BY THE
+    # REDIRECT (the commit itself carries no mirror content).
+    ("env-assign-index", "env GIT_INDEX_FILE=altidx git commit -m z", None, None),
+    ("env-assign-index-after-unset", "env -u FOO GIT_INDEX_FILE=altidx git commit -m z", None, None),
+    ("env-assign-worktree", "env A=1 GIT_WORK_TREE=/tmp/y git commit -m z", None, None),
+    ("env-assign-dir", "env GIT_DIR=/tmp/x git commit -m z", None, None),
     # ── Round-3: the env -S assignment string ────────────────────────────
     ("envS-1", "env -S GIT_INDEX_FILE=altidx git add -f " + RAW, None, None),
     ("envS-2", "env -S GIT_INDEX_FILE=altidx git commit -m z", None, None),
@@ -277,6 +284,10 @@ PINNED_CLASS: dict[str, str] = {
     "backtick-git": "REFUSE-AT-STAGING",
     "env-terminator": "REFUSE-AT-STAGING",
     "env-attached-unset": "REFUSE-AT-STAGING",
+    "env-assign-index": "REFUSE-AT-STAGING",
+    "env-assign-index-after-unset": "REFUSE-AT-STAGING",
+    "env-assign-worktree": "REFUSE-AT-STAGING",
+    "env-assign-dir": "REFUSE-AT-STAGING",
     "envS-1": "REFUSE-AT-STAGING",
     "envS-2": "REFUSE-AT-STAGING",
     "envS-3": "REFUSE-AT-STAGING",

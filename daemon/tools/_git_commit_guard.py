@@ -446,6 +446,47 @@ def _payload_names_git(payload: str) -> bool:
     return False
 
 
+def _env_assignments(words: list[str]) -> dict[str, str]:
+    """The ``VAR=value`` assignments the ``env`` wrapper carries.
+
+    ``env GIT_INDEX_FILE=x git commit -m z`` — the assignment lives INSIDE
+    the env wrapper, so the leading-assignment reader never saw it and the
+    redirect was invisible (the round-4 C2 addition).
+    """
+    out: dict[str, str] = {}
+    if not words or _basename(words[0]) != "env":
+        return out
+    i = 1
+    while i < len(words):
+        w = words[i]
+        if w == "--":
+            break
+        if _ASSIGNMENT_RE.match(w):
+            name, _, value = w.partition("=")
+            out[name] = value
+            i += 1
+            continue
+        if w in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
+            i += 2
+            continue
+        if w.startswith(("--unset=", "--chdir=", "--split-string=")):
+            i += 1
+            continue
+        if (
+            len(w) > 2
+            and w[0] == "-"
+            and w[1] in ("u", "C", "S")
+            and not w.startswith("--")
+        ):
+            i += 1
+            continue
+        if w in ("-i", "--ignore-environment", "--null", "-0"):
+            i += 1
+            continue
+        break
+    return out
+
+
 def _find_script_flag(rest: list[str]) -> int | None:
     """The index of the SCRIPT flag (``-c`` / ``--command``) in ``rest``.
 
@@ -1006,6 +1047,12 @@ def detect_intent(
 
     for segment in segments:
         seg_env, words = _split_assignments(list(segment))
+        # C2-ADDITION: the env WRAPPER's own assignments are part of the
+        # command's environment (``env GIT_INDEX_FILE=x git commit``) —
+        # they were invisible to the leading-assignment reader.
+        _env_assigns = _env_assignments(words)
+        if _env_assigns:
+            seg_env.update(_env_assigns)
         # X1: an in-string GIT_* redirect (``GIT_INDEX_FILE=altidx git …``)
         # is a repository redirect exactly like the tool-call env overlay —
         # refuse it, never follow it.  (Hole 13 covers the overlay only.)

@@ -89,6 +89,8 @@ EXCLUDE_SHAPES = [
 MISC_SHAPES = [
     "timeout 60 pytest -k commit",
     'echo "git commit"',
+    "env A=1 git commit -m z",
+    "env -u FOO git commit -m z",
     "git init",
     "git clone https://example.invalid/x.git foo",
     "git rev-parse --show-toplevel",
