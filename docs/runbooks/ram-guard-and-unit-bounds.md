@@ -988,6 +988,34 @@ systemd-run --unit=ensemble-exec-<id>.service --wait --pipe --quiet \
   scope — **leave it OFF unless needed**, because it also blinds legitimate `systemctl` reads inside
   guarded executions.
 
+#### K.3.d The tripwire — its scope, and what it is NOT
+
+The tripwire refuses a command that would mint its own unit. **Fix cycle B (C3/M1)** widened it:
+
+* **BOTH command shapes.** A shell *string* and a `List[str]` argv are both tokenised. Before the
+  fix the check ran on strings only, so a **list** whose first element was `systemd-run` minted its
+  own unit *inside* the capped unit — a sibling under `/system.slice/` with **no `MemoryMax`**:
+  the payload escaped both the cap and the accounting.
+* **EVERY token, not just the first.** `sudo -n systemd-run …`, `env -i systemd-run …`,
+  `nice --quiet systemd-run …` and `sh -c 'systemd-run …'` are all refused. (Before the fix the
+  wrapper's option-skip consumed the *payload* token, so `sudo -n systemd-run …` was **allowed** —
+  a fail-open.)
+* **The fence knob reaches the enforcer.** `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` and
+  `RAM_GUARD_EXEC_SWAP_MAX_BYTES` are threaded through the enforcer factory; before the fix the
+  factory built the enforcer with **no arguments**, so the documented opt-in was accepted, stored
+  and **never applied** — false assurance on the only hard boundary against a contained payload
+  minting its own unit.
+
+**What the tripwire is NOT** — stated, not hidden:
+
+* it is a **TEXT tripwire**: an obfuscated payload (a variable, a base64 blob, a shell function) can
+  still smuggle the call past it. The real boundaries are the unit's `MemoryMax` (the cap still
+  applies to whatever the payload does) and the `InaccessiblePaths=-/run/dbus` fence;
+* the fence denies the **SYSTEM bus only** — it does **not** cover the **user bus**;
+* the check is deliberately **over-strict**: any argv element whose basename is `systemd-run` is
+  refused, even as a plain argument to another program (`echo systemd-run`). A false refusal is
+  visible and harmless; a false pass is a containment bypass.
+
 #### K.3.b Why the sampling lane cannot be the primary (the measured burst)
 
 The sampling lane (`linux-tracked`) is the **always-on second line**, not the primary, because it

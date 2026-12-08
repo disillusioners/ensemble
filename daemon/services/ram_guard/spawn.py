@@ -91,12 +91,18 @@ def leading_token_is_systemd_run(command: str) -> bool:
         base = token.rsplit("/", 1)[-1]
         if base in TRIPWIRE_TRANSPARENT_TOKENS:
             index += 1
+            # M1 (fix cycle B): consume ONLY the wrapper's own FLAGS.
+            # The old loop consumed the token AFTER the flag, so the
+            # PAYLOAD token was skipped and `sudo -n systemd-run ...`
+            # was ALLOWED — a fail-open.  A flag that takes a VALUE
+            # consumes that value (and only that value): `-u`/`--user`
+            # and `-g`/`--group`.
             while index < len(tokens) and tokens[index].startswith("-"):
+                flag = tokens[index]
                 index += 1
-                if index < len(tokens) and tokens[index] not in ("-u", "-g"):
-                    index += 1
-                    break
-                index += 1
+                if flag in ("-u", "--user", "-g", "--group"):
+                    if index < len(tokens) and not tokens[index].startswith("-"):
+                        index += 1
             continue
         if base == "timeout":
             index += 1
@@ -107,6 +113,60 @@ def leading_token_is_systemd_run(command: str) -> bool:
             continue
         return base == TRIPWIRE_TOKEN
     return False
+
+
+def command_tokens(command: Any) -> List[str]:
+    """The command's TOKENS — BOTH shapes, one tokeniser.
+
+    **Fix cycle B (C3).**  A shell STRING is split on the shell
+    separators; a LIST/TUPLE is an ARGV already — its elements are the
+    tokens and are NOT split further (an element may legitimately
+    contain a space or a ``;``).
+    """
+    if isinstance(command, (list, tuple)):
+        return [str(item) for item in command]
+    return _shell_tokens(str(command))
+
+
+def command_mints_unit(command: Any) -> str:
+    """Does the command mint its OWN unit/scope?  → the offending token.
+
+    **Fix cycle B (C3) — the containment bypass.**  The tripwire used to
+    look at the LEADING token of a STRING only.  Both tool lanes accept
+    a ``List[str]`` and ``command_to_argv`` passes a list straight
+    through, so a LIST whose first element was ``systemd-run`` minted
+    its own unit INSIDE the capped unit — a sibling under
+    ``/system.slice/`` with no ``MemoryMax``: the payload escaped BOTH
+    the cap and the accounting.
+
+    So the check now covers BOTH shapes and looks at EVERY token, not
+    just the first: ``sudo -n systemd-run ...``, ``env -i systemd-run
+    ...`` and ``sh -c 'systemd-run ...'`` are all refused.
+
+    **The residual is stated, not hidden.**  This is a TEXT tripwire: an
+    obfuscated payload (a variable, a base64 blob, a shell function) can
+    still smuggle the call past it.  The real boundaries are the unit's
+    ``MemoryMax`` (the cap still applies) and the opt-in
+    ``InaccessiblePaths=-/run/dbus`` fence (``RAM_GUARD_EXEC_DENY_UNIT_SPAWN``,
+    which denies the SYSTEM bus — it does NOT cover the user bus).  The
+    tripwire narrows one escape; it is not a boundary.
+
+    The check is deliberately OVER-STRICT: any argv element whose
+    basename is ``systemd-run`` is refused, even as a plain argument to
+    another program (``echo systemd-run``).  A false refusal is visible
+    and harmless; a false pass is a containment bypass.
+    """
+    for token in command_tokens(command):
+        base = token.rsplit("/", 1)[-1]
+        if base == TRIPWIRE_TOKEN:
+            return token
+        # A list element may CARRY a shell command (``sh -c "systemd-run
+        # ..."``): scan its content too, so the shape is not a bypass.
+        if len(token.split()) > 1:
+            for inner in _shell_tokens(token):
+                if inner.rsplit("/", 1)[-1] == TRIPWIRE_TOKEN:
+                    return inner
+    return ""
 
 
 def describe_capability(capability: Capability) -> str:
@@ -265,13 +325,18 @@ def prepare_spawn(
     exactly as before).
     """
     # ── 1. THE TRIPWIRE ──
-    if isinstance(command, str) and leading_token_is_systemd_run(command):
+    # C3 (fix cycle B): BOTH command shapes (a shell STRING and a
+    # LIST[str] argv) and EVERY token — a list whose first element was
+    # 'systemd-run' minted its own unit inside the capped unit.
+    _mints = command_mints_unit(command)
+    if _mints:
         logger.error(
             "ram-guard: tripwire REFUSED the command (tracking_id=%s "
-            "reason=%s) — a leading 'systemd-run' would mint its own scope "
-            "and leave the capped cgroup",
+            "reason=%s) — '%s' would mint its own scope and leave the "
+            "capped cgroup",
             tracking_id,
             REASON_UNIT_SPAWN_REFUSED,
+            _mints,
         )
         return PreparedSpawn(
             admitted=False,
@@ -455,6 +520,8 @@ __all__ = [
     "PreparedSpawn",
     "arm_prepared",
     "classify_armed",
+    "command_mints_unit",
+    "command_tokens",
     "command_to_argv",
     "leading_token_is_systemd_run",
     "release_prepared",

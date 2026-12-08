@@ -240,6 +240,18 @@ def forward_env(
 
 
 # ── The tripwire ────────────────────────────────────────────────────────────
+#
+# ⚠️ DEAD DUPLICATE (fix cycle B) — DO NOT TRUST THIS COPY.
+#
+# This module's ``leading_token_is_systemd_run`` has NO CALLER: the LIVE
+# copy is ``daemon/services/ram_guard/spawn.py``'s (the tripwire runs in
+# ``prepare_spawn``, which is the only caller).  This copy still carries
+# the M1 bug (its wrapper option-skip consumes the payload token, so
+# ``sudo -n systemd-run ...`` is ALLOWED) and it does not cover the LIST
+# command shape at all.
+#
+# It is marked here rather than deleted because the dead-code removal is
+# cluster D's item.  Until then: **the tripwire is spawn.py's.**
 
 
 def _shell_tokens(command: str) -> List[str]:

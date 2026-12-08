@@ -5627,8 +5627,17 @@ def _boot_ram_guard(app, manager, config):
                     resolve_enforcer as _ram_resolve_enforcer,
                 )
 
+                # C4 (fix cycle B): the probe uses the SAME knobs the
+                # real enforcer will use, so the probe unit carries the
+                # same MemorySwapMax / InaccessiblePaths shape.
                 _probe_enforcer, _capability = _ram_resolve_enforcer(
-                    _containment_mode
+                    _containment_mode,
+                    swap_max_bytes=int(
+                        getattr(config.ram_guard, "exec_swap_max_bytes", 0) or 0
+                    ),
+                    deny_unit_spawn=bool(
+                        getattr(config.ram_guard, "exec_deny_unit_spawn", False)
+                    ),
                 )
             except Exception as _probe_exc:  # noqa: BLE001 — the probe never aborts boot
                 logger.error(

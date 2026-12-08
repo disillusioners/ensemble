@@ -441,7 +441,15 @@ class RamGuard:
         resolved_mode = str(mode or self._containment_mode)
         if self._enforcer is not None:
             return self._enforcer, self._enforcer_capability or Capability(True)
-        enforcer, capability = resolve_enforcer(resolved_mode)
+        # C4 (fix cycle B): the operator's fence knobs MUST reach the
+        # enforcer — the factory used to build it with no arguments, so
+        # `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` was accepted and never
+        # applied (FALSE ASSURANCE).
+        enforcer, capability = resolve_enforcer(
+            resolved_mode,
+            swap_max_bytes=self._exec_swap_max_bytes,
+            deny_unit_spawn=self._exec_deny_unit_spawn,
+        )
         self._enforcer = enforcer
         self._enforcer_capability = capability
         return enforcer, capability

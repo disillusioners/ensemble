@@ -132,10 +132,25 @@ def daemon_footprint() -> MemoryFootprint:
     return NullMemoryFootprint()
 
 
-def _linux_cgroup_enforcer():
+def _linux_cgroup_enforcer(
+    *, swap_max_bytes: int = 0, deny_unit_spawn: bool = False
+):
+    """The cgroup enforcer — WITH the operator's knobs.
+
+    **Fix cycle B (C4).**  The factory used to construct
+    ``LinuxCgroupEnforcer()`` with NO ARGUMENTS while the constructor
+    accepts both knobs — so ``_deny_unit_spawn`` was ALWAYS False and
+    ``_swap_max_bytes`` ALWAYS 0.  The documented opt-in fence
+    (``RAM_GUARD_EXEC_DENY_UNIT_SPAWN``) gave an operator FALSE
+    ASSURANCE: the flag was accepted, stored in the config and never
+    reached the unit.
+    """
     from .linux_cgroup import LinuxCgroupEnforcer
 
-    return LinuxCgroupEnforcer()
+    return LinuxCgroupEnforcer(
+        swap_max_bytes=int(swap_max_bytes or 0),
+        deny_unit_spawn=bool(deny_unit_spawn),
+    )
 
 
 def _linux_tracked_enforcer():
@@ -146,12 +161,18 @@ def _linux_tracked_enforcer():
 
 def resolve_enforcer(
     mode: str = MODE_REQUIRE,
+    *,
+    swap_max_bytes: int = 0,
+    deny_unit_spawn: bool = False,
 ) -> Tuple[Optional[MemoryEnforcer], Capability]:
     """The registry's lookup → ``(enforcer, capability)``.
 
     ``enforcer is None`` ⇒ the capability carries the reason, and the
     caller REFUSES the execution with the typed envelope.  The reason
     always names the platform and the missing enforcer.
+
+    **Fix cycle B (C4):** the two operator knobs are threaded HERE —
+    they are the only way the cgroup enforcer can learn them.
     """
     name = platform_name()
     if name != "Linux":
@@ -176,7 +197,9 @@ def resolve_enforcer(
         return enforcer, capability
 
     # ``require`` and ``auto`` both try the cgroup enforcer first.
-    cgroup = _linux_cgroup_enforcer()
+    cgroup = _linux_cgroup_enforcer(
+        swap_max_bytes=swap_max_bytes, deny_unit_spawn=deny_unit_spawn
+    )
     capability = cgroup.probe()
     if capability.available:
         return cgroup, capability
