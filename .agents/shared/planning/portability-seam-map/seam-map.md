@@ -120,7 +120,7 @@ absence of `ss`/`lsof` — so "no non-`/proc` arm" is a *design* choice, and the
 
 > ### 📌 DOCUMENT STATUS — CLOSURE PASS 2026-12-08 (O-1 / O-2 / O-3)
 >
-> **MECHANICAL VERIFICATION — `[GATE-PENDING]`.** This document carries **14 enumerable-property
+> **MECHANICAL VERIFICATION — `all clean (giter, 29ea3e7ba)`.** This document carries **14 enumerable-property
 > checks**; **12 are gating** and are run by **the giter lane, on the merged artifact**. The
 > result placeholder above is filled by the final commit with *"all clean (giter, `<sha>`)"*
 > **ONLY after the gate reports clean — it is NEVER pre-asserted.**
