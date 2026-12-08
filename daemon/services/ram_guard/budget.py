@@ -76,13 +76,17 @@ is REFUSED — the floor is NEVER granted anyway.  On a starved host
 intended fail-closed behaviour, and it is what makes "a 6 GiB ceiling
 at 2 GiB available" not fiction.
 
-**Why the fleet base is ``MemAvailable + Σ live consumption`` and not
-``MemAvailable`` alone.**  The fleet's own executions consume the
-available memory, so a budget sized on the *pre-consumption* figure
-would shrink every time the fleet grew — a ratchet that eventually
-refuses legitimate work.  Adding the fleet's own measured consumption
-back makes the base **insensitive to the fleet's size by construction**:
-the budget tracks what is genuinely free for NEW work.  (It is still
+**Why the fleet base is ``MemAvailable`` ALONE — the "+ Σ live
+consumption" term is GONE.**  The base is the host's REAL headroom at
+spawn (``A``); it is deliberately NOT grown by the fleet's own
+consumption.  The earlier ``MemAvailable + Σ live consumption`` form
+treated the fleet's usage as SPENDABLE headroom and handed out memory
+the host does not have (see the counter-example above) — a budget that
+hands out memory the host does not have is worse than no budget.  A
+budget that shrinks as the fleet grows is the INTENDED behaviour, not a
+defect: the fleet's own consumption is already accounted for by the
+STATIC reservation ledger (a reservation is held until the execution is
+confirmed gone), so adding usage back would DOUBLE-SPEND it.  (``A`` is
 measured against AVAILABLE memory — never a fixed fraction of TOTAL
 RAM.)
 
