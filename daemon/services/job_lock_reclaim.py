@@ -14,83 +14,167 @@ its JobItem still reads ``active`` is invisible to it and the queue's
 slot stays occupied forever (``uq_job_locks_slot`` on
 ``(project_id, queue_id, lock_slot)``).
 
-The ENGINE observer registration for the same job
-(``daemon/services/engine/estate.py``, ``job_id="job-lock"``) is NOT an
-arming surface: ``JobSpec`` carries no ``execute_fn``, so the engine can
-only shadow-observe (``SKIPPED_SHADOW``), and the per-job
-``SERVICES_JOB_LOCK_SWEEP_USE_ENGINE`` flag is env-only and computed —
-no managed-key surface exists. THE ALWAYS-ON LEGACY SWEEP IS THE TARGET,
-and this module rides it.
+THE TIER (RULING K-1)
+---------------------
+This lane has NO registration in ``daemon/manager.py`` and NO
+registration in ``daemon/services/maintenance.py``. It rides the
+existing always-on legacy tick:
+``job_lock_sweep.py::sweep_once`` →
+``JobLockManager.cleanup_terminal_job_locks`` →
+``LockRepository.clear_stale_job_locks``. Neither collision file is
+touched by this lane, and no ``SERVICES_*_USE_ENGINE`` flag and no
+boot-scoped ownership conjunct are introduced (critical note
+``91cd80d3``).
 
-THE CRITERION — one holder-death verdict, two job legs
--------------------------------------------------------
-The verdict answers ONE question: **is the HOLDER provably dead?** Two
-ways to answer YES, both from the holder's OWN observable state:
+THE ENABLEMENT SURFACE (RULING K-2) — CONFIG ONLY
+-------------------------------------------------
+The new leg's destructive mode is gated by ONE plain config knob:
 
-DEAD-1 — TERMINAL STATUS (single sample). The holder's ``instances.status``
-is in ``daemon.constants.TERMINAL_INSTANCE_STATUSES``
-(``completed`` / ``terminated`` / ``error`` / ``failed``).
+* name: ``services.job_lock_sweep_holder_derived_reclaim_enabled``
+* class/attribute: ``daemon/config.py::ServicesConfig.
+  job_lock_sweep_holder_derived_reclaim_enabled`` (``bool``)
+* default: ``False`` (⇒ REPORT-ONLY: enumerate + LOG, free NOTHING)
+* where read: ``daemon/api.py`` (the job-lock sweep wiring), once, at
+  BOOT
+* env: ``SERVICES_JOB_LOCK_SWEEP_HOLDER_DERIVED_RECLAIM_ENABLED``
+  (the ``SERVICES_JOB_LOCK_SWEEP_*`` convention)
+* restart semantics: RESTART-SCOPED — the value is resolved ONCE at
+  boot (exactly like ``services.job_lock_sweep_interval_seconds``), so a
+  change applies at the next daemon restart, never mid-tick.
 
-DEAD-2 — FROZEN, PROVEN BY EVIDENCE (two samples; NEVER by age).
-The holder's status is ``running`` / ``idle`` / ``queued`` — the
-ambiguous set — and ALL THREE evidence legs hold:
+**THERE IS NO MANAGED-KEY SURFACE, AND THAT IS DELIBERATE.** A
+``ManagedKeySpec`` for this lane would be a DEAD OVERRIDE: the engine
+resolver never consults the settings service, so a registry entry alone
+would look writable and be inert. A managed-key surface for this lane is
+a SEPARATE lane that requires BOTH (a) the registry entry AND (b)
+re-pointing the resolver at ``daemon/api.py:4261`` (the engine's
+``EngineSwitchResolver`` / kill-switch read point).
 
-  1. **ZERO checkpoint writes.** The holder's LangGraph thread
-     (``thread_id == instance_id`` — ``daemon/graph.py``'s
-     ``_thread_config``) wrote NO checkpoint between two consecutive
-     sweep samples (an unchanged ``COUNT(*)`` AND an unchanged
-     ``MAX(checkpoint_id)`` — ``checkpoint_id`` is a UUID whose
-     lexicographic order IS chronological). ONE sample never clears.
-  2. **ZERO live descendants.** No ``instances`` row with
-     ``parent_id == holder`` sits in a non-terminal status.
-  3. **No worker claimed.** The JobItem's backing ``task`` row
-     (``task.work_id == job_id``) exists and has
-     ``worker_id IS NULL`` with a non-``running``/non-``paused``
-     status — the measured "active-but-never-claimed" wedge shape.
+THE PRE-EXISTING TERMINALITY SWEEP IS UNTOUCHED (RULING K-3)
+------------------------------------------------------------
+``job_lock_sweep.py`` is ALWAYS-ON by PROJECT-OWNER HARD POLICY
+(``daemon/services/job_lock_sweep.py:42-47`` and
+``daemon/config.py:2801-2803``: "ALWAYS ON (no env flag) … a
+kill-switch defaulting OFF that gates a fix is an unacceptable
+deliverable"). This lane adds NO kill switch to it and changes NOTHING
+about its DELETE. The eight existing pins
+(``tests/job_queue/test_lock_repository.py::TestClearStaleJobLocks``)
+must not regress.
 
-  AGE IS NOT A DISCRIMINATOR. ``acquired_at`` is never read. A
-  two-sample no-progress DELTA is not an age threshold: the measured
-  false-fire class (168× healthy tasks PENDING under worker-pool
-  saturation) is not a LOCK-HOLDING population at all, and a live
-  holder mid-LLM-call is protected by leg 3 (its task carries a
-  worker) and by any progress on leg 1.
+This DISSOLVES the apparent conflict with the commission's report-only
+requirement: the PRE-EXISTING terminality sweep stays always-on (the
+project-owner policy is honoured) and ONLY the NEW holder-derived leg
+ships report-only (the commission is honoured).
 
-THE INVARIANT: NEVER free a lock whose holder is ALIVE
------------------------------------------------------
-These are ALIVE, unconditionally:
+THE CRITERION — the (h) ZOMBIE-CLOSE LEG, PORTED
+-----------------------------------------------
+v1 of this lane carried a bespoke discriminator (instance-status
+terminality + task-claim + descendants + a two-sample checkpoint
+fingerprint). That discriminator is SUPERSEDED. This module PORTS the
+Pattern-(h) zombie-close leg
+(``daemon/services/job_recovery_service.py:5038-5085``) — the house's
+already-fail-closed liveness chokepoint.
 
-* ``paused`` — "suspended-but-occupying", alive by definition;
-* ``waiting_children`` — waiting on a (live-by-construction) child;
-* ``running`` / ``idle`` / ``queued`` **with** any live witness — a
-  claimed task (``worker_id`` set, or a ``running`` / ``paused``
-  task), a live descendant, or ANY checkpoint progress between
-  samples.
+The (h) leg's decision chain, mapped onto a LOCK:
 
-NOTE ON THE TWO HOUSE ERRORS THIS MUST NOT INHERIT
---------------------------------------------------
-* ``ALIVE_INSTANCE_STATUSES`` alone treats a FROZEN ``running`` holder
-  as alive forever — it never frees the wedge. Hence DEAD-2.
-* ``_LIVE_INSTANCE_NOT_EXISTS_GUARD``
-  (``daemon/repositories/task/repository.py`` — the
-  ``instances.status IN (waiting_children, paused, running)`` arm)
-  treats ``idle`` / ``queued`` holders as DEAD — it can free LIVE
-  work. This module never infers death from the absence of that
-  guard's three statuses; ``idle`` / ``queued`` go through DEAD-2's
-  three evidence legs.
+  1. **Zombie predicate (SQL-side)** — (h) joins the JobItem to a
+     backing ``task`` row (``task.work_id == job_id``) that carries an
+     ORGANIC terminal verdict. For LEG 2 the port requires the same
+     thing: the JobItem's backing task must be TERMINAL
+     (completed/failed/cancelled). Without it the job's work is still
+     IN FLIGHT and its lock must be kept.
+  2. **Age bound** — NOT PORTED, and the divergence is deliberate: the
+     (h) age bound protects a TERMINAL WRITE (finalizing a job whose
+     task finished 2 seconds ago kills the mission). A LOCK reclaim
+     releases a slot whose backing task is already TERMINAL — the work
+     is done, the worker has exited; only the DB finalize is pending.
+     The slot is genuinely free, so the (h) age bound would only delay
+     a reclaim that is already safe. NAMED DIVERGENCE, not an
+     oversight.
+  3. **Bus gate** — PORTED VERBATIM: ``bus_pending == 0``; a bus that
+     is UNAVAILABLE is a FAIL-SAFE SKIP ("never guess"), never a
+     release.
+  4. **Discounted E1 (mission-live)** — PORTED VERBATIM:
+     ``evaluate_mission_live(discount_instance_id=<holder>,
+     bus_pending_count=0)``. The discount is NOT OPTIONAL: without it
+     the holder's OWN non-terminal status holds the tree forever (the
+     zombie's own status is circular bookkeeping, not liveness) and the
+     port frees NOTHING.
+  5. **Write** — the transactional reclaim (below). (h) finalizes the
+     JobItem and releases the lock in ONE transaction; this lane
+     DELETEs the lock row ONLY (the crux — see below) and never writes
+     ``job_queue_items.admission_state``.
 
-JOB LEGS (the union is the reclaim set)
----------------------------------------
-LEG 1 — TERMINAL JOB: ``admission_state`` in ``{done, dead}``, or the
-JobItem row is GONE, or ``deleted_at IS NOT NULL``. Paired with a DEAD
-holder verdict.
+Plus the (h) leg's INSTANCE-INFLIGHT probe (its candidate SQL's
+``NOT EXISTS`` over the instance's non-terminal ``task`` rows): the
+holder must own NO live task row. That probe is the "the holder has no
+work in flight" proof and it is re-run INSIDE the reclaim transaction.
 
-LEG 2 — LIVE JOB + DEAD HOLDER (the wedge): ``admission_state`` in
-``{queued, active}``, a DEAD holder verdict, and the JobItem is not
-owned by a DIFFERENT instance (``job_owner_mismatch`` refuses).
+THE TRI-STATE (fail-closed, one verdict per holder)
+---------------------------------------------------
+``evaluate_mission_live`` returns a ``MissionLiveVerdict``. This module
+maps it to a THREE-valued holder verdict, adopting the (h) leg's
+polarity verbatim:
 
-``terminal_reason`` is NEVER consulted (the measured live rows carry
-``aborted``, not ``cancelled``; the column is discriminating only for
-``done`` and is not an authority for anything else).
+* ``live=True`` (including ``live=True, error=True`` — the guard's
+  UNKNOWN HOLD) ⇒ **ALIVE** ⇒ the lock is HELD.
+* ``live=False`` with ``error=True`` (the guard failed OPEN — it could
+  not evaluate) or ``timed_out=True`` (the zombie backstop fired) ⇒
+  **INDETERMINATE** ⇒ the lock is KEPT (never guess).
+* ``live=False`` clean ⇒ **PROVEN DEAD** ⇒ the lock is a reclaim
+  candidate.
+
+``None`` MUST mean KEEP. Every indeterminate path carries a NAMED
+refusal token.
+
+**``Instance.status`` IS NEVER THE LIVENESS AUTHORITY.** The zombie's
+own non-terminal status is circular bookkeeping, not liveness
+(``daemon/services/mission_live_guard.py`` — the discount's rationale).
+The holder's status is read ONLY as a CHANGE DETECTOR in the reclaim
+transaction (a row that moved under us ⇒ INDETERMINATE ⇒ KEEP), never
+as a verdict.
+
+JOB LEGS
+--------
+LEG 1 (``terminal_job``) — the holder's JobItem is terminal
+(``admission_state`` in ``{done, dead}``), or the JobItem row is GONE,
+or it is soft-deleted — AND the holder is PROVEN DEAD.
+
+LEG 2 (``dead_holder``) — the JobItem still reads ``queued``/``active``
+(the WEDGE: the terminality sweep can never see it) — AND the holder is
+PROVEN DEAD — AND the JobItem is not owned by a DIFFERENT instance.
+
+THE INVARIANT: never free a lock whose holder is ALIVE — on EITHER leg.
+
+THE CRUX — WHY THE RECLAIM IS DELETE-ONLY
+-----------------------------------------
+The PROD-shape PostgreSQL constraint triggers
+(``daemon/manager.py:10354-10357``) are:
+
+    DROP TRIGGER IF EXISTS trg_job_queue_items_active_lock_guard ON job_queue_items,
+    DROP TRIGGER IF EXISTS trg_job_locks_active_guard ON job_locks,
+    CREATE CONSTRAINT TRIGGER trg_job_queue_items_active_lock_guard AFTER INSERT OR UPDATE OF admission_state ON job_queue_items DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION job_queue_items_active_lock_guard(),
+    CREATE CONSTRAINT TRIGGER trg_job_locks_active_guard AFTER INSERT OR UPDATE ON job_locks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION job_locks_active_guard()
+
+CASE 1 HOLDS: ``trg_job_queue_items_active_lock_guard`` is on
+``job_queue_items`` and fires only on INSERT or UPDATE OF
+``admission_state``; ``trg_job_locks_active_guard`` fires only on
+INSERT OR UPDATE of ``job_locks`` — NEVER on DELETE. Deferral does not
+help them: a deferred constraint trigger evaluates at COMMIT for the
+events QUEUED during the transaction, and a DELETE on ``job_locks``
+queues NEITHER. ⇒ **LEG 2 IS UNBLOCKED WITHOUT FINALIZING THE
+JOBITEM.**
+
+THE ONE CONDITION: the reclaim transaction must be DELETE-ONLY on
+``job_locks`` and must NOT write ``job_queue_items.admission_state`` in
+the same transaction. Mixing a JobItem finalize into the reclaim
+transaction would queue the sibling trigger and require a lock row at
+COMMIT. ⇒ **The reclaim DELETEs; it never UPDATEs.**
+
+(Downstream note, NOT a reclaim property: a LATER re-arm
+(``rearm_with_lock``) that UPDATEs ``admission_state`` to ``'active'``
+must INSERT its ``job_locks`` row in the same transaction, or the
+deferred trigger rejects it at COMMIT.)
 
 FAIL-CLOSED CENSUS GATE
 ------------------------
@@ -107,27 +191,11 @@ actually read the population it clears against. Therefore:
   never "nothing to do", never a silent pass;
 * assertions are POSITIVE (the reclaim happened; the exact token),
   never exclusion-only.
-
-REPORT-ONLY FIRST RELEASE
---------------------------
-``job_lock_reclaim_enabled`` (``daemon/services/settings_service.py``)
-defaults to OFF, so the first release ENUMERATES and LOGS
-(SET A / SET B / refusals / holds) and frees NOTHING. The PRE-EXISTING
-terminality-only freeing is untouched. Arming is a managed-key / env
-flip — never a code edit — and the Emperor's ceremony owns it.
-
-THE ARMING LEVER
------------------
-``JOB_LOCK_RECLAIM_ENABLED`` (env tier) / the managed key
-``job_lock_reclaim_enabled`` (DB tier), resolved through the house SSOT
-resolver ``daemon.services.settings_service.resolve``: live DB row >
-``os.environ`` > registry default (OFF). Resolved ONCE at service
-construction (BOOT-scoped, ``requires_restart=True``), so a
-``settings_set`` write applies at the next daemon restart.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -135,28 +203,21 @@ from typing import Any, Mapping, Sequence
 from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
-from daemon.constants import (
-    ALIVE_INSTANCE_STATUSES,
-    TERMINAL_INSTANCE_STATUSES,
+from daemon.repositories.job_queue.lock_repository import (
+    REFUSAL_RECHECK_HOLDER_CHANGED,
+    REFUSAL_RECHECK_HOLDER_LIVE_WORK,
+    REFUSAL_RECHECK_HOLDER_MISSING,
+    REFUSAL_RECHECK_TREE_ALIVE,
+    LockRepository,
 )
 from daemon.repositories.job_queue.models import (
     AdmissionState,
     LockReclaimTarget,
 )
+from daemon.services.dependency_bus import get_dependency_bus
+from daemon.services.mission_live_guard import evaluate_mission_live
 
 logger = logging.getLogger(__name__)
-
-
-# ── The managed-key / env surface ──────────────────────────────────────
-
-#: The managed key that arms the holder-derived reclaim (DB tier).
-JOB_LOCK_RECLAIM_MANAGED_KEY: str = "job_lock_reclaim_enabled"
-
-#: The env tier of the same switch (read by the house SSOT resolver).
-JOB_LOCK_RECLAIM_ENV_VAR: str = "JOB_LOCK_RECLAIM_ENABLED"
-
-#: The registry default — OFF. The first release is REPORT-ONLY.
-JOB_LOCK_RECLAIM_DEFAULT: bool = False
 
 
 # ── The criterion's vocabulary ─────────────────────────────────────────
@@ -174,17 +235,13 @@ LIVE_ADMISSION_STATES: frozenset[str] = frozenset(
 #: LEG 1 — the holder's JobItem is terminal / gone / soft-deleted.
 LEG_TERMINAL_JOB: str = "terminal_job"
 
-#: LEG 2 — the holder's JobItem is live but its HOLDER is dead.
+#: LEG 2 — the job still reads live but its HOLDER is provably dead.
 LEG_DEAD_HOLDER: str = "dead_holder"
 
-#: The holder-death verdicts.
-VERDICT_DEAD: str = "dead"
+#: The holder-liveness verdicts (a THREE-valued tri-state).
+VERDICT_PROVEN_DEAD: str = "proven_dead"
 VERDICT_ALIVE: str = "alive"
-VERDICT_REFUSE: str = "refuse"
-
-#: WHY a DEAD verdict was reached.
-DEATH_TERMINAL_STATUS: str = "terminal_status"
-DEATH_FROZEN_NO_PROGRESS: str = "frozen_no_progress"
+VERDICT_INDETERMINATE: str = "indeterminate"
 
 #: The measurement tokens (the fail-closed census vocabulary — the
 #: consumer reads the token FIRST).
@@ -195,27 +252,58 @@ MEASUREMENT_DEGRADED: str = "degraded"
 MODE_REPORT_ONLY: str = "report_only"
 MODE_RECLAIM: str = "reclaim"
 
+# ── The HOLD tokens (evaluated, legitimate "keep") ────────────────────
+
+#: The generic alive fallback — the holder is alive and the reason is
+#: not more specific. ALWAYS EMITTED (never a dangling export).
+HOLDER_ALIVE: str = "holder_alive"
+
+#: The mission-live guard held the tree (another member is live, or the
+#: guard's UNKNOWN HOLD fired).
+HOLDER_MISSION_LIVE: str = "holder_mission_live"
+
+#: The holder owns a LIVE task row (the (h) instance-inflight probe
+#: found one) — a turn is in flight on it.
+HOLDER_HAS_LIVE_WORK: str = "holder_has_live_work"
+
 # ── The refusal tokens (one per distinct failure mode) ────────────────
 #
 # Every token refuses toward HOLD. A token is a PROMISE about WHY the
 # sweep could not clear the row — never a generic "skipped".
 
-#: The lock row carries no ``instance_id`` — there is no holder to probe.
+#: The lock row carries no ``instance_id`` — there is no holder to
+#: probe. NULL is INDETERMINATE (the truthiness trap:
+#: ``if not lock.instance_id`` would read a NULL holder as "reclaim").
 REFUSAL_HOLDER_NOT_RECORDED: str = "holder_not_recorded"
 
 #: The holder's instance row does not exist. ABSENT is not DEAD.
 REFUSAL_HOLDER_STATE_MISSING: str = "holder_state_missing"
 
-#: The holder-status read RAISED.
+#: The holder row read RAISED.
 REFUSAL_HOLDER_STATE_UNREADABLE: str = "holder_state_unreadable"
 
-#: The holder's status is in NEITHER the ALIVE nor the TERMINAL set.
-REFUSAL_HOLDER_STATUS_UNKNOWN: str = "holder_status_unknown"
+#: The holder's in-flight-work probe RAISED — "no live task row" cannot
+#: be asserted over blind data.
+REFUSAL_INFLIGHT_PROBE_UNREADABLE: str = "inflight_probe_unreadable"
+
+#: The mission-live guard could not evaluate the holder's tree (its
+#: fail-open path: ``live=False, error=True``).
+REFUSAL_HOLDER_LIVENESS_ERROR: str = "holder_liveness_error"
+
+#: The mission-live guard's zombie backstop fired (``timed_out=True``)
+#: — the mission LOOKED live, so the guard deferred to the at-least-once
+#: guarantee. INDETERMINATE for us.
+REFUSAL_HOLDER_LIVENESS_TIMED_OUT: str = "holder_liveness_timed_out"
+
+#: The mission-live guard was not wired (no instance repository) — the
+#: liveness could not be evaluated at all.
+REFUSAL_HOLDER_LIVENESS_UNWIRED: str = "holder_liveness_unwired"
 
 #: The JobItem population read RAISED.
 REFUSAL_JOB_STATE_UNREADABLE: str = "job_state_unreadable"
 
-#: The JobItem's ``admission_state`` is not one of the four known values.
+#: The JobItem's ``admission_state`` is not one of the four known
+#: values.
 REFUSAL_JOB_STATE_UNKNOWN: str = "job_state_unknown"
 
 #: The lock's ``(project_id, queue_id)`` does not match its JobItem's.
@@ -224,45 +312,32 @@ REFUSAL_LOCK_QUEUE_MISMATCH: str = "lock_queue_mismatch"
 #: The JobItem is owned by a DIFFERENT instance than the lock's holder.
 REFUSAL_JOB_OWNER_MISMATCH: str = "job_owner_mismatch"
 
-#: The descendant-liveness read RAISED.
-REFUSAL_DESCENDANT_STATE_UNREADABLE: str = "descendant_state_unreadable"
+#: The JobItem has no backing ``task`` row — the (h) zombie predicate's
+#: JOIN found nothing, so the job's work state is ABSENT (not proof).
+REFUSAL_BACKING_TASK_MISSING: str = "backing_task_missing"
 
-#: The claim-witness (``task`` row) read RAISED.
-REFUSAL_CLAIM_STATE_UNREADABLE: str = "claim_state_unreadable"
+#: The JobItem's backing task is NOT terminal — the job's work is still
+#: in flight, so its lock must be kept.
+REFUSAL_BACKING_TASK_NOT_TERMINAL: str = "backing_task_not_terminal"
 
-#: The JobItem has NO backing ``task`` row — the claim witness is
-#: ABSENT, which is not proof that nobody claimed it.
-REFUSAL_CLAIM_WITNESS_MISSING: str = "claim_witness_missing"
+#: The dependency bus is UNAVAILABLE (the (h) bus gate's FAIL-SAFE).
+REFUSAL_BUS_UNAVAILABLE: str = "bus_unavailable"
 
-#: The checkpoint-progress read RAISED (or the ``checkpoints`` table
-#: could not be read) — "no progress" cannot be asserted on blind data.
-REFUSAL_PROGRESS_STATE_UNREADABLE: str = "progress_state_unreadable"
+#: The dependency bus reports pending watchers for the backing task.
+REFUSAL_BUS_PENDING: str = "bus_pending"
 
-# ── The HOLD tokens (evaluated, legitimate "keep") ────────────────────
-
-#: The holder is alive — the invariant.
-HOLDER_ALIVE: str = "holder_alive"
-
-#: A PAUSED holder is alive by definition.
-HOLDER_PAUSED: str = "holder_paused"
-
-#: A ``waiting_children`` holder is waiting on a live-by-construction
-#: child.
-HOLDER_WAITING_CHILDREN: str = "holder_waiting_children"
-
-#: The holder's task carries a worker claim (or is running/paused) —
-#: a live worker is on it.
-HOLDER_CLAIMED: str = "holder_claimed"
-
-#: The holder has at least one NON-TERMINAL descendant.
-HOLDER_HAS_LIVE_DESCENDANTS: str = "holder_has_live_descendants"
-
-#: A checkpoint write landed between the two samples — progress.
-HOLDER_PROGRESSING: str = "holder_progressing"
-
-#: The FIRST sample is recorded and nothing is decided. A single sample
-#: NEVER proves "zero writes" — the second sample does.
-HOLDER_PROGRESS_WITNESS_PENDING: str = "progress_witness_pending"
+# ── The in-transaction reclaim's refusal tokens ───────────────────────
+#
+# EMITTED by the reclaim transaction itself
+# (``daemon/repositories/job_queue/lock_repository.py`` — the transaction
+# owns the guards) and re-exported here so the report vocabulary lives
+# in ONE place. The repository → service direction is the correct
+# layering (the service imports the repository, never the reverse):
+#
+#   REFUSAL_RECHECK_HOLDER_MISSING
+#   REFUSAL_RECHECK_HOLDER_CHANGED
+#   REFUSAL_RECHECK_HOLDER_LIVE_WORK
+#   REFUSAL_RECHECK_TREE_ALIVE
 
 # ── The enumeration-error tokens ──────────────────────────────────────
 
@@ -283,19 +358,33 @@ ENUMERATION_ERROR_JOB_POPULATION_UNREADABLE: str = (
     "enumeration_error:job_population_unreadable"
 )
 
-#: The holder population read failed — every LEG-2 candidate is
-#: unevaluable.
-ENUMERATION_ERROR_HOLDER_POPULATION_UNREADABLE: str = (
-    "enumeration_error:holder_population_unreadable"
-)
-
-#: The sampled holder population (DEAD-2 evidence) could not be read.
-ENUMERATION_ERROR_EVIDENCE_UNREADABLE: str = (
-    "enumeration_error:holder_evidence_unreadable"
-)
-
 
 # ── The report shapes ──────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class HolderSnapshot:
+    """The holder's instance row as of the liveness evaluation.
+
+    Used ONLY as a CHANGE DETECTOR by the reclaim transaction: a row
+    that moved between the evaluation and the DELETE means the state we
+    judged is not the state that holds the lock. The status is never
+    read as the liveness authority.
+    """
+
+    instance_id: str
+    status: str | None
+    updated_at: str | None
+
+
+@dataclass(frozen=True)
+class HolderLiveness:
+    """One holder's liveness verdict (the tri-state)."""
+
+    verdict: str  # VERDICT_PROVEN_DEAD | VERDICT_ALIVE | VERDICT_INDETERMINATE
+    token: str
+    detail: str
+    snapshot: HolderSnapshot | None = None
 
 
 @dataclass(frozen=True)
@@ -313,15 +402,18 @@ class ReclaimCandidate:
     holder_status: str | None
     death_reason: str
     detail: str
+    holder_updated_at: str | None = None
 
     def to_target(self) -> LockReclaimTarget:
-        """The repository-facing reclaim target."""
+        """The repository-facing reclaim target (holder id included)."""
         return LockReclaimTarget(
             lock_id=self.lock_id,
             project_id=self.project_id,
             queue_id=self.queue_id,
             job_id=self.job_id,
             lock_slot=self.lock_slot,
+            holder_instance_id=self.instance_id,
+            holder_updated_at_snapshot=self.holder_updated_at,
         )
 
 
@@ -392,30 +484,6 @@ class ReclaimOutcome:
     slots_verified: int
 
 
-@dataclass(frozen=True)
-class HolderEvidence:
-    """The DEAD-2 evidence snapshot for one holder (one sample)."""
-
-    instance_id: str
-    status: str
-    #: The JobItem's backing-task claim shape.
-    claim: str  # "unclaimed" | "claimed" | "running_task" | "missing" | "unreadable"
-    #: Non-terminal descendants of the holder.
-    live_descendants: int
-    #: The holder thread's checkpoint fingerprint (count, max id) — or
-    #: ``None`` when the read failed / the table is absent.
-    checkpoint_fingerprint: tuple[int, str | None] | None
-
-
-@dataclass(frozen=True)
-class HolderVerdict:
-    """One holder's death verdict."""
-
-    verdict: str  # VERDICT_DEAD | VERDICT_ALIVE | VERDICT_REFUSE
-    reason: str  # DEATH_* for dead; HOLDER_* for alive; REFUSAL_* for refuse
-    detail: str
-
-
 # ── The evaluator ──────────────────────────────────────────────────────
 
 
@@ -425,13 +493,16 @@ class JobLockReclaimEvaluator:
     Args:
         engine: The DB engine — the same one the lock repository uses.
         reclaim_enabled: The ARMING GATE. ``False`` (the default, and
-            the registry default) means REPORT-ONLY: the enumeration
+            the shipped default) means REPORT-ONLY: the enumeration
             runs and NOTHING is freed.
         project_id: Optional scope — only locks of this project are
             evaluated.
         queue_id: Optional scope — only locks of this queue are
             evaluated. The scope is applied to the POPULATION READ, so
             the sweep can never touch another queue's population.
+        instance_repository: Optional instance repository for the
+            mission-live guard. ``None`` ⇒ one is built from the engine
+            on first use.
     """
 
     def __init__(
@@ -441,20 +512,31 @@ class JobLockReclaimEvaluator:
         reclaim_enabled: bool = False,
         project_id: str | None = None,
         queue_id: str | None = None,
+        instance_repository: Any | None = None,
     ) -> None:
         self._engine = engine
         self._reclaim_enabled = bool(reclaim_enabled)
         self._project_id = project_id
         self._queue_id = queue_id
-        #: The DEAD-2 two-sample store: holder_id -> (count, max_id).
-        #: In-memory by design: a restart simply re-samples, so no stale
-        #: sample can survive a boot (fail-closed toward "pending").
-        self._progress_samples: dict[str, tuple[int, str | None]] = {}
+        self._instance_repository = instance_repository
 
     @property
     def reclaim_enabled(self) -> bool:
         """The arming gate as resolved at construction (BOOT-scoped)."""
         return self._reclaim_enabled
+
+    @property
+    def instance_repository(self) -> Any:
+        """The instance repository the mission-live guard walks."""
+        if self._instance_repository is None:
+            from daemon.repositories.instance.repository import (
+                SQLModelInstanceRepository,
+            )
+
+            self._instance_repository = SQLModelInstanceRepository(
+                self._engine
+            )
+        return self._instance_repository
 
     # ── the population reads ──────────────────────────────────────────
 
@@ -490,119 +572,265 @@ class JobLockReclaimEvaluator:
             "WHERE job_id IN :job_ids"
         ).bindparams(bindparam("job_ids", expanding=True))
         with self._engine.begin() as conn:
-            rows = conn.execute(stmt, {"job_ids": list(job_ids)}).mappings().all()
+            rows = conn.execute(
+                stmt, {"job_ids": list(job_ids)}
+            ).mappings().all()
         return {str(row["job_id"]): dict(row) for row in rows}
 
-    def _read_holder_population(
-        self, instance_ids: Sequence[str]
-    ) -> dict[str, str]:
-        """Read the holder instances' statuses."""
-        if not instance_ids:
-            return {}
-        stmt = text(
-            "SELECT instance_id, status FROM instances "
-            "WHERE instance_id IN :instance_ids"
-        ).bindparams(bindparam("instance_ids", expanding=True))
-        with self._engine.begin() as conn:
-            rows = conn.execute(stmt, {"instance_ids": list(instance_ids)}).mappings().all()
-        return {str(row["instance_id"]): str(row["status"]) for row in rows}
+    def _read_holder_snapshot(
+        self, instance_id: str
+    ) -> HolderSnapshot | None:
+        """Read the holder's instance row (status + updated_at).
 
-    def _read_claim_population(
-        self, job_ids: Sequence[str]
-    ) -> dict[str, tuple[str, str | None]]:
-        """Read the backing-task claim shape for each JobItem.
-
-        Returns ``{job_id: (task_status, worker_id)}``. A ``job_id``
-        ABSENT from the map means "no ``task`` row is linked to this
-        JobItem" (``work_id`` join) — the claim witness is MISSING,
-        which refuses toward HOLD (it is not proof that nobody claimed).
+        Returns ``None`` when the row does not exist (ABSENT — which is
+        NOT proof of death). RAISES when the read fails (the caller
+        refuses toward HOLD).
         """
-        if not job_ids:
-            return {}
         stmt = text(
-            "SELECT work_id, status, worker_id FROM task "
-            "WHERE work_id IN :job_ids"
-        ).bindparams(bindparam("job_ids", expanding=True))
+            "SELECT status, updated_at FROM instances "
+            "WHERE instance_id = :instance_id"
+        )
         with self._engine.begin() as conn:
-            rows = conn.execute(stmt, {"job_ids": list(job_ids)}).mappings().all()
-        return {
-            str(row["work_id"]): (str(row["status"]), row["worker_id"])
-            for row in rows
-        }
+            row = conn.execute(
+                stmt, {"instance_id": instance_id}
+            ).first()
+        if row is None:
+            return None
+        return HolderSnapshot(
+            instance_id=instance_id,
+            status=None if row[0] is None else str(row[0]),
+            updated_at=None if row[1] is None else str(row[1]),
+        )
 
-    def _read_live_descendants(
-        self, instance_ids: Sequence[str]
-    ) -> dict[str, int]:
-        """Count NON-TERMINAL descendants per holder (one batched read)."""
-        if not instance_ids:
-            return {}
-        terminal = sorted(TERMINAL_INSTANCE_STATUSES)
-        stmt = text(
-            "SELECT parent_id, status FROM instances "
-            "WHERE parent_id IN :parent_ids"
-        ).bindparams(bindparam("parent_ids", expanding=True))
-        with self._engine.begin() as conn:
-            rows = conn.execute(
-                stmt, {"parent_ids": list(instance_ids)}
-            ).mappings().all()
-        counts: dict[str, int] = {iid: 0 for iid in instance_ids}
-        for row in rows:
-            parent = str(row["parent_id"])
-            status = str(row["status"])
-            if status not in terminal:
-                counts[parent] = counts.get(parent, 0) + 1
-        return counts
+    def _read_backing_task(self, job_id: str) -> tuple[int, str] | None:
+        """Read the JobItem's backing task row (the (h) zombie JOIN).
 
-    def _read_checkpoint_fingerprints(
-        self, instance_ids: Sequence[str]
-    ) -> dict[str, tuple[int, str | None]]:
-        """The holder threads' checkpoint fingerprints.
-
-        ``thread_id == instance_id`` (the LangGraph thread id recipe —
-        ``daemon/graph.py`` ``_thread_config``). The fingerprint is
-        ``(COUNT(*), MAX(checkpoint_id))`` over ``checkpoint_ns = ''``
-        (the ROOT namespace — subgraph checkpoints live under a
-        non-empty ``checkpoint_ns`` and are not the progress witness).
-
-        A read failure (including a missing ``checkpoints`` table)
-        propagates: the caller refuses the affected holders toward HOLD
-        — "zero writes" can never be asserted over blind data.
+        Returns ``(task_id, status)`` or ``None`` when the JobItem has
+        no backing task row (ABSENT — not proof).
         """
-        if not instance_ids:
-            return {}
         stmt = text(
-            "SELECT thread_id, COUNT(*) AS n, MAX(checkpoint_id) AS newest "
-            "FROM checkpoints WHERE checkpoint_ns = '' "
-            "AND thread_id IN :thread_ids GROUP BY thread_id"
-        ).bindparams(bindparam("thread_ids", expanding=True))
+            "SELECT id, status FROM task WHERE work_id = :work_id"
+        )
         with self._engine.begin() as conn:
-            rows = conn.execute(
-                stmt, {"thread_ids": list(instance_ids)}
-            ).mappings().all()
-        out: dict[str, tuple[int, str | None]] = {
-            iid: (0, None) for iid in instance_ids
-        }
-        for row in rows:
-            out[str(row["thread_id"])] = (
-                int(row["n"] or 0),
-                None if row["newest"] is None else str(row["newest"]),
+            row = conn.execute(stmt, {"work_id": job_id}).first()
+        if row is None:
+            return None
+        return (int(row[0]), str(row[1]))
+
+    def _holder_has_live_work(self, instance_id: str) -> bool:
+        """The (h) instance-inflight probe — does the holder own a LIVE
+        task row?
+
+        PORTED from the (h) candidate SQL's ``NOT EXISTS`` arm and from
+        ``force_finalize_orphan``'s A2 in-transaction recheck: no
+        PENDING/RUNNING/PAUSED/legacy-processing task on the holder.
+        """
+        from daemon.repositories.job_queue.repository import (
+            _non_terminal_task_status_binds,
+        )
+
+        stmt = text(
+            "SELECT 1 FROM task "
+            "WHERE instance_id = :instance_id "
+            "  AND status IN "
+            "(:nt_pending, :nt_running, :nt_paused, :nt_processing) "
+            "LIMIT 1"
+        )
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                stmt,
+                {
+                    "instance_id": instance_id,
+                    **_non_terminal_task_status_binds("nt"),
+                },
+            ).first()
+        return row is not None
+
+    # ── the liveness verdict ──────────────────────────────────────────
+
+    async def _evaluate_holder(self, instance_id: str) -> HolderLiveness:
+        """The ONE holder-liveness verdict both job legs consume.
+
+        The tri-state, adopted from the (h) leg verbatim:
+
+        * ALIVE ⇒ HOLD,
+        * INDETERMINATE (error / timed_out / unreadable / absent) ⇒
+          KEEP,
+        * PROVEN DEAD ⇒ reclaim candidate.
+
+        The holder's ``Instance.status`` is NOT consulted as the
+        liveness authority — only the mission-live verdict and the
+        (h) instance-inflight probe decide.
+        """
+        # ── the holder row (the change-detector snapshot) ──
+        try:
+            snapshot = await asyncio.to_thread(
+                self._read_holder_snapshot, instance_id
             )
-        return out
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            return HolderLiveness(
+                verdict=VERDICT_INDETERMINATE,
+                token=REFUSAL_HOLDER_STATE_UNREADABLE,
+                detail=(
+                    f"the holder row could not be read "
+                    f"({type(exc).__name__}: {exc}) — INDETERMINATE, HOLD"
+                ),
+            )
+        if snapshot is None:
+            return HolderLiveness(
+                verdict=VERDICT_INDETERMINATE,
+                token=REFUSAL_HOLDER_STATE_MISSING,
+                detail=(
+                    f"holder instance {instance_id} has no row — ABSENT is "
+                    "not DEAD (the row may live in another database)"
+                ),
+            )
+
+        # ── the (h) instance-inflight probe ──
+        try:
+            has_live_work = await asyncio.to_thread(
+                self._holder_has_live_work, instance_id
+            )
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            return HolderLiveness(
+                verdict=VERDICT_INDETERMINATE,
+                token=REFUSAL_INFLIGHT_PROBE_UNREADABLE,
+                detail=(
+                    "the in-flight-work probe could not be read "
+                    f"({type(exc).__name__}: {exc}) — 'no live task row' "
+                    "cannot be asserted over blind data — HOLD"
+                ),
+            )
+        if has_live_work:
+            return HolderLiveness(
+                verdict=VERDICT_ALIVE,
+                token=HOLDER_HAS_LIVE_WORK,
+                detail=(
+                    "the holder owns a LIVE task row — a turn is in flight "
+                    "on it"
+                ),
+                snapshot=snapshot,
+            )
+
+        # ── the (h) discounted E1 — the mission-live verdict ──
+        try:
+            instance_repository = self.instance_repository
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            return HolderLiveness(
+                verdict=VERDICT_INDETERMINATE,
+                token=REFUSAL_HOLDER_LIVENESS_UNWIRED,
+                detail=(
+                    "no instance repository is available for the "
+                    "mission-live guard "
+                    f"({type(exc).__name__}: {exc}) — INDETERMINATE, HOLD"
+                ),
+                snapshot=snapshot,
+            )
+        try:
+            verdict = await evaluate_mission_live(
+                instance_repository=instance_repository,
+                instance_id=instance_id,
+                discount_instance_id=instance_id,
+                bus_pending_count=0,
+            )
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            return HolderLiveness(
+                verdict=VERDICT_INDETERMINATE,
+                token=REFUSAL_HOLDER_LIVENESS_ERROR,
+                detail=(
+                    "the mission-live guard raised "
+                    f"({type(exc).__name__}: {exc}) — INDETERMINATE, HOLD"
+                ),
+                snapshot=snapshot,
+            )
+
+        if verdict.live:
+            # ``live=True`` covers the guard's UNKNOWN HOLD
+            # (``live=True, error=True``): "liveness unknown" must
+            # never mean "the tree is stale".
+            return HolderLiveness(
+                verdict=VERDICT_ALIVE,
+                token=HOLDER_MISSION_LIVE,
+                detail=(
+                    "the discounted mission-live guard holds the tree — "
+                    f"{verdict.reason}"
+                ),
+                snapshot=snapshot,
+            )
+        if verdict.error:
+            return HolderLiveness(
+                verdict=VERDICT_INDETERMINATE,
+                token=REFUSAL_HOLDER_LIVENESS_ERROR,
+                detail=(
+                    "the discounted mission-live guard could not evaluate "
+                    f"the holder's tree (error=True — {verdict.reason}) — "
+                    "INDETERMINATE, HOLD"
+                ),
+                snapshot=snapshot,
+            )
+        if verdict.timed_out:
+            return HolderLiveness(
+                verdict=VERDICT_INDETERMINATE,
+                token=REFUSAL_HOLDER_LIVENESS_TIMED_OUT,
+                detail=(
+                    "the mission-live guard's zombie backstop fired "
+                    f"(timed_out=True — {verdict.reason}) — INDETERMINATE, "
+                    "HOLD"
+                ),
+                snapshot=snapshot,
+            )
+
+        return HolderLiveness(
+            verdict=VERDICT_PROVEN_DEAD,
+            token=VERDICT_PROVEN_DEAD,
+            detail=(
+                "the discounted mission-live guard found no live leg "
+                f"({verdict.reason}) and the holder owns no live task row "
+                "— PROVEN DEAD"
+            ),
+            snapshot=snapshot,
+        )
+
+    async def _bus_pending_for_task(
+        self, task_id: int | None
+    ) -> tuple[int, bool]:
+        """The (h) bus gate, ported VERBATIM.
+
+        Returns ``(count, unavailable)``. The bus is keyed by
+        ``source_task_id`` (a STRING on the wire — the (h) helper's
+        coercion note: the column is VARCHAR, so an int would raise on
+        PostgreSQL).
+
+        UNAVAILABLE is a FAIL-SAFE SKIP ("never guess") — the caller
+        refuses toward HOLD.
+        """
+        if task_id is None:
+            return (0, True)
+        try:
+            bus = get_dependency_bus()
+        except Exception:  # noqa: BLE001 — fail-safe
+            return (0, True)
+        if bus is None:
+            return (0, True)
+        try:
+            pending = await bus.pending_watchers(str(task_id))
+            return (len(pending), False)
+        except Exception:  # noqa: BLE001 — fail-safe
+            return (0, True)
 
     # ── the criterion ─────────────────────────────────────────────────
 
-    def evaluate(self) -> ReclaimReport:
+    async def evaluate(self) -> ReclaimReport:
         """Enumerate the population and classify every lock.
 
-        Read-only: this NEVER writes. (It DOES advance the in-memory
-        two-sample store — the DEAD-2 evidence needs two ticks.)
+        Read-only: this NEVER writes.
         """
         report = ReclaimReport(
             mode=MODE_RECLAIM if self._reclaim_enabled else MODE_REPORT_ONLY
         )
 
         try:
-            locks = self._read_lock_population()
+            locks = await asyncio.to_thread(self._read_lock_population)
         except Exception as exc:  # noqa: BLE001 — the census failed
             return self._degrade(
                 report,
@@ -629,17 +857,10 @@ class JobLockReclaimEvaluator:
             return report
 
         job_ids = sorted({str(lock["job_id"]) for lock in locks})
-        holder_ids = sorted(
-            {
-                str(lock["instance_id"])
-                for lock in locks
-                if lock.get("instance_id") is not None
-            }
-        )
-
-        # ── the JobItem population ──
         try:
-            jobs = self._read_job_population(job_ids)
+            jobs = await asyncio.to_thread(
+                self._read_job_population, job_ids
+            )
         except Exception as exc:  # noqa: BLE001
             report = self._degrade(
                 report,
@@ -657,311 +878,22 @@ class JobLockReclaimEvaluator:
                 )
             return report
 
-        # ── the holder population ──
-        holders: dict[str, str] = {}
-        holder_read_failed = False
-        if holder_ids:
-            try:
-                holders = self._read_holder_population(holder_ids)
-            except Exception as exc:  # noqa: BLE001
-                holder_read_failed = True
-                report.enumeration_errors.append(
-                    f"{ENUMERATION_ERROR_HOLDER_POPULATION_UNREADABLE}: "
-                    f"{type(exc).__name__}"
-                )
-                logger.error(
-                    "JobLockReclaim: holder population UNREADABLE (%s: %s) — "
-                    "the affected candidates are refused",
-                    type(exc).__name__,
-                    exc,
-                    exc_info=True,
-                )
-
-        # ── the DEAD-2 evidence (only holders in the ambiguous set) ──
-        ambiguous = [
-            iid
-            for iid in holder_ids
-            if holders.get(iid) in ("running", "idle", "queued")
-        ]
-        claims: dict[str, tuple[str, str | None]] = {}
-        live_descendants: dict[str, int] = {}
-        fingerprints: dict[str, tuple[int, str | None]] = {}
-        claim_error = descendant_error = progress_error = False
-        if ambiguous:
-            try:
-                claims = self._read_claim_population(job_ids)
-            except Exception as exc:  # noqa: BLE001
-                claim_error = True
-                logger.error(
-                    "JobLockReclaim: claim witness UNREADABLE (%s: %s)",
-                    type(exc).__name__,
-                    exc,
-                    exc_info=True,
-                )
-            try:
-                live_descendants = self._read_live_descendants(ambiguous)
-            except Exception as exc:  # noqa: BLE001
-                descendant_error = True
-                logger.error(
-                    "JobLockReclaim: descendant liveness UNREADABLE (%s: %s)",
-                    type(exc).__name__,
-                    exc,
-                    exc_info=True,
-                )
-            try:
-                fingerprints = self._read_checkpoint_fingerprints(ambiguous)
-            except Exception as exc:  # noqa: BLE001
-                progress_error = True
-                logger.error(
-                    "JobLockReclaim: checkpoint progress UNREADABLE (%s: %s) — "
-                    "'zero writes' can never be asserted over blind data",
-                    type(exc).__name__,
-                    exc,
-                    exc_info=True,
-                )
-            if claim_error or descendant_error or progress_error:
-                report.enumeration_errors.append(
-                    ENUMERATION_ERROR_EVIDENCE_UNREADABLE
-                )
-
-        # One verdict per HOLDER per pass: ``_holder_verdict`` advances the
-        # two-sample store, so a holder holding SEVERAL locks must not be
-        # sampled twice in the same pass (the second call would compare the
-        # fingerprint against the sample the first call just wrote —
-        # a false "no progress" verdict).
-        verdict_cache: dict[str, HolderVerdict] = {}
+        # ONE verdict per HOLDER per pass (the verdict is expensive —
+        # a tree walk — and one holder may hold several locks).
+        verdict_cache: dict[str, HolderLiveness] = {}
 
         for lock in locks:
-            evidence = self._build_evidence(
-                lock=lock,
-                holders=holders,
-                holder_read_failed=holder_read_failed,
-                claims=claims,
-                live_descendants=live_descendants,
-                fingerprints=fingerprints,
-                claim_error=claim_error,
-                descendant_error=descendant_error,
-                progress_error=progress_error,
+            await self._classify_one(
+                lock, jobs, verdict_cache, report
             )
-            self._classify_one(
-                lock, jobs, evidence, holder_read_failed, verdict_cache, report
-            )
-
-        # Bound the two-sample store to the live population: a holder
-        # that leaves the population loses its sample, so a later
-        # re-entry starts a FRESH two-sample window (fail-closed — a
-        # stale sample can never manufacture a "zero writes" verdict).
-        live = set(ambiguous)
-        self._progress_samples = {
-            iid: sample
-            for iid, sample in self._progress_samples.items()
-            if iid in live
-        }
 
         return report
 
-    def _degrade(
-        self,
-        report: ReclaimReport,
-        token: str,
-        exc: BaseException,
-        what: str,
-    ) -> ReclaimReport:
-        """Mark the whole run degraded and free nothing."""
-        report.measurement = MEASUREMENT_DEGRADED
-        report.enumeration_errors.append(f"{token}: {type(exc).__name__}")
-        logger.error(
-            "JobLockReclaim: %s UNREADABLE (%s: %s) — DEGRADED, nothing is "
-            "reclaimed (an unread census is never a clear census)",
-            what,
-            type(exc).__name__,
-            exc,
-            exc_info=True,
-        )
-        return report
-
-    def _build_evidence(
-        self,
-        *,
-        lock: Mapping[str, Any],
-        holders: Mapping[str, str],
-        holder_read_failed: bool,
-        claims: Mapping[str, tuple[str, str | None]],
-        live_descendants: Mapping[str, int],
-        fingerprints: Mapping[str, tuple[int, str | None]],
-        claim_error: bool,
-        descendant_error: bool,
-        progress_error: bool,
-    ) -> HolderEvidence | None:
-        """Assemble one holder's evidence snapshot (or None)."""
-        instance_id = lock.get("instance_id")
-        if instance_id is None:
-            return None
-        instance_id = str(instance_id)
-        if holder_read_failed or instance_id not in holders:
-            return None
-        status = holders[instance_id]
-        if status not in ("running", "idle", "queued"):
-            # DEAD-1 / paused / waiting_children / unknown — no evidence
-            # legs needed (the status alone decides).
-            return HolderEvidence(
-                instance_id=instance_id,
-                status=status,
-                claim="n/a",
-                live_descendants=0,
-                checkpoint_fingerprint=None,
-            )
-
-        job_id = str(lock["job_id"])
-
-        if claim_error:
-            claim = "unreadable"
-        elif job_id not in claims:
-            claim = "missing"
-        else:
-            task_status, worker_id = claims[job_id]
-            if worker_id is not None:
-                claim = "claimed"
-            elif task_status in ("running", "paused"):
-                claim = "running_task"
-            else:
-                claim = "unclaimed"
-
-        if descendant_error:
-            live_desc = -1  # unreadable sentinel
-        else:
-            live_desc = int(live_descendants.get(instance_id, -1))
-            if instance_id not in live_descendants and not descendant_error:
-                # No child rows at all -> zero live descendants.
-                live_desc = 0
-
-        if progress_error:
-            fingerprint = None
-        else:
-            fingerprint = fingerprints.get(instance_id, (0, None))
-
-        return HolderEvidence(
-            instance_id=instance_id,
-            status=status,
-            claim=claim,
-            live_descendants=live_desc,
-            checkpoint_fingerprint=fingerprint,
-        )
-
-    def _holder_verdict(
-        self, evidence: HolderEvidence
-    ) -> HolderVerdict:
-        """The ONE holder-death verdict both job legs consume."""
-        status = evidence.status
-
-        # ── DEAD-1: a terminal instance status ──
-        if status in TERMINAL_INSTANCE_STATUSES:
-            return HolderVerdict(
-                VERDICT_DEAD,
-                DEATH_TERMINAL_STATUS,
-                f"holder instance status={status} — terminal",
-            )
-
-        # ── the unconditional ALIVE statuses ──
-        if status == "paused":
-            return HolderVerdict(
-                VERDICT_ALIVE,
-                HOLDER_PAUSED,
-                "holder is PAUSED — suspended-but-occupying is ALIVE by "
-                "definition",
-            )
-        if status == "waiting_children":
-            return HolderVerdict(
-                VERDICT_ALIVE,
-                HOLDER_WAITING_CHILDREN,
-                "holder is waiting_children — waiting on a live child",
-            )
-
-        # ── DEAD-2: the ambiguous set needs all three evidence legs ──
-        if status not in ("running", "idle", "queued"):
-            return HolderVerdict(
-                VERDICT_REFUSE,
-                REFUSAL_HOLDER_STATUS_UNKNOWN,
-                f"holder instance status {status!r} is in neither the ALIVE "
-                "nor the TERMINAL set — UNKNOWN is not DEAD",
-            )
-
-        # Leg 3 — no worker claimed.
-        if evidence.claim == "unreadable":
-            return HolderVerdict(
-                VERDICT_REFUSE,
-                REFUSAL_CLAIM_STATE_UNREADABLE,
-                "the claim witness could not be read — 'no worker claimed' "
-                "is UNKNOWN",
-            )
-        if evidence.claim == "missing":
-            return HolderVerdict(
-                VERDICT_REFUSE,
-                REFUSAL_CLAIM_WITNESS_MISSING,
-                "the JobItem has no backing task row — the claim witness is "
-                "ABSENT, not proof of no claim",
-            )
-        if evidence.claim in ("claimed", "running_task"):
-            return HolderVerdict(
-                VERDICT_ALIVE,
-                HOLDER_CLAIMED,
-                "the JobItem's backing task carries a worker claim — a live "
-                "worker may be on it",
-            )
-
-        # Leg 2 — zero live descendants.
-        if evidence.live_descendants < 0:
-            return HolderVerdict(
-                VERDICT_REFUSE,
-                REFUSAL_DESCENDANT_STATE_UNREADABLE,
-                "the descendant liveness could not be read",
-            )
-        if evidence.live_descendants > 0:
-            return HolderVerdict(
-                VERDICT_ALIVE,
-                HOLDER_HAS_LIVE_DESCENDANTS,
-                f"holder has {evidence.live_descendants} non-terminal "
-                "descendant(s)",
-            )
-
-        # Leg 1 — zero checkpoint writes between two samples.
-        fingerprint = evidence.checkpoint_fingerprint
-        if fingerprint is None:
-            return HolderVerdict(
-                VERDICT_REFUSE,
-                REFUSAL_PROGRESS_STATE_UNREADABLE,
-                "the checkpoint progress could not be read — 'zero writes' "
-                "cannot be asserted over blind data",
-            )
-        previous = self._progress_samples.get(evidence.instance_id)
-        self._progress_samples[evidence.instance_id] = fingerprint
-        if previous is None:
-            return HolderVerdict(
-                VERDICT_ALIVE,
-                HOLDER_PROGRESS_WITNESS_PENDING,
-                "first progress sample recorded — a single sample never "
-                "proves 'zero writes'",
-            )
-        if fingerprint != previous:
-            return HolderVerdict(
-                VERDICT_ALIVE,
-                HOLDER_PROGRESSING,
-                "the holder thread wrote a checkpoint between samples",
-            )
-        return HolderVerdict(
-            VERDICT_DEAD,
-            DEATH_FROZEN_NO_PROGRESS,
-            "no checkpoint write, no live descendant and no worker claim "
-            "across two consecutive samples — FROZEN",
-        )
-
-    def _classify_one(
+    async def _classify_one(
         self,
         lock: Mapping[str, Any],
         jobs: Mapping[str, Mapping[str, Any]],
-        evidence: HolderEvidence | None,
-        holder_read_failed: bool,
-        verdict_cache: dict[str, HolderVerdict],
+        verdict_cache: dict[str, HolderLiveness],
         report: ReclaimReport,
     ) -> None:
         """Classify ONE lock into SET A / SET B / refusal / hold."""
@@ -970,6 +902,8 @@ class JobLockReclaimEvaluator:
         instance_id = None if instance_id is None else str(instance_id)
 
         if instance_id is None:
+            # NULL holder ⇒ INDETERMINATE ⇒ KEEP. Never a truthiness
+            # test (``if not lock.instance_id``).
             report.refusals.append(
                 self._refusal(
                     lock,
@@ -980,50 +914,15 @@ class JobLockReclaimEvaluator:
             )
             return
 
-        if evidence is None:
-            # The holder row is missing, or the holder population could
-            # not be read. Distinguish the two arms for the operator.
-            if holder_read_failed:
-                token = REFUSAL_HOLDER_STATE_UNREADABLE
-                detail = "the holder population could not be read — the "
-                "holder's state is UNKNOWN"
-            else:
-                token = REFUSAL_HOLDER_STATE_MISSING
-                detail = (
-                    f"holder instance {instance_id} has no row — ABSENT is "
-                    "not DEAD (the row may live in another database)"
-                )
-            report.refusals.append(self._refusal(lock, token, detail))
-            return
-
-        verdict = verdict_cache.get(evidence.instance_id)
-        if verdict is None:
-            verdict = self._holder_verdict(evidence)
-            verdict_cache[evidence.instance_id] = verdict
-
-        if verdict.verdict == VERDICT_REFUSE:
-            report.refusals.append(
-                self._refusal(lock, verdict.reason, verdict.detail + " — HOLD")
-            )
-            return
-        if verdict.verdict == VERDICT_ALIVE:
-            report.holds.append(
-                ReclaimHold(
-                    lock_id=str(lock["lock_id"]),
-                    project_id=str(lock["project_id"]),
-                    queue_id=str(lock["queue_id"]),
-                    job_id=job_id,
-                    instance_id=instance_id,
-                    token=verdict.reason,
-                    detail=verdict.detail + " — HELD",
-                )
-            )
-            return
-
-        # ── the holder is DEAD: which job leg? ──
         job = jobs.get(job_id)
         admission_state: str | None = None
-        if job is not None:
+        job_is_terminal: bool
+        job_detail: str
+
+        if job is None:
+            job_is_terminal = True
+            job_detail = "JobItem row is GONE — the lock is an orphan"
+        else:
             raw_state = job.get("admission_state")
             raw_state = getattr(raw_state, "value", raw_state)
             admission_state = (
@@ -1043,37 +942,61 @@ class JobLockReclaimEvaluator:
                         REFUSAL_LOCK_QUEUE_MISMATCH,
                         f"lock is ({lock['project_id']}/{lock['queue_id']}) "
                         f"but its JobItem is ({job_project_id}/"
-                        f"{job_queue_id}) — a misaligned row is not ours to "
-                        "free",
+                        f"{job_queue_id}) — a misaligned row is not ours "
+                        "to free",
+                    )
+                )
+                return
+            if job.get("deleted_at") is not None:
+                job_is_terminal = True
+                job_detail = "JobItem is soft-deleted (deleted_at set)"
+            elif admission_state in TERMINAL_ADMISSION_STATES:
+                job_is_terminal = True
+                job_detail = f"JobItem admission_state={admission_state}"
+            elif admission_state in LIVE_ADMISSION_STATES:
+                job_is_terminal = False
+                job_detail = f"JobItem admission_state={admission_state}"
+            else:
+                report.refusals.append(
+                    self._refusal(
+                        lock,
+                        REFUSAL_JOB_STATE_UNKNOWN,
+                        f"admission_state={admission_state!r} is not one of "
+                        "the four known values — INDETERMINATE, HOLD",
                     )
                 )
                 return
 
-        job_is_terminal: bool
-        job_detail: str
-        if job is None:
-            job_is_terminal = True
-            job_detail = "JobItem row is GONE — the lock is an orphan"
-        elif job.get("deleted_at") is not None:
-            job_is_terminal = True
-            job_detail = "JobItem is soft-deleted (deleted_at set)"
-        elif admission_state in TERMINAL_ADMISSION_STATES:
-            job_is_terminal = True
-            job_detail = f"JobItem admission_state={admission_state}"
-        elif admission_state in LIVE_ADMISSION_STATES:
-            job_is_terminal = False
-            job_detail = f"JobItem admission_state={admission_state}"
-        else:
+        # ── the holder-liveness verdict (cached per holder) ──
+        liveness = verdict_cache.get(instance_id)
+        if liveness is None:
+            liveness = await self._evaluate_holder(instance_id)
+            verdict_cache[instance_id] = liveness
+
+        if liveness.verdict == VERDICT_INDETERMINATE:
             report.refusals.append(
                 self._refusal(
                     lock,
-                    REFUSAL_JOB_STATE_UNKNOWN,
-                    f"admission_state={admission_state!r} is not one of the "
-                    "four known values — INDETERMINATE, HOLD",
+                    liveness.token,
+                    liveness.detail,
+                )
+            )
+            return
+        if liveness.verdict == VERDICT_ALIVE:
+            report.holds.append(
+                ReclaimHold(
+                    lock_id=str(lock["lock_id"]),
+                    project_id=str(lock["project_id"]),
+                    queue_id=str(lock["queue_id"]),
+                    job_id=job_id,
+                    instance_id=instance_id,
+                    token=liveness.token,
+                    detail=liveness.detail + " — HELD",
                 )
             )
             return
 
+        # ── the holder is PROVEN DEAD: which job leg? ──
         if job_is_terminal:
             report.set_a.append(
                 ReclaimCandidate(
@@ -1085,24 +1008,80 @@ class JobLockReclaimEvaluator:
                     lock_slot=int(lock["lock_slot"] or 0),
                     leg=LEG_TERMINAL_JOB,
                     job_admission_state=admission_state,
-                    holder_status=evidence.status,
-                    death_reason=verdict.reason,
-                    detail=f"{job_detail}; {verdict.detail}",
+                    holder_status=(
+                        None
+                        if liveness.snapshot is None
+                        else liveness.snapshot.status
+                    ),
+                    holder_updated_at=(
+                        None
+                        if liveness.snapshot is None
+                        else liveness.snapshot.updated_at
+                    ),
+                    death_reason=liveness.token,
+                    detail=f"{job_detail}; {liveness.detail}",
                 )
             )
             return
 
-        # LEG 2 — the job is live; the JobItem must not be owned by a
-        # DIFFERENT instance (that instance may be live and running it).
+        # ── LEG 2 — the (h) zombie predicate's remaining legs ──
+        backing = await asyncio.to_thread(self._read_backing_task, job_id)
+        if backing is None:
+            report.refusals.append(
+                self._refusal(
+                    lock,
+                    REFUSAL_BACKING_TASK_MISSING,
+                    "the JobItem has no backing task row — the job's work "
+                    "state is ABSENT, not proof that it is finished",
+                )
+            )
+            return
+        task_id, task_status = backing
+        if task_status not in _TERMINAL_TASK_STATUSES:
+            report.refusals.append(
+                self._refusal(
+                    lock,
+                    REFUSAL_BACKING_TASK_NOT_TERMINAL,
+                    f"the JobItem's backing task is {task_status!r} — the "
+                    "job's work is still in flight, so its lock is kept",
+                )
+            )
+            return
+
+        bus_count, bus_unavailable = await self._bus_pending_for_task(task_id)
+        if bus_unavailable:
+            report.refusals.append(
+                self._refusal(
+                    lock,
+                    REFUSAL_BUS_UNAVAILABLE,
+                    "the dependency bus is unavailable for the backing "
+                    "task — FAIL-SAFE, the lock is kept (never guess)",
+                )
+            )
+            return
+        if bus_count > 0:
+            report.refusals.append(
+                self._refusal(
+                    lock,
+                    REFUSAL_BUS_PENDING,
+                    f"the dependency bus reports {bus_count} pending "
+                    "watcher(s) for the backing task — the job is still in "
+                    "play, so its lock is kept",
+                )
+            )
+            return
+
+        # The JobItem must not be owned by a DIFFERENT instance (that
+        # instance may be live and running it).
         job_owner = job.get("instance_id") if job is not None else None
         if job_owner is not None and str(job_owner) != instance_id:
             report.refusals.append(
                 self._refusal(
                     lock,
                     REFUSAL_JOB_OWNER_MISMATCH,
-                    f"the JobItem is owned by instance {job_owner} while the "
-                    f"lock's holder is {instance_id} — another instance owns "
-                    "the work",
+                    f"the JobItem is owned by instance {job_owner} while "
+                    f"the lock's holder is {instance_id} — another "
+                    "instance owns the work",
                 )
             )
             return
@@ -1117,9 +1096,21 @@ class JobLockReclaimEvaluator:
                 lock_slot=int(lock["lock_slot"] or 0),
                 leg=LEG_DEAD_HOLDER,
                 job_admission_state=admission_state,
-                holder_status=evidence.status,
-                death_reason=verdict.reason,
-                detail=f"{job_detail} (NOT terminal); {verdict.detail}",
+                holder_status=(
+                    None
+                    if liveness.snapshot is None
+                    else liveness.snapshot.status
+                ),
+                holder_updated_at=(
+                    None
+                    if liveness.snapshot is None
+                    else liveness.snapshot.updated_at
+                ),
+                death_reason=liveness.token,
+                detail=(
+                    f"{job_detail} (NOT terminal); {liveness.detail}; "
+                    f"backing task {task_id} is {task_status}"
+                ),
             )
         )
 
@@ -1142,16 +1133,50 @@ class JobLockReclaimEvaluator:
             detail=detail,
         )
 
+    def _degrade(
+        self,
+        report: ReclaimReport,
+        token: str,
+        exc: BaseException,
+        what: str,
+    ) -> ReclaimReport:
+        """Mark the whole run degraded and free nothing."""
+        report.measurement = MEASUREMENT_DEGRADED
+        report.enumeration_errors.append(f"{token}: {type(exc).__name__}")
+        logger.error(
+            "JobLockReclaim: %s UNREADABLE (%s: %s) — DEGRADED, nothing is "
+            "reclaimed (an unread census is never a clear census)",
+            what,
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
+        return report
+
     # ── the transactional reclaim ─────────────────────────────────────
 
-    def reclaim(self, report: ReclaimReport) -> ReclaimOutcome:
+    async def reclaim(self, report: ReclaimReport) -> ReclaimOutcome:
         """Reclaim the report's candidates — ONE transaction, idempotent.
 
-        The reclaim is a HARD delete of the lock row: the row IS the
-        slot claim (``uq_job_locks_slot``), so deleting it releases the
-        slot in the same statement. The delete is delegated to
-        ``LockRepository.reclaim_locks``, which owns the transaction
-        idiom and the in-transaction slot-visibility check.
+        TWO PHASES:
+
+        * **PHASE A (re-verify, immediately before the write)** — the
+          holder's liveness is RE-EVALUATED per candidate (the
+          mission-live verdict + the (h) instance-inflight probe). A
+          candidate that is not PROVEN DEAD any more is DROPPED with a
+          named token. This is the (h) leg's write-seam recheck,
+          hoisted out of the transaction (the mission-live guard walks
+          the tree over its OWN connections — running it inside the
+          write transaction would open a second connection against a
+          write-locked SQLite database).
+        * **PHASE B (ONE transaction)** — ``LockRepository.reclaim_locks``
+          owns the transaction. It re-runs the CHEAP same-connection
+          guards (the (h) instance-inflight probe, the live-descendant
+          probe and the holder-row CHANGE DETECTOR) and DELETEs the
+          lock rows. The transaction is DELETE-ONLY on ``job_locks`` and
+          NEVER writes ``job_queue_items.admission_state`` (the crux).
+
+        Idempotent: a second pass reports ``reclaimed == 0``.
         """
         if not self._reclaim_enabled:
             return ReclaimOutcome(
@@ -1167,24 +1192,85 @@ class JobLockReclaimEvaluator:
                 reclaimed=0, reclaimed_lock_ids=(), slots_verified=0
             )
 
-        from daemon.repositories.job_queue.lock_repository import LockRepository
+        # ── PHASE A — re-verify the holder's liveness ──
+        verified: list[ReclaimCandidate] = []
+        for candidate in candidates:
+            if candidate.instance_id is None:
+                continue
+            liveness = await self._evaluate_holder(candidate.instance_id)
+            if liveness.verdict != VERDICT_PROVEN_DEAD:
+                report.refusals.append(
+                    ReclaimRefusal(
+                        lock_id=candidate.lock_id,
+                        project_id=candidate.project_id,
+                        queue_id=candidate.queue_id,
+                        job_id=candidate.job_id,
+                        instance_id=candidate.instance_id,
+                        token=(
+                            REFUSAL_RECHECK_HOLDER_LIVE_WORK
+                            if liveness.verdict == VERDICT_ALIVE
+                            else liveness.token
+                        ),
+                        detail=(
+                            "the holder is no longer PROVEN DEAD at the "
+                            f"write seam ({liveness.token}: "
+                            f"{liveness.detail}) — the lock is KEPT"
+                        ),
+                    )
+                )
+                continue
+            # NOTE: the candidate's ``holder_updated_at`` snapshot is
+            # NOT refreshed here — it stays the ENUMERATION-time value,
+            # so the reclaim transaction's change detector can see a
+            # holder that moved between the enumeration and the DELETE
+            # (e.g. a REVIVAL, which bumps ``updated_at``).
+            verified.append(candidate)
 
-        outcome = LockRepository(self._engine).reclaim_locks(
-            [candidate.to_target() for candidate in candidates]
+        if not verified:
+            return ReclaimOutcome(
+                reclaimed=0, reclaimed_lock_ids=(), slots_verified=0
+            )
+
+        outcome = await asyncio.to_thread(
+            LockRepository(self._engine).reclaim_locks,
+            [candidate.to_target() for candidate in verified],
         )
         report.reclaimed = outcome.reclaimed
         report.reclaimed_lock_ids = list(outcome.reclaimed_lock_ids)
         report.slots_verified = outcome.slots_verified
+        for skip in outcome.skipped:
+            report.refusals.append(
+                ReclaimRefusal(
+                    lock_id=skip.lock_id,
+                    project_id=skip.project_id,
+                    queue_id=skip.queue_id,
+                    job_id=skip.job_id,
+                    instance_id=skip.holder_instance_id,
+                    token=skip.token,
+                    detail=(
+                        f"[in-transaction re-check] {skip.detail}"
+                    ),
+                )
+            )
         return ReclaimOutcome(
             reclaimed=outcome.reclaimed,
-            reclaimed_lock_ids=tuple(outcome.reclaimed_lock_ids),
+            reclaimed_lock_ids=outcome.reclaimed_lock_ids,
             slots_verified=outcome.slots_verified,
         )
 
-    def run_once(self) -> ReclaimReport:
+    async def run_once(self) -> ReclaimReport:
         """Enumerate, then reclaim if (and only if) the gate is armed."""
-        report = self.evaluate()
+        report = await self.evaluate()
         if not self._reclaim_enabled:
+            logger.info(
+                "JobLockReclaim: REPORT-ONLY — population=%d set_a=%d "
+                "set_b=%d held=%d refused=%d (nothing reclaimed)",
+                report.population,
+                len(report.set_a),
+                len(report.set_b),
+                len(report.holds),
+                len(report.refusals),
+            )
             return report
         if report.measurement != MEASUREMENT_OK:
             logger.error(
@@ -1193,7 +1279,7 @@ class JobLockReclaimEvaluator:
                 report.measurement,
             )
             return report
-        outcome = self.reclaim(report)
+        outcome = await self.reclaim(report)
         logger.info(
             "JobLockReclaim: reclaimed %d lock(s) in ONE transaction "
             "(slots verified inside the transaction: %d)",
@@ -1203,97 +1289,20 @@ class JobLockReclaimEvaluator:
         return report
 
 
-def resolve_reclaim_enabled(
-    engine: Engine | None = None,
-) -> bool:
-    """Resolve the arming gate — BOOT-scoped, fail-closed.
-
-    The ladder is the house SSOT resolver
-    (``daemon.services.settings_service.resolve``): live DB row >
-    ``os.environ`` > registry default (OFF). An invalid tier is SKIPPED
-    (it never wins) and the lower tier decides — so a garbage env value
-    leaves the gate OFF, never ON.
-
-    Args:
-        engine: The engine used for the DB tier. ``None`` skips the DB
-            tier entirely (env + default only).
-
-    Returns:
-        ``True`` iff the holder-derived reclaim is ARMED.
-    """
-    from daemon.services.settings_service import (
-        MANAGED_KEYS,
-        SettingsService,
-        resolve,
-    )
-
-    if JOB_LOCK_RECLAIM_MANAGED_KEY not in MANAGED_KEYS:
-        logger.error(
-            "JobLockReclaim: the managed key %r is NOT registered — the "
-            "arming gate stays OFF (fail closed)",
-            JOB_LOCK_RECLAIM_MANAGED_KEY,
-        )
-        return False
-
-    overrides: dict[str, Any] = {}
-    if engine is not None:
-        try:
-            overrides = SettingsService(engine=engine).get_overrides()
-        except Exception as exc:  # noqa: BLE001 — fail closed
-            logger.warning(
-                "JobLockReclaim: the managed-key DB tier could not be read "
-                "(%s: %s) — the gate falls back to the env/default tiers "
-                "(fail closed)",
-                type(exc).__name__,
-                exc,
-            )
-            overrides = {}
-
-    try:
-        resolved = resolve(
-            JOB_LOCK_RECLAIM_MANAGED_KEY,
-            snapshot=None,
-            db_overrides=overrides,
-        )
-    except Exception as exc:  # noqa: BLE001 — fail closed
-        logger.error(
-            "JobLockReclaim: the arming gate could not be resolved (%s: %s) "
-            "— the gate stays OFF (fail closed)",
-            type(exc).__name__,
-            exc,
-        )
-        return False
-
-    enabled = bool(resolved.get("value"))
-    logger.info(
-        "JobLockReclaim: arming gate resolved at BOOT — enabled=%s "
-        "(source=%s, managed_key=%s, env_var=%s)",
-        enabled,
-        resolved.get("source"),
-        JOB_LOCK_RECLAIM_MANAGED_KEY,
-        JOB_LOCK_RECLAIM_ENV_VAR,
-    )
-    return enabled
+#: The ORGANIC terminal task verdicts (the (h) zombie predicate's
+#: terminal IN-filter). Spelled once, here.
+_TERMINAL_TASK_STATUSES: frozenset[str] = frozenset(
+    {"completed", "failed", "cancelled"}
+)
 
 
 __all__ = [
-    "DEATH_FROZEN_NO_PROGRESS",
-    "DEATH_TERMINAL_STATUS",
     "ENUMERATION_ERROR_EMPTY_POPULATION",
-    "ENUMERATION_ERROR_EVIDENCE_UNREADABLE",
-    "ENUMERATION_ERROR_HOLDER_POPULATION_UNREADABLE",
     "ENUMERATION_ERROR_JOB_POPULATION_UNREADABLE",
     "ENUMERATION_ERROR_POPULATION_UNREADABLE",
     "HOLDER_ALIVE",
-    "HOLDER_CLAIMED",
-    "HOLDER_HAS_LIVE_DESCENDANTS",
-    "HOLDER_PAUSED",
-    "HOLDER_PROGRESSING",
-    "HOLDER_PROGRESS_WITNESS_PENDING",
-    "HOLDER_WAITING_CHILDREN",
-    "JOB_LOCK_RECLAIM_DEFAULT",
-    "JOB_LOCK_RECLAIM_ENV_VAR",
-    "JOB_LOCK_RECLAIM_MANAGED_KEY",
+    "HOLDER_HAS_LIVE_WORK",
+    "HOLDER_MISSION_LIVE",
     "LEG_DEAD_HOLDER",
     "LEG_TERMINAL_JOB",
     "LIVE_ADMISSION_STATES",
@@ -1301,29 +1310,35 @@ __all__ = [
     "MEASUREMENT_OK",
     "MODE_RECLAIM",
     "MODE_REPORT_ONLY",
-    "REFUSAL_CLAIM_STATE_UNREADABLE",
-    "REFUSAL_CLAIM_WITNESS_MISSING",
-    "REFUSAL_DESCENDANT_STATE_UNREADABLE",
+    "REFUSAL_BACKING_TASK_MISSING",
+    "REFUSAL_BACKING_TASK_NOT_TERMINAL",
+    "REFUSAL_BUS_PENDING",
+    "REFUSAL_BUS_UNAVAILABLE",
+    "REFUSAL_HOLDER_LIVENESS_ERROR",
+    "REFUSAL_HOLDER_LIVENESS_TIMED_OUT",
+    "REFUSAL_HOLDER_LIVENESS_UNWIRED",
     "REFUSAL_HOLDER_NOT_RECORDED",
     "REFUSAL_HOLDER_STATE_MISSING",
     "REFUSAL_HOLDER_STATE_UNREADABLE",
-    "REFUSAL_HOLDER_STATUS_UNKNOWN",
+    "REFUSAL_INFLIGHT_PROBE_UNREADABLE",
     "REFUSAL_JOB_OWNER_MISMATCH",
     "REFUSAL_JOB_STATE_UNREADABLE",
     "REFUSAL_JOB_STATE_UNKNOWN",
     "REFUSAL_LOCK_QUEUE_MISMATCH",
-    "REFUSAL_PROGRESS_STATE_UNREADABLE",
+    "REFUSAL_RECHECK_HOLDER_CHANGED",
+    "REFUSAL_RECHECK_HOLDER_MISSING",
+    "REFUSAL_RECHECK_HOLDER_LIVE_WORK",
+    "REFUSAL_RECHECK_TREE_ALIVE",
     "TERMINAL_ADMISSION_STATES",
     "VERDICT_ALIVE",
-    "VERDICT_DEAD",
-    "VERDICT_REFUSE",
-    "HolderEvidence",
-    "HolderVerdict",
+    "VERDICT_INDETERMINATE",
+    "VERDICT_PROVEN_DEAD",
+    "HolderLiveness",
+    "HolderSnapshot",
     "JobLockReclaimEvaluator",
     "ReclaimCandidate",
     "ReclaimHold",
     "ReclaimOutcome",
     "ReclaimRefusal",
     "ReclaimReport",
-    "resolve_reclaim_enabled",
 ]

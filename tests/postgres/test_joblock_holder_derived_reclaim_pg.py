@@ -60,10 +60,11 @@ from daemon.repositories.job_queue.models import (
 )
 from daemon.repositories.project.models import Project
 from daemon.repositories.task.models import Task, TaskStatus
+from daemon.services import job_lock_reclaim
 from daemon.services.job_lock_reclaim import (
-    HOLDER_ALIVE,
-    HOLDER_CLAIMED,
+    HOLDER_HAS_LIVE_WORK,
     LEG_DEAD_HOLDER,
+    LEG_TERMINAL_JOB,
     JobLockReclaimEvaluator,
 )
 
@@ -120,6 +121,20 @@ PROD_TRIGGER_DDL: tuple[str, ...] = (
         "job_locks_active_guard()"
     ),
 )
+
+
+@pytest.fixture
+def quiet_bus(monkeypatch):
+    """The (h) bus gate — a QUIET bus (0 pending watchers)."""
+
+    class _QuietBus:
+        async def pending_watchers(self, source_task_id: str):
+            return []
+
+    monkeypatch.setattr(
+        job_lock_reclaim, "get_dependency_bus", lambda: _QuietBus()
+    )
+    return _QuietBus()
 
 
 @pytest.fixture
@@ -271,8 +286,9 @@ def _lock_ids(engine) -> set[str]:
 # =============================================================================
 
 
-def test_leg2_dead_holder_reclaim_commits_under_prod_triggers_pg(
+async def test_leg2_dead_holder_reclaim_commits_under_prod_triggers_pg(
     trigger_engine,
+    quiet_bus,
 ) -> None:
     """LEG 2 on REAL PG: the lock of a live job with a dead holder is
     reclaimed, the transaction COMMITS under the deferred triggers, and
@@ -281,6 +297,8 @@ def test_leg2_dead_holder_reclaim_commits_under_prod_triggers_pg(
     dead = _seed_instance(trigger_engine, status=InstanceStatus.RUNNING.value)
     job_id = _seed_active_message_job(trigger_engine, instance_id=dead)
     lock_id = _acquire_lock(trigger_engine, instance_id=dead, job_id=job_id, slot=0)
+    # The job's work is DONE (the (h) zombie predicate's JOIN arm).
+    _seed_terminal_task(trigger_engine, job_id=job_id, instance_id=dead)
     # The holder dies AFTER the lock was acquired (the wedge shape).
     _terminalize_instance(trigger_engine, dead, InstanceStatus.TERMINATED.value)
 
@@ -290,7 +308,7 @@ def test_leg2_dead_holder_reclaim_commits_under_prod_triggers_pg(
     ) is False, "PRECONDITION: slot 0 is occupied"
 
     evaluator = JobLockReclaimEvaluator(trigger_engine, reclaim_enabled=True)
-    report = evaluator.run_once()
+    report = await evaluator.run_once()
 
     assert [c.lock_id for c in report.set_b] == [lock_id]
     assert report.set_b[0].leg == LEG_DEAD_HOLDER
@@ -306,7 +324,7 @@ def test_leg2_dead_holder_reclaim_commits_under_prod_triggers_pg(
     ) is True, "the released slot must be visible to the admission check"
 
 
-def test_leg1_terminal_job_reclaim_pg(trigger_engine) -> None:
+async def test_leg1_terminal_job_reclaim_pg(trigger_engine, quiet_bus) -> None:
     """LEG 1 on REAL PG: a terminal JobItem's lock with a dead holder is
     reclaimed — and the transaction still commits (the lock DELETE queues
     no ``trg_job_locks_active_guard`` event)."""
@@ -318,9 +336,10 @@ def test_leg1_terminal_job_reclaim_pg(trigger_engine) -> None:
     _terminalize_instance(trigger_engine, holder, InstanceStatus.COMPLETED.value)
 
     evaluator = JobLockReclaimEvaluator(trigger_engine, reclaim_enabled=True)
-    report = evaluator.run_once()
+    report = await evaluator.run_once()
 
     assert [c.lock_id for c in report.set_a] == [lock_id]
+    assert report.set_a[0].leg == LEG_TERMINAL_JOB
     assert report.reclaimed == 1
     assert lock_id not in _lock_ids(trigger_engine)
 
@@ -342,7 +361,33 @@ def _seed_claimed_task(engine, *, job_id: str, instance_id: str) -> None:
         session.commit()
 
 
-def test_alive_holder_is_never_reclaimed_pg(trigger_engine) -> None:
+def _seed_terminal_task(engine, *, job_id: str, instance_id: str) -> None:
+    """A TERMINAL backing task — the (h) zombie predicate's JOIN arm.
+
+    LEG 2 requires the JobItem's backing task to carry an ORGANIC
+    terminal verdict (the job's work is DONE). A terminal task row is
+    NOT a live task row, so the (h) instance-inflight probe stays
+    empty and the holder can be proved dead.
+    """
+    with Session(engine) as session:
+        session.add(
+            Task(
+                work_id=job_id,
+                task_type="process_message",
+                instance_id=instance_id,
+                status=TaskStatus.COMPLETED.value,
+                worker_id=None,
+                is_deferred=False,
+                is_background=False,
+                completed_at=datetime.now(timezone.utc),
+            )
+        )
+        session.commit()
+
+
+async def test_alive_holder_is_never_reclaimed_pg(
+    trigger_engine, quiet_bus
+) -> None:
     """The holder-alive invariant holds on PG as well (claim witness)."""
     _ensure_project_and_queue(trigger_engine)
     alive = _seed_instance(trigger_engine, status=InstanceStatus.RUNNING.value)
@@ -351,11 +396,11 @@ def test_alive_holder_is_never_reclaimed_pg(trigger_engine) -> None:
     _seed_claimed_task(trigger_engine, job_id=job_id, instance_id=alive)
 
     evaluator = JobLockReclaimEvaluator(trigger_engine, reclaim_enabled=True)
-    report = evaluator.run_once()
+    report = await evaluator.run_once()
 
     assert report.reclaimed == 0
     assert lock_id in _lock_ids(trigger_engine)
-    assert [hold.token for hold in report.holds] == [HOLDER_CLAIMED]
+    assert [hold.token for hold in report.holds] == [HOLDER_HAS_LIVE_WORK]
 
 
 # =============================================================================
@@ -363,8 +408,9 @@ def test_alive_holder_is_never_reclaimed_pg(trigger_engine) -> None:
 # =============================================================================
 
 
-def test_rearm_after_leg2_reclaim_is_rejected_by_the_active_lock_guard_pg(
+async def test_rearm_after_leg2_reclaim_is_rejected_by_the_active_lock_guard_pg(
     trigger_engine,
+    quiet_bus,
 ) -> None:
     """HAZARD PIN — the PG trigger interaction the arming ceremony must own.
 
@@ -408,10 +454,11 @@ def test_rearm_after_leg2_reclaim_is_rejected_by_the_active_lock_guard_pg(
         )
         session.commit()
     lock_id = _acquire_lock(trigger_engine, instance_id=holder, job_id=job_id, slot=1)
+    _seed_terminal_task(trigger_engine, job_id=job_id, instance_id=holder)
     _terminalize_instance(trigger_engine, holder, InstanceStatus.FAILED.value)
 
     evaluator = JobLockReclaimEvaluator(trigger_engine, reclaim_enabled=True)
-    report = evaluator.run_once()
+    report = await evaluator.run_once()
     assert report.reclaimed == 1, "the LEG-2 reclaim itself succeeds"
     assert lock_id not in _lock_ids(trigger_engine)
 

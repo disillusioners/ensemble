@@ -4,30 +4,41 @@
 legacy sweep. The NEW holder-derived leg is REPORT-ONLY (gate defaults OFF).
 Pre-existing terminality-only freeing is UNTOUCHED. No live change, no arming
 flip, no daemon restart, no production DB contact.
-**Branch:** `feature/job-lock-reaper-act` (base `e0f84087`)
-**Date:** 2026-12-08 (re-targeted after the live-forensics redirect)
+**Branch:** `feature/job-lock-reaper-act` (base `e0f84087`; v1 = `4d867ee51`,
+v2 = this rework)
+**Date:** 2026-12-08 (re-targeted after the live-forensics redirect; REWORKED
+the same day after the code-map's three DECIDED RULINGS)
 
 ---
 
-## 1. THE TARGET MOVED — engine observer → the always-on legacy sweep
+## 0. What changed in v2 (the three DECIDED RULINGS)
 
-**Before:** the brief pointed at the engine's `job-lock` registration
-(`daemon/services/engine/estate.py`, `job_id="job-lock"`) and its
-`SKIPPED_SHADOW` telemetry.
+| ruling | v1 | v2 (this tree) |
+|---|---|---|
+| **K-1 — TIER** | rides the legacy sweep (already correct) | UNCHANGED — no registration in `daemon/manager.py`, none in `daemon/services/maintenance.py`, no engine registration, no `SERVICES_*_USE_ENGINE` flag |
+| **K-2 — LEVER** | a `ManagedKeySpec` (`job_lock_reclaim_enabled`) + a 26→27 registry census | **REMOVED.** The lever is a CONFIG knob (`services.job_lock_sweep_holder_derived_reclaim_enabled`, env `SERVICES_JOB_LOCK_SWEEP_HOLDER_DERIVED_RECLAIM_ENABLED`, bool, default `False`, RESTART-scoped). `tests/test_settings_resolution.py` is back at the base census (26) |
+| **K-3 — ADDITIVE** | the new lane duplicated the terminality criterion | UNCHANGED in shape: the pre-existing terminality DELETE is EXACTLY as it was and stays ALWAYS-ON; only the NEW holder-derived leg ships report-only |
 
-**Now:** that registration is structurally UNARMABLE and is not the target:
+Plus the two REWORK items: **R1** — the liveness discriminator is the PORTED
+Pattern-(h) zombie-close leg (v1's bespoke discriminator is gone);
+**R2/R3** — the transaction is the `force_finalize_orphan` idiom
+(dialect-branched, DELETE-only) with the C4 TOCTOU re-check.
+
+## 1. THE TARGET — the always-on legacy sweep
+
+The engine's `job-lock` registration (`daemon/services/engine/estate.py`,
+`job_id="job-lock"`) is structurally UNARMABLE and is NOT the target:
 
 | evidence | where (this tree) |
 |---|---|
-| the per-job flag is ENV-ONLY and COMPUTED, no literal, no managed key | `daemon/services/engine/boot.py` — `f"SERVICES_{row.service_tag.upper().replace('-','_')}_USE_ENGINE"`; `grep -rn "SERVICES_JOB_LOCK" daemon/` → no literal |
-| `JobSpec` carries NO `execute_fn` ⇒ the executor is always `None` | `daemon/services/engine/spec.py` (`JobSpec` field list) + `daemon/services/engine/execution.py` shadow gate |
-| the managed-key registry cannot accept a `services.*` / unknown key | `daemon/services/settings_service.py` — `UnknownManagedKeyError`, closed registry |
-| only **orphan-watcher** is dual-path; `engine_owns_execution` is consulted at two sites, neither is job-lock | `daemon/api.py` (`engine_owns_execution(...)` ×2), `_DUAL_PATH_SPEC_META` in `daemon/services/engine/boot.py` |
+| the per-job flag is ENV-ONLY and COMPUTED, no literal, no managed key | `daemon/services/engine/boot.py` — `f"SERVICES_{row.service_tag.upper().replace('-','_')}_USE_ENGINE"` |
+| `JobSpec` carries NO `execute_fn` ⇒ the executor is always `None` | `daemon/services/engine/spec.py` + `daemon/services/engine/execution.py` shadow gate |
+| the managed-key registry is closed | `daemon/services/settings_service.py` — `UnknownManagedKeyError` |
 | the legacy sweep IS always-on with NO kill switch | `daemon/api.py` — unconditional `JobLockSweepService(...)` + `.start()`; class docstring "ALWAYS ON (no env flag)" |
 
-Therefore the criterion lives in the shared lock-reclaim code and rides the
-ALWAYS-ON `JobLockSweepService` tick, on the same population the engine observer
-only shadows.
+⇒ The criterion rides the ALWAYS-ON `JobLockSweepService` tick
+(`job_lock_sweep.py::sweep_once` → `JobLockManager.cleanup_terminal_job_locks`
+→ `LockRepository.clear_stale_job_locks`).
 
 ## 2. The criterion as it exists TODAY (verbatim)
 
@@ -56,104 +67,135 @@ _ACTIVE_JOB_IDS_SUBQUERY = (
 ```
 
 TERMINALITY-ONLY. It joins `job_queue_items` only — **`instances` is never
-read**, there is no TTL/age predicate, and no holder-liveness leg. `clear_terminal_job_locks`
-is `return self.clear_stale_job_locks()`.
+read**, there is no TTL/age predicate, and no holder-liveness leg.
+`clear_terminal_job_locks` is `return self.clear_stale_job_locks()`.
 
-## 3. The criterion as proposed (`daemon/services/job_lock_reclaim.py`)
+## 3. The criterion as implemented in v2 (`daemon/services/job_lock_reclaim.py`)
 
-ONE holder-death verdict, consumed by two job legs.
+ONE holder-liveness verdict (the ported (h) leg), consumed by two job legs.
 
-### The holder verdict
+### The holder verdict — the (h) PORT (R1)
 
-**DEAD-1 — terminal status (one sample).** `instances.status ∈`
-`daemon.constants.TERMINAL_INSTANCE_STATUSES` (`completed` / `terminated` /
-`error` / `failed`).
+`evaluate_mission_live(discount_instance_id=<holder>, bus_pending_count=0)`
+(`daemon/services/mission_live_guard.py:373-383`) PLUS the (h)
+instance-inflight probe (`SELECT 1 FROM task WHERE instance_id = :iid AND
+status IN (:nt_pending, :nt_running, :nt_paused, :nt_processing)` — the same
+NOT-EXISTS arm the (h) candidate SQL and `force_finalize_orphan`'s A2 in-txn
+recheck use).
 
-**DEAD-2 — FROZEN, proven by TWO-SAMPLE EVIDENCE (never by age).** The holder's
-status is `running` / `idle` / `queued` AND all three legs hold:
+The tri-state, adopted from the (h) leg VERBATIM:
 
-1. **zero checkpoint writes** — the holder thread (`thread_id == instance_id`,
-   `daemon/graph.py` `_thread_config`) has an UNCHANGED
-   `(COUNT(*), MAX(checkpoint_id))` over `checkpoint_ns = ''` between two
-   consecutive sweep samples. ONE sample never clears
-   (`progress_witness_pending`).
-2. **zero live descendants** — no `instances` row with `parent_id == holder`
-   in a non-terminal status.
-3. **no worker claimed** — the JobItem's backing `task` row
-   (`task.work_id == job_id`) exists and has `worker_id IS NULL` with a
-   non-`running`/non-`paused` status.
+| guard verdict | ours | effect |
+|---|---|---|
+| `live=True` (incl. `live=True, error=True` — the UNKNOWN HOLD) | **ALIVE** | HOLD the lock |
+| `live=False` + `error=True` (the guard failed open) | **INDETERMINATE** | KEEP the lock |
+| `live=False` + `timed_out=True` (the zombie backstop fired) | **INDETERMINATE** | KEEP the lock |
+| `live=False` clean | **PROVEN DEAD** | reclaim candidate |
 
-`acquired_at` is NEVER read. A two-sample DELTA is not an age threshold: the
-measured false-fire class (168× healthy PENDING tasks under pool saturation) is
-not a lock-holding population, and a live holder mid-LLM-call is protected by
-leg 3 (its task carries a worker) and by any progress on leg 1.
+`None` MUST mean KEEP. Every indeterminate path carries a NAMED token
+(`holder_liveness_error`, `holder_liveness_timed_out`, `holder_state_missing`,
+`holder_state_unreadable`, `inflight_probe_unreadable`, `bus_unavailable`,
+`backing_task_missing`, `backing_task_not_terminal`, `job_owner_mismatch`, …).
+
+**`Instance.status` is NEVER the liveness authority.** The zombie's own
+non-terminal status is circular bookkeeping, not liveness — that is exactly why
+the (h) leg DISCOUNTS the job's own instance. Without the discount the port
+frees NOTHING. The holder's status is read ONLY as a CHANGE DETECTOR in the
+reclaim transaction (§4).
+
+**The (h) legs NOT ported, and why:**
+
+* the (h) **age bound** — it protects a TERMINAL WRITE (finalizing a job whose
+  task finished seconds ago kills the mission). A LOCK reclaim releases a slot
+  whose backing task is already TERMINAL — the work is done, the worker has
+  exited; only the DB finalize is pending. NAMED DIVERGENCE.
+* the (h) **bus gate** IS ported (`bus_pending == 0`; an unavailable bus is a
+  FAIL-SAFE SKIP).
 
 ### The invariant — NEVER free a lock whose holder is ALIVE
 
-`paused` (suspended-but-occupying) and `waiting_children` are ALIVE
-unconditionally; `running` / `idle` / `queued` are ALIVE with any witnessed
-liveness (a claim, a live descendant, or ANY checkpoint progress).
-
-The two house errors this deliberately does NOT inherit:
-`ALIVE_INSTANCE_STATUSES` alone would treat a frozen `running` holder as alive
-forever (never frees the wedge — DEAD-2 exists to fix that);
-`_LIVE_INSTANCE_NOT_EXISTS_GUARD` (`daemon/repositories/task/repository.py`,
-the `status IN (waiting_children, paused, running)` arm) treats `idle` /
-`queued` holders as DEAD (would free LIVE work — `idle`/`queued` go through
-DEAD-2's three legs here, never a status shortcut). That guard is untouched.
+On BOTH legs. Asserted POSITIVELY (the row survives AND the report names the
+exact HOLD token). The two house errors are not inherited: the port never
+infers death from a status literal, and it never lets the holder's own
+non-terminal status hold the tree forever.
 
 ### The job legs
 
 **LEG 1 — TERMINAL JOB:** `admission_state ∈ {done, dead}`, or the JobItem row
-is GONE, or `deleted_at IS NOT NULL` — plus a DEAD holder verdict.
+is GONE, or `deleted_at IS NOT NULL` — plus a PROVEN-DEAD holder.
 
 **LEG 2 — LIVE JOB + DEAD HOLDER (the wedge):** `admission_state ∈ {queued,
-active}` + a DEAD holder verdict + the JobItem is not owned by a DIFFERENT
-instance (`job_owner_mismatch` refuses).
+active}` + a PROVEN-DEAD holder + the (h) zombie predicate (the backing task
+carries an ORGANIC terminal verdict) + the bus gate is quiet + the JobItem is
+not owned by a DIFFERENT instance.
 
 `terminal_reason` is never consulted (live rows carry `aborted`, not
 `cancelled`).
 
-## 4. Transaction + idempotency
+## 4. Transaction + idempotency (R2/R3)
 
-`LockRepository.reclaim_locks`:
+`LockRepository.reclaim_locks` — the `force_finalize_orphan` idiom
+(`daemon/repositories/job_queue/repository.py:4623`):
 
 * ONE `with self.engine.begin() as conn:` for the whole batch — all or none;
-* `DELETE FROM job_locks WHERE lock_id = :lock_id AND job_id = :job_id` per
-  target (`lock_id` is minted per acquisition, so a re-acquired row can never
-  be hit by a stale enumeration);
+* raw `text()` statements, `rowcount` as the result — NEVER `DELETE …
+  RETURNING` (the pysqlite driver leaves the cursor open and the commit then
+  raises `sqlite3.OperationalError: cannot commit transaction - SQL statements
+  in progress`);
+* **DIALECT-BRANCHED** on `self.engine.dialect.name` — the holder-row read
+  takes `FOR UPDATE` on PostgreSQL (the row cannot move under the
+  transaction) and plain `SELECT` on SQLite (whose writers serialise on the
+  database file);
+* **DELETE-ONLY**: the transaction NEVER writes `job_queue_items.
+  admission_state` and never writes `job_locks`. That is the CRUX condition;
 * after each delete, an in-transaction `SELECT COUNT(*) … WHERE (project_id,
   queue_id, lock_slot)` must be 0 — `uq_job_locks_slot` is what
-  `try_acquire_slot` conflicts on, so "no row" IS "the admission check can no
-  longer conflict". A non-zero count RAISES `JobLockSlotNotReleased` and the
-  transaction rolls back (fail-closed).
+  `try_acquire_slot` / `start_job_atomic_with_lock` conflict on, so "no row"
+  IS "the admission check can no longer conflict". A non-zero count RAISES
+  `JobLockSlotNotReleased` and the transaction rolls back (fail-closed);
 * **why a READ and not a probe INSERT:** the PROD-shape PG constraint trigger
   `trg_job_locks_active_guard` is `AFTER INSERT OR UPDATE` (deferred) and
   requires every `job_locks` row to have an `active` JobItem — a probe row for
   a LEG-1 candidate would abort the whole transaction at COMMIT on PostgreSQL
-  while passing on SQLite. The read proves the same property dialect-neutrally.
-  (The trigger NEVER fires on DELETE, so the reclaim's DELETEs are
-  unobstructed — confirmed against the trigger DDL.)
+  while passing on SQLite.
 
-Idempotent: the second pass sees `rowcount == 0` per target → `reclaimed == 0`,
-and `evaluate()` re-enumerates nothing.
+**The C4 TOCTOU re-check (R3).** `send_message` revives a
+COMPLETED/TERMINATED/ERROR/FAILED instance, so a holder can become ALIVE
+inside the enumeration→delete window. Two layers:
 
-## 5. Enablement surface for the new dry-run leg
+1. **PHASE A (immediately before the write)** — the holder's liveness is
+   RE-EVALUATED per candidate (the mission-live verdict + the (h)
+   instance-inflight probe). A candidate that is no longer PROVEN DEAD is
+   DROPPED with a named token. It runs OUTSIDE the transaction on purpose: the
+   guard walks the tree over its OWN pooled connections, and running it inside
+   the open write transaction would need a second connection while the
+   transaction holds one (a `pool_size=1` engine would deadlock) and would
+   open a reader against a write-locked SQLite database.
+2. **PHASE B (inside the ONE transaction)** — three CHEAP SAME-CONNECTION
+   guards (the `recheck_instance_inflight` idiom): the holder's
+   instance-inflight probe; the live-descendant probe; and the holder-row
+   CHANGE DETECTOR — the row's `updated_at` is compared with the
+   enumeration-time snapshot (the revival path bumps `updated_at`, so a
+   revived holder is caught). The transaction NEVER reads the holder's
+   `status` — the snapshot is a stability check, not a liveness verdict.
+
+Idempotent: the second pass sees `rowcount == 0` per target → `reclaimed == 0`.
+
+## 5. Enablement surface for the new dry-run leg (K-2)
 
 | item | value |
 |---|---|
-| **the lever IS a dry-run flag**: OFF = the new leg only enumerates + logs | — |
-| managed key | `job_lock_reclaim_enabled` (`daemon/services/settings_service.py`) |
-| env var | `JOB_LOCK_RECLAIM_ENABLED` |
-| type / default | `bool` / **`False`** |
-| config_path | `None` (DB/ENV-only — no backing `Config` field) |
-| `requires_restart` | `True` — resolved ONCE at BOOT (`JobLockManager.__init__` → `resolve_reclaim_enabled`) |
-| ladder | `settings_service.resolve`: DB `app_settings` row > `os.environ` > registry default |
-| accepted env spellings | managed-key bool contract — `true` / `false`. `1`/`yes`/`on` are skipped (fail-closed to OFF) |
+| the lever IS a dry-run flag: OFF = the new leg only enumerates + logs | — |
+| **config knob** | `services.job_lock_sweep_holder_derived_reclaim_enabled` (`daemon/config.py::ServicesConfig`) |
+| env var | `SERVICES_JOB_LOCK_SWEEP_HOLDER_DERIVED_RECLAIM_ENABLED` |
+| type / default | `bool` / **`False`** (⇒ REPORT-ONLY) |
+| where read | `daemon/api.py` — the job-lock sweep wiring, ONCE, at BOOT |
+| restart semantics | RESTART-SCOPED (like `services.job_lock_sweep_interval_seconds`) |
+| managed key | **NONE — deliberately.** A `ManagedKeySpec` here would be a DEAD OVERRIDE: the engine resolver never consults the settings service, so a registry entry alone would look writable and be inert. A managed-key surface is a SEPARATE lane needing BOTH the registry entry AND a re-point of the resolver at `daemon/api.py:4261` |
 
 **There is NO arming flip to perform in this cut.** Turning the new leg from
-dry-run to destructive is a managed-key/env flip + daemon restart — never a
-code edit. Owner: the Emperor's ceremony. Nothing is armed here.
+dry-run to destructive is a config/env flip + daemon restart — never a code
+edit. Owner: the Emperor's ceremony. Nothing is armed here.
 
 ### Blocking prerequisite for that ceremony (PG only)
 
@@ -172,17 +214,31 @@ path — documented mass-rollback lever is boot-scoped only; own lane before
 JobLockSweep." Honoured by NOT moving job-lock execution ownership onto the
 engine: this lane adds NO engine registration, NO `SERVICES_*_USE_ENGINE` flag,
 and NO boot-scoped ownership conjunct. The criterion rides the always-on legacy
-loop, whose liveness does not depend on any engine kill switch. The mass-rollback
-lever question is therefore out of this lane's blast radius (and, per
-`CHANGELOG.md`, the exec-wiring defect itself is recorded CLOSED at a later
-version than this tree).
+loop, whose liveness does not depend on any engine kill switch.
+
+The disposition recovered from the tree (the note's VERBATIM BODY was not
+readable — no critical-notes tool was available to this lane):
+
+* `.agents/shared/planning/job-lock-reaper-act/criterion-and-arming.md:168-177`
+  reproduces the note summary — "EngineConfig.enabled + engine-wide kill switch
+  INERT in execution path — documented mass-rollback lever is boot-scoped only;
+  own lane before JobLockSweep";
+* `CHANGELOG.md:564` records "Kill-switch execution-path wiring (defect
+  91cd80d3 CLOSED)" — the ladder is now read at tick time via the resolution
+  ladder, closing the engine-core inertness defect;
+* `.agents/shared/planning/engine-arc-phase1/phase2-pilot-recommendation.md:12`
+  — "the ladder IS read on every dispatch as of the exec-wiring commit
+  688042646; what stays boot-scoped is the pilot's per-module OWNERSHIP, not
+  the ladder."
 
 ## 7. Collision plan
 
 **No registration patch is owed and none is deferred.** The lane rides the
 EXISTING `JobLockSweepService` tick, so `daemon/manager.py` and
 `daemon/services/maintenance.py` (owned by the claim-gate lane at `e0f84087`)
-are NOT touched — verified by `git diff --stat` (neither path appears).
+are NOT touched — neither path appears in the branch diff. The only wiring
+outside the lane's own modules is `daemon/api.py` (the config read) and
+`daemon/config.py` (the knob) — neither is a collision file.
 
 ## 8. The two wedged rows — FALSIFIED
 
@@ -193,3 +249,14 @@ are NOT touched — verified by `git diff --stat` (neither path appears).
 The hypothesized `job-locks-not-released-on-cancel` defect did NOT manifest —
 **FALSIFIED**, not a live defect. (Not freed by this lane; not absorbed into
 this seam.)
+
+## 9. Test registration (house doctrine)
+
+A dir-glob is NOT a registration (`.agents/tester/PACKS.md:4`). The new suite
+`tests/unit/job_queue/test_joblock_holder_derived_reclaim.py` is registered by
+**adding it to the OWNING pack's FILE LIST** —
+`test/packs/claim_guard_locks_unit_test.sh` (the pack row at
+`.agents/tester/PACKS.md:4557`, whose scope cell now names the new file).
+The pack's three pre-existing files are UNCHANGED. The v1 PACKS.md block
+(three rows for pack scripts that DO NOT EXIST, plus a row pinning the
+managed-key registry census that v2 REVERTS) was REMOVED as a loose end.

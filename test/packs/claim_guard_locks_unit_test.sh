@@ -17,6 +17,16 @@
 #      — JobLock primitives (acquire/release/observe/serial integrity).
 #   3. tests/job_queue/test_seam_invariants.py
 #      — cross-component seam invariants (admission/lock/task boundaries).
+#   4. tests/unit/job_queue/test_joblock_holder_derived_reclaim.py
+#      — the HOLDER-DERIVED job-lock reclaim criterion (seam
+#        ``job-lock-reaper-act``): the ported Pattern-(h) liveness
+#        verdict (the discounted mission-live guard + the (h)
+#        instance-inflight probe), LEG 1 / LEG 2, the DELETE-only
+#        transaction (the CRUX: a LEG-2 reclaim never finalizes the
+#        JobItem), the in-transaction TOCTOU re-check, idempotency, the
+#        slot-release visibility to the REAL admission check
+#        (``JobRepository.start_job_atomic_with_lock``), report-only
+#        mode, queue scoping and the fail-closed census gate.
 #
 # This pack is the single-source-of-truth for the claim-side blast radius of
 # the admission-starvation fix. If ``claim_pending_task`` semantics or the
@@ -37,6 +47,7 @@ timeout 180s .venv/bin/pytest \
   tests/message_queue_redesign/test_task_repository.py \
   tests/job_queue/test_lock_repository.py \
   tests/job_queue/test_seam_invariants.py \
+  tests/unit/job_queue/test_joblock_holder_derived_reclaim.py \
   --override-ini="addopts=" --tb=short -q 2>&1
 
 EXIT_CODE=$?

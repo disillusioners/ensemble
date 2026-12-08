@@ -61,14 +61,29 @@ touched.
 **THE HOLDER-DERIVED LANE (seam ``job-lock-reaper-act``)**. The
 criterion above is TERMINALITY-ONLY: a lock whose HOLDER is provably
 dead while its JobItem still reads ``active`` is invisible to it, so
-the queue's slot stays occupied forever. A second, complementary lane
+the queue's slot stays occupied forever. A second, COMPLEMENTARY lane
 runs on the SAME tick: ``daemon/services/job_lock_reclaim.py`` reads
-the HOLDER's own state and classifies the population into SET A
-(terminal job), SET B (live job + provably-dead holder), named
-REFUSALS (unreadable/absent/unknown holder state — HOLD) and HOLDS
-(alive holders). It is REPORT-ONLY until the managed key
-``job_lock_reclaim_enabled`` is armed; it never frees a lock whose
-holder is alive.
+the HOLDER's own liveness — the PORTED Pattern-(h) zombie-close
+verdict (the discounted mission-live guard + the (h) instance-inflight
+probe) — and classifies the population into SET A (terminal job),
+SET B (live job + provably-dead holder), named REFUSALS
+(unreadable/absent/indeterminate holder state — HOLD) and HOLDS (alive
+holders).
+
+The two lanes are complementary, NOT redundant: the criterion above
+frees a lock whose JOB is terminal (it never consults the holder at
+all), while the holder-derived lane refuses to free ANY lock whose
+holder is ALIVE. The holder-derived lane is REPORT-ONLY until the
+CONFIG knob ``services.job_lock_sweep_holder_derived_reclaim_enabled``
+is armed (env
+``SERVICES_JOB_LOCK_SWEEP_HOLDER_DERIVED_RECLAIM_ENABLED``, read once
+at BOOT ⇒ restart-scoped). It NEVER frees a lock whose holder is
+alive.
+
+**NO KILL SWITCH ON THE PRE-EXISTING SWEEP.** The terminality-only
+cleanup above stays ALWAYS-ON (project-owner hard policy — "a
+kill-switch defaulting OFF that gates a fix is an unacceptable
+deliverable"). The new knob gates the NEW leg only.
 
 Modeling: borrows the asyncio-task + cancel/await lifecycle pattern
 from ``daemon/services/eligible_pending_sweep.py`` (A3) and the
@@ -218,12 +233,15 @@ class JobLockSweepService:
         2. the HOLDER-DERIVED lane
            (``JobLockManager.run_holder_derived_reclaim`` — seam
            ``job-lock-reaper-act``), which ENUMERATES the population
-           against the two-leg criterion and frees nothing unless the
-           managed key ``job_lock_reclaim_enabled`` is armed.
+           against the two-leg criterion (the ported Pattern-(h)
+           liveness verdict) and frees nothing unless the CONFIG knob
+           ``services.job_lock_sweep_holder_derived_reclaim_enabled``
+           is armed.
 
         The two lanes are complementary, not redundant: lane 1 cannot
         see a lock whose JobItem still reads ``active`` (the wedge
-        class), and lane 2 refuses everything lane 1 cannot prove.
+        class), and lane 2 refuses everything lane 1 cannot prove
+        (it never frees a lock whose holder is ALIVE).
         """
         try:
             cleared = await self._job_lock_manager.cleanup_terminal_job_locks()
@@ -251,9 +269,11 @@ class JobLockSweepService:
         """Run (and LOG) the holder-derived reclaim lane.
 
         REPORT-ONLY by default: the lane logs the enumeration — SET A
-        (terminal job), SET B (live job + dead holder), the refusals
-        with their named tokens and the holds (alive holders) — and
-        frees NOTHING unless the arming gate is ON.
+        (terminal job), SET B (live job + provably-dead holder), the
+        refusals with their named tokens and the holds (alive holders)
+        — and frees NOTHING unless the arming gate is ON (the CONFIG
+        knob ``services.job_lock_sweep_holder_derived_reclaim_enabled``,
+        read once at BOOT).
 
         A failure inside the lane is logged and swallowed: the shipped
         terminality-only cleanup has already run and its result is the

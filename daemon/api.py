@@ -1327,7 +1327,18 @@ async def lifespan(app: FastAPI):
     
     # Create LockRepository for job lock persistence
     lock_repo = LockRepository(engine=manager.engine)
-    job_lock_manager = JobLockManager(lock_repo=lock_repo)
+    # Seam ``job-lock-reaper-act`` — the HOLDER-DERIVED leg's arming
+    # gate. A CONFIG knob (NOT a managed key: the engine resolver never
+    # consults the settings service, so a registry entry alone would be
+    # a DEAD OVERRIDE). Read ONCE here, at BOOT ⇒ RESTART-SCOPED. The
+    # default (False) keeps the new leg REPORT-ONLY; the PRE-EXISTING
+    # terminality sweep is untouched and stays ALWAYS-ON.
+    job_lock_manager = JobLockManager(
+        lock_repo=lock_repo,
+        holder_derived_reclaim_enabled=(
+            config.services.job_lock_sweep_holder_derived_reclaim_enabled
+        ),
+    )
 
     # JobLockManager: clear any job locks left behind by a previous
     # process that died mid-execution (C12). Companion to the

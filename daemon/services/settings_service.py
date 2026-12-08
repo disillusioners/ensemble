@@ -866,37 +866,6 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "DB-backed only (no env tier)."
         ),
     ),
-    "job_lock_reclaim_enabled": ManagedKeySpec(
-        key="job_lock_reclaim_enabled",
-        config_path=None,  # DB/ENV-ONLY — no backing Config field (resolved at BOOT via resolve())
-        env_var="JOB_LOCK_RECLAIM_ENABLED",
-        value_type="bool",
-        # DEFAULT OFF — the first release of the holder-derived reclaim
-        # (seam ``job-lock-reaper-act``) is REPORT-ONLY: it enumerates
-        # and logs, and frees NOTHING.
-        default=False,
-        # RESTART-SCOPED: the gate is resolved ONCE at BOOT (the
-        # manager's construction), so a ``settings_set`` write applies
-        # at the next daemon restart — the same semantics every other
-        # managed key carries.
-        requires_restart=True,
-        sensitive=False,
-        description=(
-            "Holder-derived job-lock reclaim ARMING GATE (seam "
-            "'job-lock-reaper-act'). OFF (the default) = REPORT-ONLY: "
-            "the sweep enumerates the lock population against the "
-            "two-leg criterion (terminal job; live job + provably-dead "
-            "holder), logs SET A / SET B / refusals / holds, and frees "
-            "NOTHING. ON = the qualifying rows are deleted in ONE "
-            "transaction (the slot release is proven inside the same "
-            "transaction). The lane NEVER frees a lock whose holder is "
-            "ALIVE, and an unreadable/absent/unknown holder state "
-            "REFUSES toward HOLD with a named token. Resolved at BOOT "
-            "(DB tier > env tier > this default) — a write applies at "
-            "the next daemon restart. The Emperor's ceremony owns the "
-            "arming decision."
-        ),
-    ),
     "wedge_notice_emission_enabled": ManagedKeySpec(
         key="wedge_notice_emission_enabled",
         config_path=None,  # DB/ENV-ONLY — no backing Config field (consumed per-tick via get_overrides())

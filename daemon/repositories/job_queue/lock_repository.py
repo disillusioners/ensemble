@@ -13,11 +13,36 @@ from sqlmodel import Session as SQLModelSession, select
 from .models import (
     JobLock,
     LockReclaimOutcome,
+    LockReclaimSkip,
     LockReclaimTarget,
     active_admission_states_sql,
 )
+from .repository import _non_terminal_task_status_binds
 
 logger = logging.getLogger(__name__)
+
+
+# ── The in-transaction reclaim's refusal tokens ───────────────────────
+#
+# These are emitted by THIS module (the transaction owns the guards),
+# and re-exported by ``daemon/services/job_lock_reclaim.py`` so the
+# report vocabulary lives in ONE place. Every token refuses toward
+# HOLD — the lock is KEPT and the token says why.
+
+#: The holder's instance row vanished between the liveness evaluation
+#: and the reclaim transaction.
+REFUSAL_RECHECK_HOLDER_MISSING: str = "recheck_holder_missing"
+
+#: The holder's instance row CHANGED between the liveness evaluation
+#: and the reclaim transaction (e.g. the holder was REVIVED).
+REFUSAL_RECHECK_HOLDER_CHANGED: str = "recheck_holder_changed"
+
+#: The holder owns a live task row as of the reclaim transaction.
+REFUSAL_RECHECK_HOLDER_LIVE_WORK: str = "recheck_holder_live_work"
+
+#: The holder's tree grew a live descendant as of the reclaim
+#: transaction.
+REFUSAL_RECHECK_TREE_ALIVE: str = "recheck_tree_alive"
 
 
 class JobLockSlotNotReleased(RuntimeError):
@@ -340,10 +365,16 @@ class LockRepository:
         The holder-derived reclaim (seam ``job-lock-reaper-act``). The
         criterion itself lives in
         ``daemon/services/job_lock_reclaim.py``; this method owns the
-        TRANSACTION and the slot-visibility proof.
+        TRANSACTION, the IN-TRANSACTION liveness re-check and the
+        slot-visibility proof.
 
-        Transaction shape (the house idiom — ``with self.engine.begin()
-        as conn:``, one statement per row, ``rowcount`` as the result):
+        TRANSACTION IDIOM (the house shape — ``force_finalize_orphan``,
+        ``daemon/repositories/job_queue/repository.py:4623``): ONE
+        ``engine.begin()`` block, raw ``text()`` statements, the
+        ``rowcount`` as the result (NEVER ``DELETE … RETURNING`` — the
+        pysqlite driver leaves the cursor open and the commit then
+        raises ``sqlite3.OperationalError: cannot commit transaction -
+        SQL statements in progress``; see :meth:`release`).
 
         * ONE transaction for the WHOLE batch — either every targeted
           row is deleted or none is.
@@ -351,13 +382,23 @@ class LockRepository:
           minted per acquisition (``try_acquire_slot``), so a row that
           was released and RE-acquired carries a NEW ``lock_id`` and can
           never be hit by a stale enumeration.
+        * **DELETE-ONLY.** The transaction NEVER writes
+          ``job_queue_items.admission_state`` and never writes
+          ``job_locks``. That is the CRUX condition: the PROD-shape
+          deferred constraint trigger ``trg_job_locks_active_guard``
+          fires on INSERT OR UPDATE only (never on DELETE), so a
+          DELETE-only transaction queues NO trigger event and commits
+          cleanly under the PROD triggers — even for a LEG-2 candidate
+          whose JobItem still reads ``active``.
         * After each delete the slot is PROVEN free INSIDE the same
           transaction: ``SELECT COUNT(*) FROM job_locks WHERE
           project_id = ... AND queue_id = ... AND lock_slot = ...`` must
           be 0. The ``uq_job_locks_slot`` UNIQUE constraint is what the
-          queue's admission check (``try_acquire_slot``) relies on, so
-          "no row for this slot" IS "the admission check's INSERT can
-          no longer conflict".
+          queue's admission check (``try_acquire_slot`` /
+          ``start_job_atomic_with_lock``) relies on, so "no row for
+          this slot" IS "the admission check's INSERT can no longer
+          conflict" — the release is visible with ZERO propagation
+          delay.
 
           WHY A READ AND NOT A PROBE INSERT: the probe INSERT would be
           the strongest proof, but the PROD-shape PostgreSQL constraint
@@ -376,26 +417,58 @@ class LockRepository:
           Fail-closed: a reclaim whose slot release cannot be proven
           does not happen.
 
+        IN-TRANSACTION RE-CHECK (the C4 TOCTOU closure)
+        -------------------------------------------------
+        The enumeration→delete window is milliseconds, and
+        ``send_message`` REVIVES a COMPLETED/TERMINATED/ERROR/FAILED
+        instance. A holder revived inside that window is ALIVE, and
+        freeing its lock would breach the queue's per-queue
+        serialization. Every candidate therefore passes three CHEAP
+        SAME-CONNECTION guards BEFORE its DELETE:
+
+        1. the holder's instance row is re-read and compared with the
+           snapshot taken at the liveness evaluation — a row that
+           MOVED (e.g. revived) is INDETERMINATE ⇒ the lock is KEPT.
+           The status is a CHANGE DETECTOR here, never the liveness
+           authority;
+        2. the (h) instance-inflight probe — a live task row on the
+           holder ⇒ the holder is alive ⇒ the lock is KEPT;
+        3. the live-descendant probe — a non-terminal descendant ⇒ the
+           holder's tree is alive ⇒ the lock is KEPT.
+
         Idempotency: a second pass over the same targets deletes
         nothing (the rows are gone → ``rowcount == 0``) and reports
         ``reclaimed == 0``.
 
         Args:
-            targets: The lock rows to free.
+            targets: The lock rows to free (with their holder id and
+                the holder-row snapshot).
 
         Returns:
-            ``LockReclaimOutcome`` — the deleted ids and the number of
-            slots proven free inside the transaction.
+            ``LockReclaimOutcome`` — the deleted ids, the number of
+            slots proven free inside the transaction, and the rows the
+            in-transaction guards refused (with their token).
         """
         if not targets:
             return LockReclaimOutcome(
-                reclaimed=0, reclaimed_lock_ids=(), slots_verified=0
+                reclaimed=0,
+                reclaimed_lock_ids=(),
+                slots_verified=0,
+                skipped=(),
             )
 
         reclaimed_ids: list[str] = []
         slots_verified = 0
+        skipped: list[LockReclaimSkip] = []
+        dialect = self.engine.dialect.name
         with self.engine.begin() as conn:
             for target in targets:
+                refusal = self._recheck_holder_in_txn(
+                    conn, target, dialect=dialect
+                )
+                if refusal is not None:
+                    skipped.append(refusal)
+                    continue
                 result = conn.execute(
                     text(
                         "DELETE FROM job_locks "
@@ -436,5 +509,159 @@ class LockRepository:
             reclaimed=len(reclaimed_ids),
             reclaimed_lock_ids=tuple(reclaimed_ids),
             slots_verified=slots_verified,
+            skipped=tuple(skipped),
         )
 
+    def _recheck_holder_in_txn(
+        self,
+        conn,
+        target: "LockReclaimTarget",
+        *,
+        dialect: str,
+    ) -> "LockReclaimSkip | None":
+        """The in-transaction liveness re-check (the C4 TOCTOU closure).
+
+        Returns ``None`` when the candidate may be deleted, or a
+        :class:`LockReclaimSkip` (the named refusal) when it may not.
+
+        The guards are CHEAP and SAME-CONNECTION (the
+        ``recheck_instance_inflight`` idiom of
+        ``force_finalize_orphan``): the transaction never opens a second
+        connection, so the reclaim is safe on SQLite (whose writers
+        serialise on the database file).
+        """
+        holder_id = target.holder_instance_id
+        if holder_id is None:
+            return LockReclaimSkip(
+                lock_id=target.lock_id,
+                project_id=target.project_id,
+                queue_id=target.queue_id,
+                job_id=target.job_id,
+                holder_instance_id=None,
+                token=REFUSAL_RECHECK_HOLDER_MISSING,
+                detail=(
+                    "the lock carries no holder instance_id — there is no "
+                    "holder to re-check — the lock is KEPT"
+                ),
+            )
+
+        # ── guard 1: the holder row (the CHANGE DETECTOR) ──
+        #
+        # On PostgreSQL the row is locked FOR UPDATE so it cannot move
+        # between this read and the COMMIT (the dialect branch — the
+        # tree runs BOTH SQLite and PostgreSQL). SQLite has no
+        # ``FOR UPDATE``: its write transaction already serialises the
+        # writers, and the snapshot comparison below still catches a
+        # holder that moved before the transaction opened.
+        #
+        # ONLY ``updated_at`` is read — the holder's ``Instance.status``
+        # is NEVER read by the transaction (it is not the liveness
+        # authority; the mission-live verdict is). ``updated_at`` is
+        # bumped by every instance write, INCLUDING the revival path
+        # (``daemon/manager.py`` — ``inst_row.status = RUNNING`` …
+        # ``inst_row.updated_at = …``), so a holder that MOVED between
+        # the enumeration and this transaction is detected here.
+        lock_clause = " FOR UPDATE" if dialect == "postgresql" else ""
+        row = conn.execute(
+            text(
+                "SELECT updated_at FROM instances "
+                "WHERE instance_id = :instance_id" + lock_clause
+            ),
+            {"instance_id": holder_id},
+        ).first()
+        if row is None:
+            return LockReclaimSkip(
+                lock_id=target.lock_id,
+                project_id=target.project_id,
+                queue_id=target.queue_id,
+                job_id=target.job_id,
+                holder_instance_id=holder_id,
+                token=REFUSAL_RECHECK_HOLDER_MISSING,
+                detail=(
+                    f"holder instance {holder_id} has no row at the write "
+                    "seam — ABSENT is not DEAD — the lock is KEPT"
+                ),
+            )
+        current_updated_at = None if row[0] is None else str(row[0])
+        if (
+            target.holder_updated_at_snapshot is not None
+            and current_updated_at != target.holder_updated_at_snapshot
+        ):
+            return LockReclaimSkip(
+                lock_id=target.lock_id,
+                project_id=target.project_id,
+                queue_id=target.queue_id,
+                job_id=target.job_id,
+                holder_instance_id=holder_id,
+                token=REFUSAL_RECHECK_HOLDER_CHANGED,
+                detail=(
+                    "the holder's instance row CHANGED between the "
+                    "enumeration and the reclaim transaction "
+                    f"(updated_at {target.holder_updated_at_snapshot!r} → "
+                    f"{current_updated_at!r}; the revival path bumps it) "
+                    "— the state we judged is not the state that holds "
+                    "the lock — the lock is KEPT"
+                ),
+            )
+
+        # ── guard 2: the (h) instance-inflight probe ──
+        inflight = conn.execute(
+            text(
+                "SELECT 1 FROM task "
+                "WHERE instance_id = :instance_id "
+                "  AND status IN "
+                "(:nt_pending, :nt_running, :nt_paused, :nt_processing) "
+                "LIMIT 1"
+            ),
+            {
+                "instance_id": holder_id,
+                **_non_terminal_task_status_binds("nt"),
+            },
+        ).first()
+        if inflight is not None:
+            return LockReclaimSkip(
+                lock_id=target.lock_id,
+                project_id=target.project_id,
+                queue_id=target.queue_id,
+                job_id=target.job_id,
+                holder_instance_id=holder_id,
+                token=REFUSAL_RECHECK_HOLDER_LIVE_WORK,
+                detail=(
+                    "the holder owns a LIVE task row at the write seam — "
+                    "a turn is in flight on it — the lock is KEPT"
+                ),
+            )
+
+        # ── guard 3: the live-descendant probe ──
+        descendant = conn.execute(
+            text(
+                "SELECT 1 FROM instances "
+                "WHERE parent_id = :instance_id "
+                "  AND status NOT IN "
+                "(:terminal_completed, :terminal_terminated, "
+                ":terminal_error, :terminal_failed) "
+                "LIMIT 1"
+            ),
+            {
+                "instance_id": holder_id,
+                "terminal_completed": "completed",
+                "terminal_terminated": "terminated",
+                "terminal_error": "error",
+                "terminal_failed": "failed",
+            },
+        ).first()
+        if descendant is not None:
+            return LockReclaimSkip(
+                lock_id=target.lock_id,
+                project_id=target.project_id,
+                queue_id=target.queue_id,
+                job_id=target.job_id,
+                holder_instance_id=holder_id,
+                token=REFUSAL_RECHECK_TREE_ALIVE,
+                detail=(
+                    "the holder's tree grew a live descendant at the "
+                    "write seam — the tree is alive — the lock is KEPT"
+                ),
+            )
+
+        return None

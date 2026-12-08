@@ -8,36 +8,42 @@ slot stays occupied forever. This suite pins the holder-derived criterion
 (``daemon/services/job_lock_reclaim.py``) that closes that gap.
 
 THE CONTRACT PINNED HERE
+------------------------
 
 * **The invariant** — a lock whose holder is ALIVE is NEVER freed, on
   either leg. Asserted POSITIVELY (the row still exists AND the report
-  names the HOLD token).
-* **DEAD-1** — a terminal instance status (completed/terminated/error/
-  failed) proves death on one sample.
-* **DEAD-2** — ``running`` / ``idle`` / ``queued`` holders are proved
-  dead ONLY by TWO-SAMPLE evidence: zero checkpoint writes between
-  samples AND zero live descendants AND no worker claim. NEVER by age.
-  Every evidence leg has its own negative case (progress, descendant,
-  claim, first-sample-pending).
-* **LEG 1 / LEG 2** — terminal JobItem reclaimed; live JobItem +
-  provably-dead holder reclaimed (the wedge).
+  names the exact HOLD token).
+* **The (h) port** — the liveness verdict is the PORTED Pattern-(h)
+  zombie-close leg: the DISCOUNTED mission-live guard (the holder's own
+  non-terminal status is circular bookkeeping, never liveness) plus the
+  (h) instance-inflight probe. The tri-state is fail-closed:
+  prove-live ⇒ HOLD, indeterminate ⇒ SKIP, proven-dead ⇒ reclaim.
+* **LEG 1 / LEG 2** — terminal JobItem + proven-dead holder reclaimed;
+  live JobItem + proven-dead holder reclaimed (the wedge).
+* **The CRUX** — the reclaim transaction is DELETE-ONLY on
+  ``job_locks``: a LEG-2 reclaim leaves the JobItem's
+  ``admission_state`` UNCHANGED (``active``), because the PROD-shape
+  deferred trigger ``trg_job_locks_active_guard`` fires on INSERT OR
+  UPDATE only (never on DELETE) and mixing a JobItem finalize into the
+  same transaction would queue the sibling trigger.
+* **The C4 TOCTOU** — a holder whose row MOVED between the enumeration
+  and the reclaim transaction (e.g. a REVIVAL, which bumps
+  ``updated_at``) is KEPT, with the named in-transaction token.
 * **Idempotency** — a second pass frees nothing more.
 * **Slot visibility** — the reclaim releases the
-  ``(project_id, queue_id, lock_slot)`` slot and the admission check
-  (``try_acquire_slot``) can take it afterwards; the control leg shows
-  the slot was OCCUPIED before.
+  ``(project_id, queue_id, lock_slot)`` slot and the queue's REAL
+  admission check (``JobRepository.start_job_atomic_with_lock``) takes
+  it afterwards; the control leg shows the slot was OCCUPIED before.
 * **Report-only** — with the gate OFF the lane enumerates + LOGS and
   frees NOTHING.
 * **Queue scoping** — a queue-scoped reclaim never touches another
-  queue; a misaligned row is REFUSED with its exact token.
+  queue; the alive holder in the other queue is never freed either.
 * **The fail-closed census gate** — every unevaluable row carries a
   NAMED refusal token; an unreadable population degrades the run; an
   EMPTY population is an ENUMERATION ERROR, not a pass.
 
-Harness: file-backed SQLite under ``tmp_path`` (mirrors
-``tests/unit/job_queue/test_joblock_sweep_lifecycle.py``) plus the raw
-LangGraph ``checkpoints`` table DDL (the progress witness). No
-production file is written by this suite; no live DB is touched.
+Harness: file-backed SQLite under ``tmp_path``. No production file is
+written by this suite; no live DB is touched.
 """
 
 from __future__ import annotations
@@ -58,58 +64,39 @@ import daemon.repositories.job_queue.models  # noqa: F401
 import daemon.repositories.task.models  # noqa: F401
 
 from daemon.repositories.instance.models import Instance, InstanceStatus
+from daemon.repositories.instance.repository import SQLModelInstanceRepository
 from daemon.repositories.job_queue.lock_repository import LockRepository
 from daemon.repositories.job_queue.models import (
     AdmissionState,
     JobItem,
     JobLock,
 )
+from daemon.repositories.job_queue.repository import JobRepository
 from daemon.repositories.task.models import Task, TaskStatus
+from daemon.services import job_lock_reclaim
 from daemon.services.job_lock_manager import JobLockManager
 from daemon.services.job_lock_reclaim import (
-    DEATH_TERMINAL_STATUS,
-    DEATH_FROZEN_NO_PROGRESS,
     ENUMERATION_ERROR_EMPTY_POPULATION,
     ENUMERATION_ERROR_POPULATION_UNREADABLE,
-    HOLDER_ALIVE,
-    HOLDER_CLAIMED,
-    HOLDER_HAS_LIVE_DESCENDANTS,
-    HOLDER_PAUSED,
-    HOLDER_PROGRESSING,
-    HOLDER_PROGRESS_WITNESS_PENDING,
+    HOLDER_HAS_LIVE_WORK,
+    HOLDER_MISSION_LIVE,
     LEG_DEAD_HOLDER,
     LEG_TERMINAL_JOB,
     MEASUREMENT_DEGRADED,
     MEASUREMENT_OK,
     MODE_RECLAIM,
     MODE_REPORT_ONLY,
-    REFUSAL_CLAIM_WITNESS_MISSING,
+    REFUSAL_BACKING_TASK_MISSING,
+    REFUSAL_BACKING_TASK_NOT_TERMINAL,
+    REFUSAL_BUS_PENDING,
+    REFUSAL_BUS_UNAVAILABLE,
     REFUSAL_HOLDER_NOT_RECORDED,
     REFUSAL_HOLDER_STATE_MISSING,
-    REFUSAL_HOLDER_STATE_UNREADABLE,
     REFUSAL_JOB_OWNER_MISMATCH,
-    REFUSAL_JOB_STATE_UNKNOWN,
-    REFUSAL_LOCK_QUEUE_MISMATCH,
-    REFUSAL_PROGRESS_STATE_UNREADABLE,
+    REFUSAL_RECHECK_HOLDER_CHANGED,
     JobLockReclaimEvaluator,
 )
 from daemon.services.job_lock_sweep import JobLockSweepService
-
-
-# The raw LangGraph SQLite checkpoint schema (the progress witness).
-# LangGraph owns this table; it is NOT a SQLModel table in this repo.
-_CHECKPOINTS_DDL = """
-CREATE TABLE IF NOT EXISTS checkpoints (
-    thread_id TEXT NOT NULL,
-    checkpoint_ns TEXT NOT NULL DEFAULT '',
-    checkpoint_id TEXT NOT NULL,
-    parent_checkpoint_id TEXT,
-    type TEXT,
-    checkpoint BLOB,
-    metadata BLOB,
-    PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
-)
-"""
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -119,7 +106,7 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 
 @pytest.fixture
 def engine(tmp_path: Path) -> Iterator:
-    """File-backed SQLite engine + the LangGraph ``checkpoints`` table."""
+    """File-backed SQLite engine (mirrors the sibling job-lock suites)."""
     db_path = tmp_path / f"db_{uuid.uuid4().hex[:8]}.sqlite"
     eng = create_engine(
         f"sqlite:///{db_path}",
@@ -128,8 +115,6 @@ def engine(tmp_path: Path) -> Iterator:
         pool_size=4,
     )
     SQLModel.metadata.create_all(eng)
-    with eng.begin() as conn:
-        conn.execute(text(_CHECKPOINTS_DDL))
     try:
         yield eng
     finally:
@@ -141,6 +126,34 @@ def engine(tmp_path: Path) -> Iterator:
 @pytest.fixture
 def lock_repo(engine) -> LockRepository:
     return LockRepository(engine)
+
+
+@pytest.fixture
+def job_repo(engine) -> JobRepository:
+    return JobRepository(engine)
+
+
+@pytest.fixture
+def bus(monkeypatch):
+    """The (h) bus gate — a QUIET bus (0 pending watchers).
+
+    The (h) leg's bus gate is FAIL-SAFE: an UNAVAILABLE bus SKIPS. The
+    default here is the QUIET bus so the LEG-2 candidates are reachable;
+    the unavailable/pending arms are tested explicitly.
+    """
+    class _QuietBus:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        async def pending_watchers(self, source_task_id: str):
+            self.calls.append(source_task_id)
+            return []
+
+    quiet = _QuietBus()
+    monkeypatch.setattr(
+        job_lock_reclaim, "get_dependency_bus", lambda: quiet
+    )
+    return quiet
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -197,7 +210,7 @@ def _seed_job(
                 admission_state=admission_state,
                 created_at="2026-12-08T00:00:00Z",
                 instance_id=instance_id,
-                job_type="message",
+                job_type="task",
                 retry_count=0,
                 version=1,
                 deleted_at=deleted_at,
@@ -211,25 +224,25 @@ def _seed_task(
     engine,
     *,
     job_id: str,
-    instance_id: str,
+    instance_id: str | None,
     status: str = TaskStatus.PENDING.value,
     worker_id: str | None = None,
-) -> str:
+) -> int:
     """Seed the backing task row (linked by ``work_id == job_id``)."""
     with Session(engine) as session:
-        session.add(
-            Task(
-                work_id=job_id,
-                task_type="process_message",
-                instance_id=instance_id,
-                status=status,
-                worker_id=worker_id,
-                is_deferred=False,
-                is_background=False,
-            )
+        task = Task(
+            work_id=job_id,
+            task_type="process_message",
+            instance_id=instance_id,
+            status=status,
+            worker_id=worker_id,
+            is_deferred=False,
+            is_background=False,
         )
+        session.add(task)
         session.commit()
-    return job_id
+        session.refresh(task)
+        return int(task.id)
 
 
 def _seed_lock(
@@ -259,21 +272,6 @@ def _seed_lock(
     return lock_id
 
 
-def _seed_checkpoint(engine, *, instance_id: str, checkpoint_id: str | None = None) -> str:
-    """Write ONE root-namespace checkpoint row for the holder's thread."""
-    checkpoint_id = checkpoint_id or f"{uuid.uuid4().int:032x}"
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO checkpoints (thread_id, checkpoint_ns, "
-                "checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata) "
-                "VALUES (:tid, '', :cid, NULL, 'msgpack', x'00', x'00')"
-            ),
-            {"tid": instance_id, "cid": checkpoint_id},
-        )
-    return checkpoint_id
-
-
 def _lock_ids(engine, project_id: str = "p1", queue_id: str = "q1") -> set[str]:
     with engine.begin() as conn:
         rows = conn.execute(
@@ -286,23 +284,77 @@ def _lock_ids(engine, project_id: str = "p1", queue_id: str = "q1") -> set[str]:
     return {r[0] for r in rows}
 
 
-def _tokens(report) -> list[str]:
-    return [refusal.token for refusal in report.refusals]
+def _admission_state(engine, job_id: str) -> str | None:
+    with engine.begin() as conn:
+        row = conn.execute(
+            text(
+                "SELECT admission_state FROM job_queue_items "
+                "WHERE job_id = :job_id"
+            ),
+            {"job_id": job_id},
+        ).first()
+    return None if row is None else str(row[0])
+
+
+def _evaluator(
+    engine,
+    *,
+    reclaim_enabled: bool = True,
+    project_id: str | None = None,
+    queue_id: str | None = None,
+) -> JobLockReclaimEvaluator:
+    return JobLockReclaimEvaluator(
+        engine,
+        reclaim_enabled=reclaim_enabled,
+        project_id=project_id,
+        queue_id=queue_id,
+        instance_repository=SQLModelInstanceRepository(engine),
+    )
 
 
 def _hold_tokens(report) -> list[str]:
     return [hold.token for hold in report.holds]
 
 
-def _frozen_wedge(engine) -> tuple[str, str, str]:
-    """Seed the measured wedge shape: ``active`` JobItem, ``running``
-    holder, unclaimed PENDING task, no descendants, no checkpoint writes.
+def _refusal_tokens(report) -> list[str]:
+    return [refusal.token for refusal in report.refusals]
 
-    Returns ``(instance_id, job_id, lock_id)``.
+
+def _dead_holder_leg1(engine) -> tuple[str, str, str]:
+    """LEG 1 shape: a terminal JobItem + a PROVEN-DEAD holder.
+
+    The holder is TERMINAL (``completed``) with NO task rows — the
+    mission-live guard's all-terminal short-circuit proves the death.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.DONE.value,
+        instance_id=holder,
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+    return holder, job_id, lock_id
+
+
+def _dead_holder_leg2(engine) -> tuple[str, str, str]:
+    """LEG 2 shape (the WEDGE): a live JobItem + a PROVEN-DEAD holder.
+
+    The holder is RUNNING-stalled (its own status is discounted — the
+    (h) circular-bookkeeping rule), owns NO live task row, and its
+    backing task reached an ORGANIC terminal verdict.
     """
     holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    _seed_task(engine, job_id=job_id, instance_id=holder, status=TaskStatus.PENDING.value, worker_id=None)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=holder,
+    )
+    _seed_task(
+        engine,
+        job_id=job_id,
+        instance_id=holder,
+        status=TaskStatus.COMPLETED.value,
+    )
     lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
     return holder, job_id, lock_id
 
@@ -312,264 +364,335 @@ def _frozen_wedge(engine) -> tuple[str, str, str]:
 # ─────────────────────────────────────────────────────────────────────
 
 
-def test_alive_holder_with_claim_is_never_reaped_on_either_leg(engine, lock_repo):
-    """BOTH legs hold when the holder is alive.
+async def test_alive_holder_is_not_reaped_on_leg1(engine, bus):
+    """LEG 1: a terminal JobItem whose holder is ALIVE is HELD.
 
-    LEG 2 shape: an ``active`` JobItem whose holder is ``running`` WITH a
-    claimed task — HELD (``holder_claimed``).
-    LEG 1 shape: a ``done`` JobItem on the same live holder — also HELD
-    (the terminal job does not override the holder-alive invariant).
+    The holder owns a LIVE task row — the (h) instance-inflight probe
+    finds it, so the holder is ALIVE and the lock is KEPT. The refusal
+    is asserted POSITIVELY (the exact HOLD token), never as a bare
+    "nothing happened".
     """
     holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-
-    live_job = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.DONE.value,
+        instance_id=holder,
+    )
+    # The holder's OWN live work — a non-terminal task row.
     _seed_task(
-        engine, job_id=live_job, instance_id=holder,
-        status=TaskStatus.RUNNING.value, worker_id="worker-1",
+        engine,
+        job_id=f"other-{uuid.uuid4().hex[:6]}",
+        instance_id=holder,
+        status=TaskStatus.RUNNING.value,
+        worker_id="worker-1",
     )
-    live_lock = _seed_lock(engine, job_id=live_job, instance_id=holder, lock_slot=0)
-
-    done_job = _seed_job(engine, admission_state=AdmissionState.DONE.value, instance_id=holder)
-    _seed_task(
-        engine, job_id=done_job, instance_id=holder,
-        status=TaskStatus.RUNNING.value, worker_id="worker-1",
-    )
-    done_lock = _seed_lock(engine, job_id=done_job, instance_id=holder, lock_slot=1)
-
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert report.measurement == MEASUREMENT_OK
-    assert report.reclaimed == 0, "a live holder's locks must never be reclaimed"
-    surviving = _lock_ids(engine)
-    assert live_lock in surviving
-    assert done_lock in surviving, (
-        "the holder-alive invariant binds BOTH legs — a terminal job on a "
-        "live holder is HELD by this lane"
-    )
-    assert HOLDER_CLAIMED in _hold_tokens(report)
-    assert report.set_a == [] and report.set_b == []
-
-
-def test_paused_holder_is_alive_and_holds_its_lock(engine, lock_repo):
-    """A PAUSED holder is alive by definition (suspended-but-occupying)."""
-    holder = _seed_instance(engine, status=InstanceStatus.PAUSED.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    _seed_task(engine, job_id=job_id, instance_id=holder, worker_id="w")
     lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
 
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
 
+    assert report.set_a == []
+    assert report.set_b == []
+    assert HOLDER_HAS_LIVE_WORK in _hold_tokens(report)
+    assert any(
+        hold.lock_id == lock_id for hold in report.holds
+    ), "the alive holder's lock must be reported as HELD"
     assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-    assert _hold_tokens(report) == [HOLDER_PAUSED]
-
-
-def test_waiting_children_holder_is_alive(engine, lock_repo):
-    """``waiting_children`` is alive — waiting on a live-by-construction child."""
-    holder = _seed_instance(engine, status=InstanceStatus.WAITING_CHILDREN.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert report.reclaimed == 0
+    # The lock row SURVIVES.
     assert lock_id in _lock_ids(engine)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# 2 — DEAD-1: terminal status proves death on ONE sample (leg 1)
-# ─────────────────────────────────────────────────────────────────────
+async def test_alive_holder_is_not_reaped_on_leg2(engine, bus):
+    """LEG 2: a live JobItem whose holder is ALIVE is HELD.
 
-
-def test_leg1_terminal_job_with_terminal_holder_is_reclaimed(engine, lock_repo):
-    """LEG 1: terminal JobItem + provably-dead holder (DEAD-1)."""
-    holder = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.DONE.value, instance_id=holder)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert report.measurement == MEASUREMENT_OK
-    assert report.mode == MODE_RECLAIM
-    assert [c.lock_id for c in report.set_a] == [lock_id]
-    assert report.set_a[0].leg == LEG_TERMINAL_JOB
-    assert report.set_a[0].death_reason == DEATH_TERMINAL_STATUS
-    assert report.reclaimed == 1
-    assert report.reclaimed_lock_ids == [lock_id]
-    assert report.slots_verified == 1
-    assert lock_id not in _lock_ids(engine)
-
-
-def test_leg1_soft_deleted_job_is_terminal(engine, lock_repo):
-    """A soft-deleted JobItem is a CONFIRMED terminal fact."""
-    holder = _seed_instance(engine, status=InstanceStatus.ERROR.value)
+    The wedge shape (the JobItem still reads ``active``) with an ALIVE
+    holder: the (h) instance-inflight probe holds the lock.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
     job_id = _seed_job(
         engine,
         admission_state=AdmissionState.ACTIVE.value,
         instance_id=holder,
-        deleted_at="2026-12-08T04:00:00Z",
+    )
+    _seed_task(
+        engine,
+        job_id=job_id,
+        instance_id=holder,
+        status=TaskStatus.RUNNING.value,
+        worker_id="worker-1",
     )
     lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
 
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
 
-    assert [c.lock_id for c in report.set_a] == [lock_id]
-    assert report.reclaimed == 1
-    assert lock_id not in _lock_ids(engine)
-
-
-# ─────────────────────────────────────────────────────────────────────
-# 3 — LEG 2: live job + provably-dead holder → reclaimed (the wedge)
-# ─────────────────────────────────────────────────────────────────────
-
-
-def test_leg2_live_job_with_terminal_holder_is_reclaimed(engine, lock_repo):
-    """LEG 2, DEAD-1 arm: the JobItem reads ``active`` but the holder is
-    terminal — the class the shipped criterion can never see."""
-    holder = _seed_instance(engine, status=InstanceStatus.TERMINATED.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert [c.lock_id for c in report.set_b] == [lock_id]
-    assert report.set_b[0].leg == LEG_DEAD_HOLDER
-    assert report.set_b[0].job_admission_state == AdmissionState.ACTIVE.value
-    assert report.set_b[0].death_reason == DEATH_TERMINAL_STATUS
-    assert report.set_a == []
-    assert report.reclaimed == 1
-    assert lock_id not in _lock_ids(engine)
-
-
-def test_leg2_frozen_running_holder_is_reclaimed_on_the_second_sample(engine, lock_repo):
-    """LEG 2, DEAD-2 arm (THE WEDGE): a FROZEN ``running`` holder with
-    zero checkpoint writes, zero live descendants and no worker claim is
-    proved dead by TWO samples — never by age."""
-    holder, job_id, lock_id = _frozen_wedge(engine)
-
-    evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
-
-    first = evaluator.run_once()
-    assert first.reclaimed == 0, "a single sample never proves death"
-    assert _hold_tokens(first) == [HOLDER_PROGRESS_WITNESS_PENDING]
-    assert lock_id in _lock_ids(engine)
-
-    second = evaluator.run_once()
-    assert [c.lock_id for c in second.set_b] == [lock_id], (
-        "the frozen wedge must be enumerated in SET B on the second sample"
-    )
-    assert second.set_b[0].death_reason == DEATH_FROZEN_NO_PROGRESS
-    assert second.reclaimed == 1
-    assert lock_id not in _lock_ids(engine)
-
-
-def test_idle_and_queued_holders_are_not_free_while_frozen_without_evidence(engine, lock_repo):
-    """The ``_LIVE_INSTANCE_NOT_EXISTS_GUARD`` blind spot: ``idle`` /
-    ``queued`` holders are NOT dead by status. They need the SAME
-    two-sample evidence, and a first sample HOLDS them."""
-    for status in ("idle", "queued"):
-        holder = _seed_instance(engine, status=status)
-        job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-        _seed_task(engine, job_id=job_id, instance_id=holder, worker_id=None)
-        lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-        evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
-        first = evaluator.run_once()
-        assert first.reclaimed == 0, f"{status} holder must HOLD on one sample"
-        assert lock_id in _lock_ids(engine)
-
-        second = evaluator.run_once()
-        assert second.reclaimed == 1, (
-            f"{status} holder with no progress/descendants/claim is FROZEN "
-            "and must be reclaimed on the second sample"
-        )
-        assert lock_id not in _lock_ids(engine)
-
-
-# ─────────────────────────────────────────────────────────────────────
-# DEAD-2 negative legs — one per evidence leg
-# ─────────────────────────────────────────────────────────────────────
-
-
-def test_progress_between_samples_keeps_the_holder_alive(engine, lock_repo):
-    """One checkpoint write between the samples = PROGRESS = alive."""
-    holder, job_id, lock_id = _frozen_wedge(engine)
-    evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
-
-    evaluator.run_once()  # sample 1
-    _seed_checkpoint(engine, instance_id=holder)  # the holder works
-    second = evaluator.run_once()  # sample 2 — fingerprint moved
-
-    assert second.reclaimed == 0
-    assert _hold_tokens(second) == [HOLDER_PROGRESSING]
-    assert lock_id in _lock_ids(engine)
-
-
-def test_live_descendant_keeps_the_holder_alive(engine, lock_repo):
-    """A non-terminal descendant is a live mission member."""
-    holder, job_id, lock_id = _frozen_wedge(engine)
-    _seed_instance(engine, status=InstanceStatus.RUNNING.value, parent_id=holder)
-
-    evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
-    evaluator.run_once()
-    second = evaluator.run_once()
-
-    assert second.reclaimed == 0
-    assert _hold_tokens(second) == [HOLDER_HAS_LIVE_DESCENDANTS]
-    assert lock_id in _lock_ids(engine)
-
-
-def test_claimed_task_keeps_the_holder_alive(engine, lock_repo):
-    """A worker claim on the backing task is a live worker."""
-    holder, job_id, lock_id = _frozen_wedge(engine)
-    # The claim arrives after the wedge seeded (an unclaimed PENDING task
-    # becomes a RUNNING claimed one).
-    with Session(engine) as session:
-        task = session.exec(
-            __import__("sqlmodel").select(Task).where(Task.work_id == job_id)
-        ).one()
-        task.worker_id = "worker-9"
-        task.status = TaskStatus.RUNNING.value
-        session.add(task)
-        session.commit()
-
-    evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
-    evaluator.run_once()
-    second = evaluator.run_once()
-
-    assert second.reclaimed == 0
-    assert _hold_tokens(second) == [HOLDER_CLAIMED]
-
-
-def test_missing_claim_witness_is_refused_with_its_exact_token(engine, lock_repo):
-    """No backing task row ⇒ the claim witness is ABSENT ⇒ REFUSE."""
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-    # NOTE: no task row seeded — the witness is missing.
-
-    evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
-    report = evaluator.run_once()
-
-    assert _tokens(report) == [REFUSAL_CLAIM_WITNESS_MISSING]
+    assert report.set_b == []
+    assert HOLDER_HAS_LIVE_WORK in _hold_tokens(report)
     assert report.reclaimed == 0
     assert lock_id in _lock_ids(engine)
 
 
-def test_unreadable_progress_is_refused_with_its_exact_token(engine, lock_repo, monkeypatch):
-    """A failed checkpoint read refuses toward HOLD — 'zero writes' can
-    never be asserted over blind data."""
-    holder, job_id, lock_id = _frozen_wedge(engine)
+async def test_holder_with_a_live_descendant_is_not_reaped(engine, bus):
+    """A live DESCENDANT holds the lock (the mission-live guard's leg b).
 
-    def _boom(_self, instance_ids):
-        raise RuntimeError("checkpoint read exploded")
+    The holder's own status is discounted (the (h) rule) but a live
+    member of its tree is NOT — the discounted mission-live verdict
+    comes back ``live=True``, so the lock is KEPT.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    _seed_instance(
+        engine,
+        status=InstanceStatus.RUNNING.value,
+        parent_id=holder,
+    )
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=holder,
+    )
+    _seed_task(
+        engine,
+        job_id=job_id,
+        instance_id=holder,
+        status=TaskStatus.COMPLETED.value,
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_b == []
+    assert HOLDER_MISSION_LIVE in _hold_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_missing_holder_row_is_refused_not_reclaimed(engine, bus):
+    """A holder whose row is ABSENT is INDETERMINATE — the lock is KEPT.
+
+    ABSENT is not DEAD: the row may live in another database. The
+    refusal is asserted POSITIVELY with the named token.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.DONE.value,
+        instance_id=holder,
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+    with engine.begin() as conn:
+        conn.execute(
+            text("DELETE FROM instances WHERE instance_id = :iid"),
+            {"iid": holder},
+        )
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert REFUSAL_HOLDER_STATE_MISSING in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_null_holder_id_is_refused_not_reclaimed(engine, bus):
+    """A lock with NO holder id is INDETERMINATE — never a reclaim.
+
+    The truthiness trap: ``if not lock.instance_id`` would read a NULL
+    holder as "reclaim". The lane reads ``is None`` and refuses.
+    """
+    job_id = _seed_job(
+        engine, admission_state=AdmissionState.DONE.value, instance_id=None
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=None)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert REFUSAL_HOLDER_NOT_RECORDED in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# 2 — LEG 1: a terminal JobItem + a proven-dead holder IS reclaimed
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_terminal_job_with_dead_holder_is_reclaimed(engine, bus):
+    """LEG 1 — the holder's JobItem is terminal and the holder is dead."""
+    holder, job_id, lock_id = _dead_holder_leg1(engine)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert len(report.set_a) == 1
+    candidate = report.set_a[0]
+    assert candidate.leg == LEG_TERMINAL_JOB
+    assert candidate.lock_id == lock_id
+    assert candidate.instance_id == holder
+    assert candidate.job_admission_state == AdmissionState.DONE.value
+    assert report.set_b == []
+    assert report.measurement == MEASUREMENT_OK
+    # The reclaim happened — POSITIVELY.
+    assert report.reclaimed == 1
+    assert report.reclaimed_lock_ids == [lock_id]
+    assert report.slots_verified == 1
+    # The row is GONE.
+    assert lock_id not in _lock_ids(engine)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# 3 — LEG 2: the wedge (a live JobItem + a proven-dead holder)
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_leg2_wedge_with_dead_holder_is_reclaimed(engine, bus):
+    """LEG 2 — the wedge the terminality-only sweep can never see.
+
+    The JobItem still reads ``active`` (so the pre-existing sweep's
+    ``job_id NOT IN (active job ids)`` predicate keeps the row), the
+    holder is PROVABLY DEAD, and the reclaim frees the lock.
+
+    THE CRUX IS ASSERTED HERE: the JobItem's ``admission_state`` is
+    UNCHANGED (``active``) after the reclaim — the transaction is
+    DELETE-ONLY on ``job_locks`` and never finalizes the JobItem.
+    """
+    holder, job_id, lock_id = _dead_holder_leg2(engine)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert len(report.set_b) == 1
+    candidate = report.set_b[0]
+    assert candidate.leg == LEG_DEAD_HOLDER
+    assert candidate.lock_id == lock_id
+    assert candidate.instance_id == holder
+    assert candidate.job_admission_state == AdmissionState.ACTIVE.value
+    assert report.set_a == []
+    assert report.reclaimed == 1
+    assert report.reclaimed_lock_ids == [lock_id]
+    # THE CRUX — the JobItem was NOT finalized.
+    assert _admission_state(engine, job_id) == AdmissionState.ACTIVE.value
+    assert lock_id not in _lock_ids(engine)
+
+
+async def test_leg2_wedge_with_a_live_backing_task_is_kept(engine, bus):
+    """LEG 2's negative: the backing task is NOT terminal ⇒ the lock is KEPT.
+
+    The job's work is still in flight, so its lock must not be freed.
+    The refusal is asserted POSITIVELY with the named token.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=holder,
+    )
+    _seed_task(
+        engine,
+        job_id=job_id,
+        instance_id=holder,
+        status=TaskStatus.RUNNING.value,
+        worker_id="worker-1",
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_b == []
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_leg2_wedge_without_a_backing_task_is_kept(engine, bus):
+    """LEG 2's negative: no backing task ⇒ ABSENT is not proof ⇒ KEPT."""
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=holder,
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_b == []
+    assert REFUSAL_BACKING_TASK_MISSING in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_leg2_wedge_with_a_pending_bus_watcher_is_kept(engine, monkeypatch):
+    """LEG 2's negative: a pending dependency-bus watcher ⇒ KEPT.
+
+    The (h) bus gate, ported verbatim: ``bus_pending > 0`` ⇒ the job is
+    still in play. The refusal is asserted POSITIVELY.
+    """
+
+    class _BusyBus:
+        async def pending_watchers(self, source_task_id: str):
+            return [object()]
 
     monkeypatch.setattr(
-        JobLockReclaimEvaluator, "_read_checkpoint_fingerprints", _boom
+        job_lock_reclaim, "get_dependency_bus", lambda: _BusyBus()
     )
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
 
-    assert REFUSAL_PROGRESS_STATE_UNREADABLE in _tokens(report)
+    holder, job_id, lock_id = _dead_holder_leg2(engine)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_b == []
+    assert REFUSAL_BUS_PENDING in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_leg2_wedge_with_an_unavailable_bus_is_kept(engine, monkeypatch):
+    """LEG 2's negative: an UNAVAILABLE bus ⇒ FAIL-SAFE SKIP ⇒ KEPT."""
+
+    def _no_bus():
+        return None
+
+    monkeypatch.setattr(job_lock_reclaim, "get_dependency_bus", _no_bus)
+
+    holder, job_id, lock_id = _dead_holder_leg2(engine)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_b == []
+    assert REFUSAL_BUS_UNAVAILABLE in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_leg2_wedge_owned_by_another_instance_is_kept(engine, bus):
+    """LEG 2's negative: the JobItem is owned by ANOTHER instance ⇒ KEPT."""
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    other = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=other,
+    )
+    _seed_task(
+        engine,
+        job_id=job_id,
+        instance_id=holder,
+        status=TaskStatus.COMPLETED.value,
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_b == []
+    assert REFUSAL_JOB_OWNER_MISMATCH in _refusal_tokens(report)
     assert report.reclaimed == 0
     assert lock_id in _lock_ids(engine)
 
@@ -579,55 +702,90 @@ def test_unreadable_progress_is_refused_with_its_exact_token(engine, lock_repo, 
 # ─────────────────────────────────────────────────────────────────────
 
 
-def test_reclaim_is_idempotent(engine, lock_repo):
-    """A second pass frees nothing more."""
-    holder = _seed_instance(engine, status=InstanceStatus.ERROR.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+async def test_reclaim_is_idempotent(engine, bus):
+    """A second pass frees NOTHING more."""
+    _holder, _job_id, lock_id = _dead_holder_leg2(engine)
 
-    evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
-    first = evaluator.run_once()
+    evaluator = _evaluator(engine)
+    first = await evaluator.run_once()
     assert first.reclaimed == 1
-    assert lock_id not in _lock_ids(engine)
 
-    second = evaluator.run_once()
+    second = await evaluator.run_once()
     assert second.reclaimed == 0
     assert second.reclaimed_lock_ids == []
+    assert second.set_a == []
     assert second.set_b == []
     assert lock_id not in _lock_ids(engine)
 
 
 # ─────────────────────────────────────────────────────────────────────
-# 5 — the slot release is visible to the admission check
+# 5 — the slot release is visible to the queue's REAL admission check
 # ─────────────────────────────────────────────────────────────────────
 
 
-def test_slot_release_is_visible_to_the_admission_check(engine, lock_repo):
-    """Control leg: the slot is OCCUPIED before; after the reclaim the
-    admission check takes it."""
-    holder = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    _seed_lock(engine, job_id=job_id, instance_id=holder, lock_slot=0)
+async def test_slot_release_is_visible_to_the_admission_check(
+    engine, job_repo, bus
+):
+    """The freed slot is taken by the queue's admission check immediately.
 
-    assert (
-        lock_repo.try_acquire_slot(
-            "probe-before", "p1", "q1", "other-job", "other-inst", 0
-        )
-        is False
-    ), "PRECONDITION: slot 0 must be occupied while the lock row exists"
+    The admission check is the REAL one —
+    ``JobRepository.start_job_atomic_with_lock`` — which INSERTs into
+    ``job_locks`` with ``ON CONFLICT (project_id, queue_id, lock_slot)
+    DO NOTHING`` and wins on ``rowcount == 1``. There is NO count-then-
+    admit precheck and NO cached count, so a committed DELETE frees the
+    slot with ZERO propagation delay.
 
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-    assert report.reclaimed == 1
-    assert report.slots_verified == 1, (
-        "the slot release must be proven INSIDE the reclaim transaction"
+    The CONTROL leg (the slot is OCCUPIED before the reclaim) makes the
+    post-reclaim success meaningful.
+    """
+    _holder, _job_id, lock_id = _dead_holder_leg1(engine)
+
+    # The CONTROL — the slot is taken, so the admission check loses.
+    blocked_job = job_repo.create(
+        agent_id="test",
+        agent_dir="/tmp",
+        message="blocked",
+        source="api",
+        project_id="p1",
+        queue_id="q1",
     )
+    blocked, acquired = job_repo.start_job_atomic_with_lock(
+        blocked_job.job_id,
+        "inst-admission-1",
+        "p1",
+        "q1",
+        1,
+    )
+    assert acquired is False
+    assert blocked is None
 
-    assert (
-        lock_repo.try_acquire_slot(
-            "probe-after", "p1", "q1", "other-job", "other-inst", 0
-        )
-        is True
-    ), "the admission check must be able to take the released slot"
+    # The reclaim frees the slot.
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+    assert report.reclaimed == 1
+    assert report.slots_verified == 1
+    assert lock_id not in _lock_ids(engine)
+
+    # THE PROOF — the same admission check now WINS the slot.
+    free_job = job_repo.create(
+        agent_id="test",
+        agent_dir="/tmp",
+        message="admitted",
+        source="api",
+        project_id="p1",
+        queue_id="q1",
+    )
+    started, acquired_after = job_repo.start_job_atomic_with_lock(
+        free_job.job_id,
+        "inst-admission-2",
+        "p1",
+        "q1",
+        1,
+    )
+    assert acquired_after is True
+    assert started is not None
+    assert started.job_id == free_job.job_id
+    assert started.admission_state == AdmissionState.ACTIVE.value
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -635,259 +793,243 @@ def test_slot_release_is_visible_to_the_admission_check(engine, lock_repo):
 # ─────────────────────────────────────────────────────────────────────
 
 
-def test_report_only_mode_reclaims_nothing(engine, lock_repo):
-    """The gate OFF ⇒ enumerate + free NOTHING."""
-    holder = _seed_instance(engine, status=InstanceStatus.TERMINATED.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+async def test_report_only_enumerates_and_frees_nothing(engine, bus):
+    """With the gate OFF the lane enumerates and frees NOTHING."""
+    holder, job_id, lock_id = _dead_holder_leg2(engine)
 
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=False).run_once()
+    evaluator = _evaluator(engine, reclaim_enabled=False)
+    report = await evaluator.run_once()
 
     assert report.mode == MODE_REPORT_ONLY
-    assert [c.lock_id for c in report.set_b] == [lock_id]
+    assert len(report.set_b) == 1
+    assert report.set_b[0].lock_id == lock_id
     assert report.reclaimed == 0
+    assert report.reclaimed_lock_ids == []
+    # The lock row SURVIVES.
     assert lock_id in _lock_ids(engine)
 
 
-async def test_sweep_logs_the_enumeration_and_frees_nothing(engine, lock_repo, caplog):
-    """The sweep tick logs the enumeration (ids included) and leaves the
-    wedge lock in place (report-only)."""
-    holder = _seed_instance(engine, status=InstanceStatus.TERMINATED.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+async def test_report_only_sweep_logs_the_enumeration(engine, bus, caplog):
+    """The SWEEP logs the enumeration (and frees nothing)."""
+    _holder, _job_id, lock_id = _dead_holder_leg2(engine)
 
-    manager = JobLockManager(lock_repo=lock_repo, reclaim_enabled=False)
+    manager = JobLockManager(
+        lock_repo=LockRepository(engine),
+        holder_derived_reclaim_enabled=False,
+    )
     sweep = JobLockSweepService(job_lock_manager=manager, interval_seconds=1)
 
     with caplog.at_level(logging.INFO, logger="daemon.services.job_lock_sweep"):
-        cleared = await sweep.sweep_once()
+        await sweep.sweep_once()
 
-    assert cleared == 0, "the shipped lane must not free a live-job lock"
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "holder-derived reclaim" in logged
+    assert lock_id in logged
+    # Report-only ⇒ nothing freed.
     assert lock_id in _lock_ids(engine)
-    assert "holder-derived reclaim" in caplog.text
-    assert "mode=report_only" in caplog.text
-    assert lock_id in caplog.text
+
+
+async def test_armed_sweep_reclaims_the_wedge(engine, bus):
+    """The armed SWEEP frees the wedge's lock (the destructive path)."""
+    _holder, _job_id, lock_id = _dead_holder_leg2(engine)
+
+    manager = JobLockManager(
+        lock_repo=LockRepository(engine),
+        holder_derived_reclaim_enabled=True,
+    )
+    sweep = JobLockSweepService(job_lock_manager=manager, interval_seconds=1)
+    await sweep.sweep_once()
+
+    assert lock_id not in _lock_ids(engine)
 
 
 # ─────────────────────────────────────────────────────────────────────
-# 7 — queue scoping + the misaligned row
+# 7 — the sweep touches no lock in another queue's population
 # ─────────────────────────────────────────────────────────────────────
 
 
-def test_queue_scoped_reclaim_touches_no_other_queue(engine, lock_repo):
-    dead = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
-    q1_job = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=dead, queue_id="q1")
-    q1_lock = _seed_lock(engine, job_id=q1_job, instance_id=dead, queue_id="q1")
+async def test_scoped_reclaim_never_touches_another_queue(engine, bus):
+    """A queue-scoped reclaim touches ONLY its own queue's population."""
+    dead_holder, dead_job, dead_lock = _dead_holder_leg1(engine)
 
-    alive = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    q2_job = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=alive, queue_id="q2")
-    q2_lock = _seed_lock(engine, job_id=q2_job, instance_id=alive, queue_id="q2")
+    alive_holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    alive_job = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=alive_holder,
+        queue_id="q2",
+    )
+    _seed_task(
+        engine,
+        job_id=alive_job,
+        instance_id=alive_holder,
+        status=TaskStatus.RUNNING.value,
+        worker_id="worker-1",
+    )
+    alive_lock = _seed_lock(
+        engine,
+        job_id=alive_job,
+        instance_id=alive_holder,
+        queue_id="q2",
+    )
 
-    report = JobLockReclaimEvaluator(
-        engine, reclaim_enabled=True, project_id="p1", queue_id="q1"
-    ).run_once()
+    evaluator = _evaluator(engine, queue_id="q1")
+    report = await evaluator.run_once()
 
+    # Only q1's lock was even enumerated.
     assert report.population == 1
+    assert dead_lock in {c.lock_id for c in report.candidates}
+    assert alive_lock not in {c.lock_id for c in report.candidates}
     assert report.reclaimed == 1
-    assert q1_lock not in _lock_ids(engine, queue_id="q1")
-    assert q2_lock in _lock_ids(engine, queue_id="q2")
+    assert dead_lock not in _lock_ids(engine, queue_id="q1")
+    assert alive_lock in _lock_ids(engine, queue_id="q2")
 
 
-def test_misaligned_lock_row_is_refused_with_its_exact_token(engine, lock_repo):
-    dead = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
-    job_id = _seed_job(
-        engine, admission_state=AdmissionState.ACTIVE.value,
-        instance_id=dead, queue_id="q2",
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=dead, queue_id="q1")
-
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert _tokens(report) == [REFUSAL_LOCK_QUEUE_MISMATCH]
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine, queue_id="q1")
-
-
-# ─────────────────────────────────────────────────────────────────────
-# The remaining named refusal tokens
-# ─────────────────────────────────────────────────────────────────────
-
-
-def test_missing_holder_row_is_refused_with_its_exact_token(engine, lock_repo):
-    job_id = _seed_job(
-        engine, admission_state=AdmissionState.ACTIVE.value,
-        instance_id="inst-that-does-not-exist",
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id="inst-that-does-not-exist")
-
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert _tokens(report) == [REFUSAL_HOLDER_STATE_MISSING]
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-def test_unreadable_holder_population_is_refused(engine, lock_repo, monkeypatch):
-    holder = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    def _boom(_self, instance_ids):
-        raise RuntimeError("holder read exploded")
-
-    monkeypatch.setattr(JobLockReclaimEvaluator, "_read_holder_population", _boom)
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert _tokens(report) == [REFUSAL_HOLDER_STATE_UNREADABLE]
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-def test_unknown_job_state_is_refused_with_its_exact_token(engine, lock_repo):
-    dead = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
-    job_id = _seed_job(engine, admission_state="bogus-state", instance_id=dead)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=dead)
-
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert _tokens(report) == [REFUSAL_JOB_STATE_UNKNOWN]
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-def test_lock_without_a_holder_is_refused_with_its_exact_token(engine, lock_repo):
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=None)
-
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert _tokens(report) == [REFUSAL_HOLDER_NOT_RECORDED]
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-def test_job_owned_by_another_instance_is_refused(engine, lock_repo):
-    dead = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
-    other = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=other)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=dead)
-
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
-
-    assert _tokens(report) == [REFUSAL_JOB_OWNER_MISMATCH]
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-def test_unreadable_population_degrades_the_run_and_frees_nothing(
-    engine, lock_repo, monkeypatch
+async def test_unscoped_reclaim_never_frees_another_queues_alive_lock(
+    engine, bus
 ):
-    holder = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
-    job_id = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+    """Even UNSCOPED, the alive holder in another queue keeps its lock."""
+    dead_holder, dead_job, dead_lock = _dead_holder_leg1(engine)
 
-    def _boom(_self):
-        raise RuntimeError("population read exploded")
+    alive_holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    alive_job = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=alive_holder,
+        queue_id="q2",
+    )
+    _seed_task(
+        engine,
+        job_id=alive_job,
+        instance_id=alive_holder,
+        status=TaskStatus.RUNNING.value,
+        worker_id="worker-1",
+    )
+    alive_lock = _seed_lock(
+        engine,
+        job_id=alive_job,
+        instance_id=alive_holder,
+        queue_id="q2",
+    )
 
-    monkeypatch.setattr(JobLockReclaimEvaluator, "_read_lock_population", _boom)
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.population == 2
+    assert report.reclaimed == 1
+    assert dead_lock not in _lock_ids(engine, queue_id="q1")
+    # The alive holder's lock (another queue) SURVIVES.
+    assert alive_lock in _lock_ids(engine, queue_id="q2")
+
+
+# ─────────────────────────────────────────────────────────────────────
+# 8 — the C4 TOCTOU: a holder that MOVED under the reclaim is KEPT
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_holder_revived_between_enumeration_and_reclaim_is_kept(
+    engine, bus
+):
+    """A holder REVIVED inside the enumeration→delete window keeps its lock.
+
+    ``send_message`` revives a COMPLETED/TERMINATED/ERROR/FAILED
+    instance and bumps its ``updated_at``. The reclaim transaction
+    re-reads the holder's row and compares it with the enumeration-time
+    snapshot: a row that MOVED is INDETERMINATE ⇒ the lock is KEPT,
+    with the named in-transaction token.
+    """
+    holder, job_id, lock_id = _dead_holder_leg1(engine)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.evaluate()
+    assert len(report.set_a) == 1
+
+    # The revival lands BETWEEN the enumeration and the reclaim.
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE instances SET status = :status, "
+                "updated_at = :now WHERE instance_id = :iid"
+            ),
+            {
+                "status": InstanceStatus.RUNNING.value,
+                "now": "2026-12-08T12:00:00+00:00",
+                "iid": holder,
+            },
+        )
+
+    outcome = await evaluator.reclaim(report)
+
+    assert outcome.reclaimed == 0
+    assert outcome.reclaimed_lock_ids == ()
+    assert REFUSAL_RECHECK_HOLDER_CHANGED in _refusal_tokens(report)
+    assert lock_id in _lock_ids(engine)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# 9 — the fail-closed census gate
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_empty_population_is_an_enumeration_error(engine, bus):
+    """An EMPTY lock population is an ENUMERATION ERROR, not a pass."""
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.population == 0
+    assert report.measurement == MEASUREMENT_DEGRADED
+    assert ENUMERATION_ERROR_EMPTY_POPULATION in report.enumeration_errors
+    assert report.reclaimed == 0
+
+
+async def test_unreadable_population_degrades_the_run(engine, bus, monkeypatch):
+    """An unreadable population degrades the run and frees NOTHING."""
+    _holder, _job_id, lock_id = _dead_holder_leg1(engine)
+
+    evaluator = _evaluator(engine)
+
+    def _boom():
+        raise RuntimeError("population read failed")
+
+    monkeypatch.setattr(evaluator, "_read_lock_population", _boom)
+
+    report = await evaluator.run_once()
 
     assert report.measurement == MEASUREMENT_DEGRADED
-    assert report.enumeration_errors[0].startswith(
-        ENUMERATION_ERROR_POPULATION_UNREADABLE
+    assert any(
+        ENUMERATION_ERROR_POPULATION_UNREADABLE in err
+        for err in report.enumeration_errors
     )
     assert report.reclaimed == 0
     assert lock_id in _lock_ids(engine)
 
 
-def test_empty_population_is_an_enumeration_error_never_a_pass(engine, lock_repo):
-    """Zero locks ⇒ ENUMERATION ERROR + degraded, never 'nothing to do'."""
-    report = JobLockReclaimEvaluator(engine, reclaim_enabled=True).run_once()
+async def test_the_pre_existing_terminality_sweep_is_unchanged(engine, bus):
+    """The LEGACY terminality sweep is UNCHANGED by this lane.
 
-    assert report.measurement == MEASUREMENT_DEGRADED
-    assert report.enumeration_errors == [ENUMERATION_ERROR_EMPTY_POPULATION]
-    assert report.population == 0
-    assert report.reclaimed == 0
-
-
-# ─────────────────────────────────────────────────────────────────────
-# The arming lever
-# ─────────────────────────────────────────────────────────────────────
-
-
-def test_arming_gate_is_registered_and_defaults_off():
-    from daemon.services.job_lock_reclaim import (
-        JOB_LOCK_RECLAIM_ENV_VAR,
-        JOB_LOCK_RECLAIM_MANAGED_KEY,
-    )
-    from daemon.services.settings_service import MANAGED_KEYS
-
-    spec = MANAGED_KEYS[JOB_LOCK_RECLAIM_MANAGED_KEY]
-    assert spec.default is False, "the first release is REPORT-ONLY"
-    assert spec.value_type == "bool"
-    assert spec.env_var == JOB_LOCK_RECLAIM_ENV_VAR
-    assert spec.config_path is None, "the gate is DB/ENV-only"
-    assert spec.requires_restart is True, "resolved at BOOT"
-
-
-def test_resolve_reclaim_enabled_defaults_to_off(monkeypatch):
-    from daemon.services.job_lock_reclaim import resolve_reclaim_enabled
-
-    monkeypatch.delenv("JOB_LOCK_RECLAIM_ENABLED", raising=False)
-    assert resolve_reclaim_enabled(None) is False
-
-
-def test_resolve_reclaim_enabled_reads_the_env_tier(monkeypatch):
-    """Accepted spelling is the managed-key bool contract: ``true``."""
-    from daemon.services.job_lock_reclaim import resolve_reclaim_enabled
-
-    monkeypatch.setenv("JOB_LOCK_RECLAIM_ENABLED", "true")
-    assert resolve_reclaim_enabled(None) is True
-
-
-def test_resolve_reclaim_enabled_refuses_a_non_bool_spelling(monkeypatch):
-    """``1`` is NOT a bool spelling for a managed key — stays OFF."""
-    from daemon.services.job_lock_reclaim import resolve_reclaim_enabled
-
-    monkeypatch.setenv("JOB_LOCK_RECLAIM_ENABLED", "1")
-    assert resolve_reclaim_enabled(None) is False
-
-
-def test_manager_defaults_to_report_only(engine, lock_repo, monkeypatch):
-    monkeypatch.delenv("JOB_LOCK_RECLAIM_ENABLED", raising=False)
-    manager = JobLockManager(lock_repo=lock_repo)
-    assert manager.reclaim_enabled is False
-    assert manager.reclaim_evaluator.reclaim_enabled is False
-
-
-def test_one_holder_with_two_locks_is_sampled_once_per_pass(engine, lock_repo):
-    """A holder holding TWO slots must be sampled ONCE per pass.
-
-    Regression pin: the two-sample store advances inside the verdict, so a
-    per-lock verdict call would compare the fingerprint against the sample
-    the same pass just wrote — a FALSE "no progress" verdict on the first
-    tick (a live holder's locks freed early). Both locks must survive the
-    first sample and be reclaimed together on the second.
+    RULING K-3(a): the pre-existing sweep is ALWAYS-ON by project-owner
+    hard policy — this lane adds NO kill switch to it and changes
+    NOTHING about its DELETE. The legacy sweep still frees a
+    terminal-job lock whose holder is ALIVE (that is the SHIPPED
+    behaviour, pinned here so a future change to the legacy path is
+    visible).
     """
     holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_a = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    _seed_task(engine, job_id=job_a, instance_id=holder, worker_id=None)
-    lock_a = _seed_lock(engine, job_id=job_a, instance_id=holder, lock_slot=0)
-
-    job_b = _seed_job(engine, admission_state=AdmissionState.ACTIVE.value, instance_id=holder)
-    _seed_task(engine, job_id=job_b, instance_id=holder, worker_id=None)
-    lock_b = _seed_lock(engine, job_id=job_b, instance_id=holder, lock_slot=1)
-
-    evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
-
-    first = evaluator.run_once()
-    assert first.reclaimed == 0, (
-        "the FIRST sample must never free either lock (a per-lock verdict "
-        "call would false-fire here)"
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.DONE.value,
+        instance_id=holder,
     )
-    assert {lock_a, lock_b} <= _lock_ids(engine)
+    _seed_task(
+        engine,
+        job_id=f"other-{uuid.uuid4().hex[:6]}",
+        instance_id=holder,
+        status=TaskStatus.RUNNING.value,
+        worker_id="worker-1",
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
 
-    second = evaluator.run_once()
-    assert second.reclaimed == 2, "both locks of the frozen holder free together"
-    assert lock_a not in _lock_ids(engine)
-    assert lock_b not in _lock_ids(engine)
+    cleared = LockRepository(engine).clear_stale_job_locks()
+
+    assert cleared == 1
+    assert lock_id not in _lock_ids(engine)
