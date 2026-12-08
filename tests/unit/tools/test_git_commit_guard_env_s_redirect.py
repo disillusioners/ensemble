@@ -78,18 +78,38 @@ def test_the_env_s_add_shape_is_refused(tmp_path):
     assert refusal is not None, "RED signature: the env -S add was ALLOWED"
 
 
-def test_the_mass_deletion_check_fires_on_its_own(tmp_path):
-    """The mass-deletion sanity check must NOT depend on the redirect
-    refusal being reached first — it fires with its own message."""
+def test_the_redirect_refusal_names_the_redirect_and_is_not_destructive(tmp_path):
+    """NEW-C4: the refusal names the REDIRECT and its remedy is NOT
+    destructive — a redirect cannot be fixed by wiping the index."""
     repo = make_repo(tmp_path)
     alt = _empty_alt_index(repo, tmp_path)
     refusal = ELG.check(
         f"env -S GIT_INDEX_FILE={alt} git commit -m z", cwd=str(repo)
     )
     assert refusal is not None
-    assert "the entire .agents tree would be deleted" in refusal, (
-        "RED signature: the mass-deletion sanity check did not fire — the "
-        f"redirect refusal is the only backstop: {refusal}"
+    assert "redirect" in refusal.lower(), (
+        f"RED signature: the refusal does not name the redirect: {refusal}"
+    )
+    assert "git reset --hard" not in refusal, (
+        "RED signature: the refusal prints the DESTRUCTIVE remedy "
+        f"'git reset --hard HEAD' for a cause it cannot fix: {refusal}"
+    )
+
+
+def test_the_pure_mass_deletion_path_still_prints_the_reset_remedy(tmp_path):
+    """The mass-deletion backstop keeps its own remedy — the destructive
+    reset IS the right fix when the INDEX itself carries the mass
+    deletion (the natural shape: the staged deletion of every .agents/
+    path)."""
+    repo = make_repo(tmp_path)
+    git(repo, "rm", "-r", ".agents")
+    refusal = ELG.check("git commit -m z", cwd=str(repo))
+    assert refusal is not None, (
+        "RED signature: the mass-deletion commit was ALLOWED"
+    )
+    assert "the entire .agents tree would be deleted" in refusal, refusal
+    assert "git reset --hard HEAD" in refusal, (
+        "the pure mass-deletion path keeps its reset remedy: " + refusal
     )
 
 

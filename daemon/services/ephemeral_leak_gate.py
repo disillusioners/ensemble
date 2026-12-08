@@ -1068,20 +1068,19 @@ def check(
             fix="restore the index (git reset --hard HEAD) before committing",
         )
 
-    # Hole 13 — the tool-call env overlay may not redirect the repository.
+    # Hole 13 — a repository redirect is refused (the tool-call env
+    # overlay or an in-string assignment, incl. an ``env -S`` string).
+    # NEW-C4: the refusal NAMES THE REDIRECT and its remedy is NOT
+    # destructive — a redirect cannot be fixed by wiping the index, and
+    # the old mass-deletion-first ordering printed
+    # "git reset --hard HEAD" for a cause it could not fix.
     if intent.env_redirect:
-        # X1/env-S: the mass-deletion sanity check is evaluated FIRST, on
-        # the index the command WOULD commit from (the redirected one) —
-        # the redirect refusal must not be the only backstop.
-        _pairs0, _err0 = _collect_delta(ctx, intent)
-        _md = _mass_deletion_refusal(_pairs0)
-        if _md is not None:
-            return _md
         return refusal_text(
-            "the tool-call env overlay redirects the repository "
-            "(GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / "
-            "GIT_OBJECT_DIRECTORY are refused, in the overlay or an "
-            "in-string assignment)",
+            "the repository is redirected (GIT_DIR / GIT_WORK_TREE / "
+            "GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY are refused, in the "
+            "tool-call env overlay, an in-string assignment or an env -S "
+            "string) — run the command WITHOUT the redirect; the guard "
+            "verifies the real index",
             cls="unknown",
             adoption=adoption,
         )
