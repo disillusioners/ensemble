@@ -162,3 +162,61 @@ def test_the_printed_fix_line_moves_the_file_to_the_mirror(tmp_path):
     assert EPHEMERAL_CLASS_AGENTS_PATH not in in_index, (
         "RED signature: the fix line left the path tracked in the index"
     )
+
+
+#: The reset SIDE forms (the path is given) — the addendum's propagation
+#: residual: a side-form reset that touches an ephemeral-class / .ephemeral
+#: path is REMEDIATION.
+RESET_SIDE_FORMS = [
+    "git reset --hard -- {p}",
+    "git reset --mixed -- {p}",
+    "git reset --soft -- {p}",
+]
+
+#: The four remediation verbs the leader's ruling scopes OUT of the N2
+#: refusal (``read-tree -m -u HEAD`` is the guard's OWN index-wipe
+#: remedy).
+RECONCILIATION_VERBS = [
+    "git stash pop",
+    "git read-tree -m -u HEAD",
+    "git checkout-index -f -a",
+    "git checkout -b remediation-branch",
+]
+
+
+@pytest.mark.parametrize("verb", RESET_SIDE_FORMS)
+@pytest.mark.parametrize("path", [EPHEMERAL_CLASS_AGENTS_PATH, EPHEMERAL_MIRROR_PATH])
+def test_every_reset_side_form_is_allowed(tmp_path, verb, path):
+    """A side-form reset that touches an ephemeral-class / .ephemeral path
+    is REMEDIATION (ALLOW) — it never commits."""
+    repo = make_repo(tmp_path)
+    _seed(repo, path)
+    command = verb.format(p=path)
+    refusal = ELG.check(command, cwd=str(repo))
+    assert refusal is None, (
+        f"RED signature: the reset side form was REFUSED: {command} -> {refusal}"
+    )
+
+
+@pytest.mark.parametrize("verb", RECONCILIATION_VERBS)
+def test_the_reconciliation_verbs_are_allowed_with_a_mirror_in_the_index(tmp_path, verb):
+    """The four remediation verbs are ALLOWED even when the index carries
+    the mirror (they remove or rewrite residue — they never commit it)."""
+    repo = make_repo(tmp_path)
+    _seed(repo, EPHEMERAL_MIRROR_PATH)
+    refusal = ELG.check(verb, cwd=str(repo))
+    assert refusal is None, (
+        f"RED signature: the reconciliation verb was REFUSED: {verb} -> {refusal}"
+    )
+
+
+def test_the_stash_family_that_creates_a_stash_is_still_refused(tmp_path):
+    """The scoping must not reopen the N2 leak: the CREATING forms with
+    -a/--all are still REFUSED."""
+    repo = make_repo(tmp_path)
+    _seed(repo, EPHEMERAL_MIRROR_PATH)
+    for command in ("git stash -a", "git stash push --all"):
+        refusal = ELG.check(command, cwd=str(repo))
+        assert refusal is not None, (
+            f"RED signature: the stash-creating form was ALLOWED: {command}"
+        )

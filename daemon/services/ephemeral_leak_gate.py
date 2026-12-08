@@ -688,6 +688,22 @@ def _committed_agents_entries(root: str) -> bool:
     return bool(res.stdout.strip())
 
 
+#: The stash actions that CREATE a stash commit (the mirror can ride into
+#: it — the N2 refusal).  Every other action (``pop``, ``apply``,
+#: ``drop``, ``clear``, ``list``, ``show``, ``branch``) only removes or
+#: restores — it is remediation and must not be refused.
+_STASH_CREATING = frozenset({"", "push", "save", "store"})
+
+
+def _stash_action(call) -> str:
+    """The stash action word (``push``/``pop``/…); ``""`` for the default."""
+    for arg in call.args:
+        if arg.startswith("-"):
+            continue
+        return arg
+    return ""
+
+
 def _checkout_is_adopting(root: str | None) -> bool:
     """BL-1: has this checkout ADOPTED the ephemeral split?
 
@@ -1114,6 +1130,23 @@ def check(
             "--force-remove" in _call.flags or "--force-remove" in _call.args
         ):
             _is_remed = True
+        elif _sub == "read-tree" and (
+            {"-m", "-u"} & (set(_call.flags) | set(_call.args))
+        ):
+            # the guard's OWN index-wipe remedy (``git read-tree -m -u
+            # HEAD``) — it REMOVES the residue, it never commits it.
+            _is_remed = True
+        elif _sub == "checkout-index":
+            # writes the WORKTREE from the index — it never stages or
+            # commits anything.
+            _is_remed = True
+        elif _sub == "checkout" and ({"-b", "-B"} & set(_call.flags)):
+            # a BRANCH creation — the pointer moves, nothing is committed.
+            _is_remed = True
+        elif _sub == "stash" and _stash_action(_call) not in _STASH_CREATING:
+            # ``stash pop``/``apply``/``drop``/``clear`` … REMOVE or restore
+            # a stash — they never CREATE one (the N2 over-refusal).
+            _is_remed = True
         if not _is_remed:
             _remediation = False
             break
@@ -1262,6 +1295,8 @@ def check(
     #     ignored mirror).
     for call in intent.calls:
         if call.subcommand == "stash":
+            if _stash_action(call) not in _STASH_CREATING:
+                continue  # pop/apply/drop/... — remediation, never a leak
             _stash_all = (
                 bool(call.flags & {"-a", "--all"})
                 or "-a" in call.args
