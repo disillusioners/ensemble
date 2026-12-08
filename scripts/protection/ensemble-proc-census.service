@@ -11,16 +11,23 @@
 #
 # THE PRIVILEGED BOUNDARY, IN ONE PARAGRAPH.  This unit exists because the
 # reclaim lane's occupancy census is BLIND under the daemon's uid (the Close
-# Gate reads 240/270 cwd links as unreadable; an independent census read 264
-# /proc dirs with 29 cwd resolvable).  It grants ONE root-owned, sha-pinned,
-# observe-only script EXACTLY TWO capabilities for the few seconds of one
-# oneshot run, on demand, and nothing else: no boot enablement, no shell, no
-# arguments, no writable path except its own receipt store.
+# Gate read 240 of 270 /proc/<pid>/cwd links as unreadable; an independent
+# census read 264 /proc dirs with 29 cwd resolvable — both ~89% blind, while a
+# later unprivileged smoke measured only 55-63 unreadable cwd links: the
+# figures count DIFFERENT things over different process mixes, so the blind
+# population is a LIVE VARIABLE, not a constant — the receipt names the per-run
+# unreadable/vanished counts and the unit fixes NOTHING about it).  It grants
+# ONE root-owned, sha-pinned, observe-only script EXACTLY TWO capabilities for
+# the few seconds of one oneshot run, on demand, and nothing else: no boot
+# enablement, no shell, no arguments, no writable path except its own receipt
+# store.
 #
 # NAMING (portability seam map, job df2866c2): the unit is
 # ensemble-proc-census.service; the script is ensemble-proc-census.py (Python 3
 # stdlib — the repo's instrument convention); the pin is
-# ensemble-proc-census.sha256; the receipt store is /var/lib/ensemble-proc-census.
+# ensemble-proc-census.sha256; the PIN VERIFIER is ensemble-proc-census-verify.py
+# (python3 + hashlib, root-owned, next to the instrument); the receipt store is
+# /run/ensemble-proc-census (tmpfs — ZERO SCRATCH, see below).
 #
 # PLATFORM BOUNDARY.  This unit is ONE IMPLEMENTATION of the named interface
 # `CensusSource` (defined INSIDE the pinned script, so the sha256 pin covers the
@@ -30,19 +37,32 @@
 # the Linux implementation LinuxProcCensusSource at :745 (source_fidelity =
 # "blocking"), the macOS seam MacosCensusSource at :778 (DOCUMENTED, NOT
 # IMPLEMENTED — on darwin it refuses: census_source=macos-unimplemented,
-# source_fidelity=unimplemented, complete=false, non-zero exit, never a silent
-# empty holder list).  The unit is Linux/systemd ONLY; the macOS leg is owned by
-# the portability lane.  Why the split: the named-helper closure solves LINUX
-# ONLY while macOS is a ruled SUPPORTED PRODUCTION NEST — a /proc-hard-coded
-# census would make a macOS nest's retire lane permanently a no-op (a one-way
-# ratchet).  FIDELITY: the macOS oracle's fidelity is weaker by construction
-# (the house idiom `lsof -a -p PID -d cwd` / `ps` — scripts/stop-ensemble.sh:
-# 489,498 — sees a process's CWD only, so a file held open NOT as cwd is
-# invisible, while /proc sees every open fd pointing at the path); per the
-# leader ruling the macOS oracle is ADVISORY-ONLY-AND-ESCALATE and may NEVER be
-# the blocking axis for retire-by-rule (an advisory census = "occupancy NOT
-# proven" ⇒ refuse to retire + escalate).  The reclaim lane asserts BOTH
-# complete(rows=N) AND source_fidelity == "blocking" before reading any verdict.
+# source_fidelity="advisory", source_available=false, source_error="…",
+# complete=false, non-zero exit, never a silent empty holder list).  The unit is
+# Linux/systemd ONLY; the macOS leg is owned by the portability lane.  Why the
+# split: the named-helper closure solves LINUX ONLY while macOS is a ruled
+# SUPPORTED PRODUCTION NEST — a /proc-hard-coded census would make a macOS nest's
+# retire lane permanently a no-op (a one-way ratchet).  FIDELITY: `source_fidelity`
+# is a CLOSED VOCABULARY — EXACTLY "blocking" | "advisory", no third value: an
+# unavailable source reports advisory + source_available=false + source_error,
+# never an invented fidelity.  The macOS oracle's fidelity is weaker by
+# construction (the house idiom `lsof -a -p PID -d cwd` / `ps` —
+# scripts/stop-ensemble.sh:489,498 — sees a process's CWD only, so a file held
+# open NOT as cwd is invisible, while /proc sees every open fd pointing at the
+# path); per the leader ruling the macOS oracle is ADVISORY-ONLY-AND-ESCALATE
+# and may NEVER be the blocking axis for retire-by-rule (an advisory census =
+# "occupancy NOT proven" ⇒ refuse to retire + escalate).  The reclaim lane
+# asserts BOTH complete(rows=N) AND source_fidelity == "blocking" — AND that the
+# census is NOT STALE — before reading any verdict.
+#
+# THREAT MODEL — THE SUDO POSTURE IS DISCLOSED, NOT ASSUMED (REV-10).  On THIS
+# host the daemon user `nea` holds `(ALL) NOPASSWD: ALL` (verified twice
+# read-only on 2026-12-08).  The premise "a compromised daemon user cannot
+# become root" is therefore FALSE HERE: the polkit narrowing, the capability
+# bounding set and the pin check are DEFENSE-IN-DEPTH AGAINST A NON-SUDO-
+# COMPROMISED DAEMON, not against a sudo-capable one (which bypasses the
+# trigger, the pin check and the bounding set entirely).  Narrowing `nea`'s
+# sudo is a SEPARATE, OPERATOR-LEVEL DECISION, outside this package.
 #
 # WHAT A COMPROMISED DAEMON USER (uid nea) CAN DO: start this unit (that is
 # the one narrow trigger — see the polkit rule), read its redacted receipts
@@ -99,7 +119,7 @@
 #       owned by nea) .................................................. CAP_DAC_READ_SEARCH
 #       (bypass read permission on files and read+search on directories —
 #       NOT CAP_DAC_OVERRIDE, which would also grant write/truncate)
-#   write the receipt under StateDirectory= .......................... none (own dir)
+#   write the receipt under RuntimeDirectory= ......................... none (own dir)
 #   /proc/self/{status,cgroup,mountinfo}; reading its own file for sha256  none
 #   ⇒ EXACTLY TWO capabilities: CAP_SYS_PTRACE + CAP_DAC_READ_SEARCH.
 #      What root LOSES: every other capability in the bounding set (above).
@@ -110,7 +130,7 @@
 #   CapabilityBoundingSet=        the SAME two caps — nothing else survives
 #   AmbientCapabilities=          the SAME two caps, effective for the script
 #   ProtectSystem=strict          the whole filesystem is READ-ONLY except the
-#                                 StateDirectory — /etc, /usr, /home/nea's trees
+#                                 RuntimeDirectory — /etc, /usr, /home/nea's trees
 #                                 cannot be written by this unit even as root
 #   ProtectHome=read-only         must READ /home (candidates, the two input
 #                                 files, path resolution) — never write it
@@ -153,14 +173,20 @@
 #                                 user-namespace uid and DESTROY the privilege
 #   UMask=0077                    receipts are created 0600; the script chmods
 #                                 them to 0640 (root:ensemble-admins) explicitly
-#   StateDirectory=ensemble-proc-census  /var/lib/ensemble-proc-census —
-#                                 the ONLY writable path; receipts persist across
-#                                 reboots (an instrument under /run or /tmp
-#                                 dies with the boot — house rule D10)
-#   StateDirectoryMode=0750       root:ensemble-admins r-x — the daemon user
+#   RuntimeDirectory=ensemble-proc-census  /run/ensemble-proc-census — tmpfs —
+#                                 the ONLY writable path, and DELIBERATELY OFF
+#                                 THE DISK VOLUME (REV-3): that volume runs
+#                                 84-94% used and volatile across 2026-12-08, and
+#                                 a census that cannot be run because the volume
+#                                 is full is an operational dead-end, while a
+#                                 receipt that dies with the boot is a bounded,
+#                                 re-derivable loss (the journal holds the same
+#                                 receipt on stdout).  /run is tmpfs — verified
+#                                 read-only: 1,253,355,520 B total,
+#                                 1,252,052,992 B Avail.
+#   RuntimeDirectoryMode=0750     root:ensemble-admins r-x — the daemon user
 #                                 (a member) reads receipts, nobody else does
 #   Group=ensemble-admins        the receipt group; the daemon user is a member
-#   RuntimeDirectory=             NOT used (see StateDirectory rationale)
 #   TimeoutStartSec=120           a scan is seconds; a hang is SIGTERM'd and the
 #                                 script writes an incomplete receipt on the way
 #                                 out (fail-closed, never silent)
@@ -175,13 +201,29 @@
 #   No ConditionPathExists        a missing script must FAIL the start loudly,
 #                                 not be SKIPPED as a successful no-op
 #   SyslogIdentifier=             journalctl -t ensemble-proc-census
-#   ExecStartPre=                 sha256 pin check by DISTRO coreutils, not by the
-#                                 script (a drifted script checking itself proves
-#                                 nothing): a mismatch fails the unit BEFORE the
-#                                 script runs
+#   ExecStartPre=                 the pin check: python3 + hashlib
+#                                 (/usr/local/lib/ensemble/ensemble-proc-census-verify.py),
+#                                 NOT a platform hash CLI (the house's hash
+#                                 dialect is inverted — the ceremony uses macOS
+#                                 `shasum`, 15 code sites use GNU `sha256sum`,
+#                                 macOS has no `sha256sum` and a minimal Ubuntu
+#                                 may have no `shasum`; an external hash CLI is
+#                                 a FALLBACK ONLY, never the verification path
+#                                 for a pinned artefact) and NOT the script
+#                                 itself (a drifted script checking itself
+#                                 proves nothing).  A mismatch — or an
+#                                 UNVERIFIABLE pin at all — fails the unit
+#                                 BEFORE the script runs, with an explicit
+#                                 message.  "Cannot verify the pin" is NOT "the
+#                                 pin matched".  The digest covers the WHOLE
+#                                 file INCLUDING the platform seam.
 #   ExecStart=                    the script DIRECTLY — no bash -c, no wrapper
+#                                 (the shebang is the ABSOLUTE
+#                                 /usr/bin/python3, never /usr/bin/env: a
+#                                 PATH-dependent interpreter in a privileged
+#                                 root-owned artefact is a needless variable)
 [Unit]
-Description=Ensemble process census (D2) — privileged, observe-only oneshot: resolves the /proc cwd/exe/fd links the daemon's uid cannot read (240/270 blind) and emits one fail-closed JSON receipt (census_source=linux-proc, source_fidelity=blocking) for the stage-tree retire gate. Never boot-enabled; started only by the reclaim lane via the narrow polkit rule.
+Description=Ensemble process census (D2) — privileged, observe-only oneshot: resolves the /proc cwd/exe/fd links the daemon's uid cannot read (the blind population is a LIVE VARIABLE — the receipt names the per-run unreadable/vanished counts) and emits one fail-closed JSON receipt (census_source=linux-proc, source_fidelity=blocking) for the stage-tree retire gate. Never boot-enabled; started only by the reclaim lane via the narrow polkit rule.
 Documentation=file:///home/nea/ensemble-src/docs/runbooks/ensemble-proc-census-install.md file:///home/nea/ensemble-src/.agents/shared/planning/d2-reclaim-census-helper/integration-design.md
 After=local-fs.target
 
@@ -190,12 +232,12 @@ Type=oneshot
 RemainAfterExit=no
 User=root
 Group=ensemble-admins
-ExecStartPre=/usr/bin/sha256sum --check --strict /usr/local/lib/ensemble/ensemble-proc-census.sha256
+ExecStartPre=/usr/bin/python3 -B /usr/local/lib/ensemble/ensemble-proc-census-verify.py /usr/local/lib/ensemble/ensemble-proc-census.sha256 /usr/local/lib/ensemble/ensemble-proc-census.py
 ExecStart=/usr/local/lib/ensemble/ensemble-proc-census.py
 EnvironmentFile=-/etc/ensemble-proc-census.env
 Environment=PYTHONDONTWRITEBYTECODE=1
-StateDirectory=ensemble-proc-census
-StateDirectoryMode=0750
+RuntimeDirectory=ensemble-proc-census
+RuntimeDirectoryMode=0750
 UMask=0077
 TimeoutStartSec=120
 TimeoutStopSec=15

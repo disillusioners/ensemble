@@ -37,6 +37,14 @@
 // daemon user CAN therefore start the census at will — that is the whole
 // point of the grant, and the blast radius is one observe-only, redacted,
 // fail-closed scan whose script it cannot change.
+//
+// THE SUDO POSTURE IS DISCLOSED, NOT ASSUMED (REV-10).  On THIS host the
+// daemon user `nea` holds `(ALL) NOPASSWD: ALL` (verified twice read-only on
+// 2026-12-08).  This rule is therefore DEFENSE-IN-DEPTH AGAINST A NON-SUDO-
+// COMPROMISED daemon, NOT a boundary against a sudo-capable one: a sudo-capable
+// `nea` does not need this grant at all — it bypasses the trigger, the pin
+// check and the capability bounding set entirely.  Narrowing `nea`'s sudo is a
+// SEPARATE, OPERATOR-LEVEL DECISION, outside this package.
 polkit.addRule(function(action, subject) {
     var unit = (action.lookup("unit") || "");
 

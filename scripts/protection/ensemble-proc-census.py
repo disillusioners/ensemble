@@ -5,8 +5,21 @@
 #            NEVER under a user-writable directory (a root-owned unit that
 #            executes a daemon-user-writable script is a privilege-escalation
 #            path, not a guard).  Pinned by the root-owned 0644 file
-#            /usr/local/lib/ensemble/ensemble-proc-census.sha256, checked
-#            by the unit's ExecStartPre BEFORE this script runs.
+#            /usr/local/lib/ensemble/ensemble-proc-census.sha256, verified by
+#            the unit's ExecStartPre BEFORE this script runs.  The verifier is
+#            a python3 hashlib sha256 computation of the WHOLE installed file
+#            against the pin — NOT a platform hash CLI (the house's hash
+#            dialect is inverted: the ceremony uses macOS `shasum`, 15 code
+#            sites use GNU `sha256sum`, macOS has no `sha256sum` and a minimal
+#            Ubuntu may have no `shasum`; an external hash CLI is a FALLBACK
+#            ONLY, never the verification path for a pinned artefact).  That
+#            verifier FAILS CLOSED: a missing/unreadable script, an unreadable
+#            or malformed pin, or a python error all exit non-zero with an
+#            explicit "cannot verify the pin" message.  "Cannot verify the pin"
+#            is NOT "the pin matched" — a verification path that can be skipped
+#            is not a guard.  The digest covers the WHOLE script INCLUDING the
+#            platform seam: the seam-selection logic is part of what is
+#            pinned, not a Linux-only fragment.
 # Commission: D2 privileged census helper — Emperor-approved narrow form
 # (Discord 2026-12-08).  Edit HERE, then redeploy — see
 # scripts/protection/README.md (deployment map) and
@@ -24,10 +37,19 @@ scripts/maintenance/retire_stage_trees.sh) can read the cwd / exe / fd links
 of ROOT-owned processes that are UNREADABLE under the daemon's uid.
 
 WHY IT EXISTS (measured, not believed).  Under the daemon's uid the census is
-BLIND: the Close Gate reads 240/270 cwd links as unreadable; an independent
-census read 264 /proc dirs with 29 cwd resolvable and ~205 environ denied.
-The blind population is mostly root-owned system services and the house's own
-privileged tooling — exactly the processes that could be holding a path.
+BLIND: the Close Gate read 240 of 270 /proc/<pid>/cwd links as unreadable, and an
+independent census read 264 /proc dirs with 29 cwd resolvable and ~205 environ
+denied — i.e. both measured ~89% blind.  A LATER unprivileged smoke (2026-12-08
+06:58Z-07:31Z) reported only 55-63 unreadable cwd links: the two figures count
+DIFFERENT things (a cwd LINK read vs a whole /proc dir's cwd resolution, over
+different process mixes) and are NOT reconciled (design doc 11.5 records the open
+item).  THEREFORE THE BLIND POPULATION IS A LIVE VARIABLE, NOT A CONSTANT: this
+instrument does not carry a blind-population figure as a fact.  It RESOLVES whatever
+is unreadable at run time and REFUSES if anything remains unreadable, and the receipt
+NAMES the per-run unreadable/vanished counts (proc_census.unreadable_*,
+proc_census.vanished_count).  The blind population is mostly root-owned system
+services and the house's own privileged tooling — exactly the processes that could
+be holding a path.
 Under that blindness the gate REFUSES every non-keep tree, so the authorized
 class (~40 GiB across 28 stage trees; a six-tree closable pool of
 8,282,187,578 B apparent) is never retired.  POK stage-gate-03: "a privileged
@@ -49,29 +71,85 @@ WHAT IT DOES (two legs, both read-only):
       as a path.
 
 OUTPUT: ONE structured JSON receipt — stdout (→ journal) AND a root-owned file
-under the StateDirectory (default /var/lib/ensemble-proc-census/, so the
-evidence survives a reboot; a file under /run or /tmp dies with the boot —
-house rule D10).  The receipt's FIRST keys are the completeness assertion
-`complete(rows=N)` and the boolean — asserted BEFORE any verdict (the holder
+under the RuntimeDirectory (default /run/ensemble-proc-census/ — tmpfs, NOT the disk
+volume: see ZERO SCRATCH below).  The receipt's FIRST keys are the completeness
+assertion `complete(rows=N)` and the boolean — asserted BEFORE any verdict (the holder
 list) is read.  The receipt carries: unit name; `census_source` + `source_fidelity`
-(the platform seam — see below); the capability set as executed; this script's
-own sha256; the ownership census generated_at + sha256 of its content; the
-completeness assertion; path-resolved holder claims; the df DELTA per filesystem
-(never a per-path du sum — shared inodes double-count).
+(the platform seam — see below); the capability set as executed; this script's own
+sha256 AND the pin verdict (sha-drift / pin-unverifiable); the ownership census
+generated_at + sha256 of its content; the completeness assertion; path-resolved
+holder claims; the df DELTA per filesystem (never a per-path du sum — shared inodes
+double-count).
 
-FAIL-CLOSED.  If completeness cannot be asserted — a required capability
-missing, a live pid whose cwd / exe / cmdline / fd is unreadable, a vanished
-population beyond the declared tolerance, no ownership census, no candidate
-list — the receipt says complete=false, names the reason, and the process
-EXITS NON-ZERO (3).  It NEVER falls back to "no holder found".  The retire
-decision stays with the retire gate; this helper only supplies evidence for
-it.  A census is evidence for an allow-list, never a licence.
+ZERO SCRATCH — THE CENSUS WRITES ZERO BYTES TO THE DISK VOLUME (REV-3).  The
+volume this host runs on is tight and volatile (84-94% used across 2026-12-08), so a
+census that wrote a receipt to /var/lib would be a write the operator might not be
+able to afford.  The receipt store is therefore a RuntimeDirectory on tmpfs:
+/run/ensemble-proc-census/ (systemd creates it root:ensemble-admins 0750 and removes
+it when the unit stops; the durable copy of the same receipt is the journal's stdout
+capture, and the receipt is re-derivable by re-running).  The instrument writes
+NOTHING ELSE: no temp file, no staging, no scratch, no __pycache__ (the unit sets
+PYTHONDONTWRITEBYTECODE=1 and the ExecStartPre verifier runs with -B).  The two files
+the RECLAIM LANE writes (ownership census rows, candidate realpaths) are INPUTS, not
+scratch — they live in the daemon user's own 0700 dir and are read-only here (see the
+design doc §4 for why they do not move to /run).
+
+UNKNOWN IS NOT NONE (REV-9).  "no holder found" is a VERDICT and only a COMPLETE,
+BLOCKING-fidelity, non-stale census can produce one.  The receipt therefore carries
+`occupancy_status` ("proven" | "unproven") and `holders_known` (true | false) beside
+the holder list: a proven-empty census carries complete=true +
+occupancy_status="proven" + holders_known=true + source_fidelity="blocking"; an
+incomplete, advisory or stale one carries occupancy_status="unproven" +
+holders_known=false, and its (possibly empty) holder list is an UNKNOWN wearing the
+shape of a clean reading — the same house disease as the frozen-at-birth detector
+blindness and the phantom blockers.
+
+FAIL-CLOSED, AND THE REFUSAL IS STRUCTURED (REV-6).  If completeness cannot be
+asserted — a required capability missing, a live pid whose cwd / exe / cmdline / fd
+is unreadable, a vanished population beyond the declared tolerance, no ownership
+census, no candidate list, a drifted or UNVERIFIABLE pin — the receipt says
+complete=false, names the reason, and the process EXITS NON-ZERO (3).  It NEVER falls
+back to "no holder found".  `refuse_reasons` is a LIST OF OBJECTS, not bare strings:
+`[{"check": "<named check>", "detail": "<what was observed>"}]`.  A receipt that
+says "refused" without the failing check NAME is a receipt the next operator has to
+re-derive.  The check vocabulary is CLOSED and is the same vocabulary the reclaim
+lane refuses with (design doc §8): helper-absent · unit-missing · trigger-denied ·
+pin-unverifiable · sha-drift · capability-missing · boundary-degraded ·
+census-incomplete · candidates-incomplete · source-unavailable ·
+occupancy-unproven · proc-unreadable · proc-vanished · scan-aborted ·
+census-stale · receipt-write-failed · unexpected-error.  The retire decision stays
+with the retire gate; this helper only supplies evidence for it.  A census is
+evidence for an allow-list, never a licence.
 
 OBSERVE ONLY.  No writes outside its own receipt store (the receipt plus the
 bounded retention of its own older receipts).  No deletions, no
 modifications, no tree is ever touched: it reads /proc links, the two input
 files, and statvfs on the candidate filesystems.  It never opens a file under
 a candidate, never reads environ CONTENT, never reads an fd's content.
+
+INTERPRETER — ABSOLUTE PATH (REV-2).  The shebang is `#!/usr/bin/python3`, NOT
+`/usr/bin/env python3`: PATH-dependent behaviour in a privileged, root-owned
+artefact is a needless variable (the unit's ExecStart= the script directly, so
+the shebang is the interpreter contract).  The script is PROVEN TO PARSE under
+that interpreter without writing anything — `python3 -m py_compile` is NOT used
+(it writes __pycache__ onto a volume that is 84-94% used); the proof is
+`/usr/bin/python3 -c "import ast,sys; ast.parse(open(p).read(), p)"`.  House
+precedent for why this matters: `disk_sweep_fence.sh` declares `#!/bin/sh` while
+carrying bashisms, and fails to parse on Ubuntu where /bin/sh is dash — a helper
+that fails to parse under the privileged path fails OPEN at the worst possible
+moment.
+
+THREAT MODEL — THE SUDO POSTURE IS DISCLOSED, NOT ASSUMED (REV-10).  On THIS
+host the daemon user `nea` holds `(ALL) NOPASSWD: ALL` (verified twice read-only
+on 2026-12-08: `sudo -n -l` and `sudo -n -l -U nea`).  THEREFORE the premise
+"a compromised daemon user cannot become root" is FALSE HERE.  The polkit
+narrowing, the capability bounding set and the pin check are DEFENSE-IN-DEPTH
+AGAINST A NON-SUDO-COMPROMISED DAEMON — not against a sudo-capable one: a
+sudo-capable `nea` bypasses the trigger, the pin check and the bounding set
+entirely.  Narrowing `nea`'s sudo is a SEPARATE, OPERATOR-LEVEL DECISION and is
+outside this package.  What this package actually guarantees is the narrower
+thing it really does: a census run THROUGH THE UNIT is observe-only, capped at
+two capabilities, pinned, and sandboxed — whatever ran before it did.
 
 PROTECTED PATHS.  The deny-list below (PROTECTED_PREFIXES / PROTECTED_NAMES /
 PROTECTED_SUFFIXES) is the ONLY place those names appear in this instrument: a
@@ -87,23 +165,32 @@ PLATFORM SEAM — `CensusSource` (portability seam map class-D finding, job df28
   IMPLEMENTED, BLOCKING-fidelity source (`/proc` cwd/exe/fd readlink under
   CAP_SYS_PTRACE + CAP_DAC_READ_SEARCH); `census_source_macos()` is the DOCUMENTED,
   NOT-IMPLEMENTED seam — on darwin it reports `census_source=macos-unimplemented`,
-  `source_fidelity=unimplemented`, `complete=false` and exits non-zero, never a
-  silent empty holder list.  Why the split exists: the named-helper-unit closure
-  solves LINUX ONLY, and the Emperor has ruled macOS a SUPPORTED PRODUCTION NEST
-  at service level; a census that hard-codes /proc would make a macOS nest's
-  retire lane PERMANENTLY a no-op (its volume a one-way ratchet) instead of
-  temporarily blocked.  FIDELITY ASYMMETRY (decides safety): the house's macOS
-  idiom `lsof -a -p PID -d cwd` / `ps` (scripts/stop-ensemble.sh:489,498) sees a
-  process's CWD only — a process holding a file open NOT as its cwd is INVISIBLE to
-  it, while the Linux /proc oracle sees any open fd pointing at the path.  A macOS
-  oracle of that shape CAN miss a holder, and a missed holder means freeing
-  something alive (the double-writer hazard).  LEADER RULING (binding): the macOS
-  oracle is ADVISORY-ONLY-AND-ESCALATE — it may NEVER be the blocking axis for
-  retire-by-rule; an advisory-fidelity census is "occupancy NOT proven" ⇒ refuse
-  to retire + surface to the operator (the same fail-closed path as
+  `source_fidelity="advisory"`, `source_available=false`, `source_error="…"`,
+  `complete=false` and exits non-zero, never a silent empty holder list.  Why the
+  split exists: the named-helper-unit closure solves LINUX ONLY, and the Emperor has
+  ruled macOS a SUPPORTED PRODUCTION NEST at service level; a census that hard-codes
+  /proc would make a macOS nest's retire lane PERMANENTLY a no-op (its volume a
+  one-way ratchet) instead of temporarily blocked.  FIDELITY ASYMMETRY (decides
+  safety): the house's macOS idiom `lsof -a -p PID -d cwd` / `ps`
+  (scripts/stop-ensemble.sh:489,498) sees a process's CWD only — a process holding a
+  file open NOT as its cwd is INVISIBLE to it, while the Linux /proc oracle sees any
+  open fd pointing at the path.  A macOS oracle of that shape CAN miss a holder, and
+  a missed holder means freeing something alive (the double-writer hazard).  LEADER
+  RULING (binding): the macOS oracle is ADVISORY-ONLY-AND-ESCALATE — it may NEVER be
+  the blocking axis for retire-by-rule; an advisory-fidelity census is "occupancy NOT
+  proven" ⇒ refuse to retire + surface to the operator (the same fail-closed path as
   helper-absent / incomplete).  The receipt therefore carries `census_source` and
   `source_fidelity`; the reclaim lane asserts BOTH `complete(rows=N)` AND
   `source_fidelity == "blocking"` BEFORE reading any verdict.
+
+  `source_fidelity` IS A CLOSED VOCABULARY (REV-5): EXACTLY "blocking" | "advisory".
+  There is NO third value.  The value space being closed and small is what makes the
+  lane's assertion `source_fidelity == "blocking"` a real fence.  UNAVAILABILITY IS
+  NOT A THIRD FIDELITY: an absent/unimplemented source reports
+  source_fidelity="advisory" + source_available=false + source_error="…"; the
+  refusal then rides the source-unavailable / occupancy-unproven checks, not on an
+  invented fidelity value.  FIDELITY_VALUES (below) is the single source of truth
+  and a source declaring anything else is refused.
 
 LANGUAGE: Python 3 stdlib — the repo's instrument convention
 (scripts/maintenance/disk_reclaim_eligibility.py, disk_inflight_detector.py,
@@ -131,7 +218,41 @@ import time
 from datetime import datetime, timezone
 
 SCHEMA = "ensemble-proc-census/v1"
-INSTRUMENT_VERSION = "1.0.0"
+#: 1.1.0 — REV-1/2/3/4/5/6/9/10/11 revision pass over 1.0.0.  The RECEIPT CONTRACT
+#: CHANGED SHAPE in 1.1.0: `refuse_reasons` is now a list of OBJECTS
+#: ({"check", "detail"}) instead of bare strings, and the receipt gained
+#: `occupancy_status` / `holders_known` / `pin`.  v1 was never CONSUMED (the
+#: lane-side code does not exist yet — design doc §5 is a specification), so the
+#: contract was finalised in place rather than forked; consumers MUST read
+#: refuse_reasons[i].check / refuse_reasons[i].detail.
+INSTRUMENT_VERSION = "1.1.0"
+#: EXACTLY TWO values (REV-5) — the value space is closed and small on purpose:
+#: the lane's `source_fidelity == "blocking"` assertion is only a real fence if
+#: there is no third, exotic value.  Unavailability is NOT a fidelity value.
+FIDELITY_BLOCKING = "blocking"
+FIDELITY_ADVISORY = "advisory"
+FIDELITY_VALUES = (FIDELITY_BLOCKING, FIDELITY_ADVISORY)
+#: The CLOSED refusal-check vocabulary (REV-6).  The reclaim lane refuses with
+#: the SAME names, so a receipt reader and the lane speak one language.
+REFUSE_CHECKS = (
+    "helper-absent",        # the instrument is not installed / not invocable
+    "unit-missing",         # the unit is not installed or not loaded
+    "trigger-denied",       # polkit (or sudoers) refused the start
+    "pin-unverifiable",     # the pin file is unreadable / malformed / no digest
+    "sha-drift",            # the installed bytes differ from the pin
+    "capability-missing",   # a required capability is not effective
+    "boundary-degraded",    # not under the unit / NNP off / seccomp off / wider set
+    "census-incomplete",    # the ownership census is absent/empty/unreadable
+    "candidates-incomplete",  # the candidate list is absent/empty/unreadable
+    "source-unavailable",   # this platform has no runnable census source
+    "occupancy-unproven",   # the source's fidelity is advisory ⇒ occupancy NOT proven
+    "proc-unreadable",      # live pids with unreadable cwd/exe/cmdline/fd
+    "proc-vanished",        # vanished population beyond tolerance / pid reuse
+    "scan-aborted",         # SIGTERM/SIGINT mid-scan (e.g. TimeoutStartSec)
+    "census-stale",         # the ownership census is older than the TTL
+    "receipt-write-failed",  # the receipt could not be persisted
+    "unexpected-error",     # an unexpected exception
+)
 UNIT_NAME = "ensemble-proc-census.service"
 HOST_PATH = "/usr/local/lib/ensemble/ensemble-proc-census.py"
 PIN_PATH = "/usr/local/lib/ensemble/ensemble-proc-census.sha256"
@@ -143,7 +264,7 @@ REQUIRED_CAPS = ("CAP_SYS_PTRACE", "CAP_DAC_READ_SEARCH")
 DEFAULT_CENSUS = os.environ.get("ENSEMBLE_PROC_CENSUS", "")
 DEFAULT_CANDIDATES = os.environ.get("ENSEMBLE_PROC_CENSUS_CANDIDATES", "")
 DEFAULT_STATE_DIR = os.environ.get(
-    "ENSEMBLE_PROC_CENSUS_STATE_DIR", "/var/lib/ensemble-proc-census")
+    "ENSEMBLE_PROC_CENSUS_STATE_DIR", "/run/ensemble-proc-census")
 DEFAULT_WINDOW_S = 3.0
 DEFAULT_TTL_S = 300
 DEFAULT_MAX_VANISHED = 128
@@ -214,8 +335,14 @@ class CensusSourceUnavailable(RuntimeError):
 #                                but not as cwd): may inform, NEVER block —
 #                                the lane treats it as "occupancy NOT proven",
 #                                refuses to retire and escalates (leader ruling).
-#   fidelity = "unimplemented"   the seam exists, the source does not: the run is
-#                                incomplete and exits non-zero.
+#
+# THAT IS THE WHOLE VOCABULARY (REV-5): exactly {blocking, advisory}.  There is
+# NO third value — in particular there is no "unimplemented" fidelity.  A seam
+# that exists but cannot run reports fidelity="advisory" TOGETHER WITH
+# source_available=false and source_error="…"; unavailability stays visible
+# through those two fields, not through an invented fidelity value.  A source
+# declaring a fidelity outside FIDELITY_VALUES is REFUSED (select_census_source
+# raises) — the value space is closed in code, not only in prose.
 #
 # The macOS seam is documented, NOT implemented (the D2 grant is Linux-scoped):
 # see MacosCensusSource for exactly what an implementation would need.
@@ -227,8 +354,10 @@ class CensusSource:
 
     #: receipt `census_source` — e.g. "linux-proc", "macos-unimplemented"
     name: str = "abstract"
-    #: receipt `source_fidelity` — "blocking" | "advisory" | "unimplemented"
-    fidelity: str = "unimplemented"
+    #: receipt `source_fidelity` — EXACTLY "blocking" | "advisory" (closed
+    #: vocabulary, FIDELITY_VALUES).  The base default is "advisory": a source
+    #: that has not declared itself blocking may never block a retirement.
+    fidelity: str = FIDELITY_ADVISORY
     platform: str = "abstract"
 
     def available(self) -> tuple[bool, str | None]:
@@ -253,11 +382,21 @@ class CensusSource:
 def select_census_source(platform: str | None = None) -> CensusSource:
     """THE dispatch — by platform NAME, in-file, no env, no external file."""
     plat = platform or sys.platform
+    src: CensusSource
     if plat.startswith("linux"):
-        return LinuxProcCensusSource()
-    if plat == "darwin":
-        return MacosCensusSource()
-    return UnsupportedPlatformCensusSource(plat)
+        src = LinuxProcCensusSource()
+    elif plat == "darwin":
+        src = MacosCensusSource()
+    else:
+        src = UnsupportedPlatformCensusSource(plat)
+    if src.fidelity not in FIDELITY_VALUES:
+        # the value space is closed IN CODE (REV-5): a source that declares a
+        # third fidelity is REFUSED, never silently downgraded to "advisory"
+        # (a silent downgrade would hide the defect) and never accepted
+        raise CensusSourceUnavailable(
+            f"{src.name}: illegal source_fidelity {src.fidelity!r} — the closed "
+            f"vocabulary is {', '.join(FIDELITY_VALUES)}")
+    return src
 
 
 def census_source_linux() -> "LinuxProcCensusSource":
@@ -290,6 +429,46 @@ def sha256_file(path: str) -> tuple[str | None, str | None]:
         return h.hexdigest(), None
     except OSError as exc:
         return None, f"{type(exc).__name__}:{exc.errno}:{exc.strerror}"
+
+
+def verify_pin(self_sha: str | None) -> tuple[str | None, str, str | None]:
+    """THE PIN VERDICT, as RECEIPT EVIDENCE (REV-1/REV-6).
+
+    NOT THE ENFORCEMENT.  The enforcement is the unit's `ExecStartPre=`, an
+    EXTERNAL verifier (python3 + hashlib) that runs BEFORE this script starts —
+    a drifted script checking itself proves nothing.  This helper exists so the
+    RECEIPT can SHOW the verdict (sha-drift / pin-unverifiable) and the lane
+    does not have to re-derive it.
+
+    THE INVARIANT: "cannot verify the pin" is NOT "the pin matched".  A missing
+    file, an unreadable file, a malformed digest or an unreadable instrument all
+    yield status="unverifiable" (or "drift") — NEVER "match".  The digest covers
+    the WHOLE script INCLUDING the platform seam: the seam-selection logic is
+    part of what is pinned, not a Linux-only fragment.
+
+    Returns (expected_sha256 | None, status, error) with status in
+    {"match", "drift", "unverifiable"}.
+    """
+    try:
+        with open(PIN_PATH, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+    except OSError as exc:
+        return None, "unverifiable", f"{type(exc).__name__}:{exc.errno}:{exc.strerror}"
+    fields = raw.split()
+    if not fields:
+        return None, "unverifiable", "pin file is empty"
+    expected = fields[0].strip().lower()
+    if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+        return None, "unverifiable", f"malformed pin digest: {expected[:80]!r}"
+    if len(fields) > 1 and fields[1].lstrip("*") != HOST_PATH:
+        # the pin must name THIS artefact — a pin pointing elsewhere is not a
+        # pin for this file
+        return expected, "unverifiable", f"pin names {fields[1]!r}, expected {HOST_PATH!r}"
+    if self_sha is None:
+        return expected, "unverifiable", "instrument digest could not be computed"
+    if expected != self_sha.strip().lower():
+        return expected, "drift", f"expected {expected}, observed {self_sha}"
+    return expected, "match", None
 
 
 def eprint(*a) -> None:
@@ -752,7 +931,7 @@ class LinuxProcCensusSource(CensusSource):
     """
 
     name = "linux-proc"
-    fidelity = "blocking"
+    fidelity = FIDELITY_BLOCKING
     platform = "linux"
 
     def available(self) -> tuple[bool, str | None]:
@@ -810,12 +989,13 @@ class MacosCensusSource(CensusSource):
         until a blocking source lands; that is stated plainly, not hidden.
 
     THIS STUB: on darwin the receipt says census_source=macos-unimplemented,
-    source_fidelity=unimplemented, complete=false and the process exits
-    non-zero — never a silent empty holder list.
+    source_fidelity="advisory" (the closed vocabulary has NO third value),
+    source_available=false, source_error="<why>", complete=false and the process
+    exits non-zero — never a silent empty holder list.
     """
 
     name = "macos-unimplemented"
-    fidelity = "unimplemented"
+    fidelity = FIDELITY_ADVISORY
     platform = "darwin"
 
     def available(self) -> tuple[bool, str | None]:
@@ -851,7 +1031,7 @@ class UnsupportedPlatformCensusSource(CensusSource):
         self.platform = platform
         self.name = f"unsupported-platform({platform})"
 
-    fidelity = "unimplemented"
+    fidelity = FIDELITY_ADVISORY
 
     def available(self) -> tuple[bool, str | None]:
         return False, f"no-census-source-for-platform:{self.platform}"
@@ -878,6 +1058,7 @@ def load_census(path: str) -> dict[str, object]:
     only READ, HASHED and COUNTED; the retire gate interprets the verdicts."""
     out: dict[str, object] = {"path": path or None, "generated_at": None,
                               "sha256": None, "bytes": None, "rows": None,
+                              "mtime_epoch": None,
                               "assertion": None, "complete": False, "error": None}
     if not path:
         out["error"] = "no-census-source"
@@ -904,6 +1085,7 @@ def load_census(path: str) -> dict[str, object]:
     out.update({
         "generated_at": utc_iso(st.st_mtime), "sha256": hashlib.sha256(raw).hexdigest(),
         "bytes": len(raw), "rows": rows, "complete": rows > 0,
+        "mtime_epoch": st.st_mtime,
         "assertion": (f"complete(rows={rows})" if rows > 0
                       else "incomplete(rows=0,reason=empty-read)"),
         "paths": sorted({str(v.get("path")) for v in loaded.values()
@@ -1002,15 +1184,38 @@ def fs_snapshot(probe_paths: list[str]) -> dict[str, object]:
             seen[key]["probes"].append(p)  # type: ignore[union-attr]
             continue
         frsize = sv.f_frsize or sv.f_bsize
-        total = frsize * sv.f_blocks
-        free = frsize * sv.f_bfree
-        avail = frsize * sv.f_bavail
-        used = total - free
+        # ── statvfs field provenance (REV-4) ────────────────────────────────────
+        #   f_blocks  — total blocks in the filesystem
+        #   f_bfree   — free blocks, INCLUDING the root reserve
+        #   f_bavail  — free blocks AVAILABLE TO UNPRIVILEGED processes; this is
+        #               the number the reclaim lane can actually spend
+        # EXCLUSIVE BLOCKS = f_blocks - f_bfree: the blocks this filesystem's
+        # CONTENTS consume, counted ONCE.  It is deliberately NOT a per-path sum:
+        # a per-path `du` double-counts shared inodes (house precedent: 826 MB of
+        # the pnpm node_modules was shared with the store — a 1.60 GB apparent
+        # figure freed only 759 MB), so the exclusive-block count is the only
+        # honest volume-level figure and the only one the lane may credit.
+        total_blocks = sv.f_blocks
+        free_blocks = sv.f_bfree
+        avail_blocks = sv.f_bavail
+        exclusive_blocks = total_blocks - free_blocks
+        total = frsize * total_blocks
+        free = frsize * free_blocks
+        avail = frsize * avail_blocks
+        used = frsize * exclusive_blocks
+        reserve = frsize * max(0, free_blocks - avail_blocks)
         ratio = (used / total) if total else 0.0
         source, target = mounts.get(key, ("", ""))
         seen[key] = {
             "device": key, "source": source, "target": target,
-            "probes": [p], "total_bytes": total, "free_bytes": free,
+            "probes": [p],
+            "block_size_bytes": frsize,
+            "total_blocks": total_blocks, "free_blocks": free_blocks,
+            "avail_blocks": avail_blocks, "exclusive_blocks": exclusive_blocks,
+            "root_reserve_bytes": reserve,
+            "statvfs_fields_used": ["f_blocks", "f_bfree", "f_bavail",
+                                     "f_frsize", "f_bsize"],
+            "total_bytes": total, "free_bytes": free,
             "used_bytes": used, "avail_bytes": avail,
             "used_ratio": round(ratio, 6),
             "used_ratio_pct_exact": f"{ratio * 100:.2f}%",
@@ -1023,10 +1228,13 @@ def fs_snapshot(probe_paths: list[str]) -> dict[str, object]:
 
 
 def fs_delta(before: dict[str, object], after: dict[str, object]) -> list[dict[str, object]]:
-    """The VOLUME-LEVEL delta: free bytes before/after and the true used/size
-    ratio before/after.  `free_delta_bytes` > 0 means bytes were actually freed
-    on that volume.  No per-path du sum appears here — a per-path sum
-    double-counts shared inodes and would over-credit the reclaim."""
+    """The VOLUME-LEVEL delta: free bytes before/after, the AVAIL bytes
+    (f_bavail — what the UNPRIVILEGED reclaim lane can actually spend) and the
+    true used/size ratio before/after.  `free_delta_bytes` > 0 means bytes were
+    actually freed on that volume.  No per-path du sum appears here — a per-path
+    sum double-counts shared inodes and would over-credit the reclaim.  The
+    block-level figures (exclusive_blocks = f_blocks - f_bfree) are the same
+    accounting in blocks, which is the unit the kernel actually accounts in."""
     b = {f["device"]: f for f in before["filesystems"]}  # type: ignore[index,union-attr]
     a = {f["device"]: f for f in after["filesystems"]}   # type: ignore[index,union-attr]
     delta: list[dict[str, object]] = []
@@ -1040,16 +1248,24 @@ def fs_delta(before: dict[str, object], after: dict[str, object]) -> list[dict[s
             "free_after_bytes": fa["free_bytes"] if fa else None,  # type: ignore[index]
             "free_delta_bytes": (fa["free_bytes"] - fb["free_bytes"])  # type: ignore[index]
             if (fb and fa) else None,
+            "avail_before_bytes": fb["avail_bytes"] if fb else None,  # type: ignore[index]
+            "avail_after_bytes": fa["avail_bytes"] if fa else None,  # type: ignore[index]
+            "avail_delta_bytes": (fa["avail_bytes"] - fb["avail_bytes"])  # type: ignore[index]
+            if (fb and fa) else None,
             "used_before_bytes": fb["used_bytes"] if fb else None,  # type: ignore[index]
             "used_after_bytes": fa["used_bytes"] if fa else None,  # type: ignore[index]
             "used_delta_bytes": (fa["used_bytes"] - fb["used_bytes"])  # type: ignore[index]
             if (fb and fa) else None,
+            "exclusive_blocks_before": fb["exclusive_blocks"] if fb else None,  # type: ignore[index]
+            "exclusive_blocks_after": fa["exclusive_blocks"] if fa else None,  # type: ignore[index]
+            "exclusive_blocks_delta": (fa["exclusive_blocks"] - fb["exclusive_blocks"])  # type: ignore[index]
+            if (fb and fa) else None,
+            "root_reserve_bytes": (ref or {}).get("root_reserve_bytes"),
             "used_ratio_before": fb["used_ratio"] if fb else None,  # type: ignore[index]
             "used_ratio_after": fa["used_ratio"] if fa else None,  # type: ignore[index]
             "used_ratio_pct_exact_before": fb["used_ratio_pct_exact"] if fb else None,  # type: ignore[index]
             "used_ratio_pct_exact_after": fa["used_ratio_pct_exact"] if fa else None,  # type: ignore[index]
             "total_bytes": (ref or {}).get("total_bytes"),
-            "avail_bytes_after": (fa or {}).get("avail_bytes"),
         })
     return delta
 
@@ -1160,33 +1376,76 @@ def main(argv: list[str]) -> int:
     identity = source.identity()
     census = load_census(args.census)
     candidates_in = load_candidates(args.candidates)
+    census_age_s = None
+    if census.get("mtime_epoch"):
+        census_age_s = max(0.0, t0_wall - float(census["mtime_epoch"]))  # type: ignore[arg-type]
     candidates = list(candidates_in["paths"])  # type: ignore[arg-type]
     excluded_tree: dict[int, list[int]] = source.self_exclusion() if source_available else {}
     excluded = {pid for kids in excluded_tree.values() for pid in kids} | {os.getpid()}
     protected_dropped = {"holder_claims": 0}
     sampled = bool(source_available and source.fidelity == "blocking")
 
-    reasons: list[str] = []
+    reasons: list[dict[str, str]] = []
+
+    def refuse(check: str, detail: str) -> None:
+        """Record ONE named refusal (REV-6).  The check name comes from the
+        CLOSED vocabulary REFUSE_CHECKS — a receipt that says "refused" without
+        the failing check NAME is a receipt the next operator has to re-derive.
+        `detail` says what was OBSERVED."""
+        if check not in REFUSE_CHECKS:
+            raise ValueError(f"illegal refuse check {check!r}")
+        reasons.append({"check": check, "detail": detail})
+
     # the assertion is assembled FIRST — nothing below reads a verdict before it
     if not source_available:
-        reasons.append(f"census-source:{source.name}:{source.fidelity}:{source_error}")
-    elif source.fidelity != "blocking":
+        refuse("source-unavailable",
+               f"{source.name}: fidelity={source.fidelity}: {source_error}")
+    elif source.fidelity != FIDELITY_BLOCKING:
         # advisory fidelity can MISS a holder ⇒ "occupancy NOT proven" (leader
         # ruling: advisory-only-and-escalate, never the blocking axis)
-        reasons.append(f"census-source-fidelity:{source.name}:{source.fidelity}")
+        refuse("occupancy-unproven",
+               f"{source.name}: fidelity={source.fidelity} — an advisory oracle can "
+               "MISS a holder (cwd-only), so occupancy is NOT proven")
     missing_caps = identity["capabilities"]["missing"]  # type: ignore[index]
     if sampled and missing_caps:
-        reasons.append("capabilities:missing:" + ",".join(missing_caps))
+        refuse("capability-missing", "missing:" + ",".join(missing_caps))
+    pin_expected: str | None = None
+    pin_status = "unverifiable"
+    pin_error: str | None = None
     if self_sha is None:
-        reasons.append(f"instrument:sha256-unreadable:{self_sha_err}")
+        pin_error = f"instrument sha256 unreadable: {self_sha_err}"
+        refuse("sha-drift", pin_error)
+    else:
+        # THE PIN VERDICT, as EVIDENCE in the receipt.  The ENFORCEMENT is the
+        # unit's ExecStartPre — an EXTERNAL python3/hashlib verifier that runs
+        # BEFORE this script starts (a drifted script checking itself proves
+        # nothing).  This helper only lets the receipt SHOW the verdict, so the
+        # lane does not have to re-derive it: "cannot verify the pin" is NOT
+        # "the pin matched".
+        pin_expected, pin_status, pin_error = verify_pin(self_sha)
+        if pin_status == "drift":
+            refuse("sha-drift",
+                   f"installed bytes != pin: expected {pin_expected}, observed {self_sha}")
+        elif pin_status == "unverifiable":
+            refuse("pin-unverifiable", f"{PIN_PATH}: {pin_error}")
     if sampled and not identity["under_unit"]:  # type: ignore[index]
-        reasons.append(f"not-under-unit({identity['cgroup_unit'] or 'no-cgroup'})")
+        refuse("boundary-degraded",
+               f"not-under-unit({identity['cgroup_unit'] or 'no-cgroup'})")
     if not census["complete"]:
-        reasons.append("census:" + str(census["error"] or "incomplete"))
+        refuse("census-incomplete", str(census["error"] or "incomplete"))
+    elif census_age_s is not None and census_age_s > args.ttl:
+        # a STALE ownership census is an UNPROVEN one: the rows describe a
+        # world that may no longer hold (the TTL is the same one that bounds
+        # the receipt's own validity).
+        refuse("census-stale",
+               f"ownership census is {int(census_age_s)}s old (ttl {args.ttl}s)")
     if not candidates_in["complete"]:
-        reasons.append("candidates:" + str(candidates_in["error"] or "empty"))
+        refuse("candidates-incomplete", str(candidates_in["error"] or "empty"))
 
-    df_before = fs_snapshot(candidates + [HOME_FS_PROBE, args.state_dir])
+    # the df leg probes the CANDIDATE filesystems only — the receipt store is a
+    # tmpfs RuntimeDirectory and is NOT a reclaim target; including it would
+    # attribute the receipt's own bytes to the volume's free delta.
+    df_before = fs_snapshot(candidates + [HOME_FS_PROBE])
 
     def _empty_sample(label: str) -> dict[str, object]:
         return {"label": label, "t": utc_iso(), "rows": {}, "present": 0,
@@ -1206,7 +1465,7 @@ def main(argv: list[str]) -> int:
         # incomplete receipt on the way out — a timeout is fail-closed, never
         # silent.  Whatever sample(s) completed are kept as evidence.
         eprint(f"ensemble-proc-census: aborted mid-scan ({exc})")
-    df_after = fs_snapshot(candidates + [HOME_FS_PROBE, args.state_dir])
+    df_after = fs_snapshot(candidates + [HOME_FS_PROBE])
     t1_wall = time.time()
 
     # merge the two samples into one table (B wins for a pid seen twice)
@@ -1231,19 +1490,31 @@ def main(argv: list[str]) -> int:
     still_there = [p for p in vanished if os.path.exists(os.path.join(PROC_ROOT, str(p)))]
     beyond = len(vanished) > args.max_vanished
     if still_there:
-        reasons.append(f"proc:unreadable(pid-reused-mid-scan:{','.join(map(str, still_there[:16]))})")
+        refuse("proc-vanished",
+               "pid-reused-mid-scan:" + ",".join(map(str, still_there[:16])))
     if beyond:
-        reasons.append(f"proc:vanished-beyond-tolerance({len(vanished)}>{args.max_vanished})")
+        refuse("proc-vanished",
+               f"vanished-beyond-tolerance({len(vanished)}>{args.max_vanished})")
     for k, pids in unreadable.items():
         if pids:
-            reasons.append(f"proc:unreadable-{k}:{len(pids)}")
-    proc_complete = sampled and not any(r.startswith("proc:") for r in reasons)
+            refuse("proc-unreadable",
+                   f"{k}:{len(pids)} live pid(s) with an unreadable {k} link")
+    proc_refusals = {"proc-unreadable", "proc-vanished"}
+    proc_complete = sampled and not any(r["check"] in proc_refusals for r in reasons)
     complete = not reasons
     rows = len(merged)
     assertion = (f"complete(rows={rows})" if complete
-                 else f"incomplete(rows={rows},reason={reasons[0]})")
+                 else f"incomplete(rows={rows},reason={reasons[0]['check']})")
     holders = merge_holders(a["holders"], b["holders"])  # type: ignore[arg-type]
     df_delta = fs_delta(df_before, df_after)
+
+    # UNKNOWN IS NOT NONE (REV-9).  Occupancy is PROVEN only when the census is
+    # COMPLETE (every named check passed).  Any refusal at all ⇒ the holder
+    # list below is UNKNOWN, not empty — an absence wearing the shape of a clean
+    # reading is exactly the house disease this whole instrument exists to avoid.
+    occupancy_status = "proven" if complete else "unproven"
+    holders_known = bool(complete)
+    unproven_checks = sorted({r["check"] for r in reasons})
 
     receipt: dict[str, object] = {
         "assertion": assertion,
@@ -1251,15 +1522,27 @@ def main(argv: list[str]) -> int:
         "verdict_disclaimer": (
             "an INCOMPLETE read yields NO holder verdict — 'no holder found' from an "
             "incomplete read is not a finding, it is a blind spot wearing a verdict's "
-            "clothes (unprivileged census: 29 of 264 /proc dirs resolvable, ~205 environ "
-            "denied; Close Gate: 240 of 270 cwd links unreadable). An absent, unreadable, "
-            "stale, drifted or incomplete receipt means UNKNOWN-HELD for every non-keep "
-            "tree — refuse to retire."),
+            "clothes. The blind population is a LIVE VARIABLE (the receipt names the "
+            "per-run unreadable_cwd/exe/cmdline/fd and vanished counts); an absent, "
+            "unreadable, stale, drifted or incomplete receipt means UNKNOWN-HELD for "
+            "every non-keep tree — refuse to retire."),
+        "occupancy_status": occupancy_status,
+        "holders_known": holders_known,
+        "occupancy": {
+            "status": occupancy_status,
+            "holders_known": holders_known,
+            "basis": ("complete blocking-fidelity census over the sampled window"
+                      if occupancy_status == "proven"
+                      else "NOT PROVEN — the holder list is UNKNOWN, not empty"),
+            "unproven_checks": unproven_checks,
+        },
         "refuse_reasons": reasons,
+        "refuse_check_vocabulary": list(REFUSE_CHECKS),
         "schema": SCHEMA,
         "unit": UNIT_NAME,
         "census_source": source.name,
         "source_fidelity": source.fidelity,
+        "source_fidelity_vocabulary": list(FIDELITY_VALUES),
         "platform": sys.platform,
         "source_available": source_available,
         "source_error": source_error,
@@ -1271,6 +1554,28 @@ def main(argv: list[str]) -> int:
         "instrument": {"path": HOST_PATH, "version": INSTRUMENT_VERSION,
                        "sha256": self_sha, "pin": PIN_PATH,
                        "mode_required": "root:root 0755"},
+        "pin": {
+            "path": PIN_PATH, "algorithm": "sha256",
+            "expected_sha256": pin_expected, "observed_sha256": self_sha,
+            "status": pin_status, "error": pin_error,
+            "covers": "the WHOLE installed file, INCLUDING the platform seam "
+                      "(the seam-selection logic is part of what is pinned)",
+            "verifier": "python3 hashlib in the unit's ExecStartPre — an external "
+                        "hash CLI is a FALLBACK ONLY, never the verification path "
+                        "for a pinned artefact",
+            "invariant": "'cannot verify the pin' is NOT 'the pin matched'",
+        },
+        "threat_model": {
+            "sudo_posture": "the daemon user holds (ALL) NOPASSWD: ALL on this host "
+                            "(verified read-only, twice, 2026-12-08)",
+            "assumption": "the polkit narrowing, the capability bounding set and the "
+                          "pin check are DEFENSE-IN-DEPTH AGAINST A NON-SUDO-"
+                          "COMPROMISED daemon — NOT against a sudo-capable one, which "
+                          "bypasses the trigger, the pin check and the bounding set "
+                          "entirely",
+            "operator_decision_outside_this_package":
+                "narrowing the daemon user's sudo is a separate operator-level decision",
+        },
         "identity": identity,
         "census": {k: v for k, v in census.items() if k != "paths"},
         "candidates": {"path": candidates_in["path"], "sha256": candidates_in["sha256"],
@@ -1298,22 +1603,33 @@ def main(argv: list[str]) -> int:
         },
         "holders": holders,
         "df": {"before": df_before, "after": df_after, "delta": df_delta,
-               "note": ("VOLUME-LEVEL accounting only: free bytes before/after and the "
-                        "TRUE used/size ratio (df's Use% is NOT reported — it rounds UP "
-                        "and its denominator is used+avail). NEVER a per-path du sum: "
-                        "shared inodes double-count, so a per-path sum OVER-CREDITS the "
+               "note": ("VOLUME-LEVEL accounting only, from statvfs: f_blocks (total "
+                        "blocks), f_bfree (free blocks, INCLUDING the root reserve), "
+                        "f_bavail (free blocks AVAILABLE TO UNPRIVILEGED processes — "
+                        "the number the reclaim lane can actually spend) and f_frsize "
+                        "(block size). EXCLUSIVE blocks = f_blocks - f_bfree: the blocks "
+                        "this filesystem's CONTENTS consume, counted ONCE — the only "
+                        "honest volume-level figure. NEVER a per-path du sum: shared "
+                        "inodes double-count, so a per-path sum OVER-CREDITS the "
                         "reclaim (house precedent: 826 MB of the pnpm node_modules was "
                         "shared with the store — a 1.60 GB APPARENT figure freed only "
-                        "759 MB). Reclaim credit comes ONLY from free_delta_bytes on the "
-                        "volume; any apparent-size figure quoted anywhere is an UPPER "
-                        "BOUND inflated by shared inodes, never a promise.")},
+                        "759 MB ≈ 47%). df's Use% is NOT reported: it rounds UP and its "
+                        "denominator is used+avail, not size. Reclaim credit comes ONLY "
+                        "from free_delta_bytes / avail_delta_bytes on the volume; any "
+                        "apparent-size figure quoted anywhere is an UPPER BOUND "
+                        "inflated by shared inodes, never a promise.")},
         "processes": [merged[p] for p in sorted(merged)],
     }
     if ABORT["signal"] is not None:
-        reasons.append(f"aborted:signal:{ABORT['signal']}")
-        receipt["assertion"] = f"incomplete(rows={rows},reason=aborted:signal:{ABORT['signal']})"
+        refuse("scan-aborted", f"signal:{ABORT['signal']}")
+        receipt["assertion"] = f"incomplete(rows={rows},reason=scan-aborted)"
         receipt["complete"] = False
         receipt["refuse_reasons"] = reasons
+        receipt["occupancy_status"] = "unproven"
+        receipt["holders_known"] = False
+        receipt["occupancy"] = {"status": "unproven", "holders_known": False,
+                                "basis": "NOT PROVEN — the scan was aborted mid-flight",
+                                "unproven_checks": sorted({r["check"] for r in reasons})}
         complete = False
     if not args.no_write:
         written = write_receipt(receipt, args.state_dir, args.keep_days,
@@ -1322,10 +1638,15 @@ def main(argv: list[str]) -> int:
         if written["error"]:
             # the receipt could not be persisted — the evidence does not exist
             # for the lane, so this run is incomplete regardless of the census
-            reasons.append(str(written["error"]))
+            refuse("receipt-write-failed", str(written["error"]))
             receipt["refuse_reasons"] = reasons
-            receipt["assertion"] = f"incomplete(rows={rows},reason={written['error']})"
+            receipt["assertion"] = f"incomplete(rows={rows},reason=receipt-write-failed)"
             receipt["complete"] = False
+            receipt["occupancy_status"] = "unproven"
+            receipt["holders_known"] = False
+            receipt["occupancy"] = {"status": "unproven", "holders_known": False,
+                                    "basis": "NOT PROVEN — the receipt could not be persisted",
+                                    "unproven_checks": sorted({r["check"] for r in reasons})}
             complete = False
     print(json.dumps(receipt, indent=1))
     return EXIT_COMPLETE if complete else EXIT_INCOMPLETE
