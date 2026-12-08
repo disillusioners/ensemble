@@ -121,7 +121,7 @@ def test_red_proof_the_refusal_can_be_removed(tmp_path, monkeypatch):
     # the mutation: the unverified-root refusal removed
     source = GATE_PATH.read_text(encoding="utf-8")
     mutated = source.replace(
-        "    if ctx.root_unverified and not _checkout_is_adopting(ctx.root):",
+        "    if ctx.root_unverified and not _checkout_is_adopting(ctx.root) and not _repo_creating:",
         "    if False:  # MUTATION: the C3 refusal removed",
         1,
     )

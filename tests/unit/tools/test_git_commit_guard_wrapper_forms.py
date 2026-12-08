@@ -223,7 +223,7 @@ def _mutate_script_payloads(source: str) -> str:
 def _mutate_substitutions(source: str) -> str:
     """The pre-C1 behaviour: ``$( )`` / backtick payloads were never scanned."""
     return source.replace(
-        '        pending_payloads.extend(_substitution_payloads(str(command or "")))\n',
+        '        pending_payloads.extend(_substitution_payloads(_masked_for_subs))\n',
         "        pass\n",
         1,
     )

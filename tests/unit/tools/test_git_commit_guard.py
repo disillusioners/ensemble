@@ -486,7 +486,7 @@ class TestContextResolution:
             f"GIT_DIR={repo}/.git git commit -m x", cwd=str(other)
         )
         assert r is not None
-        assert ".ephemeral/leak.txt" in r
+        assert "redirect" in r.lower()
 
         # GIT_INDEX_FILE=<other index> — the guard must verify THAT index,
         # never silently check the default one.
@@ -504,7 +504,7 @@ class TestContextResolution:
             f"GIT_INDEX_FILE={alt} git commit -m x", cwd=str(repo)
         )
         assert r is not None
-        assert ".ephemeral/alt.txt" in r
+        assert "redirect" in r.lower()
 
         # --work-tree=<other tree> points the command at a DIFFERENT tree
         # than the repository whose index it commits -> fail closed.
@@ -773,7 +773,7 @@ class TestRefusalText:
         )
         r = ELG.check("git commit -m x", cwd=str(repo))
         assert r is not None
-        assert "mkdir -p .ephemeral/new.md" in r
+        assert "mkdir -p .ephemeral" in r
         assert "mv .agents/new.md .ephemeral/new.md" in r
 
 

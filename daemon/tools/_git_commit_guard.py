@@ -45,7 +45,7 @@ SHELL_INTERPRETERS = frozenset({
 #: Transparent wrappers peeled before the command word is read.
 COMMAND_WRAPPERS = frozenset({
     "sudo", "doas", "command", "nohup", "time", "nice", "ionice", "stdbuf",
-    "timeout",
+    "timeout", "busybox",
 })
 
 #: Verbs that PRODUCE or PUBLISH a commit (the commit-intent family).
@@ -93,6 +93,7 @@ _WRAPPER_OPTION_SPECS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"-s", "--signal", "-k", "--kill-after"}),
         frozenset({"--foreground", "--preserve-status", "--verbose"}),
     ),
+    "busybox": (frozenset(), frozenset()),
     "nice": (frozenset({"-n", "--adjustment"}), frozenset()),
     "ionice": (frozenset({"-c", "-n", "-p"}), frozenset()),
     "stdbuf": (frozenset({"-i", "-o", "-e"}), frozenset()),
@@ -105,8 +106,8 @@ _WRAPPER_OPTION_SPECS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     ),
     "doas": (frozenset({"-u", "-C"}), frozenset({"-n", "-L"})),
     "nohup": (frozenset(), frozenset()),
-    "command": (frozenset(), frozenset()),
-    "time": (frozenset(), frozenset()),
+    "command": (frozenset(), frozenset({"-p"})),
+    "time": (frozenset(), frozenset({"-p"})),
 }
 
 #: Read-only verbs — the inert allowlist.  A command built ONLY from
@@ -128,7 +129,7 @@ _VALUE_FLAGS = frozenset({
     "--set-upstream", "--repo", "--receive-pack", "--push-option", "-o",
     "--into-name", "--pathspec-from-file", "--exclude", "--include",
     "--directory", "--whitespace", "--index-version", "--chmod",
-    "--index-info", "--gpg-sign-key", "--strategy-option",
+    "--index-info", "--gpg-sign-key", "--strategy-option", "--prefix",
 })
 
 _ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -414,14 +415,23 @@ def _script_payloads(words: list[str], cmd: str) -> list[str]:
 def _substitution_payloads(text: str) -> list[str]:
     """The EXECUTED payloads of ``$( )`` and backtick substitutions.
 
-    A substitution RUNS its content — ``echo `git commit -m x``` carries a
-    commit intent the lexical view could not see (C1).
+    A substitution RUNS its content — but only when it is NOT inside a
+    single-quoted string (single quotes make the body DATA).  Heredoc
+    bodies are already blanked by the caller.
     """
     out: list[str] = []
     i = 0
     n = len(text)
+    in_single = False
     while i < n:
         ch = text[i]
+        if ch == "'" and not in_single:
+            # skip the whole single-quoted string (it is data)
+            j = text.find("'", i + 1)
+            if j < 0:
+                break
+            i = j + 1
+            continue
         if ch == "`":
             j = text.find("`", i + 1)
             if j < 0:
@@ -515,6 +525,15 @@ def _peel_wrappers(words: list[str]) -> list[str]:
                         i += 2
                         continue
                     if w in flag_opts:
+                        i += 1
+                        continue
+                    attached = False
+                    for opt in value_opts:
+                        if (len(opt) == 2 and opt.startswith("-") and not opt.startswith("--")
+                                and w.startswith(opt) and len(w) > len(opt)):
+                            attached = True
+                            break
+                    if attached:
                         i += 1
                         continue
                     if w.startswith("-") and "=" in w:
@@ -684,6 +703,35 @@ def _analyze_subcommand(subcommand: str, args: list[str]) -> GitCall:
                     paths.append(word.split("=", 1)[1])
                 i += 1
                 continue
+            if subcommand == "read-tree" and (word == "--prefix" or word.startswith("--prefix=")):
+                val = word.split("=", 1)[1] if "=" in word else (args[i + 1] if i + 1 < n else None)
+                if val is not None:
+                    paths.append(val)
+                i += 2 if "=" not in word else 1
+                continue
+            if subcommand == "update-index" and (word == "--cacheinfo" or word.startswith("--cacheinfo=")):
+                if "=" in word:
+                    val = word.split("=", 1)[1]
+                    parts = val.split(",")
+                    if len(parts) >= 3:
+                        paths.append(parts[-1])
+                    i += 1
+                else:
+                    # space form: mode sha path  OR  mode,sha,path
+                    if i + 1 < n:
+                        nxt = args[i + 1]
+                        if "," in nxt:
+                            parts = nxt.split(",")
+                            if len(parts) >= 3:
+                                paths.append(parts[-1])
+                            i += 2
+                        else:
+                            # mode sha path (three operands)
+                            if i + 4 <= n:
+                                paths.append(args[i + 3])  # the path is 3rd
+                            i += 4
+                            continue
+                continue
             if word in _VALUE_FLAGS and i + 1 < n:
                 i += 2
                 continue
@@ -698,7 +746,8 @@ def _analyze_subcommand(subcommand: str, args: list[str]) -> GitCall:
             # `git update-index --add <path>` stages the path (F2)
             paths.append(word)
         elif subcommand == "read-tree":
-            # `git read-tree --prefix=<dir>` writes the tree under <dir>
+            # `git read-tree --prefix <dir>` / `--prefix=<dir>` writes the
+            # tree under <dir> (A17 space form).
             pass
         elif operand is None and subcommand in MERGE_RANGE_VERBS:
             operand = word
@@ -834,6 +883,30 @@ def detect_intent(
 
     for segment in segments:
         seg_env, words = _split_assignments(list(segment))
+        # X1: an in-string GIT_* redirect (``GIT_INDEX_FILE=altidx git …``)
+        # is a repository redirect exactly like the tool-call env overlay —
+        # refuse it, never follow it.  (Hole 13 covers the overlay only.)
+        if any(k in seg_env for k in (
+            "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+        )):
+            env_redirect = True
+        # env -S / --split-string carries an EXECUTED command string —
+        # collect it so it is re-lexed (A9).  Also handle the ``=`` form.
+        i = 0
+        while i < len(words):
+            w = words[i]
+            val = None
+            if w in ("-S", "--split-string") and i + 1 < len(words):
+                val = words[i + 1]
+                i += 2
+            elif w.startswith("--split-string="):
+                val = w.split("=", 1)[1]
+                i += 1
+            else:
+                i += 1
+            if val is not None:
+                pending_payloads.append(val)
         words = _peel_wrappers(words)
         if not words:
             continue
@@ -897,7 +970,8 @@ def detect_intent(
     if isinstance(command, (list, tuple)):
         pass
     else:
-        pending_payloads.extend(_substitution_payloads(str(command or "")))
+        _masked_for_subs = _mask_heredoc_bodies(str(command or ""), bodies) if isinstance(command, str) else str(command or "")
+        pending_payloads.extend(_substitution_payloads(_masked_for_subs))
 
     for payload in pending_payloads:
         if not payload:

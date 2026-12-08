@@ -331,7 +331,7 @@ def _resolve_pathspec(path: str, base: str | None, root: str | None) -> str:
     return _path_relative_to_root(text, root)
 
 
-def _read_pathspec_file(path: str) -> list[str]:
+def _read_pathspec_file(path: str, base: str | None = None, root: str | None = None) -> list[str] | None:
     """The pathspecs in a ``--pathspec-from-file`` file (one per line).
 
     ``git add --pathspec-from-file=<f>`` stages whatever the FILE names —
@@ -340,27 +340,43 @@ def _read_pathspec_file(path: str) -> list[str]:
     PURE — no I/O in the detector); an unreadable file yields NO paths and
     the leg fails closed by the manifest row.
     """
+    candidate = path
+    if not os.path.isabs(candidate):
+        for anchor in (base, root):
+            if anchor:
+                cand = os.path.join(str(anchor), candidate)
+                if os.path.exists(cand):
+                    candidate = cand
+                    break
     out: list[str] = []
     try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
+        with open(candidate, encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 stripped = line.strip()
                 if stripped and not stripped.startswith("#"):
                     out.append(stripped)
     except OSError:
-        return []
+        return None
     return out
 
 
-def _patch_paths(path: str) -> list[str]:
+def _patch_paths(path: str, base: str | None = None, root: str | None = None) -> list[str] | None:
     """The paths a patch file touches (``+++ b/<path>`` lines).
 
     ``git apply --index <patch>`` stages the patch's paths — the pathspec is
     in the FILE, not in the command line (tester F2).
     """
+    candidate = path
+    if not os.path.isabs(candidate):
+        for anchor in (base, root):
+            if anchor:
+                cand = os.path.join(str(anchor), candidate)
+                if os.path.exists(cand):
+                    candidate = cand
+                    break
     out: list[str] = []
     try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
+        with open(candidate, encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 if line.startswith("+++ "):
                     target = line[4:].strip().split("\t")[0]
@@ -369,33 +385,49 @@ def _patch_paths(path: str) -> list[str]:
                     if target and target != "/dev/null":
                         out.append(target)
     except OSError:
-        return []
+        return None
     return out
 
 
-def _staging_paths(call, root: str | None) -> list[str]:
-    """The paths a call REALLY stages (the command line + the files it names)."""
+def _staging_paths(call, root: str | None) -> tuple[list[str], bool]:
+    """The paths a call REALLY stages.  Returns ``(paths, unreadable)``."""
     paths = list(call.paths)
     args = list(call.args)
+    base = call.cwd or root
+    unreadable = False
     for i, arg in enumerate(args):
         if arg.startswith("--pathspec-from-file="):
-            paths.extend(_read_pathspec_file(arg.split("=", 1)[1]))
+            res = _read_pathspec_file(arg.split("=", 1)[1], base=base, root=root)
+            if res is None:
+                unreadable = True
+            else:
+                paths.extend(res)
         elif arg == "--pathspec-from-file" and i + 1 < len(args):
-            paths.extend(_read_pathspec_file(args[i + 1]))
+            res = _read_pathspec_file(args[i + 1], base=base, root=root)
+            if res is None:
+                unreadable = True
+            else:
+                paths.extend(res)
     if call.subcommand == "apply" and (call.flags & {"--index", "--cached"}):
         for arg in args:
             if arg.startswith("-"):
                 continue
-            paths.extend(_patch_paths(arg))
+            res = _patch_paths(arg, base=base, root=root)
+            if res is None:
+                unreadable = True
+            else:
+                paths.extend(res)
     if call.subcommand == "am":
-        # `git am <mbox>` — the mbox's `+++ b/<path>` lines ARE the commit's
-        # delta (I5); the mbox is the first non-flag operand.
         for arg in args:
             if arg.startswith("-"):
                 continue
-            paths.extend(_patch_paths(arg))
+            res = _patch_paths(arg, base=base, root=root)
+            if res is None:
+                unreadable = True
+            else:
+                paths.extend(res)
             break
-    return paths
+    return paths, unreadable
 
 
 def _path_relative_to_root(path: str, root: str | None) -> str:
@@ -686,7 +718,15 @@ def _collect_delta(ctx: RepoContext, intent) -> tuple[list[tuple[str, str]], str
         return pairs, f"untracked leg failed ({res.error or res.stderr.strip()[:200]})"
     for record in (res.stdout or "").split("\0"):
         if record.strip():
-            pairs.append(("A", _unquote_git_path(record)))
+            rel = _unquote_git_path(record)
+            # A6: the untracked leg over-reaches for `.agents/` (an
+            # untracked stray under .agents/ is NOT in the commit and its
+            # `git rm --cached` fix line is unactionable).  Drop untracked
+            # `.agents/` paths from this leg; keep untracked `.ephemeral/`
+            # (the hard rule must still see them).
+            if rel.split("/", 1)[0] == ".agents":
+                continue
+            pairs.append(("A", rel))
 
     # Leg 3 — the WORKTREE delta of a PATHSPEC commit (`git commit -- <p>`
     # / `-o <p>`): the commit's delta is ITS pathspec, so the hard rule
@@ -773,11 +813,13 @@ def _fix_for(path: str, mirror: str, *, index_entry: bool = False) -> str:
             f"unstage it from the index only (git rm --cached -- {path}); "
             "the file stays in the .ephemeral/ mirror"
         )
+    mirror_dir = mirror.rsplit("/", 1)[0] if "/" in mirror else "."
     if index_entry:
         return (
-            f"git rm --cached -- {path} && mkdir -p {mirror} && mv {path} {mirror}"
+            f"git rm --cached -- {path} && mkdir -p {mirror_dir} && "
+            f"mv {path} {mirror}"
         )
-    return f"mkdir -p {mirror} && mv {path} {mirror}"
+    return f"mkdir -p {mirror_dir} && mv {path} {mirror}"
 
 
 def refusal_text(
@@ -917,7 +959,12 @@ def check(
     # ``.agents/`` anchor, or no ``/.ephemeral/`` ignore line) is FULLY
     # INERT: no check, no refusal, no fix line.  The guard can never fire
     # an unactionable refusal in a checkout that never adopted the split.
-    if ctx.root_unverified and not _checkout_is_adopting(ctx.root):
+    # A4: repo-creating / read-only inspection verbs are exempt from the
+    # root-unverified refusal (they run fine outside a repo).
+    _repo_creating = all(
+        c.subcommand in ("init", "clone", "rev-parse") for c in intent.calls
+    ) and bool(intent.calls)
+    if ctx.root_unverified and not _checkout_is_adopting(ctx.root) and not _repo_creating:
         # C3: the ROOT could not be verified (the probe failed) and the cwd
         # is not ITSELF an adopting root — the guard cannot know whether the
         # command runs in a protected checkout, so it FAILS CLOSED.
@@ -938,10 +985,41 @@ def check(
     if intent.env_redirect:
         return refusal_text(
             "the tool-call env overlay redirects the repository "
-            "(GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE are refused)",
+            "(GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / "
+            "GIT_OBJECT_DIRECTORY are refused, in the overlay or an "
+            "in-string assignment)",
             cls="unknown",
             adoption=adoption,
         )
+
+    # A1: remediation / un-stage verbs are ALLOWED — they remove index
+    # entries and cannot leak.  When EVERY call in the command is a
+    # remediation verb, skip all classification (pathspec + delta).
+    _remediation = bool(intent.calls)
+    for _call in intent.calls:
+        _sub = _call.subcommand
+        _is_remed = False
+        if _sub == "rm" and ("--cached" in _call.flags or "--cached" in _call.args):
+            _is_remed = True
+        elif _sub == "reset":
+            _is_remed = True
+        elif _sub == "restore" and ("--staged" in _call.flags or "--staged" in _call.args):
+            _is_remed = True
+        elif _sub == "checkout" and "--" in _call.args:
+            _is_remed = True
+        elif _sub == "update-index" and (
+            "--force-remove" in _call.flags or "--force-remove" in _call.args
+        ):
+            _is_remed = True
+        if not _is_remed:
+            _remediation = False
+            break
+    if _remediation:
+        logger.info(
+            "ephemeral commit-intent guard: allowing remediation/unstage "
+            "(repo=%s)", ctx.root,
+        )
+        return None
 
     try:
         resolution = resolve_manifest(ctx.root)
@@ -960,8 +1038,17 @@ def check(
     root_ephemeral: list[str] = []
     root_agents: list[str] = []
     force_added_ephemeral = False
+    _unreadable_operand = False
     for call in intent.calls:
-        for path in _staging_paths(call, ctx.root):
+        _sp, _unr = _staging_paths(call, ctx.root)
+        if _unr:
+            _unreadable_operand = True
+        for path in _sp:
+            # A5: exclude/negation magic (``:(exclude)…`` or ``:!…``) is
+            # an EXCLUSION, never a path — skip classification.
+            _t = str(path or "").lstrip()
+            if _t.startswith(":!") or (":(" in _t[:4] and "exclude" in _t.lower().split(")", 1)[0]):
+                continue
             rel = _resolve_pathspec(path, call.cwd, ctx.root)
             first = rel.split("/", 1)[0] if rel else ""
             if first == ".ephemeral":
@@ -973,6 +1060,19 @@ def check(
     ephemeral_paths = list(intent.ephemeral_paths) + [
         p for p in root_ephemeral if p not in intent.ephemeral_paths
     ]
+
+    # A8: an unreadable/mis-resolved operand fails closed.
+    if _unreadable_operand:
+        logger.warning(
+            "ephemeral commit-intent guard: unreadable pathspec/patch/mbox "
+            "operand (repo=%s) — failing closed", ctx.root,
+        )
+        return _refuse(
+            "cannot read the pathspec/patch/mbox operand",
+            resolution=resolution,
+            cls="unknown",
+            adoption=adoption,
+        )
 
     # ── F1: the `.agents/` CLASSIFICATION gate ─────────────────────────────
     # EVERY staged/pathspec `.agents/` path is classified against the ACTIVE
@@ -1021,6 +1121,56 @@ def check(
                 cls=class_id,
                 adoption=adoption,
             )
+
+    # A2: a patch fed via stdin (``git am`` / ``git apply --index`` with no
+    # inspectable operand, or ``-``) cannot be inspected — REFUSE rather
+    # than let an uninspectable body land in HEAD.
+    for call in intent.calls:
+        if call.subcommand == "am":
+            operand = None
+            for arg in call.args:
+                if arg.startswith("-"):
+                    continue
+                operand = arg
+                break
+            if operand is None or operand == "-":
+                return _refuse(
+                    "stdin patch body is not inspectable — write the patch to "
+                    "a file outside .ephemeral/ first",
+                    resolution=resolution,
+                    cls="unknown",
+                    adoption=adoption,
+                )
+        if call.subcommand == "apply" and (call.flags & {"--index", "--cached"}):
+            operands = [a for a in call.args if not a.startswith("-") and a != "-"]
+            # ``-`` means stdin; a lone/missing operand means stdin too.
+            if not operands or any(a == "-" for a in call.args if not a.startswith("-")):
+                # only refuse when there is NO inspectable file operand
+                file_operands = [a for a in call.args if not a.startswith("-") and a != "-"]
+                if not file_operands:
+                    return _refuse(
+                        "stdin patch body is not inspectable — write the patch "
+                        "to a file outside .ephemeral/ first",
+                        resolution=resolution,
+                        cls="unknown",
+                        adoption=adoption,
+                    )
+
+    # N2: `git stash -a` / `--all` writes .ephemeral/ content into the
+    # stash commit (refs/stash^3 carries the blob). Refuse in an adopting
+    # checkout; the fix is a plain `git stash` (which does not leak).
+    for call in intent.calls:
+        if call.subcommand == "stash":
+            stash_all = bool(call.flags & {"-a", "--all"}) or "-a" in call.args or "--all" in call.args
+            if stash_all:
+                return _refuse(
+                    "git stash -a / --all would carry .ephemeral/ content into "
+                    "the stash commit",
+                    resolution=resolution,
+                    cls="ephemeral",
+                    adoption=adoption,
+                    fix="git stash",
+                )
 
     # (1) Force-adding an .ephemeral literal — the leak vector itself.
     if (intent.force_add_ephemeral or force_added_ephemeral) and ephemeral_paths:
@@ -1090,6 +1240,29 @@ def check(
 
     # (7) The delta check — the index / untracked / worktree / range legs.
     pairs, error = _collect_delta(ctx, intent)
+    # A1(iii): a pathspec commit (`git commit -- <paths>`) only commits the
+    # INTERSECTION of the staged set and the pathspecs — filter the delta
+    # accordingly, so an unrelated stray does not block it.
+    if any(c.commit_only for c in intent.calls):
+        pathspecs = []
+        for c in intent.calls:
+            if c.commit_only:
+                pathspecs.extend(c.paths)
+        if pathspecs:
+            filtered = []
+            for status, pth in pairs:
+                rel = _path_relative_to_root(pth, ctx.root)
+                keep = False
+                for ps in pathspecs:
+                    ps_rel = _path_relative_to_root(ps, ctx.root) if (ps and not os.path.isabs(ps)) else ps.lstrip("./")
+                    # normalise
+                    ps_rel = ps_rel.strip("./") if ps_rel.startswith("./") else ps_rel
+                    if rel == ps_rel or rel.startswith(ps_rel.rstrip("/") + "/") or ps_rel in ("", ".", "./"):
+                        keep = True
+                        break
+                if keep:
+                    filtered.append((status, pth))
+            pairs = filtered
     if error is not None:
         return _refuse(
             f"cannot verify index — {error}",
@@ -1152,6 +1325,29 @@ def check(
                     cls="unknown",
                     adoption=adoption,
                 )
+
+    # X1 narrow sanity check: a delta that deletes EVERY tracked .agents/
+    # path would empty the committed tree — refuse (a mass-deletion is
+    # never an honest commit in this lane).
+    deleted_agents = [
+        pp for (ss, pp) in pairs
+        if ss.startswith("D")
+        and _path_relative_to_root(pp, ctx.root).split("/", 1)[0] == ".agents"
+    ]
+    if deleted_agents:
+        tracked = _run_git(["ls-files", "--", ".agents"], cwd=ctx.root)
+        tracked_count = len(
+            [ln for ln in (tracked.stdout or "").splitlines() if ln.strip()]
+        )
+        if tracked_count > 0 and len(deleted_agents) >= tracked_count:
+            return _refuse(
+                "the entire .agents tree would be deleted",
+                resolution=resolution,
+                path=deleted_agents[0],
+                cls="unknown",
+                adoption=adoption,
+                fix="restore the index (git reset --hard HEAD) before committing",
+            )
 
     logger.info(
         "ephemeral commit-intent guard: allowing %s (repo=%s, manifest=%s)",
