@@ -37,6 +37,11 @@
 set -u
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The WORKING TREE the anti-drift census observes (§1b-bis and the
+# scripts/upgrade/ anti-drift block below). Overridable so this suite can be
+# pointed at another checkout/working tree; it defaults to the repo root
+# derived from this script's own location.
+CENSUS_ROOT="${EXECUTOR_FAMILY_PAYLOAD_ROOT:-$REPO_ROOT}"
 FAMILY="$REPO_ROOT/scripts/upgrade/executor_family.sh"
 
 PASS=0
@@ -226,19 +231,24 @@ assert_eq "the stamp-coverage gate's covered set REACHES the maintenance/ member
 # removed). The assertion right below pins that emptiness.
 MAINTENANCE_NON_SHIPPED=""
 _maint_files=""
-if [ -d "$REPO_ROOT/scripts/maintenance" ]; then
-    _maint_files="$(cd "$REPO_ROOT/scripts/maintenance" && find . -type f -not -path '*/__pycache__/*' 2>/dev/null | sed 's|^\./||' | sort)"
-fi
 _maint_unlisted=""
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    rel="scripts/maintenance/$f"
-    printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" && continue
-    printf '%s\n' "$MAINTENANCE_NON_SHIPPED" | grep -qx "$rel" && continue
-    _maint_unlisted="$_maint_unlisted $rel"
-done <<EOF
+if [ ! -d "$CENSUS_ROOT/scripts/maintenance" ]; then
+    # NON-VACUOUS: an ABSENT census directory must FAIL — a census over a
+    # directory that does not exist proves nothing and must never pass.
+    _fail "the scripts/maintenance/ census directory exists (non-vacuous)" \
+        "present" "absent: $CENSUS_ROOT/scripts/maintenance"
+else
+    _maint_files="$(cd "$CENSUS_ROOT/scripts/maintenance" && find . -type f -not -path '*/__pycache__/*' 2>/dev/null | sed 's|^\./||' | sort)"
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        rel="scripts/maintenance/$f"
+        printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" && continue
+        printf '%s\n' "$MAINTENANCE_NON_SHIPPED" | grep -qx "$rel" && continue
+        _maint_unlisted="$_maint_unlisted $rel"
+    done <<EOF
 $_maint_files
 EOF
+fi
 assert_eq "no scripts/maintenance/ file is missing from the family list" "" "$_maint_unlisted"
 
 # the STRICTNESS is PINNED: the maintenance/ allow-list carries NO entry
@@ -400,12 +410,12 @@ _unlisted=""
 while IFS= read -r f; do
     [ -n "$f" ] || continue
     rel="scripts/upgrade/$f"
-    [ -f "$REPO_ROOT/$rel" ] || continue
+    [ -f "$CENSUS_ROOT/$rel" ] || continue
     printf '%s\n' "$FAMILY_PATHS" | grep -Fqx "$rel" && continue
     printf '%s\n' "$NON_SHIPPED_SIBLINGS" | grep -Fqx "$rel" && continue
     _unlisted="$_unlisted $rel"
 done <<EOF
-$(ls "$REPO_ROOT/scripts/upgrade" | sort)
+$(ls "$CENSUS_ROOT/scripts/upgrade" | sort)
 EOF
 assert_eq "no scripts/upgrade/ file is missing from the family list" "" "$_unlisted"
 
@@ -414,7 +424,7 @@ assert_eq "no scripts/upgrade/ file is missing from the family list" "" "$_unlis
 _missing_nonshipped=""
 while IFS= read -r rel; do
     [ -n "$rel" ] || continue
-    [ -f "$REPO_ROOT/$rel" ] || _missing_nonshipped="$_missing_nonshipped $rel"
+    [ -f "$CENSUS_ROOT/$rel" ] || _missing_nonshipped="$_missing_nonshipped $rel"
 done <<EOF
 $NON_SHIPPED_SIBLINGS
 EOF
@@ -464,16 +474,52 @@ for _excl in $NON_SHIPPED_SIBLINGS; do
     _inv_re="${_inv_re}|(^|[[:space:];&|(])exec[[:space:]]+[^[:space:]]*/?${_bre}"
     for _shipped in $FAMILY_PATHS; do
         [ -n "$_shipped" ] || continue
-        [ -f "$REPO_ROOT/$_shipped" ] || continue
+        [ -f "$CENSUS_ROOT/$_shipped" ] || continue
         while IFS= read -r _hit; do
             [ -n "$_hit" ] || continue
             _invocations="$_invocations ${_base}@${_shipped}:${_hit%%:*}"
         done <<EOFHITS
-$(grep -En -- "$_inv_re" "$REPO_ROOT/$_shipped" 2>/dev/null || true)
+$(grep -En -- "$_inv_re" "$CENSUS_ROOT/$_shipped" 2>/dev/null || true)
 EOFHITS
     done
 done
 assert_eq "no shipped script invokes a NON_SHIPPED sibling" "" "$_invocations"
+
+# ─── 1b-ter. the BUILD-TIME working-tree census gate ───────────────────────
+# executor_family_verify_working_tree_census is what stage.sh runs BEFORE it
+# assembles the payload: a red census REFUSES TO STAGE, so an omission fails
+# the BUILD — not weeks later as a mechanism that does not run. Exercised
+# here against mktemp fixtures (never the live tree), plus a GREEN leg on the
+# real tree.
+section "working-tree census gate (build-time anti-drift)"
+
+# (d) GREEN on the real tree: every existing scripts/ file is declared.
+CENSUS_REAL_OUT="$(executor_family_verify_working_tree_census "$CENSUS_ROOT" 2>&1)"
+CENSUS_REAL_RC=$?
+assert_eq "the working-tree census gate is GREEN on the real tree" "0" "$CENSUS_REAL_RC"
+assert_eq "the green gate prints no offending path" "" "$CENSUS_REAL_OUT"
+
+# (b) RED on a fixture tree carrying ONE undeclared file under
+#     scripts/maintenance/ — the exact shape this gate exists to catch.
+GATE_RED="$FIXTURE/gate-red"
+mkdir -p "$GATE_RED/scripts/maintenance" "$GATE_RED/scripts/upgrade"
+printf '#!/usr/bin/env bash\n# an undeclared maintenance file\n' \
+    > "$GATE_RED/scripts/maintenance/undeclared_orphan.sh"
+GATE_RED_OUT="$(executor_family_verify_working_tree_census "$GATE_RED" 2>&1)"
+GATE_RED_RC=$?
+assert_eq "the gate REFUSES an undeclared scripts/maintenance/ file (rc != 0)" "1" "$GATE_RED_RC"
+assert_contains "the refusal NAMES the undeclared maintenance path" \
+    "scripts/maintenance/undeclared_orphan.sh" "$GATE_RED_OUT"
+
+# (c) NON-VACUOUS: a fixture tree with NO scripts/maintenance/ must also
+#     REFUSE — a census over an absent directory proves nothing.
+GATE_NOMAINT="$FIXTURE/gate-nomaint"
+mkdir -p "$GATE_NOMAINT/scripts/upgrade"
+GATE_NOMAINT_OUT="$(executor_family_verify_working_tree_census "$GATE_NOMAINT" 2>&1)"
+GATE_NOMAINT_RC=$?
+assert_eq "the gate REFUSES an ABSENT scripts/maintenance/ (non-vacuous)" "1" "$GATE_NOMAINT_RC"
+assert_contains "the non-vacuous refusal names the absent maintenance dir" \
+    "scripts/maintenance" "$GATE_NOMAINT_OUT"
 
 # ─── 2. the hermetic PAYLOAD fixture (the real shipping logic) ──────────────
 section "payload fixture (executor_family_install — the stage.sh path)"
@@ -752,6 +798,18 @@ section "stage.sh wiring"
 STAGE_SRC="$(cat "$REPO_ROOT/scripts/upgrade/stage.sh")"
 assert_contains "stage.sh sources the family library" ". \"\$SCRIPT_DIR/executor_family.sh\"" "$STAGE_SRC"
 assert_contains "stage.sh installs the family into the payload root" 'executor_family_install "$REPO_ROOT" "$STAGE_TMP"' "$STAGE_SRC"
+# THE BUILD-TIME GATE: stage.sh runs the working-tree census on the tree it is
+# staging BEFORE it assembles the payload; a red census refuses to stage.
+assert_contains "stage.sh runs the working-tree census gate on the staged tree" \
+    'executor_family_verify_working_tree_census "$REPO_ROOT"' "$STAGE_SRC"
+_gate_ln="$(printf '%s\n' "$STAGE_SRC" | grep -n 'executor_family_verify_working_tree_census' | head -1 | cut -d: -f1)"
+_install_ln="$(printf '%s\n' "$STAGE_SRC" | grep -n 'executor_family_install "\$REPO_ROOT" "\$STAGE_TMP"' | head -1 | cut -d: -f1)"
+if [ -n "$_gate_ln" ] && [ -n "$_install_ln" ] && [ "$_gate_ln" -lt "$_install_ln" ]; then
+    _pass
+else
+    _fail "stage.sh calls the census gate BEFORE executor_family_install" \
+        "gate line < install line" "gate=${_gate_ln:-absent} install=${_install_ln:-absent}"
+fi
 # the SECOND transport is GONE: a directory-shaped copy would ship files
 # nobody declared or stamped (fail-open). The list is the only transport.
 assert_not_contains "stage.sh does NOT use the removed directory-copy transport" \
