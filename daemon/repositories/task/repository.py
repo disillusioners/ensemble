@@ -53,6 +53,11 @@ from ..job_queue.models import (
     JobItem,
     active_admission_states_sql,
 )
+from ..job_queue._idle_predicate_sql import (
+    task_idle_witness_body,
+    task_idle_witness_binds,
+    task_idle_witness_exists,
+)
 from .models import SuspensionReason, Task, TaskStatus, TaskType
 from ..message_queue.models import MessageQueue
 from ..job_queue.watcher_models import JobWatcher
@@ -3920,6 +3925,49 @@ class TaskRepository:
             #     ``i2.project_id = NULL`` is UNKNOWN in SQL, so
             #     EXISTS returns FALSE and the candidate is allowed —
             #     the original "no project context → allow" fallback.
+            #
+            # The two idle-gate witness bodies are rendered from the
+            # SHARED definition (``_idle_predicate_sql
+            # .task_idle_witness_body``) — the same one the standalone
+            # admission probes (``has_active_non_deferred_work`` /
+            # ``has_active_non_background_work``) and the recency-bounded
+            # witness bodies consume. Rendering (rather than calling a
+            # probe method) is deliberate: the claim stays ONE atomic
+            # statement, so there is no TOCTOU window between "probe the
+            # blocker set" and "claim the candidate". The fragments are
+            # plain SQL text with NAMED binds only — no value is ever
+            # interpolated into the statement.
+            defer_witness_sql = task_idle_witness_body(
+                task_alias="t2",
+                instance_alias="i2",
+                flag_column="is_deferred",
+                flag_bind=":is_deferred_false",
+                # Project scope — UNCHANGED from the pre-shared inline
+                # copy: the witness must share the CANDIDATE's project,
+                # resolved through the candidate's instance. NULL
+                # fallback preserved (a candidate whose instance has no
+                # ``instances`` row resolves to project_id = NULL ->
+                # ``i2.project_id = NULL`` is UNKNOWN -> EXISTS is FALSE
+                # -> the candidate is allowed).
+                scope_sql=(
+                    " AND i2.project_id = ("
+                    " SELECT i_cand.project_id"
+                    " FROM instances i_cand"
+                    " WHERE i_cand.instance_id = task.instance_id"
+                    " )"
+                ),
+            )
+            background_witness_sql = task_idle_witness_body(
+                task_alias="t3",
+                instance_alias="i3",
+                flag_column="is_background",
+                flag_bind=":is_background_false",
+                # Deliberately NO project_id scoping — the background
+                # gate is system-wide by design. A background candidate
+                # only claims when every project is idle on its
+                # non-background lanes.
+                scope_sql="",
+            )
             stmt = text(f"""
                 UPDATE task
                 SET status = :status_running,
@@ -3938,19 +3986,36 @@ class TaskRepository:
                     -- per-instance guard, and cross-system guard so a
                     -- paused deferred task can never starve a younger
                     -- non-deferred task.
+                    --
+                    -- The witness predicate below is rendered from the
+                    -- SHARED definition
+                    -- (``daemon.repositories.job_queue._idle_predicate_sql
+                    -- .task_idle_witness_body``) — the SAME one the
+                    -- standalone probe
+                    -- (:meth:`has_active_non_deferred_work`) and the
+                    -- recency-bounded witness bodies consume. The
+                    -- inline copy that used to live here was STRICTER
+                    -- than the probe (it lacked the FIX 2A "pending +
+                    -- still-queued JobItem" exclusion and the Phase-2
+                    -- "already-terminal JobItem" exclusion), so the
+                    -- claim path and the admission probe COULD disagree
+                    -- even though the comment claimed they could not.
+                    -- LATENT class, not a measured live backlog — the
+                    -- fix removes the class, it does not drain a pile.
+                    --
+                    -- The project scope is UNCHANGED: the witness must
+                    -- share the CANDIDATE's project (resolved through
+                    -- the candidate's instance). The NULL-fallback
+                    -- semantics are preserved — a deferred candidate
+                    -- whose instance has no ``instances`` row resolves
+                    -- to project_id = NULL, ``i2.project_id = NULL`` is
+                    -- UNKNOWN in SQL, so EXISTS returns FALSE and the
+                    -- candidate is allowed (the original "no project
+                    -- context -> allow" fallback).
                     AND NOT (
                         task.is_deferred = :is_deferred_true
                         AND EXISTS (
-                            SELECT 1 FROM task t2
-                            JOIN instances i2
-                                ON t2.instance_id = i2.instance_id
-                            WHERE t2.status IN (:status_pending, :status_running, :status_paused)
-                              AND t2.is_deferred = :is_deferred_false
-                              AND i2.project_id = (
-                                  SELECT i_cand.project_id
-                                  FROM instances i_cand
-                                  WHERE i_cand.instance_id = task.instance_id
-                              )
+                            SELECT 1{defer_witness_sql}
                         )
                     )
                     -- Background queue idle gate (Phase 3 background
@@ -3961,8 +4026,10 @@ class TaskRepository:
                     -- the documented asymmetry from the defer gate:
                     -- background work waits for ALL projects to be idle
                     -- on their non-background lanes, not just the
-                    -- candidate's project. Mirrors
-                    -- :meth:`has_active_non_background_work` so the
+                    -- candidate's project. Rendered from the SAME shared
+                    -- definition as the defer gate above and as the
+                    -- standalone probe
+                    -- (:meth:`has_active_non_background_work`), so the
                     -- claim path and the admission probe cannot
                     -- disagree.
                     --
@@ -3970,29 +4037,20 @@ class TaskRepository:
                     -- fix (Phase 2) removed ``is_deferred = false``
                     -- from the standalone
                     -- ``has_active_non_background_work`` so defer
-                    -- work IS counted as non-background work. This
-                    -- inline copy of the gate had the same defect
-                    -- (the ``t3.is_deferred = false`` clause was
-                    -- removed from the inner EXISTS below) which
-                    -- made defer tasks invisible to the background
-                    -- gate via the atomic claim path — admitting
-                    -- background work while defer tasks were active.
-                    -- Removed here for parity with the predicate;
-                    -- the ``is_deferred_false`` bind stays because
-                    -- the DEFER gate above still uses it.
+                    -- work IS counted as non-background work. The
+                    -- inline copy of the gate had the same defect (the
+                    -- ``t3.is_deferred = false`` clause was removed
+                    -- from the inner EXISTS) which made defer tasks
+                    -- invisible to the background gate via the atomic
+                    -- claim path — admitting background work while
+                    -- defer tasks were active. The shared definition
+                    -- preserves that: it filters on the lane flag ONLY
+                    -- (``is_background = false``), never on
+                    -- ``is_deferred``.
                     AND NOT (
                         task.is_background = :is_background_true
                         AND EXISTS (
-                            SELECT 1 FROM task t3
-                            JOIN instances i3
-                                ON t3.instance_id = i3.instance_id
-                            WHERE t3.status IN (:status_pending, :status_running, :status_paused)
-                              AND t3.is_background = :is_background_false
-                            -- Deliberately NO project_id scoping — the
-                            -- background gate is system-wide by
-                            -- design. A background candidate only
-                            -- claims when every project is idle on
-                            -- its non-background lanes.
+                            SELECT 1{background_witness_sql}
                         )
                     )
                     -- Queue-awareness guard (FIFO concurrency fix,
@@ -4365,6 +4423,25 @@ class TaskRepository:
                 # background task is selected instead.
                 "is_background_true": True,
                 "is_background_false": False,
+                # Shared idle-gate witness vocabulary (the two folded
+                # gates above render their witness bodies from
+                # ``_idle_predicate_sql.task_idle_witness_body``). The
+                # same three binds serve the claim path AND the
+                # standalone admission probes, so the two can never
+                # disagree on what "still queued" / "already terminal"
+                # mean:
+                #   * ``qi_queued`` — a PENDING task whose linked JobItem
+                #     is still ``queued`` is UNCLAIMABLE (the claim's own
+                #     queue-awareness guard below refuses it), so it must
+                #     NOT count as a blocker (FIX 2A, 2026-08-10).
+                #   * ``qi_done`` / ``qi_dead`` — a task whose linked
+                #     JobItem is already terminal is an ORPHAN; counting
+                #     it would wedge the gate forever (Phase-2
+                #     defensive, 2026-08-11).
+                # Enum values (fixed literals, not user input).
+                "qi_queued": AdmissionState.QUEUED.value,
+                "qi_done": AdmissionState.DONE.value,
+                "qi_dead": AdmissionState.DEAD.value,
             }).fetchone()
 
             if row is None:
@@ -5418,10 +5495,20 @@ class TaskRepository:
         :meth:`claim_pending_task` blocks it until the JobItem leaves
         the queued bucket. The pre-fix predicate counted such a task
         as active non-deferred work, which held the defer-queue idle
-        gate forever and deadlocked the queue. The split-statement
-        union below excludes that case while keeping the
-        "claimable PENDING counts" semantics for direct-queue tasks
-        (no JobItem at all → EXISTS is false → still counted).
+        gate forever and deadlocked the queue. The shared witness
+        definition excludes that case while keeping the "claimable
+        PENDING counts" semantics for direct-queue tasks (no JobItem at
+        all → the exclusion is vacuous → still counted).
+
+        SHARED DEFINITION (2026-12-08): the probe is no longer a
+        hand-written pair of ``SELECT EXISTS`` statements — it renders
+        the SAME task-side idle-witness predicate the atomic claim path
+        folds into its DEFER gate (``_idle_predicate_sql
+        .task_idle_witness_body``). The claim path used to carry an
+        inline copy that lacked the FIX-2A and Phase-2 exclusions
+        below, so the claim and the probe could disagree even though
+        the code comment claimed they could not. The two are now one
+        definition by construction.
 
         Dialect notes:
             * ``t.is_deferred = :is_deferred_false`` with a Python
@@ -5433,168 +5520,89 @@ class TaskRepository:
             * ``SELECT EXISTS(...)`` returns a single boolean column
               (0/1 on both backends) and is wrapped in ``bool()`` so
               the return type is invariant across drivers.
-            * The status ``IN (:status_pending, :status_running, :status_paused)``
-              parameterised list includes ``paused`` so a paused
-              instance counts as non-idle for the defer gate and
-              maintenance (pause-fix, 2026-07-01). Note this is
+            * The status set is parameterised: ``running`` / ``paused``
+              count as non-idle for the defer gate and maintenance
+              (pause-fix, 2026-07-01) and ``pending`` counts only when
+              the task is not excluded by the never-admitted /
+              already-terminal JobItem rules above. Note this is
               deliberately NARROWER than
               :meth:`has_pending_tasks_blocked_by_busy_instance`, which
               answers a different question (is a pending task blocked
               by a *running* task) and must stay two-state.
         """
         with self.engine.begin() as conn:
-            if project_id is None:
-                # FIX 2A (idle-gate deadlock, 2026-08-10): exclude pending
-                # tasks whose linked JobItem is still ``admission_state='queued'``.
-                # The queue-awareness guard in :meth:`claim_pending_task`
-                # (~repository.py lines 1068-1073) blocks claiming such a
-                # Task UNTIL the JobItem leaves the queued bucket, so a
-                # PENDING task with a queued JobItem cannot be claimed —
-                # but the pre-fix predicate counted it as active
-                # non-deferred work and the defer-queue idle gate stayed
-                # wedged, deadlocking the entire queue. The exclusion
-                # mirrors the claim guard so the predicate and the claim
-                # can never disagree.
-                # Phase 2 defensive idle-gate (2026-08-11): exclude
-                # RUNNING/PAUSED tasks whose linked JobItem is already
-                # terminal (done/dead). Such a task is an orphan — Phase 1
-                # reconciliation should have cleaned it up, but if a race,
-                # transient DB failure, or pre-Phase-1 data left the task
-                # row while the JobItem went terminal, counting it as
-                # active work would block the defer-queue idle gate
-                # forever. The NOT EXISTS subquery is the defense-in-depth
-                # twin of Phase 1 reconciliation.
-                stmt = text("""
-                    SELECT EXISTS(
-                        SELECT 1 FROM task t
-                        JOIN instances i ON t.instance_id = i.instance_id
-                        WHERE t.status IN (:status_running, :status_paused)
-                          AND t.is_deferred = :is_deferred_false
-                          AND NOT EXISTS (
-                              SELECT 1 FROM job_queue_items _qi
-                              WHERE _qi.job_id = t.work_id
-                                AND _qi.admission_state IN (:qi_done, :qi_dead)
-                                AND _qi.deleted_at IS NULL
-                          )
-                    )
-                """)
-                row = conn.execute(stmt, {
-                    "status_running": TaskStatus.RUNNING.value,
-                    "status_paused": TaskStatus.PAUSED.value,
-                    "is_deferred_false": False,
-                    "qi_done": AdmissionState.DONE.value,
-                    "qi_dead": AdmissionState.DEAD.value,
-                }).fetchone()
-                # Union with the pending-only branch: a PENDING task
-                # counts only if its linked JobItem is NOT still queued.
-                # Direct-queue tasks (no JobItem row) have no matching
-                # ``_qi`` row → the EXISTS is false → they still count,
-                # which is correct — they are genuinely claimable.
-                # Phase 2 defensive idle-gate (2026-08-11): the existing
-                # NOT EXISTS above excludes PENDING tasks with a queued
-                # JobItem (unclaimable). This SECOND NOT EXISTS excludes
-                # PENDING tasks whose JobItem is already terminal (done/
-                # dead) — an orphaned task whose JobItem completed but
-                # the task row was not reconciled. Without this, the
-                # pending-only branch would still count the orphan,
-                # partially re-introducing the idle-gate deadlock. The
-                # two NOT EXISTS clauses are COMPLEMENTARY and must stay
-                # separate (W4/Reviewer C2): one excludes queued, one
-                # excludes done/dead.
-                pending_stmt = text("""
-                    SELECT EXISTS(
-                        SELECT 1 FROM task t
-                        JOIN instances i ON t.instance_id = i.instance_id
-                        WHERE t.status = :status_pending
-                          AND t.is_deferred = :is_deferred_false
-                          AND NOT EXISTS (
-                              SELECT 1 FROM job_queue_items _qi
-                              WHERE _qi.job_id = t.work_id
-                                AND _qi.admission_state = :qi_queued
-                                AND _qi.deleted_at IS NULL
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1 FROM job_queue_items _qi
-                              WHERE _qi.job_id = t.work_id
-                                AND _qi.admission_state IN (:qi_done, :qi_dead)
-                                AND _qi.deleted_at IS NULL
-                          )
-                    )
-                """)
-                pending_row = conn.execute(pending_stmt, {
-                    "status_pending": TaskStatus.PENDING.value,
-                    "is_deferred_false": False,
-                    "qi_queued": AdmissionState.QUEUED.value,
-                    "qi_done": AdmissionState.DONE.value,
-                    "qi_dead": AdmissionState.DEAD.value,
-                }).fetchone()
-                return bool(row[0]) or bool(pending_row[0])
-            else:
-                # Same fix as the ``project_id=None`` branch — see FIX 2A
-                # comment above for the rationale. Project-scoped probe
-                # also excludes pending tasks whose linked JobItem is
-                # still queued.
-                # Phase 2 defensive idle-gate (2026-08-11): same
-                # terminal-JobItem exclusion as the project_id=None
-                # branch above — see that comment for the full
-                # rationale.
-                stmt = text("""
-                    SELECT EXISTS(
-                        SELECT 1 FROM task t
-                        JOIN instances i ON t.instance_id = i.instance_id
-                        WHERE t.status IN (:status_running, :status_paused)
-                          AND t.is_deferred = :is_deferred_false
-                          AND i.project_id = :project_id
-                          AND NOT EXISTS (
-                              SELECT 1 FROM job_queue_items _qi
-                              WHERE _qi.job_id = t.work_id
-                                AND _qi.admission_state IN (:qi_done, :qi_dead)
-                                AND _qi.deleted_at IS NULL
-                          )
-                    )
-                """)
-                row = conn.execute(stmt, {
-                    "status_running": TaskStatus.RUNNING.value,
-                    "status_paused": TaskStatus.PAUSED.value,
-                    "is_deferred_false": False,
-                    "project_id": project_id,
-                    "qi_done": AdmissionState.DONE.value,
-                    "qi_dead": AdmissionState.DEAD.value,
-                }).fetchone()
-                # Phase 2 defensive idle-gate (2026-08-11): same SECOND
-                # NOT EXISTS terminal-JobItem exclusion as the
-                # project_id=None pending branch — see that comment for
-                # the full rationale.
-                pending_stmt = text("""
-                    SELECT EXISTS(
-                        SELECT 1 FROM task t
-                        JOIN instances i ON t.instance_id = i.instance_id
-                        WHERE t.status = :status_pending
-                          AND t.is_deferred = :is_deferred_false
-                          AND i.project_id = :project_id
-                          AND NOT EXISTS (
-                              SELECT 1 FROM job_queue_items _qi
-                              WHERE _qi.job_id = t.work_id
-                                AND _qi.admission_state = :qi_queued
-                                AND _qi.deleted_at IS NULL
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1 FROM job_queue_items _qi
-                              WHERE _qi.job_id = t.work_id
-                                AND _qi.admission_state IN (:qi_done, :qi_dead)
-                                AND _qi.deleted_at IS NULL
-                          )
-                    )
-                """)
-                pending_row = conn.execute(pending_stmt, {
-                    "status_pending": TaskStatus.PENDING.value,
-                    "is_deferred_false": False,
-                    "project_id": project_id,
-                    "qi_queued": AdmissionState.QUEUED.value,
-                    "qi_done": AdmissionState.DONE.value,
-                    "qi_dead": AdmissionState.DEAD.value,
-                }).fetchone()
-                return bool(row[0]) or bool(pending_row[0])
+            # ONE statement, rendered from the SHARED task-side idle
+            # witness definition (``_idle_predicate_sql
+            # .task_idle_witness_body``) — the same definition the atomic
+            # claim path's folded DEFER gate consumes. Before this
+            # change the probe ran TWO ``SELECT EXISTS`` statements
+            # (running/paused branch + pending branch) and the claim path
+            # carried an INLINE COPY of the predicate; the two copies
+            # had already drifted (the inline copy lacked BOTH
+            # exclusions below), which is what made the "the claim path
+            # and the admission probe cannot disagree" comment false.
+            # Collapsing the two branches into one rendered statement is
+            # logically IDENTICAL to the old union — the running/paused
+            # branch carries no queued-exclusion and the pending branch
+            # carries both, so folding them into one disjunction with
+            # the terminal-exclusion lifted to the top preserves the
+            # truth table exactly. It is also ONE round-trip instead of
+            # two.
+            #
+            # FIX 2A (idle-gate deadlock, 2026-08-10): a PENDING task
+            # whose linked JobItem is still ``admission_state='queued'``
+            # is UNCLAIMABLE — the queue-awareness guard in
+            # :meth:`claim_pending_task` blocks it until the JobItem
+            # leaves the queued bucket. Counting such a task as active
+            # non-deferred work held the defer-queue idle gate forever
+            # and deadlocked the queue. The exclusion mirrors the claim
+            # guard so the predicate and the claim cannot disagree.
+            #
+            # Phase 2 defensive idle-gate (2026-08-11): exclude
+            # RUNNING/PAUSED tasks whose linked JobItem is already
+            # terminal (done/dead). Such a task is an orphan — Phase 1
+            # reconciliation should have cleaned it up, but if a race,
+            # transient DB failure, or pre-Phase-1 data left the task
+            # row while the JobItem went terminal, counting it as
+            # active work would block the defer-queue idle gate
+            # forever. The NOT EXISTS subquery is the defense-in-depth
+            # twin of Phase 1 reconciliation.
+            #
+            # The two NOT EXISTS clauses are COMPLEMENTARY and must stay
+            # separate (W4/Reviewer C2): one excludes queued (pending
+            # branch only), one excludes done/dead (every branch).
+            # A task with NO linked JobItem row counts in EVERY branch
+            # (both NOT EXISTS are vacuously true) — correct: a
+            # direct-queue task with no JobItem is genuinely claimable.
+            #
+            # Project scope: ``project_id=None`` -> system-wide (no
+            # scope conjunct); ``project_id="abc"`` -> the witness's
+            # instance must belong to that project. The INNER JOIN on
+            # ``instances`` means a task whose instance row is missing
+            # is NOT a witness — unchanged.
+            scope_sql = (
+                ""
+                if project_id is None
+                else " AND i.project_id = :project_id"
+            )
+            stmt = text(
+                task_idle_witness_exists(
+                    task_alias="t",
+                    instance_alias="i",
+                    flag_column="is_deferred",
+                    flag_bind=":is_deferred_false",
+                    scope_sql=scope_sql,
+                )
+            )
+            row = conn.execute(
+                stmt,
+                task_idle_witness_binds(
+                    flag_bind=":is_deferred_false",
+                    flag_value=False,
+                    project_id=project_id,
+                ),
+            ).fetchone()
+            return bool(row[0])
 
     def has_active_non_background_work(self, project_id: str | None = None) -> bool:
         """Return True if there is any non-background in-flight task.
@@ -5650,14 +5658,24 @@ class TaskRepository:
         would deadlock. Mirrors the exclusion in
         :meth:`has_active_non_deferred_work`.
 
+        SHARED DEFINITION (2026-12-08): this probe renders the SAME
+        task-side idle-witness predicate the atomic claim path folds
+        into its BACKGROUND gate (``_idle_predicate_sql
+        .task_idle_witness_body``). The claim path used to carry an
+        inline copy that lacked the FIX-2A and Phase-2 exclusions, so
+        the claim and the probe could disagree even though the code
+        comment claimed they could not. The two are now one definition
+        by construction.
+
         Dialect notes mirror :meth:`has_active_non_deferred_work`
         exactly — Python ``False`` booleans as bound parameters so the
         comparison works on both SQLite (INTEGER 0/1) and PostgreSQL
         (BOOLEAN false/true), ``SELECT EXISTS(...)`` wrapped in
         ``bool()`` for a backend-invariant return type, and the
-        ``IN (pending, running, paused)`` parameterised status list so a
-        paused instance counts as non-idle (matches the pause-fix
-        semantics from 2026-07-01).
+        parameterised status set (``running`` / ``paused``, plus
+        ``pending`` subject to the never-admitted / already-terminal
+        JobItem exclusions) so a paused instance counts as non-idle
+        (matches the pause-fix semantics from 2026-07-01).
         """
         with self.engine.begin() as conn:
             # Background gate is ALWAYS system-wide (Phase 3 background
@@ -5667,78 +5685,61 @@ class TaskRepository:
             # asymmetry — background work waits across projects, not
             # within them.
             del project_id
+            # ONE statement, rendered from the SHARED task-side idle
+            # witness definition (``_idle_predicate_sql
+            # .task_idle_witness_body``) — the same definition the
+            # atomic claim path's folded BACKGROUND gate consumes, and
+            # the same one the DEFER probe above uses (only the lane
+            # flag differs). Before this change the probe ran TWO
+            # ``SELECT EXISTS`` statements and the claim path carried an
+            # INLINE COPY of the predicate; the copies had already
+            # drifted (the inline copy lacked BOTH exclusions below),
+            # which made the "the claim path and the admission probe
+            # cannot disagree" comment false. Collapsing the two
+            # branches into one rendered statement is logically
+            # IDENTICAL to the old union (see the DEFER probe above for
+            # the truth-table argument) and is ONE round-trip instead of
+            # two.
+            #
             # FIX 2A (idle-gate deadlock, 2026-08-10): mirror the
             # exclusion logic from
             # :meth:`has_active_non_deferred_work` — a PENDING task
             # whose linked JobItem is still ``admission_state='queued'``
             # is UNCLAIMABLE (the queue-awareness guard in
             # :meth:`claim_pending_task` blocks it) and must NOT count
-            # as active non-background work. Pre-fix it held the
-            # background-queue idle gate forever and deadlocked the
-            # queue. The exclusion is mirrored here so the defer and
-            # background predicates cannot drift on the deadlock case.
-            # RUNNING + PAUSED tasks always count (unchanged); only the
-            # PENDING branch gets the exclusion.
+            # as active non-background work. The exclusion is shared
+            # with the defer predicate so the two cannot drift on the
+            # deadlock case. RUNNING + PAUSED tasks always count
+            # (unchanged); only the PENDING branch gets the exclusion.
+            #
             # Phase 2 defensive idle-gate (2026-08-11): exclude
             # RUNNING/PAUSED tasks whose linked JobItem is already
             # terminal (done/dead). Same defense-in-depth as the defer
             # predicate — an orphaned task blocks the background-queue
             # idle gate forever if reconciliation missed it. See the
             # full rationale in has_active_non_deferred_work above.
-            stmt = text("""
-                SELECT EXISTS(
-                    SELECT 1 FROM task t
-                    JOIN instances i ON t.instance_id = i.instance_id
-                    WHERE t.status IN (:status_running, :status_paused)
-                      AND t.is_background = :is_background_false
-                      AND NOT EXISTS (
-                          SELECT 1 FROM job_queue_items _qi
-                          WHERE _qi.job_id = t.work_id
-                            AND _qi.admission_state IN (:qi_done, :qi_dead)
-                            AND _qi.deleted_at IS NULL
-                      )
+            #
+            # SCOPE: system-wide — NO project conjunct (the documented
+            # asymmetry against the DEFER gate, which is project-scoped).
+            # The INNER JOIN on ``instances`` means a task whose
+            # instance row is missing is NOT a witness — unchanged.
+            stmt = text(
+                task_idle_witness_exists(
+                    task_alias="t",
+                    instance_alias="i",
+                    flag_column="is_background",
+                    flag_bind=":is_background_false",
+                    scope_sql="",
                 )
-            """)
-            row = conn.execute(stmt, {
-                "status_running": TaskStatus.RUNNING.value,
-                "status_paused": TaskStatus.PAUSED.value,
-                "is_background_false": False,
-                "qi_done": AdmissionState.DONE.value,
-                "qi_dead": AdmissionState.DEAD.value,
-            }).fetchone()
-            # Phase 2 defensive idle-gate (2026-08-11): same SECOND
-            # NOT EXISTS terminal-JobItem exclusion as the defer
-            # pending branches. The existing NOT EXISTS (queued) and
-            # this new NOT EXISTS (done/dead) are complementary and
-            # must stay separate.
-            pending_stmt = text("""
-                SELECT EXISTS(
-                    SELECT 1 FROM task t
-                    JOIN instances i ON t.instance_id = i.instance_id
-                    WHERE t.status = :status_pending
-                      AND t.is_background = :is_background_false
-                      AND NOT EXISTS (
-                          SELECT 1 FROM job_queue_items _qi
-                          WHERE _qi.job_id = t.work_id
-                            AND _qi.admission_state = :qi_queued
-                            AND _qi.deleted_at IS NULL
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM job_queue_items _qi
-                          WHERE _qi.job_id = t.work_id
-                            AND _qi.admission_state IN (:qi_done, :qi_dead)
-                            AND _qi.deleted_at IS NULL
-                      )
-                )
-            """)
-            pending_row = conn.execute(pending_stmt, {
-                "status_pending": TaskStatus.PENDING.value,
-                "is_background_false": False,
-                "qi_queued": AdmissionState.QUEUED.value,
-                "qi_done": AdmissionState.DONE.value,
-                "qi_dead": AdmissionState.DEAD.value,
-            }).fetchone()
-            return bool(row[0]) or bool(pending_row[0])
+            )
+            row = conn.execute(
+                stmt,
+                task_idle_witness_binds(
+                    flag_bind=":is_background_false",
+                    flag_value=False,
+                ),
+            ).fetchone()
+            return bool(row[0])
 
     def reconcile_terminal_task(self, work_id: str) -> int:
         """Reconcile an orphaned Task to terminal status when its linked
