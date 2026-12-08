@@ -119,8 +119,8 @@ MEMOIR_POIGNANCY_BATCH_CAP = 10
 #: ever scored (V2-14 / §3-A3).
 MEMOIR_POIGNANCY_BACKFILL_MAX = 0
 
-#: The per-LLM-call timeout (V2-D 4.2's "30s timeout").
-MEMOIR_POIGNANCY_CALL_TIMEOUT_S = 30.0
+#: The per-LLM-call timeout (V2-D 4.2).
+MEMOIR_POIGNANCY_CALL_TIMEOUT_S = 180.0
 
 #: The prompt token budget — the composed INPUT is clamped to it.
 MEMOIR_POIGNANCY_MAX_PROMPT_TOKENS = 1200
@@ -709,7 +709,21 @@ class MemoirPoignancyService:
                 raise ValueError("poignancy_response_empty: no content")
             return str(content)
 
-        result = invoke_raw_with_failover(_factory, self._llm_config)
+        result = invoke_raw_with_failover(
+            _factory,
+            self._llm_config,
+            transient_max=1,
+            timeout_max=1,
+            wall_clock_cap_s=timeout_s,
+        )
+        # WHY these kwargs: the poignancy lane keeps its OWN knob (it is
+        # a separate lane with its own worker and config section, so it does
+        # NOT borrow the reflection lane's knob); the cap moves with it.
+        # transient_max=1 / timeout_max=1: the facade's convention is
+        # transient_max=N allows N-1 retries, so a 180 s per-call timeout
+        # is never multiplied by the retry ladder.  The facade's
+        # stop_after_delay fires BETWEEN attempts, so the per-attempt
+        # httpx timeout is the real mid-call cut.
         return str(result)
 
 

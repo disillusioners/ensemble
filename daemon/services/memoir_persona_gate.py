@@ -1095,7 +1095,7 @@ class MemoirPersonaGateService:
         from daemon.services.memoir_reflection_service import httpx_timeout
 
         config = self._llm_config
-        model = str(config.get("model") or "gpt-4")
+        model = str(config.get("model") or "quick")
         api_key = str(config.get("api_key") or "")
         base_url = config.get("base_url")
         timeout_s = float(self._call_timeout_s)
@@ -1122,7 +1122,25 @@ class MemoirPersonaGateService:
                 raise ValueError("persona_gate_response_empty: empty content")
             return str(content)
 
-        return str(invoke_raw_with_failover(_factory, config))
+        # WHY these kwargs (per-call timeout treatment, sibling lane):
+        #   - wall_clock_cap_s=timeout_s: the gate's per-call timeout RIDES
+        #     the reflection lane's call_timeout_s knob (handed to the gate
+        #     by MemoirReflectionService, the F2 wiring), so the cap moves
+        #     with it.
+        #   - transient_max=1 / timeout_max=1: the facade's convention is
+        #     transient_max=N allows N-1 retries, so a 180 s per-call
+        #     timeout is never multiplied by the retry ladder.
+        #   - the facade's stop_after_delay fires BETWEEN attempts, so the
+        #     per-attempt httpx timeout is the real mid-call cut.
+        return str(
+            invoke_raw_with_failover(
+                _factory,
+                config,
+                transient_max=1,
+                timeout_max=1,
+                wall_clock_cap_s=timeout_s,
+            )
+        )
 
 
 __all__ = [
