@@ -202,6 +202,8 @@ run_pytest "L1a the operator CLI unit tests" \
     tests/unit/test_maintenance_task_ledger_cli.py
 run_pytest "L1b the skill artifact pins" \
     tests/unit/test_maintenance_task_ledger_skill_pin.py
+run_pytest "L1b2 the CLI runnable pin" \
+    tests/unit/test_one_time_tasks_cli_runnable.py
 
 if [ "$SIBLINGS_OK" -eq 1 ]; then
     SIBLING_TESTS="$(find "$PROJECT_DIR/tests/unit" -type f \

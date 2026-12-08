@@ -118,6 +118,9 @@ scripts/maintenance/disk_class_budget.py
 scripts/maintenance/disk_reclaim_eligibility.py
 scripts/maintenance/disk_velocity.py
 scripts/maintenance/promote_outcome.py
+scripts/maintenance/one_time_tasks.py
+scripts/maintenance/evidence_receipt_lint.py
+scripts/maintenance/evidence_df_summary.py
 scripts/maintenance/run_disk_inflight_detector.sh
 scripts/maintenance/retire_stage_trees.sh
 daemon/plugin_subsystem/promote_staleness.py
