@@ -398,6 +398,18 @@ class TestLifespanWiring:
         assert "make_ram_breach_emitter(" in api_source
         assert "manager._event_bus" in api_source  # the bus source
 
+    def test_the_durable_appender_is_wired_at_the_composition_root(self, api_source):
+        """Item 4d — the durable append is INJECTED, never imported by the package.
+
+        The import freeze (arch §7) forbids ``ram_guard`` from importing any
+        channel module, so the append surface is built HERE and handed to the
+        guard as a callable — the same shape as the breach emitter.
+        """
+        assert "make_durable_appender(" in api_source
+        assert "durable_append=_durable_append" in api_source
+        # The file sits BESIDE the budget snapshot — ONE durable directory.
+        assert '"events.jsonl"' in api_source
+
     def test_both_app_state_postures_exist(self, api_source):
         assert api_source.count("app.state.ram_guard = None") >= 2  # OFF + shutdown
         assert "app.state.ram_guard = _ram_guard" in api_source  # ON

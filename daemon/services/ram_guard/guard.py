@@ -47,6 +47,7 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -70,7 +71,7 @@ from .platform import MODE_REQUIRE, resolve_enforcer
 from .platform.base import ArmedExecution, Capability, MemoryEnforcer
 from .errors import build_ram_event_payload, surface_for_lane
 from .snapshot import ExecutionEntry, LaneView, build_budget_snapshot
-from .events import RamBreachEmitter
+from .events import DurableAppend, RamBreachEmitter
 from .platform.ladder import (
     STATUS_KILL_FAILED,
     is_permanent_refusal,
@@ -164,7 +165,14 @@ COUNTER_KEYS: tuple[str, ...] = (
     "ram_kill_failures",
     "ram_budget_refusals",
     "ram_containment_fallbacks",
+    # ── item 4d — the durable containment-kill record ──
+    "ram_containment_event_failures",
 )
+
+#: The ``kind`` of a durable containment-kill record (item 4d).  A STABLE
+#: string: it is what distinguishes a containment kill from a trip or a
+#: loop termination on the shared channel.
+DURABLE_KIND_CONTAINMENT_KILL = "containment-kill"
 
 #: The eleven-field heartbeat (§15 B23 — ordered, exact).
 HEARTBEAT_KEYS: tuple[str, ...] = (
@@ -240,6 +248,7 @@ class RamGuard:
         proc_root: Path = PROC_ROOT,
         cgroup_root: Path = Path("/sys/fs/cgroup"),
         emitter: Optional[RamBreachEmitter] = None,
+        durable_append: Optional[DurableAppend] = None,
         platform: Optional[str] = None,
         lane_poll_seconds: float = 0.01,
         sweep_every_ticks: int = RAM_GUARD_SWEEP_EVERY_TICKS,
@@ -272,6 +281,7 @@ class RamGuard:
         self._proc_root = Path(proc_root)
         self._cgroup_root = Path(cgroup_root)
         self._emitter = emitter
+        self._durable_append = durable_append
         self._platform = platform
         self._lane_poll_seconds = float(lane_poll_seconds)
         self._sweep_every_ticks = int(sweep_every_ticks)
@@ -1319,7 +1329,21 @@ class RamGuard:
         return reading, ok, elapsed_ms
 
     def _run_ladder(self, record: SpawnRecord) -> None:
-        """The ladder, the publication and the emitter call."""
+        """The durable append → the ladder → the publication → the emitter.
+
+        **THE ORDER IS THE SAFETY RULE (2026-12-08 item 4d).**  The
+        durable containment-kill record is WRITTEN AND FSYNCED
+        **BEFORE** the kill is issued, and OUTSIDE the lock (the same
+        discipline as the WATCHING→KILLED emitter call below).  A
+        dropped trip is an INVISIBLE LANE DEATH: the in-process bus
+        stays a fast path, but it is never the only surface.
+
+        The write's SUCCESS is not the guarantee — the ORDER is.  If the
+        append fails the kill STILL proceeds (see ``_append_durable``).
+        """
+        # ── 0. the DURABLE record — BEFORE the kill, OUTSIDE the lock ──
+        self._append_durable(record)
+
         with self._lock:
             tracking_id = record.tracking_id
 
@@ -1497,6 +1521,79 @@ class RamGuard:
 
     # ── Counter helper ────────────────────────────────────────────────────
 
+    def _build_durable_record(self, record: SpawnRecord) -> dict:
+        """The metadata-only containment-kill record (item 4d).
+
+        NEVER an environment, NEVER a command line, NEVER a payload —
+        the same content-free discipline as the transition log line.
+        ``evidence`` is a path-or-ref the observer can follow; when the
+        guard knows of no durable location the APPENDER stamps its own.
+        """
+        budget = getattr(record, "budget", None) or {}
+        publisher = getattr(self, "_publisher", None)
+        evidence = ""
+        publisher_path = getattr(publisher, "path", None)
+        if publisher_path is not None:
+            evidence = str(publisher_path)
+        return {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "kind": DURABLE_KIND_CONTAINMENT_KILL,
+            "instance_id": str(record.instance_id or ""),
+            "lane": str(record.lane or ""),
+            "surface": surface_for_lane(record.lane),
+            "tracking_id": str(record.tracking_id),
+            "unit": record.unit,
+            "limit_bytes": int(record.ceiling_bytes),
+            "peak_bytes": int(record.observed_peak_bytes or 0),
+            "reason": str(record.reason or record.trigger or ""),
+            "budget": dict(budget),
+            "evidence": evidence,
+        }
+
+    def _append_durable(self, record: SpawnRecord) -> bool:
+        """Write the containment-kill record — and NEVER withhold the kill.
+
+        Returns ``True`` only when the record was appended AND fsynced.
+        On ANY failure — no appender injected, the appender returning
+        ``False``, or the appender raising — this logs an ERROR, bumps
+        ``ram_containment_event_failures`` and returns ``False``.  The
+        caller kills regardless: **the ORDER is the guarantee, not the
+        write's success.**
+        """
+        appender = self._durable_append
+        if appender is None:
+            # No durable surface was wired (a bare/test construction).
+            # Counted and logged — never silent.
+            with self._lock:
+                self._counters.bump("ram_containment_event_failures")
+            logger.error(
+                "ram-guard: no durable append surface is wired — the "
+                "containment-kill record for tracking_id=%s was NOT "
+                "written; the kill STILL proceeds (the ORDER is the "
+                "guarantee, not the write's success)",
+                record.tracking_id,
+            )
+            return False
+        try:
+            payload = self._build_durable_record(record)
+            ok = bool(appender(payload))
+            failure = None if ok else "the appender returned False"
+        except Exception as exc:  # noqa: BLE001 — the kill never raises
+            ok = False
+            failure = "%s: %s" % (type(exc).__name__, exc)
+        if not ok:
+            with self._lock:
+                self._counters.bump("ram_containment_event_failures")
+            logger.error(
+                "ram-guard: the durable containment-kill record for "
+                "tracking_id=%s was NOT written (%s) — the kill STILL "
+                "proceeds; the ORDER is the guarantee, not the write's "
+                "success",
+                record.tracking_id,
+                failure,
+            )
+        return ok
+
     def _bump(self, key: str) -> None:
         with self._lock:
             self._counters.bump(key)
@@ -1504,6 +1601,7 @@ class RamGuard:
 
 __all__ = [
     "COUNTER_KEYS",
+    "DURABLE_KIND_CONTAINMENT_KILL",
     "HEARTBEAT_KEYS",
     "RAM_GUARD_PENDING_MAX",
     "RAM_GUARD_SWEEP_EVERY_TICKS",

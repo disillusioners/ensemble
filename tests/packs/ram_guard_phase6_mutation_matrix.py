@@ -171,8 +171,8 @@ LEGS: list[Leg] = [
     Leg(
         id="M12-add-p8-counter",
         path="daemon/services/ram_guard/guard.py",
-        old='    "ram_containment_fallbacks",\n)',
-        new='    "ram_containment_fallbacks",\n    "ram_kill_refusals_p8",\n)',
+        old='    "ram_containment_event_failures",\n)',
+        new='    "ram_containment_event_failures",\n    "ram_kill_refusals_p8",\n)',
         node="tests/unit/services/test_ram_guard_guard.py::test_counter_set_is_the_exact_ordered_set",
         note="a forbidden p8 counter is added (O12)",
     ),

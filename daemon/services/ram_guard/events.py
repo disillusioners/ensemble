@@ -33,4 +33,22 @@ from typing import Any, Callable, Mapping
 #: set, in order).
 RamBreachEmitter = Callable[[str, Mapping[str, Any]], bool]
 
-__all__ = ["RamBreachEmitter"]
+#: The DURABLE-append seam (the 2026-12-08 tool-level fix, item 4d —
+#: the kill ORDERING).  Pinned char-for-character.
+#:
+#: ``True``  — the record was APPENDED **and** FSYNCED.
+#: ``False`` — it was NOT (nothing written, or the write never reached
+#: the disk).  **The caller STILL KILLS** — the ORDER is the guarantee,
+#: never the write's success: a receipt must never withhold the
+#: protective action.
+#:
+#: The argument is the metadata-only record.  Its ``kind`` field is what
+#: distinguishes a containment kill from a trip or a loop termination on
+#: the channel.  The implementation lives OUTSIDE the package
+#: (``daemon/services/ram_guard_events.py``) and is wired at the
+#: composition root, exactly like ``RamBreachEmitter`` — the same
+#: import freeze (arch §7) forbids the package from importing the
+#: channel.
+DurableAppend = Callable[[Mapping[str, Any]], bool]
+
+__all__ = ["DurableAppend", "RamBreachEmitter"]

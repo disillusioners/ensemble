@@ -5696,6 +5696,40 @@ def _boot_ram_guard(app, manager, config):
                     "degraded; the enforcement path is unaffected",
                     type(_publisher_exc).__name__,
                 )
+
+            # ── item 4d — the DURABLE containment-kill append (the ORDER) ──
+            # The kill path writes AND FSYNCS the record BEFORE the kill is
+            # issued.  The append surface is INJECTED (the import freeze
+            # forbids the package from importing any channel module), so
+            # it is built here at the composition root and handed to the
+            # guard.  The file sits BESIDE the budget snapshot: ONE durable
+            # directory on the install tree.
+            #   MARKED SEAM (item 4e): `make_durable_appender` is the narrow
+            #   internal stand-in for the shared durable-channel module's
+            #   append API; when that module lands this wiring delegates to
+            #   it and the guard does not change.
+            _durable_append = None
+            _events_path = None
+            try:
+                from daemon.services.ram_guard_events import (
+                    make_durable_appender,
+                )
+
+                _publisher_path = (
+                    None if _publisher is None else getattr(_publisher, "path", None)
+                )
+                if _publisher_path is not None:
+                    _events_path = Path(_publisher_path).parent / "events.jsonl"
+                _durable_append = make_durable_appender(path=_events_path)
+            except Exception as _append_exc:  # noqa: BLE001 — never abort boot
+                _durable_append = None
+                logger.error(
+                    "[RamGuard] the durable containment-kill append surface "
+                    "could not be created (%s) — every kill will be counted "
+                    "as an unwritten record; the enforcement path is "
+                    "unaffected and the ORDER guarantee still holds",
+                    type(_append_exc).__name__,
+                )
             _ram_guard = RamGuard(
                 enabled=True,
                 ceiling_mib=config.ram_guard.ceiling_mib,
@@ -5725,6 +5759,7 @@ def _boot_ram_guard(app, manager, config):
                     manager=manager,
                     event_bus=getattr(manager, "_event_bus", None),
                 ),
+                durable_append=_durable_append,
             )
             _ram_guard.start()
             app.state.ram_guard = _ram_guard

@@ -190,6 +190,8 @@ class TestEndpointShape:
             "ram_kill_failures",
             "ram_budget_refusals",
             "ram_containment_fallbacks",
+            # ── item 4d — the durable containment-kill record (APPENDED) ──
+            "ram_containment_event_failures",
         ]
         assert "ram_kill_refusals_p8" not in COUNTER_KEYS
 

@@ -817,8 +817,9 @@ bounded interval (`RAM_GUARD_BUDGET_PUBLISH_INTERVAL_MS`, default 5000).
 >
 > **Status of the code:** the portable core + platform seam `70600d6ac` · the corrected budget +
 > durable publisher `7d9a3d3f8` · the test doubles + real-scope pack `19c362df4` · the handover doc
-> `a3efd6883` · the mutation re-cut `8c5f7ac3f`. **The shared durable-channel seam does NOT exist
-> yet** (§K.8) — that is the turn-budget lane's module.
+> `a3efd6883` · the mutation re-cut `8c5f7ac3f` · the kill ordering + the durable append (item 4d).
+> **The shared durable-channel seam does NOT exist yet** (§K.8) — that is the turn-budget lane's
+> module; until it lands the append runs behind a **MARKED SEAM** (§K.8.1).
 
 ### K.0 The three sentences
 
@@ -1096,6 +1097,51 @@ an implementation is slotted under the seam, never a parallel interface.
 * **The observer ANNOUNCES and never restarts.** It is decision support for an operator, not a
   control surface. The daemon is the only writer of live state.
 
+#### K.8.1 The containment-kill record and THE ORDER (item 4d — implemented)
+
+The kill path writes the durable record **BEFORE** it issues the kill, and **OUTSIDE the lock** —
+the same discipline as the `WATCHING→KILLED` emitter call. A dropped trip is an **invisible lane
+death**: the in-process bus stays a fast path, but it is never the only surface.
+
+```
+_run_ladder(record):
+    0. _append_durable(record)      ← WRITTEN AND FSYNCED, outside the lock   (item 4d)
+    1. ram_kill_ladder(...)         ← the kill is issued ONLY THEN
+    2. mark_killed / the counters   (under the lock)
+    3. _emit(record)                ← the in-process bus, outside the lock
+```
+
+The record is **metadata only** — never an environment, never a command line, never a payload:
+
+```json
+{"ts": "<iso>", "kind": "containment-kill", "instance_id": "...", "lane": "bash",
+ "surface": "bash.exec", "tracking_id": "...", "unit": "ensemble-exec-....service",
+ "limit_bytes": 0, "peak_bytes": 0, "reason": "...", "budget": {...}, "evidence": "<path-or-ref>"}
+```
+
+`kind` is a **stable string** — it is what distinguishes a containment kill from a trip or a loop
+termination on the channel. `evidence` is a path-or-ref the observer can follow; when the guard
+knows of no durable location the appender stamps the file the record lands in.
+
+**THE FAILURE PATH — the ORDER is the guarantee, not the write's success.** If the append fails
+(the appender returns `False`, raises, or no appender is wired) the guard logs an **ERROR**,
+increments **`ram_containment_event_failures`** (the 20th counter key — appended, the 19
+pre-existing keys and their order unchanged) **and STILL KILLS**. A receipt must never withhold the
+protective action.
+
+**The append arrives by INJECTION.** `ram_guard` imports nothing from `daemon/` (arch §7), so the
+package holds only the `DurableAppend` type alias (`ram_guard/events.py`, beside
+`RamBreachEmitter`); the implementation lives outside the package
+(`daemon/services/ram_guard_events.py::make_durable_appender`) and is wired at the composition root
+(the FastAPI lifespan). The file sits **beside the budget snapshot** — one durable directory on the
+install tree.
+
+> **MARKED SEAM (item 4e).** `make_durable_appender` is the **narrow internal stand-in** for the
+> shared durable-channel module's append API. When that module lands, the function body is replaced
+> by a delegation to the seam's append API and **nothing else changes** — the guard keeps calling
+> the injected callable and the ORDER stays. **Rotation is seam-owned**: this function NEVER
+> truncates and NEVER rotates the log.
+
 #### ⚠️ TRAP 1 — TWO `state.json` FILES IN THE INSTALL TREE
 
 | Path | What it is | Readers |
@@ -1171,6 +1217,8 @@ The boot line is the at-a-glance posture (`daemon/api.py:5724-5740`):
   *(Its §7.1 carries a warning that `budget.py:79-87` still describes the superseded
   "MemAvailable + Σ live consumption" base — that paragraph was CORRECTED in `a3efd6883`; the
   handover was committed verbatim and the warning is now historical.)*
-* **No version / release is cut by this lane.** The channel move (4e) and the takedown ordering (4d)
-  are still owed; until the release that carries them is promoted, a nest built from this tree has
-  **no durable lane-death surface** — the trip signal rides only the in-process bus.
+* **No version / release is cut by this lane.** The channel move (4e) is still owed; until the
+  release that carries it is promoted, a nest built from this tree has **no durable lane-death
+  surface beyond this lane's own append** — the trip signal rides the in-process bus, and the
+  containment-kill record rides `events.jsonl` behind the marked seam (§K.8.1), NOT the shared
+  channel yet.

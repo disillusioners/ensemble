@@ -66,16 +66,20 @@ guard — arch §4.5).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from typing import Any, Callable, Mapping
+import os
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional
 
 from daemon.repositories.event.models import EventKind
 from daemon.services.event_registry import record as _event_registry_record
-from daemon.services.ram_guard.events import RamBreachEmitter
+from daemon.services.ram_guard.events import DurableAppend, RamBreachEmitter
 
 logger = logging.getLogger(__name__)
 
 __all__: list[str] = [
+    "make_durable_appender",
     "make_ram_breach_emitter",
 ]
 
@@ -176,3 +180,88 @@ def make_ram_breach_emitter(
         return True
 
     return _emit
+
+# ── item 4d — the DURABLE containment-kill append (the kill ORDERING) ──────
+#
+# MARKED SEAM (2026-12-08 item 4e) — READ THIS BEFORE EDITING.
+#
+# This is the NARROW INTERNAL implementation that stands in for the shared
+# durable-channel module's append API.  That module does NOT exist yet (the
+# turn-budget lane owns it).  When it lands, this function body is REPLACED
+# by a delegation to the seam's append API and NOTHING ELSE changes: the
+# guard keeps calling the INJECTED callable, and the ORDER stays.
+#
+#   * ROTATION IS SEAM-OWNED.  This function NEVER truncates the log and
+#     NEVER rotates it — it appends one line and fsyncs it.
+#   * The import freeze (arch §7) forbids ``ram_guard`` from importing any
+#     channel module, which is exactly why the append arrives here by
+#     INJECTION and the package holds only the ``DurableAppend`` type.
+#   * The record is METADATA ONLY — never an environment, never a command
+#     line, never a payload.
+#   * This function is TOTAL: it returns ``True`` only when the line was
+#     appended AND fsynced; every failure returns ``False`` and never raises
+#     (the guard's hook counts ``ram_containment_event_failures`` and STILL
+#     KILLS — the ORDER is the guarantee, not the write's success).
+
+
+def make_durable_appender(*, path: Any) -> DurableAppend:
+    """Build the file-backed durable appender (the composition root's seam).
+
+    ``path`` is the channel's ``events.jsonl`` — ONE line per record,
+    appended and ``fsync``ed, beside the budget snapshot so the whole
+    durable surface lives in ONE install-tree directory.  ``None`` (or an
+    empty value) degrades to PERMANENT ``False`` — visible on the
+    ``ram_containment_event_failures`` counter, never a raise into the
+    lane.
+
+    The append is the publisher's fsync precedent applied to a log: open
+    in append mode → write ONE line → ``flush`` → ``os.fsync`` the file.
+    When the file is CREATED the PARENT DIRECTORY is fsynced too, so the
+    new directory entry itself survives a power loss.
+    """
+
+    target: Optional[Path] = None
+    if path:
+        target = Path(path).expanduser()
+
+    def _append(record: Mapping[str, Any]) -> bool:
+        if target is None:
+            return False
+        try:
+            payload = dict(record)
+            # ``evidence`` is a path-or-ref the observer can follow; the
+            # guard knows of no durable location, so the APPENDER stamps
+            # the file the record lands in.
+            if not payload.get("evidence"):
+                payload["evidence"] = str(target)
+            line = json.dumps(
+                payload, separators=(",", ":"), sort_keys=False, default=str
+            ) + "\n"
+            parent = target.parent
+            created = not target.exists()
+            parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "a", encoding="utf-8") as stream:
+                stream.write(line)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if created:
+                fd = None
+                try:
+                    fd = os.open(str(parent), os.O_RDONLY)
+                    os.fsync(fd)
+                finally:
+                    if fd is not None:
+                        os.close(fd)
+            return True
+        except OSError as exc:
+            logger.error(
+                "ram-guard: the durable containment-kill record was NOT "
+                "appended to %s (%s) — the kill STILL proceeds; the ORDER "
+                "is the guarantee, not the write's success",
+                target,
+                type(exc).__name__,
+            )
+            return False
+
+    return _append
+
