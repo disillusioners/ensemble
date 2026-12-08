@@ -168,6 +168,23 @@ ALLOWED: dict[str, dict[str, str]] = {
         _LORE_EMPRESS: "write-purity fixture pinned by the enumerated actor claim",
         _LORE_EMPEROR: "write-purity fixture pinned by the enumerated actor claim",
     },
+    # --- ephemeral-split lane (2026-12-08, F3a) ----------------------------
+    "docs/guidelines/guideline-ephemeral-split.md": {
+        _LORE_EMPEROR: (
+            "the LIVE decision-marker vocabulary (the bracketed ruling marker "
+            "the guideline points at) — cross-referenced from "
+            ".agents/shared/planning/ephemeral-split/decisions.md ('the live "
+            "marker set is <ruling-decision> x2'); renaming the marker breaks "
+            "every cross-reference, so the occurrences stay"
+        ),
+    },
+    "tests/unit/test_disk_class_ephemeral.py": {
+        _LORE_EMPEROR: (
+            "NEGATIVE pin: the sibling's forbidden phrase must NEVER appear "
+            "in the policy doc — the sweep's proof (the literal is parts-"
+            "assembled in the source so the phrase is not greppable)"
+        ),
+    },
 }
 
 GUARD_PATH = "tests/unit/test_persona_neutrality.py"

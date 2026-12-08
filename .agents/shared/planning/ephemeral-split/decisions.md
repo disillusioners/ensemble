@@ -1536,3 +1536,18 @@ The architect's §3.7 step-4 / §8 step-3 "merge-time" lines (`architecture-reco
 **I5 remaining verbs — RECORDED (carried).** push / stash-create / update-ref / filter-branch / subtree add remain unenforced (lexical guard cannot classify them); the standing L2 leg + stage-time exit-78 + commit guard are the enforcement.
 
 *Appended 2026-12-08 by the Round-3 final review cycle (end-of-file append only — no line above was inserted, deleted or rewritten).*
+
+## 2V. Round-3 close-out — the ledger's §2U F3a claim CORRECTED (2026-12-08; append-only)
+
+**F3a — the §2U claim was FALSE when written and is NOW TRUE.** §2U asserted "the test's allowlist carries the six remaining occurrences with their file → token → why entries" — at that moment NO such entry existed (the six lane occurrences were VIOLATIONS). Corrected by the Round-3 change: `tests/unit/test_persona_neutrality.py::ALLOWED` now carries (a) `docs/guidelines/guideline-ephemeral-split.md` → the lore token (the LIVE decision-marker vocabulary the guideline points at — cross-referenced from this ledger; renaming breaks every cross-reference, so the five occurrences stay) and (b) `tests/unit/test_disk_class_ephemeral.py` → the lore token (a NEGATIVE pin: the sibling's forbidden phrase must never appear in the policy doc — the house pattern, cf. the memoir persona-seed pin).
+
+**F3a — MEASURED counts (the method is stated, the numbers are reproducible).** The scan is `git grep -nwIi -e <token>… -- daemon/ tests/ docs/guidelines/ scripts/ agents/ CHANGELOG.md` over the TRACKED tree, one hit per (file, line, token) — the same surface and exit-code discipline as `tests/unit/test_persona_neutrality.py::derive_hits`:
+
+| | hits | violations (not covered by ALLOWED) | lane violations |
+|---|---|---|---|
+| BASE `6e27995e2` | 341 | **250** | 0 |
+| HEAD (with the new entries) | 347 | **250** | **0** |
+
+The lane's +6 hits are the five guideline marker occurrences and the one negative pin; the lane's contribution to the VIOLATION count is now **0** (it was +6). The remaining 250 violations are PRE-EXISTING (identical at base — the guard is red at base, a PRE-EXISTING RED outside this lane's scope; the lane's own occurrences are the only ones it may fix).
+
+*Appended 2026-12-08 by the Round-3 close-out (end-of-file append only — no line above was inserted, deleted or rewritten).*
