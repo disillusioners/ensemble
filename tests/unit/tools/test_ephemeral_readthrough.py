@@ -243,6 +243,19 @@ class TestTruncationHeadTail:
             "front slice, not head+tail"
         )
 
+    def test_the_char_budget_is_respected(self):
+        """§7: the char budget is the house contract — the pre-fix
+        head+tail branch returned a content 10x the budget for a single
+        long line (10,000 chars for a 1,000-char budget)."""
+        from daemon.tools._truncate import truncate_output
+
+        result = truncate_output("x" * 10000, max_chars=1000, max_lines=10000)
+        assert result.truncated is True
+        assert len(result.content) <= 1000 + 10, (
+            f"RED signature: the content is {len(result.content)} chars for a "
+            "1000-char budget (the char cap is 10x the budget)"
+        )
+
     def test_the_pagination_hint_still_names_the_first_unseen_item(self):
         """NEW-1: the marker is NOT an item — the hint keeps the house
         semantics (showing N of M, next offset = N+1 / N)."""
