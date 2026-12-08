@@ -5652,7 +5652,19 @@ def _boot_ram_guard(app, manager, config):
                 from daemon.services.ram_guard.publisher import (
                     BudgetPublisher,
                     resolve_snapshot_path,
+                    set_volatile_mount_probe,
                 )
+
+                # The platform's volatile-mount answer (the publisher
+                # itself reads no platform file).
+                try:
+                    from daemon.services.ram_guard.platform.linux_paths import (
+                        is_volatile_mount,
+                    )
+
+                    set_volatile_mount_probe(is_volatile_mount)
+                except Exception:  # noqa: BLE001 — the probe is optional
+                    pass
 
                 _snapshot_path = resolve_snapshot_path(
                     getattr(config.ram_guard, "budget_snapshot_path", None)

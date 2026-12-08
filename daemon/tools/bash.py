@@ -1578,6 +1578,7 @@ async def bash(
                 stdin=stdin_arg,
                 stdout=stdout_file,
                 stderr=stderr_file,
+                ceiling_bytes=ram_ceiling_bytes,
             )
             if not prepared.admitted:
                 return _build_refusal_envelope(
@@ -1666,9 +1667,11 @@ async def bash(
                 pgid=pgid,
                 start_time_jiffies=bash_start_time_jiffies,
                 start_time_status=bash_start_time_status,
-                ceiling_bytes=(
-                    prepared.ceiling_bytes if prepared.ceiling_bytes else ram_ceiling_bytes
-                ),
+                # The PER-CALL ceiling (the internal/test seam) is what
+                # is registered; ``None`` ⇒ the guard's own resolved
+                # ceiling (which the admission just set to the granted
+                # one) — the default path registers NO override.
+                ceiling_bytes=ram_ceiling_bytes,
                 unit=prepared.unit,
                 containment=prepared.containment,
                 ceiling_source=prepared.ceiling_source,

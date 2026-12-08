@@ -1786,6 +1786,7 @@ class BackgroundProcessManager:
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            ceiling_bytes=ram_ceiling_bytes,
         )
         if not prepared.admitted:
             async with self._lock:
@@ -1892,9 +1893,11 @@ class BackgroundProcessManager:
                 pgid=pgid,
                 start_time_jiffies=start_time_jiffies,
                 start_time_status=start_time_status,
-                ceiling_bytes=(
-                    prepared.ceiling_bytes if prepared.ceiling_bytes else ram_ceiling_bytes
-                ),
+                # The PER-CALL ceiling (the internal/test seam) is what
+                # is registered; ``None`` ⇒ the guard's own resolved
+                # ceiling (the admission just set it to the granted one)
+                # — the default path registers NO override.
+                ceiling_bytes=ram_ceiling_bytes,
                 unit=prepared.unit,
                 containment=prepared.containment,
                 ceiling_source=prepared.ceiling_source,

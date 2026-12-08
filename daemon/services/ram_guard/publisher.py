@@ -59,10 +59,6 @@ STATE_SUBDIR = Path(".agents") / "shared" / "state"
 #: The directory name that must NEVER appear in a snapshot path.
 FORBIDDEN_COMPONENT = "releases"
 
-#: The mount table probed for tmpfs mounts (absent ⇒ no tmpfs probe).
-MOUNTS_FILE = Path("/proc/self/mounts")
-
-
 def _is_under(path: Path, parent: Path) -> bool:
     """Is ``path`` at or under ``parent``?"""
     try:
@@ -72,28 +68,19 @@ def _is_under(path: Path, parent: Path) -> bool:
         return False
 
 
-def _tmpfs_mount_points() -> list:
-    """The tmpfs mount points, read from the mount table when available.
+#: The INJECTED volatile-mount probe — "is this path on a RAM-backed
+#: mount?".  The publisher is PORTABLE: it reads no platform file, so
+#: the mount-table knowledge is injected by the composition root (the
+#: platform's answer lives in ``platform/linux_paths.py``).  ``None``
+#: ⇒ the probe is unavailable and only the ``/tmp`` + ``releases/``
+#: rules apply.
+VOLATILE_MOUNT_PROBE = None
 
-    Returns an EMPTY list when the mount table is absent or unreadable
-    (a non-Linux host): the probe is a best-effort refinement of the
-    ``/tmp`` rule, never a dependency.
-    """
-    points = []
-    try:
-        text = MOUNTS_FILE.read_text(encoding="utf-8", errors="replace")
-    except (OSError, ValueError):
-        return points
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) < 3:
-            continue
-        if parts[2] == "tmpfs":
-            try:
-                points.append(Path(parts[1]))
-            except (OSError, ValueError):
-                continue
-    return points
+
+def set_volatile_mount_probe(probe) -> None:
+    """Install the platform's volatile-mount probe (the root's call)."""
+    global VOLATILE_MOUNT_PROBE
+    VOLATILE_MOUNT_PROBE = probe
 
 
 def volatile_path_reason(path: Path) -> Optional[str]:
@@ -115,7 +102,13 @@ def volatile_path_reason(path: Path) -> Optional[str]:
             "it (wi-1ca84e44)" % FORBIDDEN_COMPONENT
         )
     tmp_roots = [Path("/tmp"), Path(tempfile.gettempdir())]
-    tmp_roots.extend(_tmpfs_mount_points())
+    probe = VOLATILE_MOUNT_PROBE
+    if probe is not None:
+        try:
+            if probe(resolved):
+                return "the path is on a RAM-backed (tmpfs) mount"
+        except Exception:  # noqa: BLE001 — the probe never breaks the check
+            pass
     for root in tmp_roots:
         try:
             if _is_under(resolved, root):
@@ -341,8 +334,8 @@ class BudgetPublisher:
 __all__ = [
     "BudgetPublisher",
     "FORBIDDEN_COMPONENT",
-    "MOUNTS_FILE",
     "STATE_SUBDIR",
+    "set_volatile_mount_probe",
     "resolve_snapshot_path",
     "volatile_path_reason",
 ]

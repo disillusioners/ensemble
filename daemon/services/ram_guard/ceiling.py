@@ -117,6 +117,7 @@ def resolve_execution_ceiling(
     floor_bytes: int = RAM_GUARD_CEILING_FLOOR_BYTES,
     hard_cap_bytes: int = RAM_GUARD_CEILING_HARD_CAP_BYTES,
     ceiling_mib: Optional[int] = None,
+    ceiling_bytes: Optional[int] = None,
 ) -> tuple[int, str]:
     """The AT-SPAWN resolution → ``(ceiling_bytes, ceiling_source)``.
 
@@ -135,6 +136,11 @@ def resolve_execution_ceiling(
     """
     if ceiling_mib is not None:
         return int(ceiling_mib) * MIB, CEILING_SOURCE_EXPLICIT
+    if ceiling_bytes is not None:
+        # The EXPLICIT byte ceiling — the injected/operator override.  It
+        # is NOT clamped to the floor: an explicit ceiling is a stated
+        # request (the test seam asks for a deliberately tiny ceiling).
+        return int(ceiling_bytes), CEILING_SOURCE_EXPLICIT
     if available_bytes is None:
         logger.error(
             "ram-guard: the platform cannot report the available memory — "

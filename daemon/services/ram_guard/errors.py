@@ -301,6 +301,13 @@ def build_refusal_envelope(
         "ram_breach_observed": False,
         "coincident_timeout": False,
         "timeout_seconds": None,
+        "containment": containment,
+        "unit": unit,
+        "ceiling_source": ceiling_source,
+        "budget": dict(budget or {}),
+        "capability": capability or capability_reason,
+        # The MESSAGE is LAST — the house shape (the 3-key prefix, then
+        # the numerics, then the message tail).
         "message": (
             f"The execution was REFUSED before it started (reason {reason})."
             + (
@@ -313,11 +320,6 @@ def build_refusal_envelope(
                 f"{containment or CONTAINMENT_UNAVAILABLE})."
             )
         ),
-        "containment": containment,
-        "unit": unit,
-        "ceiling_source": ceiling_source,
-        "budget": dict(budget or {}),
-        "capability": capability or capability_reason,
     }
     assert tuple(payload.keys()) == ENVELOPE_KEYS, "envelope key set drifted"
     return json.dumps(payload)

@@ -182,6 +182,7 @@ def prepare_spawn(
     stdin: Any = None,
     stdout: Any = None,
     stderr: Any = None,
+    ceiling_bytes: Optional[int] = None,
 ) -> PreparedSpawn:
     """The shared preparation — the tripwire, the admission, the enforcer.
 
@@ -210,7 +211,10 @@ def prepare_spawn(
 
     # ── 2. THE ADMISSION ──
     outcome = guard.admit(
-        tracking_id=tracking_id, instance_id=instance_id, lane=lane
+        tracking_id=tracking_id,
+        instance_id=instance_id,
+        lane=lane,
+        ceiling_bytes=ceiling_bytes,
     )
     if not outcome.admitted:
         return PreparedSpawn(
@@ -268,10 +272,11 @@ def prepare_spawn(
         capability=capability,
         request=request,
     )
-    if getattr(enforcer, "name", "") == "linux-cgroup":
-        from .platform.linux_cgroup import build_unit_name
-
-        prepared.unit = build_unit_name(tracking_id)
+    # The unit name comes from the ENFORCER (it owns its naming scheme)
+    # — the core never imports a platform implementation.
+    unit_namer = getattr(enforcer, "unit_name", None)
+    if callable(unit_namer):
+        prepared.unit = unit_namer(tracking_id)
     return prepared
 
 

@@ -1,7 +1,9 @@
 """ENSEMBLE-32: platform gate tests (boot + registration belt-and-braces)."""
 
+import ast
 import logging
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -153,3 +155,540 @@ def test_register_empty_tracking_id_returns_none():
     g = RamGuard(enabled=True, resolved_ceiling=(1024*1024, 'test'), platform='linux')
     rec = g.register(tracking_id='', instance_id='i-1', lane='bash', pid=1, pgid=1, start_time_jiffies=1)
     assert rec is None
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The 2026-12-08 pins — the portability seam, the refusals, the fail-closed
+# discriminators and the Dec-7 escape vector.
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+PACKAGE_DIR = Path(__file__).resolve().parents[3] / "daemon" / "services" / "ram_guard"
+
+#: The PORTABLE CORE — the modules that must reference NOTHING
+#: platform-specific.  The seam (``platform`` / ``platform.base``) is the
+#: interface the core talks to; an IMPLEMENTATION module is forbidden.
+CORE_MODULES = (
+    "ceiling.py",
+    "budget.py",
+    "spawn.py",
+    "errors.py",
+    "events.py",
+    "reasons.py",
+    "verdict.py",
+    "snapshot.py",
+    "publisher.py",
+)
+# NOTE: ``support.py`` is deliberately NOT in the core set — it is the
+# ``/proc`` HELPER (``read_stat_entry`` / ``proc_start_time``), so it is
+# platform-specific by construction.
+
+#: The platform-SPECIFIC MECHANISMS the core may never reach for.
+#:
+#: These are the INVOCATION surfaces, not mere names: the core may
+#: COMPARE a command's leading token with ``"systemd-run"`` (the
+#: tripwire — a NAME compared against, and the tripwire is what stops
+#: a command from minting its own scope), but it may never invoke a
+#: unit manager, read ``/proc``, signal a process or group, or shell
+#: out.
+FORBIDDEN_TOKENS = (
+    "os.killpg",
+    "killpg",
+    "/proc/",
+    "import signal",
+    "signal.SIG",
+    "platform.system",
+    "subprocess",
+    "os.kill",
+    "os.system",
+    "popen",
+)
+
+#: The platform IMPLEMENTATION modules the core may never import.
+FORBIDDEN_IMPORTS = (
+    "platform.linux_cgroup",
+    "platform.linux_proc",
+    "platform.linux_tracked",
+    "platform.footprint",
+    "platform.ladder",
+    # …nor any unit-manager / bus client (the invocation surface).
+    "systemd",
+    "dbus",
+    "sdbus",
+)
+
+
+def _strip_docstrings(tree):
+    """The tree without its docstrings (the CODE only)."""
+    for node in ast.walk(tree):
+        if isinstance(
+            node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            body = list(node.body)
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                node.body = body[1:] or [ast.Pass()]
+    return tree
+
+
+def test_the_portable_core_references_nothing_platform_specific():
+    """The PORTABILITY pin — the core is portable BY CONSTRUCTION.
+
+    A static/import inspection: the core modules name no
+    platform-specific mechanism (no ``/proc``, no ``systemd``, no
+    signals, no process groups, no subprocess) and import no platform
+    IMPLEMENTATION — only the seam (``platform`` / ``platform.base``).
+    """
+    import ast
+
+    for name in CORE_MODULES:
+        path = PACKAGE_DIR / name
+        assert path.exists(), name
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        # The CODE only — a docstring may NAME a forbidden mechanism
+        # (the tripwire's own docstring names ``systemd-run``); what
+        # matters is that the module never CALLS or READS one.
+        code = ast.unparse(_strip_docstrings(tree))
+        for token in FORBIDDEN_TOKENS:
+            assert token not in code, f"{name} references {token!r}"
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith("platform.linux"), (
+                    f"{name} imports the platform implementation "
+                    f"{node.module!r}"
+                )
+                assert node.module not in FORBIDDEN_IMPORTS, (
+                    f"{name} imports the platform implementation "
+                    f"{node.module!r}"
+                )
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not alias.name.startswith("platform.linux"), (
+                        f"{name} imports the platform implementation "
+                        f"{alias.name!r}"
+                    )
+                    assert alias.name not in FORBIDDEN_IMPORTS, (
+                        f"{name} imports {alias.name!r}"
+                    )
+
+
+def test_the_core_imports_only_the_seam():
+    """The core reaches the platform ONLY through the seam's interface."""
+    import ast
+
+    for name in CORE_MODULES:
+        tree = ast.parse((PACKAGE_DIR / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                if node.module.startswith("platform"):
+                    assert node.module in ("platform", "platform.base"), (
+                        f"{name} imports {node.module!r} — the seam's "
+                        f"interface is platform / platform.base only"
+                    )
+
+
+# ── The Darwin / Windows refusals ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "system_name,enforcer_name",
+    (("Darwin", "macos-rlimit"), ("Windows", "windows-jobobject")),
+)
+def test_an_unimplemented_platform_refuses_and_names_itself(
+    system_name, enforcer_name, monkeypatch
+):
+    """The refusal NAMES the platform AND the missing enforcer.
+
+    The platform is ABSENT from the registry ⇒ the execution is REFUSED
+    (never silently downgraded) and the typed envelope carries the
+    platform + the enforcer that is not implemented.
+    """
+    from daemon.services.ram_guard import platform as platform_module
+    from daemon.services.ram_guard.platform import resolve_enforcer
+
+    monkeypatch.setattr(platform_module, "platform_name", lambda: system_name)
+    enforcer, capability = resolve_enforcer("require")
+    assert enforcer is None
+    assert capability.available is False
+    assert system_name in capability.reason
+    assert enforcer_name in capability.reason
+
+    from daemon.services.ram_guard.spawn import prepare_spawn
+
+    prepared = prepare_spawn(
+        guard=_FakeGuard(),
+        tracking_id="t-1",
+        instance_id="i-1",
+        lane="bash",
+        command="echo hi",
+    )
+    assert prepared.admitted is False
+    assert prepared.reason == "containment-unavailable"
+    assert prepared.containment == "unavailable"
+    assert system_name in prepared.capability_reason
+
+
+class _FakeGuard:
+    """The minimal guard double for the admission + enforcer seam."""
+
+    def __init__(self):
+        from daemon.services.ram_guard.guard import AdmissionOutcome
+
+        self.containment_mode = "require"
+        self._outcome = AdmissionOutcome(
+            admitted=True,
+            ceiling_bytes=256 * 1024 * 1024,
+            ceiling_source="mem-available",
+            budget={},
+            reason=None,
+            lane_key="i-1",
+            mem_available_bytes=0,
+        )
+
+    def admit(self, **kwargs):
+        return self._outcome
+
+    def resolve_enforcer(self, mode=None):
+        from daemon.services.ram_guard.platform import resolve_enforcer
+
+        return resolve_enforcer(mode or self.containment_mode)
+
+
+def test_the_default_containment_mode_is_require():
+    """The DEFAULT is fail-closed: ``require`` (never a silent downgrade)."""
+    from daemon.config import RamGuardConfig
+    from daemon.services.ram_guard.platform import MODE_REQUIRE
+
+    assert RamGuardConfig().containment == MODE_REQUIRE
+    assert MODE_REQUIRE == "require"
+
+
+def test_a_missing_capability_refuses_before_the_spawn(monkeypatch):
+    """The capability missing ⇒ the REFUSAL — the command never starts."""
+    from daemon.services.ram_guard import platform as platform_module
+    from daemon.services.ram_guard.spawn import prepare_spawn
+
+    monkeypatch.setattr(platform_module, "platform_name", lambda: "Darwin")
+    prepared = prepare_spawn(
+        guard=_FakeGuard(),
+        tracking_id="t-1",
+        instance_id="i-1",
+        lane="bash",
+        command="echo hi",
+    )
+    assert prepared.admitted is False
+    assert prepared.reason == "containment-unavailable"
+    # NOTHING was armed — the containment says so.
+    assert prepared.containment == "unavailable"
+    assert prepared.enforcer is None
+
+
+def test_the_tripwire_refuses_a_leading_systemd_run():
+    """A leading ``systemd-run`` is REFUSED (``unit-spawn-refused``).
+
+    The command would mint its OWN scope and leave the capped cgroup.
+    """
+    from daemon.services.ram_guard.spawn import prepare_spawn
+
+    prepared = prepare_spawn(
+        guard=_FakeGuard(),
+        tracking_id="t-1",
+        instance_id="i-1",
+        lane="bash",
+        command="systemd-run --scope sleep 10",
+    )
+    assert prepared.admitted is False
+    assert prepared.reason == "unit-spawn-refused"
+    assert prepared.containment == "unavailable"
+
+
+def test_a_vanished_unit_is_an_unattributed_kill(monkeypatch):
+    """The unit vanished before its Result could be read ⇒ UNATTRIBUTED.
+
+    Never mapped to success: the cause is unprovable.
+    """
+    from daemon.services.ram_guard.platform import base as base_module
+    from daemon.services.ram_guard.platform.linux_cgroup import (
+        LinuxCgroupEnforcer,
+        UnitOutcome,
+    )
+
+    enforcer = LinuxCgroupEnforcer()
+    handle = base_module.ArmedExecution(
+        kind="linux-cgroup",
+        pid=4242,
+        pgid=4242,
+        unit="ensemble-exec-t-1.service",
+        tracking_id="t-1",
+        process=None,
+    )
+    monkeypatch.setattr(
+        "daemon.services.ram_guard.platform.linux_cgroup.read_unit_outcome",
+        lambda unit, cgroup_root=None: UnitOutcome(unit=unit, vanished=True),
+    )
+    verdict = enforcer.classify(handle, 137)
+    assert verdict.kind == base_module.EXIT_UNATTRIBUTED
+    assert "unattributed" in verdict.reason or "vanish" in verdict.reason
+
+
+def test_a_proven_cgroup_oom_is_attributed():
+    """``Result=oom-kill`` (or a proven ``oom_kill``) ⇒ the OOM verdict."""
+    from daemon.services.ram_guard.platform.base import EXIT_ENFORCER_OOM
+    from daemon.services.ram_guard.platform.linux_cgroup import UnitOutcome
+
+    assert UnitOutcome(unit="u", result="oom-kill").proven_oom is True
+    assert UnitOutcome(unit="u", oom_killed=True).proven_oom is True
+    assert UnitOutcome(unit="u", result="success").proven_oom is False
+    assert EXIT_ENFORCER_OOM == "enforcer-oom"
+
+
+# ── The Dec-7 escape vector ────────────────────────────────────────────────
+
+
+def test_the_dec7_union_enumerates_by_pgid_sid_stamp_and_closure(tmp_path):
+    """The union is pgid ∪ sid ∪ ENV-STAMP ∪ the ppid closure.
+
+    The Dec-7 shape: a member that LEFT the tracked process group is
+    still OWNED (the stamp) and a grandchild is still owned (the
+    closure) — the union is what the kill must reach.
+    """
+    from daemon.services.ram_guard.platform.linux_proc import (
+        scan_env_stamp_index,
+        scan_proc,
+    )
+    from daemon.services.ram_guard.platform.linux_tracked import (
+        LinuxTrackedEnforcer,
+    )
+    from daemon.services.ram_guard.platform.base import ArmedExecution
+    from tests.unit.services.ram_guard_fixtures import (
+        FakeProc,
+        write_proc_tree,
+    )
+
+    root = tmp_path / "proc"
+    write_proc_tree(
+        root,
+        [
+            # The leader (pgid 4242, sid 4242).
+            FakeProc(pid=4242, pgrp=4242, ppid=1, starttime=4242, rss_kb=1024,
+                     pss_kb=512,
+                     environ=b"PATH=/bin\x00ENSEMBLE_BASH_TRACKING_ID=t-1\x00"),
+            # The member that LEFT the group — the stamp still owns it.
+            FakeProc(pid=5252, pgrp=5252, ppid=1, starttime=4243, rss_kb=1024,
+                     pss_kb=512,
+                     environ=b"PATH=/bin\x00ENSEMBLE_BASH_TRACKING_ID=t-1\x00"),
+            # The grandchild (the ppid closure).
+            FakeProc(pid=4342, pgrp=4242, ppid=4242, starttime=4244, rss_kb=1024,
+                     pss_kb=512,
+                     environ=b"PATH=/bin\x00ENSEMBLE_BASH_TRACKING_ID=t-1\x00"),
+        ],
+    )
+    enforcer = LinuxTrackedEnforcer(proc_root=root)
+    handle = ArmedExecution(
+        kind="linux-tracked",
+        pid=4242,
+        pgid=4242,
+        tracking_id="t-1",
+        process=None,
+        metadata={"lane": "bash", "instance_id": "i-1"},
+    )
+    table = scan_proc(root)
+    stamp_index = scan_env_stamp_index(
+        root,
+        markers={"t-1": "ENSEMBLE_BASH_TRACKING_ID"},
+    )
+    union = enforcer._union(handle, table, stamp_index)
+    assert 4242 in union, "the pgid member"
+    assert 4342 in union, "the closure member"
+    assert 5252 in union, "the member that left the group (the env stamp)"
+
+
+def test_the_dec7_kill_is_per_pid_and_killed_only_when_the_union_is_empty(
+    tmp_path, monkeypatch
+):
+    """The kill reaches EVERY union member; the verdict is KILLED only
+    when the union is PROVABLY empty.
+
+    The control: a member that survives the kill ⇒ ``kill-failed`` (the
+    survivors are still the daemon's problem).
+    """
+    from daemon.services.ram_guard.platform.ladder import ram_kill_ladder
+    from daemon.services.ram_guard.platform.linux_proc import scan_proc
+    from tests.unit.services.ram_guard_fixtures import (
+        FakeProc,
+        install_kill_census,
+        kill_tree,
+        write_proc_tree,
+    )
+
+    root = tmp_path / "proc"
+    write_proc_tree(
+        root,
+        [
+            FakeProc(pid=4242, pgrp=4242, ppid=1, starttime=4242, rss_kb=1024,
+                     pss_kb=512,
+                     environ=b"PATH=/bin\x00ENSEMBLE_BASH_TRACKING_ID=t-1\x00"),
+            # The member that LEFT the group — the union's hard case.
+            FakeProc(pid=5252, pgrp=5252, ppid=1, starttime=4243, rss_kb=1024,
+                     pss_kb=512,
+                     environ=b"PATH=/bin\x00ENSEMBLE_BASH_TRACKING_ID=t-1\x00"),
+        ],
+    )
+    census = install_kill_census(monkeypatch, tmp_path)
+    union = (4242, 5252)
+    status, reason = ram_kill_ladder(
+        4242,
+        4242,
+        0.01,
+        proc_root=root,
+        tracking_id="t-1",
+        captured_pgid=4242,
+        registered=True,
+        guard_enabled=True,
+        platform="linux",
+        lane="bash",
+        watched_pids=union,
+        union_pids=union,
+    )
+    assert status == "killed", reason
+    # The PER-PID leg reached the member that left the group — the leg
+    # the pgid-scoped signal alone could NOT deliver.
+    assert (5252, 15) in census.per_pid, census.per_pid
+    # The union is provably empty now.
+    table = scan_proc(root)
+    assert not [pid for pid in union if pid in table.entries]
+
+
+def test_the_dec7_cgroup_kill_targets_the_unit_not_the_client():
+    """Under ``linux-cgroup`` the kill targets the UNIT.
+
+    A client-only kill (the ``--wait`` process) would leave the payload
+    running inside the capped cgroup — the Dec-7 shape.  The kill is
+    issued against the UNIT's name.
+    """
+    from daemon.services.ram_guard.platform.linux_cgroup import kill_unit
+
+    calls = []
+
+    def _fake_runner(argv, timeout=None):
+        calls.append(list(argv))
+
+        class _Completed:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return _Completed()
+
+    assert kill_unit("ensemble-exec-t-1.service", signal="KILL", runner=_fake_runner)
+    assert calls, "the kill must be issued"
+    argv = calls[0]
+    assert "ensemble-exec-t-1.service" in argv, argv
+    # It is a ``systemctl kill`` against the UNIT — never a signal to
+    # the client pid.
+    assert "kill" in argv, argv
+    assert not any(str(token).isdigit() for token in argv[1:]), argv
+
+
+def test_the_cgroup_unit_is_created_with_the_reservation_and_pinned_ids(tmp_path):
+    """The unit carries ``MemoryMax=<reservation>`` + the pinned ids.
+
+    The uid/gid are pinned (the system bus runs payloads as ROOT
+    otherwise) and the swap escape is closed (``MemorySwapMax=0``).
+    """
+    from daemon.services.ram_guard.platform.linux_cgroup import (
+        build_service_argv,
+        build_unit_name,
+    )
+
+    argv = build_service_argv(
+        tracking_id="t-1",
+        argv=["/bin/true"],
+        memory_max_bytes=64 * 1024 * 1024,
+        swap_max_bytes=0,
+        env={"PATH": "/usr/bin:/bin", "HOME": "/home/nea", "LANG": "C.UTF-8",
+             "TMPDIR": "/tmp", "OPENAI_API_KEY": "sk-not-a-real-key",
+             "SYSTEM_ENCRYPTION_KEY": "not-a-real-key"},
+        tracking_env_var="ENSEMBLE_BASH_TRACKING_ID",
+    )
+    joined = " ".join(argv)
+    assert build_unit_name("t-1") in joined
+    assert "MemoryMax=67108864" in joined
+    assert "MemorySwapMax=0" in joined
+    assert "OOMPolicy=stop" in joined
+    assert "KillMode=control-group" in joined
+    assert "--uid=" in joined and "--gid=" in joined
+    # The environment is an ALLOW-LIST: only the four non-secret names
+    # and the guard's own stamp travel.  The daemon's CREDENTIALS never
+    # reach the unit's world-readable ``Environment=`` property.
+    assert "--setenv=PATH=/usr/bin:/bin" in joined
+    assert "--setenv=HOME=/home/nea" in joined
+    assert "--setenv=LANG=C.UTF-8" in joined
+    assert "--setenv=TMPDIR=/tmp" in joined
+    assert "--setenv=ENSEMBLE_BASH_TRACKING_ID=t-1" in joined
+    assert "OPENAI_API_KEY" not in joined
+    assert "SYSTEM_ENCRYPTION_KEY" not in joined
+
+
+def test_the_guard_never_echoes_a_forwarded_variable_value(caplog):
+    """The SIBLING SURFACE: the guard's own output carries NO value.
+
+    The forwarded environment is metadata-free by construction (the
+    allow-list holds four non-secret names), and the guard's OWN log
+    lines and the ENVELOPE must never echo a forwarded value — a
+    forwarding bug that logs what it forwards is the same leak with a
+    receipt attached.
+    """
+    import json
+    import logging
+
+    from daemon.services.ram_guard.errors import format_ram_envelope
+    from daemon.services.ram_guard.guard import RamGuard
+    from daemon.services.ram_guard.platform.linux_cgroup import forward_env
+
+    sentinel = "sentinel-value-must-never-be-echoed-4f2c"
+    forwarded = forward_env(
+        {
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/home/nea",
+            "LANG": "C.UTF-8",
+            "TMPDIR": "/tmp",
+            "OPENAI_API_KEY": sentinel,
+            "SYSTEM_ENCRYPTION_KEY": sentinel,
+        },
+        tracking_env_var="ENSEMBLE_BASH_TRACKING_ID",
+        tracking_id="t-1",
+    )
+    # 1 — the allow-list: the secret never leaves the daemon.
+    assert sentinel not in json.dumps(forwarded)
+    assert "OPENAI_API_KEY" not in forwarded
+    assert "SYSTEM_ENCRYPTION_KEY" not in forwarded
+    assert set(forwarded) == {
+        "PATH",
+        "HOME",
+        "LANG",
+        "TMPDIR",
+        "ENSEMBLE_BASH_TRACKING_ID",
+    }
+
+    # 2 — the guard's SPAWN log line carries no env VALUE.
+    guard = RamGuard(enabled=True, resolved_ceiling=(1024 * 1024, "test"))
+    record = guard.register(
+        tracking_id="t-1",
+        instance_id="i-1",
+        lane="bash",
+        pid=4242,
+        pgid=4242,
+        start_time_jiffies=4242,
+    )
+    assert record is not None
+    with caplog.at_level(logging.INFO):
+        guard._log_spawn(record)
+    assert caplog.records, "the spawn line must be published"
+    assert sentinel not in caplog.text
+    assert sentinel not in format_ram_envelope(record)

@@ -73,6 +73,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -135,37 +136,39 @@ CAPABILITY_AUTHORIZATION_DENIED = "authorization-denied"
 #: own message is propagated.
 CAPABILITY_SPAWN_FAILED = "unit-creation-refused"
 
-#: The env names forwarded EXPLICITLY to the transient service.  A
-#: transient service inherits the systemd MANAGER's environment, not the
-#: caller's — so anything the command needs must be named here.
+#: The environment names forwarded into the transient unit — an
+#: **ALLOW-LIST**, never a deny-list and never parity.
+#:
+#: **WHY AN ALLOW-LIST.**  The transient unit's ``Environment=``
+#: property is readable by ANY local user: a property read needs no
+#: polkit action, so whatever lands there is PUBLIC to the machine.
+#: Forwarding the daemon's environment (parity) therefore publishes the
+#: daemon's LIVE CREDENTIALS — the LLM provider key, the system
+#: encryption key, the MCP/tool secrets.  A deny-list cannot fix that:
+#: it fails the first time a NEW secret appears, and the daemon's
+#: environment is exactly where secrets accumulate.  An allow-list is
+#: also LEGIBLE: one tuple, read at a glance, says exactly what leaves
+#: the daemon.
+#:
+#: Each entry is justified:
+#:
+#: * ``PATH``    — the command must find its binaries;
+#: * ``HOME``    — the tool resolves paths against it (``~`` expansion);
+#: * ``LANG``    — the child's output encoding (a C locale breaks UTF-8);
+#: * ``TMPDIR``  — the child's scratch space;
+#: * the two tracking stamps — the guard's OWN ownership stamps: the
+#:   lane-aware P6 ownership check and the hardened tracking union both
+#:   read them out of the child's ``/proc/<pid>/environ``.
+#:
+#: NOTHING ELSE LEAVES THE DAEMON.  A variable that is not on this list
+#: is not forwarded — not even when the tool's own child would have
+#: received it (the contained execution is deliberately the narrower
+#: environment).
 FORWARDED_ENV_NAMES: Tuple[str, ...] = (
     "PATH",
     "HOME",
     "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TZ",
-    "TERM",
     "TMPDIR",
-    "TEMP",
-    "TMP",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "PWD",
-    "PYTHONPATH",
-    "PYTHONHOME",
-    "VIRTUAL_ENV",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "REQUESTS_CA_BUNDLE",
-    "NODE_EXTRA_CA_CERTS",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
 )
 
 #: The ownership stamp (the guard's P6 authorisation and the hardened
@@ -208,49 +211,32 @@ def forward_env(
     tracking_env_var: Optional[str] = None,
     tracking_id: Optional[str] = None,
 ) -> Dict[str, str]:
-    """The environment forwarded EXPLICITLY to the transient service.
+    """The environment forwarded into the transient unit.
 
-    A transient service inherits the systemd MANAGER's environment, not
-    the caller's — so the execution's environment must be forwarded
-    explicitly or the command loses it (``PATH``, the locale, the
-    ``HOME`` the tool resolves paths against, and the KMS/secret-marker
-    values the daemon resolved FOR the command).
+    **The ALLOW-LIST is the only filter** (see
+    :data:`FORWARDED_ENV_NAMES`): a name that is not on the list is not
+    forwarded, whatever the source env carries.  The daemon's LIVE
+    CREDENTIALS can therefore never reach the unit's ``Environment=``
+    property, which any local user can read.
 
-    The allow-listed names above are the MINIMUM (always present when
-    the source env carries them); every other name is forwarded too —
-    dropping a resolved credential would be a silent behaviour
-    regression for every secret-marker user.
-
-    The daemon-internal denylist is stripped LAST, so neither the
-    source env nor an ``extra`` can smuggle a daemon credential into a
-    unit's properties.  (The spawn boundary has already scrubbed the
-    child's env of the bind/DB/attestation family; this is the second
-    layer.)
-
-    **The exposure delta, stated plainly:** the forwarded values live in
-    the transient unit's ``Environment`` property, which any local user
-    able to query the system manager can read — whereas the child's
-    ``/proc/<pid>/environ`` is readable only by the same uid and root.
-    The delta is bounded by the unit's lifetime and the denylist.  The
-    hardening follow-up is an ``EnvironmentFile=`` (0600) instead of
-    per-variable ``--setenv``; it is recorded in the runbook.
+    The guard's OWN stamp is added on top (the lane's ownership stamp —
+    the P6 ownership check and the hardened union read it out of the
+    child's ``/proc/<pid>/environ``).
     """
     forwarded: Dict[str, str] = {}
     for name in FORWARDED_ENV_NAMES:
-        value = env.get(name)
+        value = (env or {}).get(name)
         if value is not None:
-            forwarded[name] = value
-    for name, value in (env or {}).items():
-        if value is None:
-            continue
-        forwarded[str(name)] = str(value)
+            forwarded[name] = str(value)
     for name, value in (extra or {}).items():
         if value is None:
+            continue
+        if name not in FORWARDED_ENV_NAMES:
             continue
         forwarded[str(name)] = str(value)
     if tracking_env_var and tracking_id:
         forwarded[tracking_env_var] = str(tracking_id)
-    return {k: v for k, v in forwarded.items() if not _is_denied(k)}
+    return forwarded
 
 
 # ── The tripwire ────────────────────────────────────────────────────────────
@@ -510,6 +496,9 @@ def build_service_argv(
         tracking_env_var=tracking_env_var,
         tracking_id=tracking_id,
     )
+    # The ALLOW-LISTED values only (never the daemon's environment) —
+    # the property is world-readable, so only non-secret names may
+    # travel this way.
     for key in sorted(forwarded):
         head.append(f"--setenv={key}={forwarded[key]}")
     head.append("--")
@@ -749,6 +738,10 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
     """
 
     name = "linux-cgroup"
+
+    def unit_name(self, tracking_id: str) -> Optional[str]:
+        """The transient unit's name for ``tracking_id``."""
+        return build_unit_name(tracking_id)
 
     def __init__(
         self,

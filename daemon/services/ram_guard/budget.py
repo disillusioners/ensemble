@@ -272,6 +272,7 @@ class BudgetLedger:
         mem_available_bytes: int,
         daemon_anon_bytes: Optional[int] = None,
         reserve_bytes: Optional[int] = None,
+        floor_bytes: Optional[int] = None,
     ) -> AdmissionResult:
         """Admit ONE execution — the serialized admission of D3.
 
@@ -331,7 +332,10 @@ class BudgetLedger:
             fleet_remaining = fleet_limit - fleet_reserved
             ceiling_i = min(requested, lane_remaining, fleet_remaining)
 
-            if ceiling_i < self._ceiling_floor_bytes:
+            floor = (
+                self._ceiling_floor_bytes if floor_bytes is None else int(floor_bytes)
+            )
+            if ceiling_i < floor:
                 logger.warning(
                     "ram-guard: budget EXHAUSTED (lane=%s requested=%d "
                     "lane_remaining=%d fleet_remaining=%d floor=%d) — the "
@@ -340,7 +344,7 @@ class BudgetLedger:
                     requested,
                     lane_remaining,
                     fleet_remaining,
-                    self._ceiling_floor_bytes,
+                    floor,
                 )
                 snapshot = BudgetSnapshot(
                     fleet_limit_bytes=fleet_limit,

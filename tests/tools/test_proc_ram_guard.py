@@ -129,6 +129,29 @@ class _RecordingGuard:
         self.events: list = []
         self._reads = 0
 
+    # ── the 2026-12-08 ADMISSION + ARMING seam ────────────────────────────
+    # The lanes now go through ``prepare_spawn``: the tripwire, the
+    # admission (``admit``) and the containment (``resolve_enforcer`` →
+    # ``arm``).  The double implements that seam with the SAME contract
+    # (a real ``AdmissionOutcome`` and a real spawn) — the assertions are
+    # NOT weakened to accommodate it.  The admissions are recorded on
+    # their OWN list: the ORDERING assertions read ``events`` and must
+    # see exactly the lane's own ordering.
+
+    def admit(self, **kwargs):
+        from tests.helpers.ram_guard_lane_doubles import guard_double_admission
+
+        return guard_double_admission(
+            self,
+            instance_id=kwargs.get("instance_id"),
+            lane=kwargs.get("lane", "bash"),
+        )
+
+    def resolve_enforcer(self, mode=None):
+        from tests.helpers.ram_guard_lane_doubles import guard_double_enforcer
+
+        return guard_double_enforcer(self)
+
     # ── the guard's registry API (the facade calls exactly these) ──
     def register(self, **kwargs):
         self.events.append(("register", kwargs))
@@ -212,6 +235,16 @@ def real_guard():
         poll_interval_ms=100,
         grace_ms=100,
         pss_confirm_deadline_ms=250,
+        # The TRACKED mode — the sampling lane.
+        #
+        # These legs assert the GUARD'S OWN kill path (the ladder's
+        # verdict, the proc lane's ``ram_killed: true`` surface).  Under
+        # the default ``require`` mode the execution would instead be
+        # contained by the KERNEL (a transient unit with MemoryMax) and
+        # the verdict would be the cgroup's OOM — a different contract,
+        # exercised by the opt-in real-scope test.  The mode is the
+        # CONTAINMENT under test; the ASSERTIONS are unchanged.
+        containment_mode="tracked",
     )
     set_ram_guard(guard)
     guard.start()
@@ -1188,9 +1221,14 @@ class TestSpawnWindowOrphanRelease:
 
         manager = get_background_process_manager()
 
-        async def slow_spawn(command, **kwargs):
+        async def slow_spawn(command, *args, **kwargs):
             """The spawn window: sleep, clean up INSIDE it, then return
-            a mock proc (the C2 shape, verbatim)."""
+            a mock proc (the C2 shape, verbatim).
+
+            The 2026-12-08 seam: the enforcer spawns the ARGV form
+            (``/bin/sh -c <command>``), so the mock takes the extra
+            positional argv elements.
+            """
             await asyncio.sleep(0.1)
             await manager.cleanup_instance(unique_instance_id)
             mock_proc = MagicMock()
@@ -1201,8 +1239,14 @@ class TestSpawnWindowOrphanRelease:
             mock_proc.wait = AsyncMock(return_value=-9)
             return mock_proc
 
+        # The 2026-12-08 seam: the lane now launches the command through
+        # the ENFORCER (``prepare_spawn`` → ``arm``), which spawns with
+        # ``create_subprocess_exec`` on the ARGV form (``/bin/sh -c ...``
+        # — the same thing the shell form ran).  ``asyncio`` is ONE module
+        # object, so patching it here intercepts the enforcer's spawn too:
+        # the spawn-window race is unchanged, only its seam moved.
         with patch(
-            "daemon.tools.proc_tools.asyncio.create_subprocess_shell",
+            "daemon.tools.proc_tools.asyncio.create_subprocess_exec",
             new=slow_spawn,
         ):
             process_id, err = await manager.start_process(

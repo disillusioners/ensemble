@@ -278,6 +278,12 @@ class RamGuard:
 
         # ── D2 — the sizing knobs ──
         self._explicit_ceiling_mib = ceiling_mib
+        # An INJECTED ceiling (the test/operator seam) governs the
+        # ENFORCED ceiling exactly like the ``ceiling_mib`` knob: it is
+        # an explicit, stated ceiling — never the derived one.
+        self._explicit_ceiling_bytes: Optional[int] = (
+            int(resolved_ceiling[0]) if resolved_ceiling else None
+        )
         self._ceiling_fraction = float(ceiling_fraction)
         self._ceiling_floor_bytes = int(ceiling_floor_bytes)
         self._ceiling_hard_cap_bytes = int(ceiling_hard_cap_bytes)
@@ -594,6 +600,7 @@ class RamGuard:
             floor_bytes=self._ceiling_floor_bytes,
             hard_cap_bytes=self._ceiling_hard_cap_bytes,
             ceiling_mib=self._explicit_ceiling_mib,
+            ceiling_bytes=self._explicit_ceiling_bytes,
         )
 
     def live_consumption_bytes(self) -> int:
@@ -612,6 +619,7 @@ class RamGuard:
         tracking_id: str,
         instance_id: Optional[str],
         lane: str,
+        ceiling_bytes: Optional[int] = None,
     ) -> AdmissionOutcome:
         """Admit ONE execution — the SHARED admission path (D2 + D3 + D6).
 
@@ -621,7 +629,22 @@ class RamGuard:
         is exhausted.
         """
         lane_key = instance_id or "daemon"
-        ceiling_bytes, ceiling_source = self.resolve_execution_ceiling()
+        floor_bytes: Optional[int] = None
+        if ceiling_bytes is not None:
+            # The PER-CALL ceiling (the internal/test seam) is EXPLICIT:
+            # it is granted as requested and is exempt from the
+            # admission floor (an explicit ceiling is a stated request).
+            requested_ceiling = int(ceiling_bytes)
+            ceiling_source = CEILING_SOURCE_EXPLICIT
+            floor_bytes = 0
+        else:
+            requested_ceiling, ceiling_source = self.resolve_execution_ceiling()
+            if ceiling_source == CEILING_SOURCE_EXPLICIT:
+                # An EXPLICIT ceiling (the operator knob or the injected
+                # test seam) is exempt from the ADMISSION floor: it is a
+                # stated request.  The fleet/lane remaining still bound
+                # it — only the DERIVED ceiling is floor-clamped.
+                floor_bytes = 0
         available = self._available_bytes()
         if available is None:
             available = 0
@@ -629,10 +652,11 @@ class RamGuard:
         footprint = self._daemon_anon_bytes()
         result: AdmissionResult = self._budget.admit(
             lane_key=lane_key,
-            requested_ceiling_bytes=ceiling_bytes,
+            requested_ceiling_bytes=requested_ceiling,
             mem_available_bytes=available,
             daemon_anon_bytes=footprint,
             reserve_bytes=self._fleet_reserve_bytes,
+            floor_bytes=floor_bytes,
         )
         if not result.admitted:
             logger.error(

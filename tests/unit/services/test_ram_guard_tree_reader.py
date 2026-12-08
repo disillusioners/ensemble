@@ -340,6 +340,9 @@ def test_package_module_decomposition_is_frozen():
         # The daemon's own ANONYMOUS footprint (the ``D`` term).
         "footprint",
         "ladder",
+        # The Linux volatile-mount probe (the publisher's injected
+        # answer — the publisher itself reads no platform file).
+        "linux_paths",
         "linux_cgroup",
         "linux_proc",
         "linux_tracked",

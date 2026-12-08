@@ -199,6 +199,29 @@ class _RecordingGuard:
         self.release_refusals: list[str] = []
         self._reads = 0
 
+    # ── the 2026-12-08 ADMISSION + ARMING seam ────────────────────────────
+    # The lanes now go through ``prepare_spawn``: the tripwire, the
+    # admission (``admit``) and the containment (``resolve_enforcer`` →
+    # ``arm``).  The double implements that seam with the SAME contract
+    # (a real ``AdmissionOutcome`` and a real spawn) — the assertions are
+    # NOT weakened to accommodate it.  The admissions are recorded on
+    # their OWN list: the ORDERING assertions read ``events`` and must
+    # see exactly the lane's own ordering.
+
+    def admit(self, **kwargs):
+        from tests.helpers.ram_guard_lane_doubles import guard_double_admission
+
+        return guard_double_admission(
+            self,
+            instance_id=kwargs.get("instance_id"),
+            lane=kwargs.get("lane", "bash"),
+        )
+
+    def resolve_enforcer(self, mode=None):
+        from tests.helpers.ram_guard_lane_doubles import guard_double_enforcer
+
+        return guard_double_enforcer(self)
+
     # ── the guard's registry API (the facade calls exactly these three) ──
     def register(self, **kwargs):
         self.events.append(("register", kwargs))
@@ -325,6 +348,16 @@ def real_guard():
         poll_interval_ms=100,
         grace_ms=100,
         pss_confirm_deadline_ms=250,
+        # The TRACKED mode — the sampling lane.
+        #
+        # These legs assert the GUARD'S OWN kill path (the ladder's
+        # verdict, the proc lane's ``ram_killed: true`` surface).  Under
+        # the default ``require`` mode the execution would instead be
+        # contained by the KERNEL (a transient unit with MemoryMax) and
+        # the verdict would be the cgroup's OOM — a different contract,
+        # exercised by the opt-in real-scope test.  The mode is the
+        # CONTAINMENT under test; the ASSERTIONS are unchanged.
+        containment_mode="tracked",
     )
     set_ram_guard(guard)
     guard.start()
@@ -1173,11 +1206,17 @@ class TestNoFalseAttribution:
         captured = {}
 
         real_shell = asyncio.create_subprocess_shell
+        real_exec = asyncio.create_subprocess_exec
 
         async def spy(*args, **kwargs):
             captured["env"] = kwargs.get("env")
-            return await real_shell(*args, **kwargs)
+            return await real_exec(*args, **kwargs)
 
+        # The 2026-12-08 seam: the lane launches through the ENFORCER,
+        # which spawns the ARGV form (``/bin/sh -c <command>``) — the
+        # same thing the shell form ran.  ``asyncio`` is ONE module
+        # object, so the spy sees the enforcer's spawn too.
+        monkeypatch.setattr(bash_module.asyncio, "create_subprocess_exec", spy)
         monkeypatch.setattr(bash_module.asyncio, "create_subprocess_shell", spy)
         await bash_module.bash.coroutine(command="echo hi", instance_id=INSTANCE)
         env = captured["env"]
@@ -1283,6 +1322,13 @@ class TestNegativePaths:
             poll_interval_ms=100,
             grace_ms=100,
             platform="win32",
+            # The TRACKED mode — the sampling lane.  The leg asserts that
+            # the GUARD is inert off Linux (no kill, no false
+            # attribution); under the default 'require' mode the
+            # CONTAINMENT would be the kernel's MemoryMax and the kernel
+            # would be the thing that stops the command — a different
+            # contract, exercised by the opt-in real-scope test.
+            containment_mode="tracked",
         )
         set_ram_guard(guard)
         guard.start()
@@ -1622,6 +1668,14 @@ class TestSixExitPaths:
         from unittest.mock import AsyncMock
 
         fake_guard.record = _make_record(samples=1)
+        # The 2026-12-08 seam: the lane launches through the ENFORCER
+        # (the ARGV form) — the failure must be raised THERE for the
+        # arm under test to fire.
+        monkeypatch.setattr(
+            bash_module.asyncio,
+            "create_subprocess_exec",
+            AsyncMock(side_effect=RuntimeError("the spawn exploded")),
+        )
         monkeypatch.setattr(
             bash_module.asyncio,
             "create_subprocess_shell",

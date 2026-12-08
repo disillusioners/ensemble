@@ -219,6 +219,18 @@ class ArmedExecution:
     enforcer: Any = None
 
 
+class MemoryEnforcerUnitNameMixin:
+    """The optional ``unit_name`` hook — the enforcer names its own unit.
+
+    The core must not import a platform implementation just to DERIVE a
+    unit name: the enforcer knows its own naming scheme.
+    """
+
+    def unit_name(self, tracking_id: str) -> Optional[str]:
+        """The platform's unit name for ``tracking_id`` (``None`` ⇒ none)."""
+        return None
+
+
 class MemoryFootprint:
     """The platform's answer to "how much ANONYMOUS memory does the daemon
     itself hold right now?".
