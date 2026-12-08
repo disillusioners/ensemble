@@ -254,10 +254,6 @@ MODE_RECLAIM: str = "reclaim"
 
 # ── The HOLD tokens (evaluated, legitimate "keep") ────────────────────
 
-#: The generic alive fallback — the holder is alive and the reason is
-#: not more specific. ALWAYS EMITTED (never a dangling export).
-HOLDER_ALIVE: str = "holder_alive"
-
 #: The mission-live guard held the tree (another member is live, or the
 #: guard's UNKNOWN HOLD fired).
 HOLDER_MISSION_LIVE: str = "holder_mission_live"
@@ -1300,7 +1296,6 @@ __all__ = [
     "ENUMERATION_ERROR_EMPTY_POPULATION",
     "ENUMERATION_ERROR_JOB_POPULATION_UNREADABLE",
     "ENUMERATION_ERROR_POPULATION_UNREADABLE",
-    "HOLDER_ALIVE",
     "HOLDER_HAS_LIVE_WORK",
     "HOLDER_MISSION_LIVE",
     "LEG_DEAD_HOLDER",

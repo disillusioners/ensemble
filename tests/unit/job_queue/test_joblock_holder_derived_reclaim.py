@@ -77,6 +77,7 @@ from daemon.services import job_lock_reclaim
 from daemon.services.job_lock_manager import JobLockManager
 from daemon.services.job_lock_reclaim import (
     ENUMERATION_ERROR_EMPTY_POPULATION,
+    ENUMERATION_ERROR_JOB_POPULATION_UNREADABLE,
     ENUMERATION_ERROR_POPULATION_UNREADABLE,
     HOLDER_HAS_LIVE_WORK,
     HOLDER_MISSION_LIVE,
@@ -90,13 +91,27 @@ from daemon.services.job_lock_reclaim import (
     REFUSAL_BACKING_TASK_NOT_TERMINAL,
     REFUSAL_BUS_PENDING,
     REFUSAL_BUS_UNAVAILABLE,
+    REFUSAL_HOLDER_LIVENESS_ERROR,
+    REFUSAL_HOLDER_LIVENESS_TIMED_OUT,
+    REFUSAL_HOLDER_LIVENESS_UNWIRED,
     REFUSAL_HOLDER_NOT_RECORDED,
     REFUSAL_HOLDER_STATE_MISSING,
+    REFUSAL_HOLDER_STATE_UNREADABLE,
+    REFUSAL_INFLIGHT_PROBE_UNREADABLE,
     REFUSAL_JOB_OWNER_MISMATCH,
+    REFUSAL_JOB_STATE_UNREADABLE,
+    REFUSAL_JOB_STATE_UNKNOWN,
+    REFUSAL_LOCK_QUEUE_MISMATCH,
     REFUSAL_RECHECK_HOLDER_CHANGED,
+    REFUSAL_RECHECK_HOLDER_LIVE_WORK,
+    REFUSAL_RECHECK_HOLDER_MISSING,
+    REFUSAL_RECHECK_TREE_ALIVE,
+    VERDICT_PROVEN_DEAD,
+    HolderLiveness,
     JobLockReclaimEvaluator,
 )
 from daemon.services.job_lock_sweep import JobLockSweepService
+from daemon.services.mission_live_guard import MissionLiveVerdict
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1033,3 +1048,546 @@ async def test_the_pre_existing_terminality_sweep_is_unchanged(engine, bus):
 
     assert cleared == 1
     assert lock_id not in _lock_ids(engine)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# 10 — the LEG-2 backing-task gate (POSITIVE token)
+# ─────────────────────────────────────────────────────────────────────
+#
+# The live-backing-task case previously had NO positive assertion: the
+# existing test owned the live task by the HOLDER, so the (h) instance-
+# inflight probe fired FIRST and the row was routed to the holder-ALIVE
+# short-circuit (a HOLD, not the LEG-2 refusal). The token
+# ``REFUSAL_BACKING_TASK_NOT_TERMINAL`` was therefore reachable but never
+# asserted — an exclusion-only assertion, which the fail-closed guideline
+# §4 rule 3 forbids.
+#
+# The fixtures below put the LIVE backing task OUT of the holder's reach,
+# so the holder is PROVEN DEAD and the LEG-2 gate is genuinely reached.
+
+
+def _dead_holder_leg2_foreign_live_backing_task(engine):
+    """LEG 2 shape: the LIVE backing task is owned by ANOTHER instance.
+
+    The holder is PROVEN DEAD (its own status is discounted by the (h)
+    rule and it owns NO live task row), and the LIVE backing task — the
+    one whose ``work_id`` is the JobItem's id — belongs to a DIFFERENT
+    instance, so it is invisible to the holder's inflight probe. The
+    LEG-2 backing-task gate is therefore genuinely reached.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    other = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=holder,
+    )
+    _seed_task(
+        engine,
+        job_id=job_id,
+        instance_id=other,
+        status=TaskStatus.RUNNING.value,
+        worker_id="worker-1",
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+    return holder, other, job_id, lock_id
+
+
+async def test_leg2_backing_task_not_terminal_is_refused_with_the_named_token(
+    engine, bus
+):
+    """LEG 2's negative: the backing task is NOT terminal ⇒ the exact token.
+
+    The holder is PROVEN DEAD and the live backing task belongs to
+    ANOTHER instance, so the LEG-2 gate (not the holder-ALIVE
+    short-circuit) decides the row. The refusal is asserted POSITIVELY
+    with the exact named token — never as a bare "nothing happened".
+    """
+    holder, other, job_id, lock_id = _dead_holder_leg2_foreign_live_backing_task(
+        engine
+    )
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert report.set_b == []
+    assert REFUSAL_BACKING_TASK_NOT_TERMINAL in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_leg2_unowned_live_backing_task_is_refused_with_the_named_token(
+    engine, bus
+):
+    """LEG 2's negative, UNOWNED variant: the same exact named token.
+
+    ``task.instance_id`` is NOT NULL in this schema, so a literally-NULL
+    owner cannot be seeded; an EMPTY owner id is the equivalent shape — the
+    task is attributable to no instance, hence invisible to the holder's
+    inflight probe. The holder is PROVEN DEAD and the LEG-2 gate decides
+    the row; the refusal carries the exact named token.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=holder,
+    )
+    _seed_task(
+        engine,
+        job_id=job_id,
+        instance_id="",
+        status=TaskStatus.RUNNING.value,
+        worker_id="worker-1",
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert report.set_b == []
+    assert REFUSAL_BACKING_TASK_NOT_TERMINAL in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# 11 — ONE liveness verdict per HOLDER per pass (the verdict cache)
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_one_holder_with_two_locks_is_sampled_once_per_pass(engine, bus):
+    """A holder holding TWO locks is sampled EXACTLY ONCE per pass.
+
+    The liveness verdict is expensive (a tree walk) and one holder may
+    hold several locks, so the evaluator caches ONE verdict per HOLDER per
+    pass (``verdict_cache``). The second lock row must be classified from
+    the CACHED verdict rather than re-sampled.
+
+    THE PIN is the sample COUNT — exactly ONE sample for a TWO-row
+    population. It is measured on the ENUMERATION pass only: ``reclaim()``
+    deliberately RE-EVALUATES the holder per candidate as PHASE A (the
+    write seam's first layer), which is a separate, documented step and not
+    the verdict cache.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_a = _seed_job(
+        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
+    )
+    job_b = _seed_job(
+        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
+    )
+    lock_a = _seed_lock(
+        engine, job_id=job_a, instance_id=holder, lock_slot=0
+    )
+    lock_b = _seed_lock(
+        engine, job_id=job_b, instance_id=holder, lock_slot=1
+    )
+
+    evaluator = _evaluator(engine)
+
+    samples: list[str] = []
+    original = evaluator._evaluate_holder
+
+    async def _spy(instance_id: str):
+        samples.append(instance_id)
+        return await original(instance_id)
+
+    evaluator._evaluate_holder = _spy
+
+    report = await evaluator.evaluate()
+
+    # THE PIN — one holder, TWO lock rows, EXACTLY ONE sample.
+    assert samples == [holder]
+    # ... and BOTH rows were classified from that ONE verdict.
+    assert report.population == 2
+    assert len(report.set_a) == 2
+    assert {c.lock_id for c in report.set_a} == {lock_a, lock_b}
+    assert {c.instance_id for c in report.set_a} == {holder}
+
+    # The cached verdict still reclaims BOTH rows (the cache did not
+    # suppress a candidate).
+    outcome = await evaluator.reclaim(report)
+    assert outcome.reclaimed == 2
+    assert set(outcome.reclaimed_lock_ids) == {lock_a, lock_b}
+    assert lock_a not in _lock_ids(engine)
+    assert lock_b not in _lock_ids(engine)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# 12 — the reachable refusal tokens (POSITIVE assertions)
+# ─────────────────────────────────────────────────────────────────────
+#
+# Every token below is REACHABLE but had NO positive assertion anywhere
+# in the suite. Per the fail-closed guideline §4 rule 3 the assertion is
+# the EXACT token — never merely ``reclaimed == 0``.
+
+
+async def test_unreadable_holder_row_is_refused_with_the_named_token(
+    engine, bus, monkeypatch
+):
+    """A holder row that CANNOT be read ⇒ the exact named token.
+
+    The read RAISED, so the holder's state is UNKNOWN. "Unknown" must
+    never read as "dead" (guideline rule 1) — the row is KEPT.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+
+    def _boom(instance_id: str):
+        raise RuntimeError("holder row read failed")
+
+    monkeypatch.setattr(evaluator, "_read_holder_snapshot", _boom)
+
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert REFUSAL_HOLDER_STATE_UNREADABLE in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_unreadable_inflight_probe_is_refused_with_the_named_token(
+    engine, bus, monkeypatch
+):
+    """An in-flight-work probe that CANNOT be read ⇒ the exact named token.
+
+    "no live task row" cannot be asserted over blind data — the probe
+    raised, so the holder's liveness is INDETERMINATE and the row is KEPT.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+
+    def _boom(instance_id: str):
+        raise RuntimeError("inflight probe read failed")
+
+    monkeypatch.setattr(evaluator, "_holder_has_live_work", _boom)
+
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert REFUSAL_INFLIGHT_PROBE_UNREADABLE in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_liveness_guard_error_is_refused_with_the_named_token(
+    engine, bus, monkeypatch
+):
+    """The mission-live guard's fail-open (error=True) ⇒ the exact token.
+
+    The guard could not evaluate the holder's tree (``live=False,
+    error=True``) — liveness is UNKNOWN, so the lock is KEPT.
+    """
+
+    async def _failed(**kwargs):
+        return MissionLiveVerdict(
+            live=False,
+            reason="the tree walk failed (simulated)",
+            error=True,
+        )
+
+    monkeypatch.setattr(job_lock_reclaim, "evaluate_mission_live", _failed)
+
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert REFUSAL_HOLDER_LIVENESS_ERROR in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_liveness_guard_timeout_is_refused_with_the_named_token(
+    engine, bus, monkeypatch
+):
+    """The mission-live guard's zombie backstop ⇒ the exact named token.
+
+    ``timed_out=True`` means the mission LOOKED live, so the guard deferred
+    to the at-least-once guarantee. For this criterion that is
+    INDETERMINATE — the lock is KEPT, not reclaimed.
+    """
+
+    async def _timed_out(**kwargs):
+        return MissionLiveVerdict(
+            live=False,
+            reason="the zombie backstop fired (simulated)",
+            timed_out=True,
+        )
+
+    monkeypatch.setattr(job_lock_reclaim, "evaluate_mission_live", _timed_out)
+
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert REFUSAL_HOLDER_LIVENESS_TIMED_OUT in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_unwired_liveness_guard_is_refused_with_the_named_token(
+    engine, bus, monkeypatch
+):
+    """No instance repository ⇒ the exact named token.
+
+    The evaluator could not build an instance repository for the
+    mission-live guard, so the holder's liveness was never evaluated at
+    all — INDETERMINATE, the lock is KEPT.
+    """
+    import daemon.repositories.instance.repository as instance_repo_module
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("no instance repository available")
+
+    monkeypatch.setattr(
+        instance_repo_module, "SQLModelInstanceRepository", _boom
+    )
+
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    # NOTE: no ``instance_repository`` — the evaluator must BUILD one.
+    evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert REFUSAL_HOLDER_LIVENESS_UNWIRED in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_unknown_job_admission_state_is_refused_with_the_named_token(
+    engine, bus
+):
+    """A JobItem whose ``admission_state`` is not one of the four ⇒ exact token.
+
+    An unknown admission state is INDETERMINATE — it is neither terminal
+    nor live — so the row is KEPT rather than guessed either way.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine,
+        admission_state="bogus_state",
+        instance_id=holder,
+    )
+    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert report.set_b == []
+    assert REFUSAL_JOB_STATE_UNKNOWN in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_lock_queue_mismatch_is_refused_with_the_named_token(engine, bus):
+    """A lock whose queue differs from its JobItem's ⇒ the exact token.
+
+    A misaligned row is not ours to free — the criterion refuses toward
+    HOLD rather than freeing a slot it cannot attribute.
+    """
+    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
+    job_id = _seed_job(
+        engine,
+        admission_state=AdmissionState.DONE.value,
+        instance_id=holder,
+        project_id="p1",
+        queue_id="q1",
+    )
+    # The lock claims a DIFFERENT queue than its JobItem does.
+    lock_id = _seed_lock(
+        engine, job_id=job_id, instance_id=holder, queue_id="q2"
+    )
+
+    # UNSCOPED — the evaluator reads both queues' population.
+    evaluator = _evaluator(engine)
+    report = await evaluator.run_once()
+
+    assert report.set_a == []
+    assert REFUSAL_LOCK_QUEUE_MISMATCH in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine, queue_id="q2")
+
+
+async def test_unreadable_job_population_degrades_and_refuses_every_lock(
+    engine, bus, monkeypatch
+):
+    """An unreadable JobItem population ⇒ the exact enumeration + refusal tokens.
+
+    The population read RAISED, so every candidate is unevaluable: the run
+    DEGRADES (the census was not really read) and each lock carries the
+    per-row refusal token. NOTHING is freed.
+    """
+    _holder, _job_id, lock_id = _dead_holder_leg1(engine)
+
+    evaluator = _evaluator(engine)
+
+    def _boom(job_ids):
+        raise RuntimeError("job population read failed")
+
+    monkeypatch.setattr(evaluator, "_read_job_population", _boom)
+
+    report = await evaluator.run_once()
+
+    assert report.measurement == MEASUREMENT_DEGRADED
+    assert any(
+        ENUMERATION_ERROR_JOB_POPULATION_UNREADABLE in err
+        for err in report.enumeration_errors
+    )
+    assert REFUSAL_JOB_STATE_UNREADABLE in _refusal_tokens(report)
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# 13 — the in-transaction re-check tokens (POSITIVE assertions)
+# ─────────────────────────────────────────────────────────────────────
+#
+# These three are emitted by the reclaim TRANSACTION
+# (``LockRepository._recheck_holder_in_txn``). PHASE A re-evaluates the
+# holder first, so in a natural run it short-circuits before the
+# transaction ever sees the condition. The tests below therefore SIMULATE
+# the race: the enumeration finds the holder dead, and the condition
+# appears in the enumeration→delete window. Forcing the PHASE A verdict
+# lets the IN-TRANSACTION guard be the one that fires — which is the layer
+# the token documents.
+
+
+def _force_proven_dead():
+    """A PHASE-A stand-in that keeps the enumeration-time verdict.
+
+    The forced verdict carries NO snapshot, so the candidate's OWN
+    enumeration-time snapshot (taken from the real evaluation) is what the
+    transaction's change detector compares against.
+    """
+
+    async def _still_dead(instance_id: str):
+        return HolderLiveness(
+            verdict=VERDICT_PROVEN_DEAD,
+            token=VERDICT_PROVEN_DEAD,
+            detail="forced PROVEN DEAD (the write-seam race simulation)",
+        )
+
+    return _still_dead
+
+
+async def test_holder_row_vanishing_at_the_write_seam_is_refused(
+    engine, bus, monkeypatch
+):
+    """The holder's row GONE at the write seam ⇒ the exact token.
+
+    ABSENT is not DEAD — the row may live in another database. The
+    in-transaction change detector finds no row and the lock is KEPT.
+    """
+    holder, job_id, lock_id = _dead_holder_leg1(engine)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.evaluate()
+    assert len(report.set_a) == 1
+
+    # The holder's row vanishes between the evaluation and the write.
+    with engine.begin() as conn:
+        conn.execute(
+            text("DELETE FROM instances WHERE instance_id = :iid"),
+            {"iid": holder},
+        )
+
+    monkeypatch.setattr(evaluator, "_evaluate_holder", _force_proven_dead())
+
+    outcome = await evaluator.reclaim(report)
+
+    assert outcome.reclaimed == 0
+    assert REFUSAL_RECHECK_HOLDER_MISSING in _refusal_tokens(report)
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_holder_gaining_live_work_at_the_write_seam_is_refused(
+    engine, bus, monkeypatch
+):
+    """The holder owns a LIVE task row at the write seam ⇒ the exact token.
+
+    A turn started on the holder inside the enumeration→delete window, so
+    the holder is ALIVE — the lock is KEPT.
+    """
+    holder, job_id, lock_id = _dead_holder_leg1(engine)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.evaluate()
+    assert len(report.set_a) == 1
+
+    # A turn starts on the holder between the evaluation and the write.
+    _seed_task(
+        engine,
+        job_id=f"other-{uuid.uuid4().hex[:6]}",
+        instance_id=holder,
+        status=TaskStatus.RUNNING.value,
+        worker_id="worker-1",
+    )
+
+    monkeypatch.setattr(evaluator, "_evaluate_holder", _force_proven_dead())
+
+    outcome = await evaluator.reclaim(report)
+
+    assert outcome.reclaimed == 0
+    assert REFUSAL_RECHECK_HOLDER_LIVE_WORK in _refusal_tokens(report)
+    assert lock_id in _lock_ids(engine)
+
+
+async def test_holder_tree_growing_a_live_descendant_at_the_write_seam_is_refused(
+    engine, bus, monkeypatch
+):
+    """The holder's tree grew a LIVE descendant at the write seam ⇒ exact token.
+
+    The tree is alive, so the lock is KEPT.
+    """
+    holder, job_id, lock_id = _dead_holder_leg1(engine)
+
+    evaluator = _evaluator(engine)
+    report = await evaluator.evaluate()
+    assert len(report.set_a) == 1
+
+    # The holder's tree grows a LIVE descendant between the evaluation and
+    # the write.
+    _seed_instance(
+        engine,
+        status=InstanceStatus.RUNNING.value,
+        parent_id=holder,
+    )
+
+    monkeypatch.setattr(evaluator, "_evaluate_holder", _force_proven_dead())
+
+    outcome = await evaluator.reclaim(report)
+
+    assert outcome.reclaimed == 0
+    assert REFUSAL_RECHECK_TREE_ALIVE in _refusal_tokens(report)
+    assert lock_id in _lock_ids(engine)
