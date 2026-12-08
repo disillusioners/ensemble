@@ -341,6 +341,49 @@ def _split_assignments(words: list[str]) -> tuple[dict[str, str], list[str]]:
     return env, words[i:]
 
 
+def _env_split_string(words: list[str]) -> tuple[list[str], list[str]] | None:
+    """Split an ``env -S`` / ``--split-string`` invocation.
+
+    Returns ``(split_words, remaining_words)`` — the words the split string
+    contributes and the words ``env`` appends after it — or ``None`` when
+    the segment is not an ``env -S`` invocation.
+
+    ``env -S GIT_INDEX_FILE=altidx git commit -m z`` runs the command
+    ``GIT_INDEX_FILE=altidx git commit -m z`` (the split string REPLACES
+    the command line and the remaining argv is appended).  The assignment
+    inside the split string is a repository redirect (X1/env-S), so the
+    words must be INLINED into the command — a payload scan alone never
+    sees the command word.
+    """
+    if not words or words[0] != "env":
+        return None
+    i = 1
+    value: str | None = None
+    while i < len(words):
+        w = words[i]
+        if w in ("-S", "--split-string"):
+            if i + 1 < len(words):
+                value = words[i + 1]
+                i += 2
+                continue
+            break
+        if w.startswith("--split-string="):
+            value = w.split("=", 1)[1]
+            i += 1
+            continue
+        if _ASSIGNMENT_RE.match(w) or w in ("-u", "--unset", "-C", "--chdir"):
+            i += 2 if w in ("-u", "--unset", "-C", "--chdir") else 1
+            continue
+        if w in ("-i", "--ignore-environment", "--null", "-0"):
+            i += 1
+            continue
+        break
+    if value is None:
+        return None
+    split_words = [w for seg in _lex(str(value)) for w in seg]
+    return split_words, list(words[i:])
+
+
 def _find_script_flag(rest: list[str]) -> int | None:
     """The index of the SCRIPT flag (``-c`` / ``--command``) in ``rest``.
 
@@ -891,22 +934,22 @@ def detect_intent(
             "GIT_OBJECT_DIRECTORY",
         )):
             env_redirect = True
-        # env -S / --split-string carries an EXECUTED command string —
-        # collect it so it is re-lexed (A9).  Also handle the ``=`` form.
-        i = 0
-        while i < len(words):
-            w = words[i]
-            val = None
-            if w in ("-S", "--split-string") and i + 1 < len(words):
-                val = words[i + 1]
-                i += 2
-            elif w.startswith("--split-string="):
-                val = w.split("=", 1)[1]
-                i += 1
-            else:
-                i += 1
-            if val is not None:
-                pending_payloads.append(val)
+        # env -S / --split-string: the split string REPLACES the command
+        # line (the remaining argv is appended) — INLINE its words so the
+        # command word and any leading GIT_* assignment are seen (X1/env-S).
+        _split = _env_split_string(words)
+        if _split is not None:
+            _split_words, _rest = _split
+            words = _split_words + _rest
+            _a, words = _split_assignments(words)
+            seg_env.update(_a)
+            if any(
+                k in seg_env for k in (
+                    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                    "GIT_OBJECT_DIRECTORY",
+                )
+            ):
+                env_redirect = True
         words = _peel_wrappers(words)
         if not words:
             continue
@@ -993,6 +1036,10 @@ def detect_intent(
         # nothing is counted twice.
         calls.extend(sub.calls)
         unresolvable_cd = unresolvable_cd or sub.unresolvable_cd
+        # X1/env-S: a redirect discovered inside a re-lexed payload (an
+        # `env -S` assignment string) MUST propagate to the parent — the
+        # payload's own detection is otherwise lost.
+        env_redirect = env_redirect or sub.env_redirect
         if sub.cwd:
             effective_cwd = sub.cwd
 

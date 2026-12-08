@@ -981,8 +981,66 @@ def check(
     # the checkout's adopting status explicitly (BL-1 sub-clause).
     adoption = ADOPTION_STATUS
 
+    try:
+        resolution = resolve_manifest(ctx.root)
+    except Exception as exc:  # a classifier crash fails CLOSED, outright
+        return refusal_text(
+            "cannot verify index — the ephemeral manifest could not be "
+            f"resolved ({type(exc).__name__}: {exc})",
+            cls="unknown",
+            adoption=adoption,
+        )
+
+    # X1: the mass-deletion sanity check — a delta that deletes EVERY
+    # tracked .agents/ path would empty the committed tree.  It is a
+    # HELPER so it can be evaluated BOTH before the redirect refusal (the
+    # redirect must not be the only thing standing between the agent and
+    # an empty tree) and at the end of the ordinary path.
+    def _mass_deletion(pairs) -> tuple[str, str] | None:
+        deleted = [
+            pp for (ss, pp) in pairs
+            if ss.startswith("D")
+            and _path_relative_to_root(pp, ctx.root).split("/", 1)[0] == ".agents"
+        ]
+        if not deleted:
+            return None
+        # The TRACKED set is read from HEAD's TREE (not the index) — the
+        # index may be the redirected one (an empty alt index would report
+        # zero tracked paths and hide the mass deletion).
+        tracked = _run_git(
+            ["git", "ls-tree", "-r", "--name-only", "HEAD", "--", ".agents"],
+            cwd=ctx.root,
+        )
+        tracked_count = len(
+            [ln for ln in (tracked.stdout or "").splitlines() if ln.strip()]
+        )
+        if tracked_count > 0 and len(deleted) >= tracked_count:
+            return deleted[0], "the entire .agents tree would be deleted"
+        return None
+
+    def _mass_deletion_refusal(pairs):
+        hit = _mass_deletion(pairs)
+        if hit is None:
+            return None
+        path, reason = hit
+        return _refuse(
+            reason,
+            resolution=resolution,
+            path=path,
+            cls="unknown",
+            adoption=adoption,
+            fix="restore the index (git reset --hard HEAD) before committing",
+        )
+
     # Hole 13 — the tool-call env overlay may not redirect the repository.
     if intent.env_redirect:
+        # X1/env-S: the mass-deletion sanity check is evaluated FIRST, on
+        # the index the command WOULD commit from (the redirected one) —
+        # the redirect refusal must not be the only backstop.
+        _pairs0, _err0 = _collect_delta(ctx, intent)
+        _md = _mass_deletion_refusal(_pairs0)
+        if _md is not None:
+            return _md
         return refusal_text(
             "the tool-call env overlay redirects the repository "
             "(GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / "
@@ -1020,16 +1078,6 @@ def check(
             "(repo=%s)", ctx.root,
         )
         return None
-
-    try:
-        resolution = resolve_manifest(ctx.root)
-    except Exception as exc:  # a classifier crash fails CLOSED, outright
-        return refusal_text(
-            "cannot verify index — the ephemeral manifest could not be "
-            f"resolved ({type(exc).__name__}: {exc})",
-            cls="unknown",
-            adoption=adoption,
-        )
 
     # C2: the PATHSPEC side is re-normalized against the REPO ROOT before
     # the first-segment test — an ABSOLUTE pathspec
@@ -1329,25 +1377,9 @@ def check(
     # X1 narrow sanity check: a delta that deletes EVERY tracked .agents/
     # path would empty the committed tree — refuse (a mass-deletion is
     # never an honest commit in this lane).
-    deleted_agents = [
-        pp for (ss, pp) in pairs
-        if ss.startswith("D")
-        and _path_relative_to_root(pp, ctx.root).split("/", 1)[0] == ".agents"
-    ]
-    if deleted_agents:
-        tracked = _run_git(["ls-files", "--", ".agents"], cwd=ctx.root)
-        tracked_count = len(
-            [ln for ln in (tracked.stdout or "").splitlines() if ln.strip()]
-        )
-        if tracked_count > 0 and len(deleted_agents) >= tracked_count:
-            return _refuse(
-                "the entire .agents tree would be deleted",
-                resolution=resolution,
-                path=deleted_agents[0],
-                cls="unknown",
-                adoption=adoption,
-                fix="restore the index (git reset --hard HEAD) before committing",
-            )
+    _md_final = _mass_deletion_refusal(pairs)
+    if _md_final is not None:
+        return _md_final
 
     logger.info(
         "ephemeral commit-intent guard: allowing %s (repo=%s, manifest=%s)",
