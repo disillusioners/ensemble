@@ -46,6 +46,26 @@ from daemon.constants import MAX_ERROR_LEN, RETRY_BUDGET_EXHAUSTED_MARKER
 from daemon.services.event_registry import record as _event_registry_record
 from daemon._special_token_fingerprint import fingerprint_special_tokens
 
+# ── LangGraph recursion-ceiling exhaustion ───────────────────────────────────
+#
+# ``GraphRecursionError`` is raised by LangGraph's Pregel loop when the graph
+# exhausts ``recursion_limit`` (the agent's step budget for one turn) without
+# hitting a stop condition. It subclasses ``RecursionError`` -> ``RuntimeError``,
+# so WITHOUT the branch in :func:`_classify_error_type` it lands on the generic
+# ``runtime_error`` lane and the parent is told "something went wrong" instead
+# of "this turn hit the step ceiling" — the parent then revives the child into
+# the SAME wall.
+#
+# IMPORT DEFENSIVENESS: the import is guarded so a LangGraph version bump that
+# moves/renames the class can never break THIS module's import (every error
+# path in the daemon imports it). The name+module matcher in
+# :func:`_is_graph_recursion_error` keeps the lane working even when the
+# direct import is unavailable.
+try:  # pragma: no cover - the direct import path is environment-dependent
+    from langgraph.errors import GraphRecursionError as _GraphRecursionError
+except ImportError:  # pragma: no cover - LangGraph missing/relocated the class
+    _GraphRecursionError = None
+
 if TYPE_CHECKING:
     pass
 
@@ -75,6 +95,38 @@ def _truncate_error(error: str, max_len: int = MAX_ERROR_LEN) -> str:
     return error
 
 
+def _is_graph_recursion_error(e: Exception) -> bool:
+    """Return True when ``e`` is a LangGraph recursion-ceiling exhaustion.
+
+    Two independent detectors, so a LangGraph version bump that relocates or
+    renames the class cannot silently downgrade the terminal back to the
+    generic ``runtime_error`` lane:
+
+    1. ``isinstance`` against the imported class (fast, exact).
+    2. A class-name + module-name match (the fallback used when the direct
+       import is unavailable). The module check keeps the matcher narrow: only
+       a class named ``GraphRecursionError`` living under ``langgraph.*``
+       qualifies.
+
+    Args:
+        e: The exception to test.
+
+    Returns:
+        True if ``e`` is a graph recursion-ceiling exhaustion.
+    """
+    if _GraphRecursionError is not None:
+        try:
+            if isinstance(e, _GraphRecursionError):
+                return True
+        except TypeError:  # pragma: no cover - defensive: non-class symbol
+            pass
+    exc_type = type(e)
+    return (
+        exc_type.__name__ == "GraphRecursionError"
+        and exc_type.__module__.split(".")[0] == "langgraph"
+    )
+
+
 def _classify_error_type(e: Exception) -> str:
     """Classify an exception into an error_type string for ``_send_error_report``.
 
@@ -86,8 +138,8 @@ def _classify_error_type(e: Exception) -> str:
 
     Returns:
         Error type string (e.g., ``"payload_too_large"``,
-        ``"timeout_exhausted"``). The default is ``"execution_error"``
-        for any unrecognised exception.
+        ``"timeout_exhausted"``, ``"turn_budget_exhausted"``). The default is
+        ``"execution_error"`` for any unrecognised exception.
     """
     import openai
     import httpx
@@ -177,6 +229,18 @@ def _classify_error_type(e: Exception) -> str:
         return "instance_not_found"
     if isinstance(e, ValueError):
         return "invalid_data"
+
+    # Graph recursion-ceiling exhaustion (the agent's step budget for ONE turn
+    # ran out). MUST be checked BEFORE the generic ``RuntimeError`` branch
+    # below: ``GraphRecursionError`` subclasses ``RuntimeError``, so without
+    # this branch it would be classified as the opaque ``runtime_error`` and
+    # the parent would be told "something went wrong" instead of "the turn hit
+    # the step ceiling". The distinct type is what lets the parent's report
+    # carry type-appropriate recovery guidance (a budget cut is a deliberate
+    # terminus, NOT a fault to retry into the same wall).
+    if _is_graph_recursion_error(e):
+        return "turn_budget_exhausted"
+
     if isinstance(e, RuntimeError):
         return "runtime_error"
 
