@@ -423,13 +423,62 @@ def _first_word_substitution(word: str) -> str | None:
     ``$(which git) commit -m z`` — the shell expands the substitution to
     the git binary's path, so the invocation IS git.  Returns the payload
     (``which git``) or None when the word is not a substitution.
+
+    The match does not require the word to END with the closing paren (a
+    balanced scan finds it); whether the RESULT is exactly the binary is
+    decided by :func:`_substitution_result_is_git`.
     """
     text = str(word or "")
-    if text.startswith("$(") and text.endswith(")") and len(text) > 3:
-        return text[2:-1]
+    if text.startswith("$("):
+        depth = 0
+        for j, ch in enumerate(text[1:], start=1):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return text[2:j] if len(text) > 3 else None
+        return None
     if text.startswith("`") and text.endswith("`") and len(text) >= 3:
         return text[1:-1]
     return None
+
+
+def _substitution_result_is_git(word: str, payload: str) -> bool:
+    """True when the substitution's EXPANDED RESULT is the git binary.
+
+    The shell concatenates the expansion with whatever follows it in the
+    word, so the result is ``<expansion><suffix>``:
+
+    * no suffix — the result is the expansion itself; it is the binary
+      when the payload names ``git`` (``$(which git)``);
+    * the suffix is EXACTLY ``git`` — the expansion is a directory-ish
+      path (``$(echo /usr/bin/)git``) and the result IS the binary;
+    * any other suffix (``$(which git)-wrapper``) — the result is a
+      DIFFERENT binary and is NOT a git invocation.
+    """
+    text = str(word or "")
+    if text.startswith("$("):
+        depth = 0
+        end = -1
+        for j, ch in enumerate(text[1:], start=1):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    end = j
+                    break
+        if end < 0:
+            return False
+        suffix = text[end + 1:]
+    elif text.startswith("`") and text.endswith("`"):
+        suffix = ""
+    else:
+        return False
+    if not suffix:
+        return _payload_names_git(payload)
+    return _basename(suffix) == "git" and bool(suffix)
 
 
 def _payload_names_git(payload: str) -> bool:
@@ -1105,7 +1154,7 @@ def detect_intent(
         # git binary (``$(which git) commit -m z``) IS a git invocation —
         # the shell expands it to the binary's path.
         _subst = _first_word_substitution(cmd)
-        if _subst is not None and _payload_names_git(_subst):
+        if _subst is not None and _substitution_result_is_git(cmd, _subst):
             cmd = "git"
             cmd_base = "git"
 
