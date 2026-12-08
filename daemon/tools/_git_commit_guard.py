@@ -591,6 +591,11 @@ def _peel_wrappers(words: list[str]) -> list[str]:
             i += 1
             while i < len(words):
                 w = words[i]
+                # NEW-C3: ``--`` is the TERMINATOR — everything after it is
+                # the command (``env -- git commit -m x``).
+                if w == "--":
+                    i += 1
+                    break
                 if _ASSIGNMENT_RE.match(w):
                     i += 1
                     continue
@@ -598,6 +603,16 @@ def _peel_wrappers(words: list[str]) -> list[str]:
                     i += 2
                     continue
                 if w.startswith(("--unset=", "--chdir=", "--split-string=")):
+                    i += 1
+                    continue
+                # NEW-C3: the ATTACHED short forms (``-uFOO``, ``-CDIR``,
+                # ``-SSTR``) carry their value inside the option word.
+                if (
+                    len(w) > 2
+                    and w[0] == "-"
+                    and w[1] in ("u", "C", "S")
+                    and not w.startswith("--")
+                ):
                     i += 1
                     continue
                 if w in ("-i", "--ignore-environment", "--null", "-0"):

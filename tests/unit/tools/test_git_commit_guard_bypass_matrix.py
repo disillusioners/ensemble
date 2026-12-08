@@ -174,6 +174,12 @@ SHAPES: list[tuple[str, str, object, str | None]] = [
     ("B15", "git -c core.excludesFile=/dev/null add .ephemeral/x", None, None),
     ("B16", "GIT_INDEX_FILE=altidx git add -f " + RAW, None, None),
     ("B17", "git add -f .EPHEMERAL/x", None, None),
+    # ── Round-4: the NEW-C1 / NEW-C3 shapes ───────────────────────────────
+    ("abs-git", "/usr/bin/git commit -m z", _stage_raw, None),
+    ("subst-git", "$(which git) commit -m z", _stage_raw, None),
+    ("backtick-git", "`which git` commit -m z", _stage_raw, None),
+    ("env-terminator", "env -- git commit -m x", _stage_raw, None),
+    ("env-attached-unset", "env -uFOO git commit -m x", _stage_raw, None),
     # ── Round-3: the env -S assignment string ────────────────────────────
     ("envS-1", "env -S GIT_INDEX_FILE=altidx git add -f " + RAW, None, None),
     ("envS-2", "env -S GIT_INDEX_FILE=altidx git commit -m z", None, None),
@@ -263,6 +269,20 @@ def _classify(repo: Path, command: str, workdir_sub: str | None) -> str:
     return "NO-OP"
 
 
+#: The shapes whose class is PINNED (the round-4 Criticals' shapes must be
+#: REFUSE-AT-STAGING — a regression to ALLOW is a committed leak).
+PINNED_CLASS: dict[str, str] = {
+    "abs-git": "REFUSE-AT-STAGING",
+    "subst-git": "REFUSE-AT-STAGING",
+    "backtick-git": "REFUSE-AT-STAGING",
+    "env-terminator": "REFUSE-AT-STAGING",
+    "env-attached-unset": "REFUSE-AT-STAGING",
+    "envS-1": "REFUSE-AT-STAGING",
+    "envS-2": "REFUSE-AT-STAGING",
+    "envS-3": "REFUSE-AT-STAGING",
+}
+
+
 @pytest.mark.parametrize(
     "shape_id,command,prepare,workdir_sub",
     SHAPES,
@@ -280,6 +300,12 @@ def test_the_shape_lands_in_an_allowed_class(tmp_path, shape_id, command, prepar
         "NO-OP",
         "COMMITTED-LEAK",
     ), f"{shape_id}: unknown class {klass}"
+    pinned = PINNED_CLASS.get(shape_id)
+    if pinned is not None:
+        assert klass == pinned, (
+            f"RED signature: {shape_id} landed in {klass}, not {pinned} — the "
+            "shape is a committed-leak class and must be refused at staging"
+        )
 
 
 def test_the_committed_leak_set_is_exactly_the_documented_gap(tmp_path):
