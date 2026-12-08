@@ -189,3 +189,43 @@ class TestWalkBoundsUnchanged:
         assert "deep.txt" not in out, (
             "the mirror gets NO depth exemption — walk bounds are unchanged"
         )
+
+
+class TestPruneAtParentLevel:
+    """NEW-2 (B2) — the mirror's sub-budget prunes at the PARENT level."""
+
+    def test_the_prune_stops_the_mirror_subdirectories(self, tmp_path, monkeypatch):
+        """The prune must stop the descent INTO the mirror's sub-directories.
+
+        The pre-B2 shape removed only the dirs named ``.ephemeral`` (none
+        exist inside the mirror), so the prune was a NO-OP: the walk
+        reached d0..d4 and took 8 mirror files at a cap of 3.
+        """
+        root = _agents_with_sibling(tmp_path)
+        mirror = root / ".ephemeral"
+        for i in range(12):
+            (mirror / f"m{i}.txt").write_text("x")
+        for d in range(5):
+            sub = mirror / f"d{d}"
+            sub.mkdir()
+            for i in range(3):
+                (sub / f"f{i}.txt").write_text("x")
+
+        monkeypatch.setattr(fs, "WALK_EPHEMERAL_MAX_FILES", 3, raising=False)
+        report = fs._bounded_walk(
+            root, max_depth=10, max_file_count=1000, timeout_seconds=30
+        )
+        mirror_files = [f for f in report.files if str(f).startswith(str(mirror))]
+        assert len(mirror_files) == 3, (
+            f"NEW-2 RED signature: the mirror took {len(mirror_files)} files "
+            f"at a cap of 3 — the prune is not applied at the parent level"
+        )
+        subdirs = set()
+        for f in mirror_files:
+            rel = Path(f).relative_to(mirror)
+            if len(rel.parts) > 1:
+                subdirs.add(rel.parts[0])
+        assert subdirs == set(), (
+            f"NEW-2 RED signature: the walk entered the mirror's "
+            f"sub-directories {sorted(subdirs)} — the prune is a no-op"
+        )

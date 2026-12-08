@@ -12,6 +12,8 @@ DURABLE path ⇒ ``test_relocation_never_touches_a_durable_path`` RED.
 """
 from __future__ import annotations
 
+import errno
+import os
 import subprocess
 from pathlib import Path
 
@@ -268,3 +270,55 @@ class TestI8PorcelainAndStagedNew:
                             cwd=str(repo), capture_output=True, text=True, env=env)
         assert ls.stdout.strip() == "", "the staged-new path is STILL in the index"
         assert (repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "added.txt").is_file()
+
+
+class TestNew2Legs:
+    """NEW-2 — the round-3 reconciler fixes (B3/B4) ship with pins."""
+
+    def test_the_decline_is_reported(self, tmp_path):
+        """B4: a DECLINED relocation (the mirror file already exists) is
+        REPORTED — the decline is never silent."""
+        repo = _make_repo(tmp_path)
+        leak = repo / ".agents" / "tester" / "RESULTS" / "raw" / "fresh.txt"
+        leak.parent.mkdir(parents=True, exist_ok=True)
+        leak.write_text("fresh\n")
+        mirror = repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "fresh.txt"
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        mirror.write_text("already there\n")
+        note = EB.reconcile(workdir=str(repo))
+        assert note is not None, (
+            "NEW-2 RED signature: the declined relocation was SILENT — the "
+            "agent never learns the residue stays put"
+        )
+        assert "[ephemeral-declined]" in note, note
+        assert ".agents/tester/RESULTS/raw/fresh.txt" in note
+        assert leak.is_file(), (
+            "a declined relocation must leave the SOURCE in place"
+        )
+
+    def test_a_cross_device_rename_leaves_no_orphan(self, tmp_path, monkeypatch):
+        """B3/B4: a cross-device rename (EXDEV) must NOT leave an ORPHAN
+        mirror copy behind — the next reconcile must be able to retry."""
+        repo = _make_repo(tmp_path)
+        leak = repo / ".agents" / "tester" / "RESULTS" / "raw" / "xdev.txt"
+        leak.parent.mkdir(parents=True, exist_ok=True)
+        leak.write_text("xdev\n")
+
+        real_replace = os.replace
+
+        def _exdev(src, dst):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+        monkeypatch.setattr(EB.os, "replace", _exdev)
+        assert EB._relocate(
+            str(repo),
+            ".agents/tester/RESULTS/raw/xdev.txt",
+            ".ephemeral/tester/RESULTS/raw/xdev.txt",
+        ) is False
+        monkeypatch.setattr(EB.os, "replace", real_replace)
+        orphan = repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "xdev.txt"
+        assert not orphan.exists(), (
+            "NEW-2 RED signature: the cross-device failure left an ORPHAN "
+            "mirror copy — every later reconcile declines forever"
+        )
+        assert leak.is_file(), "the source must stay in place"
