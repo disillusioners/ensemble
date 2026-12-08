@@ -982,9 +982,9 @@ class TestLeaseLifecycleWithARealJob:
 # blueprint scan interval. On its own it would therefore never produce
 # a coalescing window: every scan would re-claim and enqueue ANOTHER
 # job — the accumulation the terminality fix removes. The TTL now fires
-# ONLY for a LOST lease (job row gone / deleted / probe indeterminate /
-# no queue service wired). A live JobItem (queued / active) is NEVER
-# expired.
+# ONLY for a LOST lease (job row gone / soft-deleted / terminal / no
+# queue service wired). A live JobItem (queued / active) is NEVER
+# expired, and an INDETERMINATE probe NEVER expires one either.
 
 
 def _job_row_count(engine) -> int:
@@ -1091,14 +1091,24 @@ class TestLostLeaseBackstop:
         assert second.coalesced is False
         assert second.job_id == "job-fresh"
 
-    def test_t4_old_lease_with_an_indeterminate_probe_ages_out(
+    def test_t4_old_lease_with_an_indeterminate_probe_is_kept(
         self, project_repo, pid, monkeypatch,
     ):
-        """T4: an INDETERMINATE probe (queue raises) still ages the lease out.
+        """T4: an INDETERMINATE probe (queue raises) KEEPS the lease.
 
-        The TTL is the backstop for the case where we cannot tell
-        whether the job is alive — the lease must not become a
-        permanent slot leak.
+        INVERTED 2026-12-08 (terminality follow-up). "I could not look"
+        is NOT "nothing in flight" — the house guideline
+        ``guideline-fail-closed-census-gate`` forbids turning a failed
+        probe into "nothing in flight". A failed probe must never
+        license an actuating decision, so an aged lease whose probe is
+        indeterminate is NOT swept, and a same-mode trigger COALESCES
+        onto the existing job instead of enqueueing a second one.
+
+        The earlier ruling ("an indeterminate probe ages the lease out")
+        was CORRECTED — its "probe indeterminate" clause was imprecise.
+        The genuinely-gone case is now covered by a POSITIVE read (a
+        soft-deleted row, or a terminal ``admission_state``), so ``None``
+        carries no "gone" meaning any more.
         """
         monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
         coord = BlueprintTriggerCoordinator(
@@ -1109,8 +1119,15 @@ class TestLostLeaseBackstop:
         assert claim.claimed is True
         _age_current_lease(project_repo, pid)
 
-        assert _run(coord.sweep_expired_leases()) == 1
-        assert _lease(project_repo, pid) is None
+        # The sweep does NOT release it — the probe failed.
+        assert _run(coord.sweep_expired_leases()) == 0
+        assert _lease(project_repo, pid) is not None
+
+        # A same-mode trigger COALESCES onto the existing job.
+        second = _run(coord.try_claim(pid, "rebuild", "job-indeterminate-2"))
+        assert second.claimed is False
+        assert second.coalesced is True
+        assert second.job_id == "job-indeterminate"
 
     def test_t5_old_lease_with_no_queue_service_ages_out(
         self, coordinator, project_repo, pid, monkeypatch,
@@ -1158,3 +1175,128 @@ class TestLostLeaseBackstop:
         assert second.coalesced is True
         assert second.job_id == job_id
         assert _lease(project_repo, pid) is not None
+
+
+# ── 7. A SOFT-DELETED JobItem is GONE (terminality follow-up) ───────────
+#
+# ``JobRepository.get`` resolves a JobItem with ``db_session.get(...)``
+# and applies NO ``deleted_at IS NULL`` filter, so a tombstoned row
+# comes back with its DELETION-TIME ``admission_state`` snapshot
+# (``active``) intact. Read as ALIVE, it pinned the lease FOREVER and
+# the TTL never fired — the exact wedge the TTL was carried to prevent.
+#
+# The repository-level gap is DELIBERATELY NOT fixed here (it changes
+# the contract for every caller of a shared method — the front door
+# routed it as a SEPARATE finding). The fix is the coordinator's READ.
+
+
+class TestSoftDeletedJobIsGone:
+    """A soft-deleted JobItem must not pin a blueprint build lease."""
+
+    def _claim_and_soft_delete(
+        self,
+        coordinator_with_queue,
+        job_queue_service,
+        job_repo,
+        project_repo,
+        pid,
+        engine,
+    ):
+        """Claim + enqueue, then tombstone the job while it is ``active``.
+
+        Returns ``(coordinator, job_id)``. The row keeps
+        ``admission_state='active'`` — that IS the point: the
+        tombstoned row's state is a deletion-time snapshot, NOT a
+        liveness claim.
+        """
+        coord = coordinator_with_queue
+        claim, job_id = _run(
+            _claim_and_enqueue(
+                coordinator=coord,
+                job_queue_service=job_queue_service,
+                project_id=pid,
+                mode="rebuild",
+                trigger_type="rebuild",
+                job_id="job-soft-deleted",
+            )
+        )
+        assert claim.claimed is True
+        _set_admission_state(engine, job_id, "active")
+        deleted = job_repo.soft_delete(job_id)
+        assert deleted is not None
+        assert deleted.deleted_at is not None
+        assert deleted.admission_state == "active"
+        return coord, job_id
+
+    def test_soft_deleted_job_reads_as_terminal(
+        self,
+        coordinator_with_queue,
+        job_queue_service,
+        job_repo,
+        project_repo,
+        pid,
+        engine,
+    ):
+        """The probe sees the tombstoned row as GONE, not as ALIVE."""
+        coord, job_id = self._claim_and_soft_delete(
+            coordinator_with_queue,
+            job_queue_service,
+            job_repo,
+            project_repo,
+            pid,
+            engine,
+        )
+        assert _run(coord._job_is_terminal(job_id)) is True
+
+    def test_soft_deleted_job_releases_the_lease_on_reconcile(
+        self,
+        coordinator_with_queue,
+        job_queue_service,
+        job_repo,
+        project_repo,
+        pid,
+        engine,
+    ):
+        """The startup reconciliation releases the lease."""
+        coord, _job_id = self._claim_and_soft_delete(
+            coordinator_with_queue,
+            job_queue_service,
+            job_repo,
+            project_repo,
+            pid,
+            engine,
+        )
+        assert _run(coord.reconcile_on_startup()) == 1
+        assert _lease(project_repo, pid) is None
+
+    def test_soft_deleted_job_ages_out_under_the_ttl(
+        self,
+        coordinator_with_queue,
+        job_queue_service,
+        job_repo,
+        project_repo,
+        pid,
+        engine,
+        monkeypatch,
+    ):
+        """An aged lease on a soft-deleted job is swept, then re-claimed."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord, _job_id = self._claim_and_soft_delete(
+            coordinator_with_queue,
+            job_queue_service,
+            job_repo,
+            project_repo,
+            pid,
+            engine,
+        )
+        _age_current_lease(project_repo, pid)
+
+        # The TTL leg fires: the backing job is GONE.
+        assert _run(coord.sweep_expired_leases()) == 1
+        assert _lease(project_repo, pid) is None
+
+        # The next trigger claims FRESH (no coalesce onto the dead job).
+        second = _run(coord.try_claim(pid, "rebuild", "job-fresh-after-delete"))
+        assert second.claimed is True
+        assert second.coalesced is False
+        assert second.job_id == "job-fresh-after-delete"

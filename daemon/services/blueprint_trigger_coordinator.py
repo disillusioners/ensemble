@@ -143,7 +143,9 @@ LEASE_META_KEY = "blueprint_build_lease"
 #: window; it would re-claim and enqueue ANOTHER job on every scan.
 #: Coalescing is restored by the terminality fix (the
 #: ``admission_state`` authority), and the TTL exists ONLY to recover a
-#: LOST lease (job gone / deleted / probe indeterminate).
+#: LOST lease (job gone / job soft-deleted / job terminal). An
+#: INDETERMINATE probe does NOT make a lease lost — "I could not look"
+#: is not "nothing in flight".
 DEFAULT_LEASE_TTL_MINUTES = 180
 
 
@@ -514,12 +516,20 @@ class BlueprintTriggerCoordinator:
 
         1. the lease is past the absolute TTL (the pure age check,
            :meth:`_lease_is_expired`), AND
-        2. its backing job is NOT alive — the :meth:`_job_is_terminal`
-           tri-state says ``True`` (terminal / gone) or ``None``
-           (indeterminate).
+        2. its backing job is GONE — the :meth:`_job_is_terminal`
+           tri-state says ``True`` (terminal / soft-deleted / gone).
 
         A LIVE job (``admission_state`` in ``{queued, active}``) makes
         the verdict ``False``: the lease is NOT lost, however old it is.
+
+        An INDETERMINATE verdict (``None`` — the queue raised, the
+        service exposes no usable API, or the row carries an
+        unrecognised state) ALSO keeps the lease: "I could not look"
+        is NOT "nothing in flight". The house guideline
+        ``guideline-fail-closed-census-gate`` is directly on point —
+        *"Neither instrument is ever allowed to turn 'I could not look'
+        into 'nothing in flight'."* A failed probe must never license
+        an actuating decision.
 
         WHY (leader ruling, 2026-12-08): "THE LEASE MUST NOT BE EXPIRED
         WHILE ITS JOB IS STILL ALIVE. The TTL is a backstop for a LOST
@@ -529,7 +539,8 @@ class BlueprintTriggerCoordinator:
         alive would re-claim and enqueue ANOTHER job on every scan —
         the very accumulation the terminality fix removes. The TTL
         therefore only recovers a LOST lease (job row gone / job
-        deleted / probe indeterminate / no queue service wired).
+        soft-deleted / job terminal / no queue service wired). An
+        INDETERMINATE probe does NOT recover a lease.
 
         The liveness verdict comes from the SAME authority as the
         terminality fix — :meth:`_job_is_terminal` — so there is never
@@ -556,8 +567,13 @@ class BlueprintTriggerCoordinator:
         if verdict is False:
             # The job is ALIVE -> the lease is not lost, however old.
             return False
-        # True (terminal / gone) or None (indeterminate) -> the TTL may
-        # fire and the lease may be treated as absent.
+        if verdict is None:
+            # INDETERMINATE -> "I could not look" is NOT "nothing in
+            # flight". Keep the lease: a failed probe must never
+            # license an actuating decision.
+            return False
+        # True (terminal / soft-deleted / gone) -> the TTL may fire and
+        # the lease may be treated as absent.
         return True
 
     async def _maybe_release_expired(
@@ -607,11 +623,12 @@ class BlueprintTriggerCoordinator:
         Two legs:
 
         * **TTL leg** — the lease is past the absolute TTL AND its
-          backing job is not alive (:meth:`_lease_is_lost`). This is
+          backing job is GONE (:meth:`_lease_is_lost`). This is
           the backstop for a LOST lease (the agent never called the
           tool AND the job never terminalized, or the job row is gone,
-          or the probe is indeterminate). A lease whose job is still
-          running is NOT released by this leg, however old it is.
+          or the job row was soft-deleted). A lease whose job is still
+          running is NOT released by this leg, however old it is — and
+          neither is a lease whose probe came back INDETERMINATE.
         * **Job-aware leg** — the backing job is gone or already
           terminal. This reuses the existing tri-state
           :meth:`_maybe_release_orphaned` machinery (which holds the
@@ -776,8 +793,9 @@ class BlueprintTriggerCoordinator:
         """Best-effort terminality probe via JobQueueService.
 
         Returns a tri-state:
-            ``True``  — the job row is GONE, or its ``admission_state``
-                        is terminal (``done`` / ``dead``).
+            ``True``  — the job row is GONE (absent, or SOFT-DELETED /
+                        tombstoned), or its ``admission_state`` is
+                        terminal (``done`` / ``dead``).
             ``False`` — the job is still LIVE (``queued`` / ``active``) —
                         the lease MUST be kept.
             ``None``  — could not determine (queue raised / the row
@@ -803,6 +821,20 @@ class BlueprintTriggerCoordinator:
         ``fa2935f14`` reuses this probe on its job-aware leg, so
         landing that sweep without this fix would have turned a
         boot-time defect into a 30-minute-interval one.
+
+        DEFECT (fixed 2026-12-08 — terminality follow-up): a
+        SOFT-DELETED ``JobItem`` (``deleted_at`` set) was read as
+        ALIVE. ``JobRepository.get``
+        (``daemon/repositories/job_queue/repository.py``) resolves the
+        row with ``db_session.get(JobItem, job_id)`` and applies NO
+        ``deleted_at IS NULL`` filter, so a tombstoned row came back
+        with its deletion-time ``admission_state`` snapshot (``active``)
+        intact: the lease was pinned FOREVER and the TTL never fired —
+        the exact wedge the TTL was carried to prevent. The
+        repository-level gap is DELIBERATELY NOT fixed here (adding
+        the filter to a shared repository method changes the contract
+        for every caller; the front door routed it as a SEPARATE
+        finding). The fix is in this READ: a tombstoned row is GONE.
         """
         svc = self._job_queue_service
         # Common API: ``get_job(job_id)`` returning a JobItem-like row.
@@ -814,6 +846,13 @@ class BlueprintTriggerCoordinator:
                 return None  # unknown — don't release on a queue blip
             if job is None:
                 return True  # the job row is gone — the lease is orphaned
+            if getattr(job, "deleted_at", None) is not None:
+                # A soft-deleted JobItem is GONE — the row is tombstoned;
+                # the lease must not be pinned by it. Its
+                # ``admission_state`` is a DELETION-TIME SNAPSHOT, not a
+                # liveness claim (the JobItem soft-delete semantics say
+                # so explicitly), so it must never read as ALIVE.
+                return True
             return self._admission_state_is_terminal(
                 getattr(job, "admission_state", None)
             )
