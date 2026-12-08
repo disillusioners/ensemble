@@ -68,22 +68,11 @@ CEILING_BYTES = 512 * 1024
 
 
 @pytest.fixture
-def kill_census(monkeypatch):
-    from daemon.services.ram_guard.platform import ladder as ladder_mod
+def kill_census(monkeypatch, tmp_path):
+    """The house census — records AND DELIVERS (the 2026-12-08 re-cut)."""
+    from tests.unit.services.ram_guard_fixtures import install_kill_census
 
-    calls: list[tuple[int, int]] = []
-
-    def _spy_kill(pid, sig):  # noqa: ANN001
-        if sig != 0:
-            raise AssertionError(f"NON-PROBE os.kill: ({pid}, {sig})")
-
-    def _rec_killpg(pgid, sig):  # noqa: ANN001
-        calls.append((pgid, sig))
-
-    monkeypatch.setattr(ladder_mod.os, "kill", _spy_kill)
-    monkeypatch.setattr(ladder_mod.os, "killpg", _rec_killpg)
-    monkeypatch.setattr(ladder_mod.time, "sleep", lambda s: None)
-    return calls
+    return install_kill_census(monkeypatch, tmp_path)
 
 
 def _build_tree(root, *, members=1, rss_kb=1024, pss_kb=512):
@@ -305,13 +294,31 @@ def test_t11a_a_raising_tick_resumes_and_the_heartbeat_advances(tmp_path):
 def test_the_tick_path_emits_no_log_line_even_on_breach(tmp_path, kill_census, caplog):
     """S17/O11 — driving the REAL tick body (which breaches) emits NO
     ``daemon.services.ram_guard`` log line.  The tick's failures/logs are
-    the ONLY channel the design forbids; the lane logs the transition."""
+    the ONLY channel the design forbids; the lane logs the transition.
+
+    THE RE-CUT (2026-12-08): the guard now publishes ONE structured
+    SPAWN line per guarded execution (D4 — the proc lane had no spawn
+    row at all, which is why the 09:22Z kill could not be attributed).
+    The pin therefore separates the two windows: the REGISTER path
+    emits exactly ONE spawn line, and the TICK window emits NONE.
+    """
     guard, _root = _make_guard(tmp_path)
-    _register(guard)
+    with caplog.at_level(logging.DEBUG):
+        _register(guard)
+    spawn_lines = [
+        r for r in caplog.records if r.name.startswith("daemon.services.ram_guard")
+    ]
+    assert len(spawn_lines) == 1, [r.getMessage() for r in spawn_lines]
+    assert '"event": "spawn"' in spawn_lines[0].getMessage()
+    # The TICK window — NO line at all (the lane publishes the
+    # transition, not the tick).
+    before = len(caplog.records)
     with caplog.at_level(logging.DEBUG):
         guard._tick_once()
     tick_lines = [
-        r for r in caplog.records if r.name.startswith("daemon.services.ram_guard")
+        r
+        for r in caplog.records[before:]
+        if r.name.startswith("daemon.services.ram_guard")
     ]
     assert tick_lines == [], [r.getMessage() for r in tick_lines]
 
@@ -433,7 +440,11 @@ def test_t25_trigger_ii_terminal_resolution_with_empty_group_via_the_lane(
             source="smaps_rollup:Pss",
         )
 
-    monkeypatch.setattr(guard_mod, "read_tree_pss", _confirm_reading)
+    # THE RE-CUT (2026-12-08): the production confirm reader is
+    # ``read_tree_pss_swap`` — the pin must stub the reader the guard
+    # ACTUALLY calls, or the confirm reads the (now empty) fake tree and
+    # the ladder is never reached.
+    monkeypatch.setattr(guard_mod, "read_tree_pss_swap", _confirm_reading)
     kill_tree(root, [SYNTHETIC_PGID])
     guard._lane_once()
     assert record.reason == REASON_GROUP_EMPTY
@@ -462,11 +473,21 @@ def test_t25_trigger_iii_post_kill_probe_empty_group_via_the_lane(tmp_path, kill
 
     with _mock.patch.object(ladder_mod.os, "killpg", _killpg_and_die):
         guard._lane_once()
-    # The post-kill probe confirmed the empty group ⇒ ``killed:ladder``
-    # (NOT ``killed:tree-incomplete``) and the lane released (trigger iii).
-    from daemon.services.ram_guard.platform.ladder import REASON_LADDER
+    # THE RE-CUT (2026-12-08): the census DELIVERS the kill, so the
+    # post-grace probe observes an EMPTY group ⇒ the reason is
+    # ``killed:group-dead-after-grace`` (the group died inside the grace
+    # window) and the lane released (trigger iii).  It is NOT
+    # ``killed:tree-incomplete`` (the union was provably empty) and NOT
+    # ``kill-failed`` (the kill DID complete).
+    from daemon.services.ram_guard.platform.ladder import (
+        REASON_GROUP_DEAD_AFTER_GRACE,
+        REASON_KILL_FAILED,
+        REASON_TREE_INCOMPLETE,
+    )
 
-    assert record.reason == REASON_LADDER
+    assert record.reason == REASON_GROUP_DEAD_AFTER_GRACE
+    assert record.reason != REASON_TREE_INCOMPLETE
+    assert record.reason != REASON_KILL_FAILED
     assert record.state == STATE_RELEASED
 
 

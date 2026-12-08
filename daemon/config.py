@@ -1378,12 +1378,23 @@ class RamGuardConfig(BaseSettings):
       (default 4 GiB).
     * ``fleet_fraction``            — fraction of the fleet budget base
       (default 0.60).
-    * ``fleet_floor_bytes``         — the fleet-budget floor (default
-      1 GiB).
+    * ``fleet_reserve_bytes``       — the safety RESERVE R (default
+      512 MiB): the kernel, the other units and the page-cache working
+      set.  The fleet budget is ``max(0, min(fraction x A, A - D - R,
+      hard cap))`` — there is NO fleet floor: on a starved host EVERY
+      spawn is refused.
     * ``fleet_hard_cap_bytes``      — the fleet-budget absolute cap
       (default 6 GiB).
     * ``lane_fraction``             — fraction of the fleet budget one
       lane (instance) may hold (default 0.75).
+
+    The OBSERVATION family (addendum 4/5):
+
+    * ``budget_snapshot_path``      — the durable snapshot path (UNSET
+      resolves to ``<install_root>/.agents/shared/state/``); a volatile
+      path is REFUSED.
+    * ``budget_publish_interval_ms`` — the bounded refresh interval
+      (default 5000).
 
     The containment family (D1):
 
@@ -1439,7 +1450,7 @@ class RamGuardConfig(BaseSettings):
     @field_validator(
         "ceiling_floor_bytes",
         "ceiling_hard_cap_bytes",
-        "fleet_floor_bytes",
+        "fleet_reserve_bytes",
         "fleet_hard_cap_bytes",
         "exec_swap_max_bytes",
         mode="before",
@@ -1454,7 +1465,7 @@ class RamGuardConfig(BaseSettings):
             return {
                 "ceiling_floor_bytes": 268435456,
                 "ceiling_hard_cap_bytes": 4294967296,
-                "fleet_floor_bytes": 1073741824,
+                "fleet_reserve_bytes": 536870912,
                 "fleet_hard_cap_bytes": 6442450944,
             }[info.field_name]
         return v
@@ -1472,12 +1483,6 @@ class RamGuardConfig(BaseSettings):
                 "RAM_GUARD_CEILING_FLOOR_BYTES (%d) must not exceed "
                 "RAM_GUARD_CEILING_HARD_CAP_BYTES (%d)"
                 % (self.ceiling_floor_bytes, self.ceiling_hard_cap_bytes)
-            )
-        if self.fleet_floor_bytes > self.fleet_hard_cap_bytes:
-            raise ValueError(
-                "RAM_GUARD_FLEET_FLOOR_BYTES (%d) must not exceed "
-                "RAM_GUARD_FLEET_HARD_CAP_BYTES (%d)"
-                % (self.fleet_floor_bytes, self.fleet_hard_cap_bytes)
             )
         return self
 
@@ -1571,12 +1576,15 @@ class RamGuardConfig(BaseSettings):
             "RAM_GUARD_FLEET_FRACTION."
         ),
     )
-    fleet_floor_bytes: int = Field(
-        default=1073741824,
-        ge=268435456,
+    fleet_reserve_bytes: int = Field(
+        default=536870912,
+        ge=0,
         description=(
-            "The fleet-budget floor (1 GiB default). Env "
-            "RAM_GUARD_FLEET_FLOOR_BYTES."
+            "The fleet-budget safety RESERVE (R, 512 MiB default) — the "
+            "kernel, the other units and the page-cache working set. The "
+            "fleet budget is max(0, min(fraction x A, A - D - R, hard "
+            "cap)); there is NO fleet floor — on a starved host EVERY "
+            "spawn is refused. Env RAM_GUARD_FLEET_RESERVE_BYTES."
         ),
     )
     fleet_hard_cap_bytes: int = Field(
@@ -1628,6 +1636,31 @@ class RamGuardConfig(BaseSettings):
             "cannot mint its own scope. OFF by default — it blinds "
             "legitimate systemctl reads inside guarded executions. Env "
             "RAM_GUARD_EXEC_DENY_UNIT_SPAWN."
+        ),
+    )
+
+    # ── ADDENDUM 4/5 — the OBSERVATION (the durable publisher) ───────────
+
+    budget_snapshot_path: Optional[str] = Field(
+        default=None,
+        description=(
+            "The durable budget-snapshot path (the observer's read-side). "
+            "UNSET (None) resolves to <install_root>/.agents/shared/state/"
+            "ram_guard_budget.json — the directory that CONTAINS releases/, "
+            "never a release directory and never /tmp. A volatile path is "
+            "REFUSED (the publisher logs an ERROR and reports itself "
+            "unpublished; the enforcement path is unaffected). Env "
+            "RAM_GUARD_BUDGET_SNAPSHOT_PATH."
+        ),
+    )
+    budget_publish_interval_ms: int = Field(
+        default=5000,
+        ge=250,
+        le=300000,
+        description=(
+            "The bounded refresh interval of the durable budget snapshot. "
+            "A ledger mutation publishes immediately. Env "
+            "RAM_GUARD_BUDGET_PUBLISH_INTERVAL_MS."
         ),
     )
 

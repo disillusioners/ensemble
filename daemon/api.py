@@ -5638,6 +5638,52 @@ def _boot_ram_guard(app, manager, config):
                     _probe_exc,
                 )
                 _capability = None
+            # ── ADDENDUM 4/5 — the DURABLE publisher (the observer) ──
+            # The path is resolved HERE (the composition root), never in
+            # the core: the core never resolves a path and never writes a
+            # file.  A volatile path (under releases/ or /tmp) is REFUSED
+            # by the publisher itself — the ENFORCEMENT path is
+            # unaffected by the observer's read-side degrading.
+            _snapshot_path = None
+            _publisher = None
+            _snapshot_published = False
+            _boot_epoch_value = None
+            try:
+                from daemon.services.ram_guard.publisher import (
+                    BudgetPublisher,
+                    resolve_snapshot_path,
+                )
+
+                _snapshot_path = resolve_snapshot_path(
+                    getattr(config.ram_guard, "budget_snapshot_path", None)
+                    or None,
+                    module_file=Path(__file__),
+                    data_dir=str(getattr(app.state, "data_dir", "") or "") or None,
+                )
+                _boot_epoch_value = None
+                try:
+                    from daemon.services.boot_epoch import get_boot_epoch as _get_boot
+
+                    _boot_dt = _get_boot()
+                    if _boot_dt is not None:
+                        _boot_epoch_value = int(_boot_dt.timestamp())
+                except Exception:  # noqa: BLE001 — the epoch is optional
+                    _boot_epoch_value = None
+                _publisher = BudgetPublisher(
+                    _snapshot_path,
+                    boot_epoch=_boot_epoch_value,
+                    instance_id="daemon-%d" % os.getpid(),
+                    interval_seconds=(
+                        float(config.ram_guard.budget_publish_interval_ms) / 1000.0
+                    ),
+                )
+            except Exception as _publisher_exc:  # noqa: BLE001 — never abort boot
+                logger.error(
+                    "[RamGuard] the durable budget snapshot publisher could "
+                    "not be created (%s) — the observer's read-side is "
+                    "degraded; the enforcement path is unaffected",
+                    type(_publisher_exc).__name__,
+                )
             _ram_guard = RamGuard(
                 enabled=True,
                 ceiling_mib=config.ram_guard.ceiling_mib,
@@ -5648,12 +5694,21 @@ def _boot_ram_guard(app, manager, config):
                 ceiling_floor_bytes=config.ram_guard.ceiling_floor_bytes,
                 ceiling_hard_cap_bytes=config.ram_guard.ceiling_hard_cap_bytes,
                 fleet_fraction=config.ram_guard.fleet_fraction,
-                fleet_floor_bytes=config.ram_guard.fleet_floor_bytes,
+                fleet_reserve_bytes=config.ram_guard.fleet_reserve_bytes,
                 fleet_hard_cap_bytes=config.ram_guard.fleet_hard_cap_bytes,
                 lane_fraction=config.ram_guard.lane_fraction,
                 containment_mode=_containment_mode,
                 exec_swap_max_bytes=config.ram_guard.exec_swap_max_bytes,
                 exec_deny_unit_spawn=config.ram_guard.exec_deny_unit_spawn,
+                publisher=_publisher,
+                budget_snapshot_path=(
+                    None if _snapshot_path is None else str(_snapshot_path)
+                ),
+                publish_interval_seconds=(
+                    float(config.ram_guard.budget_publish_interval_ms) / 1000.0
+                ),
+                daemon_instance_id="daemon-%d" % os.getpid(),
+                boot_epoch=_boot_epoch_value,
                 emitter=make_ram_breach_emitter(
                     manager=manager,
                     event_bus=getattr(manager, "_event_bus", None),
@@ -5691,12 +5746,17 @@ def _boot_ram_guard(app, manager, config):
             )
 
             _fleet_budget = _ram_guard.budget_ledger.fleet_budget_bytes(
-                mem_available_bytes=_ram_read_mem_available(Path("/proc")) or 0
+                mem_available_bytes=_ram_read_mem_available(Path("/proc")) or 0,
+                daemon_anon_bytes=_ram_guard._daemon_anon_bytes(),
+                reserve_bytes=config.ram_guard.fleet_reserve_bytes,
             )
+            if _publisher is not None:
+                _snapshot_published = bool(_ram_guard._publish_snapshot())
             logger.info(
                 "[RamGuard] started (containment=%s reason=%s "
                 "per_exec_ceiling=%d bytes source=%s fleet=%d bytes "
-                "poll_ms=%d grace_ms=%d confirm_ms=%d fail_closed=%s)",
+                "poll_ms=%d grace_ms=%d confirm_ms=%d fail_closed=%s "
+                "snapshot_published=%s)",
                 _containment_kind,
                 _containment_reason,
                 _ram_guard.resolved_ceiling_bytes,
@@ -5708,6 +5768,7 @@ def _boot_ram_guard(app, manager, config):
                 "true" if (
                     _containment_mode == "require" and not _enforcer_available
                 ) else "false",
+                "true" if _snapshot_published else "false",
             )
         except Exception as ram_guard_boot_exc:
             try:

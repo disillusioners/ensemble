@@ -52,6 +52,7 @@ from .base import (
     Capability,
     ExitClass,
     MemoryEnforcer,
+    MemoryFootprint,
     MemoryInfo,
     MemoryRequest,
     UsageBytes,
@@ -98,12 +99,37 @@ def containment_label(enforcer_name: str) -> str:
     return CONTAINMENT_LABELS.get(str(enforcer_name), "tracked")
 
 
+class NullMemoryFootprint(MemoryFootprint):
+    """The UNKNOWN footprint — a platform with no accounting."""
+
+    name = "null-anon-footprint"
+
+    def anon_bytes(self) -> Optional[int]:
+        return None
+
+
 def memory_info() -> MemoryInfo:
     """The platform's available-memory source."""
     name = platform_name()
     if name == "Linux":
         return LinuxMemoryInfo()
     return NullMemoryInfo()
+
+
+def daemon_footprint() -> MemoryFootprint:
+    """The daemon's OWN anonymous-footprint source (the ``D`` term).
+
+    Linux reads the ``anon`` line of the daemon's own cgroup
+    ``memory.stat``; the ``/proc`` ``RssAnon`` sum is the portable
+    fallback.  ``memory.current`` is deliberately NOT read (it includes
+    reclaimable page cache).
+    """
+    name = platform_name()
+    if name == "Linux":
+        from .footprint import LinuxDaemonFootprint
+
+        return LinuxDaemonFootprint()
+    return NullMemoryFootprint()
 
 
 def _linux_cgroup_enforcer():

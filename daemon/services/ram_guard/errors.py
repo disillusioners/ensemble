@@ -228,6 +228,13 @@ def format_ram_envelope(
     return json.dumps(payload)
 
 
+#: The containment value that means NOTHING WAS ARMED.
+#:
+#: A REFUSAL must NEVER read ``"tracked"``: the tracked lane is a
+#: containment that was ACTUALLY in force, and a refusal arms NOTHING.
+#: The refusal's value is an explicit nothing-armed label.
+CONTAINMENT_UNAVAILABLE = "unavailable"
+
 #: The pre-spawn refusal reasons (D1/D3) — the refusals that happen
 #: BEFORE the execution exists, so there is no record to project.
 PRE_SPAWN_REFUSAL_REASONS: frozenset = frozenset(
@@ -257,7 +264,7 @@ def build_refusal_envelope(
     ceiling_bytes: int = 0,
     ceiling_source: str = "",
     budget: Optional[dict] = None,
-    containment: str = "tracked",
+    containment: str = CONTAINMENT_UNAVAILABLE,
     unit: Optional[str] = None,
     capability_reason: str = "",
     capability: str = "",
@@ -300,6 +307,10 @@ def build_refusal_envelope(
                 f" Missing capability: {capability_reason}."
                 if capability_reason
                 else ""
+            )
+            + (
+                " Nothing was armed (containment="
+                f"{containment or CONTAINMENT_UNAVAILABLE})."
             )
         ),
         "containment": containment,

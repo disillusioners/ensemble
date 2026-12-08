@@ -864,11 +864,24 @@ def test_a_raising_tick_restarts_and_counts_a_miss_without_logging(tmp_path, cap
 
     guard._tick_once = _boom  # type: ignore[method-assign]
     with caplog.at_level(logging.DEBUG):
+        before = len(caplog.records)
         guard._tick_loop()
+        after = len(caplog.records)
     assert calls["n"] >= 1
     assert guard.health()["missed_samples"] >= 1
     # The tick path stays SILENT.
-    assert [r for r in caplog.records if r.name.startswith("daemon.services.ram_guard")] == []
+    #
+    # THE RE-CUT (2026-12-08): the guard now publishes ONE structured
+    # SPAWN line per guarded execution (D4).  The pin therefore scopes
+    # its assertion to the TICK WINDOW: the spawn line belongs to the
+    # REGISTER path (it is emitted before this window opens) and the
+    # tick itself must publish nothing.
+    tick_records = [
+        r
+        for r in caplog.records[before:after]
+        if r.name.startswith("daemon.services.ram_guard")
+    ]
+    assert tick_records == [], [r.getMessage() for r in tick_records]
     guard._tick_once = original  # type: ignore[method-assign]
 
 

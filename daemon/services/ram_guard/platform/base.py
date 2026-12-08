@@ -219,6 +219,28 @@ class ArmedExecution:
     enforcer: Any = None
 
 
+class MemoryFootprint:
+    """The platform's answer to "how much ANONYMOUS memory does the daemon
+    itself hold right now?".
+
+    This is the ``D`` term of the fleet-budget algebra (the daemon's OWN
+    anonymous footprint).  It is a SEPARATE seam from
+    :class:`MemoryInfo` because the two answer different questions:
+    ``MemoryInfo`` is the host's REAL headroom (``MemAvailable``),
+    ``MemoryFootprint`` is the daemon's own claim on it.
+
+    ``None`` means UNKNOWN.  The core's rule is fail-closed with a
+    STATED fallback: an UNKNOWN footprint is treated as ZERO and raises
+    an ERROR event — the daemon's own footprint is bounded by the
+    ``fraction x MemAvailable`` term, so the fallback over-grants by at
+    most the daemon's own footprint and never past the host's headroom.
+    """
+
+    def anon_bytes(self) -> Optional[int]:
+        """The daemon's own anonymous bytes (``None`` ⇒ UNKNOWN)."""
+        raise NotImplementedError
+
+
 class MemoryInfo:
     """The platform's available-memory source.
 
@@ -279,6 +301,7 @@ __all__ = [
     "Capability",
     "ExitClass",
     "MemoryEnforcer",
+    "MemoryFootprint",
     "MemoryInfo",
     "MemoryRequest",
     "UsageBytes",

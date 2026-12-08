@@ -337,12 +337,14 @@ class TestFieldSet:
             "ceiling_floor_bytes",
             "ceiling_hard_cap_bytes",
             "fleet_fraction",
-            "fleet_floor_bytes",
+            "fleet_reserve_bytes",
             "fleet_hard_cap_bytes",
             "lane_fraction",
             "containment",
             "exec_swap_max_bytes",
             "exec_deny_unit_spawn",
+            "budget_snapshot_path",
+            "budget_publish_interval_ms",
         )
 
     def test_rearm_constants_are_module_constants_not_knobs(self):

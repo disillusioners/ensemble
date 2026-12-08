@@ -44,6 +44,7 @@ from .platform.base import (
     MemoryEnforcer,
     MemoryRequest,
 )
+from .errors import CONTAINMENT_UNAVAILABLE
 from .reasons import (
     OWNERSHIP_ENV_VAR_BY_LANE,
     REASON_BUDGET_EXHAUSTED,
@@ -108,6 +109,22 @@ def leading_token_is_systemd_run(command: str) -> bool:
     return False
 
 
+def describe_capability(capability: Capability) -> str:
+    """The capability classification + the platform — the refusal text.
+
+    ``"unavailable: <reason> (platform=<platform>)"`` — the operator
+    learns BOTH that the capability is missing AND on which platform.
+    """
+    available = bool(getattr(capability, "available", False))
+    reason = str(getattr(capability, "reason", "") or "")
+    detail = str(getattr(capability, "detail", "") or "")
+    classification = "available" if available else "unavailable"
+    text = "%s: %s" % (classification, reason) if reason else classification
+    if detail:
+        text = "%s (platform=%s)" % (text, detail)
+    return text
+
+
 @dataclass
 class PreparedSpawn:
     """The outcome of the shared preparation — what the lane must do next."""
@@ -124,8 +141,10 @@ class PreparedSpawn:
     budget: Dict[str, int] = field(default_factory=dict)
     #: The lane key the reservation was taken against.
     lane_key: str = "daemon"
-    #: The enforcer's name (``linux-cgroup`` / ``linux-tracked``).
-    containment: str = ""
+    #: The enforcer's name (``linux-cgroup`` / ``linux-tracked``) — or
+    #: the NOTHING-ARMED label on a refusal (``unavailable``).  A refusal
+    #: must NEVER read ``tracked``: nothing was armed.
+    containment: str = CONTAINMENT_UNAVAILABLE
     #: The platform's enforcer — ``None`` on a refusal.
     enforcer: Optional[MemoryEnforcer] = None
     #: The capability the registry reported.
@@ -207,6 +226,7 @@ def prepare_spawn(
     enforcer, capability = guard.resolve_enforcer(mode)
     if enforcer is None:
         reason_text = capability.reason or "no enforcer"
+        capability_text = describe_capability(capability)
         logger.error(
             "ram-guard: containment UNAVAILABLE (tracking_id=%s reason=%s) "
             "— the execution is REFUSED; no uncontained execution is ever "
@@ -217,7 +237,9 @@ def prepare_spawn(
         return PreparedSpawn(
             admitted=False,
             reason=REASON_CONTAINMENT_UNAVAILABLE,
-            capability_reason=reason_text,
+            capability_reason=capability_text,
+            capability=capability_text,
+            containment=CONTAINMENT_UNAVAILABLE,
             ceiling_source=outcome.ceiling_source,
             budget=outcome.budget,
             lane_key=outcome.lane_key,

@@ -197,6 +197,9 @@ class SpawnRecord:
     #: names it; the proc lane's attribution gap was the absence of any
     #: spawn trace at all).
     job_ref: Optional[str] = None
+    #: When the execution was REGISTERED (epoch) — the observer's
+    #: "started_at" field.  Never published in an envelope or an event.
+    started_at: Optional[float] = None
 
     # ── Operational fields (not published; never in an envelope/event) ──
     #: The observed member set — the carry-forward's seed (§4.1).

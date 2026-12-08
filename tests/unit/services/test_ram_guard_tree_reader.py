@@ -324,7 +324,11 @@ def test_package_module_decomposition_is_frozen():
         "errors",
         "events",
         "guard",
+        # ADDENDUM 4/5 — the OBSERVATION role's portable projection and
+        # the durable atomic publisher (stdlib file I/O only).
+        "publisher",
         "reasons",
+        "snapshot",
         "spawn",
         "support",
         "verdict",
@@ -333,6 +337,8 @@ def test_package_module_decomposition_is_frozen():
     assert seam_names == {
         "__init__",
         "base",
+        # The daemon's own ANONYMOUS footprint (the ``D`` term).
+        "footprint",
         "ladder",
         "linux_cgroup",
         "linux_proc",

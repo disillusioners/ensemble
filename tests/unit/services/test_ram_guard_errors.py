@@ -263,6 +263,13 @@ def test_negative_space_is_enforced_at_the_producer():
     # The only strings are the fixed vocabulary — never a path, a
     # command or a repr.
     strings = {k: v for k, v in payload.items() if isinstance(v, str)}
+    #
+    # THE RE-CUT (2026-12-08): the tool-level envelope added three
+    # vocabulary strings (``containment`` / ``ceiling_source`` /
+    # ``capability``).  The allow-list is EXTENDED, and each new string
+    # is pinned to its OWN closed vocabulary below — so the negative
+    # space still holds (a path or a command can never appear in any of
+    # them).
     assert set(strings) <= {
         "code",
         "surface",
@@ -273,7 +280,27 @@ def test_negative_space_is_enforced_at_the_producer():
         "tracking_id",
         "trigger",
         "message",
+        "containment",
+        "ceiling_source",
+        "capability",
     }
+    assert payload["containment"] in (
+        "",
+        "service",
+        "tracked",
+        "unavailable",
+        "none",
+    ), payload["containment"]
+    assert payload["ceiling_source"] in (
+        "",
+        "mem-available",
+        "floor-fallback",
+        "explicit",
+    ), payload["ceiling_source"]
+    assert payload["capability"] == "" or (
+        "platform=" in payload["capability"]
+        and "unavailable" in payload["capability"]
+    ), payload["capability"]
     for key, value in strings.items():
         if key == "message":
             continue

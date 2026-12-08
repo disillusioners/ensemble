@@ -12,19 +12,69 @@ later — legal under the per-record predicate — while ~7.2 GiB of
 orphans were still consuming the host.  A per-execution ceiling cannot
 see the fleet.
 
-**The ledger.**
+**The ledger — the CORRECTED fleet algebra (2026-12-08, spec correction).**
 
-    fleet_budget = clamp(RAM_GUARD_FLEET_FRACTION
-                         × (MemAvailable_at_spawn
-                            + Σ current RSS+swap of live guarded executions),
-                         RAM_GUARD_FLEET_FLOOR_BYTES,
-                         RAM_GUARD_FLEET_HARD_CAP_BYTES)
+    A = MemAvailable at spawn                   (the host's REAL headroom)
+    D = the daemon's own ANONYMOUS footprint    (the seam's answer)
+    R = the safety reserve   (RAM_GUARD_FLEET_RESERVE_BYTES, 512 MiB)
 
-    lane_budget  = RAM_GUARD_LANE_FRACTION × fleet_budget
+    fleet_budget_now = max(0, min( RAM_GUARD_FLEET_FRACTION × A ,
+                                   A − D − R ,
+                                   RAM_GUARD_FLEET_HARD_CAP_BYTES ))
+
+    lane_budget      = RAM_GUARD_LANE_FRACTION × fleet_budget_now
 
     admission (serialized):
-        ceiling_i = min(per-exec ceiling, lane_remaining, fleet_remaining)
-        if ceiling_i < floor:  REFUSE (reason "budget-exhausted")
+        per_exec_ceiling = clamp(RAM_GUARD_CEILING_FRACTION × A,
+                                  PER_EXEC_FLOOR, PER_EXEC_HARD_CAP)
+        ceiling_i = min(per_exec_ceiling, lane_remaining, fleet_remaining)
+        if ceiling_i < PER_EXEC_FLOOR:  REFUSE (reason "budget-exhausted")
+
+**Why the "+ Σ live fleet usage" term is GONE.**  The earlier formula
+added the fleet's OWN consumption back to the base, which treated the
+fleet's usage as SPENDABLE headroom.  Worked counter-example: at
+``A = 2 GiB`` with a 2.8 GiB baseline it computed ~2.9 GiB — MORE
+memory than the host has free.  **A budget that hands out memory the
+host does not have is worse than no budget.**  The static reservation
+ledger already accounts for the fleet's own consumption (a reservation
+is held until the execution is confirmed gone), so adding usage back
+would DOUBLE-SPEND it.
+
+**D is ANONYMOUS-only.**  ``D`` is the daemon's own ``anon`` footprint
+(the cgroup ``memory.stat`` ``anon`` line, or the ``/proc`` ``RssAnon``
+sum) — NEVER ``memory.current`` / ``MemoryCurrent``, which includes
+RECLAIMABLE page cache: a budget that grows as the daemon's cache grows
+is not a budget.
+
+**The algebra (D = 2.8 GiB, R = 0.5 GiB).**
+
+* ``A = 2 GiB`` → ``A − D − R = −1.3 GiB`` → fleet = 0 → EVERY spawn
+  refused (``budget-exhausted``).  The 6 GiB hard cap is NOT the binding
+  constraint — the HEADROOM term is.
+* ``A = 4 GiB`` → headroom = 0.7 GiB; ``0.6 × A`` = 2.4 GiB; hard cap
+  6 GiB → fleet = 0.7 GiB → exactly ONE concurrent execution (per-exec
+  = ``min(clamp(2 GiB), 0.7)`` = 0.7 GiB, above the floor ✔); a second
+  → remaining 0 → refused.
+* ``A = 10 GiB`` → headroom = 6.7 GiB; ``0.6 × A`` = 6.0 GiB; hard cap
+  6.0 GiB → fleet = 6.0 GiB (the HARD CAP binds) → per-exec =
+  ``min(clamp(5 GiB → 4 GiB cap), 6.0)`` = 4 GiB → exec A 4 GiB, exec B
+  2.0 GiB, exec C refused (0 < floor).
+
+⇒ In all three: ``fleet_budget ≤ A − D − R`` AND ``≤ 6 GiB``.
+
+**SATURATION.**  As the fleet consumes memory, ``A`` falls, so
+``fleet_budget_now`` falls and ``Σ reserved`` can EXCEED it ⇒
+``fleet_remaining < 0`` ⇒ new spawns are refused while the EXISTING
+executions continue (each is kernel-capped by its own ``MemoryMax``).
+The hard cap (6 GiB) is the absolute ceiling on the fleet's concurrent
+grant regardless of ``A``.
+
+**The FLOOR is an ADMISSION floor, never a grant.**  If
+``fleet_remaining`` (or the headroom term) is below the floor the spawn
+is REFUSED — the floor is NEVER granted anyway.  On a starved host
+(``A − D − R < 256 MiB``) every guarded spawn is refused: that is the
+intended fail-closed behaviour, and it is what makes "a 6 GiB ceiling
+at 2 GiB available" not fiction.
 
 **Why the fleet base is ``MemAvailable + Σ live consumption`` and not
 ``MemAvailable`` alone.**  The fleet's own executions consume the
@@ -57,7 +107,7 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 from .reasons import REASON_BUDGET_EXHAUSTED
 
@@ -65,6 +115,10 @@ logger = logging.getLogger(__name__)
 
 #: The refusal reason when the ledger's own state is inconsistent.
 REASON_BUDGET_INCONSISTENT = "budget-inconsistent"
+
+#: The default safety reserve (R) — the kernel, the other units and
+#: the page-cache working set.
+DEFAULT_FLEET_RESERVE_BYTES = 536870912
 
 #: The lane key used when an execution carries no instance id.
 LANE_KEY_DAEMON = "daemon"
@@ -130,20 +184,22 @@ class BudgetLedger:
         self,
         *,
         fleet_fraction: float = 0.60,
-        fleet_floor_bytes: int = 1073741824,
+        fleet_reserve_bytes: int = 536870912,
         fleet_hard_cap_bytes: int = 6442450944,
         lane_fraction: float = 0.75,
         ceiling_floor_bytes: int = 268435456,
     ) -> None:
         self._fleet_fraction = float(fleet_fraction)
-        self._fleet_floor_bytes = int(fleet_floor_bytes)
+        self._fleet_reserve_bytes = int(fleet_reserve_bytes)
         self._fleet_hard_cap_bytes = int(fleet_hard_cap_bytes)
         self._lane_fraction = float(lane_fraction)
         self._ceiling_floor_bytes = int(ceiling_floor_bytes)
         self._lock = threading.RLock()
         self._lanes: Dict[str, _LaneState] = {}
-        #: The reservations this ledger has granted and not yet released.
-        self._grants: Dict[str, int] = {}
+        #: The reservations this ledger has granted and not yet released,
+        #: keyed by lane → the list of granted amounts (the release pops
+        #: the newest one).
+        self._grants: Dict[str, List[int]] = {}
 
     # ── Read surfaces ──────────────────────────────────────────────────────
 
@@ -167,8 +223,9 @@ class BudgetLedger:
             return lane.reserved_bytes
 
     def live_grants(self) -> int:
+        """The number of live reservations (the grants not yet released)."""
         with self._lock:
-            return len(self._grants)
+            return sum(len(amounts) for amounts in self._grants.values())
 
     # ── The derivation ─────────────────────────────────────────────────────
 
@@ -176,12 +233,30 @@ class BudgetLedger:
         self,
         *,
         mem_available_bytes: int,
-        live_consumption_bytes: int = 0,
+        daemon_anon_bytes: Optional[int] = None,
+        reserve_bytes: Optional[int] = None,
     ) -> int:
-        """``clamp(fraction × (MemAvailable + Σ live consumption), floor, cap)``."""
-        base = max(0, int(mem_available_bytes)) + max(0, int(live_consumption_bytes))
-        raw = int(self._fleet_fraction * base)
-        return min(self._fleet_hard_cap_bytes, max(self._fleet_floor_bytes, raw))
+        """``max(0, min(fraction × A, A − D − R, hard cap))``.
+
+        ``daemon_anon_bytes`` is the daemon's own ANONYMOUS footprint
+        (``D``).  ``None`` ⇒ UNKNOWN ⇒ ``D`` is treated as ZERO (the
+        STATED fallback: the ``fraction × A`` term still bounds the
+        grant, so the over-grant is at most the daemon's own
+        footprint).  ``reserve_bytes`` overrides ``R`` when given.
+        """
+        available = max(0, int(mem_available_bytes))
+        footprint = 0 if daemon_anon_bytes is None else max(0, int(daemon_anon_bytes))
+        reserve = (
+            self._fleet_reserve_bytes
+            if reserve_bytes is None
+            else max(0, int(reserve_bytes))
+        )
+        fraction_term = int(self._fleet_fraction * available)
+        headroom_term = available - footprint - reserve
+        return max(
+            0,
+            min(fraction_term, headroom_term, self._fleet_hard_cap_bytes),
+        )
 
     def lane_budget_bytes(self, fleet_budget_bytes: int) -> int:
         """``lane_fraction × fleet_budget``."""
@@ -195,7 +270,8 @@ class BudgetLedger:
         lane_key: Optional[str],
         requested_ceiling_bytes: int,
         mem_available_bytes: int,
-        live_consumption_bytes: int = 0,
+        daemon_anon_bytes: Optional[int] = None,
+        reserve_bytes: Optional[int] = None,
     ) -> AdmissionResult:
         """Admit ONE execution — the serialized admission of D3.
 
@@ -206,7 +282,8 @@ class BudgetLedger:
         key = lane_key or LANE_KEY_DAEMON
         fleet_limit = self.fleet_budget_bytes(
             mem_available_bytes=mem_available_bytes,
-            live_consumption_bytes=live_consumption_bytes,
+            daemon_anon_bytes=daemon_anon_bytes,
+            reserve_bytes=reserve_bytes,
         )
         lane_limit = self.lane_budget_bytes(fleet_limit)
         requested = int(requested_ceiling_bytes)
@@ -234,7 +311,7 @@ class BudgetLedger:
                 snapshot = BudgetSnapshot(
                     fleet_limit_bytes=fleet_limit,
                     fleet_reserved_bytes=fleet_reserved,
-                    fleet_remaining_bytes=max(0, fleet_limit - fleet_reserved),
+                    fleet_remaining_bytes=fleet_limit - fleet_reserved,
                     lane_limit_bytes=lane_limit,
                     lane_reserved_bytes=0,
                     execution_ceiling_bytes=0,
@@ -247,8 +324,11 @@ class BudgetLedger:
                     lane_key=key,
                 )
 
-            lane_remaining = max(0, lane_limit - lane.reserved_bytes)
-            fleet_remaining = max(0, fleet_limit - fleet_reserved)
+            # The remaining values are TRUE (a NEGATIVE remaining is the
+            # SATURATION signal: the fleet is over its own budget ⇒ the
+            # new spawn is refused while the live ones continue).
+            lane_remaining = lane_limit - lane.reserved_bytes
+            fleet_remaining = fleet_limit - fleet_reserved
             ceiling_i = min(requested, lane_remaining, fleet_remaining)
 
             if ceiling_i < self._ceiling_floor_bytes:
@@ -281,11 +361,12 @@ class BudgetLedger:
             # ── GRANT — the reservation is STATIC and equals the ceiling.
             lane.reserved_bytes += ceiling_i
             lane.grants += 1
+            self._grants.setdefault(key, []).append(ceiling_i)
             fleet_reserved += ceiling_i
             snapshot = BudgetSnapshot(
                 fleet_limit_bytes=fleet_limit,
                 fleet_reserved_bytes=fleet_reserved,
-                fleet_remaining_bytes=max(0, fleet_limit - fleet_reserved),
+                fleet_remaining_bytes=fleet_limit - fleet_reserved,
                 lane_limit_bytes=lane_limit,
                 lane_reserved_bytes=lane.reserved_bytes,
                 execution_ceiling_bytes=ceiling_i,
@@ -309,6 +390,16 @@ class BudgetLedger:
             amount = max(0, int(reserved_bytes))
             lane.reserved_bytes = max(0, lane.reserved_bytes - amount)
             lane.grants = max(0, lane.grants - 1)
+            granted = self._grants.get(key)
+            if granted:
+                # Release the NEWEST matching grant (the reservations are
+                # static and equal to their ceiling).
+                for index in range(len(granted) - 1, -1, -1):
+                    if granted[index] == amount:
+                        granted.pop(index)
+                        break
+                if not granted:
+                    self._grants.pop(key, None)
             return True
 
     def mark_inconsistent(self, lane_key: Optional[str]) -> None:
@@ -317,6 +408,30 @@ class BudgetLedger:
         with self._lock:
             lane = self._lanes.setdefault(key, _LaneState())
             lane.unknown = True
+
+    def snapshot_state(self) -> dict:
+        """The ledger's state for the OBSERVER's snapshot.
+
+        ``{"fleet_reserved_bytes", "lanes": {lane: {"reserved_bytes",
+        "unknown"}}}`` — numbers and booleans only.
+        """
+        with self._lock:
+            fleet_reserved = sum(
+                lane.reserved_bytes
+                for lane in self._lanes.values()
+                if not lane.unknown
+            )
+            lanes = {
+                key: {
+                    "reserved_bytes": int(lane.reserved_bytes),
+                    "unknown": bool(lane.unknown),
+                }
+                for key, lane in self._lanes.items()
+            }
+        return {
+            "fleet_reserved_bytes": int(fleet_reserved),
+            "lanes": lanes,
+        }
 
     def reset(self) -> None:
         """Drop every reservation — the boot sweep's release."""
@@ -332,4 +447,5 @@ __all__ = [
     "AdmissionResult",
     "BudgetLedger",
     "BudgetSnapshot",
+    "DEFAULT_FLEET_RESERVE_BYTES",
 ]

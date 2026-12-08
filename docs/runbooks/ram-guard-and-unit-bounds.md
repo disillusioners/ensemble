@@ -610,3 +610,146 @@ predicate on a darwin host.
 | tests/unit/services/test_ram_guard_interactions.py | none (fake procfs) | none needed | platform-gate predicate |
 | tests/unit/services/test_ram_guard_ladder.py | none (synthetic proc root) | none needed | platform-gate predicate |
 | tests/unit/services/test_ram_guard_phase6.py | none (fake procfs) | none needed | platform-gate predicate |
+
+---
+
+## Appendix J — The 2026-12-08 tool-level fix: the corrected fleet budget, the three roles and the durable snapshot
+
+> **Status:** the portable core + the platform seam landed in `70600d6ac`;
+> this appendix documents the OBSERVATION role (the durable publisher),
+> the CORRECTED fleet-budget algebra and the supervisor contract.
+> The full runbook update (the ceiling/containment/mode/privilege/overhead
+> sections) is the NEXT chunk.
+
+### J.1 The three roles
+
+| Role | What it is | Where it lives |
+|---|---|---|
+| **ACCOUNTING** | the portable core: the per-execution ceiling, the fleet/lane reservation ledger, the records, the envelope | `daemon/services/ram_guard/{ceiling,budget,verdict,errors,spawn}.py` |
+| **ENFORCEMENT** | the platform kill: the transient unit with `MemoryMax` (`linux-cgroup`), the sampling lane (`linux-tracked`); later `macos-rlimit` (RLIMIT_AS set by the parent, no privilege) and `windows-jobobject` (a Job Object owned by the creating process, no elevation) | `daemon/services/ram_guard/platform/` |
+| **OBSERVATION / SUPERVISION** | the deployment watchdog + restart; the durable read-side an EXTERNAL watchdog reads while the daemon is down | `daemon/services/ram_guard/{snapshot,publisher}.py` + the operator's watchdog OUTSIDE the daemon |
+
+### J.2 The corrected fleet-budget algebra
+
+```
+A = MemAvailable at spawn                       (the host's REAL headroom)
+D = the daemon's own ANONYMOUS footprint        (cgroup memory.stat "anon",
+                                                 or the /proc RssAnon sum)
+R = the safety reserve (RAM_GUARD_FLEET_RESERVE_BYTES, default 512 MiB)
+
+fleet_budget = max(0, min( RAM_GUARD_FLEET_FRACTION(0.6) × A ,
+                           A − D − R ,
+                           RAM_GUARD_FLEET_HARD_CAP_BYTES(6 GiB) ))
+lane_budget  = RAM_GUARD_LANE_FRACTION(0.75) × fleet_budget
+```
+
+* **The "+ Σ live fleet usage" term is GONE.**  It treated the fleet's own
+  consumption as SPENDABLE headroom: at `A = 2 GiB` with a 2.8 GiB baseline
+  it computed ~2.9 GiB — MORE memory than the host has free.  **A budget
+  that hands out memory the host does not have is worse than no budget.**
+  The static reservation ledger already accounts for the fleet's own
+  consumption; adding usage back would double-spend it.
+* **`D` is ANONYMOUS-only** — the cgroup `memory.stat` `anon` line (or the
+  `/proc` `RssAnon` sum).  NEVER `memory.current` / `MemoryCurrent`: that
+  includes reclaimable page cache, and a budget that grows as the daemon's
+  cache grows is not a budget.
+* **The 256 MiB floor is an ADMISSION floor, never a grant.**  Below it the
+  spawn is REFUSED (`budget-exhausted`); the floor is never granted anyway.
+  On a starved host (`A − D − R < 256 MiB`) EVERY guarded spawn is refused:
+  that is the intended fail-closed behaviour.
+* **Saturation:** as the fleet consumes memory `A` falls, so `fleet_budget`
+  falls and `Σ reserved` can exceed it ⇒ `fleet_remaining < 0` ⇒ new spawns
+  are refused while the existing executions continue (each is kernel-capped
+  by its own `MemoryMax`).  The 6 GiB hard cap bounds the fleet's concurrent
+  grant regardless of `A`.
+
+Worked example (`D = 2.8 GiB`, `R = 0.5 GiB`):
+
+| `A` | `A − D − R` | `0.6 × A` | hard cap | fleet | outcome |
+|---|---|---|---|---|---|
+| 2 GiB | −1.3 GiB | 1.2 GiB | 6 GiB | **0** | every spawn refused (`budget-exhausted`) — the HEADROOM term binds, not the cap |
+| 4 GiB | 0.7 GiB | 2.4 GiB | 6 GiB | **0.7 GiB** | exactly ONE concurrent execution (per-exec = `min(clamp(2 GiB), 0.7)` = 0.7 GiB, above the floor); a second → remaining 0 → refused |
+| 10 GiB | 6.7 GiB | 6.0 GiB | 6.0 GiB | **6.0 GiB** (the hard cap binds) | per-exec = `min(clamp(5 GiB → 4 GiB cap), 6.0)` = 4 GiB → exec A 4 GiB, exec B 2.0 GiB, exec C refused (0 < floor) |
+
+⇒ In all three: `fleet_budget ≤ A − D − R` AND `≤ 6 GiB`.
+
+### J.3 The durable budget snapshot — the schema
+
+**Path:** `RAM_GUARD_BUDGET_SNAPSHOT_PATH`, default
+`<install_root>/.agents/shared/state/ram_guard_budget.json`, where
+`<install_root>` is the directory that CONTAINS `releases/` (resolved by
+walking up from the running module's file, then the working directory;
+fallback: the configured data dir).  It is NEVER the current release
+directory and NEVER under `/tmp`.
+
+**Why those rules.**  The tool-usage digest was written into
+`releases/<v>/…` and was **silently deleted by retention** (wi-1ca84e44) — a
+snapshot that dies with the next release is not a snapshot; an instrument in
+`/tmp` is an instrument that dies with the evidence (house rule D10).  The
+observer reads the file WHILE THE DAEMON IS DOWN, so it must outlive the
+daemon AND the release.
+
+**A volatile path is REFUSED** (under `releases/`, under `/tmp`, or under a
+tmpfs): the publisher logs an ERROR naming the resolved path, counts the
+failure and reports itself unpublished (`snapshot_published: false` in the
+boot line).  **The enforcement path (admission, ceiling, containment, kill)
+is unaffected** — the observer's read-side degrades and says so.
+
+**The write is atomic:** a temp file in the SAME directory → `fsync` →
+`os.replace` → `fsync` the directory.  A reader sees either the complete
+previous snapshot or the complete new one; a half-written budget snapshot
+read by a watchdog is WORSE than a missing one.  The file is **never
+deleted** on exit.
+
+**The schema** (every value is a number, a string or null):
+
+```json
+{
+  "schema_version": 1,
+  "generated_at": 1796706227.62,
+  "boot_epoch": 1796700000,
+  "instance_id": "daemon-12345",
+  "fleet_limit_bytes": 6227702579,
+  "fleet_reserved_bytes": 1073741824,
+  "fleet_remaining_bytes": 5153960755,
+  "lane_limit_bytes": 4670776934,
+  "lanes": [
+    {"lane": "i-abc", "limit_bytes": 4670776934,
+     "reserved_bytes": 1073741824, "remaining_bytes": 3597035110}
+  ],
+  "executions": [
+    {"tracking_id": "t-1", "surface": "bash.exec", "instance_id": "i-abc",
+     "lane": "bash", "pid": 4242, "reservation_bytes": 1073741824,
+     "usage_bytes": 2097152, "started_at": 1796706227.6,
+     "state": "WATCHING", "unit": "ensemble-exec-t-1.service"}
+  ]
+}
+```
+
+### J.4 The supervisor contract
+
+An external watchdog (outside the daemon) MAY:
+
+1. **Read** `<install_root>/.agents/shared/state/ram_guard_budget.json` at
+   any time.  A missing file means "never published" (the daemon may be
+   down, or the publisher was refused) — never "no executions".
+2. **Decide freshness** from the triple: `generated_at` (wall clock),
+   `boot_epoch` (the daemon process's boot epoch — it changes on EVERY
+   daemon restart) and `instance_id` (the daemon process).  A snapshot
+   whose `boot_epoch` no longer matches the live daemon's is STALE; a
+   snapshot whose `generated_at` is older than the watchdog's own
+   staleness budget is STALE.  ⇒ "the daemon died at T" is decidable from
+   `generated_at` + `boot_epoch`.
+3. **Act on the recorded executions**: `executions[]` lists the live
+   executions with their `tracking_id`, `lane`, `pid`, `unit` and
+   `reservation_bytes`.  After a daemon death those rows are the RECORD of
+   what was running — the supervisor may use them to decide whether to
+   restart the daemon and/or to clean up the recorded orphaned executions
+   (the transient `ensemble-exec-<tracking-id>.service` units, which the
+   daemon's own boot sweep stops and cleans on the next life).
+4. **Never write** the file: the daemon is the only writer of live state.
+   The file is DECISION SUPPORT for an observer, not a control surface.
+
+The daemon stays the only writer of live state; the published file is a
+durable projection of it, refreshed on every ledger mutation and on a
+bounded interval (`RAM_GUARD_BUDGET_PUBLISH_INTERVAL_MS`, default 5000).

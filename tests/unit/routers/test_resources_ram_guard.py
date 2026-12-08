@@ -40,6 +40,7 @@ from daemon.services.ram_guard.verdict import (
     STATE_BREACHED,
     STATE_KILLED,
     STATE_KILL_FAILED,
+    STATE_RELEASED,
 )
 from tests.unit.services.test_ram_guard_guard import (
     LEADER_START,
@@ -67,27 +68,25 @@ class _RecordingEmitter:
 
 
 @pytest.fixture
-def kill_census(monkeypatch):
-    """The house census idiom — record ``(pgid, sig)``, never deliver."""
-    from daemon.services.ram_guard.platform import ladder as ladder_mod
+def kill_census(monkeypatch, tmp_path):
+    """The house census — records AND DELIVERS (the 2026-12-08 re-cut)."""
+    from tests.unit.services.ram_guard_fixtures import install_kill_census
 
-    calls: list[tuple[int, int]] = []
+    return install_kill_census(monkeypatch, tmp_path)
 
-    def _spy_kill(pid, sig):  # noqa: ANN001
-        # The 2026-12-08 hardened kill signals the union PER PID (a
-        # member that left the tracked group).  The census records it
-        # rather than raising: the property it protects is that the TICK
-        # path never signals.
-        if sig != 0:
-            calls.append((pid, sig))
 
-    def _rec_killpg(pgid, sig):  # noqa: ANN001
-        calls.append((pgid, sig))
+@pytest.fixture
+def kill_census_recording(monkeypatch, tmp_path):
+    """The CONTROL — record WITHOUT delivering.
 
-    monkeypatch.setattr(ladder_mod.os, "kill", _spy_kill)
-    monkeypatch.setattr(ladder_mod.os, "killpg", _rec_killpg)
-    monkeypatch.setattr(ladder_mod.time, "sleep", lambda s: None)
-    return calls
+    The fake tree stays alive ⇒ the post-kill union is NOT provably
+    empty ⇒ the hardened verdict is ``KILL_FAILED`` and the record
+    STAYS in the ledger.  This is the discriminating leg against the
+    delivering census.
+    """
+    from tests.unit.services.ram_guard_fixtures import install_kill_census
+
+    return install_kill_census(monkeypatch, tmp_path, deliver=False)
 
 
 def _client() -> TestClient:
@@ -108,14 +107,19 @@ def _client() -> TestClient:
 
 
 def _drive_kill(guard):
+    """One tick + one lane pass — the hardened kill.
+
+    THE RE-CUT (2026-12-08): the census DELIVERS the kill, so the
+    post-kill union is PROVABLY empty ⇒ the verdict is KILLED (the
+    record is then RELEASED — the watch is over).  The
+    ``kill_census_recording`` CONTROL drives the OTHER branch.
+    """
     record = register(guard)
     guard._tick_once()
     assert record.state == STATE_BREACHED
     guard._lane_once()
-    # The hardened verdict: the recording double leaves the fake tree
-    # alive, so the post-kill union is NOT provably empty ⇒ the state
-    # is KILL_FAILED (the kill did not complete).  Both are published.
-    assert record.state in (STATE_KILLED, STATE_KILL_FAILED)
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
     return record
 
 
@@ -248,11 +252,12 @@ class TestFourSurfaceNegativeSpace:
             guard._tick_once()
             assert record.state == STATE_BREACHED
             guard._lane_once()
-            # The hardened verdict: the recording double leaves the fake
-            # tree alive, so the post-kill union is NOT provably empty ⇒
-            # the state is KILL_FAILED (the kill did not complete).  Both
-            # are published.
-            assert record.state in (STATE_KILLED, STATE_KILL_FAILED)
+            # The hardened verdict: the census DELIVERS the kill, so the
+            # post-kill union is PROVABLY empty ⇒ the verdict is KILLED
+            # (the record is then RELEASED — the watch is over).  The
+            # KILL_FAILED branch is the sibling endpoint test.
+            assert record.reason.startswith("killed:"), record.reason
+            assert record.state in (STATE_KILLED, STATE_RELEASED)
         log_text = caplog.text
 
         # Surface 1 — the ENVELOPE (the bash lane's return string).
@@ -287,10 +292,24 @@ class TestFourSurfaceNegativeSpace:
         # surface, not an empty capture).
         assert "ram-guard:" in log_text
 
-        # The event carries USAGE NUMBERS + FIXED TEXT only: NO nested
-        # structure anywhere (a dict/list value would be an env or a
-        # member list — exactly the leak class the allow-list forbids).
+        # The event carries USAGE NUMBERS + FIXED TEXT only.  The ONE
+        # nested structure is the BUDGET BLOCK (the 2026-12-08 tool-level
+        # addition): its keys come from the pinned budget key set and
+        # its values are numbers only.  ANY OTHER nested structure is
+        # the leak class the allow-list forbids (an env or a member
+        # list).
+        from daemon.services.ram_guard.budget import BudgetSnapshot
+
+        budget_keys = set(BudgetSnapshot.__dataclass_fields__)
         for key, value in event.items():
+            if key == "budget":
+                assert isinstance(value, dict)
+                assert set(value) <= budget_keys, sorted(value)
+                for budget_value in value.values():
+                    assert budget_value is None or isinstance(
+                        budget_value, (int, float, bool)
+                    ), (key, budget_value)
+                continue
             assert not isinstance(value, (dict, list, tuple)), (
                 f"nested structure in the event payload: {key}"
             )

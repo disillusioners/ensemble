@@ -257,7 +257,7 @@ def assert_stat_line_shape() -> None:
     membership; this asserts the documented tail indices agree with the
     reader module's private offsets.
     """
-    from daemon.services.ram_guard.platform import linux_proc as tree_reader as reader
+    from daemon.services.ram_guard.platform import linux_proc as reader
 
     assert reader._STAT_FIELD_STATE == 0
     assert reader._STAT_FIELD_PPID == 1

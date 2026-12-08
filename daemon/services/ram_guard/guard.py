@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .budget import (
+    DEFAULT_FLEET_RESERVE_BYTES,
     REASON_BUDGET_INCONSISTENT,
     AdmissionResult,
     BudgetLedger,
@@ -67,7 +68,8 @@ from .ceiling import (
 )
 from .platform import MODE_REQUIRE, resolve_enforcer
 from .platform.base import ArmedExecution, Capability, MemoryEnforcer
-from .errors import build_ram_event_payload
+from .errors import build_ram_event_payload, surface_for_lane
+from .snapshot import ExecutionEntry, LaneView, build_budget_snapshot
 from .events import RamBreachEmitter
 from .platform.ladder import (
     STATUS_KILL_FAILED,
@@ -247,13 +249,20 @@ class RamGuard:
         ceiling_hard_cap_bytes: int = RAM_GUARD_CEILING_HARD_CAP_BYTES,
         # ── D3 — the fleet / lane budget ──
         fleet_fraction: float = 0.60,
-        fleet_floor_bytes: int = 1073741824,
+        fleet_reserve_bytes: int = DEFAULT_FLEET_RESERVE_BYTES,
         fleet_hard_cap_bytes: int = 6442450944,
         lane_fraction: float = 0.75,
         # ── D1 — the containment mode + capability ──
         containment_mode: str = MODE_REQUIRE,
         exec_swap_max_bytes: int = 0,
         exec_deny_unit_spawn: bool = False,
+        # ── ADDENDUM 4/5 — the OBSERVATION (the durable publisher) ──
+        publisher: Any = None,
+        budget_snapshot_path: Optional[str] = None,
+        publish_interval_seconds: float = 5.0,
+        daemon_instance_id: str = "",
+        boot_epoch: Optional[int] = None,
+        daemon_footprint: Any = None,
     ) -> None:
         self._enabled = bool(enabled)
         self._poll_interval_ms = int(poll_interval_ms)
@@ -276,7 +285,7 @@ class RamGuard:
         # ── D3 — the reservation ledger ──
         self._budget = BudgetLedger(
             fleet_fraction=fleet_fraction,
-            fleet_floor_bytes=fleet_floor_bytes,
+            fleet_reserve_bytes=fleet_reserve_bytes,
             fleet_hard_cap_bytes=fleet_hard_cap_bytes,
             lane_fraction=lane_fraction,
             ceiling_floor_bytes=int(ceiling_floor_bytes),
@@ -288,6 +297,24 @@ class RamGuard:
         self._exec_deny_unit_spawn = bool(exec_deny_unit_spawn)
         self._enforcer: Optional[MemoryEnforcer] = None
         self._enforcer_capability: Optional[Capability] = None
+
+        # ── D3 (corrected) — the safety reserve + the footprint ──
+        self._fleet_reserve_bytes = int(fleet_reserve_bytes)
+        self._daemon_footprint_provider = daemon_footprint
+        self._footprint_unknown_logged = False
+
+        # ── ADDENDUM 4/5 — the OBSERVATION (the durable publisher) ──
+        # The publisher is INJECTED (the core never resolves a path and
+        # never writes a file); the composition root owns the path and
+        # the volatility rules.
+        self._publisher = publisher
+        self._budget_snapshot_path = (
+            str(budget_snapshot_path) if budget_snapshot_path else None
+        )
+        self._publish_interval_seconds = max(0.5, float(publish_interval_seconds))
+        self._daemon_instance_id = str(daemon_instance_id or "")
+        self._boot_epoch = boot_epoch
+        self._last_published_at = 0.0
 
         if resolved_ceiling is not None:
             self._resolved_ceiling_bytes, self._ceiling_source = resolved_ceiling
@@ -411,6 +438,150 @@ class RamGuard:
         """The reservation ledger — the lanes' admission goes through it."""
         return self._budget
 
+    # ── The OBSERVATION (addendum 4/5) ─────────────────────────────────────
+
+    def _daemon_anon_bytes(self) -> Optional[int]:
+        """The daemon's own ANONYMOUS footprint (``D``) — ``None`` ⇒ UNKNOWN.
+
+        The provider is the platform seam (``daemon_footprint()``) unless
+        one is injected.  ``D`` is read from the daemon's own cgroup
+        ``memory.stat`` ``anon`` line (or the ``/proc`` ``RssAnon`` sum)
+        — NEVER ``memory.current``, which includes reclaimable cache.
+
+        UNKNOWN ⇒ the caller treats ``D`` as ZERO (the STATED fallback)
+        and an ERROR is raised ONCE: the ``fraction × MemAvailable``
+        term still bounds the grant, so the over-grant is at most the
+        daemon's own footprint.
+        """
+        provider = self._daemon_footprint_provider
+        if provider is None:
+            try:
+                from .platform import daemon_footprint
+
+                provider = daemon_footprint()
+            except Exception:  # noqa: BLE001 — the seam never raises into the core
+                provider = None
+        value = None
+        if provider is not None:
+            try:
+                value = provider.anon_bytes()
+            except Exception:  # noqa: BLE001 — the seam never raises into the core
+                value = None
+        if value is None:
+            if not self._footprint_unknown_logged:
+                self._footprint_unknown_logged = True
+                logger.error(
+                    "ram-guard: the daemon's own ANONYMOUS footprint is "
+                    "UNKNOWN — the fleet budget is computed WITHOUT it "
+                    "(D=0, the STATED fallback); the fraction x MemAvailable "
+                    "term still bounds the grant"
+                )
+            return None
+        return int(value)
+
+    def usage_bytes(self, tracking_id: str) -> Optional[int]:
+        """The PORTABLE usage provider — the execution's accounted usage.
+
+        ``None`` ⇒ UNKNOWN (the caller must NOT treat it as a release of
+        the reservation).
+        """
+        with self._lock:
+            record = self._registry.get(tracking_id)
+            if record is None:
+                return None
+            return int(record.last_total_bytes)
+
+    def budget_snapshot(self):
+        """The OBSERVER's snapshot — the portable projection.
+
+        PURE with respect to the guard's own state (no mutation, no
+        clock); the only read is the daemon's own footprint (which the
+        budget itself needs).
+        """
+        state = self._budget.snapshot_state()
+        available = self._available_bytes() or 0
+        footprint = self._daemon_anon_bytes()
+        fleet_limit = self._budget.fleet_budget_bytes(
+            mem_available_bytes=available,
+            daemon_anon_bytes=footprint,
+            reserve_bytes=self._fleet_reserve_bytes,
+        )
+        lane_limit = self._budget.lane_budget_bytes(fleet_limit)
+        fleet_reserved = int(state.get("fleet_reserved_bytes", 0))
+        lanes = []
+        for lane_key, lane in sorted(dict(state.get("lanes", {})).items()):
+            reserved = int(lane.get("reserved_bytes", 0))
+            lanes.append(
+                LaneView(
+                    lane=str(lane_key),
+                    limit_bytes=int(lane_limit),
+                    reserved_bytes=reserved,
+                    remaining_bytes=int(lane_limit) - reserved,
+                )
+            )
+        executions = []
+        with self._lock:
+            for record in self._registry.values():
+                executions.append(
+                    ExecutionEntry(
+                        tracking_id=record.tracking_id,
+                        surface=surface_for_lane(record.lane),
+                        instance_id=record.instance_id or "",
+                        lane=record.lane or "",
+                        pid=int(record.pid) if record.pid else None,
+                        reservation_bytes=int(
+                            getattr(record, "reserved_bytes", 0) or 0
+                        ),
+                        usage_bytes=int(record.last_total_bytes or 0),
+                        started_at=getattr(record, "started_at", None),
+                        state=str(record.state or ""),
+                        unit=getattr(record, "unit", None),
+                    )
+                )
+        return build_budget_snapshot(
+            fleet_limit_bytes=int(fleet_limit),
+            fleet_reserved_bytes=fleet_reserved,
+            fleet_remaining_bytes=int(fleet_limit) - fleet_reserved,
+            lane_limit_bytes=int(lane_limit),
+            lanes=lanes,
+            executions=executions,
+            boot_epoch=self._boot_epoch,
+            instance_id=self._daemon_instance_id,
+            generated_at=time.time(),
+        )
+
+    def _publish_snapshot(self) -> bool:
+        """Publish the snapshot — the observer's read-side.
+
+        NEVER raises into the guard: a failure is logged and the
+        ENFORCEMENT path (admission, ceiling, containment, kill)
+        continues untouched.
+        """
+        publisher = self._publisher
+        if publisher is None:
+            return False
+        try:
+            document = self.budget_snapshot().as_dict()
+            return bool(publisher.publish(document))
+        except Exception:  # noqa: BLE001 — the observer never breaks the guard
+            logger.error(
+                "ram-guard: the budget snapshot could not be built/published "
+                "— the observer's read-side is degraded; the enforcement path "
+                "is unaffected"
+            )
+            return False
+
+    def _maybe_publish_snapshot(self) -> None:
+        """The BOUNDED refresh — the interval publish (a ledger mutation
+        publishes immediately; the interval covers the usage drift)."""
+        if self._publisher is None:
+            return
+        now = time.time()
+        if now - self._last_published_at < self._publish_interval_seconds:
+            return
+        self._last_published_at = now
+        self._publish_snapshot()
+
     def resolve_execution_ceiling(self) -> tuple[int, str]:
         """The AT-SPAWN per-execution ceiling → ``(bytes, source)``.
 
@@ -454,11 +625,14 @@ class RamGuard:
         available = self._available_bytes()
         if available is None:
             available = 0
+        # ── D3 (corrected) — the daemon's own ANONYMOUS footprint (D) ──
+        footprint = self._daemon_anon_bytes()
         result: AdmissionResult = self._budget.admit(
             lane_key=lane_key,
             requested_ceiling_bytes=ceiling_bytes,
             mem_available_bytes=available,
-            live_consumption_bytes=self.live_consumption_bytes(),
+            daemon_anon_bytes=footprint,
+            reserve_bytes=self._fleet_reserve_bytes,
         )
         if not result.admitted:
             logger.error(
@@ -480,6 +654,9 @@ class RamGuard:
         with self._lock:
             self._resolved_ceiling_bytes = result.ceiling_bytes
             self._ceiling_source = ceiling_source
+        # The ledger MUTATED (a reservation was granted) — the observer's
+        # read-side is refreshed immediately.
+        self._publish_snapshot()
         return AdmissionOutcome(
             admitted=True,
             ceiling_bytes=result.ceiling_bytes,
@@ -579,6 +756,7 @@ class RamGuard:
                 reserved_bytes=int(reserved_bytes),
                 sid=int(sid),
                 job_ref=job_ref,
+            started_at=time.time(),
             )
             with self._lock:
                 record.state = STATE_REFUSED
@@ -623,6 +801,7 @@ class RamGuard:
             reserved_bytes=int(reserved_bytes),
             sid=int(sid),
             job_ref=job_ref,
+            started_at=time.time(),
         )
         with self._lock:
             existing = self._registry.get(tracking_id)
@@ -687,6 +866,8 @@ class RamGuard:
         # The RESERVATION returns to the budget (the execution is gone).
         if reserved > 0:
             self._budget.release(lane_key=lane_key, reserved_bytes=reserved)
+        # The ledger MUTATED — the observer's read-side is refreshed.
+        self._publish_snapshot()
         return True
 
     def _remember_released(self, record: SpawnRecord) -> None:
@@ -738,6 +919,7 @@ class RamGuard:
         while not self._stop.is_set():
             try:
                 self._tick_once()
+                self._maybe_publish_snapshot()
                 with self._lock:
                     self._missed_samples = 0
             except Exception:
