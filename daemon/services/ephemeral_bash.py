@@ -39,6 +39,7 @@ skill-keeper) with no file-write path at all — pinned by the roster test.
 """
 from __future__ import annotations
 
+import errno
 import logging
 import os
 from pathlib import Path
@@ -184,15 +185,19 @@ def _mirror_rel(repo_rel: str) -> str | None:
     return None
 
 
-def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
+def _relocate(root: str, repo_rel: str, mirror_rel: str) -> str:
     """Atomically move ``root/<repo_rel>`` → ``root/<mirror_rel>``.
 
     Same-filesystem ``os.replace`` under the filesystem module's
     ``_canonical_path_lock`` (the same per-path serialization the write
     tools use — a concurrent write_file to the same logical path
-    contends on ONE lock key).  Best-effort: any failure returns False
-    and the file stays put (the commit-intent guard remains the last
-    preventive layer).
+    contends on ONE lock key).
+
+    Returns ``""`` on success, else the REASON the relocation was
+    declined ("mirror-exists", "writer-active", "too-large",
+    "cross-device", "failed").  The reason is REPORTED — a decline must
+    never be silent, and it must never be reported as a success (F4: the
+    note must not overclaim what happened).
     """
     src = Path(root) / repo_rel
     dst = Path(root) / mirror_rel
@@ -216,7 +221,7 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
                 "already wrote it)",
                 mirror_rel, repo_rel,
             )
-            return False
+            return "mirror-exists"
         # B3: streaming copy + size cap (no 3x RAM read). Hash via
         # hashlib.file_digest (streaming). Cap: refuse above 64 MiB.
         _SIZE_CAP = 64 * 1024 * 1024
@@ -226,7 +231,7 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
                 "ephemeral reconciler: %s too large (%d bytes) — relocate "
                 "manually", repo_rel, before_size,
             )
-            return False
+            return "too-large"
         h = hashlib.sha256()
         with open(src, "rb") as _f:
             for _chunk in iter(lambda: _f.read(65536), b""):
@@ -254,7 +259,7 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
                 "left in place; relocate manually (F4)",
                 repo_rel,
             )
-            return False
+            return "writer-active"
         try:
             from daemon.tools.filesystem import _canonical_path_lock
 
@@ -266,7 +271,7 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
                 os.replace(src, dst)
         else:
             os.replace(src, dst)
-        return True
+        return ""
     except OSError as exc:
         # B4: EXDEV leaves an orphan mirror copy — remove it so the next
         # reconcile can retry.
@@ -280,7 +285,11 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
             "file stays put; the commit-intent guard remains the last layer",
             repo_rel, type(exc).__name__, exc,
         )
-        return False
+        return (
+            "cross-device"
+            if getattr(exc, "errno", None) == errno.EXDEV
+            else "failed"
+        )
 
 
 def _unstage_and_relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
@@ -304,7 +313,7 @@ def _unstage_and_relocate(root: str, repo_rel: str, mirror_rel: str) -> bool:
             return False
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return _relocate(root, repo_rel, mirror_rel)
+    return not _relocate(root, repo_rel, mirror_rel)
 
 
 def reconcile(*, workdir: str | None = None) -> str | None:
@@ -354,24 +363,20 @@ def reconcile(*, workdir: str | None = None) -> str | None:
         if durability != "ephemeral":
             continue  # never touch a durable path
         if status == "??":
-            if _relocate(root, repo_rel, mirror_rel):
+            reason = _relocate(root, repo_rel, mirror_rel)
+            if not reason:
                 notes.append(
                     f"[ephemeral-reconciled] {repo_rel} → {mirror_rel}  "
                     f"(class={class_id})"
                 )
             else:
-                # N2 decline / writer-active / failure: report so the
-                # decline is visible (not silent).
-                if os.path.exists(os.path.join(root, mirror_rel)):
-                    notes.append(
-                        f"[ephemeral-declined] {repo_rel} — mirror "
-                        f"{mirror_rel} already exists; relocate manually"
-                    )
-                else:
-                    notes.append(
-                        f"[ephemeral-declined] {repo_rel} — relocation "
-                        f"failed; relocate manually"
-                    )
+                # The decline is REPORTED with its reason — never silently,
+                # and NEVER as a 'reconciled' (F4: the note must not
+                # overclaim what happened).
+                notes.append(
+                    f"[ephemeral-declined] {repo_rel} — {reason}; "
+                    f"relocate manually"
+                )
         elif status == "A ":
             # STAGED-NEW (the file was created and `git add`ed in the SAME
             # call): the index entry must GO and the file must move.  The old

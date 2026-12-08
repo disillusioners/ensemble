@@ -310,11 +310,14 @@ class TestNew2Legs:
             raise OSError(errno.EXDEV, "Invalid cross-device link")
 
         monkeypatch.setattr(EB.os, "replace", _exdev)
-        assert EB._relocate(
+        reason = EB._relocate(
             str(repo),
             ".agents/tester/RESULTS/raw/xdev.txt",
             ".ephemeral/tester/RESULTS/raw/xdev.txt",
-        ) is False
+        )
+        assert reason == "cross-device", (
+            f"the decline reason must name the cause, got {reason!r}"
+        )
         monkeypatch.setattr(EB.os, "replace", real_replace)
         orphan = repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "xdev.txt"
         assert not orphan.exists(), (
@@ -322,3 +325,47 @@ class TestNew2Legs:
             "mirror copy — every later reconcile declines forever"
         )
         assert leak.is_file(), "the source must stay in place"
+
+
+class TestF4WriterSplit:
+    """F4 — a writer appending DURING the relocate must not leave a
+    partial mirror copy, must leave the source intact, and the note must
+    say DECLINED (writer active) — never 'reconciled'."""
+
+    def test_the_writer_split_is_declined_and_reported(self, tmp_path, monkeypatch):
+        import shutil
+
+        repo = _make_repo(tmp_path)
+        leak = repo / ".agents" / "tester" / "RESULTS" / "raw" / "split.txt"
+        leak.parent.mkdir(parents=True, exist_ok=True)
+        leak.write_text("first\n", encoding="utf-8")
+
+        real_copy = shutil.copyfileobj
+
+        def _copy_then_append(fsrc, fdst, length=None):
+            name = getattr(fsrc, "name", fsrc)
+            real_copy(fsrc, fdst, length)
+            # the writer appends AFTER the copy — the source and the copy
+            # now differ, which is the writer-active signal.
+            with open(name, "a", encoding="utf-8") as handle:
+                handle.write("appended-by-the-writer\n")
+
+        monkeypatch.setattr(shutil, "copyfileobj", _copy_then_append)
+        note = EB.reconcile(workdir=str(repo))
+        monkeypatch.undo()
+
+        assert note is not None, "the split must be reported"
+        assert "[ephemeral-declined]" in note, (
+            f"RED signature: the writer split was not DECLINED in the note: {note}"
+        )
+        assert "reconciled" not in note, (
+            f"RED signature: the note OVERCLAIMS a relocation that did not "
+            f"happen: {note}"
+        )
+        assert "writer-active" in note, note
+        mirror = repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "split.txt"
+        assert not mirror.exists(), (
+            "RED signature: a PARTIAL mirror copy was left behind"
+        )
+        assert leak.is_file(), "the source must stay intact"
+        assert "appended-by-the-writer" in leak.read_text(encoding="utf-8")
