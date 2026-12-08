@@ -4600,7 +4600,10 @@ class MemoirReflectionConfig(BaseSettings):
     * ``ENSEMBLE_MEMOIR_REFLECTION_DEBOUNCE_BASE_S`` — cadence tunable;
     * ``ENSEMBLE_MEMOIR_REFLECTION_DEBOUNCE_CEILING_S`` — cadence tunable;
     * ``ENSEMBLE_MEMOIR_REFLECTION_FORCE_FIRE_S`` — cadence tunable;
-    * ``ENSEMBLE_MEMOIR_REFLECTION_SCAN_WINDOW_DAYS`` — cadence tunable.
+    * ``ENSEMBLE_MEMOIR_REFLECTION_SCAN_WINDOW_DAYS`` — cadence tunable;
+    * ``ENSEMBLE_MEMOIR_REFLECTION_MODEL`` — the lane's purpose-bound
+      model name (the cheap ``quick`` lane; the proxy resolves the
+      alias server-side).
 
     EVERY numeric goes through the shared ``_classify_numeric`` helper
     through a ``mode="before"`` validator, so a garbage value clamps to
@@ -4653,15 +4656,32 @@ class MemoirReflectionConfig(BaseSettings):
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_NIGHTLY_CAP.",
     )
     tick_budget_s: float = Field(
-        default=60.0,
+        default=180.0,
         description="The per-pass wall-clock budget in seconds (§3.2). A "
-                    "pass that would exceed it defers the remainder. "
+                    "pass that would exceed it defers the remainder. This "
+                    "is a PRE-DISPATCH check BETWEEN chunks — it is NOT a "
+                    "mid-call abort; the per-call timeout bounds an "
+                    "in-flight call. It must not sit BELOW the per-call "
+                    "timeout, or the pass budget would expire while a "
+                    "call inside its own timeout is still running. "
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_TICK_BUDGET_S.",
     )
     call_timeout_s: float = Field(
-        default=45.0,
-        description="The per-LLM-call timeout in seconds (§3.2). "
+        default=180.0,
+        description="The per-LLM-call timeout in seconds (§3.2). This is "
+                    "the call's WHOLE budget: it is the httpx timeout of "
+                    "the constructed client AND the facade's wall-clock "
+                    "cap for the retry cycle. The old 45 s default cut a "
+                    "healthy call mid-flight with an APITimeoutError on "
+                    "every pass. "
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_CALL_TIMEOUT_S.",
+    )
+    model: str = Field(
+        default="quick",
+        description="The reflection lane's purpose-bound model name (the "
+                    "cheap 'quick' lane; the proxy resolves the alias "
+                    "server-side). Falls back to 'quick' when cleared. "
+                    "Env: ENSEMBLE_MEMOIR_REFLECTION_MODEL.",
     )
     tick_interval_s: int = Field(
         default=30,
