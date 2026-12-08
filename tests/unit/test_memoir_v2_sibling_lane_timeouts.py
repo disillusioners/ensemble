@@ -260,12 +260,12 @@ def test_s3_persona_gate_model_fallback_quick(engine, persona_repo, monkeypatch)
 
 
 def test_s4_poignancy_constant():
-    """S4: MEMOIR_POIGNANCY_CALL_TIMEOUT_S == 180.0."""
-    assert MEMOIR_POIGNANCY_CALL_TIMEOUT_S == 180.0
+    """S4: MEMOIR_POIGNANCY_CALL_TIMEOUT_S == 30.0 (V2-44: the per-call knob stays 30 s)."""
+    assert MEMOIR_POIGNANCY_CALL_TIMEOUT_S == 30.0
 
 
 def test_s5_poignancy_facade_kwargs(engine, monkeypatch):
-    """S5: facade gets wall_clock_cap_s == 180.0 + transient/timeout_max==1."""
+    """S5: facade gets wall_clock_cap_s == 30.0 + transient/timeout_max==1."""
     from sqlmodel import Session
 
     repo = MemoirRepository(engine)
@@ -312,11 +312,11 @@ def test_s5_poignancy_facade_kwargs(engine, monkeypatch):
 
     assert captured["factory_kwargs"].get("transient_max") == 1
     assert captured["factory_kwargs"].get("timeout_max") == 1
-    assert captured["factory_kwargs"].get("wall_clock_cap_s") == 180.0
+    assert captured["factory_kwargs"].get("wall_clock_cap_s") == 30.0
 
 
 def test_s6_poignancy_httpx_timeout(engine, monkeypatch):
-    """S6: constructed client's httpx timeout is 180.0."""
+    """S6: constructed client's httpx timeout is 30.0."""
     repo = MemoirRepository(engine)
 
     created = []
@@ -356,5 +356,5 @@ def test_s6_poignancy_httpx_timeout(engine, monkeypatch):
 
     assert len(created) == 1
     timeout = created[0].kwargs["timeout"]
-    assert float(timeout.read) == 180.0
+    assert float(timeout.read) == 30.0
     assert float(timeout.connect) == 5.0

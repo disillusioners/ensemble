@@ -446,10 +446,10 @@ def test_the_house_client_disables_the_sdk_retry_and_keeps_the_backup_url(
     )
     # The lane now hands the facade a PER-CALL budget instead of inheriting
     # the shared 45.0 s default: the budget rides the poignancy lane's own
-    # call_timeout_s knob (180.0 s).
+    # call_timeout_s knob (30.0 s).
     assert captured["factory_kwargs"]["transient_max"] == 1
     assert captured["factory_kwargs"]["timeout_max"] == 1
-    assert captured["factory_kwargs"]["wall_clock_cap_s"] == 180.0
+    assert captured["factory_kwargs"]["wall_clock_cap_s"] == 30.0
 
 
 # ── the knob truth table (AC4 / V2-D 4.7 / 4.9) ─────────────────────────
