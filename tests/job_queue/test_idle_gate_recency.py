@@ -34,6 +34,20 @@ P5   The carve-outs survive (Fix-2B deadlock carve-out; the defer gate's
 P6   BOTH gates change together (one witness set, two scopes).
 ===  ====================================================================
 
+**SUPERSEDED AT THE BACKGROUND ADMISSION GATE (bg-claim-gate-parity,
+commit 5).** The BACKGROUND *ADMISSION* decision (Gate A in
+``JobProcessor._background_idle_check`` / Gate B in
+``JobQueueService._select_next_eligible_job``) is no longer a
+recency-bounded probe: it is a THRESHOLD comparison against the
+managed bound ``B`` over the TASK-side witness population (the shared
+``task_idle_witness_count_body``), which carries NO recency window and
+NO row cap. The recency-bounded probes themselves are LEFT INTACT and
+are still pinned here — the recency knob stays available to the
+MAINTENANCE idle gate (``has_recent_active_work``) and to any residual
+idle-check. Three nodes below were re-pinned to the threshold
+semantics (the P1 / P2 Gate-A nodes and the P5 Fix-2B node); every
+re-pin is annotated IN PLACE with the reason.
+
 **No live DB contact** — file-backed SQLite per test.
 """
 
@@ -337,10 +351,32 @@ class TestP1LongLivedQuietSession:
         self, fb_engine
     ):
         """The service-level gate (Gate A) opens on the quiet-session
-        shape."""
+        shape.
+
+        RE-PINNED (bg-claim-gate-parity, commit 5). The assertion is
+        UNCHANGED; the REASON is. Gate A is no longer a recency-bounded
+        probe — it is a THRESHOLD decision over the TASK-side witness
+        population (the shared ``task_idle_witness_count_body``), which
+        carries NO recency window. This fixture seeds 41 settled
+        MESSAGE MIRROR job rows and no task rows at all, so the
+        threshold COUNT is 0 (a job-only witness is deliberately NOT in
+        the count — the queue gate and the claim gate must count the
+        SAME population) and the gate opens.
+
+        The count assertion below makes the pin truthful: it attributes
+        the pass to the POPULATION, not to the recency window that no
+        longer reaches this decision.
+        """
         self._seed_ari_shape(fb_engine)
         processor = _make_job_processor(fb_engine)
         assert await processor._background_idle_check() == 0
+        assert (
+            JobRepository(fb_engine).count_non_background_witnesses() == 0
+        ), (
+            "the quiet-session shape holds no TASK-side witness — the "
+            "threshold count must be 0 (the settled mirrors are job-only "
+            "witnesses and are deliberately not counted)"
+        )
 
     async def test_p1_maintenance_service_reports_idle(self, fb_engine):
         """The maintenance registry gate opens on the quiet-session shape."""
@@ -436,6 +472,25 @@ class TestP2RecentWorkloadHolds:
         assert job_repo.has_recent_active_work() is True
 
     async def test_p2_job_processor_background_gate_returns_one(self, fb_engine):
+        """A live non-background TASK holds the service-level gate (Gate A)
+        closed.
+
+        RE-PINNED (bg-claim-gate-parity, commit 5). The assertion is
+        UNCHANGED (``== 1``); the FIXTURE is corrected to the
+        population the gate actually counts. Gate A is no longer a
+        recency-bounded probe — it is a THRESHOLD decision over the
+        TASK-side witness population (the shared
+        ``task_idle_witness_count_body``), which carries NO recency
+        window.
+
+        The OLD fixture seeded an ACTIVE JOB row with NO task row. A
+        job-only witness is DELIBERATELY NOT in the threshold count (the
+        queue gate and the claim gate must count the SAME population,
+        so a job row can never hold the gate on its own) — so that
+        fixture counts 0 and the gate OPENS. The fixture now seeds the
+        TASK-side witness (a RUNNING non-background task), which is what
+        the gate counts, and the gate holds at the default bound of 0.
+        """
         _insert_instance(
             engine=fb_engine,
             instance_id="inst-live",
@@ -450,8 +505,55 @@ class TestP2RecentWorkloadHolds:
             admission_state="active",
             created_at=_iso(1.0),
         )
+        # The TASK-side witness — the population the threshold counts.
+        _insert_task(
+            fb_engine,
+            work_id="work-live",
+            instance_id="inst-live",
+            status=TaskStatus.RUNNING.value,
+            created_at=_iso(1.0),
+        )
+        assert (
+            JobRepository(fb_engine).count_non_background_witnesses() == 1
+        ), "the running non-background task is the threshold's witness"
         processor = _make_job_processor(fb_engine)
         assert await processor._background_idle_check() == 1
+
+    async def test_p2_job_only_witness_does_not_hold_the_threshold_gate(
+        self, fb_engine
+    ):
+        """A job-only witness (an ACTIVE job row with NO task) does NOT
+        hold the threshold gate.
+
+        NEW (bg-claim-gate-parity, commit 5). The population ruling:
+        the queue-admission gate and the CLAIM gate count the SAME
+        task-side witness set, so a job row can never hold the gate on
+        its own. The mitigation is the claim gate's re-check at claim
+        time.
+
+        This node is the JOB-ONLY counterpart of
+        ``test_p2_job_processor_background_gate_returns_one``: same
+        fixture MINUS the task row, opposite decision.
+        """
+        _insert_instance(
+            engine=fb_engine,
+            instance_id="inst-live",
+            status=InstanceStatus.RUNNING.value,
+            last_activity_minutes_ago=0.1,
+        )
+        _insert_queue(fb_engine, queue_id="queue-parallel")
+        _insert_job_item(
+            fb_engine,
+            job_id="job-live",
+            instance_id="inst-live",
+            admission_state="active",
+            created_at=_iso(1.0),
+        )
+        assert (
+            JobRepository(fb_engine).count_non_background_witnesses() == 0
+        ), "a job-only witness is NOT in the task-side threshold count"
+        processor = _make_job_processor(fb_engine)
+        assert await processor._background_idle_check() == 0
 
     async def test_p2_maintenance_service_reports_busy(self, fb_engine):
         _insert_instance(
@@ -630,7 +732,18 @@ class TestP5CarveOutsSurvive:
     ):
         """A ``queued`` job row whose linked Task is still ``pending`` is
         UNCLAIMABLE and must not hold the background gate (the Fix-2B
-        deadlock carve-out) — even when the row is RECENT."""
+        deadlock carve-out) — even when the row is RECENT.
+
+        RE-PINNED (bg-claim-gate-parity, commit 5) — the assertion is
+        UNCHANGED; a second assertion was ADDED. The recency-bounded
+        probe this node exercises no longer drives the BACKGROUND
+        ADMISSION decision (the admission is a THRESHOLD over the
+        task-side count), but the probe itself is LEFT INTACT — the
+        recency knob stays available to the maintenance gate. The
+        threshold count carries the SAME carve-out on the TASK side
+        (Fix 2A: a ``pending`` task whose linked JobItem is still
+        ``queued`` is UNCLAIMABLE and must not count as a witness).
+        """
         _insert_instance(
             engine=fb_engine,
             instance_id="inst-fix2b",
@@ -652,6 +765,13 @@ class TestP5CarveOutsSurvive:
             created_at=_iso(1.0),
         )
         assert job_repo.has_recent_non_background_work() is False
+        assert (
+            JobRepository(fb_engine).count_non_background_witnesses() == 0
+        ), (
+            "the Fix-2A carve-out must hold inside the threshold count: a "
+            "PENDING task whose linked JobItem is still ``queued`` is "
+            "UNCLAIMABLE and must not count as a witness"
+        )
 
     def test_p5_fix2b_carve_out_survives_in_the_shared_body(self):
         """The carve-out text is byte-preserved in the recency-bounded

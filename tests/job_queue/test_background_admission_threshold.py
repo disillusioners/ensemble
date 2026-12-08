@@ -377,11 +377,17 @@ def _receipt_lines(caplog) -> list[str]:
 
 
 def _parse_receipt(line: str) -> dict:
-    """Parse the five receipt fields — IN THE ORDER the contract fixes.
+    """Parse the receipt fields — IN THE ORDER the contract fixes.
 
     ``event=background_admission_decided count=%s bound=%s pool=%s
-    decision=%s source=%s`` — a flat, single-line, lazy-%-args log
-    record.
+    decision=%s source=%s gate=%s`` — a flat, single-line, lazy-%-args
+    log record.
+
+    The trailing ``gate=`` field was added by the queue-admission leg
+    (bg-claim-gate-parity, commit 5): the CLAIM gate emits
+    ``gate=claim``, the two queue gates emit ``gate=queue_a`` /
+    ``gate=queue_b``, and the field ORDER is identical at all three so
+    the three-gate agreement is observable in production logs.
     """
     parts = line.split()
     assert parts[0] == "event=background_admission_decided", line
@@ -389,13 +395,21 @@ def _parse_receipt(line: str) -> dict:
     for token in parts[1:]:
         key, _, value = token.partition("=")
         fields[key] = value
-    assert list(fields) == ["count", "bound", "pool", "decision", "source"], line
+    assert list(fields) == [
+        "count",
+        "bound",
+        "pool",
+        "decision",
+        "source",
+        "gate",
+    ], line
     return {
         "count": int(fields["count"]),
         "bound": int(fields["bound"]),
         "pool": int(fields["pool"]),
         "decision": fields["decision"],
         "source": fields["source"],
+        "gate": fields["gate"],
     }
 
 

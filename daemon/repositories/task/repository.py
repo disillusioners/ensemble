@@ -54,6 +54,8 @@ from ..job_queue.models import (
     active_admission_states_sql,
 )
 from ..job_queue._idle_predicate_sql import (
+    background_witness_count_binds,
+    background_witness_count_statement,
     task_idle_witness_body,
     task_idle_witness_binds,
     task_idle_witness_count_body,
@@ -621,7 +623,7 @@ class TaskRepository:
         ``event=<name>`` message with lazy ``%``-args — never an
         f-string), fields IN THIS ORDER::
 
-            event=background_admission_decided count=%s bound=%s pool=%s decision=%s source=%s
+            event=background_admission_decided count=%s bound=%s pool=%s decision=%s source=%s gate=%s
 
         * ``count`` — the FLEET-WIDE count of live non-background tasks
           (the shared witness population), re-read inside the claim's
@@ -634,6 +636,11 @@ class TaskRepository:
           ``hold``.
         * ``source`` — the tier the bound came from (``db`` / ``env`` /
           ``yaml`` / ``default``).
+        * ``gate`` — WHICH gate decided. ``claim`` here; the two
+          queue-admission gates emit ``queue_a`` / ``queue_b`` with the
+          SAME field order. The trailing field makes the three-gate
+          agreement observable in production logs: one population, one
+          bound, one boundary, three gates.
 
         Volume: one INFO line per claim call (both outcomes). The line
         IS the receipt — there is deliberately NO Prometheus metric (an
@@ -665,14 +672,31 @@ class TaskRepository:
             )
             return
         decision = "admit" if count <= int(bound.value) else "hold"
-        logger.info(
-            "event=background_admission_decided count=%s bound=%s pool=%s "
-            "decision=%s source=%s",
-            count,
-            bound.value,
-            bound.pool,
-            decision,
-            bound.source,
+        # The receipt's SCHEMA is shared with the two QUEUE-admission
+        # gates (``background_admission.emit_admission_receipt``) — one
+        # emitter, three gates, so the field order cannot drift.
+        #
+        # REPORT-ONLY COUNT READ (F2). THIS READ DOES NOT FEED THE
+        # DECISION. The DECISION is made by the CLAIM STATEMENT ITSELF:
+        # the count subquery and the bound comparison live INSIDE the
+        # claim's WHERE clause (``... OR (<count>) <= :background_bound``),
+        # so the admission outcome never depends on this Python-side
+        # read. This second statement exists ONLY to cite the count in
+        # the receipt; it is a same-transaction re-read, and it may
+        # therefore cite a value that differs from the one the WHERE
+        # clause compared (a transaction that commits between the two
+        # statements moves it — and a claimed ORDINARY row is itself a
+        # witness at re-read time). Moving the read BEFORE the claim's
+        # UPDATE so the cited count IS the compared count is owned by
+        # the receipt-truthfulness follow-up, not by this commit.
+        from daemon.services.background_admission import emit_admission_receipt
+
+        emit_admission_receipt(
+            logger,
+            count=count,
+            bound=bound,
+            decision=decision,
+            gate="claim",
         )
 
     # --------------------------------------------------------
@@ -6034,6 +6058,54 @@ class TaskRepository:
                 ),
             ).fetchone()
             return bool(row[0])
+
+    def count_non_background_witnesses(self) -> int:
+        """The FLEET-WIDE count of live non-background TASKS.
+
+        THE THRESHOLD POPULATION (one definition — see
+        ``_idle_predicate_sql.task_idle_witness_count_body``): a task
+        whose lane flag is ``is_background = false`` (defer work IS
+        non-background work — it counts), that JOINs an ``instances``
+        row, whose linked JobItem is not TERMINAL (``done``/``dead``,
+        not soft-deleted), and whose status is ``running``/``paused`` —
+        OR ``pending`` with a linked JobItem that is not still
+        ``queued``. A task with NO linked JobItem at all COUNTS.
+
+        NOT "all live work": it is this TASK-side witness set only.
+        JOB-ONLY witnesses (a ``queued``/``active`` non-background
+        JOB row with no task; a settled ``done`` mirror with no live
+        task) are DELIBERATELY NOT counted — the queue-admission gate
+        and the CLAIM gate must count the SAME population, so a job
+        row can never hold the claim gate on its own. The mitigation
+        is the claim gate's re-check at claim time.
+
+        NO recency window and NO row cap: the recency knob belongs to
+        the recency-bounded ENUMERATION surfaces (and to the
+        maintenance gate), while this is the PLAIN shared population at
+        every gate.
+
+        THE SISTER METHOD ON ``JobRepository`` executes the SAME shared
+        body on the SAME engine — the two counts are interchangeable by
+        construction, so whichever repository a queue gate happens to
+        hold, the population (and the SQL text) is identical.
+
+        FAIL-CLOSED BY CONSTRUCTION: this method RAISES on a database
+        error rather than returning a count. The caller MUST map the
+        exception to HOLD — a returned ``0`` would mean "the fleet is
+        idle" and would silently OPEN the gate on a transient DB
+        failure. (The house rule for a boolean predicate is to return
+        the busy value; for a COUNT there is no safe busy value, so
+        the error propagates.)
+
+        Returns:
+            The witness count (an ``int`` >= 0).
+        """
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                background_witness_count_statement(),
+                background_witness_count_binds(),
+            ).scalar()
+        return int(row) if row is not None else 0
 
     def reconcile_terminal_task(self, work_id: str) -> int:
         """Reconcile an orphaned Task to terminal status when its linked

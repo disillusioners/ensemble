@@ -16,6 +16,7 @@ from daemon.repositories.instance.models import InstanceStatus
 from daemon.repositories.job_queue.models import AdmissionState
 from daemon.services.dependency_bus import get_dependency_bus
 from daemon.services.dispatch_intent import build_intent, key_for_job
+from daemon.services import background_admission
 from daemon.services.messaging_types import _assert_linkage_contract
 from daemon.services.pool_orchestrator import safe_notify_all_pools
 from daemon.services.job_queue_service import (
@@ -394,176 +395,235 @@ class JobProcessor:
     async def _background_idle_check(self) -> int:
         """Return 1 (truthy) when background work should wait, 0 when it may run.
 
-        Gate A (Phase 3 background seam, 2026-07-14): the
-        background-queue idle gate. Consults the shared
-        ``TaskRepository.has_active_non_background_work`` predicate so
-        Gate A (here in ``_process_next_job``) agrees with Gate B
-        (``_select_next_eligible_job`` in
-        ``job_queue_service.py``) and the atomic claim path
-        (``TaskRepository.claim_pending_task``).
+        THE INT-SHAPED VIEW of Gate A's threshold evaluation — the
+        production call site uses :meth:`_background_queue_admission`
+        (the BRANCH), which additionally emits the receipt AFTER the
+        decision. This method is the same verdict, reduced to the
+        house ``int`` contract, for callers that only need the boolean
+        (the recency pins and any future caller that does not want a
+        receipt).
 
-        **Scope difference from** :meth:`_defer_idle_check`:
+        **THRESHOLD admission (bg-claim-gate-parity, commit 5).** The
+        BACKGROUND gate is a COUNT comparison against the managed bound
+        ``B``: the background queue may admit its next job iff the
+        FLEET-WIDE count of live non-background **TASKS** is AT OR
+        BELOW ``B``. The bound is the SAME managed key the CLAIM gate
+        uses (``limits.background_admission_bound``), the population is
+        the SAME shared witness definition
+        (``_idle_predicate_sql.task_idle_witness_count_body``), and the
+        boundary is therefore IDENTICAL at the CLAIM gate, at Gate A
+        (here) and at Gate B (``_select_next_eligible_job``).
 
-        * DEFER checks a single project's non-deferred work count.
-        * BACKGROUND checks the SYSTEM's non-background work count — it
-          must wait until every project is idle on its non-background
-          lanes. The ``has_active_non_background_work`` predicate is
-          system-wide (Phase 3 background seam, 2026-07-14) so we
-          pass ``None`` as the ``project_id`` explicitly.
+        ``B = 0`` is the registry default and is EXACTLY the
+        pre-threshold gate over the same population (``count <= 0`` ≡
+        ``NOT EXISTS``), so the deploy is inert until an operator sets
+        a bound. ``B = 8`` is the recommended operator value.
 
-          (defer-leak fix, 2026-07-23: defer work now counts as
-          non-background work.)
+        **Scope.** The count is FLEET-WIDE (explicitly NOT
+        project-scoped): the background lane waits for the WHOLE nest,
+        not for its own project. Defer work IS non-background work and
+        counts (the 2026-07-23 defer-leak fix).
 
-        Phase 2 (defer-queue idle gate, 2026-07-23) adds the
-        job-granular ``JobRepository.has_active_non_background_work``
-        predicate. It runs first, followed by the task predicate when no
-        active job is found, matching :meth:`_defer_idle_check` and covering
-        job-less Tasks.
+        **THE RECENCY KNOB NO LONGER REACHES THIS DECISION.** The
+        production path used to consult
+        ``JobRepository.has_recent_non_background_work`` — the
+        recency-bounded enumeration (fix/idle-gate-recency,
+        2026-11-24) that made "idle" mean "no RECENT meaningful
+        activity" after the unbounded witness set proved UNSATISFIABLE
+        on a nest of always-on sessions (measured: 52 of 67 witnesses
+        on two ari sessions; the background queue had not drained since
+        2026-11-14T17:44:35Z). The threshold count carries NO recency
+        predicate and NO row cap — it is the PLAIN shared population
+        at every gate. The recency-bounded probes are LEFT INTACT on
+        the repository: the MAINTENANCE idle gate keeps
+        ``has_recent_active_work``, and the recency knob stays
+        available to any residual idle-check.
 
-        Sister method to :meth:`_defer_idle_check`: same Mock-detection
-        fallback via :meth:`_looks_like_mock`, same
-        ``asyncio.to_thread`` wrapping for non-blocking DB I/O, same
-        ``int(bool(...))`` coercion so the return contract stays
-        ``int``-shaped (matches the defer path). Tests that mock the
-        legacy ``count_active_jobs_in_non_defer_queues`` keep working
-        until the Phase 3 background-seam test migration lands.
+        **THE COUNTING REPOSITORY.** The TASK-side repository is
+        preferred (the population is task-side); the job-side
+        repository is the fallback. Both execute the SAME shared body
+        on the SAME engine, so the count is identical either way, and
+        Gate B prefers the SAME repository — the two gates cannot
+        disagree about what they count.
 
-        **Recency-bounded witness set (fix/idle-gate-recency,
-        2026-11-24):** the production path consults
-        ``JobRepository.has_recent_non_background_work`` — the SAME
-        busy-set shapes (job rows + task rows, the Fix-2B deadlock
-        carve-out, the background lane excluded so it cannot block
-        itself) but each witness only counts when the work item itself
-        was created within the activity window
-        (``ENSEMBLE_IDLE_GATE_ACTIVITY_WINDOW_MINUTES``, default 30
-        minutes, read per evaluation; ``0`` disables the bound and
-        restores the pre-2026-11-24 unbounded semantics). The unbounded
-        witness set was UNSATISFIABLE on a nest whose normal shape is a
-        set of always-on sessions (measured: 52 of 67 witnesses on two
-        ari sessions; the background queue had not drained since
-        2026-11-14T17:44:35Z) — the gate now means "no RECENT
-        meaningful activity" instead of "no non-terminal row exists".
+        **FAIL-CLOSED.** A DB error, an unreadable count, or a
+        repository that does not expose
+        ``count_non_background_witnesses`` (a unit-test double, a
+        partially-initialised harness) HOLDS the background queue
+        (returns 1). It never returns 0 on an error path.
+
+        **PROBE-THEN-ACT (kept).** This gate stays a Python probe
+        followed by a multi-step admit (pause → slot/lock → FIFO →
+        instance spawn), because the job side cannot fold the count
+        into a single atomic statement the way the CLAIM gate folds it
+        into the claim's WHERE clause. The TOCTOU gap is NAMED: a
+        foreground task can start between the count and the admit, so
+        the count can be stale by the time the job is admitted. It is
+        bounded by (a) the CLAIM gate's re-check of the SAME count when
+        the admitted build's task is claimed, and (b) the slot / lock /
+        pause gates, which are re-evaluated after the count.
 
         Returns:
-            Truthy ``int`` (1) when RECENT non-background work is
-            active ANYWHERE in the system — i.e. the caller should
+            Truthy ``int`` (1) when the fleet's non-background task
+            count is ABOVE the bound in force — i.e. the caller should
             ``continue`` past this background queue. Falsy ``0`` when
-            every project's non-background lanes are idle
-            and the background queue may admit its next job. The legacy
-            fallback returns the raw ``int`` for back-compat with tests
-            that mock the legacy method.
+            the count is at or below the bound and the background queue
+            may admit its next job.
         """
-        # System-wide sister check: job rows first, followed by task rows
-        # when no active job is found so job-less Tasks still block the
-        # background queue.
+        # ── THRESHOLD admission (bg-claim-gate-parity, commit 6) ──
         #
-        # W3 (fail-CLOSED, 2026-07-23): each predicate call is wrapped
-        # in try/except. On error, log a warning and return 1 so the
-        # background queue waits during a transient DB failure.
-        # Mirrors the defer-gate posture in :meth:`_defer_idle_check`.
-        queue_repo = getattr(self._queue_service, "_repository", None)
-        if (
-            queue_repo is not None
-            and not self._looks_like_mock(queue_repo)
-            and hasattr(queue_repo, "has_recent_non_background_work")
-        ):
-            # RECENCY-BOUNDED probe (fix/idle-gate-recency, 2026-11-24).
-            #
-            # This is the PRODUCTION path. It replaces the unbounded
-            # "does a non-terminal row exist?" witness set with a
-            # RECENCY-bounded one: a witness only counts when the work
-            # item itself was created within the activity window
-            # (``ENSEMBLE_IDLE_GATE_ACTIVITY_WINDOW_MINUTES``, default 30
-            # minutes, read per evaluation; ``0`` disables the bound and
-            # restores the pre-2026-11-24 semantics).
-            #
-            # WHY (measured on live ensemble_prod, 2026-11-23/24): the
-            # unbounded witness set was held by the nest's NORMAL SHAPE —
-            # long-lived, always-on sessions whose settled message mirrors
-            # (and long-settled job rows) never stop counting. 52 of the
-            # 67 measured witnesses sat on TWO ari sessions; the background
-            # queue had not drained since 2026-11-14T17:44:35Z. The
-            # holders are RECENTLY ACTIVE (0–70 min idle) while their
-            # witness ROWS are 7 h – 5.7 d old, so a holder-recency
-            # anchor cannot discriminate — the witness ROW's own age is
-            # the discriminator, and it is what this probe uses.
-            #
-            # The probe covers the job rows AND the task rows in one
-            # query (the shared busy-set, the Fix-2B deadlock carve-out
-            # and the background lane's self-exclusion preserved).
-            #
-            # W3 (fail-CLOSED): a DB error here is treated as BUSY
-            # (return 1) so the background queue waits for the next tick.
-            try:
-                active = await asyncio.to_thread(
-                    queue_repo.has_recent_non_background_work
-                )
-            except Exception as e:
-                logger.warning(
-                    f"JobProcessor._background_idle_check: recency-bounded "
-                    f"predicate raised {e!r} — failing CLOSED (returning 1)"
-                )
-                return 1
-            return int(bool(active))
-        if (
-            queue_repo is not None
-            and not self._looks_like_mock(queue_repo)
-            and hasattr(queue_repo, "has_active_non_background_work")
-        ):
-            try:
-                active = await asyncio.to_thread(
-                    queue_repo.has_active_non_background_work, None
-                )
-                if isinstance(active, bool) and active:
-                    return 1
-            except Exception as e:
-                logger.warning(
-                    f"JobProcessor._background_idle_check: job predicate "
-                    f"raised {e!r} — failing CLOSED (returning 1)"
-                )
-                return 1
+        # The BACKGROUND gate is now a COUNT comparison against the
+        # managed bound ``B`` — the SAME bound, the SAME shared witness
+        # population and the SAME boundary the CLAIM gate uses
+        # (``daemon/services/background_admission.py`` owns the bound;
+        # ``_idle_predicate_sql.task_idle_witness_count_body`` owns the
+        # population).
+        #
+        # THE OLD ZERO-IDLE PROBES NO LONGER DRIVE THIS DECISION.
+        # ``has_recent_non_background_work`` (the recency-bounded
+        # enumeration) and ``has_active_non_background_work`` (the
+        # unbounded boolean probes) are LEFT INTACT on the repository —
+        # the recency knob stays available to the MAINTENANCE idle gate
+        # (``has_recent_active_work``) and to any residual idle-check —
+        # but neither of them decides a BACKGROUND admission any more.
+        #
+        # The population is the TASK-side witness set (a task-side
+        # count, not a job-row union): the count is uncorrelated with
+        # the candidate, fleet-wide, and carries NO recency window and
+        # NO row cap. A job row and its task row share ``work_id``, so
+        # a naive union would double-count every running unit.
+        #
+        # THE COUNTING REPOSITORY. The TASK-side repository is
+        # preferred (the population IS task-side) and the job-side
+        # repository is the fallback; BOTH execute the SAME shared body
+        # on the SAME engine, so the count is identical either way.
+        # Gate B (``JobQueueService._select_next_eligible_job``) prefers
+        # the SAME repository, so the two gates read the same population
+        # from the same source.
+        #
+        # FAIL-CLOSED (house W3 posture, preserved): a DB error, an
+        # unreadable count, or a repository that does not expose
+        # ``count_non_background_witnesses`` (a unit-test double, a
+        # partially-initialised harness) HOLDS the background queue
+        # (returns 1). It never returns 0 on an error path.
+        #
+        # NO RECEIPT HERE. This method is the PROBE; the receipt is
+        # emitted by the BRANCH (:meth:`_background_queue_admission`)
+        # AFTER the gate has actually decided, so it can never describe
+        # a state the gate did not take (M1).
+        verdict = await self._background_admission_verdict()
+        return 1 if verdict.hold else 0
 
-        task_repo = getattr(self._instance_manager, "_task_repo", None)
-        if (
-            task_repo is not None
-            and not self._looks_like_mock(task_repo)
-            and hasattr(task_repo, "has_active_non_background_work")
-        ):
-            # Production path: use the shared predicate so Gate A,
-            # Gate B, and the claim path all observe the same
-            # system-wide idle signal. Coerce bool → int so the
-            # return contract stays `int`-shaped (matches the defer
-            # path). Pass ``None`` explicitly for ``project_id`` —
-            # the background predicate is always system-wide.
-            #
-            # W3 (fail-CLOSED): wrap the call in try/except so a
-            # transient DB failure here too is treated as "active"
-            # (return 1) rather than silently releasing the
-            # background queue.
+    async def _background_admission_verdict(
+        self,
+    ) -> background_admission.BackgroundVerdict:
+        """Gate A's THRESHOLD evaluation — the probe behind the branch.
+
+        Reads the fleet-wide count of live non-background TASKS (the
+        shared witness population), resolves the managed bound, and
+        returns the verdict. NO receipt is emitted here.
+
+        FAIL-CLOSED: any error (a DB failure, a repository without the
+        count method) yields a HOLD verdict with ``unavailable=True``
+        and ``count=None`` — the caller must not report a count it
+        could not read.
+        """
+        bound = background_admission.resolve_background_bound()
+        for repo in self._background_witness_repositories():
             try:
-                active = await asyncio.to_thread(
-                    task_repo.has_active_non_background_work, None
+                count = await asyncio.to_thread(
+                    background_admission.read_witness_count, repo
                 )
             except Exception as e:
                 logger.warning(
-                    f"JobProcessor._background_idle_check: task predicate "
-                    f"raised {e!r} — failing CLOSED (returning 1)"
+                    "JobProcessor._background_idle_check: witness count "
+                    "raised %r — failing CLOSED (holding the background "
+                    "queue)",
+                    e,
                 )
-                return 1
-            return int(bool(active))
-        # Legacy / test fallback: same defensive posture as
-        # ``_defer_idle_check`` — if the production predicate is not
-        # wired (older tests, partial-init harness) we conservatively
-        # treat the system as active so background work does not
-        # claim prematurely. Once the Phase 3 test migration lands
-        # this fallback can be dropped.
-        #
-        # W3 (fail-CLOSED): the legacy fallback path also returns 1
-        # on exception (treated as "active") for symmetry with the
-        # predicate paths above. Previously this was an unconditional
-        # ``return 1`` fallback; the W3 fix widens it to also cover
-        # transient DB failures during the legacy count.
-        return 1
+                return background_admission.BackgroundVerdict(
+                    count=None,
+                    bound=bound,
+                    hold=True,
+                    decision="hold",
+                    unavailable=True,
+                )
+            return background_admission.evaluate_background_admission(
+                count=count, bound=bound
+            )
+        # No repository exposes the threshold count (unit-test doubles /
+        # partial init) — fail CLOSED. See the docstring.
+        logger.warning(
+            "JobProcessor._background_idle_check: no repository exposes "
+            "count_non_background_witnesses() — failing CLOSED (holding "
+            "the background queue)"
+        )
+        return background_admission.BackgroundVerdict(
+            count=None,
+            bound=bound,
+            hold=True,
+            decision="hold",
+            unavailable=True,
+        )
+
+    async def _background_queue_admission(
+        self,
+        queue: object,
+        pending: list,
+    ) -> bool:
+        """Gate A's BRANCH — decide, THEN emit the receipt.
+
+        Returns True when the background queue must be SKIPPED this
+        tick (the gate held it), False when the queue may proceed to
+        the admit flow.
+
+        THE RECEIPT IS EMITTED AFTER THE BRANCH (M1): the ``decision``
+        field is the OUTCOME the gate actually took — an admitted
+        background job is ``admit``, a gate-held one is ``hold`` — and
+        it is never re-derived from the count at the receipt site. The
+        HOLD branch is logged at WARNING (a background hold is a real,
+        currently invisible starvation signal); the ADMIT branch at
+        INFO.
+
+        The receipt carries the IDENTITY of what was decided: the head
+        pending job's id and the queue's project.
+        """
+        verdict = await self._background_admission_verdict()
+        head = pending[0] if pending else None
+        job_id = getattr(head, "job_id", None)
+        project_id = getattr(queue, "project_id", None)
+        background_admission.emit_admission_receipt(
+            logger,
+            count=verdict.count,
+            bound=verdict.bound,
+            decision=verdict.decision,
+            gate="queue_a",
+            job_id=job_id,
+            project_id=project_id,
+            level=(
+                logging.WARNING if verdict.hold else logging.INFO
+            ),
+        )
+        return verdict.hold
+
+    def _background_witness_repositories(self) -> list:
+        """The repositories that can read the threshold population.
+
+        The TASK-side repository FIRST (the population is task-side),
+        then the job-side repository as the fallback. Both render the
+        SAME shared ``SELECT COUNT(*)<body>`` — the fallback is a
+        wiring fallback, not a different population.
+
+        The resolution is delegated to
+        ``background_admission.witness_repositories`` — the ONE place
+        both queue gates resolve their source, so Gate A and Gate B
+        cannot end up reading DIFFERENT populations.
+        """
+        task_repo = getattr(self._instance_manager, "_task_repo", None)
+        queue_repo = getattr(self._queue_service, "_repository", None)
+        return background_admission.witness_repositories(
+            task_repo, queue_repo
+        )
 
     async def _emit_in_progress_if_children_pending(
         self,
@@ -1097,21 +1157,33 @@ class JobProcessor:
                     continue
 
             if queue.queue_type == "background" and pending:
-                # Gate A (Phase 3 background seam, 2026-07-14):
-                # Background queues only activate when no
-                # non-deferred, non-background work is in flight
-                # ANYWHERE in the system (system-wide scope, not
-                # project-scoped — see
-                # ``_background_idle_check`` docstring for the
-                # rationale and ``has_active_non_background_work``
-                # for the shared predicate). Uses the same
-                # shared predicate so the claim path and the
-                # admission probe never disagree. Sister check to
-                # the defer gate above; runs ALONGSIDE it so a
-                # project that has both a defer queue and a
+                # Gate A (Phase 3 background seam, 2026-07-14).
+                #
+                # THRESHOLD (bg-claim-gate-parity, commit 5): the
+                # background queue may admit its next job iff the
+                # fleet-wide count of live non-background TASKS is at
+                # or below the managed bound B — the SAME bound, the
+                # SAME shared witness population and the SAME boundary
+                # the CLAIM gate uses (see the
+                # ``_background_idle_check`` docstring). System-wide
+                # scope, not project-scoped: the background lane waits
+                # for the WHOLE nest.
+                #
+                # The decision is PROBE-THEN-ACT (the admit is a
+                # multi-step flow — pause, slot/lock, FIFO, instance
+                # spawn — so it cannot be one atomic statement); the
+                # named TOCTOU gap is bounded by the claim gate's
+                # re-check of the same count at claim time.
+                #
+                # Sister check to the defer gate above; runs ALONGSIDE
+                # it so a project that has both a defer queue and a
                 # background queue evaluates both gates correctly.
-                background_should_wait = await self._background_idle_check()
-                if background_should_wait:
+                #
+                # The BRANCH lives in ``_background_queue_admission``:
+                # it evaluates the threshold, emits the receipt AFTER
+                # the decision (M1), and reports whether the queue is
+                # held.
+                if await self._background_queue_admission(queue, pending):
                     continue
 
             if not pending:

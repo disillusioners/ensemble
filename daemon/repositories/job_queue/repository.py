@@ -18,6 +18,8 @@ from daemon.constants import NON_TERMINAL_TASK_STATUSES
 from ._idle_predicate_sql import (
     background_busy_binds,
     background_busy_statement,
+    background_witness_count_binds,
+    background_witness_count_statement,
     defer_busy_binds,
     defer_busy_statement,
     idle_job_witness_binds_all_queues,
@@ -1342,6 +1344,64 @@ class JobRepository:
             )
             return True
         return bool(row[0]) if row is not None else False
+
+    # ── THRESHOLD population read (bg-claim-gate-parity, commit 5) ──
+    #
+    # ``count_non_background_witnesses`` is the STANDALONE read of the
+    # threshold population the CLAIM gate compares against a managed
+    # bound. It exists on BOTH repositories (``JobRepository`` here and
+    # ``TaskRepository``) and both execute the SAME shared
+    # ``SELECT COUNT(*)<shared body>`` — so whichever one a queue gate
+    # happens to hold, the count is the same population and the same
+    # SQL text. The queue-admission gate (Gate A / Gate B) needs it
+    # because the job side admits through a multi-step Python flow
+    # (pause, slot / lock, FIFO, instance spawn) — the count cannot be
+    # folded into a single WHERE clause there.
+
+    def count_non_background_witnesses(self) -> int:
+        """The FLEET-WIDE count of live non-background TASKS.
+
+        THE POPULATION (one definition — see
+        ``_idle_predicate_sql.task_idle_witness_count_body``): a task
+        whose lane flag is ``is_background = false`` (defer work IS
+        non-background work — it counts), that JOINs an ``instances``
+        row, whose linked JobItem is not TERMINAL (``done``/``dead``,
+        not soft-deleted), and whose status is ``running``/``paused`` —
+        OR ``pending`` with a linked JobItem that is not still
+        ``queued``. A task with NO linked JobItem at all COUNTS.
+
+        NOT "all live work": it is this TASK-side witness set only.
+        JOB-ONLY witnesses (a ``queued``/``active`` non-background
+        JOB row with no task; a settled ``done`` mirror with no live
+        task) are DELIBERATELY NOT counted — the queue gate and the
+        claim gate must count the SAME population. The mitigation is
+        the claim gate's re-check at claim time.
+
+        NO recency window and NO row cap: the recency knob belongs to
+        the recency-bounded ENUMERATION surfaces (and to the
+        maintenance gate), while this is the PLAIN shared population at
+        every gate. Capping here would be fail-OPEN.
+
+        ``project_id`` is NOT accepted: the population is FLEET-WIDE by
+        design (the background lane waits for the whole nest).
+
+        FAIL-CLOSED BY CONSTRUCTION: this method RAISES on a database
+        error rather than returning a count. The caller MUST map the
+        exception to HOLD — a returned ``0`` would mean "the fleet is
+        idle" and would silently OPEN the gate on a transient DB
+        failure. (The house rule for a boolean predicate is to return
+        the busy value; for a COUNT there is no safe busy value, so
+        the error propagates.)
+
+        Returns:
+            The witness count (an ``int`` >= 0).
+        """
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                background_witness_count_statement(),
+                background_witness_count_binds(),
+            ).scalar()
+        return int(row) if row is not None else 0
 
     # ── Recency-bounded idle probes (fix/idle-gate-recency, 2026-11-24) ──
     #

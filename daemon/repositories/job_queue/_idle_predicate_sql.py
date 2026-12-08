@@ -37,10 +37,29 @@ bg-claim-gate-parity, 2026-12-08): the THRESHOLD-COUNT wrapper
 the SAME task-side witness definition. The BACKGROUND admission gate
 compares that count against a managed bound instead of testing a
 boolean, and the per-decision receipt re-reads the SAME population.
-Both the CLAIM gate and the QUEUE-admission gate consume this ONE
-helper (never an inline literal), so the two gates cannot disagree
-about what is counted — and neither count carries a recency window or
-a row cap (the threshold count is the PLAIN shared population).
+Neither count carries a recency window or a row cap (the threshold
+count is the PLAIN shared population).
+
+**THE ONE HELPER, THREE CONSUMERS (M2 — TRUE as of the
+queue-admission leg).** :func:`task_idle_witness_count_body` is the
+ONLY definition of the threshold population, and it is consumed by ALL
+THREE BACKGROUND admission gates:
+
+  * the CLAIM gate renders it DIRECTLY into the claim statement's
+    WHERE clause (``daemon/repositories/task/repository.py`` —
+    ``claim_pending_task``);
+  * the QUEUE-admission gates render it through
+    :func:`background_witness_count_statement`, which is the SAME
+    helper with the SAME alias set (``t3`` / ``i3``) — so the
+    standalone count's SQL text is byte-identical to the claim path's.
+
+Until the queue-admission leg landed there was exactly ONE production
+consumer (the claim path) while this module's docstring already spoke
+of "both gates" — a false contract. The queue-admission leg is the
+commit that makes it true, and this docstring is updated in the SAME
+commit so the invariant and the code land together. THE INVARIANT IS
+NOT WEAKENED: no gate may carry its own count, and no gate may mint a
+second bound, a second population or a second witness definition.
 
 **I3 clarifying line (defer-gate post-settle window fix, 2026-09-03):**
 a settled mirror of a non-terminal instance counts as live for the
@@ -1024,6 +1043,25 @@ def task_idle_witness_count_body(
     receipt cites is the count the gate compared (one definition, one
     population, one text).
 
+    THREE CONSUMERS, ONE HELPER (M2). Since the queue-admission leg
+    landed, this helper is rendered by ALL THREE BACKGROUND admission
+    gates:
+
+    * the CLAIM gate splices it DIRECTLY into the claim statement's
+      WHERE clause (the DECISION is made inside the statement — the
+      count is never read in Python to gate the claim);
+    * the two QUEUE gates splice it through
+      :func:`background_witness_count_statement` (the SAME helper, the
+      SAME alias set — so the standalone count's SQL text is
+      byte-identical to the claim path's);
+    * the CLAIM gate's receipt re-reads it for the receipt's count.
+
+    No gate may carry its own count, and no gate may mint a second
+    bound, a second population or a second witness definition. (Before
+    the queue-admission leg there was exactly ONE production consumer
+    while this docstring spoke of "both gates" — a false contract,
+    corrected in the same commit that made it true.)
+
     THE POPULATION, STATED PRECISELY. The count is the number of live
     non-background **TASKS**:
 
@@ -1106,6 +1144,50 @@ def task_idle_witness_count_body(
             flag_bind=flag_bind,
             scope_sql=scope_sql,
         )
+    )
+
+
+def background_witness_count_statement() -> TextClause:
+    """The STANDALONE fleet-wide threshold COUNT over the shared body.
+
+    The queue-admission leg (bg-claim-gate-parity, commit 5) reads the
+    threshold population OUTSIDE any candidate statement — the job
+    side admits a job through a multi-step Python flow (pause, slot /
+    lock, FIFO, instance spawn), not a single SQL statement, so the
+    count cannot be folded into a WHERE clause the way the CLAIM gate
+    folds it. This helper is that standalone read.
+
+    IT RENDERS THE SAME TEXT THE CLAIM GATE COMPARES AGAINST: the
+    alias set is deliberately ``t3`` / ``i3`` (the claim gate's own
+    aliases) so the SQL string is BYTE-IDENTICAL to the claim path's
+    ``SELECT COUNT(*)<body>`` — the two gates therefore cannot differ
+    in what they count, not even in the table aliases.
+
+    NO recency predicate, NO row cap, NO project scope — see
+    :func:`task_idle_witness_count_body` for the full population
+    statement. The count is the PLAIN shared population at every gate.
+    """
+    return text(
+        task_idle_witness_count_body(
+            task_alias="t3",
+            instance_alias="i3",
+            flag_column="is_background",
+            flag_bind=":is_background_false",
+            scope_sql="",
+        )
+    )
+
+
+def background_witness_count_binds() -> dict[str, object]:
+    """Bind values for :func:`background_witness_count_statement`.
+
+    Taken from the SHARED :func:`task_idle_witness_binds` helper (the
+    canonical enums), so the standalone count's vocabulary cannot drift
+    from the claim path's.
+    """
+    return task_idle_witness_binds(
+        flag_bind=":is_background_false",
+        flag_value=False,
     )
 
 

@@ -17,6 +17,16 @@ TERMINAL (``done``/``dead``, not soft-deleted), and whose status is
 not still ``queued``. A task with NO linked JobItem at all COUNTS. It
 is NOT "all live work": it is this TASK-side witness set only.
 
+WITNESSES ARE NOT SLOTS. The count is a count of TASK WITNESSES, not
+of occupied claim slots: a ``pending`` task with no linked JobItem
+counts as a witness yet occupies NO slot. The receipt's ``pool`` field
+is a CLAIM-SLOT count (default 7 = 5 worker-pool + 2 chat-worker-pool
+slots; the live host overrides the worker pool to 10, so the live
+fleet has 12 slots) and is NOT ``limits.llm_concurrency`` (10 by
+default — a daemon-wide LLM semaphore, not a pool). The bound is
+calibrated in WITNESSES; the pool is calibrated in SLOTS; the two
+numbers must never be conflated in one string.
+
 JOB-ONLY WITNESSES ARE DELIBERATELY NOT COUNTED (a ``queued``/``active``
 non-background JOB row with no task; a settled ``done`` message mirror
 with no live task). That is a consequence of "the two gates must count
@@ -34,22 +44,43 @@ claim statement — the PG parameter-type trap this house already paid
 for once (the ``AmbiguousParameter`` incident, 2026-09-04) — and that
 is UNPROVABLE on PostgreSQL in this environment. The union is NOT
 implemented; if it is later ruled in, it is a ONE-PLACE change in
-``_idle_predicate_sql.task_idle_witness_count_body`` (both gates call
-that one helper, so both inherit it).
+``_idle_predicate_sql.task_idle_witness_count_body`` — the ONE helper
+all three gates render, so all three inherit it.
+
+THE ONE HELPER, THREE CONSUMERS (M2 — the contract is TRUE as of the
+queue-admission leg). ``_idle_predicate_sql
+.task_idle_witness_count_body`` is the ONLY definition of the threshold
+population, and it is consumed by ALL THREE gates:
+
+  * the CLAIM gate renders it directly into the claim statement's
+    WHERE clause (``daemon/repositories/task/repository.py``);
+  * the QUEUE gates render it through
+    ``_idle_predicate_sql.background_witness_count_statement()``,
+    which is the SAME helper with the SAME alias set — so the
+    standalone count's SQL text is byte-identical to the claim path's.
+
+Until the queue-admission leg landed there was exactly ONE production
+consumer (the claim path) while the module's docstring already spoke
+of "both gates" — a false contract. The queue-admission leg is the
+commit that makes it true, and this docstring is updated in the SAME
+commit so the invariant and the code land together. The invariant is
+NOT weakened: neither gate may carry its own count, and no gate may
+mint a second bound, a second population or a second witness
+definition.
 
 The witness set stays FLEET-WIDE (explicitly NOT project-scoped): the
 background lane waits for the WHOLE fleet, not for its own project.
 ``B`` is a RUNTIME SETTING (managed key
 ``limits.background_admission_bound``) and every admission decision
-emits a receipt (the claim path's ``event=background_admission_decided``
-log line) recording the count, the bound, the decision, the value in
-force and its source.
+emits a receipt (the ``event=background_admission_decided`` log line)
+recording the count, the bound, the decision, the value in force, its
+source and the gate that decided.
 
 ``B = 0`` is the DEFAULT and is DELIBERATE: ``count <= 0`` is exactly
 ``NOT EXISTS`` over the same witness set, i.e. today's gate. The
 deploy is therefore INERT until an operator sets a bound. ``B = 8`` is
 the RECOMMENDED OPERATOR VALUE (measurement: queueing onset at a total
-live count of 11; 8 leaves 2 of the 10 default-pool slots free) — but it
+live count of 11; 8 leaves 2 of the default-pool slots free) — but it
 is NOT the default: at 8 the ~90 existing blocking assertions and the
 pinned global-scope test would flip, so the default has to keep the
 pre-threshold behaviour.
@@ -87,6 +118,68 @@ malformed row, a service double that raises) resolves to the REGISTRY
 DEFAULT with ``source="default"`` and logs a warning. The default (0)
 is the STRICTEST bound — background work waits — so an unreadable
 setting never silently LOOSENS the gate.
+
+THE QUEUE-ADMISSION LEG (bg-claim-gate-parity, commit 6). The bound
+is consumed by THREE gates, and the module is the ONE place that
+decides how a count is read, how a decision is derived and how a
+receipt is written:
+
+* the CLAIM gate (``TaskRepository.claim_pending_task``) folds the
+  count into the claim's own WHERE clause — an ATOMIC statement, so
+  there is no TOCTOU window there;
+* Gate A (``JobProcessor._background_idle_check``) and Gate B
+  (``JobQueueService._select_next_eligible_job``) read the count
+  STANDALONE, because the job side admits through a MULTI-STEP Python
+  flow (pause → slot/lock → FIFO → instance spawn) that cannot be
+  folded into one statement.
+
+The two queue gates previously consulted DIFFERENT probes — Gate A the
+recency-bounded enumeration, Gate B the unbounded job-side + task-side
+booleans — so they could disagree. They now call the SAME helpers
+here (:func:`read_witness_count`, :func:`witness_repositories`,
+:func:`evaluate_background_admission`,
+:func:`emit_admission_receipt`) over the SAME population, so the
+two-gate drift is a construction property rather than a discipline
+requirement.
+
+THE RECEIPT. One flat house-idiom log line per decision, with the
+fields IN ONE ORDER at all three gates::
+
+    event=background_admission_decided count=%s bound=%s pool=%s decision=%s source=%s gate=%s
+
+The queue gates append the IDENTITY of what was decided::
+
+    ... source=%s gate=%s job_id=%s project_id=%s
+
+The trailing ``gate=`` names the deciding gate (``claim`` /
+``queue_a`` / ``queue_b``) so the three-gate agreement is observable
+in production logs. The log line IS the receipt — there is deliberately
+NO Prometheus metric.
+
+THE RECEIPT'S RULES (M1). The ``decision`` field is DERIVED FROM THE
+BRANCH the gate actually took (an admitted background job ⇒ ``admit``;
+a gate-held one ⇒ ``hold``), never re-derived from the count at the
+receipt site. The receipt is emitted AFTER the branch, so it can never
+describe a state the gate did not take. Only the BACKGROUND lane emits
+one — an ordinary job never produces a background receipt. The HOLD
+branch is logged at WARNING: a background hold is a real, currently
+invisible starvation signal (it is what explains ``active_jobs: 0``
+against a non-empty pending queue). And the ``count`` field cites the
+value the gate COMPARED — at the queue gates the count is read ONCE,
+at evaluation time, and that same value is compared and cited (at the
+CLAIM gate the count is a post-UPDATE re-read inside the claim
+transaction — a separate, known caveat that the receipt-truthfulness
+follow-up owns).
+
+``B = 0`` AT THE QUEUE GATES IS NOT BYTE-IDENTICAL to the pre-threshold
+admission, and the difference is stated rather than glossed: dropping
+the recency filter WIDENS the witness population (older task witnesses
+now count ⇒ the count RISES ⇒ the gate is STRICTER — fail-safe),
+while dropping the job-only rows LOOSENS it (a job row with no task no
+longer holds the gate). The net direction at ``B = 0`` is therefore not
+"identical to today": it is strict on the recency axis and loose on
+the job-only axis. At the CLAIM gate ``B = 0`` IS exact (``count <=
+0`` ≡ ``NOT EXISTS`` over the same witness set).
 """
 
 from __future__ import annotations
@@ -339,12 +432,234 @@ def resolve_background_bound() -> BackgroundBound:
     return bound
 
 
+# ── The QUEUE-admission leg's shared machinery (commit 6) ──────────────────
+#
+# The CLAIM gate folds the threshold into ONE atomic statement, so it
+# needs none of the helpers below. The QUEUE-admission gates (Gate A in
+# ``JobProcessor._background_idle_check`` / Gate B in
+# ``JobQueueService._select_next_eligible_job``) admit a job through a
+# MULTI-STEP Python flow — pause, slot / lock, FIFO, instance spawn —
+# so it cannot fold the count into a single WHERE clause. It therefore
+# needs a STANDALONE count read plus a decision plus a receipt.
+#
+# The helpers below are the ONE place that logic lives, so the two
+# queue gates cannot drift from each other (the pre-existing two-gate
+# drift — Gate A recency-bounded, Gate B unbounded — is exactly the
+# class this lane removes).
+
+
+def read_witness_count(repo: Any) -> int:
+    """Read the fleet-wide threshold population from a repository.
+
+    The repository must expose ``count_non_background_witnesses()``
+    (``JobRepository`` and ``TaskRepository`` both do — the SAME
+    shared body, so the count is interchangeable between them).
+
+    RAISES when the repository does not expose the method, or when the
+    read fails. The caller MUST map an exception to HOLD — never to
+    ``0``, which would mean "the fleet is idle" and would silently
+    OPEN the gate. (The repository itself already fails-closed by
+    raising rather than returning a count.)
+    """
+    method = getattr(repo, "count_non_background_witnesses", None)
+    if not callable(method):
+        raise AttributeError(
+            "repository does not expose count_non_background_witnesses()"
+        )
+    return int(method())
+
+
+def looks_like_mock(obj: Any) -> bool:
+    """The house mock fingerprint (``unittest.mock`` duck-typing).
+
+    A ``MagicMock`` answers EVERY attribute access, so a mock repository
+    would "provide" ``count_non_background_witnesses()`` and hand back a
+    non-integer. The mock check keeps the gates honest about which
+    repository they read from.
+    """
+    return hasattr(obj, "_mock_name") and hasattr(obj, "_mock_methods")
+
+
+def witness_repositories(*repos: Any) -> list:
+    """The repositories that can read the threshold population.
+
+    Preference order is the CALLER's order (the task-side repository
+    first — the population IS task-side — then the job-side
+    repository). Mocks and repositories without the count method are
+    dropped, and duplicates are collapsed by identity.
+
+    THE POINT: BOTH QUEUE GATES call this with the SAME order, so they
+    resolve the SAME source. If one gate accepted a mock and the other
+    did not, the two gates would read DIFFERENT populations — the
+    exact two-gate disagreement this lane removes.
+    """
+    selected: list = []
+    for repo in repos:
+        if repo is None or looks_like_mock(repo):
+            continue
+        if not hasattr(repo, "count_non_background_witnesses"):
+            continue
+        if any(existing is repo for existing in selected):
+            continue
+        selected.append(repo)
+    return selected
+
+
+@dataclass(frozen=True)
+class BackgroundVerdict:
+    """The outcome of ONE BACKGROUND admission evaluation.
+
+    Attributes:
+        count: the fleet-wide count of live non-background TASKS (the
+            shared witness population) — the value the gate COMPARED
+            against the bound.
+        bound: the admission bound in force for this evaluation.
+        hold: True when the gate holds the candidate (the count is
+            above the bound).
+        decision: ``hold`` or ``admit`` — DERIVED FROM ``hold`` (the
+            branch's outcome), never re-derived from the count at the
+            receipt site. The receipt cites the OUTCOME, so it can
+            never describe a state the gate did not actually take.
+        unavailable: True when the count could not be read. The gate
+            then HOLDS (fail-closed) and the count is reported as
+            ``None`` — a receipt citing a fabricated number would be
+            worse than no receipt.
+    """
+
+    count: int | None
+    bound: BackgroundBound
+    hold: bool
+    decision: str
+    unavailable: bool = False
+
+
+def evaluate_background_admission(
+    *,
+    count: int,
+    bound: BackgroundBound,
+) -> BackgroundVerdict:
+    """Turn ONE count + bound into the gate's verdict.
+
+    The ONE comparison every BACKGROUND admission gate uses: the bound
+    is honoured AS WRITTEN — never clamped, never interpolated into
+    SQL.
+
+    The resulting ``decision`` is the BRANCH's outcome. The receipt
+    site passes it through verbatim (it does NOT recompute
+    ``count <= bound`` there) — that is what makes the receipt
+    describe what the gate actually DID rather than what the count
+    would imply.
+    """
+    hold = int(count) > int(bound.value)
+    return BackgroundVerdict(
+        count=int(count),
+        bound=bound,
+        hold=hold,
+        decision="hold" if hold else "admit",
+    )
+
+
+def emit_admission_receipt(
+    logger: Any,
+    *,
+    count: int | None,
+    bound: BackgroundBound,
+    decision: str,
+    gate: str,
+    job_id: str | None = None,
+    project_id: str | None = None,
+    level: int = logging.INFO,
+) -> None:
+    """Emit the per-decision BACKGROUND admission receipt.
+
+    ONE flat house-idiom log line (a single ``event=<name>`` message
+    with lazy ``%``-args — never an f-string), fields IN THIS ORDER::
+
+        event=background_admission_decided count=%s bound=%s pool=%s decision=%s source=%s gate=%s
+
+    and, for the QUEUE gates (which carry the identity of the thing
+    that was decided), two trailing identity fields::
+
+        ... source=%s gate=%s job_id=%s project_id=%s
+
+    * ``count`` — the fleet-wide count of live non-background TASKS
+      (the shared witness population). THIS IS THE VALUE THE GATE
+      COMPARED against the bound (at the queue gates the count is read
+      once, at evaluation time, and that same value is compared and
+      cited). It is a count of TASK WITNESSES — NOT of occupied claim
+      slots: a pending task with no JobItem counts as a witness yet
+      occupies no slot.
+    * ``bound`` — the admission bound in force.
+    * ``pool`` — the fleet's CLAIM-SLOT count (the default is 7 = 5
+      worker-pool + 2 chat-worker-pool slots; the live host overrides
+      the worker pool to 10, so the live fleet has 12 slots). It is a
+      SLOT count, NOT a witness count, and NOT
+      ``limits.llm_concurrency`` (10 by default — that is a
+      daemon-wide LLM semaphore, not a pool). The two numbers must
+      never be conflated: the bound is calibrated in WITNESSES, the
+      pool is calibrated in SLOTS.
+    * ``decision`` — ``admit`` or ``hold``, DERIVED FROM THE BRANCH
+      the gate actually took (never re-derived from the count here).
+    * ``source`` — the tier the bound came from (``db`` / ``env`` /
+      ``yaml`` / ``default``).
+    * ``gate`` — WHICH gate decided (``claim`` / ``queue_a`` /
+      ``queue_b``). The trailing field makes the three-gate agreement
+      observable in production logs: the same population, the same
+      bound and the same boundary at every gate.
+    * ``job_id`` / ``project_id`` — the IDENTITY of the thing that was
+      decided (the queue job id and its project). Emitted only when
+      supplied.
+
+    The LEVEL is the caller's choice: a HOLD is a real, currently
+    invisible starvation signal (the background queue is not draining
+    and nothing says why), so the queue gates log the hold branch at
+    WARNING and the admit branch at INFO.
+
+    The logger is passed in (never resolved here) so the receipt keeps
+    the IDENTITY of the module that decided — the CLAIM gate's receipt
+    stays on ``daemon.repositories.task.repository`` and each queue
+    gate's receipt stays on its own service module.
+    """
+    if job_id is None and project_id is None:
+        logger.log(
+            level,
+            "event=background_admission_decided count=%s bound=%s pool=%s "
+            "decision=%s source=%s gate=%s",
+            count,
+            bound.value,
+            bound.pool,
+            decision,
+            bound.source,
+            gate,
+        )
+        return
+    logger.log(
+        level,
+        "event=background_admission_decided count=%s bound=%s pool=%s "
+        "decision=%s source=%s gate=%s job_id=%s project_id=%s",
+        count,
+        bound.value,
+        bound.pool,
+        decision,
+        bound.source,
+        gate,
+        job_id,
+        project_id,
+    )
+
+
 __all__ = [
     "BACKGROUND_BOUND_KEY",
     "BackgroundBound",
+    "BackgroundVerdict",
     "configure",
     "default_background_bound",
+    "emit_admission_receipt",
+    "evaluate_background_admission",
     "invalidate",
+    "looks_like_mock",
+    "read_witness_count",
     "reset_for_tests",
     "resolve_background_bound",
+    "witness_repositories",
 ]
