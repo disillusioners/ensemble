@@ -9,7 +9,7 @@ from __future__ import annotations
 import enum
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from pydantic import BaseModel, field_validator, model_validator
 from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Text, UniqueConstraint, text
@@ -520,6 +520,41 @@ class JobLock(SQLModel, table=True):
     # unused at release time.
     lock_slot: int = Field(default=0)
     acquired_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+class LockReclaimTarget(NamedTuple):
+    """One lock row a holder-derived reclaim will attempt to free.
+
+    A plain value object (NOT an ORM row): the reclaim is a HARD delete
+    of the row keyed by ``lock_id`` — the row IS the slot claim
+    (``uq_job_locks_slot`` on ``(project_id, queue_id, lock_slot)``), so
+    deleting it releases the slot in the same statement. ``job_id``
+    rides along as a consistency guard: the DELETE is scoped to
+    ``(lock_id, job_id)`` so a re-acquired row (a NEW ``lock_id`` per
+    ``try_acquire_slot``) can never be hit by a stale enumeration, and
+    ``(project_id, queue_id, lock_slot)`` is carried so the reclaim can
+    prove the slot is free INSIDE the same transaction.
+    """
+
+    lock_id: str
+    project_id: str
+    queue_id: str
+    job_id: str
+    lock_slot: int
+
+
+class LockReclaimOutcome(NamedTuple):
+    """The transactional reclaim's result (``LockRepository.reclaim_locks``).
+
+    ``reclaimed_lock_ids`` is the POSITIVE signal (which rows were
+    actually deleted this pass); ``slots_verified`` counts the rows whose
+    ``(project_id, queue_id, lock_slot)`` was proven free inside the
+    same transaction.
+    """
+
+    reclaimed: int
+    reclaimed_lock_ids: tuple[str, ...]
+    slots_verified: int
 
 
 class DeadLetterItem(SQLModel, table=True):

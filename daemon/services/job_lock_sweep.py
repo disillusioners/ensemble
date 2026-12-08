@@ -58,6 +58,18 @@ deletes ONLY for jobs whose ``admission_state`` is terminal, so a
 paused instance holding a lock for a still-ACTIVE job is NEVER
 touched.
 
+**THE HOLDER-DERIVED LANE (seam ``job-lock-reaper-act``)**. The
+criterion above is TERMINALITY-ONLY: a lock whose HOLDER is provably
+dead while its JobItem still reads ``active`` is invisible to it, so
+the queue's slot stays occupied forever. A second, complementary lane
+runs on the SAME tick: ``daemon/services/job_lock_reclaim.py`` reads
+the HOLDER's own state and classifies the population into SET A
+(terminal job), SET B (live job + provably-dead holder), named
+REFUSALS (unreadable/absent/unknown holder state — HOLD) and HOLDS
+(alive holders). It is REPORT-ONLY until the managed key
+``job_lock_reclaim_enabled`` is armed; it never frees a lock whose
+holder is alive.
+
 Modeling: borrows the asyncio-task + cancel/await lifecycle pattern
 from ``daemon/services/eligible_pending_sweep.py`` (A3) and the
 daemon/api.py lifespan wiring from the same service — but unlike A3,
@@ -197,6 +209,21 @@ class JobLockSweepService:
         The daemon lifespan starts the periodic loop exclusively via
         ``start()``; no synchronous pre-tick is wired — the first
         reclaim tick runs after the first interval sleep.
+
+        TWO LANES run per tick:
+
+        1. the shipped TERMINALITY-ONLY cleanup
+           (``JobLockManager.cleanup_terminal_job_locks``) — whose
+           return value this method reports; and
+        2. the HOLDER-DERIVED lane
+           (``JobLockManager.run_holder_derived_reclaim`` — seam
+           ``job-lock-reaper-act``), which ENUMERATES the population
+           against the two-leg criterion and frees nothing unless the
+           managed key ``job_lock_reclaim_enabled`` is armed.
+
+        The two lanes are complementary, not redundant: lane 1 cannot
+        see a lock whose JobItem still reads ``active`` (the wedge
+        class), and lane 2 refuses everything lane 1 cannot prove.
         """
         try:
             cleared = await self._job_lock_manager.cleanup_terminal_job_locks()
@@ -217,7 +244,82 @@ class JobLockSweepService:
                 f"JobLockSweepService: reclaimed {cleared} "
                 "stale job lock(s) for terminal jobs"
             )
+        await self._run_holder_derived_lane()
         return cleared
+
+    async def _run_holder_derived_lane(self) -> None:
+        """Run (and LOG) the holder-derived reclaim lane.
+
+        REPORT-ONLY by default: the lane logs the enumeration — SET A
+        (terminal job), SET B (live job + dead holder), the refusals
+        with their named tokens and the holds (alive holders) — and
+        frees NOTHING unless the arming gate is ON.
+
+        A failure inside the lane is logged and swallowed: the shipped
+        terminality-only cleanup has already run and its result is the
+        tick's return value — a broken enumeration must not take the
+        periodic sweep down with it.
+        """
+        try:
+            report = await self._job_lock_manager.run_holder_derived_reclaim()
+        except Exception as lane_err:  # noqa: BLE001
+            logger.warning(
+                f"JobLockSweepService: holder-derived reclaim lane failed: "
+                f"{type(lane_err).__name__}: {lane_err} — next tick will "
+                "retry",
+                exc_info=True,
+            )
+            return
+
+        logger.info(
+            "JobLockSweepService: holder-derived reclaim — mode=%s "
+            "measurement=%s population=%d set_a=%d set_b=%d held=%d "
+            "refused=%d reclaimed=%d",
+            report.mode,
+            report.measurement,
+            report.population,
+            len(report.set_a),
+            len(report.set_b),
+            len(report.holds),
+            len(report.refusals),
+            report.reclaimed,
+        )
+        for candidate in report.candidates:
+            logger.info(
+                "JobLockSweepService: reclaim candidate leg=%s lock_id=%s "
+                "job_id=%s instance_id=%s slot=%s queue=%s/%s "
+                "admission_state=%s holder_status=%s — %s",
+                candidate.leg,
+                candidate.lock_id,
+                candidate.job_id,
+                candidate.instance_id,
+                candidate.lock_slot,
+                candidate.project_id,
+                candidate.queue_id,
+                candidate.job_admission_state,
+                candidate.holder_status,
+                candidate.detail,
+            )
+        for refusal in report.refusals:
+            logger.warning(
+                "JobLockSweepService: reclaim REFUSED token=%s lock_id=%s "
+                "job_id=%s instance_id=%s — HOLD (%s)",
+                refusal.token,
+                refusal.lock_id,
+                refusal.job_id,
+                refusal.instance_id,
+                refusal.detail,
+            )
+        for hold in report.holds:
+            logger.info(
+                "JobLockSweepService: lock HELD token=%s lock_id=%s "
+                "job_id=%s instance_id=%s — %s",
+                hold.token,
+                hold.lock_id,
+                hold.job_id,
+                hold.instance_id,
+                hold.detail,
+            )
 
     async def _run(self) -> None:
         """Periodic tick loop — exits on ``stop()`` cancellation.

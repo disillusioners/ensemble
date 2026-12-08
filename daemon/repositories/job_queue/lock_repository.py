@@ -4,15 +4,30 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import List, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session as SQLModelSession, select
 
-from .models import JobLock, active_admission_states_sql
+from .models import (
+    JobLock,
+    LockReclaimOutcome,
+    LockReclaimTarget,
+    active_admission_states_sql,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class JobLockSlotNotReleased(RuntimeError):
+    """Raised when a reclaimed lock's slot could not be proven free.
+
+    The reclaim transaction rolls back on this exception: a reclaim
+    whose slot release cannot be proven inside the transaction does not
+    happen (fail-closed — see
+    :meth:`LockRepository.reclaim_locks`).
+    """
 
 
 # Subquery used by ``clear_stale_job_locks`` / ``clear_terminal_job_locks``
@@ -312,3 +327,114 @@ class LockRepository:
         idempotent.
         """
         return self.clear_stale_job_locks()
+
+    # --------------------------------------------------------
+    # HOLDER-DERIVED RECLAIM (seam: job-lock-reaper-act)
+    # --------------------------------------------------------
+
+    def reclaim_locks(
+        self, targets: Sequence["LockReclaimTarget"]
+    ) -> "LockReclaimOutcome":
+        """Delete the given lock rows in ONE transaction (idempotent).
+
+        The holder-derived reclaim (seam ``job-lock-reaper-act``). The
+        criterion itself lives in
+        ``daemon/services/job_lock_reclaim.py``; this method owns the
+        TRANSACTION and the slot-visibility proof.
+
+        Transaction shape (the house idiom — ``with self.engine.begin()
+        as conn:``, one statement per row, ``rowcount`` as the result):
+
+        * ONE transaction for the WHOLE batch — either every targeted
+          row is deleted or none is.
+        * Each DELETE is scoped to ``(lock_id, job_id)``: ``lock_id`` is
+          minted per acquisition (``try_acquire_slot``), so a row that
+          was released and RE-acquired carries a NEW ``lock_id`` and can
+          never be hit by a stale enumeration.
+        * After each delete the slot is PROVEN free INSIDE the same
+          transaction: ``SELECT COUNT(*) FROM job_locks WHERE
+          project_id = ... AND queue_id = ... AND lock_slot = ...`` must
+          be 0. The ``uq_job_locks_slot`` UNIQUE constraint is what the
+          queue's admission check (``try_acquire_slot``) relies on, so
+          "no row for this slot" IS "the admission check's INSERT can
+          no longer conflict".
+
+          WHY A READ AND NOT A PROBE INSERT: the probe INSERT would be
+          the strongest proof, but the PROD-shape PostgreSQL constraint
+          trigger ``trg_job_locks_active_guard`` (deferred to COMMIT)
+          REQUIRES every ``job_locks`` row to have an ``active``
+          JobItem for its ``instance_id`` — a probe row for a LEG-1
+          (terminal-job) candidate has no active job, so the probe
+          would abort the whole transaction at COMMIT on PostgreSQL
+          while passing on SQLite. The read is dialect-neutral and
+          proves the same property (the UNIQUE index carries no entry
+          for the slot any more).
+
+        * A slot that is NOT free after the delete RAISES
+          :class:`JobLockSlotNotReleased` — the transaction rolls back,
+          nothing is reclaimed, and the caller reports the failure.
+          Fail-closed: a reclaim whose slot release cannot be proven
+          does not happen.
+
+        Idempotency: a second pass over the same targets deletes
+        nothing (the rows are gone → ``rowcount == 0``) and reports
+        ``reclaimed == 0``.
+
+        Args:
+            targets: The lock rows to free.
+
+        Returns:
+            ``LockReclaimOutcome`` — the deleted ids and the number of
+            slots proven free inside the transaction.
+        """
+        if not targets:
+            return LockReclaimOutcome(
+                reclaimed=0, reclaimed_lock_ids=(), slots_verified=0
+            )
+
+        reclaimed_ids: list[str] = []
+        slots_verified = 0
+        with self.engine.begin() as conn:
+            for target in targets:
+                result = conn.execute(
+                    text(
+                        "DELETE FROM job_locks "
+                        "WHERE lock_id = :lock_id AND job_id = :job_id"
+                    ),
+                    {
+                        "lock_id": target.lock_id,
+                        "job_id": target.job_id,
+                    },
+                )
+                if not (result.rowcount or 0):
+                    # Already gone (idempotent second pass) — nothing to
+                    # do and nothing to prove.
+                    continue
+                reclaimed_ids.append(target.lock_id)
+                still_held = conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM job_locks "
+                        "WHERE project_id = :project_id "
+                        "AND queue_id = :queue_id "
+                        "AND lock_slot = :lock_slot"
+                    ),
+                    {
+                        "project_id": target.project_id,
+                        "queue_id": target.queue_id,
+                        "lock_slot": target.lock_slot,
+                    },
+                ).scalar()
+                if still_held:
+                    raise JobLockSlotNotReleased(
+                        f"lock {target.lock_id} was deleted but slot "
+                        f"({target.project_id}/{target.queue_id}/"
+                        f"{target.lock_slot}) is still held — the reclaim "
+                        "is rolled back (fail closed)"
+                    )
+                slots_verified += 1
+        return LockReclaimOutcome(
+            reclaimed=len(reclaimed_ids),
+            reclaimed_lock_ids=tuple(reclaimed_ids),
+            slots_verified=slots_verified,
+        )
+

@@ -23,6 +23,19 @@ startup; ``cleanup_terminal_job_locks`` is the periodic variant.
 Both delegate to ``LockRepository.clear_stale_job_locks`` which
 DELETEs rows whose job_id is no longer in a pending/processing
 state.
+
+Holder-derived reclaim (seam ``job-lock-reaper-act``)
+-----------------------------------------------------
+The criterion above is TERMINALITY-ONLY: it joins ``job_queue_items``
+only and never reads ``instances``, so a lock whose HOLDER is provably
+dead while its JobItem still reads ``active`` is invisible to it and
+the queue's slot stays occupied forever. The holder-derived lane
+(``daemon/services/job_lock_reclaim.py``) adds a HOLDER-DEATH verdict
+(terminal status, OR two-sample FROZEN: zero checkpoint writes + zero
+live descendants + no worker claim — never age) and is REPORT-ONLY
+until the managed key ``job_lock_reclaim_enabled`` is armed. It never
+frees a lock whose holder is ALIVE, and the PRE-EXISTING
+terminality-only freeing is untouched.
 """
 
 from __future__ import annotations
@@ -34,6 +47,11 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from daemon.repositories.job_queue.models import JobLockInfo
+from daemon.services.job_lock_reclaim import (
+    JobLockReclaimEvaluator,
+    ReclaimReport,
+    resolve_reclaim_enabled,
+)
 
 if TYPE_CHECKING:
     from daemon.repositories.job_queue.lock_repository import LockRepository
@@ -51,16 +69,61 @@ class JobLockManager:
         _lock_repo: Repository for database lock persistence (required).
     """
     
-    def __init__(self, lock_repo: "LockRepository") -> None:
+    def __init__(
+        self,
+        lock_repo: "LockRepository",
+        *,
+        reclaim_enabled: bool | None = None,
+    ) -> None:
         """Initialize the JobLockManager.
         
         Args:
             lock_repo: Required LockRepository for database persistence.
+            reclaim_enabled: The ARMING GATE for the holder-derived
+                reclaim lane (seam ``job-lock-reaper-act``). ``None``
+                (the default) resolves the house managed-key ladder at
+                BOOT (``job_lock_reclaim_enabled`` — DB tier >
+                env tier > registry default OFF). ``False`` pins the
+                lane to REPORT-ONLY (the shipped default); ``True``
+                would arm the reclaim.
         """
         if lock_repo is None:
             raise ValueError("lock_repo is required - database is single source of truth")
         self._lock_repo = lock_repo
         self._lock = asyncio.Lock()
+        if reclaim_enabled is None:
+            # BOOT-scoped resolution of the managed-key gate. A read
+            # failure fails CLOSED (the lane stays report-only).
+            reclaim_enabled = resolve_reclaim_enabled(lock_repo.engine)
+        self._reclaim_evaluator = JobLockReclaimEvaluator(
+            lock_repo.engine,
+            reclaim_enabled=bool(reclaim_enabled),
+        )
+
+    @property
+    def reclaim_evaluator(self) -> JobLockReclaimEvaluator:
+        """The holder-derived reclaim evaluator (read-only accessor)."""
+        return self._reclaim_evaluator
+
+    @property
+    def reclaim_enabled(self) -> bool:
+        """Whether the holder-derived reclaim is ARMED (read-only)."""
+        return self._reclaim_evaluator.reclaim_enabled
+
+    async def run_holder_derived_reclaim(self) -> ReclaimReport:
+        """Run the holder-derived reclaim lane once.
+
+        The lane ENUMERATES the lock population against the
+        holder-derived criterion (SEAT: ``daemon/services/
+        job_lock_reclaim.py``) and — only when the arming gate is ON —
+        reclaims the qualifying rows in ONE transaction.
+
+        REPORT-ONLY by default: the enumeration runs and NOTHING is
+        freed; the arming gate is the managed key
+        ``job_lock_reclaim_enabled`` (DB tier > env tier > default
+        OFF), resolved at BOOT.
+        """
+        return await asyncio.to_thread(self._reclaim_evaluator.run_once)
     
     async def acquire_queue_lock(
         self,

@@ -707,11 +707,18 @@ class TestManagedKeysConsistency:
         # below subsumes the count, but the count is retained as a
         # quick sanity check. Pin is now a full key-set pin (review
         # MINOR-4), not just a count.
-        assert len(MANAGED_KEYS) == 26
+        # RE-BASELINED 26 → 27 (seam ``job-lock-reaper-act``, 2026-12-08):
+        # ONE new DB/ENV-ONLY ManagedKeySpec —
+        # ``job_lock_reclaim_enabled`` (the holder-derived job-lock
+        # reclaim ARMING GATE; default OFF = report-only). The registry
+        # is the authoritative census; this pin tracks it (the same
+        # registry-tracker contract the earlier re-baselines document).
+        assert len(MANAGED_KEYS) == 27
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
             "decision_seam_snapshot_l3_selection_stage",
+            "job_lock_reclaim_enabled",
             "limits.chart_render_concurrency",
             "limits.chat_worker_pool_size",
             "limits.checkpoint_pool_max_size",
