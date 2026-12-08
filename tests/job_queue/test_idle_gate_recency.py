@@ -369,13 +369,16 @@ class TestP1LongLivedQuietSession:
         """
         self._seed_ari_shape(fb_engine)
         processor = _make_job_processor(fb_engine)
-        assert await processor._background_idle_check() == 0
+        verdict = await processor._background_admission_verdict()
+        assert verdict.hold is False, (
+            "the quiet-session shape must not hold the background gate"
+        )
         assert (
             JobRepository(fb_engine).count_non_background_witnesses() == 0
         ), (
-            "the quiet-session shape holds no TASK-side witness — the "
-            "threshold count must be 0 (the settled mirrors are job-only "
-            "witnesses and are deliberately not counted)"
+            "the quiet-session shape holds NO RECENT witness — the "
+            "settled mirrors are 4-day-old job rows, outside the recency "
+            "window (the threshold count is the RECENCY-WINDOWED union)"
         )
 
     async def test_p1_maintenance_service_reports_idle(self, fb_engine):
@@ -514,26 +517,30 @@ class TestP2RecentWorkloadHolds:
             created_at=_iso(1.0),
         )
         assert (
-            JobRepository(fb_engine).count_non_background_witnesses() == 1
-        ), "the running non-background task is the threshold's witness"
+            JobRepository(fb_engine).count_non_background_witnesses() == 2
+        ), (
+            "the fixture holds TWO DISTINCT work items — the ACTIVE job "
+            "row (job-live) and the RUNNING task (work-live) are "
+            "different work items, so the union counts 2 (a running unit "
+            "with its OWN job row would count ONCE)"
+        )
         processor = _make_job_processor(fb_engine)
-        assert await processor._background_idle_check() == 1
+        verdict = await processor._background_admission_verdict()
+        assert verdict.hold is True, (
+            "the running non-background task must hold the background gate"
+        )
 
-    async def test_p2_job_only_witness_does_not_hold_the_threshold_gate(
+    async def test_p2_job_only_witness_holds_the_threshold_gate(
         self, fb_engine
     ):
-        """A job-only witness (an ACTIVE job row with NO task) does NOT
-        hold the threshold gate.
+        """A job-only witness (an ACTIVE job row with NO task) DOES hold
+        the threshold gate.
 
-        NEW (bg-claim-gate-parity, commit 5). The population ruling:
-        the queue-admission gate and the CLAIM gate count the SAME
-        task-side witness set, so a job row can never hold the gate on
-        its own. The mitigation is the claim gate's re-check at claim
-        time.
-
-        This node is the JOB-ONLY counterpart of
-        ``test_p2_job_processor_background_gate_returns_one``: same
-        fixture MINUS the task row, opposite decision.
+        RE-PINNED (bg-claim-gate-parity, commit 6, R4). The population
+        is the RECENCY-WINDOWED JOB+TASK UNION, so a job-only witness
+        is the job side of the union — it COUNTS. (The pre-R4 ruling
+        was task-side only; R4 widened the population to the union so
+        that Gate A's recency cure survives at every gate.)
         """
         _insert_instance(
             engine=fb_engine,
@@ -550,10 +557,14 @@ class TestP2RecentWorkloadHolds:
             created_at=_iso(1.0),
         )
         assert (
-            JobRepository(fb_engine).count_non_background_witnesses() == 0
-        ), "a job-only witness is NOT in the task-side threshold count"
+            JobRepository(fb_engine).count_non_background_witnesses() == 1
+        ), "a job-only witness IS in the recency-windowed union"
         processor = _make_job_processor(fb_engine)
-        assert await processor._background_idle_check() == 0
+        verdict = await processor._background_admission_verdict()
+        assert verdict.hold is True, (
+            "a job-only witness holds the threshold gate (it is the job "
+            "side of the union)"
+        )
 
     async def test_p2_maintenance_service_reports_busy(self, fb_engine):
         _insert_instance(

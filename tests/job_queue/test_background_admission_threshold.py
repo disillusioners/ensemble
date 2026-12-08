@@ -44,6 +44,7 @@ from sqlalchemy import text
 
 from daemon.models.app_settings import AppSetting
 from daemon.repositories.job_queue._idle_predicate_sql import (
+    background_witness_union_count_sql,
     task_idle_witness_body,
     task_idle_witness_count_body,
 )
@@ -118,7 +119,12 @@ def _insert_task(
 ) -> int:
     """Insert a task row directly via raw SQL and return its primary key."""
     work_id = work_id or str(uuid.uuid4())
-    created_at = datetime.now(timezone.utc)
+    # The HOUSE's naive-UTC format (the ``task.created_at`` storage
+    # format) — the SQL recency window compares against a cutoff in
+    # exactly that format, so an aware datetime here (which the
+    # sqlite adapter renders with a "+00:00" suffix) would make the
+    # fixture NOT match production.
+    created_at = datetime.now(timezone.utc).replace(tzinfo=None)
     with engine.begin() as conn:
         result = conn.execute(
             text(
@@ -629,11 +635,40 @@ class TestReceipt:
         assert receipt["count"] == _actual_witness_count(engine)
 
     def test_receipt_fires_on_every_claim_call(self, engine, caplog):
+        """The receipt fires on every BACKGROUND claim call.
+
+        RE-PINNED (bg-claim-gate-parity, commit 6, F-RECEIPT-1): the
+        claim receipt is BACKGROUND-ONLY — an ORDINARY task must not
+        emit a background receipt. The node therefore seeds a
+        BACKGROUND candidate (so the claim is a background decision) and
+        asserts the receipt fires on EVERY call; a companion node pins
+        the BACKGROUND-ONLY rule (an ordinary claim emits none).
+        """
         repo = _repo_with_bound(engine, 0)
+        # TWO background candidates, so BOTH claim calls are background
+        # decisions (a claim that finds nothing has no background
+        # decision to report).
+        _seed_candidate(engine, is_background=True)
+        _seed_candidate(engine, is_background=True)
         with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
             repo.claim_pending_task("worker-1")
             repo.claim_pending_task("worker-2")
         assert len(_receipt_lines(caplog)) == 2
+
+    def test_an_ordinary_claim_emits_no_background_receipt(self, engine, caplog):
+        """F-RECEIPT-1: BACKGROUND-ONLY.
+
+        An ordinary task must not emit a background receipt — the
+        receipt is about the BACKGROUND lane's admission.
+        """
+        repo = _repo_with_bound(engine, 0)
+        _seed_candidate(engine, is_background=False)
+        with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is not None
+        assert _receipt_lines(caplog) == [], (
+            "an ordinary claim must not emit a BACKGROUND admission receipt"
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -784,28 +819,47 @@ class TestNoSilentClamping:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class TestPopulationIsTaskSide:
-    """THE POPULATION: live non-background TASKS — NOT all live work.
+class TestPopulationIsTheRecencyWindowedUnion:
+    """THE POPULATION: the RECENCY-WINDOWED JOB+TASK witness UNION.
 
-    The count is the task-side witness set: a task with
-    ``is_background = false`` that joins an ``instances`` row, whose
-    linked JobItem is not terminal, and whose status is running/paused —
-    or pending with a linked JobItem that is not still queued. A task
-    with no linked JobItem counts.
+    RE-PINNED (bg-claim-gate-parity, commit 6, R4). The population is
+    NO LONGER the task-side set alone. It is the union of:
 
-    JOB-ONLY witnesses (a queued/active non-background JOB row with no
-    task; a settled-done mirror with no live task) are DELIBERATELY not
-    counted — the two gates must count the SAME population, so a job
-    row can never hold the claim gate on its own.
+    * the JOB-side witnesses (the background busy-set: the background
+      lane excluded so it cannot block itself, the Fix-2B deadlock
+      carve-out preserved), anchored on ``job_queue_items.created_at``;
+    * the TASK-side witnesses (the shared task-side idle-witness
+      definition), anchored on ``task.created_at``;
+
+    DE-DUPLICATED BY WORK ITEM (a running unit is BOTH a job row and
+    a task row — the same ``work_id`` — and counts ONCE), and bounded
+    by the recency window.
+
+    WHY THE CHANGE: Gate A's recency window IS the 2026-11-24
+    starvation cure; an unbounded task-only count would silently
+    remove it and make Gate A STRICTER than today.
+
+    CONSEQUENCE: a JOB-ONLY witness (an active non-background JOB row
+    with no task; a settled ``done`` message mirror with no live task)
+    IS counted again — it is the job side of the union. The two
+    population nodes below are therefore INVERTED by this re-pin, and
+    the inversion is the point: they are what makes the union's job
+    side observable.
     """
 
-    def test_a_job_only_witness_is_not_counted(self, engine, caplog):
-        """An active JOB row with NO task does not hold the claim gate."""
+    def test_a_job_only_witness_IS_counted(self, engine, caplog):
+        """An active JOB row with NO task IS in the population (R4).
+
+        RE-PINNED: the assertion is INVERTED by the R4 population
+        change — the job side of the union counts a job-only witness.
+        The old ruling ("a job row can never hold the claim gate on
+        its own") was the both-gates-same-population rule; R4 keeps
+        the gates agreeing but widens the population they share.
+        """
         repo = _repo_with_bound(engine, 0)
         # A job-only witness: an ACTIVE non-background JobItem whose
         # work_id has NO task row. The instance row EXISTS and is
-        # non-terminal — so a job-side population WOULD see it (that is
-        # exactly what makes this test discriminating).
+        # non-terminal.
         _insert_instance(engine, "inst-job-only", project_id="proj-A")
         _insert_job_item(
             engine,
@@ -816,17 +870,21 @@ class TestPopulationIsTaskSide:
         candidate = _seed_candidate(engine, is_background=True)
         with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
             claimed = repo.claim_pending_task("worker-1")
-        assert claimed is not None, (
-            "a job-only witness must NOT hold the claim gate — the count is "
-            "the TASK-side witness set"
+        assert claimed is None, (
+            "a job-only witness IS in the recency-windowed union — it "
+            "holds the claim gate at B=0"
         )
-        assert claimed.id == candidate["task_id"]
         receipt = _parse_receipt(_receipt_lines(caplog)[0])
-        assert receipt["count"] == 0
-        assert receipt["decision"] == "admit"
+        assert receipt["count"] == 1
+        assert receipt["decision"] == "hold"
 
-    def test_a_settled_mirror_with_no_task_is_not_counted(self, engine, caplog):
-        """A settled (``done``) message mirror with no live task is not counted."""
+    def test_a_settled_mirror_with_no_task_IS_counted(self, engine, caplog):
+        """A settled (``done``) message mirror with no live task IS
+        counted (R4).
+
+        RE-PINNED: the assertion is INVERTED by the R4 population
+        change — the settled mirror is a job-side witness.
+        """
         repo = _repo_with_bound(engine, 0)
         _insert_instance(engine, "inst-mirror-only", project_id="proj-A")
         _insert_job_item(
@@ -839,9 +897,47 @@ class TestPopulationIsTaskSide:
         _seed_candidate(engine, is_background=True)
         with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
             claimed = repo.claim_pending_task("worker-1")
-        assert claimed is not None
+        assert claimed is None
         receipt = _parse_receipt(_receipt_lines(caplog)[0])
-        assert receipt["count"] == 0
+        assert receipt["count"] == 1
+
+    def test_a_running_task_with_its_active_jobitem_counts_ONCE(
+        self, engine, caplog
+    ):
+        """THE DE-DUPLICATION (R4).
+
+        A running unit is BOTH a job row and a task row (the same
+        ``work_id``). The union counts it ONCE — a naive SUM would
+        double-count every running unit (10 running tasks + their 10
+        active jobs = 20 ⇒ a bound of 8 would hold EVERYTHING, while
+        the bound was calibrated on 11 live TASKS).
+        """
+        repo = _repo_with_bound(engine, 0)
+        work_id = str(uuid.uuid4())
+        _insert_instance(engine, "inst-dedup", project_id="proj-A")
+        _insert_task(
+            engine,
+            work_id=work_id,
+            instance_id="inst-dedup",
+            status=TaskStatus.RUNNING.value,
+        )
+        # The SAME work item's job row — the second side of the union.
+        _insert_job_item(
+            engine,
+            job_id=work_id,
+            instance_id="inst-dedup",
+            project_id="proj-A",
+            admission_state=AdmissionState.ACTIVE.value,
+        )
+        _seed_candidate(engine, is_background=True)
+        with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is None
+        receipt = _parse_receipt(_receipt_lines(caplog)[0])
+        assert receipt["count"] == 1, (
+            "a running task WITH its active JobItem is ONE work item — it "
+            "must count ONCE, not twice"
+        )
 
     def test_a_task_witness_is_counted(self, engine, caplog):
         """Positive control: a TASK row IS in the population."""
@@ -855,27 +951,45 @@ class TestPopulationIsTaskSide:
         assert receipt["count"] == 1
         assert receipt["decision"] == "hold"
 
-    def test_the_count_body_carries_no_job_side_conjunct(self):
-        """Structural pin: the count body is TASK-side only."""
-        body = task_idle_witness_count_body(
-            task_alias="t3",
-            instance_alias="i3",
-            flag_column="is_background",
-            flag_bind=":is_background_false",
-            scope_sql="",
+    def test_the_count_body_is_the_structural_union(self):
+        """F-STRUCT-8 — a STRUCTURAL pin of the union, not a substring.
+
+        The former pin asserted that the body carried NO job-side
+        conjunct — a SUBSTRING check that a different table alias (or
+        a differently-written join) could defeat, and that the R4
+        population change inverted outright.
+
+        The pin is now structural: the rendered SQL is parsed and its
+        TWO union arms are located — the JOB arm (``FROM job_queue_items``)
+        and the TASK arm (``FROM task``) — and the de-duplicating
+        ``UNION`` (never ``UNION ALL``) is asserted between them.
+        """
+        import re as _re
+
+        sql = background_witness_union_count_sql(windowed=True)
+        job_arm = _re.search(
+            r"SELECT\s+j\.job_id\s+AS\s+wid\s+FROM\s+job_queue_items\b", sql
         )
-        assert "FROM task t3" in body
-        assert "job_queue_items j" not in body, (
-            "the threshold count must carry NO job-side conjunct — the two "
-            f"gates count the SAME task-side population: {body}"
+        task_arm = _re.search(
+            r"SELECT\s+t\.work_id\s+AS\s+wid\s+FROM\s+task\b", sql
         )
-        assert "JOIN job_queues" not in body, (
-            "the threshold count must not join the job-side queue relation"
+        assert job_arm, f"the union must carry the JOB-side arm: {sql}"
+        assert task_arm, f"the union must carry the TASK-side arm: {sql}"
+        assert job_arm.start() < task_arm.start(), (
+            "the JOB arm must precede the TASK arm"
         )
-        # The job-side EXCLUSION subqueries are part of the task-side
-        # definition (a terminal / still-queued linked JobItem excludes
-        # the task) — those ARE allowed.
-        assert "job_queue_items _qi" in body
+        between = sql[job_arm.end(): task_arm.start()]
+        assert "UNION" in between, (
+            f"the two arms must be joined by a UNION: {between}"
+        )
+        assert "UNION ALL" not in sql, (
+            "the union must DEDUPLICATE (UNION, never UNION ALL) — a "
+            "running unit is both a job row and a task row"
+        )
+        assert "LIMIT" not in sql.upper(), (
+            "the count must carry NO cap — a capped count under-reports "
+            "the population and is fail-OPEN"
+        )
 
 
 class TestUncorrelatedFleetWideCount:

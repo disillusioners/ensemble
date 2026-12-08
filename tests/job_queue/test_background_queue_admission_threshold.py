@@ -12,14 +12,26 @@ zero-idle probes that DISAGREED with each other:
   (``has_active_non_background_work``) — no recency at all.
 
 Both are now ONE decision: a COUNT comparison against the SAME managed
-bound ``B`` (``limits.background_admission_bound``) over the SAME
-task-side witness population (the shared
-``_idle_predicate_sql.task_idle_witness_count_body``) that the CLAIM
-gate already uses. The claim gate, Gate A and Gate B therefore share
-one population, one bound and one boundary — and the per-decision
-receipt names the deciding gate (``gate=claim`` / ``gate=queue_a`` /
-``gate=queue_b``) so the three-gate agreement is observable in
-production logs.
+bound ``B`` (``limits.background_admission_bound``) over ONE
+population — the RECENCY-WINDOWED JOB+TASK witness UNION, DE-DUPLICATED
+by work item (the shared
+``_idle_predicate_sql.background_witness_union_count_sql``). The claim
+gate, Gate A and Gate B therefore share one population, one bound and
+one boundary — and the per-decision receipt names the deciding gate
+(``gate=claim`` / ``gate=queue_a`` / ``gate=queue_b``) so the
+three-gate agreement is observable in production logs.
+
+WHY THE RECENCY WINDOW (R4). Gate A's recency window IS the 2026-11-24
+starvation cure (52 of 67 witnesses were two always-on ari sessions;
+the background queue had not drained since 2026-11-14). An unbounded
+task-only count at the default bound would silently REMOVE that cure
+and make Gate A STRICTER than today — a regression. So the count is the
+recency-windowed witness set at ALL THREE gates.
+
+WHY THE DE-DUPLICATION (R4). A running unit is BOTH a job row and a
+task row (the same ``work_id``): 10 running tasks + their 10 active
+jobs = 20 ⇒ a bound of 8 would hold EVERYTHING, while the bound was
+calibrated on 11 live TASKS. The union counts each work item ONCE.
 
 ``B = 0`` is the registry default and is EXACTLY the pre-threshold gate
 over the same population (``count <= 0`` ≡ ``NOT EXISTS``), so the
@@ -49,14 +61,13 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from daemon.models.app_settings import AppSetting
 from daemon.repositories.job_queue._idle_predicate_sql import (
     ENV_IDLE_ACTIVITY_WINDOW_MINUTES,
-    background_witness_count_binds,
-    background_witness_count_statement,
-    task_idle_witness_count_body,
+    background_witness_union_count_binds,
+    background_witness_union_count_sql,
 )
 from daemon.repositories.job_queue.models import AdmissionState
 from daemon.repositories.job_queue.queue_repository import JobQueueRepository
@@ -85,11 +96,16 @@ def _now_str(offset_seconds: int = 0) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.%f") + moment.strftime("%z")
 
 
-def _iso(minutes_ago: float = 0.0) -> str:
-    """An ISO-8601 timestamp ``minutes_ago`` minutes in the past."""
+def _iso(minutes_ago: float = 0.0) -> datetime:
+    """A naive-UTC timestamp ``minutes_ago`` minutes in the past.
+
+    The HOUSE's naive-UTC digits (the ``task.created_at`` storage
+    format) — the SQL recency window compares against a cutoff in
+    exactly this format.
+    """
     return (
         datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
-    ).isoformat()
+    ).replace(tzinfo=None)
 
 
 def _insert_instance(
@@ -138,7 +154,13 @@ def _insert_task(
 ) -> int:
     """Insert a task row directly via raw SQL and return its primary key."""
     work_id = work_id or str(uuid.uuid4())
-    created = created_at or datetime.now(timezone.utc).isoformat()
+    # The HOUSE's naive-UTC format (``now_utc_naive``'s digits —
+    # "YYYY-MM-DD HH:MM:SS.ffffff"), NOT an ISO+offset string: the
+    # task's ``created_at`` is a DATETIME column holding naive-UTC
+    # digits, and the SQL recency window compares against a cutoff in
+    # exactly that format. An ISO string here would be a fixture that
+    # does not match production.
+    created = created_at or datetime.now(timezone.utc).replace(tzinfo=None)
     with engine.begin() as conn:
         result = conn.execute(
             text(
@@ -349,6 +371,7 @@ def _seed_witness(
     admission_state: str | None = None,
     project_id: str = "proj-A",
     created_at: str | None = None,
+    with_job_row: bool = False,
 ) -> dict:
     """Seed ONE witness task (a live non-background task).
 
@@ -356,6 +379,11 @@ def _seed_witness(
     running-task guard never masks the gate under test. A PENDING
     witness gets a future ``next_retry_at`` so the claim cannot pick the
     WITNESS instead of the candidate under test.
+
+    ``with_job_row=True`` ALSO seeds the work item's job row — the
+    RUNNING-UNIT shape (a task row AND its job row, the same
+    ``work_id``). Under the de-duplicating union that is ONE work
+    item, not two.
     """
     instance_id = f"inst-witness-{uuid.uuid4().hex[:8]}"
     _insert_instance(engine, instance_id, project_id=project_id)
@@ -375,13 +403,15 @@ def _seed_witness(
         next_retry_at=next_retry_at,
         created_at=created_at,
     )
-    if admission_state is not None:
+    if admission_state is not None or with_job_row:
         _insert_job_item(
             engine,
             job_id=work_id,
             instance_id=instance_id,
             project_id=project_id,
-            admission_state=admission_state,
+            admission_state=(
+                admission_state or AdmissionState.ACTIVE.value
+            ),
         )
     return {
         "task_id": task_id,
@@ -446,6 +476,37 @@ def _fake_queue(project_id: str = "proj-A") -> MagicMock:
     return queue
 
 
+async def _gate_a_branch(
+    processor: JobProcessor,
+    project_id: str,
+    job_id: str,
+) -> bool:
+    """Drive Gate A's branch and emit its receipt (the production seam).
+
+    The production call site (:meth:`JobProcessor._process_next_job`)
+    evaluates the threshold, emits the HOLD receipt immediately and the
+    ADMIT receipt AFTER the job is admitted. This helper drives the
+    same two seams so the receipt is exercised without booting the
+    whole processor sweep.
+    """
+    verdict = await processor._background_admission_verdict()
+    if verdict.hold:
+        processor._emit_background_queue_receipt(
+            verdict,
+            decision="hold",
+            job_id=job_id,
+            project_id=project_id,
+        )
+        return True
+    processor._emit_background_queue_receipt(
+        verdict,
+        decision="admit",
+        job_id=job_id,
+        project_id=project_id,
+    )
+    return False
+
+
 def _fake_pending(job_id: str = "job-pending-1") -> list:
     """A pending-list stand-in for Gate A's branch (only ``job_id`` is read)."""
     head = MagicMock()
@@ -453,33 +514,23 @@ def _fake_pending(job_id: str = "job-pending-1") -> list:
     return [head]
 
 
-def _actual_witness_count(engine) -> int:
+def _rendered_witness_count(engine) -> int:
     """The REAL witness population, counted independently of the receipt.
 
     Rendered from the SAME shared definition the gates use — the point
     of the assertion is that the RECEIPT cites the population the GATE
     used, not a hardcoded number and not a different set.
     """
-    body = task_idle_witness_count_body(
-        task_alias="t3",
-        instance_alias="i3",
-        flag_column="is_background",
-        flag_bind=":is_background_false",
-        scope_sql="",
-    )
+    body = background_witness_union_count_sql(windowed=True)
+    binds = background_witness_union_count_binds(windowed=True)
     with engine.begin() as conn:
         return int(
             conn.execute(
-                text(body),
-                {
-                    "status_running": TaskStatus.RUNNING.value,
-                    "status_paused": TaskStatus.PAUSED.value,
-                    "status_pending": TaskStatus.PENDING.value,
-                    "qi_queued": AdmissionState.QUEUED.value,
-                    "qi_done": AdmissionState.DONE.value,
-                    "qi_dead": AdmissionState.DEAD.value,
-                    "is_background_false": False,
-                },
+                text(body).bindparams(
+                    bindparam("terminal_statuses", expanding=True),
+                    bindparam("excluded_queue_types", expanding=True),
+                ),
+                binds,
             ).scalar()
             or 0
         )
@@ -756,13 +807,21 @@ class TestThreeGateAgreement:
         queue_candidate = _seed_queue_candidate(engine)
         task_candidate = _seed_background_task_candidate(engine)
 
+        # THE INDEPENDENT ORACLE (hand-computed, NOT the shared
+        # renderer): each seeded witness is ONE work item — a RUNNING
+        # non-background task with NO linked JobItem, so it contributes
+        # exactly one id to the union (the job side contributes nothing:
+        # there are no job rows). The count is therefore exactly
+        # ``witnesses`` — and the background CANDIDATE contributes
+        # nothing (it is a background task, and its queue job row is a
+        # queued row on the background lane, which the population
+        # excludes).
+        expected_count = witnesses
+
         # ── Gate A ──────────────────────────────────────────────────────
         processor = _make_job_processor(engine)
         with _info_logs(caplog):
-            held_a = await processor._background_queue_admission(
-                _fake_queue(queue_candidate["project_id"]),
-                _fake_pending(queue_candidate["job_id"]),
-            )
+            held_a = await _gate_a_branch(processor, queue_candidate["project_id"], queue_candidate["job_id"])
         receipt_a = _receipt_for(caplog, "queue_a")
 
         # ── Gate B ──────────────────────────────────────────────────────
@@ -788,7 +847,11 @@ class TestThreeGateAgreement:
             f"(A={receipt_a['count']}, B={receipt_b['count']}, "
             f"claim={receipt_c['count']})"
         )
-        assert int(receipt_a["count"]) == witnesses == _actual_witness_count(engine)
+        assert int(receipt_a["count"]) == expected_count, (
+            "the receipt must cite the HAND-COMPUTED count "
+            f"({expected_count}) — not merely agree with itself"
+        )
+        assert int(receipt_a["count"]) == _rendered_witness_count(engine)
 
         # ── The BOUND must be identical ─────────────────────────────────
         assert (
@@ -815,17 +878,27 @@ class TestThreeGateAgreement:
     async def test_a_gate_that_counted_a_different_population_would_fail(
         self, engine, caplog
     ):
-        """The discrimination, stated as a fixture.
+        """THE DISCRIMINATION, under the R4 population.
 
-        A JOB-only witness (an ACTIVE JobItem with no task) is NOT in
-        the shared population. If Gate B still used a job-side probe
-        while Gate A used the task-side count, the two gates would
-        report DIFFERENT counts for this fixture — and the agreement
-        test above would go red.
+        A gate that counts TASK-ONLY would report 0 for this fixture,
+        while the correct (union) count is 1 — the two gates would
+        DISAGREE, and the agreement test would go red.
+
+        THE FIXTURE: one RUNNING non-background task WITH its active
+        JobItem (the same ``work_id``) — the running-unit shape. The
+        correct count is ONE (the union de-duplicates); a task-only
+        count would also be 1 — so this fixture alone does not
+        discriminate the task-only error. The JOB-ONLY witness is the
+        discriminating half: a job-only witness counts in the UNION
+        and NOT in a task-only count.
         """
         service = SettingsService(engine=engine)
         background_admission.configure(settings_service=service)
         service.set_override(BACKGROUND_BOUND_KEY, 0)
+        # A JOB-ONLY witness: an ACTIVE JobItem with NO task row. The
+        # union COUNTS it (the job side); a task-only population would
+        # NOT — so a task-only gate would report 0 where the union
+        # reports 1, and the two gates would disagree.
         _insert_instance(engine, "inst-job-only", project_id="proj-A")
         _insert_job_item(
             engine,
@@ -837,10 +910,7 @@ class TestThreeGateAgreement:
 
         processor = _make_job_processor(engine)
         with _info_logs(caplog):
-            await processor._background_queue_admission(
-                _fake_queue(queue_candidate["project_id"]),
-                _fake_pending(queue_candidate["job_id"]),
-            )
+            await _gate_a_branch(processor, queue_candidate["project_id"], queue_candidate["job_id"])
         receipt_a = _receipt_for(caplog, "queue_a")
 
         svc = _make_gate_b_service(engine)
@@ -853,10 +923,57 @@ class TestThreeGateAgreement:
             )
         receipt_b = _receipt_for(caplog, "queue_b")
 
-        assert receipt_a["count"] == receipt_b["count"] == "0", (
-            "a job-only witness is in NEITHER gate's count"
+        assert receipt_a["count"] == receipt_b["count"] == "1", (
+            "a job-only witness IS in the union — a gate that counted "
+            "task-only would report 0 here and the gates would disagree"
         )
-        assert result is not None, "both gates agree: the fleet is idle"
+        assert result is None, "both gates agree: the fleet is busy"
+
+    async def test_a_double_counting_gate_would_fail(self, engine, caplog):
+        """THE DE-DUPLICATION, across all three gates.
+
+        A running unit is BOTH a job row and a task row. A gate that
+        SUMMED the two sides instead of unioning them would report 2
+        for one work item — and (at a bound of 1) would hold a fleet
+        that has exactly one unit of work. The receipt must cite ONE.
+        """
+        service = SettingsService(engine=engine)
+        background_admission.configure(settings_service=service)
+        service.set_override(BACKGROUND_BOUND_KEY, 1)
+        # ONE running unit: a task row AND its job row (same work_id).
+        _seed_witness(engine, with_job_row=True)
+        queue_candidate = _seed_queue_candidate(engine)
+        task_candidate = _seed_background_task_candidate(engine)
+
+        processor = _make_job_processor(engine)
+        with _info_logs(caplog):
+            held_a = await _gate_a_branch(processor, queue_candidate["project_id"], queue_candidate["job_id"])
+        receipt_a = _receipt_for(caplog, "queue_a")
+
+        svc = _make_gate_b_service(engine)
+        pending = svc._repository.list_pending_by_queue(
+            queue_candidate["queue_id"]
+        )
+        with _info_logs(caplog):
+            gate_b_result = await svc._select_next_eligible_job(
+                pending, queue_candidate["project_id"]
+            )
+        receipt_b = _receipt_for(caplog, "queue_b")
+
+        claim_repo = TaskRepository(engine)
+        with _info_logs(caplog):
+            claimed = claim_repo.claim_pending_task("worker-1")
+        receipt_c = _receipt_for(caplog, "claim")
+
+        assert receipt_a["count"] == receipt_b["count"] == receipt_c["count"] == "1", (
+            "one running unit (a task row AND its job row) is ONE work "
+            "item — a double-counting gate would cite 2"
+        )
+        assert (not held_a) == (gate_b_result is not None) == (claimed is not None), (
+            "all three gates must agree at count == bound"
+        )
+        assert claimed is not None
+        assert claimed.id == task_candidate["task_id"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -877,12 +994,10 @@ class TestReceiptAtBothGates:
             _seed_witness(engine)
         processor = _make_job_processor(engine)
         with _info_logs(caplog):
-            held = await processor._background_queue_admission(
-                _fake_queue("proj-A"), _fake_pending("job-admit-1")
-            )
+            held = await _gate_a_branch(processor, "proj-A", "job-admit-1")
         assert held is False
         receipt = _receipt_for(caplog, "queue_a")
-        assert receipt["count"] == str(_actual_witness_count(engine)) == "3"
+        assert receipt["count"] == str(_rendered_witness_count(engine)) == "3"
         assert receipt["bound"] == 8
         assert receipt["pool"] == 12
         assert receipt["decision"] == "admit"
@@ -905,12 +1020,10 @@ class TestReceiptAtBothGates:
             _seed_witness(engine)
         processor = _make_job_processor(engine)
         with _info_logs(caplog):
-            held = await processor._background_queue_admission(
-                _fake_queue("proj-A"), _fake_pending("job-hold-1")
-            )
+            held = await _gate_a_branch(processor, "proj-A", "job-hold-1")
         assert held is True
         receipt = _receipt_for(caplog, "queue_a")
-        assert receipt["count"] == str(_actual_witness_count(engine)) == "3"
+        assert receipt["count"] == str(_rendered_witness_count(engine)) == "3"
         assert receipt["bound"] == 2
         assert receipt["decision"] == "hold"
         assert receipt["source"] == "db"
@@ -938,7 +1051,7 @@ class TestReceiptAtBothGates:
             )
         assert result is not None
         receipt = _receipt_for(caplog, "queue_b")
-        assert receipt["count"] == str(_actual_witness_count(engine)) == "3"
+        assert receipt["count"] == str(_rendered_witness_count(engine)) == "3"
         assert receipt["bound"] == 8
         assert receipt["pool"] == 12
         assert receipt["decision"] == "admit"
@@ -966,7 +1079,7 @@ class TestReceiptAtBothGates:
             )
         assert result is None
         receipt = _receipt_for(caplog, "queue_b")
-        assert receipt["count"] == str(_actual_witness_count(engine)) == "3"
+        assert receipt["count"] == str(_rendered_witness_count(engine)) == "3"
         assert receipt["bound"] == 2
         assert receipt["decision"] == "hold"
         assert receipt["job_id"] == candidate["job_id"]
@@ -982,22 +1095,16 @@ class TestReceiptAtBothGates:
             _seed_witness(engine)
         processor = _make_job_processor(engine)
         with _info_logs(caplog):
-            await processor._background_queue_admission(
-                _fake_queue("proj-A"), _fake_pending("job-x")
-            )
+            await _gate_a_branch(processor, "proj-A", "job-x")
         receipt = _receipt_for(caplog, "queue_a")
         assert receipt["count"] == "9"
-        assert int(receipt["count"]) == _actual_witness_count(engine)
+        assert int(receipt["count"]) == _rendered_witness_count(engine)
 
     async def test_the_receipt_fires_on_every_gate_call(self, engine, caplog):
         processor = _make_job_processor(engine)
         with _info_logs(caplog):
-            await processor._background_queue_admission(
-                _fake_queue("proj-A"), _fake_pending("job-1")
-            )
-            await processor._background_queue_admission(
-                _fake_queue("proj-A"), _fake_pending("job-2")
-            )
+            await _gate_a_branch(processor, "proj-A", "job-1")
+            await _gate_a_branch(processor, "proj-A", "job-2")
         assert len(_receipt_lines(caplog)) == 2
 
     async def test_the_claim_gate_receipt_carries_gate_claim(self, engine, caplog):
@@ -1055,9 +1162,7 @@ class TestDbOverrideFlipsTheQueueGate:
         processor = _make_job_processor(engine)
 
         with _info_logs(caplog):
-            held = await processor._background_queue_admission(
-                _fake_queue("proj-A"), _fake_pending("job-1")
-            )
+            held = await _gate_a_branch(processor, "proj-A", "job-1")
         assert held is True
         receipt = _receipt_for(caplog, "queue_a")
         assert receipt["bound"] == 0
@@ -1067,9 +1172,7 @@ class TestDbOverrideFlipsTheQueueGate:
         # The flip: a DB override — NO RESTART.
         bound_service.set_override(BACKGROUND_BOUND_KEY, 8)
         with _info_logs(caplog):
-            held = await processor._background_queue_admission(
-                _fake_queue("proj-A"), _fake_pending("job-1")
-            )
+            held = await _gate_a_branch(processor, "proj-A", "job-1")
         assert held is False
         receipt = _receipt_for(caplog, "queue_a")
         assert receipt["bound"] == 8
@@ -1079,9 +1182,7 @@ class TestDbOverrideFlipsTheQueueGate:
         # Clearing restores the default.
         bound_service.clear_override(BACKGROUND_BOUND_KEY)
         with _info_logs(caplog):
-            held = await processor._background_queue_admission(
-                _fake_queue("proj-A"), _fake_pending("job-1")
-            )
+            held = await _gate_a_branch(processor, "proj-A", "job-1")
         assert held is True
         receipt = _receipt_for(caplog, "queue_a")
         assert receipt["bound"] == 0
@@ -1216,7 +1317,7 @@ class TestPopulationIsUncorrelatedAndFleetWide:
     async def test_a_witness_in_another_project_counts(self, engine):
         """The count is FLEET-WIDE, not project-scoped."""
         _seed_witness(engine, project_id="proj-OTHER")
-        assert _actual_witness_count(engine) == 1
+        assert _rendered_witness_count(engine) == 1
         processor = _make_job_processor(engine)
         verdict = await processor._background_admission_verdict()
         assert verdict.hold is True, (
@@ -1239,11 +1340,12 @@ class TestPopulationIsUncorrelatedAndFleetWide:
     def test_the_queue_gates_render_the_same_body_as_the_claim_path(self):
         """N-D — a STRUCTURAL pin: a different alias must not defeat it.
 
-        The pin extracts the ``task_idle_witness_count_body(...)`` call
-        the CLAIM path makes (AST — its keyword arguments, not a
-        substring), renders the body from THOSE arguments, and compares
-        it with the body the QUEUE gates render. A change to either
-        side's aliases makes the two renderings differ ⇒ RED.
+        The pin extracts the ``background_witness_union_count_sql(...)``
+        call the CLAIM path makes (AST — its keyword arguments, not a
+        substring), renders the SQL from THOSE arguments, and compares
+        it with the SQL the QUEUE gates' population is built from. A
+        change to either side's arguments (including the window
+        variant) makes the two renderings differ ⇒ RED.
 
         (The old shape — a substring match on the module source — could
         not tell "the queue gate renders the shared body" from "the
@@ -1258,91 +1360,113 @@ class TestPopulationIsUncorrelatedAndFleetWide:
             for node in ast.walk(tree)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id == "task_idle_witness_count_body"
+            and node.func.id == "background_witness_union_count_sql"
         ]
         assert calls, (
-            "the claim path must render the SHARED count body "
-            "(task_idle_witness_count_body) — an inline copy would let "
-            "the two gates drift"
+            "the claim path must render the SHARED union SQL "
+            "(background_witness_union_count_sql) — an inline copy would "
+            "let the gates drift"
         )
-        kwargs = {
-            kw.arg: ast.literal_eval(kw.value) for kw in calls[0].keywords
-        }
-        rendered_by_claim = task_idle_witness_count_body(**kwargs)
-        rendered_by_queue = str(background_witness_count_statement())
-        assert rendered_by_claim == rendered_by_queue, (
-            "the queue gates must render the SAME body the claim path "
-            "renders (including its aliases) — a different alias must "
-            "not be able to hide behind this pin"
+        # The windowed argument must be the ONE shared variable (a
+        # literal or an inline expression would let the claim and the
+        # queue gates pick DIFFERENT window variants).
+        assert [kw.arg for kw in calls[0].keywords] == ["windowed"]
+        value = calls[0].keywords[0].value
+        assert isinstance(value, ast.Name), (
+            "the windowed argument must be a NAME (the shared variable)"
+        )
+        assert value.id == "background_count_windowed", (
+            "the claim path must use the ONE windowed variable"
+        )
+        # ... and that variable is computed from the SHARED resolver
+        # (the house's two-body split: the window is read per
+        # evaluation and the variant is chosen in PYTHON).
+        assert "resolve_idle_activity_window_minutes()" in src
+        assert "IDLE_ACTIVITY_WINDOW_LEGACY" in src
+        # And the union is the de-duplicating one.
+        rendered = background_witness_union_count_sql(windowed=True)
+        assert "UNION" in rendered
+        assert "UNION ALL" not in rendered
+
+    def test_both_repositories_share_the_one_count_implementation(self):
+        """Both repository count methods consume the ONE shared function.
+
+        STRUCTURAL: the two methods must DELEGATE to the same
+        module-level function (``count_recent_non_background_work_items``)
+        — a copy in either repository would be a new drift axis.
+        """
+        from daemon.repositories.job_queue.repository import (
+            count_recent_non_background_work_items,
         )
 
-    def test_both_repositories_render_the_shared_count_statement(self):
-        """Both repository count methods consume the ONE shared statement."""
-        rendered = str(background_witness_count_statement())
-        expected = task_idle_witness_count_body(
-            task_alias="t3",
-            instance_alias="i3",
-            flag_column="is_background",
-            flag_bind=":is_background_false",
-            scope_sql="",
-        )
-        assert rendered == expected
         for repo_class in (JobRepository, TaskRepository):
             source = inspect.getsource(
                 repo_class.count_non_background_witnesses
             )
-            assert "background_witness_count_statement" in source, (
+            assert "count_recent_non_background_work_items" in source, (
                 f"{repo_class.__name__}.count_non_background_witnesses "
-                "must consume the shared count statement"
+                "must delegate to the ONE shared counting function"
             )
+        # The shared function is the one both repositories call.
+        assert callable(count_recent_non_background_work_items)
+
+    def test_the_count_body_carries_no_recency_and_no_cap(self):
+        """No row cap in the admission count (the cap's fail-closed
+        overflow rule belongs to the Python enumeration surfaces)."""
+        sql = background_witness_union_count_sql(windowed=True)
+        assert "LIMIT" not in sql.upper(), (
+            "the count must carry NO cap — a capped count under-reports "
+            "the population and is fail-OPEN"
+        )
 
     def test_the_count_body_is_uncorrelated_with_any_candidate(self):
         """The count references ONLY its own aliases — never the outer
         candidate row. One fleet-wide evaluation per statement, not one
         per candidate."""
-        body = task_idle_witness_count_body(
-            task_alias="t3",
-            instance_alias="i3",
-            flag_column="is_background",
-            flag_bind=":is_background_false",
-            scope_sql="",
+        sql = background_witness_union_count_sql(windowed=True)
+        assert "task." not in sql, (
+            "the count must not reference the outer candidate"
         )
-        assert "task." not in body, (
-            "the count body must not reference the outer candidate"
-        )
-        assert "instance." not in body, (
-            "the count body must not reference the outer candidate"
+        assert "instance." not in sql, (
+            "the count must not reference the outer candidate"
         )
 
-    def test_the_count_body_carries_no_recency_and_no_cap(self):
-        """No recency predicate, no row cap in the admission count."""
-        body = task_idle_witness_count_body(
-            task_alias="t3",
-            instance_alias="i3",
-            flag_column="is_background",
-            flag_bind=":is_background_false",
-            scope_sql="",
-        )
-        assert "created_at" not in body, (
-            "the admission count must carry NO recency predicate"
-        )
-        assert "LIMIT" not in body.upper(), (
+    def test_the_count_body_carries_no_cap(self):
+        """No row cap in the admission count (the cap's fail-closed
+        overflow rule belongs to the Python enumeration surfaces)."""
+        sql = background_witness_union_count_sql(windowed=True)
+        assert "LIMIT" not in sql.upper(), (
             "the admission count must carry NO row cap (capping would "
             "be fail-OPEN)"
         )
 
     def test_the_count_binds_are_the_shared_vocabulary(self):
-        """The standalone count's binds come from the shared helper."""
-        binds = background_witness_count_binds()
+        """The union count's binds come from the ONE shared helper.
+
+        The task vocabulary is RENAMED (``w_`` prefix) so the union can
+        be rendered INTO the claim statement without colliding with the
+        statement's own binds — a distinct parameter namespace, hence a
+        distinct drift axis.
+        """
+        binds = background_witness_union_count_binds(windowed=True)
         assert set(binds) == {
-            "status_running",
-            "status_paused",
-            "status_pending",
-            "qi_queued",
-            "qi_done",
-            "qi_dead",
-            "is_background_false",
+            "terminal_statuses",
+            "excluded_queue_types",
+            "w_status_running",
+            "w_status_paused",
+            "w_status_pending",
+            "w_qi_queued",
+            "w_qi_done",
+            "w_qi_dead",
+            "w_is_background_false",
+            "job_window_start",
+            "task_window_start",
         }
+        # The unbounded variant omits the cutoffs entirely (the house's
+        # two-body split — never a NULL-typed bind).
+        unbounded = background_witness_union_count_binds(windowed=False)
+        assert "job_window_start" not in unbounded
+        assert "task_window_start" not in unbounded
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1350,69 +1474,113 @@ class TestPopulationIsUncorrelatedAndFleetWide:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class TestRecencyKnobNoLongerMovesTheDecision:
-    """``ENSEMBLE_IDLE_GATE_ACTIVITY_WINDOW_MINUTES`` no longer reaches
-    the BACKGROUND admission — but it still reaches the MAINTENANCE gate."""
+class TestTheRecencyWindowIsPartOfThePopulation:
+    """R4 — the recency window IS the population, at all three gates.
 
-    @pytest.mark.parametrize("window", ["0", "30"])
-    async def test_the_decision_is_identical_under_both_windows(
-        self, engine, caplog, monkeypatch, window
+    Gate A's recency window is the 2026-11-24 starvation cure. Under
+    R4 the SAME window bounds the threshold count at the CLAIM gate and
+    at BOTH queue gates — so the knob moves the count, in the SAME
+    direction, at every gate. These nodes pin that agreement (and the
+    per-gate B=0 semantics R6 asks to be disclosed).
+    """
+
+    async def test_an_old_witness_is_outside_a_30_minute_window(
+        self, engine, caplog, monkeypatch
     ):
-        monkeypatch.setenv(ENV_IDLE_ACTIVITY_WINDOW_MINUTES, window)
+        """Under the default window an OLD witness does NOT count."""
+        monkeypatch.setenv(ENV_IDLE_ACTIVITY_WINDOW_MINUTES, "30")
         service = SettingsService(engine=engine)
         background_admission.configure(settings_service=service)
         service.set_override(BACKGROUND_BOUND_KEY, 0)
-        # An OLD witness — invisible to a 30-minute recency probe,
-        # visible to the unbounded (window=0) one.
         _seed_witness(engine, created_at=_iso(minutes_ago=180))
-        assert _actual_witness_count(engine) == 1
 
         processor = _make_job_processor(engine)
         with _info_logs(caplog):
-            held = await processor._background_queue_admission(
-                _fake_queue("proj-A"), _fake_pending("job-1")
-            )
+            held = await _gate_a_branch(processor, "proj-A", "job-1")
         receipt = _receipt_for(caplog, "queue_a")
-        assert receipt["count"] == "1", (
-            "the recency window must NOT change the admission count"
+        assert receipt["count"] == "0", (
+            "an old witness is outside the window — it must NOT count"
         )
-        assert held is True, (
-            "count 1 > bound 0 ⇒ HOLD — under EVERY recency window. A "
-            "recency-filtered count would report 0 under a 30-minute "
-            "window (⇒ admit) and 1 under window=0 (⇒ hold): the "
-            "decisions would differ, which is exactly the regression "
-            "this node pins."
+        assert held is False, (
+            "count 0 <= bound 0 ⇒ ADMIT — Gate A at B=0 is EXACTLY "
+            "today's Gate A (the recency population, zero recent "
+            "witnesses ⇒ admit)"
         )
 
-    @pytest.mark.parametrize("window", ["0", "30"])
-    async def test_gate_b_decision_is_identical_under_both_windows(
-        self, engine, caplog, monkeypatch, window
+    async def test_the_legacy_window_counts_an_old_witness(
+        self, engine, caplog, monkeypatch
     ):
+        """Under the legacy (unbounded) window it DOES count."""
+        monkeypatch.setenv(ENV_IDLE_ACTIVITY_WINDOW_MINUTES, "0")
+        service = SettingsService(engine=engine)
+        background_admission.configure(settings_service=service)
+        service.set_override(BACKGROUND_BOUND_KEY, 0)
+        _seed_witness(engine, created_at=_iso(minutes_ago=180))
+
+        processor = _make_job_processor(engine)
+        with _info_logs(caplog):
+            held = await _gate_a_branch(processor, "proj-A", "job-1")
+        receipt = _receipt_for(caplog, "queue_a")
+        assert receipt["count"] == "1"
+        assert held is True, "count 1 > bound 0 ⇒ HOLD"
+
+    @pytest.mark.parametrize(
+        ("window", "expected"),
+        [("30", "0"), ("0", "1")],
+    )
+    async def test_all_three_gates_agree_under_both_windows(
+        self, engine, caplog, monkeypatch, window, expected
+    ):
+        """THE THREE GATES AGREE under BOTH window settings.
+
+        The knob moves the count — and it moves it IDENTICALLY at the
+        claim gate, Gate A and Gate B. (This is the R4 contract: one
+        population, three gates.)
+        """
         monkeypatch.setenv(ENV_IDLE_ACTIVITY_WINDOW_MINUTES, window)
         service = SettingsService(engine=engine)
         background_admission.configure(settings_service=service)
         service.set_override(BACKGROUND_BOUND_KEY, 0)
         _seed_witness(engine, created_at=_iso(minutes_ago=180))
-        candidate = _seed_queue_candidate(engine)
-        svc = _make_gate_b_service(engine)
-        pending = svc._repository.list_pending_by_queue(candidate["queue_id"])
+        queue_candidate = _seed_queue_candidate(engine)
+        task_candidate = _seed_background_task_candidate(engine)
+
+        processor = _make_job_processor(engine)
         with _info_logs(caplog):
-            result = await svc._select_next_eligible_job(
-                pending, candidate["project_id"]
+            held_a = await _gate_a_branch(processor, queue_candidate["project_id"], queue_candidate["job_id"])
+        receipt_a = _receipt_for(caplog, "queue_a")
+
+        svc = _make_gate_b_service(engine)
+        pending = svc._repository.list_pending_by_queue(
+            queue_candidate["queue_id"]
+        )
+        with _info_logs(caplog):
+            gate_b_result = await svc._select_next_eligible_job(
+                pending, queue_candidate["project_id"]
             )
-        receipt = _receipt_for(caplog, "queue_b")
-        assert receipt["count"] == "1"
-        assert result is None, (
-            "the recency window must not change Gate B's decision either — "
-            "count 1 > bound 0 ⇒ HOLD under EVERY window"
+        receipt_b = _receipt_for(caplog, "queue_b")
+
+        claim_repo = TaskRepository(engine)
+        with _info_logs(caplog):
+            claimed = claim_repo.claim_pending_task("worker-1")
+        receipt_c = _receipt_for(caplog, "claim")
+
+        assert (
+            receipt_a["count"]
+            == receipt_b["count"]
+            == receipt_c["count"]
+            == expected
+        ), "the recency window must move the count IDENTICALLY at all three gates"
+        assert (not held_a) == (gate_b_result is not None) == (claimed is not None), (
+            "the three gates must agree on the DECISION under both windows"
         )
 
     def test_the_maintenance_recency_probe_is_unchanged(self, engine, monkeypatch):
         """``has_recent_active_work`` STILL honours the knob.
 
-        The recency window was not removed from the house — it was
-        removed from the BACKGROUND ADMISSION count. The maintenance
-        idle gate keeps it.
+        The recency window was not removed from the house — it is now
+        PART of the threshold population as well as the maintenance
+        gate's own probe.
         """
         repo = JobRepository(engine)
         _seed_witness(engine, created_at=_iso(minutes_ago=180))
@@ -1438,26 +1606,51 @@ class TestClaimDecisionComesFromTheStatement:
 
     def test_the_claim_path_has_no_python_side_count_comparison(self):
         """The bound is compared INSIDE the claim statement, never in
-        Python.
+        Python to GATE the admission.
 
-        A Python-side ``count <= bound`` would be a COUNT-THEN-CLAIM
-        TOCTOU: the count could change between the read and the claim.
-        The AST walk proves there is no such comparison in the claim
-        path.
+        A Python-side ``count <= bound`` that decided the claim would
+        be a COUNT-THEN-CLAIM TOCTOU: the count could change between
+        the read and the claim. The AST walk proves the count is used
+        ONLY to decide whether to PRINT a receipt — never to decide
+        whether to admit.
         """
         src = textwrap.dedent(
             inspect.getsource(TaskRepository.claim_pending_task)
         )
         tree = ast.parse(src)
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Compare):
-                continue
+        # The count variable's ONLY consumers must be the receipt call.
+        receipt_calls = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "_emit_background_admission_receipt"
+        ]
+        assert receipt_calls, (
+            "the claim path must emit the receipt through the ONE "
+            "helper (so the count's only consumer is provable)"
+        )
+        # The claim's OUTCOME (its RETURN expressions) must not depend
+        # on the count: the admission decision is made by the claim
+        # STATEMENT (the count subquery and the bound comparison live
+        # inside its WHERE clause), so the claimed row IS the decision.
+        # (The count IS read in Python — for the receipt, and to decide
+        # whether a HOLD receipt is warranted at all; neither use can
+        # change WHETHER a task was claimed.)
+        returns = [
+            node for node in ast.walk(tree) if isinstance(node, ast.Return)
+        ]
+        assert returns, "the claim path must return the claimed task"
+        for node in returns:
             segment = ast.get_source_segment(src, node) or ""
+            assert "background_admission_count" not in segment, (
+                "the claim's OUTCOME must not depend on the threshold "
+                "count — a Python-side comparison against the bound that "
+                "gated the admission would be a COUNT-THEN-CLAIM TOCTOU "
+                "(the comparison belongs INSIDE the claim statement)"
+            )
             assert "background_bound" not in segment, (
-                "the CLAIM decision must not be a Python-side comparison "
-                "against the bound — the comparison belongs INSIDE the "
-                "claim statement (count-then-claim is the TOCTOU "
-                "regression)"
+                "the claim's OUTCOME must not depend on the bound either"
             )
 
     def test_the_claim_statement_carries_the_bound_and_the_count(self):
@@ -1486,14 +1679,15 @@ class TestClaimDecisionComesFromTheStatement:
         claim_src = textwrap.dedent(
             inspect.getsource(TaskRepository.claim_pending_task)
         )
-        receipt_src = textwrap.dedent(
-            inspect.getsource(TaskRepository._emit_background_admission_receipt)
+        read_src = textwrap.dedent(
+            inspect.getsource(
+                TaskRepository._read_background_admission_count
+            )
         )
-        assert "def _emit_background_admission_receipt" in receipt_src
         assert (
-            "_emit_background_admission_receipt" in claim_src
-        ), "the claim path must call the receipt helper (not inline the read)"
-        assert "REPORT-ONLY" in receipt_src, (
+            "_read_background_admission_count" in claim_src
+        ), "the claim path must call the count-read helper (not inline the read)"
+        assert "REPORT-ONLY" in read_src, (
             "the report-only nature of the receipt's count read must be "
             "marked in the code, so it can never be mistaken for a "
             "decision input"

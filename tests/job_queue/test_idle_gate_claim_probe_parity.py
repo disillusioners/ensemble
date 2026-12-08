@@ -881,9 +881,18 @@ class TestSharedDefinitionStructure:
         assert 'task_alias="t2"' in src
         assert 'flag_column="is_deferred"' in src
         assert 'flag_bind=":is_deferred_false"' in src
-        assert 'task_alias="t3"' in src
-        assert 'flag_column="is_background"' in src
-        assert 'flag_bind=":is_background_false"' in src
+        # RE-PINNED (bg-claim-gate-parity, commit 6, R4): the
+        # BACKGROUND gate no longer renders the task-side count body
+        # directly — it renders the SHARED RECENCY-WINDOWED JOB+TASK
+        # UNION (``background_witness_union_count_sql``), which is
+        # itself derived from the shared witness bodies. The property
+        # this pin exists to protect is UNCHANGED: the claim path
+        # renders its gates through the SHARED definitions and carries
+        # no literal copy of a witness predicate.
+        assert "background_witness_union_count_sql(" in src, (
+            "claim_pending_task no longer renders its BACKGROUND gate "
+            "through the SHARED union renderer"
+        )
 
         # No SECOND literal copy of the predicate in the claim source.
         for forbidden in (

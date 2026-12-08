@@ -2,7 +2,7 @@
 
 RULING (front door, binding): background admission becomes
 THRESHOLD-based. A background candidate is admitted when the FLEET-WIDE
-count of live non-background tasks — the SAME shared witness set the
+count of RECENT non-background WORK ITEMS — the SAME shared witness set the
 atomic claim path folds into its BACKGROUND gate
 (``daemon/repositories/job_queue/_idle_predicate_sql
 .task_idle_witness_body``) — is AT OR BELOW a tunable bound ``B``.
@@ -448,25 +448,30 @@ def resolve_background_bound() -> BackgroundBound:
 # class this lane removes).
 
 
-def read_witness_count(repo: Any) -> int:
+def read_witness_count(repo: Any) -> int | None:
     """Read the fleet-wide threshold population from a repository.
 
     The repository must expose ``count_non_background_witnesses()``
-    (``JobRepository`` and ``TaskRepository`` both do — the SAME
-    shared body, so the count is interchangeable between them).
+    (``JobRepository`` and ``TaskRepository`` both do — the SAME shared
+    implementation, so the count is interchangeable between them).
 
-    RAISES when the repository does not expose the method, or when the
-    read fails. The caller MUST map an exception to HOLD — never to
-    ``0``, which would mean "the fleet is idle" and would silently
-    OPEN the gate. (The repository itself already fails-closed by
-    raising rather than returning a count.)
+    Returns ``None`` when the count CANNOT BE DETERMINED (the
+    enumeration overflowed its cap, an anchor was unreadable, or the
+    read failed). ``None`` is NOT a count — it means "unknown", and the
+    caller MUST map it to HOLD. A returned ``0`` would mean "the fleet
+    is idle" and would silently OPEN the gate.
+
+    RAISES only when the repository does not expose the method at all
+    (a unit-test double / partial init) — the caller maps that to HOLD
+    too.
     """
     method = getattr(repo, "count_non_background_witnesses", None)
     if not callable(method):
         raise AttributeError(
             "repository does not expose count_non_background_witnesses()"
         )
-    return int(method())
+    raw = method()
+    return None if raw is None else int(raw)
 
 
 def looks_like_mock(obj: Any) -> bool:
@@ -510,9 +515,9 @@ class BackgroundVerdict:
     """The outcome of ONE BACKGROUND admission evaluation.
 
     Attributes:
-        count: the fleet-wide count of live non-background TASKS (the
-            shared witness population) — the value the gate COMPARED
-            against the bound.
+        count: the fleet-wide count of RECENT non-background WORK ITEMS
+            (the recency-windowed JOB+TASK union, de-duplicated by work
+            item) — the value the gate COMPARED against the bound.
         bound: the admission bound in force for this evaluation.
         hold: True when the gate holds the candidate (the count is
             above the bound).
@@ -582,7 +587,7 @@ def emit_admission_receipt(
 
         ... source=%s gate=%s job_id=%s project_id=%s
 
-    * ``count`` — the fleet-wide count of live non-background TASKS
+    * ``count`` — the fleet-wide count of RECENT non-background WORK ITEMS
       (the shared witness population). THIS IS THE VALUE THE GATE
       COMPARED against the bound (at the queue gates the count is read
       once, at evaluation time, and that same value is compared and

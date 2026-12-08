@@ -53,6 +53,9 @@ from daemon.registry import get_registry
 
 logger = logging.getLogger(__name__)
 
+#: The log tag for this module's BACKGROUND admission gate (Gate B).
+_GATE_LOG_TAG = "_select_next_eligible_job"
+
 
 # Maximum length of the ``task_message`` snapshot stored on
 # ``skill_usage_records.task_message`` — the CAPTURED-skill
@@ -4096,6 +4099,45 @@ class JobQueueService:
                 if isinstance(e, asyncio.CancelledError):
                     raise
     
+    def _background_gate_holds_for(self, job: JobItem | None) -> bool:
+        """F-BYPASS-4 — the BACKGROUND threshold on the UNGATED paths.
+
+        ``_get_next_job(queue_id=…)`` and ``trigger_next_job_sync`` pick
+        ``pending[0]`` WITHOUT consulting the admission gates — so a
+        BACKGROUND-queue job could be admitted with the threshold
+        bypassed. A threshold that can be bypassed is not a threshold,
+        so this helper applies the SAME threshold to a candidate that
+        sits on a BACKGROUND queue.
+
+        NOT a defer-lane guard: the DEFER gate's bypass on these paths
+        is a separate defect and is reported, not fixed here (the
+        defer-lane verdict is another lane's).
+
+        Returns:
+            True when the candidate must NOT be admitted.
+        """
+        if job is None:
+            return False
+        queue = (
+            self._queue_repo.get(job.queue_id) if job.queue_id else None
+        )
+        if queue is None or queue.queue_type != "background":
+            return False
+        verdict = self._background_admission_verdict_sync()
+        if not verdict.hold:
+            return False
+        background_admission.emit_admission_receipt(
+            logger,
+            count=verdict.count,
+            bound=verdict.bound,
+            decision="hold",
+            gate="queue_b",
+            job_id=getattr(job, "job_id", None),
+            project_id=getattr(job, "project_id", None),
+            level=logging.WARNING,
+        )
+        return True
+
     async def _get_next_job(
         self,
         project_id: str | None = None,
@@ -4116,6 +4158,11 @@ class JobQueueService:
             pending = await asyncio.to_thread(
                 self._repository.list_pending_by_queue, queue_id
             )
+            # F-BYPASS-4: the queue_id branch returned ``pending[0]``
+            # with NO gate — a BACKGROUND-queue job could be admitted
+            # with the threshold bypassed.
+            if self._background_gate_holds_for(pending[0] if pending else None):
+                return None
             return pending[0] if pending else None
         elif project_id:
             pending = await asyncio.to_thread(
@@ -4136,7 +4183,7 @@ class JobQueueService:
 
         Defer jobs are only returned when no non-defer work (active or pending) exists.
         Background jobs are only returned when the fleet-wide count of
-        live non-background TASKS is at or below the managed admission
+        RECENT non-background WORK ITEMS is at or below the managed admission
         bound B (system-wide scope; the defer-leak fix of 2026-07-23
         still holds — defer work IS non-background work and counts).
 
@@ -4339,14 +4386,16 @@ class JobQueueService:
         #
         # THE GATE IS A COUNT COMPARISON AGAINST THE MANAGED BOUND
         # ``B``, NOT A BOOLEAN "IS THE FLEET IDLE?" TEST. The count is
-        # the fleet-wide number of live non-background **TASKS** — the
-        # SAME shared witness definition the CLAIM gate compares against
-        # and the SAME managed key (``limits.background_admission_bound``)
-        # — so this gate and the CLAIM gate cannot disagree about what
-        # is counted or where the boundary is.
+        # the fleet-wide number of RECENT non-background **WORK ITEMS**
+        # — the recency-windowed JOB+TASK union, de-duplicated by work
+        # item (R4) — the SAME population the CLAIM gate compares
+        # against and the SAME managed key
+        # (``limits.background_admission_bound``) — so this gate and the
+        # CLAIM gate cannot disagree about what is counted or where the
+        # boundary is.
         #
         # THE PRE-EXISTING TWO-GATE DRIFT IS GONE. Before this change
-        # Gate A (``JobProcessor._background_idle_check``) consulted the
+        # Gate A (the BACKGROUND threshold gate) consulted the
         # RECENCY-bounded probe while this gate consulted the UNBOUNDED
         # job-side + task-side predicates — a disagreement baked into
         # the code. Both gates now call the same shared count helper
@@ -4383,6 +4432,10 @@ class JobQueueService:
         #   * BACKGROUND: eligible iff ``non_background_active`` is
         #     False. Background is held back by EITHER non-deferred
         #     work OR other background work anywhere in the system.
+        # ONE receipt per selection (F-HYG-6) — the flag is set by the
+        # background branch below.
+        background_receipt_emitted = False
+
         for job in pending:
             queue_type = queue_type_map.get(job.queue_id, "fifo")
             if queue_type == "defer":
@@ -4417,29 +4470,32 @@ class JobQueueService:
                 # starvation signal); the ADMIT branch at INFO. The
                 # receipt carries the IDENTITY of the candidate that
                 # was decided (M1).
-                if non_background_active:
+                #
+                # ONE RECEIPT PER CALL (F-HYG-6): the gate evaluates
+                # the threshold ONCE per selection, so it reports ONCE
+                # — not once per candidate. The identity is the FIRST
+                # background candidate (the queue's head).
+                if not background_receipt_emitted:
+                    background_receipt_emitted = True
                     background_admission.emit_admission_receipt(
                         logger,
                         count=background_verdict.count,
                         bound=background_verdict.bound,
-                        decision="hold",
+                        decision=(
+                            "hold" if non_background_active else "admit"
+                        ),
                         gate="queue_b",
                         job_id=getattr(job, "job_id", None),
                         project_id=getattr(job, "project_id", None),
-                        level=logging.WARNING,
+                        level=(
+                            logging.WARNING
+                            if non_background_active
+                            else logging.INFO
+                        ),
                     )
+                if non_background_active:
                     # Skip this background job and continue checking
                     continue
-                background_admission.emit_admission_receipt(
-                    logger,
-                    count=background_verdict.count,
-                    bound=background_verdict.bound,
-                    decision="admit",
-                    gate="queue_b",
-                    job_id=getattr(job, "job_id", None),
-                    project_id=getattr(job, "project_id", None),
-                    level=logging.INFO,
-                )
                 return job
             # FIFO / PARALLEL / unknown: always safe to return
             return job
@@ -4450,10 +4506,27 @@ class JobQueueService:
     ) -> background_admission.BackgroundVerdict:
         """Gate B's BACKGROUND threshold evaluation (the probe).
 
-        Reads the fleet-wide count of live non-background TASKS (the
-        shared witness population), resolves the managed bound, and
-        returns the verdict. NO receipt is emitted here — the receipt
-        belongs to the BRANCH (after the decision, M1).
+        The evaluation itself is SYNC (it is a repository read); the
+        async wrapper only moves it off the event loop. The SYNC twin
+        (:meth:`_background_admission_verdict_sync`) is what the
+        UNGATED admission paths use — so there is exactly ONE
+        implementation of the threshold.
+        """
+        return await asyncio.to_thread(self._background_admission_verdict_sync)
+
+    def _background_admission_verdict_sync(
+        self,
+    ) -> background_admission.BackgroundVerdict:
+        """The BACKGROUND threshold evaluation, synchronously.
+
+        ONE implementation, shared by the async gate and the sync
+        admission paths (F-BYPASS-4) — a second implementation would be
+        a second population.
+
+        Reads the fleet-wide count of live non-background WORK ITEMS (the
+        recency-windowed JOB+TASK union), resolves the managed bound,
+        and returns the verdict. NO receipt is emitted here — the
+        receipt belongs to the BRANCH (after the decision, M1).
 
         FAIL-CLOSED: any error (a DB failure, a repository without the
         count method) yields a HOLD verdict with ``unavailable=True``
@@ -4502,15 +4575,29 @@ class JobQueueService:
         bound = background_admission.resolve_background_bound()
         for repo in self._background_witness_repositories():
             try:
-                count = await asyncio.to_thread(
-                    background_admission.read_witness_count, repo
-                )
+                count = background_admission.read_witness_count(repo)
             except Exception as e:
                 logger.warning(
                     "_select_next_eligible_job: background witness count "
                     "raised %r — failing CLOSED (the background candidate "
                     "is held)",
                     e,
+                )
+                return background_admission.BackgroundVerdict(
+                    count=None,
+                    bound=bound,
+                    hold=True,
+                    decision="hold",
+                    unavailable=True,
+                )
+            if count is None:
+                # The count could NOT be determined (the enumeration
+                # overflowed its cap, or an anchor was unreadable).
+                # Fail CLOSED — an unknown count is NOT zero.
+                logger.warning(
+                    "%s: the witness count is UNDETERMINABLE — failing "
+                    "CLOSED (holding the background candidate)",
+                    _GATE_LOG_TAG,
                 )
                 return background_admission.BackgroundVerdict(
                     count=None,
@@ -5655,7 +5742,14 @@ class JobQueueService:
         next_job = pending[0] if pending else None
         if next_job is None:
             return None
-        
+
+        # F-BYPASS-4: this path picked ``pending[0]`` with NO gate —
+        # a BACKGROUND-queue job could be admitted with the threshold
+        # bypassed (and this path starts the job WITHOUT the per-queue
+        # lock — the hazard is reported, not fixed here).
+        if self._background_gate_holds_for(next_job):
+            return None
+
         # PAUSE CHECK: Skip if project is paused (sync call - no wrapper needed)
         if self._project_repo is not None:
             project = self._project_repo.get(project_id)
