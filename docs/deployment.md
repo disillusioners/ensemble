@@ -1004,7 +1004,7 @@ Expect **~15 s** from bootstrap to ready on current binaries (rehearsal-a measur
 | Status | `systemctl status ensemble-main` (unit is root-owned 0600 — carries POSTGRES_* env) |
 | Logs | `journalctl -u ensemble-main` (stdout/stderr → journal) |
 | Deploy / rollback | §6.3 |
-| Reclaim census (D2, privileged oneshot) | `systemctl start ensemble-proc-census.service` — started ONLY by the reclaim lane (polkit rule §14); never enabled, never a daemon; status `systemctl status ensemble-proc-census` / receipts under `/var/lib/ensemble-proc-census/` (§14) |
+| Reclaim census (D2, privileged oneshot) | `systemctl start ensemble-proc-census.service` — started ONLY by the reclaim lane (polkit rule §14); never enabled, never a daemon; status `systemctl status ensemble-proc-census` / receipts under `/run/ensemble-proc-census/` (tmpfs — zero scratch on the disk volume, §14) |
 
 ---
 
@@ -1165,11 +1165,25 @@ retire decision stays with the retire gate (`docs/runbooks/disk-stage-tree-retir
 
 **Naming (matches the portability seam map, job `df2866c2`):** unit
 `ensemble-proc-census.service`; script `ensemble-proc-census.py`; pin
-`ensemble-proc-census.sha256`; config `ensemble-proc-census.env`; trigger rule
-`40-ensemble-proc-census.rules`; receipt store `/var/lib/ensemble-proc-census/`. The
+`ensemble-proc-census.sha256`; **pin verifier** `ensemble-proc-census-verify.py`
+(python3 + hashlib); config `ensemble-proc-census.env`; trigger rule
+`40-ensemble-proc-census.rules`; receipt store `/run/ensemble-proc-census/` (**tmpfs**
+— the census writes NOTHING to the disk volume). The
 script's extension is `.py` because the instrument is Python 3 stdlib (the repo's
 instrument convention — `scripts/maintenance/*.py`; the sibling `scripts/protection/*.sh`
 artifacts are bash), not because the seam map requires `.sh`.
+
+**THE PIN IS VERIFIED BY python3 + hashlib, NOT BY A HASH CLI (REV-1).** The house's
+hash dialect is inverted (the upgrade ceremony uses macOS `shasum`, 15 code sites use
+GNU `sha256sum`, macOS has no `sha256sum`, a minimal Ubuntu may have no `shasum`), so
+the verification path is a root-owned, python3 `hashlib` verifier
+(`ensemble-proc-census-verify.py`) run by the unit's `ExecStartPre=`. External hash CLIs
+are a **human cross-check / fallback only** — they may CONFIRM the verdict, never BE it.
+The verifier **fails closed**: a missing/unreadable/empty/malformed pin, an unreadable
+instrument or a pin naming another artefact all exit 78 with `CANNOT VERIFY THE PIN`;
+a mismatch exits 78 with `PIN DRIFT`; only a match exits 0. **"Cannot verify the pin"
+is NOT "the pin matched."** The digest covers the whole file **including the platform
+seam**.
 
 ### 14.1b The PLATFORM BOUNDARY — the unit is an IMPLEMENTATION of an interface, not the interface
 
@@ -1185,7 +1199,7 @@ env-selected file is exactly the drift the pin exists to refuse.
 | `census_source_linux()` | `…/ensemble-proc-census.py:263` | PRESENT |
 | `census_source_macos()` | `…/ensemble-proc-census.py:268` | PRESENT as a **refusing stub** |
 | the Linux implementation `LinuxProcCensusSource` | `…/ensemble-proc-census.py:745` | **IMPLEMENTED** — `/proc` cwd/exe/fd under `CAP_SYS_PTRACE` + `CAP_DAC_READ_SEARCH`; `source_fidelity = "blocking"` |
-| the macOS seam `MacosCensusSource` | `…/ensemble-proc-census.py:778` | **DOCUMENTED, NOT IMPLEMENTED** — on darwin it reports `census_source=macos-unimplemented`, `source_fidelity=unimplemented`, `complete=false` and exits non-zero (never a silent empty holder list) |
+| the macOS seam `MacosCensusSource` | `…/ensemble-proc-census.py:778` | **DOCUMENTED, NOT IMPLEMENTED** — on darwin it reports `census_source=macos-unimplemented`, `source_fidelity="advisory"`, `source_available=false`, `source_error="…"`, `complete=false` and exits non-zero (never a silent empty holder list) |
 | the unit `ensemble-proc-census.service` | `scripts/protection/ensemble-proc-census.service` | **one IMPLEMENTATION of that interface** (the Linux one), not the interface itself |
 
 **Why the split exists (portability seam map, class-D finding, job `df2866c2`):** the
@@ -1207,24 +1221,57 @@ ADVISORY-ONLY-AND-ESCALATE — it may NEVER be the blocking axis for retire-by-r
 advisory-fidelity census means **"occupancy NOT proven"** ⇒ **refuse to retire** and
 surface it to the operator (the same fail-closed path as helper-absent / incomplete).
 The receipt carries `census_source` and `source_fidelity`; the reclaim lane asserts
-**both** `complete(rows=N)` **and** `source_fidelity == "blocking"` **before** reading
-any verdict. The macOS implementation itself (privilege model — no `CAP_SYS_PTRACE`, so
-root or an entitlement; a `launchd`-shaped LaunchDaemon instead of a systemd unit; the
-`lsof -d cwd` fidelity gap vs `/proc` fd enumeration) is **owned by the portability
-lane**, not by this package.
+**three** things before it reads any verdict: **the completeness assertion
+`complete(rows=N)`**, **`source_fidelity == "blocking"`**, **and that the census is NOT
+STALE** (a stale census is an unproven one — the TTL check is a NAMED check in the
+ordered assertions). The macOS implementation itself (privilege model — no
+`CAP_SYS_PTRACE`, so root or an entitlement; a `launchd`-shaped LaunchDaemon instead of
+a systemd unit; the `lsof -d cwd` fidelity gap vs `/proc` fd enumeration) is **owned by
+the portability lane**, not by this package.
+
+**`source_fidelity` IS A CLOSED VOCABULARY (REV-5): EXACTLY `blocking` | `advisory`.**
+There is no third value, in particular no "unimplemented" — an unavailable source
+reports `advisory` **plus** `source_available=false` **plus** `source_error="…"`, so
+unavailability stays visible without inventing a fidelity. The value space is closed
+in code (`FIDELITY_VALUES`): a small, closed space is what makes the lane's
+`source_fidelity == "blocking"` assertion a real fence instead of a string comparison
+against a value that might mean something else.
+
+**THREAT MODEL — THE SUDO POSTURE IS DISCLOSED, NOT ASSUMED (REV-10).** On **this**
+host the daemon user `nea` holds `(ALL) NOPASSWD: ALL` (verified twice read-only on
+2026-12-08). The premise *"a compromised daemon user cannot become root"* is therefore
+**FALSE here**: the polkit narrowing, the capability bounding set and the pin check are
+**defense-in-depth against a NON-sudo-compromised daemon** — **not** against a
+sudo-capable one, which bypasses the trigger, the pin check and the bounding set
+entirely. What this package actually guarantees is the narrower thing it really does:
+a census run **through the unit** is observe-only, capped at two capabilities, pinned
+and sandboxed — whatever ran before it did. **Narrowing `nea`'s sudo is a separate,
+operator-level decision, outside this package.**
 
 ### 14.2 Why the capability is needed (measured)
 
 Under the daemon's uid (`nea`) the gate's occupancy census is **blind**:
 
-- the Close Gate reads **240 / 270** `/proc/<pid>/cwd` links as **unreadable**
+- the Close Gate read **240 / 270** `/proc/<pid>/cwd` links as **unreadable**
   (POK `stage-gate-03-occupancy-proc-leg`: "S4 occupancy cannot be proven. Do not
   weaken S4 unilaterally; a privileged scan or a documented uid-mismatch ruling is
   required" — this unit IS that privileged scan);
 - an independent census read **264** `/proc` dirs with only **29** cwd resolvable and
-  **~205** environ denied;
-- the blind population is mostly **root-owned** processes — system services and the
-  house's own privileged tooling — exactly the processes that could be holding a path.
+  **~205** environ denied — i.e. the same **~89 % blind**;
+- a LATER unprivileged smoke (2026-12-08 06:58Z–07:31Z) measured only **55–63**
+  unreadable cwd links, and a read-only run of the revised instrument on this host
+  measured **54 unreadable cwd links of 264 rows**. **These figures are NOT
+  reconciled** — they count DIFFERENT things (a cwd LINK read vs a whole `/proc`
+  dir's cwd resolution) over different process mixes; the open item is recorded in
+  the design doc §11.5.
+
+**THEREFORE THE BLIND POPULATION IS A LIVE VARIABLE, NOT A CONSTANT — and this
+section, the unit Description and the instrument do NOT ship a fixed figure as a
+fact.** The helper resolves whatever is unreadable at run time, refuses if anything
+remains unreadable, and the receipt NAMES the per-run counts
+(`proc_census.unreadable_cwd/exe/cmdline/fd`, `proc_census.vanished_count`). The blind
+population is mostly **root-owned** processes — system services and the house's own
+privileged tooling — exactly the processes that could be holding a path.
 
 Blind ⇒ the gate REFUSES every non-keep tree (correctly) ⇒ "retire by rule" never
 fires: the six-tree closable pool is **8,282,187,578 B apparent**; the stage-tree class
@@ -1239,28 +1286,64 @@ source ⇒ **refuse to retire**, never "no holder found". The receipt states thi
 (`verdict_disclaimer`), and the reclaim lane asserts the completeness line **before** it
 reads a single holder.
 
+**AND THE RECEIPT SAYS WHICH CHECK FAILED (REV-6).** `refuse_reasons` is a list of
+OBJECTS — `[{"check": "<named check>", "detail": "<observed>"}]` — drawn from a CLOSED
+vocabulary the reclaim lane refuses with: `helper-absent` · `unit-missing` ·
+`trigger-denied` · `pin-unverifiable` · `sha-drift` · `capability-missing` ·
+`boundary-degraded` · `census-incomplete` · `candidates-incomplete` ·
+`source-unavailable` · `occupancy-unproven` · `proc-unreadable` · `proc-vanished` ·
+`scan-aborted` · `census-stale` · `receipt-write-failed` · `unexpected-error`. A
+receipt that said "refused" without the failing check's NAME would be a receipt the
+next operator has to re-derive. Beside it, `occupancy_status` (`proven` | `unproven`)
+and `holders_known` (`true` | `false`) keep **UNKNOWN ≠ NONE** visible at every level:
+an empty holder list from an incomplete, advisory or stale census is UNKNOWN wearing
+the shape of a clean reading.
+
 ### 14.2b Can it be exercised as soon as it lands, and what would it free?
 
-**Yes — immediately, and it frees NOTHING by itself.** The unit is on-demand, oneshot and
-observe-only: the first run is ~4 s, writes one receipt and touches no tree. The reclaim
-it UNBLOCKS is the retire gate's.
+**(i) IT FREES NOTHING BY ITSELF.** The unit is on-demand, oneshot and observe-only: the
+first run is ~4 s, writes one receipt and touches no tree. **IT IS SAFE TO RUN ON THE
+LIVE HOST AS SOON AS IT LANDS — precisely because it writes ZERO bytes to the disk
+volume** (REV-3): the receipt store is a `RuntimeDirectory` on tmpfs
+(`/run/ensemble-proc-census`, root:ensemble-admins 0750; `/run` verified tmpfs
+read-only: 1,253,355,520 B total, 1,252,052,992 B Avail), the instrument creates no
+temp file, no staging, no scratch and no `__pycache__`, and the journal keeps the same
+receipt on stdout. The reclaim it UNBLOCKS is the retire gate's.
 
 **The disk's own clock.** The volume (`8:1`, `/dev/sda1`, 246,918,062,080 B ≈ 230 GiB)
 was at **6.1 GB free (~5.7 GiB) at 05:23Z** — the CAUTION band — and falling roughly
 **3–5 GiB per hour** while the lanes work (each lane worktree ≈ 0.4 GiB, >100 of them).
 Read at **07:31Z**: **20,761,640,960 B free (19.34 GiB)**, true used/size **91.59 %**
-(`df` prints `Use%=92%` — it rounds UP; the receipt carries the TRUE ratio).
+(`df` prints `Use%=92%` — it rounds UP; the receipt carries the TRUE ratio). Read again
+at the revision pass (2026-12-08 ~17:0x ICT): **39,597,318,144 B `f_bavail` (Avail)**,
+**39,614,095,360 B `f_bfree` (Free)**, true used/size **83.96 %** — the volume churns by
+tens of GiB within hours, which is exactly why the census must not write to it. The
+**16 MiB** gap between Free and Avail is the **root reserve**: the reclaim lane runs
+UNPRIVILEGED and may spend only **`f_bavail` (Avail)** — which is why the receipt
+reports Avail (and the exclusive block count), not just Free.
 
-**What is reclaimable, and how to read the number.** Two classes are in scope of the
-sanctioned reclaim: the **stage-tree class** (~40 GiB across 28 trees) and the **reclaim
-lane's own worktree pool** (>100 × ~0.4 GiB ≈ **40+ GiB**) — the latter is itself a
-reclaim target of exactly this class, and the occupancy census is what currently blocks
-it. **Both figures are APPARENT = UPPER BOUNDS inflated by shared inodes** (house
-precedent: 826 MB of the pnpm `node_modules` was shared with the store, so a **1.60 GB**
-apparent figure freed only **759 MB**). **The only number that counts is the
-VOLUME-level free delta** — the receipt's `df.delta[].free_before_bytes` /
-`free_after_bytes` / `free_delta_bytes` and the true used/size ratio; never a per-path
-`du` sum (shared inodes double-count and a per-path sum over-credits).
+**(ii) WHAT IT UNBLOCKS — and every one of these figures is APPARENT = an UPPER BOUND
+inflated by shared inodes** (house precedent: 826 MB of the pnpm `node_modules` was
+shared with the store, so a **1.60 GB** apparent figure freed only **759 MB ≈ 47 %**):
+
+| Class | Apparent size |
+|---|---|
+| six-tree closable pool | **8,282,187,578 B** — APPARENT, UPPER BOUND |
+| stage-tree class (28 trees) | **~40 GiB** — APPARENT, UPPER BOUND |
+| reclaim lane's own worktree pool (>100 × 419 MiB) | **>40.9 GiB** (the "≈42 GiB" figure assumes ~105 trees) — APPARENT, UPPER BOUND |
+
+**(iii) THE AUTHORITATIVE NUMBER IS THE VOLUME-LEVEL `df` DELTA** — the receipt's
+`df.delta[].free_before_bytes` / `free_after_bytes` / `free_delta_bytes` (plus
+`avail_before_bytes` / `avail_after_bytes`, the exclusive-block count
+`f_blocks − f_bfree`, and the true used/size ratio) — **never a per-path `du` sum**
+(shared inodes double-count and a per-path sum over-credits). The census window is
+seconds long, so its own delta is ~0 by design: it is a census, not a reclaim.
+
+**(iv) THE RETIRE IT UNBLOCKS IS THE OPERATOR'S CALL.** This package supplies evidence,
+never the decision: the reclaim lane refuses on incomplete/advisory/stale evidence, and
+what happens next — re-run under a blocking source, verify holders out of band, or
+retire anyway on the operator's authority — is an operator decision, recorded as a
+board item (design doc §7b), not an automatic consequence of a green census.
 
 ### 14.3 How it is invoked
 
@@ -1292,10 +1375,11 @@ sudo rm -f /etc/polkit-1/rules.d/40-ensemble-proc-census.rules      # the ONLY g
 sudo systemctl stop ensemble-proc-census.service 2>/dev/null || true   # a oneshot is normally already inactive
 sudo rm -f /etc/systemd/system/ensemble-proc-census.service \
            /usr/local/lib/ensemble/ensemble-proc-census.py \
+           /usr/local/lib/ensemble/ensemble-proc-census-verify.py \
            /usr/local/lib/ensemble/ensemble-proc-census.sha256 \
            /etc/ensemble-proc-census.env
 sudo systemctl daemon-reload
-sudo rm -rf /var/lib/ensemble-proc-census                            # receipts only (root:ensemble-admins 0750) — evidence; keep if an audit needs it
+sudo rm -rf /run/ensemble-proc-census                                 # receipts only (tmpfs RuntimeDirectory) — already gone when the unit stopped
 ```
 
 After revocation the reclaim lane's census is blind again and the gate refuses every
@@ -1305,9 +1389,9 @@ non-keep tree — the pre-D2 fail-closed behaviour, exactly.
 
 | Evidence | Where | What it proves |
 |---|---|---|
-| The receipt | `/var/lib/ensemble-proc-census/receipt-<utc>-<invocation8>.json` + `latest.json` (root:ensemble-admins 0640; 30-day retention) | unit name; `census_source` + `source_fidelity` (the platform seam — `linux-proc`/`blocking` here); the capability set AS EXECUTED (`CapEff/CapBnd` decoded, `NoNewPrivs`, `Seccomp=filter`, cgroup unit); the script's own sha256; the census `generated_at` + sha256 of its content; the candidates sha256; `complete(rows=N)` asserted FIRST (+ the `verdict_disclaimer` line: an incomplete read yields NO holder verdict); PATH-RESOLVED holder claims (a path, never an inode); the scanner's own excluded pid tree; and the **VOLUME-level df accounting**: `free_before_bytes` / `free_after_bytes` / `free_delta_bytes` and the TRUE `used_ratio` (df's `Use%` rounds UP and is not reported) — never a per-path `du` sum (shared inodes double-count; an apparent-size figure is an UPPER BOUND, never a promise) |
-| The journal | `journalctl -t ensemble-proc-census` / `journalctl _SYSTEMD_UNIT=ensemble-proc-census.service` | the `sha256sum --check` line from `ExecStartPre` (pin verdict BEFORE the script ran), the same receipt on stdout, start/stop lines with `_SYSTEMD_INVOCATION_ID=` |
-| The sha pin | `/usr/local/lib/ensemble/ensemble-proc-census.sha256` (root:root 0644) + the value of record in `docs/runbooks/ensemble-proc-census-install.md` | which script bytes are authorized; every receipt names the sha it ran; drift refuses before execution |
+| The receipt | `/run/ensemble-proc-census/receipt-<utc>-<invocation8>.json` + `latest.json` (root:ensemble-admins 0640; **tmpfs** — it does not survive a reboot, and the journal's stdout copy is the durable one) | unit name; `census_source` + `source_fidelity` (the platform seam — `linux-proc`/`blocking` here; a **closed** vocabulary: `blocking` \| `advisory`); the capability set AS EXECUTED (`CapEff/CapBnd` decoded, `NoNewPrivs`, `Seccomp=filter`, cgroup unit); the script's own sha256 **and the pin verdict** (`pin.status` = match/drift/unverifiable); the census `generated_at` + sha256 of its content; the candidates sha256; `complete(rows=N)` asserted FIRST (+ the `verdict_disclaimer` line: an incomplete read yields NO holder verdict); **`refuse_reasons` as structured `{check, detail}` objects** from the closed check vocabulary; **`occupancy_status` + `holders_known`** (UNKNOWN ≠ NONE); PATH-RESOLVED holder claims (a path, never an inode); the scanner's own excluded pid tree; and the **VOLUME-level df accounting**: `free_before_bytes` / `free_after_bytes` / `free_delta_bytes`, `avail_before_bytes` / `avail_after_bytes`, the exclusive-block count, the root reserve, and the TRUE `used_ratio` (df's `Use%` rounds UP and is not reported) — never a per-path `du` sum (shared inodes double-count; an apparent-size figure is an UPPER BOUND, never a promise) |
+| The journal | `journalctl -t ensemble-proc-census` / `journalctl _SYSTEMD_UNIT=ensemble-proc-census.service` | the **verifier's** line from `ExecStartPre` (`ensemble-proc-census-verify: pin verified: sha256=…` — or `CANNOT VERIFY THE PIN` / `PIN DRIFT`, the pin verdict BEFORE the script ran), the same receipt on stdout, start/stop lines with `_SYSTEMD_INVOCATION_ID=` |
+| The sha pin | `/usr/local/lib/ensemble/ensemble-proc-census.sha256` (root:root 0644) + the value of record in `docs/runbooks/ensemble-proc-census-install.md` | which script bytes are authorized; every receipt names the sha it ran; drift refuses before execution. The **verifier** `/usr/local/lib/ensemble/ensemble-proc-census-verify.py` (root:root 0755) is the enforcement — python3 + hashlib, **not** a platform hash CLI |
 | The trigger grant | `/etc/polkit-1/rules.d/40-ensemble-proc-census.rules` (or the sudoers file + `/var/log/auth.log`) | who may start the unit and nothing else |
 
 ### 14.6 Stability-contract facts (as MEASURED read-only on 2026-12-08 — nothing was changed)
@@ -1341,7 +1425,7 @@ non-keep tree — the pre-D2 fail-closed behaviour, exactly.
 | `OOMPolicy` | **`stop`** | an OOM kill (bounded by `MemoryMax=256M`) fails the unit — no receipt ⇒ the lane refuses; never a partial pass |
 | `OOMScoreAdjust` | **`0`** | default |
 | Boot enablement | **none** — no `[Install]` section, so `systemctl is-enabled` reports **`static`** and `systemctl enable` refuses | it is **on-demand**: the only legitimate start is the reclaim lane's trigger, immediately before a decision pass (and again before each removal). A boot-started census would be evidence about a moment nobody is judging. |
-| Writable surface | ONE path: `StateDirectory=ensemble-proc-census` → `/var/lib/ensemble-proc-census` (root:ensemble-admins 0750) | receipts persist across reboots; `/run` or `/tmp` would die with the boot (house rule D10) |
+| Writable surface | ONE path: `RuntimeDirectory=ensemble-proc-census` → `/run/ensemble-proc-census` (root:ensemble-admins 0750, **tmpfs**) | **ZERO SCRATCH on the disk volume**: the volume runs 84–94 % used and volatile, so a census that cannot RUN because the volume is full is an operational dead-end, while a receipt that dies with the boot is a bounded, re-derivable loss (the journal holds the same receipt on stdout). `StateDirectory=` (/var/lib, disk) is deliberately NOT used |
 | Capabilities | `AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH` = `CapabilityBoundingSet=` (same two) | derived read-by-read in the unit header; root loses the other 39 |
 | Sandbox | `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`, `PrivateDevices=yes`, `PrivateNetwork=yes`, `ProtectKernel{Tunables,Modules,Logs}=yes`, `ProtectControlGroups=yes`, `ProtectClock=yes`, `ProtectHostname=yes`, `ProcSubset=pid`, `RestrictAddressFamilies=AF_UNIX`, `RestrictNamespaces=yes`, `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`, `SystemCallArchitectures=native`, `SystemCallFilter=@default @basic-io @file-system @signal madvise mremap ioctl`, `UMask=0077`, `TimeoutStartSec=120` | each justified in the unit header; `ProtectProc` and `PrivateUsers` are deliberately NOT set (they would blind the census / destroy the privilege) |
 

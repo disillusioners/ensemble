@@ -27,7 +27,8 @@ deployed host path. Edit here, redeploy to the host, and keep both in sync.
 | `ensemble-treecheck.timer` | `/etc/systemd/system/` | `sudo install -o root -g root -m 644 ensemble-treecheck.timer /etc/systemd/system/` | `sudo systemctl daemon-reload && sudo systemctl enable --now ensemble-treecheck.timer` |
 | `ensemble-layer1-unit-drop-in.candidate.conf` (INERT candidate) | `/home/nea/.ensemble-layer1-unit-drop-in.candidate.conf` (staging; NOT under `/etc` until the arm window) | `cp ensemble-layer1-unit-drop-in.candidate.conf /home/nea/.ensemble-layer1-unit-drop-in.candidate.conf` | **DO NOT install as a live drop-in** before the arm-window chown — see runbook |
 | `ensemble-proc-census.py` (**D2 — AUTHORED 2026-12-08, NOT YET INSTALLED**) | `/usr/local/lib/ensemble/ensemble-proc-census.py` (root:root **0755**; a root-owned dir NOT on any PATH — the unit is the ONLY invocation path) | `sudo install -o root -g root -m 0755 ensemble-proc-census.py /usr/local/lib/ensemble/` | none — oneshot, NEVER boot-enabled; started only by the reclaim lane via the polkit rule below |
-| `ensemble-proc-census.sha256` (D2 pin) | `/usr/local/lib/ensemble/ensemble-proc-census.sha256` (root:root **0644**) | `sudo install -o root -g root -m 0644 ensemble-proc-census.sha256 /usr/local/lib/ensemble/` | checked by the unit's `ExecStartPre=` (`sha256sum --check --strict`) BEFORE the script runs — a drifted script refuses to run |
+| `ensemble-proc-census.sha256` (D2 pin) | `/usr/local/lib/ensemble/ensemble-proc-census.sha256` (root:root **0644**) | `sudo install -o root -g root -m 0644 ensemble-proc-census.sha256 /usr/local/lib/ensemble/` | checked by the unit's `ExecStartPre=` — a **python3 + hashlib** verifier (NOT a platform hash CLI; an external hash CLI is a fallback/human cross-check only) BEFORE the script runs — a drifted script refuses to run, and an UNVERIFIABLE pin refuses too |
+| `ensemble-proc-census-verify.py` (D2 **pin verifier**) | `/usr/local/lib/ensemble/ensemble-proc-census-verify.py` (root:root **0755**) | `sudo install -o root -g root -m 0755 ensemble-proc-census-verify.py /usr/local/lib/ensemble/` | runs as the unit's `ExecStartPre=`; root-owned and deliberately NOT itself pinned (a verifier pinned by the pin it enforces could not enforce itself) |
 | `ensemble-proc-census.service` (D2 unit) | `/etc/systemd/system/ensemble-proc-census.service` (root:root **0644**) | `sudo install -o root -g root -m 0644 ensemble-proc-census.service /etc/systemd/system/ && sudo systemctl daemon-reload` | **NO enable** (no `[Install]` section → `is-enabled` = static); `systemctl start` is the trigger |
 | `ensemble-proc-census.env` (D2 config, non-secret) | `/etc/ensemble-proc-census.env` (root:root **0644**) | `sudo install -o root -g root -m 0644 ensemble-proc-census.env /etc/` | read via `EnvironmentFile=-` |
 | `40-ensemble-proc-census.rules` (D2 trigger — polkit) | `/etc/polkit-1/rules.d/40-ensemble-proc-census.rules` (root:root **0644**) | `sudo install -o root -g root -m 0644 40-ensemble-proc-census.rules /etc/polkit-1/rules.d/` | grants `ensemble-admins` EXACTLY `start` on the one unit; sorts before `50-ensemble-units.rules` |
@@ -92,8 +93,10 @@ sudo ausearch -k ensemble-install -i         # expect uid/pid/exe for the unlink
 **Naming (portability seam map, job `df2866c2`):** unit `ensemble-proc-census.service`;
 script `ensemble-proc-census.py` (Python 3 stdlib — the repo's instrument convention;
 the sibling `scripts/protection/*.sh` artifacts are bash); pin
-`ensemble-proc-census.sha256`; config `ensemble-proc-census.env`; trigger rule
-`40-ensemble-proc-census.rules`; receipt store `/var/lib/ensemble-proc-census/`.
+`ensemble-proc-census.sha256`; **pin verifier** `ensemble-proc-census-verify.py`
+(python3 + hashlib); config `ensemble-proc-census.env`; trigger rule
+`40-ensemble-proc-census.rules`; receipt store `/run/ensemble-proc-census/` (tmpfs —
+**zero scratch on the disk volume**).
 
 **PLATFORM BOUNDARY (Linux/systemd only; the macOS leg is a DOCUMENTED seam owned by
 the portability lane, NOT implemented here):** the source of the "held" signal sits
@@ -102,8 +105,13 @@ sha256 pin covers the whole script INCLUDING the seam
 (`scripts/protection/ensemble-proc-census.py:225`; dispatch `select_census_source()` at
 `:253`; Linux implementation `LinuxProcCensusSource` at `:745` — `source_fidelity =
 "blocking"`; macOS seam `MacosCensusSource` at `:778` — REFUSING: on darwin it reports
-`census_source=macos-unimplemented`, `source_fidelity=unimplemented`, `complete=false`
-and exits non-zero, never a silent empty holder list). The systemd unit is ONE
+`census_source=macos-unimplemented`, `source_fidelity="advisory"`,
+`source_available=false`, `source_error="…"`, `complete=false`
+and exits non-zero, never a silent empty holder list). `source_fidelity` is a CLOSED
+VOCABULARY — EXACTLY `blocking` | `advisory`, no third value: an unavailable source
+reports advisory + `source_available=false` + `source_error`, never an invented
+fidelity (a small, closed value space is what makes the lane's
+`source_fidelity == "blocking"` assertion a real fence). The systemd unit is ONE
 IMPLEMENTATION of that interface, not the interface itself. Why the split: the
 named-helper closure solves LINUX ONLY while macOS is a ruled SUPPORTED PRODUCTION
 NEST — a `/proc`-hard-coded census would make a macOS nest's retire lane permanently
@@ -120,10 +128,14 @@ host yet; devops installs from the handover runbook. The class is authorized
 2026-12-08); this grant is the missing leg.
 
 **Why (measured):** the stage-tree retire gate's occupancy census is blind
-under the daemon's uid — 240/270 cwd links unreadable at the Close Gate; an
-independent census read 264 `/proc` dirs with 29 cwd resolvable — and the blind
-population is mostly ROOT-owned processes, exactly the ones that could hold a
-path. Blind ⇒ the gate refuses every non-keep tree ⇒ the authorized class
+under the daemon's uid — the Close Gate read 240 of 270 cwd links unreadable and
+an independent census read 264 `/proc` dirs with 29 cwd resolvable (both ~89%
+blind), while a later unprivileged smoke measured only 55–63 unreadable cwd
+links: the figures count DIFFERENT things over different process mixes, so the
+blind population is a **LIVE VARIABLE, not a constant** — the receipt names the
+per-run unreadable/vanished counts and the helper refuses if anything remains
+unreadable. The blind population is mostly ROOT-owned processes, exactly the ones
+that could hold a path. Blind ⇒ the gate refuses every non-keep tree ⇒ the authorized class
 (~40 GiB / 28 trees; 8,282,187,578 B APPARENT in the six-tree closable pool —
 an UPPER BOUND inflated by shared inodes, never a promise) is never retired.
 POK `stage-gate-03` names the cure: a privileged scan. **"No holder found" from
@@ -135,8 +147,9 @@ clothes.**
 (`ensemble-proc-census.service`) with EXACTLY two ambient capabilities
 (`CAP_SYS_PTRACE` + `CAP_DAC_READ_SEARCH` — the read-by-read derivation is in
 the unit header), no boot enablement, no shell, no arguments, `ProtectSystem=strict`,
-and ONE writable path (its receipt store, `/var/lib/ensemble-proc-census`,
-root:ensemble-admins 0750). It performs the two census legs — (a) the `/proc`
+and ONE writable path (its receipt store, `/run/ensemble-proc-census` — **tmpfs**,
+root:ensemble-admins 0750; the census writes NOTHING to the disk volume, and the
+journal keeps the same receipt on stdout). It performs the two census legs — (a) the `/proc`
 cwd/exe/fd census the daemon cannot read, (b) the LIVE holder sampler across a
 short window (two samples; a post-hoc sampler cannot reconstruct an exited
 holder) — and emits ONE JSON receipt whose FIRST keys are the completeness
@@ -144,11 +157,26 @@ assertion `complete(rows=N)` and the boolean. Incomplete ⇒ `complete=false`
 and a non-zero exit; it never falls back to "no holder found". It never
 deletes or modifies anything; the retire decision stays with the retire gate.
 
+**The receipt says WHICH check failed.** `refuse_reasons` is a list of OBJECTS
+(`{"check": "<named check>", "detail": "<observed>"}`) drawn from a CLOSED
+vocabulary the reclaim lane refuses with — a receipt that said "refused" without
+the failing check's name would be a receipt the next operator has to re-derive.
+Beside it, `occupancy_status` (`proven` | `unproven`) and `holders_known`
+(`true` | `false`) keep **UNKNOWN ≠ NONE** visible at every level: an empty
+holder list from an incomplete, advisory or stale census is UNKNOWN wearing the
+shape of a clean reading.
+
 **What a compromised daemon user can and cannot do** is stated in the unit
 header and in the integration design. In one line: it can START the unit and
 read redacted receipts; it cannot pass arguments, alter the script (root-owned
-+ sha pin checked by coreutils before the script runs), alter the unit, write
-the receipt store, keep the unit running, or make it do anything but READ.
++ sha pin verified by python3/hashlib before the script runs), alter the unit,
+write the receipt store, keep the unit running, or make it do anything but READ.
+**AND THE POSTURE IS DISCLOSED, NOT ASSUMED:** on this host the daemon user
+holds `(ALL) NOPASSWD: ALL` (verified twice read-only), so the polkit narrowing,
+the capability bounding set and the pin check are defense-in-depth against a
+**NON-sudo-compromised** daemon — not against a sudo-capable one, which bypasses
+all three. Narrowing that sudo is a separate operator-level decision, outside
+this package.
 
 **Explicitly NOT in this directory's precedent:** the script is NOT placed in
 `/usr/local/sbin` (on the default PATH — a typo away from an operator shell);
