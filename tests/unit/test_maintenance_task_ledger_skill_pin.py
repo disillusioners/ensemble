@@ -51,7 +51,7 @@ SKILL_SET_PATH = REPO_ROOT / "agents" / "maintenancer" / "skill-set.yaml"
 
 #: The pinned skill version.  The frontmatter, the skill-set entry and
 #: this constant must all agree.
-PINNED_VERSION = "1.0.0"
+PINNED_VERSION = "1.1.0"
 
 #: The skill id as it appears in skill-set.yaml.
 PINNED_SKILL_NAME = "one-time-task-ledger"
@@ -178,6 +178,20 @@ class TestBodyTeachesTheWorkflow:
         lowered = skill_text.lower()
         assert "done == verified" in lowered
         assert "failed != done" in lowered
+
+    def test_the_body_names_the_house_interpreter(self, skill_text: str) -> None:
+        assert ".venv/bin/python" in skill_text
+
+    def test_the_body_names_the_checkout_cd(self, skill_text: str) -> None:
+        assert 'cd "$REPO_CHECKOUT"' in skill_text
+
+    def test_the_body_names_exactly_one_catalog_path(self, skill_text: str) -> None:
+        assert skill_text.count("agents/maintenancer/one-time-tasks.yaml") == 1
+        assert ".agents/maintenancer/one-time-tasks.yaml" not in skill_text
+        assert "/current/agents/maintenancer/one-time-tasks.yaml" not in skill_text
+
+    def test_the_body_has_no_bare_python3_invocation(self, skill_text: str) -> None:
+        assert "python3 scripts/maintenance/one_time_tasks.py" not in skill_text
 
 
 class TestBodyCarriesNoSecret:
