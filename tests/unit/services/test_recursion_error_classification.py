@@ -26,18 +26,21 @@ This file pins FOUR things:
 THE CATCH SITE (reachability receipt)
 --------------------------------------
 ``GraphRecursionError`` reaches ``_classify_error_type`` through the live
-dispatcher chain:
+dispatcher chain. Each hop is cited by SYMBOL, never by line number: a line
+number rots on the next edit to any of these files, a symbol does not.
 
-* ``daemon/services/instance_messaging.py:5975`` — ``graph.astream(...)``
-  raises it; the ``except Exception as e:`` at ``:6186`` logs and
-  **re-raises** (it does not swallow it).
-* ``daemon/services/message_processing_pipeline.py:517`` — Stage 2 runs the
-  work_fn OUTSIDE the pipeline's own ``try`` (which starts at ``:535``), so
-  the exception propagates out of ``pipeline.execute`` to the dispatcher.
-* ``daemon/services/task_processor.py:682`` — ``except Exception as e:``
-  calls ``handle_message_processing_error``.
-* ``daemon/services/message_processing_errors.py:289`` —
-  ``error_type = _classify_error_type(error)`` — THE CALLER.
+* ``daemon/services/instance_messaging.py`` — the ``async for event in
+  graph.astream(graph_input, config, ...)`` loop raises it; the enclosing
+  ``except Exception as e:`` logs and **re-raises** (it does not swallow it).
+* ``daemon/services/message_processing_pipeline.py`` — Stage 2 runs the
+  work_fn OUTSIDE the pipeline's own ``try`` (the ``try:`` that opens the
+  Stages 3-6 post-processing block), so the exception propagates out of
+  ``pipeline.execute`` to the dispatcher.
+* ``daemon/services/task_processor.py`` — the ``except Exception as e:`` arm
+  that calls ``handle_message_processing_error``.
+* ``daemon/services/message_processing_errors.py`` — the
+  ``error_type = _classify_error_type(error)`` call inside
+  ``handle_message_processing_error`` — THE CALLER.
 
 The typed branch is therefore LIVE, not dead code, and
 ``test_parent_receives_the_distinct_type_from_a_real_recursion_error``
