@@ -659,13 +659,47 @@ def _root_ignore_line_adopting(root: str) -> bool:
     return adopted
 
 
+def _committed_agents_entries(root: str) -> bool:
+    """True when the COMMITTED tree (HEAD) carries a ``.agents/`` entry.
+
+    NEW-C2: the anchor predicate must NOT be switchable by DELETING the
+    worktree anchor — ``git rm -r .agents/`` (or ``rm -rf .agents``)
+    removes the directory, and a worktree-only predicate would switch
+    the whole guard OFF for the very commit that empties the tree (the
+    commit then lands unchallenged, and the escalation commits
+    ``.ephemeral/x`` at HEAD).
+
+    The COMMITTED tree is the honest anchor: while HEAD still carries the
+    ``.agents/`` entries, the checkout is adopting — the deletion is
+    exactly what the guard must refuse.
+
+    Cost: ONE extra git subprocess, and only when the worktree anchor is
+    MISSING (the common adopting checkout pays nothing).  The house note
+    (A18) already accepts a two-subprocess non-adopting checkout; this
+    makes it three in that case.
+    """
+    res = _run_git(
+        ["git", "ls-tree", "-r", "--name-only", "HEAD", "--", ".agents"],
+        root,
+        _git_env(),
+    )
+    if not res.ok:
+        return False
+    return bool(res.stdout.strip())
+
+
 def _checkout_is_adopting(root: str | None) -> bool:
     """BL-1: has this checkout ADOPTED the ephemeral split?
 
     BOTH conditions must hold for the command's EFFECTIVE repository
     root ``R``:
 
-    (i)  ``R`` carries the ``.agents/`` anchor (the anchor's parent is R);
+    (i)  ``R`` carries the ``.agents/`` anchor — the anchor's parent is R.
+         NEW-C2: the anchor counts if the worktree DIRECTORY exists (a
+         fresh, uncommitted project) **OR** if the COMMITTED tree carries
+         a ``.agents/`` entry (the anchor was removed from the worktree —
+         the checkout is still adopting, so deleting the anchor cannot
+         switch the guard off);
     (ii) ``R``'s root ``.gitignore`` carries the ``/.ephemeral/`` line.
 
     Missing EITHER => NON-ADOPTING => the guard is FULLY INERT.
@@ -673,7 +707,9 @@ def _checkout_is_adopting(root: str | None) -> bool:
     if not root or not os.path.isdir(root):
         return False
     if not os.path.isdir(os.path.join(root, ".agents")):
-        return False  # condition (i): no root anchor
+        # condition (i): no worktree anchor — the COMMITTED tree decides.
+        if not _committed_agents_entries(root):
+            return False
     return _root_ignore_line_adopting(root)  # condition (ii)
 
 
