@@ -112,15 +112,6 @@ EXIT_GUARD_KILLED = "guard-killed"
 EXIT_TIMEOUT = "timeout"
 EXIT_UNATTRIBUTED = "unattributed"
 
-EXIT_CLASSES = (
-    EXIT_OK,
-    EXIT_ENFORCER_OOM,
-    EXIT_GUARD_KILLED,
-    EXIT_TIMEOUT,
-    EXIT_UNATTRIBUTED,
-)
-
-
 @dataclass(frozen=True)
 class Capability:
     """What a platform can (or cannot) do — the probe's answer."""
@@ -221,18 +212,6 @@ class ArmedExecution:
     enforcer: Any = None
 
 
-class MemoryEnforcerUnitNameMixin:
-    """The optional ``unit_name`` hook — the enforcer names its own unit.
-
-    The core must not import a platform implementation just to DERIVE a
-    unit name: the enforcer knows its own naming scheme.
-    """
-
-    def unit_name(self, tracking_id: str) -> Optional[str]:
-        """The platform's unit name for ``tracking_id`` (``None`` ⇒ none)."""
-        return None
-
-
 class MemoryFootprint:
     """The platform's answer to "how much ANONYMOUS memory does the daemon
     itself hold right now?".
@@ -320,7 +299,6 @@ class MemoryEnforcer:
 
 
 __all__ = [
-    "EXIT_CLASSES",
     "EXIT_ENFORCER_OOM",
     "EXIT_GUARD_KILLED",
     "EXIT_OK",

@@ -679,19 +679,6 @@ class RamGuard:
             ceiling_bytes=self._explicit_ceiling_bytes,
         )
 
-    def live_consumption_bytes(self) -> int:
-        """Σ the live records' last accounted totals — REPORTED ONLY.
-
-        The measured consumption is REPORTED (the envelope's ``budget``
-        block) so an operator can see granted-vs-used.  It is NOT part of
-        the fleet budget's base: the "+ Σ live usage" term was REMOVED
-        (see ``budget.py``) — the fleet's own consumption is accounted
-        for by the STATIC reservation ledger instead, so adding it back
-        would double-spend it.
-        """
-        with self._lock:
-            return sum(int(r.last_total_bytes) for r in self._registry.values())
-
     def admit(
         self,
         *,

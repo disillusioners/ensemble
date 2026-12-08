@@ -95,20 +95,13 @@ from .ladder import OWNERSHIP_ENV_VAR_BY_LANE
 logger = logging.getLogger(__name__)
 
 # ── Modes and constants ─────────────────────────────────────────────────────
-
-#: ``auto`` — service when the capability is present, STATED tracked
-#: fallback otherwise.
-CONTAINMENT_MODE_AUTO = "auto"
-#: ``require`` — refuse with the typed envelope when unavailable.
-CONTAINMENT_MODE_REQUIRE = "require"
-#: ``tracked`` — always the sampling/tracked lane.
-CONTAINMENT_MODE_TRACKED = "tracked"
-
-CONTAINMENT_MODES = (
-    CONTAINMENT_MODE_AUTO,
-    CONTAINMENT_MODE_REQUIRE,
-    CONTAINMENT_MODE_TRACKED,
-)
+#
+# The CONTAINMENT MODES live ONCE, in ``platform/__init__.py``
+# (``MODE_REQUIRE`` / ``MODE_AUTO`` / ``MODE_TRACKED`` /
+# ``CONTAINMENT_MODES``).  This module carried a SECOND, duplicate set of
+# constants (``CONTAINMENT_MODE_*``) with NO caller — two sources of
+# truth for the same three strings, free to drift.  DELETED (fix
+# cluster D); ``git grep`` proved zero callers before the removal.
 
 #: The containment ACTUALLY in force for one execution.
 CONTAINMENT_KIND_SERVICE = "service"
@@ -966,10 +959,6 @@ __all__ = [
     "CAPABILITY_SYSTEMD_RUN_NOT_EXECUTABLE",
     "CONTAINMENT_KIND_SERVICE",
     "CONTAINMENT_KIND_TRACKED",
-    "CONTAINMENT_MODE_AUTO",
-    "CONTAINMENT_MODE_REQUIRE",
-    "CONTAINMENT_MODE_TRACKED",
-    "CONTAINMENT_MODES",
     "FORWARDED_ENV_NAMES",
     "TRACKING_ENV_BASH",
     "TRACKING_ENV_PROC",

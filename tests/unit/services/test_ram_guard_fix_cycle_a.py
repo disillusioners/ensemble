@@ -238,6 +238,18 @@ def test_a_handle_with_no_enforcer_is_loud(helper, expected, caplog):
 # ── C2 — the ledger DRAINS across a full lifecycle ─────────────────────────
 
 
+class _FixedFootprint:
+    """A KNOWN daemon footprint — the test's budget must not depend on the
+    HOST's memory state (on a busy host the daemon's own anon footprint can
+    exceed the host's available memory, which zeroes the fleet budget)."""
+
+    def __init__(self, value: int) -> None:
+        self._value = int(value)
+
+    def anon_bytes(self):
+        return self._value
+
+
 def _ledger_state(guard):
     return guard.budget_snapshot().as_dict()
 
@@ -271,7 +283,7 @@ def test_the_ledger_drains_to_zero_across_a_full_lifecycle(tmp_path, kill_census
     returning the grant, so the ledger leaked one reservation per cycle.
     """
     root = build_tree(tmp_path / "proc")
-    guard, _root = make_guard(tmp_path, root=root)
+    guard, _root = make_guard(tmp_path, root=root, daemon_footprint=_FixedFootprint(256 * MIB))
 
     record, outcome = _admitted_record(guard)
     assert outcome.reserved_bytes > 0
@@ -305,7 +317,7 @@ def test_the_ledger_drains_to_zero_across_a_full_lifecycle(tmp_path, kill_census
 def test_release_is_idempotent_no_double_return(tmp_path, kill_census):
     """Two exit paths racing one record return the grant ONCE."""
     root = build_tree(tmp_path / "proc")
-    guard, _root = make_guard(tmp_path, root=root)
+    guard, _root = make_guard(tmp_path, root=root, daemon_footprint=_FixedFootprint(256 * MIB))
     record, outcome = _admitted_record(guard)
 
     guard._release_reservation_once(record)
@@ -320,7 +332,7 @@ def test_the_lane_pop_returns_the_grant(tmp_path, kill_census):
     from tests.unit.services.test_ram_guard_guard import CEILING_BYTES
 
     root = build_tree(tmp_path / "proc")
-    guard, _root = make_guard(tmp_path, root=root)
+    guard, _root = make_guard(tmp_path, root=root, daemon_footprint=_FixedFootprint(256 * MIB))
     record, outcome = _admitted_record(guard, ceiling_bytes=CEILING_BYTES)
     assert _ledger_state(guard)["fleet_reserved_bytes"] == outcome.reserved_bytes
 
@@ -334,7 +346,7 @@ def test_the_lane_pop_returns_the_grant(tmp_path, kill_census):
 def test_a_register_overwrite_returns_the_overwritten_grant(tmp_path, kill_census):
     """An overwrite drops the ONLY reference to the earlier watch."""
     root = build_tree(tmp_path / "proc")
-    guard, _root = make_guard(tmp_path, root=root)
+    guard, _root = make_guard(tmp_path, root=root, daemon_footprint=_FixedFootprint(256 * MIB))
     first, outcome = _admitted_record(guard)
     assert _ledger_state(guard)["fleet_reserved_bytes"] == outcome.reserved_bytes
 

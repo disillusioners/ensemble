@@ -1083,36 +1083,6 @@ def _ram_episode_resolved(record: "_RamSpawnRecord | None") -> bool:
     return False
 
 
-async def _spawn_contained(
-    prepared,
-    *,
-    stdin_arg,
-    stdout_file,
-    stderr_file,
-    workdir: str | None,
-    env,
-    subproc_kwargs: dict,
-) -> tuple:
-    """Spawn the execution — the SERVICE path with the auto-mode fallback.
-
-    Returns ``(proc, prepared, fell_back)``.  The fallback fires when
-    the transient unit was NOT created: the command then never ran, so
-    re-running it on the tracked lane is SAFE (no double execution).
-    The fallback is an ERROR-level structured event (D1) and the
-    envelope carries ``containment: "tracked"``.
-    """
-    proc = await asyncio.create_subprocess_exec(
-        *prepared.argv,
-        stdin=stdin_arg,
-        stdout=stdout_file,
-        stderr=stderr_file,
-        cwd=workdir,
-        env=env,
-        **subproc_kwargs,
-    )
-    return proc, prepared, False
-
-
 async def _await_ram_verdict(tracking_id: str | None) -> "_RamSpawnRecord | None":
     """S2 — read the guard's verdict, waiting BOUNDED for a terminal state.
 
