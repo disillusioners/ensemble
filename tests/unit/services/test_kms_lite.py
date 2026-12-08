@@ -47,7 +47,16 @@ def _reset_kms_store():
 def _isolate_cwd(tmp_path, monkeypatch):
     """P3-WP12a: every mint emits a ``kms_issue`` audit line via the
     canonical lane (resolved from CWD). Chdir into the test tmp dir so
-    test runs never touch the repo's real audit lane."""
+    test runs never touch the repo's real audit lane.
+
+    Round-3 N1: the tmp dir is made ADOPTING (`.agents/` anchor +
+    `/.ephemeral/` ignore line) so the install-audit lane re-points to
+    the mirror path — the contract the assertions pin. A non-adopting
+    checkout keeps the committed `.agents/...` path (pinned separately
+    by `test_ephemeral_code_writers.py`).
+    """
+    (tmp_path / ".agents").mkdir(exist_ok=True)
+    (tmp_path / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     yield
 
@@ -374,7 +383,7 @@ class TestKmsIssueAuditLine:
         kms_lite.reset_store_for_tests()
         # Make the audit lane unwritable: the preferred path's parent is
         # a FILE, so mkdir/open inside the writer fails.
-        blocker = tmp_path / ".agents"
+        blocker = tmp_path / "not-a-dir"
         blocker.write_text("not a directory")
         try:
             record = kms_lite.kms_request(

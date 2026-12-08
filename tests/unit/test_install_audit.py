@@ -26,6 +26,17 @@ from daemon.services.install_audit import (
     resolve_install_audit_path,
 )
 
+@pytest.fixture(autouse=True)
+def _adopting_tmp_path(tmp_path):
+    """Round-3 N1: make the per-test tmp dir ADOPTING so the install-audit
+    lane re-points to the mirror path (the contract the assertions pin).
+    A non-adopting checkout keeps the committed `.agents/...` path — pinned
+    separately by `test_ephemeral_code_writers.py`."""
+    (tmp_path / ".agents").mkdir(exist_ok=True)
+    (tmp_path / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
+    yield
+
+
 #: Exact §7.4 field set, in order.
 SECTION_74_FIELDS = (
     "ts",
@@ -219,3 +230,23 @@ def test_fence_redirects_a_repo_cwd_into_a_temp_dir(tmp_path, monkeypatch):
     assert after == before, (
         "a unit test wrote the TRACKED install-audit.jsonl — the fence leaked"
     )
+
+
+def test_non_adopting_checkout_keeps_committed_path(tmp_path):
+    """Round-3 N1: pin the OTHER half — a non-adopting checkout (no
+    `.agents/` anchor / no `/.ephemeral/` ignore line) keeps the
+    committed `.agents/...` path. Pins BOTH halves of the adoption gate."""
+    import shutil
+    from daemon.services.install_audit import (
+        INSTALL_AUDIT_COMMITTED_RELATIVE_PATH,
+        resolve_install_audit_path,
+    )
+
+    # The autouse `_adopting_tmp_path` fixture made this dir adopting;
+    # undo it to exercise the non-adopting branch.
+    shutil.rmtree(tmp_path / ".agents", ignore_errors=True)
+    (tmp_path / ".gitignore").unlink(missing_ok=True)
+
+    path, is_fallback = resolve_install_audit_path(workdir=tmp_path)
+    assert is_fallback is False
+    assert path == tmp_path / INSTALL_AUDIT_COMMITTED_RELATIVE_PATH

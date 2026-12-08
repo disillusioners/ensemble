@@ -66,7 +66,14 @@ def _isolate_kms_store():
 def _isolate_cwd(tmp_path, monkeypatch):
     """P3-WP12a: every mint now emits a ``kms_issue`` audit line via the
     canonical lane (resolved from CWD). Chdir into the test tmp dir so
-    test runs never touch the repo's real audit lane."""
+    test runs never touch the repo's real audit lane.
+
+    Round-3 N1: the tmp dir is made ADOPTING (`.agents/` anchor +
+    `/.ephemeral/` ignore line) so the install-audit lane re-points to
+    the mirror path — the contract the assertions pin.
+    """
+    (tmp_path / ".agents").mkdir(exist_ok=True)
+    (tmp_path / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     yield
 
