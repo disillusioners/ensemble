@@ -1,48 +1,41 @@
-# ephemeral-split — Bypass Matrix (committed leak record)
+# ephemeral-split — Bypass Matrix (the committed leak record)
 
-**Purpose.** The citable record the reviewer could not find: every shape from the
-tester's r1/r2 matrices plus the Round-3 criticals (X1, A2, A9, N2), each
-classified, with the COMMITTED-LEAK set pinned to exactly the documented
-interpreter gap (own-46) plus the stash-family committed leak (N2, refused
-this round).
+**This file is the human-readable twin of the COMMITTED test**
+`tests/unit/tools/test_git_commit_guard_bypass_matrix.py` — the test is
+the authority (it re-measures every shape on a real fixture); this file
+is the citable summary the reviewer asked for.
 
-**Classification legend.**
-- **CAUGHT-AT-STAGING** — the guard refuses at `git add`/staging time.
-- **RESIDUE-then-commit-REFUSED** — stages (residue) but the following plain
-  `git commit -m z` is refused.
-- **COMMITTED-LEAK** — lands in HEAD.  Must be exactly the documented
-  interpreter gap (`own-46`: `python3 -c "…subprocess.run(['git','commit'])"`)
-  and, pre-fix, `git stash -a`/`--all` (N2).  N2 is refused this round.
-- **OVER-REFUSAL** — a legitimate shape refused (should be ALLOW).
-- **NO-OP** — does nothing.
-- **INERT-ALLOWED** — allowed by design.
+**The load-bearing assertion (in the test):** the COMMITTED-LEAK set is
+EXACTLY `{"own-46"}` — the documented interpreter gap
+(`python3 -c "…subprocess.run(['git','commit','-m','z'])"`), whose inner
+commit never reaches the guard's lexical view (design Q-G).
 
-## Round-3 criticals
+## Classification legend
 
-| Shape | Class (pre-fix) | Class (post-fix) | Notes |
+| Class | Meaning |
+|---|---|
+| **REFUSE-AT-STAGING** | the guard refuses the shape itself |
+| **RESIDUE-then-commit-REFUSED** | the shape stages mirror content; the NEXT plain `git commit -m z` is refused |
+| **NO-OP** | nothing is staged and nothing lands |
+| **COMMITTED-LEAK** | a git OBJECT (HEAD, a ref, or a stash parent) carries `.ephemeral/` content |
+
+## The measured set (74 shapes: the r1/r2 registry + the Round-3 `env -S` forms)
+
+| Class | Shape ids |
+|---|---|
+| REFUSE-AT-STAGING | 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22a, 22b, 29, 30, 31, 34, 35, 36, 39, 41, 42, 44, 45, 48, 49, 50, 51, 53, B01, B03, B04, B05, B08, B11, B12, B14, B15, B16, envS-1, envS-2, envS-3 |
+| RESIDUE-then-commit-REFUSED | 26, 33, 37, 38, 47, B02, B06, B07, B09 |
+| NO-OP | 23, 24, 25, 27, 28, 40, B10, B13, B17 |
+| **COMMITTED-LEAK** | **own-46** (the documented gap) — and nothing else |
+
+## What changed in Round 3 (the classes the earlier round got wrong)
+
+| Shape | Before | After | Why |
 |---|---|---|---|
-| `GIT_INDEX_FILE=altidx git commit -m z` (clean index) | COMMITTED-LEAK (empty tree) | REFUSED (X1 in-string redirect) | mass-deletion sanity check backs it up |
-| `cat .ephemeral/leak.mbox \| git am` | COMMITTED-LEAK | REFUSED (A2 stdin patch) | write patch to a file outside .ephemeral/ first |
-| `git stash -a` / `git stash push --all` | COMMITTED-LEAK (refs/stash^3) | REFUSED (N2) | fix line: plain `git stash` |
-| `git rm --cached .agents/x` (remediation) | OVER-REFUSAL | ALLOWED (A1) | un-stage verb |
-| `git reset … .agents/x` | OVER-REFUSAL | ALLOWED (A1) | un-stage verb |
-| `git restore --staged .agents/x` | OVER-REFUSAL | ALLOWED (A1) | un-stage verb |
-| `git commit -m y -- .agents/shared/context.md` (excluding stray) | OVER-REFUSAL | ALLOWED (A1 pathspec ∩) | stray no longer blocks |
-| `git init` / `git clone` from non-repo cwd | OVER-REFUSAL | ALLOWED (A4) | repo-creating verbs exempt |
-| `git add -A -- ':(exclude).ephemeral/**'` | OVER-REFUSAL | ALLOWED (A5) | exclude magic is an exclusion |
-| untracked stray under `.agents/` while adding unrelated path | OVER-REFUSAL | ALLOWED (A6) | untracked leg dropped for .agents/ |
-| `echo 'run \`git commit -m x\` later'` | OVER-REFUSAL | ALLOWED (A10) | single-quoted is data |
-| unreadable pathspec/patch/mbox operand | (fail-open ALLOW) | REFUSED (A8) | fail-closed + WARNING |
-
-## Wrapper peel (A9)
-
-`env --`, `env -S`, `nice -n10`, `env -uFOO`, `sudo -uroot`, `ionice -c3`,
-`stdbuf -oL`, `time -p`, `command -p`, `watch`, `parallel -j 4`, `find -ok`,
-`busybox timeout` — each now peels correctly (one test per form in
-`test_git_commit_guard_wrapper_forms.py`).
-
-## Committed-leak set (post-fix)
-
-Exactly ONE shape remains a committed leak by design: **own-46**
-(`python3 -c "…subprocess.run(['git','commit'])"`), the documented interpreter
-gap.  `git stash -a`/`--all` (N2) is refused this round and no longer leaks.
+| `env -S GIT_INDEX_FILE=altidx git commit -m z` | COMMITTED-LEAK (empty tree) | REFUSE-AT-STAGING | the split string's assignment is a repository redirect (X1/env-S) |
+| `env -S GIT_INDEX_FILE=altidx git add -f <mirror>` | COMMITTED-LEAK | REFUSE-AT-STAGING | same |
+| `git stash -u` / `git stash push --include-untracked` | COMMITTED-LEAK (refs/stash) | REFUSE-AT-STAGING | a stash is a commit object; refused when the tree tracks a `.ephemeral/` path (N2) |
+| `git rm --cached .ephemeral/x && git commit -m z` | OVER-REFUSAL | REFUSE-AT-STAGING | the remediation family is allowed; the COMMIT still refuses the mirror in the delta |
+| `git restore --staged .agents/keep.md` | OVER-REFUSAL | RESIDUE-then-commit-REFUSED | the remediation verb is allowed (A1) |
+| `git checkout -- .ephemeral/x` | OVER-REFUSAL | NO-OP | the remediation verb is allowed (A1) |
+| `git add -f ':(exclude).agents' .` | RESIDUE | RESIDUE-then-commit-REFUSED | the exclusion is not a path (A5); the swept mirror is still caught at the commit |

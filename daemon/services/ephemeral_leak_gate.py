@@ -1204,13 +1204,23 @@ def check(
                         adoption=adoption,
                     )
 
-    # N2: `git stash -a` / `--all` writes .ephemeral/ content into the
-    # stash commit (refs/stash^3 carries the blob). Refuse in an adopting
-    # checkout; the fix is a plain `git stash` (which does not leak).
+    # N2: a stash CREATES A COMMIT OBJECT — .ephemeral/ content that rides
+    # into it is a committed leak (reachable from refs/stash).
+    #   * `-a` / `--all` sweeps the IGNORED files (the mirror) into
+    #     refs/stash^3  => ALWAYS refused in an adopting checkout;
+    #   * `-u` / plain stash carry the TRACKED modifications — the mirror
+    #     leaks only when the tree TRACKS a .ephemeral/ path (measured:
+    #     `git stash show --name-only` names .ephemeral/x).  Refused then,
+    #     with an actionable fix; allowed otherwise (-u does not sweep the
+    #     ignored mirror).
     for call in intent.calls:
         if call.subcommand == "stash":
-            stash_all = bool(call.flags & {"-a", "--all"}) or "-a" in call.args or "--all" in call.args
-            if stash_all:
+            _stash_all = (
+                bool(call.flags & {"-a", "--all"})
+                or "-a" in call.args
+                or "--all" in call.args
+            )
+            if _stash_all:
                 return _refuse(
                     "git stash -a / --all would carry .ephemeral/ content into "
                     "the stash commit",
@@ -1218,6 +1228,23 @@ def check(
                     cls="ephemeral",
                     adoption=adoption,
                     fix="git stash",
+                )
+            _tracked_mirror = _run_git(
+                ["git", "ls-files", "--", ".ephemeral"], ctx.root, ctx.git_env
+            )
+            if _tracked_mirror.stdout.strip():
+                _first = _tracked_mirror.stdout.strip().splitlines()[0]
+                return _refuse(
+                    "git stash would carry the tracked .ephemeral/ path into "
+                    "the stash commit",
+                    resolution=resolution,
+                    path=_first,
+                    cls="ephemeral",
+                    adoption=adoption,
+                    fix=(
+                        "git rm --cached -- " + _first
+                        + " && git stash  (the mirror must not be tracked)"
+                    ),
                 )
 
     # (1) Force-adding an .ephemeral literal — the leak vector itself.

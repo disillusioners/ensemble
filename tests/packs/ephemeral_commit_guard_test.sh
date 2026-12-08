@@ -6,6 +6,17 @@
 #
 # GATE FILES:
 #   tests/unit/tools/test_git_commit_guard.py
+#   tests/unit/tools/test_git_commit_guard_wrapper_forms.py
+#   tests/unit/tools/test_git_commit_guard_delta_parser.py
+#   tests/unit/tools/test_git_commit_guard_staging_verbs.py
+#   tests/unit/tools/test_git_commit_guard_agents_classification.py
+#   tests/unit/tools/test_git_commit_guard_probe_failclosed.py
+#   tests/unit/tools/test_git_commit_guard_env_s_redirect.py
+#   tests/unit/tools/test_git_commit_guard_remediation_matrix.py
+#   tests/unit/tools/test_git_commit_guard_false_refusal_matrix.py
+#   tests/unit/tools/test_git_commit_guard_bypass_matrix.py
+#   tests/unit/tools/test_ephemeral_consolidated_fixes.py
+#   tests/unit/test_stage_ephemeral_tracked_leg.py
 #
 # USAGE:
 #   cd <worktree> && timeout 300 env PYTHON_BIN=<canonical-venv>/bin/python bash tests/packs/ephemeral_commit_guard_test.sh
@@ -48,7 +59,7 @@ export PYTHONDONTWRITEBYTECODE=1
 echo "[pack-fence] tree=$TREE"
 echo "[pack-fence] interpreter=$PY"
 
-GATES="tests/unit/tools/test_git_commit_guard.py tests/unit/tools/test_git_commit_guard_wrapper_forms.py tests/unit/tools/test_git_commit_guard_delta_parser.py tests/unit/tools/test_git_commit_guard_staging_verbs.py tests/unit/tools/test_git_commit_guard_agents_classification.py tests/unit/tools/test_git_commit_guard_probe_failclosed.py tests/unit/tools/test_ephemeral_consolidated_fixes.py tests/unit/test_stage_ephemeral_tracked_leg.py"
+GATES="tests/unit/tools/test_git_commit_guard.py tests/unit/tools/test_git_commit_guard_wrapper_forms.py tests/unit/tools/test_git_commit_guard_delta_parser.py tests/unit/tools/test_git_commit_guard_staging_verbs.py tests/unit/tools/test_git_commit_guard_agents_classification.py tests/unit/tools/test_git_commit_guard_probe_failclosed.py tests/unit/tools/test_git_commit_guard_env_s_redirect.py tests/unit/tools/test_git_commit_guard_remediation_matrix.py tests/unit/tools/test_git_commit_guard_false_refusal_matrix.py tests/unit/tools/test_git_commit_guard_bypass_matrix.py tests/unit/tools/test_ephemeral_consolidated_fixes.py tests/unit/test_stage_ephemeral_tracked_leg.py"
 for g in $GATES; do
   if [ ! -f "$TREE/$g" ]; then
     echo "FAIL: gate target missing: $g (the gate module is NOT in this tree)"
