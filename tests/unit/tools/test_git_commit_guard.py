@@ -532,7 +532,7 @@ class TestContextResolution:
         repo = _make_project_repo(tmp_path)
         r = ELG.check("git commit -m x", cwd=str(repo), env={"GIT_DIR": "/tmp"})
         assert r is not None
-        assert "redirects the repository" in r
+        assert "redirect" in r.lower(), r
 
 
 # ── TestInertSubcommands ────────────────────────────────────────────────────

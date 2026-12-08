@@ -204,8 +204,9 @@ class TestF4CopyVerifyDelete:
         t = threading.Thread(target=writer, daemon=True)
         t.start()
         try:
-            relocated = eb._relocate(str(repo), ".agents/tester/RESULTS/w.txt",
-                                     ".ephemeral/tester/RESULTS/w.txt")
+            reason = eb._relocate(str(repo), ".agents/tester/RESULTS/w.txt",
+                                  ".ephemeral/tester/RESULTS/w.txt")
+            relocated = not reason  # "" = success; a reason = declined
         finally:
             stop.set()
             t.join(timeout=2)
