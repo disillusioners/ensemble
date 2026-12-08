@@ -398,7 +398,7 @@ class TestNoSubreaper:
 class TestP6AbsentStamp:
     def test_absent_stamp_proceeds_and_counts(self, tmp_path):
         from daemon.services.ram_guard import set_ram_guard
-        from daemon.services.ram_guard.ladder import ram_kill_ladder
+        from daemon.services.ram_guard.platform.ladder import ram_kill_ladder
         from tests.unit.services.test_ram_guard_ladder import (
             build_tree, SYNTHETIC_PGID, LEADER_START,
         )
@@ -658,7 +658,7 @@ class TestNegativePaths:
     def test_non_linux_platform_guard_refuses(self, tmp_path):
         # The ladder's P0 refuses on non-Linux platforms.  We exercise the
         # ladder directly with platform="win32".
-        from daemon.services.ram_guard.ladder import ram_kill_ladder
+        from daemon.services.ram_guard.platform.ladder import ram_kill_ladder
         from tests.unit.services.test_ram_guard_ladder import (
             build_tree, SYNTHETIC_PGID, LEADER_START,
         )
@@ -672,7 +672,7 @@ class TestNegativePaths:
         assert reason == "refused:platform-unsupported"
 
     def test_unreadable_proc_proceeds_and_counts(self, tmp_path):
-        from daemon.services.ram_guard.ladder import ram_kill_ladder
+        from daemon.services.ram_guard.platform.ladder import ram_kill_ladder
         from tests.unit.services.test_ram_guard_ladder import (
             LEADER_START,
             SYNTHETIC_PGID,
@@ -1248,7 +1248,7 @@ class TestOwnershipStampIsolation:
     """
 
     def test_the_child_env_carries_no_foreign_ownership_stamp(self, monkeypatch):
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR
 
         monkeypatch.setenv(OWNERSHIP_ENV_VAR, "a-foreign-ambient-id")
         env = proc_tools_module._build_child_env("proc-abc12345")
@@ -1260,7 +1260,7 @@ class TestOwnershipStampIsolation:
         assert env[proc_tools_module._TRACKING_ENV_VAR] == "proc-abc12345"
 
     def test_the_strip_is_a_no_op_without_the_ambient_stamp(self, monkeypatch):
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR
 
         monkeypatch.delenv(OWNERSHIP_ENV_VAR, raising=False)
         env = proc_tools_module._build_child_env("proc-abc12345")
@@ -1275,7 +1275,7 @@ class TestOwnershipStampIsolation:
         rename on either side cannot silently blind the P6 check.
         """
         from daemon.services.bash_spawn_reaper import BASH_TRACKING_ENV_VAR
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR_BY_LANE
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR_BY_LANE
 
         assert OWNERSHIP_ENV_VAR_BY_LANE["proc"] == (
             proc_tools_module._TRACKING_ENV_VAR
@@ -1290,7 +1290,7 @@ class TestForeignStampSmuggling:
     """Leader ruling B: an env overlay cannot forge the OTHER lane's stamp."""
 
     def test_the_overlay_cannot_smuggle_a_foreign_stamp(self, monkeypatch):
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR
         from daemon.tools import proc_tools as pt
 
         monkeypatch.setenv(OWNERSHIP_ENV_VAR, "a-foreign-ambient-id")
@@ -1306,7 +1306,7 @@ class TestForeignStampSmuggling:
         assert env[pt._TRACKING_ENV_VAR] == "proc-abc12345"
 
     def test_the_overlay_cannot_clobber_the_own_stamp(self, monkeypatch):
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR
         from daemon.tools import proc_tools as pt
 
         env = pt._build_child_env(
@@ -1455,7 +1455,7 @@ class TestEnsemble32ProcClassifyParity:
         from daemon.services.ram_guard import set_ram_guard, get_ram_guard
         from daemon.services.ram_guard.guard import RamGuard
         import daemon.tools.proc_tools as pt
-        import daemon.services.ram_guard.tree_reader as tr
+        import daemon.services.ram_guard.platform.linux_proc as tr
         guard = RamGuard(enabled=True, resolved_ceiling=(1024*1024, "test"), platform="linux")
         set_ram_guard(guard)
         monkeypatch.setattr(pt, "_read_stat_entry", lambda root, pid: tr.StatRead(pid=pid, status="absent"))
@@ -1475,7 +1475,7 @@ class TestEnsemble32ProcClassifyParity:
         from daemon.services.ram_guard import set_ram_guard, get_ram_guard
         from daemon.services.ram_guard.guard import RamGuard
         import daemon.tools.proc_tools as pt
-        import daemon.services.ram_guard.tree_reader as tr
+        import daemon.services.ram_guard.platform.linux_proc as tr
         guard = RamGuard(enabled=True, resolved_ceiling=(1024*1024, "test"), platform="linux")
         set_ram_guard(guard)
         monkeypatch.setattr(pt, "_read_stat_entry", lambda root, pid: tr.StatRead(pid=pid, status="unreadable"))
@@ -1496,7 +1496,7 @@ class TestEnsemble32ProcClassifyParity:
         from daemon.services.ram_guard import set_ram_guard, get_ram_guard
         from daemon.services.ram_guard.guard import RamGuard
         import daemon.tools.proc_tools as pt
-        import daemon.services.ram_guard.tree_reader as tr
+        import daemon.services.ram_guard.platform.linux_proc as tr
         guard = RamGuard(enabled=True, resolved_ceiling=(1024*1024, "test"), platform="linux")
         set_ram_guard(guard)
         monkeypatch.setattr(pt, "_read_stat_entry", lambda root, pid: tr.StatRead(pid=pid, status="ok", start_time_jiffies=42))

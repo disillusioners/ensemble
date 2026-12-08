@@ -1355,17 +1355,45 @@ class RamGuardConfig(BaseSettings):
     accepted, the house rule):
 
     * ``ceiling_mib``              — the per-command absolute ceiling in
-      MiB. ``None`` (UNSET) ⇒ the DYNAMIC 70 % default (USER RULING #2,
-      §4.7: ``max(64 MiB, 0.7 × effective_total_bytes)``, resolved once
-      at guard start, no upper clamp). An EXPLICIT value is validated
-      ``[64, 65536]`` — the clamp applies to EXPLICIT values ONLY; an
-      out-of-range explicit value ⇒ ``ValidationError`` out of
-      ``load_config`` ⇒ **BOOT ABORTS** (never clamped), unless the
-      master switch is OFF, which beats validation (§15 B26).
+      MiB. ``None`` (UNSET) ⇒ the DYNAMIC per-SPAWN default derived from
+      ``MemAvailable`` AT SPAWN (D2: ``clamp(fraction × MemAvailable,
+      floor, hard_cap)``; ``MemTotal`` is NEVER an input). An EXPLICIT
+      value is validated ``[64, 65536]`` — the clamp applies to EXPLICIT
+      values ONLY; an out-of-range explicit value ⇒ ``ValidationError``
+      out of ``load_config`` ⇒ **BOOT ABORTS** (never clamped), unless
+      the master switch is OFF, which beats validation (§15 B26).
     * ``poll_interval_ms``         — the tick cadence (default 1000).
     * ``grace_ms``                 — the TERM→KILL grace (default 250).
     * ``pss_confirm_deadline_ms``  — the one-shot PSS confirm deadline
       (default 250).
+
+    The D2/D3 sizing family (all FLOAT/INT, all with stated defaults):
+
+    * ``ceiling_fraction``          — fraction of ``MemAvailable`` at
+      spawn that ONE execution may hold (default 0.50).
+    * ``ceiling_floor_bytes``       — the per-execution floor (default
+      256 MiB) — also the STATED fallback when ``MemAvailable`` is
+      unreadable.
+    * ``ceiling_hard_cap_bytes``    — the per-execution absolute cap
+      (default 4 GiB).
+    * ``fleet_fraction``            — fraction of the fleet budget base
+      (default 0.60).
+    * ``fleet_floor_bytes``         — the fleet-budget floor (default
+      1 GiB).
+    * ``fleet_hard_cap_bytes``      — the fleet-budget absolute cap
+      (default 6 GiB).
+    * ``lane_fraction``             — fraction of the fleet budget one
+      lane (instance) may hold (default 0.75).
+
+    The containment family (D1):
+
+    * ``containment``               — ``auto`` | ``require`` | ``tracked``
+      (default ``auto``).
+    * ``exec_swap_max_bytes``       — the child unit's ``MemorySwapMax``
+      (default 0 — no swap escape).
+    * ``exec_deny_unit_spawn``      — opt-in ``InaccessiblePaths`` fence on
+      the child unit (default false — it blinds legitimate ``systemctl``
+      reads inside guarded executions).
 
     Env: ``RAM_GUARD_*``. Restart-required for any flip. OFF (the
     master switch) bypasses BOTH validation and the settings sources
@@ -1408,6 +1436,70 @@ class RamGuardConfig(BaseSettings):
                     "pss_confirm_deadline_ms": 250}[info.field_name]
         return v
 
+    @field_validator(
+        "ceiling_floor_bytes",
+        "ceiling_hard_cap_bytes",
+        "fleet_floor_bytes",
+        "fleet_hard_cap_bytes",
+        "exec_swap_max_bytes",
+        mode="before",
+    )
+    @classmethod
+    def _empty_int_is_zero_floor(cls, v, info):  # noqa: ANN001
+        # An EMPTY string on an INT knob ⇒ 0 for the swap knob and the
+        # field's DEFAULT floor for the sizing knobs — never a boot abort.
+        if isinstance(v, str) and not v.strip():
+            if info.field_name == "exec_swap_max_bytes":
+                return 0
+            return {
+                "ceiling_floor_bytes": 268435456,
+                "ceiling_hard_cap_bytes": 4294967296,
+                "fleet_floor_bytes": 1073741824,
+                "fleet_hard_cap_bytes": 6442450944,
+            }[info.field_name]
+        return v
+
+    @model_validator(mode="after")
+    def _the_bounds_are_not_inverted(self):  # noqa: ANN201
+        """A cap BELOW the floor is a CONFIG ERROR ⇒ a boot abort.
+
+        Never clamped silently: an operator who inverted the pair meant
+        something, and the guard must not guess which of the two was
+        meant.  (The master switch OFF still bypasses validation.)
+        """
+        if self.ceiling_floor_bytes > self.ceiling_hard_cap_bytes:
+            raise ValueError(
+                "RAM_GUARD_CEILING_FLOOR_BYTES (%d) must not exceed "
+                "RAM_GUARD_CEILING_HARD_CAP_BYTES (%d)"
+                % (self.ceiling_floor_bytes, self.ceiling_hard_cap_bytes)
+            )
+        if self.fleet_floor_bytes > self.fleet_hard_cap_bytes:
+            raise ValueError(
+                "RAM_GUARD_FLEET_FLOOR_BYTES (%d) must not exceed "
+                "RAM_GUARD_FLEET_HARD_CAP_BYTES (%d)"
+                % (self.fleet_floor_bytes, self.fleet_hard_cap_bytes)
+            )
+        return self
+
+    @field_validator("containment", mode="before")
+    @classmethod
+    def _normalise_containment(cls, v):  # noqa: ANN001
+        # An UNKNOWN mode is a boot abort (never a silent downgrade to a
+        # weaker containment); an empty string binds the default.
+        if v is None:
+            return "require"
+        if isinstance(v, str):
+            text = v.strip().lower()
+            if not text:
+                return "require"
+            if text not in ("auto", "require", "tracked"):
+                raise ValueError(
+                    "RAM_GUARD_CONTAINMENT must be one of "
+                    "auto|require|tracked (got %r)" % (v,)
+                )
+            return text
+        return v
+
     poll_interval_ms: int = Field(
         default=1000,
         ge=50,
@@ -1433,6 +1525,109 @@ class RamGuardConfig(BaseSettings):
             "One-shot PSS confirm deadline in milliseconds; a confirm "
             "that overruns it is FAIL-OPEN ⇒ kill. Env "
             "RAM_GUARD_PSS_CONFIRM_DEADLINE_MS."
+        ),
+    )
+
+    # ── D2 — the per-execution ceiling (derived from MemAvailable) ────────
+
+    ceiling_fraction: float = Field(
+        default=0.50,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "Fraction of MemAvailable-at-spawn that ONE execution may "
+            "hold. D2: the ceiling is NEVER a fraction of MemTotal. Env "
+            "RAM_GUARD_CEILING_FRACTION."
+        ),
+    )
+    ceiling_floor_bytes: int = Field(
+        default=268435456,
+        ge=67108864,
+        description=(
+            "The per-execution ceiling FLOOR (256 MiB default) — also the "
+            "STATED fallback when MemAvailable is unreadable "
+            "(ceiling_source='floor-fallback'). Env "
+            "RAM_GUARD_CEILING_FLOOR_BYTES."
+        ),
+    )
+    ceiling_hard_cap_bytes: int = Field(
+        default=4294967296,
+        ge=268435456,
+        description=(
+            "The per-execution ceiling HARD CAP (4 GiB default) — the "
+            "absolute ceiling one execution can ever be granted, whatever "
+            "MemAvailable says. Env RAM_GUARD_CEILING_HARD_CAP_BYTES."
+        ),
+    )
+
+    # ── D3 — the fleet / lane reservation budget ───────────────────────────
+
+    fleet_fraction: float = Field(
+        default=0.60,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "Fraction of the fleet-budget base one fleet may reserve. Env "
+            "RAM_GUARD_FLEET_FRACTION."
+        ),
+    )
+    fleet_floor_bytes: int = Field(
+        default=1073741824,
+        ge=268435456,
+        description=(
+            "The fleet-budget floor (1 GiB default). Env "
+            "RAM_GUARD_FLEET_FLOOR_BYTES."
+        ),
+    )
+    fleet_hard_cap_bytes: int = Field(
+        default=6442450944,
+        ge=1073741824,
+        description=(
+            "The fleet-budget absolute cap (6 GiB default). Env "
+            "RAM_GUARD_FLEET_HARD_CAP_BYTES."
+        ),
+    )
+    lane_fraction: float = Field(
+        default=0.75,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "Fraction of the fleet budget ONE lane (instance) may hold. "
+            "Env RAM_GUARD_LANE_FRACTION."
+        ),
+    )
+
+    # ── D1 — the kernel containment mode ───────────────────────────────────
+
+    containment: str = Field(
+        default="require",
+        description=(
+            "Containment mode. DEFAULT 'require' — FAIL-CLOSED: when no "
+            "enforcer can be armed (unsupported platform, missing "
+            "account/group authorization, D-Bus down) the execution is "
+            "REFUSED with the typed envelope naming the missing "
+            "capability; it is NEVER run unguarded. 'auto' is the "
+            "EXPLICIT opt-in: the cgroup enforcer first, a STATED tracked "
+            "fallback (ERROR event + containment='tracked') when it is "
+            "unavailable. 'tracked' is the EXPLICIT opt-in to the "
+            "sampling lane only. Env RAM_GUARD_CONTAINMENT."
+        ),
+    )
+    exec_swap_max_bytes: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "The child unit's MemorySwapMax (0 default — no swap escape). "
+            "Env RAM_GUARD_EXEC_SWAP_MAX_BYTES."
+        ),
+    )
+    exec_deny_unit_spawn: bool = Field(
+        default=False,
+        description=(
+            "Opt-in fence: deny the child unit access to /run/dbus so it "
+            "cannot mint its own scope. OFF by default — it blinds "
+            "legitimate systemctl reads inside guarded executions. Env "
+            "RAM_GUARD_EXEC_DENY_UNIT_SPAWN."
         ),
     )
 

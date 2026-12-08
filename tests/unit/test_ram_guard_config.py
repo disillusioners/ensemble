@@ -319,11 +319,30 @@ class TestMasterSwitch:
 
 class TestFieldSet:
     def test_exactly_the_four_int_only_fields(self):
-        assert tuple(RamGuardConfig.model_fields.keys()) == (
+        """The four original INT-only knobs, then the 2026-12-08 family.
+
+        The four and their order are UNCHANGED; the tool-level sizing and
+        containment knobs are APPENDED (their bounds and defaults are
+        pinned by the tests below).
+        """
+        fields = tuple(RamGuardConfig.model_fields.keys())
+        assert fields[:4] == (
             "ceiling_mib",
             "poll_interval_ms",
             "grace_ms",
             "pss_confirm_deadline_ms",
+        )
+        assert fields[4:] == (
+            "ceiling_fraction",
+            "ceiling_floor_bytes",
+            "ceiling_hard_cap_bytes",
+            "fleet_fraction",
+            "fleet_floor_bytes",
+            "fleet_hard_cap_bytes",
+            "lane_fraction",
+            "containment",
+            "exec_swap_max_bytes",
+            "exec_deny_unit_spawn",
         )
 
     def test_rearm_constants_are_module_constants_not_knobs(self):

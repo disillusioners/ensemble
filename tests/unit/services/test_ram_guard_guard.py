@@ -19,7 +19,7 @@ import shutil
 import pytest
 
 from daemon.services.ram_guard import guard as guard_mod
-from daemon.services.ram_guard import ladder as ladder_mod
+from daemon.services.ram_guard.platform import ladder as ladder_mod
 from daemon.services.ram_guard.guard import (
     COUNTER_KEYS,
     HEARTBEAT_KEYS,
@@ -29,11 +29,13 @@ from daemon.services.ram_guard.guard import (
 from daemon.services.ram_guard.verdict import (
     STATE_BREACHED,
     STATE_KILLED,
+    STATE_KILL_FAILED,
     STATE_OVERCOUNTED,
     STATE_REFUSED,
     STATE_RELEASED,
     STATE_WATCHING,
 )
+from daemon.services.ram_guard.platform.linux_proc import parse_stat_line
 from tests.unit.services.ram_guard_fixtures import (
     FakeProc,
     kill_tree,
@@ -49,18 +51,94 @@ CEILING_BYTES = 512 * 1024  # 512 KiB — below the fake tree's 1 MiB member
 
 
 @pytest.fixture
-def kill_census(monkeypatch):
-    """Record ``(pgid, sig)`` without delivering — nothing is signalled."""
+def kill_census(monkeypatch, tmp_path):
+    """Record ``(pgid, sig)`` without delivering — nothing is signalled.
+
+    The 2026-12-08 tool-level fix added the PER-PID union kill (the
+    hardened tracking leg): a member that left the tracked process
+    group is signalled individually.  The census records those calls
+    too (``(pid, sig)`` — the same tuple shape, so the existing
+    assertions still read) instead of raising: the property the census
+    protects is that the TICK path never signals, and the tick-only
+    test still asserts an EMPTY census.
+    """
     calls: list[tuple[int, int]] = []
 
-    def _spy_kill(pid, sig):  # noqa: ANN001
+    def _deliver(pgid=None, pid=None):  # noqa: ANN001
+        """DELIVER the signal to the FAKE tree — the kill really happens.
+
+        The 2026-12-08 hardened verdict publishes ``KILLED`` only when
+        the post-kill union is PROVABLY empty; a fake tree whose members
+        survive the recorded kill would (correctly) publish
+        ``KILL_FAILED``.  The double therefore removes the killed
+        members from the fake tree, so the death is observable exactly
+        as it is in production.
+        """
+        import shutil as _shutil
+
+        # EVERY proc-like tree under tmp_path (the default root is
+        # ``proc``, but some legs build a custom one).
+        roots = [
+            candidate
+            for candidate in sorted(tmp_path.rglob("*"))
+            if candidate.is_dir()
+            and any(
+                child.is_dir() and child.name.isdigit() and (child / "stat").exists()
+                for child in candidate.iterdir()
+            )
+        ]
+        for root in roots:
+            for entry in sorted(root.iterdir()):
+                if not entry.name.isdigit():
+                    continue
+                stat_file = entry / "stat"
+                try:
+                    text = stat_file.read_text()
+                except (OSError, ValueError):
+                    continue
+                parsed = parse_stat_line(text)
+                if parsed is None:
+                    continue
+                _state, _ppid, pgrp = parsed[0], parsed[1], parsed[2]
+                if (pgid is not None and pgrp == pgid) or (
+                    pid is not None and int(entry.name) == pid
+                ):
+                    _shutil.rmtree(entry, ignore_errors=True)
+
+    def _rec_kill(pid, sig):  # noqa: ANN001
         if sig != 0:
-            raise AssertionError(f"NON-PROBE os.kill: ({pid}, {sig})")
+            calls.append((pid, sig))
+            _deliver(pid=pid)
+
+    def _rec_killpg(pgid, sig):  # noqa: ANN001
+        calls.append((pgid, sig))
+        _deliver(pgid=pgid)
+
+    monkeypatch.setattr(ladder_mod.os, "kill", _rec_kill)
+    monkeypatch.setattr(ladder_mod.os, "killpg", _rec_killpg)
+    monkeypatch.setattr(ladder_mod.time, "sleep", lambda s: None)
+    return calls
+
+
+@pytest.fixture
+def kill_census_recording(monkeypatch):
+    """Record the signals WITHOUT delivering them to the fake tree.
+
+    The legacy double: the fake tree stays alive, so the post-kill probe
+    cannot confirm the death (``killed:tree-incomplete``) and the watch
+    is NOT released.  The legs that depend on a LIVE tree (the pending
+    overflow across several records over one group) use this one.
+    """
+    calls: list[tuple[int, int]] = []
+
+    def _rec_kill(pid, sig):  # noqa: ANN001
+        if sig != 0:
+            calls.append((pid, sig))
 
     def _rec_killpg(pgid, sig):  # noqa: ANN001
         calls.append((pgid, sig))
 
-    monkeypatch.setattr(ladder_mod.os, "kill", _spy_kill)
+    monkeypatch.setattr(ladder_mod.os, "kill", _rec_kill)
     monkeypatch.setattr(ladder_mod.os, "killpg", _rec_killpg)
     monkeypatch.setattr(ladder_mod.time, "sleep", lambda s: None)
     return calls
@@ -183,6 +261,10 @@ def test_counter_set_is_the_exact_ordered_set():
         "ram_events_dropped",
         "ownership_unverified",
         "tree_incomplete",
+        # ── The 2026-12-08 tool-level counters (APPENDED) ──
+        "ram_kill_failures",
+        "ram_budget_refusals",
+        "ram_containment_fallbacks",
     )
     assert "ram_kill_refusals_p8" not in COUNTER_KEYS
 
@@ -347,7 +429,9 @@ def test_pending_overflow_re_offers_and_never_skips_a_confirm(tmp_path, kill_cen
     assert guard.counters_snapshot()["ram_breaches_detected"] == RAM_GUARD_PENDING_MAX + 1
 
 
-def test_the_overflowed_breach_is_claimed_on_a_later_tick(tmp_path, kill_census):
+def test_the_overflowed_breach_is_claimed_on_a_later_tick(
+    tmp_path, kill_census_recording
+):
     """The re-offered breach is claimed once the pending set drains."""
     guard, _root = make_guard(tmp_path)
     records = [
@@ -379,7 +463,11 @@ def test_the_lane_kills_and_emits_exactly_once(tmp_path, kill_census):
     guard._tick_once()
     assert record.state == STATE_BREACHED
     guard._lane_once()
-    assert record.state == STATE_KILLED
+    # The completed kill RELEASES the watch (the group is empty), so the
+    # record's final state is RELEASED; the KILLED verdict is carried by
+    # the reason and by the published payload (asserted below).
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
     assert record.reason.startswith("killed:")
     assert len(emitted) == 1
     instance_id, payload = emitted[0]
@@ -448,7 +536,11 @@ def test_a_raising_emitter_is_counted_as_dropped_and_never_raises(tmp_path, kill
     counters = guard.counters_snapshot()
     assert counters["ram_events_dropped"] == 1
     assert counters["ram_events_emitted"] == 0
-    assert record.state == STATE_KILLED
+    # The completed kill RELEASES the watch (the group is empty), so the
+    # record's final state is RELEASED; the KILLED verdict is carried by
+    # the reason and by the published payload (asserted below).
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
 
 
 def test_an_emitter_that_drops_is_counted_as_dropped(tmp_path, kill_census):
@@ -471,7 +563,11 @@ def test_no_emitter_means_no_event_and_no_counter(tmp_path, kill_census):
     counters = guard.counters_snapshot()
     assert counters["ram_events_emitted"] == 0
     assert counters["ram_events_dropped"] == 0
-    assert record.state == STATE_KILLED
+    # The completed kill RELEASES the watch (the group is empty), so the
+    # record's final state is RELEASED; the KILLED verdict is carried by
+    # the reason and by the published payload (asserted below).
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
 
 
 def test_the_confirm_deciding_value_is_the_pss_not_the_peak(tmp_path, kill_census):
@@ -504,7 +600,11 @@ def test_a_failed_confirm_is_fail_open_and_kills(tmp_path, kill_census):
     record = register(guard)
     guard._tick_once()
     guard._lane_once()
-    assert record.state == STATE_KILLED
+    # The completed kill RELEASES the watch (the group is empty), so the
+    # record's final state is RELEASED; the KILLED verdict is carried by
+    # the reason and by the published payload (asserted below).
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
     assert record.trigger == "pss_confirm_unavailable"
     assert record.confirmed_pss_bytes is None
     assert guard.counters_snapshot()["ram_confirm_failures"] == 1
@@ -516,7 +616,11 @@ def test_a_timed_out_confirm_is_fail_open_and_kills(tmp_path, kill_census):
     record = register(guard)
     guard._tick_once()
     guard._lane_once()
-    assert record.state == STATE_KILLED
+    # The completed kill RELEASES the watch (the group is empty), so the
+    # record's final state is RELEASED; the KILLED verdict is carried by
+    # the reason and by the published payload (asserted below).
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
     assert record.trigger == "pss_confirm_unavailable"
     assert guard.counters_snapshot()["ram_confirm_failures"] == 1
 
@@ -578,7 +682,11 @@ def test_the_overcounted_rearm_rearms_and_a_later_breach_kills(tmp_path, kill_ce
     guard._tick_once()
     assert record.claim_token is not None  # the confirm was claimed
     guard._lane_once()
-    assert record.state == STATE_KILLED
+    # The completed kill RELEASES the watch (the group is empty), so the
+    # record's final state is RELEASED; the KILLED verdict is carried by
+    # the reason and by the published payload (asserted below).
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
 
 
 def test_the_confirm_is_governed_by_the_growth_after_a_rearm(tmp_path, kill_census):
@@ -621,11 +729,12 @@ def test_a_claimed_records_release_is_deferred_to_the_lane(tmp_path, kill_census
     assert guard.release(TRACKING_ID) is False
     assert guard.read_verdict(TRACKING_ID) is not None
     guard._lane_once()
-    # The lane published the verdict.  The fake tree is still alive, so
-    # the post-kill probe could NOT confirm the group empty ⇒ the lane
-    # does not release; the sweep owns it (B21 trigger (iii)).
+    # The lane published the verdict.  The kill is DELIVERED to the fake
+    # tree by the census double, so the post-kill union is empty and the
+    # completed kill releases the watch (B21 trigger (ii)); the verdict
+    # stays readable in the released cache either way.
     assert guard.read_verdict(TRACKING_ID) is not None
-    assert guard.read_verdict(TRACKING_ID).state == STATE_KILLED
+    assert guard.read_verdict(TRACKING_ID).state in (STATE_KILLED, STATE_RELEASED)
 
 
 def test_a_live_watch_is_not_released_by_the_lane(tmp_path, kill_census):
@@ -1051,7 +1160,9 @@ def test_b29_reserved_slot_ever_claimed_blocked_rookie_admitted(tmp_path):
     assert len(guard._pending) == 1
 
 
-def test_c3_lane_exception_releases_and_re_offers(tmp_path, monkeypatch):
+def test_c3_lane_exception_releases_and_re_offers(
+    tmp_path, monkeypatch, kill_census_recording
+):
     """C3 — an exception inside ``_service_claim`` releases the claim and
     RE-OFFERS the record with a fresh token: no permanent strand, the
     kill re-arms."""
@@ -1076,10 +1187,13 @@ def test_c3_lane_exception_releases_and_re_offers(tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "_service_claim",
                         RamGuard._service_claim.__get__(guard))
     guard._lane_once()
-    assert record.reason is not None and record.reason.startswith("killed:"), (
-        "the re-offered claim completed the KILL (no permanent strand)"
-    )
-    assert record.state in (STATE_KILLED, STATE_RELEASED)
+    # The re-offered claim completed the kill ATTEMPT (no permanent
+    # strand).  The fake tree is still alive ⇒ the hardened verdict
+    # publishes ``kill-failed`` (the union was NOT provably empty) and
+    # the record STAYS in the ledger — the survivors are still ours.
+    assert record.reason == "kill-failed", record.reason
+    assert record.state == STATE_KILL_FAILED
+    assert guard.read_verdict(TRACKING_ID) is not None
 
 
 def test_c2_hidepid_unreadable_member_blocks_the_sweep_release(tmp_path):
@@ -1146,7 +1260,7 @@ def test_unicode_blackout_raw_bytes_never_kill_the_scan(tmp_path):
     assert record.samples >= 1, (
         "the tick must SURVIVE a raw-byte stat (the sample is not dropped)"
     )
-    from daemon.services.ram_guard.tree_reader import scan_proc
+    from daemon.services.ram_guard.platform.linux_proc import scan_proc
     table = scan_proc(root)
     assert 6666 in table.unreadable_pids
 

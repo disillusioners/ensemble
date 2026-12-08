@@ -45,7 +45,7 @@ from daemon.services.ram_guard.guard import (
     RAM_GUARD_PENDING_MAX,
     RamGuard,
 )
-from daemon.services.ram_guard.ladder import REASON_GROUP_EMPTY
+from daemon.services.ram_guard.platform.ladder import REASON_GROUP_EMPTY
 from daemon.services.ram_guard.verdict import (
     STATE_KILLED,
     STATE_RELEASED,
@@ -69,7 +69,7 @@ CEILING_BYTES = 512 * 1024
 
 @pytest.fixture
 def kill_census(monkeypatch):
-    from daemon.services.ram_guard import ladder as ladder_mod
+    from daemon.services.ram_guard.platform import ladder as ladder_mod
 
     calls: list[tuple[int, int]] = []
 
@@ -360,7 +360,7 @@ def test_t18_the_sweep_is_bounded_to_the_registry_and_never_signals(
         if sig != 0:
             raise AssertionError(f"the liveness sweep must never signal: ({pid}, {sig})")
 
-    from daemon.services.ram_guard import ladder as ladder_mod
+    from daemon.services.ram_guard.platform import ladder as ladder_mod
 
     monkeypatch.setattr(ladder_mod.os, "kill", _no_signal)
     monkeypatch.setattr(ladder_mod.os, "killpg", _no_signal)
@@ -418,7 +418,7 @@ def test_t25_trigger_ii_terminal_resolution_with_empty_group_via_the_lane(
     guard._tick_once()  # breach + claim
     # The confirm succeeds with the breach-time PSS reading (>= ceiling) —
     # the tree collapses only between the confirm and the ladder scan.
-    from daemon.services.ram_guard.tree_reader import TreeReading
+    from daemon.services.ram_guard.platform.linux_proc import TreeReading
 
     def _confirm_reading(proc_root, members):  # noqa: ANN001
         return TreeReading(
@@ -452,7 +452,7 @@ def test_t25_trigger_iii_post_kill_probe_empty_group_via_the_lane(tmp_path, kill
     record = _register(guard)
     guard._tick_once()
     # The census records the kill; simulate the tree dying at the KILL.
-    from daemon.services.ram_guard import ladder as ladder_mod
+    from daemon.services.ram_guard.platform import ladder as ladder_mod
 
     def _killpg_and_die(pgid, sig):  # noqa: ANN001
         if sig == 9:
@@ -464,7 +464,7 @@ def test_t25_trigger_iii_post_kill_probe_empty_group_via_the_lane(tmp_path, kill
         guard._lane_once()
     # The post-kill probe confirmed the empty group ⇒ ``killed:ladder``
     # (NOT ``killed:tree-incomplete``) and the lane released (trigger iii).
-    from daemon.services.ram_guard.ladder import REASON_LADDER
+    from daemon.services.ram_guard.platform.ladder import REASON_LADDER
 
     assert record.reason == REASON_LADDER
     assert record.state == STATE_RELEASED
@@ -496,7 +496,7 @@ def test_t22_the_canonical_q2_strings_are_pinned_in_the_guard_module():
 def test_p5_leaderless_case_no_reason_code(tmp_path, kill_census):
     """The leaderless case re-anchors identity and yields NO reason code
     (a kill proceeds on group membership; there is no ``refused:``)."""
-    from daemon.services.ram_guard.ladder import ram_kill_ladder
+    from daemon.services.ram_guard.platform.ladder import ram_kill_ladder
 
     root = write_proc_tree(
         tmp_path / "proc",

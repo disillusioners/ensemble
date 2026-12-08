@@ -29,7 +29,40 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from .tree_reader import PROC_ROOT, read_stat_entry, scan_proc
+from .linux_proc import PROC_ROOT, read_stat_entry, scan_proc
+from ..reasons import (
+    OWNERSHIP_ENV_VAR,
+    OWNERSHIP_ENV_VAR_BY_LANE,
+    OWNERSHIP_ENV_VAR_PROC,
+    PERMANENT_REFUSALS,
+    REASON_DAEMON_GROUP,
+    REASON_GROUP_DEAD_AFTER_GRACE,
+    REASON_GROUP_EMPTY,
+    REASON_GROUP_UNKNOWN,
+    REASON_GUARD_DISABLED,
+    REASON_KILL_FAILED,
+    REASON_LADDER,
+    REASON_LEADER_UNREADABLE,
+    REASON_NOT_REGISTERED,
+    REASON_PGID_INVALID,
+    REASON_PGID_NOT_REGISTERED,
+    REASON_PGID_RECYCLED,
+    REASON_PGID_SELF,
+    REASON_PLATFORM_UNSUPPORTED,
+    REASON_SET,
+    REASON_TERM_ESRCH,
+    REASON_TREE_INCOMPLETE,
+    REFUSAL_PREDICATE_BUCKET,
+    STATUS_ALREADY_DEAD,
+    STATUS_KILL_FAILED,
+    STATUS_KILLED,
+    STATUS_REFUSED,
+    STATUS_SET,
+    TRANSIENT_REFUSALS,
+    is_permanent_refusal,
+    is_transient_refusal,
+    refusal_bucket,
+)
 
 # ── Module constants (§15 B16 — NOT knobs) ─────────────────────────────────
 
@@ -38,149 +71,6 @@ from .tree_reader import PROC_ROOT, read_stat_entry, scan_proc
 #: slices with a live early exit).  Reimplemented here — the
 #: ``bash_spawn_reaper`` import stays forbidden (§7).
 RAM_GUARD_GRACE_POLL_SLICE_SECONDS = 0.025
-
-#: The ownership-stamp environment variable.  The SAME literal as
-#: ``bash_spawn_reaper.BASH_TRACKING_ENV_VAR`` — duplicated (not
-#: imported) because the import freeze forbids importing the reaper;
-#: the coupling is pinned by a test instead.
-#:
-#: This is also the LEGACY default: a caller that does not pass
-#: ``lane`` gets the bash lane's variable, exactly as before the
-#: lane-aware P6 (leader ruling 2026-11-11).
-OWNERSHIP_ENV_VAR = "ENSEMBLE_BASH_TRACKING_ID"
-
-#: The proc lane's ownership-stamp variable — the SAME literal as
-#: ``proc_tools._TRACKING_ENV_VAR`` (duplicated, not imported: the
-#: import freeze forbids ``ram_guard → daemon/tools``; the coupling is
-#: pinned by a test).
-OWNERSHIP_ENV_VAR_PROC = "ENSEMBLE_PROC_TRACKING_ID"
-
-#: The per-lane ownership-stamp variables (leader ruling 2026-11-11).
-#: The stamp is set BY THE TOOL at its spawn boundary, under the LANE'S
-#: OWN variable, and inherited down the tree — so P6 reads the
-#: LANE-APPROPRIATE variable for the spawn it is about to signal:
-#: the lane's own stamp matching ⇒ VERIFIED (a positive signal, NOT
-#: counted as unverified); the stamp absent ⇒ unverifiable (PROCEED +
-#: ``ownership_unverified++``); the OTHER lane's stamp present ⇒
-#: MISMATCH ⇒ REFUSE (cross-presence does not occur legitimately).
-OWNERSHIP_ENV_VAR_BY_LANE = {
-    "bash": OWNERSHIP_ENV_VAR,
-    "proc": OWNERSHIP_ENV_VAR_PROC,
-}
-
-# ── The reason set (§15 B4 — ordered, exact, 15 codes) ─────────────────────
-
-REASON_TERM_ESRCH = "killed:term-esrch"
-REASON_GROUP_DEAD_AFTER_GRACE = "killed:group-dead-after-grace"
-REASON_LADDER = "killed:ladder"
-REASON_TREE_INCOMPLETE = "killed:tree-incomplete"
-REASON_GROUP_EMPTY = "already-dead:group-empty"
-REASON_GUARD_DISABLED = "refused:guard-disabled"
-REASON_NOT_REGISTERED = "refused:not-registered"
-REASON_PLATFORM_UNSUPPORTED = "refused:platform-unsupported"
-REASON_PGID_NOT_REGISTERED = "refused:pgid-not-registered"
-REASON_PGID_INVALID = "refused:pgid-invalid"
-REASON_PGID_SELF = "refused:pgid-self"
-REASON_DAEMON_GROUP = "refused:daemon-group"
-REASON_PGID_RECYCLED = "refused:pgid-recycled"
-REASON_LEADER_UNREADABLE = "refused:leader-unreadable"
-REASON_OWNERSHIP_MISMATCH = "refused:ownership-mismatch"  # RETIRED (§18.2) — kept for compat only; no longer in REASON_SET
-REASON_GROUP_UNKNOWN = "refused:group-unknown"
-
-#: The authoritative exact set — 15 codes (§15 B4; §18.2).
-REASON_SET: tuple[str, ...] = (
-    REASON_TERM_ESRCH,
-    REASON_GROUP_DEAD_AFTER_GRACE,
-    REASON_LADDER,
-    REASON_TREE_INCOMPLETE,
-    REASON_GROUP_EMPTY,
-    REASON_GUARD_DISABLED,
-    REASON_NOT_REGISTERED,
-    REASON_PLATFORM_UNSUPPORTED,
-    REASON_PGID_NOT_REGISTERED,
-    REASON_PGID_INVALID,
-    REASON_PGID_SELF,
-    REASON_DAEMON_GROUP,
-    REASON_PGID_RECYCLED,
-    REASON_LEADER_UNREADABLE,
-    REASON_GROUP_UNKNOWN,
-)
-
-#: The status set (§15 B4).
-STATUS_SET: tuple[str, ...] = ("killed", "already-dead", "refused")
-
-STATUS_KILLED = "killed"
-STATUS_ALREADY_DEAD = "already-dead"
-STATUS_REFUSED = "refused"
-
-# ── The refusal classification (§15 B27 — verbatim) ─────────────────────────
-
-#: The refusal classification (§15 B27, verbatim):
-#:
-#:     transient (re-arm to WATCHING; re-claimable on a later tick): refused:leader-unreadable, refused:group-unknown
-#:     permanent (kill-decision terminal; the record stays
-#:     REFUSED-but-watching per ruling A §18.1): refused:guard-disabled,
-#:     refused:not-registered, refused:platform-unsupported,
-#:     refused:pgid-not-registered, refused:pgid-invalid, refused:pgid-self,
-#:     refused:daemon-group, refused:pgid-recycled
-#:     retired (§18.2): refused:ownership-mismatch
-#:
-#: (The two RENAMED/REMOVED members of the iteration-001 vocabulary are
-#: recorded here as ruled: ``refused:platform-win32`` was RENAMED to
-#: ``refused:platform-unsupported`` — the guard is Linux-only by design
-#: and a win32-specific name is wrong on macOS/BSD — and NOTHING was
-#: REMOVED.)
-
-#: TRANSIENT — re-arm to WATCHING; re-claimable on a later tick.
-TRANSIENT_REFUSALS: tuple[str, ...] = (
-    REASON_LEADER_UNREADABLE,
-    REASON_GROUP_UNKNOWN,
-)
-
-#: PERMANENT — kill-decision terminal (ruling A §18.1): the
-#: record stays REFUSED-but-watching; NO release.
-PERMANENT_REFUSALS: tuple[str, ...] = (
-    REASON_GUARD_DISABLED,
-    REASON_NOT_REGISTERED,
-    REASON_PLATFORM_UNSUPPORTED,
-    REASON_PGID_NOT_REGISTERED,
-    REASON_PGID_INVALID,
-    REASON_PGID_SELF,
-    REASON_DAEMON_GROUP,
-    REASON_PGID_RECYCLED,
-)
-
-#: Which pre-kill predicate each refusal belongs to — the counter
-#: buckets ``ram_kill_refusals_p0 … p7`` (§15 B5; there is NO p8).
-REFUSAL_PREDICATE_BUCKET: dict[str, str] = {
-    REASON_GUARD_DISABLED: "p0",
-    REASON_NOT_REGISTERED: "p0",
-    REASON_PLATFORM_UNSUPPORTED: "p0",
-    REASON_PGID_NOT_REGISTERED: "p1",
-    REASON_PGID_INVALID: "p2",
-    REASON_DAEMON_GROUP: "p3",
-    REASON_PGID_SELF: "p4",
-    REASON_PGID_RECYCLED: "p5",
-    REASON_LEADER_UNREADABLE: "p5",
-    REASON_GROUP_UNKNOWN: "p7",
-}
-
-
-def is_transient_refusal(reason: str) -> bool:
-    """``True`` for the two transient refusals (§15 B27)."""
-    return reason in TRANSIENT_REFUSALS
-
-
-def is_permanent_refusal(reason: str) -> bool:
-    """``True`` for the EIGHT permanent refusals (§15 B27; §18.2
-    retired ``refused:ownership-mismatch``)."""
-    return reason in PERMANENT_REFUSALS
-
-
-def refusal_bucket(reason: str) -> Optional[str]:
-    """The counter bucket (``p0``…``p7``) a refusal reason belongs to."""
-    return REFUSAL_PREDICATE_BUCKET.get(reason)
-
 
 # ── The individual pre-kill predicates (P0–P7; P5a RETIRED §18.3) ─────────
 
@@ -478,7 +368,54 @@ def check_p7_group_liveness(
 # ── The ladder ──────────────────────────────────────────────────────────────
 
 
-def _grace_wait_for_death(pgid: int, grace_seconds: float) -> None:
+def _group_alive(pgid: int) -> bool:
+    """Is the process group still alive? (``killpg(pgid, 0)`` — a probe.)"""
+    try:
+        os.killpg(int(pgid), 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # EPERM / probe failure ⇒ assume alive
+    return True
+
+
+def _union_alive(union_pids, proc_root: Path) -> tuple[int, ...]:
+    """The union members that are still ALIVE (not gone, not a zombie).
+
+    The hardened union's liveness check: the tracked PROCESS GROUP can
+    be empty while a survivor is still running — the Dec-7 shape.  The
+    group being empty is NOT evidence that the execution is dead.
+    """
+    alive: list[int] = []
+    for pid in union_pids or ():
+        try:
+            pid = int(pid)
+        except (TypeError, ValueError):
+            continue
+        if pid <= 0:
+            continue
+        try:
+            stat = read_stat_entry(proc_root, pid)
+        except Exception:  # noqa: BLE001 — an unreadable member is UNPROVABLE
+            alive.append(pid)
+            continue
+        if stat.absent:
+            continue
+        if stat.unreadable:
+            alive.append(pid)
+            continue
+        if (stat.state or "").startswith("Z"):
+            continue
+        alive.append(pid)
+    return tuple(alive)
+
+
+def _grace_wait_for_death(
+    pgid: int,
+    grace_seconds: float,
+    union_pids=(),
+    proc_root: Path = PROC_ROOT,
+) -> None:
     """Sleep the TERM→KILL grace in short poll slices, exiting early.
 
     The slices are computed ARITHMETICALLY (not off a monotonic
@@ -486,6 +423,9 @@ def _grace_wait_for_death(pgid: int, grace_seconds: float) -> None:
     live group — including under a mocked ``time.sleep`` in tests.  The
     death probe is ``killpg(pgid, 0)`` — signal 0 is a LIVENESS PROBE,
     not a signal.
+
+    With a UNION the probe ALSO considers the union's members: a group
+    that emptied while a survivor is still running is NOT a death.
     """
     if grace_seconds <= 0:
         return
@@ -495,17 +435,21 @@ def _grace_wait_for_death(pgid: int, grace_seconds: float) -> None:
         remaining = grace_seconds - i * interval
         if remaining <= 0:
             return
-        try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
-            return  # the group died mid-grace — don't burn the remainder
-        except OSError:
-            pass  # EPERM / probe failure ⇒ assume alive, keep sleeping
+        if not _group_alive(pgid):
+            if union_pids and _union_alive(union_pids, proc_root):
+                pass  # the group is empty but a union member survives
+            else:
+                return  # the group died mid-grace — don't burn the remainder
+        elif not union_pids:
+            pass
         time.sleep(min(interval, remaining))
 
 
 def probe_tree_after_kill(
-    proc_root: Path, pgid: int, watched_pids: tuple[int, ...] = ()
+    proc_root: Path,
+    pgid: int,
+    watched_pids: tuple[int, ...] = (),
+    union_pids: tuple[int, ...] = (),
 ) -> bool:
     """P8 — the POST-KILL verification probe.
 
@@ -513,6 +457,9 @@ def probe_tree_after_kill(
     completed and no live member of the group remains).  ``False`` when
     the outcome is unknown or incomplete ⇒ the reason becomes
     ``killed:tree-incomplete``.
+
+    With a UNION the probe ALSO requires the union to be empty: a
+    survivor outside the tracked group means the execution is NOT dead.
     """
     table = scan_proc(proc_root)
     if not table.scan_complete:
@@ -523,7 +470,11 @@ def probe_tree_after_kill(
     poison = [p for p in table.unreadable_pids if not watched_pids or p in watched_pids]
     if poison:
         return False
-    return not table.by_pgrp.get(int(pgid), ())
+    if table.by_pgrp.get(int(pgid), ()):
+        return False
+    if union_pids and _union_alive(union_pids, proc_root):
+        return False
+    return True
 
 
 def ram_kill_ladder(
@@ -540,6 +491,7 @@ def ram_kill_ladder(
     lane: Optional[str] = None,
     on_ownership_unverified: Optional[Callable[[], None]] = None,
     watched_pids: tuple[int, ...] = (),
+    union_pids: tuple[int, ...] = (),
 ) -> tuple[str, str]:
     """Kill one process group → ``(status, reason)``.
 
@@ -629,7 +581,20 @@ def ram_kill_ladder(
         term_esrch = True
     except OSError:
         pass  # EPERM / other ⇒ continue to the KILL leg (KILL is always reachable)
-    if term_esrch:
+    # ── TERM over the UNION (per pid) — the hardened leg ──
+    # The pgid-scoped signal alone cannot reach a member that left the
+    # group (the Dec-7 shape: the guard SAW all 18 members but
+    # ``members_killable`` was 0).  Each union member is signalled
+    # INDIVIDUALLY; an ESRCH is the member's own death confirmation.
+    if union_pids:
+        for pid in union_pids:
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except ProcessLookupError:
+                continue
+            except OSError:
+                continue
+    if term_esrch and not union_pids:
         # The group died between the gate and the TERM — nothing left to
         # signal; skip the grace + KILL legs.  The ESRCH is itself the
         # death confirmation, so the P8 probe (which runs AFTER the
@@ -638,12 +603,26 @@ def ram_kill_ladder(
 
     # ── slice-probed grace ──
     if grace_seconds > 0:
-        _grace_wait_for_death(int(pgid), grace_seconds)
+        _grace_wait_for_death(
+            int(pgid), grace_seconds, union_pids=union_pids, proc_root=proc_root
+        )
 
     # ── zombie-aware KILL skip ──
     post_grace = scan_proc(proc_root)
-    if post_grace.scan_complete and not post_grace.by_pgrp.get(int(pgid), ()):
-        return _finish_kill(STATUS_KILLED, REASON_GROUP_DEAD_AFTER_GRACE, proc_root, pgid, watched_pids)
+    union_alive = _union_alive(union_pids, proc_root) if union_pids else ()
+    if (
+        post_grace.scan_complete
+        and not post_grace.by_pgrp.get(int(pgid), ())
+        and not union_alive
+    ):
+        return _finish_kill(
+            STATUS_KILLED,
+            REASON_GROUP_DEAD_AFTER_GRACE,
+            proc_root,
+            pgid,
+            watched_pids,
+            union_pids,
+        )
 
     try:
         os.killpg(int(pgid), signal.SIGKILL)
@@ -651,15 +630,34 @@ def ram_kill_ladder(
         pass  # ESRCH: the group exited during the grace window
     except OSError:
         pass
-    return _finish_kill(STATUS_KILLED, REASON_LADDER, proc_root, pgid, watched_pids)
+    if union_pids:
+        for pid in union_pids:
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                continue
+            except OSError:
+                continue
+    return _finish_kill(
+        STATUS_KILLED, REASON_LADDER, proc_root, pgid, watched_pids, union_pids
+    )
 
 
 def _finish_kill(
     status: str, reason: str, proc_root: Path, pgid: int,
     watched_pids: tuple[int, ...] = (),
+    union_pids: tuple[int, ...] = (),
 ) -> tuple[str, str]:
-    """Apply the P8 post-kill probe to a kill outcome (watched-scoped)."""
-    if not probe_tree_after_kill(proc_root, pgid, watched_pids):
+    """Apply the P8 post-kill probe to a kill outcome (watched-scoped).
+
+    With a UNION, a SURVIVOR changes the outcome: the kill did not
+    complete ⇒ ``(kill-failed, "kill-failed")``.  The caller keeps the
+    record in the ledger (the survivors still count against the budgets)
+    and the envelope carries the member count.
+    """
+    if not probe_tree_after_kill(proc_root, pgid, watched_pids, union_pids):
+        if union_pids and _union_alive(union_pids, proc_root):
+            return (STATUS_KILL_FAILED, REASON_KILL_FAILED)
         reason = REASON_TREE_INCOMPLETE
     return (status, reason)
 

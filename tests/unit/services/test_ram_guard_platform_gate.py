@@ -12,7 +12,7 @@ from daemon.config import RamGuardConfig
 from daemon.services.ram_guard import get_ram_guard, set_ram_guard
 from daemon.services.ram_guard.guard import RamGuard
 from daemon.services.ram_guard.verdict import STATE_REFUSED
-from daemon.services.ram_guard.ladder import platform_supported
+from daemon.services.ram_guard.platform.ladder import platform_supported
 
 
 @pytest.fixture
@@ -143,7 +143,7 @@ def test_register_platform_unavailable_never_leader_unreadable():
     assert g.counters_snapshot()["ram_kill_refusals_p5"] == 0
 
 def test_classify_proc_stat_error_process_lookup_is_absent():
-    from daemon.services.ram_guard.tree_reader import classify_proc_stat_error
+    from daemon.services.ram_guard.platform.linux_proc import classify_proc_stat_error
     assert classify_proc_stat_error(ProcessLookupError('gone')) == 'absent'
     assert classify_proc_stat_error(FileNotFoundError('gone')) == 'absent'
     assert classify_proc_stat_error(PermissionError('denied')) == 'unreadable'

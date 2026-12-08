@@ -64,6 +64,15 @@ ENVELOPE_KEYS: tuple[str, ...] = (
     "ram_breach_observed",
     "coincident_timeout",
     "timeout_seconds",
+    # ── The 2026-12-08 tool-level keys (D4) — the 25 original keys keep
+    # their relative order and the MESSAGE stays LAST (the house shape:
+    # the 3-key prefix, then the numerics, then the message tail). ──
+    "containment",
+    "unit",
+    "ceiling_source",
+    "budget",
+    # ── addendum 3 — the refusal's capability classification + platform ──
+    "capability",
     "message",
 )
 
@@ -77,6 +86,9 @@ EVENT_ONLY_KEYS: tuple[str, ...] = (
     "state",
     "tracking_id",
     "breach_at",
+    # ── The 2026-12-08 addition — the work/job reference, so a kill can
+    # be attributed to the work that caused it. ──
+    "job_ref",
 )
 
 EVENT_PAYLOAD_KEYS: tuple[str, ...] = ENVELOPE_KEYS + EVENT_ONLY_KEYS
@@ -176,6 +188,12 @@ def build_ram_envelope_payload(
         "ram_breach_observed": ram_breach_observed,
         "coincident_timeout": coincident_timeout,
         "timeout_seconds": timeout_seconds,
+        # ── D4 — the containment + budget facts ──
+        "containment": getattr(record, "containment", "tracked"),
+        "unit": getattr(record, "unit", None),
+        "ceiling_source": getattr(record, "ceiling_source", ""),
+        "budget": dict(getattr(record, "budget", {}) or {}),
+        "capability": getattr(record, "capability", ""),
         "message": message if message is not None else build_message(record),
     }
     assert tuple(payload.keys()) == ENVELOPE_KEYS, "envelope key set drifted"
@@ -210,6 +228,90 @@ def format_ram_envelope(
     return json.dumps(payload)
 
 
+#: The pre-spawn refusal reasons (D1/D3) — the refusals that happen
+#: BEFORE the execution exists, so there is no record to project.
+PRE_SPAWN_REFUSAL_REASONS: frozenset = frozenset(
+    {
+        "unit-spawn-refused",
+        "budget-exhausted",
+        "containment-unavailable",
+    }
+)
+
+
+def is_refusal_reason(reason: Optional[str]) -> bool:
+    """Is this reason a REFUSAL (the execution never ran)?
+
+    Two classes: the legacy ``refused:`` prefix and the 2026-12-08
+    pre-spawn refusals.
+    """
+    if not reason:
+        return False
+    return str(reason).startswith("refused:") or str(reason) in PRE_SPAWN_REFUSAL_REASONS
+
+
+def build_refusal_envelope(
+    reason: str,
+    *,
+    surface: str = "bash.exec",
+    ceiling_bytes: int = 0,
+    ceiling_source: str = "",
+    budget: Optional[dict] = None,
+    containment: str = "tracked",
+    unit: Optional[str] = None,
+    capability_reason: str = "",
+    capability: str = "",
+) -> str:
+    """The typed envelope for a PRE-SPAWN refusal — the same 29-key shape.
+
+    A refusal before the execution exists has no :class:`SpawnRecord` to
+    project, but the agent's parser must not have to learn a second
+    shape: the key set and its order are IDENTICAL to the kill
+    envelope's, with the zero/unknown values filled in.
+    """
+    payload: dict[str, Any] = {
+        "ok": False,
+        "code": RAM_LIMIT_EXCEEDED_CODE,
+        "surface": surface,
+        "reason": reason,
+        "limit_bytes": int(ceiling_bytes),
+        "rearm_threshold_bytes": int(ceiling_bytes),
+        "observed_peak_bytes": 0,
+        "peak_is_lower_bound": True,
+        "poll_interval_ms": 0,
+        "metric": "",
+        "trigger_metric": "",
+        "confirmed_pss_bytes": None,
+        "under_report_bound_bytes": 0,
+        "pid": 0,
+        "pgid": 0,
+        "tree_complete": True,
+        "members_total": 0,
+        "members_killable": 0,
+        "members_unreachable": 0,
+        "grace_ms": 0,
+        "killed_at": None,
+        "ram_breach_observed": False,
+        "coincident_timeout": False,
+        "timeout_seconds": None,
+        "message": (
+            f"The execution was REFUSED before it started (reason {reason})."
+            + (
+                f" Missing capability: {capability_reason}."
+                if capability_reason
+                else ""
+            )
+        ),
+        "containment": containment,
+        "unit": unit,
+        "ceiling_source": ceiling_source,
+        "budget": dict(budget or {}),
+        "capability": capability or capability_reason,
+    }
+    assert tuple(payload.keys()) == ENVELOPE_KEYS, "envelope key set drifted"
+    return json.dumps(payload)
+
+
 def build_ram_event_payload(record: SpawnRecord) -> dict[str, Any]:
     """The event payload — EXACTLY the §15 B3 key set, in order.
 
@@ -223,6 +325,7 @@ def build_ram_event_payload(record: SpawnRecord) -> dict[str, Any]:
     payload["state"] = record.state
     payload["tracking_id"] = record.tracking_id
     payload["breach_at"] = record.breach_at
+    payload["job_ref"] = getattr(record, "job_ref", None)
     assert tuple(payload.keys()) == EVENT_PAYLOAD_KEYS, "event payload key set drifted"
     return payload
 

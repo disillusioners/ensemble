@@ -42,39 +42,70 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from .ceiling import resolve_ceiling_bytes
+from .budget import (
+    REASON_BUDGET_INCONSISTENT,
+    AdmissionResult,
+    BudgetLedger,
+    BudgetSnapshot,
+)
+from .ceiling import (
+    CEILING_SOURCE_EXPLICIT,
+    CEILING_SOURCE_MEM_AVAILABLE,
+    MIB,
+    RAM_GUARD_CEILING_FLOOR_BYTES,
+    RAM_GUARD_CEILING_FRACTION,
+    RAM_GUARD_CEILING_HARD_CAP_BYTES,
+    resolve_execution_ceiling,
+)
+from .platform import MODE_REQUIRE, resolve_enforcer
+from .platform.base import ArmedExecution, Capability, MemoryEnforcer
 from .errors import build_ram_event_payload
 from .events import RamBreachEmitter
-from .ladder import (
-    REASON_TREE_INCOMPLETE,
-    REASON_LEADER_UNREADABLE,
-    REASON_PLATFORM_UNSUPPORTED,
+from .platform.ladder import (
+    STATUS_KILL_FAILED,
     is_permanent_refusal,
-    refusal_bucket,
     ram_kill_ladder,
     platform_supported,
 )
-from .tree_reader import (
+from .reasons import (
+    OWNERSHIP_ENV_VAR_BY_LANE,
+    REASON_BUDGET_EXHAUSTED,
+    REASON_CONTAINMENT_UNAVAILABLE,
+    REASON_KILL_FAILED,
+    REASON_LEADER_UNREADABLE,
+    REASON_PLATFORM_UNSUPPORTED,
+    REASON_TREE_INCOMPLETE,
+    refusal_bucket,
+)
+from .platform.linux_proc import (
     PROC_ROOT,
     RAM_GUARD_MAX_TREE_DEPTH,
     RAM_GUARD_MAX_TREE_NODES,
     read_start_time,
+    read_stat_entry,
     read_tree_pss,
+    read_tree_pss_swap,
     read_tree_rss,
+    read_tree_rss_swap,
     resolve_members,
+    scan_env_stamp_index,
     scan_proc,
 )
 from .verdict import (
+    STATE_KILL_FAILED,
     STATE_OVERCOUNTED,
     STATE_REFUSED,
     STATE_RELEASED,
     STATE_WATCHING,
+    is_episode_resolved,
     TRIGGER_PSS_CONFIRM_UNAVAILABLE,
     TRIGGER_PSS_THRESHOLD,
     TRIGGER_RSS_THRESHOLD,
@@ -126,6 +157,11 @@ COUNTER_KEYS: tuple[str, ...] = (
     "ram_events_dropped",
     "ownership_unverified",
     "tree_incomplete",
+    # ── The 2026-12-08 tool-level counters (APPENDED — the 16 original
+    # keys and their order are unchanged) ──
+    "ram_kill_failures",
+    "ram_budget_refusals",
+    "ram_containment_fallbacks",
 )
 
 #: The eleven-field heartbeat (§15 B23 — ordered, exact).
@@ -142,6 +178,25 @@ HEARTBEAT_KEYS: tuple[str, ...] = (
     "resolved_ceiling_bytes",
     "ceiling_source",
 )
+
+
+@dataclass(frozen=True)
+class AdmissionOutcome:
+    """The guard's admission verdict for ONE execution (D2 + D3).
+
+    The lanes call this BEFORE the spawn: the ceiling it returns IS the
+    transient unit's ``MemoryMax`` and the amount reserved against the
+    fleet budget.  A refusal is a typed outcome, never a silent
+    downgrade.
+    """
+
+    admitted: bool
+    ceiling_bytes: int
+    ceiling_source: str
+    budget: dict
+    reason: Optional[str] = None
+    lane_key: str = "daemon"
+    mem_available_bytes: int = 0
 
 
 class GuardCounters:
@@ -186,6 +241,19 @@ class RamGuard:
         platform: Optional[str] = None,
         lane_poll_seconds: float = 0.01,
         sweep_every_ticks: int = RAM_GUARD_SWEEP_EVERY_TICKS,
+        # ── D2 — the per-execution ceiling ──
+        ceiling_fraction: float = RAM_GUARD_CEILING_FRACTION,
+        ceiling_floor_bytes: int = RAM_GUARD_CEILING_FLOOR_BYTES,
+        ceiling_hard_cap_bytes: int = RAM_GUARD_CEILING_HARD_CAP_BYTES,
+        # ── D3 — the fleet / lane budget ──
+        fleet_fraction: float = 0.60,
+        fleet_floor_bytes: int = 1073741824,
+        fleet_hard_cap_bytes: int = 6442450944,
+        lane_fraction: float = 0.75,
+        # ── D1 — the containment mode + capability ──
+        containment_mode: str = MODE_REQUIRE,
+        exec_swap_max_bytes: int = 0,
+        exec_deny_unit_spawn: bool = False,
     ) -> None:
         self._enabled = bool(enabled)
         self._poll_interval_ms = int(poll_interval_ms)
@@ -199,15 +267,43 @@ class RamGuard:
         self._lane_poll_seconds = float(lane_poll_seconds)
         self._sweep_every_ticks = int(sweep_every_ticks)
 
+        # ── D2 — the sizing knobs ──
+        self._explicit_ceiling_mib = ceiling_mib
+        self._ceiling_fraction = float(ceiling_fraction)
+        self._ceiling_floor_bytes = int(ceiling_floor_bytes)
+        self._ceiling_hard_cap_bytes = int(ceiling_hard_cap_bytes)
+
+        # ── D3 — the reservation ledger ──
+        self._budget = BudgetLedger(
+            fleet_fraction=fleet_fraction,
+            fleet_floor_bytes=fleet_floor_bytes,
+            fleet_hard_cap_bytes=fleet_hard_cap_bytes,
+            lane_fraction=lane_fraction,
+            ceiling_floor_bytes=int(ceiling_floor_bytes),
+        )
+
+        # ── D1 — the containment mode + the boot-probed capability ──
+        self._containment_mode = str(containment_mode or MODE_REQUIRE)
+        self._exec_swap_max_bytes = int(exec_swap_max_bytes or 0)
+        self._exec_deny_unit_spawn = bool(exec_deny_unit_spawn)
+        self._enforcer: Optional[MemoryEnforcer] = None
+        self._enforcer_capability: Optional[Capability] = None
+
         if resolved_ceiling is not None:
             self._resolved_ceiling_bytes, self._ceiling_source = resolved_ceiling
         else:
-            # The boot-time snapshot.  NEVER raises — a failed detector
-            # yields the fixed fallback + one WARN (§4.7f).
-            self._resolved_ceiling_bytes, self._ceiling_source = resolve_ceiling_bytes(
-                self._proc_root,
-                self._cgroup_root,
-                ceiling_mib=ceiling_mib,
+            # The BOOT snapshot — the heartbeat's starting value.  The
+            # ENFORCED ceiling is derived AT SPAWN (D2); this snapshot
+            # exists so the heartbeat has a value before the first spawn
+            # and so the operator sees the current host context.
+            self._resolved_ceiling_bytes, self._ceiling_source = (
+                resolve_execution_ceiling(
+                    self._available_bytes(),
+                    fraction=self._ceiling_fraction,
+                    floor_bytes=self._ceiling_floor_bytes,
+                    hard_cap_bytes=self._ceiling_hard_cap_bytes,
+                    ceiling_mib=ceiling_mib,
+                )
             )
 
         self._lock = threading.RLock()
@@ -263,6 +359,137 @@ class RamGuard:
     def counters(self) -> GuardCounters:
         return self._counters
 
+    @property
+    def containment_mode(self) -> str:
+        """The configured containment mode (``require``/``auto``/``tracked``)."""
+        return self._containment_mode
+
+    def _available_bytes(self) -> Optional[int]:
+        """The platform's available-memory figure (the seam's answer)."""
+        from .platform import memory_info
+
+        try:
+            return memory_info().available_bytes()
+        except Exception:  # noqa: BLE001 — the seam never raises into the core
+            return None
+
+    def resolve_enforcer(
+        self, mode: Optional[str] = None
+    ) -> tuple[Optional[MemoryEnforcer], Capability]:
+        """The platform seam's registry lookup → ``(enforcer, capability)``.
+
+        ``enforcer is None`` ⇒ the execution MUST be refused (the typed
+        envelope names the missing capability).  The enforcer is cached:
+        the probe is a real transient-unit creation and must not run per
+        spawn.
+        """
+        resolved_mode = str(mode or self._containment_mode)
+        if self._enforcer is not None:
+            return self._enforcer, self._enforcer_capability or Capability(True)
+        enforcer, capability = resolve_enforcer(resolved_mode)
+        self._enforcer = enforcer
+        self._enforcer_capability = capability
+        return enforcer, capability
+
+    @property
+    def enforcer(self) -> Optional[MemoryEnforcer]:
+        """The platform's enforcer (``None`` when none can be armed)."""
+        return self._enforcer
+
+    @property
+    def exec_swap_max_bytes(self) -> int:
+        """The child unit's ``MemorySwapMax`` (0 = no swap escape)."""
+        return self._exec_swap_max_bytes
+
+    @property
+    def exec_deny_unit_spawn(self) -> bool:
+        """The opt-in ``InaccessiblePaths`` fence on the child unit."""
+        return self._exec_deny_unit_spawn
+
+    @property
+    def budget_ledger(self) -> BudgetLedger:
+        """The reservation ledger — the lanes' admission goes through it."""
+        return self._budget
+
+    def resolve_execution_ceiling(self) -> tuple[int, str]:
+        """The AT-SPAWN per-execution ceiling → ``(bytes, source)``.
+
+        D2: derived from ``MemAvailable`` AT SPAWN; ``MemTotal`` is never
+        an input.  The explicit operator knob wins when set.
+        """
+        return resolve_execution_ceiling(
+            self._available_bytes(),
+            fraction=self._ceiling_fraction,
+            floor_bytes=self._ceiling_floor_bytes,
+            hard_cap_bytes=self._ceiling_hard_cap_bytes,
+            ceiling_mib=self._explicit_ceiling_mib,
+        )
+
+    def live_consumption_bytes(self) -> int:
+        """Σ the live records' last accounted totals — the fleet budget's base.
+
+        The fleet's own executions consume the available memory, so the
+        budget base adds their measured consumption back: the budget is
+        then insensitive to the fleet's own size by construction (D3).
+        """
+        with self._lock:
+            return sum(int(r.last_total_bytes) for r in self._registry.values())
+
+    def admit(
+        self,
+        *,
+        tracking_id: str,
+        instance_id: Optional[str],
+        lane: str,
+    ) -> AdmissionOutcome:
+        """Admit ONE execution — the SHARED admission path (D2 + D3 + D6).
+
+        Both surfaces call this before the spawn.  It resolves the
+        per-execution ceiling (D2), reserves it against the fleet and
+        lane budgets (D3), and returns a typed refusal when the budget
+        is exhausted.
+        """
+        lane_key = instance_id or "daemon"
+        ceiling_bytes, ceiling_source = self.resolve_execution_ceiling()
+        available = self._available_bytes()
+        if available is None:
+            available = 0
+        result: AdmissionResult = self._budget.admit(
+            lane_key=lane_key,
+            requested_ceiling_bytes=ceiling_bytes,
+            mem_available_bytes=available,
+            live_consumption_bytes=self.live_consumption_bytes(),
+        )
+        if not result.admitted:
+            logger.error(
+                "ram-guard: admission REFUSED (tracking_id=%s lane=%s "
+                "reason=%s) — the execution is never started",
+                tracking_id,
+                lane_key,
+                result.reason,
+            )
+            return AdmissionOutcome(
+                admitted=False,
+                ceiling_bytes=0,
+                ceiling_source=ceiling_source,
+                budget=result.budget.as_dict(),
+                reason=result.reason,
+                lane_key=lane_key,
+                mem_available_bytes=available,
+            )
+        with self._lock:
+            self._resolved_ceiling_bytes = result.ceiling_bytes
+            self._ceiling_source = ceiling_source
+        return AdmissionOutcome(
+            admitted=True,
+            ceiling_bytes=result.ceiling_bytes,
+            ceiling_source=ceiling_source,
+            budget=result.budget.as_dict(),
+            reason=None,
+            lane_key=lane_key,
+            mem_available_bytes=available,
+        )
+
     def counters_snapshot(self) -> dict[str, int]:
         """The ordered counter snapshot (§15 B5)."""
         with self._lock:
@@ -308,6 +535,14 @@ class RamGuard:
         ceiling_bytes: Optional[int] = None,
         poll_interval_ms: Optional[int] = None,
         grace_ms: Optional[int] = None,
+        unit: Optional[str] = None,
+        containment: str = "tracked",
+        ceiling_source: str = "",
+        budget: Optional[dict] = None,
+        lane_key: str = "daemon",
+        reserved_bytes: int = 0,
+        sid: int = -1,
+        job_ref: Optional[str] = None,
     ) -> Optional[SpawnRecord]:
         """Register a watched spawn → its :class:`SpawnRecord`.
 
@@ -336,6 +571,14 @@ class RamGuard:
                 ceiling_bytes=int(ceiling_bytes if ceiling_bytes is not None else self._resolved_ceiling_bytes),
                 poll_interval_ms=int(poll_interval_ms if poll_interval_ms is not None else self._poll_interval_ms),
                 grace_ms=int(grace_ms if grace_ms is not None else int(self._grace_seconds * 1000)),
+                unit=unit,
+                containment=containment,
+                ceiling_source=ceiling_source,
+                budget=dict(budget or {}),
+                lane_key=lane_key,
+                reserved_bytes=int(reserved_bytes),
+                sid=int(sid),
+                job_ref=job_ref,
             )
             with self._lock:
                 record.state = STATE_REFUSED
@@ -354,6 +597,14 @@ class RamGuard:
         if start_time_status == "absent":
             return None
         # Platform-unavailable is handled by the gate above.
+        if int(sid) < 0:
+            # The leader's SESSION id — the union's second leg.  Read it
+            # HERE (at registration) so the session relation can never
+            # drift onto a recycled pid.
+            try:
+                sid = int(read_stat_entry(self._proc_root, int(pid)).sid or -1)
+            except Exception:  # noqa: BLE001 — an unreadable sid is -1
+                sid = -1
         record = SpawnRecord(
             tracking_id=tracking_id,
             instance_id=instance_id,
@@ -364,6 +615,14 @@ class RamGuard:
             ceiling_bytes=int(ceiling_bytes if ceiling_bytes is not None else self._resolved_ceiling_bytes),
             poll_interval_ms=int(poll_interval_ms if poll_interval_ms is not None else self._poll_interval_ms),
             grace_ms=int(grace_ms if grace_ms is not None else int(self._grace_seconds * 1000)),
+            unit=unit,
+            containment=containment,
+            ceiling_source=ceiling_source,
+            budget=dict(budget or {}),
+            lane_key=lane_key,
+            reserved_bytes=int(reserved_bytes),
+            sid=int(sid),
+            job_ref=job_ref,
         )
         with self._lock:
             existing = self._registry.get(tracking_id)
@@ -386,6 +645,8 @@ class RamGuard:
                 record.reason = REASON_LEADER_UNREADABLE
                 self._counters.bump("ram_kill_refusals_" + refusal_bucket(REASON_LEADER_UNREADABLE))
             self._registry[tracking_id] = record
+        # ── D4 — the SPAWN log line (closes the proc.exec attribution gap) ──
+        self._log_spawn(record)
         return record
 
     def read_verdict(self, tracking_id: str) -> Optional[SpawnRecord]:
@@ -421,7 +682,12 @@ class RamGuard:
             self._registry.pop(tracking_id, None)
             record.mark_released()
             self._remember_released(record)
-            return True
+            reserved = int(getattr(record, "reserved_bytes", 0) or 0)
+            lane_key = getattr(record, "lane_key", "daemon")
+        # The RESERVATION returns to the budget (the execution is gone).
+        if reserved > 0:
+            self._budget.release(lane_key=lane_key, reserved_bytes=reserved)
+        return True
 
     def _remember_released(self, record: SpawnRecord) -> None:
         self._released[record.tracking_id] = record
@@ -491,6 +757,11 @@ class RamGuard:
             records = list(self._registry.values())
         # The scan is OUTSIDE the lock — it is the expensive part.
         table = scan_proc(self._proc_root)
+        # ── The env-stamp index — ONE pass over the daemon uid's processes,
+        # matching every live record's ownership stamp.  This is the leg
+        # that reaches the ORPHAN (re-parented to init ⇒ outside both the
+        # pgid relation and the ppid closure). ──
+        stamp_index = self._scan_env_stamp_index(records)
         if not table.scan_complete:
             # Skip-fast: enumeration failed — increment enumeration_failures
             # for every record under a SINGLE lock instead of per-record.
@@ -500,7 +771,7 @@ class RamGuard:
             # Still run liveness sweep + heartbeat stamping below.
         else:
             for record in records:
-                self._sample_record(record, table, now)
+                self._sample_record(record, table, now, stamp_index)
         if self._sweep_every_ticks > 0 and self._ticks % self._sweep_every_ticks == 0:
             self._liveness_sweep()
         # Heartbeat truthfulness (C6): stamp last_tick_at ONLY after a
@@ -508,8 +779,33 @@ class RamGuard:
         with self._lock:
             self._last_tick_at = now
 
-    def _sample_record(self, record: SpawnRecord, table, now: float) -> None:
-        """Sample one record — the RSS trigger, the peak, the counters."""
+    def _scan_env_stamp_index(self, records) -> dict:
+        """The per-tick ownership-stamp index → ``{tracking_id: pids}``.
+
+        One ``/proc`` sweep per tick, matching every live record's stamp
+        (the lane's own variable).  A record with no lane mapping (an
+        unknown lane) is simply not stamped.
+        """
+        markers: dict[str, str] = {}
+        for record in records:
+            name = OWNERSHIP_ENV_VAR_BY_LANE.get(record.lane)
+            if not name:
+                continue
+            markers[record.tracking_id] = name
+        if not markers:
+            return {}
+        try:
+            index = scan_env_stamp_index(
+                self._proc_root, markers=markers, uid=os.geteuid()
+            )
+        except Exception:  # noqa: BLE001 — the scan never raises into the tick
+            return {}
+        return index
+
+    def _sample_record(
+        self, record: SpawnRecord, table, now: float, stamp_index: Optional[dict] = None
+    ) -> None:
+        """Sample one record — the union trigger, the peak, the counters."""
         if not table.scan_complete:
             # ENUMERATION FAILURE — the sample is DROPPED: the peak keeps
             # its value, no breach is evaluated, ``enumeration_failures``
@@ -518,8 +814,13 @@ class RamGuard:
                 record.enumeration_failures += 1
             return
 
-        members, group_count, killable = self._resolve_members(record, table)
-        reading = read_tree_rss(self._proc_root, members)
+        members, group_count, killable = self._resolve_members(
+            record, table, stamp_index
+        )
+        # The HARDENED accounting metric: RSS + VmSwap (the Dec-7 fleet
+        # exhausted 8 GiB of swap BEFORE the kernel OOM killed it, and a
+        # pure-RSS accounting is blind to that).
+        reading = read_tree_rss_swap(self._proc_root, members)
 
         with self._lock:
             # Leader ruling (extended, cycle 3) — ALL consumers read the
@@ -605,7 +906,7 @@ class RamGuard:
             self._pending.append((record.tracking_id, record.claim_token))
 
     def _resolve_members(
-        self, record: SpawnRecord, table
+        self, record: SpawnRecord, table, stamp_index: Optional[dict] = None
     ) -> tuple[tuple[int, ...], int, int]:
         """Resolve the record's member set — with the CARRY-FORWARD rule.
 
@@ -618,12 +919,17 @@ class RamGuard:
         Without the carry-forward the re-anchor would re-adopt a
         recycled pgid's members.
         """
+        stamped = ()
+        if stamp_index:
+            stamped = tuple(stamp_index.get(record.tracking_id, ()))
         resolved = resolve_members(
             table,
             pgid=record.pgid,
             leader_pid=record.pid,
             max_depth=RAM_GUARD_MAX_TREE_DEPTH,
             max_nodes=RAM_GUARD_MAX_TREE_NODES,
+            sid=record.sid,
+            env_stamped_pids=stamped,
         )
         observed_alive = {pid for pid in record.members if pid in table.entries}
         carry = self._descendant_closure(table, observed_alive)
@@ -649,7 +955,11 @@ class RamGuard:
         group_count = sum(
             1 for pid in members if (table.entries.get(pid) is not None and table.entries[pid].pgrp == record.pgid)
         )
-        killable = group_count
+        # The HARDENED reachability: every member is signalled INDIVIDUALLY
+        # (the per-pid union kill), so a member that left the pgid is
+        # still REACHABLE.  Only an UNREADABLE member is unreachable.
+        unreadable = set(table.unreadable_pids)
+        killable = sum(1 for pid in members if pid not in unreadable)
         return members, group_count, killable
 
     def _descendant_closure(self, table, seeds) -> set[int]:
@@ -793,7 +1103,7 @@ class RamGuard:
         """
         members = record.members
         started = time.monotonic()
-        reading = read_tree_pss(self._proc_root, members)
+        reading = read_tree_pss_swap(self._proc_root, members)
         elapsed_ms = (time.monotonic() - started) * 1000.0
         timed_out = elapsed_ms > self._pss_confirm_deadline_ms
         ok = (not timed_out) and bool(reading.complete)
@@ -817,6 +1127,7 @@ class RamGuard:
             lane=record.lane,
             on_ownership_unverified=lambda: self._bump("ownership_unverified"),
             watched_pids=record.ever_members,
+            union_pids=record.members,
         )
 
         now = time.time()
@@ -830,6 +1141,15 @@ class RamGuard:
                     self._counters.bump("tree_incomplete")
                 publish = True
                 group_empty = reason != REASON_TREE_INCOMPLETE
+            elif status == STATUS_KILL_FAILED:
+                # The kill did NOT complete — survivors remain.  The record
+                # STAYS in the ledger (the survivors still count against
+                # the lane + fleet budgets) and the envelope carries the
+                # member count.  It is NOT a KILLED verdict.
+                record.mark_kill_failed(now, reason)
+                self._counters.bump("ram_kill_failures")
+                publish = True
+                group_empty = False
             elif status == "already-dead":
                 # ``already-dead:group-empty`` — the group is empty, the
                 # watch is over, nothing was signalled.
@@ -878,6 +1198,33 @@ class RamGuard:
             self._log_refusal(record, refusal)
 
     # ── The event HOOK (T23) ───────────────────────────────────────────────
+
+    def _log_spawn(self, record: SpawnRecord) -> None:
+        """The SPAWN log line — ONE per guarded execution, on BOTH surfaces.
+
+        D4: the proc lane used to leave NO spawn trace, so a proc.exec
+        kill could not be attributed to any instance.  This line closes
+        that gap: it names the instance, the lane, the tracking id, the
+        containment, the unit and the budget state.  CONTENT-FREE — ids
+        and numbers only (no argv, no env, no paths, no reprs).
+        """
+        payload = {
+            "event": "spawn",
+            "ts": time.time(),
+            "instance_id": record.instance_id,
+            "job_ref": getattr(record, "job_ref", None),
+            "lane": record.lane,
+            "surface": record.lane,
+            "tracking_id": record.tracking_id,
+            "unit": getattr(record, "unit", None),
+            "containment": getattr(record, "containment", "tracked"),
+            "limit_bytes": int(record.ceiling_bytes),
+            "peak_bytes": int(record.observed_peak_bytes),
+            "reason": record.reason or "",
+            "ceiling_source": getattr(record, "ceiling_source", ""),
+            "budget": dict(getattr(record, "budget", {}) or {}),
+        }
+        logger.info("ram-guard: %s", json.dumps(payload, default=str))
 
     def _log_refusal(self, record: SpawnRecord, reason: str) -> None:
         """The REFUSAL transition log line — CONTENT-FREE (arch §5 / :779).

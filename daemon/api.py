@@ -5559,9 +5559,40 @@ def _boot_ram_guard(app, manager, config):
     resource-monitor house shape) without crashing the lifespan.
     """
     app.state.ram_guard = None
+    # ── D1(vi) — the BOOT SWEEP ──
+    # Any ``ensemble-exec-*.service`` left by a previous daemon life is
+    # an ORPHAN: its consumer is gone but it still holds a MemoryMax
+    # reservation against the host.  The sweep stops + cleans them and
+    # logs the count.  A failed sweep is an ERROR, never silent — the
+    # units remain CAPPED, so the failure is a leak, not a safety hole.
+    try:
+        from daemon.services.ram_guard.platform.linux_cgroup import (
+            boot_sweep as _ram_boot_sweep,
+        )
+
+        _swept, _sweep_errors = _ram_boot_sweep()
+        if _swept:
+            logger.info(
+                "[RamGuard] boot sweep: stopped %d lingering exec unit(s)",
+                _swept,
+            )
+        if _sweep_errors:
+            logger.error(
+                "[RamGuard] boot sweep FAILED for %d unit(s) — they remain "
+                "capped but are leaking: %s",
+                len(_sweep_errors),
+                ", ".join(_sweep_errors),
+            )
+    except Exception as _sweep_exc:  # noqa: BLE001 — the sweep never aborts boot
+        logger.error(
+            "[RamGuard] boot sweep FAILED (%s: %s) — lingering exec units "
+            "were NOT cleaned; they remain capped",
+            type(_sweep_exc).__name__,
+            _sweep_exc,
+        )
     if config.ram_guard_derived_switch:
         import sys as _sys
-        from daemon.services.ram_guard.ladder import platform_supported
+        from daemon.services.ram_guard.platform.ladder import platform_supported
         if not platform_supported(_sys.platform):
             # Non-Linux: the guard is inert (no thread, no registration,
             # no measurement). Mirror the OFF line style.
@@ -5581,12 +5612,48 @@ def _boot_ram_guard(app, manager, config):
                 make_ram_breach_emitter,
             )
 
+            # ── D1(vii) — the BOOT CAPABILITY CHECK (the platform seam) ──
+            # Resolve the platform's enforcer ONCE, before the guard
+            # claims one.  The probe is NON-DESTRUCTIVE (a ``true``
+            # payload) and leaves no unit behind.  On failure the daemon
+            # STILL STARTS, but the guard REFUSES every execution (the
+            # fail-closed default) and the boot line says so.
+            _containment_mode = str(
+                getattr(config.ram_guard, "containment", "require") or "require"
+            )
+            _capability = None
+            try:
+                from daemon.services.ram_guard.platform import (
+                    resolve_enforcer as _ram_resolve_enforcer,
+                )
+
+                _probe_enforcer, _capability = _ram_resolve_enforcer(
+                    _containment_mode
+                )
+            except Exception as _probe_exc:  # noqa: BLE001 — the probe never aborts boot
+                logger.error(
+                    "[RamGuard] containment capability probe FAILED "
+                    "(%s: %s)",
+                    type(_probe_exc).__name__,
+                    _probe_exc,
+                )
+                _capability = None
             _ram_guard = RamGuard(
                 enabled=True,
                 ceiling_mib=config.ram_guard.ceiling_mib,
                 poll_interval_ms=config.ram_guard.poll_interval_ms,
                 grace_ms=config.ram_guard.grace_ms,
                 pss_confirm_deadline_ms=config.ram_guard.pss_confirm_deadline_ms,
+                ceiling_fraction=config.ram_guard.ceiling_fraction,
+                ceiling_floor_bytes=config.ram_guard.ceiling_floor_bytes,
+                ceiling_hard_cap_bytes=config.ram_guard.ceiling_hard_cap_bytes,
+                fleet_fraction=config.ram_guard.fleet_fraction,
+                fleet_floor_bytes=config.ram_guard.fleet_floor_bytes,
+                fleet_hard_cap_bytes=config.ram_guard.fleet_hard_cap_bytes,
+                lane_fraction=config.ram_guard.lane_fraction,
+                containment_mode=_containment_mode,
+                exec_swap_max_bytes=config.ram_guard.exec_swap_max_bytes,
+                exec_deny_unit_spawn=config.ram_guard.exec_deny_unit_spawn,
                 emitter=make_ram_breach_emitter(
                     manager=manager,
                     event_bus=getattr(manager, "_event_bus", None),
@@ -5595,14 +5662,52 @@ def _boot_ram_guard(app, manager, config):
             _ram_guard.start()
             app.state.ram_guard = _ram_guard
             set_ram_guard(_ram_guard)
+            # The containment actually in force: the service lane needs
+            # the capability AND a mode that permits it.
+            _containment_kind = "tracked"
+            _containment_reason = "mode=tracked"
+            if _containment_mode != "tracked":
+                if _capability is not None and getattr(_capability, "available", False):
+                    _containment_kind = "service"
+                    _containment_reason = "capability=available"
+                else:
+                    _containment_reason = (
+                        "mode=" + _containment_mode + " capability="
+                        + str(getattr(_capability, "reason", "not-probed"))
+                    )
+            _enforcer_available = bool(
+                _capability is not None and getattr(_capability, "available", False)
+            )
+            if _containment_mode == "require" and not _enforcer_available:
+                logger.error(
+                    "[RamGuard] containment UNAVAILABLE (%s) — the guard is "
+                    "FAIL-CLOSED: every guarded execution is REFUSED with "
+                    "the typed envelope naming the missing capability; "
+                    "nothing is run unguarded",
+                    _containment_reason,
+                )
+            from daemon.services.ram_guard.platform.memory_info import (
+                read_mem_available_bytes as _ram_read_mem_available,
+            )
+
+            _fleet_budget = _ram_guard.budget_ledger.fleet_budget_bytes(
+                mem_available_bytes=_ram_read_mem_available(Path("/proc")) or 0
+            )
             logger.info(
-                "[RamGuard] started (ceiling=%d bytes source=%s "
-                "poll_ms=%d grace_ms=%d confirm_ms=%d)",
+                "[RamGuard] started (containment=%s reason=%s "
+                "per_exec_ceiling=%d bytes source=%s fleet=%d bytes "
+                "poll_ms=%d grace_ms=%d confirm_ms=%d fail_closed=%s)",
+                _containment_kind,
+                _containment_reason,
                 _ram_guard.resolved_ceiling_bytes,
                 _ram_guard.ceiling_source,
+                _fleet_budget,
                 config.ram_guard.poll_interval_ms,
                 config.ram_guard.grace_ms,
                 config.ram_guard.pss_confirm_deadline_ms,
+                "true" if (
+                    _containment_mode == "require" and not _enforcer_available
+                ) else "false",
             )
         except Exception as ram_guard_boot_exc:
             try:

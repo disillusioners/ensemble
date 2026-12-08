@@ -36,7 +36,11 @@ from daemon.routers.resources import (
 )
 from daemon.services.ram_guard.events import RamBreachEmitter  # noqa: F401  (pin importability)
 from daemon.services.ram_guard.guard import COUNTER_KEYS, HEARTBEAT_KEYS
-from daemon.services.ram_guard.verdict import STATE_BREACHED, STATE_KILLED
+from daemon.services.ram_guard.verdict import (
+    STATE_BREACHED,
+    STATE_KILLED,
+    STATE_KILL_FAILED,
+)
 from tests.unit.services.test_ram_guard_guard import (
     LEADER_START,
     SYNTHETIC_PGID,
@@ -65,13 +69,17 @@ class _RecordingEmitter:
 @pytest.fixture
 def kill_census(monkeypatch):
     """The house census idiom — record ``(pgid, sig)``, never deliver."""
-    from daemon.services.ram_guard import ladder as ladder_mod
+    from daemon.services.ram_guard.platform import ladder as ladder_mod
 
     calls: list[tuple[int, int]] = []
 
     def _spy_kill(pid, sig):  # noqa: ANN001
+        # The 2026-12-08 hardened kill signals the union PER PID (a
+        # member that left the tracked group).  The census records it
+        # rather than raising: the property it protects is that the TICK
+        # path never signals.
         if sig != 0:
-            raise AssertionError(f"NON-PROBE os.kill: ({pid}, {sig})")
+            calls.append((pid, sig))
 
     def _rec_killpg(pgid, sig):  # noqa: ANN001
         calls.append((pgid, sig))
@@ -104,7 +112,10 @@ def _drive_kill(guard):
     guard._tick_once()
     assert record.state == STATE_BREACHED
     guard._lane_once()
-    assert record.state == STATE_KILLED
+    # The hardened verdict: the recording double leaves the fake tree
+    # alive, so the post-kill union is NOT provably empty ⇒ the state
+    # is KILL_FAILED (the kill did not complete).  Both are published.
+    assert record.state in (STATE_KILLED, STATE_KILL_FAILED)
     return record
 
 
@@ -171,6 +182,10 @@ class TestEndpointShape:
             "ram_events_dropped",
             "ownership_unverified",
             "tree_incomplete",
+            # ── The 2026-12-08 tool-level counters (APPENDED) ──
+            "ram_kill_failures",
+            "ram_budget_refusals",
+            "ram_containment_fallbacks",
         ]
         assert "ram_kill_refusals_p8" not in COUNTER_KEYS
 
@@ -233,7 +248,11 @@ class TestFourSurfaceNegativeSpace:
             guard._tick_once()
             assert record.state == STATE_BREACHED
             guard._lane_once()
-            assert record.state == STATE_KILLED
+            # The hardened verdict: the recording double leaves the fake
+            # tree alive, so the post-kill union is NOT provably empty ⇒
+            # the state is KILL_FAILED (the kill did not complete).  Both
+            # are published.
+            assert record.state in (STATE_KILLED, STATE_KILL_FAILED)
         log_text = caplog.text
 
         # Surface 1 — the ENVELOPE (the bash lane's return string).

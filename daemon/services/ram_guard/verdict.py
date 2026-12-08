@@ -33,7 +33,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
-from .tree_reader import exceeds
 
 # ── Module constants (NOT knobs — §15 B1) ──────────────────────────────────
 
@@ -52,12 +51,36 @@ STATE_OVERCOUNTED = "OVERCOUNTED"
 STATE_KILLED = "KILLED"
 STATE_REFUSED = "REFUSED"
 STATE_RELEASED = "RELEASED"
+#: The KILL DID NOT COMPLETE (the 2026-12-08 hardened-tracking state).
+#:
+#: A kill is only ``KILLED`` when the post-grace union is PROVABLY EMPTY.
+#: When members survive the kill — the Dec-7 shape, where the tracked
+#: tree had left the pgid and the pgid-scoped signal never reached it —
+#: the record becomes ``KILL_FAILED``: the ENVELOPE carries the member
+#: count (so the operator sees the truth), and **the record STAYS in the
+#: ledger**, still counting against the lane and fleet budgets, until the
+#: union is confirmed empty.  It is NOT terminal: a survivor is still
+#: the daemon's problem.
+STATE_KILL_FAILED = "KILL_FAILED"
 
 #: The states from which no further KILL-DECISION transition is allowed.
 #: Ruling A (§18.1): REFUSED is kill-decision-terminal, NOT
 #: record-terminal — the RECORD's terminal states are KILLED and
 #: RELEASED; a REFUSED record keeps being measured (watching continues).
 TERMINAL_STATES = frozenset({STATE_KILLED, STATE_REFUSED, STATE_RELEASED})
+
+#: The states whose EPISODE is resolved — the lane must not wait for a
+#: verdict that will never come.  ``KILL_FAILED`` is resolved (the
+#: envelope carries the truth) but is NOT terminal (the record stays in
+#: the ledger until its union is empty).
+RESOLVED_STATES = frozenset(
+    {STATE_KILLED, STATE_REFUSED, STATE_RELEASED, STATE_OVERCOUNTED, STATE_KILL_FAILED}
+)
+
+
+def is_episode_resolved(state: Optional[str]) -> bool:
+    """Is the record's episode RESOLVED (no further wait)?"""
+    return state in RESOLVED_STATES
 
 # ── Trigger vocabulary (§4.4 / §15 B3) ──────────────────────────────────────
 
@@ -149,6 +172,32 @@ class SpawnRecord:
     rearm_count: int = 0
     confirm_count: int = 0
 
+    # ── The 2026-12-08 tool-level fields (D1/D2/D3/D4) ──────────────────
+    #: The containment ACTUALLY in force: ``"service"`` (the transient
+    #: unit with ``MemoryMax``) or ``"tracked"`` (the sampling lane).
+    containment: str = "tracked"
+    #: The transient unit's name — the kill/cleanup target and the
+    #: envelope's ``unit`` key.
+    unit: Optional[str] = None
+    #: The ceiling's derivation source (``mem-available`` /
+    #: ``floor-fallback`` / ``explicit``).
+    ceiling_source: str = ""
+    #: The budget block — the fleet/lane numbers the envelope carries.
+    budget: dict = field(default_factory=dict)
+    #: The bytes this execution RESERVED against the fleet budget.
+    reserved_bytes: int = 0
+    #: The lane key the reservation was taken against.
+    lane_key: str = "daemon"
+    #: The leader's SESSION id (stat field 6) — the hardened union's
+    #: second relation.  ``-1`` ⇒ unknown.
+    sid: int = -1
+    #: The capability classification + platform (a refusal's detail).
+    capability: str = ""
+    #: The work/job reference when the lane knows one (the D4 spawn line
+    #: names it; the proc lane's attribution gap was the absence of any
+    #: spawn trace at all).
+    job_ref: Optional[str] = None
+
     # ── Operational fields (not published; never in an envelope/event) ──
     #: The observed member set — the carry-forward's seed (§4.1).
     members: tuple[int, ...] = ()
@@ -229,6 +278,37 @@ class SpawnRecord:
         self.reason = reason
         return True
 
+    def mark_killed_by_cgroup(self, now: float, reason: str) -> bool:
+        """→ KILLED by the CONTAINMENT (the kernel's cgroup OOM killer).
+
+        The kernel stopped the execution at its ``MemoryMax`` BEFORE the
+        sampling guard could observe a breach, so the record is still
+        WATCHING.  This transition is the containment's own verdict: the
+        cause is PROVEN (the unit's ``Result`` / ``memory.events``), so
+        it publishes the kill envelope like any other kill.
+        """
+        if self.state in (STATE_KILLED, STATE_RELEASED):
+            return False
+        self.state = STATE_KILLED
+        self.killed_at = now
+        self.reason = reason
+        self.trigger = "cgroup_memory_max"
+        return True
+
+    def mark_kill_failed(self, now: float, reason: str) -> bool:
+        """→ KILL_FAILED — the kill did NOT complete (first-writer-wins).
+
+        The record STAYS in the ledger: the survivors are still the
+        daemon's problem and still count against the lane and fleet
+        budgets until the union is confirmed empty.
+        """
+        if self.state not in (STATE_BREACHED, STATE_OVERCOUNTED, STATE_KILL_FAILED):
+            return False
+        self.state = STATE_KILL_FAILED
+        self.killed_at = now
+        self.reason = reason
+        return True
+
     def mark_refused(self, reason: str, *, permanent: bool) -> bool:
         """→ REFUSED (kill-decision terminal, ruling A) or → WATCHING
         (transient re-arm with the §18.5 backoff).
@@ -273,6 +353,15 @@ class SpawnRecord:
 
 
 # ── The breach predicate (T5) ───────────────────────────────────────────────
+
+
+def exceeds(total_bytes: int, ceiling_bytes: int) -> bool:
+    """``total >= ceiling`` — INCLUSIVE (arch §4.1).
+
+    The trigger fires on the CURRENT sample, not on the peak.  It lives
+    in the PORTABLE core: a comparison is not a mechanism.
+    """
+    return total_bytes >= ceiling_bytes
 
 
 def breaches(total_bytes: int, ceiling_bytes: int) -> bool:
@@ -370,11 +459,14 @@ def total_exposure_bound_bytes(
 
 __all__ = [
     "LANE_BASH",
+    "exceeds",
     "LANE_PROC",
     "RAM_GUARD_REARM_MAX_EXTRA_BYTES",
     "RAM_GUARD_REARM_MIN_GROWTH_BYTES",
+    "RESOLVED_STATES",
     "STATE_BREACHED",
     "STATE_KILLED",
+    "STATE_KILL_FAILED",
     "STATE_OVERCOUNTED",
     "STATE_REFUSED",
     "STATE_RELEASED",
@@ -390,6 +482,7 @@ __all__ = [
     "compute_rearm_threshold",
     "confirm_due",
     "exposure_window_seconds",
+    "is_episode_resolved",
     "total_exposure_bound_bytes",
     "under_report_bound_bytes",
 ]

@@ -39,7 +39,7 @@ from typing import Any
 import pytest
 
 from daemon.repositories.event.models import EventKind
-from daemon.services.ram_guard import ladder as ladder_mod
+from daemon.services.ram_guard.platform import ladder as ladder_mod
 from daemon.services.ram_guard.events import RamBreachEmitter
 from daemon.services.ram_guard.verdict import (
     STATE_BREACHED,

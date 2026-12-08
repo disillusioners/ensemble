@@ -1966,7 +1966,7 @@ class TestEnsemble32ReadProcClassify:
     @pytest.mark.parametrize('exc_cls', [FileNotFoundError, ProcessLookupError, PermissionError, OSError])
     def test_bash_status_matches_canonical_classifier(self, monkeypatch, exc_cls):
         import importlib
-        from daemon.services.ram_guard.tree_reader import classify_proc_stat_error
+        from daemon.services.ram_guard.platform.linux_proc import classify_proc_stat_error
         bash_module = importlib.import_module('daemon.tools.bash')
         monkeypatch.setattr('sys.platform', 'linux')
         def raiser(*a, **k):

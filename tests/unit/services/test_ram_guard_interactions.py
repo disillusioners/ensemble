@@ -32,7 +32,7 @@ import time
 import pytest
 
 from daemon.services.ram_guard import guard as guard_mod
-from daemon.services.ram_guard import ladder as ladder_mod
+from daemon.services.ram_guard.platform import ladder as ladder_mod
 from daemon.services.ram_guard.guard import RamGuard
 from daemon.services.ram_guard.verdict import (
     STATE_BREACHED,
@@ -261,7 +261,7 @@ def test_t20_a_stalled_confirm_does_not_block_the_tick(tmp_path, kill_census, mo
         started.set()
         release.wait(5.0)
         # Return a reading whose total is above the ceiling (a real breach).
-        from daemon.services.ram_guard.tree_reader import TreeReading
+        from daemon.services.ram_guard.platform.linux_proc import TreeReading
 
         members = tuple(members)
         return TreeReading(

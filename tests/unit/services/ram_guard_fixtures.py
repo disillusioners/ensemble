@@ -64,6 +64,8 @@ class FakeProc:
     pss_state: str = "ok"
     #: The ownership-stamp environ bytes (or ``None`` ⇒ no environ file).
     environ: bytes | None = None
+    #: The ``VmSwap:`` value in kB — ``None`` ⇒ no ``VmSwap:`` line.
+    vm_swap_kb: int | None = None
     #: The extra ``stat`` tail fields — the builder fills the rest.
     extra: dict[str, int] = field(default_factory=dict)
 
@@ -106,11 +108,14 @@ def write_proc_tree(
     *,
     mem_total_kb: int | None = None,
     cgroup_lines: list[str] | None = None,
+    mem_available_kb: int | None = None,
 ) -> Path:
     """Materialise a fake ``/proc`` tree under ``root``.
 
     ``mem_total_kb`` writes a ``meminfo``; ``cgroup_lines`` writes
-    ``self/cgroup`` (the cgroup detector's input).
+    ``self/cgroup`` (the cgroup detector's input).  ``mem_available_kb``
+    writes the ``MemAvailable:`` line — the ONLY input to the derived
+    ceiling (D2).
     """
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -130,6 +135,8 @@ def write_proc_tree(
             if proc.rss_kb is not None:
                 lines.append("VmRSS:\t%d kB" % proc.rss_kb)
             lines.append("VmHWM:\t%d kB" % (proc.rss_kb or 0))
+            if proc.vm_swap_kb is not None:
+                lines.append("VmSwap:\t%d kB" % proc.vm_swap_kb)
             (pid_dir / "status").write_text("\n".join(lines) + "\n")
 
         if proc.pss_state == "unreadable":
@@ -143,10 +150,14 @@ def write_proc_tree(
         if proc.environ is not None:
             (pid_dir / "environ").write_bytes(proc.environ)
 
-    if mem_total_kb is not None:
-        (root / "meminfo").write_text(
-            "MemTotal:       %d kB\nMemFree:         1024 kB\n" % mem_total_kb
-        )
+    if mem_total_kb is not None or mem_available_kb is not None:
+        lines = []
+        if mem_total_kb is not None:
+            lines.append("MemTotal:       %d kB" % mem_total_kb)
+        if mem_available_kb is not None:
+            lines.append("MemAvailable:   %d kB" % mem_available_kb)
+        lines.append("MemFree:         1024 kB")
+        (root / "meminfo").write_text("\n".join(lines) + "\n")
     if cgroup_lines is not None:
         (root / "self").mkdir(exist_ok=True)
         (root / "self" / "cgroup").write_text("\n".join(cgroup_lines) + "\n")

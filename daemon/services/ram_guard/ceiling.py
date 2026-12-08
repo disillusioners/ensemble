@@ -1,254 +1,170 @@
-"""``ceiling`` — the DYNAMIC default-ceiling detector.
+"""``ceiling`` — the per-execution ceiling detector (D2).
 
-Contract: architecture-recommendation.md §4.7 (the dynamic default —
-USER RULING #2's mechanism), §15 B24 (the resolution contract, pinned
-char-for-character), phase2-plan.md T25.  Phase 2 owns this module
-(§15 B15: "Phase 2 owns the event HOOK, the DQ6 consumer-gate artifact
-(pins-only), the execution-lane thread, and the ceiling detector
-(ceiling.py).").
+Contract: the 2026-12-08 tool-level fix, decision D2 (leader-ratified
+from the investigation + the Maintenancer's Dec-7 forensics).
 
-**The resolution contract (§15 B24, verbatim):**
+**The resolution contract (D2, verbatim):**
 
-    detect_effective_total_bytes(proc_root: Path, cgroup_root: Path) -> tuple[int, str]
-    resolved_ceiling_bytes = max(67108864, int(0.7 * effective_total_bytes))
-    effective_total_bytes = min(MemTotal_bytes, cgroup_limit_bytes) when the cgroup limit is finite, else MemTotal_bytes
-    ceiling_mib unset ⇒ derived; explicit ⇒ validated [64, 65536] — the clamp NEVER applies to the derived value
-    detection failure ⇒ resolved_ceiling_bytes = 3221225472 (3072 MiB) + one WARN; never aborts boot
-    limit_bytes = the RESOLVED ceiling (derived or explicit)
+    ceiling = clamp(RAM_GUARD_CEILING_FRACTION × MemAvailable_at_spawn,
+                    RAM_GUARD_CEILING_FLOOR_BYTES,
+                    RAM_GUARD_CEILING_HARD_CAP_BYTES)
 
-**Pure + injectable** (the §4.1 discipline): both roots are arguments;
-unit tests never touch the host.
+**Why ``MemAvailable`` and NOT ``MemTotal`` (the D2 rationale).**
+The legacy derivation was ``max(64 MiB, int(0.7 × MemTotal_bytes))``
+resolved ONCE AT BOOT.  On the Dec-7 host (``MemTotal`` 11.67 GiB) that
+is **8,773,462,835 B = 8.171 GiB = 70 % of the machine** — the guard's
+trigger point sat so close to the host's total that the daemon's own
+operator memo already recorded it as *"fires at-or-after daemon death —
+a disaster line and witness"*.  Two defects, both fixed here:
 
-**The clamp interaction (§4.7c).**  ``[64, 65536]`` validates EXPLICIT
-values only.  The derived value is FLOORED at 64 MiB and NEVER
-upper-capped — capping at 64 GiB would kill a legitimate 100 GiB job on
-a 200 GiB host, against USER RULING #1's binding intent (disaster
-prevention, not a constraint on legitimate heavy work).  On hosts
-> ~91 GiB the derived value legitimately exceeds 65536 MiB; that is
-correct, not a defect.
+1. **The wrong input.**  ``MemTotal`` is the machine's WORST case, not
+   its CURRENT state; it never shrinks when the host fills.  The kernel
+   already publishes the right answer — ``MemAvailable`` is "how much
+   can I still allocate before reclaim starts hurting" (it accounts for
+   page cache and reclaimable slab).  **``MemTotal`` is NEVER an input
+   to the derived ceiling.**
+2. **The wrong time.**  A boot-time snapshot is stale within minutes on
+   a busy host.  The ceiling is now derived **AT SPAWN**, per execution.
 
-**Timing (§4.7b).**  ONE boot-time snapshot: the resolved ceiling +
-the source are stable for the daemon's lifetime; a restart re-derives.
+**The measured justification for the defaults** (4 GiB hard cap):
+the house sweep convention is ``-n 4``; the measured worst case is
+4 workers × 768 MiB + a controller ≈ **3.1–3.2 GiB**, so a 4 GiB cap
+admits it with headroom, while a 16-worker fleet (≥ 10 GiB) is blocked
+far below the host's death line.  4 GiB is **34 %** of this 11.67 GiB
+host (versus 70 % today).
+
+**The fail-closed input rule (D5).**  ``MemAvailable`` unreadable ⇒ the
+ceiling falls back to the **FLOOR** with ``ceiling_source =
+"floor-fallback"`` — never the legacy 0.7 × MemTotal, never unlimited,
+never absent.  The caller emits an ERROR event for that fallback.
+
+**PORTABLE CORE (addendum 2).**  This module reads NOTHING: the
+available-memory figure is an INPUT, supplied by the platform seam
+(:meth:`MemoryInfo.available_bytes`).  The module therefore contains no
+``/proc`` path, no ``platform`` call and no mechanism — it is the
+DERIVATION, and a derivation is portable.
+
+**Pure + injectable** (the §4.1 discipline): the available-memory
+figure is an argument; unit tests never touch the host.
 """
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# ── Module constants (§4.7 / §15 B24 — NOT config knobs) ────────────────────
+# ── Module constants (D2) ────────────────────────────────────────────────────
 
-#: The dynamic default is 70 % of the detected effective total RAM
-#: (USER RULING #2).
-RAM_GUARD_DERIVED_CEILING_RATIO = 0.7
+#: The default fraction of ``MemAvailable`` one execution may hold.
+RAM_GUARD_CEILING_FRACTION = 0.50
 
-#: The derived value is floored at 64 MiB (a pathological-host guard).
-RAM_GUARD_DERIVED_CEILING_FLOOR_BYTES = 67108864
+#: The per-execution FLOOR (256 MiB) — also the STATED fallback when
+#: ``MemAvailable`` is unreadable.
+RAM_GUARD_CEILING_FLOOR_BYTES = 268435456
 
-#: Detection failure ⇒ this fixed value + one WARN; never aborts boot.
-RAM_GUARD_DETECTION_FALLBACK_BYTES = 3221225472  # 3072 MiB
+#: The per-execution HARD CAP (4 GiB) — the absolute ceiling one
+#: execution can ever be granted, whatever ``MemAvailable`` says.
+RAM_GUARD_CEILING_HARD_CAP_BYTES = 4294967296
 
-#: The ceiling sources (§15 B23: ``ceiling_source ∈ {meminfo, cgroup,
-#: fallback-fixed}``).
-CEILING_SOURCE_MEMINFO = "derived-meminfo"
-CEILING_SOURCE_CGROUP = "derived-cgroup"
-CEILING_SOURCE_FALLBACK_FIXED = "fallback"
+#: The ceiling sources (D2).
+CEILING_SOURCE_MEM_AVAILABLE = "mem-available"
+CEILING_SOURCE_FLOOR_FALLBACK = "floor-fallback"
 CEILING_SOURCE_EXPLICIT = "explicit"
 
 #: Bytes per MiB.
 MIB = 1024 * 1024
 
-#: A cgroup v1 "unlimited" limit is a huge sentinel, not a small
-#: number — anything at or above this is treated as unlimited.
-_CGROUP_V1_UNLIMITED_FLOOR = 1 << 62
-
 
 class CeilingDetectionError(RuntimeError):
-    """The effective total RAM could not be detected."""
+    """The available memory could not be detected."""
 
 
-def read_mem_total_bytes(proc_root: Path) -> Optional[int]:
-    """``MemTotal`` from ``<proc_root>/meminfo`` → bytes (or ``None``).
+def clamp(value: int, low: int, high: int) -> int:
+    """``min(high, max(low, value))``.
 
-    A read error **and** a decode error (a non-UTF-8 file raises
-    ``UnicodeDecodeError`` — a ``ValueError``, NOT an ``OSError``) both
-    yield ``None``: the detector must never raise out of here.
+    When the bounds are INVERTED (a cap below the floor) the **cap**
+    wins: it is the more restrictive of the two, and a grant above the
+    operator's absolute ceiling is the failure mode that matters.  The
+    config layer rejects the inverted pair at load time (a boot abort,
+    never a silent clamp) — this is the belt to that suspenders.
     """
-    try:
-        text = (Path(proc_root) / "meminfo").read_text()
-    except (OSError, ValueError):
-        return None
-    for line in text.splitlines():
-        if line.startswith("MemTotal:"):
-            parts = line.split(":", 1)[1].split()
-            if not parts:
-                return None
-            try:
-                return int(parts[0]) * 1024
-            except (ValueError, TypeError):
-                return None
-    return None
+    return min(int(high), max(int(low), int(value)))
 
 
-def _cgroup_relative_path(proc_root: Path) -> Optional[tuple[str, str]]:
-    """The daemon's own cgroup path → ``(kind, relative_path)``.
-
-    ``kind`` is ``"v2"`` for the unified ``0::<path>`` line, ``"v1"``
-    for a controller line.  ``None`` when the file is unreadable or
-    carries no usable line.
-    """
-    try:
-        text = (Path(proc_root) / "self" / "cgroup").read_text()
-    except (OSError, ValueError):
-        # A decode error (a non-UTF-8 file) is unreadable — the
-        # detector must never raise out of here.
-        return None
-    v1_path: Optional[str] = None
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split(":", 2)
-        if len(parts) != 3:
-            continue
-        hierarchy, controllers, path = parts
-        if hierarchy == "0" and not controllers:
-            return ("v2", path)
-        if controllers == "memory" and v1_path is None:
-            v1_path = path
-    if v1_path is not None:
-        return ("v1", v1_path)
-    return None
-
-
-def _read_cgroup_limit_file(path: Path) -> Optional[int]:
-    """Read one cgroup limit file → bytes (or ``None`` when unlimited).
-
-    A decode error (a non-UTF-8 file raises ``UnicodeDecodeError`` — a
-    ``ValueError``, NOT an ``OSError``) is treated as "unreadable" ⇒
-    unlimited; the detector must never raise out of here.
-    """
-    try:
-        raw = path.read_text().strip()
-    except (OSError, ValueError):
-        return None
-    if not raw:
-        return None
-    if raw == "max":
-        return None  # cgroup v2 unlimited
-    try:
-        value = int(raw)
-    except (ValueError, TypeError):
-        return None
-    if value < 0 or value >= _CGROUP_V1_UNLIMITED_FLOOR:
-        return None  # v1 "unlimited" sentinel
-    return value
-
-
-def read_cgroup_limit_bytes(proc_root: Path, cgroup_root: Path) -> Optional[int]:
-    """The daemon's own cgroup memory limit → bytes (or ``None``).
-
-    cgroup v2: ``<proc_root>/self/cgroup`` → ``<cgroup_root>/<path>/memory.max``
-    (the literal ``max`` or an absent file ⇒ unlimited).  cgroup v1
-    fallback: ``memory.limit_in_bytes``.
-    """
-    located = _cgroup_relative_path(proc_root)
-    if located is None:
-        return None
-    _kind, rel = located
-    base = Path(cgroup_root) / rel.lstrip("/")
-    limit = _read_cgroup_limit_file(base / "memory.max")
-    if limit is not None:
-        return limit
-    limit = _read_cgroup_limit_file(base / "memory.limit_in_bytes")
-    if limit is not None:
-        return limit
-    # cgroup v1 mounts the controller trees under ``memory/``.
-    return _read_cgroup_limit_file(Path(cgroup_root) / "memory" / rel.lstrip("/") / "memory.limit_in_bytes")
-
-
-def detect_effective_total_bytes(proc_root: Path, cgroup_root: Path) -> tuple[int, str]:
-    """The host's EFFECTIVE total RAM → ``(bytes, source)``.
-
-    ``effective_total_bytes = min(MemTotal_bytes, cgroup_limit_bytes)``
-    when the cgroup limit is finite, else ``MemTotal_bytes`` — a
-    constrained cgroup therefore never derives 70 % of the host.
-
-    ``source`` is ``"cgroup"`` when a finite cgroup limit BOUND the
-    effective total, else ``"meminfo"``.
-
-    Raises :class:`CeilingDetectionError` when ``MemTotal`` cannot be
-    read — the caller resolves that to the fixed fallback (never a boot
-    abort).
-    """
-    mem_total = read_mem_total_bytes(proc_root)
-    if mem_total is None:
-        raise CeilingDetectionError(f"MemTotal unreadable under {proc_root}")
-    cgroup_limit = read_cgroup_limit_bytes(proc_root, cgroup_root)
-    if cgroup_limit is None:
-        return mem_total, CEILING_SOURCE_MEMINFO
-    effective = min(mem_total, cgroup_limit)
-    source = CEILING_SOURCE_CGROUP if cgroup_limit < mem_total else CEILING_SOURCE_MEMINFO
-    return effective, source
-
-
-def derive_ceiling_bytes(effective_total_bytes: int) -> int:
-    """``max(67108864, int(0.7 * effective_total_bytes))`` — never capped."""
-    derived = int(RAM_GUARD_DERIVED_CEILING_RATIO * effective_total_bytes)
-    return max(RAM_GUARD_DERIVED_CEILING_FLOOR_BYTES, derived)
-
-
-def resolve_ceiling_bytes(
-    proc_root: Path,
-    cgroup_root: Path,
+def derive_ceiling_bytes(
+    mem_available_bytes: int,
     *,
+    fraction: float = RAM_GUARD_CEILING_FRACTION,
+    floor_bytes: int = RAM_GUARD_CEILING_FLOOR_BYTES,
+    hard_cap_bytes: int = RAM_GUARD_CEILING_HARD_CAP_BYTES,
+) -> int:
+    """``clamp(fraction × MemAvailable, floor, hard_cap)`` — the D2 derive.
+
+    ``hard_cap_bytes`` is an ABSOLUTE ceiling: it is never exceeded, on
+    a 200 GiB host or a 1 GiB host.  That is the deliberate change from
+    the legacy "never upper-capped" rule, which was the defect: on a
+    12 GiB host it handed one execution 70 % of the machine.
+    """
+    raw = int(float(fraction) * int(mem_available_bytes))
+    return clamp(raw, int(floor_bytes), int(hard_cap_bytes))
+
+
+def resolve_execution_ceiling(
+    available_bytes: Optional[int],
+    *,
+    fraction: float = RAM_GUARD_CEILING_FRACTION,
+    floor_bytes: int = RAM_GUARD_CEILING_FLOOR_BYTES,
+    hard_cap_bytes: int = RAM_GUARD_CEILING_HARD_CAP_BYTES,
     ceiling_mib: Optional[int] = None,
 ) -> tuple[int, str]:
-    """The boot-time resolution → ``(resolved_ceiling_bytes, ceiling_source)``.
+    """The AT-SPAWN resolution → ``(ceiling_bytes, ceiling_source)``.
 
-    NEVER raises — a failed detector must not disarm or kill the daemon;
-    the guard stays armed at the conservative fixed figure
-    (``3221225472``) and ONE WARN is emitted.
+    NEVER raises — a failed detector must not disarm or kill the daemon.
 
-    An EXPLICIT ``ceiling_mib`` overrides the derived VALUE (the
-    ``[64, 65536]`` validation is the config layer's job — arch §4.6).
-    The pinned source set is ``{meminfo, cgroup, fallback-fixed}`` and
-    has no ``explicit`` member, so an explicit ceiling keeps reporting
-    the DETECTED host context (the effective total's source); the
-    resolved VALUE is the explicit ceiling either way.
+    * an EXPLICIT ``ceiling_mib`` (the operator knob) overrides the
+      derived value entirely and reports ``"explicit"``;
+    * ``available_bytes is None`` (the platform cannot answer) ⇒ the
+      **FLOOR** with ``"floor-fallback"`` (the STATED fallback — never
+      unlimited, never the legacy 0.7 × MemTotal).  ONE ERROR-level log
+      line is emitted;
+    * otherwise ⇒ ``derive_ceiling_bytes`` with ``"mem-available"``.
+
+    The available-memory figure is supplied by the PLATFORM seam
+    (:meth:`MemoryInfo.available_bytes`) — this function reads nothing.
     """
     if ceiling_mib is not None:
-        # Explicit path: never detects, never warns, never falls back.
-        return ceiling_mib * MIB, CEILING_SOURCE_EXPLICIT
-    try:
-        effective, source = detect_effective_total_bytes(proc_root, cgroup_root)
-    except Exception as exc:  # NEVER raises — a failed detector must not
-        # abort the boot (arch §4.7f).  The readers swallow the decode
-        # class themselves; this is the outer guarantee.
-        logger.warning(
-            "ram-guard: ceiling detection failed (%s); using the fixed "
-            "fallback %d bytes (3072 MiB)",
-            exc,
-            RAM_GUARD_DETECTION_FALLBACK_BYTES,
+        return int(ceiling_mib) * MIB, CEILING_SOURCE_EXPLICIT
+    if available_bytes is None:
+        logger.error(
+            "ram-guard: the platform cannot report the available memory — "
+            "falling back to the per-execution FLOOR %d bytes "
+            "(ceiling_source=floor-fallback); this is a REDUCED ceiling, "
+            "never an unlimited one",
+            int(floor_bytes),
         )
-        return RAM_GUARD_DETECTION_FALLBACK_BYTES, CEILING_SOURCE_FALLBACK_FIXED
-    return derive_ceiling_bytes(effective), source
+        return int(floor_bytes), CEILING_SOURCE_FLOOR_FALLBACK
+    return (
+        derive_ceiling_bytes(
+            int(available_bytes),
+            fraction=fraction,
+            floor_bytes=floor_bytes,
+            hard_cap_bytes=hard_cap_bytes,
+        ),
+        CEILING_SOURCE_MEM_AVAILABLE,
+    )
 
 
 __all__ = [
-    "CEILING_SOURCE_CGROUP",
     "CEILING_SOURCE_EXPLICIT",
-    "CEILING_SOURCE_FALLBACK_FIXED",
-    "CEILING_SOURCE_MEMINFO",
+    "CEILING_SOURCE_FLOOR_FALLBACK",
+    "CEILING_SOURCE_MEM_AVAILABLE",
     "MIB",
-    "RAM_GUARD_DERIVED_CEILING_FLOOR_BYTES",
-    "RAM_GUARD_DERIVED_CEILING_RATIO",
-    "RAM_GUARD_DETECTION_FALLBACK_BYTES",
+    "RAM_GUARD_CEILING_FLOOR_BYTES",
+    "RAM_GUARD_CEILING_FRACTION",
+    "RAM_GUARD_CEILING_HARD_CAP_BYTES",
     "CeilingDetectionError",
+    "clamp",
     "derive_ceiling_bytes",
-    "detect_effective_total_bytes",
-    "read_cgroup_limit_bytes",
-    "read_mem_total_bytes",
-    "resolve_ceiling_bytes",
+    "resolve_execution_ceiling",
 ]
