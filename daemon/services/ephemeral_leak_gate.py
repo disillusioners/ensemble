@@ -1234,20 +1234,22 @@ def check(
                     cls="unknown",
                     adoption=adoption,
                 )
-        if call.subcommand == "apply" and (call.flags & {"--index", "--cached"}):
-            operands = [a for a in call.args if not a.startswith("-") and a != "-"]
-            # ``-`` means stdin; a lone/missing operand means stdin too.
-            if not operands or any(a == "-" for a in call.args if not a.startswith("-")):
-                # only refuse when there is NO inspectable file operand
-                file_operands = [a for a in call.args if not a.startswith("-") and a != "-"]
-                if not file_operands:
-                    return _refuse(
-                        "stdin patch body is not inspectable — write the patch "
-                        "to a file outside .ephemeral/ first",
-                        resolution=resolution,
-                        cls="unknown",
-                        adoption=adoption,
-                    )
+        if call.subcommand == "apply":
+            # A2: an apply whose body comes from STDIN (``-`` or no
+            # operand) is not inspectable — REFUSE.  A file operand is
+            # inspected by the A8 leg.
+            file_operands = [
+                a for a in call.args if not a.startswith("-") and a != "-"
+            ]
+            stdin_operand = any(a == "-" for a in call.args)
+            if stdin_operand or not file_operands:
+                return _refuse(
+                    "stdin patch body is not inspectable — write the patch "
+                    "to a file outside .ephemeral/ first",
+                    resolution=resolution,
+                    cls="unknown",
+                    adoption=adoption,
+                )
 
     # N2: a stash CREATES A COMMIT OBJECT — .ephemeral/ content that rides
     # into it is a committed leak (reachable from refs/stash).
