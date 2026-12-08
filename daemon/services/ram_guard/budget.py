@@ -179,9 +179,18 @@ class BudgetLedger:
     """The fleet / lane reservation ledger — lock-serialized.
 
     The ledger is **in-memory**: it dies with the daemon, exactly like
-    the guard's registry.  The orphan-across-restart class is NOT this
-    ledger's domain (the bash spawn reaper owns it); the boot sweep
-    releases whatever the ledger still holds.
+    the guard's registry, so a fresh process ALWAYS starts empty — there
+    is no boot-time release to perform and :meth:`reset` has NO
+    boot-time caller (it exists for a composition root / a test that
+    needs a clean slate).  The orphan-across-restart class is NOT this
+    ledger's domain (the bash spawn reaper owns it).
+
+    **Fix cycle C2 (2026-12-08):** an earlier revision of this
+    docstring claimed "the boot sweep releases whatever the ledger still
+    holds".  That was FALSE — nothing called ``reset()`` — and it masked
+    the real defect: the ledger leaked monotonically because most exit
+    paths popped the record WITHOUT returning the grant.  Every exit
+    path now funnels through the guard's idempotent retire.
     """
 
     def __init__(

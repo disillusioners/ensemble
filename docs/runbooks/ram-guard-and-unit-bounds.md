@@ -873,6 +873,23 @@ per_exec_ceiling = clamp( 0.50 × A , 256 MiB , 4 GiB )
   | 8 GiB | 4 GiB | 4 GiB (the hard cap binds) |
   | 20 GiB | 10 GiB | 4 GiB (**the cap binds — this is the fix**) |
 
+### K.1b The reservation ledger drains (fix cycle C2)
+
+A reservation is taken at **admission** and returned when the execution is gone. Before fix cycle
+C2 only one exit path returned it, so the ledger **leaked monotonically** and the lane reached
+`budget-exhausted` after ~2–3 executions. Every exit path now funnels through **one idempotent
+retire** (the `reservation_returned` flag on the record, set under the lock, so two racing paths
+cannot double-release):
+
+| Exit path | What it does |
+|---|---|
+| `release()` | the normal end — pops the record and returns the grant |
+| the **liveness sweep** | a dead pid ⇒ the record is dropped **and** the grant returned |
+| the **lane's terminal pop** | the kill path's release — the grant returns with it |
+| a **`register()` overwrite** | the overwritten watch's grant goes back — the overwrite drops the only reference to it |
+| the **step-3 refusal** (no enforcer could be armed) | the grant returns **before** the typed refusal is returned — so a `containment-unavailable` refusal is **never masked** as `budget-exhausted` |
+| the **spawn failure** (`arm()` raised or returned nothing) | the grant returns — `arm_prepared` does it |
+
 ### K.2 The fleet and lane budget — the corrected algebra
 
 ```
@@ -1122,6 +1139,15 @@ The record is **metadata only** — never an environment, never a command line, 
 `kind` is a **stable string** — it is what distinguishes a containment kill from a trip or a loop
 termination on the channel. `evidence` is a path-or-ref the observer can follow; when the guard
 knows of no durable location the appender stamps the file the record lands in.
+
+**The record cannot claim a kill that never happened (fix cycle C1 × 4d).** The pre-kill
+record cannot be un-written — writing it before the signal IS the ordering — so when the kill
+then could **not** be issued (a refusal, a failed kill, an already-dead group) the guard appends a
+**correction** record `kind="containment-kill-unsucceeded"` carrying the outcome. A reader sees the
+decision and the outcome as a pair; the channel never reads as a successful kill that did not
+happen. (This mattered: until fix cycle C1 the enforcer's kill was a **no-op in production** — the
+handle carried no enforcer — so the durable record would have asserted a kill that never
+occurred.)
 
 **THE FAILURE PATH — the ORDER is the guarantee, not the write's success.** If the append fails
 (the appender returns `False`, raises, or no appender is wired) the guard logs an **ERROR**,

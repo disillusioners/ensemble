@@ -186,6 +186,13 @@ class SpawnRecord:
     budget: dict = field(default_factory=dict)
     #: The bytes this execution RESERVED against the fleet budget.
     reserved_bytes: int = 0
+    #: Has that reservation been RETURNED to the ledger?  The ONE flag
+    #: that makes the retire idempotent (fix cycle C2): every exit path
+    #: (``release()``, the liveness sweep, the lane's pop, a register
+    #: overwrite) funnels through ``_release_reservation_once``, so two
+    #: racing paths cannot double-release and a popped record can never
+    #: leak its grant.
+    reservation_returned: bool = False
     #: The lane key the reservation was taken against.
     lane_key: str = "daemon"
     #: The leader's SESSION id (stat field 6) — the hardened union's

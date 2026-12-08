@@ -148,6 +148,15 @@ class LinuxTrackedEnforcer(MemoryEnforcer):
                 "instance_id": request.instance_id,
                 "budget_bytes": int(budget_bytes),
             },
+            # C1 (fix cycle): the handle's way back to the mechanism.
+            # Without this the three tool-side helpers
+            # (terminate/classify/release) found ``None`` and SILENTLY
+            # no-op'd — the timeout killed only the ``--wait`` client,
+            # the kernel's OOM verdict was never read, and every
+            # execution leaked a unit row AND its world-readable
+            # ExecStart.  A test double supplied the field production
+            # never set, which is exactly why the suite stayed green.
+            enforcer=self,
         )
 
     # ── The accounting ─────────────────────────────────────────────────────

@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .platform import (
     MODE_AUTO,
@@ -155,6 +155,12 @@ class PreparedSpawn:
     unit: Optional[str] = None
     #: The capability that made the containment unavailable.
     capability_reason: str = ""
+    #: The bytes this preparation RESERVED at admission (fix cycle C2).
+    #: ``0`` when nothing was reserved (a tripwire refusal, an OFF guard).
+    reserved_bytes: int = 0
+    #: Returns that reservation to the ledger.  ``None`` ⇒ nothing to
+    #: return (already returned, or nothing was reserved).
+    release_fn: Optional[Callable[[], None]] = None
 
 
 def command_to_argv(command: Any) -> List[str]:
@@ -167,6 +173,74 @@ def command_to_argv(command: Any) -> List[str]:
     if isinstance(command, (list, tuple)):
         return [str(item) for item in command]
     return ["/bin/sh", "-c", str(command)]
+
+
+def _release_reservation(guard, *, lane_key: str, reserved_bytes: int) -> None:
+    """Return an admission's reservation to the guard's ledger.
+
+    NEVER raises into the spawn path: the ledger is the guard's, and a
+    failure to return a grant must not turn a typed refusal into a
+    crash.  The guard's own method is idempotent per-record; this helper
+    is the spawn-side half of fix cycle C2.
+    """
+    reserved = int(reserved_bytes or 0)
+    if reserved <= 0 or guard is None:
+        return
+    try:
+        guard.release_reservation(lane_key=lane_key, reserved_bytes=reserved)
+    except Exception:  # noqa: BLE001 — never raise into the spawn path
+        logger.warning(
+            "ram-guard: could not return the reserved %d bytes to the "
+            "budget (lane=%s) — the ledger may leak this grant",
+            reserved,
+            lane_key,
+            exc_info=True,
+        )
+
+
+def release_prepared(prepared: Optional[PreparedSpawn]) -> None:
+    """Return a PREPARED spawn's reservation — the spawn-failure path.
+
+    Called when ``arm()`` raised or returned nothing: the reservation was
+    taken at admission and the execution never started, so the grant must
+    go back BEFORE the caller reports the failure.
+    """
+    if prepared is None:
+        return
+    hook = getattr(prepared, "release_fn", None)
+    if not callable(hook):
+        return
+    prepared.release_fn = None  # at most once
+    try:
+        hook()
+    except Exception:  # noqa: BLE001 — never raise into the spawn path
+        logger.warning(
+            "ram-guard: release_prepared failed (lane=%s) — the ledger may "
+            "leak this grant",
+            getattr(prepared, "lane_key", "?"),
+            exc_info=True,
+        )
+
+
+async def arm_prepared(prepared: PreparedSpawn) -> ArmedExecution:
+    """``arm()`` WITH the reservation returned when the arm fails.
+
+    The reservation is taken at admission; if the enforcer cannot launch
+    the execution the grant must go back, or the ledger leaks one
+    reservation per failed spawn (fix cycle C2).
+    """
+    enforcer = prepared.enforcer
+    if enforcer is None:
+        release_prepared(prepared)
+        raise RuntimeError("arm_prepared: the prepared spawn carries no enforcer")
+    try:
+        armed = await enforcer.arm(prepared.request, prepared.ceiling_bytes)
+    except Exception:
+        release_prepared(prepared)
+        raise
+    if armed is None:
+        release_prepared(prepared)
+    return armed
 
 
 def prepare_spawn(
@@ -238,6 +312,16 @@ def prepare_spawn(
             tracking_id,
             reason_text,
         )
+        # C2 (fix cycle): the admission RESERVED — give it back.  Without
+        # this a `containment-unavailable` refusal leaks a grant and the
+        # NEXT spawn is refused with `budget-exhausted`, MASKING the real
+        # reason.  The release happens BEFORE the refusal is returned so
+        # the typed reason survives.
+        _release_reservation(
+            guard,
+            lane_key=outcome.lane_key,
+            reserved_bytes=outcome.reserved_bytes,
+        )
         return PreparedSpawn(
             admitted=False,
             reason=REASON_CONTAINMENT_UNAVAILABLE,
@@ -271,6 +355,14 @@ def prepare_spawn(
         enforcer=enforcer,
         capability=capability,
         request=request,
+        reserved_bytes=int(getattr(outcome, "reserved_bytes", 0) or 0),
+        release_fn=(
+            lambda: _release_reservation(
+                guard,
+                lane_key=outcome.lane_key,
+                reserved_bytes=outcome.reserved_bytes,
+            )
+        ),
     )
     # The unit name comes from the ENFORCER (it owns its naming scheme)
     # — the core never imports a platform implementation.
@@ -292,6 +384,16 @@ def terminate_armed(armed: Optional[ArmedExecution], *, force: bool = True) -> b
         return False
     enforcer = getattr(armed, "enforcer", None)
     if enforcer is None:
+        # C1 (fix cycle): a SILENT False here is what made the
+        # production containment inert — the tool returned "timeout"
+        # while the payload kept running.  It is LOUD now.
+        logger.error(
+            "ram-guard: terminate_armed has NO enforcer on the handle "
+            "(unit=%s, tracking_id=%s) — the kill was NOT delivered; "
+            "the payload may still be running",
+            getattr(armed, "unit", None),
+            getattr(armed, "tracking_id", None),
+        )
         return False
     try:
         return bool(enforcer.terminate(armed, force=force))
@@ -310,6 +412,14 @@ def classify_armed(
         return None
     enforcer = getattr(armed, "enforcer", None)
     if enforcer is None:
+        # C1 (fix cycle): without this the kernel's cgroup-OOM verdict
+        # was never read and the incident record LIED (ram_killed False).
+        logger.error(
+            "ram-guard: classify_armed has NO enforcer on the handle "
+            "(unit=%s, tracking_id=%s) — the verdict is UNPROVABLE",
+            getattr(armed, "unit", None),
+            getattr(armed, "tracking_id", None),
+        )
         return None
     try:
         return enforcer.classify(armed, exit_code)
@@ -323,6 +433,14 @@ def release_armed(armed: Optional[ArmedExecution]) -> None:
         return
     enforcer = getattr(armed, "enforcer", None)
     if enforcer is None:
+        # C1 (fix cycle): without this every execution leaked a unit row
+        # AND its world-readable ExecStart for the daemon's lifetime.
+        logger.error(
+            "ram-guard: release_armed has NO enforcer on the handle "
+            "(unit=%s, tracking_id=%s) — the unit was NOT cleaned up",
+            getattr(armed, "unit", None),
+            getattr(armed, "tracking_id", None),
+        )
         return
     try:
         enforcer.release(armed)
@@ -335,9 +453,11 @@ def release_armed(armed: Optional[ArmedExecution]) -> None:
 __all__ = [
     "ArmedExecution",
     "PreparedSpawn",
+    "arm_prepared",
     "classify_armed",
     "command_to_argv",
     "leading_token_is_systemd_run",
+    "release_prepared",
     "prepare_spawn",
     "release_armed",
     "terminate_armed",

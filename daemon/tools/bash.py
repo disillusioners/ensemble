@@ -124,6 +124,7 @@ from daemon.services.ram_guard.errors import (
     format_ram_envelope as _format_ram_envelope,
 )
 from daemon.services.ram_guard.spawn import (
+    arm_prepared as _arm_prepared,
     classify_armed as _classify_armed,
     prepare_spawn as _prepare_spawn,
     release_armed as _release_armed,
@@ -1598,9 +1599,9 @@ async def bash(
                 # transient unit with MemoryMax = the reservation; the
                 # tracked enforcer runs it the ordinary way and accounts
                 # for it).  The tool NEVER touches a mechanism.
-                _armed = await prepared.enforcer.arm(
-                    prepared.request, prepared.ceiling_bytes
-                )
+                # arm_prepared — the arm WITH the reservation returned
+                # when the launch fails (fix cycle C2).
+                _armed = await _arm_prepared(prepared)
                 proc = _armed.process
                 prepared.unit = _armed.unit
             elif isinstance(command, list):

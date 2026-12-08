@@ -174,6 +174,14 @@ COUNTER_KEYS: tuple[str, ...] = (
 #: loop termination on the shared channel.
 DURABLE_KIND_CONTAINMENT_KILL = "containment-kill"
 
+#: The CORRECTION record (fix cycle C1 × item 4d).  Item 4d writes
+#: ``kind="containment-kill"`` BEFORE the signal — that ordering IS the
+#: safety rule and it cannot wait for the outcome.  So when the kill
+#: then could NOT be issued (a refusal, a failed kill, an already-dead
+#: group) the channel must not read as a kill that never happened: this
+#: record is appended with the outcome, and the two read as a pair.
+DURABLE_KIND_CONTAINMENT_KILL_UNSUCCEEDED = "containment-kill-unsucceeded"
+
 #: The eleven-field heartbeat (§15 B23 — ordered, exact).
 HEARTBEAT_KEYS: tuple[str, ...] = (
     "enabled",
@@ -207,6 +215,10 @@ class AdmissionOutcome:
     reason: Optional[str] = None
     lane_key: str = "daemon"
     mem_available_bytes: int = 0
+    #: The bytes this admission RESERVED (fix cycle C2).  ``0`` when
+    #: refused.  The spawn path needs it to give the grant back when the
+    #: enforcer cannot be armed or the launch fails.
+    reserved_bytes: int = 0
 
 
 class GuardCounters:
@@ -702,6 +714,7 @@ class RamGuard:
             reason=None,
             lane_key=lane_key,
             mem_available_bytes=available,
+            reserved_bytes=int(getattr(result, "reserved_bytes", 0) or 0),
         )
 
     def counters_snapshot(self) -> dict[str, int]:
@@ -849,6 +862,9 @@ class RamGuard:
                     tracking_id,
                     existing.state,
                 )
+                # C2: the overwritten watch's grant must go back — the
+                # overwrite drops the ONLY reference to it.
+                self._release_reservation_once(existing)
             # C1 (cycle 3): seed the ever-member set with the leader's
             # pid — a member unreadable FROM BIRTH is still watched.
             record.ever_members = (int(pid),)
@@ -872,6 +888,44 @@ class RamGuard:
             if record is not None:
                 return record
             return self._released.get(tracking_id)
+
+    def _release_reservation_once(self, record: SpawnRecord) -> None:
+        """Return a record's reservation to the ledger — AT MOST ONCE.
+
+        **Fix cycle C2 (2026-12-08).**  Every exit path funnels through
+        here: ``release()``, the liveness sweep, the lane's pop, a
+        ``register()`` overwrite.  ``reservation_returned`` is set under
+        the lock, so two racing paths cannot double-release, and a
+        record that is POPPED without going through ``release()`` can
+        never leak its grant — the defect that drove the lane to
+        ``budget-exhausted`` after ~2–3 executions.
+        """
+        with self._lock:
+            if getattr(record, "reservation_returned", False):
+                return
+            record.reservation_returned = True
+            reserved = int(getattr(record, "reserved_bytes", 0) or 0)
+            lane_key = getattr(record, "lane_key", "daemon")
+        if reserved > 0:
+            self._budget.release(lane_key=lane_key, reserved_bytes=reserved)
+            # The ledger MUTATED — the observer's read-side is refreshed.
+            self._publish_snapshot()
+
+    def release_reservation(self, *, lane_key: str, reserved_bytes: int) -> None:
+        """Return a reservation taken by :meth:`admit` — the spawn paths.
+
+        The PREPARED spawn's release hook: the step-3 refusal (no
+        enforcer could be armed) and the spawn-failure path (``arm()``
+        raised or returned nothing) both reserved at admission and must
+        give it back.  Without this, a ``containment-unavailable``
+        refusal leaks a grant and the NEXT spawn is refused with
+        ``budget-exhausted`` — masking the real reason.
+        """
+        reserved = int(reserved_bytes or 0)
+        if reserved <= 0:
+            return
+        self._budget.release(lane_key=str(lane_key or "daemon"), reserved_bytes=reserved)
+        self._publish_snapshot()
 
     def release(self, tracking_id: str, *, force: bool = False) -> bool:
         """The guard-side release API.
@@ -898,13 +952,9 @@ class RamGuard:
             self._registry.pop(tracking_id, None)
             record.mark_released()
             self._remember_released(record)
-            reserved = int(getattr(record, "reserved_bytes", 0) or 0)
-            lane_key = getattr(record, "lane_key", "daemon")
-        # The RESERVATION returns to the budget (the execution is gone).
-        if reserved > 0:
-            self._budget.release(lane_key=lane_key, reserved_bytes=reserved)
-        # The ledger MUTATED — the observer's read-side is refreshed.
-        self._publish_snapshot()
+        # The RESERVATION returns to the budget (the execution is gone) —
+        # through the ONE idempotent retire.
+        self._release_reservation_once(record)
         return True
 
     def _remember_released(self, record: SpawnRecord) -> None:
@@ -1222,6 +1272,9 @@ class RamGuard:
                 self._registry.pop(tracking_id, None)
                 record.mark_released()
                 self._remember_released(record)
+                # C2: the sweep pops the record — it MUST also return the
+                # grant, or the ledger leaks one reservation per sweep.
+                self._release_reservation_once(record)
 
     # ── The execution-lane thread ──────────────────────────────────────────
 
@@ -1363,6 +1416,13 @@ class RamGuard:
             union_pids=record.members,
         )
 
+        # ── 0b. the OUTCOME correction (fix cycle C1 × item 4d) ──
+        # The durable record was written BEFORE the signal (the ORDER
+        # guarantee).  If the kill could not be issued, the channel must
+        # not read as a kill that never happened — record the failure.
+        if status != "killed":
+            self._append_durable_outcome(record, status, reason)
+
         now = time.time()
         publish = False
         refusal: Optional[str] = None
@@ -1421,6 +1481,8 @@ class RamGuard:
                     self._registry.pop(tracking_id, None)
                     record.mark_released()
                     self._remember_released(record)
+                    # C2: the pop returns the grant.
+                    self._release_reservation_once(record)
 
         if refusal is not None:
             # A REFUSAL emits NO event (arch §17.2 — operational, not
@@ -1594,6 +1656,41 @@ class RamGuard:
             )
         return ok
 
+    def _append_durable_outcome(
+        self, record: SpawnRecord, status: str, reason: Optional[str]
+    ) -> bool:
+        """Append the CORRECTION record when the kill was NOT issued.
+
+        The pre-kill record cannot be un-written (it is the receipt that
+        makes the ordering safe), so honesty is restored by appending
+        ``kind="containment-kill-unsucceeded"`` with the outcome.  The
+        same failure discipline as ``_append_durable``: never raise,
+        count the failure, never withhold anything.
+        """
+        appender = self._durable_append
+        if appender is None:
+            return False
+        try:
+            payload = self._build_durable_record(record)
+            payload["kind"] = DURABLE_KIND_CONTAINMENT_KILL_UNSUCCEEDED
+            payload["outcome"] = "%s:%s" % (status, reason or "")
+            ok = bool(appender(payload))
+            failure = None if ok else "the appender returned False"
+        except Exception as exc:  # noqa: BLE001 — never raise into the lane
+            ok = False
+            failure = "%s: %s" % (type(exc).__name__, exc)
+        if not ok:
+            with self._lock:
+                self._counters.bump("ram_containment_event_failures")
+            logger.error(
+                "ram-guard: the durable OUTCOME record for tracking_id=%s "
+                "was NOT written (%s) — the channel may read as a kill "
+                "that did not happen",
+                record.tracking_id,
+                failure,
+            )
+        return ok
+
     def _bump(self, key: str) -> None:
         with self._lock:
             self._counters.bump(key)
@@ -1602,6 +1699,7 @@ class RamGuard:
 __all__ = [
     "COUNTER_KEYS",
     "DURABLE_KIND_CONTAINMENT_KILL",
+    "DURABLE_KIND_CONTAINMENT_KILL_UNSUCCEEDED",
     "HEARTBEAT_KEYS",
     "RAM_GUARD_PENDING_MAX",
     "RAM_GUARD_SWEEP_EVERY_TICKS",
