@@ -49,3 +49,19 @@ tasks:
       path: ~/.agent-browser/config.json
       key: idleTimeout
       value: "7200000"
+  - id: journald-vacuum-keep-1GiB
+    type: check-config
+    title: "journald SystemMaxUse = 1G (vacuum keep 1GiB)"
+    description: >
+      READ-ONLY re-verification that systemd-journald's SystemMaxUse cap is
+      1G in /etc/systemd/journald.conf. The cap was applied live on
+      2026-12-08T03:52Z (mutating leg B of the journald-cap receipt; the
+      applied value is line 198 of the raw evidence). This task NEVER
+      mutates anything: no apply block, monthly re-verification only.
+    checks:
+      - kind: ini
+        path: /etc/systemd/journald.conf
+        section: Journal
+        key: SystemMaxUse
+        expected: "1G"
+        expected_present: true

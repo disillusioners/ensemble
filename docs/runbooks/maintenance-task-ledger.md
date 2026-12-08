@@ -83,7 +83,7 @@ tasks:
     description: >
       What the task is for, in prose.
     checks:                                  # >= 1 check; a check NEVER mutates
-      - kind: json_key                       # json_key | env_var
+      - kind: json_key                       # json_key | env_var | ini
         path: ~/.agent-browser/config.json   # the TARGET FILE
         key: idleTimeout                     # the KEY inside it
         expected: "7200000"                  # a non-secret expected value
@@ -98,6 +98,22 @@ tasks:
       key: idleTimeout
       value: "7200000"
 ```
+
+The `ini` kind reads a key out of an INI-style file (a systemd-style
+`[Section]` file) by PATH + SECTION + KEY NAME:
+
+```yaml
+      - kind: ini                            # json_key | env_var | ini
+        path: /etc/systemd/journald.conf     # the INI FILE
+        section: Journal                     # the SECTION inside it
+        key: SystemMaxUse                    # the KEY inside the section
+        expected: "1G"                       # a non-secret expected value
+        expected_present: true
+```
+
+Like the other kinds, the `ini` check carries the ADDRESS of the setting
+and a harmless expected value — never a secret, never a hash of one. The
+`ini` kind is what the journald cap check of ENTRY #2 (§9) uses.
 
 Two structural rules the loader enforces mechanically:
 
@@ -289,7 +305,7 @@ evidence that they hold. The evidence is per check:
 
 | field | what it carries |
 |---|---|
-| kind | which check kind ran (`json_key`, `env_var`) |
+| kind | which check kind ran (`json_key`, `env_var`, `ini`) |
 | target | what was looked at (the path + key, or the env var name + source) |
 | ok | whether this check held |
 | observed | what was actually seen |
@@ -410,10 +426,52 @@ This is the general rule, not a special case for entry #1:
 - **entry #1 on this host is `unverified`**, with the measured gap above
   recorded against it.
 
+### ENTRY #2 — the journald cap, re-verified READ-ONLY
+
+**Entry #2** is the catalog task `journald-vacuum-keep-1GiB`: a
+`check-config` task that re-verifies that systemd-journald's
+`SystemMaxUse` cap is `1G` in `/etc/systemd/journald.conf`, read through
+the `ini` kind (§3) — PATH + SECTION + KEY NAME:
+
+```yaml
+      - kind: ini
+        path: /etc/systemd/journald.conf
+        section: Journal
+        key: SystemMaxUse
+        expected: "1G"
+        expected_present: true
+```
+
+**It is READ-ONLY and it carries NO `apply` block.** The cap was applied
+ONCE, live, on 2026-12-08T03:52Z — before the task existed. This task
+only OBSERVES the applied value; it never touches `journald.conf`, and
+the loader rejects an `apply` on a `check-config` task mechanically
+(§3). Its cadence is the monthly re-verification of §5: it is selected
+when its last SUCCESSFUL check is 30 or more days old, and a failing
+check is surfaced on every run (§6).
+
+The live evidence of the applied cap (the receipt's raw evidence file):
+
+```
+raw evidence: .agents/maintenancer/RESULTS/evidence/journald-cap-20261208T035155Z/journald-cap-evidence.txt
+   - MUTATING LEG B (the edit) — leg header at :165, the mutating command at :166
+       command: sudo sed -i 's/^#SystemMaxUse=.*/SystemMaxUse=1G/' /etc/systemd/journald.conf
+   - the applied value, in the config AFTER the edit — :198  SystemMaxUse=1G
+```
+
+MUTATING LEG B is the only leg of that receipt that changed anything;
+the task's `ini` check is the standing, read-only re-reading of the very
+same line. **What the task verifies is the LIVE file, not the receipt** —
+the receipt is the history (what was applied, once, and when); the `ini`
+check is the standing verification (what the file says now, every
+month). The expected value `"1G"` is a size — a non-secret expected
+value, which the secret rule allows (§3).
+
 ## 10. Delivery
 
 | artifact | path | pin |
 |---|---|---|
+| the task CATALOG | `agents/maintenancer/one-time-tasks.yaml` | catalog `version: 1` — the loader refuses any other |
 | the operator CLI | `scripts/maintenance/one_time_tasks.py` | — |
 | the maintenancer SKILL | `agents/maintenancer/skills-template/one-time-task-ledger.md` | frontmatter `version: 1.0.0`, `category: maintenance`, `auto_load: false` |
 | the skill registration | `agents/maintenancer/skill-set.yaml` | entry `one-time-task-ledger`, version `"1.0.0"`, `auto_load: false` |
