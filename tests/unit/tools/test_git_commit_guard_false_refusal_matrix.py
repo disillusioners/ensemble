@@ -143,3 +143,47 @@ def test_an_untracked_stray_does_not_block_an_unrelated_commit(tmp_path):
     assert refusal is None, (
         f"RED signature: an untracked stray blocked an unrelated commit: {refusal}"
     )
+
+
+class TestRepoCreatingChains:
+    """A4 (chain) + the adoption-status claim."""
+
+    def test_a_chain_whose_first_call_creates_the_repo_is_allowed(self, tmp_path):
+        """A4: ``cd <dir> && git init -q && git add -A && git commit -m x``
+        runs fine outside a repo — it must NOT be refused (the ROOT PROBE
+        cannot resolve a repository that does not exist YET)."""
+        plain = tmp_path / "not-a-repo"
+        plain.mkdir()
+        refusal = ELG.check(
+            f"cd {plain} && git init -q && git add -A && git commit -m x",
+            cwd=str(plain),
+        )
+        assert refusal is None, (
+            f"RED signature: the repo-creating chain was REFUSED: {refusal}"
+        )
+
+    def test_a_clone_chain_is_allowed(self, tmp_path):
+        target = make_repo(tmp_path, name="clone-target")
+        plain = tmp_path / "clone-cwd"
+        plain.mkdir()
+        refusal = ELG.check(
+            f"cd {plain} && git clone {target} sub && git add -A && git commit -m x",
+            cwd=str(plain),
+        )
+        assert refusal is None, (
+            f"RED signature: the clone chain was REFUSED: {refusal}"
+        )
+
+    def test_the_root_unverified_refusal_does_not_claim_adoption(self, tmp_path):
+        """A4: the refusal must not assert an adoption status for a
+        directory that is not a checkout."""
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        refusal = ELG.check("git commit -m x", cwd=str(plain))
+        assert refusal is not None, (
+            "RED signature: a git commit outside any checkout was ALLOWED"
+        )
+        assert "adoption" not in refusal.lower(), (
+            "RED signature: the refusal asserts an adoption status for a "
+            f"directory that is not a checkout: {refusal}"
+        )

@@ -997,10 +997,17 @@ def check(
     # an unactionable refusal in a checkout that never adopted the split.
     # A4: repo-creating / read-only inspection verbs are exempt from the
     # root-unverified refusal (they run fine outside a repo).
-    _repo_creating = all(
-        c.subcommand in ("init", "clone", "rev-parse") for c in intent.calls
-    ) and bool(intent.calls)
-    if ctx.root_unverified and not _checkout_is_adopting(ctx.root) and not _repo_creating:
+    # A4: a chain whose FIRST git call RE-CREATES the repository (``git
+    # init`` / ``git clone``) is exempt from the root-unverified refusal —
+    # the chain runs fine outside a repo, and refusing it asserts a false
+    # adoption status for a directory that is not a checkout at all.
+    _adopting_root = _checkout_is_adopting(ctx.root)
+    _first_sub = intent.calls[0].subcommand if intent.calls else ""
+    _repo_creating = bool(intent.calls) and (
+        _first_sub in ("init", "clone")
+        or all(c.subcommand in ("init", "clone", "rev-parse") for c in intent.calls)
+    )
+    if ctx.root_unverified and not _adopting_root and not _repo_creating:
         # C3: the ROOT could not be verified (the probe failed) and the cwd
         # is not ITSELF an adopting root — the guard cannot know whether the
         # command runs in a protected checkout, so it FAILS CLOSED.
@@ -1008,7 +1015,10 @@ def check(
             "cannot verify index — the repository root could not be "
             "determined (the root probe failed)",
             cls="unknown",
-            adoption=ADOPTION_STATUS,
+            # NEW-C4/A4: the adoption status is asserted ONLY when the
+            # checkout really is adopting (the old text claimed adoption
+            # for a directory that is not a checkout at all).
+            adoption=ADOPTION_STATUS if _adopting_root else None,
         )
     if not _checkout_is_adopting(ctx.root):
         return None
