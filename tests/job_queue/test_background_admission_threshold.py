@@ -770,6 +770,100 @@ class TestNoSilentClamping:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+class TestPopulationIsTaskSide:
+    """THE POPULATION: live non-background TASKS — NOT all live work.
+
+    The count is the task-side witness set: a task with
+    ``is_background = false`` that joins an ``instances`` row, whose
+    linked JobItem is not terminal, and whose status is running/paused —
+    or pending with a linked JobItem that is not still queued. A task
+    with no linked JobItem counts.
+
+    JOB-ONLY witnesses (a queued/active non-background JOB row with no
+    task; a settled-done mirror with no live task) are DELIBERATELY not
+    counted — the two gates must count the SAME population, so a job
+    row can never hold the claim gate on its own.
+    """
+
+    def test_a_job_only_witness_is_not_counted(self, engine, caplog):
+        """An active JOB row with NO task does not hold the claim gate."""
+        repo = _repo_with_bound(engine, 0)
+        # A job-only witness: an ACTIVE non-background JobItem whose
+        # work_id has NO task row. The instance row EXISTS and is
+        # non-terminal — so a job-side population WOULD see it (that is
+        # exactly what makes this test discriminating).
+        _insert_instance(engine, "inst-job-only", project_id="proj-A")
+        _insert_job_item(
+            engine,
+            instance_id="inst-job-only",
+            project_id="proj-A",
+            admission_state=AdmissionState.ACTIVE.value,
+        )
+        candidate = _seed_candidate(engine, is_background=True)
+        with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is not None, (
+            "a job-only witness must NOT hold the claim gate — the count is "
+            "the TASK-side witness set"
+        )
+        assert claimed.id == candidate["task_id"]
+        receipt = _parse_receipt(_receipt_lines(caplog)[0])
+        assert receipt["count"] == 0
+        assert receipt["decision"] == "admit"
+
+    def test_a_settled_mirror_with_no_task_is_not_counted(self, engine, caplog):
+        """A settled (``done``) message mirror with no live task is not counted."""
+        repo = _repo_with_bound(engine, 0)
+        _insert_instance(engine, "inst-mirror-only", project_id="proj-A")
+        _insert_job_item(
+            engine,
+            instance_id="inst-mirror-only",
+            project_id="proj-A",
+            admission_state=AdmissionState.DONE.value,
+            job_type="message",
+        )
+        _seed_candidate(engine, is_background=True)
+        with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is not None
+        receipt = _parse_receipt(_receipt_lines(caplog)[0])
+        assert receipt["count"] == 0
+
+    def test_a_task_witness_is_counted(self, engine, caplog):
+        """Positive control: a TASK row IS in the population."""
+        repo = _repo_with_bound(engine, 0)
+        _seed_witness(engine)
+        _seed_candidate(engine, is_background=True)
+        with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is None
+        receipt = _parse_receipt(_receipt_lines(caplog)[0])
+        assert receipt["count"] == 1
+        assert receipt["decision"] == "hold"
+
+    def test_the_count_body_carries_no_job_side_conjunct(self):
+        """Structural pin: the count body is TASK-side only."""
+        body = task_idle_witness_count_body(
+            task_alias="t3",
+            instance_alias="i3",
+            flag_column="is_background",
+            flag_bind=":is_background_false",
+            scope_sql="",
+        )
+        assert "FROM task t3" in body
+        assert "job_queue_items j" not in body, (
+            "the threshold count must carry NO job-side conjunct — the two "
+            f"gates count the SAME task-side population: {body}"
+        )
+        assert "JOIN job_queues" not in body, (
+            "the threshold count must not join the job-side queue relation"
+        )
+        # The job-side EXCLUSION subqueries are part of the task-side
+        # definition (a terminal / still-queued linked JobItem excludes
+        # the task) — those ARE allowed.
+        assert "job_queue_items _qi" in body
+
+
 class TestUncorrelatedFleetWideCount:
     def test_count_body_is_the_shared_definition_without_an_outer_alias(self):
         body = task_idle_witness_count_body(

@@ -908,10 +908,12 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
         # witness set), so the deploy is INERT until an operator sets a
         # bound — and the pinned global-scope test plus commit 1's
         # parity assertions stay green UNCHANGED. The RECOMMENDED
-        # OPERATOR VALUE is 8 (measurement: queueing onset at a total
-        # live count of 11; 8 leaves 2 of the 10 default-pool slots
-        # free) — but defaulting to 8 would flip ~90 existing blocking
-        # assertions, so 8 is an operator decision, not the default.
+        # OPERATOR VALUE is 8 — CALIBRATED IN TASK UNITS (the
+        # measurement, queueing onset at a total live count of 11
+        # non-background TASKS, is a TASK count; 8 leaves 2 of the 10
+        # default-pool slots free) — but defaulting to 8 would flip ~90
+        # existing blocking assertions, so 8 is an operator decision,
+        # not the default.
         default=0,
         ge=0,
         le=1000,
@@ -920,20 +922,32 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
         description=(
             "Background-lane admission THRESHOLD (B): a background task "
             "is admitted when the FLEET-WIDE count of live non-background "
-            "tasks is at or below B (the count is fleet-wide — NOT "
-            "project-scoped). DEFAULT 0 = the pre-threshold gate exactly "
+            "TASKS is at or below B. THE POPULATION, precisely: a task "
+            "whose lane flag is is_background=false (defer work counts), "
+            "that joins an instances row, whose linked JobItem is not "
+            "terminal (done/dead, not soft-deleted), and whose status is "
+            "running/paused — OR pending with a linked JobItem that is "
+            "not still queued. A task with NO linked JobItem counts. It "
+            "is NOT all live work: job-only witnesses (a queued/active "
+            "non-background JOB row with no task; a settled-done mirror) "
+            "are deliberately NOT counted, because the queue-admission "
+            "gate and the claim gate must count the SAME population "
+            "(the claim gate re-checks the same count when an admitted "
+            "build's task is claimed). The count is fleet-wide — NOT "
+            "project-scoped. DEFAULT 0 = the pre-threshold gate exactly "
             "(admit only when the fleet is fully idle); RECOMMENDED "
-            "OPERATOR VALUE 8 (measurement: queueing onset at a total "
-            "live count of 11 — 8 leaves 2 of the 10 default-pool slots "
-            "free). Read per claim through a write-invalidated cache — "
-            "takes effect WITHOUT a daemon restart. Precedence: DB "
-            "override > env var LIMITS_BACKGROUND_ADMISSION_BOUND > "
-            "default (DB/ENV-ONLY — there is no yaml tier). A bound that "
-            "is unsafe for the fleet's claim-slot pool (pool size = "
-            "worker_pool_size + chat_worker_pool_size — 7 by default, 12 "
-            "on the live host) is still HONOURED, but every admission "
-            "receipt (event=background_admission_decided) shows the "
-            "pool the bound was measured against."
+            "OPERATOR VALUE 8, CALIBRATED IN TASK UNITS (measurement: "
+            "queueing onset at a total live count of 11 non-background "
+            "TASKS — 8 leaves 2 of the 10 default-pool slots free). Read "
+            "per claim through a write-invalidated cache — takes effect "
+            "WITHOUT a daemon restart. Precedence: DB override > env var "
+            "LIMITS_BACKGROUND_ADMISSION_BOUND > default (DB/ENV-ONLY — "
+            "there is no yaml tier). A bound that is unsafe for the "
+            "fleet's claim-slot pool (pool size = worker_pool_size + "
+            "chat_worker_pool_size — 7 by default, 12 on the live host) "
+            "is still HONOURED, but every admission receipt "
+            "(event=background_admission_decided) shows the pool the "
+            "bound was measured against."
         ),
     ),
 }

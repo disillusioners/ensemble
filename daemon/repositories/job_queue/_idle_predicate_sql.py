@@ -1024,6 +1024,51 @@ def task_idle_witness_count_body(
     receipt cites is the count the gate compared (one definition, one
     population, one text).
 
+    THE POPULATION, STATED PRECISELY. The count is the number of live
+    non-background **TASKS**:
+
+    * the lane flag is ``is_background = false`` (defer work IS
+      non-background work — it counts);
+    * the task JOINs an ``instances`` row (an INNER join — a task whose
+      instance row is missing is NOT a witness);
+    * its linked JobItem is not TERMINAL (``done``/``dead``, not
+      soft-deleted) — an orphan does not count;
+    * and its status is ``running``/``paused`` — OR ``pending`` with a
+      linked JobItem that is not still ``queued`` (a never-admitted
+      pending task is unclaimable and must not count).
+
+    A task with NO linked JobItem at all COUNTS (in every branch).
+
+    It is NOT "all live work": it is this TASK-side witness set only.
+
+    WHAT IS DELIBERATELY NOT IN THE COUNT — JOB-ONLY WITNESSES. A
+    ``queued``/``active`` non-background JOB row with no task, and a
+    settled (``done``) message mirror with no live task, are NOT
+    counted. This is a deliberate consequence of "the two gates must
+    count the SAME population": the QUEUE-admission gate and the CLAIM
+    gate count the SAME task-side witness set, so a job row can never
+    hold the claim gate on its own. The mitigation: the claim gate
+    RE-CHECKS the same count when an admitted build's task is claimed
+    (the receipt's count is a fresh re-read at claim time).
+
+    WHY NOT THE UNION (job rows + task rows). A job row and its task
+    row share ``work_id``, so a naive union DOUBLE-COUNTS every
+    running unit (10 running tasks + their 10 active jobs = 20 ⇒ B=8
+    would hold everything). A ``DISTINCT work_id`` union would fix the
+    double-count but adds two EXPANDING IN-list binds
+    (``terminal_statuses``, ``excluded_queue_types``) to the claim
+    statement — the PG parameter-type trap this house already paid for
+    once (the ``AmbiguousParameter`` incident, 2026-09-04) — and that
+    is UNPROVABLE on PostgreSQL in this environment. The union is
+    therefore NOT implemented; if the leader later rules the job-side
+    witnesses into the count, it is a ONE-PLACE change (see below).
+
+    ONE-PLACE RULE. This function is the ONLY definition of the
+    threshold population. The CLAIM gate and the QUEUE-admission gate
+    both call it, so ruling the job-side witnesses into the count later
+    is a change HERE ONLY — one fragment appended to the composed body —
+    and both gates inherit it. Neither gate may carry its own count.
+
     NO RECENCY PREDICATE AND NO WITNESS CAP. The recency window
     (``ENSEMBLE_IDLE_GATE_ACTIVITY_WINDOW_MINUTES``, default 30) and the
     ``IDLE_WITNESS_LIMIT`` row cap belong to the RECENCY-BOUNDED

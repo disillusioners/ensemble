@@ -7,6 +7,36 @@ atomic claim path folds into its BACKGROUND gate
 (``daemon/repositories/job_queue/_idle_predicate_sql
 .task_idle_witness_body``) — is AT OR BELOW a tunable bound ``B``.
 
+THE POPULATION, STATED PRECISELY. The count is the number of live
+non-background **TASKS**: a task whose lane flag is
+``is_background = false`` (defer work IS non-background work — it
+counts), that JOINs an ``instances`` row (an INNER join — a task whose
+instance row is missing is NOT a witness), whose linked JobItem is not
+TERMINAL (``done``/``dead``, not soft-deleted), and whose status is
+``running``/``paused`` — OR ``pending`` with a linked JobItem that is
+not still ``queued``. A task with NO linked JobItem at all COUNTS. It
+is NOT "all live work": it is this TASK-side witness set only.
+
+JOB-ONLY WITNESSES ARE DELIBERATELY NOT COUNTED (a ``queued``/``active``
+non-background JOB row with no task; a settled ``done`` message mirror
+with no live task). That is a consequence of "the two gates must count
+the SAME population": the QUEUE-admission gate and the CLAIM gate count
+the SAME task-side witness set, so a job row can never hold the claim
+gate on its own. The mitigation: the claim gate RE-CHECKS the same count
+when an admitted build's task is claimed.
+
+WHY NOT THE UNION. A job row and its task row share ``work_id``, so a
+naive union DOUBLE-COUNTS every running unit (10 running tasks + their
+10 active jobs = 20 ⇒ B=8 would hold everything). A ``DISTINCT
+work_id`` union would fix the double-count but adds two EXPANDING
+IN-list binds (``terminal_statuses``, ``excluded_queue_types``) to the
+claim statement — the PG parameter-type trap this house already paid
+for once (the ``AmbiguousParameter`` incident, 2026-09-04) — and that
+is UNPROVABLE on PostgreSQL in this environment. The union is NOT
+implemented; if it is later ruled in, it is a ONE-PLACE change in
+``_idle_predicate_sql.task_idle_witness_count_body`` (both gates call
+that one helper, so both inherit it).
+
 The witness set stays FLEET-WIDE (explicitly NOT project-scoped): the
 background lane waits for the WHOLE fleet, not for its own project.
 ``B`` is a RUNTIME SETTING (managed key

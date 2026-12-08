@@ -4249,12 +4249,33 @@ class TaskRepository:
                     --   be evaluated for a non-background candidate (a
                     --   performance property, never a semantic one).
                     --   * A BACKGROUND candidate: admitted iff the
-                    --   FLEET-WIDE count of live non-background tasks is
-                    --   AT OR BELOW ``B``. The count is the SAME shared
-                    --   witness set the standalone probe
-                    --   (:meth:`has_active_non_background_work`) uses,
-                    --   so the claim path and the probe cannot disagree
-                    --   about WHAT is counted.
+                    --   FLEET-WIDE count of live non-background TASKS
+                    --   is AT OR BELOW ``B``. THE POPULATION, stated
+                    --   precisely: a task whose lane flag is
+                    --   ``is_background = false`` (defer work counts),
+                    --   that JOINs an ``instances`` row, whose linked
+                    --   JobItem is not TERMINAL (``done``/``dead``, not
+                    --   soft-deleted), and whose status is
+                    --   ``running``/``paused`` — OR ``pending`` with a
+                    --   linked JobItem that is not still ``queued``. A
+                    --   task with NO linked JobItem at all COUNTS. It
+                    --   is NOT "all live work": it is this TASK-side
+                    --   witness set only (the shared definition the
+                    --   standalone probe
+                    --   :meth:`has_active_non_background_work` uses, so
+                    --   the claim path and the probe cannot disagree
+                    --   about WHAT is counted).
+                    --   * JOB-ONLY WITNESSES ARE NOT IN THE COUNT: a
+                    --   ``queued``/``active`` non-background JOB row
+                    --   with no task, and a settled (``done``) message
+                    --   mirror with no live task, do NOT count. That is
+                    --   deliberate — the QUEUE-admission gate and this
+                    --   gate must count the SAME population, so a job
+                    --   row can never hold the claim gate on its own.
+                    --   The mitigation: this gate RE-CHECKS the same
+                    --   count when an admitted build's task is claimed
+                    --   (the receipt's count is a fresh re-read at
+                    --   claim time).
                     --   * ``B = 0`` ⇒ ``count <= 0`` ≡ ``NOT EXISTS``
                     --   over the same witness set ⇒ the pre-threshold
                     --   gate EXACTLY. That is why 0 is the registry
