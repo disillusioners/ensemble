@@ -241,6 +241,34 @@ def _lex(text: str) -> list[list[str]]:
             cur.append(text[i + 1])
             i += 2
             continue
+        if ch == "$" and not cur and text[i:i + 2] == "$(":
+            # NEW-C1: a command substitution is ONE word (``$(which git)``),
+            # exactly as the shell treats it — the lexer's whitespace split
+            # used to tear it into ``$(which`` + ``git)``.
+            depth = 0
+            j = i + 1
+            while j < n:
+                if text[j] == "(":
+                    depth += 1
+                elif text[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if j < n:
+                cur.append(text[i:j + 1])
+                i = j + 1
+                continue
+        if ch == "`" and not cur:
+            # NEW-C1: a backtick substitution is ONE word (``\`which git\```).
+            j = text.find("`", i + 1)
+            if j < 0:
+                cur.append(text[i:])
+                i = n
+            else:
+                cur.append(text[i:j + 1])
+                i = j + 1
+            continue
         if ch == "'":
             j = text.find("'", i + 1)
             if j < 0:
@@ -384,6 +412,40 @@ def _env_split_string(words: list[str]) -> tuple[list[str], list[str]] | None:
     return split_words, list(words[i:])
 
 
+def _basename(word: str) -> str:
+    """The command word's basename (``/usr/bin/git`` -> ``git``)."""
+    return str(word or "").rsplit("/", 1)[-1]
+
+
+def _first_word_substitution(word: str) -> str | None:
+    """The payload of a FIRST-word command substitution.
+
+    ``$(which git) commit -m z`` — the shell expands the substitution to
+    the git binary's path, so the invocation IS git.  Returns the payload
+    (``which git``) or None when the word is not a substitution.
+    """
+    text = str(word or "")
+    if text.startswith("$(") and text.endswith(")") and len(text) > 3:
+        return text[2:-1]
+    if text.startswith("`") and text.endswith("`") and len(text) >= 3:
+        return text[1:-1]
+    return None
+
+
+def _payload_names_git(payload: str) -> bool:
+    """True when the substitution's payload names the git binary.
+
+    ``which git`` / ``command -v git`` / ``type -P git`` / ``/usr/bin/git``
+    all resolve to the binary; the payload is scanned for a token whose
+    BASENAME is ``git``.
+    """
+    for token in re.split(r"[\s;|&]+", str(payload or "")):
+        token = token.strip("\"'")
+        if token and _basename(token) == "git":
+            return True
+    return False
+
+
 def _find_script_flag(rest: list[str]) -> int | None:
     """The index of the SCRIPT flag (``-c`` / ``--command``) in ``rest``.
 
@@ -522,7 +584,10 @@ def _peel_wrappers(words: list[str]) -> list[str]:
     i = 0
     while i < len(words):
         word = words[i]
-        if word == "env":
+        # NEW-C1: the wrapper names are matched by BASENAME too
+        # (``/usr/bin/env -- git commit`` is the same wrapper).
+        word_base = _basename(word)
+        if word_base == "env":
             i += 1
             while i < len(words):
                 w = words[i]
@@ -540,7 +605,7 @@ def _peel_wrappers(words: list[str]) -> list[str]:
                     continue
                 break
             continue
-        if word == "timeout":
+        if word_base == "timeout":
             i += 1
             while i < len(words) and words[i].startswith("-"):
                 w = words[i]
@@ -554,8 +619,8 @@ def _peel_wrappers(words: list[str]) -> list[str]:
             if i < len(words) and _DURATION_RE.match(words[i]):
                 i += 1  # the duration operand
             continue
-        if word in COMMAND_WRAPPERS:
-            spec = _WRAPPER_OPTION_SPECS.get(word)
+        if word_base in COMMAND_WRAPPERS:
+            spec = _WRAPPER_OPTION_SPECS.get(word_base)
             i += 1
             if spec:
                 value_opts, flag_opts = spec
@@ -954,6 +1019,16 @@ def detect_intent(
         if not words:
             continue
         cmd = words[0]
+        # NEW-C1: the command word is matched by BASENAME — an absolute
+        # path (``/usr/bin/git commit -m z``) is the same invocation.
+        cmd_base = _basename(cmd)
+        # NEW-C1: a FIRST word that is a command substitution naming the
+        # git binary (``$(which git) commit -m z``) IS a git invocation —
+        # the shell expands it to the binary's path.
+        _subst = _first_word_substitution(cmd)
+        if _subst is not None and _payload_names_git(_subst):
+            cmd = "git"
+            cmd_base = "git"
 
         if cmd == "cd":
             target = words[1] if len(words) > 1 else None
@@ -963,7 +1038,7 @@ def detect_intent(
                 effective_cwd = _join_path(effective_cwd, target)
             continue
 
-        if cmd == "git":
+        if cmd_base == "git":
             call, _aliases = _parse_git_args(words[1:], effective_cwd)
             if call is None:
                 continue
@@ -978,19 +1053,19 @@ def detect_intent(
                 effective_cwd = call.cwd
             continue
 
-        if cmd in SHELL_INTERPRETERS or cmd in SCRIPT_BEARING_COMMANDS:
+        if cmd_base in SHELL_INTERPRETERS or cmd_base in SCRIPT_BEARING_COMMANDS:
             # `bash -c <script>` (and a shell reading its script from
             # stdin) plus the script-bearing commands (`eval`, `xargs`,
             # `find -exec`, `parallel`, …): the payload is EXECUTED, so it
             # is scanned (C1).
             script = None
             rest = words[1:]
-            if cmd in SHELL_INTERPRETERS:
+            if cmd_base in SHELL_INTERPRETERS:
                 idx = _find_script_flag(rest)
                 if idx is not None and idx + 1 < len(rest):
                     script = rest[idx + 1]
             else:
-                for payload in _script_payloads(words, cmd):
+                for payload in _script_payloads(words, cmd_base):
                     pending_payloads.append(payload)
             heredoc_script = None
             for word in words[1:]:

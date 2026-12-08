@@ -175,10 +175,10 @@ def _mutate_env_peel(source: str) -> str:
 def _mutate_wrapper_peel(source: str) -> str:
     """The pre-C1 wrapper peel: a wrapper's OWN option words were NOT consumed."""
     return re.sub(
-        r"        if word in COMMAND_WRAPPERS:\n"
+        r"        if word_base in COMMAND_WRAPPERS:\n"
         r"(?:            .*\n)+?"
         r"            continue\n",
-        "        if word in COMMAND_WRAPPERS:\n            i += 1\n            continue\n",
+        "        if word_base in COMMAND_WRAPPERS:\n            i += 1\n            continue\n",
         source,
         count=1,
     )
@@ -188,8 +188,8 @@ def _mutate_timeout_peel(source: str) -> str:
     """The pre-C1 timeout handling: the wrapper was unknown, so the DURATION
     and the option words became the command."""
     return re.sub(
-        r"        if word == \"timeout\":\n(?:            .*\n)+?            continue\n",
-        "        if word == \"timeout\":\n            i += 1\n            continue\n",
+        r"        if word_base == \"timeout\":\n(?:            .*\n)+?            continue\n",
+        "        if word_base == \"timeout\":\n            i += 1\n            continue\n",
         source,
         count=1,
     )
