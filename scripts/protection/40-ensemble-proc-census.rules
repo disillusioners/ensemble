@@ -1,0 +1,58 @@
+// ── REPO SOURCE OF TRUTH — mirror of deployed host artifact ─────────────
+// Host path: /etc/polkit-1/rules.d/40-ensemble-proc-census.rules
+//            root:root 0644 — installed by devops (visudo-equivalent: root
+//            only; validate with `polkit-agent-helper-1`-free syntax check —
+//            there is none; polkit logs a parse error to the journal at load,
+//            so the runbook verifies by triggering the start as the daemon
+//            user).  See scripts/protection/README.md and
+//            docs/runbooks/ensemble-proc-census-install.md.
+// Commission: D2 privileged census helper — Emperor-approved narrow form
+// (Discord 2026-12-08).  Edit HERE, then redeploy.
+// ────────────────────────────────────────────────────────────────────────
+//
+// THE NARROW TRIGGER.  Grants local members of `ensemble-admins` (the daemon
+// user `nea` is one) EXACTLY ONE thing: `systemctl start
+// ensemble-proc-census.service` — the oneshot, observe-only, sha-pinned
+// census unit.  Everything else about that unit (stop, restart, reload,
+// enable, disable, mask, edit, link …) is NOT_AUTHORIZED here.
+//
+// WHY THIS FILE SORTS BEFORE 50-ensemble-units.rules: polkit evaluates rules
+// in lexicographic filename order and the FIRST non-null verdict wins.  The
+// house adoption rule (docs/runbooks/systemd-adoption.md §4) grants the whole
+// `ensemble-*.service` FAMILY manage-units to ensemble-admins — a pattern that
+// already matches this unit's name.  `40-` < `50-`, so THIS rule answers first
+// and the family rule can never widen this one unit beyond `start`.
+//
+// WHY polkit AND NOT sudo: the house precedent for the ensemble unit family
+// is polkit (the adoption lane, the promote executor's transient units); it
+// keeps the setuid `sudo` binary out of the daemon's path entirely; the
+// journal records the unit start under `_SYSTEMD_UNIT=ensemble-reclaim-
+// census.service` and the receipt carries its own invocation id.  A sudoers
+// alternative (exact-command, no args, NOPASSWD) is documented in the
+// handover runbook for hosts without the polkit rules engine — install ONE of
+// the two, never both.
+//
+// `subject.local` + `isInGroup` is the same trust boundary the adoption rule
+// uses (a local process acting for a local group member).  A compromised
+// daemon user CAN therefore start the census at will — that is the whole
+// point of the grant, and the blast radius is one observe-only, redacted,
+// fail-closed scan whose script it cannot change.
+polkit.addRule(function(action, subject) {
+    var unit = (action.lookup("unit") || "");
+
+    // Not about THIS unit → return null (defer to the other rules, e.g. the
+    // family rule) — this rule never widens anything else.
+    if (unit !== "ensemble-proc-census.service") return null;
+
+    // manage-unit-files (enable/disable/mask/link/…), reload-daemon and any
+    // other action naming this unit are refused outright for non-root.
+    if (action.id !== "org.freedesktop.systemd1.manage-units") {
+        return polkit.Result.NOT_AUTHORIZED;
+    }
+
+    var verb = (action.lookup("verb") || "");
+    if (verb === "start" && subject.isInGroup("ensemble-admins") && subject.local) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_AUTHORIZED;
+});

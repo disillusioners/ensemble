@@ -171,6 +171,7 @@ Citations appear inline as `[KEY §x]` so any claim can be traced:
 11. [Verified current state (2026-11-09/10)](#11-verified-current-state-2026-11-0910)
 12. [The incident lesson & pending operator decisions](#12-the-incident-lesson--pending-operator-decisions)
 13. [Rehearsal outcomes](#13-rehearsal-outcomes)
+14. [Privileged census helper `ensemble-proc-census` (Linux/systemd ONLY — D2)](#14-privileged-census-helper-ensemble-proc-census-linuxsystemd-only--d2)
 
 ---
 
@@ -1003,6 +1004,7 @@ Expect **~15 s** from bootstrap to ready on current binaries (rehearsal-a measur
 | Status | `systemctl status ensemble-main` (unit is root-owned 0600 — carries POSTGRES_* env) |
 | Logs | `journalctl -u ensemble-main` (stdout/stderr → journal) |
 | Deploy / rollback | §6.3 |
+| Reclaim census (D2, privileged oneshot) | `systemctl start ensemble-proc-census.service` — started ONLY by the reclaim lane (polkit rule §14); never enabled, never a daemon; status `systemctl status ensemble-proc-census` / receipts under `/var/lib/ensemble-proc-census/` (§14) |
 
 ---
 
@@ -1129,3 +1131,222 @@ Atomic release flip + verification battery on the demo releases/ layout:
 3. **Release ID = `readlink current` + binary sha256** — version strings collide across releases (§7 4.2, §8 Promote, §10).
 4. **Manual flips are invisible to `state.json`** — journal `current` reconciliation required after any flip outside `promote.sh` (§8 Promote, §10).
 5. **Plist existence-assert beyond `plutil -lint`** — lint is syntax-only, blind to stale paths (§7 2.6, §8 C7).
+
+---
+
+## 14. Privileged census helper `ensemble-proc-census` (Linux/systemd ONLY — D2)
+
+> **Platform scope.** This section is **Linux/systemd only**. The macOS deployment
+> (§0–§5, §6.1–6.2, §7–§8) has no systemd unit and needs nothing here; no macOS
+> content in this guide is changed by it. Everything below concerns the **VM /
+> Linux host** (`ensemble-main.service`, `ensemble-demo.service`) and one new,
+> separate, on-demand root unit.
+>
+> **Status (2026-12-08):** AUTHORED in-repo, **NOT INSTALLED** on the host. The class
+> it serves is authorized (Emperor ruling 2026-12-05) and the narrow-form helper is
+> APPROVED (Discord 2026-12-08). Devops installs from the handover runbook
+> `docs/runbooks/ensemble-proc-census-install.md`; the integration contract for the
+> reclaim lane is `.agents/shared/planning/d2-reclaim-census-helper/integration-design.md`.
+
+### 14.1 What it is
+
+ONE root-owned, sha-pinned, **observe-only** stdlib script
+(`/usr/local/lib/ensemble/ensemble-proc-census.py`, root:root 0755) executed by ONE
+**oneshot** unit (`/etc/systemd/system/ensemble-proc-census.service`) that carries
+**exactly two ambient capabilities** — `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` — for
+the few seconds of one run. It performs the two census legs the stage-tree retire gate
+needs: **(a)** the `/proc` census of cwd / exe / fd links the daemon's uid cannot read,
+and **(b)** the LIVE holder sampler across a short window (two samples — a post-hoc
+sampler cannot reconstruct an exited holder). It emits ONE JSON receipt whose FIRST keys
+are the completeness assertion `complete(rows=N)` and the boolean; if completeness
+cannot be asserted it says `complete=false`, names the reason, and exits non-zero. It
+**never** falls back to "no holder found", **never** deletes or modifies anything — the
+retire decision stays with the retire gate (`docs/runbooks/disk-stage-tree-retire.md`).
+
+**Naming (matches the portability seam map, job `df2866c2`):** unit
+`ensemble-proc-census.service`; script `ensemble-proc-census.py`; pin
+`ensemble-proc-census.sha256`; config `ensemble-proc-census.env`; trigger rule
+`40-ensemble-proc-census.rules`; receipt store `/var/lib/ensemble-proc-census/`. The
+script's extension is `.py` because the instrument is Python 3 stdlib (the repo's
+instrument convention — `scripts/maintenance/*.py`; the sibling `scripts/protection/*.sh`
+artifacts are bash), not because the seam map requires `.sh`.
+
+### 14.1b The PLATFORM BOUNDARY — the unit is an IMPLEMENTATION of an interface, not the interface
+
+The source of the "held" signal sits behind ONE named interface, **`CensusSource`**, and
+that interface lives **inside the pinned script** — the sha256 pin therefore covers the
+whole script *including the seam*; a platform source added as a loose import or an
+env-selected file is exactly the drift the pin exists to refuse.
+
+| Piece | Where | State |
+|---|---|---|
+| the interface `CensusSource` | `scripts/protection/ensemble-proc-census.py:225` | PRESENT |
+| the dispatch `select_census_source()` | `…/ensemble-proc-census.py:253` | PRESENT (by platform NAME — never by env, never by an external file) |
+| `census_source_linux()` | `…/ensemble-proc-census.py:263` | PRESENT |
+| `census_source_macos()` | `…/ensemble-proc-census.py:268` | PRESENT as a **refusing stub** |
+| the Linux implementation `LinuxProcCensusSource` | `…/ensemble-proc-census.py:745` | **IMPLEMENTED** — `/proc` cwd/exe/fd under `CAP_SYS_PTRACE` + `CAP_DAC_READ_SEARCH`; `source_fidelity = "blocking"` |
+| the macOS seam `MacosCensusSource` | `…/ensemble-proc-census.py:778` | **DOCUMENTED, NOT IMPLEMENTED** — on darwin it reports `census_source=macos-unimplemented`, `source_fidelity=unimplemented`, `complete=false` and exits non-zero (never a silent empty holder list) |
+| the unit `ensemble-proc-census.service` | `scripts/protection/ensemble-proc-census.service` | **one IMPLEMENTATION of that interface** (the Linux one), not the interface itself |
+
+**Why the split exists (portability seam map, class-D finding, job `df2866c2`):** the
+named-helper-unit closure solves **LINUX ONLY**, and the Emperor has ruled macOS a
+**supported production nest** at service level (24/7, its own deployment). A census
+that hard-codes `/proc` would make a macOS nest's retire lane **permanently** a no-op —
+not temporarily blocked — so reclaim/retire would not exist on that platform and its
+volume would be a **one-way ratchet**. The interface therefore exists from day one.
+
+**The fidelity asymmetry (it decides safety):** the house's macOS idiom is
+`lsof -a -p PID -d cwd` / `ps` (`scripts/stop-ensemble.sh:489,498`) — it resolves a
+process's **cwd** only. A process holding a file open **NOT as its cwd** is **invisible**
+to it, while the Linux `/proc` oracle sees **any open fd pointing at the path**. A macOS
+oracle of that shape **can miss a holder**, and a missed holder means freeing something
+alive — the double-writer hazard this house has already paid for.
+
+**Leader ruling (binding for this doc and for the reclaim lane): the macOS oracle is
+ADVISORY-ONLY-AND-ESCALATE — it may NEVER be the blocking axis for retire-by-rule.** An
+advisory-fidelity census means **"occupancy NOT proven"** ⇒ **refuse to retire** and
+surface it to the operator (the same fail-closed path as helper-absent / incomplete).
+The receipt carries `census_source` and `source_fidelity`; the reclaim lane asserts
+**both** `complete(rows=N)` **and** `source_fidelity == "blocking"` **before** reading
+any verdict. The macOS implementation itself (privilege model — no `CAP_SYS_PTRACE`, so
+root or an entitlement; a `launchd`-shaped LaunchDaemon instead of a systemd unit; the
+`lsof -d cwd` fidelity gap vs `/proc` fd enumeration) is **owned by the portability
+lane**, not by this package.
+
+### 14.2 Why the capability is needed (measured)
+
+Under the daemon's uid (`nea`) the gate's occupancy census is **blind**:
+
+- the Close Gate reads **240 / 270** `/proc/<pid>/cwd` links as **unreadable**
+  (POK `stage-gate-03-occupancy-proc-leg`: "S4 occupancy cannot be proven. Do not
+  weaken S4 unilaterally; a privileged scan or a documented uid-mismatch ruling is
+  required" — this unit IS that privileged scan);
+- an independent census read **264** `/proc` dirs with only **29** cwd resolvable and
+  **~205** environ denied;
+- the blind population is mostly **root-owned** processes — system services and the
+  house's own privileged tooling — exactly the processes that could be holding a path.
+
+Blind ⇒ the gate REFUSES every non-keep tree (correctly) ⇒ "retire by rule" never
+fires: the six-tree closable pool is **8,282,187,578 B apparent**; the stage-tree class
+is **~40 GiB across 28 trees**. The helper is the missing leg, not a weakening: it
+makes a **complete** census obtainable so the existing fail-closed rule can pass on
+evidence instead of refusing on blindness.
+
+**The one sentence that governs every consumer of a receipt:** *"no holder found" from
+an incomplete read is not a finding — it is a blind spot wearing a verdict's clothes.*
+Absent helper · missing capability · sha drift · incomplete census · advisory-fidelity
+source ⇒ **refuse to retire**, never "no holder found". The receipt states this itself
+(`verdict_disclaimer`), and the reclaim lane asserts the completeness line **before** it
+reads a single holder.
+
+### 14.2b Can it be exercised as soon as it lands, and what would it free?
+
+**Yes — immediately, and it frees NOTHING by itself.** The unit is on-demand, oneshot and
+observe-only: the first run is ~4 s, writes one receipt and touches no tree. The reclaim
+it UNBLOCKS is the retire gate's.
+
+**The disk's own clock.** The volume (`8:1`, `/dev/sda1`, 246,918,062,080 B ≈ 230 GiB)
+was at **6.1 GB free (~5.7 GiB) at 05:23Z** — the CAUTION band — and falling roughly
+**3–5 GiB per hour** while the lanes work (each lane worktree ≈ 0.4 GiB, >100 of them).
+Read at **07:31Z**: **20,761,640,960 B free (19.34 GiB)**, true used/size **91.59 %**
+(`df` prints `Use%=92%` — it rounds UP; the receipt carries the TRUE ratio).
+
+**What is reclaimable, and how to read the number.** Two classes are in scope of the
+sanctioned reclaim: the **stage-tree class** (~40 GiB across 28 trees) and the **reclaim
+lane's own worktree pool** (>100 × ~0.4 GiB ≈ **40+ GiB**) — the latter is itself a
+reclaim target of exactly this class, and the occupancy census is what currently blocks
+it. **Both figures are APPARENT = UPPER BOUNDS inflated by shared inodes** (house
+precedent: 826 MB of the pnpm `node_modules` was shared with the store, so a **1.60 GB**
+apparent figure freed only **759 MB**). **The only number that counts is the
+VOLUME-level free delta** — the receipt's `df.delta[].free_before_bytes` /
+`free_after_bytes` / `free_delta_bytes` and the true used/size ratio; never a per-path
+`du` sum (shared inodes double-count and a per-path sum over-credits).
+
+### 14.3 How it is invoked
+
+- **Only** by the reclaim lane, as the daemon user, through a **narrow polkit rule**
+  (`/etc/polkit-1/rules.d/40-ensemble-proc-census.rules`, root:root 0644): a local
+  member of `ensemble-admins` may run exactly
+  `systemctl start ensemble-proc-census.service` — one unit, one verb. Every other
+  verb on that unit (`stop`, `restart`, `reload`, enable/disable/mask/link) is refused
+  by that rule, and it sorts before the family rule `50-ensemble-units.rules`
+  (`docs/runbooks/systemd-adoption.md` §4) so the family rule can never widen it.
+- No arguments, no environment from the caller (systemd ignores the caller's env for
+  system units). Inputs are two files the lane writes (ownership census rows + candidate
+  realpaths) named by the root-owned `/etc/ensemble-proc-census.env`.
+- The daemon's **agent tool surface gains nothing**: there is no tool to run it, no
+  shell in the unit (`ExecStart=` is the script directly), and it is not a daemon —
+  `Type=oneshot`, `RemainAfterExit=no`, `Restart=no`, no `[Install]` section.
+- A host without the polkit rules engine may use the documented sudoers alternative
+  (one exact-command, no-args, NOPASSWD line) — install ONE of the two, never both.
+
+### 14.4 How it is REVOKED
+
+Revoke = remove the trigger (and, if desired, the artifacts). Nothing else on the host
+depends on them; there is **no state to undo**.
+
+```bash
+sudo rm -f /etc/polkit-1/rules.d/40-ensemble-proc-census.rules      # the ONLY grant — removing it makes start fail closed
+# (or, on a sudoers host) sudo rm -f /etc/sudoers.d/ensemble-proc-census
+# full removal (unit, script, pin, config, receipts):
+sudo systemctl stop ensemble-proc-census.service 2>/dev/null || true   # a oneshot is normally already inactive
+sudo rm -f /etc/systemd/system/ensemble-proc-census.service \
+           /usr/local/lib/ensemble/ensemble-proc-census.py \
+           /usr/local/lib/ensemble/ensemble-proc-census.sha256 \
+           /etc/ensemble-proc-census.env
+sudo systemctl daemon-reload
+sudo rm -rf /var/lib/ensemble-proc-census                            # receipts only (root:ensemble-admins 0750) — evidence; keep if an audit needs it
+```
+
+After revocation the reclaim lane's census is blind again and the gate refuses every
+non-keep tree — the pre-D2 fail-closed behaviour, exactly.
+
+### 14.5 Audit trail
+
+| Evidence | Where | What it proves |
+|---|---|---|
+| The receipt | `/var/lib/ensemble-proc-census/receipt-<utc>-<invocation8>.json` + `latest.json` (root:ensemble-admins 0640; 30-day retention) | unit name; `census_source` + `source_fidelity` (the platform seam — `linux-proc`/`blocking` here); the capability set AS EXECUTED (`CapEff/CapBnd` decoded, `NoNewPrivs`, `Seccomp=filter`, cgroup unit); the script's own sha256; the census `generated_at` + sha256 of its content; the candidates sha256; `complete(rows=N)` asserted FIRST (+ the `verdict_disclaimer` line: an incomplete read yields NO holder verdict); PATH-RESOLVED holder claims (a path, never an inode); the scanner's own excluded pid tree; and the **VOLUME-level df accounting**: `free_before_bytes` / `free_after_bytes` / `free_delta_bytes` and the TRUE `used_ratio` (df's `Use%` rounds UP and is not reported) — never a per-path `du` sum (shared inodes double-count; an apparent-size figure is an UPPER BOUND, never a promise) |
+| The journal | `journalctl -t ensemble-proc-census` / `journalctl _SYSTEMD_UNIT=ensemble-proc-census.service` | the `sha256sum --check` line from `ExecStartPre` (pin verdict BEFORE the script ran), the same receipt on stdout, start/stop lines with `_SYSTEMD_INVOCATION_ID=` |
+| The sha pin | `/usr/local/lib/ensemble/ensemble-proc-census.sha256` (root:root 0644) + the value of record in `docs/runbooks/ensemble-proc-census-install.md` | which script bytes are authorized; every receipt names the sha it ran; drift refuses before execution |
+| The trigger grant | `/etc/polkit-1/rules.d/40-ensemble-proc-census.rules` (or the sudoers file + `/var/log/auth.log`) | who may start the unit and nothing else |
+
+### 14.6 Stability-contract facts (as MEASURED read-only on 2026-12-08 — nothing was changed)
+
+**The live daemon unit — `ensemble-main.service` (actual values):**
+
+| Property | Value | Note |
+|---|---|---|
+| `Restart` | **`on-failure`** (`RestartUSec=10s`) | crash-level revival only; the launcher's exit-code map governs within-life (`docs/runbooks/systemd-adoption.md`) |
+| `RestartPreventExitStatus` | `78` | a refuser is not restarted |
+| `SuccessExitStatus` | `143` | operator stop is not a failure |
+| `OOMPolicy` | **`stop`** | an OOM kill stops the unit; `Restart=on-failure` then revives it |
+| `OOMScoreAdjust` | **`0`** | default; not preferred or disfavoured by the OOM killer |
+| Boot enablement | `UnitFileState=enabled` (`is-enabled` → enabled; `is-active` → active) | starts at boot |
+| `User` / `Type` | `nea` / `simple` | the launcher is the ExecStart; `MainPID` is the launcher |
+| `TimeoutStartUSec` / `TimeoutStopUSec` | `1min 30s` / `1min 30s` | |
+| `KillMode` | `mixed` | TERM to the main process, KILL to the cgroup after the timeout |
+| `RemainAfterExit` | `no` | |
+| Sandbox | `NoNewPrivileges=no`, `ProtectSystem=no`, `ProtectHome=no`, `PrivateTmp=no`, `AmbientCapabilities=` (none), `SystemCallFilter=~` (none), `CapabilityBoundingSet=` full | the daemon unit is deliberately UN-sandboxed; the D2 unit is the opposite (see below) |
+
+**The live demo unit — `ensemble-demo.service` (actual values):** `Restart=on-failure`,
+`RestartPreventExitStatus=78`, `SuccessExitStatus=143 TERM`, `OOMPolicy=stop`,
+`OOMScoreAdjust=0`, `User=nea`, `KillMode=control-group`, `TimeoutStopUSec=1min 30s`,
+`UnitFileState=enabled`.
+
+**The helper unit — `ensemble-proc-census.service` (as authored):**
+
+| Property | Value | Why |
+|---|---|---|
+| `Restart` | **`no`** | a oneshot instrument is never restarted — a failed run is evidence for a refusal, not a retry loop |
+| `OOMPolicy` | **`stop`** | an OOM kill (bounded by `MemoryMax=256M`) fails the unit — no receipt ⇒ the lane refuses; never a partial pass |
+| `OOMScoreAdjust` | **`0`** | default |
+| Boot enablement | **none** — no `[Install]` section, so `systemctl is-enabled` reports **`static`** and `systemctl enable` refuses | it is **on-demand**: the only legitimate start is the reclaim lane's trigger, immediately before a decision pass (and again before each removal). A boot-started census would be evidence about a moment nobody is judging. |
+| Writable surface | ONE path: `StateDirectory=ensemble-proc-census` → `/var/lib/ensemble-proc-census` (root:ensemble-admins 0750) | receipts persist across reboots; `/run` or `/tmp` would die with the boot (house rule D10) |
+| Capabilities | `AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH` = `CapabilityBoundingSet=` (same two) | derived read-by-read in the unit header; root loses the other 39 |
+| Sandbox | `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`, `PrivateDevices=yes`, `PrivateNetwork=yes`, `ProtectKernel{Tunables,Modules,Logs}=yes`, `ProtectControlGroups=yes`, `ProtectClock=yes`, `ProtectHostname=yes`, `ProcSubset=pid`, `RestrictAddressFamilies=AF_UNIX`, `RestrictNamespaces=yes`, `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`, `SystemCallArchitectures=native`, `SystemCallFilter=@default @basic-io @file-system @signal madvise mremap ioctl`, `UMask=0077`, `TimeoutStartSec=120` | each justified in the unit header; `ProtectProc` and `PrivateUsers` are deliberately NOT set (they would blind the census / destroy the privilege) |
+
+### 14.7 Install / verify / revert
+
+Every command in order, with the expected output of each and the revert:
+`docs/runbooks/ensemble-proc-census-install.md`. Deployment map (repo source → host
+path → install command): `scripts/protection/README.md`.
