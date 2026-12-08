@@ -459,8 +459,12 @@ def _env_assignments(words: list[str]) -> dict[str, str]:
     i = 1
     while i < len(words):
         w = words[i]
+        # FINAL FIX: GNU env still applies NAME=VALUE assignments AFTER
+        # '--' (measured: `env -- FOO=bar bash -c 'echo $FOO'` => bar), so
+        # the assignments after the terminator are CONTINUED, not dropped.
         if w == "--":
-            break
+            i += 1
+            continue
         if _ASSIGNMENT_RE.match(w):
             name, _, value = w.partition("=")
             out[name] = value
@@ -1078,6 +1082,19 @@ def detect_intent(
             ):
                 env_redirect = True
         words = _peel_wrappers(words)
+        # FINAL FIX: the peel can leave a leading ``VAR=value`` word (the
+        # env branch consumes its own assignments but the shell would still
+        # apply them) — peel it into the env set and re-test the redirect.
+        _post, words = _split_assignments(words)
+        if _post:
+            seg_env.update(_post)
+            if any(
+                k in _post for k in (
+                    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                    "GIT_OBJECT_DIRECTORY",
+                )
+            ):
+                env_redirect = True
         if not words:
             continue
         cmd = words[0]

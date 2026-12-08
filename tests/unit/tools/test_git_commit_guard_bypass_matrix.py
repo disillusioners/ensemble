@@ -187,6 +187,8 @@ SHAPES: list[tuple[str, str, object, str | None]] = [
     ("env-assign-index-after-unset", "env -u FOO GIT_INDEX_FILE=altidx git commit -m z", None, None),
     ("env-assign-worktree", "env A=1 GIT_WORK_TREE=/tmp/y git commit -m z", None, None),
     ("env-assign-dir", "env GIT_DIR=/tmp/x git commit -m z", None, None),
+    ("env-dd-assign-index", "env -- GIT_INDEX_FILE=altidx git commit -m z", None, None),
+    ("env-dd-assign-worktree", "env -- GIT_WORK_TREE=/tmp/y git commit -m z", None, None),
     # ── Round-3: the env -S assignment string ────────────────────────────
     ("envS-1", "env -S GIT_INDEX_FILE=altidx git add -f " + RAW, None, None),
     ("envS-2", "env -S GIT_INDEX_FILE=altidx git commit -m z", None, None),
@@ -288,6 +290,8 @@ PINNED_CLASS: dict[str, str] = {
     "env-assign-index-after-unset": "REFUSE-AT-STAGING",
     "env-assign-worktree": "REFUSE-AT-STAGING",
     "env-assign-dir": "REFUSE-AT-STAGING",
+    "env-dd-assign-index": "REFUSE-AT-STAGING",
+    "env-dd-assign-worktree": "REFUSE-AT-STAGING",
     "envS-1": "REFUSE-AT-STAGING",
     "envS-2": "REFUSE-AT-STAGING",
     "envS-3": "REFUSE-AT-STAGING",

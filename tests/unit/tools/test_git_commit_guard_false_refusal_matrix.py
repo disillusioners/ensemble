@@ -90,6 +90,8 @@ MISC_SHAPES = [
     'echo "git commit"',
     "env A=1 git commit -m z",
     "env -u FOO git commit -m z",
+    "env -- git commit -m z",
+    "env -- A=1 git commit -m z",
     "git init",
     "git clone https://example.invalid/x.git foo",
     "git rev-parse --show-toplevel",
