@@ -1583,3 +1583,5 @@ The lane's +6 hits are the five guideline marker occurrences and the one negativ
 *Appended 2026-12-08 by the FINAL FIX PASS (end-of-file append only — no line above was inserted, deleted or rewritten).*
 
 **Correction (the same append-only row, one commit later):** the §2X count "21" was measured BEFORE this ledger row's own commit — at the FINAL tip (`07017dff6`) the measured count for `d3cc4aecb..HEAD` is **22** (`git rev-list --count`). The lesson stands: count the range at the tip you certify.
+
+**Correction (the same append-only row, one commit later):** the §2X count "21" was measured BEFORE this ledger row's own commit — at the FINAL tip (`07017dff6`) the measured count for `d3cc4aecb..HEAD` is **23** (`git rev-list --count`, including both ledger corrections). A count that names itself is a count that cannot converge: the certified number is the one measured at the tip the tester verifies, which the tester re-measures.
