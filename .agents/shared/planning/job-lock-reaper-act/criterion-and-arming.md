@@ -191,7 +191,7 @@ Idempotent: the second pass sees `rowcount == 0` per target → `reclaimed == 0`
 | type / default | `bool` / **`False`** (⇒ REPORT-ONLY) |
 | where read | `daemon/api.py` — the job-lock sweep wiring, ONCE, at BOOT |
 | restart semantics | RESTART-SCOPED (like `services.job_lock_sweep_interval_seconds`) |
-| managed key | **NONE — deliberately.** A `ManagedKeySpec` here would be a DEAD OVERRIDE: the engine resolver never consults the settings service, so a registry entry alone would look writable and be inert. A managed-key surface is a SEPARATE lane needing BOTH the registry entry AND a re-point of the resolver at `daemon/api.py:4261` |
+| managed key | **NONE — deliberately.** A `ManagedKeySpec` here would be a DEAD OVERRIDE: the engine resolver never consults the settings service, so a registry entry alone would look writable and be inert. A managed-key surface is a SEPARATE lane needing BOTH the registry entry AND a re-point of the resolver at `daemon/api.py:4272` (the `EngineSwitchResolver(resolver=os.environ.get)` construction — the engine's kill-switch READ point; the class is imported at `daemon/api.py:4260`) |
 
 **There is NO arming flip to perform in this cut.** Turning the new leg from
 dry-run to destructive is a config/env flip + daemon restart — never a code
@@ -254,6 +254,43 @@ re-armed straight to `active` is NOT.
 the 4 PG nodes were NOT executed; the PG parity result quoted below is the
 2026-12-08 tester lane's (4/4 on real PG 16.15), NOT this cut's.
 
+### ARMING-RUNBOOK PREREQUISITE (the guard's bound vs the SWEEP INTERVAL)
+
+**THE CONSTRAINT.** The §10.2 STATUS-FREE FRESHNESS GUARD's bound
+(`HOLDER_ROW_FRESHNESS_GUARD_SECONDS` = 120) **ASSUMES
+`job_lock_sweep_interval_seconds ≤ 120`**. The shipped default is 90 ✓ — but the
+field's ONLY constraint is `ge=1` (`daemon/config.py:2809-2811`): there is **no
+upper bound** and **nothing in the code ties the two numbers together**.
+
+**WHY IT IS A PREREQUISITE AND NOT A FOOTNOTE.** The guard catches a revival
+because the revival's `updated_at` is still inside the bound at the next tick.
+That holds only while a tick lands inside the bound:
+
+* interval 90 s ⇒ a revival at t=0 is 0-90 s old at the next tick ⇒ FRESH ⇒
+  **refused by name** (the §10.1 hazard stays closed);
+* interval 300 s (`SERVICES_JOB_LOCK_SWEEP_INTERVAL_SECONDS=300`) ⇒ a revival at
+  t=0 is up to 300 s old at the next tick ⇒ NOT fresh ⇒ **the guard passes** ⇒
+  the §10.1 hazard **RE-OPENS** for that configuration: the armed lane can
+  again free the lock of a holder that was revived before the enumeration.
+
+The failure direction is the safe one — the guard then **under-refuses** rather
+than over-refuses (it is monotone-safe; it never frees anything the criterion
+would not have freed) — but it **stops catching the race**, which is the whole
+reason it shipped.
+
+**WHAT THE CEREMONY MUST OWN BEFORE ARMING.**
+
+1. **verify `SERVICES_JOB_LOCK_SWEEP_INTERVAL_SECONDS ≤ 120`** on the deployment
+   being armed (the shipped default 90 satisfies it; the field permits larger
+   values without complaint);
+2. **re-verify it on ANY later change to that knob** — the two numbers are not
+   coupled in code, so an interval bump silently disarms the guard's protection;
+3. if a larger interval is ever genuinely needed, the bound must move with it —
+   that is a code change to `HOLDER_ROW_FRESHNESS_GUARD_SECONDS` plus a new
+   review, **never** a runbook workaround.
+
+Cross-referenced from §10.2 (the guard's own section).
+
 ## 6. Critical note `91cd80d3` — how honoured
 
 `91cd80d3` = "EngineConfig.enabled + engine-wide kill switch INERT in execution
@@ -266,10 +303,12 @@ loop, whose liveness does not depend on any engine kill switch.
 The disposition recovered from the tree (the note's VERBATIM BODY was not
 readable — no critical-notes tool was available to this lane):
 
-* `.agents/shared/planning/job-lock-reaper-act/criterion-and-arming.md:168-177`
+* `.agents/shared/planning/job-lock-reaper-act/criterion-and-arming.md:259-264`
   reproduces the note summary — "EngineConfig.enabled + engine-wide kill switch
   INERT in execution path — documented mass-rollback lever is boot-scoped only;
-  own lane before JobLockSweep";
+  own lane before JobLockSweep" (the `91cd80d3 = …` paragraph at the head of
+  THIS section — the summary itself is :259-261 and the "how honoured"
+  sentence that follows it runs to :264);
 * `CHANGELOG.md:564` records "Kill-switch execution-path wiring (defect
   91cd80d3 CLOSED)" — the ladder is now read at tick time via the resolution
   ladder, closing the engine-core inertness defect;
@@ -437,6 +476,15 @@ never assumed.
 * **120 s IS DELIBERATE** — it MUST exceed the sweep's 90 s interval, so a
   holder revived BETWEEN two ticks is ALWAYS caught by the next tick. It is a
   RACE-WINDOW bound, NOT a retention policy (it never reads a lock's age).
+  **THAT "ALWAYS" IS CONDITIONAL ON THE CONFIGURED SWEEP INTERVAL:** the bound
+  assumes `job_lock_sweep_interval_seconds ≤ 120` — the field's only constraint
+  is `ge=1` (`daemon/config.py:2809-2811`) and nothing in the code couples the
+  two numbers. With a larger interval a revival landing between two ticks falls
+  OUTSIDE the bound, the guard passes, and the §10.1 hazard re-opens (the guard
+  under-refuses rather than over-refuses, but it stops catching the race).
+  **⇒ see §5's ARMING-RUNBOOK PREREQUISITE (the guard's bound vs the SWEEP
+  INTERVAL) — the ceremony must verify the interval and re-verify it on any
+  change to that knob.**
 * **THE REVIVAL ANCHOR** (re-derived against this tree): the revival write is
   `daemon/services/instance_messaging.py:2975`
   (`instance.status = InstanceStatus.RUNNING.value`; the terminal-revival
