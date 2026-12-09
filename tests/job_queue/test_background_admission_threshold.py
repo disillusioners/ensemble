@@ -38,6 +38,7 @@ raw-SQL seeding via ``_insert_instance`` / ``_insert_task`` /
 ``tests/job_queue/conftest.py``.
 """
 
+import contextlib
 import json
 import inspect
 import logging
@@ -52,7 +53,6 @@ from daemon.models.app_settings import AppSetting
 from daemon.repositories.job_queue._idle_predicate_sql import (
     background_witness_union_count_sql,
     task_idle_witness_body,
-    task_idle_witness_count_body,
 )
 from daemon.repositories.job_queue.models import AdmissionState
 from daemon.repositories.task.models import TaskStatus, TaskType
@@ -353,36 +353,26 @@ def _seed_candidate(
     }
 
 
-def _actual_witness_count(engine) -> int:
-    """The REAL witness population, counted independently of the receipt.
-
-    Rendered from the SAME shared definition the claim path uses — the
-    point of the assertion is that the RECEIPT cites the population the
-    GATE used, not a hardcoded number and not a different set.
-    """
-    body = task_idle_witness_count_body(
-        task_alias="t3",
-        instance_alias="i3",
-        flag_column="is_background",
-        flag_bind=":is_background_false",
-        scope_sql="",
-    )
-    with engine.begin() as conn:
-        return int(
-            conn.execute(
-                text(body),
-                {
-                    "status_running": TaskStatus.RUNNING.value,
-                    "status_paused": TaskStatus.PAUSED.value,
-                    "status_pending": TaskStatus.PENDING.value,
-                    "qi_queued": AdmissionState.QUEUED.value,
-                    "qi_done": AdmissionState.DONE.value,
-                    "qi_dead": AdmissionState.DEAD.value,
-                    "is_background_false": False,
-                },
-            ).scalar()
-            or 0
-        )
+#: THE HAND-COMPUTED WITNESS COUNTS (commit 10, 2026-12-09 — item 1).
+#:
+#: These are the fixture's rows counted BY HAND, per fixture, from the
+#: POPULATION DEFINITION (the recency-windowed job+task union,
+#: de-duplicated by work item). They are LITERALS on purpose: the
+#: previous "independent oracle" (``_actual_witness_count``) rendered
+#: the count from the implementation's OWN body — the DEAD task-side one
+#: — so the three receipt assertions it fed were NOT independent: a
+#: defect in the rendering would have cancelled itself out.
+#:
+#: ``TestTheOracleIsIndependent`` pins the independence structurally
+#: (the expectations must be literals, never a call into the
+#: implementation's renderer).
+HAND_COUNTED_WITNESSES = {
+    # ONE seeded witness task (RUNNING, non-background, on a live
+    # instance) and NOTHING else in the population.
+    "one_witness": 1,
+    # THREE seeded witness tasks.
+    "three_witnesses": 3,
+}
 
 
 def _receipt_lines(caplog) -> list[str]:
@@ -733,7 +723,10 @@ class TestReceipt:
         lines = _receipt_lines(caplog)
         assert len(lines) == 1, f"expected exactly ONE receipt line, got {lines}"
         receipt = _parse_receipt(lines[0])
-        assert receipt["count"] == _actual_witness_count(engine) == 1
+        # HAND-COMPUTED (commit 10, item 1): the fixture holds exactly
+        # ONE witness row (a RUNNING, non-background task on a live
+        # instance) and nothing else in the population.
+        assert receipt["count"] == HAND_COUNTED_WITNESSES["one_witness"] == 1
         assert receipt["bound"] == 0
         assert receipt["pool"] == 7
         assert receipt["decision"] == "hold"
@@ -749,7 +742,10 @@ class TestReceipt:
         lines = _receipt_lines(caplog)
         assert len(lines) == 1, f"expected exactly ONE receipt line, got {lines}"
         receipt = _parse_receipt(lines[0])
-        assert receipt["count"] == _actual_witness_count(engine) == 1
+        # HAND-COMPUTED (commit 10, item 1): ONE witness row in the
+        # fixture. The claimed candidate is a BACKGROUND task, so it is
+        # NOT in the (non-background) population.
+        assert receipt["count"] == HAND_COUNTED_WITNESSES["one_witness"] == 1
         assert receipt["bound"] == 8
         assert receipt["pool"] == 12
         assert receipt["decision"] == "admit"
@@ -766,8 +762,8 @@ class TestReceipt:
         with caplog.at_level(logging.INFO, logger="daemon.repositories.task.repository"):
             repo.claim_pending_task("worker-1")
         receipt = _parse_receipt(_receipt_lines(caplog)[0])
-        assert receipt["count"] == 3
-        assert receipt["count"] == _actual_witness_count(engine)
+        # HAND-COMPUTED (commit 10, item 1): THREE witness rows.
+        assert receipt["count"] == HAND_COUNTED_WITNESSES["three_witnesses"] == 3
 
     def test_receipt_fires_on_every_claim_call(self, engine, caplog):
         """The receipt fires on every BACKGROUND claim call.
@@ -841,7 +837,44 @@ class TestManagedKeyAndLiveFlip:
         assert bound.source == "default"
         assert bound.pool == 7  # WORKER_POOL_SIZE (5) + CHAT_WORKER_POOL_SIZE (2)
 
-    def test_db_override_flips_the_decision_without_a_restart(
+    def test_the_env_tier_flips_the_bound(self, engine, app_settings_table, monkeypatch):
+        """F6 — the ENV tier was UNPINNED; it is pinned here.
+
+        The managed key declares ``env_var="LIMITS_BACKGROUND_ADMISSION_BOUND"``
+        and the resolver reads the env tier DIRECTLY from ``os.environ``
+        (never through pydantic). Until this node the env tier had no
+        pin at all: a regression that dropped the env tier (or renamed
+        the variable) would have gone unnoticed, and the env tier is a
+        DEPLOY-TIME knob an operator reaches for first.
+        """
+        monkeypatch.setenv("LIMITS_BACKGROUND_ADMISSION_BOUND", "8")
+        service = SettingsService(engine=engine)
+        background_admission.configure(settings_service=service)
+
+        bound = background_admission.resolve_background_bound()
+        assert bound.value == 8, (
+            "the ENV tier must win over the registry default"
+        )
+        assert bound.source == "env", (
+            f"the resolved bound must report its tier, got {bound.source!r}"
+        )
+
+    def test_the_env_tier_is_skipped_when_it_is_invalid(
+        self, engine, app_settings_table, monkeypatch
+    ):
+        """An invalid env value never wins (the ladder falls through)."""
+        monkeypatch.setenv("LIMITS_BACKGROUND_ADMISSION_BOUND", "not-a-number")
+        service = SettingsService(engine=engine)
+        background_admission.configure(settings_service=service)
+
+        bound = background_admission.resolve_background_bound()
+        assert bound.value == 0, (
+            "an unparseable env value must fall through to the STRICT "
+            "registry default, never to a fabricated number"
+        )
+        assert bound.source == "default"
+
+    def test_the_env_tier_flips_the_decision_without_a_restart(
         self, engine, app_settings_table, caplog
     ):
         service = SettingsService(engine=engine)
@@ -1134,45 +1167,61 @@ class TestPopulationIsTheRecencyWindowedUnion:
 
 class TestUncorrelatedFleetWideCount:
     def test_count_body_is_the_shared_definition_without_an_outer_alias(self):
-        body = task_idle_witness_count_body(
-            task_alias="t3",
-            instance_alias="i3",
-            flag_column="is_background",
-            flag_bind=":is_background_false",
-            scope_sql="",
-        )
-        assert body.startswith("SELECT COUNT(*)")
+        """The LIVE count is uncorrelated and built from the shared body.
+
+        RE-PINNED (commit 10, item 1): this node used to pin the DEAD
+        task-side body (``task_idle_witness_count_body``), which is
+        DELETED in this commit. The live population is the recency-
+        windowed JOB+TASK UNION; the node now pins THAT body, and the
+        "built from the SAME shared witness definition" property is
+        checked on the union's TASK arm (the job arm is the union's own
+        busy-set body).
+        """
+        body = background_witness_union_count_sql(windowed=True)
+        assert body.startswith("SELECT COUNT(*) FROM (")
         assert "task." not in body, (
             "the threshold count must not reference the OUTER candidate alias "
             f"('task.') — it must be uncorrelated: {body}"
         )
         shared = task_idle_witness_body(
-            task_alias="t3",
-            instance_alias="i3",
+            task_alias="t",
+            instance_alias="i",
             flag_column="is_background",
-            flag_bind=":is_background_false",
-            scope_sql="",
+            flag_bind=":w_is_background_false",
         )
-        assert body == "SELECT COUNT(*)" + shared, (
-            "the threshold count must be built from the SAME shared witness "
+        task_arm = "SELECT t.work_id AS wid" + shared
+        # The union's task arm is the SHARED body with the ``w_``-prefixed
+        # bind vocabulary (the rename keeps the parameter namespace
+        # disjoint from the claim statement's own binds).
+        assert task_arm.replace(":w_", ":") in body.replace(":w_", ":"), (
+            "the union's TASK arm must be the SAME shared witness "
             "definition the probes consume"
         )
 
-    def test_count_body_carries_no_recency_filter_and_no_row_cap(self):
-        body = task_idle_witness_count_body(
-            task_alias="t3",
-            instance_alias="i3",
-            flag_column="is_background",
-            flag_bind=":is_background_false",
-            scope_sql="",
+    def test_count_body_carries_the_recency_window_and_no_row_cap(self):
+        """The LIVE count IS recency-windowed and carries NO row cap.
+
+        RE-PINNED (commit 10, item 1): the previous node asserted the
+        opposite ("the threshold count must carry NO recency/window
+        filter") against the DEAD task-side body. That was TRUE of the
+        dead body and FALSE of the live union — the live count IS
+        recency-windowed (Gate A's 2026-11-24 starvation cure, R4). The
+        node now pins the LIVE shape.
+        """
+        windowed = background_witness_union_count_sql(windowed=True)
+        unbounded = background_witness_union_count_sql(windowed=False)
+        assert ":job_window_start" in windowed
+        assert ":task_window_start" in windowed
+        assert ":job_window_start" not in unbounded, (
+            "the unbounded variant must carry NO window conjunct (the "
+            "house's two-body split — never a NULL-typed bind)"
         )
-        assert "created_at" not in body, (
-            "the threshold count must carry NO recency/window filter"
-        )
-        assert "LIMIT" not in body.upper(), (
-            "the threshold count must carry NO witness row cap"
-        )
-        assert "witness_limit" not in body
+        assert ":task_window_start" not in unbounded
+        for body in (windowed, unbounded):
+            assert "LIMIT" not in body.upper(), (
+                "the threshold count must carry NO witness row cap"
+            )
+            assert "witness_limit" not in body
 
     def test_a_witness_in_another_project_counts(self, engine, caplog):
         """The count is FLEET-WIDE — a witness in another project counts."""
@@ -1541,3 +1590,180 @@ class TestHoldIsBranchDerived:
             "the bound — the receipt must come from the branch"
         )
         assert receipt["job_id"] == candidate["work_id"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (i) THE ORACLE IS INDEPENDENT (commit 10, 2026-12-09 — item 1)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# The three receipt assertions used to compare the receipt's count with
+# ``_actual_witness_count(engine)`` — a helper that RENDERED the count
+# from the implementation's OWN body (the DEAD task-side one). That is
+# not an oracle: a defect in the rendering cancels itself out against
+# the expectation, so the assertions proved nothing about the count.
+#
+# The expectations are now HAND-COMPUTED LITERALS (the fixture's rows
+# counted by hand, per fixture). This node pins that independence
+# STRUCTURALLY: the expectations must be literals, never a call into the
+# implementation's renderer.
+
+
+class TestTheOracleIsIndependent:
+    def test_the_receipt_expectations_are_hand_computed_literals(self):
+        """AST: the count expectations are LITERALS, not rendered counts.
+
+        The mutation this pins: "the oracle re-rendered from the
+        implementation" — i.e. an expectation expressed as a call into
+        the implementation's own body (``background_witness_union_count_
+        sql`` and friends). That mutation makes the assertion VACUOUS
+        (it can only ever agree with the code it is supposed to check),
+        and this node goes RED when it happens.
+        """
+        import ast
+        import textwrap
+
+        src = textwrap.dedent(
+            inspect.getsource(
+                __import__(
+                    "tests.job_queue.test_background_admission_threshold",
+                    fromlist=["*"],
+                )
+            )
+        )
+        tree = ast.parse(src)
+        forbidden = {
+            "background_witness_union_count_sql",
+            "background_witness_union_count_statement",
+            "background_witness_union_count_binds",
+            "task_idle_witness_count_body",
+            "background_witness_count_statement",
+            "background_witness_count_binds",
+        }
+        offenders = []
+        checked = 0
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Compare):
+                continue
+            # Only the RECEIPT's count comparisons matter.
+            left = node.left
+            if not (
+                isinstance(left, ast.Subscript)
+                and isinstance(left.value, ast.Name)
+                and left.value.id == "receipt"
+            ):
+                continue
+            checked += 1
+            for comparator in node.comparators:
+                # ANY call in the expectation re-derives the number from
+                # somewhere else - and "somewhere else" is, in practice,
+                # the implementation. The expectation must be a LITERAL
+                # (or a subscript into the hand-computed table), never a
+                # call.
+                for call in ast.walk(comparator):
+                    if isinstance(call, ast.Call):
+                        func = call.func
+                        name = (
+                            getattr(func, "id", None)
+                            or getattr(func, "attr", None)
+                        )
+                        offenders.append((name, call.lineno))
+        assert checked >= 3, (
+            "the pin must actually see the receipt's count comparisons "
+            f"(found {checked}) — it has silently stopped pinning anything"
+        )
+        assert not offenders, (
+            "the receipt's count expectation must be HAND-COMPUTED, never "
+            "re-rendered from the implementation: "
+            f"{offenders} (the forbidden implementation helpers are "
+            f"{sorted(forbidden)})"
+        )
+
+    def test_the_hand_computed_counts_are_the_fixtures_own_numbers(self):
+        """The hand-computed numbers are the fixture's rows, counted by hand."""
+        assert HAND_COUNTED_WITNESSES["one_witness"] == 1
+        assert HAND_COUNTED_WITNESSES["three_witnesses"] == 3
+        # The union's population counts a JOB-ONLY witness too — the
+        # hand count must reflect the LIVE definition, not the dead
+        # task-side one.
+        assert HAND_COUNTED_WITNESSES["one_witness"] != 0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (j) The COUNT must not run on an ORDINARY claim (commit 10, item 2)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# The receipt's count is an UNCAPPED union count over the whole fleet —
+# the most expensive statement in the claim path. It used to run on EVERY
+# claim, including the ORDINARY ones (which never emit a background
+# receipt at all). "Background-only means it" is now true in the CODE.
+
+
+def _is_standalone_count_read(statement: str) -> bool:
+    """Is this statement the RECEIPT's STANDALONE count read?
+
+    The claim's OWN statement also folds the union count into its WHERE
+    clause (that is the atomic gate, and it runs for every candidate -
+    SQL does not promise that a disjunction short-circuits, which is a
+    PERFORMANCE property, never a semantic one). The receipt's count
+    read is a SEPARATE, STANDALONE ``SELECT COUNT(*) FROM (...)`` on the
+    same connection - and THAT is the statement this lane moved into
+    the background-only branch.
+    """
+    stripped = statement.strip()
+    return stripped.startswith(
+        "SELECT COUNT(*) FROM (SELECT j.job_id AS wid"
+    )
+
+
+@contextlib.contextmanager
+def _captured_statements(engine):
+    """Capture every SQL statement the engine executes inside the block."""
+    from sqlalchemy import event
+
+    statements: list[str] = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+
+class TestTheCountIsBackgroundOnly:
+    def test_an_ordinary_claim_issues_no_count_query(self, engine):
+        """An ORDINARY claim must not run the (uncapped) union count."""
+        repo = _repo_with_bound(engine, 0)
+        _seed_witness(engine)
+        candidate = _seed_candidate(engine, is_background=False)
+
+        with _captured_statements(engine) as statements:
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is not None, "the ordinary candidate must be claimed"
+
+        count_statements = [
+            s for s in statements if _is_standalone_count_read(s)
+        ]
+        assert not count_statements, (
+            "an ORDINARY claim must issue NO count query — the receipt's "
+            f"count is background-only, but these ran: {count_statements}"
+        )
+
+    def test_a_background_claim_still_issues_the_count_query(self, engine):
+        """The discriminator: a BACKGROUND decision still cites the count."""
+        repo = _repo_with_bound(engine, 0)
+        _seed_witness(engine)
+        candidate = _seed_candidate(engine, is_background=True)
+
+        with _captured_statements(engine) as statements:
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is None, "the background candidate must be held"
+
+        count_statements = [
+            s for s in statements if _is_standalone_count_read(s)
+        ]
+        assert count_statements, (
+            "a BACKGROUND decision must still read the count it cites"
+        )

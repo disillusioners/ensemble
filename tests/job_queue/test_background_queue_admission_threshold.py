@@ -58,6 +58,7 @@ import logging
 import textwrap
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -75,6 +76,7 @@ from daemon.repositories.job_queue.repository import JobRepository
 from daemon.repositories.task.models import TaskStatus, TaskType
 from daemon.repositories.task.repository import TaskRepository
 from daemon.services import background_admission
+import daemon.services.job_queue_service
 from daemon.services.background_admission import (
     BACKGROUND_BOUND_KEY,
     BackgroundBound,
@@ -1843,4 +1845,175 @@ class TestDeferLaneVerdict:
         ]
         assert defer_receipts == [], (
             "a defer HOLD cannot be attributed without a probe — no receipt"
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (k) The ORDINARY lane at GATE A (commit 10, 2026-12-09 — item 8)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Gate B had an "ordinary admission is unchanged" node; Gate A did NOT.
+# Gate A's threshold is evaluated INSIDE the background branch of
+# ``JobProcessor._process_next_job``, so an ordinary (fifo / parallel)
+# queue must never consult it at all — the fleet being busy must not
+# touch the ordinary lane.
+
+
+class TestGateAOrdinaryLane:
+    async def test_gate_a_never_consults_the_threshold_for_an_ordinary_queue(
+        self, engine
+    ):
+        from types import SimpleNamespace
+
+        service = SettingsService(engine=engine)
+        background_admission.configure(settings_service=service)
+        service.set_override(BACKGROUND_BOUND_KEY, 0)
+        # The fleet is BUSY: five witnesses against a bound of 0.
+        for _ in range(5):
+            _seed_witness(engine)
+        candidate = _seed_queue_candidate(engine, queue_type="fifo")
+        processor = _make_job_processor(engine)
+        # The project is NOT paused (a MagicMock's attribute is truthy,
+        # which would skip the queue before the gates are reached).
+        processor._project_repo = MagicMock()
+        processor._project_repo.get.return_value = SimpleNamespace(
+            job_queue_paused=False
+        )
+
+        consulted: list[bool] = []
+        real_verdict = processor._background_admission_verdict
+
+        async def _spy():
+            consulted.append(True)
+            return await real_verdict()
+
+        processor._background_admission_verdict = _spy
+
+        try:
+            await processor._process_next_job()
+        except Exception:
+            # The rest of the admit flow needs the instance manager
+            # (a MagicMock in this harness). The property under test is
+            # the threshold consultation, which happens BEFORE that.
+            pass
+
+        assert consulted == [], (
+            "the ORDINARY lane must never consult the background threshold "
+            "— Gate A evaluates it inside the background branch only"
+        )
+        assert candidate["queue_id"], "the fixture must have seeded a queue"
+
+    async def test_gate_a_DOES_consult_the_threshold_for_a_background_queue(
+        self, engine
+    ):
+        """The discriminator: the BACKGROUND lane DOES consult it.
+
+        Without this node the ordinary-lane node above would pass
+        vacuously (a spy that is never called because the whole sweep
+        never ran).
+        """
+        from types import SimpleNamespace
+
+        service = SettingsService(engine=engine)
+        background_admission.configure(settings_service=service)
+        service.set_override(BACKGROUND_BOUND_KEY, 0)
+        for _ in range(5):
+            _seed_witness(engine)
+        candidate = _seed_queue_candidate(engine, queue_type="background")
+        processor = _make_job_processor(engine)
+        processor._project_repo = MagicMock()
+        processor._project_repo.get.return_value = SimpleNamespace(
+            job_queue_paused=False
+        )
+
+        consulted: list[bool] = []
+        real_verdict = processor._background_admission_verdict
+
+        async def _spy():
+            consulted.append(True)
+            return await real_verdict()
+
+        processor._background_admission_verdict = _spy
+
+        try:
+            await processor._process_next_job()
+        except Exception:
+            pass
+
+        assert consulted, (
+            "the BACKGROUND lane must consult the threshold — the "
+            "ordinary-lane node is only meaningful against this one"
+        )
+        assert candidate["queue_id"], "the fixture must have seeded a queue"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (l) The ROUTED RESIDUALS keep their names (commit 10 — item 3)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestRoutedResidualsAreNamed:
+    def test_every_routed_residual_still_has_a_live_site(self):
+        """The NAME is the route \u2014 it must point at a live seam.
+
+        A residual that is closed deliberately must have its name
+        RETIRED here (so the route stays honest); a name that silently
+        stops matching its seam would make the route a lie.
+        """
+        from daemon.services.job_queue_service import (
+            ROUTED_BACKGROUND_ADMISSION_RESIDUALS,
+        )
+
+        service_src = (
+            Path(daemon.services.job_queue_service.__file__).read_text(
+                encoding="utf-8"
+            )
+        )
+        for name in ROUTED_BACKGROUND_ADMISSION_RESIDUALS:
+            assert name in service_src, (
+                f"the routed residual {name!r} has no live site in "
+                "daemon/services/job_queue_service.py \u2014 the route is a lie"
+            )
+
+    def test_the_ungated_no_scope_path_is_still_ungated_and_named(self):
+        """``get-next-job-no-scope-ungated`` is NAMED, not closed."""
+        import inspect
+
+        from daemon.services.job_queue_service import JobQueueService
+
+        src = inspect.getsource(JobQueueService._get_next_job)
+        assert "get-next-job-no-scope-ungated" in src, (
+            "the no-scope path must carry its routed name"
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (m) The sync trigger's WARNING was noise (commit 10 — item 4)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# ``trigger_next_job_sync`` logged a WARNING on every NORMAL call (the
+# queue-scoped branch is the ordinary path), so a WARNING that means
+# nothing drowned the ones that do. The caveat is real and stays — at
+# DEBUG.
+
+
+class TestTheSyncTriggerWarningIsNotNoise:
+    def test_a_normal_sync_trigger_does_not_warn(self, engine, caplog):
+        import logging as _logging
+
+        candidate = _seed_queue_candidate(engine, queue_type="fifo")
+        svc = _make_gate_b_service(engine)
+
+        with caplog.at_level(_logging.WARNING, logger="daemon.services.job_queue_service"):
+            svc.trigger_next_job_sync(candidate["project_id"])
+
+        warnings = [
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.levelno == _logging.WARNING
+            and "trigger_next_job_sync" in rec.getMessage()
+        ]
+        assert not warnings, (
+            "the sync trigger's queue-scoped branch is the NORMAL path — "
+            f"it must not WARN on every call: {warnings}"
         )

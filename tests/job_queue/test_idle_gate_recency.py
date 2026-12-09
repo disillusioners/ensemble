@@ -35,18 +35,26 @@ P6   BOTH gates change together (one witness set, two scopes).
 ===  ====================================================================
 
 **SUPERSEDED AT THE BACKGROUND ADMISSION GATE (bg-claim-gate-parity,
-commit 5).** The BACKGROUND *ADMISSION* decision (Gate A in
-``JobProcessor._background_idle_check`` / Gate B in
+commit 5; CORRECTED by R4 and again by commit 10, 2026-12-09).** The
+BACKGROUND *ADMISSION* decision (Gate A in
+``JobProcessor._background_admission_verdict`` / Gate B in
 ``JobQueueService._select_next_eligible_job``) is no longer a
 recency-bounded probe: it is a THRESHOLD comparison against the
-managed bound ``B`` over the TASK-side witness population (the shared
-``task_idle_witness_count_body``), which carries NO recency window and
-NO row cap. The recency-bounded probes themselves are LEFT INTACT and
-are still pinned here — the recency knob stays available to the
-MAINTENANCE idle gate (``has_recent_active_work``) and to any residual
-idle-check. Three nodes below were re-pinned to the threshold
-semantics (the P1 / P2 Gate-A nodes and the P5 Fix-2B node); every
-re-pin is annotated IN PLACE with the reason.
+managed bound ``B``.
+
+THE POPULATION IS THE RECENCY-WINDOWED JOB+TASK UNION (R4, 2026-12-08),
+NOT the task-side set this file used to name: the live definition is
+``_idle_predicate_sql.background_witness_union_count_sql`` (the
+task-side helper ``task_idle_witness_count_body`` it referenced was
+DEAD and has since been DELETED — commit 10). The union IS
+recency-windowed (Gate A's 2026-11-24 starvation cure) and carries NO
+row cap (a capped count under-reports and is fail-OPEN). The
+recency-bounded PROBES themselves are LEFT INTACT and are still pinned
+here — the recency knob stays available to the MAINTENANCE idle gate
+(``has_recent_active_work``) and to any residual idle-check. Three nodes
+below were re-pinned to the threshold semantics (the P1 / P2 Gate-A
+nodes and the P5 Fix-2B node); every re-pin is annotated IN PLACE with
+the reason.
 
 **No live DB contact** — file-backed SQLite per test.
 """
@@ -353,19 +361,25 @@ class TestP1LongLivedQuietSession:
         """The service-level gate (Gate A) opens on the quiet-session
         shape.
 
-        RE-PINNED (bg-claim-gate-parity, commit 5). The assertion is
-        UNCHANGED; the REASON is. Gate A is no longer a recency-bounded
-        probe — it is a THRESHOLD decision over the TASK-side witness
-        population (the shared ``task_idle_witness_count_body``), which
-        carries NO recency window. This fixture seeds 41 settled
-        MESSAGE MIRROR job rows and no task rows at all, so the
-        threshold COUNT is 0 (a job-only witness is deliberately NOT in
-        the count — the queue gate and the claim gate must count the
-        SAME population) and the gate opens.
+        RE-PINNED (bg-claim-gate-parity, commit 5; RATIONALE CORRECTED
+        by R4 and by commit 10, 2026-12-09). The assertion is
+        UNCHANGED; the REASON is. Gate A is a THRESHOLD decision over the
+        RECENCY-WINDOWED JOB+TASK UNION (R4) — the live definition is
+        ``_idle_predicate_sql.background_witness_union_count_sql``; the
+        task-side helper this node used to name is DEAD and DELETED.
+
+        This fixture seeds 41 settled MESSAGE MIRROR job rows and no task
+        rows at all, and the mirrors are FOUR DAYS OLD — so they fall
+        OUTSIDE the recency window and the threshold COUNT is 0. (The
+        earlier rationale here said the count was 0 because "a job-only
+        witness is deliberately NOT in the count": that was TRUE of the
+        SUPERSEDED task-only population and FALSE of the R4 union, which
+        COUNTS job-only witnesses — a settled mirror IS one. The count
+        is 0 because of the WINDOW, not because of the population.)
 
         The count assertion below makes the pin truthful: it attributes
-        the pass to the POPULATION, not to the recency window that no
-        longer reaches this decision.
+        the pass to the recency window, not to a population that no
+        longer exists.
         """
         self._seed_ari_shape(fb_engine)
         processor = _make_job_processor(fb_engine)
@@ -478,21 +492,23 @@ class TestP2RecentWorkloadHolds:
         """A live non-background TASK holds the service-level gate (Gate A)
         closed.
 
-        RE-PINNED (bg-claim-gate-parity, commit 5). The assertion is
+        RE-PINNED (bg-claim-gate-parity, commit 5; RATIONALE CORRECTED
+        by R4 and by commit 10, 2026-12-09). The assertion is
         UNCHANGED (``== 1``); the FIXTURE is corrected to the
-        population the gate actually counts. Gate A is no longer a
-        recency-bounded probe — it is a THRESHOLD decision over the
-        TASK-side witness population (the shared
-        ``task_idle_witness_count_body``), which carries NO recency
-        window.
+        population the gate actually counts. Gate A is a THRESHOLD
+        decision over the RECENCY-WINDOWED JOB+TASK UNION (R4) — the
+        live definition is
+        ``_idle_predicate_sql.background_witness_union_count_sql``; the
+        task-side helper this node used to name is DEAD and DELETED.
 
-        The OLD fixture seeded an ACTIVE JOB row with NO task row. A
-        job-only witness is DELIBERATELY NOT in the threshold count (the
-        queue gate and the claim gate must count the SAME population,
-        so a job row can never hold the gate on its own) — so that
-        fixture counts 0 and the gate OPENS. The fixture now seeds the
-        TASK-side witness (a RUNNING non-background task), which is what
-        the gate counts, and the gate holds at the default bound of 0.
+        The OLD fixture seeded an ACTIVE JOB row with NO task row. Under
+        the R4 union a JOB-ONLY witness IS counted (the earlier
+        rationale here said it was "DELIBERATELY NOT in the threshold
+        count" — that was TRUE of the SUPERSEDED task-only population
+        and FALSE of the union), so that fixture counts 1 and the gate
+        HOLDS. The fixture now seeds the TASK-side witness (a RUNNING
+        non-background task) as well, so the count is 1 either way —
+        and the gate holds at the default bound of 0.
         """
         _insert_instance(
             engine=fb_engine,

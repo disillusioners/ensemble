@@ -4954,11 +4954,6 @@ class TaskRepository:
             # re-read population is rendered from the SAME shared
             # witness body the gate used, so the receipt can never
             # cite a DIFFERENT population than the decision used.
-            background_admission_count = (
-                self._read_background_admission_count(
-                    conn, windowed=background_count_windowed
-                )
-            )
             # REPORT-ONLY: which BACKGROUND candidate was waiting?
             # Feeds the HOLD receipt's attribution GUARD and its IDENTITY
             # — never the decision (the claim statement already ran
@@ -5037,6 +5032,61 @@ class TaskRepository:
                     conn, getattr(claimed_task, "instance_id", None)
                 )
 
+            # ── The BACKGROUND admission DECISION + COUNT ─────────────
+            # (computed INSIDE the claim's own transaction: the count
+            # read must run on the OPEN connection — it is a
+            # SAME-TRANSACTION RE-READ, the disclosed approximation.)
+            #
+            # THE DECISION IS DERIVED FROM THE ROW / THE BRANCH — never
+            # re-derived from the count here (bg-claim-gate-parity,
+            # commit 9, 2026-12-09 — the B7 correction: the HOLD branch
+            # used to ALSO require ``count > bound``, which made the
+            # decision PARTLY count-derived and the comment claiming
+            # "never re-derived from the count here" FALSE). The ADMIT
+            # branch stays row-derived; the HOLD branch requires the
+            # candidate-identity probe (and a probe that could not
+            # determine anything emits NO receipt at all).
+            background_decision: str | None = None
+            background_receipt_job_id: str | None = None
+            background_receipt_project_id: str | None = None
+            if row is not None and getattr(row, "is_background", False):
+                background_decision = "admit"
+                # B6: name the CLAIMED task and its project.
+                background_receipt_job_id = getattr(
+                    claimed_task, "work_id", None
+                )
+                background_receipt_project_id = claimed_task_project_id
+            elif (
+                row is None
+                and background_candidate_determined
+                and background_candidate_id is not None
+            ):
+                background_decision = "hold"
+                # B6: name the BLOCKED candidate and its project.
+                background_receipt_job_id = background_candidate_id
+                background_receipt_project_id = (
+                    background_candidate_project_id
+                )
+
+            # THE COUNT IS READ ONLY WHEN THE RECEIPT WILL BE EMITTED
+            # (bg-claim-gate-parity, commit 10, 2026-12-09 — item 2).
+            #
+            # The count is an UNCAPPED union count over the whole fleet:
+            # it is the most expensive statement in the claim path. It
+            # used to run on EVERY claim — including the ORDINARY ones,
+            # which never emit a background receipt at all. "Background-
+            # only means it" is now true in the CODE as well as in the
+            # contract: an ordinary claim (one that took a NON-background
+            # row, or one that took nothing with no background candidate
+            # waiting) issues NO count query.
+            background_admission_count: int | None = None
+            if background_decision is not None:
+                background_admission_count = (
+                    self._read_background_admission_count(
+                        conn, windowed=background_count_windowed
+                    )
+                )
+
         # ── The BACKGROUND admission RECEIPT (M1 / F-RECEIPT-1) ───────
         # EMITTED AFTER THE BRANCH AND AFTER THE COMMIT: the receipt can
         # never describe a state the claim did not take, and never a
@@ -5082,23 +5132,12 @@ class TaskRepository:
         # row-derived; the HOLD branch requires the candidate-identity
         # probe (and a probe that could not determine anything emits NO
         # receipt at all).
-        background_decision: str | None = None
-        background_receipt_job_id: str | None = None
-        background_receipt_project_id: str | None = None
-        if row is not None and getattr(row, "is_background", False):
-            background_decision = "admit"
-            # B6: name the CLAIMED task and its project.
-            background_receipt_job_id = getattr(claimed_task, "work_id", None)
-            background_receipt_project_id = claimed_task_project_id
-        elif (
-            row is None
-            and background_candidate_determined
-            and background_candidate_id is not None
-        ):
-            background_decision = "hold"
-            # B6: name the BLOCKED candidate and its project.
-            background_receipt_job_id = background_candidate_id
-            background_receipt_project_id = background_candidate_project_id
+            if background_decision is not None:
+                background_admission_count = (
+                    self._read_background_admission_count(
+                        conn, windowed=background_count_windowed
+                    )
+                )
         if background_decision is not None:
             self._emit_background_admission_receipt(
                 bound=background_bound,

@@ -51,9 +51,12 @@ and the review confirmed it was FALSE as shipped: it claimed the count
 :func:`task_idle_witness_count_body` was the ONLY definition "consumed by
 ALL THREE BACKGROUND admission gates", with "the union is NOT
 implemented". Under R4 the union IS implemented, the recency window IS
-present, and :func:`task_idle_witness_count_body` /
-:func:`background_witness_count_statement` are now DEAD (zero production
-call sites — the live definition is :func:`background_witness_union_count_sql`).
+present. :func:`task_idle_witness_count_body`,
+:func:`background_witness_count_statement` and
+:func:`background_witness_count_binds` are GONE — DELETED in
+bg-claim-gate-parity commit 10 (2026-12-09), once the test oracle no
+longer needed them; they had ZERO production call sites. The live
+definition is :func:`background_witness_union_count_sql`.
 
 THE POPULATION IS IMPLEMENTED TWICE — semantic agreement, NOT shared
 construction:
@@ -1034,98 +1037,6 @@ def task_idle_witness_exists(
             scope_sql=scope_sql,
         )
         + ")"
-    )
-
-
-def task_idle_witness_count_body(
-    *,
-    task_alias: str,
-    instance_alias: str,
-    flag_column: str,
-    flag_bind: str,
-    scope_sql: str = "",
-) -> str:
-    """DEAD CODE — the SUPERSEDED TASK-ONLY count body. DO NOT USE.
-
-    DEAD AS OF R4 (bg-claim-gate-parity, commit 6, 2026-12-08; marked
-    explicitly DEAD in commit 9, 2026-12-09). This helper has ZERO
-    production call sites and it must NOT gain one. The live threshold
-    population is the RECENCY-WINDOWED JOB+TASK UNION
-    (:func:`background_witness_union_count_sql`) — NOT the task-only set
-    this helper renders.
-
-    WHY THE CONTRACT WAS STRIPPED (commit 9, B2). This docstring used
-    to carry a full LIVE contract for the population ("the count is the
-    number of live non-background TASKS", "what was deliberately not in
-    this count", "the body is uncorrelated with any outer candidate").
-    A contract on DEAD code is a false claim waiting to be read as a
-    guarantee: the population it described is superseded and the live
-    definition is elsewhere. The contract now lives ONLY on the live
-    helpers; this one carries the DEAD notice and nothing else.
-
-    DELETED OUTRIGHT in commit 10, once the test oracle no longer needs
-    it.
-
-    Args:
-        task_alias: table alias for ``task`` in the consumer.
-        instance_alias: table alias for ``instances`` in the consumer.
-        flag_column: the boolean column that separates the two lanes.
-        flag_bind: the named bind carrying the OTHER lane's value.
-        scope_sql: optional trailing scope conjunct.
-
-    Returns:
-        The rendered ``SELECT COUNT(*)...`` text.
-    """
-    return (
-        "SELECT COUNT(*)"
-        + task_idle_witness_body(
-            task_alias=task_alias,
-            instance_alias=instance_alias,
-            flag_column=flag_column,
-            flag_bind=flag_bind,
-            scope_sql=scope_sql,
-        )
-    )
-
-
-def background_witness_count_statement() -> TextClause:
-    """DEAD CODE — the SUPERSEDED TASK-ONLY count statement. DO NOT USE.
-
-    DEAD AS OF R4 (bg-claim-gate-parity, commit 6, 2026-12-08; marked
-    explicitly DEAD in commit 9, 2026-12-09). ZERO production call
-    sites; it must NOT gain one. The queue gates render NO SQL count
-    (they read a PYTHON enumeration), and the live SQL definition (for
-    the CLAIM gate) is :func:`background_witness_union_count_statement`.
-
-    DELETED OUTRIGHT in commit 10, once the test oracle no longer needs
-    it.
-    """
-    return text(
-        task_idle_witness_count_body(
-            task_alias="t3",
-            instance_alias="i3",
-            flag_column="is_background",
-            flag_bind=":is_background_false",
-            scope_sql="",
-        )
-    )
-
-
-def background_witness_count_binds() -> dict[str, object]:
-    """DEAD CODE — the binds of the SUPERSEDED TASK-ONLY count. DO NOT USE.
-
-    DEAD AS OF R4 (bg-claim-gate-parity, commit 6, 2026-12-08; marked
-    explicitly DEAD in commit 9, 2026-12-09). It exists only to serve
-    :func:`background_witness_count_statement`; it must NOT gain a
-    production caller. The live binds are
-    :func:`background_witness_union_count_binds`.
-
-    DELETED OUTRIGHT in commit 10, once the test oracle no longer needs
-    it.
-    """
-    return task_idle_witness_binds(
-        flag_bind=":is_background_false",
-        flag_value=False,
     )
 
 

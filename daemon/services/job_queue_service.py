@@ -57,6 +57,37 @@ logger = logging.getLogger(__name__)
 _GATE_LOG_TAG = "_select_next_eligible_job"
 
 
+#: THE BACKGROUND-ADMISSION RESIDUALS THIS LANE ROUTES BY NAME.
+#:
+#: Each entry is a seam that can admit a BACKGROUND job with the
+#: admission threshold BYPASSED. They are NAMED, not closed: a
+#: provably-safe closure is not trivial (each would need a per-candidate
+#: gate over ALL queues, mirroring ``_select_next_eligible_job`` without
+#: a project scope).
+#:
+#: * ``get-next-job-no-scope-ungated`` — ``_get_next_job()`` with
+#:   NEITHER ``queue_id`` NOR ``project_id`` returns
+#:   ``list_all_pending()[0]`` with no threshold and no receipt.
+#:   Production callers always pass ``project_id``, so it is reachable
+#:   from tests today — but it is a real bypass if ever wired.
+#: * ``defer-gate-bypass-ungated-paths`` — ``_get_next_job(queue_id=…)``
+#:   and ``trigger_next_job_sync`` do NOT consult the DEFER gate, so a
+#:   DEFER job can be admitted on those paths with non-deferred work
+#:   active. (It also means a hold emitted on the bypass path carries
+#:   ``gate="queue_b"``, so it is indistinguishable from a normal Gate B
+#:   hold in the logs.)
+#:
+#: THE NAME IS THE ROUTE: a reader who lands on one of these seams can
+#: look the name up and find this lane's own record of why it is open.
+#: ``tests/job_queue/test_background_queue_admission_threshold.py``
+#: pins that every name here still has a live site (so a name is
+#: retired deliberately, never by accident).
+ROUTED_BACKGROUND_ADMISSION_RESIDUALS: tuple[str, ...] = (
+    "get-next-job-no-scope-ungated",
+    "defer-gate-bypass-ungated-paths",
+)
+
+
 # Maximum length of the ``task_message`` snapshot stored on
 # ``skill_usage_records.task_message`` — the CAPTURED-skill
 # evolution flow forwards this string into the skill-keeper
@@ -5875,7 +5906,15 @@ class JobQueueService:
         
         # If job has queue_id, we can't properly acquire async lock in sync context
         if job.queue_id and job.project_id:
-            logger.warning(
+            # THE LEVEL, NOT THE CONDITION (bg-claim-gate-parity, commit 10,
+            # 2026-12-09 — item 4). This branch is the NORMAL path for a
+            # queue-scoped job, so the warning fired on EVERY ordinary
+            # ``trigger_next_job_sync`` call — pure noise on the ops
+            # dashboard, and a WARNING that means nothing is a WARNING
+            # nobody reads. The caveat is real and stays, at DEBUG: the
+            # sync path cannot acquire the async lock, so the job starts
+            # without one (see the routed seam below).
+            logger.debug(
                 f"trigger_next_job_sync called with queue_id for job {job.job_id}. "
                 "Lock acquisition will not work properly. Use async trigger_next_job() instead."
             )

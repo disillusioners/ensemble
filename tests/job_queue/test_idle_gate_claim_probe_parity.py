@@ -1046,3 +1046,105 @@ class TestSharedDefinitionStructure:
         assert stmt.startswith("SELECT EXISTS ( SELECT 1 FROM task t")
         assert stmt.endswith(")")
         assert stmt.count("FROM task t") == 1
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The BACKGROUND gate's ALIAS / FLAG / BIND triple, restored to full
+# strength (bg-claim-gate-parity, commit 10, 2026-12-09 — item 6)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Commit 1 pinned the DEFER gate's triple (``task_alias="t2"`` /
+# ``flag_column="is_deferred"`` / ``flag_bind=":is_deferred_false"``) and
+# the BACKGROUND gate's triple (``t3`` / ``is_background`` /
+# ``:is_background_false``) at the CLAIM call site. Commit 6 (R4)
+# REPLACED the background triple with a single "the union is rendered
+# here" assertion \u2014 a RELAXATION: the alias/flag/bind of the background
+# gate stopped being pinned.
+#
+# The background gate now renders through the UNION (the live
+# definition), so the triple is pinned AT ITS LIVE RENDERER \u2014 as the
+# keyword arguments of the ``task_idle_witness_body(...)`` call that
+# builds the union's TASK arm. A different alias, a different flag
+# column or a different bind makes this node RED instead of silently
+# passing.
+
+
+class TestBackgroundGateTripleIsPinned:
+    def _union_task_arm_call(self):
+        """The ``task_idle_witness_body(...)`` call that builds the union.
+
+        Read from the MODULE SOURCE: the pin is scoped to the
+        ``TASK_WITNESS_UNION_BODY`` assignment specifically, so the
+        mutation of the UNION's task arm (and only that arm) is what
+        reddens this node.
+        """
+        import ast
+        import textwrap
+
+        from daemon.repositories.job_queue import _idle_predicate_sql as mod
+
+        src = textwrap.dedent(
+            inspect.getsource(mod)
+        )
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            # ``TASK_WITNESS_UNION_BODY: Final[str] = (...)`` is an
+            # ANNOTATED assignment, so it is an ``AnnAssign``, not an
+            # ``Assign``.
+            is_ann = isinstance(node, ast.AnnAssign)
+            is_plain = isinstance(node, ast.Assign)
+            if not (is_ann or is_plain):
+                continue
+            if is_ann:
+                target = node.target
+            else:
+                if not node.targets:
+                    continue
+                target = node.targets[0]
+            if not (isinstance(target, ast.Name)
+                    and target.id == "TASK_WITNESS_UNION_BODY"):
+                continue
+            for sub in ast.walk(node.value):
+                if not isinstance(sub, ast.Call):
+                    continue
+                func = sub.func
+                name = getattr(func, "id", None) or getattr(func, "attr", None)
+                if name != "task_idle_witness_body":
+                    continue
+                kwargs = {
+                    kw.arg: kw.value.value
+                    for kw in sub.keywords
+                    if isinstance(kw.value, ast.Constant)
+                }
+                return kwargs
+        return None
+
+    def test_the_background_triple_is_pinned_at_its_live_renderer(self):
+        kwargs = self._union_task_arm_call()
+        assert kwargs is not None, (
+            "the union's TASK arm no longer renders the shared witness "
+            "body for the BACKGROUND lane"
+        )
+        assert kwargs.get("task_alias") == "t", (
+            "the background gate's TASK alias drifted: "
+            f"{kwargs.get('task_alias')!r} (expected 't')"
+        )
+        assert kwargs.get("instance_alias") == "i", (
+            "the background gate's INSTANCE alias drifted: "
+            f"{kwargs.get('instance_alias')!r} (expected 'i')"
+        )
+        assert kwargs.get("flag_column") == "is_background", (
+            "the background gate's FLAG COLUMN drifted: "
+            f"{kwargs.get('flag_column')!r} (expected 'is_background')"
+        )
+        assert kwargs.get("flag_bind") == ":is_background_false", (
+            "the background gate's FLAG BIND drifted: "
+            f"{kwargs.get('flag_bind')!r} (expected ':is_background_false')"
+        )
+
+    def test_the_defer_triple_is_still_pinned_at_the_claim_call_site(self):
+        """The DEFER half of commit 1's pin must stay at full strength."""
+        src = inspect.getsource(TaskRepository.claim_pending_task)
+        assert 'task_alias="t2"' in src
+        assert 'flag_column="is_deferred"' in src
+        assert 'flag_bind=":is_deferred_false"' in src

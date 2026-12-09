@@ -57,10 +57,13 @@ this is NOT one shared construction. A future change to the population
 must keep BOTH in step; the agreement test proves the agreement, not a
 shared definition.
 
-``_idle_predicate_sql.task_idle_witness_count_body`` and
-``background_witness_count_statement`` are DEAD (zero production call
-sites — the TASK-ONLY cut they served was superseded by R4). Do not read
-them as the live definition.
+``_idle_predicate_sql.task_idle_witness_count_body``,
+``background_witness_count_statement`` and
+``background_witness_count_binds`` are GONE — deleted in
+bg-claim-gate-parity commit 10 (2026-12-09), once the test oracle no
+longer needed them; they had ZERO production call sites (the TASK-ONLY
+cut they served was superseded by R4). The live definition is
+``_idle_predicate_sql.background_witness_union_count_sql``.
 
 The witness set stays FLEET-WIDE (explicitly NOT project-scoped): the
 background lane waits for the WHOLE fleet, not for its own project.
@@ -236,8 +239,10 @@ BACKGROUND_BOUND_KEY = "limits.background_admission_bound"
 #: (2) = 7 default claim slots. NOTE the LIVE host overrides
 #: ``worker_pool_size`` to 10 via a DB ``app_settings`` row, so the live
 #: fleet has 12 claim slots (10 + 2) — the receipt's ``pool`` field
-#: reports the LIVE figure (the pool provider reads the boot-applied
-#: config). ``limits.llm_concurrency`` (10 by default) is NOT a pool —
+#: reports the BOOT-APPLIED figure (the pool provider reads the
+#: boot-applied config): the pool is FROZEN AT BOOT, not a live
+#: measurement (commit 10, 2026-12-09 — item 8).
+#: ``limits.llm_concurrency`` (10 by default) is NOT a pool —
 #: it is a daemon-wide LLM semaphore and must never be confused with
 #: the claim-slot count.
 def _default_pool_size() -> int:
@@ -253,9 +258,12 @@ class BackgroundBound:
         source: which tier won the ladder — one of ``db`` / ``env`` /
             ``yaml`` / ``default`` (the settings resolver's own
             vocabulary).
-        pool: the fleet's claim-slot count at decision time. A bound
-            LARGER than the pool is still honoured (the operator's
-            explicit choice wins) but the mismatch is visible in the
+        pool: the fleet's claim-slot count. BOOT-FROZEN (commit 10,
+            item 8): it comes from the pool provider, which the manager
+            wires to the BOOT-APPLIED config, so it reflects the pool
+            as it was at boot — not a live measurement. A bound LARGER
+            than the pool is still honoured (the operator's explicit
+            choice wins) but the mismatch is visible in the
             receipt's ``pool`` field.
     """
 
@@ -716,6 +724,12 @@ def emit_admission_receipt(
       daemon-wide LLM semaphore, not a pool). The two numbers must
       never be conflated: the bound is calibrated in WITNESSES, the
       pool is calibrated in SLOTS.
+      THE POOL IS BOOT-FROZEN (commit 10, 2026-12-09 — item 8): it is
+      read from the pool provider, which the manager wires to the
+      BOOT-APPLIED config — so the value in the receipt is the pool as
+      it was at boot, NOT a live measurement. It is CONTEXT (what the
+      bound is calibrated against), never an admission input. The BOUND
+      is live; the pool is not.
     * ``decision`` — ``admit`` or ``hold``, DERIVED FROM THE BRANCH
       the gate actually took (never re-derived from the count here).
     * ``source`` — the tier the bound came from (``db`` / ``env`` /
