@@ -369,3 +369,65 @@ class TestF4WriterSplit:
         )
         assert leak.is_file(), "the source must stay intact"
         assert "appended-by-the-writer" in leak.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# F4-real-appender — a REAL background writer (subprocess), not a shim.
+# ---------------------------------------------------------------------------
+class TestF4RealAppender:
+    """F4 — a REAL background appender (a separate process) appending to
+    the source during the relocate must not leave a partial mirror copy,
+    must leave the source intact, and the note must say DECLINED (writer
+    active) — never 'reconciled'.  Branch taken: (a) copy-verify-delete
+    made correct under the real race via a mirror-hash check on top of the
+    existing before/after check.  RED against pre-F4 code (os.replace with
+    no verify): a real appender splits the move, the mirror is partial and
+    the source is deleted, and the note overclaims 'reconciled'.
+    """
+
+    def test_real_background_appender_is_declined(self, tmp_path):
+        import subprocess, sys, time
+
+        repo = _make_repo(tmp_path)
+        leak = repo / ".agents" / "tester" / "RESULTS" / "raw" / "real.txt"
+        leak.parent.mkdir(parents=True, exist_ok=True)
+        # a moderately sized source so the copy window is non-trivial
+        leak.write_text("base-line\n" * 2000, encoding="utf-8")
+
+        marker = "APPENDED-BY-REAL-WRITER\n"
+        # the appender process: tight loop appending the marker for ~2s
+        appender_code = (
+            "import sys, time\n"
+            "p = sys.argv[1]\n"
+            "deadline = time.monotonic() + 2.0\n"
+            "while time.monotonic() < deadline:\n"
+            "    with open(p, 'a', encoding='utf-8') as f:\n"
+            "        f.write(" + repr(marker) + ")\n"
+            "        f.flush()\n"
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-c", appender_code, str(leak)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            # give the appender a head start so it is active during copy
+            time.sleep(0.1)
+            note = EB.reconcile(workdir=str(repo))
+        finally:
+            proc.wait(timeout=5)
+
+        mirror = repo / ".ephemeral" / "tester" / "RESULTS" / "raw" / "real.txt"
+        assert note is not None, "the split must be reported"
+        assert "reconciled" not in (note or ""), (
+            f"RED signature: the note OVERCLAIMS a relocation: {note}"
+        )
+        assert "[ephemeral-declined]" in (note or ""), note
+        assert "writer-active" in (note or ""), note
+        assert not mirror.exists(), (
+            "RED signature: a PARTIAL mirror copy was left behind"
+        )
+        assert leak.is_file(), "the source must stay intact"
+        assert marker in leak.read_text(encoding="utf-8"), (
+            "the real appender must have landed content in the source"
+        )

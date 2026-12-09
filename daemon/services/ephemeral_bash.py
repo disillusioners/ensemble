@@ -248,8 +248,26 @@ def _relocate(root: str, repo_rel: str, mirror_rel: str) -> str:
             for _chunk in iter(lambda: _f.read(65536), b""):
                 h2.update(_chunk)
         after_hash = h2.hexdigest()
-        if (before_size, before_hash) != (after_size, after_hash):
-            # A writer is still appending: LEAVE the source alone.
+        # F4 (mirror check): the copy itself must be byte-identical to the
+        # source as it was at copy start.  A real background writer can
+        # append DURING the copy so the mirror captures only a prefix while
+        # the before/after source hashes still... no: before!=after catches
+        # that.  The mirror check closes the remaining hole where the copy
+        # is partial but the source happens to be unchanged between the two
+        # hashes (e.g. a slow/truncated copy, or a writer that lands after
+        # the after-hash).  In every such case the note must NOT claim a
+        # relocation that did not fully happen.
+        mirror_size = dst.stat().st_size
+        mh = hashlib.sha256()
+        with open(dst, "rb") as _f:
+            for _chunk in iter(lambda: _f.read(65536), b""):
+                mh.update(_chunk)
+        mirror_hash = mh.hexdigest()
+        copy_incomplete = (mirror_size, mirror_hash) != (before_size, before_hash)
+        writer_active = (before_size, before_hash) != (after_size, after_hash)
+        if copy_incomplete or writer_active:
+            # A writer is still appending, or the copy was partial: LEAVE
+            # the source alone and remove any partial mirror copy.
             try:
                 dst.unlink()
             except OSError:
