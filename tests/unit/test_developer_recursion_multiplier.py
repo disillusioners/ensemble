@@ -4,8 +4,11 @@ The ``developer`` / ``developer[v2]`` classes resolved to the global
 ``limits.graph_recursion_limit`` (300) because their ``meta.json`` declared
 neither ``recursion_limit`` nor ``recursion_limit_multiplier`` — while their
 siblings (``coder``/``critic``/``designer``/``sonic-coder``/``sonic-developer``/
-``worker``) carry ``recursion_limit_multiplier: 7``.  Four measured
-recursion-ceiling deaths landed on this class.
+``worker``) carry ``recursion_limit_multiplier: 7``.  Four agent classes were
+raised to ``recursion_limit_multiplier: 7`` across this lane's cuts —
+``developer``, ``developer[v2]``, ``wanderer`` and ``architect`` — each raised
+because the work it legitimately needed exceeded its previous 300-step
+ceiling.
 
 These tests do NOT re-implement the resolution rule: they call the shipped
 ``daemon.registry.resolve_recursion_limit`` on metadata produced by the shipped
@@ -237,6 +240,28 @@ EXPECTED_KEY_ORDER_BY_PATH = {
 }
 
 
+# ---------------------------------------------------------------------------
+# BASELINE — the pre-change blob of each meta this lane raised.
+#
+# WHY A PINNED BLOB SHA AND NOT ``HEAD``: the multiplier edits were absorbed
+# into commit 33f6e1e7a, so ``HEAD:agents/wanderer/meta.json`` ALREADY
+# carries ``recursion_limit_multiplier``.  A HEAD-relative baseline therefore
+# compares each file against ITSELF — ``added`` comes out empty by
+# construction and the assertion measures nothing (it went RED as a false
+# positive, not because a property broke).  The baseline below is the blob as
+# it stood in the PARENT of that commit (e1c7b4eb6) — the last state that
+# provably predates the multiplier — so the comparison is against a fixed,
+# NAMED artifact that no later commit can move.  Both blobs are reachable from
+# history, so ``git cat-file blob <sha>`` resolves in any clone of this repo.
+# ---------------------------------------------------------------------------
+PRE_CHANGE_META_BLOBS = {
+    # agents/wanderer/meta.json @ e1c7b4eb6 (pre-multiplier)
+    WANDERER_META_PATH: "076422af93b70b155927e185b20437f3d7a6f91e",
+    # agents/architect/meta.json @ e1c7b4eb6 (pre-multiplier)
+    ARCHITECT_META_PATH: "9b461bda76e71d904317be7a31c25be403502a6a",
+}
+
+
 class TestWandererArchitectMetaJsonShape:
     """The two metas declare the key, last, with the sibling's shape."""
 
@@ -293,13 +318,27 @@ class TestWandererArchitectMetaJsonShape:
             )
 
     def test_exactly_one_key_added_and_none_reordered(self) -> None:
-        """Key count grows by EXACTLY 1 vs HEAD; no other key added/removed/reordered."""
+        """Key count grows by EXACTLY 1 vs the NAMED baseline; none reordered.
+
+        BASELINE: the pre-change blobs pinned in ``PRE_CHANGE_META_BLOBS`` —
+        each meta as it stood in commit e1c7b4eb6, the parent of the multiplier
+        commit 33f6e1e7a, and the last state that provably predates
+        ``recursion_limit_multiplier``.  The baseline is a pinned blob SHA, NOT
+        ``HEAD``: ``HEAD`` already carries the multiplier, so a HEAD-relative
+        comparison is against the file itself and cannot observe the change it
+        claims to police.
+
+        The assertion is a PROPERTY, not a diff against a moving reference: it
+        fails if the multiplier key is REMOVED (``added`` comes back empty), if
+        it is REORDERED (no longer the last key, or a pre-existing key moved),
+        or if its VALUE changes (not MULTIPLIER).
+        """
         import subprocess
 
-        for path in (WANDERER_META_PATH, ARCHITECT_META_PATH):
+        for path, baseline_blob in PRE_CHANGE_META_BLOBS.items():
             rel = path.relative_to(REPO_ROOT).as_posix()
             old_raw = subprocess.run(
-                ["git", "-C", str(REPO_ROOT), "show", f"HEAD:{rel}"],
+                ["git", "-C", str(REPO_ROOT), "cat-file", "blob", baseline_blob],
                 capture_output=True,
                 text=True,
                 check=True,
@@ -309,11 +348,19 @@ class TestWandererArchitectMetaJsonShape:
             added = [k for k in new if k not in old]
             removed = [k for k in old if k not in new]
             assert added == ["recursion_limit_multiplier"], (
-                f"{rel}: expected exactly one added key, got {added}"
+                f"{rel}: expected exactly one added key vs baseline "
+                f"{baseline_blob[:12]}, got {added}"
             )
             assert removed == [], f"{rel}: keys were removed: {removed}"
             assert [k for k in new if k in old] == list(old.keys()), (
                 f"{rel}: pre-existing keys were reordered"
+            )
+            assert list(new.keys())[-1] == "recursion_limit_multiplier", (
+                f"{rel}: multiplier must be the LAST key, got {list(new.keys())[-1]!r}"
+            )
+            assert new["recursion_limit_multiplier"] == MULTIPLIER, (
+                f"{rel}: expected multiplier {MULTIPLIER}, "
+                f"got {new['recursion_limit_multiplier']}"
             )
 
 
