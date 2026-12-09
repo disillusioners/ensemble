@@ -244,7 +244,7 @@ class TestDurablePublisher:
         assert path is not None
         assert "releases" not in path.parts
         assert not str(path).startswith("/tmp")
-        assert path.name == "ram_guard_budget.json"
+        assert path.name == "state.json"
         # The DEFAULT resolution (no configured path, no data dir) is
         # ALSO never volatile.
         default = resolve_snapshot_path(None, module_file=tmp_path / "x" / "y.py")
@@ -254,7 +254,7 @@ class TestDurablePublisher:
 
     def test_publish_writes_a_file_that_parses(self, tmp_path):
         """(ii) publish ⇒ the file exists and parses."""
-        target = tmp_path / "state" / "ram_guard_budget.json"
+        target = tmp_path / "state" / "state.json"
         publisher = BudgetPublisher(target, boot_epoch=1234, instance_id="daemon-7")
         document = {
             "schema_version": 1,
@@ -276,7 +276,7 @@ class TestDurablePublisher:
 
     def test_the_snapshot_survives_the_writers_exit(self, tmp_path):
         """(iii) write, drop the writer, re-read — the file is still there."""
-        target = tmp_path / "state" / "ram_guard_budget.json"
+        target = tmp_path / "state" / "state.json"
         publisher = BudgetPublisher(target, boot_epoch=99, instance_id="daemon-1")
         assert publisher.publish({"schema_version": 1, "instance_id": "daemon-1"})
         publisher.close()
@@ -286,7 +286,7 @@ class TestDurablePublisher:
 
     def test_a_reader_never_observes_a_partial_file(self, tmp_path):
         """(iv) atomicity: the reader always sees a COMPLETE document."""
-        target = tmp_path / "state" / "ram_guard_budget.json"
+        target = tmp_path / "state" / "state.json"
         publisher = BudgetPublisher(target, boot_epoch=5, instance_id="daemon-2")
         document = {
             "schema_version": 1,
@@ -330,7 +330,7 @@ class TestDurablePublisher:
 
     def test_a_volatile_path_is_refused(self, tmp_path, caplog):
         """(v) a path under /tmp (or releases/) is REFUSED — loudly."""
-        volatile = Path("/tmp") / "ram-guard-volatile" / "ram_guard_budget.json"
+        volatile = Path("/tmp") / "ram-guard-volatile" / "state.json"
         assert volatile_path_reason(volatile) is not None
         publisher = BudgetPublisher(volatile, boot_epoch=1, instance_id="daemon-3")
         assert publisher.publish({"schema_version": 1}) is False
@@ -341,7 +341,7 @@ class TestDurablePublisher:
     def test_the_freshness_fields_are_present_and_distinguishable(self, tmp_path):
         """(vi) timestamp + boot epoch + instance id — a reader can tell a
         live snapshot from a stale one."""
-        target = tmp_path / "state" / "ram_guard_budget.json"
+        target = tmp_path / "state" / "state.json"
         publisher = BudgetPublisher(target, boot_epoch=4242, instance_id="daemon-9")
         assert publisher.publish(
             {

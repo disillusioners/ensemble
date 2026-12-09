@@ -173,7 +173,7 @@ COUNTER_KEYS: tuple[str, ...] = (
 #: The ``kind`` of a durable containment-kill record (item 4d).  A STABLE
 #: string: it is what distinguishes a containment kill from a trip or a
 #: loop termination on the shared channel.
-DURABLE_KIND_CONTAINMENT_KILL = "containment-kill"
+DURABLE_KIND_CONTAINMENT_KILL = "containment_kill"
 
 #: The CORRECTION record (fix cycle C1 × item 4d).  Item 4d writes
 #: ``kind="containment-kill"`` BEFORE the signal — that ordering IS the
@@ -1768,6 +1768,7 @@ class RamGuard:
             "peak_bytes": int(record.observed_peak_bytes or 0),
             "reason": str(record.reason or record.trigger or ""),
             "budget": dict(budget),
+            "reserved_bytes": int(getattr(record, "reserved_bytes", 0) or 0),
             "evidence": evidence,
         }
 

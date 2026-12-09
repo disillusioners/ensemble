@@ -18,10 +18,22 @@ ledger) is unreadable.
 
 **The path rules (fail closed, loudly).**
 
-* DEFAULT: ``<install_root>/.agents/shared/state/ram_guard_budget.json``
-  where ``<install_root>`` is the directory that CONTAINS ``releases/``
-  (resolved by walking up from the running module's file — no release
-  layout is assumed).  Fallback: the configured data dir.
+* DEFAULT: ``<install_root>/.agents/shared/state/state.json`` — the
+  SHARED OBSERVER CHANNEL's ``state.json`` member, in the channel's own
+  directory (``.agents/shared/state/``).  ``<install_root>`` is the
+  directory that CONTAINS ``releases/`` (resolved by walking up from the
+  running module's file — no release layout is assumed).  Fallback: the
+  configured data dir.
+
+  **The channel (fix cluster F1, item 4e).**  The directory is the SHARED
+  one owned by ``daemon.services.observer_channel`` — ONE directory, two
+  members: ``state.json`` (this lane's snapshot — SINGLE-WRITER,
+  last-write-wins) and ``events.jsonl`` (the event ledger, whose
+  rotation the seam owns).  This lane is NOT a second writer of any
+  other record.  The seam's writer is INJECTED at the composition root
+  (the import freeze forbids the package importing ``daemon/``), and the
+  publisher falls back to its own atomic write when no channel was
+  injected (the degraded mode, and the unit tests' seam).
 * NEVER the current release directory, NEVER under ``releases/``,
   NEVER under ``/tmp`` (or any tmpfs).  A volatile path is REFUSED:
   the publisher logs an ERROR naming the resolved path, counts the
@@ -53,8 +65,12 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-#: The state sub-directory under the install root / data dir.
+#: The state sub-directory under the install root / data dir — the
+#: SHARED observer channel's directory (fix cluster F1, item 4e).
 STATE_SUBDIR = Path(".agents") / "shared" / "state"
+
+#: The channel's snapshot member — the seam's name for it.
+SNAPSHOT_FILE_NAME = "state.json"
 
 #: The directory name that must NEVER appear in a snapshot path.
 FORBIDDEN_COMPONENT = "releases"
@@ -167,9 +183,9 @@ def resolve_snapshot_path(
     Resolution order:
 
     1. ``configured`` (the operator's explicit choice);
-    2. ``<install_root>/.agents/shared/state/ram_guard_budget.json``
+    2. ``<install_root>/.agents/shared/state/state.json``
        where ``<install_root>`` is the ancestor containing ``releases/``;
-    3. ``<data_dir>/.agents/shared/state/ram_guard_budget.json``;
+    3. ``<data_dir>/.agents/shared/state/state.json``;
     4. ``None`` ⇒ no durable location is resolvable (the publisher stays
        unpublished and says so).
     """
@@ -185,9 +201,39 @@ def resolve_snapshot_path(
         except OSError:
             install_root = None
     if install_root is not None:
-        return install_root / STATE_SUBDIR / "ram_guard_budget.json"
+        return install_root / STATE_SUBDIR / SNAPSHOT_FILE_NAME
     if data_dir:
-        return Path(data_dir).expanduser() / STATE_SUBDIR / "ram_guard_budget.json"
+        return Path(data_dir).expanduser() / STATE_SUBDIR / SNAPSHOT_FILE_NAME
+    return None
+
+
+def resolve_channel_dir(
+    configured: Optional[str] = None,
+    *,
+    module_file: Optional[Path] = None,
+    data_dir: Optional[str] = None,
+) -> Optional[Path]:
+    """The CHANNEL DIRECTORY — the seam's location for BOTH members.
+
+    Fix cluster F1 (item 4e): the snapshot and the event ledger live in
+    ONE directory (``.agents/shared/state/``), owned by the shared
+    observer channel.  ``configured`` now names the **DIRECTORY** (the
+    file name is the seam's), so the two members can never be split
+    across two directories by an operator typo.
+    """
+    if configured:
+        return Path(configured).expanduser()
+    here = Path(module_file) if module_file else Path(__file__)
+    install_root = _find_install_root(here)
+    if install_root is None:
+        try:
+            install_root = _find_install_root(Path.cwd())
+        except OSError:
+            install_root = None
+    if install_root is not None:
+        return install_root / STATE_SUBDIR
+    if data_dir:
+        return Path(data_dir).expanduser() / STATE_SUBDIR
     return None
 
 
@@ -202,12 +248,20 @@ class BudgetPublisher:
         self,
         path: Optional[Path] = None,
         *,
+        channel: Any = None,
         boot_epoch: Optional[int] = None,
         instance_id: str = "",
         interval_seconds: float = 5.0,
         clock=time.time,
     ) -> None:
         self._path = Path(path) if path is not None else None
+        #: The INJECTED shared-channel writer (the seam's
+        #: ``ObserverChannel``).  ``None`` ⇒ the degraded mode: the
+        #: publisher's own atomic write, with the SAME discipline.  The
+        #: import freeze (arch §7) forbids the package importing
+        #: ``daemon/``, so the seam arrives by injection at the
+        #: composition root.
+        self._channel = channel
         self._boot_epoch = boot_epoch
         self._instance_id = str(instance_id or "")
         self._interval_seconds = max(0.0, float(interval_seconds))
@@ -281,6 +335,34 @@ class BudgetPublisher:
                 self._volatile_reason,
             )
             return False
+        if self._channel is not None:
+            # The SHARED CHANNEL's writer — its atomic replace, its
+            # advisory lock and its metadata-only shape check.  Its
+            # refusal is authoritative (a volatile path is refused by
+            # the seam too).
+            try:
+                result = self._channel.write_snapshot(document)
+            except Exception as exc:  # noqa: BLE001 — never raises into the guard
+                self._publish_failures += 1
+                logger.error(
+                    "ram-guard: the budget snapshot could not be written "
+                    "through the shared channel (%s) — the observer's "
+                    "read-side is degraded",
+                    type(exc).__name__,
+                )
+                return False
+            if not bool(result):
+                self._publish_failures += 1
+                logger.error(
+                    "ram-guard: the shared channel REFUSED the budget "
+                    "snapshot (%s) — the observer's read-side is degraded; "
+                    "the enforcement path is unaffected",
+                    getattr(result, "reason", "unknown"),
+                )
+                return False
+            self._published = True
+            self._last_published_at = self._clock()
+            return True
         try:
             payload = json.dumps(document, sort_keys=True, default=str)
         except (TypeError, ValueError) as exc:
@@ -355,8 +437,10 @@ class BudgetPublisher:
 __all__ = [
     "BudgetPublisher",
     "FORBIDDEN_COMPONENT",
+    "SNAPSHOT_FILE_NAME",
     "STATE_SUBDIR",
     "set_volatile_mount_probe",
+    "resolve_channel_dir",
     "resolve_snapshot_path",
     "volatile_path_reason",
 ]

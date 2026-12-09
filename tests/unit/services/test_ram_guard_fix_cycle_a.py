@@ -140,20 +140,6 @@ async def test_the_real_tracked_arm_sets_the_enforcer_on_the_handle(monkeypatch)
 # ── C1 — the three helpers really REACH the mechanism ──────────────────────
 
 
-def _armed_for(enforcer, unit="ensemble-exec-t-1.service"):
-    """A HAND-WIRED handle — kept only as the characterization fixture."""
-    return ArmedExecution(
-        kind=getattr(enforcer, "name", "?"),
-        pid=4242,
-        pgid=4242,
-        unit=unit,
-        tracking_id=TRACKING_ID,
-        process=None,
-        metadata={},
-        enforcer=enforcer,
-    )
-
-
 async def _arm_for_real(enforcer, monkeypatch, tracking_id=TRACKING_ID):
     """The handle from the REAL ``arm()`` — no hand-wired ``enforcer=``.
 

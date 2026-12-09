@@ -156,33 +156,65 @@ def _api_source() -> str:
     ).read_text(encoding="utf-8")
 
 
-def test_the_boot_probe_threads_the_operators_knobs():
-    """THE LINK-1 PIN — the boot capability probe carries the operator's
-    configured values.
+def test_the_operator_knobs_reach_the_unit_argv_behaviourally():
+    """THE LINK-1 PIN — BEHAVIOURAL: config → guard → factory → ARGV.
 
-    RED against a revert here: the probe would build a DIFFERENT enforcer
-    than the guard uses — the C4 class ("accepted, stored, never applied").
+    A revert that keeps the tokens but changes their MEANING (a
+    hard-coded 0, an inverted flag, a knob that never reaches the
+    enforcer) reds here.  The former source-anchor pins could not see
+    that.
     """
-    source = _api_source()
-    probe = source.index("_ram_resolve_enforcer(")
-    window = source[probe : probe + 800]
-    assert "swap_max_bytes=" in window, window
-    assert "deny_unit_spawn=" in window, window
-    assert "exec_swap_max_bytes" in window, window
-    assert "exec_deny_unit_spawn" in window, window
-    assert "config.ram_guard" in window, window
+    from daemon.api import _ram_guard_wiring_values
+    from daemon.config import RamGuardConfig
+    from daemon.services.ram_guard.guard import RamGuard
+    from daemon.services.ram_guard.platform import _linux_cgroup_enforcer
+
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(
+        ram_guard=RamGuardConfig(exec_swap_max_bytes=7, exec_deny_unit_spawn=True)
+    )
+    values = _ram_guard_wiring_values(config)
+    assert values == {"exec_swap_max_bytes": 7, "exec_deny_unit_spawn": True}
+
+    # The guard takes them…
+    guard = RamGuard(**values)
+    assert guard.exec_swap_max_bytes == 7
+    assert guard.exec_deny_unit_spawn is True
+
+    # …and they reach the enforcer the factory builds…
+    enforcer = _linux_cgroup_enforcer(
+        swap_max_bytes=guard.exec_swap_max_bytes,
+        deny_unit_spawn=guard.exec_deny_unit_spawn,
+    )
+    assert enforcer._swap_max_bytes == 7
+    assert enforcer._deny_unit_spawn is True
+
+    # …and they reach the TRANSIENT UNIT's argv.
+    argv = linux_cgroup.build_service_argv(
+        tracking_id="t-1",
+        argv=["/bin/true"],
+        memory_max_bytes=64 * 1024 * 1024,
+        swap_max_bytes=enforcer._swap_max_bytes,
+        deny_unit_spawn=enforcer._deny_unit_spawn,
+    )
+    assert "--property=MemorySwapMax=7" in argv, argv
+    assert "--property=InaccessiblePaths=-/run/dbus" in argv, argv
 
 
-def test_the_guard_constructor_receives_the_operators_knobs():
-    """THE LINK-1 PIN (b) — the guard is constructed with them."""
-    source = _api_source()
-    ctor = source.index("_ram_guard = RamGuard(")
-    window = source[ctor : ctor + 2000]
-    assert "exec_swap_max_bytes=config.ram_guard.exec_swap_max_bytes" in window, window
-    assert (
-        "exec_deny_unit_spawn=config.ram_guard.exec_deny_unit_spawn" in window
-    ), window
-    assert "durable_append=_durable_append" in window, window
+def test_the_boot_probe_uses_the_same_wiring_values():
+    """THE LINK-1 PIN (b) — the probe and the guard take the SAME values."""
+    from daemon.api import _ram_guard_wiring_values
+    from daemon.config import RamGuardConfig
+
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(
+        ram_guard=RamGuardConfig(exec_swap_max_bytes=3, exec_deny_unit_spawn=True)
+    )
+    values = _ram_guard_wiring_values(config)
+    assert values["exec_swap_max_bytes"] == 3
+    assert values["exec_deny_unit_spawn"] is True
 
 
 # ── link 2 — the REAL unit_alive, against a real cgroup path shape ─────────

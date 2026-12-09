@@ -215,15 +215,6 @@ def forward_env(
     return forwarded
 
 
-# ── The tripwire ────────────────────────────────────────────────────────────
-#
-# DELETED (fix cycle C1): this module carried a CALLER-LESS DUPLICATE of the
-# tripwire (``_shell_tokens`` + ``leading_token_is_systemd_run``).  The LIVE copy
-# is ``daemon/services/ram_guard/spawn.py``'s — the tripwire runs in
-# ``prepare_spawn``, which is the only caller.  The duplicate still carried the
-# M1 bug (its wrapper option-skip consumed the payload token, so
-# ``sudo -n systemd-run ...`` was ALLOWED) and it did not cover the LIST
-# command shape at all.  A marked fail-open copy is a loaded footgun.
 
 # ── The capability ──────────────────────────────────────────────────────────
 

@@ -69,6 +69,7 @@ import asyncio
 import json
 import logging
 import os
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -81,6 +82,7 @@ logger = logging.getLogger(__name__)
 __all__: list[str] = [
     "make_durable_appender",
     "make_ram_breach_emitter",
+    "seam_event_record",
 ]
 
 
@@ -204,7 +206,55 @@ def make_ram_breach_emitter(
 #     KILLS — the ORDER is the guarantee, not the write's success).
 
 
-def make_durable_appender(*, path: Any) -> DurableAppend:
+#: The containment-kill kind in the SEAM's vocabulary — the seam's slug
+#: grammar (``^[a-z][a-z0-9_]{0,63}$``) has NO hyphen, so the channel's
+#: kind is the underscore form.
+SEAM_KIND_CONTAINMENT_KILL = "containment_kill"
+
+
+def seam_event_record(record: Mapping[str, Any]) -> dict:
+    """The lane's containment-kill record → the SEAM's event schema.
+
+    The shared channel's event record is an ALLOW-LIST (ten keys), so
+    the lane's record is MAPPED onto it rather than extended: the seam
+    then guarantees structurally that no environment, command line or
+    payload field can be expressed — which is stronger than the lane's
+    own convention.
+
+    The mapping: ``limit_bytes`` → ``ceiling`` (the reservation IS the
+    ceiling), ``reserved_bytes`` → ``budget``, and the surface/unit/
+    tracking-id/reason travel in ``marker`` (a bounded string).
+    """
+    # The marker is a COLON-separated list, NOT ``key=value`` pairs: the
+    # seam's shape check REFUSES a value that looks like an env
+    # assignment (``KEY=VALUE``) — which is exactly the "no environment"
+    # guarantee, working.
+    marker_parts = []
+    for label, key in (
+        ("surface", "surface"),
+        ("unit", "unit"),
+        ("tracking", "tracking_id"),
+        ("reason", "reason"),
+    ):
+        value = record.get(key)
+        if value:
+            marker_parts.append("%s:%s" % (label, value))
+    marker = "|".join(marker_parts) or "containment-kill"
+    return {
+        "ts": str(record.get("ts") or ""),
+        "kind": SEAM_KIND_CONTAINMENT_KILL,
+        "event_id": uuid.uuid4().hex,
+        "instance_id": str(record.get("instance_id") or "unknown"),
+        "lane": str(record.get("lane") or "unknown"),
+        "steps_used": 0,
+        "budget": int(record.get("reserved_bytes") or 0),
+        "ceiling": int(record.get("limit_bytes") or 0),
+        "marker": marker[:256],
+        "evidence": str(record.get("evidence") or "unknown")[:512],
+    }
+
+
+def make_durable_appender(*, path: Any = None, channel: Any = None) -> DurableAppend:
     """Build the file-backed durable appender (the composition root's seam).
 
     ``path`` is the channel's ``events.jsonl`` — ONE line per record,
@@ -225,6 +275,30 @@ def make_durable_appender(*, path: Any) -> DurableAppend:
         target = Path(path).expanduser()
 
     def _append(record: Mapping[str, Any]) -> bool:
+        if channel is not None:
+            # The SHARED CHANNEL's append API (fix cluster F1, item 4e):
+            # ONE append + fsync, the seam owns the ROTATION, and the
+            # seam's ALLOW-LIST makes "no env / no command line / no
+            # payload" structural.  The lane never truncates and never
+            # rotates the event log.
+            try:
+                result = channel.append_record(seam_event_record(record))
+            except Exception:  # noqa: BLE001 — the append never raises into the lane
+                logger.error(
+                    "ram-guard: the shared channel REFUSED the "
+                    "containment-kill record (an exception) — the kill "
+                    "STILL proceeds; the ORDER is the guarantee"
+                )
+                return False
+            if not bool(result):
+                logger.error(
+                    "ram-guard: the shared channel REFUSED the "
+                    "containment-kill record (%s) — the kill STILL "
+                    "proceeds; the ORDER is the guarantee",
+                    getattr(result, "reason", "unknown"),
+                )
+                return False
+            return True
         if target is None:
             return False
         try:

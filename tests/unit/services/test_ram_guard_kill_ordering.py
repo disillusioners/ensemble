@@ -58,6 +58,7 @@ RECORD_KEYS = (
     "peak_bytes",
     "reason",
     "budget",
+    "reserved_bytes",
     "evidence",
 )
 
@@ -267,7 +268,7 @@ def test_the_appender_without_a_path_reports_failure():
 
 def test_the_durable_kind_is_a_stable_string():
     """The ``kind`` is what distinguishes a containment kill on the channel."""
-    assert DURABLE_KIND_CONTAINMENT_KILL == "containment-kill"
+    assert DURABLE_KIND_CONTAINMENT_KILL == "containment_kill"
     assert isinstance(DURABLE_KIND_CONTAINMENT_KILL, str)
 
 

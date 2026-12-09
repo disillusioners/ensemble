@@ -5542,6 +5542,25 @@ async def lifespan(app: FastAPI):
     await manager.shutdown()
 
 
+def _ram_guard_wiring_values(config) -> dict:
+    """The operator's CONFIGURED values, as the guard takes them.
+
+    A BEHAVIOURAL seam for the wiring (fix cluster F1's hygiene): the
+    values the operator sets in the config are the values the guard —
+    and therefore the enforcer, and therefore the transient unit — gets.
+    A test asserts the whole chain, so a revert that keeps the tokens
+    but changes their MEANING (a hard-coded 0, an inverted flag) reds.
+    """
+    return {
+        "exec_swap_max_bytes": int(
+            getattr(config.ram_guard, "exec_swap_max_bytes", 0) or 0
+        ),
+        "exec_deny_unit_spawn": bool(
+            getattr(config.ram_guard, "exec_deny_unit_spawn", False)
+        ),
+    }
+
+
 def _boot_ram_guard(app, manager, config):
     """The RAM-guard composition root — ONE boot-time construction.
 
@@ -5668,9 +5687,40 @@ def _boot_ram_guard(app, manager, config):
             try:
                 from daemon.services.ram_guard.publisher import (
                     BudgetPublisher,
+                    resolve_channel_dir,
                     resolve_snapshot_path,
                     set_volatile_mount_probe,
                 )
+
+                # ── the SHARED OBSERVER CHANNEL (fix cluster F1, item 4e) ──
+                # ONE directory, TWO members: `state.json` (this lane's
+                # snapshot — SINGLE-WRITER, last-write-wins) and
+                # `events.jsonl` (the ledger, whose rotation the seam
+                # owns).  The seam arrives by INJECTION here — the
+                # import freeze forbids the ram_guard package importing
+                # daemon/, so the package never names it.
+                _channel = None
+                try:
+                    from daemon.services.observer_channel import ObserverChannel
+
+                    _channel_dir = resolve_channel_dir(
+                        getattr(config.ram_guard, "budget_snapshot_path", None)
+                        or None,
+                        module_file=Path(__file__),
+                        data_dir=str(getattr(app.state, "data_dir", "") or "") or None,
+                    )
+                    if _channel_dir is not None:
+                        _channel = ObserverChannel(
+                            channel_path=str(_channel_dir)
+                        )
+                except Exception as _channel_exc:  # noqa: BLE001 — never abort boot
+                    logger.error(
+                        "[RamGuard] the shared observer channel could not be "
+                        "opened (%s) — the durable snapshot and the event "
+                        "ledger fall back to the lane's own writer; the "
+                        "enforcement path is unaffected",
+                        type(_channel_exc).__name__,
+                    )
 
                 # The platform's volatile-mount answer (the publisher
                 # itself reads no platform file).
@@ -5700,6 +5750,7 @@ def _boot_ram_guard(app, manager, config):
                     _boot_epoch_value = None
                 _publisher = BudgetPublisher(
                     _snapshot_path,
+                    channel=_channel,
                     boot_epoch=_boot_epoch_value,
                     instance_id="daemon-%d" % os.getpid(),
                     interval_seconds=(
@@ -5737,7 +5788,14 @@ def _boot_ram_guard(app, manager, config):
                 )
                 if _publisher_path is not None:
                     _events_path = Path(_publisher_path).parent / "events.jsonl"
-                _durable_append = make_durable_appender(path=_events_path)
+                # The SHARED CHANNEL's append API when the channel was
+                # opened; the lane's own appender (the degraded mode, and
+                # the unit tests' seam) otherwise.  Either way the append
+                # happens BEFORE the kill and the lane never truncates or
+                # rotates the event log.
+                _durable_append = make_durable_appender(
+                    path=_events_path, channel=_channel
+                )
             except Exception as _append_exc:  # noqa: BLE001 — never abort boot
                 _durable_append = None
                 logger.error(
@@ -5761,8 +5819,7 @@ def _boot_ram_guard(app, manager, config):
                 fleet_hard_cap_bytes=config.ram_guard.fleet_hard_cap_bytes,
                 lane_fraction=config.ram_guard.lane_fraction,
                 containment_mode=_containment_mode,
-                exec_swap_max_bytes=config.ram_guard.exec_swap_max_bytes,
-                exec_deny_unit_spawn=config.ram_guard.exec_deny_unit_spawn,
+                **_ram_guard_wiring_values(config),
                 publisher=_publisher,
                 budget_snapshot_path=(
                     None if _snapshot_path is None else str(_snapshot_path)

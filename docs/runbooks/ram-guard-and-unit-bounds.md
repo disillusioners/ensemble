@@ -730,7 +730,7 @@ Worked example (`D = 2.8 GiB`, `R = 0.5 GiB`):
 ### J.3 The durable budget snapshot — the schema
 
 **Path:** `RAM_GUARD_BUDGET_SNAPSHOT_PATH`, default
-`<install_root>/.agents/shared/state/ram_guard_budget.json`, where
+`<install_root>/.agents/shared/state/state.json`, where
 `<install_root>` is the directory that CONTAINS `releases/` (resolved by
 walking up from the running module's file, then the working directory;
 fallback: the configured data dir).  It is NEVER the current release
@@ -784,7 +784,7 @@ deleted** on exit.
 
 An external watchdog (outside the daemon) MAY:
 
-1. **Read** `<install_root>/.agents/shared/state/ram_guard_budget.json` at
+1. **Read** `<install_root>/.agents/shared/state/state.json` at
    any time.  A missing file means "never published" (the daemon may be
    down, or the publisher was refused) — never "no executions".
 2. **Decide freshness** from the triple: `generated_at` (wall clock),
@@ -1233,9 +1233,21 @@ an implementation is slotted under the seam, never a parallel interface.
 
 ### K.8 The durable channel — the CONTRACT (and the two-`state.json` trap)
 
-> **The shared seam module DOES NOT EXIST YET** — it is the turn-budget lane's module. This section
-> documents the **CONTRACT**; the **file names are the seam's to define**. Until it lands, this lane's
-> publisher writes `ram_guard_budget.json` in the channel's directory (§K.9).
+> **The shared seam module HAS LANDED** — `daemon/services/observer_channel/` (the turn-budget
+> lane's).  The file names are now DEFINED by the seam: **`state.json`** (this lane's snapshot —
+> SINGLE-WRITER, last-write-wins) and **`events.jsonl`** (the event ledger — append-only, fsynced,
+> and its ROTATION is the seam's; this lane never truncates and never rotates it).  One directory,
+> two members.
+>
+> **The seam arrives by INJECTION** at the composition root (`daemon/api.py`): the import freeze
+> (arch §7) forbids the `ram_guard` package from importing `daemon/`, so the package never names the
+> seam.  The publisher writes THROUGH the seam's writer when one is injected, and falls back to its own
+> atomic temp→fsync→replace discipline when it is not (the degraded mode).
+>
+> **The record is MAPPED onto the seam's schema** (ten keys, an ALLOW-LIST): the lane's
+> `limit_bytes` → `ceiling`, `reserved_bytes` → `budget`, and the surface/unit/tracking-id/reason
+> travel in the `marker` (a bounded string).  The seam's shape check then makes "no environment, no
+> command line, no payload" **structural** — an off-list key is REFUSED.
 
 **One directory on the INSTALL TREE.** Two files, deliberately decoupled:
 
@@ -1325,7 +1337,7 @@ both paths and asserts they are distinct, and that the publisher never resolves 
 
 ### K.9 The publisher — path rules, the volatile refusal, and the counter
 
-* **Default path:** `<install_root>/.agents/shared/state/ram_guard_budget.json`, where
+* **Default path:** `<install_root>/.agents/shared/state/state.json`, where
   `<install_root>` is the directory that **CONTAINS `releases/`** — resolved by **definition**: walk
   up from the running module's file (then the working directory) and stop at the first ancestor
   containing a `releases/` child. Fallbacks: the configured data dir, then *no durable location at

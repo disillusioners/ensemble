@@ -41,7 +41,11 @@ except ImportError:  # pragma: no cover
 SNAPSHOT_SCHEMA_VERSION = 1
 
 #: The documented file name (under the resolved state directory).
-SNAPSHOT_FILE_NAME = "ram_guard_budget.json"
+#: The channel's snapshot member — the SEAM's name for it (fix cluster
+#: F1, item 4e): the shared observer channel's directory holds
+#: ``state.json`` (this lane's snapshot) and ``events.jsonl`` (the event
+#: ledger).  One directory, two members.
+SNAPSHOT_FILE_NAME = "state.json"
 
 
 @runtime_checkable

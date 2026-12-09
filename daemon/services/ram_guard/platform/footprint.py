@@ -211,11 +211,16 @@ class LinuxDaemonFootprint(MemoryFootprint):
         read can mis-state the exclusion by the sum of the AFFECTED
         executions' footprints — several executions, not one.  The error
         cuts in the **over-grant** direction (an UNDER-counted ``D``
-        enlarges ``A − D − R``), and it is bounded by the ``0.60 × A``
-        term and the 6 GiB hard cap — the fleet can never be granted more
-        than the host's available memory.  The pid set is resolved as
-        late as the implementation allows (immediately before the per-pid
-        reads), which shrinks the window.
+        enlarges ``A − D − R``).  **The bound, stated exactly:** the
+        ``0.60 × A`` term and the 6 GiB hard cap bound the **fleet
+        BUDGET as a whole** — they do **not** bound the size of a single
+        stale read's DELTA, which is the sum of the affected executions'
+        footprints (several executions, not one).  What the caps DO
+        guarantee is that the budget never exceeds the host's available
+        memory, so the over-grant can never hand out memory the host
+        does not have.  The pid set is resolved as late as the
+        implementation allows (immediately before the per-pid reads),
+        which shrinks the window.
         """
         measured = self.anon_bytes()
         if measured is None:

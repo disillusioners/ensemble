@@ -1653,12 +1653,15 @@ class RamGuardConfig(BaseSettings):
     budget_snapshot_path: Optional[str] = Field(
         default=None,
         description=(
-            "The durable budget-snapshot path (the observer's read-side). "
-            "UNSET (None) resolves to <install_root>/.agents/shared/state/"
-            "ram_guard_budget.json — the directory that CONTAINS releases/, "
-            "never a release directory and never /tmp. A volatile path is "
-            "REFUSED (the publisher logs an ERROR and reports itself "
-            "unpublished; the enforcement path is unaffected). Env "
+            "The shared observer CHANNEL's directory (the observer's "
+            "read-side). UNSET (None) resolves to "
+            "<install_root>/.agents/shared/state/ — the directory that "
+            "CONTAINS releases/, never a release directory and never "
+            "/tmp. It names the DIRECTORY (not a file): the channel holds "
+            "state.json (this lane's snapshot) and events.jsonl (the "
+            "event ledger, whose rotation the channel owns). A volatile "
+            "path is REFUSED (the publisher logs an ERROR and reports "
+            "itself unpublished; the enforcement path is unaffected). Env "
             "RAM_GUARD_BUDGET_SNAPSHOT_PATH."
         ),
     )
