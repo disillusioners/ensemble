@@ -393,17 +393,19 @@ an out-of-range `RAM_GUARD_CEILING_MIB` (env **or** yaml) **does not abort the b
 later with that bad value still aborts at *that* boot — a misconfigured guard cannot be silently
 enabled.
 
-### C.3 Counters — the exact ordered set, **19 keys**, **no `p6`, no `p8`**
+### C.3 Counters — the exact ordered set, **20 keys**, **no `p6`, no `p8`**
 
 > **STALE as written (16) — 3 keys were APPENDED on 2026-12-08** and the original 16 keys and their
 > order are unchanged: `ram_kill_failures`, `ram_budget_refusals`, `ram_containment_fallbacks`.
 > The pin is `tests/unit/services/test_ram_guard_guard.py::test_counter_set_is_the_exact_ordered_set`
-> (`daemon/services/ram_guard/guard.py:145-167`). The mutation leg that proves it is `M12`.
+> (`daemon/services/ram_guard/guard.py:145-171`; `len(COUNTER_KEYS) == 20`). The mutation leg that proves it is `M12`.
 
 ```
 ram_kills, ram_breaches_detected, ram_kill_refusals_p0, ram_kill_refusals_p1, ram_kill_refusals_p2, ram_kill_refusals_p3, ram_kill_refusals_p4, ram_kill_refusals_p5, ram_kill_refusals_p7, ram_overcounted, ram_rearms, ram_confirm_failures, ram_events_emitted, ram_events_dropped, ownership_unverified, tree_incomplete
 # ── APPENDED 2026-12-08 (order preserved above) ──────────────────────────
 ram_kill_failures, ram_budget_refusals, ram_containment_fallbacks
+# ── APPENDED by item 4d (order preserved above) ──────────────────────────
+ram_containment_event_failures
 ```
 
 `ram_kill_failures` a kill that could not be delivered · `ram_budget_refusals` an admission refused
@@ -427,10 +429,22 @@ the durable event and its drops · `ownership_unverified` identity checks that c
 proven (**absent ≠ mismatch** — an absent stamp proceeds and bumps this) · `tree_incomplete`
 kills where enumeration could not reach every member.
 
+### C.3.b The ledger's `_lanes` growth — a NAMED residual (no code change)
+
+`BudgetLedger._lanes` is a per-lane-key dict that **NEVER EVICTS**: every distinct lane key an
+admission ever carried keeps its `_LaneState` for the process's life. The keys are bounded by the
+INSTANCE POPULATION, not by the live fleet, so a daemon that cycles through many short-lived
+instances accumulates them. At ~140 bytes per entry, **~1,870 distinct lane keys would put the
+published `state.json` over the shared channel's 256 KiB cap** — and the channel would then
+**REFUSE** the snapshot (the publisher counts the failure and says so; the enforcement path is
+unaffected). This is a **known growth vector, named rather than fixed**: the eviction policy (idle
+lanes, an LRU bound, or dropping zero-reservation lanes) is a follow-up, and the snapshot's refusal
+is VISIBLE (an ERROR + `snapshot_publish_failures`), never silent.
+
 ### C.4 Endpoint contract — `GET /api/resources/ram-guard`
 
 Additive, read-only. Response = the **eleven-field heartbeat** (verbatim, ordered — arch `§15`
-B23) followed by the 19 counters above:
+B23) followed by the 20 counters above:
 
 ```
 enabled, thread_alive, last_tick_at, missed_samples, ticks, registry_depth, lane_alive, lane_pending, last_lane_progress_at, resolved_ceiling_bytes, ceiling_source
@@ -914,7 +928,7 @@ daemon):**
 | Probe | Result |
 |---|---|
 | **P1** `PrivateUsers=yes` | **NOT a boundary.** The payload kept its uid (`id -u` → 1000), so the polkit grant (which rests on the caller's identity) still applied: the unit-minting attempt **succeeded**. Property reads worked. |
-| **P2** `InaccessiblePaths=-/run/dbus` | The **system bus** is denied — `Failed to connect to bus: Permission denied`. Minting is **denied**, and so are `systemctl` property reads (the known cost). |
+| **P2** `InaccessiblePaths=-/run/dbus` **and** `-/run/user/<uid>/bus` | BOTH bus sockets are denied (the probe measured the system bus first: `Failed to connect to bus: Permission denied`; the user bus: `No medium found`). Minting is **denied on both**, and so are `systemctl` property reads (the known cost). |
 | **P2b** + `InaccessiblePaths=-/run/user/<uid>/bus` | The **user bus** is denied too (`No medium found` on this host, which has no user D-Bus; the path is denied regardless). |
 
 **P3 — the choice: P2, with BOTH bus paths.** It is the only mechanism that denies unit-minting on
@@ -1049,13 +1063,16 @@ ensemble-exec-<tracking_id>.service          # unit name ↔ record map; non-[A-
 ```
 
 ```
+# The two InaccessiblePaths lines are present ONLY when
+# RAM_GUARD_EXEC_DENY_UNIT_SPAWN=1 — they deny BOTH bus sockets.
 systemd-run --unit=ensemble-exec-<id>.service --wait --pipe --quiet \
     --uid=<euid> --gid=<egid> \
     --property=MemoryMax=<reservation> \
     --property=MemorySwapMax=0 \
     --property=OOMPolicy=stop \
     --property=KillMode=control-group \
-    [--property=InaccessiblePaths=-/run/dbus]     # only when RAM_GUARD_EXEC_DENY_UNIT_SPAWN=1
+    --property=InaccessiblePaths=-/run/dbus \
+    --property=InaccessiblePaths=-/run/user/<uid>/bus \
     --working-directory=<cwd> \
     --setenv=<allow-listed name>=<value> ...      # PATH, HOME, LANG, TMPDIR + the guard's stamps ONLY
     -- <payload argv>
@@ -1086,9 +1103,9 @@ systemd-run --unit=ensemble-exec-<id>.service --wait --pipe --quiet \
   `reason="cgroup-oom-kill"`.
 * **The known escape hatch, named:** a guarded command that itself runs `systemd-run --scope` moves
   out of the capped cgroup into a **sibling scope** and escapes the cap. The optional fence
-  `RAM_GUARD_EXEC_DENY_UNIT_SPAWN=1` denies the child unit `/run/dbus` so it cannot mint its own
-  scope — **leave it OFF unless needed**, because it also blinds legitimate `systemctl` reads inside
-  guarded executions.
+  `RAM_GUARD_EXEC_DENY_UNIT_SPAWN=1` denies the child unit **both** bus sockets — `/run/dbus`
+  AND `/run/user/<uid>/bus` — so it cannot mint its own scope on either bus — **leave it OFF unless
+  needed**, because it also blinds legitimate `systemctl` reads inside guarded executions.
 
 #### K.3.d The tripwire — an ACCIDENT guard, NOT a boundary
 
@@ -1103,7 +1120,7 @@ systemd-run --unit=ensemble-exec-<id>.service --wait --pipe --quiet \
 |---|---|
 | `systemd-run` in the **command position of any segment** — `echo hi; systemd-run …`, `true && systemd-run …`, `cat f \| systemd-run …` | the shell parses the separator at run time, so the payload really would mint a sibling unit under `/system.slice/` |
 | the token after a **wrapper chain** — `sudo`/`env`/`nice`/`nohup`/`stdbuf`/`exec`/`time`/`timeout`/`command`/`xargs` | `sudo -n systemd-run …` is the accidental shape |
-| the token after an **unrecognised** leading token — `setsid`, `ionice`, `chrt`, `taskset`, `unshare`, `runuser`, `su`, `busybox`, `flock` … | the wrapper set is **OPEN** (row 16) |
+| the token after a **KNOWN exec wrapper** — `setsid`, `ionice`, `chrt`, `taskset`, `unshare`, `runuser`, `busybox`, `flock` — looked past **with its flag grammar** (`flock -n systemd-run …`, `chrt 5 systemd-run …`) | the wrapper set is **CLOSED** (fix cluster G): a KNOWN wrapper is looked past; an **UNRECOGNISED** leading token **STOPS the scan** (`mysterybin systemd-run …` is ALLOWED — the false refusal is gone). **NOT covered** (executed 2026-12-09, both ALLOWED): `su -c 'systemd-run …'` and `flock <file> systemd-run …` — see the residuals |
 | a **combined interpreter flag** — `bash -lc "systemd-run …"`, `sh -ec "systemd-run …"` | and the `-c` script's own segments, recursively (depth cap 2) |
 | a **command substitution or backtick** — `$(systemd-run …)`, `` `systemd-run …` `` | and `eval '<script>'`, whose argument is a script |
 
@@ -1121,6 +1138,11 @@ visible false refusal on a read-only grep is worse than the residual it closes.
 * the **wrapper grammars** are hand-written, not exhaustive: a wrapper flag whose value-takingness
   is unknown has its next token consumed **and** that token treated as a candidate position, but a
   wrapper whose grammar is *wrong* could still hide the payload.
+* a **`su`-prefixed payload** — `su -c 'systemd-run --unit=x true'` is **ALLOWED** (executed
+  2026-12-09): `su` is an UNKNOWN leading token, and the CLOSED set stops the scan at it.
+* a **bare-`flock`-prefixed payload** — `flock /tmp/l systemd-run --unit=x true` is **ALLOWED**
+  (executed 2026-12-09): `flock`'s lock-file argument is a bare non-flag token, so it is taken for
+  the payload and `systemd-run` is never a position. (`flock -n systemd-run …` IS refused.)
 
 **⇒ WITH THE FENCE OFF, THE TRIPWIRE IS THE ONLY BARRIER AGAINST A CONTAINED PAYLOAD MINTING ITS
 OWN UNIT — AND IT IS NOT A BOUNDARY.** On this platform there is **no hard boundary** against that

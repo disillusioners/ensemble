@@ -220,7 +220,7 @@ flowchart LR
 
 Ceiling from `MemAvailable` at spawn; the fleet/lane RESERVATION ledger; the kill DECISION; the typed envelope; the structured log line.
 
-The fleet algebra is **corrected** and authoritative as follows `[verified here — `daemon/services/ram_guard/budget.py:15-47`]`:
+The fleet algebra is **corrected** and authoritative as follows `[verified here — `daemon/services/ram_guard/budget.py`]`:
 
 ```
 A = MemAvailable at spawn            (the host's REAL headroom)
@@ -253,7 +253,7 @@ admission (serialized):
 | `macos-rlimit` | **NAMED, NOT IMPLEMENTED** | `setrlimit(RLIMIT_AS)`, enforced by the parent — **no privilege**. Future leg. |
 | `windows-jobobject` | **NAMED, NOT IMPLEMENTED** | `JOB_OBJECT_LIMIT_JOB_MEMORY`, owned by the creating process — **no elevation**. Future leg. |
 
-`[verified here — `daemon/services/ram_guard/platform/__init__.py:16-26`, `:72-75`]`
+`[verified here — `daemon/services/ram_guard/platform/__init__.py`, `:72-75`]`
 
 **PRINCIPLE: "enforce WITHOUT privilege" travels; "cgroup" is only its Linux implementation.** A platform with **no enforcer registered** is **REFUSED**, naming the platform — e.g. `containment-unavailable: no memory enforcer for Darwin (macos-rlimit not implemented)` (`platform/__init__.py:39-41`). `[verified here]`
 
@@ -272,7 +272,7 @@ The daemon publishes its budget snapshot **ATOMICALLY** to a file that **SURVIVE
 - If the resolved path would land under a release dir or under `/tmp` (or any tmpfs mount), the publisher **REFUSES to write there** — **ERROR log + failure counter + `snapshot_published: false`** — and the **ENFORCEMENT path is unaffected**: the observer's read-side degrades and says so.
 - **Freshness triple:** timestamp (`generated_at`) + **boot epoch** + **instance id**. An external watchdog uses it to tell a live snapshot from a stale one and to decide "the daemon died at T".
 
-`[verified here — `daemon/services/ram_guard/publisher.py:19-41` (path rules + atomic write contract), `:99-125` (volatile refusal: `releases/`, `/tmp`, `gettempdir()`, every tmpfs mount), `:145-177` (path resolution: configured → `<install_root>/.agents/shared/state/ram_guard_budget.json` → `<data_dir>/…` → none), `:280-294` (mkstemp in the same dir → `fsync` → `os.replace` → `fsync` dir), `:331-338` (**the file is never deleted**), `snapshot.py:114-132` (freshness triple), `config.py:1536-1544` (`RAM_GUARD_BUDGET_SNAPSHOT_PATH`)]`
+`[verified here — `daemon/services/ram_guard/publisher.py` (path rules + atomic write contract), `:99-125` (volatile refusal: `releases/`, `/tmp`, `gettempdir()`, every tmpfs mount), `:145-177` (path resolution: configured → `<install_root>/.agents/shared/state/ram_guard_budget.json` → `<data_dir>/…` → none), `:280-294` (mkstemp in the same dir → `fsync` → `os.replace` → `fsync` dir), `:331-338` (**the file is never deleted**), `snapshot.py:114-132` (freshness triple), `config.py:1536-1544` (`RAM_GUARD_BUDGET_SNAPSHOT_PATH`)]`
 
 **The install root is resolved by definition**, not by assumption: the publisher walks up from the running module's file and stops at the first ancestor that **contains** a `releases/` child — that directory is the install root by definition (`publisher.py:128-142`, `_find_install_root`); the fallback is the configured data dir, and no durable location at all ⇒ the publisher stays unpublished and says so (`publisher.py:145-177`). `[verified here]`
 
@@ -280,15 +280,15 @@ The daemon publishes its budget snapshot **ATOMICALLY** to a file that **SURVIVE
 
 ## 8. Operational notes the operator needs
 
-- **Default containment mode is `require`** (fail closed); `auto` (service → **stated** fallback to the tracked enforcer) and `tracked` are **explicit operator opt-ins**. An unknown mode value **aborts boot** — never a silent downgrade. `[verified here — `daemon/config.py:1381-1398`, `:1502-1514`]`
+- **Default containment mode is `require`** (fail closed); `auto` (service → **stated** fallback to the tracked enforcer) and `tracked` are **explicit operator opt-ins**. An unknown mode value **aborts boot** — never a silent downgrade. `[verified here — `daemon/config.py`, `:1502-1514`]`
 - **`MemorySwapMax=0` is MANDATORY, not cosmetic:** with this host's 8 GiB swap a 200 MiB hog was **absorbed into swap** (`peak 146.5M`, `oom_kill=0`, `Result=success`) — **no OOM, no reaction**; without it the breach hides in swap. `[lane receipt — not re-verified here]` The knob is `RAM_GUARD_EXEC_SWAP_MAX_BYTES`, default `0`; the shipped unit sets `--property=MemorySwapMax=` from it (`linux_cgroup.py:500`, `config.py:1516-1522`). `[verified here]`
 - The per-execution ceiling and the fleet budget are derived from **AVAILABLE memory at spawn**; the fleet budget is bounded by **`MemAvailable − the daemon's own ANON memory − a safety reserve`** and by an **absolute hard cap** (§7.1). **Reclamation is not a claim on RAM: only anonymous memory counts, never `MemoryCurrent` (page cache is reclaimable).**
 - **`--uid`/`--gid` pinning is MANDATORY:** system-bus payloads run as **ROOT** unless pinned. The shipped path pins `--uid=<euid> --gid=<egid>` (`linux_cgroup.py:497-498`). `[verified here; the ROOT default is the lane's measured receipt (investigation probe 2f)]`
 - **Do NOT put a `--` separator before the payload.** The house bash overlay guard's `systemd-run` option table has **no `--` entry**, so its arity is unknown and the scan **fails closed** as `unresolved-unit`. `[verified here — `--` is in neither `_SYSTEMD_RUN_VALUE_OPTIONS` (`daemon/tools/_systemctl_guard.py:500-505`) nor `_SYSTEMD_RUN_FLAG_OPTIONS` (`:587-592`); the fail-closed token is `UNRESOLVED_UNIT_TOKEN = "unresolved-unit"` (`:276`); the unknown-arity rule is documented at `:583-586` and `:633-643`]`
   *(The daemon's own transient-unit path is unaffected — it is not parsed by the agent-command guard.)*
-- The daemon **creates and cleans up its own transient units** (**no `--collect`**, so the unit `Result` can be read before it is garbage-collected; then `stop` + `reset-failed` so no unit rows leak), and a **boot sweep stops any leftover `ensemble-exec-*.service`** from a previous daemon life (their consumer is gone); a failed sweep is an ERROR, never silent. `[verified here — `linux_cgroup.py:57-63`, `:117`, `:652-655`, `:665-700`]`
-- **The snapshot path is configurable; the publisher refuses volatile paths (release dirs, `/tmp`) by design.** If the boot line shows **`snapshot_published=false`**, the watchdog has **no read-side while the guard still enforces** — fix the path (or the directory's writability) before you rely on external supervision. `[verified here — `publisher.py:234-241` (`status()`), `:252-269` (refusal + ERROR), `api.py:5711-5729` (the boot line)]`
-- **Optional fence:** `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` (default **OFF**) denies the child unit access to `/run/dbus` so a guarded execution cannot mint its own scope. Leave it OFF unless you need it — it blinds legitimate `systemctl` reads inside guarded executions. `[verified here — `config.py:1524-1531`]`
+- The daemon **creates and cleans up its own transient units** (**no `--collect`**, so the unit `Result` can be read before it is garbage-collected; then `stop` + `reset-failed` so no unit rows leak), and a **boot sweep stops any leftover `ensemble-exec-*.service`** from a previous daemon life (their consumer is gone); a failed sweep is an ERROR, never silent. `[verified here — `linux_cgroup.py`, `:117`, `:652-655`, `:665-700`]`
+- **The snapshot path is configurable; the publisher refuses volatile paths (release dirs, `/tmp`) by design.** If the boot line shows **`snapshot_published=false`**, the watchdog has **no read-side while the guard still enforces** — fix the path (or the directory's writability) before you rely on external supervision. `[verified here — `publisher.py` (`status()`), `:252-269` (refusal + ERROR), `api.py:5711-5729` (the boot line)]`
+- **Optional fence:** `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` (default **OFF**) denies the child unit access to **both** bus sockets (`/run/dbus` and `/run/user/<uid>/bus`) so a guarded execution cannot mint its own scope on either bus. Leave it OFF unless you need it — it blinds legitimate `systemctl` reads inside guarded executions. `[verified here — `config.py`]`
 
 ---
 
