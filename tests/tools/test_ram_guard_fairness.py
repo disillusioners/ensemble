@@ -87,6 +87,13 @@ def real_guard():
     guard = RamGuard(
         enabled=True,
         resolved_ceiling=(CEILING_BYTES, "test"),
+        # The TRACKED mode — the sampling lane.  These legs assert the
+        # guard's OWN RSS/PSS accounting (the fork-tree fairness rule);
+        # under the default 'require' mode the execution would be
+        # contained by the kernel instead and the accounting would never
+        # see the tree.  The mode is the CONTAINMENT under test; the
+        # ASSERTIONS are unchanged.
+        containment_mode="tracked",
         poll_interval_ms=100,
         grace_ms=100,
         pss_confirm_deadline_ms=250,

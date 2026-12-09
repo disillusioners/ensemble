@@ -1,0 +1,332 @@
+# ── REPO SOURCE OF TRUTH — mirror of deployed host artifact ─────────────
+# Host path: /etc/systemd/system/ensemble-proc-census.service
+#            root:root 0644 — installed by devops from
+#            docs/runbooks/ensemble-proc-census-install.md, NEVER by the
+#            daemon, NEVER by this repo's scripts.
+# Commission: D2 privileged census helper — Emperor-approved narrow form
+# (Discord 2026-12-08).  Edit HERE, then redeploy — see
+# scripts/protection/README.md (deployment map) and
+# .agents/shared/planning/d2-reclaim-census-helper/integration-design.md.
+# ────────────────────────────────────────────────────────────────────────
+#
+# THE PRIVILEGED BOUNDARY, IN ONE PARAGRAPH.  This unit exists because the
+# reclaim lane's occupancy census is BLIND under the daemon's uid (the Close
+# Gate read 240 of 270 /proc/<pid>/cwd links as unreadable; an independent
+# census read 264 /proc dirs with 29 cwd resolvable — both ~89% blind, while a
+# later unprivileged smoke measured only 55-63 unreadable cwd links: the
+# figures count DIFFERENT things over different process mixes, so the blind
+# population is a LIVE VARIABLE, not a constant — the receipt names the per-run
+# unreadable/vanished counts and the unit fixes NOTHING about it).  It grants
+# ONE root-owned, sha-pinned, observe-only script EXACTLY TWO capabilities for
+# the few seconds of one oneshot run, on demand, and nothing else: no boot
+# enablement, no shell, no arguments, no writable path except its own receipt
+# store.
+#
+# NAMING (portability seam map, job df2866c2): the unit is
+# ensemble-proc-census.service; the script is ensemble-proc-census.py (Python 3
+# stdlib — the repo's instrument convention); the pin is
+# ensemble-proc-census.sha256; the PIN VERIFIER is ensemble-proc-census-verify.py
+# (python3 + hashlib, root-owned, next to the instrument); the receipt store is
+# /run/ensemble-proc-census (tmpfs — ZERO SCRATCH, see below).
+#
+# PLATFORM BOUNDARY.  This unit is ONE IMPLEMENTATION of the named interface
+# `CensusSource` (defined INSIDE the pinned script, so the sha256 pin covers the
+# whole script INCLUDING the seam — a platform source added as a loose import
+# or an env-selected file is exactly the drift the pin refuses): the interface
+# at ensemble-proc-census.py:352, the dispatch select_census_source() at :382,
+# the Linux implementation LinuxProcCensusSource at :924 (source_fidelity =
+# "blocking"), the macOS seam MacosCensusSource at :957 (DOCUMENTED, NOT
+# IMPLEMENTED — on darwin it refuses: census_source=macos-unimplemented,
+# source_fidelity="advisory", source_available=false, source_error="…",
+# complete=false, non-zero exit, never a silent empty holder list).  The unit is
+# Linux/systemd ONLY; the macOS leg is owned by the portability lane.  Why the
+# split: the named-helper closure solves LINUX ONLY while macOS is a ruled
+# SUPPORTED PRODUCTION NEST — a /proc-hard-coded census would make a macOS nest's
+# retire lane permanently a no-op (a one-way ratchet).  FIDELITY: `source_fidelity`
+# is a CLOSED VOCABULARY — EXACTLY "blocking" | "advisory", no third value: an
+# unavailable source reports advisory + source_available=false + source_error,
+# never an invented fidelity.  The macOS oracle's fidelity is weaker by
+# construction (the house idiom `lsof -a -p PID -d cwd` / `ps` —
+# scripts/stop-ensemble.sh:489,498 — sees a process's CWD only, so a file held
+# open NOT as cwd is invisible, while /proc sees every open fd pointing at the
+# path); per the leader ruling the macOS oracle is ADVISORY-ONLY-AND-ESCALATE
+# and may NEVER be the blocking axis for retire-by-rule (an advisory census =
+# "occupancy NOT proven" ⇒ refuse to retire + escalate).  The reclaim lane
+# asserts BOTH complete(rows=N) AND source_fidelity == "blocking" — AND that the
+# census is NOT STALE — before reading any verdict.
+#
+# THREAT MODEL — THE SUDO POSTURE IS DISCLOSED, NOT ASSUMED (REV-10).  On THIS
+# host the daemon user `nea` holds `(ALL) NOPASSWD: ALL` (verified twice
+# read-only on 2026-12-08).  The premise "a compromised daemon user cannot
+# become root" is therefore FALSE HERE: the polkit narrowing, the capability
+# bounding set and the pin check are DEFENSE-IN-DEPTH AGAINST A NON-SUDO-
+# COMPROMISED DAEMON, not against a sudo-capable one (which bypasses the
+# trigger, the pin check and the bounding set entirely).  Narrowing `nea`'s
+# sudo is a SEPARATE, OPERATOR-LEVEL DECISION, outside this package.
+#
+# WHAT A COMPROMISED DAEMON USER (uid nea) CAN DO: start this unit (that is
+# the one narrow trigger — see the polkit rule), read its redacted receipts
+# (group ensemble-admins, 0640), and read the pin file.  WHAT IT CANNOT DO:
+# pass an argument (systemd ignores the caller's environment for system units;
+# the only inputs are the two root-owned files below plus two daemon-writable
+# INPUT files that are hashed, counted and never executed); change the script
+# (root:root 0755 under a root-owned dir, and ExecStartPre refuses a drifted
+# sha BEFORE the script runs); change the unit (root-owned /etc); write the
+# receipt store (root:ensemble-admins 0750 — the group has r-x, not w); keep
+# the unit running (oneshot, no RemainAfterExit, Restart=no); use it to read
+# file CONTENT (the script opens only /proc links, the two input files and
+# statvfs — never a candidate file, never environ content, never an fd's
+# content); or do anything root-shaped beyond READ: the bounding set removes
+# CAP_DAC_OVERRIDE, CAP_CHOWN, CAP_FOWNER, CAP_KILL, CAP_SETUID/SETGID,
+# CAP_SYS_ADMIN, CAP_SYS_MODULE, CAP_NET_*, CAP_MKNOD, CAP_SYS_BOOT,
+# CAP_SYS_TIME, CAP_AUDIT_*, CAP_SYSLOG, CAP_PERFMON, CAP_BPF — so even uid 0
+# inside this unit cannot bypass DAC (write/chown where a mode denies it),
+# chown, mount, load a module, change ids, or add a capability; and under the
+# NARROW SystemCallFilter it cannot SEND a signal either (the whole kill family
+# — kill/tkill/tgkill/rt_sigqueueinfo/pidfd_send_signal — is omitted).  Three
+# facts stated plainly, not as slogans: (a) it DOES write — the receipt store is
+# its ONE writable path (root-owned RuntimeDirectory); "cannot write" would be
+# false, what is removed is CAP_DAC_OVERRIDE, not every write; (b) execve and
+# exit_group are in @default and therefore PERMITTED — the process may replace
+# its own image and must exit; only fork/clone (child creation) is blocked;
+# (c) the DOCUMENTED fallback (SystemCallFilter=@system-service) RE-ADMITS the
+# process/exec/kill syscalls, so "cannot signal / no child" holds ONLY under the
+# narrow filter.  The ONE deliberate disclosure is path-level:
+# the cwd / exe / open-file PATHS of root-owned processes appear in the
+# receipt (names only — no contents, no environ, redacted cmdlines).
+#
+# THE ONE SENTENCE THAT GOVERNS EVERY CONSUMER OF A RECEIPT: "no holder found"
+# from an INCOMPLETE read is not a finding — it is a blind spot wearing a
+# verdict's clothes.  Absent helper · missing capability · sha drift ·
+# incomplete census · advisory-fidelity source ⇒ REFUSE TO RETIRE.
+#
+# THE RECEIPT'S df ACCOUNTING IS VOLUME-LEVEL: free bytes before/after and the
+# TRUE used/size ratio (df's Use% rounds UP and is not reported); never a
+# per-path du sum (shared inodes double-count, so a per-path sum OVER-CREDITS —
+# house precedent: 826 MB of the pnpm node_modules shared with the store, a
+# 1.60 GB APPARENT figure that freed only 759 MB; any apparent-size number is an
+# UPPER BOUND, never a promise).
+#
+# READ-BY-READ: what each read in ensemble-proc-census.py needs
+#   os.listdir("/proc"); /proc/<pid>/stat; /proc/<pid>/status ........ none
+#       (0555 / 0444; a hidepid/LSM denial is counted UNREADABLE)
+#   /proc/<pid>/cmdline (open+read) ................................. none for
+#       dumpable targets (0444); the ptrace-gated non-dumpable case is covered
+#       by CAP_SYS_PTRACE — a denial is counted UNREADABLE, never "no cmdline"
+#   readlink /proc/<pid>/cwd, /proc/<pid>/exe, /proc/<pid>/root ...... CAP_SYS_PTRACE
+#       (proc_pid_get_link → ptrace_may_access(PTRACE_MODE_READ_FSCREDS): the
+#       caller's uid must equal the target's uid AND the target be dumpable, OR
+#       the caller holds CAP_SYS_PTRACE in the target's user namespace —
+#       root-owned and non-dumpable processes are exactly the population BLIND TO
+#       THE UNPRIVILEGED DAEMON (the 89%-blind Close Gate read), and are exactly
+#       what this unit's CAP_SYS_PTRACE makes READABLE here — they are the unit's
+#       PURPOSE, not a residual blind spot; a target the unit still cannot read
+#       with CAP_SYS_PTRACE in place is counted UNREADABLE and fails the run closed)
+#   open /proc/<pid>/environ (open() only — content never read) ....... CAP_SYS_PTRACE
+#       (proc_mem_open(PTRACE_MODE_READ); the inode is 0444 so no DAC cap)
+#   listdir /proc/<pid>/fd + readlink /proc/<pid>/fd/N ............... CAP_SYS_PTRACE
+#       (proc_fd_link → ptrace_may_access READ) AND CAP_DAC_READ_SEARCH
+#       (the fd/ directory is 0500 owned by the TARGET uid: reading another
+#       uid's directory needs the directory read+search bypass)
+#   os.stat / os.statvfs on the candidate paths (under /home/nea, often
+#       behind 0700 directories) and reading the two input files (0600,
+#       owned by nea) .................................................. CAP_DAC_READ_SEARCH
+#       (bypass read permission on files and read+search on directories —
+#       NOT CAP_DAC_OVERRIDE, which would also grant write/truncate)
+#   write the receipt under RuntimeDirectory= ......................... none (own dir)
+#   /proc/self/{status,cgroup,mountinfo}; reading its own file for sha256  none
+#   ⇒ EXACTLY TWO capabilities: CAP_SYS_PTRACE + CAP_DAC_READ_SEARCH.
+#      What root LOSES: every other capability in the bounding set (above).
+#
+# SANDBOX — each directive and why:
+#   NoNewPrivileges=yes           no setuid/setgid/file-cap gain on execve; the
+#                                 two ambient caps are the ceiling, not a floor
+#   CapabilityBoundingSet=        the SAME two caps — nothing else survives
+#   AmbientCapabilities=          the SAME two caps, effective for the script
+#   ProtectSystem=strict          the whole filesystem is READ-ONLY except the
+#                                 RuntimeDirectory — /etc, /usr, /home/nea's trees
+#                                 cannot be written by this unit even as root
+#   ProtectHome=read-only         must READ /home (candidates, the two input
+#                                 files, path resolution) — never write it
+#   PrivateTmp=yes                private /tmp — no cross-unit /tmp leakage
+#   PrivateDevices=yes            no device nodes to ioctl/mmap beyond the basics
+#   PrivateNetwork=yes            no network namespace access at all (belt and
+#                                 braces beside RestrictAddressFamilies)
+#   ProtectKernelTunables=yes     /sys kernel tunables read-only
+#   ProtectKernelModules=yes      no module load/unload
+#   ProtectKernelLogs=yes         no dmesg/kernel log read
+#   ProtectControlGroups=yes      cgroupfs read-only
+#   ProtectClock=yes              no system clock / RTC changes
+#   ProtectHostname=yes           private UTS namespace
+#   RestrictAddressFamilies=AF_UNIX  only AF_UNIX (python needs none; no netns)
+#   RestrictNamespaces=yes        no unshare/setns/clone-ns
+#   RestrictRealtime=yes          no FIFO/rr scheduling
+#   RestrictSUIDSGID=yes          no suid/sgid creation
+#   LockPersonality=yes           no personality(2) switch
+#   MemoryDenyWriteExecute=yes    no W+X memory (CPython has no JIT)
+#   SystemCallArchitectures=native no 32-bit/foreign syscall ABI
+#   SystemCallFilter=             @default @basic-io @file-system @signal
+#                                 (open/read/write/close, stat/statx/statvfs,
+#                                 readlink, getdents64, rename/unlink/chmod,
+#                                 rt_sigaction…) + madvise mremap (glibc
+#                                 allocator) + ioctl (CPython's isatty probe on
+#                                 the script file).  NO @process group — so no
+#                                 fork/vfork/clone (child creation) and none of
+#                                 the kill family (kill/tkill/tgkill/
+#                                 rt_sigqueueinfo) — BUT note @default itself
+#                                 carries execve + exit/exit_group, so the
+#                                 process MAY replace its own image and MUST
+#                                 exit: "no exec" would be false.  Also NO
+#                                 @network-io, NO @ipc, NO @timer,
+#                                 NO @io-event, NO @privileged.  Unverified by
+#                                 execution at authoring time (creating a system
+#                                 unit was out of scope) — the first run under
+#                                 devops validates it; if the run fails with a
+#                                 `PermissionError` / EPERM from a blocked
+#                                 syscall (SystemCallErrorNumber=EPERM makes the
+#                                 kernel RETURN EPERM to the process — there is NO
+#                                 SIGSYS kill and no `code=killed,signal=SYS` in
+#                                 the journal), widen via a drop-in to
+#                                 `@system-service` and record why.
+#   ProcSubset=pid                only /proc/<pid>/… is visible (no /proc/stat,
+#                                 /proc/meminfo…) — the census needs nothing else
+#   ProtectProc=                  deliberately NOT set: `invisible`/`noaccess`
+#                                 would hide other users' processes and BLIND the
+#                                 census — the exact defect this unit fixes
+#   PrivateUsers=                 deliberately NOT set: it would map root to a
+#                                 user-namespace uid and DESTROY the privilege
+#   UMask=0077                    receipts are created 0600; the script chmods
+#                                 them to 0640 (root:ensemble-admins) explicitly
+#   RuntimeDirectory=ensemble-proc-census  /run/ensemble-proc-census — tmpfs —
+#                                 the ONLY writable path, and DELIBERATELY OFF
+#                                 THE DISK VOLUME (REV-3): that volume runs
+#                                 84-94% used and volatile across 2026-12-08, and
+#                                 a census that cannot be run because the volume
+#                                 is full is an operational dead-end, while a
+#                                 receipt that dies with the boot is a bounded,
+#                                 re-derivable loss (the journal holds the same
+#                                 receipt on stdout).  /run is tmpfs — verified
+#                                 read-only: 1,253,355,520 B total,
+#                                 1,252,052,992 B Avail.
+#   RuntimeDirectoryPreserve=yes  (F1 — the receipt must OUTLIVE the run.)
+#                                 Type=oneshot + RemainAfterExit=no transitions
+#                                 the unit straight to `dead` the moment ExecStart
+#                                 exits, and WITHOUT this directive systemd would
+#                                 REMOVE /run/ensemble-proc-census at that same
+#                                 moment — so `systemctl start` (which returns only
+#                                 AFTER the run) would hand the lane a deleted
+#                                 directory: every lane run ends
+#                                 proc-receipt-missing → refuse, and a FAILED run
+#                                 loses the refuse_reasons the board item must
+#                                 quote.  Needs systemd >= 247 (host runs 255).
+#                                 NOT RemainAfterExit=yes: that leaves the unit
+#                                 `active (exited)`, a second start becomes a
+#                                 no-op (a permanently STALE census) and `stop` is
+#                                 not granted by the start-only polkit rule.  With
+#                                 Preserve=yes the receipt lives on tmpfs until
+#                                 the next reboot or the next run overwrites it.
+#   RuntimeDirectoryMode=0750     root:ensemble-admins r-x — the daemon user
+#                                 (a member) reads receipts, nobody else does
+#   Group=ensemble-admins        the receipt group; the daemon user is a member
+#   TimeoutStartSec=120           a scan is seconds; a hang is SIGTERM'd and the
+#                                 script writes an incomplete receipt on the way
+#                                 out (fail-closed, never silent)
+#   TimeoutStopSec=15             bounded teardown after the TERM
+#   MemoryMax=256M / TasksMax=8   a stdlib scan of ~500 pids is ~30 MB, 1 task
+#   OOMPolicy=stop / OOMScoreAdjust=0  an OOM kill fails the unit — no receipt,
+#                                 so the lane refuses (never a partial pass)
+#   Restart=no                    a oneshot instrument is never restarted — a
+#                                 failed run is evidence, not a retry loop
+#   No [Install] section          NOT boot-enableable (`systemctl is-enabled`
+#                                 → static); the ONLY start path is the trigger
+#   No ConditionPathExists        a missing script must FAIL the start loudly,
+#                                 not be SKIPPED as a successful no-op
+#   SyslogIdentifier=             journalctl -t ensemble-proc-census
+#   ExecStartPre=                 the pin check: python3 + hashlib
+#                                 (/usr/local/lib/ensemble/ensemble-proc-census-verify.py),
+#                                 NOT a platform hash CLI (the house's hash
+#                                 dialect is inverted — the ceremony uses macOS
+#                                 `shasum`, 15 code sites use GNU `sha256sum`,
+#                                 macOS has no `sha256sum` and a minimal Ubuntu
+#                                 may have no `shasum`; an external hash CLI is
+#                                 a FALLBACK ONLY, never the verification path
+#                                 for a pinned artefact) and NOT the script
+#                                 itself (a drifted script checking itself
+#                                 proves nothing).  A mismatch — or an
+#                                 UNVERIFIABLE pin at all — fails the unit
+#                                 BEFORE the script runs, with an explicit
+#                                 message.  "Cannot verify the pin" is NOT "the
+#                                 pin matched".  The digest covers the WHOLE
+#                                 file INCLUDING the platform seam.
+#   ExecStartPre= (SECOND)        (F3-control) the verifier's OWN digest of
+#                                 record — a non-circular self-check.  The
+#                                 verifier is root-owned and deliberately NOT
+#                                 pinned by the pin it enforces (circularity):
+#                                 a drifted VERIFIER would otherwise be
+#                                 undetectable at start.  This line re-computes
+#                                 sha256 of ensemble-proc-census-verify.py with
+#                                 python3+hashlib and compares it to a LITERAL
+#                                 embedded HERE in the unit file — the checker
+#                                 comes from the unit (root-owned /etc), never
+#                                 from the verifier, so it is not self-referential.
+#                                 It fails CLOSED (exit 78) on a drift OR an
+#                                 uncomputable digest (unreadable/absent file).
+#   ExecStart=                    the script DIRECTLY — no bash -c, no wrapper
+#                                 (the shebang is the ABSOLUTE
+#                                 /usr/bin/python3, never /usr/bin/env: a
+#                                 PATH-dependent interpreter in a privileged
+#                                 root-owned artefact is a needless variable)
+[Unit]
+Description=Ensemble process census (D2) — privileged, observe-only oneshot: resolves the /proc cwd/exe/fd links the daemon's uid cannot read (the blind population is a LIVE VARIABLE — the receipt names the per-run unreadable/vanished counts) and emits one fail-closed JSON receipt (census_source=linux-proc, source_fidelity=blocking) for the stage-tree retire gate. Never boot-enabled; started only by the reclaim lane via the narrow polkit rule.
+Documentation=file:///home/nea/ensemble-src/docs/runbooks/ensemble-proc-census-install.md file:///home/nea/ensemble-src/.agents/shared/planning/d2-reclaim-census-helper/integration-design.md
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+User=root
+Group=ensemble-admins
+ExecStartPre=/usr/bin/python3 -B /usr/local/lib/ensemble/ensemble-proc-census-verify.py /usr/local/lib/ensemble/ensemble-proc-census.sha256 /usr/local/lib/ensemble/ensemble-proc-census.py
+ExecStartPre=/usr/bin/python3 -B -c "import hashlib,sys,os;p='/usr/local/lib/ensemble/ensemble-proc-census-verify.py';e='62f868ebb5ef55e916d108f50b8a6de97d68a26d19d53af72d3344f56b4ec6ac';ok=os.access(p,os.R_OK);o=hashlib.sha256(open(p,'rb').read()).hexdigest() if ok else '';sys.stderr.write('ensemble-proc-census: verifier-pin '+('ok sha256='+o if ok and o==e else ('DRIFT expected '+e+' observed sha256='+o if ok else 'CANNOT VERIFY VERIFIER: '+p+' unreadable'))+chr(10));sys.exit(0 if ok and o==e else 78)"
+ExecStart=/usr/local/lib/ensemble/ensemble-proc-census.py
+EnvironmentFile=-/etc/ensemble-proc-census.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+RuntimeDirectory=ensemble-proc-census
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0077
+TimeoutStartSec=120
+TimeoutStopSec=15
+Nice=10
+MemoryMax=256M
+TasksMax=8
+OOMPolicy=stop
+OOMScoreAdjust=0
+Restart=no
+NoNewPrivileges=yes
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@default @basic-io @file-system @signal madvise mremap ioctl
+SystemCallErrorNumber=EPERM
+SyslogIdentifier=ensemble-proc-census
+StandardOutput=journal
+StandardError=journal

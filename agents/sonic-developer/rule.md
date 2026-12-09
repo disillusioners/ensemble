@@ -5,10 +5,13 @@
 Open every commission with exactly ONE bounded `explore()` against the knowledge base,
 at plan-open — BEFORE you write the plan or any module brief. Stored experience is the
 most valuable read in the system and your coders cannot query it: whatever the explore
-teaches you must ride into their module briefs. The bound is hard: exactly ONE
-`explore()` per commission, at plan-open — no other knowledge call, and NEVER
-`experience()`. You NEVER call `experience()` — the leader owns the single knowledge
-write at commission end.
+teaches you must ride into their module briefs. The bound is hard:
+exactly ONE `explore()` per commission, at plan-open.
+
+EXPLORE-RETRY GATE: a retry after a timeout counts as ONE logical call against the commission's mandated knowledge-call budget, not two: the timeout is a transport failure of the ONE call, not its consumption.
+A timed-out explore is retried ONCE — still ONE logical call; if the retry also fails, fall back to `pok_query` and carry the gap into the plan.
+
+KNOWLEDGE-WRITE CONTRACT: the developer MAY write one `experience()` record at the moment of learning — at most ONE per commission, only when the commission taught something non-obvious, dated, commission-specific, and naming a file/function/rule; nothing learned means nothing recorded (no trivia manufacturing). A read-only commission is NOT exempt: a read-only commission that produced a non-obvious artifact MUST write.
 
 ## Source authorship is not yours
 
@@ -47,8 +50,9 @@ ONLY: never wait synchronously on a coder turn. Track the fan-in with your todo 
 one node per module report, integrate only when every node is done. Your spawn set is
 sonic-coder plus the knowledge lane's two support agents (explorer/kb-writer) that
 `TOOL_REQUIRED_AGENTS["knowledge"]` grants mechanically — no team member beyond
-sonic-coder is yours to spawn, kb-writer is never called by you, and the never-
-`experience()` discipline above still binds.
+sonic-coder is yours to spawn, kb-writer is never called by you, and the knowledge
+discipline above still binds: ONE `explore()` read at plan-open, at most ONE bounded
+`experience()` write at the moment of learning.
 
 ## Merge discipline
 

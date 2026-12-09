@@ -1084,6 +1084,114 @@ class LimitsConfig(BaseSettings):
     # 'error'. Restart-required (module global installed at boot).
     attestation_run_deny_cap: int = Field(default=100, ge=1)
 
+    # ── Turn step budget (release 1 — REPORT-ONLY by default) ─────────────
+    # The turn-step budget is the guard that ends a LONG turn LOUDLY
+    # instead of letting it die on LangGraph's recursion ceiling: a turn
+    # whose every step is a NEW (tool, args) pair walks into the
+    # ``recursion_limit`` and dies as an opaque ``GraphRecursionError``
+    # → classified ``runtime_error`` → the lane REPORTS NOTHING, and the
+    # parent's mission is abandoned with the work lost.
+    #
+    # The budget is counted in GRAPH STEPS as the DELTA of
+    # ``config["metadata"]["langgraph_step"]`` since the turn's baseline.
+    # The RAW ``langgraph_step`` value is ABSOLUTE across the instance's
+    # whole life (the thread id never resets), so it is never the
+    # measure; the per-turn baseline is what makes the delta meaningful.
+    #
+    # ``turn_step_budget`` = 0 ⇒ the guard is FULLY OFF (no measurement,
+    # no trip, no durable event). The knob is kill-switched: 0 disables
+    # every path including the report-mode observation — AND every
+    # per-agent tier (absolute, class table, multiplier): the global
+    # kill-switch wins over any per-agent budget.
+    turn_step_budget: int = Field(
+        default=240,
+        ge=0,
+        description=(
+            "Per-turn graph-step budget. 240 is a provisional MEASUREMENT "
+            "threshold below every current ceiling (base ceiling 300 in "
+            "config.yaml; the long-running classes resolve to 2100) — the "
+            "budget REPORTS; mode defaults to report so NOTHING is "
+            "truncated. Per-agent resolution is LIVE at the dispatch site "
+            "(daemon.registry.resolve_turn_step_budget, class table + "
+            "clamp): the base (240) is a provisional MEASUREMENT threshold "
+            "below every current ceiling, not a claim about any class's "
+            "band; classes with no measured band fall through to the base "
+            "— they get measured, not guessed. 0 = the guard is fully "
+            "OFF and is the GLOBAL KILL-SWITCH: a base of 0 also disables "
+            "every per-agent tier (the absolute meta knob, the class "
+            "table, the multiplier) — the kill-switch wins over any "
+            "per-agent budget; no per-agent budget can resurrect the "
+            "guard once the base is 0. "
+            "Counted as the DELTA of metadata.langgraph_step since the "
+            "turn's baseline (the absolute value spans the instance's "
+            "whole life and is never the measure). "
+            "PER-AGENT OVERRIDES: the graph reads a per-agent budget from "
+            "the runnable config's 'turn_step_budget' when a dispatch "
+            "site provides one, and otherwise this base value. The "
+            "per-agent resolver "
+            "(daemon.registry.resolve_turn_step_budget) is wired at the "
+            "dispatch site "
+            "(InstanceMessagingService._process_message_with_tracking via "
+            "_resolve_turn_step_budget_for_meta); a per-agent "
+            "'turn_step_budget' or 'turn_step_budget_multiplier' in an "
+            "agent's meta.json, or an entry in "
+            "limits.turn_step_budget_by_agent, takes effect. "
+            "THE RESUME ASYMMETRY (deliberate): the budget bounds the "
+            "EPISODE, not the run. The graph's recursion ceiling resets "
+            "per run, but a resume that carries no new message (is_retry"
+            "=True) continues the SAME turn, so the budget continues "
+            "across it — a resumed turn is measured against its "
+            "ORIGINAL anchor, not a fresh one."
+        ),
+    )
+    turn_step_budget_by_agent: dict[str, int] = Field(
+        default_factory=lambda: {
+            "developer": 1008,
+            "developer[v2]": 1008,
+            "wanderer": 1200,
+            "architect": 1200,
+        },
+        description=(
+            "Per-agent-class turn-step budget overrides, keyed by agent "
+            "CLASS (registry composite key, e.g. 'developer' or "
+            "'developer[v2]'). 2x the measured band top; developer band = "
+            "168 tool calls x 3 production super-steps (agent -> "
+            "watchover_check -> tools) = 504 -> 1008; wanderer/architect "
+            "<= ~1200; ceilings 2100 so both fit; a value >= the class's "
+            "effective recursion ceiling is clamped to ceiling-1 with a "
+            "WARN; classes absent from the table fall through to the "
+            "base. A base of 0 (the global kill-switch on "
+            "limits.turn_step_budget) overrides EVERY entry in this "
+            "table: no class budget can resurrect the guard once the "
+            "base is 0."
+        ),
+    )
+    # "report" (the DEFAULT, and the shipped release-1 behaviour) records
+    # the observation and NEVER trips; "enforce" trips the turn with the
+    # house's single ``[LOOP TERMINATION]`` loud terminal. An unknown
+    # value is treated as "report" — the mode that never cuts a turn.
+    turn_step_budget_mode: str = Field(
+        default="report",
+        description=(
+            "'report' (default) records the observation and never trips; "
+            "'enforce' trips the turn with the [LOOP TERMINATION] loud "
+            "terminal. Any other value is treated as 'report'."
+        ),
+    )
+    # The durable-append kill switch for the observer-channel seam: the
+    # durable event write ships BEHIND its own switch, so the durable
+    # write can be enabled independently of the guard's mode (and
+    # independently of the guard being enabled at all).
+    turn_step_budget_durable_events: bool = Field(
+        default=False,
+        description=(
+            "Enable the durable observer-channel append for the turn-step "
+            "budget (the trip event and the report-mode observations). "
+            "Off by default: the durable write is a separate surface from "
+            "the guard itself."
+        ),
+    )
+
 
 # ── ResourceMonitorConfig ──────────────────────────────────────────────────
 # resource-cost-control Phase 1 — observability spine (sampler + storage +
@@ -1348,17 +1456,56 @@ class RamGuardConfig(BaseSettings):
     accepted, the house rule):
 
     * ``ceiling_mib``              — the per-command absolute ceiling in
-      MiB. ``None`` (UNSET) ⇒ the DYNAMIC 70 % default (USER RULING #2,
-      §4.7: ``max(64 MiB, 0.7 × effective_total_bytes)``, resolved once
-      at guard start, no upper clamp). An EXPLICIT value is validated
-      ``[64, 65536]`` — the clamp applies to EXPLICIT values ONLY; an
-      out-of-range explicit value ⇒ ``ValidationError`` out of
-      ``load_config`` ⇒ **BOOT ABORTS** (never clamped), unless the
-      master switch is OFF, which beats validation (§15 B26).
+      MiB. ``None`` (UNSET) ⇒ the DYNAMIC per-SPAWN default derived from
+      ``MemAvailable`` AT SPAWN (D2: ``clamp(fraction × MemAvailable,
+      floor, hard_cap)``; ``MemTotal`` is NEVER an input). An EXPLICIT
+      value is validated ``[64, 65536]`` — the clamp applies to EXPLICIT
+      values ONLY; an out-of-range explicit value ⇒ ``ValidationError``
+      out of ``load_config`` ⇒ **BOOT ABORTS** (never clamped), unless
+      the master switch is OFF, which beats validation (§15 B26).
     * ``poll_interval_ms``         — the tick cadence (default 1000).
     * ``grace_ms``                 — the TERM→KILL grace (default 250).
     * ``pss_confirm_deadline_ms``  — the one-shot PSS confirm deadline
       (default 250).
+
+    The D2/D3 sizing family (all FLOAT/INT, all with stated defaults):
+
+    * ``ceiling_fraction``          — fraction of ``MemAvailable`` at
+      spawn that ONE execution may hold (default 0.50).
+    * ``ceiling_floor_bytes``       — the per-execution floor (default
+      256 MiB) — also the STATED fallback when ``MemAvailable`` is
+      unreadable.
+    * ``ceiling_hard_cap_bytes``    — the per-execution absolute cap
+      (default 4 GiB).
+    * ``fleet_fraction``            — fraction of the fleet budget base
+      (default 0.60).
+    * ``fleet_reserve_bytes``       — the safety RESERVE R (default
+      512 MiB): the kernel, the other units and the page-cache working
+      set.  The fleet budget is ``max(0, min(fraction x A, A - D - R,
+      hard cap))`` — there is NO fleet floor: on a starved host EVERY
+      spawn is refused.
+    * ``fleet_hard_cap_bytes``      — the fleet-budget absolute cap
+      (default 6 GiB).
+    * ``lane_fraction``             — fraction of the fleet budget one
+      lane (instance) may hold (default 0.75).
+
+    The OBSERVATION family (addendum 4/5):
+
+    * ``budget_snapshot_path``      — the durable snapshot path (UNSET
+      resolves to ``<install_root>/.agents/shared/state/``); a volatile
+      path is REFUSED.
+    * ``budget_publish_interval_ms`` — the bounded refresh interval
+      (default 5000).
+
+    The containment family (D1):
+
+    * ``containment``               — ``require`` | ``auto`` | ``tracked``
+      (default ``require`` — fail closed).
+    * ``exec_swap_max_bytes``       — the child unit's ``MemorySwapMax``
+      (default 0 — no swap escape).
+    * ``exec_deny_unit_spawn``      — opt-in ``InaccessiblePaths`` fence on
+      the child unit (default false — it blinds legitimate ``systemctl``
+      reads inside guarded executions).
 
     Env: ``RAM_GUARD_*``. Restart-required for any flip. OFF (the
     master switch) bypasses BOTH validation and the settings sources
@@ -1382,8 +1529,9 @@ class RamGuardConfig(BaseSettings):
         le=65536,
         description=(
             "Absolute per-command RAM ceiling in MiB. UNSET (None) ⇒ "
-            "the DYNAMIC 70 % default derived at guard start (§4.7; "
-            "floored at 64 MiB, never upper-clamped). An explicit value "
+            "the DYNAMIC default derived at spawn: 50 % of MemAvailable, "
+            "clamped to [256 MiB, 4 GiB] (never 70 % of MemTotal, never "
+            "upper-unclamped). An explicit value "
             "is validated [64, 65536] and an out-of-range one ABORTS "
             "boot while the guard is ON (never clamped). Env "
             "RAM_GUARD_CEILING_MIB."
@@ -1399,6 +1547,64 @@ class RamGuardConfig(BaseSettings):
         if isinstance(v, str) and not v.strip():
             return {"poll_interval_ms": 1000, "grace_ms": 250,
                     "pss_confirm_deadline_ms": 250}[info.field_name]
+        return v
+
+    @field_validator(
+        "ceiling_floor_bytes",
+        "ceiling_hard_cap_bytes",
+        "fleet_reserve_bytes",
+        "fleet_hard_cap_bytes",
+        "exec_swap_max_bytes",
+        mode="before",
+    )
+    @classmethod
+    def _empty_int_is_zero_floor(cls, v, info):  # noqa: ANN001
+        # An EMPTY string on an INT knob ⇒ 0 for the swap knob and the
+        # field's DEFAULT floor for the sizing knobs — never a boot abort.
+        if isinstance(v, str) and not v.strip():
+            if info.field_name == "exec_swap_max_bytes":
+                return 0
+            return {
+                "ceiling_floor_bytes": 268435456,
+                "ceiling_hard_cap_bytes": 4294967296,
+                "fleet_reserve_bytes": 536870912,
+                "fleet_hard_cap_bytes": 6442450944,
+            }[info.field_name]
+        return v
+
+    @model_validator(mode="after")
+    def _the_bounds_are_not_inverted(self):  # noqa: ANN201
+        """A cap BELOW the floor is a CONFIG ERROR ⇒ a boot abort.
+
+        Never clamped silently: an operator who inverted the pair meant
+        something, and the guard must not guess which of the two was
+        meant.  (The master switch OFF still bypasses validation.)
+        """
+        if self.ceiling_floor_bytes > self.ceiling_hard_cap_bytes:
+            raise ValueError(
+                "RAM_GUARD_CEILING_FLOOR_BYTES (%d) must not exceed "
+                "RAM_GUARD_CEILING_HARD_CAP_BYTES (%d)"
+                % (self.ceiling_floor_bytes, self.ceiling_hard_cap_bytes)
+            )
+        return self
+
+    @field_validator("containment", mode="before")
+    @classmethod
+    def _normalise_containment(cls, v):  # noqa: ANN001
+        # An UNKNOWN mode is a boot abort (never a silent downgrade to a
+        # weaker containment); an empty string binds the default.
+        if v is None:
+            return "require"
+        if isinstance(v, str):
+            text = v.strip().lower()
+            if not text:
+                return "require"
+            if text not in ("auto", "require", "tracked"):
+                raise ValueError(
+                    "RAM_GUARD_CONTAINMENT must be one of "
+                    "auto|require|tracked (got %r)" % (v,)
+                )
+            return text
         return v
 
     poll_interval_ms: int = Field(
@@ -1426,6 +1632,148 @@ class RamGuardConfig(BaseSettings):
             "One-shot PSS confirm deadline in milliseconds; a confirm "
             "that overruns it is FAIL-OPEN ⇒ kill. Env "
             "RAM_GUARD_PSS_CONFIRM_DEADLINE_MS."
+        ),
+    )
+
+    # ── D2 — the per-execution ceiling (derived from MemAvailable) ────────
+
+    ceiling_fraction: float = Field(
+        default=0.50,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "Fraction of MemAvailable-at-spawn that ONE execution may "
+            "hold. D2: the ceiling is NEVER a fraction of MemTotal. Env "
+            "RAM_GUARD_CEILING_FRACTION."
+        ),
+    )
+    ceiling_floor_bytes: int = Field(
+        default=268435456,
+        ge=67108864,
+        description=(
+            "The per-execution ceiling FLOOR (256 MiB default) — also the "
+            "STATED fallback when MemAvailable is unreadable "
+            "(ceiling_source='floor-fallback'). Env "
+            "RAM_GUARD_CEILING_FLOOR_BYTES."
+        ),
+    )
+    ceiling_hard_cap_bytes: int = Field(
+        default=4294967296,
+        ge=268435456,
+        description=(
+            "The per-execution ceiling HARD CAP (4 GiB default) — the "
+            "absolute ceiling one execution can ever be granted, whatever "
+            "MemAvailable says. Env RAM_GUARD_CEILING_HARD_CAP_BYTES."
+        ),
+    )
+
+    # ── D3 — the fleet / lane reservation budget ───────────────────────────
+
+    fleet_fraction: float = Field(
+        default=0.60,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "Fraction of the fleet-budget base one fleet may reserve. Env "
+            "RAM_GUARD_FLEET_FRACTION."
+        ),
+    )
+    fleet_reserve_bytes: int = Field(
+        default=536870912,
+        ge=0,
+        description=(
+            "The fleet-budget safety RESERVE (R, 512 MiB default) — the "
+            "kernel, the other units and the page-cache working set. The "
+            "fleet budget is max(0, min(fraction x A, A - D - R, hard "
+            "cap)); there is NO fleet floor — on a starved host EVERY "
+            "spawn is refused. Env RAM_GUARD_FLEET_RESERVE_BYTES."
+        ),
+    )
+    fleet_hard_cap_bytes: int = Field(
+        default=6442450944,
+        ge=1073741824,
+        description=(
+            "The fleet-budget absolute cap (6 GiB default). Env "
+            "RAM_GUARD_FLEET_HARD_CAP_BYTES."
+        ),
+    )
+    lane_fraction: float = Field(
+        default=0.75,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "Fraction of the fleet budget ONE lane (instance) may hold. "
+            "Env RAM_GUARD_LANE_FRACTION."
+        ),
+    )
+
+    # ── D1 — the kernel containment mode ───────────────────────────────────
+
+    containment: str = Field(
+        default="require",
+        description=(
+            "Containment mode. DEFAULT 'require' — FAIL-CLOSED: when no "
+            "enforcer can be armed (unsupported platform, missing "
+            "account/group authorization, D-Bus down) the execution is "
+            "REFUSED with the typed envelope naming the missing "
+            "capability; it is NEVER run unguarded. 'auto' is the "
+            "EXPLICIT opt-in: the cgroup enforcer first, a STATED tracked "
+            "fallback (ERROR event + containment='tracked') when it is "
+            "unavailable. 'tracked' is the EXPLICIT opt-in to the "
+            "sampling lane only. Env RAM_GUARD_CONTAINMENT."
+        ),
+    )
+    exec_swap_max_bytes: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "The child unit's MemorySwapMax (0 default — no swap escape). "
+            "Env RAM_GUARD_EXEC_SWAP_MAX_BYTES."
+        ),
+    )
+    exec_deny_unit_spawn: bool = Field(
+        default=False,
+        description=(
+            "Opt-in fence: deny the child unit access to the D-Bus "
+            "sockets so it cannot mint its own scope. EXACT SCOPE: it "
+            "denies the SYSTEM bus (/run/dbus) AND the USER bus "
+            "(/run/user/<uid>/bus) — both, since the fence rewrite "
+            "(2026-12-08, probe P2b). WHAT REMAINS UNCOVERED: it is a "
+            "PATH denial, not a sandbox — a payload that finds another "
+            "route to a bus (a different socket, a setuid helper) is not "
+            "stopped, and it says nothing about the unit's MemoryMax "
+            "(the real cap). COST: systemctl and every other D-Bus "
+            "client stop working INSIDE the guarded execution. OFF by "
+            "default — it blinds that house workflow. Env "
+            "RAM_GUARD_EXEC_DENY_UNIT_SPAWN."
+        ),
+    )
+
+    # ── ADDENDUM 4/5 — the OBSERVATION (the durable publisher) ───────────
+
+    budget_snapshot_path: Optional[str] = Field(
+        default=None,
+        description=(
+            "The shared observer CHANNEL's directory (the observer's "
+            "read-side). UNSET (None) resolves to "
+            "<install_root>/.agents/shared/state/ — the directory that "
+            "CONTAINS releases/, never a release directory and never "
+            "/tmp. It names the DIRECTORY (not a file): the channel holds "
+            "state.json (this lane's snapshot) and events.jsonl (the "
+            "event ledger, whose rotation the channel owns). A volatile "
+            "path is REFUSED (the publisher logs an ERROR and reports "
+            "itself unpublished; the enforcement path is unaffected). Env "
+            "RAM_GUARD_BUDGET_SNAPSHOT_PATH."
+        ),
+    )
+    budget_publish_interval_ms: int = Field(
+        default=5000,
+        ge=250,
+        le=300000,
+        description=(
+            "The bounded refresh interval of the durable budget snapshot. "
+            "A ledger mutation publishes immediately. Env "
+            "RAM_GUARD_BUDGET_PUBLISH_INTERVAL_MS."
         ),
     )
 
@@ -2924,6 +3272,55 @@ class ServicesConfig(BaseSettings):
             "interval knob tunes responsiveness vs DB load. "
             "Floor 1s; out-of-range values FAIL FAST AT BOOT. "
             "Override via SERVICES_JOB_LOCK_SWEEP_INTERVAL_SECONDS."
+        ),
+    )
+    # Seam ``job-lock-reaper-act`` — the HOLDER-DERIVED leg of the
+    # job-lock sweep. The shipped criterion above is TERMINALITY-ONLY: it
+    # joins ``job_queue_items`` only and never reads ``instances``, so a
+    # lock whose HOLDER is provably dead while its JobItem still reads
+    # ``active`` is invisible to it and the queue's slot
+    # (``uq_job_locks_slot``) stays occupied forever. This knob gates the
+    # NEW holder-derived leg ONLY — the pre-existing terminality sweep
+    # stays ALWAYS-ON (project-owner hard policy: "a kill-switch
+    # defaulting OFF that gates a fix is an unacceptable deliverable").
+    #
+    # DEFAULT FALSE = REPORT-ONLY: the leg enumerates the lock
+    # population against the holder-derived criterion (the ported
+    # Pattern-(h) discounted mission-live verdict + the (h)
+    # instance-inflight probe), logs SET A / SET B / holds / refusals,
+    # and frees NOTHING.
+    #
+    # There is deliberately NO managed-key entry for this knob: the
+    # engine resolver never consults the settings service, so a registry
+    # entry alone would be a DEAD OVERRIDE (a silent no-op that looks
+    # writable and is not). A managed-key surface is a SEPARATE lane
+    # that needs BOTH the registry entry AND a re-point of the resolver
+    # at ``daemon/api.py:4271`` (import) / ``daemon/api.py:4283``
+    # (construction).
+    #
+    # RESTART-SCOPED: the value is read ONCE at BOOT (the lifespan's
+    # job-lock sweep wiring), exactly like
+    # ``job_lock_sweep_interval_seconds`` — a change applies at the next
+    # daemon restart, never mid-tick.
+    job_lock_sweep_holder_derived_reclaim_enabled: bool = Field(
+        default=False,
+        description=(
+            "Seam 'job-lock-reaper-act': whether the HOLDER-DERIVED "
+            "leg of the job-lock sweep may RECLAIM (destroy) locks "
+            "whose holder is PROVABLY DEAD while its JobItem still "
+            "reads 'active' (the wedge the terminality-only sweep "
+            "can never see). Default FALSE = REPORT-ONLY: the leg "
+            "enumerates and LOGS (SET A / SET B / holds / named "
+            "refusals) and frees NOTHING. True = the qualifying rows "
+            "are deleted in ONE transaction (DELETE-only on "
+            "job_locks; the slot release is proven inside the same "
+            "transaction and is visible to the queue's admission "
+            "check with zero propagation delay). The leg NEVER frees "
+            "a lock whose holder is ALIVE, and an unreadable / "
+            "absent / indeterminate holder state REFUSES toward HOLD "
+            "with a named token. RESTART-SCOPED (read once at BOOT). "
+            "Override via "
+            "SERVICES_JOB_LOCK_SWEEP_HOLDER_DERIVED_RECLAIM_ENABLED."
         ),
     )
     # v0.15.3 P1 Item 4 — upgrade-journal sweep + executor reaper knobs.
@@ -4701,7 +5098,10 @@ class MemoirReflectionConfig(BaseSettings):
     * ``ENSEMBLE_MEMOIR_REFLECTION_DEBOUNCE_BASE_S`` — cadence tunable;
     * ``ENSEMBLE_MEMOIR_REFLECTION_DEBOUNCE_CEILING_S`` — cadence tunable;
     * ``ENSEMBLE_MEMOIR_REFLECTION_FORCE_FIRE_S`` — cadence tunable;
-    * ``ENSEMBLE_MEMOIR_REFLECTION_SCAN_WINDOW_DAYS`` — cadence tunable.
+    * ``ENSEMBLE_MEMOIR_REFLECTION_SCAN_WINDOW_DAYS`` — cadence tunable;
+    * ``ENSEMBLE_MEMOIR_REFLECTION_MODEL`` — the lane's purpose-bound
+      model name (the cheap ``quick`` lane; the proxy resolves the
+      alias server-side).
 
     EVERY numeric goes through the shared ``_classify_numeric`` helper
     through a ``mode="before"`` validator, so a garbage value clamps to
@@ -4754,15 +5154,35 @@ class MemoirReflectionConfig(BaseSettings):
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_NIGHTLY_CAP.",
     )
     tick_budget_s: float = Field(
-        default=60.0,
+        default=180.0,
         description="The per-pass wall-clock budget in seconds (§3.2). A "
-                    "pass that would exceed it defers the remainder. "
+                    "pass that would exceed it defers the remainder. This "
+                    "is a PRE-DISPATCH check BETWEEN chunks — it is NOT a "
+                    "mid-call abort; the per-call timeout bounds an "
+                    "in-flight call. It must not sit BELOW the per-call "
+                    "timeout, or the pass budget would expire while a "
+                    "call inside its own timeout is still running. "
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_TICK_BUDGET_S.",
     )
     call_timeout_s: float = Field(
-        default=45.0,
-        description="The per-LLM-call timeout in seconds (§3.2). "
+        default=88.0,
+        description="The per-LLM-call timeout in seconds (§3.2). It is ONE "
+                    "ATTEMPT's httpx READ timeout AND the facade's "
+                    "between-attempts wall-clock cap (the cap is an INPUT "
+                    "to tenacity's stop predicate, NOT a hard total — it "
+                    "fires BETWEEN attempts, after the wait is computed), "
+                    "so the TOTAL worst case per call is "
+                    "C + backoff + T = 88 + ≤2 + 88 = 178 s ≤ 180 s. The "
+                    "old 45 s default cut a healthy call mid-flight with "
+                    "an APITimeoutError on every pass. "
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_CALL_TIMEOUT_S.",
+    )
+    model: str = Field(
+        default="quick",
+        description="The reflection lane's purpose-bound model name (the "
+                    "cheap 'quick' lane; the proxy resolves the alias "
+                    "server-side). Falls back to 'quick' when cleared. "
+                    "Env: ENSEMBLE_MEMOIR_REFLECTION_MODEL.",
     )
     tick_interval_s: int = Field(
         default=30,
@@ -7531,6 +7951,490 @@ class BlueprintConfig(EmbeddingConfig):
     )
 
 
+# ── Sonic pre-flight (2026-12-05) ─────────────────────────────────────────
+# The provider-permission gate that refuses a sonic spawn BEFORE any row
+# is written (see ``daemon/services/sonic_preflight.py`` for the contract).
+#
+# WHY THE MEMBER MAP IS CONFIG-SIDE AND OPERATOR-MAINTAINED: the proxy's
+# PUBLIC ``GET /v1/models`` returns 27 ids and is NOT scope-filtered
+# (measured 2026-12-05: three different tokens return IDENTICAL id sets),
+# a live group request carries NO member-identifying response header, and
+# the admin model-detail endpoint is OAuth/admin-gated.  The ensemble
+# therefore CANNOT enumerate live group membership — the map below is the
+# enumeration, and it is validated against the public catalog so drift
+# (STALE mapped member / UNMAPPED catalog id) is LOUD.
+#
+# ⛔ COMPLETENESS GAP (read before trusting a green verdict): a member
+# ADDED TO THE PROXY AFTER THIS MAP WAS WRITTEN IS INVISIBLE TO THE
+# CHECK.  The map is a snapshot of operator belief, NOT an authoritative
+# read.  The USER-OWNED completion of this design is a proxy-side read: a
+# read-scoped token for the admin model endpoint, or a public membership
+# endpoint.
+_SONIC_PREFLIGHT_PROVENANCE_20261114 = (
+    "DOCUMENTED topology (NOT a live store read): llm-supervisor-proxy "
+    ".agents/tester/RESULTS/2026-11-14-agentic-group-hidden-member-repro-red.md "
+    "— 'T1 fixture = live-store topology: agentic-Main (default, w10, healthy), "
+    "9router-sonnet (backup w2, 503), opendesign-flash (backup w2, 402 both "
+    "creds), agentic-go (backup w1, cred kha=429 + cred mindspath=healthy), "
+    "coding-free2 (backup w1, DISABLED — negative control, never attempted)'"
+)
+
+_SONIC_PREFLIGHT_PROVENANCE_20261205 = (
+    "Measured against the live proxy on 2026-12-05 with the ensemble's own "
+    "credential (max_tokens=128): agentic-Main -> 200 served_model=glm-5.4; "
+    "agentic-go -> 200 served_model=deepseek-v4.1-flash; coding-free -> 200 "
+    "served_model=glm-5.3-flash (the 2026-12-03 training gate did NOT "
+    "reproduce that day); quick-main -> 200; 9router-sonnet / opendesign-flash "
+    "-> 502 insufficient_balance (wallet-dead)"
+)
+
+#: The upstream/wallet annotation tier vocabulary (see
+#: ``SonicPreflightMember``).  ⛔ The annotation is INFORMATION for the
+#: operator — the gate's verdict comes ONLY from the LIVE per-member probe.
+_SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED = (
+    "MEASURED 2026-12-05 (API-read fingerprint of the DIRECT member "
+    "request's response `model` field + error provenance) — NOT a store read"
+)
+_SONIC_PREFLIGHT_UPSTREAM_TIER_INFERRED = (
+    "HIGH-CONFIDENCE INFERENCE 2026-12-05 (API-read fingerprint of the "
+    "member's RESOLVED UPSTREAM + error provenance; the definitive read "
+    "needs the proxy's credential metadata (OAuth-gated) or a pod-direct "
+    "store dump) — NOT a store read"
+)
+_SONIC_PREFLIGHT_WALLET_ZAI = (
+    "ZAI Coding Plan wallet — the SAME wallet family as the 2026-12-04 "
+    "terminal fault (instance 775569b9, coder on coding)"
+)
+_SONIC_PREFLIGHT_WALLET_OWN = (
+    "its OWN wallet (NOT the ZAI Coding Plan) — measured 502 "
+    "insufficient_balance"
+)
+
+SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
+    # ── agentic ────────────────────────────────────────────────────────
+    # alias -> group: an INFERENCE from the naming plus the observed
+    # behaviour (the proxy resolves the bare alias server-side), NOT a
+    # store read.  Labelled as such in the group note.
+    "agentic": {
+        "group": "agentic-group",
+        "default_member": "agentic-Main",
+        "enumeration_complete": False,
+        "note": (
+            "alias->group mapping is an INFERENCE from the naming plus the "
+            "observed behaviour (the proxy resolves the bare alias "
+            "server-side); it is NOT a store read. Member roles come from "
+            "the documented 2026-11-14 topology. `agentic-mini` and "
+            "`agentic-turbo` were ADDED on 2026-12-05 after the drift "
+            "detector named them UNMAPPED: the commissioning authority's "
+            "API-read fingerprint measurement places both in THIS group, "
+            "and both resolve to glm-5.3-flash on the SAME ZAI Coding Plan "
+            "wallet as the 2026-12-04 terminal fault — i.e. two "
+            "poison-capable members that were invisible to the guard. "
+            "Their membership is an INFERENCE (not a store read), so this "
+            "group's enumeration is marked INCOMPLETE."
+        ),
+        "members": [
+            {
+                "id": "agentic-Main",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+                "resolved_upstream": "glm-5.4",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+            },
+            {
+                "id": "agentic-go",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+                "resolved_upstream": "deepseek-v4.1-flash",
+                "wallet": "opencode-go gateway — a DIFFERENT provider",
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+            },
+            {
+                "id": "agentic-mini",
+                "provenance": (
+                    "GROUP MEMBERSHIP: HIGH-CONFIDENCE INFERENCE (measured "
+                    "2026-12-05 by an API-read of the member's RESOLVED "
+                    "UPSTREAM — response-body fingerprint + error "
+                    "provenance); the definitive read needs the proxy's "
+                    "credential metadata (OAuth-gated) or a pod-direct store "
+                    "dump. Added to the map because the drift detector "
+                    "named it UNMAPPED and it is poison-capable."
+                ),
+                "verified": "2026-12-05",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_INFERRED,
+                "upstream_verified": "2026-12-05",
+                "note": (
+                    "backup member (weight unknown — the documented topology "
+                    "predates it); a merely DEGRADED state here WARNS, a "
+                    "PERMISSION-DEFECTIVE state REFUSES"
+                ),
+            },
+            {
+                "id": "agentic-turbo",
+                "provenance": (
+                    "GROUP MEMBERSHIP: HIGH-CONFIDENCE INFERENCE (measured "
+                    "2026-12-05 by an API-read of the member's RESOLVED "
+                    "UPSTREAM — response-body fingerprint + error "
+                    "provenance); the definitive read needs the proxy's "
+                    "credential metadata (OAuth-gated) or a pod-direct store "
+                    "dump. Added to the map because the drift detector "
+                    "named it UNMAPPED and it is poison-capable."
+                ),
+                "verified": "2026-12-05",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_INFERRED,
+                "upstream_verified": "2026-12-05",
+                "note": (
+                    "backup member (weight unknown — the documented topology "
+                    "predates it); a merely DEGRADED state here WARNS, a "
+                    "PERMISSION-DEFECTIVE state REFUSES"
+                ),
+            },
+            {
+                "id": "9router-sonnet",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+                "resolved_upstream": "",
+                "wallet": _SONIC_PREFLIGHT_WALLET_OWN,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+                "note": "never served a successful completion on 2026-12-05",
+            },
+            {
+                "id": "opendesign-flash",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+                "resolved_upstream": "",
+                "wallet": _SONIC_PREFLIGHT_WALLET_OWN,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+                "note": "never served a successful completion on 2026-12-05",
+            },
+            {
+                "id": "coding-free2",
+                "disabled": True,
+                "in_catalog": False,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+                "resolved_upstream": "",
+                "wallet": "",
+                "upstream_tier": "",
+                "upstream_verified": "",
+                "note": (
+                    "DISABLED — negative control, never attempted (not in the "
+                    "public catalog either). Not routable, therefore not "
+                    "probed; re-enable it in the proxy AND re-check this map."
+                ),
+            },
+        ],
+    },
+    # ── coding ─────────────────────────────────────────────────────────
+    "coding": {
+        "group": "coding-group",
+        "default_member": "coding2",
+        "enumeration_complete": True,
+        "note": (
+            "The bare alias `coding` is the ALIAS for this group (the proxy "
+            "resolves it server-side); it is NOT a member id and is NOT "
+            "probed as one — every member below is probed individually, "
+            "which is what the worst-member rule needs. `coding-free` is "
+            "the BACKUP-ONLY poisoned row that carried the 2026-12-03 "
+            "training gate."
+        ),
+        "members": [
+            {
+                "id": "coding2",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+                "note": "catalog id; default of the coding family",
+            },
+            {
+                "id": "coding3",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "resolved_upstream": "hy4-flash",
+                "wallet": "UUID member id — a DIFFERENT provider",
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+                "note": "catalog id",
+            },
+            {
+                "id": "coding4",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "resolved_upstream": "MiniMax-M3.1-Flash",
+                "wallet": "MiniMax",
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+                "note": "catalog id",
+            },
+            {
+                "id": "coding-free",
+                "provenance": (
+                    "The POISONED ROW: opencode-backed over a deprecated "
+                    "upstream; it carried the 2026-12-03 training gate "
+                    "(76 hits; instance 1c797306 agent=sonic-tester "
+                    "model=coding). BACKUP-ONLY member of the coding group — "
+                    "the group can route to it intermittently."
+                ),
+                "verified": "2026-12-03",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+                "note": "backup-only member; permission-defective on 2026-12-03",
+            },
+        ],
+    },
+    # ── quick ──────────────────────────────────────────────────────────
+    "quick": {
+        "group": "quick-group",
+        "default_member": "quick-main",
+        "enumeration_complete": False,
+        "note": (
+            "ENUMERATION INCOMPLETE — the member that carried the 2026-12-03 "
+            "training gate is NOT readable from any public surface, so the "
+            "group's full membership is UNKNOWN. The check still probes every "
+            "member it knows, and it refuses on a permission-defective member "
+            "— but it cannot claim completeness for this group."
+        ),
+        "members": [
+            {
+                "id": "quick-main",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "resolved_upstream": "glm-5.3-flash",
+                "wallet": _SONIC_PREFLIGHT_WALLET_ZAI,
+                "upstream_tier": _SONIC_PREFLIGHT_UPSTREAM_TIER_MEASURED,
+                "upstream_verified": "2026-12-05",
+                "note": "catalog id; default of the quick group",
+            },
+        ],
+    },
+    # ── vision ─────────────────────────────────────────────────────────
+    "vision": {
+        "group": "vision-group",
+        "default_member": "",
+        "enumeration_complete": True,
+        "note": (
+            "The default head of the vision group is NOT separately citable, "
+            "so NO member is marked default — a degraded member therefore "
+            "WARNS instead of refusing (the permission-defective rule still "
+            "refuses, on any member)."
+        ),
+        "members": [
+            {
+                "id": "vision2",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "note": "catalog id",
+            },
+            {
+                "id": "vision-minimax",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "note": "catalog id",
+            },
+        ],
+    },
+}
+
+
+class SonicPreflightMember(BaseModel):
+    """One member row of the operator-maintained group-member map.
+
+    ``default`` marks the group's default member (a default member that
+    is not healthy REFUSES the spawn — the group cannot serve).  A member
+    marked ``disabled`` is not routable and is therefore NOT probed.
+    ``in_catalog`` marks whether the member is expected to appear in the
+    proxy's PUBLIC catalog (alias heads are not catalog ids).
+
+    ⓘ THE UPSTREAM/WALLET ANNOTATION IS INFORMATION, NEVER A VERDICT
+    INPUT.  ``resolved_upstream`` / ``wallet`` record what the member
+    resolved to when it was last MEASURED (labelled with its tier and
+    date in ``upstream_tier`` / ``upstream_verified``).  The gate's
+    verdict comes ONLY from the LIVE per-member probe — the response
+    ``model`` field of a DIRECT member request.  A member's recorded
+    upstream must NEVER substitute for probing it: the recorded value can
+    be stale, and the recorded tier can be an inference.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    default: bool = False
+    disabled: bool = False
+    in_catalog: bool = True
+    provenance: str = ""
+    verified: str = ""
+    note: str = ""
+    #: The measured resolved upstream (the response ``model`` field of a
+    #: DIRECT member request). Empty when the member never served.
+    resolved_upstream: str = ""
+    #: The wallet family / provider the member rides on.
+    wallet: str = ""
+    #: The evidence tier of the upstream/wallet annotation.
+    upstream_tier: str = ""
+    #: The date of the upstream/wallet annotation.
+    upstream_verified: str = ""
+
+
+class SonicPreflightGroup(BaseModel):
+    """One group row of the operator-maintained member map."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    group: str = ""
+    default_member: str | None = None
+    enumeration_complete: bool = True
+    members: list[SonicPreflightMember] = Field(default_factory=list)
+    note: str = ""
+
+
+class SonicPreflightConfig(BaseSettings):
+    """Knobs for the sonic pre-flight provider-permission gate.
+
+    Env prefix ``ENSEMBLE_SONIC_PREFLIGHT_`` (auto-covered by the
+    ``ENSEMBLE_`` prefix match in ``tests/conftest.py``).  The ENV tier
+    wins over the ``config.yaml`` tier — the precedence rule has exactly
+    ONE home (the ``settings_customise_sources`` override below), so a
+    hand-edited YAML literal can never shadow the env knob.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="ENSEMBLE_SONIC_PREFLIGHT_")
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: Any,
+        init_settings: Any,
+        env_settings: Any,
+        dotenv_settings: Any,
+        file_secret_settings: Any,
+    ) -> tuple[Any, ...]:
+        """ENV tier first, init (yaml) tier last.
+
+        The repo's ``memoir`` section already documents the hazard this
+        avoids: when a section is wired to ``config.yaml``, the yaml
+        literal would otherwise SHADOW the env knob.  Resolving the
+        precedence INSIDE the model keeps exactly one home for the rule.
+        """
+        return (env_settings, dotenv_settings, file_secret_settings, init_settings)
+
+    enabled: bool = Field(
+        default=True,
+        description=(
+            "Kill-switch for the sonic pre-flight provider-permission gate. "
+            "false => the gate is skipped entirely (NO probe). Default ON. "
+            "Env: ENSEMBLE_SONIC_PREFLIGHT_ENABLED."
+        ),
+    )
+    agents: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "sonic-leader",
+            "sonic-developer",
+            "sonic-coder",
+            "sonic-reviewer",
+            "sonic-tester",
+        ],
+        description=(
+            "The agent set the gate applies to. Every agent OUTSIDE this "
+            "set early-exits before ANY probe (the hot path stays free). "
+            "Env: ENSEMBLE_SONIC_PREFLIGHT_AGENTS (comma separated)."
+        ),
+    )
+    member_map: Dict[str, SonicPreflightGroup] = Field(
+        default_factory=lambda: {
+            alias: SonicPreflightGroup(**group)
+            for alias, group in SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP.items()
+        },
+        description=(
+            "alias -> group -> members map (the operator-maintained "
+            "enumeration). Env: ENSEMBLE_SONIC_PREFLIGHT_MEMBER_MAP (JSON)."
+        ),
+    )
+    vision_capable_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["vision"],
+        description=(
+            "Models that require the agent's `image` tool category. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_VISION_CAPABLE_MODELS (comma separated)."
+        ),
+    )
+    probe_timeout_s: float = Field(
+        default=10.0,
+        gt=0,
+        description=(
+            "Per-member probe timeout in seconds. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_PROBE_TIMEOUT_S."
+        ),
+    )
+    probe_max_tokens: int = Field(
+        default=128,
+        ge=128,
+        description=(
+            "Probe max_tokens. The floor is 128 and it is STRUCTURAL: at "
+            "max_tokens=8 a REASONING model returns HTTP 200 with EMPTY "
+            "content, which is a FALSE failure that would refuse HEALTHY "
+            "members. The repo's own probe (probe-primary.sh) uses 128. "
+            "Env: ENSEMBLE_SONIC_PREFLIGHT_PROBE_MAX_TOKENS."
+        ),
+    )
+    deadline_s: float = Field(
+        default=30.0,
+        gt=0,
+        description=(
+            "Overall pre-flight deadline in seconds — the check fails CLOSED "
+            "with `preflight-deadline` rather than hanging a spawn. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_DEADLINE_S."
+        ),
+    )
+    failure_cache_ttl_s: float = Field(
+        default=60.0,
+        ge=0,
+        description=(
+            "TTL of the fail-fast NEGATIVE cache (a recent FAIL may skip a "
+            "probe; a cached PASS is NEVER a verdict). Keyed by a provider "
+            "fingerprint (base_url + member id + a short hash of the api_key) "
+            "so a provider change invalidates it. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_FAILURE_CACHE_TTL_S."
+        ),
+    )
+    catalog_cache_ttl_s: float = Field(
+        default=300.0,
+        ge=0,
+        description=(
+            "TTL of the PUBLIC-catalog cache used ONLY for drift detection "
+            "(STALE mapped member / UNMAPPED catalog id). The catalog is "
+            "enumeration metadata, never a permission verdict — caching it "
+            "does not weaken the cold-path rule. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_CATALOG_CACHE_TTL_S."
+        ),
+    )
+
+    @field_validator("agents", "vision_capable_models", mode="before")
+    @classmethod
+    def _split_csv(cls, value: Any) -> Any:
+        """Accept a comma-separated env value (NoDecode keeps it a string)."""
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+
 class Config(BaseSettings):
     """Main configuration class aggregating all sections."""
 
@@ -7570,6 +8474,17 @@ class Config(BaseSettings):
     # NotifyUserConfig, env prefix ENSEMBLE_NOTIFY_USER_). Peers with
     # `scheduling:` — the yaml block mirrors the field names exactly.
     notify_user: NotifyUserConfig = Field(default_factory=NotifyUserConfig)
+    # sonic-preflight (2026-12-05): the provider-permission gate that
+    # refuses a sonic spawn BEFORE any row is written (class
+    # SonicPreflightConfig, env prefix ENSEMBLE_SONIC_PREFLIGHT_). Peers
+    # with `notify_user:` — the yaml block mirrors the field names and
+    # load_config passes it through ONLY when present (the job_system /
+    # scheduling pattern), so the ENV tier stays canonical for absent
+    # keys. The ENV tier WINS over the yaml tier (resolved inside the
+    # model — one home for the precedence rule).
+    sonic_preflight: SonicPreflightConfig = Field(
+        default_factory=SonicPreflightConfig
+    )
     # engine-arc Phase 1 (Substrate, T1.6): the central polling/event
     # engine knob section (class EngineConfig, env prefix
     # ENSEMBLE_ENGINE_). Peers with `notify_user:` — the yaml block
@@ -9312,6 +10227,14 @@ def load_config(config_path: str | None = None) -> Config:
         config_dict["persistence"] = processed_config["persistence"]
     if "agents" in processed_config:
         config_dict["agents"] = processed_config["agents"]
+    # sonic-preflight (2026-12-05): the provider-permission gate section.
+    # Passed through ONLY when present (the job_system / scheduling /
+    # engine pattern) so the ENV tier stays canonical for absent keys.
+    # The ENV tier wins over this yaml tier — resolved INSIDE the model
+    # (SonicPreflightConfig.settings_customise_sources), so a hand-edited
+    # yaml literal can never shadow the env knob.
+    if "sonic_preflight" in processed_config:
+        config_dict["sonic_preflight"] = processed_config["sonic_preflight"]
 
     # Handle queue config with env var priority for discard_on_startup
     queue_config: Dict[str, Any] = {}

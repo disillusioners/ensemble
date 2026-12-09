@@ -26,6 +26,15 @@ Env fence: the child pytest runs with ``POSTGRES_*`` scrubbed PER-VARIABLE
 (``env -u POSTGRES_*`` is a silent no-op — see the project critical notes)
 and ``ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`` pinned explicitly.
 
+Re-cut 2026-12-08 (chunk 4b): the lane split the package into a PORTABLE CORE
+plus a PLATFORM SEAM, so three plant sites MOVED (``tree_reader.py`` ->
+``platform/linux_proc.py``, with the breach predicate itself relocated into
+``verdict.exceeds()``; ``ladder.py`` -> ``platform/ladder.py``) and one plant
+string no longer existed (the counter tuple gained three APPENDED tool-level
+counters, so the ``"tree_incomplete",)``  terminator is gone).  Every re-cut
+leg is re-proved DISCRIMINATING below - a pin that cannot fail is worse than
+no pin, so the re-cut is a RE-PROOF, never a path swap on faith.
+
 House process note (cycle 3): mutation runs never share a worktree with a
 read-only review - fix-pass mutations stay IN-PROCESS with finally-restore.
 
@@ -73,11 +82,11 @@ class Leg:
 LEGS: list[Leg] = [
     Leg(
         id="M1-invert-breach",
-        path="daemon/services/ram_guard/tree_reader.py",
+        path="daemon/services/ram_guard/verdict.py",
         old="    return total_bytes >= ceiling_bytes",
         new="    return total_bytes > ceiling_bytes",
         node="tests/unit/services/test_ram_guard_tree_reader.py::test_s9_breach_boundary_is_inclusive",
-        note="inclusive breach → strict (S9)",
+        note="inclusive breach → strict (S9); re-cut 2026-12-08 — the predicate MOVED to the portable core (verdict.exceeds(); linux_proc re-exports it), the pin still resolves it there",
     ),
     Leg(
         id="M2-break-pss-confirm",
@@ -121,7 +130,7 @@ LEGS: list[Leg] = [
     ),
     Leg(
         id="M7-unreadable-as-absent",
-        path="daemon/services/ram_guard/ladder.py",
+        path="daemon/services/ram_guard/platform/ladder.py",
         old="    if stat.unreadable:\n        return REASON_LEADER_UNREADABLE",
         new="    if stat.unreadable:\n        return None",
         node="tests/unit/services/test_ram_guard_ladder.py::test_p5_leader_unreadable_refused",
@@ -162,8 +171,8 @@ LEGS: list[Leg] = [
     Leg(
         id="M12-add-p8-counter",
         path="daemon/services/ram_guard/guard.py",
-        old='    "tree_incomplete",\n)',
-        new='    "tree_incomplete",\n    "ram_kill_refusals_p8",\n)',
+        old='    "ram_containment_event_failures",\n)',
+        new='    "ram_containment_event_failures",\n    "ram_kill_refusals_p8",\n)',
         node="tests/unit/services/test_ram_guard_guard.py::test_counter_set_is_the_exact_ordered_set",
         note="a forbidden p8 counter is added (O12)",
     ),
@@ -207,8 +216,8 @@ LEGS: list[Leg] = [
     Leg(
         id="M16-emit-after-release",
         path="daemon/services/ram_guard/guard.py",
-        old="        if publish:\n            self._emit(record)\n\n        with self._lock:\n            record.claim_token = None\n            if group_empty:\n                # The terminal resolution with an empty group — the\n                # lane releases (B21 trigger (ii)/(iii)).\n                if tracking_id in self._registry:\n                    self._registry.pop(tracking_id, None)\n                    record.mark_released()\n                    self._remember_released(record)",
-        new="        with self._lock:\n            record.claim_token = None\n            if group_empty:\n                # The terminal resolution with an empty group — the\n                # lane releases (B21 trigger (ii)/(iii)).\n                if tracking_id in self._registry:\n                    self._registry.pop(tracking_id, None)\n                    record.mark_released()\n                    self._remember_released(record)\n\n        if publish:\n            self._emit(record)",
+        old="        if publish:\n            self._emit(record)\n\n        with self._lock:\n            record.claim_token = None\n            if group_empty:\n                # The terminal resolution with an empty group — the\n                # lane releases (B21 trigger (ii)/(iii)).\n                if tracking_id in self._registry:\n                    self._registry.pop(tracking_id, None)\n                    record.mark_released()\n                    self._remember_released(record)\n                    # C2: the pop returns the grant.\n                    self._release_reservation_once(record)",
+        new="        with self._lock:\n            record.claim_token = None\n            if group_empty:\n                # The terminal resolution with an empty group — the\n                # lane releases (B21 trigger (ii)/(iii)).\n                if tracking_id in self._registry:\n                    self._registry.pop(tracking_id, None)\n                    record.mark_released()\n                    self._remember_released(record)\n                    # C2: the pop returns the grant.\n                    self._release_reservation_once(record)\n\n        if publish:\n            self._emit(record)",
         node=(
             "tests/unit/services/test_ram_guard_guard.py::"
             "test_the_event_payload_carries_killed_on_a_release_path_kill"
@@ -217,7 +226,7 @@ LEGS: list[Leg] = [
     ),
     Leg(
         id="M17-p6-first-match",
-        path="daemon/services/ram_guard/ladder.py",
+        path="daemon/services/ram_guard/platform/ladder.py",
         old="    if matched_any and all_matching:\n        return None, False\n    return None, True",
         new="    return (None, False) if matched_any else (None, True)",
         node=(
@@ -267,6 +276,11 @@ LEGS: list[Leg] = [
 
 #: §4 rows that are NOT parameterised here — each has an EXISTING pin and a
 #: sibling executable row of the same shape; enumerated so the table is whole.
+#: Re-verified 2026-12-08 (chunk 4b): every node id below was COLLECTED.  Two
+#: were stale — the O1 and P5 pins had gained an enclosing class, so the bare
+#: ``file::test_name`` form collected ZERO tests (a row pointing at nothing is
+#: the documentation twin of a pin that cannot fail).  Both now carry the class
+#: qualifier and a rootdir-relative path.
 DEFERRED_ROWS: list[tuple[str, str]] = [
     ("Remove the kill delivery", "the ladder census (test_ram_guard_ladder.py::test_p5_leader_alive_matching_starttime_kills)"),
     ("Return the spawn-time floor as the peak", "B3 honest-peak (test_bash_ram_guard.py::TestEnvelope)"),
@@ -274,8 +288,8 @@ DEFERRED_ROWS: list[tuple[str, str]] = [
     ("Make the leaderless case drop the watch", "B13 / S8(f) (test_bash_ram_guard.py::TestRealBallooningTree::test_the_leaderless_tree_is_still_watched_and_killed)"),
     # ("Remove the P5a pgid-recycle check") — RETIRED with P5a (2026-11-12, §18.3):
     # the predicate and its pin no longer exist; the recycle outcome is P5's.
-    ("Add a 4th proc task", "P5 (test_proc_ram_guard.py::test_the_lane_creates_no_fourth_task)"),
-    ("Fire the event per tick", "O1 (test_ram_guard_events.py::test_o1_a_live_loop_emits_exactly_one_event)"),
+    ("Add a 4th proc task", "P5 (tests/tools/test_proc_ram_guard.py::TestLaneShape::test_the_lane_creates_no_fourth_task)"),
+    ("Fire the event per tick", "O1 (tests/unit/services/test_ram_guard_events.py::TestGuardIntegration::test_o1_a_live_loop_emits_exactly_one_event)"),
     ("Leak the registry entry", "B6/P6 (test_bash_ram_guard.py::TestReleaseOrder + test_proc_ram_guard.py::TestReleasePaths)"),
     ("Kill on no-evidence", "S6/N3 (test_ram_guard_guard.py::test_enumeration_failure_drops_the_sample)"),
     ("Drop the OVERCOUNTED re-arm", "S13 (test_ram_guard_guard.py::test_the_overcounted_rearm_rearms_and_a_later_breach_kills)"),

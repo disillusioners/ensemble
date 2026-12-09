@@ -32,11 +32,12 @@ import time
 import pytest
 
 from daemon.services.ram_guard import guard as guard_mod
-from daemon.services.ram_guard import ladder as ladder_mod
+from daemon.services.ram_guard.platform import ladder as ladder_mod
 from daemon.services.ram_guard.guard import RamGuard
 from daemon.services.ram_guard.verdict import (
     STATE_BREACHED,
     STATE_KILLED,
+    STATE_RELEASED,
     STATE_WATCHING,
 )
 from tests.unit.services.ram_guard_fixtures import (
@@ -52,20 +53,17 @@ CEILING_BYTES = 512 * 1024
 
 
 @pytest.fixture
-def kill_census(monkeypatch):
-    calls: list[tuple[int, int]] = []
+def kill_census(monkeypatch, tmp_path):
+    """The house census — records AND DELIVERS (the 2026-12-08 re-cut).
 
-    def _spy_kill(pid, sig):  # noqa: ANN001
-        if sig != 0:
-            raise AssertionError(f"NON-PROBE os.kill: ({pid}, {sig})")
+    The ladder's HARDENED leg signals the accounted UNION PER PID, so a
+    double that raises on any non-zero per-pid signal makes the new
+    contract untestable.  The double delivers the kill to the fake tree
+    (the post-grace union is then PROVABLY empty ⇒ ``KILLED``).
+    """
+    from tests.unit.services.ram_guard_fixtures import install_kill_census
 
-    def _rec_killpg(pgid, sig):  # noqa: ANN001
-        calls.append((pgid, sig))
-
-    monkeypatch.setattr(ladder_mod.os, "kill", _spy_kill)
-    monkeypatch.setattr(ladder_mod.os, "killpg", _rec_killpg)
-    monkeypatch.setattr(ladder_mod.time, "sleep", lambda s: None)
-    return calls
+    return install_kill_census(monkeypatch, tmp_path)
 
 
 def _build_tree(root):
@@ -142,12 +140,20 @@ def test_t17b_a_guard_claim_means_the_timeout_arm_defers(tmp_path, kill_census):
 
     # The guard's own kill delivers exactly one signal set.
     guard._lane_once()
-    assert record.state == STATE_KILLED
-    # Exactly ONE killpg set (TERM + KILL at most) — never two arms.
-    kill_sigs = [sig for (_pgid, sig) in kill_census if sig != 0]
-    assert 15 in kill_sigs  # TERM delivered once
-    # No duplicate TERM from the timeout arm (there is only one TERM).
-    assert kill_sigs.count(15) == 1
+    # THE HARDENED VERDICT (the 2026-12-08 re-cut): the census DELIVERS
+    # the kill to the fake tree, so the post-grace union is PROVABLY
+    # empty and the verdict is KILLED — never KILL_FAILED (which is what
+    # a surviving member would publish).
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
+    # The GROUP leg delivered exactly one TERM ...
+    group_terms = [sig for (_pgid, sig) in kill_census.per_group if sig == 15]
+    assert group_terms.count(15) == 1
+    # ... and the UNION (per-pid) leg delivered exactly one TERM for the
+    # member the group signal alone cannot be relied upon to reach (the
+    # hardened leg — the Dec-7 shape).  ONE delivery set, never two arms.
+    pid_terms = [sig for (_pid, sig) in kill_census.per_pid if sig == 15]
+    assert pid_terms.count(15) == 1
 
 
 def test_t17b_an_unclaimed_record_leaves_the_timeout_arm_free(tmp_path, kill_census):
@@ -250,7 +256,7 @@ def test_t20_a_stalled_confirm_does_not_block_the_tick(tmp_path, kill_census, mo
     confirm ultimately fails open (kill) — but never blocks measurement.
     """
     guard, _root = _make_guard(tmp_path)
-    _register(guard)
+    record = _register(guard)
     guard._tick_once()
     assert len(guard._pending) == 1
 
@@ -261,7 +267,7 @@ def test_t20_a_stalled_confirm_does_not_block_the_tick(tmp_path, kill_census, mo
         started.set()
         release.wait(5.0)
         # Return a reading whose total is above the ceiling (a real breach).
-        from daemon.services.ram_guard.tree_reader import TreeReading
+        from daemon.services.ram_guard.platform.linux_proc import TreeReading
 
         members = tuple(members)
         return TreeReading(
@@ -276,7 +282,11 @@ def test_t20_a_stalled_confirm_does_not_block_the_tick(tmp_path, kill_census, mo
             source="smaps_rollup:Pss",
         )
 
-    monkeypatch.setattr(guard_mod, "read_tree_pss", _slow_pss)
+    # THE RE-CUT (2026-12-08): the production confirm reader is
+    # ``read_tree_pss_swap`` (the accounting metric is RSS + swap; the
+    # plain PSS reader is no longer on the confirm path).  The pin must
+    # stall the reader the guard ACTUALLY calls.
+    monkeypatch.setattr(guard_mod, "read_tree_pss_swap", _slow_pss)
     lane = threading.Thread(target=guard._lane_loop, daemon=True)
     guard._lane_thread = lane
     lane.start()
@@ -297,6 +307,11 @@ def test_t20_a_stalled_confirm_does_not_block_the_tick(tmp_path, kill_census, mo
         release.set()
         guard._stop.set()
         lane.join(timeout=2.0)
+    # The stalled confirm ultimately FAILS OPEN and the kill proceeds (a
+    # slow confirm never saves the tree): the delivered kill ⇒ the union
+    # is provably empty ⇒ the verdict is KILLED, never KILL_FAILED.
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
 
 
 def test_t20_the_deadline_fires_fail_open_after_the_stall(tmp_path, kill_census, monkeypatch):

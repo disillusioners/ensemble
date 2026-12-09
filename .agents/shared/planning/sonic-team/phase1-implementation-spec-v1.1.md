@@ -15,6 +15,27 @@ inspection) as a CORE, EXPECTED part of module work; the ONLY exclusion is the R
 
 ---
 
+## AMENDMENT 2026-12-05 — sonic contract revision v1.3 (C1–C5)
+
+**Status:** AUTHORITATIVE for the v1.3 wording; the body below stands as the v1.1+v1.2
+record (amend-forward — the 2026-11-14 block and everything under it stand unrewritten).
+Operative authority: the LANDED prompts (`agents/sonic-leader/`, `agents/sonic-developer/`,
+`agents/sonic-reviewer/`), the amendment record `V1-3-AMENDMENT.md` (same dir),
+`decisions.md` §"Sonic contract revision v1.3 (2026-12-05 — C1–C5)" (R21–R25), and the
+slot-5 pack pins (`test/packs/sonic_agent_defs_checks.py`).
+
+**Ruling:** the user, 2026-12-05 — sonic contract revision v1.3, five edits (C1–C5).
+**Worktree:** `/home/nea/ensemble-src-wt-sonic-contract-v13` · **Branch:** `sonic/contract-v13`
+**Base:** `a3c10b9ce` (= `origin/latest` at commission open)
+
+- **C1 — EXPLORE-RETRY GATE:** a retry after a knowledge-call timeout counts as ONE logical call against the commission's mandated knowledge-call budget — the timeout is a transport failure of the ONE call, not its consumption. Landed in sonic-leader workflow §1(e) and sonic-developer rule.md + workflow.md §1.
+- **C2 — REVIEW VERDICT SET (v1.3):** the reviewer verdict vocabulary becomes a CLOSED four-token set with MALFORMED handling, a mandatory SCOPE BLOCK, `REVIEW: APPROVE` / `REVIEW: DEFECT ABSENT` declared non-contract, and leader-side FAIL / WITHDRAWN / MALFORMED handling (REVIEW LEG OUTCOMES); §11.1 below carries the set-membership row. Landed in sonic-reviewer rule.md + workflow.md and sonic-leader rule.md rule 6 + workflow §3.
+- **C3 — MAINTENANCER INVOCATION CONTRACT:** the maintenancer escape hatch gains an invocation contract — WHEN / WHAT / NOT — and it is NOT a verdict authority, NOT a substitute for the sonic-reviewer verdict, and never converts a FAIL into a PASS. Landed in sonic-leader rule.md rule 7 + workflow §5.
+- **C4 — KNOWLEDGE-WRITE CONTRACT:** the developer's three never-`experience()` prohibitions are REMOVED and REVERSED — the developer MAY write ONE bounded `experience()` at the moment of learning (read-only commissions NOT exempt), and the leader's write is re-specified as its OWN learning with NO DUPLICATE WRITE (the landed LEADER-KNOWLEDGE-WRITE CONTRACT). Landed in sonic-developer rule.md + workflow.md + tools_note.md and sonic-leader rule.md rule 9 + workflow §6.
+- **C5 — RE-VERIFY GATE:** max-1 is a RE-DISPATCH cap, not a re-verify cap — a commission that used its re-dispatch cannot close PASS without a FRESH reviewer AND a FRESH tester on the new tip; the tester leg must prove SENSITIVITY and run a POSITIVE CONTROL; the close-out carries the RE-VERIFY RECEIPT (§7 `re-dispatch:` / `re-verify:` lines); the developer's refresh never substitutes for the leader's re-verify leg (the landed RE-VERIFY HANDOFF). Landed in sonic-leader rule.md rule 12 + workflow §3/§7 and sonic-developer workflow §8.
+
+---
+
 ## AMENDMENT 2026-11-14 — sonic routing (the user's four rulings; v0.30.5)
 
 *This block SUPERSEDES the blast-radius predicate content below (former §3.5 and the
@@ -310,6 +331,8 @@ They do NOT consume per-module reports (those are the developer's aggregation in
   `blast-radius: <path> matches <glob>`). Verdict format unchanged
   (`REVIEW: PASS` / `REVIEW: NEEDS-REVISION`). Bash stays read-only (prompt-enforced
   residual; write tools mechanically denied).
+
+> **SUPERSEDED by AMENDMENT 2026-12-05 / §11.1 — the verdict vocabulary is CLOSED at four tokens:** `REVIEW: PASS`, `REVIEW: NEEDS-REVISION`, `REVIEW: FAIL` (terminal, no re-dispatch), `REVIEW: WITHDRAWN` (void the leg, one re-run with fresh instances); any other first line is a MALFORMED verdict. The sentence above stands as the v1.1 record.
 - **sonic-tester:** derive blast radius from `## Files touched across modules` + the
   merged diff; run blast-radius-scoped packs on the MERGED tree (scoped-test doctrine
   unchanged, timeout-wrapped, QUARANTINE-aware). Verdict `TEST: PASS` / `TEST: FAIL`;
@@ -430,6 +453,16 @@ fix (5e22bc61e); anomaly duty blocks on all FIVE sonic agents (`nest-report` in 
 tools.allow, LAST; `pok` immediately before); blast predicate 14 globs byte-identical;
 `HANDOFF_PATH` literal; escalation line; Ari note + seal pins; kb-writer cheap-lane
 verdict (report-only — shared `kb-writer` untouched).
+
+### 11.1 v1.3 supersession rows (C1–C5)
+
+| Superseded wording (where it lived) | v1.3 replacement |
+|---|---|
+| timed-out knowledge call handling absent from the prompts — a retry risked being counted against the budget as a second call (POK `sonic-explore-01-timeout-consumes-one-call` carried the ruling; no prompt text) | **C1:** a retry after a timeout counts as ONE logical call against the commission's mandated knowledge-call budget — the timeout is a transport failure of the ONE call, not its consumption (the explore-retry gate; leader workflow §1(e); developer rule.md + workflow.md §1) |
+| reviewer verdict contract closed at TWO tokens {`REVIEW: PASS`, `REVIEW: NEEDS-REVISION`} with `REVIEW: FAIL` unreachable (reviewer rule.md:24 + workflow §Verdict format at base `a3c10b9ce`; measured: `REVIEW: PASS` ×2, `REVIEW: NEEDS-REVISION` ×5 under agents/, no other token) | REVIEW VERDICT SET (v1.3): `REVIEW: PASS`, `REVIEW: NEEDS-REVISION`, `REVIEW: FAIL`, `REVIEW: WITHDRAWN` — the set is CLOSED; adding or removing a token requires a new supersession row in this section. |
+| maintenancer on the leader roster WITHOUT an invocation contract (leader rule 7 + workflow §5 escape-hatch framing only; roster pinned by the pack's `a2_leader_drop_maintenancer` leg) | **C3:** WHEN — a wedged lane, an exhausted NEEDS-REVISION/FAIL cycle, or a phantom or unverifiable verification surface; WHAT — repair-grade access beyond the sonic loop; NOT — a verdict authority, a substitute for the sonic-reviewer verdict, or a FAIL-into-PASS converter (the maintenancer invocation contract; leader rule.md rule 7 + workflow §5) |
+| developer zero-write: three never-`experience()` sentences pinned by A12 across rule.md + workflow.md + tools_note.md (pack `a12_developer_never_experience` + its counter-mutation legs at base `a3c10b9ce`) | **C4:** the developer MAY write ONE bounded `experience()` at the moment of learning (read-only commissions NOT exempt); the leader's write is re-specified as its OWN learning with NO DUPLICATE WRITE (the knowledge-write contract + the landed leader knowledge-write contract; developer rule.md + workflow.md + tools_note.md; leader rule.md rule 9 + workflow §6) |
+| re-verify as a soft, unpinned phrase (leader rule.md:17 "then re-verify the refreshed surface once" + workflow.md:43-44 "re-verify once → REPORT"; the pack carried ZERO re-verify / re-dispatch assertions at base; the spec had no gate) | **C5:** max-1 is a RE-DISPATCH cap, not a re-verify cap — a used re-dispatch requires a FRESH reviewer AND a FRESH tester on the new tip, the tester leg proves SENSITIVITY + a POSITIVE CONTROL, and the close-out carries the re-verify receipt (the re-verify gate; leader rule.md rule 12 + workflow §3/§7; developer workflow §8 re-verify handoff) |
 
 ---
 

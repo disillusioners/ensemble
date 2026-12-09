@@ -19,6 +19,7 @@ table is absent the leg cannot be evaluated; the detector FAILS CLOSED
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 from datetime import datetime, timedelta, timezone
 
@@ -135,24 +136,27 @@ async def test_e7_row_with_checkpoint_rows_is_not_flagged():
     this fixture (created explicitly) so E7 can be evaluated."""
     tmpdir = tempfile.mkdtemp(prefix="husk-e7-ckpt-")
     engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
-    SQLModel.metadata.create_all(engine)
-    create_checkpoints_table(engine)
+    try:
+        SQLModel.metadata.create_all(engine)
+        create_checkpoints_table(engine)
 
-    created = _aged(30)
-    row = _instance("husk-with-ckpt-1", created_at=created, last_activity_at=None)
-    with Session(engine) as session:
-        session.add(row)
-        session.commit()
-    # Insert a checkpoint row for this thread — proof a turn ran.
-    insert_checkpoint_row(engine, "husk-with-ckpt-1", "cp-1")
+        created = _aged(30)
+        row = _instance("husk-with-ckpt-1", created_at=created, last_activity_at=None)
+        with Session(engine) as session:
+            session.add(row)
+            session.commit()
+        # Insert a checkpoint row for this thread — proof a turn ran.
+        insert_checkpoint_row(engine, "husk-with-ckpt-1", "cp-1")
 
-    manager = _RepoBackedManager(engine)
-    payload = await call(_read_tools(manager), "instance_health")
+        manager = _RepoBackedManager(engine)
+        payload = await call(_read_tools(manager), "instance_health")
 
-    assert "husk-with-ckpt-1" not in _flagged_ids(payload)
-    # Table present => E7 evaluates => not degraded (other probes healthy).
-    assert payload["evidence_legs"] == "ok"
-    engine.dispose()
+        assert "husk-with-ckpt-1" not in _flagged_ids(payload)
+        # Table present => E7 evaluates => not degraded (other probes healthy).
+        assert payload["evidence_legs"] == "ok"
+    finally:
+        engine.dispose()
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 @pytest.mark.asyncio
@@ -161,21 +165,24 @@ async def test_e7_graceful_degradation_table_absent():
     payload shows the leg is unavailable (evidence_legs == 'degraded')."""
     tmpdir = tempfile.mkdtemp(prefix="husk-e7-degrade-")
     engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
-    SQLModel.metadata.create_all(engine)
-    # No checkpoints table created.
+    try:
+        SQLModel.metadata.create_all(engine)
+        # No checkpoints table created.
 
-    created = _aged(30)
-    with Session(engine) as session:
-        session.add(_instance("husk-no-table-1", created_at=created, last_activity_at=None))
-        session.commit()
+        created = _aged(30)
+        with Session(engine) as session:
+            session.add(_instance("husk-no-table-1", created_at=created, last_activity_at=None))
+            session.commit()
 
-    manager = _RepoBackedManager(engine)
-    payload = await call(_read_tools(manager), "instance_health")
+        manager = _RepoBackedManager(engine)
+        payload = await call(_read_tools(manager), "instance_health")
 
-    assert "husk-no-table-1" not in _flagged_ids(payload)
-    assert payload["evidence_legs"] == "degraded"
-    assert _husk_row(payload)["evidence_legs"] == "degraded"
-    engine.dispose()
+        assert "husk-no-table-1" not in _flagged_ids(payload)
+        assert payload["evidence_legs"] == "degraded"
+        assert _husk_row(payload)["evidence_legs"] == "degraded"
+    finally:
+        engine.dispose()
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 @pytest.mark.asyncio
@@ -202,59 +209,62 @@ async def test_composed_residual_row_that_satisfies_every_leg_is_still_flagged()
     """
     tmpdir = tempfile.mkdtemp(prefix="husk-e7-residual-")
     engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
-    SQLModel.metadata.create_all(engine)
-    create_checkpoints_table(engine)
+    try:
+        SQLModel.metadata.create_all(engine)
+        create_checkpoints_table(engine)
 
-    created = _aged(30)  # > 168 h — the checkpoints TTL has elapsed.
-    with Session(engine) as session:
-        session.add(
-            _instance("composed-residual-1", created_at=created, last_activity_at=None)
-        )
-        session.commit()
-
-    # The row DID execute a turn: build the evidence a turn leaves, then
-    # remove it exactly as the production retention/boot paths do.
-    with Session(engine) as session:
-        session.add(Task(instance_id="composed-residual-1", task_type="PROCESS_MESSAGE"))
-        session.add(
-            JobItem(
-                agent_id="worker",
-                agent_dir="/tmp/agents/worker",
-                message="dispatch",
-                instance_id="composed-residual-1",
-                job_type="task",
-                admission_state="done",
+        created = _aged(30)  # > 168 h — the checkpoints TTL has elapsed.
+        with Session(engine) as session:
+            session.add(
+                _instance("composed-residual-1", created_at=created, last_activity_at=None)
             )
-        )
-        session.commit()
-    insert_checkpoint_row(engine, "composed-residual-1", "cp-residual-1")
-    # Boot-wipe of task/job rows + checkpoint retention sweep (> 168 h).
-    with engine.connect() as conn:
-        conn.execute(text("DELETE FROM task WHERE instance_id = 'composed-residual-1'"))
-        conn.execute(
-            text("DELETE FROM job_queue_items WHERE instance_id = 'composed-residual-1'")
-        )
-        conn.execute(text("DELETE FROM checkpoints WHERE thread_id = 'composed-residual-1'"))
-        conn.commit()
+            session.commit()
 
-    # The residue: zero task, zero message_queue, zero job_item, zero
-    # checkpoint rows, no descendants, no watcher — every leg satisfied.
-    with engine.connect() as conn:
-        assert conn.execute(text(
-            "SELECT count(*) FROM checkpoints WHERE thread_id = 'composed-residual-1'"
-        )).scalar() == 0
-        assert conn.execute(text(
-            "SELECT count(*) FROM task WHERE instance_id = 'composed-residual-1'"
-        )).scalar() == 0
-        assert conn.execute(text(
-            "SELECT count(*) FROM job_queue_items WHERE instance_id = 'composed-residual-1'"
-        )).scalar() == 0
+        # The row DID execute a turn: build the evidence a turn leaves, then
+        # remove it exactly as the production retention/boot paths do.
+        with Session(engine) as session:
+            session.add(Task(instance_id="composed-residual-1", task_type="PROCESS_MESSAGE"))
+            session.add(
+                JobItem(
+                    agent_id="worker",
+                    agent_dir="/tmp/agents/worker",
+                    message="dispatch",
+                    instance_id="composed-residual-1",
+                    job_type="task",
+                    admission_state="done",
+                )
+            )
+            session.commit()
+        insert_checkpoint_row(engine, "composed-residual-1", "cp-residual-1")
+        # Boot-wipe of task/job rows + checkpoint retention sweep (> 168 h).
+        with engine.connect() as conn:
+            conn.execute(text("DELETE FROM task WHERE instance_id = 'composed-residual-1'"))
+            conn.execute(
+                text("DELETE FROM job_queue_items WHERE instance_id = 'composed-residual-1'")
+            )
+            conn.execute(text("DELETE FROM checkpoints WHERE thread_id = 'composed-residual-1'"))
+            conn.commit()
 
-    manager = _RepoBackedManager(engine)
-    payload = await call(_read_tools(manager), "instance_health")
+        # The residue: zero task, zero message_queue, zero job_item, zero
+        # checkpoint rows, no descendants, no watcher — every leg satisfied.
+        with engine.connect() as conn:
+            assert conn.execute(text(
+                "SELECT count(*) FROM checkpoints WHERE thread_id = 'composed-residual-1'"
+            )).scalar() == 0
+            assert conn.execute(text(
+                "SELECT count(*) FROM task WHERE instance_id = 'composed-residual-1'"
+            )).scalar() == 0
+            assert conn.execute(text(
+                "SELECT count(*) FROM job_queue_items WHERE instance_id = 'composed-residual-1'"
+            )).scalar() == 0
 
-    # CURRENT, DISCLOSED behaviour: the row is flagged. E7 cannot tell a
-    # retention-swept executed row from a genuine never-dispatched husk.
-    assert "composed-residual-1" in _flagged_ids(payload)
-    assert payload["evidence_legs"] == "ok"
-    engine.dispose()
+        manager = _RepoBackedManager(engine)
+        payload = await call(_read_tools(manager), "instance_health")
+
+        # CURRENT, DISCLOSED behaviour: the row is flagged. E7 cannot tell a
+        # retention-swept executed row from a genuine never-dispatched husk.
+        assert "composed-residual-1" in _flagged_ids(payload)
+        assert payload["evidence_legs"] == "ok"
+    finally:
+        engine.dispose()
+        shutil.rmtree(tmpdir, ignore_errors=True)

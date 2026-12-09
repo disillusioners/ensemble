@@ -14,9 +14,18 @@ The coordinator guarantees:
   any mode is in flight) returns ``conflict_mode`` so the caller can
   decide (e.g. 409).
 * **Terminal release** — the blueprinter calls ``release()`` with its
-  ``run_token`` on success/failure/cancel.
+  ``run_token`` on success/failure/cancel. The token reaches the agent
+  in the ``[blueprint-trigger]`` block of the job message.
+* **Daemon-side release** — the job-feedback observer releases the
+  lease when the blueprinter job terminalizes, so an agent that never
+  calls the tool cannot wedge the project.
 * **Startup reconciliation** — on daemon start, leases whose backing
   job is gone (or already terminal) are released.
+* **Absolute expiry** — a LOST lease (past the TTL, default 180
+  minutes, from ``claimed_at``, AND without a live backing job) is
+  released by the periodic sweep and is treated as absent by the next
+  claim. A lease whose job is still alive is NEVER expired by the TTL
+  — the TTL recovers a lost lease, it does not abandon a running one.
 
 Supported modes
 ---------------
@@ -42,14 +51,30 @@ Lease lifecycle
 * **Claim** — on ``try_claim()``, the coordinator atomically acquires
   a lease for the project.
 * **Release** — on job completion (success/failure/cancel), the
-  blueprinter calls ``release(run_token)``.
+  blueprinter calls ``release(run_token)``. The token reaches the
+  agent in the ``[blueprint-trigger]`` block of the job message.
+* **Daemon-side release** — when the blueprinter job terminalizes,
+  :class:`~daemon.services.job_feedback_observer.JobFeedbackObserver`
+  releases the lease as a safety net (the agent may never call the
+  tool).
 * **Reconcile** — on daemon startup, ``reconcile_on_startup()`` scans
   for leases whose backing job is gone or already terminal and
   releases them.
+* **Expiry (absolute TTL)** — a lease also expires on its own. The
+  TTL is measured from the lease's ``claimed_at`` field (the lease
+  dict shape is frozen — there is deliberately NO heartbeat field) and
+  defaults to 180 minutes, tunable per run via the
+  ``BLUEPRINT_LEASE_TTL_MINUTES`` env knob. A LOST lease (past the
+  TTL AND without a live backing job) is treated as ABSENT by
+  ``try_claim()`` — the next trigger reclaims the project without a
+  daemon restart — and is released by the periodic
+  ``sweep_expired_leases()`` pass (registered on the maintenance
+  registry as ``blueprint_lease_sweep``). A lease whose backing job is
+  still ALIVE is never expired by the TTL.
 
-There is no TTL, no heartbeat, and no periodic sweep. A lease lives
-until it is released by the job that claimed it, or until it is
-reconciled on startup after a daemon crash.
+There is no heartbeat and no LLM-dependent renewal: expiry is
+absolute and derived from the claim timestamp alone, so a stuck
+agent cannot keep a lease alive by accident.
 
 Atomicity
 ---------
@@ -74,10 +99,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, TYPE_CHECKING
 from uuid import uuid4
+
+from daemon.repositories.job_queue.models import (
+    ACTIVE_ADMISSION_STATES,
+    AdmissionState,
+)
 
 if TYPE_CHECKING:
     pass  # SQLModelProjectRepository is duck-typed; no import needed at runtime.
@@ -90,6 +121,87 @@ logger = logging.getLogger(__name__)
 
 #: Metadata key under which the lease dict is stored on the project row.
 LEASE_META_KEY = "blueprint_build_lease"
+
+
+#: Default ABSOLUTE lease TTL, in minutes (3 hours).
+#:
+#: The TTL is a LAST-RESORT backstop for a LOST lease, not a licence
+#: to abandon a running one: a lease whose backing JobItem is still
+#: alive (``admission_state`` in ``{queued, active}``) is NEVER expired
+#: by the TTL, however old it is (see
+#: :meth:`BlueprintTriggerCoordinator._lease_is_lost`).
+#:
+#: The daemon-side release at job terminalization is immediate, and the
+#: 30-minute sweep is near-term. 180 minutes matches the comparable
+#: pending-queue lease reaper (``BLUEPRINT_LEASE_REAPER_*_LEASE_MINUTES``)
+#: and clears the measured ceiling of a real blueprint rebuild with
+#: worker fan-out, so a legitimately long build is never cut short.
+#:
+#: MEASURED INTERACTION (2026-12-08): the observed blueprint scan
+#: interval on the live system is 10-25 h — far longer than this TTL.
+#: On its own the TTL would therefore never produce a coalescing
+#: window; it would re-claim and enqueue ANOTHER job on every scan.
+#: Coalescing is restored by the terminality fix (the
+#: ``admission_state`` authority), and the TTL exists ONLY to recover a
+#: LOST lease (job gone / deleted / probe indeterminate).
+DEFAULT_LEASE_TTL_MINUTES = 180
+
+
+#: Env knob that overrides :data:`DEFAULT_LEASE_TTL_MINUTES`.
+#:
+#: Read PER RUN (never cached at import time) — the house convention for
+#: operator knobs, so a config change takes effect on the next claim or
+#: sweep without a daemon restart.
+LEASE_TTL_ENV_VAR = "BLUEPRINT_LEASE_TTL_MINUTES"
+
+
+#: The canonical terminal set for a queue job, in the four-value
+#: ``AdmissionState`` vocabulary that ``job_queue_items.admission_state``
+#: actually stores.
+#:
+#: ``admission_state`` has been the sole write authority since Phase 4/5
+#: and the legacy ``JobStatus`` enum was removed in Phase 7b. A
+#: ``JobItem`` therefore carries NEITHER ``status`` NOR ``state`` — the
+#: ONLY field that says whether a job is finished is ``admission_state``
+#: (plus the advisory ``terminal_reason``, which can be NULL on a
+#: terminal row and is therefore NOT consulted).
+TERMINAL_ADMISSION_STATES: frozenset[str] = frozenset(
+    {AdmissionState.DONE.value, AdmissionState.DEAD.value}
+)
+
+#: The non-terminal admission states — the job still holds its slot, so
+#: the build lease must be kept. Sourced from the canonical
+#: ``ACTIVE_ADMISSION_STATES`` constant so the set is spelled once.
+LIVE_ADMISSION_STATES: frozenset[str] = frozenset(ACTIVE_ADMISSION_STATES)
+
+
+def _lease_ttl_minutes() -> int:
+    """Return the configured lease TTL in minutes.
+
+    Read from the environment on EVERY call (per-run read, never cached).
+    A malformed or non-positive value falls back to
+    :data:`DEFAULT_LEASE_TTL_MINUTES` — an operator typo must not take
+    the lease lane down, and a zero TTL would release every lease on
+    the next claim.
+    """
+    raw = os.environ.get(LEASE_TTL_ENV_VAR)
+    if raw is None or raw.strip() == "":
+        return DEFAULT_LEASE_TTL_MINUTES
+    try:
+        value = int(raw.strip())
+    except (TypeError, ValueError):
+        logger.warning(
+            "C7: %s=%r is not an integer — using the default %s minutes",
+            LEASE_TTL_ENV_VAR, raw, DEFAULT_LEASE_TTL_MINUTES,
+        )
+        return DEFAULT_LEASE_TTL_MINUTES
+    if value <= 0:
+        logger.warning(
+            "C7: %s=%r is not positive — using the default %s minutes",
+            LEASE_TTL_ENV_VAR, raw, DEFAULT_LEASE_TTL_MINUTES,
+        )
+        return DEFAULT_LEASE_TTL_MINUTES
+    return value
 
 
 def _utcnow_iso() -> str:
@@ -224,9 +336,13 @@ class BlueprintTriggerCoordinator:
     ) -> ClaimResult:
         """Atomically acquire (or coalesce onto) the project's build lease.
 
-        A lease is "active" if it exists and hasn't been released.
-        No TTL, no heartbeat — leases live until released or
-        reconciled on startup.
+        A lease is "active" if it exists, has not been released, and is
+        not past the absolute TTL. An EXPIRED lease is treated as
+        ABSENT: it is dropped and a fresh lease is claimed, so a leaked
+        lease self-heals at the next trigger WITHOUT a daemon restart.
+
+        There is no heartbeat — expiry is absolute and derived from the
+        lease's ``claimed_at`` field.
 
         Args:
             project_id: Project whose blueprint set is being built.
@@ -248,6 +364,27 @@ class BlueprintTriggerCoordinator:
         lock = await self._get_lock(project_id)
         async with lock:
             existing = self._read_lease(project_id)
+
+            # Case 0: a LOST lease is treated as absent — drop it and
+            # fall through to a fresh claim. This is what makes a
+            # leaked lease self-heal without a daemon restart.
+            #
+            # "LOST" means past the TTL AND without a live backing job
+            # (:meth:`_lease_is_lost`). A lease whose job is still
+            # running is NEVER dropped here, however old it is: the
+            # next trigger must COALESCE onto the outstanding build
+            # instead of enqueuing a second one.
+            if existing is not None and await self._lease_is_lost(
+                project_id, existing
+            ):
+                logger.info(
+                    "C7: lease for project %s is LOST (past the %s-minute "
+                    "TTL, no live job) — reclaiming",
+                    project_id, _lease_ttl_minutes(),
+                    existing.get("claimed_at"),
+                )
+                self._delete_lease(project_id)
+                existing = None
 
             # Case 1: no lease → fresh claim.
             if existing is None:
@@ -311,6 +448,13 @@ class BlueprintTriggerCoordinator:
     async def is_active(self, project_id: str, mode: str | None = None) -> bool:
         """Return True if a lease exists for ``project_id``.
 
+        A LOST lease does not count as active — it is treated as
+        absent, exactly as :meth:`try_claim` treats it (a lease that
+        cannot block a claim must not report itself as blocking). "LOST"
+        means past the TTL AND without a live backing job
+        (:meth:`_lease_is_lost`): a lease whose job is still running
+        stays active however old it is.
+
         When ``mode`` is provided, only leases matching that mode count
         (an ``incremental`` lease does not satisfy a ``rebuild``
         query).
@@ -318,9 +462,195 @@ class BlueprintTriggerCoordinator:
         existing = self._read_lease(project_id)
         if existing is None:
             return False
+        if await self._lease_is_lost(project_id, existing):
+            return False
         if mode is not None and existing.get("mode") != mode:
             return False
         return True
+
+    # ── expiry ───────────────────────────────────────────────────────
+
+    def _lease_is_expired(self, lease: dict[str, Any]) -> bool:
+        """Return True when the lease is older than the absolute TTL.
+
+        PURE AGE CHECK — unchanged from ``fa2935f14``. It says nothing
+        about whether the lease's backing job is still running; use
+        :meth:`_lease_is_lost` for the "may this lease be treated as
+        absent?" question.
+
+        The TTL is measured from the lease's ``claimed_at`` field — the
+        lease dict shape is frozen (there is deliberately NO heartbeat
+        field), so the claim timestamp is the only clock the lease
+        carries. No LLM-dependent renewal is involved.
+
+        A lease whose ``claimed_at`` is missing or unparsable is treated
+        as NOT expired: expiry frees a build slot, so the unprovable
+        case keeps the lease (the startup reconciliation and the
+        job-aware sweep still free it).
+        """
+        claimed_at = lease.get("claimed_at")
+        if not claimed_at:
+            return False
+        try:
+            claimed = datetime.fromisoformat(str(claimed_at))
+        except (TypeError, ValueError):
+            logger.warning(
+                "C7: lease claimed_at=%r is unparsable — treating the "
+                "lease as live", claimed_at,
+            )
+            return False
+        if claimed.tzinfo is None:
+            claimed = claimed.replace(tzinfo=timezone.utc)
+        ttl_minutes = _lease_ttl_minutes()
+        age_seconds = (datetime.now(timezone.utc) - claimed).total_seconds()
+        return age_seconds > ttl_minutes * 60
+
+    async def _lease_is_lost(
+        self, project_id: str, lease: dict[str, Any],
+    ) -> bool:
+        """Return True when the lease may be treated as ABSENT.
+
+        TWO conditions, ANDed:
+
+        1. the lease is past the absolute TTL (the pure age check,
+           :meth:`_lease_is_expired`), AND
+        2. its backing job is NOT alive — the :meth:`_job_is_terminal`
+           tri-state says ``True`` (terminal / gone) or ``None``
+           (indeterminate).
+
+        A LIVE job (``admission_state`` in ``{queued, active}``) makes
+        the verdict ``False``: the lease is NOT lost, however old it is.
+
+        WHY (leader ruling, 2026-12-08): "THE LEASE MUST NOT BE EXPIRED
+        WHILE ITS JOB IS STILL ALIVE. The TTL is a backstop for a LOST
+        lease, not a licence to abandon a running one." The observed
+        blueprint scan interval on the live system is 10-25 h, far longer
+        than the 180-minute TTL: expiring a lease whose job is still
+        alive would re-claim and enqueue ANOTHER job on every scan —
+        the very accumulation the terminality fix removes. The TTL
+        therefore only recovers a LOST lease (job row gone / job
+        deleted / probe indeterminate / no queue service wired).
+
+        The liveness verdict comes from the SAME authority as the
+        terminality fix — :meth:`_job_is_terminal` — so there is never
+        a second notion of "is this job still running" in this module.
+        """
+        if not self._lease_is_expired(lease):
+            return False  # Inside the TTL — never lost.
+        job_id = lease.get("job_id")
+        if not job_id:
+            # No job id at all -> nothing to probe -> the lease is lost.
+            return True
+        if self._job_queue_service is None:
+            # No queue to consult -> UNKNOWN. The TTL ages the lease out
+            # (this is the unit-test default; the production wiring
+            # always has a queue service).
+            return True
+        try:
+            verdict = await self._job_is_terminal(job_id)
+        except Exception as exc:
+            logger.warning(
+                "C7: queue probe failed for job %s: %s", job_id, exc,
+            )
+            verdict = None  # Indeterminate.
+        if verdict is False:
+            # The job is ALIVE -> the lease is not lost, however old.
+            return False
+        # True (terminal / gone) or None (indeterminate) -> the TTL may
+        # fire and the lease may be treated as absent.
+        return True
+
+    async def _maybe_release_expired(
+        self, project_id: str, lease: dict[str, Any],
+    ) -> bool:
+        """Release the lease on ``project_id`` if it is LOST.
+
+        Returns True when a release happened.
+
+        "LOST" = past the absolute TTL AND without a live backing job
+        (:meth:`_lease_is_lost`). A lease whose job is still running is
+        KEPT, however old it is — the TTL is a backstop for a lost
+        lease, not a licence to abandon a running build.
+
+        TOCTOU safety mirrors :meth:`_maybe_release_orphaned`: the
+        lease snapshot observed by the outer scan is re-read under the
+        per-project lock and the ``run_token`` is compared, so a
+        concurrent ``try_claim`` that replaced the lease is never
+        deleted.
+        """
+        lock = await self._get_lock(project_id)
+        async with lock:
+            existing = self._read_lease(project_id)
+            if existing is None:
+                return False  # Lease absent — nothing to release
+            # The concurrent try_claim may have already replaced it.
+            if existing.get("run_token") != lease.get("run_token"):
+                return False  # Lease replaced concurrently — keep the new lease
+            if not await self._lease_is_lost(project_id, existing):
+                # Still inside the TTL, or the backing job is still
+                # alive — keep the lease.
+                return False
+            self._delete_lease(project_id)
+            logger.info(
+                "C7: released lost lease for project %s (job=%s, "
+                "claimed_at=%s)",
+                project_id, existing.get("job_id"),
+                existing.get("claimed_at"),
+            )
+            return True
+
+    # ── periodic sweep ───────────────────────────────────────────────
+
+    async def sweep_expired_leases(self) -> int:
+        """Release leases that are past the TTL or whose job is gone.
+
+        Two legs:
+
+        * **TTL leg** — the lease is past the absolute TTL AND its
+          backing job is not alive (:meth:`_lease_is_lost`). This is
+          the backstop for a LOST lease (the agent never called the
+          tool AND the job never terminalized, or the job row is gone,
+          or the probe is indeterminate). A lease whose job is still
+          running is NOT released by this leg, however old it is.
+        * **Job-aware leg** — the backing job is gone or already
+          terminal. This reuses the existing tri-state
+          :meth:`_maybe_release_orphaned` machinery (which holds the
+          per-project lock and the ``run_token`` re-check TOCTOU
+          guard).
+
+        Registered on the maintenance registry as
+        ``blueprint_lease_sweep`` (every 30 minutes).
+
+        Returns the count of leases released.
+        """
+        released = 0
+        # The full-project DB scan is the expensive sync operation; keep
+        # it off the event loop (same shape as reconcile_on_startup).
+        entries = await asyncio.to_thread(self._iter_projects_with_lease)
+        for project_id, lease in entries:
+            try:
+                if await self._maybe_release_expired(project_id, lease):
+                    released += 1
+                    continue
+                # Not expired — the job-aware leg. With no queue to
+                # consult the verdict is UNKNOWN, and the tri-state
+                # contract keeps the lease (unlike the startup
+                # reconciliation, which treats "no queue" as orphaned).
+                if self._job_queue_service is None:
+                    continue
+                if await self._maybe_release_orphaned(project_id, lease):
+                    released += 1
+            except Exception as exc:
+                # One bad project must not abort the whole pass.
+                logger.warning(
+                    "C7: lease sweep failed for project %s: %s",
+                    project_id, exc,
+                )
+        if released:
+            logger.info(
+                "C7: lease sweep released %d lease(s)", released,
+            )
+        return released
 
     # ── reconciliation ──────────────────────────────────────────────
 
@@ -443,18 +773,36 @@ class BlueprintTriggerCoordinator:
             return False  # Job still active or can't determine — keep lease
 
     async def _job_is_terminal(self, job_id: str) -> bool | None:
-        """Best-effort terminal-status probe via JobQueueService.
+        """Best-effort terminality probe via JobQueueService.
 
         Returns a tri-state:
-            ``True``  — job is gone or in a known terminal state.
-            ``False`` — job is still active.
-            ``None``  — could not determine (queue raised / unknown
-                        API). Callers MUST treat ``None`` as
-                        "keep the lease" so a transient queue blip
-                        does not free a live build.
+            ``True``  — the job row is GONE, or its ``admission_state``
+                        is terminal (``done`` / ``dead``).
+            ``False`` — the job is still LIVE (``queued`` / ``active``) —
+                        the lease MUST be kept.
+            ``None``  — could not determine (queue raised / the row
+                        carries no usable admission state / the service
+                        exposes no usable API). Callers MUST treat
+                        ``None`` as "keep the lease" so a transient queue
+                        blip does not free a live build.
 
-        The probe tries a few attribute names so we don't couple
-        tightly to the service's exact API.
+        THE AUTHORITY IS ``JobItem.admission_state`` — the four-value
+        ``AdmissionState`` vocabulary (``queued`` | ``active`` | ``done``
+        | ``dead``), which has been the sole write authority since
+        Phase 4/5. The legacy ``JobStatus`` enum was removed in Phase 7b
+        and a ``JobItem`` carries NEITHER a ``status`` NOR a ``state``
+        column.
+
+        DEFECT (fixed 2026-12-08): the previous implementation read
+        ``getattr(job, "status", None) or getattr(job, "state", None)``
+        and returned ``True`` when both were absent — which they ALWAYS
+        are on a real ``JobItem``. Every live job therefore read as
+        terminal, so the boot-time reconciliation
+        (:meth:`reconcile_on_startup`, scheduled on every daemon boot)
+        released every live blueprint build lease. The sweep added by
+        ``fa2935f14`` reuses this probe on its job-aware leg, so
+        landing that sweep without this fix would have turned a
+        boot-time defect into a 30-minute-interval one.
         """
         svc = self._job_queue_service
         # Common API: ``get_job(job_id)`` returning a JobItem-like row.
@@ -465,47 +813,55 @@ class BlueprintTriggerCoordinator:
             except Exception:
                 return None  # unknown — don't release on a queue blip
             if job is None:
-                return True
-            status = getattr(job, "status", None) or getattr(job, "state", None)
-            if status is None:
-                return True
-            return self._is_terminal_status(status)
-        # Fallback: a status-only accessor.
-        get_status = getattr(svc, "get_job_status", None)
-        if callable(get_status):
-            try:
-                status = await get_status(job_id)
-            except Exception:
-                return None
-            if status is None:
-                return True
-            return self._is_terminal_status(status)
-        # No usable API — assume terminal so the lease can be released.
-        return True
+                return True  # the job row is gone — the lease is orphaned
+            return self._admission_state_is_terminal(
+                getattr(job, "admission_state", None)
+            )
+        # No usable API — INDETERMINATE. Keep the lease: the absolute
+        # TTL sweep is the backstop. (The old code returned True here,
+        # which released the lease on any service that did not expose
+        # ``get_job``.)
+        return None
 
     @staticmethod
-    def _is_terminal_status(status: Any) -> bool:
-        """Heuristic terminal-status check, matching the project's
-        canonical terminal set (``TERMINAL_STATUSES`` in
-        :mod:`daemon.services.job_queue_service`) plus common aliases.
+    def _admission_state_is_terminal(admission_state: Any) -> bool | None:
+        """Map a JobItem ``admission_state`` onto the terminal tri-state.
+
+        ``True``  — ``done`` / ``dead``: the job is terminal, the lease
+                    may be released.
+        ``False`` — ``queued`` / ``active``: the job is live (it still
+                    holds its slot), the lease MUST be kept.
+        ``None``  — ``None`` or an unrecognised value: INDETERMINATE.
+                    The caller keeps the lease.
+
+        The DB column ``job_queue_items.admission_state`` is ``NOT NULL``
+        (default ``'queued'``), so the ``None`` arm cannot occur for a
+        persisted row — it is defensive (a hand-built row object, a
+        mocked service, or a shape this code does not know about). An
+        unrecognised value is treated as INDETERMINATE, never as
+        terminal: releasing a live lease is the expensive mistake.
+
+        ``terminal_reason`` is deliberately NOT consulted — it can be
+        NULL on a terminal row, so it is not a reliable authority.
         """
-        if status is None:
+        if admission_state is None:
+            return None
+        # Accept both the enum member and the raw column string.
+        raw = getattr(admission_state, "value", admission_state)
+        value = str(raw).strip().lower()
+        if value in TERMINAL_ADMISSION_STATES:
             return True
-        s = str(status).lower()
-        # Conservative: only mark as terminal if it matches one of
-        # the canonical terms. Unknown statuses are treated as
-        # ACTIVE so we don't accidentally release a live lease.
-        terminal = {
-            "completed", "complete", "success", "succeeded",
-            "failed", "failure", "error", "errored",
-            "cancelled", "canceled", "abandoned",
-            "dead_letter", "dead-letter",
-        }
-        return s in terminal
+        if value in LIVE_ADMISSION_STATES:
+            return False
+        return None
 
 
 __all__ = [
     "BlueprintTriggerCoordinator",
     "ClaimResult",
+    "DEFAULT_LEASE_TTL_MINUTES",
     "LEASE_META_KEY",
+    "LEASE_TTL_ENV_VAR",
+    "LIVE_ADMISSION_STATES",
+    "TERMINAL_ADMISSION_STATES",
 ]

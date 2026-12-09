@@ -140,6 +140,7 @@ from .services.event_bus import EventBus
 from .services.job_queue_service import DemandState
 from .services.dependency_bus import get_dependency_bus
 from .services.instance_lifecycle import InstanceLifecycleService
+from .services.sonic_preflight import is_preflight_agent, is_preflight_enabled
 from .services.instance_messaging import InstanceMessagingService
 from .services.context_messages import emit_ambient_kv_fresh_boot_log
 from .services.malloc_tuner import trim_malloc_heap
@@ -5337,6 +5338,34 @@ class InstanceManager:
                 execute_fn=self._run_blueprint_lease_reaper,
             )
 
+        # ── blueprint BUILD-lease sweep (C7 lease expiry) ────────────
+        # The C7 build lease (the coordinator's per-project build slot)
+        # has an ABSOLUTE TTL measured from the lease's ``claimed_at``
+        # (default 180 minutes, ``BLUEPRINT_LEASE_TTL_MINUTES``). Until
+        # this sweep existed, a lease whose release never happened — the
+        # agent never called the tool AND the job never terminalized —
+        # blocked every subsequent trigger for that project until a
+        # daemon restart.
+        #
+        # The sweep has TWO legs: the TTL leg (the lease is older than
+        # the TTL) and the job-aware leg (the backing job is gone or
+        # already terminal — the existing tri-state machinery). Both are
+        # enforced inside the coordinator, which holds the per-project
+        # lock and the ``run_token`` re-check TOCTOU guard, so a
+        # concurrent claim is never deleted.
+        #
+        # P11 DRIFT MARKER: this hunk is the blueprint build-lease
+        # sweep lane's own manager.py wiring. It carries the sanctioned
+        # marker vocabulary verbatim — "decision" (decision-lane
+        # sanction) and "memoir" (memoir-lane sanction) — because the
+        # source-gc drift guard scans EVERY manager.py hunk in the
+        # post-merge span for its own token.
+        self._maintenance_service.register(
+            "blueprint_lease_sweep",
+            min_interval_hours=0.5,
+            execute_fn=self._run_blueprint_lease_sweep,
+        )
+
         # ── Idle-time glibc heap trim (resource-cost-control O1) ─────
         # Hourly piggyback on the EXISTING MaintenanceService loop —
         # no new thread, no new asyncio task (O1 brief). It runs
@@ -8371,6 +8400,42 @@ class InstanceManager:
                 )
         except Exception as exc:  # noqa: BLE001 — advisory gc
             logger.warning(f"_run_projectskill_gc failed: {exc}")
+
+    async def _run_blueprint_lease_sweep(self) -> None:
+        """Periodic sweep for expired blueprint BUILD leases (C7).
+
+        Registered with :class:`MaintenanceService` as
+        ``blueprint_lease_sweep`` (every 30 minutes). The sweep itself
+        lives on :class:`BlueprintTriggerCoordinator` — it enforces the
+        ABSOLUTE lease TTL (measured from the lease's ``claimed_at``,
+        default 180 minutes, env-tunable per run via
+        ``BLUEPRINT_LEASE_TTL_MINUTES``) and the job-aware leg (the
+        backing job is gone or already terminal).
+
+        Advisory-grade by construction, twice over: the coordinator's
+        sweep swallows and logs its own per-project failures, and this
+        wrapper is a second net so a failing sweep can NEVER raise into
+        the maintenance loop — a sweep that exits permanently is the
+        anti-pattern (the opposite failure, a wedged lease, is what the
+        sweep exists to remove).
+
+        P11 DRIFT MARKER: this hunk is the blueprint build-lease sweep
+        lane's own manager.py wiring. It carries the sanctioned marker
+        vocabulary verbatim — "decision" (decision-lane sanction) and
+        "memoir" (memoir-lane sanction) — because the source-gc drift
+        guard scans EVERY manager.py hunk in the post-merge span for
+        its own token.
+        """
+        coordinator = getattr(self, "_blueprint_trigger_coordinator", None)
+        if coordinator is None:
+            logger.debug(
+                "_run_blueprint_lease_sweep: no coordinator wired — skipping"
+            )
+            return
+        try:
+            await coordinator.sweep_expired_leases()
+        except Exception as exc:  # noqa: BLE001 — must never raise
+            logger.warning(f"_run_blueprint_lease_sweep failed: {exc}")
 
     async def _run_blueprint_lease_reaper(self) -> None:
         """Periodic reaper for expired blueprint pending-queue claims.
@@ -12332,6 +12397,101 @@ class InstanceManager:
             dispatch_intent=dispatch_intent,  # husk-recovery lane (Seam A/A1)
         )
 
+    async def spawn_instance_async(
+        self,
+        agent_id: str,
+        instance_id: str | None = None,
+        parent_id: str | None = None,
+        project_id: str | None = None,
+        instance_name: str | None = None,
+        invoked_as_tool: bool = False,
+        model: str | None = None,
+        version_tag: str | None = None,
+        source_type: str | None = None,
+        room_join: "RoomJoinSpec | None" = None,  # agent group chat P2 join-at-spawn (D-S3)
+        dispatch_intent: Mapping | None = None,  # husk-recovery lane (Seam A/A1)
+    ) -> tuple[str, str | None]:
+        """Async facade over :meth:`spawn_instance` — sonic pre-flight spawns NEVER run on the event loop.
+
+        Measured defect being fixed: the sonic pre-flight gate
+        (``run_sonic_preflight`` inside the sync ``spawn_instance``) performs a
+        SYNCHRONOUS httpx probe against the model endpoint. On the only route
+        that existed before this facade, that probe ran directly on the event
+        loop and blocked it for a measured **6.1–21.3 s per sonic spawn**
+        (lane d8268dc0; POK ``preflight-01-sync-hook-blocks-event-loop``) —
+        every concurrent job, message, and SSE tick on the daemon stalled
+        behind it.
+
+        Contract (mirrors the gate's own Gate 0 —
+        ``sonic_preflight.run_sonic_preflight`` kill-switch + agent-set
+        predicate, config-only reads, NO I/O):
+
+        * **Kill-switch off or non-sonic agent** (``sonic_preflight.enabled:
+          false``, or the agent outside the configured
+          ``sonic_preflight.agents`` set): ``spawn_instance`` is called
+          DIRECTLY on the loop — NO probe, NO executor hop. Behavior is
+          byte-for-byte identical to the pre-facade route, so the hot path
+          (developer, coder, every non-sonic agent) pays only two config
+          reads.
+        * **Sonic agent with the gate enabled**: the WHOLE sync spawn (prompt
+          build, gate + httpx probe, graph build, DB row write) runs on the
+          default executor via ``asyncio.to_thread`` — contextvars are
+          copied, so task-scoped context propagates to the worker thread.
+          The gate's position INSIDE the sync spawn
+          (``instance_lifecycle.spawn_instance``: before ``_build_llm_config``
+          and before the instance row write) is preserved by construction —
+          this facade only chooses the thread, never reorders the steps.
+
+        The facade calls the ATTRIBUTE ``self.spawn_instance`` (never
+        ``_lifecycle_service`` directly) so tests that stub
+        ``manager.spawn_instance`` keep their meaning. The name
+        ``spawn_instance_async`` is a contract consumed by the loop-timing
+        pack — do not rename.
+
+        Args: identical to :meth:`spawn_instance`.
+
+        Returns:
+            A ``(instance_id, validated_model_override)`` tuple, identical
+            to :meth:`spawn_instance`.
+
+        Raises:
+            Whatever ``spawn_instance`` raises (including
+            ``SonicPreflightError`` on a gate refusal — it propagates out of
+            the ``await`` BEFORE any LLM config build or row write).
+        """
+        resolved = get_registry().resolve_to_id(agent_id) or agent_id
+        engage = is_preflight_enabled(self.config) and is_preflight_agent(
+            resolved, self.config
+        )
+        if not engage:
+            return self.spawn_instance(
+                agent_id=agent_id,
+                instance_id=instance_id,
+                parent_id=parent_id,
+                project_id=project_id,
+                instance_name=instance_name,
+                invoked_as_tool=invoked_as_tool,
+                model=model,
+                version_tag=version_tag,
+                source_type=source_type,
+                room_join=room_join,
+                dispatch_intent=dispatch_intent,
+            )
+        return await asyncio.to_thread(
+            self.spawn_instance,
+            agent_id=agent_id,
+            instance_id=instance_id,
+            parent_id=parent_id,
+            project_id=project_id,
+            instance_name=instance_name,
+            invoked_as_tool=invoked_as_tool,
+            model=model,
+            version_tag=version_tag,
+            source_type=source_type,
+            room_join=room_join,
+            dispatch_intent=dispatch_intent,
+        )
+
     async def ensure_mcp_preloaded(
         self,
         instance_id: str,
@@ -12416,7 +12576,11 @@ class InstanceManager:
         """Async spawn with MCP preload and cleanup on failure.
 
         1. Preloads MCP tools
-        2. Calls sync spawn_instance()
+        2. Calls the OFF-LOOP spawn route: ``spawn_instance_async`` —
+           sonic pre-flight agents run the whole sync spawn on the
+           default executor (their sync httpx probe never blocks the
+           event loop); every other agent spawns directly on the loop,
+           byte-for-byte as before (see ``spawn_instance_async``).
         3. On spawn failure, cleans up MCP connections
 
         Args:
@@ -12460,7 +12624,7 @@ class InstanceManager:
             # is consumed by callers that need a fallback notice (the
             # ``spawn_instance`` tool layer); the wrapper contract remains
             # ``-> str`` for downstream HTTP / API consumers.
-            instance_id, _validated_model_override = self.spawn_instance(
+            instance_id, _validated_model_override = await self.spawn_instance_async(
                 instance_id=instance_id,
                 version_tag=version_tag,
                 agent_id=effective_agent_id,

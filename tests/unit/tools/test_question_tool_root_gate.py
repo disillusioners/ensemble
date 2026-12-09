@@ -786,6 +786,11 @@ class TestMappingsLaneThreading:
         manager.is_write_paused = False
         manager.ensure_mcp_preloaded = AsyncMock()
         manager.spawn_instance = MagicMock(return_value=("inst-123", None))
+        # The ASYNC facade the tool body awaits (f1-offloop-route) —
+        # delegates to the SAME sync stub (assertions keep their meaning).
+        manager.spawn_instance_async = AsyncMock(
+            side_effect=lambda **kw: manager.spawn_instance(**kw)
+        )
         manager._source_repository = MagicMock()
         manager._source_repository.get_source_config = MagicMock(return_value=source)
         # First call = "does a mapping already exist?" (None), second = fetch saved.

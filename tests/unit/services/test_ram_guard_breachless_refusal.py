@@ -9,7 +9,7 @@ from daemon.services.ram_guard.errors import (
     breach_observed,
 )
 from daemon.services.ram_guard.verdict import STATE_REFUSED
-from daemon.services.ram_guard.ladder import REASON_PLATFORM_UNSUPPORTED, REASON_LEADER_UNREADABLE
+from daemon.services.ram_guard.platform.ladder import REASON_PLATFORM_UNSUPPORTED, REASON_LEADER_UNREADABLE
 
 
 class _Rec:

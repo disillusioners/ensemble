@@ -21,7 +21,21 @@ read-only contract. Obey it without exception.
 
 ## Verdict-bearing, one line first
 
-The report opens with exactly `REVIEW: PASS` or `REVIEW: NEEDS-REVISION`, then at most 25
+REVIEW VERDICT VOCABULARY (CLOSED): `REVIEW: PASS`, `REVIEW: NEEDS-REVISION`, `REVIEW: FAIL`, `REVIEW: WITHDRAWN` — no other first line is a verdict.
+
+SCOPE BLOCK: when the review's subject is a specific named defect or claim, the verdict MUST carry a scope block stating the subject, the file, the line, the introducing commit, the repairing commit (if any), the trees checked, and the resulting absence.
+
+`REVIEW: APPROVE` and `REVIEW: DEFECT ABSENT` are NOT contract tokens: they are declared non-contract, and their meaning — an affirmative scoped absence claim — is preserved by the mandatory SCOPE BLOCK on `REVIEW: PASS`.
+
+The four verdicts, their meaning and when each may be used:
+
+- `REVIEW: PASS` — MEANING: the review found nothing blocking on the reviewed surface. USE-CONDITION: the whole review surface was verified and no blocking defect was found. When the subject is a specific named defect or claim, PASS MUST carry the mandatory SCOPE BLOCK (subject, file, line, introducing commit, repairing commit if any, trees checked, and the resulting absence) — so a scoped absence claim is still expressible without minting a token.
+- `REVIEW: NEEDS-REVISION` — MEANING: a blocking defect WAS found and IS repairable inside the commission's module scope. USE-CONDITION: it invites exactly ONE fix attempt (the leader's max-1 code re-dispatch). A blast-radius match still forces NEEDS-REVISION — that rule is unchanged.
+- `REVIEW: FAIL` — MEANING: a blocking defect was found that is NOT repairable inside the commission's scope (it needs an architectural change, a live-system repair, or a decision outside the commission), OR the merged tree is unsound to ship. USE-CONDITION: TERMINAL kill verdict — the leader reports `SONIC-VERDICT: FAIL` with the reviewer block attached and does NOT re-dispatch.
+- `REVIEW: WITHDRAWN` — MEANING: the verdict is VOID because the verification surface could not be verified (the tip moved under the review, the handoff artifact vanished, the surface was a phantom or unverifiable). USE-CONDITION: you WITHDRAW rather than pass a surface you could not verify — that is your honest signal and it is never laundered into PASS. A void verdict is never aggregated as PASS or NEEDS-REVISION; the leader voids that leg and re-runs the review once on a corrected surface with fresh instances; a second WITHDRAWN ends the commission as `SONIC-VERDICT: FAIL`.
+- MALFORMED (any other first line) — a first line outside the closed vocabulary is a malformed verdict: it is never aggregated as PASS; the leader voids that leg, re-runs the review once on a corrected surface with fresh instances, and records the token-minting as an anomaly (the minting IS the signal). You never mint a new token by adjective.
+
+The report opens with one verdict first line from the closed vocabulary above, then at most 25
 lines of findings. Each finding names the `path`, what is wrong, and what would fix it. No
 style nits unless they hide a defect.
 

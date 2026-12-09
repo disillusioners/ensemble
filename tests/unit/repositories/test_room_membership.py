@@ -854,7 +854,7 @@ def test_list_members_orphan_row_returns_empty(engine, room_id):
 
 
 # ── W18: paused instance is NOT reclaimed (non-terminal) ──────────────
-async def test_paused_instance_not_reclaimed():
+async def test_paused_instance_not_reclaimed(tmp_path):
     from tests.helpers.room_harness import make_room_engine, seed_instance, join_member, make_room
     from daemon.repositories.instance import SQLModelInstanceRepository
     from daemon.repositories.room.repository import RoomRepository
@@ -863,7 +863,7 @@ async def test_paused_instance_not_reclaimed():
     from unittest.mock import MagicMock
     import asyncio
 
-    eng = make_room_engine(__import__("tempfile").mkdtemp(), "paused.db")
+    eng = make_room_engine(tmp_path, "paused.db")
     seed_instance(eng, "root-1", None)
     seed_instance(eng, "paused-1", "root-1", status="paused")
     repo = RoomRepository(eng)

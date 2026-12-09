@@ -42,39 +42,74 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from .ceiling import resolve_ceiling_bytes
-from .errors import build_ram_event_payload
-from .events import RamBreachEmitter
-from .ladder import (
-    REASON_TREE_INCOMPLETE,
-    REASON_LEADER_UNREADABLE,
-    REASON_PLATFORM_UNSUPPORTED,
+from .budget import (
+    DEFAULT_FLEET_RESERVE_BYTES,
+    REASON_BUDGET_INCONSISTENT,
+    AdmissionResult,
+    BudgetLedger,
+    BudgetSnapshot,
+)
+from .ceiling import (
+    CEILING_SOURCE_EXPLICIT,
+    CEILING_SOURCE_MEM_AVAILABLE,
+    MIB,
+    RAM_GUARD_CEILING_FLOOR_BYTES,
+    RAM_GUARD_CEILING_FRACTION,
+    RAM_GUARD_CEILING_HARD_CAP_BYTES,
+    resolve_execution_ceiling,
+)
+from .platform import MODE_REQUIRE, resolve_enforcer
+from .platform.base import ArmedExecution, Capability, MemoryEnforcer
+from .errors import build_ram_event_payload, surface_for_lane
+from .snapshot import ExecutionEntry, LaneView, build_budget_snapshot
+from .events import DurableAppend, RamBreachEmitter
+from .platform.ladder import (
+    STATUS_KILL_FAILED,
     is_permanent_refusal,
-    refusal_bucket,
     ram_kill_ladder,
     platform_supported,
 )
-from .tree_reader import (
+from .reasons import (
+    OWNERSHIP_ENV_VAR_BY_LANE,
+    REASON_BUDGET_EXHAUSTED,
+    REASON_CONTAINMENT_UNAVAILABLE,
+    REASON_KILL_FAILED,
+    REASON_LADDER,
+    REASON_LEADER_UNREADABLE,
+    REASON_PLATFORM_UNSUPPORTED,
+    REASON_TREE_INCOMPLETE,
+    refusal_bucket,
+)
+from .platform.linux_proc import (
     PROC_ROOT,
     RAM_GUARD_MAX_TREE_DEPTH,
     RAM_GUARD_MAX_TREE_NODES,
     read_start_time,
+    read_stat_entry,
     read_tree_pss,
+    read_tree_pss_swap,
     read_tree_rss,
+    read_tree_rss_swap,
     resolve_members,
+    scan_env_stamp_index,
     scan_proc,
 )
 from .verdict import (
+    STATE_KILL_FAILED,
     STATE_OVERCOUNTED,
     STATE_REFUSED,
     STATE_RELEASED,
     STATE_WATCHING,
+    is_episode_resolved,
     TRIGGER_PSS_CONFIRM_UNAVAILABLE,
     TRIGGER_PSS_THRESHOLD,
     TRIGGER_RSS_THRESHOLD,
@@ -126,7 +161,32 @@ COUNTER_KEYS: tuple[str, ...] = (
     "ram_events_dropped",
     "ownership_unverified",
     "tree_incomplete",
+    # ── The 2026-12-08 tool-level counters (APPENDED — the 16 original
+    # keys and their order are unchanged) ──
+    "ram_kill_failures",
+    "ram_budget_refusals",
+    "ram_containment_fallbacks",
+    # ── item 4d — the durable containment-kill record ──
+    "ram_containment_event_failures",
 )
+
+#: The ``kind`` of a durable containment-kill record (item 4d).  A STABLE
+#: string: it is what distinguishes a containment kill from a trip or a
+#: loop termination on the shared channel.
+DURABLE_KIND_CONTAINMENT_KILL = "containment_kill"
+
+#: The CORRECTION record (fix cycle C1 × item 4d, fix cluster G N1).  Item
+#: 4d writes ``kind="containment_kill"`` BEFORE the signal — that ordering
+#: IS the safety rule and it cannot wait for the outcome.  So when the kill
+#: then could NOT be issued (a refusal, a failed kill, an already-dead
+#: group) the channel must not read as a kill that never happened: this
+#: record is appended with the outcome, and the two read as a pair.
+#:
+#: **THE SLUG IS UNDERSCORED** (fix cluster G, N1 + M3): the shared
+#: channel's kind grammar is ``^[a-z][a-z0-9_]{0,63}$`` — it has NO
+#: hyphen — so the hyphenated spelling would be REFUSED by the channel.
+#: One vocabulary, everywhere: code, pins, docs and the runbook.
+DURABLE_KIND_CONTAINMENT_KILL_UNSUCCEEDED = "containment_kill_unsucceeded"
 
 #: The eleven-field heartbeat (§15 B23 — ordered, exact).
 HEARTBEAT_KEYS: tuple[str, ...] = (
@@ -142,6 +202,29 @@ HEARTBEAT_KEYS: tuple[str, ...] = (
     "resolved_ceiling_bytes",
     "ceiling_source",
 )
+
+
+@dataclass(frozen=True)
+class AdmissionOutcome:
+    """The guard's admission verdict for ONE execution (D2 + D3).
+
+    The lanes call this BEFORE the spawn: the ceiling it returns IS the
+    transient unit's ``MemoryMax`` and the amount reserved against the
+    fleet budget.  A refusal is a typed outcome, never a silent
+    downgrade.
+    """
+
+    admitted: bool
+    ceiling_bytes: int
+    ceiling_source: str
+    budget: dict
+    reason: Optional[str] = None
+    lane_key: str = "daemon"
+    mem_available_bytes: int = 0
+    #: The bytes this admission RESERVED (fix cycle C2).  ``0`` when
+    #: refused.  The spawn path needs it to give the grant back when the
+    #: enforcer cannot be armed or the launch fails.
+    reserved_bytes: int = 0
 
 
 class GuardCounters:
@@ -183,9 +266,30 @@ class RamGuard:
         proc_root: Path = PROC_ROOT,
         cgroup_root: Path = Path("/sys/fs/cgroup"),
         emitter: Optional[RamBreachEmitter] = None,
+        durable_append: Optional[DurableAppend] = None,
         platform: Optional[str] = None,
         lane_poll_seconds: float = 0.01,
         sweep_every_ticks: int = RAM_GUARD_SWEEP_EVERY_TICKS,
+        # ── D2 — the per-execution ceiling ──
+        ceiling_fraction: float = RAM_GUARD_CEILING_FRACTION,
+        ceiling_floor_bytes: int = RAM_GUARD_CEILING_FLOOR_BYTES,
+        ceiling_hard_cap_bytes: int = RAM_GUARD_CEILING_HARD_CAP_BYTES,
+        # ── D3 — the fleet / lane budget ──
+        fleet_fraction: float = 0.60,
+        fleet_reserve_bytes: int = DEFAULT_FLEET_RESERVE_BYTES,
+        fleet_hard_cap_bytes: int = 6442450944,
+        lane_fraction: float = 0.75,
+        # ── D1 — the containment mode + capability ──
+        containment_mode: str = MODE_REQUIRE,
+        exec_swap_max_bytes: int = 0,
+        exec_deny_unit_spawn: bool = False,
+        # ── ADDENDUM 4/5 — the OBSERVATION (the durable publisher) ──
+        publisher: Any = None,
+        budget_snapshot_path: Optional[str] = None,
+        publish_interval_seconds: float = 5.0,
+        daemon_instance_id: str = "",
+        boot_epoch: Optional[int] = None,
+        daemon_footprint: Any = None,
     ) -> None:
         self._enabled = bool(enabled)
         self._poll_interval_ms = int(poll_interval_ms)
@@ -195,19 +299,82 @@ class RamGuard:
         self._proc_root = Path(proc_root)
         self._cgroup_root = Path(cgroup_root)
         self._emitter = emitter
+        self._durable_append = durable_append
         self._platform = platform
         self._lane_poll_seconds = float(lane_poll_seconds)
         self._sweep_every_ticks = int(sweep_every_ticks)
 
+        # ── D2 — the sizing knobs ──
+        self._explicit_ceiling_mib = ceiling_mib
+        # An INJECTED ceiling (the test/operator seam) governs the
+        # ENFORCED ceiling exactly like the ``ceiling_mib`` knob: it is
+        # an explicit, stated ceiling — never the derived one.
+        self._explicit_ceiling_bytes: Optional[int] = (
+            int(resolved_ceiling[0]) if resolved_ceiling else None
+        )
+        self._ceiling_fraction = float(ceiling_fraction)
+        self._ceiling_floor_bytes = int(ceiling_floor_bytes)
+        self._ceiling_hard_cap_bytes = int(ceiling_hard_cap_bytes)
+
+        # ── D3 — the reservation ledger ──
+        self._budget = BudgetLedger(
+            fleet_fraction=fleet_fraction,
+            fleet_reserve_bytes=fleet_reserve_bytes,
+            fleet_hard_cap_bytes=fleet_hard_cap_bytes,
+            lane_fraction=lane_fraction,
+            ceiling_floor_bytes=int(ceiling_floor_bytes),
+        )
+
+        # ── D1 — the containment mode + the boot-probed capability ──
+        self._containment_mode = str(containment_mode or MODE_REQUIRE)
+        self._exec_swap_max_bytes = int(exec_swap_max_bytes or 0)
+        self._exec_deny_unit_spawn = bool(exec_deny_unit_spawn)
+        self._enforcer: Optional[MemoryEnforcer] = None
+        self._enforcer_capability: Optional[Capability] = None
+
+        # ── D3 (corrected) — the safety reserve + the footprint ──
+        self._fleet_reserve_bytes = int(fleet_reserve_bytes)
+        self._daemon_footprint_provider = daemon_footprint
+        self._footprint_unknown_logged = False
+
+        # ── ADDENDUM 4/5 — the OBSERVATION (the durable publisher) ──
+        # The publisher is INJECTED (the core never resolves a path and
+        # never writes a file); the composition root owns the path and
+        # the volatility rules.
+        self._publisher = publisher
+        self._budget_snapshot_path = (
+            str(budget_snapshot_path) if budget_snapshot_path else None
+        )
+        self._publish_interval_seconds = max(0.5, float(publish_interval_seconds))
+        self._daemon_instance_id = str(daemon_instance_id or "")
+        self._boot_epoch = boot_epoch
+        self._last_published_at = 0.0
+        #: A publish was requested but not yet performed (fix cluster C2:
+        #: the fsync happens on the TICK thread, never on the agent's
+        #: event loop).
+        self._snapshot_dirty = False
+        #: The platform seam has been resolved (the enforcer may be
+        #: ``None`` — the capability is then the answer).
+        self._enforcer_resolved = False
+        #: The last GRANTED per-execution ceiling (the admission's
+        #: outcome) — never written into the boot-time snapshot.
+        self._last_granted_ceiling_bytes = 0
+
         if resolved_ceiling is not None:
             self._resolved_ceiling_bytes, self._ceiling_source = resolved_ceiling
         else:
-            # The boot-time snapshot.  NEVER raises — a failed detector
-            # yields the fixed fallback + one WARN (§4.7f).
-            self._resolved_ceiling_bytes, self._ceiling_source = resolve_ceiling_bytes(
-                self._proc_root,
-                self._cgroup_root,
-                ceiling_mib=ceiling_mib,
+            # The BOOT snapshot — the heartbeat's starting value.  The
+            # ENFORCED ceiling is derived AT SPAWN (D2); this snapshot
+            # exists so the heartbeat has a value before the first spawn
+            # and so the operator sees the current host context.
+            self._resolved_ceiling_bytes, self._ceiling_source = (
+                resolve_execution_ceiling(
+                    self._available_bytes(),
+                    fraction=self._ceiling_fraction,
+                    floor_bytes=self._ceiling_floor_bytes,
+                    hard_cap_bytes=self._ceiling_hard_cap_bytes,
+                    ceiling_mib=ceiling_mib,
+                )
             )
 
         self._lock = threading.RLock()
@@ -263,6 +430,387 @@ class RamGuard:
     def counters(self) -> GuardCounters:
         return self._counters
 
+    @property
+    def containment_mode(self) -> str:
+        """The configured containment mode (``require``/``auto``/``tracked``)."""
+        return self._containment_mode
+
+    def _available_bytes(self) -> Optional[int]:
+        """The platform's available-memory figure (the seam's answer)."""
+        from .platform import memory_info
+
+        try:
+            return memory_info().available_bytes()
+        except Exception:  # noqa: BLE001 — the seam never raises into the core
+            return None
+
+    def resolve_enforcer(
+        self, mode: Optional[str] = None
+    ) -> tuple[Optional[MemoryEnforcer], Capability]:
+        """The platform seam's registry lookup → ``(enforcer, capability)``.
+
+        ``enforcer is None`` ⇒ the execution MUST be refused (the typed
+        envelope names the missing capability).  The enforcer is cached:
+        the probe is a real transient-unit creation and must not run per
+        spawn.
+        """
+        resolved_mode = str(mode or self._containment_mode)
+        # ── fix cluster C2 ──
+        # The cache was read and written WITHOUT the lock, so two
+        # concurrent first-spawns could both miss it and both run the
+        # capability probe — and the probe is a REAL transient unit (two
+        # units, two writes, two resolutions).
+        with self._lock:
+            # The cache is keyed on the RESOLUTION, not on the enforcer:
+            # when the capability is unavailable the enforcer is ``None``
+            # and a ``self._enforcer is not None`` test would miss every
+            # time — so EVERY spawn re-probed (and the probe is a REAL
+            # transient unit).
+            if self._enforcer_resolved:
+                return (
+                    self._enforcer,
+                    self._enforcer_capability or Capability(True),
+                )
+            # C4 (fix cycle B): the operator's fence knobs MUST reach the
+            # enforcer — the factory used to build it with no arguments,
+            # so `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` was accepted and never
+            # applied (FALSE ASSURANCE).
+            enforcer, capability = resolve_enforcer(
+                resolved_mode,
+                swap_max_bytes=self._exec_swap_max_bytes,
+                deny_unit_spawn=self._exec_deny_unit_spawn,
+            )
+            self._enforcer = enforcer
+            self._enforcer_capability = capability
+            self._enforcer_resolved = True
+            return enforcer, capability
+
+    @property
+    def enforcer(self) -> Optional[MemoryEnforcer]:
+        """The platform's enforcer (``None`` when none can be armed)."""
+        return self._enforcer
+
+    @property
+    def exec_swap_max_bytes(self) -> int:
+        """The child unit's ``MemorySwapMax`` (0 = no swap escape)."""
+        return self._exec_swap_max_bytes
+
+    @property
+    def exec_deny_unit_spawn(self) -> bool:
+        """The opt-in ``InaccessiblePaths`` fence on the child unit."""
+        return self._exec_deny_unit_spawn
+
+    @property
+    def budget_ledger(self) -> BudgetLedger:
+        """The reservation ledger — the lanes' admission goes through it."""
+        return self._budget
+
+    # ── The OBSERVATION (addendum 4/5) ─────────────────────────────────────
+
+    def _in_cgroup_guarded_pids(self) -> tuple:
+        """The live guarded pids whose payload is INSIDE the daemon's cgroup.
+
+        **The D-baseline measurement hazard (fix turn).**  Only the
+        TRACKED lane's payloads are in-cgroup: the service lane runs its
+        payload in a SIBLING unit, which contributes NOTHING to the
+        daemon's cgroup ``anon``.  Subtracting a sibling payload would
+        under-count the daemon and inflate the fleet's headroom beyond
+        what the host has — so it is never in this set.
+        """
+        with self._lock:
+            pids: list = []
+            for record in self._registry.values():
+                if str(getattr(record, "containment", "") or "") != "tracked":
+                    continue
+                for pid in getattr(record, "members", ()) or ():
+                    pids.append(int(pid))
+        return tuple(pids)
+
+    def _daemon_anon_bytes(self) -> Optional[int]:
+        """The daemon's OWN anonymous footprint (``D``) — ``None`` ⇒ UNKNOWN.
+
+        ``D`` EXCLUDES the live in-cgroup fleet's usage (the tracked
+        lane's payloads).  Without that exclusion the fleet's own
+        consumption is subtracted twice — it is already out of ``A``
+        (MemAvailable) AND it is inside the measured ``D`` — and
+        ``A − D − R`` collapses: on the reference host that produced a
+        budget of 0 and EVERY guarded spawn was refused.
+
+        The provider is the platform seam (``daemon_footprint()``) unless
+        one is injected.  ``D`` is read from the daemon's own cgroup
+        ``memory.stat`` ``anon`` line (or the ``/proc`` ``RssAnon`` sum)
+        — NEVER ``memory.current``, which includes reclaimable cache.
+
+        UNKNOWN ⇒ the ledger makes the fleet budget **0** and every
+        admission is REFUSED (fix cluster C2 — fail closed; an unknown
+        footprint must never enlarge a budget), and an ERROR is raised
+        ONCE so the operator sees WHY.
+        """
+        provider = self._daemon_footprint_provider
+        if provider is None:
+            try:
+                from .platform import daemon_footprint
+
+                provider = daemon_footprint()
+            except Exception:  # noqa: BLE001 — the seam never raises into the core
+                provider = None
+        value = None
+        if provider is not None:
+            try:
+                # ``own_anon_bytes`` EXCLUDES the live in-cgroup fleet's
+                # usage (the tracked lane's payloads) — the D-baseline
+                # measurement hazard.  A provider that predates the seam
+                # method falls back to the plain measurement.
+                own = getattr(provider, "own_anon_bytes", None)
+                if callable(own):
+                    # A CALLABLE: the provider resolves the pid set as
+                    # late as possible (right before the per-pid reads),
+                    # which shrinks the window between the cgroup value
+                    # and the excluded pids' usage.
+                    value = own(
+                        exclude_pids=lambda: self._in_cgroup_guarded_pids()
+                    )
+                else:
+                    value = provider.anon_bytes()
+            except Exception:  # noqa: BLE001 — the seam never raises into the core
+                value = None
+        if value is None:
+            if not self._footprint_unknown_logged:
+                self._footprint_unknown_logged = True
+                logger.error(
+                    "ram-guard: the daemon's own ANONYMOUS footprint is "
+                    "UNKNOWN — the fleet budget is 0 and every admission "
+                    "will be REFUSED (fail closed: an unknown footprint "
+                    "must never enlarge a budget)"
+                )
+            return None
+        return int(value)
+
+    def usage_bytes(self, tracking_id: str) -> Optional[int]:
+        """The PORTABLE usage provider — the execution's accounted usage.
+
+        ``None`` ⇒ UNKNOWN (the caller must NOT treat it as a release of
+        the reservation).
+        """
+        with self._lock:
+            record = self._registry.get(tracking_id)
+            if record is None:
+                return None
+            return int(record.last_total_bytes)
+
+    def budget_snapshot(self):
+        """The OBSERVER's snapshot — the portable projection.
+
+        PURE with respect to the guard's own state (no mutation, no
+        clock); the only read is the daemon's own footprint (which the
+        budget itself needs).
+        """
+        state = self._budget.snapshot_state()
+        available = self._available_bytes() or 0
+        footprint = self._daemon_anon_bytes()
+        fleet_limit = self._budget.fleet_budget_bytes(
+            mem_available_bytes=available,
+            daemon_anon_bytes=footprint,
+            reserve_bytes=self._fleet_reserve_bytes,
+        )
+        lane_limit = self._budget.lane_budget_bytes(fleet_limit)
+        fleet_reserved = int(state.get("fleet_reserved_bytes", 0))
+        lanes = []
+        for lane_key, lane in sorted(dict(state.get("lanes", {})).items()):
+            reserved = int(lane.get("reserved_bytes", 0))
+            lanes.append(
+                LaneView(
+                    lane=str(lane_key),
+                    limit_bytes=int(lane_limit),
+                    reserved_bytes=reserved,
+                    remaining_bytes=int(lane_limit) - reserved,
+                )
+            )
+        executions = []
+        with self._lock:
+            for record in self._registry.values():
+                executions.append(
+                    ExecutionEntry(
+                        tracking_id=record.tracking_id,
+                        surface=surface_for_lane(record.lane),
+                        instance_id=record.instance_id or "",
+                        lane=record.lane or "",
+                        pid=int(record.pid) if record.pid else None,
+                        reservation_bytes=int(
+                            getattr(record, "reserved_bytes", 0) or 0
+                        ),
+                        usage_bytes=int(record.last_total_bytes or 0),
+                        started_at=getattr(record, "started_at", None),
+                        state=str(record.state or ""),
+                        unit=getattr(record, "unit", None),
+                    )
+                )
+        return build_budget_snapshot(
+            fleet_limit_bytes=int(fleet_limit),
+            fleet_reserved_bytes=fleet_reserved,
+            fleet_remaining_bytes=int(fleet_limit) - fleet_reserved,
+            lane_limit_bytes=int(lane_limit),
+            lanes=lanes,
+            executions=executions,
+            boot_epoch=self._boot_epoch,
+            instance_id=self._daemon_instance_id,
+            generated_at=time.time(),
+        )
+
+    def _publish_snapshot(self) -> bool:
+        """Publish the snapshot — the observer's read-side.
+
+        NEVER raises into the guard: a failure is logged and the
+        ENFORCEMENT path (admission, ceiling, containment, kill)
+        continues untouched.
+        """
+        publisher = self._publisher
+        if publisher is None:
+            return False
+        try:
+            document = self.budget_snapshot().as_dict()
+            return bool(publisher.publish(document))
+        except Exception:  # noqa: BLE001 — the observer never breaks the guard
+            logger.error(
+                "ram-guard: the budget snapshot could not be built/published "
+                "— the observer's read-side is degraded; the enforcement path "
+                "is unaffected"
+            )
+            return False
+
+    def _request_snapshot_publish(self) -> None:
+        """ASK for a publish — the WRITE happens off the caller's thread.
+
+        **Fix cluster C2.**  ``admit()`` and ``release()`` run on the
+        agent's event loop; the publisher's write is a synchronous
+        ``fsync``, so under I/O pressure it stalls EVERY agent on the
+        loop.  The request is a dirty flag; the TICK thread performs the
+        write (at most one poll interval of latency).
+        """
+        with self._lock:
+            self._snapshot_dirty = True
+
+    def _maybe_publish_snapshot(self) -> None:
+        """The BOUNDED refresh — the dirty flag OR the interval.
+
+        The TICK thread is the only writer: it performs the pending
+        (dirty) publish and the interval refresh.
+        """
+        if self._publisher is None:
+            return
+        now = time.time()
+        with self._lock:
+            dirty = bool(self._snapshot_dirty)
+            if not dirty and (
+                now - self._last_published_at < self._publish_interval_seconds
+            ):
+                return
+            self._snapshot_dirty = False
+            self._last_published_at = now
+        self._publish_snapshot()
+
+    def resolve_execution_ceiling(self) -> tuple[int, str]:
+        """The AT-SPAWN per-execution ceiling → ``(bytes, source)``.
+
+        D2: derived from ``MemAvailable`` AT SPAWN; ``MemTotal`` is never
+        an input.  The explicit operator knob wins when set.
+        """
+        return resolve_execution_ceiling(
+            self._available_bytes(),
+            fraction=self._ceiling_fraction,
+            floor_bytes=self._ceiling_floor_bytes,
+            hard_cap_bytes=self._ceiling_hard_cap_bytes,
+            ceiling_mib=self._explicit_ceiling_mib,
+            ceiling_bytes=self._explicit_ceiling_bytes,
+        )
+
+    def admit(
+        self,
+        *,
+        tracking_id: str,
+        instance_id: Optional[str],
+        lane: str,
+        ceiling_bytes: Optional[int] = None,
+    ) -> AdmissionOutcome:
+        """Admit ONE execution — the SHARED admission path (D2 + D3 + D6).
+
+        Both surfaces call this before the spawn.  It resolves the
+        per-execution ceiling (D2), reserves it against the fleet and
+        lane budgets (D3), and returns a typed refusal when the budget
+        is exhausted.
+        """
+        lane_key = instance_id or "daemon"
+        floor_bytes: Optional[int] = None
+        if ceiling_bytes is not None:
+            # The PER-CALL ceiling (the internal/test seam) is EXPLICIT:
+            # it is granted as requested and is exempt from the
+            # admission floor (an explicit ceiling is a stated request).
+            requested_ceiling = int(ceiling_bytes)
+            ceiling_source = CEILING_SOURCE_EXPLICIT
+            floor_bytes = 0
+        else:
+            requested_ceiling, ceiling_source = self.resolve_execution_ceiling()
+            if ceiling_source == CEILING_SOURCE_EXPLICIT:
+                # An EXPLICIT ceiling (the operator knob or the injected
+                # test seam) is exempt from the ADMISSION floor: it is a
+                # stated request.  The fleet/lane remaining still bound
+                # it — only the DERIVED ceiling is floor-clamped.
+                floor_bytes = 0
+        available = self._available_bytes()
+        if available is None:
+            available = 0
+        # ── D3 (corrected) — the daemon's own ANONYMOUS footprint (D) ──
+        footprint = self._daemon_anon_bytes()
+        result: AdmissionResult = self._budget.admit(
+            lane_key=lane_key,
+            requested_ceiling_bytes=requested_ceiling,
+            mem_available_bytes=available,
+            daemon_anon_bytes=footprint,
+            reserve_bytes=self._fleet_reserve_bytes,
+            floor_bytes=floor_bytes,
+        )
+        if not result.admitted:
+            logger.error(
+                "ram-guard: admission REFUSED (tracking_id=%s lane=%s "
+                "reason=%s) — the execution is never started",
+                tracking_id,
+                lane_key,
+                result.reason,
+            )
+            return AdmissionOutcome(
+                admitted=False,
+                ceiling_bytes=0,
+                ceiling_source=ceiling_source,
+                budget=result.budget.as_dict(),
+                reason=result.reason,
+                lane_key=lane_key,
+                mem_available_bytes=available,
+            )
+        with self._lock:
+            # ── fix cluster C2 ──
+            # The shared fields were OVERWRITTEN on every admission, so
+            # the "ONE BOOT-TIME SNAPSHOT" they document was not one: it
+            # was a racy, per-admission value the NEXT admission could
+            # change under the reader.  The GRANTED ceiling travels with
+            # the admission outcome (the tools register
+            # ``prepared.ceiling_bytes``); the shared fields keep the
+            # boot-time snapshot.
+            self._last_granted_ceiling_bytes = int(result.ceiling_bytes)
+        # The ledger MUTATED (a reservation was granted) — the observer's
+        # read-side is refreshed by the TICK thread (the write is an fsync;
+        # it must not run on the agent's event loop).
+        self._request_snapshot_publish()
+        return AdmissionOutcome(
+            admitted=True,
+            ceiling_bytes=result.ceiling_bytes,
+            ceiling_source=ceiling_source,
+            budget=result.budget.as_dict(),
+            reason=None,
+            lane_key=lane_key,
+            mem_available_bytes=available,
+            reserved_bytes=int(getattr(result, "reserved_bytes", 0) or 0),
+        )
+
     def counters_snapshot(self) -> dict[str, int]:
         """The ordered counter snapshot (§15 B5)."""
         with self._lock:
@@ -308,6 +856,14 @@ class RamGuard:
         ceiling_bytes: Optional[int] = None,
         poll_interval_ms: Optional[int] = None,
         grace_ms: Optional[int] = None,
+        unit: Optional[str] = None,
+        containment: str = "tracked",
+        ceiling_source: str = "",
+        budget: Optional[dict] = None,
+        lane_key: str = "daemon",
+        reserved_bytes: int = 0,
+        sid: int = -1,
+        job_ref: Optional[str] = None,
     ) -> Optional[SpawnRecord]:
         """Register a watched spawn → its :class:`SpawnRecord`.
 
@@ -336,6 +892,15 @@ class RamGuard:
                 ceiling_bytes=int(ceiling_bytes if ceiling_bytes is not None else self._resolved_ceiling_bytes),
                 poll_interval_ms=int(poll_interval_ms if poll_interval_ms is not None else self._poll_interval_ms),
                 grace_ms=int(grace_ms if grace_ms is not None else int(self._grace_seconds * 1000)),
+                unit=unit,
+                containment=containment,
+                ceiling_source=ceiling_source,
+                budget=dict(budget or {}),
+                lane_key=lane_key,
+                reserved_bytes=int(reserved_bytes),
+                sid=int(sid),
+                job_ref=job_ref,
+            started_at=time.time(),
             )
             with self._lock:
                 record.state = STATE_REFUSED
@@ -354,6 +919,14 @@ class RamGuard:
         if start_time_status == "absent":
             return None
         # Platform-unavailable is handled by the gate above.
+        if int(sid) < 0:
+            # The leader's SESSION id — the union's second leg.  Read it
+            # HERE (at registration) so the session relation can never
+            # drift onto a recycled pid.
+            try:
+                sid = int(read_stat_entry(self._proc_root, int(pid)).sid or -1)
+            except Exception:  # noqa: BLE001 — an unreadable sid is -1
+                sid = -1
         record = SpawnRecord(
             tracking_id=tracking_id,
             instance_id=instance_id,
@@ -364,6 +937,15 @@ class RamGuard:
             ceiling_bytes=int(ceiling_bytes if ceiling_bytes is not None else self._resolved_ceiling_bytes),
             poll_interval_ms=int(poll_interval_ms if poll_interval_ms is not None else self._poll_interval_ms),
             grace_ms=int(grace_ms if grace_ms is not None else int(self._grace_seconds * 1000)),
+            unit=unit,
+            containment=containment,
+            ceiling_source=ceiling_source,
+            budget=dict(budget or {}),
+            lane_key=lane_key,
+            reserved_bytes=int(reserved_bytes),
+            sid=int(sid),
+            job_ref=job_ref,
+            started_at=time.time(),
         )
         with self._lock:
             existing = self._registry.get(tracking_id)
@@ -374,6 +956,9 @@ class RamGuard:
                     tracking_id,
                     existing.state,
                 )
+                # C2: the overwritten watch's grant must go back — the
+                # overwrite drops the ONLY reference to it.
+                self._release_reservation_once(existing)
             # C1 (cycle 3): seed the ever-member set with the leader's
             # pid — a member unreadable FROM BIRTH is still watched.
             record.ever_members = (int(pid),)
@@ -386,6 +971,8 @@ class RamGuard:
                 record.reason = REASON_LEADER_UNREADABLE
                 self._counters.bump("ram_kill_refusals_" + refusal_bucket(REASON_LEADER_UNREADABLE))
             self._registry[tracking_id] = record
+        # ── D4 — the SPAWN log line (closes the proc.exec attribution gap) ──
+        self._log_spawn(record)
         return record
 
     def read_verdict(self, tracking_id: str) -> Optional[SpawnRecord]:
@@ -395,6 +982,45 @@ class RamGuard:
             if record is not None:
                 return record
             return self._released.get(tracking_id)
+
+    def _release_reservation_once(self, record: SpawnRecord) -> None:
+        """Return a record's reservation to the ledger — AT MOST ONCE.
+
+        **Fix cycle C2 (2026-12-08).**  Every exit path funnels through
+        here: ``release()``, the liveness sweep, the lane's pop, a
+        ``register()`` overwrite.  ``reservation_returned`` is set under
+        the lock, so two racing paths cannot double-release, and a
+        record that is POPPED without going through ``release()`` can
+        never leak its grant — the defect that drove the lane to
+        ``budget-exhausted`` after ~2–3 executions.
+        """
+        with self._lock:
+            if getattr(record, "reservation_returned", False):
+                return
+            record.reservation_returned = True
+            reserved = int(getattr(record, "reserved_bytes", 0) or 0)
+            lane_key = getattr(record, "lane_key", "daemon")
+        if reserved > 0:
+            self._budget.release(lane_key=lane_key, reserved_bytes=reserved)
+            # The ledger MUTATED — the observer's read-side is refreshed by
+            # the TICK thread (never an fsync on the agent's event loop).
+            self._request_snapshot_publish()
+
+    def release_reservation(self, *, lane_key: str, reserved_bytes: int) -> None:
+        """Return a reservation taken by :meth:`admit` — the spawn paths.
+
+        The PREPARED spawn's release hook: the step-3 refusal (no
+        enforcer could be armed) and the spawn-failure path (``arm()``
+        raised or returned nothing) both reserved at admission and must
+        give it back.  Without this, a ``containment-unavailable``
+        refusal leaks a grant and the NEXT spawn is refused with
+        ``budget-exhausted`` — masking the real reason.
+        """
+        reserved = int(reserved_bytes or 0)
+        if reserved <= 0:
+            return
+        self._budget.release(lane_key=str(lane_key or "daemon"), reserved_bytes=reserved)
+        self._request_snapshot_publish()
 
     def release(self, tracking_id: str, *, force: bool = False) -> bool:
         """The guard-side release API.
@@ -421,7 +1047,10 @@ class RamGuard:
             self._registry.pop(tracking_id, None)
             record.mark_released()
             self._remember_released(record)
-            return True
+        # The RESERVATION returns to the budget (the execution is gone) —
+        # through the ONE idempotent retire.
+        self._release_reservation_once(record)
+        return True
 
     def _remember_released(self, record: SpawnRecord) -> None:
         self._released[record.tracking_id] = record
@@ -472,6 +1101,7 @@ class RamGuard:
         while not self._stop.is_set():
             try:
                 self._tick_once()
+                self._maybe_publish_snapshot()
                 with self._lock:
                     self._missed_samples = 0
             except Exception:
@@ -491,6 +1121,11 @@ class RamGuard:
             records = list(self._registry.values())
         # The scan is OUTSIDE the lock — it is the expensive part.
         table = scan_proc(self._proc_root)
+        # ── The env-stamp index — ONE pass over the daemon uid's processes,
+        # matching every live record's ownership stamp.  This is the leg
+        # that reaches the ORPHAN (re-parented to init ⇒ outside both the
+        # pgid relation and the ppid closure). ──
+        stamp_index = self._scan_env_stamp_index(records)
         if not table.scan_complete:
             # Skip-fast: enumeration failed — increment enumeration_failures
             # for every record under a SINGLE lock instead of per-record.
@@ -500,7 +1135,7 @@ class RamGuard:
             # Still run liveness sweep + heartbeat stamping below.
         else:
             for record in records:
-                self._sample_record(record, table, now)
+                self._sample_record(record, table, now, stamp_index)
         if self._sweep_every_ticks > 0 and self._ticks % self._sweep_every_ticks == 0:
             self._liveness_sweep()
         # Heartbeat truthfulness (C6): stamp last_tick_at ONLY after a
@@ -508,8 +1143,33 @@ class RamGuard:
         with self._lock:
             self._last_tick_at = now
 
-    def _sample_record(self, record: SpawnRecord, table, now: float) -> None:
-        """Sample one record — the RSS trigger, the peak, the counters."""
+    def _scan_env_stamp_index(self, records) -> dict:
+        """The per-tick ownership-stamp index → ``{tracking_id: pids}``.
+
+        One ``/proc`` sweep per tick, matching every live record's stamp
+        (the lane's own variable).  A record with no lane mapping (an
+        unknown lane) is simply not stamped.
+        """
+        markers: dict[str, str] = {}
+        for record in records:
+            name = OWNERSHIP_ENV_VAR_BY_LANE.get(record.lane)
+            if not name:
+                continue
+            markers[record.tracking_id] = name
+        if not markers:
+            return {}
+        try:
+            index = scan_env_stamp_index(
+                self._proc_root, markers=markers, uid=os.geteuid()
+            )
+        except Exception:  # noqa: BLE001 — the scan never raises into the tick
+            return {}
+        return index
+
+    def _sample_record(
+        self, record: SpawnRecord, table, now: float, stamp_index: Optional[dict] = None
+    ) -> None:
+        """Sample one record — the union trigger, the peak, the counters."""
         if not table.scan_complete:
             # ENUMERATION FAILURE — the sample is DROPPED: the peak keeps
             # its value, no breach is evaluated, ``enumeration_failures``
@@ -518,8 +1178,13 @@ class RamGuard:
                 record.enumeration_failures += 1
             return
 
-        members, group_count, killable = self._resolve_members(record, table)
-        reading = read_tree_rss(self._proc_root, members)
+        members, group_count, killable = self._resolve_members(
+            record, table, stamp_index
+        )
+        # The HARDENED accounting metric: RSS + VmSwap (the Dec-7 fleet
+        # exhausted 8 GiB of swap BEFORE the kernel OOM killed it, and a
+        # pure-RSS accounting is blind to that).
+        reading = read_tree_rss_swap(self._proc_root, members)
 
         with self._lock:
             # Leader ruling (extended, cycle 3) — ALL consumers read the
@@ -604,8 +1269,56 @@ class RamGuard:
             record.ever_claimed = True
             self._pending.append((record.tracking_id, record.claim_token))
 
+    def _is_service_contained(self, record) -> bool:
+        """Is this record under SERVICE containment?
+
+        The record's ``containment`` is the LABEL ("service" / "tracked" /
+        "unavailable" / "none") — the value the envelope carries.  The
+        enforcer's own NAME ("linux-cgroup") is accepted too, so a record
+        registered by an older caller is still classified correctly.
+        """
+        containment = str(getattr(record, "containment", "") or "")
+        return containment in ("service", "linux-cgroup")
+
+    def _unit_alive(self, record) -> Optional[bool]:
+        """Is the CONTAINMENT UNIT still alive?  ``None`` ⇒ not applicable.
+
+        **Fix cycle C1 (M2).**  Under service containment the payload
+        lives in the UNIT's cgroup, so the CLIENT group's emptiness says
+        nothing about it.  The unit's liveness is the question that
+        matters: while the unit exists the payload may still be running
+        and the reservation must NOT go back to the fleet budget.
+        """
+        if not self._is_service_contained(record):
+            return None
+        enforcer = self._enforcer
+        if enforcer is None:
+            return None
+        checker = getattr(enforcer, "unit_alive", None)
+        if not callable(checker):
+            return None
+        unit = getattr(record, "unit", None)
+        if not unit:
+            return None
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            unit=str(unit),
+            tracking_id=str(record.tracking_id),
+            metadata={"lane": record.lane},
+        )
+        try:
+            return bool(checker(handle))
+        except Exception:  # noqa: BLE001 — the liveness question never raises
+            logger.error(
+                "ram-guard: the unit liveness probe FAILED (unit=%s) — the "
+                "record is treated as ALIVE (the reservation is kept)",
+                unit,
+                exc_info=True,
+            )
+            return True
+
     def _resolve_members(
-        self, record: SpawnRecord, table
+        self, record: SpawnRecord, table, stamp_index: Optional[dict] = None
     ) -> tuple[tuple[int, ...], int, int]:
         """Resolve the record's member set — with the CARRY-FORWARD rule.
 
@@ -618,12 +1331,17 @@ class RamGuard:
         Without the carry-forward the re-anchor would re-adopt a
         recycled pgid's members.
         """
+        stamped = ()
+        if stamp_index:
+            stamped = tuple(stamp_index.get(record.tracking_id, ()))
         resolved = resolve_members(
             table,
             pgid=record.pgid,
             leader_pid=record.pid,
             max_depth=RAM_GUARD_MAX_TREE_DEPTH,
             max_nodes=RAM_GUARD_MAX_TREE_NODES,
+            sid=record.sid,
+            env_stamped_pids=stamped,
         )
         observed_alive = {pid for pid in record.members if pid in table.entries}
         carry = self._descendant_closure(table, observed_alive)
@@ -649,7 +1367,24 @@ class RamGuard:
         group_count = sum(
             1 for pid in members if (table.entries.get(pid) is not None and table.entries[pid].pgrp == record.pgid)
         )
-        killable = group_count
+        # ── M2 (fix cycle C1): CONTAINMENT-AWARE LIVENESS ──
+        # The pgid count is the CLIENT's group.  Under service containment
+        # the payload lives in the UNIT's cgroup (a different session), so
+        # the count is always 0 and the release gates fired when the
+        # `systemd-run --wait` CLIENT exited — while the payload still ran
+        # inside the unit.  The reservation then went back to the fleet
+        # budget and the SUM across concurrent executions (the thing the
+        # aggregate budget exists to bound) was no longer bounded.
+        # The UNIT's liveness is the question that matters.
+        if self._is_service_contained(record):
+            alive = self._unit_alive(record)
+            if alive is not None:
+                group_count = 1 if alive else 0
+        # The HARDENED reachability: every member is signalled INDIVIDUALLY
+        # (the per-pid union kill), so a member that left the pgid is
+        # still REACHABLE.  Only an UNREADABLE member is unreachable.
+        unreadable = set(table.unreadable_pids)
+        killable = sum(1 for pid in members if pid not in unreadable)
         return members, group_count, killable
 
     def _descendant_closure(self, table, seeds) -> set[int]:
@@ -693,6 +1428,9 @@ class RamGuard:
                 self._registry.pop(tracking_id, None)
                 record.mark_released()
                 self._remember_released(record)
+                # C2: the sweep pops the record — it MUST also return the
+                # grant, or the ledger leaks one reservation per sweep.
+                self._release_reservation_once(record)
 
     # ── The execution-lane thread ──────────────────────────────────────────
 
@@ -793,31 +1531,61 @@ class RamGuard:
         """
         members = record.members
         started = time.monotonic()
-        reading = read_tree_pss(self._proc_root, members)
+        reading = read_tree_pss_swap(self._proc_root, members)
         elapsed_ms = (time.monotonic() - started) * 1000.0
         timed_out = elapsed_ms > self._pss_confirm_deadline_ms
         ok = (not timed_out) and bool(reading.complete)
         return reading, ok, elapsed_ms
 
     def _run_ladder(self, record: SpawnRecord) -> None:
-        """The ladder, the publication and the emitter call."""
+        """The durable append → the ladder → the publication → the emitter.
+
+        **THE ORDER IS THE SAFETY RULE (2026-12-08 item 4d).**  The
+        durable containment-kill record is WRITTEN AND FSYNCED
+        **BEFORE** the kill is issued, and OUTSIDE the lock (the same
+        discipline as the WATCHING→KILLED emitter call below).  A
+        dropped trip is an INVISIBLE LANE DEATH: the in-process bus
+        stays a fast path, but it is never the only surface.
+
+        The write's SUCCESS is not the guarantee — the ORDER is.  If the
+        append fails the kill STILL proceeds (see ``_append_durable``).
+        """
+        # ── 0. the DURABLE record — BEFORE the kill, OUTSIDE the lock ──
+        self._append_durable(record)
+
         with self._lock:
             tracking_id = record.tracking_id
 
-        status, reason = ram_kill_ladder(
-            record.pgid,
-            record.start_time_jiffies,
-            self._grace_seconds,
-            proc_root=self._proc_root,
-            tracking_id=record.tracking_id,
-            captured_pgid=record.pgid,
-            registered=True,
-            guard_enabled=self._enabled,
-            platform=self._platform,
-            lane=record.lane,
-            on_ownership_unverified=lambda: self._bump("ownership_unverified"),
-            watched_pids=record.ever_members,
-        )
+        if self._is_service_contained(record):
+            # M4 (fix cycle C1): under SERVICE containment the sampling
+            # ladder is the WRONG TARGET — its ``os.killpg`` hits the
+            # CLIENT's process group, while the payload lives in the
+            # UNIT's cgroup.  The kill must go through the enforcer, which
+            # stops the unit (and therefore the whole cgroup).
+            status, reason = self._terminate_service(record)
+        else:
+            status, reason = ram_kill_ladder(
+                record.pgid,
+                record.start_time_jiffies,
+                self._grace_seconds,
+                proc_root=self._proc_root,
+                tracking_id=record.tracking_id,
+                captured_pgid=record.pgid,
+                registered=True,
+                guard_enabled=self._enabled,
+                platform=self._platform,
+                lane=record.lane,
+                on_ownership_unverified=lambda: self._bump("ownership_unverified"),
+                watched_pids=record.ever_members,
+                union_pids=record.members,
+            )
+
+        # ── 0b. the OUTCOME correction (fix cycle C1 × item 4d) ──
+        # The durable record was written BEFORE the signal (the ORDER
+        # guarantee).  If the kill could not be issued, the channel must
+        # not read as a kill that never happened — record the failure.
+        if status != "killed":
+            self._append_durable_outcome(record, status, reason)
 
         now = time.time()
         publish = False
@@ -830,6 +1598,15 @@ class RamGuard:
                     self._counters.bump("tree_incomplete")
                 publish = True
                 group_empty = reason != REASON_TREE_INCOMPLETE
+            elif status == STATUS_KILL_FAILED:
+                # The kill did NOT complete — survivors remain.  The record
+                # STAYS in the ledger (the survivors still count against
+                # the lane + fleet budgets) and the envelope carries the
+                # member count.  It is NOT a KILLED verdict.
+                record.mark_kill_failed(now, reason)
+                self._counters.bump("ram_kill_failures")
+                publish = True
+                group_empty = False
             elif status == "already-dead":
                 # ``already-dead:group-empty`` — the group is empty, the
                 # watch is over, nothing was signalled.
@@ -868,6 +1645,8 @@ class RamGuard:
                     self._registry.pop(tracking_id, None)
                     record.mark_released()
                     self._remember_released(record)
+                    # C2: the pop returns the grant.
+                    self._release_reservation_once(record)
 
         if refusal is not None:
             # A REFUSAL emits NO event (arch §17.2 — operational, not
@@ -878,6 +1657,33 @@ class RamGuard:
             self._log_refusal(record, refusal)
 
     # ── The event HOOK (T23) ───────────────────────────────────────────────
+
+    def _log_spawn(self, record: SpawnRecord) -> None:
+        """The SPAWN log line — ONE per guarded execution, on BOTH surfaces.
+
+        D4: the proc lane used to leave NO spawn trace, so a proc.exec
+        kill could not be attributed to any instance.  This line closes
+        that gap: it names the instance, the lane, the tracking id, the
+        containment, the unit and the budget state.  CONTENT-FREE — ids
+        and numbers only (no argv, no env, no paths, no reprs).
+        """
+        payload = {
+            "event": "spawn",
+            "ts": time.time(),
+            "instance_id": record.instance_id,
+            "job_ref": getattr(record, "job_ref", None),
+            "lane": record.lane,
+            "surface": record.lane,
+            "tracking_id": record.tracking_id,
+            "unit": getattr(record, "unit", None),
+            "containment": getattr(record, "containment", "tracked"),
+            "limit_bytes": int(record.ceiling_bytes),
+            "peak_bytes": int(record.observed_peak_bytes),
+            "reason": record.reason or "",
+            "ceiling_source": getattr(record, "ceiling_source", ""),
+            "budget": dict(getattr(record, "budget", {}) or {}),
+        }
+        logger.info("ram-guard: %s", json.dumps(payload, default=str))
 
     def _log_refusal(self, record: SpawnRecord, reason: str) -> None:
         """The REFUSAL transition log line — CONTENT-FREE (arch §5 / :779).
@@ -941,6 +1747,159 @@ class RamGuard:
 
     # ── Counter helper ────────────────────────────────────────────────────
 
+    def _build_durable_record(self, record: SpawnRecord) -> dict:
+        """The metadata-only containment-kill record (item 4d).
+
+        NEVER an environment, NEVER a command line, NEVER a payload —
+        the same content-free discipline as the transition log line.
+        ``evidence`` is a path-or-ref the observer can follow; when the
+        guard knows of no durable location the APPENDER stamps its own.
+        """
+        budget = getattr(record, "budget", None) or {}
+        publisher = getattr(self, "_publisher", None)
+        evidence = ""
+        publisher_path = getattr(publisher, "path", None)
+        if publisher_path is not None:
+            evidence = str(publisher_path)
+        return {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "kind": DURABLE_KIND_CONTAINMENT_KILL,
+            "instance_id": str(record.instance_id or ""),
+            "lane": str(record.lane or ""),
+            "surface": surface_for_lane(record.lane),
+            "tracking_id": str(record.tracking_id),
+            "unit": record.unit,
+            "limit_bytes": int(record.ceiling_bytes),
+            "peak_bytes": int(record.observed_peak_bytes or 0),
+            "reason": str(record.reason or record.trigger or ""),
+            "budget": dict(budget),
+            "reserved_bytes": int(getattr(record, "reserved_bytes", 0) or 0),
+            "evidence": evidence,
+        }
+
+    def _append_durable(self, record: SpawnRecord) -> bool:
+        """Write the containment-kill record — and NEVER withhold the kill.
+
+        Returns ``True`` only when the record was appended AND fsynced.
+        On ANY failure — no appender injected, the appender returning
+        ``False``, or the appender raising — this logs an ERROR, bumps
+        ``ram_containment_event_failures`` and returns ``False``.  The
+        caller kills regardless: **the ORDER is the guarantee, not the
+        write's success.**
+        """
+        appender = self._durable_append
+        if appender is None:
+            # No durable surface was wired (a bare/test construction).
+            # Counted and logged — never silent.
+            with self._lock:
+                self._counters.bump("ram_containment_event_failures")
+            logger.error(
+                "ram-guard: no durable append surface is wired — the "
+                "containment-kill record for tracking_id=%s was NOT "
+                "written; the kill STILL proceeds (the ORDER is the "
+                "guarantee, not the write's success)",
+                record.tracking_id,
+            )
+            return False
+        try:
+            payload = self._build_durable_record(record)
+            ok = bool(appender(payload))
+            failure = None if ok else "the appender returned False"
+        except Exception as exc:  # noqa: BLE001 — the kill never raises
+            ok = False
+            failure = "%s: %s" % (type(exc).__name__, exc)
+        if not ok:
+            with self._lock:
+                self._counters.bump("ram_containment_event_failures")
+            logger.error(
+                "ram-guard: the durable containment-kill record for "
+                "tracking_id=%s was NOT written (%s) — the kill STILL "
+                "proceeds; the ORDER is the guarantee, not the write's "
+                "success",
+                record.tracking_id,
+                failure,
+            )
+        return ok
+
+    def _terminate_service(self, record: SpawnRecord) -> tuple[str, str]:
+        """The SERVICE kill — the UNIT, not the client's process group.
+
+        **Fix cycle C1 (M4).**  Under service containment the payload is
+        in the transient unit's cgroup; the sampling ladder's
+        ``os.killpg`` targets the CLIENT's group and cannot stop it.  The
+        kill therefore goes through the ENFORCER, which stops the unit —
+        the whole cgroup, with the payload inside it.
+
+        The reason is the generic kill reason (``killed:ladder``); the
+        ENVELOPE's ``containment`` field carries the mechanism
+        ("service").  A dedicated reason code would be a vocabulary
+        change (the set is pinned) — flagged, not taken here.
+        """
+        enforcer = self._enforcer
+        if enforcer is None:
+            logger.error(
+                "ram-guard: the service kill has NO enforcer (unit=%s) — "
+                "the kill was NOT delivered",
+                getattr(record, "unit", None),
+            )
+            return STATUS_KILL_FAILED, REASON_KILL_FAILED
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            pid=int(record.pid),
+            pgid=int(record.pgid),
+            unit=getattr(record, "unit", None),
+            tracking_id=str(record.tracking_id),
+            process=None,
+            metadata={"lane": record.lane},
+        )
+        try:
+            killed = bool(enforcer.terminate(handle, force=True))
+        except Exception:  # noqa: BLE001 — the kill never raises into the lane
+            logger.error(
+                "ram-guard: the service containment kill FAILED (unit=%s)",
+                getattr(record, "unit", None),
+                exc_info=True,
+            )
+            return STATUS_KILL_FAILED, REASON_KILL_FAILED
+        if killed:
+            return "killed", REASON_LADDER
+        return STATUS_KILL_FAILED, REASON_KILL_FAILED
+
+    def _append_durable_outcome(
+        self, record: SpawnRecord, status: str, reason: Optional[str]
+    ) -> bool:
+        """Append the CORRECTION record when the kill was NOT issued.
+
+        The pre-kill record cannot be un-written (it is the receipt that
+        makes the ordering safe), so honesty is restored by appending
+        ``kind="containment_kill_unsucceeded"`` with the outcome.  The
+        same failure discipline as ``_append_durable``: never raise,
+        count the failure, never withhold anything.
+        """
+        appender = self._durable_append
+        if appender is None:
+            return False
+        try:
+            payload = self._build_durable_record(record)
+            payload["kind"] = DURABLE_KIND_CONTAINMENT_KILL_UNSUCCEEDED
+            payload["outcome"] = "%s:%s" % (status, reason or "")
+            ok = bool(appender(payload))
+            failure = None if ok else "the appender returned False"
+        except Exception as exc:  # noqa: BLE001 — never raise into the lane
+            ok = False
+            failure = "%s: %s" % (type(exc).__name__, exc)
+        if not ok:
+            with self._lock:
+                self._counters.bump("ram_containment_event_failures")
+            logger.error(
+                "ram-guard: the durable OUTCOME record for tracking_id=%s "
+                "was NOT written (%s) — the channel may read as a kill "
+                "that did not happen",
+                record.tracking_id,
+                failure,
+            )
+        return ok
+
     def _bump(self, key: str) -> None:
         with self._lock:
             self._counters.bump(key)
@@ -948,6 +1907,8 @@ class RamGuard:
 
 __all__ = [
     "COUNTER_KEYS",
+    "DURABLE_KIND_CONTAINMENT_KILL",
+    "DURABLE_KIND_CONTAINMENT_KILL_UNSUCCEEDED",
     "HEARTBEAT_KEYS",
     "RAM_GUARD_PENDING_MAX",
     "RAM_GUARD_SWEEP_EVERY_TICKS",

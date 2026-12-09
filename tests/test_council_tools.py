@@ -121,6 +121,11 @@ def _make_manager(
     manager._lifecycle_service._resolve_model_override = MagicMock(side_effect=_resolve)
 
     manager.spawn_instance = MagicMock(return_value=spawn_result)
+    # The ASYNC facade the council tool bodies await (f1-offloop-route) —
+    # delegates to the SAME sync stub (assertions keep their meaning).
+    manager.spawn_instance_async = AsyncMock(
+        side_effect=lambda **kw: manager.spawn_instance(**kw)
+    )
     return manager
 
 

@@ -42,6 +42,18 @@ def _receipt_preserve_arms_sql(engine: Engine) -> tuple[str, str]:
     # harnesses stub the sqlalchemy namespace module, and a lazy import
     # under that stub would break the boot wipe (the exact wedge class
     # this lane exists to prevent).
+    # has_jobs / has_events default to "absent" ONLY on the verified
+    # fact path (a successful probe that finds no row). A probe ERROR is
+    # an UNKNOWN — it must NOT be conflated with verified absence, because
+    # that silently drops both receipt arms and makes the MQ wipe weaker
+    # than the task-side wipe (the asymmetry defect). On an error we mirror
+    # the task side, which references job_queue_items and event
+    # unconditionally, so the MQ keep-set stays a SUPERSET of the task
+    # keep-set. If the tables are truly absent this surfaces as a louder
+    # SQL error at wipe time instead of silent data loss.
+    has_jobs = False
+    has_events = False
+    probe_errored = False
     try:
         dialect_name = getattr(getattr(engine, "dialect", None), "name", "")
         if dialect_name == "sqlite":
@@ -54,20 +66,35 @@ def _receipt_preserve_arms_sql(engine: Engine) -> tuple[str, str]:
                 "SELECT 1 FROM information_schema.tables "
                 "WHERE table_name = :tname LIMIT 1"
             )
+        # Use SQLAlchemy ``text()`` with a named bind so the placeholder is
+        # translated to the dialect's paramstyle by SQLAlchemy's compiler.
+        # ``exec_driver_sql`` hands the dict straight to the DBAPI driver,
+        # which on psycopg3 (pyformat/positional) does NOT understand the
+        # ``:name`` named form and raises SyntaxError — the live defect.
+        # ``sqlalchemy.inspect`` stays unimported (hermetic harness stubs).
+        from sqlalchemy import text as _text
+
         with engine.connect() as probe_conn:
-            has_jobs = probe_conn.exec_driver_sql(
-                probe_sql, {"tname": "job_queue_items"}
+            has_jobs = probe_conn.execute(
+                _text(probe_sql), {"tname": "job_queue_items"}
             ).first() is not None
-            has_events = probe_conn.exec_driver_sql(
-                probe_sql, {"tname": "event"}
+            has_events = probe_conn.execute(
+                _text(probe_sql), {"tname": "event"}
             ).first() is not None
     except Exception as inspect_err:  # noqa: BLE001 — never wedge the wipe
+        probe_errored = True
         logger.warning(
-            "JOURNAL: receipt-arm table probe failed (%s) — the mq wipe "
-            "degrades to the legacy running/paused predicate",
+            "JOURNAL: receipt-arm table probe ERRORED (%s) — this is an "
+            "UNKNOWN, not a verified absence. Mirroring the task side "
+            "(which references job_queue_items and event unconditionally) "
+            "so the MQ keep-set cannot be weaker than the task keep-set: "
+            "treating BOTH tables as present. If the tables are truly "
+            "absent this surfaces as a louder SQL error at wipe time, not "
+            "silent data loss.",
             inspect_err,
         )
-        return ("", "")
+        has_jobs = True
+        has_events = True
     if not has_jobs:
         logger.warning(
             "JOURNAL: job_queue_items table absent — the MQ wipe's FP1 "
@@ -1582,11 +1609,15 @@ class SQLModelMessageQueueRepository:
         """Synchronous coordinator: capture + DELETE in one shot.
 
         P3 / decision (f) — preserves the v0.18-era synchronous
-        semantics (capture + DELETE in a single Session, audit log
-        at :1136-1143) for non-boot callers and tests. The boot
-        path now goes through :meth:`capture_doomed_ids_and_audit`
-        + :meth:`delete_doomed_ids` separately so the DELETE moves
-        off the boot critical path (D-P3.9 / D-P3.10).
+        semantics (capture + DELETE in a single Session) for non-boot
+        callers and tests. This method has ZERO production callers:
+        the boot path is the capture/DELETE split —
+        :meth:`capture_doomed_ids_and_audit` (the ``InstanceManager``
+        constructor's ``discard_on_startup`` CAPTURE_PHASE,
+        ``daemon/manager.py``) then :meth:`delete_doomed_ids` (the
+        deferred DELETE_PHASE fired from ``daemon/api.py`` post-readyz)
+        — so the DELETE moves off the boot critical path
+        (D-P3.9 / D-P3.10).
 
         Args:
             preserve_in_flight: When ``False`` (default) every
@@ -1686,17 +1717,24 @@ class SQLModelMessageQueueRepository:
                 # hardcoded here to avoid a cross-repo import cycle.
                 #
                 # F-1 (durability-f1-f2 / phase1, plan §2, §13b) —
-                # queue-side ownership block: the wipe-side
-                # ``daemon/services/instance_lifecycle.py`` block
-                # (boot step 1: ``InstanceManager`` constructor's
-                # ``discard_on_startup`` wipe; plan §5). The
-                # ``_parent_errored`` flip in ``dependency_bus.py``
-                # and this wipe are the F-1 contract's two seams.
+                # queue-side ownership block. The BOOT wipe is the
+                # capture/DELETE split, NOT this method: CAPTURE_PHASE
+                # via ``capture_doomed_ids_and_audit`` (the
+                # ``InstanceManager`` constructor's ``discard_on_startup``
+                # step) and the deferred DELETE_PHASE via
+                # ``delete_doomed_ids`` (fired from ``daemon/api.py``
+                # post-readyz); this sync coordinator shares the same
+                # predicate and exists for non-boot callers and tests
+                # (zero production callers). The ``_parent_errored``
+                # flip in ``dependency_bus.py`` and the F-1 wipe
+                # predicate (identical on both paths) are the F-1
+                # contract's two seams.
                 result = session.exec(
                     text(
                         "DELETE FROM message_queue WHERE message_id NOT IN "
                         "(SELECT message_id FROM task "
                         "WHERE status IN ('running', 'paused')"
+                        f"{_fp1_arm_sql}{_event_arm_sql}"
                         f"{_arm3_keep_sql}"
                         ")"
                     )

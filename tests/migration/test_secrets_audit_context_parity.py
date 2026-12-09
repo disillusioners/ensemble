@@ -40,6 +40,7 @@ Fences (project critical notes):
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import uuid
 from pathlib import Path
@@ -271,21 +272,22 @@ def _postgres_p1shape_scratch_engine() -> Iterator[Engine]:
 def _sqlite_scratch_engine() -> Iterator[Engine]:
     """Yield a fresh file-SQLite engine (OS-temp mkdtemp fence)."""
     db_dir = tempfile.mkdtemp(prefix="p2_ctx_parity_")
-    db_path = os.path.join(db_dir, "scratch.db")
-    engine = create_engine(
-        f"sqlite:///{db_path}",
-        connect_args={"check_same_thread": False},
-    )
-    SQLModel.metadata.create_all(engine)
+    engine = None
     try:
+        db_path = os.path.join(db_dir, "scratch.db")
+        engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        SQLModel.metadata.create_all(engine)
         yield engine
     finally:
-        engine.dispose()
-        for ext in ("", "-wal", "-shm"):
-            try:
-                os.unlink(db_path + ext)
-            except OSError:
-                pass
+        if engine is not None:
+            engine.dispose()
+        # The DIR is the leak: unlinking the db files left the (now
+        # empty) mkdtemp dir behind. rmtree takes the dir and every
+        # sqlite side-car (-wal/-shm/-journal) with it.
+        shutil.rmtree(db_dir, ignore_errors=True)
 
 
 def _audit_columns_pg(engine: Engine) -> dict[str, tuple[str, str]]:
@@ -351,7 +353,6 @@ def test_fresh_pg_create_all_carries_context_column(_postgres_scratch_engine):
     ]
 
 
-@pytest.mark.integration
 def test_fresh_sqlite_create_all_carries_context_column(_sqlite_scratch_engine):
     """Fresh SQLite: create_all parity for secrets_audit.context."""
     engine = _sqlite_scratch_engine

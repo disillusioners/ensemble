@@ -166,6 +166,14 @@ class _FakeManager:
     def spawn_instance(self, **kwargs):
         return self._lifecycle_service.spawn_instance(**kwargs)
 
+    async def spawn_instance_async(self, **kwargs):
+        """The ASYNC facade the tool bodies await (f1-offloop-route).
+
+        Delegates to the same sync ``spawn_instance`` above — faithful to
+        the real facade for an agent OUTSIDE the sonic pre-flight set.
+        """
+        return self._lifecycle_service.spawn_instance(**kwargs)
+
     async def ensure_mcp_preloaded(self, *args, **kwargs):
         return None
 

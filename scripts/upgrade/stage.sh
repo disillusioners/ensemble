@@ -739,6 +739,25 @@ chmod +x "$STAGE_TMP/launcher.sh"
 # so the sibling relation the stop step resolves holds INSIDE the payload
 # as well as inside a flat install (docs/deployment.md:800 anticipates
 # exactly releases/<ver>/scripts/upgrade/promote.sh).
+
+# ── WORKING-TREE CENSUS GATE (build-time anti-drift) ────────────────────────
+# WHY IT LIVES IN THE PAYLOAD BUILDER: the family list is a per-FILE
+# enumeration (the one-transport ruling), so an undeclared file simply never
+# ships — a silent omission that used to surface only weeks later as a
+# mechanism that does not run. Censusing the WORKING TREE here, immediately
+# BEFORE the payload is assembled, turns that omission into a BUILD failure:
+# every regular file under scripts/upgrade/ (declared or its two explicit
+# NON_SHIPPED siblings) and scripts/maintenance/ (STRICT — no allow-list)
+# must be a declared family member, or staging REFUSES. The tree censused is
+# explicitly the tree being staged ($REPO_ROOT). A declared member ABSENT
+# from the tree is not this gate's concern — executor_family_install below
+# is already fail-closed on that direction.
+if ! executor_family_verify_working_tree_census "$REPO_ROOT"; then
+    _warn "executor script family CENSUS FAILED — refusing to stage a payload whose working tree carries an UNDECLARED scripts/ file (the offending path(s) are listed above; declare each in executor_family_paths or remove it)"
+    rm -rf "$STAGE_TMP"
+    exit 1
+fi
+
 executor_family_install "$REPO_ROOT" "$STAGE_TMP" || {
     _warn "executor script family staging FAILED — refusing to stage a payload that carries no executor scripts (the v0.29.16 promote-halt class: the stop step would resolve no stop script)"
     rm -rf "$STAGE_TMP"

@@ -1,5 +1,5 @@
 ---
-version: 1.3.0
+version: 1.3.2
 category: maintenance
 auto_load: true
 ---
@@ -30,15 +30,19 @@ Mid-string or indented forms return `None` - invisible FOREVER post-boundary (le
 
     /home/nea/agents-ensemble/current/scripts/maintenance/run_disk_inflight_detector.sh /home/nea/ensemble-src <FENCE_DB_NAME> --path /home/nea --threshold 90 --relay-threshold 95
 
-`--allow-db`/DB-name is REQUIRED — wrapper passes DB name; detector refuses any DB not allowed; never pass a live DB name. (detail: `worktree-reclaim`.)
+`--allow-db`/DB-name is REQUIRED for the DB form; the detector refuses any DB not allowed; never pass a live DB name. Wrapper accepts exactly: the DB form; the no-DB fallback (`$2` option-shaped); NOTHING with no `$2` — usage guard, rc 2, no stdout.
 
 ### Live-only-host fallback (DOCUMENTED)
 
-The live deployment has exactly one DB (`ensemble_prod`) — so the REQUIRED invocation above CANNOT be run when the rule needs it. Documented fallback: the same detector WITHOUT the DB argument —
+Live-only host: exactly one DB (`ensemble_prod`) — the REQUIRED invocation above cannot run. Documented fallback: the same detector WITHOUT the DB argument —
 
     /home/nea/agents-ensemble/current/scripts/maintenance/run_disk_inflight_detector.sh /home/nea/ensemble-src --path /home/nea --threshold 90 --relay-threshold 95
 
-Covers: the path scan, live processes, artifact mtimes. Does NOT cover: the dispatch ledger (typed/legacy rows) or `token_coverage`. A DEGRADED MEASUREMENT MUST BE LABELLED `measurement: degraded` — never treated as a clean reading, never used to satisfy "nothing is in flight", never used to justify a relay. A degraded reading that cannot prove in-flight state is reported as unknown-in-flight — not the same as nothing in flight.
+Measures NOTHING: the fence precedes connection and sampler — no dispatch ledger, no disk percentage or free bytes; a labelled DEGRADED REFUSAL, not a disk reading. A DEGRADED MEASUREMENT MUST BE LABELLED `measurement: degraded` (now IMPLEMENTED in the detector); degraded census fields are NULL. The bare predicate `not in_flight and not action_needed` is TRUE (`not None` is True): `measurement` is the load-bearing gate. stdout JSON only; degraded path exits NON-ZERO rc 2 — read the JSON AND honour the rc.
+
+The degraded branch CANNOT prove in-flight (no ledger, no `token_coverage`) ⇒ degraded = UNKNOWN-in-flight, NOT nothing-in-flight ⇒ IT CAN ONLY SUPPRESS, NEVER AUTHORISE. A named DB is still required to authorise anything.
+
+CONSUMER BRANCH RULE: `measurement == "ok"` authorises; anything else may only suppress.
 
 ### THE RECENCY GUARD MUST RESOLVE ITS SOURCE (leg B)
 
@@ -253,7 +257,7 @@ VELOCITY_TRIGGER_HORIZON_S = 21600
 - SUSTAINED-INTERVAL FLOOR: 2 adjacent intervals for the peak leg — a rate is NEVER quoted off ONE interval.
 - SAMPLING CADENCE: 3600 s = 1 h — the detector's OWN hourly disk-threshold schedule. The window is 6 h because 6 h holds up to 7 samples at that cadence; a shorter window would hold too few samples for a band at all.
 - REFERENCE PEAK: 13.9 GiB/h — the measured peak sustained depletion rate of the 2026-12-05 event the level trigger missed. It is the yardstick the trigger is DERIVED from, never re-quoted as a live measurement.
-- HEADROOM FACTOR: 0.5 — the trigger fires at HALF the reference peak, because a trigger pinned AT the observed worst burst would miss an equally large burst with a different sawtooth shape. Half the reference peak still sits far above the ~1.3 GiB/h net average of ordinary churn, so it does not fire on the sawtooth's own noise.
+- HEADROOM FACTOR: 0.5 — the trigger fires at HALF the reference peak: a trigger pinned AT the observed worst burst would miss an equally large burst with a different sawtooth shape, while half the reference peak still sits far above the ~1.3 GiB/h net average of ordinary churn.
 - DERIVED TRIGGER RATE: 6.95 GiB/h (= 13.9 x 0.5).
 - TRIGGER BYTES: 7462505676 B — one hour at the trigger rate. The action selects on BYTES.
 - PROJECTION HORIZON: 21600 s = 6 h — the fastest admissible sustained rate must reach the 90% threshold within this horizon for the projection leg to fire.
@@ -263,7 +267,7 @@ VELOCITY_TRIGGER_HORIZON_S = 21600
 The detector emits TWO distinct bands. They are different quantities and one is never presented as the other.
 
 1. RATE BAND (`low_bytes_per_hour` .. `high_bytes_per_hour`): `low` is the NET average over the whole window; `high` is the PEAK SUSTAINED rate (over >= 2 adjacent intervals). The band travels with the WINDOW it was measured over (`window_s` / `window_hours`) and the SAMPLE COUNT it rests on (`sample_count`), and it carries `is_point` — a band is never a point estimate.
-2. PROJECTION BAND (`low_s` .. `high_s`, equivalently `low_hours` .. `high_hours`): the SOONEST the 90% threshold can be reached (at the fastest admissible sustained rate) and the LATEST (at the net rate). This is a TIME band to the threshold and is NOT the rate band.
+2. PROJECTION BAND (`low_s` .. `high_s`, equivalently `low_hours` .. `high_hours`): the SOONEST the 90% threshold can be reached (at the fastest admissible sustained rate) and the LATEST (at the net rate) — a TIME band to the threshold, NOT the rate band.
 
 Measured example — the 2026-12-05 sawtooth: rate band low 1.26 GiB/h (net over 4 h) .. high 6.388 GiB/h (peak sustained over 2 intervals), 6 samples, 5 intervals, `is_point` = false.
 
@@ -316,8 +320,8 @@ The machine-enforced copy of these numbers is owned by another module (scripts/m
 
 THE OWNER'S LIFECYCLE IS THE TAP. A cleanup pass is a PUMP, and the owner's own completion reclaims its own residue. The proof: the ari-room harness left 8.88 GiB with NO cleanup code at all — no rm, no rmtree, no unlink, no trap, no driver, no manifest — and the OWNING LANE reclaimed it within the hour. No ruling, no guard override, no operator.
 
-Therefore: NEVER DELETE ANOTHER LANE'S LIVE SCRATCH. The ownership gate is an INDEPENDENT gate that NO BUDGET may bypass — a budget authorizes bytes, it never authorizes taking another lane's working state. The ownership gate is evaluated FIRST and separately, and a class budget cannot buy past it.
+Therefore: NEVER DELETE ANOTHER LANE'S LIVE SCRATCH. The ownership gate is an INDEPENDENT gate that NO BUDGET may bypass — it is evaluated FIRST and separately: a budget authorizes bytes, never another lane's working state.
 
 ## FIXTURE 6 (Part 4.6 of the commission) — ceiling vs bytes (NEW in v1.3.0)
 
-The percentage is a CEILING; the action selects on BYTES. Confirm the rule is present: df Use% rounds UP; the true ratio is used/size and can be a full point below the ceiling; never quote the ceiling as the ratio. The action is decided on FREE BYTES calibrated to the volume size; the percentage is retained ONLY as a coarse early warning and never selects the action.
+The percentage is a CEILING; the action selects on BYTES. Confirm the rule is present: df Use% rounds UP; the true ratio is used/size, a full point below the ceiling; never quote the ceiling as the ratio. The action is decided on FREE BYTES calibrated to the volume size; the percentage is a coarse early warning and never selects the action.

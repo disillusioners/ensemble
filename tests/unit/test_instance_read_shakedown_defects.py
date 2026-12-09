@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import tempfile
 import shutil
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -786,16 +786,18 @@ def fleet_db():
     under test, not weakening an assertion.
     """
     tmpdir = tempfile.mkdtemp(prefix="shakedown-fleet-")
-    engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
-    SQLModel.metadata.create_all(engine)
-    create_checkpoints_table(engine)
+    engine = None
     try:
+        engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
+        SQLModel.metadata.create_all(engine)
+        create_checkpoints_table(engine)
         yield engine
     finally:
-        try:
-            engine.dispose()
-        except Exception:
-            pass
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception:
+                pass
         # LOUD teardown: a failed rmtree raises (the leaking test goes RED,
         # never silent). The dispose guard above is the only swallow — a
         # dispose failure must not mask the rmtree.

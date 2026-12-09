@@ -444,9 +444,12 @@ def test_the_house_client_disables_the_sdk_retry_and_keeps_the_backup_url(
     assert captured["llm_config"].get("base_url_backup") == (
         "http://backup.invalid/v1"
     )
-    # The service does NOT override the facade's budget — the house
-    # defaults ARE the ceiling.
-    assert captured["factory_kwargs"] == {}
+    # The lane now hands the facade a PER-CALL budget instead of inheriting
+    # the shared 45.0 s default: the budget rides the poignancy lane's own
+    # call_timeout_s knob (30.0 s).
+    assert captured["factory_kwargs"]["transient_max"] == 1
+    assert captured["factory_kwargs"]["timeout_max"] == 1
+    assert captured["factory_kwargs"]["wall_clock_cap_s"] == 30.0
 
 
 # ── the knob truth table (AC4 / V2-D 4.7 / 4.9) ─────────────────────────

@@ -44,11 +44,46 @@ from typing import TYPE_CHECKING, Any
 
 from daemon.constants import MAX_ERROR_LEN, RETRY_BUDGET_EXHAUSTED_MARKER
 from daemon.services.event_registry import record as _event_registry_record
+from daemon._special_token_fingerprint import fingerprint_special_tokens
+
+# ── LangGraph recursion-ceiling exhaustion ───────────────────────────────────
+#
+# ``GraphRecursionError`` is raised by LangGraph's Pregel loop when the graph
+# exhausts ``recursion_limit`` (the agent's step budget for one turn) without
+# hitting a stop condition. It subclasses ``RecursionError`` -> ``RuntimeError``,
+# so WITHOUT the branch in :func:`_classify_error_type` it lands on the generic
+# ``runtime_error`` lane and the parent is told "something went wrong" instead
+# of "this turn hit the step ceiling" — the parent then revives the child into
+# the SAME wall.
+#
+# IMPORT DEFENSIVENESS: the import is guarded so that ANY failure while
+# importing the class — a LangGraph version bump that RELOCATES it, a broken
+# install, or a non-ImportError raised during the import — can never break
+# THIS module's import (every error path in the daemon imports it). The guard
+# catches ``Exception`` (not just ``ImportError``) on purpose: a broken
+# langgraph install must degrade this module, never break it.
+#
+# A RENAME is NOT covered by either detector: the isinstance check compares
+# against the imported symbol and the fallback matches the literal class name
+# ``GraphRecursionError``. A renamed class (e.g. ``RecursionCeilingError``)
+# falls through to the generic ``runtime_error`` lane — only a RELOCATION is
+# tolerated by the name+module matcher in :func:`_is_graph_recursion_error`.
+logger = logging.getLogger(__name__)
+
+try:  # pragma: no cover - the direct import path is environment-dependent
+    from langgraph.errors import GraphRecursionError as _GraphRecursionError
+except Exception as _langgraph_import_err:  # pragma: no cover - missing/broken
+    # Degraded value: ``None`` keeps the name+module matcher in charge.
+    _GraphRecursionError = None
+    logger.warning(
+        "message_processing_errors: could not import "
+        "langgraph.errors.GraphRecursionError (%s) — falling back to the "
+        "name+module matcher",
+        type(_langgraph_import_err).__name__,
+    )
 
 if TYPE_CHECKING:
     pass
-
-logger = logging.getLogger(__name__)
 
 
 def _truncate_error(error: str, max_len: int = MAX_ERROR_LEN) -> str:
@@ -62,6 +97,9 @@ def _truncate_error(error: str, max_len: int = MAX_ERROR_LEN) -> str:
     Returns:
         The cleaned, length-bounded error string.
     """
+    # Pre-pass: replace any cl100k special-token literal with a transport-safe
+    # fingerprint BEFORE the HTML strip (which would otherwise delete it).
+    error = fingerprint_special_tokens(error)
     if "<" in error and ">" in error:
         error = error.replace("<", " <").replace(">", "> ")
         error = re.sub(r"<[^>]+>", "", error)
@@ -69,6 +107,61 @@ def _truncate_error(error: str, max_len: int = MAX_ERROR_LEN) -> str:
     if len(error) > max_len:
         return error[:max_len] + "..."
     return error
+
+
+def _is_graph_recursion_error(e: Exception) -> bool:
+    """Return True when ``e`` is a LangGraph recursion-ceiling exhaustion.
+
+    Two independent detectors, so a LangGraph version bump that RELOCATES the
+    class cannot silently downgrade the terminal back to the generic
+    ``runtime_error`` lane:
+
+    1. ``isinstance`` against the imported class (fast, exact).
+    2. A class-name + module-name match (the fallback used when the direct
+       import is unavailable). The module check keeps the matcher narrow: only
+       a class named ``GraphRecursionError`` living under ``langgraph.*``
+       qualifies.
+
+    BOUNDARY — a RENAME defeats BOTH detectors: the isinstance check compares
+    against the imported symbol, and the fallback matches the literal class
+    name ``GraphRecursionError``. A class renamed to e.g.
+    ``RecursionCeilingError`` falls through to the generic ``runtime_error``
+    lane. Only a RELOCATION is tolerated by the fallback.
+
+    BOUNDARY — a class whose ``__module__`` is SPOOFED to a ``langgraph.*``
+    path matches BY DESIGN: the fallback is a name+module string match, so any
+    class that claims to live under ``langgraph.errors`` and carries the name
+    ``GraphRecursionError`` is treated as a recursion-ceiling exhaustion. The
+    trade-off is deliberate — a false positive routes the parent to the
+    budget-cut guidance (a terminus, not a fault), while a false negative
+    lets the parent retry into the same wall.
+
+    Args:
+        e: The exception to test.
+
+    Returns:
+        True if ``e`` is a graph recursion-ceiling exhaustion.
+    """
+    if _GraphRecursionError is not None:
+        try:
+            if isinstance(e, _GraphRecursionError):
+                return True
+        except TypeError:  # pragma: no cover - defensive: non-class symbol
+            pass
+    exc_type = type(e)
+    # ``__module__`` is not guaranteed to be a string: a class built with
+    # ``type("X", (RuntimeError,), {"__module__": None})`` carries None. An
+    # unconditional ``.split(".")`` would raise AttributeError INSIDE this
+    # matcher, and the matcher is called from ``_classify_error_type`` —
+    # which runs BEFORE the first ``try:`` of the error handler, so the
+    # AttributeError would escape the handler and the parent report would
+    # never be sent. A defensive helper that crashes and suppresses the
+    # report is worse than no helper.
+    module = exc_type.__module__ or ""
+    return (
+        exc_type.__name__ == "GraphRecursionError"
+        and module.split(".")[0] == "langgraph"
+    )
 
 
 def _classify_error_type(e: Exception) -> str:
@@ -82,8 +175,8 @@ def _classify_error_type(e: Exception) -> str:
 
     Returns:
         Error type string (e.g., ``"payload_too_large"``,
-        ``"timeout_exhausted"``). The default is ``"execution_error"``
-        for any unrecognised exception.
+        ``"timeout_exhausted"``, ``"turn_budget_exhausted"``). The default is
+        ``"execution_error"`` for any unrecognised exception.
     """
     import openai
     import httpx
@@ -173,6 +266,18 @@ def _classify_error_type(e: Exception) -> str:
         return "instance_not_found"
     if isinstance(e, ValueError):
         return "invalid_data"
+
+    # Graph recursion-ceiling exhaustion (the agent's step budget for ONE turn
+    # ran out). MUST be checked BEFORE the generic ``RuntimeError`` branch
+    # below: ``GraphRecursionError`` subclasses ``RuntimeError``, so without
+    # this branch it would be classified as the opaque ``runtime_error`` and
+    # the parent would be told "something went wrong" instead of "the turn hit
+    # the step ceiling". The distinct type is what lets the parent's report
+    # carry type-appropriate recovery guidance (a budget cut is a deliberate
+    # terminus, NOT a fault to retry into the same wall).
+    if _is_graph_recursion_error(e):
+        return "turn_budget_exhausted"
+
     if isinstance(e, RuntimeError):
         return "runtime_error"
 

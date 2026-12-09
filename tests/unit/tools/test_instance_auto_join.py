@@ -19,7 +19,7 @@ HOOKED: frozenset[tuple[str, int]] = frozenset({
     # hook 3 — the mappings router (the human-facing root can originate here)
     ("daemon/routers/mappings.py", 119),
     # hook 4 — the Slack adapter
-    ("daemon/sources/adapters/slack/thread_manager.py", 219),
+    ("daemon/sources/adapters/slack/thread_manager.py", 222),
 })
 
 FUNNEL: frozenset[tuple[str, int]] = frozenset({
@@ -31,7 +31,10 @@ FUNNEL: frozenset[tuple[str, int]] = frozenset({
     # RE-DERIVED AGAIN (review follow-up — the guarded helper's
     # conflict-count guard, W-cheap-2): the guard adds 21 lines ABOVE
     # both sites ⇒ every daemon/manager.py line below it shifts by +21.
-    ("daemon/manager.py", 12463),
+    # RE-DERIVED AGAIN (f1-offloop-route): the async facade
+    # (``spawn_instance_async``) is inserted between the sync wrapper and
+    # this call ⇒ the site shifts by the facade's length.
+    ("daemon/manager.py", 12563),
 })
 
 WHITELISTED: frozenset[tuple[str, int]] = frozenset({
@@ -45,7 +48,14 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
     # (``self._lifecycle_service.spawn_instance``); NOT an entry point of
     # its own (hooking it would double-fire every funnel caller).
     # RE-DERIVED (review follow-up): +21 — see the FUNNEL note above.
-    ("daemon/manager.py", 12321),
+    # RE-DERIVED AGAIN (f1-offloop-route): +1 — the sonic_preflight
+    # import line added to daemon/manager.py.
+    ("daemon/manager.py", 12322),
+    # ``spawn_instance_async``'s OWN direct forward (the kill-switch /
+    # non-sonic branch) — the async facade is not an entry point of its
+    # own either; it forwards to the sync spawn, which is classified
+    # above.
+    ("daemon/manager.py", 12403),
 })
 
 #: The proven reason for each WHITELISTED site (the one-line reason the
@@ -53,7 +63,8 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
 WHITELIST_REASONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4558): "convene_council — literal agent_id='governor'",
     ("daemon/tools/instance.py", 4770): "convene_council_with_skill — literal agent_id='governor'",
-    ("daemon/manager.py", 12321): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
+    ("daemon/manager.py", 12322): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
+    ("daemon/manager.py", 12403): "spawn_instance_async — the async facade's own forward, not an entry point",
 }
 
 #: The enclosing function each classified site MUST sit in. The
@@ -68,9 +79,10 @@ CLASSIFIED_SITE_FUNCTIONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4558): "convene_council",
     ("daemon/tools/instance.py", 4770): "convene_council_with_skill",
     ("daemon/routers/mappings.py", 119): "create_mapping",
-    ("daemon/sources/adapters/slack/thread_manager.py", 219): "get_or_create_instance",
-    ("daemon/manager.py", 12463): "spawn_instance_with_mcp",
-    ("daemon/manager.py", 12321): "spawn_instance",
+    ("daemon/sources/adapters/slack/thread_manager.py", 222): "get_or_create_instance",
+    ("daemon/manager.py", 12563): "spawn_instance_with_mcp",
+    ("daemon/manager.py", 12322): "spawn_instance",
+    ("daemon/manager.py", 12403): "spawn_instance_async",
 }
 
 
@@ -239,11 +251,11 @@ def test_spawn_site_enumeration():
             name = fn.id if isinstance(fn, ast.Name) else (
                 fn.attr if isinstance(fn, ast.Attribute) else None
             )
-            if name == "spawn_instance":
+            if name in ("spawn_instance", "spawn_instance_async"):
                 hits.append((rel, node.lineno))
     allowed = HOOKED | FUNNEL | WHITELISTED
     unclassified = [h for h in hits if h not in allowed]
-    assert len(hits) == 9, hits
+    assert len(hits) == 10, hits
     assert unclassified == [], (
         f"unclassified spawn_instance( sites (each must be HOOKED, FUNNEL "
         f"or WHITELISTED): {unclassified}"
@@ -895,6 +907,11 @@ def _spawn_manager(engine, svc, spawn_sim, tree_root=SPAWN_TREE_ROOT):
     manager._room_chat_service = svc
     manager._room_naming_service = RoomNamingService(manager)
     manager.spawn_instance = MagicMock(side_effect=spawn_sim)
+    # The ASYNC facade the tool body awaits (f1-offloop-route) —
+    # delegates to the SAME sync stub (assertions keep their meaning).
+    manager.spawn_instance_async = AsyncMock(
+        side_effect=lambda **kw: manager.spawn_instance(**kw)
+    )
     manager._lifecycle_service._format_model_fallback_notice = MagicMock(return_value="")
     return manager
 

@@ -31,14 +31,14 @@ DF-4 TEST RENAMES (the plan's canonical pin names):
   test_inherited_window_proceeds_ac23b
       → test_genuine_inherited_window_admits_protected_act (AC-23b, pin (ii))
 
-SAFETY FENCE: the audit ledger runs on a ``tempfile`` SQLite database —
-no HOME-derived or live-shaped path is ever resolved.
+SAFETY FENCE: the audit ledger runs on a scratch SQLite database under
+the pytest-managed ``tmp_path`` — no HOME-derived or live-shaped path is
+ever resolved.
 """
 
 from __future__ import annotations
 
 import asyncio
-import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -168,7 +168,7 @@ class FakeRepo:
 class FakeManager:
     """The surface the nest-ops tools actually touch."""
 
-    def __init__(self, rows: dict[str, FakeRow]):
+    def __init__(self, rows: dict[str, FakeRow], tmp_dir: str | Path):
         self.rows = rows
         self._instance_repository = FakeRepo(rows)
         self._user_origin_windows: dict = {}
@@ -178,7 +178,10 @@ class FakeManager:
         self._graph_tasks: dict = {}
         self.terminated: list[str] = []
         self.enqueued: list[tuple[str, str]] = []
-        self._tmp = tempfile.mkdtemp(prefix="nestops-audit-")
+        # The audit DB lives in a CALLER-owned dir (the pytest-managed
+        # tmp_path) — a bare mkdtemp here outlived the test.
+        self._tmp = str(tmp_dir)
+        Path(self._tmp).mkdir(parents=True, exist_ok=True)
         self.engine = create_engine(f"sqlite:///{self._tmp}/audit.db")
         SQLModel.metadata.create_all(self.engine)
 
@@ -223,7 +226,7 @@ class FakeManager:
 
 
 @pytest.fixture()
-def fleet() -> FakeManager:
+def fleet(tmp_path) -> FakeManager:
     return FakeManager(
         {
             "target-1": FakeRow("target-1", agent_id="worker"),
@@ -233,7 +236,8 @@ def fleet() -> FakeManager:
                 created_at=(datetime.now(timezone.utc) - timedelta(hours=8)).isoformat(),
             ),
             "child-a": FakeRow("child-a", agent_id="worker", parent_id="target-1"),
-        }
+        },
+        tmp_path / "nestops-audit",
     )
 
 
@@ -628,7 +632,7 @@ class TestCascadeOrphans:
 
 
 class TestTier1FaultInjection:
-    async def test_audit_failure_rolls_the_terminate_back(self, fleet):
+    async def test_audit_failure_rolls_the_terminate_back(self, fleet, tmp_path):
         class BoomManager(FakeManager):
             async def terminate_instance(self, instance_id, terminal_reason="aborted", audit_sink=None):
                 self.terminated.append(instance_id)
@@ -636,7 +640,7 @@ class TestTier1FaultInjection:
                     audit_sink(session)  # this RAISES below
                     session.commit()
 
-        boom = BoomManager(fleet.rows)
+        boom = BoomManager(fleet.rows, tmp_path / "nestops-audit-boom")
         tools = _act_tools(boom)
 
         def _bad_sink(session):
@@ -671,12 +675,12 @@ class TestTier1FaultInjection:
 
 
 class TestTier2WriteAhead:
-    async def test_crash_mid_act_leaves_pending(self, fleet):
+    async def test_crash_mid_act_leaves_pending(self, fleet, tmp_path):
         class CrashManager(FakeManager):
             async def enqueue_message(self, instance_id, message, source="api", **kw):
                 raise RuntimeError("simulated crash mid-act")
 
-        crash = CrashManager(fleet.rows)
+        crash = CrashManager(fleet.rows, tmp_path / "nestops-audit-crash")
         crash.rows["dead-1"] = FakeRow("dead-1", status="completed")
         tools = _act_tools(crash)
         out = await by_name(tools, "instance_reclaim").ainvoke(
@@ -725,18 +729,20 @@ class TestDocSurface:
     and the kill-switch behaviour.
     """
 
-    def _tools(self):
+    def _tools(self, tmp_path):
         return io.create_instance_ops_tools(
-            FakeManager({}), current_instance_id="m", agent_id="maintenancer"
+            FakeManager({}, tmp_path / "nestops-audit-doc"),
+            current_instance_id="m",
+            agent_id="maintenancer",
         )
 
-    def test_every_act_doc_states_dry_run_default_true(self):
+    def test_every_act_doc_states_dry_run_default_true(self, tmp_path):
         # Review advisory A2: per-tool default-TRUE doc pin — assert the
         # ACTUAL token each act doc carries (terminate-strength form),
         # not the bare "dry_run" substring. All six shipped act docs
         # state ``dry_run: True (default) = preview, no mutation.``;
         # terminate also carries the ``defaults to TRUE`` phrasing.
-        for t in self._tools():
+        for t in self._tools(tmp_path):
             doc = t._full_doc_ or ""
             assert (
                 "dry_run: True (default) = preview, no mutation." in doc
@@ -744,8 +750,8 @@ class TestDocSurface:
                 or "dry_run` defaults to `True" in doc
             ), t.name
 
-    def test_terminate_doc_states_the_current_semantics(self):
-        tools = self._tools()
+    def test_terminate_doc_states_the_current_semantics(self, tmp_path):
+        tools = self._tools(tmp_path)
         term = by_name(tools, "instance_terminate")._full_doc_
         assert "dry_run` defaults to TRUE" in term or "dry_run` defaults to `True" in term or "defaults to TRUE" in term
         assert "reason` is required" in term
@@ -780,18 +786,18 @@ class TestDocSurface:
         assert "confirmed_target_id" in fields  # D-17 (not user_confirmed)
         assert "user_confirmed" not in fields
 
-    def test_reclaim_doc_states_terminal_only(self):
-        doc = by_name(self._tools(), "instance_reclaim")._full_doc_
+    def test_reclaim_doc_states_terminal_only(self, tmp_path):
+        doc = by_name(self._tools(tmp_path), "instance_reclaim")._full_doc_
         assert "TERMINAL" in doc and "target-not-terminal" in doc
 
-    def test_mark_doc_states_the_tiers(self):
-        doc = by_name(self._tools(), "instance_mark")._full_doc_
+    def test_mark_doc_states_the_tiers(self, tmp_path):
+        doc = by_name(self._tools(tmp_path), "instance_mark")._full_doc_
         assert "Tier-1" in doc or "TIER-1" in doc
         assert "Tier-2" in doc or "TIER-2" in doc
         assert "There is NO `unprotect`" in doc or "NO `unprotect`" in doc
 
-    def test_answer_doc_states_the_parity(self):
-        doc = by_name(self._tools(), "instance_answer")._full_doc_
+    def test_answer_doc_states_the_parity(self, tmp_path):
+        doc = by_name(self._tools(tmp_path), "instance_answer")._full_doc_
         for token in ("no-pending-question", "question-pack-lost", "stale-question-pack"):
             assert token in doc
 
@@ -1556,9 +1562,9 @@ class TestF9ReclaimCopy:
         # assertion; this states it explicitly).
         assert "instance_nudge" not in message
 
-    def test_f9_ii_doc_mirrors_carry_the_warning(self):
+    def test_f9_ii_doc_mirrors_carry_the_warning(self, tmp_path):
         tools = io.create_instance_ops_tools(
-            FakeManager({"x": FakeRow("x")}),
+            FakeManager({"x": FakeRow("x")}, tmp_path / "nestops-audit-reclaim"),
             current_instance_id="maint-iid",
             agent_id="maintenancer",
         )

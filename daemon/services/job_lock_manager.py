@@ -23,6 +23,22 @@ startup; ``cleanup_terminal_job_locks`` is the periodic variant.
 Both delegate to ``LockRepository.clear_stale_job_locks`` which
 DELETEs rows whose job_id is no longer in a pending/processing
 state.
+
+Holder-derived reclaim (seam ``job-lock-reaper-act``)
+-----------------------------------------------------
+The criterion above is TERMINALITY-ONLY: it joins ``job_queue_items``
+only and never reads ``instances``, so a lock whose HOLDER is provably
+dead while its JobItem still reads ``active`` is invisible to it and
+the queue's slot stays occupied forever. The holder-derived lane
+(``daemon/services/job_lock_reclaim.py``) adds a HOLDER-DEATH verdict
+ported from the Pattern-(h) zombie-close leg (the discounted
+mission-live guard + the (h) instance-inflight probe) and is
+REPORT-ONLY until the CONFIG knob
+``services.job_lock_sweep_holder_derived_reclaim_enabled`` is armed
+(env ``SERVICES_JOB_LOCK_SWEEP_HOLDER_DERIVED_RECLAIM_ENABLED``,
+read once at BOOT). It never frees a lock whose holder is ALIVE, and
+the PRE-EXISTING terminality-only freeing is untouched (it stays
+ALWAYS-ON by project-owner hard policy).
 """
 
 from __future__ import annotations
@@ -30,10 +46,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from daemon.repositories.job_queue.models import JobLockInfo
+from daemon.services.job_lock_reclaim import (
+    JobLockReclaimEvaluator,
+    ReclaimReport,
+)
 
 if TYPE_CHECKING:
     from daemon.repositories.job_queue.lock_repository import LockRepository
@@ -51,16 +71,79 @@ class JobLockManager:
         _lock_repo: Repository for database lock persistence (required).
     """
     
-    def __init__(self, lock_repo: "LockRepository") -> None:
+    def __init__(
+        self,
+        lock_repo: "LockRepository",
+        *,
+        holder_derived_reclaim_enabled: bool = False,
+        sweep_interval_seconds: int | None = None,
+    ) -> None:
         """Initialize the JobLockManager.
         
         Args:
             lock_repo: Required LockRepository for database persistence.
+            holder_derived_reclaim_enabled: The ARMING GATE for the
+                holder-derived reclaim lane (seam
+                ``job-lock-reaper-act``). It is a CONFIG knob — read
+                ONCE at BOOT by ``daemon/api.py`` from
+                ``services.job_lock_sweep_holder_derived_reclaim_enabled``
+                (env
+                ``SERVICES_JOB_LOCK_SWEEP_HOLDER_DERIVED_RECLAIM_ENABLED``)
+                — and it is RESTART-SCOPED. ``False`` (the shipped
+                default) pins the lane to REPORT-ONLY: it enumerates
+                and LOGS and frees NOTHING. There is deliberately NO
+                managed-key surface for this lane: the engine resolver
+                never consults the settings service, so a registry
+                entry alone would be a DEAD OVERRIDE.
+            sweep_interval_seconds: The CONFIGURED job-lock sweep
+                interval (seconds) — the SAME config value the sweep
+                service ticks on. It is forwarded to the reclaim
+                evaluator, where it is the second term of the freshness
+                guard's EFFECTIVE bound
+                (``max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, interval)``).
+                ``None`` ⇒ the shipped default interval. It is NOT a
+                knob that arms the lane: it only widens (never
+                narrows) the guard's race window.
         """
         if lock_repo is None:
             raise ValueError("lock_repo is required - database is single source of truth")
         self._lock_repo = lock_repo
         self._lock = asyncio.Lock()
+        self._reclaim_evaluator = JobLockReclaimEvaluator(
+            lock_repo.engine,
+            reclaim_enabled=bool(holder_derived_reclaim_enabled),
+            sweep_interval_seconds=(
+                None
+                if sweep_interval_seconds is None
+                else max(1, int(sweep_interval_seconds))
+            ),
+        )
+
+    @property
+    def reclaim_evaluator(self) -> JobLockReclaimEvaluator:
+        """The holder-derived reclaim evaluator (read-only accessor)."""
+        return self._reclaim_evaluator
+
+    @property
+    def reclaim_enabled(self) -> bool:
+        """Whether the holder-derived reclaim is ARMED (read-only)."""
+        return self._reclaim_evaluator.reclaim_enabled
+
+    async def run_holder_derived_reclaim(self) -> ReclaimReport:
+        """Run the holder-derived reclaim lane once.
+
+        The lane ENUMERATES the lock population against the
+        holder-derived criterion (``daemon/services/
+        job_lock_reclaim.py``) and — only when the arming gate is ON —
+        reclaims the qualifying rows in ONE transaction.
+
+        REPORT-ONLY by default: the enumeration runs and NOTHING is
+        freed; the arming gate is the CONFIG knob
+        ``services.job_lock_sweep_holder_derived_reclaim_enabled``
+        (env ``SERVICES_JOB_LOCK_SWEEP_HOLDER_DERIVED_RECLAIM_ENABLED``),
+        read ONCE at BOOT (restart-scoped).
+        """
+        return await self._reclaim_evaluator.run_once()
     
     async def acquire_queue_lock(
         self,

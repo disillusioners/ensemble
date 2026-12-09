@@ -24,8 +24,8 @@ import threading
 
 import pytest
 
-from daemon.services.ram_guard import ladder
-from daemon.services.ram_guard.ladder import (
+from daemon.services.ram_guard.platform import ladder
+from daemon.services.ram_guard.reasons import (
     REASON_DAEMON_GROUP,
     REASON_GROUP_DEAD_AFTER_GRACE,
     REASON_GROUP_EMPTY,
@@ -44,6 +44,8 @@ from daemon.services.ram_guard.ladder import (
     REASON_TERM_ESRCH,
     REASON_TREE_INCOMPLETE,
     STATUS_SET,
+)
+from daemon.services.ram_guard.platform.ladder import (
     ram_kill_ladder,
 )
 from tests.unit.services.ram_guard_fixtures import FakeProc, kill_tree, write_proc_tree
@@ -754,8 +756,12 @@ def test_p8_group_dead_after_grace_skips_the_kill(tmp_path, kill_census, monkeyp
 
 
 def test_s18_reason_set_is_the_exact_ordered_set():
-    """§15 B4 — the reason set is EXACTLY these 15 codes, in this order."""
-    assert REASON_SET == (
+    """§15 B4 — the reason set: the fifteen codes, then the 2026-12-08 five.
+
+    The fifteen and their order are UNCHANGED; the tool-level codes are
+    APPENDED (the contract's extension, pinned in both directions).
+    """
+    assert REASON_SET[:15] == (
         "killed:term-esrch",
         "killed:group-dead-after-grace",
         "killed:ladder",
@@ -772,13 +778,21 @@ def test_s18_reason_set_is_the_exact_ordered_set():
         "refused:leader-unreadable",
         "refused:group-unknown",
     )
-    assert len(REASON_SET) == 15
-    assert len(set(REASON_SET)) == 15
+    assert REASON_SET[15:] == (
+        "cgroup-oom-kill",
+        "budget-exhausted",
+        "containment-unavailable",
+        "unit-spawn-refused",
+        "killed:sigkill-unattributed",
+        "kill-failed",
+    )
+    assert len(REASON_SET) == 21
+    assert len(set(REASON_SET)) == 21
 
 
 def test_s18_status_set_is_the_exact_ordered_set():
-    """§15 B4 — the status set."""
-    assert STATUS_SET == ("killed", "already-dead", "refused")
+    """§15 B4 — the status set (the three, plus the kill-failed state)."""
+    assert STATUS_SET == ("killed", "already-dead", "refused", "kill-failed")
 
 
 def test_s18_ladder_is_idempotent(tmp_path, kill_census):

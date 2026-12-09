@@ -42,9 +42,11 @@ helper is not reused: it hardcodes ``/proc`` and is priced per spawn).
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Dict, Iterable, Mapping, Optional
+
+from ..verdict import exceeds
 
 # ── Constants ───────────────────────────────────────────────────────────────
 
@@ -58,9 +60,17 @@ PROC_ROOT = Path("/proc")
 #: verdict records (T3).
 METRIC_RSS = "summed_rss_bytes"
 METRIC_PSS = "summed_pss_bytes"
+#: The HARDENED accounting metric — RSS + swap.
+METRIC_RSS_SWAP = "summed_rss_swap_bytes"
+#: The CONFIRM metric — PSS + swap (fairness + the swap hole closed).
+METRIC_PSS_SWAP = "summed_pss_swap_bytes"
 
 SOURCE_RSS = "status:VmRSS"
 SOURCE_PSS = "smaps_rollup:Pss"
+#: The hardened metric's source — RSS + swap, both from ``/proc/<pid>/status``.
+SOURCE_RSS_SWAP = "status:VmRSS+VmSwap"
+#: The confirm metric's source — PSS + swap.
+SOURCE_PSS_SWAP = "smaps_rollup:Pss+status:VmSwap"
 
 #: Bytes per kB — the ONLY scale factor in the package (T9).
 KB = 1024
@@ -77,6 +87,10 @@ RAM_GUARD_MAX_TREE_NODES = 256
 _STAT_FIELD_STATE = 0
 _STAT_FIELD_PPID = 1
 _STAT_FIELD_PGRP = 2
+#: The SESSION id (stat field 6) — the hardened-tracking union needs it:
+#: a child that called ``setsid`` leaves the pgid relation but keeps (or
+#: forms) a session the leader can still be matched against.
+_STAT_FIELD_SESSION = 3
 _STAT_FIELD_STARTTIME = 19
 _STAT_FIELD_RSS_PAGES = 21
 
@@ -104,6 +118,8 @@ class ProcEntry:
     ppid: int
     pgrp: int
     state: str
+    #: The SESSION id (stat field 6) — ``-1`` when unknown.
+    sid: int = -1
 
 
 @dataclass(frozen=True)
@@ -124,6 +140,8 @@ class ProcTable:
     #: Non-empty ⇒ the scan is NOT provably complete even when
     #: ``scan_complete`` is True — member emptiness is unprovable.
     unreadable_pids: tuple[int, ...] = ()
+    #: The SESSION relation — the hardened-tracking union's second leg.
+    by_sid: dict[int, tuple[int, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -177,6 +195,8 @@ class StatRead:
     state: Optional[str] = None
     ppid: Optional[int] = None
     pgrp: Optional[int] = None
+    #: The SESSION id (stat field 6) — the hardened union's second leg.
+    sid: Optional[int] = None
     start_time_jiffies: Optional[int] = None
 
     @property
@@ -195,24 +215,28 @@ class StatRead:
 # ── Low-level parse helpers (the stat parse is REIMPLEMENTED here) ─────────
 
 
-def parse_stat_line(line: str) -> Optional[tuple[str, int, int, Optional[int], Optional[int]]]:
-    """Parse one ``/proc/<pid>/stat`` line.
+def parse_stat_line_extended(
+    line: str,
+) -> Optional[tuple[str, int, int, int, Optional[int], Optional[int]]]:
+    """Parse one ``/proc/<pid>/stat`` line — WITH the session id.
 
-    Returns ``(state, ppid, pgrp, starttime, rss_pages)`` or ``None``
-    when the line is unparseable (the UNREADABLE case).  The split uses
-    the LAST ``)`` — ``comm`` may contain spaces and parentheses.
+    Returns ``(state, ppid, pgrp, session, starttime, rss_pages)`` or
+    ``None`` when the line is unparseable (the UNREADABLE case).  The
+    split uses the LAST ``)`` — ``comm`` may contain spaces and
+    parentheses.
     """
     last_paren = line.rfind(")")
     if last_paren == -1:
         return None
     _, _, tail = line.rpartition(")")
     parts = tail.strip().split()
-    if len(parts) <= _STAT_FIELD_PGRP:
+    if len(parts) <= _STAT_FIELD_SESSION:
         return None
     try:
         state = parts[_STAT_FIELD_STATE]
         ppid = int(parts[_STAT_FIELD_PPID])
         pgrp = int(parts[_STAT_FIELD_PGRP])
+        session = int(parts[_STAT_FIELD_SESSION])
     except (ValueError, IndexError):
         return None
     starttime: Optional[int] = None
@@ -227,6 +251,20 @@ def parse_stat_line(line: str) -> Optional[tuple[str, int, int, Optional[int], O
             rss_pages = int(parts[_STAT_FIELD_RSS_PAGES])
         except (ValueError, IndexError):
             rss_pages = None
+    return state, ppid, pgrp, session, starttime, rss_pages
+
+
+def parse_stat_line(line: str) -> Optional[tuple[str, int, int, Optional[int], Optional[int]]]:
+    """Parse one ``/proc/<pid>/stat`` line — the FIVE-tuple contract.
+
+    Returns ``(state, ppid, pgrp, starttime, rss_pages)`` or ``None``
+    when the line is unparseable (the UNREADABLE case).  The split uses
+    the LAST ``)`` — ``comm`` may contain spaces and parentheses.
+    """
+    extended = parse_stat_line_extended(line)
+    if extended is None:
+        return None
+    state, ppid, pgrp, _session, starttime, rss_pages = extended
     return state, ppid, pgrp, starttime, rss_pages
 
 
@@ -261,16 +299,17 @@ def read_stat_entry(proc_root: Path, pid: int) -> StatRead:
         line = path.read_text(errors="replace")
     except (OSError, ValueError) as exc:
         return StatRead(pid=pid, status=classify_proc_stat_error(exc))
-    parsed = parse_stat_line(line)
+    parsed = parse_stat_line_extended(line)
     if parsed is None:
         return StatRead(pid=pid, status="unreadable")
-    state, ppid, pgrp, starttime, _rss_pages = parsed
+    state, ppid, pgrp, session, starttime, _rss_pages = parsed
     return StatRead(
         pid=pid,
         status="ok",
         state=state,
         ppid=ppid,
         pgrp=pgrp,
+        sid=session,
         start_time_jiffies=starttime,
     )
 
@@ -321,6 +360,7 @@ def scan_proc(proc_root: Path = PROC_ROOT) -> ProcTable:
         return ProcTable(entries={}, by_pgrp={}, children={}, scan_complete=False)
 
     by_pgrp: dict[int, list[int]] = {}
+    by_sid: dict[int, list[int]] = {}
     children: dict[int, list[int]] = {}
     unreadable_pids: list[int] = []
     for name in names:
@@ -340,8 +380,13 @@ def scan_proc(proc_root: Path = PROC_ROOT) -> ProcTable:
             continue  # zombie: not a live member
         if ppid in (0, 2):
             continue  # Linux kernel-thread lineage
-        entries[pid] = ProcEntry(pid=pid, ppid=ppid, pgrp=pgrp, state=state)
+        sid = stat.sid if stat.sid is not None else -1
+        entries[pid] = ProcEntry(
+            pid=pid, ppid=ppid, pgrp=pgrp, state=state, sid=sid
+        )
         by_pgrp.setdefault(pgrp, []).append(pid)
+        if sid >= 0:
+            by_sid.setdefault(sid, []).append(pid)
         children.setdefault(ppid, []).append(pid)
 
     return ProcTable(
@@ -350,6 +395,7 @@ def scan_proc(proc_root: Path = PROC_ROOT) -> ProcTable:
         children={ppid: tuple(pids) for ppid, pids in children.items()},
         scan_complete=True,
         unreadable_pids=tuple(unreadable_pids),
+        by_sid={sid: tuple(pids) for sid, pids in by_sid.items()},
     )
 
 
@@ -363,13 +409,16 @@ def resolve_members(
     leader_pid: int,
     max_depth: int = RAM_GUARD_MAX_TREE_DEPTH,
     max_nodes: int = RAM_GUARD_MAX_TREE_NODES,
+    sid: Optional[int] = None,
+    env_stamped_pids: Sequence[int] = (),
 ) -> MemberSet:
     """Resolve the watched tree's membership from ONE scan.
 
-    Membership = **group relation ∪ bounded descendant closure from the
-    leader** (arch §2 DQ3).  The closure is bounded by ``max_depth``
-    (levels) and ``max_nodes`` (members); hitting a bound sets
-    ``closure_truncated`` (which makes ``tree_complete`` false).
+    Membership = **group relation ∪ session relation ∪ env-stamp
+    relation ∪ bounded descendant closure from the leader** (arch §2 DQ3
+    + the 2026-12-08 hardened union).  The closure is bounded by
+    ``max_depth`` (levels) and ``max_nodes`` (members); hitting a bound
+    sets ``closure_truncated`` (which makes ``tree_complete`` false).
 
     The CARRY-FORWARD rule (§4.1) is applied by the GUARD, not here —
     this function keeps its §4.1 signature (the reader contract is not
@@ -417,6 +466,32 @@ def resolve_members(
         depth += 1
     if not truncated and frontier and depth >= max_depth:
         truncated = True
+
+    # ── The SESSION relation — a child that called ``setsid`` leaves the
+    # pgid relation but is still in the leader's session. ──
+    if sid is not None and sid >= 0:
+        for pid in table.by_sid.get(int(sid), ()):
+            if len(members) >= max_nodes:
+                truncated = True
+                break
+            if pid not in seen:
+                seen.add(pid)
+                members.append(pid)
+
+    # ── The ENV-STAMP relation — the ownership stamp every descendant
+    # inherits (``ENSEMBLE_BASH_TRACKING_ID``).  This is the leg that
+    # reaches the ORPHAN: after the tracked shell dies its children are
+    # re-parented to init and leave BOTH the pgid and the ppid closure,
+    # but they still carry the stamp in their environment. ──
+    for pid in env_stamped_pids:
+        if pid not in table.entries:
+            continue
+        if len(members) >= max_nodes:
+            truncated = True
+            break
+        if pid not in seen:
+            seen.add(pid)
+            members.append(pid)
 
     group_set = set(group_pids)
     descendant_only = tuple(pid for pid in members if pid not in group_set)
@@ -555,15 +630,255 @@ def _read_smaps_rollup_pss_bytes(proc_root: Path, pid: int) -> tuple[int, str]:
     return 0, "zero"
 
 
-# ── The breach comparison (T5 / T9) ─────────────────────────────────────────
+def read_tree_pss_swap(proc_root: Path, member_pids: Iterable[int]) -> TreeReading:
+    """The CONFIRM metric — summed ``Pss`` **plus** summed ``VmSwap``.
 
+    The deciding value of the kill.  Two properties, both load-bearing:
 
-def exceeds(total_bytes: int, ceiling_bytes: int) -> bool:
-    """``total >= ceiling`` — INCLUSIVE (arch §4.1).
-
-    The trigger fires on the CURRENT sample, not on the peak.
+    * the **PSS** leg preserves the house fairness rule (U4): a
+      fork-heavy tree whose summed RSS over-counts shared pages is NOT
+      killed — the decision is made on the shared-page total;
+    * the **swap** leg closes the Dec-7 hole: the fleet exhausted the
+      8 GiB swap BEFORE the kernel OOM killed it, and swapped pages are
+      invisible to PSS (they are not resident).  Swap pages are
+      EXCLUSIVELY owned by their process, so adding them to PSS cannot
+      double-count a shared page.
     """
-    return total_bytes >= ceiling_bytes
+    root = Path(proc_root)
+    pids = tuple(member_pids)
+    total = 0
+    unreadable: list[int] = []
+    zero: list[int] = []
+    gone: list[int] = []
+    for pid in pids:
+        try:
+            pss, pss_state = _read_smaps_rollup_pss_bytes(root, pid)
+        except _Unreadable:
+            unreadable.append(pid)
+            continue
+        except FileNotFoundError:
+            gone.append(pid)
+            continue
+        if pss_state == "zero":
+            zero.append(pid)
+            continue
+        swap = 0
+        try:
+            swap, _swap_state = _read_status_swap_bytes(root, pid)
+        except _Unreadable:
+            unreadable.append(pid)
+            continue
+        except FileNotFoundError:
+            gone.append(pid)
+            continue
+        total += pss + swap
+    return TreeReading(
+        total_bytes=total,
+        metric=METRIC_PSS_SWAP,
+        member_count=len(pids),
+        member_pids=pids,
+        complete=not unreadable,
+        unreadable_pids=tuple(unreadable),
+        zero_pids=tuple(zero),
+        gone_pids=tuple(gone),
+        source=SOURCE_PSS_SWAP,
+    )
+
+
+def _read_status_swap_bytes(proc_root: Path, pid: int) -> tuple[int, str]:
+    """One member's ``VmSwap`` → bytes (0 when the member has no swap)."""
+    path = proc_root / str(pid) / "status"
+    try:
+        text = path.read_text(errors="replace")
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise _Unreadable(str(exc)) from exc
+    for line in text.splitlines():
+        if line.startswith("VmSwap:"):
+            value = _parse_kb_value(line.split(":", 1)[1].strip())
+            if value is None:
+                raise _Unreadable(f"unparseable VmSwap for pid {pid}")
+            return value, "readable"
+    return 0, "readable"
+
+
+# ── The env-stamp relation (the hardened union's third leg) ───────────────
+
+
+def scan_env_stamp_index(
+    proc_root: Path,
+    *,
+    markers: Mapping[str, str],
+    uid: Optional[int] = None,
+) -> Dict[str, tuple[int, ...]]:
+    """ONE pass over the daemon uid's processes → ``{marker_value: pids}``.
+
+    ``markers`` maps the marker VALUE to the marker NAME (the ownership
+    stamp's value is the tracking id; its name is the lane's variable).
+    A single pass reads each candidate's ``/proc/<pid>/environ`` ONCE
+    and matches it against every live marker — the per-tick cost is one
+    sweep, not one sweep per record.
+    """
+    root = Path(proc_root)
+    if not markers:
+        return {}
+    names = tuple(markers.values())
+    prefixes = tuple((name + "=").encode("utf-8") for name in names)
+    wanted = {str(value): [] for value in markers}
+    try:
+        listing = [n for n in os.listdir(root) if n.isdigit()]
+    except (OSError, ValueError):
+        return {}
+    for name in listing:
+        pid = int(name)
+        proc_dir = root / str(pid)
+        try:
+            if uid is not None and os.stat(proc_dir).st_uid != int(uid):
+                continue
+            raw = (proc_dir / "environ").read_bytes()
+        except (OSError, ValueError):
+            continue
+        for entry in raw.split(b"\x00"):
+            if not entry:
+                continue
+            for value, marker_name in markers.items():
+                needle = (marker_name + "=" + str(value)).encode("utf-8")
+                if entry == needle:
+                    wanted[str(value)].append(pid)
+                    break
+                for prefix in prefixes:
+                    if entry.startswith(prefix) and entry[len(prefix):] == str(value).encode("utf-8"):
+                        wanted[str(value)].append(pid)
+                        break
+    return {key: tuple(sorted(set(pids))) for key, pids in wanted.items()}
+
+
+def scan_env_stamps(
+    proc_root: Path,
+    *,
+    marker_name: str,
+    marker_value: str,
+    uid: Optional[int] = None,
+    candidate_pids: Optional[Iterable[int]] = None,
+) -> tuple[int, ...]:
+    """The pids whose ``/proc/<pid>/environ`` carries ``marker_name=marker_value``.
+
+    The ORPHAN reach: after the tracked shell dies its children are
+    re-parented to init and leave both the pgid relation and the ppid
+    closure — but they INHERIT the ownership stamp, which is exactly
+    what this scan reads.
+
+    Only processes owned by ``uid`` (the daemon's own uid by default)
+    are inspected — another user's process is never ours to kill, and
+    reading its environ would be an over-reach.  The scan is
+    best-effort: an unreadable environ is simply not a member.
+    """
+    root = Path(proc_root)
+    needle = f"{marker_name}={marker_value}".encode("utf-8")
+    prefix = (marker_name + "=").encode("utf-8")
+    if candidate_pids is None:
+        try:
+            names = [n for n in os.listdir(root) if n.isdigit()]
+        except (OSError, ValueError):
+            return ()
+        candidates = [int(n) for n in names]
+    else:
+        candidates = [int(p) for p in candidate_pids]
+    hits: list[int] = []
+    for pid in candidates:
+        proc_dir = root / str(pid)
+        try:
+            if uid is not None and os.stat(proc_dir).st_uid != int(uid):
+                continue
+            raw = (proc_dir / "environ").read_bytes()
+        except (OSError, ValueError):
+            continue
+        # The environ file is NUL-separated: an exact entry match only.
+        for entry in raw.split(b"\x00"):
+            if entry == needle:
+                hits.append(pid)
+                break
+            if entry.startswith(prefix) and entry[len(prefix):] == marker_value.encode("utf-8"):
+                hits.append(pid)
+                break
+    return tuple(sorted(hits))
+
+
+# ── The RSS+swap reader (the hardened accounting metric) ──────────────────
+
+
+def read_tree_rss_swap(proc_root: Path, member_pids: Iterable[int]) -> TreeReading:
+    """The HARDENED accounting metric — summed ``VmRSS`` + ``VmSwap``.
+
+    RSS alone UNDER-REPORTS a process that has paged out: the Dec-7
+    fleet exhausted the 8 GiB swap BEFORE the kernel OOM killed it, and
+    swapped pages are invisible to a pure-RSS accounting.  The swap leg
+    closes that hole: the accounted total is the memory the process
+    HOLDS (resident) plus the memory it OWNS but has paged out.
+    """
+    root = Path(proc_root)
+    pids = tuple(member_pids)
+    total = 0
+    unreadable: list[int] = []
+    zero: list[int] = []
+    gone: list[int] = []
+    for pid in pids:
+        try:
+            value, state = _read_status_rss_swap_bytes(root, pid)
+        except _Unreadable:
+            unreadable.append(pid)
+            continue
+        except FileNotFoundError:
+            gone.append(pid)
+            continue
+        if state == "zero":
+            zero.append(pid)
+            continue
+        total += value
+    return TreeReading(
+        total_bytes=total,
+        metric=METRIC_RSS_SWAP,
+        member_count=len(pids),
+        member_pids=pids,
+        complete=not unreadable,
+        unreadable_pids=tuple(unreadable),
+        zero_pids=tuple(zero),
+        gone_pids=tuple(gone),
+        source=SOURCE_RSS_SWAP,
+    )
+
+
+def _read_status_rss_swap_bytes(proc_root: Path, pid: int) -> tuple[int, str]:
+    """One member's ``VmRSS`` + ``VmSwap`` → bytes."""
+    path = proc_root / str(pid) / "status"
+    try:
+        text = path.read_text(errors="replace")
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise _Unreadable(str(exc)) from exc
+    rss = 0
+    swap = 0
+    seen_rss = False
+    for line in text.splitlines():
+        if line.startswith("VmRSS:"):
+            seen_rss = True
+            value = _parse_kb_value(line.split(":", 1)[1].strip())
+            if value is None:
+                raise _Unreadable(f"unparseable VmRSS for pid {pid}")
+            rss = value
+        elif line.startswith("VmSwap:"):
+            value = _parse_kb_value(line.split(":", 1)[1].strip())
+            if value is None:
+                raise _Unreadable(f"unparseable VmSwap for pid {pid}")
+            swap = value
+    if not seen_rss:
+        return 0, "zero"
+    return rss + swap, "readable"
+
+
+# ── The breach comparison (T5 / T9) ─────────────────────────────────────────
 
 
 __all__ = [
@@ -573,7 +888,9 @@ __all__ = [
     "MEMBER_STATE_UNREADABLE",
     "MEMBER_STATE_ZERO",
     "METRIC_PSS",
+    "METRIC_PSS_SWAP",
     "METRIC_RSS",
+    "METRIC_RSS_SWAP",
     "PROC_ROOT",
     "RAM_GUARD_MAX_TREE_DEPTH",
     "RAM_GUARD_MAX_TREE_NODES",
@@ -581,15 +898,22 @@ __all__ = [
     "ProcEntry",
     "ProcTable",
     "SOURCE_PSS",
+    "SOURCE_PSS_SWAP",
     "SOURCE_RSS",
+    "SOURCE_RSS_SWAP",
     "StatRead",
     "TreeReading",
     "exceeds",
     "parse_stat_line",
     "read_start_time",
     "read_stat_entry",
+    "parse_stat_line_extended",
     "read_tree_pss",
     "read_tree_rss",
+    "read_tree_pss_swap",
+    "read_tree_rss_swap",
     "resolve_members",
+    "scan_env_stamp_index",
+    "scan_env_stamps",
     "scan_proc",
 ]

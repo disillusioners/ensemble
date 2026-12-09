@@ -101,6 +101,11 @@ def _build_manager(
     manager._room_chat_service = svc
     manager._room_naming_service = RoomNamingService(manager)
     manager.spawn_instance = MagicMock(side_effect=spawn_sim)
+    # The ASYNC facade the tool body awaits (f1-offloop-route) —
+    # delegates to the SAME sync stub (assertions keep their meaning).
+    manager.spawn_instance_async = AsyncMock(
+        side_effect=lambda **kw: manager.spawn_instance(**kw)
+    )
     manager._lifecycle_service._format_model_fallback_notice = MagicMock(
         return_value=""
     )

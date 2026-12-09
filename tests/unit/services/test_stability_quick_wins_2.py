@@ -69,33 +69,35 @@ def engine() -> Engine:
     in-memory + interleaved sessions; this fixture follows the
     recommended workaround.
     """
-    import tempfile
     import os
+    import shutil
+    import tempfile
 
     tmp_dir = tempfile.mkdtemp(prefix="q2-strand-guard-")
-    db_path = os.path.join(tmp_dir, "test.db")
-    eng = create_engine(
-        f"sqlite:///{db_path}",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-
-    @event.listens_for(eng, "connect")
-    def _enable_fk(dbapi_conn, _connection_record):
-        cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    SQLModel.metadata.create_all(eng)
+    eng: Engine | None = None
     try:
+        db_path = os.path.join(tmp_dir, "test.db")
+        eng = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+
+        @event.listens_for(eng, "connect")
+        def _enable_fk(dbapi_conn, _connection_record):
+            cursor = dbapi_conn.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+        SQLModel.metadata.create_all(eng)
         yield eng
     finally:
-        eng.dispose()
-        try:
-            os.unlink(db_path)
-            os.rmdir(tmp_dir)
-        except OSError:
-            pass
+        if eng is not None:
+            eng.dispose()
+        # The DIR was the leak: unlink+rmdir left the sqlite side-cars
+        # (-wal/-shm/-journal) behind, so the rmdir failed and the dir
+        # stayed behind. rmtree takes the dir and every side-car.
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _seed_instance(

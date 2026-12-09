@@ -815,6 +815,25 @@ def main(run_preflight: bool = True):
         f"(router stops re-invoking on reasoning-only/<think>-only empties at the cap)"
     )
 
+    # Wire the turn-step budget (release 1 — REPORT-ONLY by default).
+    # The guard that ends a long turn LOUDLY (the house's single
+    # ``[LOOP TERMINATION]`` terminal) instead of letting it die on
+    # LangGraph's recursion ceiling as an opaque GraphRecursionError.
+    # The install goes through the SHARED helper so both boot entry
+    # points install the SAME values (a knob installed in one entry
+    # point is a silent default on the other). Restart-required.
+    # ``0`` = the guard is fully OFF; the mode is ``report`` (records,
+    # never trips) until an operator flips it to ``enforce``.
+    _turn_budget_knobs = _graph.install_turn_step_budget_knobs(
+        config.limits, log=logger
+    )
+    logger.info(
+        f"[Config] turn_step_budget={_turn_budget_knobs['turn_step_budget']} "
+        f"mode={_turn_budget_knobs['turn_step_budget_mode']} "
+        f"durable_events={_turn_budget_knobs['turn_step_budget_durable_events']} "
+        f"(0 = the guard is OFF; 'report' records and never trips)"
+    )
+
     # Wire the b3 completion-gate run-deny cap (2026-10-01, incident
     # 6f961c43). The gate node + its router read this module global on
     # every evaluation — installed ONCE at boot from LimitsConfig

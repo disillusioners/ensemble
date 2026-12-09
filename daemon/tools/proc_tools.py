@@ -136,16 +136,24 @@ from daemon.services.ram_guard import (
     release as _ram_guard_release,
 )
 from daemon.services.ram_guard.errors import (
+    build_refusal_envelope as _build_refusal_envelope,
     format_ram_proc_lines as _format_ram_proc_lines,
+)
+from daemon.services.ram_guard.spawn import (
+    arm_prepared as _arm_prepared,
+    classify_armed as _classify_armed,
+    prepare_spawn as _prepare_spawn,
+    release_armed as _release_armed,
+    terminate_armed as _terminate_armed,
 )
 from daemon.services.ram_guard.guard import (
     RAM_GUARD_PENDING_MAX as _RAM_GUARD_PENDING_MAX,
 )
-from daemon.services.ram_guard.ladder import (
+from daemon.services.ram_guard.support import (
     OWNERSHIP_ENV_VAR as _RAM_LADDER_OWNERSHIP_ENV_VAR,
 )
-from daemon.services.ram_guard.tree_reader import PROC_ROOT as _PROC_ROOT
-from daemon.services.ram_guard.tree_reader import read_stat_entry as _read_stat_entry
+from daemon.services.ram_guard.support import PROC_ROOT as _PROC_ROOT
+from daemon.services.ram_guard.support import read_stat_entry as _read_stat_entry
 from daemon.services.ram_guard.verdict import (
     LANE_PROC as _LANE_PROC,
     STATE_OVERCOUNTED as _STATE_OVERCOUNTED,
@@ -350,6 +358,14 @@ def _ram_register_spawn(
     start_time_jiffies: int | None,
     start_time_status: str | None = None,
     ceiling_bytes: int | None,
+    unit: str | None = None,
+    containment: str = "tracked",
+    ceiling_source: str = "",
+    budget: dict | None = None,
+    lane_key: str = "daemon",
+    reserved_bytes: int = 0,
+    sid: int = -1,
+    job_ref: str | None = None,
 ) -> "Optional[SpawnRecord]":
     """S1 — register the spawn with the RAM guard (fail-open).
 
@@ -373,6 +389,14 @@ def _ram_register_spawn(
             start_time_jiffies=start_time_jiffies,
             start_time_status=start_time_status,
             ceiling_bytes=ceiling_bytes,
+            unit=unit,
+            containment=containment,
+            ceiling_source=ceiling_source,
+            budget=budget,
+            lane_key=lane_key,
+            reserved_bytes=reserved_bytes,
+            sid=sid,
+            job_ref=job_ref,
         )
     except Exception as exc:
         logger.warning(
@@ -637,6 +661,13 @@ class ProcessInfo:
     ram_tracking_id: str = ""
     ram_pgid: int = 0
     ram_start_time_jiffies: Optional[int] = None
+    # The 2026-12-08 tool-level fields: the transient unit that carries
+    # the execution and the containment actually in force.
+    ram_unit: str = ""
+    ram_containment: str = "tracked"
+    #: The platform enforcer's handle — the tool's route to the kill,
+    #: the verdict and the release (never a raw mechanism).
+    ram_armed: Any = None
     # C1 fix: tracks whether the spill file's last byte is ``\n``.
     # Used by ``_get_recent_lines`` to detect the split-line at the
     # memory/file boundary and stitch the partial line correctly.
@@ -1345,6 +1376,23 @@ class BackgroundProcessManager:
         # T8 — release the registration on exit (conditional, idempotent:
         # a claimed record is deferred to the lane, a live watch is never
         # ended by a lane exit, and a never-sampled record is left alone).
+        # ── D1(v) — the CONTAINMENT verdict (the kernel's own) ──
+        # The unit's Result / memory.events are read AFTER the client
+        # exited but BEFORE the unit is cleaned up (no --collect on the
+        # spawn path ⇒ the unit is still there).
+        if getattr(info, "ram_armed", None) is not None:
+            _exit_class = _classify_armed(info.ram_armed, info.proc.returncode)
+            if _exit_class is not None and getattr(_exit_class, "enforcer_oom", False):
+                _rec = _read_ram_verdict(info.ram_tracking_id) if info.ram_tracking_id else None
+                if _rec is not None:
+                    _rec.mark_killed_by_cgroup(time.time(), "cgroup-oom-kill")
+                    if getattr(_exit_class, "peak_bytes", None):
+                        _rec.observed_peak_bytes = max(
+                            int(_rec.observed_peak_bytes),
+                            int(_exit_class.peak_bytes),
+                        )
+                    info.ram_killed = True
+            _release_armed(info.ram_armed)
         if info.ram_tracking_id:
             try:
                 _ram_lane_release(info.ram_tracking_id)
@@ -1426,6 +1474,11 @@ class BackgroundProcessManager:
                 # race the helper's internal check and double-log on
                 # recycle. Letting the helper own Layer 3 keeps the
                 # kill-path logic in one place.
+                # D1(iv) — the CONTAINED payload is NOT the client: killing
+                # the ``--wait`` client leaves the payload running, so the
+                # ENFORCER kills the whole execution too.
+                if getattr(info, "ram_armed", None) is not None:
+                    _terminate_armed(info.ram_armed, force=True)
                 sig_result = self._attempt_kill_signal(
                     info,
                     signal.SIGKILL,
@@ -1716,8 +1769,50 @@ class BackgroundProcessManager:
         # so the child gets the authoritative tag for THIS process_id.
         child_env = _build_child_env(process_id)
 
+        _armed = None
+        # ── THE SHARED ADMISSION + CONTAINMENT (D1/D2/D3/D6) ──
+        # The SAME path the bash lane uses: the tripwire, the ceiling,
+        # the fleet/lane reservation and the containment decision.  A
+        # refusal returns the TYPED envelope and the command is never
+        # started.
+        _guard_obj = _get_ram_guard()
+        prepared = _prepare_spawn(
+            guard=_guard_obj,
+            tracking_id=process_id,
+            instance_id=instance_id,
+            lane="proc",
+            command=command,
+            workdir=workdir,
+            env=child_env,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            ceiling_bytes=ram_ceiling_bytes,
+        )
+        if not prepared.admitted:
+            async with self._lock:
+                bucket.pop(process_id, None)
+            return None, _build_refusal_envelope(
+                prepared.reason or "refused",
+                surface="proc.exec",
+                ceiling_bytes=prepared.ceiling_bytes,
+                ceiling_source=prepared.ceiling_source,
+                budget=prepared.budget,
+                containment=prepared.containment,
+                unit=prepared.unit,
+                capability_reason=prepared.capability_reason,
+                capability=prepared.capability_reason,
+            )
         try:
-            if isinstance(command, list):
+            if prepared.enforcer is not None:
+                # The CONTAINED path — the platform's enforcer launches
+                # the execution.  The tool NEVER touches a mechanism.
+                # arm_prepared — the arm WITH the reservation returned
+                # when the launch fails (fix cycle C2).
+                _armed = await _arm_prepared(prepared)
+                proc = _armed.process
+                prepared.unit = _armed.unit
+            elif isinstance(command, list):
                 proc = await asyncio.create_subprocess_exec(
                     *command,
                     stdin=asyncio.subprocess.DEVNULL,
@@ -1799,10 +1894,27 @@ class BackgroundProcessManager:
                 pgid=pgid,
                 start_time_jiffies=start_time_jiffies,
                 start_time_status=start_time_status,
-                ceiling_bytes=ram_ceiling_bytes,
+                # The PER-CALL ceiling (the internal/test seam) is what
+                # is registered; ``None`` ⇒ the guard's own resolved
+                # ceiling (the admission just set it to the granted one)
+                # — the default path registers NO override.
+                # The GRANTED ceiling — the one the admission awarded,
+                # which is also the unit's ``MemoryMax`` (fix cluster C2:
+                # the REQUESTED ceiling diverged from the enforced cap).
+                ceiling_bytes=prepared.ceiling_bytes,
+                unit=prepared.unit,
+                containment=prepared.containment,
+                ceiling_source=prepared.ceiling_source,
+                budget=prepared.budget,
+                lane_key=prepared.lane_key,
+                reserved_bytes=prepared.ceiling_bytes,
+                job_ref=None,
             )
             if record is not None:
                 info.ram_tracking_id = process_id
+            info.ram_unit = prepared.unit or ""
+            info.ram_containment = prepared.containment
+            info.ram_armed = _armed
 
         # Start the output-capture and exit-watcher tasks. Both run
         # for the lifetime of the process. We hold references so we

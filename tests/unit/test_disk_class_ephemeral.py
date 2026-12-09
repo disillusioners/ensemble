@@ -265,7 +265,7 @@ class TestMeasureOnlyInterlock:
         assert entry.measured_bytes is None
         assert entry.measured_label == "UNMEASURED"
         assert entry.executability == "not-executable"
-        assert budget.EXPECTED_POLICY_VERSION == "1.3.0"
+        assert budget.EXPECTED_POLICY_VERSION == "1.3.2"
 
 
 # ---------------------------------------------------------------------------
@@ -1022,7 +1022,7 @@ class TestCensusAndPolicy:
         # agree, so the guard is ACTIVE (the four-file bump is ruling-gated).
         text = POLICY_PATH.read_text(encoding="utf-8")
         version = budget.parse_frontmatter_version(text)
-        assert version == budget.EXPECTED_POLICY_VERSION == "1.3.0"
+        assert version == budget.EXPECTED_POLICY_VERSION == "1.3.2"
         assert budget.entry_for("ephemeral-dir") is not None
 
     def test_exit_codes_are_0_2_3_4_5(self):

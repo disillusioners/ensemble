@@ -16,5 +16,6 @@
   },
   "lifecycle_hooks": {
     "on_complete": ["add_to_shared_context_md_files"]
-  }
+  },
+  "recursion_limit_multiplier": 7
 }

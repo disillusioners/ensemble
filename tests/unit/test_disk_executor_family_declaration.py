@@ -37,6 +37,9 @@ NEW_MEMBERS = (
     "scripts/maintenance/disk_velocity.py",
     "scripts/maintenance/disk_class_ephemeral.py",
     "scripts/maintenance/promote_outcome.py",
+    "scripts/maintenance/one_time_tasks.py",
+    "scripts/maintenance/evidence_receipt_lint.py",
+    "scripts/maintenance/evidence_df_summary.py",
     "scripts/maintenance/retire_stage_trees.sh",
 )
 EXEC_NEW = ("scripts/maintenance/retire_stage_trees.sh",)
@@ -46,6 +49,9 @@ NON_EXEC_NEW = (
     "scripts/maintenance/disk_velocity.py",
     "scripts/maintenance/disk_class_ephemeral.py",
     "scripts/maintenance/promote_outcome.py",
+    "scripts/maintenance/one_time_tasks.py",
+    "scripts/maintenance/evidence_receipt_lint.py",
+    "scripts/maintenance/evidence_df_summary.py",
 )
 
 

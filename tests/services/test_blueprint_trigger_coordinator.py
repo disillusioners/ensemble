@@ -10,8 +10,12 @@ enqueuing must funnel through:
   (or whose ``_job_queue_service`` is unset — the test default).
 
 The lease model is simple: claim on ``try_claim``, release on
-completion, reconcile on startup. There is no TTL, no heartbeat,
-and no periodic sweep.
+completion, reconcile on startup. There is no heartbeat; expiry is
+ABSOLUTE and measured from the lease's ``claimed_at`` field (default
+180 minutes, env ``BLUEPRINT_LEASE_TTL_MINUTES``) — an expired lease
+is treated as absent by ``try_claim`` and released by the periodic
+``sweep_expired_leases`` pass. The lease dict shape is unchanged
+(``{run_token, job_id, mode, claimed_at}`` — no heartbeat field).
 """
 
 from __future__ import annotations
@@ -221,8 +225,14 @@ class TestReconcileOnStartup:
     def test_reconcile_with_terminal_job_releases(
         self, project_repo, pid,
     ):
-        """When the job is in a terminal state, the lease is released."""
-        svc = _make_job_service(job_status="completed")
+        """When the job is in a terminal state, the lease is released.
+
+        The state is the REAL ``JobItem.admission_state`` vocabulary
+        (``done``) — a ``JobItem`` has no ``status`` / ``state`` column
+        (the legacy ``JobStatus`` enum was removed in Phase 7b), so the
+        double must model the production shape.
+        """
+        svc = _make_job_service(admission_state="done")
         coord = BlueprintTriggerCoordinator(
             project_repository=project_repo, job_queue_service=svc,
         )
@@ -235,7 +245,7 @@ class TestReconcileOnStartup:
         self, project_repo, pid,
     ):
         """When the job is still active, the lease is preserved."""
-        svc = _make_job_service(job_status="processing")
+        svc = _make_job_service(admission_state="active")
         coord = BlueprintTriggerCoordinator(
             project_repository=project_repo, job_queue_service=svc,
         )
@@ -266,17 +276,28 @@ class TestReconcileOnStartup:
 
 
 class _FakeJob:
-    def __init__(self, status: str) -> None:
-        self.status = status
+    """A stand-in for ``JobItem``.
+
+    Models the REAL production shape: a ``JobItem`` carries
+    ``admission_state`` (``queued`` | ``active`` | ``done`` | ``dead``)
+    and has NEITHER a ``status`` NOR a ``state`` attribute (the legacy
+    ``JobStatus`` enum was removed in Phase 7b). The double used to
+    expose ``status``, which is a shape production never produces — the
+    coordinator read it, always got ``None``, and concluded every live
+    job was terminal.
+    """
+
+    def __init__(self, admission_state: str) -> None:
+        self.admission_state = admission_state
 
 
-def _make_job_service(*, job_status: str | None):
+def _make_job_service(*, admission_state: str | None):
     """Return a stub JobQueueService with a synchronous ``get_job``."""
     svc = _FakeJobService()
-    if job_status is None:
+    if admission_state is None:
         svc.get_job = _async_return(None)
     else:
-        svc.get_job = _async_return(_FakeJob(job_status))
+        svc.get_job = _async_return(_FakeJob(admission_state))
     return svc
 
 

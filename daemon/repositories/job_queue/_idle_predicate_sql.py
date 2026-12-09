@@ -19,6 +19,18 @@ body constants by unwrapping ``EXISTS`` — the enumeration cannot drift
 from the gate it mirrors because there is only one copy of the
 predicate text in this module.
 
+A seventh consumer joined (task-side idle-gate parity, 2026-12-08): the
+TASK-side idle-witness predicate (:func:`task_idle_witness_body`) — the
+"does this task block an idle gate?" definition consumed by the atomic
+claim path (``TaskRepository.claim_pending_task`` — the folded DEFER and
+BACKGROUND gates) AND by the two standalone task-side admission probes
+(:meth:`TaskRepository.has_active_non_deferred_work` /
+:meth:`TaskRepository.has_active_non_background_work`) AND by the two
+recency-bounded TASK witness bodies below. The claim path used to carry
+an INLINE COPY of that predicate which was STRICTER than the probes, so
+the code comment asserting the two "cannot disagree" was false as
+written. They are now ONE definition, rendered from this module.
+
 **I3 clarifying line (defer-gate post-settle window fix, 2026-09-03):**
 a settled mirror of a non-terminal instance counts as live for the
 defer/background gate, terminal for everything else.
@@ -80,6 +92,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Final, Mapping
 
 from sqlalchemy import bindparam, text
@@ -813,6 +826,228 @@ def resolve_idle_activity_window_minutes(
     return value
 
 
+# ── Task-side idle witness predicate (shared definition) ─────────────────────
+#
+# ONE definition of the task-side "does this task block an idle gate?"
+# predicate. It is consumed by BOTH:
+#
+#   * the atomic claim path (``TaskRepository.claim_pending_task`` — the
+#     folded DEFER gate and the folded BACKGROUND gate), and
+#   * the standalone admission probes
+#     (``TaskRepository.has_active_non_deferred_work`` /
+#     ``has_active_non_background_work``).
+#
+# The probes are the reference semantics (FIX 2A, 2026-08-10, plus the
+# Phase-2 defensive exclusions of 2026-08-11). The claim path carried an
+# INLINE COPY of the predicate that lacked BOTH exclusions, so the two
+# copies COULD DISAGREE — the code comment asserting that they cannot
+# disagree was false as written. This change restores the documented
+# invariant and collapses the copies onto ONE shared definition so the
+# drift cannot recur.
+#
+# The LATENT class the inline copy created: a task that never reached
+# admission (its linked JobItem is still ``queued``) or whose linked
+# JobItem already finished (``done``/``dead``) counted as a blocker in
+# the claim path but NOT in the probe. Such a task — anywhere in the
+# house — would starve background work in ALL projects. This is a
+# LATENT correctness/fidelity class, NOT a measured live backlog: the
+# exclusion classes were empty against the live population at census
+# time, so the change is population-neutral there. It removes the class,
+# not a measured pile of blockers.
+#
+# The predicate is rendered as SQL TEXT (not invoked as a method) so the
+# claim path stays a SINGLE atomic statement. Calling the probe as a
+# method instead would split "probe" and "claim" into two round-trips and
+# open a TOCTOU window between them — precisely the window the folded
+# (in-statement) gate design exists to close.
+#
+# TRADE-OFF NOTE (deliberate): the shared artefact is a SQL TEXT fragment,
+# not a Python callable evaluated by the database. That keeps the claim
+# atomic; the cost is that the fragment is text-composed (validated by
+# regex below, never f-string-interpolated VALUES).
+
+#: Aliases / column names are developer constants, never user input.
+#: Validated by regex so the "no injection surface" claim is true BY
+#: CONSTRUCTION (not by convention).
+_TASK_IDLE_IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*$"
+)
+
+#: Bind names are ``:name`` — validated the same way.
+_TASK_IDLE_BIND_RE: Final[re.Pattern[str]] = re.compile(
+    r"^:[A-Za-z_][A-Za-z0-9_]*$"
+)
+
+#: The optional project-scope conjunct is a SQL fragment assembled from
+#: developer constants. Restricted to a conservative character class so a
+#: stray quote / semicolon / comment marker can never reach the
+#: statement.
+_TASK_IDLE_SCOPE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[A-Za-z0-9_:.(),=><\s]*$"
+)
+
+
+def task_idle_witness_body(
+    *,
+    task_alias: str,
+    instance_alias: str,
+    flag_column: str,
+    flag_bind: str,
+    scope_sql: str = "",
+) -> str:
+    """Render the shared task-side idle-witness predicate body.
+
+    The body is the ``FROM ... WHERE ...`` tail of a witness subquery: it
+    selects the task rows that BLOCK an idle gate. Spliced into a caller
+    as ``SELECT 1<body>`` (an ``EXISTS`` probe) or as
+    ``SELECT <select-list><body>`` (a witness enumeration).
+
+    Semantics (the reference definition — the probes carried it first):
+
+        A non-background [resp. non-deferred] task blocks a background
+        [resp. deferred] claim iff its status is ``running`` or ``paused``
+        and it has NO linked JobItem that is already terminal
+        (``done``/``dead``); OR its status is ``pending`` and it has NO
+        linked JobItem that is either still ``queued`` or already terminal
+        (``done``/``dead``). A task with NO linked JobItem at all counts in
+        every branch.
+
+    The ``instances`` join is an INNER join in every consumer — a task
+    whose ``instances`` row is missing is NOT a witness. The join filters
+    on instance EXISTENCE only (``i.status`` is never referenced), so it
+    is not a divergence axis between the claim path and the probes.
+
+    Args:
+        task_alias: table alias for ``task`` in the consumer (e.g. ``"t3"``).
+        instance_alias: table alias for ``instances`` (e.g. ``"i3"``).
+        flag_column: the boolean column that separates the two lanes
+            (``"is_background"`` / ``"is_deferred"``).
+        flag_bind: the named bind carrying the OTHER lane's value
+            (``":is_background_false"`` / ``":is_deferred_false"``).
+        scope_sql: optional trailing project-scope conjunct. Empty means
+            system-wide scope. The DEFER gate's scope is project-scoped
+            (unchanged); the BACKGROUND gate's scope is deliberately
+            system-wide (the documented asymmetry).
+
+    Returns:
+        The rendered SQL body (a plain string — no braces, so it is safe
+        to splice into an f-string-based ``text()`` call).
+
+    Raises:
+        ValueError: if an identifier / bind / scope fragment fails
+            validation (loud failure at module load, never a silent
+            malformed statement).
+    """
+    if not _TASK_IDLE_IDENTIFIER_RE.match(task_alias):
+        raise ValueError(f"invalid task_alias {task_alias!r}")
+    if not _TASK_IDLE_IDENTIFIER_RE.match(instance_alias):
+        raise ValueError(f"invalid instance_alias {instance_alias!r}")
+    if not _TASK_IDLE_IDENTIFIER_RE.match(flag_column):
+        raise ValueError(f"invalid flag_column {flag_column!r}")
+    if not _TASK_IDLE_BIND_RE.match(flag_bind):
+        raise ValueError(f"invalid flag_bind {flag_bind!r}")
+    if not _TASK_IDLE_SCOPE_RE.match(scope_sql):
+        raise ValueError(f"invalid scope_sql {scope_sql!r}")
+    t = task_alias
+    i = instance_alias
+    return (
+        f" FROM task {t}"
+        f" JOIN instances {i} ON {t}.instance_id = {i}.instance_id"
+        f" WHERE {t}.{flag_column} = {flag_bind}"
+        f" AND NOT EXISTS ("
+        f"      SELECT 1 FROM job_queue_items _qi"
+        f"      WHERE _qi.job_id = {t}.work_id"
+        f"        AND _qi.admission_state IN (:qi_done, :qi_dead)"
+        f"        AND _qi.deleted_at IS NULL)"
+        f" AND ( {t}.status IN (:status_running, :status_paused)"
+        f"       OR ({t}.status = :status_pending"
+        f"           AND NOT EXISTS ("
+        f"              SELECT 1 FROM job_queue_items _qi"
+        f"              WHERE _qi.job_id = {t}.work_id"
+        f"                AND _qi.admission_state = :qi_queued"
+        f"                AND _qi.deleted_at IS NULL)) )"
+        f"{scope_sql}"
+    )
+
+
+def task_idle_witness_exists(
+    *,
+    task_alias: str,
+    instance_alias: str,
+    flag_column: str,
+    flag_bind: str,
+    scope_sql: str = "",
+) -> str:
+    """``SELECT EXISTS ( SELECT 1<body> )`` around the shared predicate.
+
+    The admission-probe shape (one statement, one round-trip).
+    """
+    return (
+        "SELECT EXISTS ( SELECT 1"
+        + task_idle_witness_body(
+            task_alias=task_alias,
+            instance_alias=instance_alias,
+            flag_column=flag_column,
+            flag_bind=flag_bind,
+            scope_sql=scope_sql,
+        )
+        + ")"
+    )
+
+
+def task_idle_witness_binds(
+    *,
+    flag_bind: str,
+    flag_value: object,
+    project_id: str | None = None,
+) -> dict[str, object]:
+    """Bind values for the shared task-side idle-witness predicate.
+
+    The status / admission vocabulary is taken from the canonical enums
+    (``TaskStatus`` / ``AdmissionState``) so the predicate cannot drift
+    from the enums the rest of the house speaks.
+
+    The enums are imported INSIDE the helper (deferred import) on
+    purpose: this module is a LEAF (it imports only ``daemon.constants``
+    and SQLAlchemy at module load). Importing
+    ``daemon.repositories.task.models`` at module level would drag the
+    ``daemon.repositories.task`` package ``__init__`` — and with it the
+    task repository, which imports THIS module — into a cycle. The
+    deferred import resolves at call time, long after the module graph is
+    settled. Same pattern as
+    ``daemon/repositories/task/models.py``'s own deferred
+    ``daemon.services.timestamps`` import.
+
+    Args:
+        flag_bind: the named bind carrying the OTHER lane's value
+            (``":is_background_false"`` / ``":is_deferred_false"``).
+        flag_value: the value bound to it (``False`` for both lanes).
+        project_id: when not None, a ``project_id`` bind is added — the
+            project-scoped probe variant.
+
+    Returns:
+        The bind dict (status + admission-state vocabulary + the flag
+        bind + optionally ``project_id``).
+    """
+    from daemon.repositories.job_queue.models import AdmissionState
+    from daemon.repositories.task.models import TaskStatus
+
+    if not _TASK_IDLE_BIND_RE.match(flag_bind):
+        raise ValueError(f"invalid flag_bind {flag_bind!r}")
+    binds: dict[str, object] = {
+        "status_running": TaskStatus.RUNNING.value,
+        "status_paused": TaskStatus.PAUSED.value,
+        "status_pending": TaskStatus.PENDING.value,
+        "qi_queued": AdmissionState.QUEUED.value,
+        "qi_done": AdmissionState.DONE.value,
+        "qi_dead": AdmissionState.DEAD.value,
+        flag_bind[1:]: flag_value,
+    }
+    if project_id is not None:
+        binds["project_id"] = project_id
+    return binds
+
+
 # ── Recency-bounded witness bodies ───────────────────────────────────────
 
 #: Select list for the recency-bounded JOB witnesses. A module-private
@@ -894,26 +1129,22 @@ _IDLE_TASK_WITNESS_SELECT: Final[str] = (
 #: and must not hold the gate), with the Phase-2 defensive exclusion of
 #: tasks whose linked JobItem is already terminal (``done``/``dead``).
 #:
+#: DERIVED from the shared task-side predicate
+#: (:func:`task_idle_witness_body`) — the SAME definition the atomic claim
+#: path and the standalone probes consume — so the recency-bounded witness
+#: body cannot drift from the gate it mirrors either.
+#:
 #: The ``instances`` join is an INNER join (a task with no instance row is
 #: not a witness) — identical to the task repository's predicate.
 IDLE_TASK_WITNESS_BODY_BACKGROUND: Final[str] = (
-    "SELECT" + _IDLE_TASK_WITNESS_SELECT +
-    " FROM task t"
-    " JOIN instances i ON t.instance_id = i.instance_id"
-    " WHERE t.is_background = :is_background_false"
-    " AND NOT EXISTS ("
-    "      SELECT 1 FROM job_queue_items _qi"
-    "      WHERE _qi.job_id = t.work_id"
-    "        AND _qi.admission_state IN (:qi_done, :qi_dead)"
-    "        AND _qi.deleted_at IS NULL)"
-    " AND ( t.status IN (:status_running, :status_paused)"
-    "       OR (t.status = :status_pending"
-    "           AND NOT EXISTS ("
-    "              SELECT 1 FROM job_queue_items _qi"
-    "              WHERE _qi.job_id = t.work_id"
-    "                AND _qi.admission_state = :qi_queued"
-    "                AND _qi.deleted_at IS NULL)) )"
-    " LIMIT :witness_limit"
+    "SELECT" + _IDLE_TASK_WITNESS_SELECT
+    + task_idle_witness_body(
+        task_alias="t",
+        instance_alias="i",
+        flag_column="is_background",
+        flag_bind=":is_background_false",
+    )
+    + " LIMIT :witness_limit"
 )
 
 #: Recency-bounded TASK witness body — MAINTENANCE scope.
@@ -921,25 +1152,17 @@ IDLE_TASK_WITNESS_BODY_BACKGROUND: Final[str] = (
 #: The mirror of ``TaskRepository.has_active_non_deferred_work`` (system-wide
 #: probe): the DEFER flag is what the maintenance probe excludes (a
 #: deferred task is not contention for the sweeps), and the same Fix-2A +
-#: Phase-2 defensive exclusions apply.
+#: Phase-2 defensive exclusions apply. DERIVED from the same shared
+#: definition as the BACKGROUND body above.
 IDLE_TASK_WITNESS_BODY_ALL_QUEUES: Final[str] = (
-    "SELECT" + _IDLE_TASK_WITNESS_SELECT +
-    " FROM task t"
-    " JOIN instances i ON t.instance_id = i.instance_id"
-    " WHERE t.is_deferred = :is_deferred_false"
-    " AND NOT EXISTS ("
-    "      SELECT 1 FROM job_queue_items _qi"
-    "      WHERE _qi.job_id = t.work_id"
-    "        AND _qi.admission_state IN (:qi_done, :qi_dead)"
-    "        AND _qi.deleted_at IS NULL)"
-    " AND ( t.status IN (:status_running, :status_paused)"
-    "       OR (t.status = :status_pending"
-    "           AND NOT EXISTS ("
-    "              SELECT 1 FROM job_queue_items _qi"
-    "              WHERE _qi.job_id = t.work_id"
-    "                AND _qi.admission_state = :qi_queued"
-    "                AND _qi.deleted_at IS NULL)) )"
-    " LIMIT :witness_limit"
+    "SELECT" + _IDLE_TASK_WITNESS_SELECT
+    + task_idle_witness_body(
+        task_alias="t",
+        instance_alias="i",
+        flag_column="is_deferred",
+        flag_bind=":is_deferred_false",
+    )
+    + " LIMIT :witness_limit"
 )
 
 
@@ -1011,17 +1234,19 @@ def idle_task_witness_statement_background() -> TextClause:
 
 
 def idle_task_witness_binds_background() -> dict[str, object]:
-    """Bind values for :func:`idle_task_witness_statement_background`."""
-    return {
-        "witness_limit": IDLE_WITNESS_LIMIT + 1,
-        "status_running": "running",
-        "status_paused": "paused",
-        "status_pending": "pending",
-        "qi_queued": "queued",
-        "qi_done": "done",
-        "qi_dead": "dead",
-        "is_background_false": False,
-    }
+    """Bind values for :func:`idle_task_witness_statement_background`.
+
+    The status / admission vocabulary is taken from the SHARED
+    :func:`task_idle_witness_binds` helper (canonical enums), so the
+    recency-bounded witness binds cannot drift from the claim path's
+    gate binds.
+    """
+    binds = task_idle_witness_binds(
+        flag_bind=":is_background_false",
+        flag_value=False,
+    )
+    binds["witness_limit"] = IDLE_WITNESS_LIMIT + 1
+    return binds
 
 
 def idle_task_witness_statement_all_queues() -> TextClause:
@@ -1030,14 +1255,14 @@ def idle_task_witness_statement_all_queues() -> TextClause:
 
 
 def idle_task_witness_binds_all_queues() -> dict[str, object]:
-    """Bind values for :func:`idle_task_witness_statement_all_queues`."""
-    return {
-        "witness_limit": IDLE_WITNESS_LIMIT + 1,
-        "status_running": "running",
-        "status_paused": "paused",
-        "status_pending": "pending",
-        "qi_queued": "queued",
-        "qi_done": "done",
-        "qi_dead": "dead",
-        "is_deferred_false": False,
-    }
+    """Bind values for :func:`idle_task_witness_statement_all_queues`.
+
+    Same SHARED vocabulary helper as the BACKGROUND variant (canonical
+    enums, not hand-written literals).
+    """
+    binds = task_idle_witness_binds(
+        flag_bind=":is_deferred_false",
+        flag_value=False,
+    )
+    binds["witness_limit"] = IDLE_WITNESS_LIMIT + 1
+    return binds

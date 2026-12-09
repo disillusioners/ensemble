@@ -149,9 +149,11 @@ cwd with the canonical venv). Every leg prints exactly one line:
 from __future__ import annotations
 
 import asyncio
+import atexit
 import datetime as dt
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -161,6 +163,16 @@ sys.path.insert(0, os.environ["JSIDE_REPO_ROOT"])
 from daemon.tools import upgrade_journal as uj  # noqa: E402
 
 RESULTS: list[str] = []
+
+#: The mkdtemp roots this driver created. They are reclaimed at process
+#: exit (atexit) — the shell EXIT trap never sees a python-created dir.
+_ROOTS: list[Path] = []
+
+
+@atexit.register
+def _cleanup_roots() -> None:
+    for root in _ROOTS:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def report(name: str, ok: bool, expected: str = "-", actual: str = "-") -> None:
@@ -175,6 +187,7 @@ def check(name: str, expected: object, actual: object) -> bool:
 
 def fresh_install() -> tuple[Path, Path, Path]:
     root = Path(tempfile.mkdtemp(prefix="jside-py."))
+    _ROOTS.append(root)
     install = root / "install"
     rel = install / "releases"
     rel.mkdir(parents=True)

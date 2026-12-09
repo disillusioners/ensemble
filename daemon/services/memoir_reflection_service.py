@@ -39,17 +39,31 @@ THE BUDGETS (§3.2) are a CONTRACT, not a suggestion: partial-commit
 everywhere, abort nowhere, defer on time. Every bound has exactly one
 enforcement point and a named breach behaviour:
 
-======================  =====  ==========================================
+======================  =====  ========================================================
 Bound                   Value  Breach behaviour
-======================  =====  ==========================================
+======================  =====  ========================================================
 syntheses / pass        5      stop accepting, keep what is committed
 chars / synthesis        1000   REJECT the row (``claim_too_long``)
 LLM calls / pass        4      stop the pass, keep what is committed
-tick budget             60.0s  defer the remainder to the next pass
-per-call timeout        45.0s  the call fails, the pass continues
+tick budget             180.0s defer the remainder to the next pass
+per-call timeout        88.0s one attempt; the TOTAL worst case per call is ~178 s
+                              (cap 88 + backoff ≤2 + attempt 88 — see below)
 scan window             2 days the nightly catch-up ignores it (C2)
 nightly cap             30     the remainder is deferred
-======================  =====  ==========================================
+======================  =====  ========================================================
+
+THE TICK BUDGET IS A PRE-DISPATCH CHECK, NOT A MID-CALL ABORT: it is
+checked BETWEEN chunks, so it bounds how much of the pass is left to
+dispatch — it never interrupts an LLM call that is already in flight.
+THE PASS MAKES TWO KINDS OF LLM CALL, EACH WITH ITS OWN BUDGET: the
+SYNTHESIS (the belief consolidation — capped by the pass's LLM-call
+cap) and the CONSTELLATION EXTRACTION (capped by its own DECOUPLED
+pool).  The PER-CALL TIMEOUT is the SAME 88 s for both, and it is
+what bounds an in-flight call.
+A CALL CAN THEREFORE OUTLIVE THE TICK BUDGET: the per-call WALL CLOCK
+is ≈178 s in the worst case (see below), so the tick budget can expire
+while a call is still running.  That is BY DESIGN — the tick budget
+defers what is left to dispatch; it never aborts what is in flight.
 
 THE 1000-CHARACTER BOUND REJECTS, NEVER TRUNCATES: a truncated claim is
 a FALSE proposition — it says something the model did not say, and it
@@ -58,8 +72,15 @@ says it with the authority of a citation.
 THE LLM LANE is the house pattern and only the house pattern:
 :func:`daemon.services.llm_failover.invoke_raw_with_failover` with a
 re-entrant factory, the client built with
-``httpx.Timeout(45.0, connect=5.0)``, and the token cost metered with
+``httpx.Timeout(88.0, connect=5.0)``, and the token cost metered with
 :func:`daemon.loader.estimate_tokens`.
+
+THE LANE'S MODEL IS PURPOSE-BOUND: the reflection engine asks for the
+cheap ``quick`` lane (:data:`MEMOIR_REFLECTION_MODEL`), NOT the global
+``OPENAI_MODEL`` — a measured live call of the REAL reflection prompt
+took 78.1 s on the global ``agentic`` model and 19.2 s on ``quick``.
+The alias is resolved SERVER-SIDE by the proxy; the daemon only ever
+names the lane.
 
 THE ATOMICITY STORY (§3.2 / §3-A2): the CLAIM lives in
 ``memoir_reflection_state`` and is taken with a 15-minute STALE-TAKEOVER
@@ -120,12 +141,72 @@ MEMOIR_CONSTELLATION_MAX_LLM_CALLS_PER_PASS = 2
 #: spend at most ONE call of the shared pool.
 MEMOIR_CONSTELLATION_MAX_CALLS_PER_PURPOSE_PER_PASS = 1
 
-#: The per-pass wall-clock budget (§3.2).
-MEMOIR_REFLECTION_TICK_BUDGET_S = 60.0
+#: The per-pass wall-clock budget (§3.2).  This is a PRE-DISPATCH
+#: check BETWEEN chunks — it bounds how much of the pass is left to
+#: dispatch; it NEVER aborts an in-flight call.
+MEMOIR_REFLECTION_TICK_BUDGET_S = 180.0
 
 #: The per-LLM-call timeout and its connect timeout (§3.2).
-MEMOIR_REFLECTION_CALL_TIMEOUT_S = 45.0
+#:
+#: THE PER-CALL TIMEOUT IS ONE ATTEMPT'S BUDGET *AND* THE FACADE'S
+#: BETWEEN-ATTEMPTS CAP: it is the ``httpx`` READ timeout of the
+#: constructed client AND the facade's ``wall_clock_cap_s`` for the
+#: retry cycle.  It is deliberately LARGE (88 s) because the reflection
+#: prompt is a long consolidation over many episodes, and the cheap
+#: ``quick`` lane (see :data:`MEMOIR_REFLECTION_MODEL`) answers it in
+#: ~19 s — the OLD 45 s budget killed a healthy call mid-flight with
+#: an ``APITimeoutError`` on EVERY pass (live journal:
+#: ``syntheses=0 llm_calls=1``, every run).
+#:
+#: THE CAP IS AN INPUT TO THE STOP PREDICATE, NOT A HARD TOTAL:
+#: tenacity's ``stop_after_delay(C)`` is checked BETWEEN attempts, and
+#: only AFTER the wait has been computed (see
+#: ``daemon/services/llm_failover.py`` — ``Retrying(stop=
+#: stop_after_attempt(N) | stop_after_delay(cap),
+#: wait=wait_exponential_jitter(), ...)``; the module's own caveat says
+#: "stop_after_delay fires BETWEEN attempts, not mid-call").  The check
+#: sees the elapsed time of the attempts so far, NOT the upcoming
+#: backoff — so a primary that fails JUST UNDER the cap still buys a
+#: SECOND attempt with a FRESH read timeout.
+#:
+#: SO THE TRUE WORST CASE PER REFLECTION LLM CALL IS ``C + backoff + T``:
+#:
+#:   * ``C`` = 88 s — the facade's between-attempts cap
+#:     (``wall_clock_cap_s`` = the per-call timeout, BY DESIGN);
+#:   * ``backoff`` ≤ ~2 s — ``wait_exponential_jitter()`` = 1 s +
+#:     jitter(0, 1) for the FIRST retry;
+#:   * ``T`` = 88 s — the per-attempt ``httpx`` READ timeout.
+#:
+#:   88 + 2 + 88 = 178 s ≤ 180 s (the Emperor's number).
+#:
+#: THE LADDER IS KEPT: a FAST primary failure (a 503) still reaches the
+#: backup, and that attempt starts after the ~1-2 s backoff with a
+#: FRESH 88 s read timeout — so ≈84 s of the call's remaining budget
+#: is still available to it, comfortably above the measured 78.1 s
+#: ``agentic`` duration.
+#:
+#: MEASURED LEGITIMATE DURATIONS (live, 2026-12-08, llm.ensem.dev, the
+#: REAL reflection prompt): 19.2 s on ``quick`` (the shipped default —
+#: a 4.6x margin against 88 s) and 78.1 s on ``agentic`` (an operator
+#: override — a 12.7% margin).
+#:
+#: CAVEAT: ``T`` is an ``httpx`` READ timeout, i.e. PER-READ — a peer
+#: that trickles bytes can exceed ``T`` inside ONE attempt, so 178 s is
+#: the true bound for the NORMAL case, not an absolute ceiling.
+#:
+#: THE CONNECT AXIS IS A DIFFERENT AXIS: TCP/TLS establishment to a
+#: LAN peer stays at 5.0 s — a dead peer must fail fast, while a SLOW
+#: but ALIVE peer must be allowed to finish.
+MEMOIR_REFLECTION_CALL_TIMEOUT_S = 88.0
 MEMOIR_REFLECTION_CALL_CONNECT_TIMEOUT_S = 5.0
+
+#: The reflection lane's PURPOSE-BOUND model (the cheap ``quick``
+#: lane).  The global ``OPENAI_MODEL`` (= ``agentic`` on live) is the
+#: AGENT-CHAT lane's model and is 4x slower on the SAME prompt (78.1 s
+#: measured vs 19.2 s on ``quick``).  The alias is resolved SERVER-SIDE
+#: by the proxy; the daemon only names the lane.  The env knob
+#: ``ENSEMBLE_MEMOIR_REFLECTION_MODEL`` overrides it per deployment.
+MEMOIR_REFLECTION_MODEL = "quick"
 
 #: The nightly episode cap (§3.2).
 MEMOIR_REFLECTION_NIGHTLY_CAP = 30
@@ -271,6 +352,10 @@ class ReflectionSettings:
     )
     tick_budget_s: float = MEMOIR_REFLECTION_TICK_BUDGET_S
     call_timeout_s: float = MEMOIR_REFLECTION_CALL_TIMEOUT_S
+    #: The lane's PURPOSE-BOUND model (the cheap ``quick`` lane) — the
+    #: per-tick knob wins over the boot-time dict, which wins over the
+    #: module constant.
+    model: str = MEMOIR_REFLECTION_MODEL
     tick_interval_s: int = 30
     scan_window_days: int = MEMOIR_REFLECTION_SCAN_WINDOW_DAYS
     nightly_cap: int = MEMOIR_REFLECTION_NIGHTLY_CAP
@@ -1340,7 +1425,14 @@ class MemoirReflectionService:
         )
 
         config = self._llm_config
-        model = str(config.get("model") or "gpt-4")
+        # THE LANE'S PURPOSE-BOUND MODEL WINS: the per-tick knob (the
+        # resolved ``ReflectionSettings.model``, itself the env-bound
+        # ``ENSEMBLE_MEMOIR_REFLECTION_MODEL``), then the boot-time dict,
+        # then the module constant.  The OLD fallback literal
+        # ``"gpt-4"`` is GONE — the lane's copies must agree, and the
+        # global ``OPENAI_MODEL`` (= ``agentic`` on live) is the
+        # AGENT-CHAT lane's model, not this lane's.
+        model = str(self._settings.model or config.get("model") or MEMOIR_REFLECTION_MODEL)
         api_key = str(config.get("api_key") or "")
         base_url = config.get("base_url")
         timeout_s = float(self._settings.call_timeout_s)
@@ -1377,7 +1469,54 @@ class MemoirReflectionService:
                 raise ValueError("reflection_response_empty: no content")
             return str(content)
 
-        result = invoke_raw_with_failover(_factory, config)
+        # THE PER-CALL TIMEOUT IS THIS CALL'S WHOLE BUDGET, so the
+        # facade's shared wall-clock cap MUST NOT govern it: the
+        # facade's SHARED default is 45.0 s (see
+        # ``daemon/services/llm_failover.py``) and the call inherited it,
+        # so a healthy long call (180 s at the time) was cut at 45 s and
+        # died with an ``APITimeoutError`` on EVERY pass.  The per-call
+        # keyword form is used instead of widening the shared default —
+        # widening that would make EVERY other raw-SDK call site slower
+        # to fail over.
+        #
+        # THE RETRY DISCIPLINE IS DELIBERATELY THIN: the facade's
+        # convention is ``transient_max=N`` allows ``N-1`` retries, so
+        # 1/1 means ONE attempt per endpoint — measured through the
+        # REAL facade: 1 attempt with no backup endpoint, 2 with one
+        # (the primary plus a single swap to the backup).  A wide
+        # ladder would multiply the 88 s budget (6 x 88 s = 8.8 min
+        # for a single reflection call) and the pass would never
+        # finish inside its own tick budget.  THAT IS THE ATTEMPT-COUNT
+        # BOUND — the ladder multiplies the budget BY THE NUMBER OF
+        # ATTEMPTS — AND IT IS NOT THE WALL-CLOCK BOUND; see below.
+        #
+        # THE WALL-CLOCK BOUND IS C + BACKOFF + T = 178 s ≤ 180 s: the
+        # cap (``wall_clock_cap_s`` = ``timeout_s`` = 88 s) is an INPUT
+        # to tenacity's stop predicate — ``stop_after_delay`` is checked
+        # BETWEEN attempts, AFTER the wait is computed, and it NEVER cuts
+        # a call MID-FLIGHT (the per-attempt ``httpx`` timeout does
+        # that) — so a primary that fails JUST UNDER the cap still buys
+        # a SECOND attempt with a FRESH 88 s read timeout, and the
+        # TOTAL is:
+        #
+        #   88 s (the primary attempt, just under the cap)
+        # + ~1-2 s of backoff (``wait_exponential_jitter()``)
+        # + 88 s (the swap attempt)
+        # = 178 s ≤ 180 s (the Emperor's number).
+        #
+        # THE TWO BOUNDS ARE SEPARATE CLAIMS AND MUST NEVER BE
+        # CONFLATED: the ATTEMPT-COUNT bound is AT MOST 2 attempts (the
+        # primary plus ONE swap — the 88 s is NEVER multiplied by the
+        # attempt count), while the WALL-CLOCK bound is 178 s (the 88 s
+        # CAN be doubled, ONCE — and only by the backoff that the cap
+        # does not cover).
+        result = invoke_raw_with_failover(
+            _factory,
+            config,
+            transient_max=1,
+            timeout_max=1,
+            wall_clock_cap_s=timeout_s,
+        )
         return str(result)
 
 
@@ -1518,6 +1657,8 @@ def resolve_reflection_settings(config: Any = None) -> ReflectionSettings:
                 0.001,
             )
         ),
+        model=str(getattr(section, "model", None) or MEMOIR_REFLECTION_MODEL).strip()
+        or MEMOIR_REFLECTION_MODEL,
         tick_interval_s=int(
             _numeric(
                 "tick_interval_s",
@@ -1549,7 +1690,13 @@ def resolve_reflection_settings(config: Any = None) -> ReflectionSettings:
 
 
 def httpx_timeout(timeout_s: float) -> Any:
-    """The house per-call timeout: ``httpx.Timeout(45.0, connect=5.0)``."""
+    """The house per-call timeout: ``httpx.Timeout(88.0, connect=5.0)``.
+
+    The READ axis is the per-call timeout (88 s — the reflection
+    lane's call budget); the CONNECT axis stays at 5.0 s (TCP/TLS
+    establishment to a LAN peer — a dead peer must fail fast).
+    """
+    import httpx
     import httpx
 
     return httpx.Timeout(
@@ -1734,6 +1881,7 @@ __all__ = [
     "MEMOIR_REFLECTION_MAX_LLM_CALLS_PER_PASS",
     "MEMOIR_REFLECTION_MAX_PROMPT_TOKENS",
     "MEMOIR_REFLECTION_MAX_SYNTHESES_PER_PASS",
+    "MEMOIR_REFLECTION_MODEL",
     "MEMOIR_REFLECTION_NIGHTLY_CAP",
     "MEMOIR_REFLECTION_NIGHTLY_END_HOUR",
     "MEMOIR_REFLECTION_NIGHTLY_START_HOUR",

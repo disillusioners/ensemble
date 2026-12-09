@@ -151,6 +151,8 @@ the render path:
 - `2` install-in-progress-other — another charter holds the lock; log it, write the async queue marker, degrade this turn (text-only Mermaid, no marker)
 - any OTHER probe failure (jq missing, config unreadable, lib error) — the wired skip path: `⚠️ Validation skipped`, text-only, no marker. NEVER render with an unresolved toolchain.
 
+Shell contract (POSIX): the daemon's Bash tool runs `/bin/sh` (= dash on this host). Every code block in Steps 5.0/5.4/5.5 must stay POSIX — no bash-only parameter expansion (`${var:N:M}`), no `[[ ]]`, no arrays. `SECONDS` is empty under dash.
+
 ```bash
 # 0. READINESS_PROBE — single source of truth lives in
 #    skills-template/install-mermaid-cli.lib.sh (extracted pure
@@ -162,7 +164,12 @@ the render path:
 probe_rc=0
 charter_readiness_probe || probe_rc=$?
 
-if [ $probe_rc -eq 1 ]; then
+if [ "$probe_rc" -eq 0 ]; then
+    # WARM — all 4 signals passed; MMDC_BIN / PUPPETEER_EXECUTABLE_PATH
+    # are exported by the probe. Proceed to Step 5.4 / 5.5. Emit NO skip
+    # message (the gate rule treats a skip message as a stop signal).
+    :
+elif [ $probe_rc -eq 1 ]; then
     # COLD — self-heal path. Acquire the advisory install lock and HOLD
     # it across the install: the held lock is what makes rc=2 reachable
     # for concurrent charters while a real install runs (no concurrent
@@ -204,14 +211,16 @@ else
     # Fall through to text-only return
 fi
 
-# Re-probe after the cold path (the install skill released the lock and
-# promoted its verify-passed config). A re-probe that is not warm must
-# NOT reach the render with an empty MMDC_BIN — degrade on the same
-# wired skip path.
-reprobe_rc=0
-charter_readiness_probe || reprobe_rc=$?
-if [ "$reprobe_rc" -ne 0 ]; then
-    echo "⚠️ Validation skipped, text-only, no marker."
+# Re-probe after the cold path (only when the first probe was cold):
+# the install skill released the lock and promoted its verify-passed
+# config. A re-probe that is not warm must NOT reach the render with
+# an empty MMDC_BIN — degrade on the same wired skip path.
+if [ "$probe_rc" -eq 1 ]; then
+    reprobe_rc=0
+    charter_readiness_probe || reprobe_rc=$?
+    if [ "$reprobe_rc" -ne 0 ]; then
+        echo "⚠️ Validation skipped, text-only, no marker."
+    fi
 fi
 ```
 

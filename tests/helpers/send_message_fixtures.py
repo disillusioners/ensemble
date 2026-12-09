@@ -306,6 +306,15 @@ def make_spawn_manager(
     # The SYNC facade method. Returns (instance_id, validated_model_override).
     manager.spawn_instance = MagicMock(return_value=spawn_result)
 
+    # The ASYNC facade (``spawn_instance_async``) — the spawn tool body
+    # awaits it (f1-offloop-route: the sonic pre-flight spawn must never
+    # run its sync probe on the event loop). It DELEGATES to the same sync
+    # stub above, so every assertion on ``spawn_instance`` (call counts,
+    # kwargs) keeps its meaning.
+    manager.spawn_instance_async = AsyncMock(
+        side_effect=lambda **kw: manager.spawn_instance(**kw)
+    )
+
     # MCP preload seam (designer OD-lane fix, 2026-10-06): the tool body
     # now awaits ``ensure_mcp_preloaded`` before the sync spawn. Async
     # no-op — the preload lane itself is pinned in
