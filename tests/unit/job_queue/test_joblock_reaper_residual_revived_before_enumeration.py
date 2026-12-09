@@ -30,19 +30,37 @@ pinned by a test below):
 
 ARMING IMPLICATION
 ------------------
-Every test docstring names NAMED RESIDUAL §10 and states what it
-means for the arming ceremony: in REPORT-ONLY the residual is a
-countable false-positive rate (nothing is freed — a false candidate
-is precisely what report-only exists to MEASURE, and the candidate
-log line carries ``holder_status=%s`` so a non-terminal revived
-holder is VISIBLE to the soak); with the destructive flag ON the
-residual DOES delete the lock row of a holder whose status reads
-RUNNING. The design doc rules this acceptable because the delete is
-DELETE-ONLY (worst case = a slightly-early slot release, not
-corruption) and LEG-1 exposure is duplicated by the always-on legacy
-terminality sweep — but the incidence must be MEASURED via the
-``holder_status`` signal before the destructive flip (the design
-doc's ARMING PRECONDITION).
+The §10 hazard is now **CLOSED when the lane is armed** by the
+STATUS-FREE FRESHNESS GUARD
+(``daemon/services/job_lock_reclaim.py`` —
+``HOLDER_ROW_FRESHNESS_GUARD_SECONDS``): the revival bumped the
+holder row's ``updated_at``, so the row is FRESH and its liveness
+cannot be established ⇒ the candidate is refused by the EXACT named
+token ``REFUSAL_HOLDER_ROW_FRESH`` and its lock SURVIVES. The guard
+reads a TIMESTAMP, never ``Instance.status`` (the zombie's own status
+is circular bookkeeping, not liveness), it can only UNDER-reclaim, and
+it has NO disabling knob.
+
+**THE PRE-GUARD BEHAVIOUR (the hazard this file used to pin — kept
+here so the record survives the fix).** Before the guard shipped, the
+ARMED flag DELETED the residual's lock row: PHASE A re-evaluated the
+holder (still PROVEN DEAD — nothing moved), PHASE B's three guards all
+passed (the change detector is blind to a pre-enumeration revival, see
+below; no live task row; no live descendant), and the DELETE
+proceeded — so the lane freed the lock of a holder whose ``instances``
+row read ``RUNNING``. The design doc ruled the worst case "a
+slightly-early slot release, NOT corruption" (the transaction is
+DELETE-ONLY — the JobItem is never written) and required the
+incidence to be MEASURED via the ``holder_status`` signal before the
+destructive flip. The guard supersedes that acceptance: the hazard is
+now structurally impossible while the lane is armed.
+
+**THE REMAINING MEASUREMENT (report-only).** In REPORT-ONLY the guard
+is INERT — the candidate is still ENUMERATED and LOGGED with its
+``holder_status`` — so the report-only soak can still measure the
+incidence of a NON-TERMINAL ``holder_status`` among the candidates.
+That measurement is the arming ceremony's INPUT (the design doc's
+ARMING PRECONDITION), and it is unaffected by the guard.
 
 Harness: file-backed SQLite under ``tmp_path`` (the same engine
 factory shape the sibling suite
@@ -58,9 +76,10 @@ No production file is written; no live DB is touched.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -74,6 +93,7 @@ import daemon.repositories.instance.models  # noqa: F401
 import daemon.repositories.job_queue.models  # noqa: F401
 import daemon.repositories.task.models  # noqa: F401
 
+from daemon.config import ServicesConfig
 from daemon.repositories.instance.models import Instance, InstanceStatus
 from daemon.repositories.instance.repository import SQLModelInstanceRepository
 from daemon.repositories.job_queue.lock_repository import LockRepository
@@ -88,6 +108,8 @@ from daemon.services.job_lock_manager import JobLockManager
 from daemon.services.job_lock_reclaim import (
     LEG_DEAD_HOLDER,
     MODE_REPORT_ONLY,
+    REFUSAL_HOLDER_ROW_FRESH,
+    REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE,
     REFUSAL_RECHECK_HOLDER_CHANGED,
     VERDICT_PROVEN_DEAD,
     JobLockReclaimEvaluator,
@@ -525,25 +547,35 @@ async def test_residual_candidate_log_carries_the_nonterminal_holder_status(
 
 
 # ─────────────────────────────────────────────────────────────────────
-# (c) the arming risk: the armed flag DELETES the residual's lock
+# (c) the arming gate: the §10 STATUS-FREE FRESHNESS GUARD refuses the
+#     residual (the hazard is CLOSED when armed)
 # ─────────────────────────────────────────────────────────────────────
 
 
-async def test_residual_lock_is_reclaimed_when_armed(engine, bus):
-    """NAMED RESIDUAL §10 — with the destructive flag ON the residual's
-    lock row IS deleted (the arming-risk pin).
+async def test_residual_lock_is_refused_when_armed_by_the_freshness_guard(
+    engine, bus
+):
+    """§10 — with the destructive flag ON the residual's lock row is
+    REFUSED BY NAME and SURVIVES (the §10 hazard is CLOSED).
 
-    Same shape as (b), ``reclaim_enabled=True`` in-process. PHASE A
-    re-evaluates the holder (still PROVEN DEAD — nothing moved), PHASE
-    B's three guards all pass (the change detector is blind — see (e);
-    no live task row; no live descendant), and the DELETE proceeds.
+    THE PRE-GUARD BEHAVIOUR (the hazard this node used to pin): with
+    the destructive flag ON the residual's lock row WAS deleted — the
+    armed lane freed the lock of a holder whose ``instances`` row read
+    ``RUNNING``. That record is preserved in the design doc §10 (the
+    PRE-GUARD behaviour) and in this node's docstring.
 
-    ARMING IMPLICATION (§10): armed, the lane frees the lock of a
-    holder whose ``instances`` row reads RUNNING. The design doc
-    rules the worst case "a slightly-early slot release, NOT
-    corruption" (DELETE-ONLY; the JobItem is never written) — this
-    pin makes that consequence EXPLICIT so the ceremony weighs a
-    measured incidence, not a surprise.
+    THE SHIPPED BEHAVIOUR: the §10 STATUS-FREE FRESHNESS GUARD
+    (``daemon/services/job_lock_reclaim.py`` —
+    ``HOLDER_ROW_FRESHNESS_GUARD_SECONDS``) reads the holder row's
+    ``updated_at``. The revival wrote a FRESH stamp, so the holder row
+    is inside the guard's race window ⇒ its liveness cannot be
+    established ⇒ the candidate is REFUSED with the EXACT named token
+    ``REFUSAL_HOLDER_ROW_FRESH`` and the lock row SURVIVES.
+
+    THE ASSERTION IS POSITIVE (the guideline's rule: assert the
+    reclaim did NOT happen BY NAME, not merely "nothing was deleted"):
+    the refusal token is asserted, the candidate set is asserted EMPTY,
+    and the lock row is asserted present.
     """
     holder, _revived_at = _residual_holder(engine)
     job_id, lock_id = _residual_leg2_shape(engine, holder)
@@ -551,14 +583,30 @@ async def test_residual_lock_is_reclaimed_when_armed(engine, bus):
     evaluator = _evaluator(engine, reclaim_enabled=True)
     report = await evaluator.run_once()
 
-    assert len(report.set_b) == 1
-    assert report.set_b[0].instance_id == holder
-    # THE ARMING RISK, PINNED: the lock row of a RUNNING-status holder
-    # is gone.
-    assert report.reclaimed == 1
-    assert report.reclaimed_lock_ids == [lock_id]
-    assert lock_id not in _lock_ids(engine)
-    # DELETE-ONLY: the JobItem's admission_state is untouched.
+    # THE CANDIDATE IS NOT A CANDIDATE ANY MORE: the guard refused it.
+    assert report.set_a == [], (
+        "the §10 freshness guard must keep the residual out of SET A"
+    )
+    assert report.set_b == [], (
+        f"§10 freshness guard: the residual must NOT be a candidate; "
+        f"refusals={[(r.token, r.detail) for r in report.refusals]}"
+    )
+    # THE EXACT NAMED TOKEN (a positive assertion, not an exclusion).
+    refusal_tokens = [refusal.token for refusal in report.refusals]
+    assert REFUSAL_HOLDER_ROW_FRESH in refusal_tokens, (
+        f"§10 freshness guard: expected {REFUSAL_HOLDER_ROW_FRESH!r}, got "
+        f"tokens={refusal_tokens}"
+    )
+    assert any(refusal.lock_id == lock_id for refusal in report.refusals), (
+        "§10 freshness guard: the refusal must name the residual's lock"
+    )
+    # NOTHING WAS FREED.
+    assert report.reclaimed == 0
+    assert report.reclaimed_lock_ids == []
+    assert lock_id in _lock_ids(engine), (
+        "§10 freshness guard: the residual's lock row must SURVIVE"
+    )
+    # The JobItem is untouched (the guard refuses before any write).
     assert _admission_state(engine, job_id) == AdmissionState.ACTIVE.value
 
 
@@ -625,8 +673,8 @@ async def test_control_fresh_holder_with_live_task_is_held(engine, bus):
 async def test_change_detector_is_blind_to_pre_enumeration_revival(
     engine, bus
 ):
-    """NAMED RESIDUAL §10 — the PHASE B ``updated_at`` change detector
-    does NOT catch a revival that happened BEFORE the enumeration.
+    """§10 — the PHASE B ``updated_at`` change detector does NOT catch a
+    revival that happened BEFORE the enumeration.
 
     The detector (``lock_repository.py:548-605``) compares the
     transaction-time ``updated_at`` with the ENUMERATION-time
@@ -638,17 +686,21 @@ async def test_change_detector_is_blind_to_pre_enumeration_revival(
     which asserts ``recheck_holder_changed``) shows the detector's
     reach ENDS at the snapshot boundary.
 
-    ARMING IMPLICATION (§10): the in-transaction guard set gives NO
-    protection against this shape — the protection the design doc
-    names is the STATUS-FREE ``updated_at``-FRESHNESS race guard (a
-    "too-fresh ⇒ do not act" bound in the
-    ``strand_past_race_guard`` idiom), a CEREMONY OPTION, not a
-    shipped change.
+    THE DETECTOR IS STILL BLIND — the §10 closure is a DIFFERENT
+    guard (the STATUS-FREE freshness guard), and this node proves the
+    two are INDEPENDENT: the change-detector token never fires for
+    this shape, and the refusal that DOES fire is the freshness
+    guard's.
+
+    THE ENUMERATION half runs REPORT-ONLY (the freshness guard is
+    INERT there, so the candidate is still enumerated — and the
+    snapshot it carries is the POST-revival one).
     """
     holder, revived_at = _residual_holder(engine)
-    _job_id, _lock_id = _residual_leg2_shape(engine, holder)
+    _job_id, lock_id = _residual_leg2_shape(engine, holder)
 
-    evaluator = _evaluator(engine, reclaim_enabled=True)
+    # ── the enumeration half (report-only: the guard is inert) ──
+    evaluator = _evaluator(engine, reclaim_enabled=False)
     report = await evaluator.evaluate()
     assert len(report.set_b) == 1
     candidate = report.set_b[0]
@@ -667,21 +719,251 @@ async def test_change_detector_is_blind_to_pre_enumeration_revival(
     # time value. THE DETECTOR'S EQUALITY — its blindness.
     current = _holder_updated_at_now(engine, holder)
     assert current == candidate.holder_updated_at, (
-        "NAMED RESIDUAL §10: the detector compares the snapshot with "
-        "the transaction-time value; here they AGREE because the row "
+        "§10: the detector compares the snapshot with the "
+        "transaction-time value; here they AGREE because the row "
         "moved BEFORE the snapshot, not inside the window"
     )
 
-    # The REAL transaction confirms the detector reported "unchanged":
-    # no refusal carries the change token, and the DELETE proceeds.
-    # (The service-level ``reclaim()`` routes the in-transaction skips
-    # into ``report.refusals`` — job_lock_reclaim.py:1237-1250.)
-    outcome = await evaluator.reclaim(report)
-    refusal_tokens = [refusal.token for refusal in report.refusals]
+    # ── the armed half: the detector does NOT fire; the freshness
+    #    guard does ──
+    armed = _evaluator(engine, reclaim_enabled=True)
+    armed_report = await armed.run_once()
+    refusal_tokens = [refusal.token for refusal in armed_report.refusals]
     assert REFUSAL_RECHECK_HOLDER_CHANGED not in refusal_tokens, (
-        f"NAMED RESIDUAL §10 UNEXPECTED: the change detector FIRED "
-        f"(tokens={refusal_tokens}) — the residual would be caught, the "
-        "design doc's §10 mechanism claim is falsified"
+        f"§10 UNEXPECTED: the change detector FIRED (tokens={refusal_tokens}) "
+        "— the residual would be caught by the detector, and the "
+        "design doc's §10 mechanism claim would be falsified"
     )
-    assert outcome.reclaimed == 1
-    assert outcome.slots_verified == 1
+    # The refusal that DOES fire is the freshness guard's.
+    assert REFUSAL_HOLDER_ROW_FRESH in refusal_tokens, (
+        f"§10: expected the freshness guard's token, got {refusal_tokens}"
+    )
+    # Nothing was freed and the lock row survives.
+    assert armed_report.reclaimed == 0
+    assert armed_report.slots_verified == 0
+    assert lock_id in _lock_ids(engine)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# (f) the guard is INERT while report-only (the soak keeps measuring)
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_freshness_guard_is_inert_while_report_only(engine, bus, caplog):
+    """§10 — the freshness guard is INERT while the lane is REPORT-ONLY:
+    the fresh (revived) holder's candidate is still ENUMERATED and still
+    LOGGED with ``holder_status=running``.
+
+    THE SOAK'S MEASUREMENT MUST SURVIVE THE FIX. The arming
+    ceremony's INPUT is the count of candidates whose ``holder_status``
+    is non-terminal (the design doc's ARMING PRECONDITION). If the
+    guard fired while report-only, that count would read zero and the
+    ceremony would arm on a blind measurement.
+
+    ⇒ report-only: the candidate IS in SET B, the sweep's candidate log
+    line carries ``holder_status=running``, the lock row SURVIVES.
+    """
+    holder, _revived_at = _residual_holder(engine)
+    job_id, lock_id = _residual_leg2_shape(engine, holder)
+
+    manager = JobLockManager(
+        lock_repo=LockRepository(engine),
+        holder_derived_reclaim_enabled=False,
+    )
+    sweep = JobLockSweepService(job_lock_manager=manager, interval_seconds=1)
+
+    with caplog.at_level(logging.INFO, logger="daemon.services.job_lock_sweep"):
+        await sweep.sweep_once()
+
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    # THE CANDIDATE IS STILL ENUMERATED ...
+    assert "reclaim candidate" in logged, (
+        f"§10: the report-only enumeration must still log the candidate; "
+        f"got: {logged}"
+    )
+    assert lock_id in logged
+    # ... WITH THE NON-TERMINAL HOLDER STATUS (the soak's signal) ...
+    assert f"holder_status={InstanceStatus.RUNNING.value}" in logged, (
+        "§10: the report-only candidate log must still carry the "
+        f"revived holder's status; got: {logged}"
+    )
+    # ... AND NOTHING IS FREED.
+    assert lock_id in _lock_ids(engine)
+    assert _admission_state(engine, job_id) == AdmissionState.ACTIVE.value
+
+
+# ─────────────────────────────────────────────────────────────────────
+# (g) the guard is DEFAULT-ON for arming and has NO disable surface
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_freshness_guard_is_default_on_and_has_no_disable_surface(
+    engine, bus
+):
+    """§10 — the freshness guard is DEFAULT-ON when the lane is armed and
+    CANNOT be switched off.
+
+    TWO HALVES, both pinned:
+
+    1. **BEHAVIOURAL** — an armed evaluator built with the DEFAULT
+       constructor (no guard parameter of any kind) still applies the
+       guard: the fresh holder's candidate is refused with
+       ``REFUSAL_HOLDER_ROW_FRESH`` and its lock survives.
+    2. **NO DISABLE SURFACE** — the guard is not behind a knob:
+       * the evaluator's constructor has NO freshness/guard parameter;
+       * ``ServicesConfig`` exposes NO freshness/guard field (and the
+         only knob that reaches this lane is the arming gate, whose
+         default is report-only);
+       * the criterion module does not read the environment at all (it
+         does not even import ``os``), so no env var can switch the
+         guard off.
+
+    ⇒ "arming without the guard" is NOT REACHABLE BY CONFIGURATION.
+    """
+    holder, _revived_at = _residual_holder(engine)
+    _job_id, lock_id = _residual_leg2_shape(engine, holder)
+
+    # ── half 1: the BEHAVIOURAL default-on pin ──
+    evaluator = JobLockReclaimEvaluator(
+        engine,
+        reclaim_enabled=True,
+        instance_repository=SQLModelInstanceRepository(engine),
+    )
+    report = await evaluator.run_once()
+    refusal_tokens = [refusal.token for refusal in report.refusals]
+    assert REFUSAL_HOLDER_ROW_FRESH in refusal_tokens, (
+        f"§10: a DEFAULT-CONSTRUCTED armed evaluator must apply the "
+        f"freshness guard; got tokens={refusal_tokens}"
+    )
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)
+
+    # ── half 2: the NO-DISABLE-SURFACE pins ──
+    ctor_params = inspect.signature(
+        JobLockReclaimEvaluator.__init__
+    ).parameters
+    assert not [
+        name
+        for name in ctor_params
+        if "fresh" in name.lower() or "guard" in name.lower()
+    ], (
+        "§10: the freshness guard must have NO constructor parameter — "
+        f"got {list(ctor_params)}"
+    )
+
+    # The lane's CONFIG SURFACE is EXACTLY the two known knobs — there
+    # is no guard knob beside them.
+    lane_fields = sorted(
+        name
+        for name in ServicesConfig.model_fields
+        if name.startswith("job_lock_sweep")
+    )
+    assert lane_fields == [
+        "job_lock_sweep_holder_derived_reclaim_enabled",
+        "job_lock_sweep_interval_seconds",
+    ], (
+        "§10: the freshness guard must have NO config field — the "
+        f"lane's config surface is {lane_fields}"
+    )
+    # The ONLY knob that reaches this lane is the arming gate, and its
+    # shipped default is report-only (the guard is inert there).
+    assert (
+        ServicesConfig.model_fields[
+            "job_lock_sweep_holder_derived_reclaim_enabled"
+        ].default
+        is False
+    )
+
+    # No environment read: the criterion module does not import ``os``.
+    module_source = Path(job_lock_reclaim.__file__).read_text()
+    assert "import os" not in module_source, (
+        "§10: the criterion module must not read the environment — no "
+        "env var may switch the freshness guard off"
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────
+# (h) the guard does NOT block a genuinely STALE holder row
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_armed_stale_holder_row_is_still_reclaimed(engine, bus):
+    """§10 — the freshness guard refuses only FRESH rows: a holder row
+    stamped OUTSIDE the guard's window is reclaimed as before.
+
+    THE GUARD IS A RACE-WINDOW BOUND, NOT A RETENTION POLICY. It can
+    only UNDER-reclaim — a genuinely dead holder whose row was last
+    touched hours ago is still reclaimed, so the guard does not turn the
+    lane into a no-op.
+    """
+    stale = (
+        datetime.now(timezone.utc) - timedelta(hours=1)
+    ).isoformat()
+    holder = _seed_instance(
+        engine,
+        status=InstanceStatus.COMPLETED.value,
+        updated_at=stale,
+    )
+    job_id, lock_id = _residual_leg2_shape(engine, holder)
+
+    evaluator = _evaluator(engine, reclaim_enabled=True)
+    report = await evaluator.run_once()
+
+    # The candidate IS a candidate (the guard did not fire).
+    assert len(report.set_b) == 1, (
+        f"§10: a stale holder row must stay a candidate; "
+        f"refusals={[(r.token, r.detail) for r in report.refusals]}"
+    )
+    assert report.set_b[0].instance_id == holder
+    # ... AND IT IS RECLAIMED.
+    assert report.reclaimed == 1
+    assert report.reclaimed_lock_ids == [lock_id]
+    assert lock_id not in _lock_ids(engine)
+    # DELETE-ONLY: the JobItem's admission_state is untouched.
+    assert _admission_state(engine, job_id) == AdmissionState.ACTIVE.value
+
+
+# ─────────────────────────────────────────────────────────────────────
+# (i) an UNREADABLE holder stamp ⇒ refused by name, never reclaimed
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_armed_unparseable_holder_stamp_is_refused_by_name(
+    engine, bus
+):
+    """§10 — a holder row whose ``updated_at`` is NOT a readable
+    timestamp is refused with the EXACT named token
+    ``REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE``.
+
+    FRESHNESS CANNOT BE ESTABLISHED ⇒ NEVER RECLAIM. The guard does
+    not fall back to "assume it is stale" (an unread stamp is not a
+    stale stamp) and it does not fall back to the guard's other token
+    (the two arms are DISTINCT named refusals).
+
+    (``instances.updated_at`` is ``NOT NULL`` in the schema, so the
+    NULL arm of the same token is unreachable through a row write; the
+    reachable arm is an UNPARSEABLE stamp, which the guard treats
+    identically.)
+    """
+    holder = _seed_instance(
+        engine,
+        status=InstanceStatus.COMPLETED.value,
+        updated_at="not-a-timestamp",
+    )
+    _job_id, lock_id = _residual_leg2_shape(engine, holder)
+
+    evaluator = _evaluator(engine, reclaim_enabled=True)
+    report = await evaluator.run_once()
+
+    refusal_tokens = [refusal.token for refusal in report.refusals]
+    assert REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE in refusal_tokens, (
+        f"§10: expected {REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE!r}, got "
+        f"{refusal_tokens}"
+    )
+    assert REFUSAL_HOLDER_ROW_FRESH not in refusal_tokens, (
+        "§10: the UNREADABLE arm must carry its OWN token, not the "
+        f"FRESH one; got {refusal_tokens}"
+    )
+    assert report.set_b == []
+    assert report.reclaimed == 0
+    assert lock_id in _lock_ids(engine)

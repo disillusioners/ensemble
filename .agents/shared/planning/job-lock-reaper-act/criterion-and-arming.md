@@ -197,15 +197,62 @@ Idempotent: the second pass sees `rowcount == 0` per target → `reclaimed == 0`
 dry-run to destructive is a config/env flip + daemon restart — never a code
 edit. Owner: the Emperor's ceremony. Nothing is armed here.
 
-### Blocking prerequisite for that ceremony (PG only)
+### The armed lane's RUNTIME shape (2026-12-09)
 
-After a LEG-2 reclaim the JobItem is still `active` with no `job_locks` row; a
-later re-arm of that job to `admission_state='active'` is REJECTED by
+* **THE CADENCE.** While the holder-derived lane is ARMED it runs on EVERY
+  sweep tick. While it is REPORT-ONLY it runs at most once every
+  `DEFAULT_HOLDER_DERIVED_REPORT_ONLY_EVERY_N_TICKS` (= 10) ticks ⇒ every
+  900 s at the default 90 s sweep interval; the FIRST tick after start always
+  runs it. The lane walks the mission-live tree per distinct holder and logs
+  a line per row, so running it on the always-on cadence taxed the LIVE
+  daemon for a lane that frees NOTHING — while its report-only ENUMERATION
+  must keep running, because it is this ceremony's measurement input (§10's
+  ARMING PRECONDITION) and the §10 guard's own evidence. The throttle bounds
+  the COST without destroying the MEASUREMENT. The terminality sweep stays
+  unconditional and always-on.
+* **THE STATUS-FREE FRESHNESS GUARD.** When the lane is ARMED, a candidate
+  whose holder row was touched inside `HOLDER_ROW_FRESHNESS_GUARD_SECONDS`
+  (= 120) is REFUSED BY NAME (`holder_row_fresh`) — see §10.2. It has NO
+  disabling knob; while the lane is report-only it is INERT and the
+  candidate is still enumerated.
+
+### ARMING-RUNBOOK PREREQUISITE (A5 — the forward hazard)
+
+**THE HAZARD.** After a LEG-2 reclaim the JobItem is still `active` with **NO**
+`job_locks` row; a later re-arm of that job to `admission_state='active'` is
+REJECTED by the PROD-shape deferred constraint trigger
 `trg_job_queue_items_active_lock_guard` ("admission_state=active requires a
-job_locks row"). Pinned in
-`tests/postgres/test_joblock_holder_derived_reclaim_pg.py`
-(`test_rearm_after_leg2_reclaim_is_rejected_by_the_active_lock_guard_pg`).
-LEG 1 has no such interaction.
+job_locks row", `daemon/manager.py:10352-10356`). ⇒ **RECLAIMED WORK CAN NEVER
+RETURN TO `active` THROUGH A DIRECT RE-ARM** — the JobItem is stuck: it still
+reads `active`, it holds no lock, and the trigger refuses any UPDATE that puts
+it back to `active`. LEG 1 has no such interaction (a terminal-job lock's
+JobItem is already terminal).
+
+**WHY IT IS A PREREQUISITE AND NOT A FOOTNOTE.** The reclaim is DELETE-ONLY by
+design (§4 — the CRUX), so the lane never finalizes the JobItem and never
+re-arms it. The consequence lands on whatever re-arms that job later: the
+normal admission path (`try_acquire_slot` / `start_job_atomic_with_lock`)
+re-acquires the slot and INSERTs the `job_locks` row in the SAME transaction,
+so a job that goes back through `queued` → admission is fine; a job that is
+re-armed straight to `active` is NOT.
+
+**WHAT THE CEREMONY MUST OWN BEFORE ARMING.**
+
+1. the PG pin must be GREEN on the ceremony's own PG lane —
+   `tests/postgres/test_joblock_holder_derived_reclaim_pg.py`
+   (`test_rearm_after_leg2_reclaim_is_rejected_by_the_active_lock_guard_pg`)
+   pins the rejection;
+2. the operator must know which re-arm path the deployment uses (the
+   `rearm_with_lock` path INSERTs its `job_locks` row in the same transaction
+   — see the CRUX's downstream note — so it is safe; a bare
+   `admission_state='active'` UPDATE is not);
+3. the runbook must carry the recovery: a JobItem stranded in this state is
+   moved to `queued` (no trigger fires on `queued`) and re-admitted through the
+   normal path, which re-acquires the slot and INSERTs the lock row.
+
+**THE PG LANE IS DEFERRED IN THIS CUT** — `PG_TEST_PASSWORD` is unset here, so
+the 4 PG nodes were NOT executed; the PG parity result quoted below is the
+2026-12-08 tester lane's (4/4 on real PG 16.15), NOT this cut's.
 
 ## 6. Critical note `91cd80d3` — how honoured
 
@@ -252,21 +299,62 @@ this seam.)
 
 ## 9. Test registration (house doctrine)
 
-A dir-glob is NOT a registration (`.agents/tester/PACKS.md:4`). The new suite
-`tests/unit/job_queue/test_joblock_holder_derived_reclaim.py` is registered by
-**adding it to the OWNING pack's FILE LIST** —
+A dir-glob is NOT a registration (`.agents/tester/PACKS.md:4`). The seam's
+suites are registered by **adding them to the OWNING pack's FILE LIST** —
 `test/packs/claim_guard_locks_unit_test.sh` (the pack row at
-`.agents/tester/PACKS.md:4557`, whose scope cell now names the new file).
-The pack's three pre-existing files are UNCHANGED. The v1 PACKS.md block
-(three rows for pack scripts that DO NOT EXIST, plus a row pinning the
-managed-key registry census that v2 REVERTS) was REMOVED as a loose end.
+`.agents/tester/PACKS.md:4557`, whose scope cell names every file and the
+MEASURED per-file node counts). The pack's three pre-existing files are
+UNCHANGED. The v1 PACKS.md block (three rows for pack scripts that DO NOT
+EXIST, plus a row pinning the managed-key registry census that v2 REVERTS)
+was REMOVED as a loose end.
 
-## 10. NAMED RESIDUAL — a holder revived BEFORE the enumeration (acceptable for report-only)
+**THE REGISTERED FILE LIST (2026-12-09).** The owning pack's FILE LIST (the
+pytest invocation AND the "Files covered" comment block — the explicit list IS
+the registration) carries SEVEN files:
+
+1. `tests/message_queue_redesign/test_task_repository.py` (74 — pre-existing)
+2. `tests/job_queue/test_lock_repository.py` (36 — pre-existing)
+3. `tests/job_queue/test_seam_invariants.py` (68 — pre-existing)
+4. `tests/unit/job_queue/test_joblock_holder_derived_reclaim.py` (18 — the
+   criterion's core: the legs, the transaction, idempotency, report-only,
+   scoping, the write-seam re-checks)
+5. `tests/unit/job_queue/test_joblock_holder_derived_reclaim_refusals.py`
+   (21 — the fail-closed refusal vocabulary; SPLIT out of file 4 on
+   2026-12-09 because the 37-node file ran 108.48 s against the house's
+   120 s per-file cap — the two halves now measure 35.44 s / 34.54 s)
+6. `tests/unit/job_queue/test_joblock_reaper_gate_behaviours.py` (6 — the
+   gate-behaviour gap-fills, incl. the GATE 8 report-only cadence-throttle
+   pins)
+7. `tests/unit/job_queue/test_joblock_reaper_residual_revived_before_enumeration.py`
+   (10 — the §10 residual and its closure)
+
+⇒ the pack's MEASURED total is **233 nodes** (per-file counts DERIVED by
+`--collect-only -q`, not copied from any prior receipt).
+
+**THE POSTGRESQL PARITY LANE IS NAMED, NOT EXECUTED BY THIS PACK.**
+`tests/postgres/test_joblock_holder_derived_reclaim_pg.py` (4 nodes) is a
+PG-dialect leg: it is a repo-layer SQLite pack and must not run it. It is
+registered by its OWN PACKS.md row (the house precedent for a PG leg without
+a pack script — `source_gc_lock_interleave_pg`), with the exact inline
+invocation and the PG-credential requirement. **No PG credential is available
+in this lane, so no PASS is claimed for it** — the 4 nodes must be re-run on
+real PG (this cycle changed that file's holder stamp for the §10 guard).
+
+## 10. The §10 RESIDUAL — a holder revived BEFORE the enumeration (PRE-GUARD
+##     hazard record) — and the STATUS-FREE FRESHNESS GUARD that CLOSES it
+
+**STATUS: the residual is CLOSED when the lane is ARMED.** The guard that
+closes it SHIPPED in the 2026-12-09 bounded fix cycle (it used to be "a
+CEREMONY OPTION, not a shipped change"). This section keeps BOTH: the
+PRE-GUARD hazard record (what the armed lane used to do) and the shipped
+guard (what it does now).
+
+### 10.1 THE PRE-GUARD HAZARD (the historical record — kept on purpose)
 
 **THE RESIDUAL.** A holder that was REVIVED **before** the enumeration — its
 `instances` row already reads a NON-TERMINAL status and its `updated_at`
 snapshot is already POST-revival — with **no live task row** and **no live
-descendant**, is still judged **PROVEN DEAD** by this criterion and is still
+descendant**, was still judged **PROVEN DEAD** by this criterion and was still
 enumerated as a reclaim candidate.
 
 **MECHANISM (three steps, each verified in the tree):**
@@ -284,69 +372,105 @@ enumerated as a reclaim candidate.
    enumeration-time value and the transaction-time value AGREE — the row did
    not MOVE inside the enumeration→delete window, it moved BEFORE it.
 
-**WHY IT IS ACCEPTABLE FOR THE REPORT-ONLY FIRST RELEASE.**
+**THE PRE-GUARD ARMED OUTCOME (the hazard this section used to accept).**
+With the destructive flag ON, the lane DELETED the residual's lock row — the
+armed lane freed the lock of a holder whose `instances` row read `RUNNING`.
+The pin that recorded it asserted, in substance:
 
-* **Nothing is freed.** In report-only the lane enumerates and LOGS; a false
-  candidate is precisely what report-only exists to MEASURE. The residual is
+* the residual candidate IS in SET B (`len(report.set_b) == 1`, its
+  `instance_id` is the revived holder, its `leg` is `dead_holder`, its
+  `death_reason` is `proven_dead`);
+* `report.reclaimed == 1` and `report.reclaimed_lock_ids == [lock_id]` — the
+  lock row of a RUNNING-status holder was GONE;
+* the JobItem's `admission_state` was untouched (`active` — the transaction
+  is DELETE-ONLY, so the worst case was "a slightly-early slot release", not
+  corruption).
+
+**WHY THAT WAS ACCEPTABLE FOR THE REPORT-ONLY FIRST RELEASE (the historical
+ruling).**
+
+* **Nothing was freed.** In report-only the lane enumerates and LOGS; a false
+  candidate is precisely what report-only exists to MEASURE. The residual was
   an observable, countable false-positive rate — not a mutation.
-* **LEG-1 exposure is DUPLICATED by the pre-existing always-on legacy
+* **LEG-1 exposure was DUPLICATED by the pre-existing always-on legacy
   sweep.** The legacy terminality sweep frees a terminal-job lock REGARDLESS
   of the holder's liveness — it joins `job_queue_items` ONLY and never reads
   `instances` (`LockRepository.clear_stale_job_locks`,
   `daemon/repositories/job_queue/lock_repository.py:307-342`) — and it is
-  ALWAYS-ON by project-owner hard policy (RULING K-3). The behaviour is
-  pinned by `test_the_pre_existing_terminality_sweep_is_unchanged`. A revived
-  holder holding a terminal-job lock is therefore ALREADY exposed by the
-  shipped path; this lane adds NO NEW exposure on LEG 1.
-* **LEG-2 exposure is narrow.** LEG 2 additionally requires the backing task
-  to carry an ORGANIC TERMINAL verdict and the bus to be quiet. The lock
-  therefore belongs to FINISHED work — the task is done and its worker has
-  exited — and the revived holder's NEW turn acquires FRESH locks through the
-  normal admission path (`try_acquire_slot` / `start_job_atomic_with_lock`).
-* **Worst case = a slightly-early slot release, NOT corruption.** The
-  transaction is DELETE-ONLY on `job_locks` (§4): it never writes
-  `job_queue_items.admission_state`, never writes `job_locks`, and never
-  finalizes a JobItem. A slot the revived holder later wants is re-acquired or
-  refused by the UNIQUE constraint exactly as with any other concurrent
-  admission.
+  ALWAYS-ON by project-owner hard policy (RULING K-3). A revived holder
+  holding a terminal-job lock was therefore ALREADY exposed by the shipped
+  path.
+* **LEG-2 exposure was narrow.** LEG 2 additionally requires the backing task
+  to carry an ORGANIC TERMINAL verdict and the bus to be quiet.
 
-**WHY IT CANNOT BE CLOSED IN-SEAM.** Closing it would require reading
-`Instance.status` as a LIVENESS AUTHORITY — which the ruling forbids and
-which the port deliberately does NOT do: the zombie's own non-terminal status
-is circular bookkeeping, not liveness (`mission_live_guard.py` :451-458; §3,
-"The holder's status is read ONLY as a CHANGE DETECTOR"). Any in-seam fix
-that reads the status as liveness would re-introduce the (h) leg's own
-circularity and would free NOTHING — the discount is the port's whole reason
-for being non-vacuous.
+**THE RESIDUAL WAS AN ARMING BLOCKER, NOT A SHIPPED DEFECT** — it freed
+nothing while the lane was report-only. Leaving its closure to a future
+ceremony, though, invited it being forgotten ⇒ it is now SHIPPED (10.2).
 
-**THE STATUS-FREE MITIGATION, IF THE CEREMONY WANTS ONE.** Refuse candidates
-whose holder-row `updated_at` is FRESHER than a small bound — a revival bumps
-`updated_at` to now, so a post-revival holder is caught by an AGE guard rather
-than by its status. That is an `updated_at`-FRESHNESS RACE GUARD in the shape
-of the house's existing `strand_past_race_guard` predicate
-(`daemon/services/mission_live_guard.py:348-370` — the same "too-fresh ⇒ do
-not act" idiom the read-side liveness exclusion and the write-side strand
-healer already share). **This is NOT a lock-age discriminator:** `acquired_at`
-is NEVER read by this lane, and a lock's age says nothing about its holder's
-liveness. The bound must be SMALL (seconds), not the long
-`ORPHAN_MIN_AGE_SECONDS` scale — the guard closes a race window, it is not a
-retention policy. **Status-free**: it reads a TIMESTAMP, never
-`Instance.status`, so it does not breach the ruling. It is a CEREMONY OPTION,
-not a shipped change — this cut ships the criterion UNCHANGED.
+### 10.2 THE SHIPPED CLOSURE — the STATUS-FREE FRESHNESS GUARD
 
-**ARMING PRECONDITION.** Before ANY arming, measure the real-world incidence
-of a NON-TERMINAL `holder_status` among the SET A / SET B candidates during
-the report-only soak. The candidate log line already carries it
-(`daemon/services/job_lock_sweep.py:307-322` — `holder_status=%s` on every
-enumerated candidate). A non-zero count is the residual firing; a zero count
-means the shape does not occur in this deployment's population. That number is
-an INPUT to the arming gate, not an afterthought.
+**THE GUARD** (`daemon/services/job_lock_reclaim.py`,
+`HOLDER_ROW_FRESHNESS_GUARD_SECONDS = 120`): a candidate whose HOLDER ROW
+was touched inside the guard's bound is REFUSED BY NAME
+(`REFUSAL_HOLDER_ROW_FRESH` = `holder_row_fresh`) instead of being reclaimed.
+A revival bumps `updated_at`, so a holder revived inside the window is FRESH
+— and its liveness CANNOT be established. A NULL/unparseable stamp is
+refused by the sibling token `REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE`
+(`holder_row_timestamp_unreadable`) — freshness that cannot be established is
+never assumed.
+
+* **STATUS-FREE** — it reads a TIMESTAMP, never `Instance.status`. Reading
+  the status as a liveness authority would re-introduce the (h) circularity
+  and would free NOTHING (§3). The guard can only UNDER-reclaim (refuse a
+  candidate the criterion would have freed), never over-reclaim.
+* **PLACEMENT** — ONE check immediately AFTER the liveness verdict resolves to
+  PROVEN DEAD and BEFORE the LEG 1 / LEG 2 split, so it covers BOTH legs (the
+  seam's invariant — "never free a lock whose holder is ALIVE" — is stated
+  for both). The ALIVE / INDETERMINATE early-returns keep their own tokens.
+* **ARMED-ONLY, AND INERT WHILE REPORT-ONLY** — while the lane is report-only
+  the candidate is still ENUMERATED (the report-only soak measures the
+  false-positive rate through `holder_status`), so the guard changes NOTHING
+  in the measurement path. When the lane is armed the guard is ON, and there
+  is **NO knob that disables it** (no config field, no env var, no
+  constructor parameter — pinned by
+  `test_freshness_guard_is_default_on_and_has_no_disable_surface`).
+* **120 s IS DELIBERATE** — it MUST exceed the sweep's 90 s interval, so a
+  holder revived BETWEEN two ticks is ALWAYS caught by the next tick. It is a
+  RACE-WINDOW bound, NOT a retention policy (it never reads a lock's age).
+* **THE REVIVAL ANCHOR** (re-derived against this tree): the revival write is
+  `daemon/services/instance_messaging.py:2975`
+  (`instance.status = InstanceStatus.RUNNING.value`; the terminal-revival
+  detection is :2965-2970), and the `updated_at` bump is the ORM
+  `before_update` listener (`daemon/repositories/instance/models.py:199-203`).
+
+**WHAT IS NOW CLOSED:** the pre-enumeration-revival race — the exact shape
+this section used to accept. The armed lane no longer frees the lock of a
+holder that was revived (and is therefore ALIVE) before the enumeration.
+
+**WHAT REMAINS (the irreducible status-free limit):** a holder revived
+OUTSIDE the guard's window and idle since is still judged PROVEN DEAD and can
+still be reclaimed. Status-free liveness cannot close that without reading
+`Instance.status` as an authority — the (h) circularity the ruling forbids.
+The remaining exposure is the (h) instance-inflight probe's job (a revived
+holder that has already claimed its new turn's task row is caught by it), and
+it is the arming ceremony's residual risk to weigh.
+
+**THE ARMING PRECONDITION (unchanged).** Before ANY arming, measure the
+real-world incidence of a NON-TERMINAL `holder_status` among the SET A / SET B
+candidates during the report-only soak. The candidate log line carries it
+(`daemon/services/job_lock_sweep.py` — `holder_status=%s` on every enumerated
+candidate). A non-zero count is the residual's shape occurring; a zero count
+means it does not occur in this deployment's population. That number is an
+INPUT to the arming gate, not an afterthought — and the guard does not
+disturb the measurement (it is inert while report-only).
 
 **PG PARITY SUITE — NOT RUN IN THIS LANE.** The PostgreSQL parity suite
 (`tests/postgres/test_joblock_holder_derived_reclaim_pg.py`, **4 nodes**) was
 NOT executed here: `PG_TEST_PASSWORD` is UNSET in this lane's environment, so
-the suite cannot reach a PostgreSQL instance. It is **DEFERRED to the tester's
-PG lane**. The SQLite results in this lane (the unit suite + the registered
-pack) do NOT exercise the PROD-shape deferred constraint triggers
+the suite cannot reach a PostgreSQL instance. It is **DEFERRED to the
+tester's PG lane** (and the 2026-12-09 cycle changed that file's holder
+stamp — the guard needs a holder row OLDER than 120 s — so the 4 nodes MUST
+be re-run on real PG). The SQLite results in this lane (the unit suite + the
+registered pack) do NOT exercise the PROD-shape deferred constraint triggers
 (`trg_job_locks_active_guard`, `trg_job_queue_items_active_lock_guard`) —
 the PG suite is the only thing that does.

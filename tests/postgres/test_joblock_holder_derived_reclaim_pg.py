@@ -183,7 +183,25 @@ def _ensure_project_and_queue(engine) -> None:
         session.commit()
 
 
+#: The STALE holder-row stamp — the default ``updated_at`` of a seeded
+#: holder (mirrors the SQLite suite's ``_STALE_HOLDER_STAMP``).
+#:
+#: WHY A STALE DEFAULT: the §10 STATUS-FREE FRESHNESS GUARD
+#: (``daemon/services/job_lock_reclaim.py`` —
+#: ``HOLDER_ROW_FRESHNESS_GUARD_SECONDS`` = 120 s) refuses a candidate
+#: whose holder row was touched inside the bound — a REVIVAL bumps
+#: ``updated_at``, so a FRESH holder row may be an ALIVE holder whose
+#: liveness the (h) discount cannot see. The ORM's default stamp is
+#: NOW, so an unstamped holder would be refused by the guard and every
+#: ARMED node below would be unreachable.
+#:
+#: ⇒ a seeded holder models a holder that DIED LONG ENOUGH AGO to be
+#: past the guard's race window.
+_STALE_HOLDER_STAMP = "2026-12-07T00:00:00+00:00"
+
+
 def _seed_instance(engine, *, status: str) -> str:
+    """Seed ONE instance row — its ``updated_at`` is the STALE stamp."""
     instance_id = f"jlr-inst-{uuid.uuid4().hex[:8]}"
     with Session(engine) as session:
         session.add(
@@ -194,6 +212,7 @@ def _seed_instance(engine, *, status: str) -> str:
                 status=status,
                 version=1,
                 instance_metadata={},
+                updated_at=_STALE_HOLDER_STAMP,
             )
         )
         session.commit()

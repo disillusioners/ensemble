@@ -281,3 +281,85 @@ def test_gate6_arming_knob_defaults_false_at_all_three_layers(engine):
     assert JobLockReclaimEvaluator(engine).reclaim_enabled is False
     manager = JobLockManager(lock_repo=LockRepository(engine))
     assert manager.reclaim_enabled is False
+
+
+# ─────────────────────────────────────────────────────────────────────
+# GATE 8 — the REPORT-ONLY CADENCE THROTTLE (F1) and the ARMED cadence
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_gate8_report_only_lane_runs_on_the_first_tick_then_every_n_ticks(
+    engine, bus, monkeypatch
+):
+    """GATE 8 — while the lane is REPORT-ONLY it runs at most once every
+    N sweep ticks, and the FIRST tick after start ALWAYS runs it.
+
+    WHY: the holder-derived lane walks the mission-live tree per distinct
+    holder and logs a line per row. On the always-on sweep's cadence that
+    taxes the LIVE daemon for a lane that frees NOTHING — but its
+    report-only ENUMERATION must keep running (it is the arming
+    ceremony's measurement input).
+
+    ⇒ 7 ticks with N=3 ⇒ the lane ran on ticks 1, 4 and 7 (3 calls),
+    and NOT on the ticks in between.
+    """
+    manager = JobLockManager(
+        lock_repo=LockRepository(engine),
+        holder_derived_reclaim_enabled=False,
+    )
+    calls: list[int] = []
+    original = manager.run_holder_derived_reclaim
+
+    async def _counted():
+        calls.append(1)
+        return await original()
+
+    monkeypatch.setattr(manager, "run_holder_derived_reclaim", _counted)
+
+    sweep = JobLockSweepService(
+        job_lock_manager=manager,
+        interval_seconds=1,
+        holder_derived_report_only_every_n_ticks=3,
+    )
+
+    for _ in range(7):
+        await sweep.sweep_once()
+
+    assert len(calls) == 3, (
+        f"GATE 8: expected the report-only lane to run on ticks 1/4/7 "
+        f"(3 calls), got {len(calls)}"
+    )
+
+
+async def test_gate8_armed_lane_runs_on_every_tick(engine, bus, monkeypatch):
+    """GATE 8 — while the lane is ARMED it runs on EVERY sweep tick
+    (the throttle governs the REPORT-ONLY cadence only).
+
+    ⇒ 4 ticks ⇒ 4 calls. An armed lane that skipped ticks would make
+    the reclaim latency unbounded.
+    """
+    manager = JobLockManager(
+        lock_repo=LockRepository(engine),
+        holder_derived_reclaim_enabled=True,
+    )
+    calls: list[int] = []
+    original = manager.run_holder_derived_reclaim
+
+    async def _counted():
+        calls.append(1)
+        return await original()
+
+    monkeypatch.setattr(manager, "run_holder_derived_reclaim", _counted)
+
+    sweep = JobLockSweepService(
+        job_lock_manager=manager,
+        interval_seconds=1,
+        holder_derived_report_only_every_n_ticks=3,
+    )
+
+    for _ in range(4):
+        await sweep.sweep_once()
+
+    assert len(calls) == 4, (
+        f"GATE 8: an ARMED lane must run on every tick, got {len(calls)}"
+    )

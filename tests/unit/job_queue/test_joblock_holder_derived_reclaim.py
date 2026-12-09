@@ -7,6 +7,18 @@ its JobItem still reads ``active`` is invisible to it and the queue's
 slot stays occupied forever. This suite pins the holder-derived criterion
 (``daemon/services/job_lock_reclaim.py``) that closes that gap.
 
+SPLIT (2026-12-09, F6a): this file grew to 37 nodes / 108.48 s standalone
+against the house's 120 s per-file cap — a 10 % margin that becomes a flake
+on the next node. The suite was split along the seam's own vocabulary: THIS
+file keeps the criterion's CORE (the legs, the transaction, idempotency,
+report-only, queue scoping, the write-seam re-checks), and
+``tests/unit/job_queue/test_joblock_holder_derived_reclaim_refusals.py``
+keeps the FAIL-CLOSED REFUSAL VOCABULARY (one named token per failure
+mode). **The shared helpers STAY HERE** (``_seed_instance``, ``_seed_job``,
+``_seed_task``, ``_seed_lock``, ``_evaluator``, ``_lock_ids``,
+``_refusal_tokens``, ``_dead_holder_leg1``, ``_dead_holder_leg2``, …) — the
+sibling suites import them from here by bare module name.
+
 THE CONTRACT PINNED HERE
 ------------------------
 
@@ -38,9 +50,19 @@ THE CONTRACT PINNED HERE
   frees NOTHING.
 * **Queue scoping** — a queue-scoped reclaim never touches another
   queue; the alive holder in the other queue is never freed either.
-* **The fail-closed census gate** — every unevaluable row carries a
-  NAMED refusal token; an unreadable population degrades the run; an
-  EMPTY population is an ENUMERATION ERROR, not a pass.
+* **The legacy sweep is untouched** — the always-on terminality-only
+  cleanup still frees a terminal-job lock whose holder is ALIVE (the
+  SHIPPED behaviour, pinned so a future change to the legacy path is
+  visible).
+
+**THE FIXTURE MODELS A HOLDER THAT DIED LONG AGO.** ``_seed_instance``
+stamps ``updated_at`` with a STALE value by default — the §10 STATUS-FREE
+FRESHNESS GUARD (``daemon/services/job_lock_reclaim.py`` —
+``HOLDER_ROW_FRESHNESS_GUARD_SECONDS`` = 120 s) refuses a candidate whose
+holder row was touched inside the bound (a REVIVAL bumps ``updated_at``, so a
+FRESH holder row may be an ALIVE holder whose liveness the (h) discount
+cannot see). The ORM's default stamp is NOW, so an unstamped holder would be
+refused by the guard and every ARMED assertion below would be unreachable.
 
 Harness: file-backed SQLite under ``tmp_path``. No production file is
 written by this suite; no live DB is touched.
@@ -176,13 +198,46 @@ def bus(monkeypatch):
 # ─────────────────────────────────────────────────────────────────────
 
 
+#: The STALE holder-row stamp — the default ``updated_at`` of a seeded
+#: holder.
+#:
+#: WHY A STALE DEFAULT: the §10 STATUS-FREE FRESHNESS GUARD
+#: (``daemon/services/job_lock_reclaim.py``) refuses a candidate whose
+#: holder row was touched inside
+#: ``HOLDER_ROW_FRESHNESS_GUARD_SECONDS`` (120 s) — a REVIVAL bumps
+#: ``updated_at``, so a FRESH holder row may be an ALIVE holder whose
+#: liveness the (h) discount cannot see. The ORM's default stamp is
+#: NOW, so an unstamped holder would be refused by the guard and every
+#: ARMED assertion below would be unreachable.
+#:
+#: ⇒ a seeded holder models a holder that DIED LONG ENOUGH AGO to be
+#: past the guard's race window (the same modelling the sibling
+#: residual suite uses for its ``_PRE_REVIVAL_STAMP``). The tests that
+#: need a FRESH holder pass ``updated_at=`` explicitly.
+_STALE_HOLDER_STAMP = "2026-12-07T00:00:00+00:00"
+
+
 def _seed_instance(
     engine,
     *,
     instance_id: str | None = None,
     status: str = InstanceStatus.RUNNING.value,
     parent_id: str | None = None,
+    updated_at: str | None = _STALE_HOLDER_STAMP,
 ) -> str:
+    """Seed ONE instance row.
+
+    ``updated_at`` DEFAULTS TO THE STALE STAMP (see
+    ``_STALE_HOLDER_STAMP``): a holder that has not been touched since
+    long before the guard's race window. Pass a FRESH ISO stamp for a
+    just-touched (revived) holder row.
+
+    NOTE: ``instances.updated_at`` is ``NOT NULL`` in the schema, so the
+    NULL-stamp arm of the guard's UNREADABLE token is unreachable
+    through a row write — the reachable arm of that token is an
+    UNPARSEABLE stamp (a non-ISO string), which the guard treats
+    identically ("freshness cannot be established ⇒ never reclaim").
+    """
     instance_id = instance_id or f"inst-{uuid.uuid4().hex[:8]}"
     with Session(engine) as session:
         session.add(
@@ -194,6 +249,7 @@ def _seed_instance(
                 status=status,
                 version=1,
                 instance_metadata={},
+                updated_at=updated_at,
             )
         )
         session.commit()
@@ -482,54 +538,6 @@ async def test_holder_with_a_live_descendant_is_not_reaped(engine, bus):
     assert lock_id in _lock_ids(engine)
 
 
-async def test_missing_holder_row_is_refused_not_reclaimed(engine, bus):
-    """A holder whose row is ABSENT is INDETERMINATE — the lock is KEPT.
-
-    ABSENT is not DEAD: the row may live in another database. The
-    refusal is asserted POSITIVELY with the named token.
-    """
-    holder = _seed_instance(engine, status=InstanceStatus.COMPLETED.value)
-    job_id = _seed_job(
-        engine,
-        admission_state=AdmissionState.DONE.value,
-        instance_id=holder,
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-    with engine.begin() as conn:
-        conn.execute(
-            text("DELETE FROM instances WHERE instance_id = :iid"),
-            {"iid": holder},
-        )
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert REFUSAL_HOLDER_STATE_MISSING in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_null_holder_id_is_refused_not_reclaimed(engine, bus):
-    """A lock with NO holder id is INDETERMINATE — never a reclaim.
-
-    The truthiness trap: ``if not lock.instance_id`` would read a NULL
-    holder as "reclaim". The lane reads ``is None`` and refuses.
-    """
-    job_id = _seed_job(
-        engine, admission_state=AdmissionState.DONE.value, instance_id=None
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=None)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert REFUSAL_HOLDER_NOT_RECORDED in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
 # ─────────────────────────────────────────────────────────────────────
 # 2 — LEG 1: a terminal JobItem + a proven-dead holder IS reclaimed
 # ─────────────────────────────────────────────────────────────────────
@@ -559,7 +567,7 @@ async def test_terminal_job_with_dead_holder_is_reclaimed(engine, bus):
 
 
 # ─────────────────────────────────────────────────────────────────────
-# 3 — LEG 2: the wedge (a live JobItem + a proven-dead holder)
+# 3 — LEG 2: the wedge (a live JobItem + a proven-dead holder) IS reclaimed
 # ─────────────────────────────────────────────────────────────────────
 
 
@@ -591,125 +599,6 @@ async def test_leg2_wedge_with_dead_holder_is_reclaimed(engine, bus):
     # THE CRUX — the JobItem was NOT finalized.
     assert _admission_state(engine, job_id) == AdmissionState.ACTIVE.value
     assert lock_id not in _lock_ids(engine)
-
-
-async def test_leg2_wedge_with_a_live_backing_task_is_kept(engine, bus):
-    """LEG 2's negative: the backing task is NOT terminal ⇒ the lock is KEPT.
-
-    The job's work is still in flight, so its lock must not be freed.
-    The refusal is asserted POSITIVELY with the named token.
-    """
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine,
-        admission_state=AdmissionState.ACTIVE.value,
-        instance_id=holder,
-    )
-    _seed_task(
-        engine,
-        job_id=job_id,
-        instance_id=holder,
-        status=TaskStatus.RUNNING.value,
-        worker_id="worker-1",
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_b == []
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_leg2_wedge_without_a_backing_task_is_kept(engine, bus):
-    """LEG 2's negative: no backing task ⇒ ABSENT is not proof ⇒ KEPT."""
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine,
-        admission_state=AdmissionState.ACTIVE.value,
-        instance_id=holder,
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_b == []
-    assert REFUSAL_BACKING_TASK_MISSING in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_leg2_wedge_with_a_pending_bus_watcher_is_kept(engine, monkeypatch):
-    """LEG 2's negative: a pending dependency-bus watcher ⇒ KEPT.
-
-    The (h) bus gate, ported verbatim: ``bus_pending > 0`` ⇒ the job is
-    still in play. The refusal is asserted POSITIVELY.
-    """
-
-    class _BusyBus:
-        async def pending_watchers(self, source_task_id: str):
-            return [object()]
-
-    monkeypatch.setattr(
-        job_lock_reclaim, "get_dependency_bus", lambda: _BusyBus()
-    )
-
-    holder, job_id, lock_id = _dead_holder_leg2(engine)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_b == []
-    assert REFUSAL_BUS_PENDING in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_leg2_wedge_with_an_unavailable_bus_is_kept(engine, monkeypatch):
-    """LEG 2's negative: an UNAVAILABLE bus ⇒ FAIL-SAFE SKIP ⇒ KEPT."""
-
-    def _no_bus():
-        return None
-
-    monkeypatch.setattr(job_lock_reclaim, "get_dependency_bus", _no_bus)
-
-    holder, job_id, lock_id = _dead_holder_leg2(engine)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_b == []
-    assert REFUSAL_BUS_UNAVAILABLE in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_leg2_wedge_owned_by_another_instance_is_kept(engine, bus):
-    """LEG 2's negative: the JobItem is owned by ANOTHER instance ⇒ KEPT."""
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    other = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine,
-        admission_state=AdmissionState.ACTIVE.value,
-        instance_id=other,
-    )
-    _seed_task(
-        engine,
-        job_id=job_id,
-        instance_id=holder,
-        status=TaskStatus.COMPLETED.value,
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_b == []
-    assert REFUSAL_JOB_OWNER_MISMATCH in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -982,41 +871,8 @@ async def test_holder_revived_between_enumeration_and_reclaim_is_kept(
 
 
 # ─────────────────────────────────────────────────────────────────────
-# 9 — the fail-closed census gate
+# 9 — the PRE-EXISTING terminality sweep is untouched by this lane
 # ─────────────────────────────────────────────────────────────────────
-
-
-async def test_empty_population_is_an_enumeration_error(engine, bus):
-    """An EMPTY lock population is an ENUMERATION ERROR, not a pass."""
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.population == 0
-    assert report.measurement == MEASUREMENT_DEGRADED
-    assert ENUMERATION_ERROR_EMPTY_POPULATION in report.enumeration_errors
-    assert report.reclaimed == 0
-
-
-async def test_unreadable_population_degrades_the_run(engine, bus, monkeypatch):
-    """An unreadable population degrades the run and frees NOTHING."""
-    _holder, _job_id, lock_id = _dead_holder_leg1(engine)
-
-    evaluator = _evaluator(engine)
-
-    def _boom():
-        raise RuntimeError("population read failed")
-
-    monkeypatch.setattr(evaluator, "_read_lock_population", _boom)
-
-    report = await evaluator.run_once()
-
-    assert report.measurement == MEASUREMENT_DEGRADED
-    assert any(
-        ENUMERATION_ERROR_POPULATION_UNREADABLE in err
-        for err in report.enumeration_errors
-    )
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
 
 
 async def test_the_pre_existing_terminality_sweep_is_unchanged(engine, bus):
@@ -1051,110 +907,7 @@ async def test_the_pre_existing_terminality_sweep_is_unchanged(engine, bus):
 
 
 # ─────────────────────────────────────────────────────────────────────
-# 10 — the LEG-2 backing-task gate (POSITIVE token)
-# ─────────────────────────────────────────────────────────────────────
-#
-# The live-backing-task case previously had NO positive assertion: the
-# existing test owned the live task by the HOLDER, so the (h) instance-
-# inflight probe fired FIRST and the row was routed to the holder-ALIVE
-# short-circuit (a HOLD, not the LEG-2 refusal). The token
-# ``REFUSAL_BACKING_TASK_NOT_TERMINAL`` was therefore reachable but never
-# asserted — an exclusion-only assertion, which the fail-closed guideline
-# §4 rule 3 forbids.
-#
-# The fixtures below put the LIVE backing task OUT of the holder's reach,
-# so the holder is PROVEN DEAD and the LEG-2 gate is genuinely reached.
-
-
-def _dead_holder_leg2_foreign_live_backing_task(engine):
-    """LEG 2 shape: the LIVE backing task is owned by ANOTHER instance.
-
-    The holder is PROVEN DEAD (its own status is discounted by the (h)
-    rule and it owns NO live task row), and the LIVE backing task — the
-    one whose ``work_id`` is the JobItem's id — belongs to a DIFFERENT
-    instance, so it is invisible to the holder's inflight probe. The
-    LEG-2 backing-task gate is therefore genuinely reached.
-    """
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    other = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine,
-        admission_state=AdmissionState.ACTIVE.value,
-        instance_id=holder,
-    )
-    _seed_task(
-        engine,
-        job_id=job_id,
-        instance_id=other,
-        status=TaskStatus.RUNNING.value,
-        worker_id="worker-1",
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-    return holder, other, job_id, lock_id
-
-
-async def test_leg2_backing_task_not_terminal_is_refused_with_the_named_token(
-    engine, bus
-):
-    """LEG 2's negative: the backing task is NOT terminal ⇒ the exact token.
-
-    The holder is PROVEN DEAD and the live backing task belongs to
-    ANOTHER instance, so the LEG-2 gate (not the holder-ALIVE
-    short-circuit) decides the row. The refusal is asserted POSITIVELY
-    with the exact named token — never as a bare "nothing happened".
-    """
-    holder, other, job_id, lock_id = _dead_holder_leg2_foreign_live_backing_task(
-        engine
-    )
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert report.set_b == []
-    assert REFUSAL_BACKING_TASK_NOT_TERMINAL in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_leg2_unowned_live_backing_task_is_refused_with_the_named_token(
-    engine, bus
-):
-    """LEG 2's negative, UNOWNED variant: the same exact named token.
-
-    ``task.instance_id`` is NOT NULL in this schema, so a literally-NULL
-    owner cannot be seeded; an EMPTY owner id is the equivalent shape — the
-    task is attributable to no instance, hence invisible to the holder's
-    inflight probe. The holder is PROVEN DEAD and the LEG-2 gate decides
-    the row; the refusal carries the exact named token.
-    """
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine,
-        admission_state=AdmissionState.ACTIVE.value,
-        instance_id=holder,
-    )
-    _seed_task(
-        engine,
-        job_id=job_id,
-        instance_id="",
-        status=TaskStatus.RUNNING.value,
-        worker_id="worker-1",
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert report.set_b == []
-    assert REFUSAL_BACKING_TASK_NOT_TERMINAL in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-# ─────────────────────────────────────────────────────────────────────
-# 11 — ONE liveness verdict per HOLDER per pass (the verdict cache)
+# 10 — ONE liveness verdict per HOLDER per pass (the verdict cache)
 # ─────────────────────────────────────────────────────────────────────
 
 
@@ -1217,260 +970,7 @@ async def test_one_holder_with_two_locks_is_sampled_once_per_pass(engine, bus):
 
 
 # ─────────────────────────────────────────────────────────────────────
-# 12 — the reachable refusal tokens (POSITIVE assertions)
-# ─────────────────────────────────────────────────────────────────────
-#
-# Every token below is REACHABLE but had NO positive assertion anywhere
-# in the suite. Per the fail-closed guideline §4 rule 3 the assertion is
-# the EXACT token — never merely ``reclaimed == 0``.
-
-
-async def test_unreadable_holder_row_is_refused_with_the_named_token(
-    engine, bus, monkeypatch
-):
-    """A holder row that CANNOT be read ⇒ the exact named token.
-
-    The read RAISED, so the holder's state is UNKNOWN. "Unknown" must
-    never read as "dead" (guideline rule 1) — the row is KEPT.
-    """
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    evaluator = _evaluator(engine)
-
-    def _boom(instance_id: str):
-        raise RuntimeError("holder row read failed")
-
-    monkeypatch.setattr(evaluator, "_read_holder_snapshot", _boom)
-
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert REFUSAL_HOLDER_STATE_UNREADABLE in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_unreadable_inflight_probe_is_refused_with_the_named_token(
-    engine, bus, monkeypatch
-):
-    """An in-flight-work probe that CANNOT be read ⇒ the exact named token.
-
-    "no live task row" cannot be asserted over blind data — the probe
-    raised, so the holder's liveness is INDETERMINATE and the row is KEPT.
-    """
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    evaluator = _evaluator(engine)
-
-    def _boom(instance_id: str):
-        raise RuntimeError("inflight probe read failed")
-
-    monkeypatch.setattr(evaluator, "_holder_has_live_work", _boom)
-
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert REFUSAL_INFLIGHT_PROBE_UNREADABLE in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_liveness_guard_error_is_refused_with_the_named_token(
-    engine, bus, monkeypatch
-):
-    """The mission-live guard's fail-open (error=True) ⇒ the exact token.
-
-    The guard could not evaluate the holder's tree (``live=False,
-    error=True``) — liveness is UNKNOWN, so the lock is KEPT.
-    """
-
-    async def _failed(**kwargs):
-        return MissionLiveVerdict(
-            live=False,
-            reason="the tree walk failed (simulated)",
-            error=True,
-        )
-
-    monkeypatch.setattr(job_lock_reclaim, "evaluate_mission_live", _failed)
-
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert REFUSAL_HOLDER_LIVENESS_ERROR in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_liveness_guard_timeout_is_refused_with_the_named_token(
-    engine, bus, monkeypatch
-):
-    """The mission-live guard's zombie backstop ⇒ the exact named token.
-
-    ``timed_out=True`` means the mission LOOKED live, so the guard deferred
-    to the at-least-once guarantee. For this criterion that is
-    INDETERMINATE — the lock is KEPT, not reclaimed.
-    """
-
-    async def _timed_out(**kwargs):
-        return MissionLiveVerdict(
-            live=False,
-            reason="the zombie backstop fired (simulated)",
-            timed_out=True,
-        )
-
-    monkeypatch.setattr(job_lock_reclaim, "evaluate_mission_live", _timed_out)
-
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert REFUSAL_HOLDER_LIVENESS_TIMED_OUT in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_unwired_liveness_guard_is_refused_with_the_named_token(
-    engine, bus, monkeypatch
-):
-    """No instance repository ⇒ the exact named token.
-
-    The evaluator could not build an instance repository for the
-    mission-live guard, so the holder's liveness was never evaluated at
-    all — INDETERMINATE, the lock is KEPT.
-    """
-    import daemon.repositories.instance.repository as instance_repo_module
-
-    def _boom(*args, **kwargs):
-        raise RuntimeError("no instance repository available")
-
-    monkeypatch.setattr(
-        instance_repo_module, "SQLModelInstanceRepository", _boom
-    )
-
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine, admission_state=AdmissionState.DONE.value, instance_id=holder
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    # NOTE: no ``instance_repository`` — the evaluator must BUILD one.
-    evaluator = JobLockReclaimEvaluator(engine, reclaim_enabled=True)
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert REFUSAL_HOLDER_LIVENESS_UNWIRED in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_unknown_job_admission_state_is_refused_with_the_named_token(
-    engine, bus
-):
-    """A JobItem whose ``admission_state`` is not one of the four ⇒ exact token.
-
-    An unknown admission state is INDETERMINATE — it is neither terminal
-    nor live — so the row is KEPT rather than guessed either way.
-    """
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine,
-        admission_state="bogus_state",
-        instance_id=holder,
-    )
-    lock_id = _seed_lock(engine, job_id=job_id, instance_id=holder)
-
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert report.set_b == []
-    assert REFUSAL_JOB_STATE_UNKNOWN in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-async def test_lock_queue_mismatch_is_refused_with_the_named_token(engine, bus):
-    """A lock whose queue differs from its JobItem's ⇒ the exact token.
-
-    A misaligned row is not ours to free — the criterion refuses toward
-    HOLD rather than freeing a slot it cannot attribute.
-    """
-    holder = _seed_instance(engine, status=InstanceStatus.RUNNING.value)
-    job_id = _seed_job(
-        engine,
-        admission_state=AdmissionState.DONE.value,
-        instance_id=holder,
-        project_id="p1",
-        queue_id="q1",
-    )
-    # The lock claims a DIFFERENT queue than its JobItem does.
-    lock_id = _seed_lock(
-        engine, job_id=job_id, instance_id=holder, queue_id="q2"
-    )
-
-    # UNSCOPED — the evaluator reads both queues' population.
-    evaluator = _evaluator(engine)
-    report = await evaluator.run_once()
-
-    assert report.set_a == []
-    assert REFUSAL_LOCK_QUEUE_MISMATCH in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine, queue_id="q2")
-
-
-async def test_unreadable_job_population_degrades_and_refuses_every_lock(
-    engine, bus, monkeypatch
-):
-    """An unreadable JobItem population ⇒ the exact enumeration + refusal tokens.
-
-    The population read RAISED, so every candidate is unevaluable: the run
-    DEGRADES (the census was not really read) and each lock carries the
-    per-row refusal token. NOTHING is freed.
-    """
-    _holder, _job_id, lock_id = _dead_holder_leg1(engine)
-
-    evaluator = _evaluator(engine)
-
-    def _boom(job_ids):
-        raise RuntimeError("job population read failed")
-
-    monkeypatch.setattr(evaluator, "_read_job_population", _boom)
-
-    report = await evaluator.run_once()
-
-    assert report.measurement == MEASUREMENT_DEGRADED
-    assert any(
-        ENUMERATION_ERROR_JOB_POPULATION_UNREADABLE in err
-        for err in report.enumeration_errors
-    )
-    assert REFUSAL_JOB_STATE_UNREADABLE in _refusal_tokens(report)
-    assert report.reclaimed == 0
-    assert lock_id in _lock_ids(engine)
-
-
-# ─────────────────────────────────────────────────────────────────────
-# 13 — the in-transaction re-check tokens (POSITIVE assertions)
+# 11 — the in-transaction re-check tokens (POSITIVE assertions)
 # ─────────────────────────────────────────────────────────────────────
 #
 # These three are emitted by the reclaim TRANSACTION

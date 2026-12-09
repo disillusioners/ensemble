@@ -176,6 +176,40 @@ COMMIT. ⇒ **The reclaim DELETEs; it never UPDATEs.**
 must INSERT its ``job_locks`` row in the same transaction, or the
 deferred trigger rejects it at COMMIT.)
 
+THE §10 STATUS-FREE FRESHNESS GUARD
+-----------------------------------
+A holder that was REVIVED **BEFORE** the enumeration — its row already
+reads a NON-TERMINAL status, its ``updated_at`` is already
+POST-revival, it owns NO live task row and has NO live descendant — is
+judged **PROVEN DEAD** by this criterion: the (h) discount removes the
+holder's OWN status from the liveness walk (the zombie's own status is
+circular bookkeeping, not liveness) and the in-transaction
+``updated_at`` CHANGE DETECTOR is blind to a revival that happened
+BEFORE the snapshot (the two values AGREE).
+
+**THE GUARD CLOSES IT — STRUCTURALLY, NOT PROCEDURALLY.** A revival
+bumps ``updated_at``, so a holder row touched INSIDE
+``HOLDER_ROW_FRESHNESS_GUARD_SECONDS`` (120 s — deliberately LARGER than
+the sweep's 90 s interval, so a holder revived between two ticks is
+ALWAYS caught by the next tick) is FRESH, and a fresh row's liveness
+CANNOT be established ⇒ the candidate is REFUSED BY NAME
+(``REFUSAL_HOLDER_ROW_FRESH``) instead of being reclaimed.
+
+* IT IS **STATUS-FREE**: it reads a TIMESTAMP, never
+  ``Instance.status``. That is the whole point — reading the status as
+  a liveness authority would re-introduce the (h) circularity and
+  would free NOTHING.
+* IT IS **MONOTONE-SAFE**: it can only UNDER-reclaim (refuse a
+  candidate the criterion would have freed), never over-reclaim.
+* IT IS **ARMED-ONLY**: while the lane is report-only the guard is
+  INERT and the candidate is still ENUMERATED — the report-only soak
+  measures the false-positive rate through ``holder_status``. When the
+  lane is armed the guard is ON and there is **no knob that disables
+  it** (no config field, no env var, no constructor parameter).
+* IT IS A **RACE-WINDOW BOUND, NOT A RETENTION POLICY**: a holder
+  revived OUTSIDE the bound and idle since is still PROVEN DEAD (that
+  is the irreducible status-free limit — see the design doc §10).
+
 FAIL-CLOSED CENSUS GATE
 ------------------------
 ``docs/guidelines/guideline-fail-closed-census-gate.md`` binds this
@@ -198,6 +232,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Mapping, Sequence
 
 from sqlalchemy import bindparam, text
@@ -252,6 +287,21 @@ MEASUREMENT_DEGRADED: str = "degraded"
 MODE_REPORT_ONLY: str = "report_only"
 MODE_RECLAIM: str = "reclaim"
 
+#: The HOLDER-ROW FRESHNESS GUARD's bound (the §10 status-free race
+#: guard — the structural closure of the "revived BEFORE the
+#: enumeration" residual).
+#:
+#: 120 s IS DELIBERATE: it MUST exceed the sweep's 90 s interval, so a
+#: holder revived BETWEEN two sweep ticks is ALWAYS caught by the next
+#: tick (the revival bumps ``updated_at``; the guard reads the stamp, so
+#: the revived row is FRESH and is refused by name).
+#:
+#: IT IS A RACE-WINDOW BOUND, NOT A RETENTION POLICY: it never reads
+#: ``Instance.status`` (the zombie's own status is circular bookkeeping,
+#: not liveness — see the module docstring), it can only UNDER-reclaim
+#: (never over-reclaim), and it says nothing about a lock's age.
+HOLDER_ROW_FRESHNESS_GUARD_SECONDS: int = 120
+
 # ── The HOLD tokens (evaluated, legitimate "keep") ────────────────────
 
 #: The mission-live guard held the tree (another member is live, or the
@@ -271,6 +321,21 @@ HOLDER_HAS_LIVE_WORK: str = "holder_has_live_work"
 #: probe. NULL is INDETERMINATE (the truthiness trap:
 #: ``if not lock.instance_id`` would read a NULL holder as "reclaim").
 REFUSAL_HOLDER_NOT_RECORDED: str = "holder_not_recorded"
+
+#: The holder's row was touched INSIDE the freshness guard's bound (the
+#: §10 status-free race guard). A REVIVAL bumps ``updated_at``, so a
+#: FRESH holder row may be an ALIVE holder whose own non-terminal status
+#: the (h) discount removed from the liveness walk — its liveness CANNOT
+#: be established ⇒ REFUSE. STATUS-FREE: the guard reads a TIMESTAMP,
+#: never ``Instance.status``.
+REFUSAL_HOLDER_ROW_FRESH: str = "holder_row_fresh"
+
+#: The holder's ``updated_at`` could not be read as a timestamp (NULL or
+#: unparseable) — freshness CANNOT be established, so the row is NEVER
+#: reclaimed (fail-closed: an unread stamp is not a stale stamp).
+REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE: str = (
+    "holder_row_timestamp_unreadable"
+)
 
 #: The holder's instance row does not exist. ABSENT is not DEAD.
 REFUSAL_HOLDER_STATE_MISSING: str = "holder_state_missing"
@@ -308,9 +373,21 @@ REFUSAL_LOCK_QUEUE_MISMATCH: str = "lock_queue_mismatch"
 #: The JobItem is owned by a DIFFERENT instance than the lock's holder.
 REFUSAL_JOB_OWNER_MISMATCH: str = "job_owner_mismatch"
 
+#: The JobItem carries NO owner (``job_queue_items.instance_id`` is
+#: NULL). ABSENT is not proof that the lock's holder owns the work, so
+#: the owner gate refuses BY NAME instead of letting a NULL slip past
+#: the mismatch comparison (a NULL owner can never equal a holder id,
+#: so the mismatch branch never fires for it).
+REFUSAL_JOB_OWNER_MISSING: str = "job_owner_missing"
+
 #: The JobItem has no backing ``task`` row — the (h) zombie predicate's
 #: JOIN found nothing, so the job's work state is ABSENT (not proof).
 REFUSAL_BACKING_TASK_MISSING: str = "backing_task_missing"
+
+#: The backing-task read RAISED — the (h) zombie predicate's JOIN could
+#: not be evaluated at all. An unread predicate is not a satisfied one:
+#: the candidate is REFUSED BY NAME instead of aborting the whole pass.
+REFUSAL_BACKING_TASK_UNREADABLE: str = "backing_task_unreadable"
 
 #: The JobItem's backing task is NOT terminal — the job's work is still
 #: in flight, so its lock must be kept.
@@ -371,6 +448,19 @@ class HolderSnapshot:
     instance_id: str
     status: str | None
     updated_at: str | None
+
+
+@dataclass(frozen=True)
+class _HolderRowFreshness:
+    """The freshness guard's verdict — a NAMED refusal, or nothing.
+
+    ``token`` is one of ``REFUSAL_HOLDER_ROW_FRESH`` /
+    ``REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE``; ``detail`` explains
+    why the holder row could not be proven stale.
+    """
+
+    token: str
+    detail: str
 
 
 @dataclass(frozen=True)
@@ -992,6 +1082,39 @@ class JobLockReclaimEvaluator:
             )
             return
 
+        # ── the §10 STATUS-FREE FRESHNESS GUARD ──
+        #
+        # The structural closure of the "revived BEFORE the enumeration"
+        # residual: a holder revived BEFORE the enumeration reads PROVEN
+        # DEAD (the (h) discount removed its OWN non-terminal status from
+        # the liveness walk) and the in-transaction CHANGE DETECTOR is
+        # blind to it (the row moved BEFORE the snapshot, not inside the
+        # window). The revival bumped ``updated_at``, so the holder row
+        # is FRESH — and a FRESH row's liveness CANNOT be established.
+        #
+        # It is placed AFTER the ALIVE / INDETERMINATE early-returns
+        # (those keep their own tokens) and BEFORE the LEG 1 / LEG 2
+        # split, so it covers BOTH legs — the seam's invariant ("never
+        # free a lock whose holder is ALIVE") is stated for both.
+        #
+        # ACTIVE ONLY WHEN THE LANE IS ARMED: while report-only the
+        # candidate is still ENUMERATED (the soak measures the
+        # false-positive rate through ``holder_status``), so the guard is
+        # INERT there. There is NO knob that disables it.
+        if self._reclaim_enabled:
+            freshness = self._holder_row_freshness_refusal(
+                liveness.snapshot
+            )
+            if freshness is not None:
+                report.refusals.append(
+                    self._refusal(
+                        lock,
+                        freshness.token,
+                        freshness.detail,
+                    )
+                )
+                return
+
         # ── the holder is PROVEN DEAD: which job leg? ──
         if job_is_terminal:
             report.set_a.append(
@@ -1021,7 +1144,24 @@ class JobLockReclaimEvaluator:
             return
 
         # ── LEG 2 — the (h) zombie predicate's remaining legs ──
-        backing = await asyncio.to_thread(self._read_backing_task, job_id)
+        try:
+            backing = await asyncio.to_thread(self._read_backing_task, job_id)
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            # The (h) zombie predicate's JOIN could not be evaluated. An
+            # UNREAD predicate is not a satisfied one: the candidate is
+            # refused BY NAME instead of aborting the whole pass (the
+            # named-refusal vocabulary this seam is built on).
+            report.refusals.append(
+                self._refusal(
+                    lock,
+                    REFUSAL_BACKING_TASK_UNREADABLE,
+                    f"the backing-task read raised "
+                    f"({type(exc).__name__}: {exc}) — the (h) zombie "
+                    "predicate's JOIN could not be evaluated — the lock "
+                    "is KEPT",
+                )
+            )
+            return
         if backing is None:
             report.refusals.append(
                 self._refusal(
@@ -1070,7 +1210,22 @@ class JobLockReclaimEvaluator:
         # The JobItem must not be owned by a DIFFERENT instance (that
         # instance may be live and running it).
         job_owner = job.get("instance_id") if job is not None else None
-        if job_owner is not None and str(job_owner) != instance_id:
+        if job_owner is None:
+            # NULL owner ⇒ the work's owner is UNKNOWN. ABSENT is not
+            # proof that the lock's holder owns it, and a NULL can never
+            # equal the holder id — so the mismatch branch below never
+            # fires for it. It is refused BY NAME.
+            report.refusals.append(
+                self._refusal(
+                    lock,
+                    REFUSAL_JOB_OWNER_MISSING,
+                    "the JobItem carries no owner instance_id — the work's "
+                    "owner is UNKNOWN, and ABSENT is not proof that the "
+                    "lock's holder owns it — the lock is KEPT",
+                )
+            )
+            return
+        if str(job_owner) != instance_id:
             report.refusals.append(
                 self._refusal(
                     lock,
@@ -1128,6 +1283,97 @@ class JobLockReclaimEvaluator:
             token=token,
             detail=detail,
         )
+
+    # ── the §10 status-free freshness guard ──────────────────────────
+
+    @staticmethod
+    def _parse_holder_stamp(raw: str | None) -> datetime | None:
+        """Parse the holder row's ``updated_at`` stamp.
+
+        The column is a STRING ISO-8601 stamp (``models.py``'s
+        ``updated_at: str`` — every writer stamps
+        ``datetime.now(timezone.utc).isoformat()``). ``Z`` is accepted;
+        a NAIVE stamp is read as UTC (the house writers are tz-aware, so
+        a naive stamp is a legacy row, not a different convention).
+
+        Returns ``None`` when the stamp is ABSENT or UNPARSEABLE — the
+        caller then refuses (an unread stamp is not a stale stamp).
+        """
+        if raw is None:
+            return None
+        text_value = str(raw).strip()
+        if not text_value:
+            return None
+        if text_value.endswith(("Z", "z")):
+            text_value = text_value[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text_value)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+
+    def _holder_row_freshness_refusal(
+        self, snapshot: HolderSnapshot | None
+    ) -> _HolderRowFreshness | None:
+        """The §10 STATUS-FREE freshness guard — the named refusal, or
+        ``None`` when the holder row is provably STALE.
+
+        THE GUARD: a holder row whose ``updated_at`` is INSIDE
+        ``HOLDER_ROW_FRESHNESS_GUARD_SECONDS`` of now may be a holder
+        that was REVIVED (a revival bumps ``updated_at``) — and the
+        zombie's own non-terminal status is circular bookkeeping, not
+        liveness, so the liveness walk cannot see it. Freshness that
+        cannot be established ⇒ REFUSE.
+
+        * a stamp OLDER than the bound ⇒ the row was not touched inside
+          the race window ⇒ the candidate proceeds;
+        * a stamp NEWER than now (clock skew / a future stamp) ⇒ the
+          age is NEGATIVE ⇒ counted as FRESH ⇒ refuse (fail-closed);
+        * a NULL or UNPARSEABLE stamp ⇒ freshness cannot be
+          established ⇒ refuse.
+
+        IT NEVER READS ``Instance.status`` — the status-free property
+        is the whole point (the (h) discount exists because the
+        zombie's own status is not liveness). And it can only
+        UNDER-reclaim: it never frees a lock the criterion would have
+        kept.
+        """
+        if snapshot is None:
+            return _HolderRowFreshness(
+                token=REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE,
+                detail=(
+                    "the holder row carries no snapshot — its "
+                    "updated_at cannot be read, so its freshness cannot "
+                    "be established — the lock is KEPT"
+                ),
+            )
+        stamp = self._parse_holder_stamp(snapshot.updated_at)
+        if stamp is None:
+            return _HolderRowFreshness(
+                token=REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE,
+                detail=(
+                    f"the holder row's updated_at "
+                    f"({snapshot.updated_at!r}) is not a readable "
+                    "timestamp — freshness cannot be established, and an "
+                    "unread stamp is not a stale stamp — the lock is KEPT"
+                ),
+            )
+        age_seconds = (datetime.now(UTC) - stamp).total_seconds()
+        if age_seconds < HOLDER_ROW_FRESHNESS_GUARD_SECONDS:
+            return _HolderRowFreshness(
+                token=REFUSAL_HOLDER_ROW_FRESH,
+                detail=(
+                    f"the holder row was touched {age_seconds:.1f}s ago "
+                    f"(updated_at={snapshot.updated_at!r}) — inside the "
+                    f"{HOLDER_ROW_FRESHNESS_GUARD_SECONDS}s freshness "
+                    "guard, so it may have been REVIVED (a revival bumps "
+                    "updated_at) and its liveness cannot be established — "
+                    "the lock is KEPT"
+                ),
+            )
+        return None
 
     def _degrade(
         self,
@@ -1298,6 +1544,7 @@ __all__ = [
     "ENUMERATION_ERROR_POPULATION_UNREADABLE",
     "HOLDER_HAS_LIVE_WORK",
     "HOLDER_MISSION_LIVE",
+    "HOLDER_ROW_FRESHNESS_GUARD_SECONDS",
     "LEG_DEAD_HOLDER",
     "LEG_TERMINAL_JOB",
     "LIVE_ADMISSION_STATES",
@@ -1307,16 +1554,20 @@ __all__ = [
     "MODE_REPORT_ONLY",
     "REFUSAL_BACKING_TASK_MISSING",
     "REFUSAL_BACKING_TASK_NOT_TERMINAL",
+    "REFUSAL_BACKING_TASK_UNREADABLE",
     "REFUSAL_BUS_PENDING",
     "REFUSAL_BUS_UNAVAILABLE",
     "REFUSAL_HOLDER_LIVENESS_ERROR",
     "REFUSAL_HOLDER_LIVENESS_TIMED_OUT",
     "REFUSAL_HOLDER_LIVENESS_UNWIRED",
     "REFUSAL_HOLDER_NOT_RECORDED",
+    "REFUSAL_HOLDER_ROW_FRESH",
+    "REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE",
     "REFUSAL_HOLDER_STATE_MISSING",
     "REFUSAL_HOLDER_STATE_UNREADABLE",
     "REFUSAL_INFLIGHT_PROBE_UNREADABLE",
     "REFUSAL_JOB_OWNER_MISMATCH",
+    "REFUSAL_JOB_OWNER_MISSING",
     "REFUSAL_JOB_STATE_UNREADABLE",
     "REFUSAL_JOB_STATE_UNKNOWN",
     "REFUSAL_LOCK_QUEUE_MISMATCH",

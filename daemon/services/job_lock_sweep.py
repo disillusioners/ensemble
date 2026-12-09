@@ -80,6 +80,19 @@ is armed (env
 at BOOT ⇒ restart-scoped). It NEVER frees a lock whose holder is
 alive.
 
+**THE HOLDER-DERIVED LANE'S CADENCE (report-only throttle).** While
+the lane is ARMED it runs on EVERY sweep tick (unchanged). While it is
+REPORT-ONLY it runs at most once every
+``DEFAULT_HOLDER_DERIVED_REPORT_ONLY_EVERY_N_TICKS`` (= 10) ticks
+(⇒ every 900 s at the default 90 s interval); the FIRST tick after
+start always runs it. The lane walks the mission-live tree per
+distinct holder and logs a line per row, so running it on the
+always-on cadence would tax the LIVE daemon for a lane that frees
+NOTHING — while the report-only ENUMERATION must keep running, because
+it is the arming ceremony's measurement input (the design doc's
+ARMING PRECONDITION) and the §10 freshness guard's own evidence. The
+throttle bounds the COST without destroying the MEASUREMENT.
+
 **NO KILL SWITCH ON THE PRE-EXISTING SWEEP.** The terminality-only
 cleanup above stays ALWAYS-ON (project-owner hard policy — "a
 kill-switch defaulting OFF that gates a fix is an unacceptable
@@ -116,6 +129,28 @@ logger = logging.getLogger(__name__)
 # (~90s worst case) without spinning the DB.
 DEFAULT_JOB_LOCK_SWEEP_INTERVAL_SECONDS: int = 90
 
+#: The HOLDER-DERIVED lane's REPORT-ONLY throttle — the lane runs at
+#: most once every N sweep ticks while it is REPORT-ONLY.
+#:
+#: WHY: the holder-derived lane performs a full mission-live tree walk
+#: per distinct holder plus a per-row log line. On the always-on
+#: sweep's 90 s cadence that taxes the LIVE daemon for a lane that
+#: frees NOTHING while it is report-only.
+#:
+#: WHY THE ENUMERATION IS NOT GATED OFF: the report-only enumeration
+#: IS the arming ceremony's INPUT (the design doc's ARMING
+#: PRECONDITION — the false-positive rate of a non-terminal
+#: ``holder_status`` among the candidates, and the §10 freshness
+#: guard's own evidence). A report-only lane that never enumerates
+#: could never be armed, and the pinned report-only behaviour (the
+#: enumeration + its log line) would break.
+#:
+#: ⇒ the throttle bounds the COST without destroying the MEASUREMENT.
+#: At the default 90 s sweep interval, N=10 ⇒ the lane runs every
+#: 900 s (the FIRST tick after start ALWAYS runs it, so a fresh daemon
+#: yields data immediately).
+DEFAULT_HOLDER_DERIVED_REPORT_ONLY_EVERY_N_TICKS: int = 10
+
 
 class JobLockSweepService:
     """Periodic job-lock reclaim sweep — F3 systemic backstop.
@@ -145,6 +180,13 @@ class JobLockSweepService:
             out-of-range values FAIL FAST AT BOOT via the
             pydantic ``Field(ge=1)`` constraint in
             ``ServicesConfig``.
+        holder_derived_report_only_every_n_ticks: How often the
+            HOLDER-DERIVED lane runs while it is REPORT-ONLY.
+            Default 10 (⇒ every 900 s at the default 90 s sweep
+            interval). Floor 1 (⇒ every tick). ARMED ⇒ the lane runs
+            on EVERY tick regardless (this knob governs the
+            report-only cadence only). The FIRST tick after start
+            always runs the lane.
 
     Lifecycle:
         * ``start()`` — spawn the asyncio task. Idempotent.
@@ -157,9 +199,16 @@ class JobLockSweepService:
         job_lock_manager: "JobLockManager",
         *,
         interval_seconds: int = DEFAULT_JOB_LOCK_SWEEP_INTERVAL_SECONDS,
+        holder_derived_report_only_every_n_ticks: int = (
+            DEFAULT_HOLDER_DERIVED_REPORT_ONLY_EVERY_N_TICKS
+        ),
     ) -> None:
         self._job_lock_manager = job_lock_manager
         self._interval_seconds = max(1, int(interval_seconds))
+        self._holder_derived_every_n_ticks = max(
+            1, int(holder_derived_report_only_every_n_ticks)
+        )
+        self._holder_derived_ticks = 0
         self._task: asyncio.Task[None] | None = None
         self._stopping: bool = False
 
@@ -242,6 +291,16 @@ class JobLockSweepService:
         see a lock whose JobItem still reads ``active`` (the wedge
         class), and lane 2 refuses everything lane 1 cannot prove
         (it never frees a lock whose holder is ALIVE).
+
+        LANE 2's CADENCE: while the holder-derived lane is ARMED it
+        runs on EVERY tick (unchanged). While it is REPORT-ONLY it runs
+        at most once every ``holder_derived_report_only_every_n_ticks``
+        ticks (default 10 ⇒ every 900 s at the default 90 s interval) —
+        the lane walks the mission-live tree per distinct holder, and a
+        report-only lane must not tax the live daemon. The FIRST tick
+        after start ALWAYS runs it (a fresh daemon yields data
+        immediately). The report-only ENUMERATION is never gated off —
+        it is the arming ceremony's measurement input.
         """
         try:
             cleared = await self._job_lock_manager.cleanup_terminal_job_locks()
@@ -262,8 +321,47 @@ class JobLockSweepService:
                 f"JobLockSweepService: reclaimed {cleared} "
                 "stale job lock(s) for terminal jobs"
             )
-        await self._run_holder_derived_lane()
+        self._holder_derived_ticks += 1
+        if self._holder_derived_lane_due():
+            await self._run_holder_derived_lane()
+        else:
+            logger.debug(
+                f"JobLockSweepService: holder-derived reclaim lane SKIPPED "
+                f"on tick {self._holder_derived_ticks} (report-only "
+                f"throttle: every "
+                f"{self._holder_derived_every_n_ticks} ticks) — next run "
+                f"on tick "
+                f"{self._next_holder_derived_tick()}"
+            )
         return cleared
+
+    def _holder_derived_lane_due(self) -> bool:
+        """Is the holder-derived lane DUE on this tick?
+
+        * ARMED (``reclaim_enabled``) ⇒ EVERY tick (unchanged).
+        * REPORT-ONLY ⇒ the FIRST tick, then once every
+          ``holder_derived_report_only_every_n_ticks`` ticks.
+
+        The arming state is read from the manager's ``reclaim_enabled``
+        property (the BOOT-scoped arming gate). A manager that does not
+        expose it is treated as ARMED (the pre-throttle behaviour) —
+        fail-safe towards running the lane, never towards skipping it.
+        """
+        if getattr(self._job_lock_manager, "reclaim_enabled", True):
+            return True
+        if self._holder_derived_ticks <= 1:
+            return True
+        elapsed = self._holder_derived_ticks - 1
+        return elapsed % self._holder_derived_every_n_ticks == 0
+
+    def _next_holder_derived_tick(self) -> int:
+        """The tick on which the report-only lane runs next."""
+        if getattr(self._job_lock_manager, "reclaim_enabled", True):
+            return self._holder_derived_ticks + 1
+        ticks = self._holder_derived_ticks
+        while (ticks - 1) % self._holder_derived_every_n_ticks != 0:
+            ticks += 1
+        return ticks
 
     async def _run_holder_derived_lane(self) -> None:
         """Run (and LOG) the holder-derived reclaim lane.
