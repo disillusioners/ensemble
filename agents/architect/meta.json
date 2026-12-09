@@ -16,5 +16,6 @@
     "allow": ["instance", "council", "bash", "proc", "filesystem", "time", "self", "help", "image", "knowledge", "mcp", "context", "shared_meta_kv", "service", "pok", "nest-report", "project_future"],
     "deny": ["edit_file", "db_conn_add", "db_conn_delete"]
   },
-  "team_members": ["worker", "explorer", "governor"]
+  "team_members": ["worker", "explorer", "governor"],
+  "recursion_limit_multiplier": 7
 }
