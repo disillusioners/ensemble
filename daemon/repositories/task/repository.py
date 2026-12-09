@@ -628,7 +628,7 @@ class TaskRepository:
         mistaken for a decision input.
 
         DISCLOSURE (F-RECEIPT-2): the count is a SAME-TRANSACTION
-        RE-READ, so it may differ from the value the WHERE clause
+        READ, so it may differ from the value the WHERE clause
         compared (a transaction that commits between the two statements
         moves it, and a claimed ORDINARY row is itself a witness at
         re-read time). Carrying the count out of the SAME statement

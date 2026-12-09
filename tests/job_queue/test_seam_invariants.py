@@ -1437,6 +1437,11 @@ class TestFinalizeTerminalSyncLockIsolation:
        acceptable — it must log a WARNING naming the leaked job,
        project, queue, and instance so operators can trace the leak.
        Verified via ``caplog``.
+
+    NOTE (commit 16, 2026-12-09): the WARNING text above is NO LONGER
+    the invariant. What the C3 node below actually pins is the LOCK-ROW
+    DELETION (``remaining == 0``) plus ``release_called == []`` — the
+    warning may come and go, the row must be gone.
     """
 
     def test_sync_twin_releases_scoped_to_target_job_not_instance(

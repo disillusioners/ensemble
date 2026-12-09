@@ -36,6 +36,11 @@ Acceptance bar (4 scenarios):
       no longer silently skips the release (it now logs a WARNING).
       The periodic sweep reclaims both classes on the next tick.
 
+NOTE (commit 16, 2026-12-09): the WARNING is NO LONGER the invariant
+of (d). The F2 R7 nodes below pin the LOCK-ROW DELETION
+(``remaining == 0``) plus ``release_called == []`` — the release
+happens, the row is gone; the warning text may change or vanish.
+
 F11 / shared-worktree hazard: each test builds its OWN local
 file-backed SQLite engine under ``tmp_path`` with ``QueuePool`` so
 the cross-thread behavior (the F1 inline writer uses
@@ -1009,6 +1014,12 @@ class TestF2R7FinalizeTerminalSyncHardening:
 
     Module docstring claimed R7 coverage but no test exercised
     either branch — this class closes that gap.
+
+    NOTE (commit 16, 2026-12-09): the WARNING text described in (a)
+    is NO LONGER the invariant of that branch. The node below pins the
+    LOCK-ROW DELETION (``remaining == 0``) plus ``release_called == []``
+    — the release happens and the row is gone; the warning text may
+    change or vanish.
     """
 
     def test_event_loop_unavailable_logs_r7_warning_no_raise(

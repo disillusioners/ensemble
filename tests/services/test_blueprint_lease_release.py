@@ -2131,6 +2131,18 @@ class TestJobLessLeaseArms:
         assert "job=None" in message, (
             f"the record must name the (absent) job: {message}"
         )
+        # Item 4 (commit 16): the WARNING must say WHY it is loud — the
+        # level alone is not a diagnosis. `job=None` states the absence;
+        # the message now also names its CAUSE (no job_id on the lease;
+        # malformed/legacy). A reader must not have to infer the reason
+        # from the level.
+        assert "no job_id" in message, (
+            "the job-less release WARNING must say WHY it is a WARNING "
+            f"(the lease carried no job_id): {message}"
+        )
+        assert "malformed" in message, (
+            f"the warning must classify the lease as malformed/legacy: {message}"
+        )
         assert pid in message, f"the record must name the project: {message}"
 
     def test_an_aged_general_expired_lease_is_released_at_info(
@@ -2476,6 +2488,110 @@ class TestReleaseByJobSelfGuard:
         assert "ALIVE" in line, (
             f"the refusal must name the job's state (ALIVE / "
             f"INDETERMINATE): {line}"
+        )
+
+    # ── the TIMEOUT arm of the release guard (commit 16, MUST-FIX) ───
+    #
+    # ``release_by_job`` wraps its probe in
+    # ``asyncio.wait_for(..., timeout=RELEASE_GUARD_PROBE_TIMEOUT_SECONDS)``
+    # (``:628-631``) and treats ``asyncio.TimeoutError`` as INDETERMINATE
+    # — ``verdict = None`` — so the lease is KEPT. Before this pin NO test
+    # exercised that branch (a whole-tree ``grep TimeoutError`` in
+    # ``tests/`` hit only ``tests/conformance/``), which left TWO
+    # invisible mutations:
+    #
+    #   (a) delete the ``wait_for`` altogether — the hung probe then never
+    #       raises ``TimeoutError``, so the ``TIMED OUT`` warning is never
+    #       emitted and the lease decision silently changes shape;
+    #   (b) flip the handler's ``verdict = None`` to ``verdict = True`` —
+    #       FAIL-OPEN on a hung probe: the release fires on "I could not
+    #       look", the exact class this lane exists to close.
+    #
+    # Both legs must go RED against this node.
+
+    def test_a_timed_out_probe_keeps_the_lease_and_warns(
+        self, project_repo, pid, caplog, monkeypatch,
+    ):
+        """A probe that HANGS past the timeout must KEEP the lease and WARN.
+
+        "I could not look" never licenses an actuating decision: the
+        timeout arm maps the hung probe to INDETERMINATE (``None``), and
+        ``release_by_job`` refuses on anything that is not ``True``.
+
+        The timeout is monkeypatched to a tiny value and the fake service
+        sleeps just past it, so the node costs ~0.2 s rather than the
+        production 5 s.
+        """
+        monkeypatch.setattr(
+            coordinator_module,
+            "RELEASE_GUARD_PROBE_TIMEOUT_SECONDS",
+            0.05,
+        )
+
+        class _HangingJobService:
+            """``get_job`` outlives the (patched) guard timeout."""
+
+            async def get_job(self, job_id: str) -> Any:
+                await asyncio.sleep(0.2)
+                # Never reached under the timeout; a terminal row here
+                # would make the mutation-(b) leg release the lease.
+                return _StubJob(admission_state="done")
+
+        self._lease_naming(project_repo, pid)
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_HangingJobService(),
+        )
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            released = _run(coord.release_by_job(pid, "job-guarded"))
+
+        # ── (ii) FIRST: the TIMEOUT arm actually FIRED. ───────────────
+        # Asserted before the lease state so that mutation (a) — the
+        # ``wait_for`` deleted — reds on the missing PROVENANCE of the
+        # timeout branch (the hung probe never raises, so no warning),
+        # not on a downstream symptom that a different bug could mimic.
+        timeouts = [
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.levelno == logging.WARNING
+            and "TIMED OUT" in rec.getMessage()
+        ]
+        assert len(timeouts) == 1, (
+            "the timeout arm must emit exactly ONE 'TIMED OUT' warning — "
+            "without it the probe HANG is invisible (mutation (a): a "
+            f"deleted ``wait_for`` reds HERE). Got {timeouts!r}"
+        )
+        assert "job-guarded" in timeouts[0], (
+            f"the timeout warning must name the job: {timeouts[0]}"
+        )
+
+        # ── (i) SECOND: the lease is KEPT. ────────────────────────────
+        # The safety property, asserted on the ROW rather than on the
+        # return value: mutation (b) — the handler's ``verdict = None``
+        # flipped to ``True`` — releases the lease (fail-OPEN on "I could
+        # not look") and reds HERE.
+        assert _lease(project_repo, pid) is not None, (
+            "a TIMED-OUT probe must KEEP the lease — releasing on 'I could "
+            "not look' is the fail-open this guard exists to prevent "
+            "(mutation (b) reds HERE)"
+        )
+
+        # ── (i) THIRD: the refusal is reported as such. ───────────────
+        assert released is False, (
+            "a TIMED-OUT probe is INDETERMINATE — the release must be "
+            f"REFUSED, got {released!r}"
+        )
+        # The refusal is logged too (the INDETERMINATE arm), so the
+        # operator sees BOTH the cause and the decision.
+        refusals = [
+            rec.getMessage()
+            for rec in caplog.records
+            if "REFUSING the daemon-side lease release" in rec.getMessage()
+        ]
+        assert len(refusals) == 1, f"expected ONE refusal line, got {refusals!r}"
+        assert "INDETERMINATE" in refusals[0], (
+            f"the refusal must classify the timed-out probe: {refusals[0]}"
         )
 
 

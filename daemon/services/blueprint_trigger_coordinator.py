@@ -985,8 +985,9 @@ class BlueprintTriggerCoordinator:
             self._delete_lease(project_id)
             if not existing.get("job_id"):
                 logger.warning(
-                    "C7: released lost lease for project %s (job=%s, "
-                    "claimed_at=%s)",
+                    "C7: released lost lease for project %s (job=%s — the "
+                    "lease had no job_id; malformed/legacy, so this release "
+                    "is a WARNING not an INFO) (claimed_at=%s)",
                     project_id, existing.get("job_id"),
                     existing.get("claimed_at"),
                 )
