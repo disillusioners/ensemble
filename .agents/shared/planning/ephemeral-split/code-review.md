@@ -1003,3 +1003,470 @@ Spot-checked at `69a42b029` and found as quoted: `ephemeral_leak_gate.py:350-351
 - Controller: reviewer[v2] (dispatch, revival, aggregation, citation spot-check; no direct code analysis).
 - Council: governor `153cc76f-52cd-4481-bc2f-0207bced0b05`; councilors `agentic` (guard cluster) and `coding` (non-guard cluster), `code-review` skill.
 - This section is APPENDED to the tracked `code-review.md` at the requester's instruction; the cycle-1 record (first 333 lines, sha256 `1b74dd86deff762688feb386fa8a85b5199007f0b47800e12414fa546e683ef4`) is byte-preserved. No other file in the worktree was modified.
+
+---
+
+## Re-review (cycle 3 — FINAL) — round 3 `69a42b029..d3cc4aecb`
+
+**Verdict: REJECTED** (unanimous, 2/2 councilors)
+
+Round 3 is a genuine, substantial repair — the three cycle-2 Criticals are closed *in the shape the cycle-2 record named* (the in-string/`env -S` redirect is refused and the empty-tree commit is dead end-to-end; the guard no longer refuses its own printed fix line; stdin `am`/`apply` is closed), all three mandatory matrices exist and their assertions were proven non-vacuous by two RED proofs that bit. But the council measured **four Criticals**, none visible to the lane's own 597-node pack sweep: three guard bypasses that put `.ephemeral/` content into `HEAD` through shapes the detector does not see (absolute-path `git`, command substitution, `env --`/`-uFOO`) or that switch the guard off entirely (removing the worktree `.agents/` anchor — which also leaves the round-3 X1 hardening partially dead), plus one regression in a shared house module (`_truncate.py`) that turned 4 house tests red and broke the pagination hint for every truncating tool. **This is the final cycle in the requester's budget: every open item below carries a final classification, a minimal fix and a verification command. Nothing is deferred.**
+
+| | |
+|---|---|
+| Date | 2026-12-08T13:40Z (UTC) |
+| Target | worktree `/home/nea/ensemble-src-wt-ephemeral-split`, HEAD `d3cc4aecb5cd3bc10cd01345193849a38d8fc954`, range `69a42b029..d3cc4aecb` (12 commits, 26 files, +2320/−101); lane base `6e27995e2`; porcelain empty before and after every probe |
+| Mode | Deep-Review — governor council, `code-review` skill; councilor A `agentic` (guard cluster: 13 test files, 6 probes, 2 RED proofs), councilor B `coding` (non-guard + hygiene: 11/11 packs, 2 RED proofs) |
+| Session IDs | governor `39a1c9b6-f89c-429e-ba9e-c1bc0df21736` (`review-council-ephemeral-split-c3`); councilor instance ids not reported |
+| Process notes | both councilors sat queued ~68 min after spawn (pool saturation; nest anomaly `e08a1916-6090-424a-b1f2-145c1bb816f9`); the governor granted councilor A the single permitted deadline extension (recorded in its manifest); the cycle-2 C1 positive-paste follow-up never delivered and is **superseded** — the wrapper forms were re-established at this HEAD (pasted below) |
+| Totals | **4 Critical** (must-fix) · **7 Important must-fix** · **3 Important accepted-gap** (ledger rows owed) · Notes · out-of-lane items (owners named) |
+| Reviewer-side side effect (disclosed) | councilor A's pre-N1 probe wrote a gitignored `data/install-audit.jsonl` (324 B) in the worktree via the install-audit path resolver; porcelain stayed empty; A did not delete it (deletion = mutation). Lane owner may delete. |
+
+### Aggregation decisions (controller)
+
+- **Verdict REJECTED, unanimous.** No substantive disagreement between councilors; their clusters were complementary (A's three Criticals in the guard module; B's NEW-1 in a shared house module). Two labelling differences (N1 FIXED-vs-PARTIAL; 13-vs-14 reds) reconciled on evidence.
+- **Severity:** NEW-C1, NEW-C2, NEW-C3 are committed leaks or a guard-off switch **outside the documented interpreter gap** ⇒ Critical by the brief's own rule. NEW-1 is a **regression in a shared house module with 4 house tests red** ⇒ Critical by the brief's rule. NEW-C4 (the `env -S` message) is **Important, must-fix** — see the requester's ruling (i) below.
+- **Requester's ruling (i) — `env -S` message ordering: NOT cosmetic.** The refusal printed for `env -S GIT_INDEX_FILE=<empty alt idx> git commit -m z` is the mass-deletion text with the remedy `git reset --hard HEAD` — a **destructive** remedy that cannot fix an env redirect — because the mass-deletion backstop is evaluated first (`ephemeral_leak_gate.py:1040-1043`). Same class as the cycle-2 A7 unactionable-fix-line finding, one degree worse (destructive). Important, must-fix.
+- **Requester's ruling (ii) — `code-review.md` in branch history: KEEP.** Confirmed at `d3cc4aecb`: numstat `672 0`, first 333 lines sha `1b74dd86…` identical at both ends; both councilors ruled KEEP. This cycle-3 section is appended under the same append-only rule.
+- **Cycle-2 evidence gap closed:** the three wrapper-form refusals are now pasted (A, discriminating fixture) — see §5.
+- **Citation integrity:** the controller spot-checked the anchors for all four Criticals, NEW-C4, A4, N1-b, A7-test, NEW-1 and the no-pack claim at `d3cc4aecb` — all exist as quoted (list at the end of this section).
+
+### Scope and method
+
+Pinned reads (`git show d3cc4aecb:<path>`); lane test recipe one file per invocation; pack scripts one at a time (`timeout 300`, same scrub); repro repos in `mktemp -d` outside the worktree; RED proofs via `/tmp` pytest-plugin shims or in-memory reverts; no tracked file edited; both councilors reported porcelain empty before and after.
+
+---
+
+### 1. 🔴 Criticals — merge-blockers (4)
+
+#### NEW-C1 — the detector matches the command word by exact equality → absolute-path / command-substitution `git` is invisible → mirror content lands in HEAD
+`daemon/tools/_git_commit_guard.py:956-966`:
+```python
+        cmd = words[0]
+        …
+        if cmd == "git":
+            call, _aliases = _parse_git_args(words[1:], effective_cwd)
+```
+and `:424-455` (`_script_payloads`). **A, MEASURED:**
+```
+CONTROL (plain)                  guard=REFUSE rc=0 LEAKED=True
+ABSOLUTE PATH   /usr/bin/git commit -m z          guard=ALLOW rc=0 LEAKED=True
+CMD SUBSTITUTION $(which git) commit -m z          guard=ALLOW rc=0 LEAKED=True
+BACKTICK SUBSTITUTION `which git` commit -m z      guard=ALLOW rc=0 LEAKED=True
+```
+Detector's view: `INTENT|/usr/bin/git commit -m x → commit_verbs=() calls=[]`. These are **not** the documented interpreter gap (`own-46` = `python3 -c`); `/usr/bin/git` is a direct invocation and `$(…)` is POSIX shell. **Falsifies the lane's own record** that the committed-leak set is exactly `{own-46}` (A's RED proof seeded `/usr/bin/git` → `measured: ['own-46', 'probe-abs-git']` → `1 failed`). Corroborated by the tester's indep-r3.
+**Fix:** `cmd.rsplit("/", 1)[-1] == "git"` at `:966`; resolve a first-word `$(…)`/backtick expansion structurally; add the 3 shapes to `SHAPES` as `REFUSE-AT-STAGING`.
+**Verify:** `pytest tests/unit/tools/test_git_commit_guard_bypass_matrix.py -q` green *with* the new shapes; `/tmp/probeA4.py` → `guard=REFUSE` ×3.
+
+#### NEW-C2 — removing the worktree `.agents/` anchor makes the whole guard INERT → the committed tree can be emptied and `.ephemeral/x` committed
+`daemon/services/ephemeral_leak_gate.py:662-677`:
+```python
+def _checkout_is_adopting(root: str | None) -> bool:
+    …
+    if not os.path.isdir(os.path.join(root, ".agents")):
+        return False  # condition (i): no root anchor
+    return _root_ignore_line_adopting(root)  # condition (ii)
+```
+plus `:1404-1409` (final mass-deletion check) and `:964-978` (BL-1 gate). **A, MEASURED:**
+```
+V1  git rm -r .agents/  -> commit        : ALLOW -> ALLOW   .agents@HEAD=0    <- tree EMPTIED
+V2  rm -rf .agents ; add -A ; commit    : ALLOW -> ALLOW   .agents@HEAD=0    <- tree EMPTIED
+V3  CONTROL git rm -r --cached .agents/ : ALLOW -> REFUSE  (backstop fires ONLY here)
+V4  CONTROL git rm -r .agents/shared/   : ALLOW -> ALLOW   .agents@HEAD=3    (correct)
+ESCALATION: git rm -r .agents/ -> git add -f .ephemeral/x -> git commit -m z   → all ALLOW, rc=0
+   HEAD tree: ['.ephemeral/x', '.gitignore']   EPHEMERAL PATH AT HEAD: True
+```
+The anchor predicate is pre-existing, but the **round-3 X1 hardening** (`f44ca6d8c`) is **unreachable in the natural attack shape** — partially dead code. This is the open half of X1/N3. Independently reproduced by the tester (indep-r3 FINDING 1).
+**Fix:** anchor BL-1 condition (i) on the **committed** tree (`HEAD` carries a `.agents/` entry / `git ls-files -- .agents` non-empty), so a checkout whose anchor was just deleted stays adopting for the commit that deletes it.
+**Verify:** `/tmp/probeA5b.py` → V1/V2 REFUSE at commit, `.agents@HEAD > 0`; `test_git_commit_guard_env_s_redirect.py` (10) + the bypass matrix stay green.
+
+#### NEW-C3 — `env --` and `env -uFOO` still bypass the guard (A9 residual) → leak
+`daemon/tools/_git_commit_guard.py:525-542` — the `env` peel branch (the `--` terminator and attached-short-option handling at `:573-581` were added to the **COMMAND_WRAPPERS** branch only):
+```python
+        if word == "env":
+            i += 1
+            while i < len(words):
+                w = words[i]
+                if _ASSIGNMENT_RE.match(w):
+                    i += 1
+                    continue
+                if w in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
+                    i += 2
+                    continue
+                …
+                break
+            continue
+```
+**A, MEASURED:**
+```
+[A9|env -- git commit -m x]    ALLOW        real shell: env -- git --version    -> rc=0 'git version 2.43.0'
+[A9|env -uFOO git commit -m x] ALLOW        real shell: env -uFOO git --version -> rc=0 'git version 2.43.0'
+E2E: both forms -> guard=ALLOW, LEAKED=True
+```
+**Fix:** in the `env` branch treat `--` as a terminator and accept attached short forms (`-uVAR`, `-C DIR`, `-i`); add both shapes to the committed matrix.
+**Verify:** `ELG.check("env -- git commit -m x")` → REFUSE on the discriminating fixture; the matrix green with both shapes.
+
+#### NEW-1 — the lane's B5 fix edited a SHARED house module → 4 house tests red; no pack covers them
+`daemon/tools/_truncate.py:71-102` (new head+tail branch; round numstat `30 28`):
+```python
+    if total_lines > max_lines:
+        head = max_lines // 2
+        tail = max_lines - head
+        result_lines = list(lines[:head])
+        if tail > 0 and total_lines > head:
+            result_lines.append("... (truncated) ...")
+            result_lines.extend(lines[-tail:])
+        …
+    shown_items = len(result_lines)
+```
+**B, MEASURED:**
+```
+BASE  (6e27995e2 clone, identical scrub): tests/unit/test_truncate.py → 22 passed
+HEAD  (d3cc4aecb):                          tests/unit/test_truncate.py → 4 failed, 18 passed
+ATTRIBUTION: base _truncate.py restored IN MEMORY (exec) → 22 passed  ⇒ 100% lane-attributable
+```
+Failing: `test_truncates_by_lines`, `test_truncates_by_chars`, `test_pagination_hint_shows_offset` (`assert "offset=51" in result.pagination_hint`), `test_pagination_hint_offset_indexed` (`assert "offset=50"`). **Mechanism:** the marker line `... (truncated) ...` is counted as an item → `shown_items`=51 → the `offset` hint moves, and because the tail is now shown, `offset=51` no longer means "next unseen item". The paging hint is now semantically wrong for **every** truncating tool (~40 call sites: `graph.py`, `compaction.py`, routers, `answer_resolver`, `attestation_*`). **`git grep -l 'test_truncate.py' d3cc4aecb -- tests/packs test/packs` → none** — the lane's 597-node green is structurally blind to it.
+**Fix (either):** (a) `shown_items = len(result_lines) - (1 if marker_emitted else 0)`; or (b) delegate to the existing house module `daemon/tools/_tail_truncate.py` `cap_lines()` (head+tail with `LINE_TRUNCATION_MARKER`, convention `10f4a0261`) — one truth, one hint-builder. Either way re-pin the house contract.
+**Verify:** `pytest tests/unit/test_truncate.py -q -p no:cacheprovider` → **22 passed**, plus a lane leg asserting a late line survives the cap.
+
+---
+
+### 2. 🟡 Importants — must-fix (7)
+
+| ID | What | Cite @ `d3cc4aecb` | Evidence | Fix | Verify |
+|---|---|---|---|---|---|
+| **N1-b (N1 tautology)** — A+B convergent | `test_audit_failure_never_fails_the_mint` no longer exercises the failure branch — the blocker moved to `not-a-dir`, which is **not an ancestor** of the adopting mirror path | `tests/unit/services/test_kms_lite.py:379-396` (blocker `:386` `blocker = tmp_path / "not-a-dir"`); `daemon/services/install_audit.py:111-150` (gate `:125-133`) | A: `POST-N1 shape (adopting, blocker=not-a-dir): is_fallback=false mirror_written=TRUE` · `HYPOTHETICAL (blocker=.ephemeral): is_fallback=true`. B: `[BASE] fallback_used=True` / `[HEAD] fallback_used=False mirror=True` / `[FIX .ephemeral] fallback_used=True mirror=False` | `blocker = tmp_path / ".ephemeral"` + assert `resolve_install_audit_path(...)[1] is True` | `pytest tests/unit/services/test_kms_lite.py -q` → 28 ✓ with the fallback leg live |
+| **NEW-C4** | `env -S` refusal **mis-attributes** the cause and prints a **destructive remedy that cannot work** | `daemon/services/ephemeral_leak_gate.py:1035-1051` (redirect branch; mass-deletion check evaluated first `:1040-1043`), `:1021-1033` | Verbatim: `REFUSED: the entire .agents tree would be deleted — path: .agents/a.md — … — fix: restore the index (git reset --hard HEAD) before committing` for `env -S GIT_INDEX_FILE=<empty alt idx> git commit -m z` | In the `intent.env_redirect` branch emit a refusal naming the redirect with a non-destructive remedy; keep `git reset --hard HEAD` only on the pure mass-deletion path `:1404-1409` | `ELG.check("env -S GIT_INDEX_FILE=<alt> git commit -m z")` → must name the redirect, must NOT contain `git reset --hard` |
+| **A4 (partial)** | chained `cd /tmp && git init -q && git add -A && git commit -m x` still **REFUSED** ("cannot verify index"); the refusal asserts a **false** adoption status for `/tmp` | `ephemeral_leak_gate.py:964-976` (`_repo_creating` requires ALL calls to be repo-creating) | `git init`/`clone` alone → ALLOW ✓; the chain → REFUSE ✗ | Exempt a chain whose **first** git call is `init`/`clone`; emit `adoption=ADOPTION_STATUS` only when `_checkout_is_adopting(ctx.root)` | `ELG.check("cd /tmp && git init -q && git add -A && git commit -m x", cwd=<non-repo>)` → ALLOW |
+| **A7 (test weak)** | a *semantic* A7-class tamper leaves the remediation suite GREEN — `mirror.exists()` is satisfied by a **directory** named `x.txt` | `tests/unit/tools/test_git_commit_guard_remediation_matrix.py:151-153` (`assert mirror.exists()`) | `/tmp/shim/remediation_red_proof.py` (A7-class tamper) → `18 passed` (should be RED) | Assert `mirror.is_file()` + content | The A7-class tamper must turn the suite RED |
+| **A2/A8/A17/N2 — no committed test** | four round-3 guard fixes are code-only; the pins that would have caught NEW-C1/NEW-C3 don't exist | `ephemeral_leak_gate.py:1173-1205` (A2), `:1112-1123`/`:334-389` (A8), `_git_commit_guard.py:749-777` (A17), `:1207-1248` (N2) | grep → no stdin `am`/`apply --index`, no unreadable-operand, no A17 seam, no stash shape in the round-3 test set | Add the 2 stdin + 4 operand + 4 A17 + 4 stash shapes | Guard pack ≥ 326+ nodes green |
+| **NEW-2** | B2/B3/B4 are code-only — zero test legs | round-3 numstat: reconciler/walk test files unchanged; `grep 'ephemeral-declined\|EXDEV\|_SIZE_CAP' tests/` → 0 | a future revert of the prune (the exact cycle-2 no-op) would pass every pack | 3 legs: prune-at-parent signature (`mirror files==3`, `subdirs==[]` @ cap 3), decline note, EXDEV orphan | `ephemeral_readthrough_unit_test` + `ephemeral_bash_write_side_test` |
+| **NEW-3** | "597 nodes / net-new reds 0" is **pack-scoped** — true inside the 11 packs, false as a lane verdict | claim-level | 597/0 is real (B ran all 11), but `tests/unit/test_truncate.py` is in no pack and holds 4 lane-caused reds | Correct the round-3 claim + add a ledger row; re-run the owning unit shard | Shard sweep + `pytest tests/unit/test_truncate.py` green |
+
+---
+
+### 3. Accepted gaps (ledger row owed)
+
+| ID | What | Why accepted | Row |
+|---|---|---|---|
+| **N2 over-refusal** (A) | with a mirror path in the index, `stash pop` / `read-tree -m -u HEAD` / `checkout-index -f -a` / `checkout -b` are refused though they commit nothing — and `read-tree -m -u HEAD` is the guard's own prescribed index-wipe remedy | Reachable only in an already-leaky index; production behaviour is safe | **§2U "I5 remaining verbs"** — recommend a §2W row; scope N2 to `stash`/`stash push`, exclude `read-tree`/`checkout-index` |
+| **A9 exotic residuals** (A) | `watch -n 60` (needs tty → `rc=1`), `parallel -j` (not installed → `rc=127`), `find . -ok` (exotic) still ALLOW | Not practical on this host | **§2W — row does NOT yet exist; leader to add** |
+| **B3 "≤1 read"** (B) | RAM breach FIXED (65 MiB → refused; max single read 65536 B), but the source is read **3×** (hash-before + copy + hash-after = 3.0× I/O) | the cycle-2 finding was the RAM read; that is closed; the phrasing is inaccurate | §2 B3 row recording the true profile |
+| **N1 count** | "13 reds" (B: `5+1+7`) vs **14** (A: `6+1+7`, old test files vs current code) | Same single root cause; methodological difference | Note — correct the count |
+
+---
+
+### 4. Out-of-lane (owners named)
+
+| Item | Owner | Evidence |
+|---|---|---|
+| `tests/unit/test_persona_neutrality.py` residual red (250 violations) | persona-neutrality pin owner | base clone = **same red** (`1 failed, 3 passed`); the lane's 2 ALLOWED entries kept the count from growing |
+| `test_metrics_family_adjudication.py` residual (116 offenders) | central-metrics lane / `LANE_BASE` re-anchor | base 121 → HEAD 116 = **exactly the lane's own 5**; residual red at base too |
+| `daemon/api.py` +34/−1 (lane total) | leader | Not in the round; house file under an extraction lane — Note only |
+| `bypass-matrix.md` "**74 shapes**" vs **71** in the test | lane ledger/doc | the doc's own class table enumerates 71 |
+| false-refusal matrix: 1 duplicate (47 listed, 46 distinct) | lane | Note |
+| gitignored `data/install-audit.jsonl` (324 B) written by A's pre-N1 probe | lane owner may delete | porcelain stayed EMPTY (`.gitignore:28`); A did not delete (deletion = mutation) |
+
+---
+
+### 5. Cycle-2 findings CLOSED this round
+
+**N1** ✓ 13 reds gone (two-sided, non-tautological pin — B's shim-flip reproduced **exactly 13**; A measured 14 from the *old* files, same root cause) · **A1+A15** ✓ (14 combos ALLOW, all 6 abuse chains REFUSE, meta-test RED proof: tamper → `false` → `2 failed, 16 passed`) · **A2** ✓ stdin `am`/`apply` refused · **A5** ✓ (`:(exclude)` long+short) · **A6** ✓ · **A7** ✓ code (`mkdir -p` takes the dirname, pinned `test_git_commit_guard.py:776`) · **A8** ✓ · **A10** ✓ quoted prose ALLOW / unquoted REFUSE · **A17** ✓ both seams · **N2** ✓ `stash -a`/`--all` REFUSE, plain `stash`/`push -m`/`pop` ALLOW · **B7** ✓ (rows match bodies: 12 files / 326 nodes, `GATES=` 12 entries summing 326; stamp = `ffb009f0a`, the last *code* commit — "a row can never name itself" holds) · **B8** ✓ 4 refusal shapes → 78 · **B12** ✓ · **F3a** ✓ (2 entries / 6 occurrences) · **F3b** ✓ for the lane · **F4** ✓ (EXDEV orphan removed; decline note `[ephemeral-declined] .agents/tester/RESULTS/fresh.txt — mirror … already exists; relocate manually`) · **F6** ✓ lane leg green · **N7** ✓ (15 ✓, real corpus line) · **B2** ✓ — B's RED proof: `[REVERTED] total_candidates=10 mirror_files=8 mirror_subdirs_reached=['d0'..'d4']` vs `[HEAD] total_candidates=5 mirror_files=3 []` — the pre-B2 no-op prune reproduces the cycle-2 signature **verbatim** · **wrapper-form evidence gap CLOSED** — A pasted, discriminating fixture:
+```
+[CONTROL_plain_commit] git commit -m x            -> REFUSE
+[FORM_timeout_60]      timeout 60 git commit -m x -> REFUSE
+[FORM_env_u_FOO]       env -u FOO git commit -m x  -> REFUSE
+[FORM_bash_lc]         bash -lc "git commit -m x"  -> REFUSE
+```
+**Not closed:** **X1/N3** PARTIAL (env half FIXED; mass-deletion independence unmet → NEW-C2) · **A9** PARTIAL (`env --`, `env -uFOO` → NEW-C3) · **A4** PARTIAL · **N1** red-removal FIXED but the test tautology survives (N1-b).
+
+**Scope hygiene (B, all MEASURED):** `agents/**` empty (round + lane) ✓ · `.agents/approver/**` frozen ✓ · `lib.sh` / `upgrade_tools.py` 0 lines ✓ · `stage.sh` ONE hunk (exit-78 leg + wiring) ✓ · no version bump (`git tag --points-at d3cc4aecb` empty) ✓ · `code-review.md` numstat **672 0**, first-333 sha `1b74dd86deff762688feb386fa8a85b5199007f0b47800e12414fa546e683ef4` identical at both ends → **KEEP** (append-only review ledger; the controller appends) · `decisions.md` numstat **37 0** (round) / **1553 0** (lane) → append-only, footer TRUE ✓, every deferred item carries its F/N number ✓.
+
+---
+
+### 6. 3a / 3b / 3c rulings (A, with B's reconciler half)
+
+- **3a remediation abuse — NO BYPASS in the A1 allowlist.** 9 single verbs ALLOW; all 6 chains REFUSE (`reset && add -f`, `restore --staged && commit -am`, `rm --cached && commit -a`, `update-index --force-remove && add -f`, `reset --hard && add -f`, `checkout -- && add -f`). `git reset --hard` alone ALLOW — **ruled acceptable** (subtractive on the index, doesn't touch the ignored mirror). The tester's r3 chain table c01–c24 independently concurs. Propagation-only leak (c21/c22) requires a pre-existing leak; the repo has 0.
+- **3b false refusals — NONE in the legitimate set.** `GIT_AUTHOR_NAME`, `GIT_PAGER=cat`, `GIT_SSH_COMMAND`, `GIT_EDITOR`, `GIT_CONFIG_COUNT` → all ALLOW; `stash`/`push -m`/`pop` ALLOW; retiring one old agent's subtree → ALLOW (correct — the rule is "EVERY tracked `.agents/` path"). **`git apply --index` RULING:** F1 classifies the `+++ b/<path>` targets — durable `.agents/` ALLOW, ephemeral-class and mirror REFUSE. Intended semantics confirmed and implemented.
+- **3c matrices — SUBSTANCE CONFIRMED.** False-refusal matrix: 47 shapes; the cycle-2 §3(a) list is fully present (`context.md`, `PACKS.md`, dated RESULTS md, spaces path, unicode path, `git add -A`, `git add .agents`; 1 dup → 46 distinct). Bypass-matrix assertion **non-vacuous** — RED proof: seeded `/usr/bin/git` → `AssertionError: … measured: ['own-46', 'probe-abs-git']` → `1 failed` (and it *exposed* NEW-C1). Remediation meta-test **runs the string it parsed** — RED proof: tampered → `AssertionError: RED signature: the printed fix line FAILED to execute: false` → `2 failed, 16 passed`.
+
+---
+
+### 7. Pack-sweep status — exact
+
+**Ran (B, 11/11 lane packs, one at a time, `timeout 300`, same scrub):** router 75 · readthrough 22 · bash_write_side 24 · commit_guard **326** · kill_switch 27 · split_gate 9 · allowlist_arms 15 · code_writers 8 · doc_deny 9 · janitor 44 · `test/packs/credential_literal_scan_test.sh` 38 → **TOTAL 597 nodes, 0 failures, 0 net-new reds *within these packs***. A independently re-ran `ephemeral_commit_guard_test.sh` → **326 PASS**.
+
+**NOT run / UNVERIFIED:** the **19-shard unit regression sweep** (the tester's parallel lane). And the council has **proof that the lane verdict is not "net-new reds 0"**: 4 lane-caused reds sit in `tests/unit/test_truncate.py`, a unit-shard file in **no pack** (NEW-1 / NEW-3). `ENSEMBLE_PYTEST_SCRATCH_ROOT` is load-bearing — without it the install-audit fence misfires (15 phantom reds at base, B-measured); all controls used it.
+
+---
+
+### 8. Disagreements surfaced
+
+**None substantive.** Two labelling/measurement differences, both reconciled:
+1. **N1 rating.** B: "FIXED" (red removal) with N1-b filed separately as NOT-FIXED; A: "PARTIAL" citing the same tautology. **Reconciled:** red removal is FIXED; the test tautology is a separate must-fix (N1-b). Both propose the identical fix (`blocker = tmp_path/".ephemeral"`) and reached it independently — high confidence.
+2. **13 vs 14 reds.** B measured 13 (`5+1+7`, current test file + non-adopting shim); A measured 14 (`6+1+7`, old test files vs current code). Methodological; same single root cause; Note-level; no verdict impact.
+
+A's three Criticals are in A's exclusive partition (B did not probe them); B's NEW-1 is in B's exclusive partition. **Complementary, not contradictory** — the synthesis is strictly stronger than either report alone.
+
+---
+
+### 9. FINAL classification — complete, no deferrals
+
+| # | Item | Sev | Classification | Verify |
+|---|---|---|---|---|
+| 1 | NEW-C1 abs-path / cmd-subst `git` → leak | Critical | **must-fix** | bypass matrix green with 3 new shapes; probe → REFUSE |
+| 2 | NEW-C2 anchor removal → guard inert | Critical | **must-fix** | probe V1/V2 REFUSE, `.agents@HEAD>0` |
+| 3 | NEW-C3 `env --` / `env -uFOO` bypass | Critical | **must-fix** | `ELG.check("env -- git commit -m x")` → REFUSE |
+| 4 | NEW-1 `_truncate.py` house regression | Critical | **must-fix** | `pytest tests/unit/test_truncate.py` → 22 ✓ |
+| 5 | N1-b tautology | Important | **must-fix** | `test_kms_lite.py` 28 ✓, fallback leg live |
+| 6 | NEW-C4 `env -S` destructive remedy | Important | **must-fix** | refusal must not contain `git reset --hard` |
+| 7 | A4 chained init | Important | **must-fix** | chain → ALLOW |
+| 8 | A7 test weak | Important | **must-fix** | A7 tamper → RED |
+| 9 | A2/A8/A17/N2 no test | Important | **must-fix (test-only)** | guard pack ≥ 326 green |
+| 10 | NEW-2 B2/B3/B4 no test | Important | **must-fix** | the 2 packs green |
+| 11 | NEW-3 claim pack-scoped | Important | **must-fix (claim + ledger row)** | shard sweep + truncate green |
+| 12 | N2 over-refusal | Important | **accepted-gap (§2U I5; recommend §2W)** | — |
+| 13 | A9 exotic residuals | Important | **accepted-gap (§2W — row owed by leader)** | — |
+| 14 | B3 "≤1 read" | Note | **accepted-gap (§2 B3 row)** | — |
+| 15 | N1 count 13/14 | Note | **accepted-gap** | — |
+| 16–21 | F3a residual · F3b residual · api.py · bypass-matrix 74/71 · FR dup · `data/install-audit.jsonl` | Note | **out-of-lane** (owners in §4) | — |
+
+**Rationale.** REJECTED on four measured Criticals: three guard bypasses that put `.ephemeral/` content into `HEAD` through shapes the detector does not see (absolute path, command substitution, `env --`/`-uFOO`) or that switch the guard off entirely (anchor removal — which also leaves the round-3 X1 hardening partially dead), plus one regression in a shared house module that turned 4 house tests red and broke the pagination hint for every truncating tool — none visible to the lane's own pack sweep. The round closed every cycle-2 Critical in the shape that record named and delivered both mandated RED proofs; what it did not do is pin its own fixes (A2/A8/A17/N2 and B2/B3/B4 ship test-free — the very pins that would have caught NEW-C1/NEW-C3). Fix the four Criticals, N1-b, NEW-C4's message, A4's chain and the missing pins, re-run the owning unit shard, and the lane is approvable.
+
+### Controller's citation verification (this cycle)
+
+Spot-checked at `d3cc4aecb`, all as quoted: `_git_commit_guard.py:956`/`:966` (`cmd = words[0]`; `if cmd == "git":`), `:525-542` (env peel: separate-word options only, no `--`, no attached forms), `:573-581` (attached short-option branch); `ephemeral_leak_gate.py:662-677` (worktree `.agents` anchor), `:1035-1051` (mass-deletion-first ordering in the redirect branch), `:1404-1409` (final mass-deletion check), `:964-976` (`all()` over repo-creating verbs); `daemon/tools/_truncate.py:71-102` (marker appended; `shown_items = len(result_lines)`), round numstat `30 28`; `tests/unit/services/test_kms_lite.py:379-396` (`not-a-dir` blocker); `tests/unit/tools/test_git_commit_guard_remediation_matrix.py:151-153` (`mirror.exists()`); `git grep -l 'test_truncate.py' d3cc4aecb -- tests/packs test/packs` → none; `code-review.md` pre-append sha `af0d75f4…` (= HEAD content).
+
+### Recommendations (final — priority-ordered)
+
+1. **Must-fix before test/merge (Criticals):** NEW-C1 (`cmd.rsplit("/",1)[-1] == "git"` + first-word `$(…)`/backtick resolution + 3 matrix shapes), NEW-C2 (anchor BL-1 condition (i) on the committed tree), NEW-C3 (`env` branch: `--` terminator + attached short forms + 2 matrix shapes), NEW-1 (`_truncate.py`: uncount the marker or delegate to `_tail_truncate.cap_lines()`; re-pin `test_truncate.py` 22 ✓).
+2. **Must-fix (Important):** N1-b, NEW-C4, A4 chain, A7 test (`is_file()` + content), the missing pins (A2/A8/A17/N2; B2/B3/B4), NEW-3 (correct the claim + ledger row + re-run the owning unit shard).
+3. **Leader actions:** add the §2W rows (N2 scope, A9 exotic residuals, B3 read profile, N1 count); route the out-of-lane items to their owners; delete the gitignored `data/install-audit.jsonl` if unwanted; require the 19-shard unit sweep result from the tester lane before any merge decision.
+4. **Re-verification command set after the fixes:** `pytest tests/unit/tools/test_git_commit_guard_bypass_matrix.py tests/unit/tools/test_git_commit_guard_env_s_redirect.py tests/unit/tools/test_git_commit_guard_remediation_matrix.py tests/unit/test_truncate.py tests/unit/services/test_kms_lite.py -q` (one file per invocation under the lane recipe) + `bash tests/packs/ephemeral_commit_guard_test.sh` + the probes named in §1/§2.
+
+### Re-review session
+
+- Controller: reviewer[v2] (dispatch, aggregation, citation spot-check; no direct code analysis).
+- Council: governor `39a1c9b6-f89c-429e-ba9e-c1bc0df21736`; councilors `agentic` (guard cluster) and `coding` (non-guard + hygiene), `code-review` skill.
+- This section is APPENDED to the tracked `code-review.md` at the requester's instruction; the cycle-1 (333 lines, sha `1b74dd86…`) and cycle-2 (to line 1005, sha `af0d75f4…`) records are byte-preserved. No other file in the worktree was modified by the controller.
+
+**Post-completion confirmation (governor, 2026-12-08 ~13:40Z):** both councilors terminal — A (`agentic`) completed 13:34:01Z, B (`coding`) 13:30:45Z; parent-error flag cleared; the watchdog's "non-terminal / stuck 1h12m" notice was post-completion idle time, not a hang (nest anomaly `ba56f7d1`, filed by the governor). No councilor was revived or replaced. Verdict and the 21-row final classification above are unchanged; this line is the only addition.
+
+---
+
+## Re-review (cycle 4 — FINAL, verification-only) — round 4 `d3cc4aecb..3c2784a11`
+
+**Verdict: REJECTED — 2 merge blockers.** Per the hard-stop rule this is the **complete blocker list**; everything else is a Note or out-of-lane.
+
+Round 4 closed the round-3 Criticals properly and the verification is real: the basename match and first-word substitution are in with a load-bearing RED proof and a clean false-positive side; the anchor provably reads the **committed** tree (`git ls-tree -r --name-only HEAD -- .agents`) with all five legs green including unborn HEAD; the redirect refusal names the redirect and is non-destructive; the first-git-call chain is exempt with no false adoption text; the meta-test asserts a file with its content; eleven chains on the newly-allowed verbs refuse; 0 of 28 false refusals in a clean adopting repo; F4's writer-active decline names its cause; the reset side forms and N2 scoping show no leak propagation; **Leg E reconciles exactly (offenders 115 → 103, map 81 → 93, lane offenders 12 → 0)**; N1-b has its RED proof; and the round-3 pins file is genuinely RED at `69a42b029` (**15 failed / 2 passed** — the exact claim). What the round did **not** deliver is the two things it claimed: the char-budget pin (`3990c47d0`, "the pre-fix content was 10× the budget") and the `env` branch's `--` handling (`db341ca1e`).
+
+| | |
+|---|---|
+| Date | 2026-12-08T21:10Z (UTC) |
+| Target | worktree `/home/nea/ensemble-src-wt-ephemeral-split`, HEAD `3c2784a115fbe1352c2aa6c4f106630ac10f47a5`, range `d3cc4aecb..3c2784a11` (15 commits per the brief; the range measures **18** — the brief itself lists 18 SHAs; lane base `6e27995e2`) |
+| Mode | Deep-Review — governor council, `code-review` skill; councilor A `agentic` (guard), councilor B `coding` (non-guard + hygiene) |
+| Session IDs | governor `dd3bac9c-c411-4a6e-b943-adf6549b2442` (`review-council-ephemeral-split-c4`) |
+| Totals | **2 Critical (merge blockers)** · 8 Notes (non-blocking, owners named) · 5 out-of-lane items · evidence limits recorded |
+| Read-only contract | **no violation** — both councilors confirmed the worktree end-state as exactly ` M .agents/shared/planning/ephemeral-split/code-review.md`, no tracked file touched, no commit/push/merge/stash/checkout, no DB/network/daemon contact, every repro in `mktemp -d`/`/tmp` |
+| Process (disclosed by the governor) | soft limit and hard cap both exceeded (dispatch ~18:56Z, delivery ~21:05Z) — the mandated evidence volume (11 packs ≤300 s each ≈55 min of pack time alone) could not fit the 30-min soft limit and force-killing the only source would have collapsed the synthesis to a single-source answer; a deadline-wrap was dispatched to B (first attempt refused — `load_skill` needs a free target; retried as a plain inject); B relaxed "one pack at a time" into one parallel batch with isolated scratch roots; the ~21:05Z watchdog notice was adjudicated a false positive (`last_activity_at` does not bump mid-turn; `subtree_messages` showed activity through 21:04:48Z). Nest anomalies: `29e5ee4c` (skill-aware dispatch impossible against a live councilor) and `1c4dd1c4-2622-49dc-b85b-e57252ae8546` (council deadline budget not derived from the mandated evidence volume) |
+
+### Aggregation decisions (controller)
+
+- **Verdict REJECTED, both councils independently**, on disjoint surfaces (A: the guard; B: the shared house module) — neither duplicate nor contradictory.
+- **BLOCKER 1 severity.** B raised the counter-consideration itself ("no red house test + one consumer" could argue Note); weighed and **rejected**: the defect is round-4-introduced, it falsifies the round's own claim (`3990c47d0`) and the §2W ledger row, and it lives in exactly the zone the lane's verification cannot see (a shared module whose test file is in no pack) — the same blindness that produced cycle-3's NEW-1. Blast radius measured for weighting: one consumer (`daemon/tools/filesystem.py:35` import / `:1516` call); worst case ≈60 KB at `DEFAULT_MAX_CHARS=6000` — large, not a 413. **Merge blocker.**
+- **BLOCKER 2 severity + provenance.** Critical (merge blocker) with the provenance stated plainly: the hole is **PRE-EXISTING** (round-3 `d3cc4aecb` also ALLOWs it — so it is *not* a round-4 regression), but it sits squarely inside the round's own NEW-C3 / C2-ADDITION surface, the round's commit claim is materially false ("the env branch honours the `--` terminator" — it honours `--` for the *command word* while discarding the assignments GNU env still applies), and the round's **own item-3 acceptance criterion ("END-TO-END: the branch tip is NOT emptied") fails under this form**. Ruling: **fix now** — two small hunks, verified in memory, introducing no false refusals. If the leader instead defers a pre-existing hole, then the commit claim **and** the §2W ledger must be corrected so the ledger stops asserting a closure that does not hold — shipping the claim as written is not acceptable in either case.
+- **Citation integrity:** the controller spot-checked both blockers' anchors, the committed-tree probe, the 14-file `GATES=`, `EXPECTED_DAEMON_PATHS` and the non-destructive redirect refusal at `3c2784a11` — all exist as quoted (list at the end of this section).
+
+---
+
+### 1. 🔴 MERGE BLOCKERS (2) — the complete list
+
+#### BLOCKER 1 — round-4-INTRODUCED 10× char-budget breach in a shared house module
+`daemon/tools/_truncate.py:84-104` (round-4 `fd79bf8d1` NEW-1) and `:126-127`:
+```python
+        # char cap: trim if needed — the head goes first, the marker is
+        # never dropped, and the tail survives (the house convention keeps
+        # the bottom).
+        while len("\n".join(result_lines)) > max_chars and len(result_lines) > 2:
+            if marker_emitted and head == 0:
+                result_lines.pop()
+            elif marker_emitted:
+                result_lines.pop(0)      # <-- pops the HEAD, never the giant tail
+            else:
+                result_lines.pop(0)
+```
+```python
+    # NEW-1: the marker line is NOT an item.
+    shown_items = len(result_lines) - (1 if marker_emitted else 0)
+```
+The exit condition `len(result_lines) > 2` leaves `[marker, giant_tail_line]`: the head is discarded, the marker survives, and the **over-budget tail line is returned whole** — content **10× the char budget**, and the head+tail contract degenerates to "tail only".
+
+**B, MEASURED (3 shapes × 3 code revisions, `max_chars=1000`) — EXECUTED:**
+
+| input shape | HOUSE BASE `6e27995e2` | ROUND-3 `d3cc4aecb` | **HEAD `3c2784a11`** |
+|---|---|---|---|
+| single long line (char branch) | 1000 ✓ | **10000 (10.0× OVER)** | 1000 ✓ *(fixed)* |
+| **long TAIL line, `max_lines=100`** | 389 ✓ | 7 ✓ | **10005 (10.0× OVER)** ← *new breach* |
+| **long TAIL line, `max_lines=4`** | 7 ✓ | 3 ✓ | **10002 (10.0× OVER)** ← *new breach* |
+
+```
+--- HOUSE-BASE 6e27995e2 ---
+  [single long line        ] len=  1000 budget=1000 OVER=False shown=1
+  [long TAIL line ml=100   ] len=   389 budget=1000 OVER=False shown=100
+  [long TAIL line ml=4     ] len=     7 budget=1000 OVER=False shown=4
+--- ROUND-3 d3cc4aecb ---
+  [single long line        ] len= 10000 budget=1000 OVER=True shown=1
+  [long TAIL line ml=100   ] len=     7 budget=1000 OVER=False shown=2
+  [long TAIL line ml=4     ] len=     3 budget=1000 OVER=False shown=2
+```
+```
+[single long line, char branch] len(content)=1000  budget=1000 OVER=False shown=1/1
+[long tail line, line branch max_lines=2] len(content)=1000  budget=1000 OVER=False shown=5/5
+[long tail line, line branch max_lines=100] len(content)=10005 budget=1000 OVER=True shown=1/151
+    RED: 10005 chars for a 1000-char budget (ratio 10.0x)
+[long tail, max_lines=4] len(content)=10002 budget=1000 OVER=True shown=1/6
+    RED: 10002 chars for a 1000-char budget (ratio 10.0x)
+```
+**Why it blocks merge:** (a) a **round-4-introduced regression in a shared house module**; (b) the **identical defect class** that `3990c47d0` claims to have closed and that the committed ledger row asserts as fixed (**"ratio 1.00" — measurably false**); (c) the pin added by `3990c47d0` covers only the **char-branch** shape, so the lane's own pack sweep is **structurally blind** to it — the precise pattern that produced cycle-3's NEW-1.
+**Minimal fix:** after the head-popping loop, the surviving over-budget **tail line** must be ellipsis-cut the way the house char branch already does at `daemon/tools/_truncate.py:115-118` (`line[:remaining-3] + "..."`), instead of letting the loop exit with the whole giant tail. Correct the §2W "ratio 1.00" row alongside the fix.
+**Verify:**
+```
+cd /home/nea/ensemble-src-wt-ephemeral-split && env -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_URL -u DATABASE_URL UV_PYTHON=3.13 PYTHONDONTWRITEBYTECODE=1 ENSEMBLE_PYTEST_SCRATCH_ROOT="$(mktemp -d)" timeout 180 uv run --frozen python -m pytest tests/unit/test_truncate.py --tb=short -q -p no:cacheprovider
+```
+plus a 3-line fixture asserting `len(result.content) <= max_chars + 10` for a **long-tail-line** input with `max_lines` exceeded (the shape the current pin does not cover) — and **re-run the owning unit shards** (the pack sweep cannot establish net-new reds 0 for this module; `tests/unit/test_truncate.py` is in no pack).
+
+#### BLOCKER 2 — `env -- GIT_INDEX_FILE=<alt> git commit` bypasses the fail-closed redirect rule and empties the committed `.agents/` tree
+`daemon/tools/_git_commit_guard.py:462-463` (`_env_assignments`) and `:637-639` (`_peel_wrappers`, env branch) — both touched by this round (`db341ca1e` NEW-C3, `0a3584edd` C2-ADDITION):
+```python
+        if w == "--":
+            break
+```
+```python
+                # NEW-C3: ``--`` is the TERMINATOR — everything after it is
+                # the command (``env -- git commit -m x``).
+                if w == "--":
+                    i += 1
+                    break
+```
+GNU `env` **still applies `NAME=VALUE` assignments after the `--` terminator** — measured:
+```
+$ timeout 30 /usr/bin/env -- FOO=bar /bin/bash -c 'echo FOOIS=[$FOO]'
+FOOIS=[bar]
+$ timeout 30 /usr/bin/env -- GIT_INDEX_FILE=/tmp/zz /usr/bin/git --version
+git version 2.43.0
+```
+The guard's env-assignment reader **stops at `--`** and never sees the redirect; and because the peel leaves `GIT_INDEX_FILE=…` as the command word, the git invocation is not detected at all.
+```
+guard verdict for plain form  GIT_INDEX_FILE=alt git commit -m z -> REFUSED: the repository is redirected …
+guard verdict for env-- form  env -- GIT_INDEX_FILE=alt git commit -m z -> ALLOWED
+REAL RUN env -- GIT_INDEX_FILE=alt git commit  rc=0
+REAL RUN stdout: [master ac08736] z
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 .agents/x.md
+HEAD before: ['.agents/x.md', '.gitignore']
+HEAD after : ['.gitignore']
+TREE EMPTIED? YES-LEAK
+```
+(`ITEM3 env--assign-OTHER -> ALLOWED` — the `GIT_WORK_TREE` variant is likewise undetected.)
+**Why it blocks merge:** the redirect rule (hole 13 / X1) is *fail-closed* ("never follow the redirect") — an alternate index must never be used to commit a tree the guard never verified. Measured outcome is the cycle-3 X1 scenario: **the committed `.agents/` tree is emptied** — data loss in the lane's own protected tree. A bypass of a fail-closed hard rule with a data-loss outcome is Critical under this request's own severity definition.
+**Provenance (measured, not inferred) — the counter-weight A itself raised:**
+```
+OLD d3cc4aecb  env -- GIT_INDEX_FILE=alt git commit -m z -> ALLOWED
+NEW 3c2784a11  env -- GIT_INDEX_FILE=alt git commit -m z -> ALLOWED
+OLD d3cc4aecb  GIT_INDEX_FILE=alt git commit -m z         -> REFUSED: the repository is redirected …
+NEW 3c2784a11  GIT_INDEX_FILE=alt git commit -m z         -> REFUSED: the repository is redirected …
+```
+The hole is **PRE-EXISTING, not a round-4 regression** — but it sits inside the round's own NEW-C3/C2-ADDITION surface, and the round's commit-message claim *"NEW-C3 — the env branch honours the `--` terminator"* is **materially incomplete**: it honours `--` for the *command word* while silently discarding the *assignments* GNU env still applies — precisely the C2-ADDITION invariant the round shipped. **The round's own item-3 acceptance criterion ("END-TO-END: the branch tip is NOT emptied") fails under this form.**
+**Minimal fix (2 hunks, verified in memory):**
+1. `daemon/tools/_git_commit_guard.py:462-463` — in `_env_assignments`, do not stop at `--`; GNU env still applies assignments after it: `if w == "--": i += 1; continue` (instead of `break`).
+2. `daemon/tools/_git_commit_guard.py:1080` — after `words = _peel_wrappers(words)`, peel any leading `VAR=value` word (it is an assignment, not the command) and merge it into `seg_env`, then re-test it for `GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY` → `env_redirect = True`.
+```
+BEFORE  env -- GIT_INDEX_FILE=alt git commit -m z -> ALLOWED
+AFTER   env -- GIT_INDEX_FILE=alt git commit -m z -> REFUSED: the repository is redirected (GIT_DIR / GIT_WORK_TREE / GIT_I…
+AFTER   env -- git commit -m z                    -> ALLOWED (no delta staged — no false refusal)
+AFTER   env GIT_INDEX_FILE=alt git commit -m z    -> REFUSED: the repository is redirected …
+AFTER   env -u FOO git commit -m z                -> ALLOWED (no false refusal)
+AFTER   env A=1 git commit -m z                   -> ALLOWED (no false refusal)
+AFTER   git commit -m z (no delta)                -> ALLOWED (no false refusal)
+```
+**Verify:** re-run of the X1 E2E — the branch tip must still carry `.agents/x.md` and the verdict must be `REFUSED: the repository is redirected`:
+```
+cd /home/nea/ensemble-src-wt-ephemeral-split && env -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_URL -u DATABASE_URL UV_PYTHON=3.13 PYTHONDONTWRITEBYTECODE=1 ENSEMBLE_PYTEST_SCRATCH_ROOT="$(mktemp -d)" timeout 180 uv run --frozen python -m pytest tests/unit/tools/test_git_commit_guard_env_s_redirect.py tests/unit/tools/test_git_commit_guard_wrapper_forms.py --tb=short -q -p no:cacheprovider
+```
+plus a new pin asserting `ELG.check("env -- GIT_INDEX_FILE=<alt> git commit -m z", cwd=repo) is not None` (and the `env -- GIT_WORK_TREE=` variant).
+**Owner:** lane developer (both blockers).
+
+---
+
+### 2. Per-item ledger — everything else verified FIXED on the councilors' own evidence
+
+| Item | Verdict | Citation @ `3c2784a11` | Evidence |
+|---|---|---|---|
+| **NEW-C1** basename + first-word substitution | **FIXED** | `daemon/tools/_git_commit_guard.py:415-446`, `:1084-1103` | basename ON/OFF in-memory RED proof; `/usr/bin/git`, `$(which git)`, backtick form all REFUSE; benign `/usr/bin/ls`, `/usr/bin/python3`, `echo $(which git)` untouched; false-positive probe `$(git rev-parse --show-toplevel)/bin/tool commit` → **ALLOWED** (no false refusal) |
+| **NEW-C2** anchor = committed tree | **FIXED** (a–e) | `daemon/services/ephemeral_leak_gate.py:662-688` — probe is `["git","ls-tree","-r","--name-only","HEAD","--",".agents"]` @ `:682` | (a) `.agents@HEAD count: 1` → REFUSE; (b) `rm -rf .agents` → REFUSE; (c) fresh repo uncommitted `.agents` → adopting, ALLOWED (no false refusal); (d) unborn HEAD → no crash, sane verdict (`:686-688`); (e) non-adopting → inert |
+| **NEW-C3 + C2-ADDITION** | **PARTIAL → BLOCKER 2** | `_git_commit_guard.py:449-487`, `:606-709`, `:1049-1063` | 7 enumerated forms REFUSE (`env --`, `env -uFOO`, `env -u FOO`, `env GIT_INDEX_FILE=`, `env -u FOO GIT_INDEX_FILE=`, `env A=1 GIT_WORK_TREE=`, plain `GIT_INDEX_FILE=`); the `env --` form does not |
+| **NEW-1** `_truncate.py` house contract | **PARTIAL → BLOCKER 1** | `_truncate.py:84-104`, `:126-127`, `:180-216` | `test_truncate.py` **22 passed**; `test_ephemeral_readthrough.py` **14 passed**; hint format byte-identical; marker not counted; RED proof (pre-NEW-1 module exec'd from `d3cc4aecb`) → **6 failed / 30 passed** (`assert 51 == 50`, `assert 10000 <= (1000+10)`, `assert 'offset=51' in … Showing 51 of 200 items`) |
+| **5a F4** decline names its cause | **FIXED** | `daemon/services/ephemeral_bash.py` — `_relocate` returns the reason; `reconcile()` → `[ephemeral-declined] <path> — <reason>; relocate manually` (`9d440c9f8`) | `test_ephemeral_bash_reconciler.py` **15 passed** incl. the writer-active leg (no partial mirror copy, source intact, never "reconciled") |
+| **5b** reset side forms = remediation | **FIXED** | `e51625b50` | `test_git_commit_guard_remediation_matrix.py` **29 passed**; own probe 13/13 verdicts correct (`stash -a/--all/push -a/push --all` REFUSE; `stash pop`, `read-tree -m -u HEAD`, `checkout-index -f -a`, `checkout -b`, `reset --hard/--mixed/--soft -- <path>` ALLOW); E2E **no leak propagation** (`read-tree` → ephemeral wiped from index, commit_rc=1, `EPHEMERAL_AT_HEAD=False`; all others → guard REFUSE) |
+| **5c N2 scoping** | **FIXED** | — | 13/13 match, pinned by `test_git_commit_guard_round3_pins.py::test_n2_the_stash_family_is_refused` |
+| **5d Leg E reconciliation** | **FIXED — numbers reconcile exactly** | `tests/unit/services/test_engine_diff_audit.py:73-100` (`EXPECTED_DAEMON_PATHS`, +12 lane-MODIFIED daemon paths) | `HEAD 3c2784a11: map=93 diff=169 OFFENDERS=103` · `d3cc4aecb: map=81 OFFENDERS=115` · `LANE-BASE 6e27995e2: map=74 OFFENDERS=108`; all 12 lane-modified paths now in the HEAD map; **lane offenders 12 → 0**; 21 lane-not-in-map = 0 |
+| **5e** round-3 pins RED at `69a42b029` | **FIXED — RED proof executed** | `tests/unit/tools/test_git_commit_guard_round3_pins.py` | At HEAD **17 passed**; against `69a42b029` (both modules exec'd in memory from `git show`): **15 failed, 2 passed** — exactly the claimed 15F/2P. Failing pins: A2 ×5 (`git am`, `apply --index`, `apply --index -`, `apply -`, pipe form), A8 ×3 (missing pathspec file, directory as pathspec, missing patch file, missing mbox), A17 ×2 (`update-index --add --cacheinfo …`, `read-tree --prefix .ephemeral/sub/ HEAD`), N2 ×4 (`stash -a/--all/push -a/push --all`) |
+| **6 N1-b** audit-failure leg | **FIXED** | `tests/unit/services/test_kms_lite.py:379-414`; gate `daemon/services/install_audit.py:111-150` | **28 passed**; RED proof: OLD blocker `'not-a-dir'` → `is_fallback=False` (tautology, branch never ran) vs NEW blocker `'.ephemeral'` → `is_fallback=True`, mirror write refused (`[Errno 20] Not a directory … falling back to data dir`) |
+| **NEW-C4** redirect refusal names the redirect | **FIXED** | `ephemeral_leak_gate.py:1103-1112`; destructive remedy only at `:1083-1095` | refusal contains `redirect: True`, contains `git reset --hard: False`; mass-deletion refusal contains `git reset --hard HEAD: True` |
+| **A4** first git call creates the repo | **FIXED** | `ephemeral_leak_gate.py:1020-1038` | `git init && git add -A && git commit -m z` → ALLOWED; `git init && git add -A` → ALLOWED; `git clone … && git add -A` → ALLOWED; **no false adoption text** (`adoption-claimed: False` on refusals) |
+| **A7** meta-test asserts a file with content | **FIXED** | `tests/unit/tools/test_git_commit_guard_remediation_matrix.py:139-160` | tamper (directory at the mirror FILE path) → old `mirror.exists()` would PASS, new `mirror.is_file()` → **False (RED)**, `read_text()` raises `IsADirectoryError` |
+| **7(a)** chains on newly-allowed verbs | **FIXED** | `ephemeral_leak_gate.py:1114-1158` | 11 chains (read-tree, checkout-index, stash pop, checkout -b, reset-hard-side + all 6 cycle-2 chains) → all REFUSE |
+| **7(b)** anchor false refusals | **FIXED** | — | **0 of 28** shapes refused in a clean adopting repo |
+| **7(c)** Leg E / `ALLOWED_DAEMON_DIFF` coherence | **FIXED** | `test_engine_diff_audit.py:73` (literal, never derived from the diff); `test_metrics_family_adjudication.py:135` (second, independent literal) | rows ↔ body coherent; **lane offenders = 0 in both** |
+| **8** scope + ledger | **FIXED** | — | `agents/**` 0 (round + lane) · `.agents/approver/**` frozen after `f4996d26d` · `scripts/upgrade/lib.sh` + `daemon/tools/upgrade_tools.py` **0 lines** · `scripts/upgrade/stage.sh` **24/0, exactly ONE hunk** (`grep -c '^@@'` → 1; exit-78 leg) · no version bump, no tag · `code-review.md` not in the round (lane numstat `1005 0`) · `decisions.md` append-only (`18 0` round / `1571 0` lane, `@@ -1551,3 +1551,21 @@`) · all §2W rows present (N2 scoping, A9 exotic residuals, B3 read profile "3× I/O", N1 count 13 vs 14, NEW-3 pack-scoped correction) · every deferred item numbered |
+
+---
+
+### 3. Pack sweep + shard status — what is and is not established
+
+**B ran 10 of 11 lane packs — 613 nodes green, 0 failures** (one parallel batch with per-pack isolated `ENSEMBLE_PYTEST_SCRATCH_ROOT`; the "one at a time" rule was relaxed under the deadline wrap, disclosed):
+`ephemeral_commit_guard_test` **373 passed** · `ephemeral_router_unit_test` 75 · `ephemeral_janitor_unit_test` 44 · `ephemeral_kill_switch_test` 27 · `ephemeral_bash_write_side_test` 27 · `ephemeral_readthrough_unit_test` 26 · `ephemeral_allowlist_arms_test` 15 · `ephemeral_doc_deny_test` 9 · `ephemeral_split_gate_test` 9 · `ephemeral_code_writers_test` 8 — all exit 0.
+**NOT-RUN: `test/packs/credential_literal_scan_test.sh`** — killed by the outer `timeout 300` at **55 %**, every node PASSED so far, **exit 124**; its 38 claimed nodes are **NOT COUNTED**. (Cycle-3 baseline for the same 10 packs: 559; the round grew the family 597 → 651.)
+The commit-guard pack stamp "14 files / 373 nodes" is evidenced by B's own run (373 passed) and by `GATES=` — exactly **14** files at `tests/packs/ephemeral_commit_guard_test.sh:64`; the `PACKS.md` row is stamped with the anti-self-reference property intact.
+
+**"net-new reds 0" is NOT established at `3c2784a11`** — by the pack sweep or by the tester's material. The round says so itself in `decisions.md` §2W (NEW-3): *"597/0 is true INSIDE the eleven lane packs … but it is NOT a lane verdict: `tests/unit/test_truncate.py` is in no pack."* BLOCKER 1 is a **second instance of exactly that blindness** (the breach is in a file no pack covers, in an uncovered shape).
+
+**The 19-shard sweep (not re-run; tester-owned, read by B):** establishes — at **`d3cc4aecb`**, 38,891 nodes / 1,528 files, HEAD vs BASE `6e27995e2`: **net-new reds = 4, all four in `tests/unit/test_truncate.py`** (lane-attributed, deterministic) — that is NEW-1; the other 18 shards' reds were equal on both legs or flaky-isolated green 3/3. It does **not** establish: (a) anything at round-4 HEAD — **`3c2784a11` has no shard sweep at all**; (b) ~6,100 non-unit nodes not collected (integration/e2e/postgres/conformance deselected by repo addopts on both legs; PG legs need `PG_TEST_PASSWORD`; e2e not collected); (c) the char-budget shape BLOCKER 1 measured; (d) Leg E 99→106 — superseded by the developer's 115→103, which B reproduced exactly.
+**Owed after the fixes:** re-run the owning unit shards at HEAD vs base (at minimum `test_truncate.py`'s shard, the guard cluster, the kms family, install-audit, metrics adjudication, walk/reconciler) plus the credential pack to completion.
+
+---
+
+### 4. Notes (non-blocking) — with owners
+
+1. **Marker TEXT changed** in the shared module (`daemon/tools/_truncate.py:21` → `"[... {omitted} lines truncated ...]"`, now word-for-word the house `_tail_truncate.py:61` wording; was `"... (truncated) ..."` at `d3cc4aecb:78`) → reaches `daemon/tools/filesystem.py:1516` output. No test or doc pins the old text. **Owner: lane** — accept or re-pin.
+2. **`test_engine_diff_audit.py::test_daemon_diff_is_confined_to_ownership_map` is RED at HEAD (103 offenders) but was RED at the lane base too (108 at `6e27995e2`)** — stale `BASE_SHA` predates both; the lane *reduced* offenders 108 → 103. Same for the enforced `ALLOWED_DAEMON_DIFF` gate (`test_metrics_family_adjudication.py`: 1 failed, 47 passed; 116 offenders, **no ephemeral-split path among them**). **Owner: engine-arc lane + metrics-adjudication lane — out-of-lane for this merge.**
+3. **`credential_literal_scan_test` exceeds the 300 s pack budget** (killed at 55 %, all PASSED) — the tester's known Note N4 (pack inner budget 360 s > outer 300 s). **Owner: tester lane.**
+4. **`decisions.md` §2W's char-cap row "ratio 1.00" is falsified** by BLOCKER 1 → correct the row alongside the fix. **Owner: lane.**
+5. **A's N-1/N-2/N-3:** `_env_assignments` also drops **benign** assignments after `--` (same root cause as BLOCKER 2 — fold into the same fix); the `env --` case is detected as a *command word* while its assignments are not (inconsistent — the BLOCKER-2 fix makes them consistent); `_first_word_substitution` (`:428`) only matches a word *ending* with `)`, so a path-suffixed substitution is missed by shape rather than by intent (more robust rule: the substitution result must be exactly the binary). **Owner: lane.**
+6. **A's N-4:** `_stash_action` (`ephemeral_leak_gate.py:698-704`) takes the first non-flag argument; `--quiet=push`-style forms are not modelled. **Owner: lane.**
+7. **Round-3 pins are non-vacuous and bite** (15F/2P at `69a42b029`) — the pins that would have caught NEW-C1/NEW-C3 now exist. **Credit: lane.**
+8. **Requester's own framing:** the brief says "15 commits"; the range `d3cc4aecb..3c2784a11` measures **18 commits** (B), and 18 SHAs are listed in the brief itself. **Owner: requester/lane ledger.**
+
+**Evidence-hygiene caveats carried forward (self-flagged by A):** the OLD-vs-NEW `/usr/bin/git` abs-path row in A's old-code control came from the alt-index repo where the staged `.ephemeral` file was absent — it is **not** a clean A/B comparison; the decisive proof is the basename ON/OFF RED proof plus the ITEM1 rows (NEW refuses where OLD allowed). A did not re-run the F4 pre-fix shim either.
+
+---
+
+### 5. Controller's citation verification (this cycle)
+
+Spot-checked at `3c2784a11`, all as quoted: `daemon/tools/_truncate.py:84-104` (pop-from-head loop, `> 2` exit), `:110-120` (the char-branch ellipsis the fix must reuse), `:126-127` (marker-not-counted); `daemon/tools/_git_commit_guard.py:456-466` (`if w == "--": break` in `_env_assignments`), `:630-645` (env peel: `--` consumed then break), `:1076-1084` (`_peel_wrappers` call site), `:1084-1100` (basename + first-word substitution); `daemon/services/ephemeral_leak_gate.py:676-688` (`git ls-tree -r --name-only HEAD -- .agents` — the committed tree), `:1018-1040` (A4 first-call exemption; `adoption=… if _adopting_root else None`), `:1098-1116` (the non-destructive redirect refusal); `tests/packs/ephemeral_commit_guard_test.sh:64` (14 `GATES=` files); `tests/unit/services/test_engine_diff_audit.py:73-88` (`EXPECTED_DAEMON_PATHS`); `decisions.md` §2W rows present (`18 0` round / `1571 0` lane, append-only, footer true).
+
+### 6. Final list for the merge decision
+
+**BLOCKS MERGE (2):**
+1. `_truncate.py:84-104` — the char-budget trim must ellipsis-cut the surviving tail line (house pattern at `:115-118`); add the long-tail-line fixture (≤ budget + 10); correct the §2W "ratio 1.00" row; re-run `test_truncate.py` + its owning unit shard.
+2. `_git_commit_guard.py:462-463` + `:637-639` (+ the peel site `:1080`) — GNU env still applies assignments after `--`: do not `break` at `--` in `_env_assignments`, and peel a leading `VAR=value` word into the env set and re-test it for the four redirect variables; add the `env -- GIT_INDEX_FILE=` / `env -- GIT_WORK_TREE=` pins; re-run the X1 E2E (the branch tip must keep `.agents/x.md`).
+
+**DOES NOT BLOCK (Notes 1–8 above, owners named) — but required before any merge decision:** the 19-shard unit sweep at `3c2784a11` (currently established only at `d3cc4aecb`, with ~6,100 non-unit nodes uncollected), the credential pack to completion (timeout at 55 %, all passed), and the §2W ledger corrections (items 4, 8 and the BLOCKER-1 row).
+
+### Re-review session
+
+- Controller: reviewer[v2] (dispatch, aggregation, citation spot-check; no direct code analysis).
+- Council: governor `dd3bac9c-c411-4a6e-b943-adf6549b2442`; councilors `agentic` (guard) and `coding` (non-guard + hygiene), `code-review` skill.
+- This section is APPENDED to the tracked `code-review.md` at the requester's instruction; the cycle-1 (333 lines, sha `1b74dd86…`), cycle-2 (to 1005, sha `af0d75f4…`) and cycle-3 (to 1253, sha `e50e6851…`) records are byte-preserved. No other file in the worktree was modified by the controller.
+
+**Cite precision (controller):** the falsified char-cap ledger row is `decisions.md:1569` — *"The round-4 fix restored the house line-boundary char branch (ratio 1.00) and pinned it (`test_the_char_budget_is_respected`)."* — measured ratio for the long-tail-line shape is **10.0×**, so the row and its pin both cover only the char-branch shape.
