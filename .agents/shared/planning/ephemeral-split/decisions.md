@@ -1611,3 +1611,41 @@ The lane's +6 hits are the five guideline marker occurrences and the one negativ
 **The PACKS.md stamp — re-stamped** at the FINAL FIX PASS code tip `0d9c38439` with the measured node counts (commit-guard 392, readthrough 29, bash 27, arms 15, code-writers 36, janitor 44, doc-deny 9, split-gate 9, router 75, kill-switch 27, credential 38).
 
 *Appended 2026-12-08 by the FINAL-FINAL PASS (end-of-file append only — no line above was inserted, deleted or rewritten).*
+
+## 2Z. F4 writer-split — SUPERSEDES §2Y §5 (the race is CLOSED, not deferred) (2026-12-08; append-only)
+
+**§2Y §5 (the "accepted gap" row) is SUPERSEDED.** The §2Y §5 row recorded the
+F4 writer-split as an accepted gap with the fallback wording "the note NEVER
+says 'reconciled'". That is now FALSE: branch (a) landed in commit e3f596a5d.
+
+**Branch taken: (a)** — make copy-verify-delete correct under the real race.
+
+**Fix (mirror-hash check):** `daemon/services/ephemeral_bash.py` `_relocate` now,
+after the copy, hashes the mirror (`dst`) and compares it to the source hash
+taken at copy start (`(mirror_size, mirror_hash) != (before_size, before_hash)`),
+in addition to the existing writer-active check
+(`(before_size, before_hash) != (after_size, after_hash)`). On either mismatch:
+`dst.unlink()` (partial mirror removed), the source is left intact, and the
+function returns `"writer-active"` ⇒ the note is emitted as
+`[ephemeral-declined] … writer-active; relocate manually` — never
+`[ephemeral-reconciled]`.
+
+**Pin:** `tests/unit/tools/test_ephemeral_bash_reconciler.py` —
+`TestF4RealAppender::test_real_background_appender_is_declined` — a REAL
+background appender (`subprocess.Popen` tight loop appending
+`"APPENDED-BY-REAL-WRITER\n"` for 2 s) during the relocate; asserts
+`"reconciled"` not in the note, `[ephemeral-declined]` + `writer-active` in
+the note, no partial mirror, source intact with the marker landed. RED
+against pre-F4 code (os.replace with no verify: the move splits, the mirror
+is partial, the source is deleted, the note overclaims `reconciled`).
+GREEN at this tip: 16/16 reconciler tests pass.
+
+**Explicit statement:** the §2Y §5 accepted-gap row is superseded — the race is
+closed, not deferred. The fallback wording ("the note NEVER says
+'reconciled'") was the (b) branch; (a) was taken instead, and the note DOES
+still say `[ephemeral-reconciled]` in the verified-clean case (mirror byte-
+identical to the source at copy start, source unchanged), which is accurate
+there.
+
+*Appended 2026-12-08 by the docs-only close-out (append-only — §2Y §5 is
+left in place, superseded by this section).*
