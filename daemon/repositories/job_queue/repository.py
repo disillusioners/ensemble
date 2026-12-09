@@ -422,6 +422,111 @@ def _witness_set_is_busy(
     return False
 
 
+def _count_recent_work_items(
+    job_rows: list[Any],
+    task_rows: list[Any],
+    window_minutes: int,
+    *,
+    window_minutes_given: bool = False,
+) -> int | None:
+    """Count the DISTINCT RECENT work items across the two witness sides.
+
+    THE HOUSE RECENCY FILTER, APPLIED IN PYTHON: a witness counts only
+    when its own creation timestamp is within the window
+    (``ENSEMBLE_IDLE_GATE_ACTIVITY_WINDOW_MINUTES``, default 30; ``0``
+    disables the bound and restores the pre-2026-11-24 unbounded
+    semantics). An UNPARSEABLE or ABSENT anchor FAILS CLOSED — the
+    count cannot be determined (``None``), because a string comparison
+    in SQL could not tell "old" from "unparseable".
+
+    THE DE-DUPLICATION: the two sides are unioned into a SET of
+    work-item ids (the job row's ``job_id`` and the task row's
+    ``work_id`` are the SAME value for the same work item), so a
+    running unit counts ONCE — never twice.
+
+    THE CAP FAILS CLOSED: an enumeration larger than
+    :data:`IDLE_WITNESS_LIMIT` cannot be proven small ⇒ ``None``.
+
+    Returns:
+        The count, or ``None`` when it cannot be determined.
+    """
+    if (
+        len(job_rows) > IDLE_WITNESS_LIMIT
+        or len(task_rows) > IDLE_WITNESS_LIMIT
+    ):
+        # Overflow: the population cannot be proven small ⇒ HOLD.
+        return None
+    if window_minutes == IDLE_ACTIVITY_WINDOW_LEGACY:
+        cutoff = None
+    else:
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            minutes=window_minutes
+        )
+    work_items: set[str] = set()
+    for rows, key in ((job_rows, "job_id"), (task_rows, "work_id")):
+        for row in rows:
+            try:
+                created_at = row._mapping["created_at"]
+                work_id = row._mapping[key]
+            except (AttributeError, KeyError, TypeError):
+                # A witness whose anchor cannot be read at all ⇒ the
+                # count is undeterminable ⇒ HOLD.
+                return None
+            if cutoff is not None:
+                stamp = _parse_witness_timestamp(created_at)
+                if stamp is None:
+                    # Unparseable / absent anchor ⇒ fail CLOSED.
+                    return None
+                if stamp < cutoff:
+                    continue
+            work_items.add(str(work_id))
+    return len(work_items)
+
+
+def count_recent_non_background_work_items(
+    engine: Engine,
+    *,
+    window_minutes: int | None = None,
+) -> int | None:
+    """Count the DISTINCT RECENT non-background WORK ITEMS (shared).
+
+    THE ONE implementation behind BOTH repositories'
+    ``count_non_background_witnesses()`` — so the queue gates and the
+    claim gate can never read a DIFFERENT population because they
+    happened to hold a different repository object.
+
+    See :meth:`JobRepository.count_non_background_witnesses` for the
+    full contract (the population, the recency rule, the de-duplication
+    and the fail-closed cap).
+
+    Returns:
+        The count, or ``None`` when it cannot be determined.
+    """
+    window = (
+        resolve_idle_activity_window_minutes()
+        if window_minutes is None
+        else int(window_minutes)
+    )
+    try:
+        with engine.begin() as conn:
+            job_rows = conn.execute(
+                idle_job_witness_statement_background(),
+                idle_job_witness_binds_background(),
+            ).fetchall()
+            task_rows = conn.execute(
+                idle_task_witness_statement_background(),
+                idle_task_witness_binds_background(),
+            ).fetchall()
+    except Exception as e:
+        logger.warning(
+            "count_recent_non_background_work_items failed: %s — the count "
+            "is UNDETERMINABLE (the caller must HOLD)",
+            e,
+        )
+        return None
+    return _count_recent_work_items(job_rows, task_rows, window)
+
+
 class JobRepository:
     """SQLModel-based Job Queue repository for CRUD operations.
     
@@ -1198,7 +1303,7 @@ class JobRepository:
             # treated as BUSY (return True) so defer/background queues
             # wait for the next 30s tick instead of admitting while work
             # is live. The two call-site wrappers
-            # (``JobProcessor._defer_idle_check`` / ``_background_idle_check``)
+            # (``JobProcessor._defer_idle_check`` / ``_background_admission_verdict``)
             # are also already fail-CLOSED, but the predicate call must
             # agree with them — returning False on error would silently
             # release the defer queue while the rest of the call chain
@@ -1329,7 +1434,7 @@ class JobRepository:
             # waits for the next 30s tick instead of admitting while
             # work is live. Symmetric with
             # ``has_active_non_deferred_work``. The higher-level
-            # ``JobProcessor._background_idle_check`` and
+            # ``JobProcessor._background_admission_verdict`` and
             # ``JobQueueService._select_next_eligible_job`` (background
             # branch) are also already fail-CLOSED; the predicate must
             # agree — a False return on error would silently release
@@ -1342,6 +1447,77 @@ class JobRepository:
             )
             return True
         return bool(row[0]) if row is not None else False
+
+    # ── THRESHOLD population read (bg-claim-gate-parity, commit 5) ──
+    #
+    # ``count_non_background_witnesses`` is the STANDALONE read of the
+    # threshold population the CLAIM gate compares against a managed
+    # bound. It exists on BOTH repositories (``JobRepository`` here and
+    # ``TaskRepository``) and both execute the SAME shared
+    # ``SELECT COUNT(*)<shared body>`` — so whichever one a queue gate
+    # happens to hold, the count is the same population and the same
+    # SQL text. The queue-admission gate (Gate A / Gate B) needs it
+    # because the job side admits through a multi-step Python flow
+    # (pause, slot / lock, FIFO, instance spawn) — the count cannot be
+    # folded into a single WHERE clause there.
+
+    def count_non_background_witnesses(
+        self, window_minutes: int | None = None
+    ) -> int | None:
+        """The count of DISTINCT RECENT non-background WORK ITEMS.
+
+        THE POPULATION (R4, commit 6). ONE population, THREE gates:
+
+        * the JOB-side witnesses — the background busy-set (the
+          background lane excluded so it cannot block itself, the
+          Fix-2B deadlock carve-out preserved) — anchored on
+          ``job_queue_items.created_at``;
+        * the TASK-side witnesses — the shared task-side idle-witness
+          definition — anchored on ``task.created_at``;
+        * DE-DUPLICATED BY WORK ITEM. A running unit appears as BOTH a
+          job row and a task row (the same ``work_id``), so a naive SUM
+          would double-count every running unit (10 running tasks +
+          their 10 active jobs = 20 ⇒ a bound of 8 would hold
+          EVERYTHING, while the bound was calibrated on 11 live
+          TASKS). The two sides are unioned into a SET of work-item
+          ids, so a running unit counts ONCE.
+
+        WHY THE RECENCY WINDOW (R4). Gate A's recency window IS the
+        2026-11-24 starvation cure (measured then: 52 of 67 witnesses
+        were two always-on ari sessions; the background queue had not
+        drained since 2026-11-14). An unbounded task-only count at the
+        default bound would silently REMOVE that cure and make Gate A
+        STRICTER than today — a regression. So the count is the
+        recency-windowed witness set Gate A uses today, at ALL THREE
+        gates.
+
+        THE RECENCY FILTER IS APPLIED IN PYTHON (the house's rule): an
+        unparseable / absent timestamp FAILS CLOSED (the count cannot
+        be determined ⇒ ``None`` ⇒ the caller HOLDS), where a string
+        comparison in SQL could not tell "old" from "unparseable".
+
+        THE CAP FAILS CLOSED. The enumeration is capped at
+        ``IDLE_WITNESS_LIMIT`` (the overflow marker is fetched) and an
+        overflow means the population CANNOT be proven small ⇒ the
+        count is ``None`` ⇒ the caller HOLDS. (The SQL union count used
+        by the CLAIM gate is EXACT — a capped count would under-report
+        and be fail-OPEN — so the two agree below the cap and diverge
+        only above it, in the fail-closed direction.)
+
+        ``window_minutes=None`` resolves the window from the
+        environment (``ENSEMBLE_IDLE_GATE_ACTIVITY_WINDOW_MINUTES``,
+        default 30) on EVERY evaluation; ``0`` disables the recency
+        bound (the legacy unbounded semantics, the kill-switch).
+
+        Returns:
+            The number of distinct recent non-background work items, or
+            ``None`` when the count cannot be determined (enumeration
+            overflow, an unreadable anchor, or a DB error). The caller
+            MUST map ``None`` to HOLD.
+        """
+        return count_recent_non_background_work_items(
+            self.engine, window_minutes=window_minutes
+        )
 
     # ── Recency-bounded idle probes (fix/idle-gate-recency, 2026-11-24) ──
     #
@@ -1362,7 +1538,7 @@ class JobRepository:
         """Return True iff RECENT non-background work exists (system-wide).
 
         The BACKGROUND-queue gate's probe (Gate A in
-        ``JobProcessor._background_idle_check``). Semantically identical to
+        ``JobProcessor._background_admission_verdict``). Semantically identical to
         :meth:`has_active_non_background_work` (the shared busy-set, the
         Fix-2B deadlock carve-out, the background lane excluded so it
         cannot block itself) EXCEPT that a witness only counts when the

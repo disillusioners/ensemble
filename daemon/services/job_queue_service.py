@@ -34,6 +34,7 @@ from daemon.repositories.instance.models import InstanceStatus
 from daemon.repositories.task.models import TaskStatus
 from daemon.services.job_lock_manager import JobLockManager
 from daemon.services.job_state_machine import job_state_machine, InvalidTransitionError
+from daemon.services import background_admission
 from daemon.services.mission_live_guard import (
     MISSION_LIVE_ORPHAN_TIMEOUT_SECONDS,
     evaluate_mission_live,
@@ -51,6 +52,40 @@ from daemon.services.work_status import (
 from daemon.registry import get_registry
 
 logger = logging.getLogger(__name__)
+
+#: The log tag for this module's BACKGROUND admission gate (Gate B).
+_GATE_LOG_TAG = "_select_next_eligible_job"
+
+
+#: THE BACKGROUND-ADMISSION RESIDUALS THIS LANE ROUTES BY NAME.
+#:
+#: Each entry is a seam that can admit a BACKGROUND job with the
+#: admission threshold BYPASSED. They are NAMED, not closed: a
+#: provably-safe closure is not trivial (each would need a per-candidate
+#: gate over ALL queues, mirroring ``_select_next_eligible_job`` without
+#: a project scope).
+#:
+#: * ``get-next-job-no-scope-ungated`` — ``_get_next_job()`` with
+#:   NEITHER ``queue_id`` NOR ``project_id`` returns
+#:   ``list_all_pending()[0]`` with no threshold and no receipt.
+#:   Production callers always pass ``project_id``, so it is reachable
+#:   from tests today — but it is a real bypass if ever wired.
+#: * ``defer-gate-bypass-ungated-paths`` — ``_get_next_job(queue_id=…)``
+#:   and ``trigger_next_job_sync`` do NOT consult the DEFER gate, so a
+#:   DEFER job can be admitted on those paths with non-deferred work
+#:   active. (It also means a hold emitted on the bypass path carries
+#:   ``gate="queue_b"``, so it is indistinguishable from a normal Gate B
+#:   hold in the logs.)
+#:
+#: THE NAME IS THE ROUTE: a reader who lands on one of these seams can
+#: look the name up and find this lane's own record of why it is open.
+#: ``tests/job_queue/test_background_queue_admission_threshold.py``
+#: pins that every name here still has a live site (so a name is
+#: retired deliberately, never by accident).
+ROUTED_BACKGROUND_ADMISSION_RESIDUALS: tuple[str, ...] = (
+    "get-next-job-no-scope-ungated",
+    "defer-gate-bypass-ungated-paths",
+)
 
 
 # Maximum length of the ``task_message`` snapshot stored on
@@ -4095,6 +4130,55 @@ class JobQueueService:
                 if isinstance(e, asyncio.CancelledError):
                     raise
     
+    def _background_gate_holds_for(self, job: JobItem | None) -> bool:
+        """F-BYPASS-4 — the BACKGROUND threshold on the UNGATED paths.
+
+        ``_get_next_job(queue_id=…)`` and ``trigger_next_job_sync`` pick
+        ``pending[0]`` WITHOUT consulting the admission gates — so a
+        BACKGROUND-queue job could be admitted with the threshold
+        bypassed. A threshold that can be bypassed is not a threshold,
+        so this helper applies the SAME threshold to a candidate that
+        sits on a BACKGROUND queue.
+
+        NOT a defer-lane guard: the DEFER gate's bypass on these paths
+        is a separate defect and is REPORTED, not fixed here. NAMED
+        RESIDUAL ``defer-gate-bypass-ungated-paths``: ``_get_next_job(
+        queue_id=…)`` and ``trigger_next_job_sync`` do NOT consult the
+        defer idle gate, so a DEFER job can be admitted on those paths
+        with non-deferred work active. It needs a named owner — the
+        defer-lane verdict is another lane's.
+
+        NOTE the log attribution: a hold emitted from HERE carries
+        ``gate="queue_b"`` (the shared receipt schema has no "bypass"
+        gate token), so a BYPASS-path hold is INDISTINGUISHABLE from a
+        normal Gate B hold in the logs. That is a disclosure, not a
+        defect in the receipt contract.
+
+        Returns:
+            True when the candidate must NOT be admitted.
+        """
+        if job is None:
+            return False
+        queue = (
+            self._queue_repo.get(job.queue_id) if job.queue_id else None
+        )
+        if queue is None or queue.queue_type != "background":
+            return False
+        verdict = self._background_admission_verdict_sync()
+        if not verdict.hold:
+            return False
+        background_admission.emit_admission_receipt(
+            logger,
+            count=verdict.count,
+            bound=verdict.bound,
+            decision="hold",
+            gate="queue_b",
+            job_id=getattr(job, "job_id", None),
+            project_id=getattr(job, "project_id", None),
+            level=logging.WARNING,
+        )
+        return True
+
     async def _get_next_job(
         self,
         project_id: str | None = None,
@@ -4115,6 +4199,11 @@ class JobQueueService:
             pending = await asyncio.to_thread(
                 self._repository.list_pending_by_queue, queue_id
             )
+            # F-BYPASS-4: the queue_id branch returned ``pending[0]``
+            # with NO gate — a BACKGROUND-queue job could be admitted
+            # with the threshold bypassed.
+            if self._background_gate_holds_for(pending[0] if pending else None):
+                return None
             return pending[0] if pending else None
         elif project_id:
             pending = await asyncio.to_thread(
@@ -4122,6 +4211,17 @@ class JobQueueService:
             )
             return await self._select_next_eligible_job(pending, project_id)
         else:
+            # NAMED RESIDUAL (commit 7, 2026-12-08) — the THIRD ungated
+            # path. With NEITHER queue_id NOR project_id this branch
+            # returns ``list_all_pending()[0]`` with NO threshold and NO
+            # receipt. Production callers always pass ``project_id``
+            # (job_feedback_observer, job_queue_service itself), so it is
+            # reachable only from tests today — but it is a real bypass
+            # if ever wired. Routed by name to the front door
+            # (``get-next-job-no-scope-ungated``); NOT closed here because
+            # a provably-safe closure is not trivial (the unscoped read
+            # would need a per-candidate gate over ALL queues, mirroring
+            # ``_select_next_eligible_job`` without a project scope).
             pending = await asyncio.to_thread(self._repository.list_all_pending)
             return pending[0] if pending else None
 
@@ -4134,10 +4234,18 @@ class JobQueueService:
         """Select the next eligible job from pending list, respecting defer + background semantics.
 
         Defer jobs are only returned when no non-defer work (active or pending) exists.
-        Background jobs are only returned when no non-background work
-        exists across ANY project (system-wide scope — see
-        :meth:`TaskRepository.has_active_non_background_work` for the rationale).
-        (defer-leak fix, 2026-07-23: defer work now counts as non-background work.)
+        Background jobs are only returned when the fleet-wide count of
+        RECENT non-background WORK ITEMS is at or below the managed admission
+        bound B (system-wide scope; the defer-leak fix of 2026-07-23
+        still holds — defer work IS non-background work and counts).
+
+        THRESHOLD (bg-claim-gate-parity, commit 5): the BACKGROUND
+        branch is a COUNT comparison against the SAME managed bound
+        and the SAME shared witness population the CLAIM gate uses
+        (see ``_background_threshold_holds``). It was previously a
+        boolean "is the fleet idle?" test over a DIFFERENT (job-side +
+        task-side, unbounded) population than Gate A's — a two-gate
+        drift this commit removes.
 
         This ensures defer queues and background queues don't start processing
         while their respective gate lanes are still active.
@@ -4323,66 +4431,67 @@ class JobQueueService:
                     non_defer_active = defer_task_result
             return non_defer_active
 
-        # BACKGROUND gate: system-wide check, "is non-deferred,
-        # non-background work active ANYWHERE?". Only computed when
-        # at least one pending job is a background job — same
-        # short-circuit rationale as the defer gate above.
+        # BACKGROUND gate: the THRESHOLD admission decision (bg-claim-
+        # gate-parity, commit 5). Only computed when at least one
+        # pending job is a background job — same short-circuit rationale
+        # as the defer gate above.
+        #
+        # THE GATE IS A COUNT COMPARISON AGAINST THE MANAGED BOUND
+        # ``B``, NOT A BOOLEAN "IS THE FLEET IDLE?" TEST. The count is
+        # the fleet-wide number of RECENT non-background **WORK ITEMS**
+        # — the recency-windowed JOB+TASK union, de-duplicated by work
+        # item (R4) — the SAME population the CLAIM gate compares
+        # against and the SAME managed key
+        # (``limits.background_admission_bound``) — so this gate and the
+        # CLAIM gate cannot disagree about what is counted or where the
+        # boundary is.
+        #
+        # THE PRE-EXISTING TWO-GATE DRIFT IS GONE. Before this change
+        # Gate A (the BACKGROUND threshold gate) consulted the
+        # RECENCY-bounded probe while this gate consulted the UNBOUNDED
+        # job-side + task-side predicates — a disagreement baked into
+        # the code. Both gates now call the same shared count helper
+        # and compare against the same bound.
+        #
+        # ``B = 0`` IS THE REGISTRY DEFAULT, AND IT IS **NOT** "EXACTLY
+        # THE PRE-THRESHOLD GATE" (bg-claim-gate-parity, commit 9,
+        # 2026-12-09 — the B3 correction). The earlier wording here
+        # ("``B = 0`` ... is EXACTLY the pre-threshold gate over the same
+        # population") was misleading: ``count <= 0`` is ``NOT EXISTS``
+        # over the R4 union witness set, and that union is NOT the set
+        # the pre-threshold predicates read. The DIRECTION differs per
+        # gate, and the aggregate direction is not claimed:
+        #
+        #   * GATE A (this gate's sibling, the recency-bounded
+        #     enumeration): at B=0 it behaves as it did BEFORE the
+        #     threshold — the population and the window are unchanged.
+        #   * GATE B (this gate): LOOSER at B=0. Its pre-threshold
+        #     predicate was the UNBOUNDED job-side + task-side boolean;
+        #     the R4 count is recency-windowed, so OLDER witnesses age
+        #     out and no longer hold the gate.
+        #   * THE CLAIM GATE: BOTH ways — LOOSER on the recency axis
+        #     (older task witnesses age out ⇒ fewer witnesses ⇒ a LOWER
+        #     count) AND **STRICTER** on the job-only axis: a
+        #     queued/active non-background JobItem with NO task (a
+        #     JOB-ONLY witness) is in the R4 union and therefore HOLDS
+        #     the background candidate at B=0, where the pre-threshold
+        #     task-side boolean did NOT. This STRICTER direction was
+        #     UNDISCLOSED until this correction; it is now pinned by a
+        #     test (``tests/job_queue/test_background_admission_threshold
+        #     .py::TestJobOnlyWitnessBlocksAtBoundZero``).
+        #
+        # The deploy stays INERT because 0 is the registry DEFAULT and
+        # the operator opts in by setting a bound.
         non_background_active = False
         has_background_candidate = any(
             queue_type_map.get(job.queue_id) == "background" for job in pending
         )
         if has_background_candidate:
-            # Sister check to the defer branch above. The job predicate is
-            # system-wide (hence ``None``); the task predicate additionally
-            # covers active tasks with no backing JobItem.
-            #
-            # W3 (fail-CLOSED): wrap both predicate calls in try/except
-            # so a transient DB failure is treated as "active"
-            # (non_background_active=True). Mirrors the defer branch
-            # above and the JobProcessor._background_idle_check
-            # posture.
-            repo = getattr(self, "_repository", None)
-            job_result: bool | None = None
-            if (
-                repo is not None
-                and hasattr(repo, "has_active_non_background_work")
-            ):
-                try:
-                    result = await asyncio.to_thread(
-                        repo.has_active_non_background_work, None
-                    )
-                except Exception as e:
-                    logger.warning(
-                        f"_select_next_eligible_job: background job predicate "
-                        f"raised {e!r} — failing CLOSED "
-                        f"(non_background_active=True)"
-                    )
-                    non_background_active = True
-                else:
-                    if isinstance(result, bool):
-                        job_result = result
-                        non_background_active = result
-
-            if not non_background_active:
-                if task_repo is None:
-                    # Same conservative posture as the defer gate when
-                    # neither predicate can be evaluated.
-                    if job_result is None:
-                        non_background_active = True
-                else:
-                    try:
-                        non_background_active = bool(
-                            await asyncio.to_thread(
-                                task_repo.has_active_non_background_work, None
-                            )
-                        )
-                    except Exception as e:
-                        logger.warning(
-                            f"_select_next_eligible_job: background task predicate "
-                            f"raised {e!r} — failing CLOSED "
-                            f"(non_background_active=True)"
-                        )
-                        non_background_active = True
+            # The THRESHOLD evaluation (the probe). NO receipt here —
+            # the receipt is emitted by the BRANCH below, AFTER the
+            # gate has actually decided (M1).
+            background_verdict = await self._background_admission_verdict()
+            non_background_active = background_verdict.hold
 
         # Iterate through pending jobs and select first eligible.
         # Three-way admission decision:
@@ -4400,6 +4509,10 @@ class JobQueueService:
         #   * BACKGROUND: eligible iff ``non_background_active`` is
         #     False. Background is held back by EITHER non-deferred
         #     work OR other background work anywhere in the system.
+        # ONE receipt per selection (F-HYG-6) — the flag is set by the
+        # background branch below.
+        background_receipt_emitted = False
+
         for job in pending:
             queue_type = queue_type_map.get(job.queue_id, "fifo")
             if queue_type == "defer":
@@ -4423,17 +4536,250 @@ class JobQueueService:
                 # pending list with the same map — and its dead
                 # else-arm was removed; Phase-4 review Issue #3).
                 if await _resolve_defer_gate(candidate_requester):
+                    # A defer HOLD cannot be attributed from the row alone
+                    # (it would need a probe — which this lane deliberately
+                    # does not add), so no receipt is emitted here.
                     continue
+                # DEFER ADMIT — the only defer verdict derivable from the
+                # row/branch: this deferred job was ADMITTED, i.e. the
+                # defer gate found no non-deferred work. Emitted through
+                # the ONE shared emitter (``bound=None`` — the defer gate
+                # is not threshold-based, so there is no count/bound).
+                background_admission.emit_admission_receipt(
+                    logger,
+                    count=None,
+                    bound=None,
+                    decision="admit",
+                    gate="defer",
+                    job_id=getattr(job, "job_id", None),
+                    project_id=getattr(job, "project_id", None),
+                    level=logging.INFO,
+                )
                 return job
             if queue_type == "background":
-                if not non_background_active:
-                    return job
-                # Otherwise skip this background job and continue checking
-                continue
+                # THE BRANCH — the receipt is emitted AFTER the
+                # decision, and the ``decision`` field is the OUTCOME
+                # the gate actually took (never re-derived from the
+                # count here). The HOLD branch is logged at WARNING
+                # (a background hold is a real, currently invisible
+                # starvation signal); the ADMIT branch at INFO. The
+                # receipt carries the IDENTITY of the candidate that
+                # was decided (M1).
+                #
+                # ONE RECEIPT PER CALL (F-HYG-6): the gate evaluates
+                # the threshold ONCE per selection, so it reports ONCE
+                # — not once per candidate. The identity is the FIRST
+                # background candidate (the queue's head).
+                if not background_receipt_emitted:
+                    background_receipt_emitted = True
+                    background_admission.emit_admission_receipt(
+                        logger,
+                        count=background_verdict.count,
+                        bound=background_verdict.bound,
+                        decision=(
+                            "hold" if non_background_active else "admit"
+                        ),
+                        gate="queue_b",
+                        job_id=getattr(job, "job_id", None),
+                        project_id=getattr(job, "project_id", None),
+                        level=(
+                            logging.WARNING
+                            if non_background_active
+                            else logging.INFO
+                        ),
+                    )
+                if non_background_active:
+                    # Skip this background job and continue checking
+                    continue
+                return job
             # FIFO / PARALLEL / unknown: always safe to return
             return job
         return None
-    
+
+    async def _background_admission_verdict(
+        self,
+    ) -> background_admission.BackgroundVerdict:
+        """Gate B's BACKGROUND threshold evaluation (the probe).
+
+        The evaluation itself is SYNC (it is a repository read); the
+        async wrapper only moves it off the event loop. The SYNC twin
+        (:meth:`_background_admission_verdict_sync`) is what the
+        UNGATED admission paths use — so there is exactly ONE
+        implementation of the threshold.
+        """
+        return await asyncio.to_thread(self._background_admission_verdict_sync)
+
+    def _background_admission_verdict_sync(
+        self,
+    ) -> background_admission.BackgroundVerdict:
+        """The BACKGROUND threshold evaluation, synchronously.
+
+        ONE implementation, shared by the async gate and the sync
+        admission paths (F-BYPASS-4) — a second implementation would be
+        a second population.
+
+        Reads the fleet-wide count of live non-background WORK ITEMS (the
+        recency-windowed JOB+TASK union), resolves the managed bound,
+        and returns the verdict. NO receipt is emitted here — the
+        receipt belongs to the BRANCH (after the decision, M1).
+
+        FAIL-CLOSED: any error (a DB failure, a repository without the
+        count method) yields a HOLD verdict with ``unavailable=True``
+        and ``count=None``.
+
+        THE COUNT, THE BOUND, THE POPULATION — all three are the SAME
+        ones the CLAIM gate and Gate A use:
+
+        * the count is the fleet-wide number of RECENT non-background
+          **WORK ITEMS** — the RECENCY-WINDOWED JOB+TASK witness UNION,
+          de-duplicated by work item (R4). This gate reads it through a
+          PYTHON enumeration set-union
+          (``JobRepository.count_recent_non_background_work_items``) —
+          it renders NO SQL count. The CLAIM gate folds the SQL union
+          count instead; the two AGREE below the enumeration cap and
+          diverge above it in the fail-closed direction (⇒ HOLD). This
+          is SEMANTIC agreement, NOT one shared construction;
+        * the bound is the managed key
+          ``limits.background_admission_bound`` resolved through
+          ``daemon.services.background_admission`` (the write-
+          invalidated cache — a DB override flips this gate WITHOUT a
+          daemon restart, or, if the invalidation callback could not be
+          registered, uncached resolution on every read — F-CACHE-3);
+        * the boundary is ``count <= bound``.
+
+        THE COUNTING REPOSITORY. The TASK-side repository is preferred
+        and the job-side repository is the fallback; both delegate to the
+        SAME shared counting function
+        (``count_recent_non_background_work_items``) on the SAME engine,
+        so the count is identical either way — and Gate A
+        (``JobProcessor._background_admission_verdict``) prefers the SAME
+        repository. ``count`` is a count of TASK WITNESSES, NOT of
+        occupied claim slots (a pending task with no JobItem is a witness
+        yet occupies no slot); ``pool`` is a CLAIM-SLOT count. The two
+        are never conflated.
+
+        **FAIL-CLOSED.** A DB error, an unreadable count, or a
+        repository that does not expose
+        ``count_non_background_witnesses`` (a unit-test double, a
+        partially-initialised harness) HOLDS the background queue. The
+        count is NEVER reported as 0 on an error path.
+
+        **PROBE-THEN-ACT (kept).** This gate stays a Python probe
+        followed by the admit, because the job side admits through a
+        multi-step flow (pause → slot/lock → FIFO → instance spawn)
+        that cannot be folded into one atomic statement the way the
+        CLAIM gate folds the count into the claim's WHERE clause. The
+        TOCTOU gap is NAMED: a foreground task can start between the
+        count and the admit, so the count can be stale by then. It is
+        bounded by (a) the CLAIM gate's re-check of the SAME count when
+        the admitted build's task is claimed, and (b) the slot / lock /
+        pause gates, which are re-evaluated after the count.
+        """
+        bound = background_admission.resolve_background_bound()
+        for repo in self._background_witness_repositories():
+            try:
+                count = background_admission.read_witness_count(repo)
+            except Exception as e:
+                logger.warning(
+                    "_select_next_eligible_job: background witness count "
+                    "raised %r — failing CLOSED (the background candidate "
+                    "is held)",
+                    e,
+                )
+                return background_admission.BackgroundVerdict(
+                    count=None,
+                    bound=bound,
+                    hold=True,
+                    decision="hold",
+                    unavailable=True,
+                )
+            if count is None:
+                # The count could NOT be determined (the enumeration
+                # overflowed its cap, or an anchor was unreadable).
+                # Fail CLOSED — an unknown count is NOT zero.
+                logger.warning(
+                    "%s: the witness count is UNDETERMINABLE — failing "
+                    "CLOSED (holding the background candidate)",
+                    _GATE_LOG_TAG,
+                )
+                return background_admission.BackgroundVerdict(
+                    count=None,
+                    bound=bound,
+                    hold=True,
+                    decision="hold",
+                    unavailable=True,
+                )
+            return background_admission.evaluate_background_admission(
+                count=count, bound=bound
+            )
+        # No repository exposes the threshold count (unit-test doubles /
+        # partial init) — fail CLOSED. See the docstring.
+        logger.warning(
+            "_select_next_eligible_job: no repository exposes "
+            "count_non_background_witnesses() — failing CLOSED (the "
+            "background candidate is held)"
+        )
+        return background_admission.BackgroundVerdict(
+            count=None,
+            bound=bound,
+            hold=True,
+            decision="hold",
+            unavailable=True,
+        )
+
+    def _background_witness_repositories(self) -> list:
+        """The repositories that can read the threshold population.
+
+        The TASK-side repository FIRST, then the job-side repository as
+        the fallback.
+
+        THE POPULATION IS NOT "TASK-SIDE" (bg-claim-gate-parity, commit
+        9, 2026-12-09 — the B2 docstring correction). The earlier
+        wording here ("the population is task-side") was FALSE as
+        shipped: the live population is the RECENCY-WINDOWED JOB+TASK
+        UNION, de-duplicated by work item (R4). The TASK-side repository
+        is merely PREFERRED; the JOB-side fallback computes the SAME
+        union through the SAME shared function
+        (``count_recent_non_background_work_items``), so it is a WIRING
+        fallback, not a different population.
+
+        (The sibling claim in this docstring — "Both render the SAME
+        shared ``SELECT COUNT(*)<body>``" — was ALSO false and is
+        corrected here: the queue gates render NO SQL count at all. They
+        read a PYTHON enumeration set-union; the CLAIM gate folds the
+        SQL union count into its statement.)
+
+        THE POPULATION IS DEFINED ONCE CONCEPTUALLY AND RENDERED TWICE
+        BY DOCTRINE — never by choice:
+
+        * the CLAIM gate folds the count into ONE SQL statement (no
+          TOCTOU window: the decision is made inside the statement);
+        * the two QUEUE gates are PYTHON PROBE-THEN-ACT (the job side
+          admits through a multi-step flow that cannot be folded into
+          one statement), so their TOCTOU gap is real and bounded by
+          the claim gate's re-check.
+
+        The two renderings AGREE semantically, and the agreement is
+        pinned by ``TestThreeGateAgreement``
+        (``tests/job_queue/test_background_queue_admission_threshold.py``)
+        against an INDEPENDENT oracle — the oracle is hand-computed
+        from the fixture, not re-rendered from the implementation's own
+        body.
+
+        The resolution is delegated to
+        ``background_admission.witness_repositories`` — the ONE place
+        both queue gates resolve their source, so Gate A and Gate B
+        cannot end up reading DIFFERENT populations.
+        """
+        instance_manager = getattr(self, "_instance_manager", None)
+        task_repo = (
+            getattr(instance_manager, "_task_repo", None)
+            if instance_manager is not None
+            else None
+        )
+        repo = getattr(self, "_repository", None)
+        return background_admission.witness_repositories(task_repo, repo)
+
     async def _get_queue_position(
         self,
         job_id: str | None,
@@ -5385,23 +5731,27 @@ class JobQueueService:
                             e,
                         )
                 else:
-                    # C3 fix: previously the sync twin silently skipped
-                    # the lock release when the event loop was unset /
-                    # closed, leaking the lock with no diagnostic. Log
-                    # a WARNING so operators can trace which job's lock
-                    # was leaked and why the release was skipped. The
-                    # periodic JobLockSweepService also reclaims this
-                    # class of orphan on the next tick.
-                    logger.warning(
-                        "_finalize_terminal_sync skipped lock release "
-                        "for job %s (project=%s, queue=%s, instance=%s) "
-                        "— event loop unavailable (R7 hardening) — "
-                        "periodic JobLockSweepService will reclaim",
-                        canonical_job_id,
-                        canonical_project_id,
-                        canonical_queue_id,
-                        canonical_instance_id,
-                    )
+                    # C3 fix: when the event loop is unset/closed, release
+                    # the lock directly via the repository (synchronous DB
+                    # write) instead of leaking it until the sweep. This keeps
+                    # the sync twin (and sync tests / sync callers such as
+                    # instance_lifecycle) functional. The periodic
+                    # JobLockSweepService remains the fallback for crashes.
+                    try:
+                        from daemon.repositories.job_queue.lock_repository import (
+                            LockRepository,
+                        )
+
+                        LockRepository(self._repository.engine).release_by_job(
+                            canonical_project_id,
+                            canonical_queue_id,
+                            canonical_job_id,
+                        )
+                    except Exception as _rel_err:
+                        logger.warning(
+                            "_finalize_terminal_sync direct lock release "
+                            "failed for job %s: %s", canonical_job_id, _rel_err,
+                        )
             else:
                 # Path 3: virtual job OR JobItem missing
                 # project_id/queue_id. Fall back to instance-wide
@@ -5529,7 +5879,14 @@ class JobQueueService:
         next_job = pending[0] if pending else None
         if next_job is None:
             return None
-        
+
+        # F-BYPASS-4: this path picked ``pending[0]`` with NO gate —
+        # a BACKGROUND-queue job could be admitted with the threshold
+        # bypassed (and this path starts the job WITHOUT the per-queue
+        # lock — the hazard is reported, not fixed here).
+        if self._background_gate_holds_for(next_job):
+            return None
+
         # PAUSE CHECK: Skip if project is paused (sync call - no wrapper needed)
         if self._project_repo is not None:
             project = self._project_repo.get(project_id)
@@ -5553,17 +5910,70 @@ class JobQueueService:
         
         # If job has queue_id, we can't properly acquire async lock in sync context
         if job.queue_id and job.project_id:
-            logger.warning(
+            # THE LEVEL, NOT THE CONDITION (bg-claim-gate-parity, commit 10,
+            # 2026-12-09 — item 4). This branch is the NORMAL path for a
+            # queue-scoped job, so the warning fired on EVERY ordinary
+            # ``trigger_next_job_sync`` call — pure noise on the ops
+            # dashboard, and a WARNING that means nothing is a WARNING
+            # nobody reads. The caveat is real and stays, at DEBUG: the
+            # sync path cannot acquire the async lock, so the job starts
+            # without one (see the routed seam below).
+            logger.debug(
                 f"trigger_next_job_sync called with queue_id for job {job.job_id}. "
                 "Lock acquisition will not work properly. Use async trigger_next_job() instead."
             )
-            # B1 note: this path does NOT acquire a lock (no INSERT into
+            # ROUTED SEAM ``start-job-atomic-lock-free`` — the comment
+            # that used to live here was a FALSE SAFETY CLAIM (fixed in
+            # bg-claim-gate-parity, commit 9, 2026-12-09 — the B4 close).
+            # It said: "this path does NOT acquire a lock (no INSERT into
             # ``job_locks``), so the trigger ``trg_job_locks_active_guard``
-            # is not fired. ``start_job_atomic`` alone is safe here.
+            # is not fired. ``start_job_atomic`` alone is safe here."
+            #
+            # THAT IS FALSE ON POSTGRESQL. ``start_job_atomic`` transitions
+            # the row to ``admission_state='active'`` WITHOUT inserting a
+            # ``job_locks`` row, and the PG-side CONSTRAINT TRIGGER
+            # ``trg_job_queue_items_active_lock_guard`` (installed by
+            # ``daemon/manager.py::_ensure_postgres_columns`` — the
+            # function at manager.py:10380, the trigger at manager.py:10384)
+            # is ``AFTER INSERT OR UPDATE OF admission_state ...
+            # DEFERRABLE INITIALLY DEFERRED``: it does NOT fire at the
+            # UPDATE, it fires AT COMMIT, and it RAISES
+            # ``integrity_constraint_violation`` ('admission_state=active
+            # requires a job_locks row') for a non-``message`` job whose
+            # instance has no lock row.
+            #
+            # THE CHARACTERISATION: a PG ABORT AT COMMIT — WORSE than a
+            # gate bypass. A bypass would admit work it should not; this
+            # path ROLLS THE WHOLE TRANSACTION BACK, so the job never
+            # starts and the failure surfaces at COMMIT (not at the
+            # UPDATE), far from the call that caused it. SQLite has NO
+            # such trigger, so the path works there — the defect is
+            # PG-only and therefore invisible to every SQLite test.
+            #
+            # FIXED HERE (bg-claim-gate-parity, commit 11): the queued-job
+            # lock discipline now uses ``start_job_atomic_with_lock`` so the
+            # lock INSERT and the admission_state UPDATE land in ONE
+            # transaction — the PG trigger sees both at COMMIT. Concurrency
+            # is read from the queue row synchronously (sync path has no
+            # await); default 1 when the queue row is missing.
             try:
-                return self._repository.start_job_atomic(next_job.job_id, instance_id)
+                _queue = self._queue_repo.get(job.queue_id) if getattr(self, "_queue_repo", None) is not None else None
+                _concurrency = (_queue.concurrency_limit if _queue is not None else 1) or 1
+            except Exception:
+                _concurrency = 1
+            try:
+                started_job, lock_acquired = self._repository.start_job_atomic_with_lock(
+                    next_job.job_id,
+                    instance_id,
+                    job.project_id,
+                    job.queue_id,
+                    _concurrency,
+                )
             except ValueError:
                 return None
+            if not lock_acquired:
+                return None
+            return started_job
 
         # If job has project_id but no queue_id, use the synthesized
         # ``project:{project_id}`` queue with concurrency_limit=1.
@@ -5595,12 +6005,20 @@ class JobQueueService:
                 # INSERT) rolled back automatically.
                 return None
 
-        # No project_id - start immediately without locking. No lock
-        # INSERT means no trigger to worry about; legacy flow is fine.
-        try:
-            return self._repository.start_job_atomic(next_job.job_id, instance_id)
-        except ValueError:
-            return None
+        # No project_id - post-normalization this branch is unreachable
+        # (enqueue normalizes project_id via normalize_project_id). Shape B
+        # (no queue/project) cannot use start_job_atomic_with_lock because
+        # the helper requires project_id + queue_id; such a job has no lock
+        # to acquire. For a non-message job this would abort at COMMIT on
+        # PG, so we decline to start it here and let the dispatch loop /
+        # async path handle it (message jobs are trigger-exempt and are
+        # started via the async start_job path).
+        logger.debug(
+            "trigger_next_job_sync: job %s has no project_id; "
+            "declining sync start (shape B, unreachable post-normalization).",
+            next_job.job_id,
+        )
+        return None
     
     async def release_lock_by_instance(self, instance_id: str) -> list[str]:
         """Release any locks held by an instance.

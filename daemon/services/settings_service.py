@@ -223,7 +223,7 @@ class ManagedKeySpec:
 #: ``limits.manager_pool_size`` (devops incident fix item #7), the
 #: SEVEN metrics-collection knobs (metrics-collection P0, 2026-10-29)
 #: and the THREE decision-module switches (decision-module P1,
-#: 2026-11-09) — the registry now carries NINETEEN entries (rogue-containment rider (d) retired limits.metrics_listener_port; the wedge-notice emission kill-switch (wake-path S4) is the 19th and is DB/ENV-ONLY — config_path is None, no backing Config field). Adding keys
+#: 2026-11-09) — the registry now carries TWENTY-SEVEN entries (rogue-containment rider (d) retired limits.metrics_listener_port; the wedge-notice emission kill-switch (wake-path S4) is the 19th and is DB/ENV-ONLY — config_path is None, no backing Config field; the background-admission bound (bg-claim-gate-parity, 2026-12-08) is the 27th and is DB/ENV-ONLY too). Adding keys
 #: later is a registry entry + nothing else (the ladder, CRUD, API and
 #: FE render generically off the registry); ``len(MANAGED_KEYS)`` is
 #: the authoritative census.
@@ -882,6 +882,72 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "the key means notices are emitted. Takes effect on the next "
             "watchdog tick WITHOUT a restart (the watchdog reads it per "
             "tick — the registry key alone is void)."
+        ),
+    ),
+    # ── Background admission THRESHOLD (bg-claim-gate-parity, 2026-12-08) ──
+    # The BACKGROUND lane's admission bound ``B``. The atomic claim path
+    # admits a background candidate when the FLEET-WIDE count of live
+    # non-background tasks (the shared task-side idle-witness set) is AT
+    # OR BELOW ``B``. ``B = 0`` restores the pre-threshold gate exactly
+    # (``count <= 0`` is ``NOT EXISTS`` over the same witness set).
+    #
+    # ``config_path=None`` ⇒ DB/ENV-ONLY (no backing Config field): the
+    # key skips the yaml tier AND the boot-apply, so it is LIVE —
+    # ``requires_restart`` is DECLARATIVE ONLY; the effective live-apply
+    # is the write-invalidated cache in
+    # ``daemon/services/background_admission.py`` (the settings WRITE
+    # path drops the cached value, so the next claim observes the new
+    # bound WITHOUT a daemon restart).
+    "limits.background_admission_bound": ManagedKeySpec(
+        key="limits.background_admission_bound",
+        config_path=None,  # DB/ENV-ONLY — no backing Config field (consumed per-claim via get_overrides())
+        env_var="LIMITS_BACKGROUND_ADMISSION_BOUND",
+        value_type="int",
+        # DEFAULT 0 IS DELIBERATE: ``count <= 0`` is exactly the
+        # pre-threshold gate (``NOT EXISTS`` over the same shared
+        # witness set), so the deploy is INERT until an operator sets a
+        # bound — and the pinned global-scope test plus commit 1's
+        # parity assertions stay green UNCHANGED. The RECOMMENDED
+        # OPERATOR VALUE is 8 — CALIBRATED IN TASK UNITS (the
+        # measurement, queueing onset at a total live count of 11
+        # non-background TASKS, is a TASK count; 8 leaves 2 of the 10
+        # default-pool slots free) — but defaulting to 8 would flip ~90
+        # existing blocking assertions, so 8 is an operator decision,
+        # not the default.
+        default=0,
+        ge=0,
+        le=1000,
+        requires_restart=False,
+        sensitive=False,
+        description=(
+            "Background-lane admission THRESHOLD (B): a background task "
+            "is admitted when the FLEET-WIDE count of live non-background "
+            "TASKS is at or below B. THE POPULATION, precisely: a task "
+            "whose lane flag is is_background=false (defer work counts), "
+            "that joins an instances row, whose linked JobItem is not "
+            "terminal (done/dead, not soft-deleted), and whose status is "
+            "running/paused — OR pending with a linked JobItem that is "
+            "not still queued. A task with NO linked JobItem counts. It "
+            "is NOT all live work: job-only witnesses (a queued/active "
+            "non-background JOB row with no task; a settled-done mirror) "
+            "are deliberately NOT counted, because the queue-admission "
+            "gate and the claim gate must count the SAME population "
+            "(the claim gate re-checks the same count when an admitted "
+            "build's task is claimed). The count is fleet-wide — NOT "
+            "project-scoped. DEFAULT 0 = the pre-threshold gate exactly "
+            "(admit only when the fleet is fully idle); RECOMMENDED "
+            "OPERATOR VALUE 8, CALIBRATED IN TASK UNITS (measurement: "
+            "queueing onset at a total live count of 11 non-background "
+            "TASKS — 8 leaves 2 of the 10 default-pool slots free). Read "
+            "per claim through a write-invalidated cache — takes effect "
+            "WITHOUT a daemon restart. Precedence: DB override > env var "
+            "LIMITS_BACKGROUND_ADMISSION_BOUND > default (DB/ENV-ONLY — "
+            "there is no yaml tier). A bound that is unsafe for the "
+            "fleet's claim-slot pool (pool size = worker_pool_size + "
+            "chat_worker_pool_size — 7 by default, 12 on the live host) "
+            "is still HONOURED, but every admission receipt "
+            "(event=background_admission_decided) shows the pool the "
+            "bound was measured against."
         ),
     ),
 }

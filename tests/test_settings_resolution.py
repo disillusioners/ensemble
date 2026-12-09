@@ -707,11 +707,18 @@ class TestManagedKeysConsistency:
         # below subsumes the count, but the count is retained as a
         # quick sanity check. Pin is now a full key-set pin (review
         # MINOR-4), not just a count.
-        assert len(MANAGED_KEYS) == 26
+        # RE-BASELINED 26 → 27 (background-admission threshold,
+        # bg-claim-gate-parity, 2026-12-08): ONE new DB/ENV-ONLY
+        # ManagedKeySpec — limits.background_admission_bound (the
+        # BACKGROUND lane's admission threshold; config_path=None, so
+        # there is NO backing Config field and the yaml tier is absent).
+        # Plain registry-tracker update.
+        assert len(MANAGED_KEYS) == 27
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
             "decision_seam_snapshot_l3_selection_stage",
+            "limits.background_admission_bound",
             "limits.chart_render_concurrency",
             "limits.chat_worker_pool_size",
             "limits.checkpoint_pool_max_size",

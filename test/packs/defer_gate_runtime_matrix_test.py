@@ -607,7 +607,25 @@ async def scenario_s1_defer_blocked() -> None:
         # ── LAYER B: service-level _defer_idle_check
         layer_b_gate = await layer_b._defer_idle_check(project_id)
         # Background sister for completeness.
-        layer_b_background_gate = await layer_b._background_idle_check()
+        # RETARGETED (2026-12-09, tester): the legacy
+        # ``_background_idle_check() -> int`` was RETIRED by the
+        # bg-claim-gate-parity lane (defined nowhere at the tip). The
+        # replacement ``_background_admission_verdict()`` returns a
+        # BackgroundVerdict (count / bound / hold / decision /
+        # unavailable). The legacy contract was "1 = background work
+        # should WAIT, 0 = it may run" -- i.e. the fleet has RECENT
+        # non-background work -- so the mapping is on the COUNT (NOT on
+        # ``hold``, which is bound-relative and would change meaning if
+        # an operator sets a bound), and ``unavailable`` (the count could
+        # not be read) is treated as BUSY, matching the gate's own
+        # fail-closed posture.
+        layer_b_background_verdict = await layer_b._background_admission_verdict()
+        layer_b_background_gate = (
+            1
+            if (layer_b_background_verdict.unavailable
+                or (layer_b_background_verdict.count or 0) > 0)
+            else 0
+        )
 
         # ── LAYER C: _select_next_eligible_job with the defer candidate
         defer_candidate = _build_defer_candidate(
@@ -663,7 +681,7 @@ async def scenario_s1_defer_blocked() -> None:
         if layer_b_background_gate == 1:
             ev.append(
                 "OK LAYER B (background sister): "
-                "_background_idle_check() == 1 (BUSY)"
+                "_background_admission_verdict() count > 0 (BUSY)"
             )
         else:
             passed = False
@@ -776,7 +794,17 @@ async def scenario_s2_defer_admitted() -> None:
 
         # LAYER B
         layer_b_gate = await layer_b._defer_idle_check(project_id)
-        layer_b_background_gate = await layer_b._background_idle_check()
+        # RETARGETED (2026-12-09, tester) — see the S1 note above:
+        # legacy ``_background_idle_check() -> int`` retired; the
+        # replacement verdict is mapped on its COUNT, with
+        # ``unavailable`` treated as BUSY (fail-closed).
+        layer_b_background_verdict = await layer_b._background_admission_verdict()
+        layer_b_background_gate = (
+            1
+            if (layer_b_background_verdict.unavailable
+                or (layer_b_background_verdict.count or 0) > 0)
+            else 0
+        )
 
         # LAYER C
         defer_candidate = _build_defer_candidate(
@@ -832,7 +860,7 @@ async def scenario_s2_defer_admitted() -> None:
         if layer_b_background_gate == 0:
             ev.append(
                 "OK LAYER B (background sister): "
-                "_background_idle_check() == 0 (IDLE)"
+                "_background_admission_verdict() count == 0 (IDLE)"
             )
         else:
             passed = False

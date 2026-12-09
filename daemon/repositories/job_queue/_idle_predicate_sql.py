@@ -4,7 +4,7 @@ Single source for the busy-set SQL consumed by
 ``JobRepository.has_active_non_deferred_work`` and
 ``JobRepository.has_active_non_background_work``. Those two predicates
 together serve five gate/maintenance sites — Gate A
-(``JobProcessor._defer_idle_check`` / ``_background_idle_check``), Gate B
+(``JobProcessor._defer_idle_check`` / ``_background_admission_verdict``), Gate B
 (the defer + background branches of
 ``JobQueueService._select_next_eligible_job``), and the
 ``MaintenanceService._is_idle`` probe — so centralizing the bodies makes
@@ -30,6 +30,50 @@ recency-bounded TASK witness bodies below. The claim path used to carry
 an INLINE COPY of that predicate which was STRICTER than the probes, so
 the code comment asserting the two "cannot disagree" was false as
 written. They are now ONE definition, rendered from this module.
+
+THE THRESHOLD POPULATION (bg-claim-gate-parity, R4, 2026-12-08 — CORRECTED).
+
+The BACKGROUND admission population is the **RECENCY-WINDOWED JOB+TASK
+witness UNION, DE-DUPLICATED BY WORK ITEM** (:func:`background_witness_union_count_sql`):
+
+  * the JOB-side witnesses — the background busy-set, minus the
+    background lane itself (so the lane cannot block itself), the
+    Fix-2B carve-out preserved — anchored on ``job_queue_items.created_at``;
+  * the TASK-side witnesses — the SHARED task-side definition
+    (:func:`task_idle_witness_body`) — anchored on ``task.created_at``;
+  * a running unit is BOTH a job row and a task row (the same
+    ``work_id``), so the sides are UNIONed (never ``UNION ALL``): one
+    work item counts ONCE.
+
+THIS DOCSTRING PREVIOUSLY ASSERTED THE SUPERSEDED TASK-ONLY POPULATION
+and the review confirmed it was FALSE as shipped: it claimed the count
+"carries neither a recency window" and that
+:func:`task_idle_witness_count_body` was the ONLY definition "consumed by
+ALL THREE BACKGROUND admission gates", with "the union is NOT
+implemented". Under R4 the union IS implemented, the recency window IS
+present. :func:`task_idle_witness_count_body`,
+:func:`background_witness_count_statement` and
+:func:`background_witness_count_binds` are GONE — DELETED in
+bg-claim-gate-parity commit 10 (2026-12-09), once the test oracle no
+longer needed them; they had ZERO production call sites. The live
+definition is :func:`background_witness_union_count_sql`.
+
+THE POPULATION IS IMPLEMENTED TWICE — semantic agreement, NOT shared
+construction:
+
+  * the CLAIM gate folds the SQL UNION count
+    (:func:`background_witness_union_count_sql`) into its statement's
+    WHERE clause;
+  * the two QUEUE gates read a PYTHON enumeration set-UNION
+    (``JobRepository.count_recent_non_background_work_items``) that
+    renders NO SQL count.
+
+The two agree BELOW the enumeration cap (``IDLE_WITNESS_LIMIT``) and
+diverge ABOVE it in the FAIL-CLOSED direction (the Python side returns
+``None`` ⇒ HOLD) — so the gates cannot disagree about what is counted,
+but they do NOT share one construction. A future change must keep both
+in step (the agreement test proves the agreement; it does not prove a
+shared definition).
 
 **I3 clarifying line (defer-gate post-settle window fix, 2026-09-03):**
 a settled mirror of a non-terminal instance counts as live for the
@@ -93,6 +137,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Final, Mapping
 
 from sqlalchemy import bindparam, text
@@ -566,7 +611,7 @@ def _unwrap_exists_body(gate_body: str) -> str:
     (``JobRepository.has_active_non_deferred_work`` /
     ``has_active_non_background_work``),
     ``JobProcessor._defer_idle_check`` /
-    ``_background_idle_check`` /
+    ``_background_admission_verdict`` /
     ``_select_next_eligible_job`` defer + background branches, the
     maintenance ``_is_idle`` probe, and the defer-blocked transparency
     surface (``daemon.services.defer_block_resolver``). In practice
@@ -723,7 +768,7 @@ def defer_busy_witness_binds(
 # ── Idle-gate ACTIVITY RECENCY (fix/idle-gate-recency, 2026-11-24) ─────────
 #
 # The two idle gates (the BACKGROUND-queue gate in
-# ``JobProcessor._background_idle_check`` and the MAINTENANCE-registry gate
+# ``JobProcessor._background_admission_verdict`` and the MAINTENANCE-registry gate
 # in ``MaintenanceService._is_idle``) used to answer "is the nest busy?"
 # with *"does a non-terminal row exist?"* — which is UNSATISFIABLE on a
 # nest whose normal shape is a set of always-on sessions (every settled
@@ -992,6 +1037,233 @@ def task_idle_witness_exists(
             scope_sql=scope_sql,
         )
         + ")"
+    )
+
+
+#: The JOB-side half of the THRESHOLD union (R4, commit 6).
+#:
+#: Derived from the SAME shared busy-set clause the recency-bounded
+#: JOB enumeration uses (:data:`_BACKGROUND_BUSY_DISJUNCTION`) and the
+#: SAME Fix-2B carve-out, so the union's job side cannot drift from the
+#: enumeration Gate A uses.
+#:
+#: TWO DELIBERATE DIFFERENCES from the enumeration body
+#: (:data:`IDLE_JOB_WITNESS_BODY_BACKGROUND`):
+#:
+#: 1. the select list is the ID ONLY (``wid``) — a UNION needs one
+#:    column per side, and the de-duplication key IS the work-item id;
+#: 2. there is NO ``LIMIT`` — a capped COUNT under-reports the
+#:    population and would be fail-OPEN.
+JOB_WITNESS_UNION_BODY: Final[str] = (
+    "SELECT j.job_id AS wid"
+    " FROM job_queue_items j"
+    " LEFT JOIN job_queues q ON j.queue_id = q.queue_id"
+    " LEFT JOIN instances i ON j.instance_id = i.instance_id"
+    " LEFT JOIN task t ON t.work_id = j.job_id"
+    " WHERE j.deleted_at IS NULL"
+    " AND (q.queue_type IS NULL"
+    "      OR q.queue_type NOT IN :excluded_queue_types)"
+    " AND " + _BACKGROUND_BUSY_DISJUNCTION
+    + " AND (j.admission_state != 'queued'"
+    "      OR t.status IS NULL"
+    "      OR t.status != 'pending')"
+).replace("\n", " ")
+
+#: The TASK-side half of the THRESHOLD union (R4, commit 6).
+#:
+#: Derived from the SHARED task-side idle-witness definition
+#: (:func:`task_idle_witness_body`) — the SAME body the claim path's
+#: BACKGROUND gate folds in and the standalone probes use — so the
+#: union's task side cannot drift from the gate it mirrors.
+#:
+#: As on the job side: the ID ONLY, and NO ``LIMIT`` (a capped count
+#: is fail-OPEN).
+#: The bind names the UNION's task-side body uses.
+#:
+#: The union is rendered INTO the claim statement, whose OWN binds
+#: already carry ``:status_running`` / ``:status_pending`` (the TASK
+#: vocabulary) and ``:status_paused`` (an INSTANCE status — the very
+#: same string today, but a DIFFERENT meaning). Sharing the names
+#: would be a latent drift axis, so the union's binds are RENAMED with
+#: a ``w_`` prefix. The rename is applied to the RENDERED body text,
+#: so the predicate's SEMANTICS stay shared (one definition) while
+#: the parameter namespace stays disjoint.
+UNION_BIND_RENAMES: Final[tuple[tuple[str, str], ...]] = (
+    (":status_running", ":w_status_running"),
+    (":status_paused", ":w_status_paused"),
+    (":status_pending", ":w_status_pending"),
+    (":qi_queued", ":w_qi_queued"),
+    (":qi_done", ":w_qi_done"),
+    (":qi_dead", ":w_qi_dead"),
+    (":is_background_false", ":w_is_background_false"),
+)
+
+TASK_WITNESS_UNION_BODY: Final[str] = (
+    "SELECT t.work_id AS wid"
+    + task_idle_witness_body(
+        task_alias="t",
+        instance_alias="i",
+        flag_column="is_background",
+        flag_bind=":is_background_false",
+    )
+).replace("\n", " ")
+
+for _old_name, _new_name in UNION_BIND_RENAMES:
+    TASK_WITNESS_UNION_BODY = TASK_WITNESS_UNION_BODY.replace(
+        _old_name, _new_name
+    )
+
+
+def background_witness_union_count_sql(*, windowed: bool) -> str:
+    """The THRESHOLD COUNT over the RECENCY-WINDOWED JOB+TASK witness set.
+
+    THE POPULATION (R4, commit 6). ONE population, THREE gates:
+
+    * the JOB-side witnesses — the background busy-set (the background
+      lane excluded so it cannot block itself, the Fix-2B deadlock
+      carve-out preserved) — anchored on ``job_queue_items.created_at``;
+    * the TASK-side witnesses — the shared task-side idle-witness
+      definition — anchored on ``task.created_at``;
+    * DE-DUPLICATED BY WORK ITEM. A running unit appears as BOTH a job
+      row and a task row (the same ``work_id``), so a naive SUM would
+      double-count every running unit (10 running tasks + their 10
+      active jobs = 20 ⇒ a bound of 8 would hold EVERYTHING, while the
+      bound was calibrated on 11 live TASKS). The ``UNION`` (NOT
+      ``UNION ALL``) collapses the two sides onto one work-item id.
+
+    WHY THE RECENCY WINDOW (R4). Gate A's recency window IS the
+    2026-11-24 starvation cure (measured then: 52 of 67 witnesses were
+    two always-on ari sessions; the background queue had not drained
+    since 2026-11-14). An unbounded task-only count at the default
+    bound would silently REMOVE that cure and make Gate A STRICTER
+    than today — a regression. So the count is the recency-windowed
+    witness set Gate A uses today, at ALL THREE gates.
+
+    THE WINDOW VARIANT IS CHOSEN IN PYTHON (the house's two-body
+    split). ``windowed=False`` renders the body with NO recency
+    conjunct at all — NEVER a NULL-typed ``:p IS NULL`` bind (the PG
+    ``AmbiguousParameter`` trap).
+
+    NO CAP. The enumeration surfaces cap at ``IDLE_WITNESS_LIMIT`` and
+    treat the overflow as BUSY (fail closed). A capped COUNT would
+    UNDER-report the population ⇒ fail-OPEN, so the count is exact and
+    the cap's fail-closed overflow rule stays with the Python
+    enumeration surfaces (the queue gates), which hold on overflow.
+
+    THE RESIDUAL (disclosed, TWO independent legs — B4).
+
+    (a) TASK-SIDE LEXICAL UNDER-COUNT (FAIL-OPEN). The task-side
+    recency filter compares ``task.created_at`` (a DATETIME column) to
+    the cutoff in SQL. A row whose ``created_at`` is stored in a
+    SPACE-SEPARATED form (rather than the house's ISO-8601 ``T`` form)
+    compares LEXICALLY and can be UNDER-COUNTED — a recent row reads
+    as older than the cutoff and is dropped from the witness set. The
+    result is that BACKGROUND work is ADMITTED while the fleet is BUSY:
+    FAIL-OPEN, the exact starvation this lane exists to end. The
+    job-side filter (``job_queue_items.created_at``, a TEXT column
+    carrying the house's ``+00:00`` string) is byte-comparable and is
+    NOT affected; only the task side under-counts. PG execution is
+    unavailable in this environment, so the under-count is recorded as
+    the leader's PG-leg measurement, not re-proven here.
+
+    (b) PG DROPS THE OFFSET. On PostgreSQL the recency cutoff's
+    timezone offset is dropped in the comparison, so the effective
+    window on PG can differ from the SQLite window. Disclosed, not
+    fixed.
+
+    FAIL DIRECTION: fail-OPEN (background admitted while busy). The
+    shipped default bound is 0, at which ``count <= 0`` is
+    ``NOT EXISTS`` over the witness set: an under-count at bound 0
+    cannot by itself cause an admission, because the comparison is
+    already at the strictest point. Arming
+    ``background_admission_bound > 0`` WITHOUT the cross-dialect
+    normalisation arms the fail-open direction — the operator must
+    understand that the threshold population may be under-counted on
+    PG before raising the bound.
+
+    CROSS-DIALECT NORMALISATION IS DELIBERATELY NOT ATTEMPTED IN THIS
+    COMMIT: the last attempt (``:name`` vs ``%s``) broke the build.
+    It is routed as a NAMED SEAM: ``background-witness-cross-dialect-normalisation``. Until that seam lands, the disclosure above is
+    the contract and the shipped default (bound 0) keeps the under-count
+    from causing an admission.
+
+    The timestamp formats are verified: ``task.created_at`` is a
+    naive-UTC datetime (the house's DC-A fix — TZ-independent digits)
+    and ``job_queue_items.created_at`` is a TEXT column carrying the
+    house's ISO-8601 ``+00:00`` string, byte-comparable with the
+    cutoffs below.
+    """
+    job_window = " AND j.created_at >= :job_window_start" if windowed else ""
+    task_window = " AND t.created_at >= :task_window_start" if windowed else ""
+    return (
+        "SELECT COUNT(*) FROM ("
+        + JOB_WITNESS_UNION_BODY
+        + job_window
+        + " UNION "
+        + TASK_WITNESS_UNION_BODY
+        + task_window
+        + ") _bw"
+    )
+
+
+def background_witness_union_count_binds(*, windowed: bool) -> dict:
+    """Bind values for :func:`background_witness_union_count_sql`.
+
+    The two cutoffs are rendered in the format each column actually
+    stores:
+
+    * ``job_window_start`` — a TEXT cutoff in the house's ISO-8601
+      ``+00:00`` form (``job_queue_items.created_at`` is a TEXT
+      column) ⇒ a byte-comparable string comparison;
+    * ``task_window_start`` — a NAIVE-UTC ``datetime``
+      (``task.created_at`` is a DATETIME/TIMESTAMP column holding UTC
+      digits) ⇒ the dialect's own conversion, TZ-independent.
+
+    The windowed variant omits the cutoff binds entirely (no NULL-typed
+    bind — the house's two-body split).
+    """
+    # The status / admission vocabulary is taken from the canonical
+    # enums, imported DEFERRED (inside the helper) for the same
+    # reason :func:`task_idle_witness_binds` does it: this module is a
+    # LEAF and must not import the task/job model packages at module
+    # load time (the circular-import trap).
+    from daemon.repositories.job_queue.models import AdmissionState
+    from daemon.repositories.task.models import TaskStatus
+
+    binds: dict[str, object] = {
+        "terminal_statuses": list(JOB_TERMINAL_STATUSES),
+        "excluded_queue_types": list(BACKGROUND_EXCLUDED_QUEUE_TYPES),
+        "w_status_running": TaskStatus.RUNNING.value,
+        "w_status_paused": TaskStatus.PAUSED.value,
+        "w_status_pending": TaskStatus.PENDING.value,
+        "w_qi_queued": AdmissionState.QUEUED.value,
+        "w_qi_done": AdmissionState.DONE.value,
+        "w_qi_dead": AdmissionState.DEAD.value,
+        "w_is_background_false": False,
+    }
+    if windowed:
+        window = resolve_idle_activity_window_minutes()
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=window)
+        binds["job_window_start"] = cutoff.isoformat()
+        binds["task_window_start"] = cutoff.replace(tzinfo=None)
+    return binds
+
+
+def background_witness_union_count_statement(*, windowed: bool) -> TextClause:
+    """The union count statement with its EXPANDING binds declared.
+
+    The job-side body uses the two IN-list binds
+    (``terminal_statuses``, ``excluded_queue_types``). They are declared
+    HERE (the house's ``_declare_expanding_binds`` pattern) so the
+    parameter contract cannot drift from the body text — and they are
+    declared on the CONSUMING statement too (the claim path), which is
+    what SQLAlchemy's ``expanding=True`` requires. The house already
+    ships this pattern on the defer/background busy bodies, so it is
+    dialect-neutral by construction.
+    """
+    return text(background_witness_union_count_sql(windowed=windowed)).bindparams(
+        bindparam("terminal_statuses", expanding=True),
+        bindparam("excluded_queue_types", expanding=True),
     )
 
 

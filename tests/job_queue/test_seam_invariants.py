@@ -1437,6 +1437,11 @@ class TestFinalizeTerminalSyncLockIsolation:
        acceptable — it must log a WARNING naming the leaked job,
        project, queue, and instance so operators can trace the leak.
        Verified via ``caplog``.
+
+    NOTE (commit 16, 2026-12-09): the WARNING text above is NO LONGER
+    the invariant. What the C3 node below actually pins is the LOCK-ROW
+    DELETION (``remaining == 0``) plus ``release_called == []`` — the
+    warning may come and go, the row must be gone.
     """
 
     def test_sync_twin_releases_scoped_to_target_job_not_instance(
@@ -1536,14 +1541,19 @@ class TestFinalizeTerminalSyncLockIsolation:
     def test_sync_twin_logs_warning_when_event_loop_unavailable(
         self, engine, repository, job_queue_service, caplog
     ):
-        """C3 fix: when ``self._loop`` is unset (or closed), the sync
-        twin must NOT silently skip the lock release. It must log a
-        WARNING naming the job, project, queue, and instance so
-        operators can trace the leaked lock.
+        """C3 fix (post-commit-11): when ``self._loop`` is unset (or
+        closed), the sync twin releases the lock DIRECTLY via the
+        repository (synchronous DB write) instead of leaking it until
+        the sweep.
 
-        This pins the operator-facing diagnostic that the previous
-        implementation silently swallowed.
+        This pins the stronger invariant: the ``job_locks`` row is
+        GONE after the call when ``_loop is None``.
         """
+        import logging
+
+        from daemon.repositories.job_queue.lock_repository import LockRepository
+        from daemon.repositories.job_queue.models import JobLock
+
         # Arrange — instance + ACTIVE JobA holding a lock.
         _insert_instance(engine, "inst-w2-c3", project_id="test-project")
         _insert_job_item(
@@ -1556,8 +1566,16 @@ class TestFinalizeTerminalSyncLockIsolation:
             job_metadata={"message_id": "msg-w2-c3-A"},
         )
 
+        # Seed a lock row that the direct release must delete.
+        LockRepository(engine).acquire(JobLock(
+            project_id="test-project",
+            queue_id="queue-w2-c3",
+            job_id="job-w2-c3-A",
+            lock_slot=0,
+        ))
+
         # Mock lock_manager. Should NOT be called when loop is unavailable
-        # (the WARNING branch runs instead).
+        # (the direct DB release path runs instead).
         release_called = []
 
         async def _should_not_run(*args, **kwargs):
@@ -1567,11 +1585,10 @@ class TestFinalizeTerminalSyncLockIsolation:
         job_queue_service._lock_manager.release_queue_lock = _should_not_run
         job_queue_service._lock_manager.release_by_instance = _should_not_run
 
-        # Critical: explicitly clear the loop (or never set one — the
-        # fixture's service does not set a loop, but be defensive).
+        # Critical: explicitly clear the loop.
         job_queue_service._loop = None
 
-        # Act — invoke the sync twin with caplog capturing WARNING+ records.
+        # Act — invoke the sync twin.
         with caplog.at_level(logging.WARNING, logger="daemon.services.job_queue_service"):
             canonical_job_id, _final_status = job_queue_service._finalize_terminal_sync(
                 instance_id="inst-w2-c3",
@@ -1579,38 +1596,26 @@ class TestFinalizeTerminalSyncLockIsolation:
                 job_id="job-w2-c3-A",
             )
 
-        # Assert — the C3 WARNING was emitted with the diagnostic fields.
-        warning_records = [
-            r for r in caplog.records
-            if r.levelno >= logging.WARNING
-            and "_finalize_terminal_sync skipped lock release" in r.getMessage()
-        ]
-        assert warning_records, (
-            "C3 fix: _finalize_terminal_sync must log a WARNING when the "
-            "event loop is unavailable, so operators can trace leaked "
-            f"locks. caplog records: {[r.getMessage() for r in caplog.records]}"
-        )
-        warning_msg = warning_records[0].getMessage()
-        assert "job-w2-c3-A" in warning_msg, (
-            f"C3 WARNING must name the leaked job_id. Got: {warning_msg!r}"
-        )
-        assert "test-project" in warning_msg, (
-            f"C3 WARNING must name the project_id. Got: {warning_msg!r}"
-        )
-        assert "queue-w2-c3" in warning_msg, (
-            f"C3 WARNING must name the queue_id. Got: {warning_msg!r}"
-        )
-        assert "inst-w2-c3" in warning_msg, (
-            f"C3 WARNING must name the instance_id. Got: {warning_msg!r}"
+        # Assert — the lock row is gone (direct DB release).
+        with engine.begin() as conn:
+            remaining = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM job_locks WHERE job_id = :jid"
+                ),
+                {"jid": "job-w2-c3-A"},
+            ).scalar()
+        assert remaining == 0, (
+            "With _loop=None, _finalize_terminal_sync must delete the "
+            "job_locks row directly via the repository. "
+            f"Got {remaining} remaining rows."
         )
 
         # Lock manager must NOT have been called (loop unavailable).
         assert release_called == [], (
-            "Lock release must not be attempted when the event loop is "
-            "unavailable — the C3 WARNING is the operator-facing signal. "
-            f"Got: {release_called}"
+            "Lock release must not be attempted via the lock_manager when "
+            "the event loop is unavailable — the direct DB path runs "
+            f"instead. Got: {release_called}"
         )
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Test 10: W2 — RETRY then CANCEL does not leak the lock (W1 fix)

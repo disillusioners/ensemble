@@ -843,6 +843,95 @@ class TestTriggerNextJobSync:
         result = job_queue_service.trigger_next_job_sync("test-project")
         assert result is None
 
+    @pytest.mark.asyncio
+    async def test_trigger_next_job_sync_acquires_job_lock(
+        self, job_queue_service, sample_job_data_service
+    ):
+        """Non-vacuous PG-trigger invariant: trigger_next_job_sync must
+        insert a ``job_locks`` row (the locked helper), otherwise the PG
+        constraint trigger aborts the transaction at COMMIT.
+
+        On SQLite there is no trigger, so a test asserting only "no abort"
+        passes vacuously. This test asserts the invariant that makes the
+        PG COMMIT succeed: a ``job_locks`` row exists for the started job.
+        Reverting the call site to the lock-less ``start_job_atomic``
+        removes the INSERT -> RED.
+        """
+        from daemon.repositories.job_queue.lock_repository import LockRepository
+
+        job1 = await job_queue_service.enqueue(**sample_job_data_service)
+        await job_queue_service.start_job(job1.job_id)
+        job2 = await job_queue_service.enqueue(**sample_job_data_service)
+        assert job2.admission_state == AdmissionState.QUEUED.value
+        assert job2.queue_id and job2.project_id
+
+        job_queue_service.complete_job_sync(job1.job_id, DemandState.COMPLETED)
+
+        lock_repo = LockRepository(job_queue_service._repository.engine)
+        before = len(lock_repo.get_all_locks())
+
+        next_job = job_queue_service.trigger_next_job_sync("test-project")
+        assert next_job is not None
+        assert next_job.admission_state == AdmissionState.ACTIVE.value
+        assert next_job.job_id == job2.job_id
+
+        after_locks = lock_repo.get_all_locks()
+        assert len(after_locks) == before + 1, (
+            "trigger_next_job_sync must acquire a job_locks row via "
+            "start_job_atomic_with_lock (PG abort-at-COMMIT otherwise)"
+        )
+        assert any(
+            lk.job_id == next_job.job_id
+            and lk.instance_id == next_job.instance_id
+            for lk in after_locks
+        )
+
+    def test_trigger_next_job_sync_uses_locked_helper_ast_pin(self):
+        """AST pin: the queue-scoped path uses start_job_atomic_with_lock.
+
+        Real AST pin (not a text pin): parse the module, locate the
+        ``trigger_next_job_sync`` method, walk its AST for ``Call`` nodes
+        and assert the locked helper is called and the unlocked helper
+        is not.
+        """
+        import ast
+        import inspect
+
+        from daemon.services import job_queue_service as m
+
+        module_path = inspect.getsourcefile(m)
+        with open(module_path) as fh:
+            tree = ast.parse(fh.read())
+
+        target = None
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name == "JobQueueService":
+                for item in node.body:
+                    if (
+                        isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and item.name == "trigger_next_job_sync"
+                    ):
+                        target = item
+                        break
+        assert target is not None, "trigger_next_job_sync not found"
+
+        call_names = set()
+        for node in ast.walk(target):
+            if isinstance(node, ast.Call):
+                func = node.func
+                if isinstance(func, ast.Attribute):
+                    call_names.add(func.attr)
+                elif isinstance(func, ast.Name):
+                    call_names.add(func.id)
+
+        assert "start_job_atomic_with_lock" in call_names, (
+            "trigger_next_job_sync must call start_job_atomic_with_lock"
+        )
+        assert "start_job_atomic" not in call_names, (
+            "trigger_next_job_sync must not call the unlocked "
+            "start_job_atomic"
+        )
+
 
 class TestJobQueueServiceQueueAwareEnqueue:
     """Tests for queue-aware job enqueueing."""

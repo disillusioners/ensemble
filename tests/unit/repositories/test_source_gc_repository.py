@@ -948,6 +948,14 @@ class TestP11BootNoBehaviorChange:
         "group chat",
         "compact-note",
         "husk",
+        # bg-claim-gate-parity lane (2026-12-08): the BACKGROUND admission
+        # THRESHOLD settings bind in daemon/manager.py is this lane's own
+        # sanctioned drift. The hunk carries the lane name NATIVALLY
+        # ("# BACKGROUND admission THRESHOLD (bg-claim-gate-parity, ..."),
+        # so the tuple entry alone satisfies the marker check. Token is the
+        # hyphenated lane name, disjoint from every other marker over the
+        # span (verified: 2 occurrences, both in this lane's own hunks).
+        "bg-claim-gate-parity",
         # cycle-3 (2026-11-20): the SELF-SERVICE-PROMOTE lane's sanctioned
         # changes to daemon/manager.py — the executor unit-identity stamper
         # (D3-E3), the spawn-mode-derived reaper unit (M2), and the legacy

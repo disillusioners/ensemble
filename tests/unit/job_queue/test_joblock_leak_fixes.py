@@ -36,6 +36,11 @@ Acceptance bar (4 scenarios):
       no longer silently skips the release (it now logs a WARNING).
       The periodic sweep reclaims both classes on the next tick.
 
+NOTE (commit 16, 2026-12-09): the WARNING is NO LONGER the invariant
+of (d). The F2 R7 nodes below pin the LOCK-ROW DELETION
+(``remaining == 0``) plus ``release_called == []`` — the release
+happens, the row is gone; the warning text may change or vanish.
+
 F11 / shared-worktree hazard: each test builds its OWN local
 file-backed SQLite engine under ``tmp_path`` with ``QueuePool`` so
 the cross-thread behavior (the F1 inline writer uses
@@ -1009,23 +1014,27 @@ class TestF2R7FinalizeTerminalSyncHardening:
 
     Module docstring claimed R7 coverage but no test exercised
     either branch — this class closes that gap.
+
+    NOTE (commit 16, 2026-12-09): the WARNING text described in (a)
+    is NO LONGER the invariant of that branch. The node below pins the
+    LOCK-ROW DELETION (``remaining == 0``) plus ``release_called == []``
+    — the release happens and the row is gone; the warning text may
+    change or vanish.
     """
 
     def test_event_loop_unavailable_logs_r7_warning_no_raise(
         self, engine, job_repo, job_queue_service, caplog
     ):
-        """R7 branch (a): with ``self._loop`` unset, the sync twin's
-        lock-release path is unreachable (it requires a running loop
-        for ``asyncio.run_coroutine_threadsafe``). The hardening
-        logs a WARNING with the R7 marker naming the leaked job's
-        ``project_id``, ``queue_id``, and ``instance_id`` — operators
-        can trace which lock was orphaned. No exception propagates
-        (the lock release is a soft-fail; the sweep recovers).
+        """R7 branch (a): with ``self._loop`` unset, the sync twin
+        releases the lock DIRECTLY via the repository (synchronous DB
+        write) instead of leaking it until the sweep. No exception
+        propagates.
 
-        Pre-fix: this branch silently no-op'd the release with NO
-        diagnostic.
+        This pins the stronger invariant: the ``job_locks`` row is
+        GONE after the call when ``_loop is None``.
         """
         import logging
+        from sqlalchemy import text
 
         instance_id = _seed_instance(engine)
         job = _seed_message_job(
@@ -1033,13 +1042,9 @@ class TestF2R7FinalizeTerminalSyncHardening:
         )
         _acquire_lock(engine, instance_id=instance_id, job_id=job.job_id)
 
-        # Critical: ensure no loop is set so the "loop unavailable"
-        # branch (else-clause at job_queue_service.py:4322-4339)
-        # fires instead of the run_coroutine_threadsafe path.
+        # Critical: ensure no loop is set.
         job_queue_service._loop = None
 
-        # If the loop-unavailable branch is wired correctly, the
-        # sync twin MUST NOT attempt any lock release.
         release_called: list[tuple] = []
 
         async def _should_not_run(*args, **kwargs):
@@ -1049,7 +1054,7 @@ class TestF2R7FinalizeTerminalSyncHardening:
         job_queue_service._lock_manager.release_queue_lock = _should_not_run
         job_queue_service._lock_manager.release_by_instance = _should_not_run
 
-        # Act — invoke the sync twin with caplog capturing WARNING+ records.
+        # Act.
         with caplog.at_level(
             logging.WARNING, logger="daemon.services.job_queue_service"
         ):
@@ -1061,45 +1066,25 @@ class TestF2R7FinalizeTerminalSyncHardening:
                 )
             )
 
-        # The sync twin should return the canonical job_id (it
-        # found the job and ran the SQL UPDATE). The lock-release
-        # step is what we are pinning here.
         assert canonical_job_id == job.job_id
 
-        # (a) WARNING emitted with the R7 marker.
-        r7_records = [
-            r for r in caplog.records
-            if r.levelno >= logging.WARNING
-            and "(R7 hardening)" in r.getMessage()
-            and "_finalize_terminal_sync skipped lock release" in r.getMessage()
-        ]
-        assert r7_records, (
-            "R7 branch (a): when the event loop is unavailable, "
-            "_finalize_terminal_sync MUST log a WARNING naming the "
-            "(R7 hardening) marker. caplog records: "
-            f"{[r.getMessage() for r in caplog.records]}"
-        )
-        warning_msg = r7_records[0].getMessage()
-        # The WARNING must name the leaked job's identity so
-        # operators can trace which lock was orphaned.
-        assert job.job_id[:8] in warning_msg, (
-            f"R7 WARNING must name the leaked job_id. Got: {warning_msg!r}"
-        )
-        assert "p1" in warning_msg, (
-            f"R7 WARNING must name the project_id. Got: {warning_msg!r}"
-        )
-        assert "q1" in warning_msg, (
-            f"R7 WARNING must name the queue_id. Got: {warning_msg!r}"
-        )
-        assert instance_id in warning_msg, (
-            f"R7 WARNING must name the instance_id. Got: {warning_msg!r}"
+        # The lock row must be gone (direct DB release).
+        with engine.begin() as conn:
+            remaining = conn.execute(
+                text("SELECT COUNT(*) FROM job_locks WHERE job_id = :jid"),
+                {"jid": job.job_id},
+            ).scalar()
+        assert remaining == 0, (
+            "With _loop=None, _finalize_terminal_sync must delete the "
+            "job_locks row directly via the repository. "
+            f"Got {remaining} remaining rows."
         )
 
         # Lock manager MUST NOT have been called (loop unavailable).
         assert release_called == [], (
-            "Lock release must not be attempted when the event loop "
-            "is unavailable — the R7 WARNING is the operator-facing "
-            f"signal. Got: {release_called}"
+            "Lock release must not be attempted via the lock_manager when "
+            "the event loop is unavailable — the direct DB path runs "
+            f"instead. Got: {release_called}"
         )
 
     @pytest.mark.asyncio

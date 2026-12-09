@@ -125,6 +125,39 @@ def task_repo(fb_engine):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# AST helpers (the structural pins read the CALL SITE, not loose text)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _fold_str_constant(node) -> str:
+    """Fold an AST node that is a string (or a concatenation of them).
+
+    ``ast.literal_eval`` refuses a ``BinOp`` string concatenation, but
+    the source under test builds its SQL fragments exactly that way
+    (``" AND ..." " SELECT ..."``). This helper folds the constant
+    concatenation into the string it denotes, so a structural pin can
+    read the REAL value of a call-site argument instead of matching it
+    as loose text.
+    """
+    import ast as _ast
+
+    if isinstance(node, _ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, _ast.BinOp) and isinstance(node.op, _ast.Add):
+        return _fold_str_constant(node.left) + _fold_str_constant(node.right)
+    raise AssertionError(
+        f"the argument is not a constant string: {ast_dump(node)}"
+    )
+
+
+def ast_dump(node) -> str:
+    """A short, readable dump of an AST node (for assertion messages)."""
+    import ast as _ast
+
+    return _ast.dump(node)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Raw-SQL seed helpers (mirror the defer-test recipe)
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -1299,7 +1332,7 @@ class TestPostSettlePhase2Fix:
         )
 
     def test_folding_logic_getsource_substring_pin(self):
-        """Folding-proof ``inspect.getsource`` pin.
+        """Folding-proof pin — RESTORED TO FULL STRUCTURAL STRENGTH.
 
         Pins that the production source of
         ``daemon/repositories/task/repository.py`` (the ``claim_pending_task``
@@ -1324,65 +1357,98 @@ class TestPostSettlePhase2Fix:
         PURPOSE — catching an accidental rewrite of the claim's defer
         gate — is preserved; only its representation changed.
 
-        Cheap green (cheap-green reviewer item 2026-09-03):
-        ``inspect.getsource`` is the cheapest possible pin — a
-        substring match against the live source. A future refactor
-        that accidentally rewrites the EXISTS subquery shape would
-        fail this test even if the SQL still happens to evaluate
-        identically (the test catches the edit, not just the runtime
-        behavior).
+        RESTORED TO FULL STRENGTH 2026-12-08 (bg-claim-gate-parity,
+        commit 6). The pin was still a MODULE-WIDE SUBSTRING SCAN over
+        ``daemon/repositories/task/repository.py`` — brittle in two
+        ways: (1) an unrelated edit elsewhere in that 6000-line module
+        could break it, and (2) a substring occurring ANYWHERE in the
+        module satisfied it, so a defer gate that stopped rendering the
+        shared body could still pass if the literal appeared elsewhere.
+        It is now a STRUCTURAL (AST) pin:
+
+        * it parses ``claim_pending_task`` and finds the ACTUAL
+          ``task_idle_witness_body(...)`` CALL, then reads its keyword
+          arguments — the aliases, the lane flag and the bind are
+          therefore read from the CALL SITE, not matched as loose text;
+        * a DIFFERENT ALIAS therefore makes the pin RED (the argument
+          assertions fail) instead of silently passing;
+        * the scope conjunct is read from that call's own keyword
+          argument (folded from its constant concatenation), so the
+          candidate's project resolution is checked where it is written;
+        * the RENDERED body is then checked for the exact shape the
+          folding proof mirrors.
+
+        The assertions are strictly STRONGER than the substring scan
+        they replace (they pin the call site, not the module).
         """
+        import ast
+        import textwrap
+
         from daemon.repositories.task import repository as task_repo_mod
 
-        src = inspect.getsource(task_repo_mod)
-        # The exact folding-logic substring that the proof-test above
-        # mirrors with t2_sql. Each line is pinned individually — a
-        # rewrite that flips the join order, drops a bind name, or
-        # inverts the WHERE would fail at least one of these.
-        expected_substrings = (
-            # Outer fold: the defer candidate is held back when there
-            # is active non-deferred work in the same project.
-            "task.is_deferred = :is_deferred_true",
-            "AND EXISTS (",
-            # The gate renders its witness body from the shared
-            # definition (no second literal copy of the predicate).
-            "task_idle_witness_body(",
-            'task_alias="t2"',
-            'instance_alias="i2"',
-            'flag_column="is_deferred"',
-            'flag_bind=":is_deferred_false"',
-            # The subproject scoping: the candidate's instance_id
-            # resolves to its project_id, and t2 must share it.
+        source = textwrap.dedent(
+            inspect.getsource(task_repo_mod.TaskRepository.claim_pending_task)
+        )
+        tree = ast.parse(source)
+        calls = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "task_idle_witness_body"
+        ]
+        assert calls, (
+            "the production ``claim_pending_task`` defer queue idle gate "
+            "clause at "
+            "``daemon/repositories/task/repository.py`` no longer renders "
+            "the SHARED witness body "
+            "``_idle_predicate_sql.task_idle_witness_body`` — the "
+            "claim-guard was refactored into a hand-written literal "
+            "copy; the folding proof-test above (t2_sql mirrors this "
+            "exact shape) would silently drift."
+        )
+        kwargs = {
+            kw.arg: _fold_str_constant(kw.value) for kw in calls[0].keywords
+        }
+        # (1) The alias-scoped shape the folding proof mirrors — read
+        # from the CALL SITE, so a different alias is RED here.
+        assert kwargs.get("task_alias") == "t2", (
+            f"the defer gate must render the shared body with "
+            f"task_alias='t2' (the folding proof mirrors t2_sql); got "
+            f"{kwargs.get('task_alias')!r}"
+        )
+        assert kwargs.get("instance_alias") == "i2", (
+            f"the defer gate must render the shared body with "
+            f"instance_alias='i2'; got {kwargs.get('instance_alias')!r}"
+        )
+        assert kwargs.get("flag_column") == "is_deferred", (
+            "the defer gate must render the shared body with "
+            f"flag_column='is_deferred'; got {kwargs.get('flag_column')!r}"
+        )
+        assert kwargs.get("flag_bind") == ":is_deferred_false", (
+            "the defer gate must render the shared body with "
+            f"flag_bind=':is_deferred_false'; got {kwargs.get('flag_bind')!r}"
+        )
+        # (2) The subproject scoping: the candidate's instance_id
+        # resolves to its project_id, and t2 must share it. Read from
+        # the call's OWN scope argument.
+        scope = kwargs.get("scope_sql") or ""
+        expected_scope = (
             "i2.project_id = (",
             "SELECT i_cand.project_id",
             "FROM instances i_cand",
             "WHERE i_cand.instance_id = task.instance_id",
         )
-        missing = [s for s in expected_substrings if s not in src]
-        assert not missing, (
-            "the production ``claim_pending_task`` defer queue idle "
-            "gate clause at "
-            "``daemon/repositories/task/repository.py`` no longer "
-            "contains the expected folding-logic substring(s) — the "
-            "claim-guard refactored; the folding proof-test above "
-            "(t2_sql mirrors this exact shape) would silently drift. "
-            f"Missing: {missing}"
+        missing_scope = [s for s in expected_scope if s not in scope]
+        assert not missing_scope, (
+            "the defer gate's scope conjunct no longer resolves the "
+            "CANDIDATE's project through the candidate's instance — the "
+            "folding proof-test above (t2_sql mirrors this exact shape) "
+            f"would silently drift. Missing: {missing_scope}"
         )
-        # The rendered witness body must keep the alias-scoped shape the
-        # folding proof mirrors (join order, lane flag, status set).
-        rendered = _idle_predicate_sql.task_idle_witness_body(
-            task_alias="t2",
-            instance_alias="i2",
-            flag_column="is_deferred",
-            flag_bind=":is_deferred_false",
-            scope_sql=(
-                " AND i2.project_id = ("
-                " SELECT i_cand.project_id"
-                " FROM instances i_cand"
-                " WHERE i_cand.instance_id = task.instance_id"
-                " )"
-            ),
-        )
+        # (3) The rendered witness body must keep the alias-scoped shape
+        # the folding proof mirrors (join order, lane flag, status set).
+        rendered = _idle_predicate_sql.task_idle_witness_body(**kwargs)
         rendered_substrings = (
             "FROM task t2",
             "JOIN instances i2 ON t2.instance_id = i2.instance_id",

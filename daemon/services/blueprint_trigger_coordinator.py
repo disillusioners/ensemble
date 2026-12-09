@@ -26,6 +26,11 @@ The coordinator guarantees:
   released by the periodic sweep and is treated as absent by the next
   claim. A lease whose job is still alive is NEVER expired by the TTL
   — the TTL recovers a lost lease, it does not abandon a running one.
+  That keep is NOT silent: an aged lease whose job is still alive
+  emits a rate-limited WARNING naming the project, the job, the age
+  and the TTL (``KEPT_LEASE_WARNING_INTERVAL_MINUTES``, one line per
+  project per hour by default), so a wedged lease can never be an
+  invisible one.
 
 Supported modes
 ---------------
@@ -100,6 +105,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, TYPE_CHECKING
@@ -143,7 +150,9 @@ LEASE_META_KEY = "blueprint_build_lease"
 #: window; it would re-claim and enqueue ANOTHER job on every scan.
 #: Coalescing is restored by the terminality fix (the
 #: ``admission_state`` authority), and the TTL exists ONLY to recover a
-#: LOST lease (job gone / deleted / probe indeterminate).
+#: LOST lease (job gone / job soft-deleted / job terminal). An
+#: INDETERMINATE probe does NOT make a lease lost — "I could not look"
+#: is not "nothing in flight".
 DEFAULT_LEASE_TTL_MINUTES = 180
 
 
@@ -153,6 +162,107 @@ DEFAULT_LEASE_TTL_MINUTES = 180
 #: operator knobs, so a config change takes effect on the next claim or
 #: sweep without a daemon restart.
 LEASE_TTL_ENV_VAR = "BLUEPRINT_LEASE_TTL_MINUTES"
+
+
+#: The interval, in MINUTES, between two AGED-BUT-KEPT lease warnings for
+#: the SAME project.
+#:
+#: WHY THIS EXISTS (bg-claim-gate-parity, commit 8, 2026-12-09). An aged
+#: lease whose backing job is still ALIVE is KEPT (the TTL is a lost-lease
+#: backstop, not a licence to abandon a running build). Before this
+#: constant the keep path was SILENT: the lease stayed held forever and
+#: NOTHING reported it. A silent keep is not acceptable in a lane about
+#: visibility, so the keep path now emits a WARNING.
+#:
+#: THE RATE LIMITER IS WHAT MAKES THE HOT PATH SAFE. The keep path is
+#: inside :meth:`BlueprintTriggerCoordinator._lease_is_lost`, which EVERY
+#: caller passes through — including the HOT paths
+#: (:meth:`BlueprintTriggerCoordinator.try_claim` on every trigger and
+#: :meth:`BlueprintTriggerCoordinator.is_active` on every poll). Without a
+#: limiter those hot paths would emit one WARNING per call, forever. The
+#: limiter bounds the emission to at most ONE line per project per
+#: interval, so the hot path pays a dict lookup and the operator still
+#: gets a periodic "this lease is aged and being kept" signal.
+KEPT_LEASE_WARNING_INTERVAL_MINUTES = 60
+
+
+#: How many times the daemon-side release (B5's self-guard) probes the
+#: backing job's terminality before it refuses.
+#:
+#: WHY A RETRY (bg-claim-gate-parity, commit 9, 2026-12-09): the
+#: observer commits the JobItem's terminal transition and THEN calls the
+#: release, so a probe that lands inside that window reads the row as
+#: still ALIVE and would refuse a legitimate release. The retry is
+#: BOUNDED — a genuinely alive job costs a bounded delay and is then
+#: REFUSED (fail-closed); the guard never waits for a verdict it cannot
+#: get.
+RELEASE_GUARD_PROBE_ATTEMPTS = 3
+
+
+#: The delay between the guard's probes, in seconds.
+RELEASE_GUARD_PROBE_DELAY_SECONDS = 0.1
+RELEASE_GUARD_PROBE_TIMEOUT_SECONDS = 5.0
+
+
+
+#: The per-project rate limiter for the aged-but-kept lease WARNING.
+#:
+#: Module-level (the house's module-global pattern — the same shape as
+#: ``daemon/services/background_admission.py``'s cache): the limiter
+#: belongs to the PROCESS, not to a coordinator instance, so a daemon
+#: that rebuilds the coordinator (or a test that builds several) cannot
+#: lose the "already warned" state and re-emit on every call.
+#:
+#: Keyed by ``project_id``; the value is the monotonic timestamp of the
+#: last emission for that project.
+_KEPT_LEASE_WARNING_LOCK = threading.Lock()
+_KEPT_LEASE_WARNING_LAST: dict[str, float] = {}
+
+
+def _monotonic_now() -> float:
+    """Return the monotonic clock reading (seconds).
+
+    A separate seam so the rate limiter can be driven deterministically
+    in tests without touching the process-wide clock.
+    """
+    return time.monotonic()
+
+
+def reset_kept_lease_warning_state() -> None:
+    """Clear the aged-but-kept warning rate-limiter state (TEST-ONLY).
+
+    The limiter is module-global (see
+    :data:`_KEPT_LEASE_WARNING_LAST`), so a test that asserts the
+    "one warning per interval" behaviour must be able to start from a
+    clean slate. Production code never calls this.
+    """
+    with _KEPT_LEASE_WARNING_LOCK:
+        _KEPT_LEASE_WARNING_LAST.clear()
+
+
+def _kept_lease_warning_due(project_id: str, now: float) -> bool:
+    """Return True when the aged-but-kept warning may be emitted.
+
+    The limiter is PER PROJECT: one project's noisy lease must not
+    silence another project's warning. At most ONE emission per project
+    per :data:`KEPT_LEASE_WARNING_INTERVAL_MINUTES`.
+
+    The map is pruned when it grows past a small bound (the number of
+    projects is bounded in practice, but a daemon that churns through
+    many projects must not accumulate dead entries forever).
+    """
+    interval_seconds = KEPT_LEASE_WARNING_INTERVAL_MINUTES * 60.0
+    with _KEPT_LEASE_WARNING_LOCK:
+        last = _KEPT_LEASE_WARNING_LAST.get(project_id)
+        if last is not None and (now - last) < interval_seconds:
+            return False
+        if len(_KEPT_LEASE_WARNING_LAST) > 256:
+            for key, stamp in list(_KEPT_LEASE_WARNING_LAST.items()):
+                if (now - stamp) >= interval_seconds:
+                    del _KEPT_LEASE_WARNING_LAST[key]
+        _KEPT_LEASE_WARNING_LAST[project_id] = now
+        return True
+
 
 
 #: The canonical terminal set for a queue job, in the four-value
@@ -443,6 +553,152 @@ class BlueprintTriggerCoordinator:
             )
             return True
 
+    async def release_by_job(
+        self, project_id: str, job_id: str, *, actor: str = "unknown-caller",
+    ) -> bool:
+        """Release the lease when it NAMES ``job_id`` (token-agnostic).
+
+        THE DAEMON-SIDE RELEASE SEAM. The agent-side :meth:`release`
+        keeps its ``run_token`` check (a stale token must never free a
+        later lease). The DAEMON cannot rely on the token: each stranded
+        build job carries a ``run_token`` minted at ITS OWN scan time, and
+        a later scan mints a NEW token, so an admitted stranded job's
+        token will never match the live lease. A token-keyed release then
+        returns False on the mismatch and leaves the lease pinning the
+        terminalized job pinned forever. Keying the daemon release on the
+        lease's ``job_id`` releases exactly the lease that NAMES the
+        terminalized job — regardless of its token — while a lease naming
+        a DIFFERENT job is untouched.
+
+        With the liveness/"zombie" arm WITHDRAWN (2026-12-08), this
+        daemon-side, job-keyed release is the ONLY remaining cure for a
+        lease whose job is alive-but-stale-tokened: it fires the instant
+        that job terminalizes.
+
+        THE SELF-GUARD (bg-claim-gate-parity, commit 9, 2026-12-09 — the
+        B5 close). This method BYPASSES the TTL-age test AND the
+        terminality test by design — it is the "the job is done, free the
+        lease now" seam — and until this commit the ONLY thing standing
+        between it and a wrong release was CALL-SITE DISCIPLINE (the
+        observer's two call sites). A call-site discipline is not a
+        guard: any future caller (or a caller that fires before the
+        terminalization commits) releases a lease whose job is STILL
+        RUNNING — and a released lease lets the next scan enqueue a
+        DUPLICATE build of a live project.
+
+        So the release now REQUIRES the backing job to be TERMINAL
+        (:meth:`_job_is_terminal` is ``True``): a job that is ALIVE
+        (``False``) is REFUSED, and an INDETERMINATE probe (``None`` —
+        the queue raised, no usable API, an unrecognised state) is
+        REFUSED as well ("I could not look" never licenses an actuating
+        decision — the house guideline
+        ``guideline-fail-closed-census-gate``).
+
+        THE OBSERVER'S TERMINALIZATION CALL CAN RACE THIS PROBE. The
+        observer commits the JobItem's terminal transition and THEN calls
+        this method; a probe that observed the row before that commit
+        was visible would read it as still ALIVE and refuse a legitimate
+        release. The guard therefore PROBES A FEW TIMES (bounded retry,
+        :data:`RELEASE_GUARD_PROBE_ATTEMPTS` /
+        :data:`RELEASE_GUARD_PROBE_DELAY_SECONDS`) before it refuses. If
+        the job is still not terminal after the retries, the release is
+        REFUSED (fail-closed) and the refusal is logged at WARNING with
+        the ACTOR — the lease stays held, which is CORRECT for a job
+        that is genuinely still running (the lost-lease TTL path is the
+        backstop once the job is gone or terminal).
+
+        Args:
+            project_id: The project whose lease is released.
+            job_id: The job the lease must NAME.
+            actor: Who is asking for the release (the caller's identity,
+                logged on a refusal). The observer passes
+                ``"job-feedback-observer"``.
+
+        Returns False when the lease is absent, names another job, or the
+        backing job is not (yet) terminal.
+        """
+        lock = await self._get_lock(project_id)
+        async with lock:
+            existing = self._read_lease(project_id)
+            if existing is None:
+                return False
+            if not job_id or existing.get("job_id") != job_id:
+                return False
+            try:
+                verdict = await asyncio.wait_for(
+                    self._probe_job_terminality(job_id),
+                    timeout=RELEASE_GUARD_PROBE_TIMEOUT_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "C7: release_by_job probe TIMED OUT for job %s "
+                    "(held the per-project lock for %s s) — treating as "
+                    "INDETERMINATE, keeping lease",
+                    job_id,
+                    RELEASE_GUARD_PROBE_TIMEOUT_SECONDS,
+                )
+                verdict = None
+            if verdict is not True:
+                logger.warning(
+                    "C7: REFUSING the daemon-side lease release for project "
+                    "%s (job=%s, actor=%s): the backing job is %s — a lease "
+                    "whose job is not terminal must NOT be released (the "
+                    "release would let the next scan enqueue a DUPLICATE "
+                    "build). The lease stays held; the lost-lease TTL path "
+                    "is the backstop once the job is gone or terminal.",
+                    project_id,
+                    job_id,
+                    actor,
+                    "ALIVE" if verdict is False else "INDETERMINATE",
+                )
+                return False
+            self._delete_lease(project_id)
+            logger.info(
+                "C7: released lease for project %s by job_id=%s "
+                "(token-%s..., actor=%s)",
+                project_id,
+                job_id,
+                str(existing.get("run_token") or "")[:8],
+                actor,
+            )
+            return True
+
+    async def _probe_job_terminality(self, job_id: str) -> bool | None:
+        """Probe the job's terminality for the release guard (bounded retry).
+
+        Returns the tri-state of :meth:`_job_is_terminal` (``True`` =
+        terminal / gone / soft-deleted, ``False`` = alive, ``None`` =
+        indeterminate).
+
+        THE RETRY absorbs the observer's terminalization race: the
+        observer commits the JobItem's terminal transition and THEN
+        calls the release, so a probe that lands inside that window
+        reads the row as still ALIVE. The retry re-reads a few times
+        before the caller refuses.
+
+        The retry is BOUNDED (:data:`RELEASE_GUARD_PROBE_ATTEMPTS`
+        attempts, :data:`RELEASE_GUARD_PROBE_DELAY_SECONDS` apart): a
+        genuinely alive job costs a bounded delay and is then REFUSED —
+        the guard never waits for a verdict it cannot get.
+
+        Never raises: a raising probe is INDETERMINATE (``None``), and
+        the caller refuses on ``None``.
+        """
+        verdict: bool | None = None
+        for attempt in range(RELEASE_GUARD_PROBE_ATTEMPTS):
+            try:
+                verdict = await self._job_is_terminal(job_id)
+            except Exception as exc:  # noqa: BLE001 — indeterminate, never raises
+                logger.warning(
+                    "C7: queue probe failed for job %s: %s", job_id, exc,
+                )
+                verdict = None
+            if verdict is True:
+                return True
+            if attempt + 1 < RELEASE_GUARD_PROBE_ATTEMPTS:
+                await asyncio.sleep(RELEASE_GUARD_PROBE_DELAY_SECONDS)
+        return verdict
+
     # ── is_active ────────────────────────────────────────────────────
 
     async def is_active(self, project_id: str, mode: str | None = None) -> bool:
@@ -505,6 +761,33 @@ class BlueprintTriggerCoordinator:
         age_seconds = (datetime.now(timezone.utc) - claimed).total_seconds()
         return age_seconds > ttl_minutes * 60
 
+    @staticmethod
+    def _lease_age_minutes(lease: dict[str, Any]) -> float | None:
+        """Return the lease's AGE in minutes, or ``None`` when unknowable.
+
+        The age is measured from the lease's ``claimed_at`` field — the
+        same clock :meth:`_lease_is_expired` uses, so the number quoted
+        in the aged-but-kept warning and the expiry decision can never
+        disagree.
+
+        ``None`` means "the age could not be read" (no ``claimed_at``,
+        or an unparsable one). The caller then quotes ``age=unknown``
+        rather than a fabricated number — the house rule is that an
+        unprovable number is worse than no number.
+        """
+        claimed_at = lease.get("claimed_at")
+        if not claimed_at:
+            return None
+        try:
+            claimed = datetime.fromisoformat(str(claimed_at))
+        except (TypeError, ValueError):
+            return None
+        if claimed.tzinfo is None:
+            claimed = claimed.replace(tzinfo=timezone.utc)
+        return (
+            datetime.now(timezone.utc) - claimed
+        ).total_seconds() / 60.0
+
     async def _lease_is_lost(
         self, project_id: str, lease: dict[str, Any],
     ) -> bool:
@@ -514,12 +797,20 @@ class BlueprintTriggerCoordinator:
 
         1. the lease is past the absolute TTL (the pure age check,
            :meth:`_lease_is_expired`), AND
-        2. its backing job is NOT alive — the :meth:`_job_is_terminal`
-           tri-state says ``True`` (terminal / gone) or ``None``
-           (indeterminate).
+        2. its backing job is GONE — the :meth:`_job_is_terminal`
+           tri-state says ``True`` (terminal / soft-deleted / gone).
 
         A LIVE job (``admission_state`` in ``{queued, active}``) makes
         the verdict ``False``: the lease is NOT lost, however old it is.
+
+        An INDETERMINATE verdict (``None`` — the queue raised, the
+        service exposes no usable API, or the row carries an
+        unrecognised state) ALSO keeps the lease: "I could not look"
+        is NOT "nothing in flight". The house guideline
+        ``guideline-fail-closed-census-gate`` is directly on point —
+        *"Neither instrument is ever allowed to turn 'I could not look'
+        into 'nothing in flight'."* A failed probe must never license
+        an actuating decision.
 
         WHY (leader ruling, 2026-12-08): "THE LEASE MUST NOT BE EXPIRED
         WHILE ITS JOB IS STILL ALIVE. The TTL is a backstop for a LOST
@@ -529,7 +820,33 @@ class BlueprintTriggerCoordinator:
         alive would re-claim and enqueue ANOTHER job on every scan —
         the very accumulation the terminality fix removes. The TTL
         therefore only recovers a LOST lease (job row gone / job
-        deleted / probe indeterminate / no queue service wired).
+        soft-deleted / job terminal). An INDETERMINATE probe — including
+        a no-queue-service read (R2) — does NOT recover a lease.
+
+        R2 — NO QUEUE SERVICE IS INDETERMINATE ⇒ KEEP. With no service
+        to ask, the reading is "I could not look", which must NOT license
+        a release. The pre-R2 code returned ``True`` here (aging the lease
+        out with no queue wired) — that arm was fail-OPEN and is DROPPED.
+
+        R3 — UNKNOWN ⇒ KEEP. Every INDETERMINATE arm (the queue raised,
+        the service exposes no usable API, the row carries an
+        unrecognised state) keeps the lease. The house guideline
+        ``guideline-fail-closed-census-gate`` governs every arm —
+        *"Neither instrument is ever allowed to turn 'I could not look'
+        into 'nothing in flight'."*
+
+        THE TTL IS LOST-LEASE-ONLY. Leader ruling (2026-12-08): "THE
+        LEASE MUST NOT BE EXPIRED WHILE ITS JOB IS STILL ALIVE." "LOST"
+        means the backing job is demonstrably TERMINAL, SOFT-DELETED or
+        GONE — NEVER merely because the lease is aged on a LIVE job. (A
+        liveness/"zombie" arm was PROPOSED and WITHDRAWN: a background
+        build is claimed only when the fleet is idle, so a
+        dispatched-but-unclaimed background task is observationally
+        indistinguishable from a wedge — expiring on that shape would
+        duplicate a live build. The lease seam does NOT author liveness;
+        it would CONSUME a boot-recovery class-1c verdict, which does not
+        exist yet, so an aged lease on a live background-lane task is
+        KEPT.)
 
         The liveness verdict comes from the SAME authority as the
         terminality fix — :meth:`_job_is_terminal` — so there is never
@@ -542,23 +859,98 @@ class BlueprintTriggerCoordinator:
             # No job id at all -> nothing to probe -> the lease is lost.
             return True
         if self._job_queue_service is None:
-            # No queue to consult -> UNKNOWN. The TTL ages the lease out
-            # (this is the unit-test default; the production wiring
-            # always has a queue service).
-            return True
+            # R2: no queue to consult -> INDETERMINATE. "I could not
+            # look" is NOT "nothing in flight" -> KEEP the lease.
+            self._warn_aged_lease_kept(
+                project_id, lease, job_id, reason="NO-QUEUE-SERVICE",
+            )
+            return False
+        probe_exc = None
         try:
             verdict = await self._job_is_terminal(job_id)
-        except Exception as exc:
-            logger.warning(
-                "C7: queue probe failed for job %s: %s", job_id, exc,
-            )
-            verdict = None  # Indeterminate.
+        except Exception as exc:  # noqa: BLE001 — indeterminate, never raises
+            probe_exc = exc
+            verdict = None
         if verdict is False:
             # The job is ALIVE -> the lease is not lost, however old.
+            self._warn_aged_lease_kept(
+                project_id, lease, job_id, reason="ALIVE",
+            )
             return False
-        # True (terminal / gone) or None (indeterminate) -> the TTL may
-        # fire and the lease may be treated as absent.
+        if verdict is None:
+            # INDETERMINATE -> "I could not look" is NOT "nothing in
+            # flight". Keep the lease.
+            reason = "PROBE-RAISED" if probe_exc is not None else "INDETERMINATE"
+            self._warn_aged_lease_kept(
+                project_id, lease, job_id, reason=reason, exc=probe_exc,
+            )
+            return False
+        # True (terminal / soft-deleted / gone) -> the TTL may fire and
+        # the lease may be treated as absent.
         return True
+
+    def _warn_aged_lease_kept(
+        self, project_id: str, lease: dict[str, Any], job_id: str,
+        *, reason: str = "ALIVE", exc: Exception | None = None,
+    ) -> None:
+        """Warn (rate-limited) that an AGED lease is being KEPT.
+
+        THE VISIBILITY SEAM (bg-claim-gate-parity, commit 8, 2026-12-09).
+        The keep path — an aged lease whose backing job is ALIVE,
+        INDETERMINATE, NO-QUEUE-SERVICE, or whose probe RAISED — was
+        SILENT: the lease stayed held, the project stayed blocked, and
+        NOTHING said so. In a lane whose purpose is to END INVISIBLE
+        STARVATION, a silent keep is the worst possible outcome, so the
+        keep path now emits a WARNING naming the PROJECT, the JOB, the
+        lease's AGE, the TTL and the REASON (one of ALIVE,
+        INDETERMINATE, NO-QUEUE-SERVICE, PROBE-RAISED) for all three
+        aged arms, not only the ALIVE case.
+
+        RATE-LIMITED PER PROJECT
+        (:data:`KEPT_LEASE_WARNING_INTERVAL_MINUTES`). The limiter is
+        what makes the emission safe on the HOT paths
+        (:meth:`try_claim` and :meth:`is_active` both pass through
+        :meth:`_lease_is_lost`), which would otherwise log on EVERY
+        call. The limiter bounds the noise to one line per project per
+        interval while keeping the signal alive for a genuinely stuck
+        lease.
+
+        The age is quoted from the lease's OWN ``claimed_at`` (the same
+        clock the expiry decision used), so the number in the log and
+        the decision that produced it can never disagree.
+
+        Never raises: a warning must not break a claim.
+        """
+        try:
+            ttl_minutes = _lease_ttl_minutes()
+            age_minutes = self._lease_age_minutes(lease)
+            if not _kept_lease_warning_due(project_id, _monotonic_now()):
+                return
+            logger.warning(
+                "C7: AGED lease KEPT for project %s (job=%s, age=%s, "
+                "ttl=%s min, reason=%s) — the backing job is %s, so the "
+                "TTL does not release it; the lease stays held until the "
+                "job terminalizes (rate-limited to one line per %s min)%s",
+                project_id,
+                job_id,
+                (
+                    f"{age_minutes:.1f} min"
+                    if age_minutes is not None
+                    else "unknown"
+                ),
+                ttl_minutes,
+                reason,
+                reason,
+                KEPT_LEASE_WARNING_INTERVAL_MINUTES,
+                (f" (probe error: {exc})" if exc is not None else ""),
+            )
+        except Exception as exc:  # noqa: BLE001 — a warning never breaks a claim
+            logger.warning(
+                "C7: failed to emit the aged-lease-kept warning for "
+                "project %s: %s",
+                project_id,
+                exc,
+            )
 
     async def _maybe_release_expired(
         self, project_id: str, lease: dict[str, Any],
@@ -591,12 +983,21 @@ class BlueprintTriggerCoordinator:
                 # alive — keep the lease.
                 return False
             self._delete_lease(project_id)
-            logger.info(
-                "C7: released lost lease for project %s (job=%s, "
-                "claimed_at=%s)",
-                project_id, existing.get("job_id"),
-                existing.get("claimed_at"),
-            )
+            if not existing.get("job_id"):
+                logger.warning(
+                    "C7: released lost lease for project %s (job=%s — the "
+                    "lease had no job_id; malformed/legacy, so this release "
+                    "is a WARNING not an INFO) (claimed_at=%s)",
+                    project_id, existing.get("job_id"),
+                    existing.get("claimed_at"),
+                )
+            else:
+                logger.info(
+                    "C7: released lost lease for project %s (job=%s, "
+                    "claimed_at=%s)",
+                    project_id, existing.get("job_id"),
+                    existing.get("claimed_at"),
+                )
             return True
 
     # ── periodic sweep ───────────────────────────────────────────────
@@ -607,11 +1008,12 @@ class BlueprintTriggerCoordinator:
         Two legs:
 
         * **TTL leg** — the lease is past the absolute TTL AND its
-          backing job is not alive (:meth:`_lease_is_lost`). This is
+          backing job is GONE (:meth:`_lease_is_lost`). This is
           the backstop for a LOST lease (the agent never called the
           tool AND the job never terminalized, or the job row is gone,
-          or the probe is indeterminate). A lease whose job is still
-          running is NOT released by this leg, however old it is.
+          or the job row was soft-deleted). A lease whose job is still
+          running is NOT released by this leg, however old it is — and
+          neither is a lease whose probe came back INDETERMINATE.
         * **Job-aware leg** — the backing job is gone or already
           terminal. This reuses the existing tri-state
           :meth:`_maybe_release_orphaned` machinery (which holds the
@@ -634,8 +1036,9 @@ class BlueprintTriggerCoordinator:
                     continue
                 # Not expired — the job-aware leg. With no queue to
                 # consult the verdict is UNKNOWN, and the tri-state
-                # contract keeps the lease (unlike the startup
-                # reconciliation, which treats "no queue" as orphaned).
+                # contract keeps the lease (R2 — the SAME read at the
+                # startup reconciliation, where the no-service arm is
+                # ALSO indeterminate now).
                 if self._job_queue_service is None:
                     continue
                 if await self._maybe_release_orphaned(project_id, lease):
@@ -655,17 +1058,32 @@ class BlueprintTriggerCoordinator:
     # ── reconciliation ──────────────────────────────────────────────
 
     async def reconcile_on_startup(self) -> int:
-        """Release leases whose backing job is gone or already terminal.
+        """Release LOST leases on the first boot (R2).
+
+        The first boot after a promote is the GUARANTEED-DUE pass: the
+        wedged leases this lane exists for are the exact trigger, and
+        waiting for the 30-minute maintenance sweep would leave the
+        project blocked for up to half an hour after every restart. The
+        pass therefore applies the SAME lost-lease (TTL-aged, job GONE)
+        evaluation the sweep does via :meth:`_maybe_release_expired`,
+        before the job-aware (:meth:`_maybe_release_orphaned`) leg.
 
         For each project with a lease:
 
-        * If ``_job_queue_service`` is None, treat the lease as orphaned
-          (release). This is the unit-test default — there is no queue
-          to consult.
-        * Otherwise ask the queue whether ``job_id`` is still active.
-          If the job is unknown or in a terminal state, release.
+        * If the lease is LOST (:meth:`_lease_is_lost` — past the TTL
+          AND its job GONE / soft-deleted / terminal), release it.
+          THE TWO-LINE BOOT GUARD —
+          ``if await self._maybe_release_expired(...): released += 1;
+          continue`` — is what makes the boot pass apply the TTL
+          evaluation at all.
+        * Otherwise ask the queue whether ``job_id`` is still active. If
+          the job is unknown or in a terminal state, release.
+        * If ``_job_queue_service`` is None the probe is INDETERMINATE and
+          the lease is KEPT (R2 — "I could not look" never licenses a
+          release).
 
-        Returns the count of leases released.
+        A LIVE job's lease is NEVER expired here (the TTL is LOST-LEASE
+        ONLY). Returns the count of leases released.
         """
         released = 0
         # This full-project DB scan is the expensive sync operation; keep it
@@ -673,6 +1091,11 @@ class BlueprintTriggerCoordinator:
         entries = await asyncio.to_thread(self._iter_projects_with_lease)
         for project_id, lease in entries:
             try:
+                # R2 — the boot pass ALSO applies the lost-lease (TTL)
+                # evaluation; the sweep is not the only path.
+                if await self._maybe_release_expired(project_id, lease):
+                    released += 1
+                    continue
                 if not await self._maybe_release_orphaned(project_id, lease):
                     continue
                 released += 1
@@ -749,12 +1172,28 @@ class BlueprintTriggerCoordinator:
             # The concurrent try_claim may have already replaced it.
             if existing.get("run_token") != lease.get("run_token"):
                 return False  # Lease replaced concurrently — keep the new lease
-            # No queue to consult → always treat as orphaned.
+            # R2: no queue to consult → INDETERMINATE. "I could not
+            # look" is NOT "nothing in flight": the lease is KEPT (the
+            # pre-R2 arm released it, which was fail-OPEN).
             if self._job_queue_service is None:
-                self._delete_lease(project_id)
-                return True  # Lease released
+                return False
             job_id = existing.get("job_id")
             if not job_id:
+                # Item 3 (commit 13): a job-less lease inside its TTL
+                # is NOT released — the TTL is the backstop.
+                if not self._lease_is_expired(existing):
+                    return False
+                # Item 2 (commit 13): keep the release (a job-less
+                # lease can never be coalesced, so keeping it forever
+                # makes the project permanently un-buildable) but make
+                # it LOUD.
+                logger.warning(
+                    "C7: releasing job-less lease for project %s "
+                    "(no job_id) — a lease with no job_id cannot be "
+                    "coalesced, so keeping it forever would make the "
+                    "project permanently un-buildable; releasing it.",
+                    project_id,
+                )
                 self._delete_lease(project_id)
                 return True  # Lease released
             try:
@@ -776,8 +1215,9 @@ class BlueprintTriggerCoordinator:
         """Best-effort terminality probe via JobQueueService.
 
         Returns a tri-state:
-            ``True``  — the job row is GONE, or its ``admission_state``
-                        is terminal (``done`` / ``dead``).
+            ``True``  — the job row is GONE (absent, or SOFT-DELETED /
+                        tombstoned), or its ``admission_state`` is
+                        terminal (``done`` / ``dead``).
             ``False`` — the job is still LIVE (``queued`` / ``active``) —
                         the lease MUST be kept.
             ``None``  — could not determine (queue raised / the row
@@ -803,6 +1243,20 @@ class BlueprintTriggerCoordinator:
         ``fa2935f14`` reuses this probe on its job-aware leg, so
         landing that sweep without this fix would have turned a
         boot-time defect into a 30-minute-interval one.
+
+        DEFECT (fixed 2026-12-08 — terminality follow-up): a
+        SOFT-DELETED ``JobItem`` (``deleted_at`` set) was read as
+        ALIVE. ``JobRepository.get``
+        (``daemon/repositories/job_queue/repository.py``) resolves the
+        row with ``db_session.get(JobItem, job_id)`` and applies NO
+        ``deleted_at IS NULL`` filter, so a tombstoned row came back
+        with its deletion-time ``admission_state`` snapshot (``active``)
+        intact: the lease was pinned FOREVER and the TTL never fired —
+        the exact wedge the TTL was carried to prevent. The
+        repository-level gap is DELIBERATELY NOT fixed here (adding
+        the filter to a shared repository method changes the contract
+        for every caller; the front door routed it as a SEPARATE
+        finding). The fix is in this READ: a tombstoned row is GONE.
         """
         svc = self._job_queue_service
         # Common API: ``get_job(job_id)`` returning a JobItem-like row.
@@ -810,10 +1264,21 @@ class BlueprintTriggerCoordinator:
         if callable(get_job):
             try:
                 job = await get_job(job_id)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 — indeterminate
+                logger.warning(
+                    "C7: _job_is_terminal get_job raised for job %s: %s",
+                    job_id, exc,
+                )
                 return None  # unknown — don't release on a queue blip
             if job is None:
                 return True  # the job row is gone — the lease is orphaned
+            if getattr(job, "deleted_at", None) is not None:
+                # A soft-deleted JobItem is GONE — the row is tombstoned;
+                # the lease must not be pinned by it. Its
+                # ``admission_state`` is a DELETION-TIME SNAPSHOT, not a
+                # liveness claim (the JobItem soft-delete semantics say
+                # so explicitly), so it must never read as ALIVE.
+                return True
             return self._admission_state_is_terminal(
                 getattr(job, "admission_state", None)
             )
@@ -821,6 +1286,11 @@ class BlueprintTriggerCoordinator:
         # TTL sweep is the backstop. (The old code returned True here,
         # which released the lease on any service that did not expose
         # ``get_job``.)
+        logger.warning(
+            "C7: _job_is_terminal: no usable get_job API for job %s "
+            "(service=%r) — INDETERMINATE, keeping lease",
+            job_id, type(self._job_queue_service).__name__,
+        )
         return None
 
     @staticmethod
@@ -835,11 +1305,24 @@ class BlueprintTriggerCoordinator:
                     The caller keeps the lease.
 
         The DB column ``job_queue_items.admission_state`` is ``NOT NULL``
-        (default ``'queued'``), so the ``None`` arm cannot occur for a
-        persisted row — it is defensive (a hand-built row object, a
-        mocked service, or a shape this code does not know about). An
-        unrecognised value is treated as INDETERMINATE, never as
-        terminal: releasing a live lease is the expensive mistake.
+        (default ``'queued'`` — see the SQLModel declaration and the
+        ``20260628_000001_job_admission_state.sql`` migration), so the
+        ``None`` arm cannot occur for a persisted row — it is defensive
+        (a hand-built row object, a mocked service, or a shape this code
+        does not know about). An unrecognised value is treated as
+        INDETERMINATE, never as terminal: releasing a live lease is the
+        expensive mistake.
+
+        F3/F8 (commit 7, 2026-12-08): the real-PostgreSQL execution of
+        the claim path's threshold union is OWED TO THE TESTER — the
+        union adds two EXPANDING IN-list binds (``terminal_statuses``,
+        ``excluded_queue_types``) to the claim statement, the same
+        ``AmbiguousParameter`` parameter-type class the house paid for in
+        2026-09-04. That PG leg was NOT executed here (no PG test DB), so
+        dialect-neutrality of the claim statement is DISCLOSED, not
+        proven. The ``admission_state`` NOT NULL precondition above is
+        recorded HERE where the terminality predicate documents its
+        ``None`` arm.
 
         ``terminal_reason`` is deliberately NOT consulted — it can be
         NULL on a terminal row, so it is not a reliable authority.
