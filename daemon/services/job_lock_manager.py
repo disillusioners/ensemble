@@ -76,6 +76,7 @@ class JobLockManager:
         lock_repo: "LockRepository",
         *,
         holder_derived_reclaim_enabled: bool = False,
+        sweep_interval_seconds: int | None = None,
     ) -> None:
         """Initialize the JobLockManager.
         
@@ -94,6 +95,15 @@ class JobLockManager:
                 managed-key surface for this lane: the engine resolver
                 never consults the settings service, so a registry
                 entry alone would be a DEAD OVERRIDE.
+            sweep_interval_seconds: The CONFIGURED job-lock sweep
+                interval (seconds) — the SAME config value the sweep
+                service ticks on. It is forwarded to the reclaim
+                evaluator, where it is the second term of the freshness
+                guard's EFFECTIVE bound
+                (``max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, interval)``).
+                ``None`` ⇒ the shipped default interval. It is NOT a
+                knob that arms the lane: it only widens (never
+                narrows) the guard's race window.
         """
         if lock_repo is None:
             raise ValueError("lock_repo is required - database is single source of truth")
@@ -102,6 +112,7 @@ class JobLockManager:
         self._reclaim_evaluator = JobLockReclaimEvaluator(
             lock_repo.engine,
             reclaim_enabled=bool(holder_derived_reclaim_enabled),
+            sweep_interval_seconds=sweep_interval_seconds,
         )
 
     @property

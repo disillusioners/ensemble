@@ -351,11 +351,13 @@ def _evaluator(
     engine,
     *,
     reclaim_enabled: bool = True,
+    sweep_interval_seconds: int | None = None,
 ) -> JobLockReclaimEvaluator:
     return JobLockReclaimEvaluator(
         engine,
         reclaim_enabled=reclaim_enabled,
         instance_repository=SQLModelInstanceRepository(engine),
+        sweep_interval_seconds=sweep_interval_seconds,
     )
 
 
@@ -967,3 +969,157 @@ async def test_armed_unparseable_holder_stamp_is_refused_by_name(
     assert report.set_b == []
     assert report.reclaimed == 0
     assert lock_id in _lock_ids(engine)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# (j) the guard's EFFECTIVE BOUND is DERIVED from the sweep interval
+#     (a 120 s FLOOR widened to the configured interval)
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def test_freshness_guard_bound_is_derived_from_the_sweep_interval(
+    engine, bus
+):
+    """§10 — the guard's effective bound MOVES WITH the configured sweep
+    interval (``max(120, interval)``), so a slow interval can no longer
+    silently re-open the §10.1 hazard.
+
+    THE HAZARD THIS PINS (the historical one): with a FIXED 120 s bound
+    and a CONFIGURED sweep interval of 300 s, a holder revived at t=0 is
+    up to 300 s old at the next tick ⇒ NOT fresh ⇒ the guard PASSES ⇒
+    the armed lane can again free the lock of a holder that was revived
+    before the enumeration. The guard was MONOTONE-SAFE (it under-refuses,
+    never over-refuses), so this was never an emergency — but it stopped
+    catching the race, which is the whole reason it shipped.
+
+    THE SHIPPED BEHAVIOUR: the effective bound is DERIVED from the
+    configured interval at construction ⇒ ``max(120, 300) = 300``. The
+    holder row below is stamped 200 s ago — INSIDE the 300 s derived
+    bound (and OUTSIDE the old fixed 120 s bound) ⇒ the candidate is
+    REFUSED with the EXACT named token ``REFUSAL_HOLDER_ROW_FRESH`` and
+    the lock row SURVIVES.
+
+    THE ASSERTION IS POSITIVE (the exact token, naming the lock) — not
+    an exclusion-only "nothing was deleted".
+    """
+    evaluator = _evaluator(
+        engine,
+        reclaim_enabled=True,
+        sweep_interval_seconds=300,
+    )
+    # THE DERIVED BOUND — NOT the 120 s constant.
+    assert evaluator.freshness_bound_seconds == 300, (
+        "§10: the guard's effective bound must be DERIVED from the "
+        f"configured sweep interval; expected 300, got "
+        f"{evaluator.freshness_bound_seconds}"
+    )
+
+    # The LEG-2 residual shape, with the holder row stamped 200 s ago
+    # (RELATIVE — never a hard-coded calendar stamp).
+    stamp = (
+        datetime.now(timezone.utc) - timedelta(seconds=200)
+    ).isoformat()
+    holder = _seed_instance(
+        engine,
+        status=InstanceStatus.COMPLETED.value,
+        updated_at=stamp,
+    )
+    job_id, lock_id = _residual_leg2_shape(engine, holder)
+
+    report = await evaluator.run_once()
+
+    # THE EXACT NAMED TOKEN (a positive assertion, not an exclusion).
+    refusal_tokens = [refusal.token for refusal in report.refusals]
+    assert REFUSAL_HOLDER_ROW_FRESH in refusal_tokens, (
+        f"§10: expected {REFUSAL_HOLDER_ROW_FRESH!r}, got "
+        f"tokens={refusal_tokens}"
+    )
+    # ... AND IT NAMES THIS LOCK.
+    assert any(refusal.lock_id == lock_id for refusal in report.refusals), (
+        "§10: the freshness refusal must name the residual's lock"
+    )
+    # THE CANDIDATE SETS ARE EMPTY.
+    assert report.set_a == [], (
+        "§10: the derived-bound guard must keep the residual out of SET A"
+    )
+    assert report.set_b == [], (
+        f"§10: the derived-bound guard must keep the residual out of "
+        f"SET B; refusals={[(r.token, r.detail) for r in report.refusals]}"
+    )
+    # NOTHING WAS FREED AND THE LOCK ROW SURVIVES.
+    assert report.reclaimed == 0
+    assert report.reclaimed_lock_ids == []
+    assert lock_id in _lock_ids(engine), (
+        "§10: the residual's lock row must SURVIVE the derived bound"
+    )
+    assert _admission_state(engine, job_id) == AdmissionState.ACTIVE.value
+
+
+async def test_freshness_guard_keeps_the_120s_floor_with_a_fast_interval(
+    engine, bus
+):
+    """§10 — the guard's bound NEVER DROPS BELOW its 120 s FLOOR, so a
+    FAST sweep interval cannot narrow (let alone disable) the guard.
+
+    THE HAZARD THIS PINS (the inverse one): if the effective bound were
+    simply the configured interval, a FAST interval (30 s) would shrink
+    the race window below the floor — and a holder revived between two
+    ticks of a 30 s sweep would be PAST the bound at the next tick ⇒
+    the guard would PASS ⇒ the §10.1 hazard re-opens, this time
+    through a FAST interval rather than a slow one.
+
+    THE SHIPPED BEHAVIOUR: the effective bound is
+    ``max(120, 30) = 120`` — the floor is NOT lowered by a fast
+    interval. The holder row below is stamped 100 s ago — INSIDE the
+    120 s floor (and OUTSIDE the 30 s interval) ⇒ the candidate is
+    REFUSED with the EXACT named token ``REFUSAL_HOLDER_ROW_FRESH`` and
+    the lock row SURVIVES. A lowered bound would have RECLAIMED it.
+    """
+    evaluator = _evaluator(
+        engine,
+        reclaim_enabled=True,
+        sweep_interval_seconds=30,
+    )
+    # THE FLOOR HOLDS — the bound is NOT the interval.
+    assert evaluator.freshness_bound_seconds == 120, (
+        "§10: a fast sweep interval must NOT lower the guard's 120 s "
+        f"floor; expected 120, got {evaluator.freshness_bound_seconds}"
+    )
+
+    # The LEG-2 residual shape, with the holder row stamped 100 s ago
+    # (RELATIVE — never a hard-coded calendar stamp).
+    stamp = (
+        datetime.now(timezone.utc) - timedelta(seconds=100)
+    ).isoformat()
+    holder = _seed_instance(
+        engine,
+        status=InstanceStatus.COMPLETED.value,
+        updated_at=stamp,
+    )
+    job_id, lock_id = _residual_leg2_shape(engine, holder)
+
+    report = await evaluator.run_once()
+
+    # THE EXACT NAMED TOKEN (a positive assertion, not an exclusion).
+    refusal_tokens = [refusal.token for refusal in report.refusals]
+    assert REFUSAL_HOLDER_ROW_FRESH in refusal_tokens, (
+        f"§10: expected {REFUSAL_HOLDER_ROW_FRESH!r}, got "
+        f"tokens={refusal_tokens}"
+    )
+    # ... AND IT NAMES THIS LOCK.
+    assert any(refusal.lock_id == lock_id for refusal in report.refusals), (
+        "§10: the freshness refusal must name the residual's lock"
+    )
+    assert report.set_a == []
+    assert report.set_b == [], (
+        f"§10: the 120 s floor must keep the residual out of SET B; "
+        f"refusals={[(r.token, r.detail) for r in report.refusals]}"
+    )
+    # NOTHING WAS FREED AND THE LOCK ROW SURVIVES (a lowered bound
+    # would have reclaimed it).
+    assert report.reclaimed == 0
+    assert report.reclaimed_lock_ids == []
+    assert lock_id in _lock_ids(engine), (
+        "§10: the residual's lock row must SURVIVE the 120 s floor"
+    )
+    assert _admission_state(engine, job_id) == AdmissionState.ACTIVE.value

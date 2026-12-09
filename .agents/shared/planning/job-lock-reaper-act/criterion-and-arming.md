@@ -211,10 +211,11 @@ edit. Owner: the Emperor's ceremony. Nothing is armed here.
   the COST without destroying the MEASUREMENT. The terminality sweep stays
   unconditional and always-on.
 * **THE STATUS-FREE FRESHNESS GUARD.** When the lane is ARMED, a candidate
-  whose holder row was touched inside `HOLDER_ROW_FRESHNESS_GUARD_SECONDS`
-  (= 120) is REFUSED BY NAME (`holder_row_fresh`) — see §10.2. It has NO
-  disabling knob; while the lane is report-only it is INERT and the
-  candidate is still enumerated.
+  whose holder row was touched inside the guard's EFFECTIVE bound
+  (`HOLDER_ROW_FRESHNESS_GUARD_SECONDS` = 120 s FLOOR, widened to the configured
+  sweep interval — `max(120, interval)`, see §10.2) is REFUSED BY NAME
+  (`holder_row_fresh`) — see §10.2. It has NO disabling knob; while the lane is
+  report-only it is INERT and the candidate is still enumerated.
 
 ### ARMING-RUNBOOK PREREQUISITE (A5 — the forward hazard)
 
@@ -256,38 +257,65 @@ the 4 PG nodes were NOT executed; the PG parity result quoted below is the
 
 ### ARMING-RUNBOOK PREREQUISITE (the guard's bound vs the SWEEP INTERVAL)
 
-**THE CONSTRAINT.** The §10.2 STATUS-FREE FRESHNESS GUARD's bound
-(`HOLDER_ROW_FRESHNESS_GUARD_SECONDS` = 120) **ASSUMES
-`job_lock_sweep_interval_seconds ≤ 120`**. The shipped default is 90 ✓ — but the
-field's ONLY constraint is `ge=1` (`daemon/config.py:2809-2811`): there is **no
-upper bound** and **nothing in the code ties the two numbers together**.
+**STATUS: RETIRED — CLOSED BY DERIVATION (2026-12-09).** The prerequisite
+below ("verify `SERVICES_JOB_LOCK_SWEEP_INTERVAL_SECONDS ≤ 120` … and re-verify
+on any later change to that knob") is **NO LONGER A PREREQUISITE**: the guard's
+effective bound is now **DERIVED from the configured sweep interval** in code,
+so the two numbers can no longer drift apart.
 
-**WHY IT IS A PREREQUISITE AND NOT A FOOTNOTE.** The guard catches a revival
-because the revival's `updated_at` is still inside the bound at the next tick.
-That holds only while a tick lands inside the bound:
+**THE DERIVED BOUND.** The guard's EFFECTIVE bound is
+`max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, sweep_interval_seconds)` — the 120 s
+**FLOOR** plus the configured interval — resolved **ONCE at construction**:
+`JobLockReclaimEvaluator.__init__` takes `sweep_interval_seconds`, and
+`daemon/api.py` passes `config.services.job_lock_sweep_interval_seconds` — the
+**same config value** the sweep service ticks on (`daemon/api.py`, the
+`JobLockSweepService(..., interval_seconds=job_lock_sweep_interval)` call). The
+effective bound is exposed read-only as
+`JobLockReclaimEvaluator.freshness_bound_seconds`.
+
+**WHY THE DERIVATION CLOSES IT.**
+
+* the bound now **MOVES WITH the interval**, so the soundness claim ("a holder
+  revived between two ticks is ALWAYS caught by the next tick") holds for **ANY**
+  configured interval — a revival at t=0 is at most `interval` old at the next
+  tick, and the bound is at least the interval ⇒ FRESH ⇒ refused by name (the
+  §10.1 hazard stays closed);
+* the **FLOOR is never lowered** — a FAST interval (`< 120`) leaves the bound at
+  120 s, so the guard's race window can never be narrowed (let alone disabled)
+  by configuration. The constructor parameter can only **WIDEN** the window;
+* ⇒ the invariant "never free a lock whose holder is ALIVE" no longer depends on
+  an unrelated, unbounded dial. The knob (`job_lock_sweep_interval_seconds`,
+  `ge=1`, no upper bound) may now be set to any value an operator wants without
+  re-opening the hazard.
+
+**WHAT THE CEREMONY MUST OWN BEFORE ARMING.** **Nothing** for this prerequisite:
+the guard's bound is derived from the same config value the sweep runs on, so
+the previous "verify ≤ 120 … re-verify on any later change to that knob"
+obligation is **RETIRED** — "re-verify on any later change to that knob" is
+**no longer needed**, because a later change to the knob moves the bound with
+it. (The knob remains a boot-scoped, restart-scoped setting like any other
+`SERVICES_*` value; changing it still requires the ordinary restart — but it no
+longer requires a guard-specific re-verification.)
+
+**THE HISTORICAL HAZARD (kept on purpose — CLOSED BY DERIVATION).** The
+constraint as it stood before the derivation: the §10.2 STATUS-FREE FRESHNESS
+GUARD's bound (`HOLDER_ROW_FRESHNESS_GUARD_SECONDS` = 120) **ASSUMED
+`job_lock_sweep_interval_seconds ≤ 120`**. The shipped default is 90 ✓ — but the
+field's ONLY constraint is `ge=1` (`daemon/config.py:2809-2811`): there was **no
+upper bound** and **nothing in the code tied the two numbers together**.
 
 * interval 90 s ⇒ a revival at t=0 is 0-90 s old at the next tick ⇒ FRESH ⇒
   **refused by name** (the §10.1 hazard stays closed);
 * interval 300 s (`SERVICES_JOB_LOCK_SWEEP_INTERVAL_SECONDS=300`) ⇒ a revival at
   t=0 is up to 300 s old at the next tick ⇒ NOT fresh ⇒ **the guard passes** ⇒
-  the §10.1 hazard **RE-OPENS** for that configuration: the armed lane can
+  the §10.1 hazard **RE-OPENED** for that configuration: the armed lane could
   again free the lock of a holder that was revived before the enumeration.
 
-The failure direction is the safe one — the guard then **under-refuses** rather
-than over-refuses (it is monotone-safe; it never frees anything the criterion
-would not have freed) — but it **stops catching the race**, which is the whole
-reason it shipped.
-
-**WHAT THE CEREMONY MUST OWN BEFORE ARMING.**
-
-1. **verify `SERVICES_JOB_LOCK_SWEEP_INTERVAL_SECONDS ≤ 120`** on the deployment
-   being armed (the shipped default 90 satisfies it; the field permits larger
-   values without complaint);
-2. **re-verify it on ANY later change to that knob** — the two numbers are not
-   coupled in code, so an interval bump silently disarms the guard's protection;
-3. if a larger interval is ever genuinely needed, the bound must move with it —
-   that is a code change to `HOLDER_ROW_FRESHNESS_GUARD_SECONDS` plus a new
-   review, **never** a runbook workaround.
+The failure direction was the safe one — the guard then **under-refused** rather
+than over-refused (it is monotone-safe; it never freed anything the criterion
+would not have freed) — but it **stopped catching the race**, which is the whole
+reason it shipped. ⇒ **CLOSED BY DERIVATION** (the bound now tracks the
+interval), not by an operator discipline.
 
 Cross-referenced from §10.2 (the guard's own section).
 
@@ -448,9 +476,12 @@ ceremony, though, invited it being forgotten ⇒ it is now SHIPPED (10.2).
 
 ### 10.2 THE SHIPPED CLOSURE — the STATUS-FREE FRESHNESS GUARD
 
-**THE GUARD** (`daemon/services/job_lock_reclaim.py`,
-`HOLDER_ROW_FRESHNESS_GUARD_SECONDS = 120`): a candidate whose HOLDER ROW
-was touched inside the guard's bound is REFUSED BY NAME
+**THE GUARD** (`daemon/services/job_lock_reclaim.py` — the 120 s FLOOR
+`HOLDER_ROW_FRESHNESS_GUARD_SECONDS = 120` plus the **DERIVED EFFECTIVE BOUND**
+`max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, sweep_interval_seconds)`, resolved once
+at construction and exposed read-only as
+`JobLockReclaimEvaluator.freshness_bound_seconds`): a candidate whose HOLDER ROW
+was touched inside the guard's **effective** bound is REFUSED BY NAME
 (`REFUSAL_HOLDER_ROW_FRESH` = `holder_row_fresh`) instead of being reclaimed.
 A revival bumps `updated_at`, so a holder revived inside the window is FRESH
 — and its liveness CANNOT be established. A NULL/unparseable stamp is
@@ -473,18 +504,30 @@ never assumed.
   is **NO knob that disables it** (no config field, no env var, no
   constructor parameter — pinned by
   `test_freshness_guard_is_default_on_and_has_no_disable_surface`).
-* **120 s IS DELIBERATE** — it MUST exceed the sweep's 90 s interval, so a
-  holder revived BETWEEN two ticks is ALWAYS caught by the next tick. It is a
-  RACE-WINDOW bound, NOT a retention policy (it never reads a lock's age).
-  **THAT "ALWAYS" IS CONDITIONAL ON THE CONFIGURED SWEEP INTERVAL:** the bound
-  assumes `job_lock_sweep_interval_seconds ≤ 120` — the field's only constraint
-  is `ge=1` (`daemon/config.py:2809-2811`) and nothing in the code couples the
-  two numbers. With a larger interval a revival landing between two ticks falls
-  OUTSIDE the bound, the guard passes, and the §10.1 hazard re-opens (the guard
-  under-refuses rather than over-refuses, but it stops catching the race).
-  **⇒ see §5's ARMING-RUNBOOK PREREQUISITE (the guard's bound vs the SWEEP
-  INTERVAL) — the ceremony must verify the interval and re-verify it on any
-  change to that knob.**
+* **120 s IS DELIBERATE — IT IS THE FLOOR, NOT THE WHOLE BOUND** — it MUST
+  exceed the sweep's 90 s interval, so a holder revived BETWEEN two ticks is
+  ALWAYS caught by the next tick. It is a RACE-WINDOW bound, NOT a retention
+  policy (it never reads a lock's age).
+  **THE "ALWAYS" IS NOW UNCONDITIONAL:** the guard's EFFECTIVE bound is
+  **DERIVED from the configured sweep interval** —
+  `max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, sweep_interval_seconds)`, resolved
+  once at construction, with the SAME config value the sweep service ticks on
+  (`config.services.job_lock_sweep_interval_seconds`). The bound therefore
+  **MOVES WITH the interval**: a revival landing between two ticks is at most
+  `interval` old at the next tick, and the effective bound is at least the
+  interval ⇒ the row is FRESH ⇒ refused by name ⇒ the §10.1 hazard cannot
+  re-open, for ANY configured interval. And because the 120 s floor is never
+  lowered, a FAST interval cannot narrow the window either (the bound can only
+  WIDEN). ⇒ **the earlier caveat — "the bound assumes
+  `job_lock_sweep_interval_seconds ≤ 120` … the field's only constraint is
+  `ge=1` and nothing in the code couples the two numbers" — is NO LONGER TRUE:
+  the two numbers ARE coupled in code now.**
+  **⇒ see §5's ARMING-RUNBOOK PREREQUISITE, whose operator obligation
+  ("verify the interval ≤ 120" and "re-verify it on any later change to that
+  knob") is RETIRED — the bound moves with the knob, so no re-verification is
+  needed.** (The bound is pinned by
+  `test_freshness_guard_bound_is_derived_from_the_sweep_interval` and
+  `test_freshness_guard_keeps_the_120s_floor_with_a_fast_interval`.)
 * **THE REVIVAL ANCHOR** (re-derived against this tree): the revival write is
   `daemon/services/instance_messaging.py:2975`
   (`instance.status = InstanceStatus.RUNNING.value`; the terminal-revival

@@ -195,6 +195,15 @@ def _ensure_project_and_queue(engine) -> None:
 #: NOW, so an unstamped holder would be refused by the guard and every
 #: ARMED node below would be unreachable.
 #:
+#: THE BOUND IS NOW DERIVED — ``max(120, sweep_interval_seconds)`` — so
+#: the 120 s constant is the FLOOR, not the whole bound. This fixture
+#: stays VALID under the derived bound: the evaluators here are
+#: DEFAULT-CONSTRUCTED (no ``sweep_interval_seconds``), so the effective
+#: bound is ``max(120, 90) = 120`` — exactly the pre-derivation value —
+#: and the stamp below (2026-12-07) is ~2 days old, i.e. far outside
+#: the bound. Only the REASON quoted above changed (fixed bound →
+#: floor + derived effective bound); the STAMP itself is untouched.
+#:
 #: ⇒ a seeded holder models a holder that DIED LONG ENOUGH AGO to be
 #: past the guard's race window.
 _STALE_HOLDER_STAMP = "2026-12-07T00:00:00+00:00"

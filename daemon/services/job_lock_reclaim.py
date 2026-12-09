@@ -188,12 +188,18 @@ circular bookkeeping, not liveness) and the in-transaction
 BEFORE the snapshot (the two values AGREE).
 
 **THE GUARD CLOSES IT — STRUCTURALLY, NOT PROCEDURALLY.** A revival
-bumps ``updated_at``, so a holder row touched INSIDE
-``HOLDER_ROW_FRESHNESS_GUARD_SECONDS`` (120 s — deliberately LARGER than
-the sweep's 90 s interval, so a holder revived between two ticks is
-ALWAYS caught by the next tick) is FRESH, and a fresh row's liveness
-CANNOT be established ⇒ the candidate is REFUSED BY NAME
+bumps ``updated_at``, so a holder row touched INSIDE the guard's
+EFFECTIVE BOUND is FRESH, and a fresh row's liveness CANNOT be
+established ⇒ the candidate is REFUSED BY NAME
 (``REFUSAL_HOLDER_ROW_FRESH``) instead of being reclaimed.
+
+**THE EFFECTIVE BOUND IS DERIVED, NOT FIXED.** It is
+``max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, sweep_interval_seconds)`` —
+the 120 s FLOOR plus the CONFIGURED sweep interval, resolved ONCE at
+the evaluator's construction. The soundness claim ("a holder revived
+between two ticks is ALWAYS caught by the next tick") therefore holds
+for ANY configured interval: a larger interval moves the bound with it
+instead of silently re-opening the hazard.
 
 * IT IS **STATUS-FREE**: it reads a TIMESTAMP, never
   ``Instance.status``. That is the whole point — reading the status as
@@ -250,6 +256,9 @@ from daemon.repositories.job_queue.models import (
     LockReclaimTarget,
 )
 from daemon.services.dependency_bus import get_dependency_bus
+from daemon.services.job_lock_sweep import (
+    DEFAULT_JOB_LOCK_SWEEP_INTERVAL_SECONDS,
+)
 from daemon.services.mission_live_guard import evaluate_mission_live
 
 logger = logging.getLogger(__name__)
@@ -287,14 +296,24 @@ MEASUREMENT_DEGRADED: str = "degraded"
 MODE_REPORT_ONLY: str = "report_only"
 MODE_RECLAIM: str = "reclaim"
 
-#: The HOLDER-ROW FRESHNESS GUARD's bound (the §10 status-free race
-#: guard — the structural closure of the "revived BEFORE the
+#: The HOLDER-ROW FRESHNESS GUARD's bound FLOOR (the §10 status-free
+#: race guard — the structural closure of the "revived BEFORE the
 #: enumeration" residual).
 #:
-#: 120 s IS DELIBERATE: it MUST exceed the sweep's 90 s interval, so a
+#: THIS IS THE FLOOR, NOT THE EFFECTIVE BOUND. The effective bound is
+#: ``max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, sweep_interval_seconds)``,
+#: resolved ONCE at the evaluator's construction (see
+#: ``JobLockReclaimEvaluator.freshness_bound_seconds``). The floor is
+#: 120 s because it MUST exceed the sweep's DEFAULT 90 s interval, so a
 #: holder revived BETWEEN two sweep ticks is ALWAYS caught by the next
 #: tick (the revival bumps ``updated_at``; the guard reads the stamp, so
 #: the revived row is FRESH and is refused by name).
+#:
+#: THE FLOOR IS NEVER LOWERED: a FAST interval (< 120 s) leaves the
+#: effective bound at 120 s, so the constructor parameter cannot
+#: DISABLE the guard — it can only WIDEN it. A SLOW interval (> 120 s)
+#: raises the bound to the interval, so the soundness claim keeps
+#: holding instead of silently re-opening the §10 hazard.
 #:
 #: IT IS A RACE-WINDOW BOUND, NOT A RETENTION POLICY: it never reads
 #: ``Instance.status`` (the zombie's own status is circular bookkeeping,
@@ -589,6 +608,13 @@ class JobLockReclaimEvaluator:
         instance_repository: Optional instance repository for the
             mission-live guard. ``None`` ⇒ one is built from the engine
             on first use.
+        sweep_interval_seconds: The CONFIGURED job-lock sweep interval
+            (seconds) — the same value the sweep service ticks on. It is
+            the SECOND term of the freshness guard's EFFECTIVE BOUND
+            (``max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, interval)``). It
+            is resolved ONCE, here at construction, so the bound is
+            STABLE within a run. ``None`` ⇒ the shipped default
+            interval (``DEFAULT_JOB_LOCK_SWEEP_INTERVAL_SECONDS``).
     """
 
     def __init__(
@@ -599,17 +625,51 @@ class JobLockReclaimEvaluator:
         project_id: str | None = None,
         queue_id: str | None = None,
         instance_repository: Any | None = None,
+        sweep_interval_seconds: int | None = None,
     ) -> None:
         self._engine = engine
         self._reclaim_enabled = bool(reclaim_enabled)
         self._project_id = project_id
         self._queue_id = queue_id
         self._instance_repository = instance_repository
+        # The sweep interval is resolved ONCE, at construction — the
+        # guard's bound must be STABLE within a run (a per-candidate
+        # re-read would make the guard's behaviour depend on when the
+        # candidate happened to be evaluated).
+        self._sweep_interval_seconds = (
+            DEFAULT_JOB_LOCK_SWEEP_INTERVAL_SECONDS
+            if sweep_interval_seconds is None
+            else int(sweep_interval_seconds)
+        )
+        # The EFFECTIVE bound: the 120 s FLOOR, widened to the configured
+        # sweep interval when the interval is larger. The floor is NEVER
+        # lowered, so this parameter can only WIDEN the guard's window —
+        # it can never disable it.
+        self._freshness_bound_seconds = max(
+            HOLDER_ROW_FRESHNESS_GUARD_SECONDS,
+            self._sweep_interval_seconds,
+        )
 
     @property
     def reclaim_enabled(self) -> bool:
         """The arming gate as resolved at construction (BOOT-scoped)."""
         return self._reclaim_enabled
+
+    @property
+    def sweep_interval_seconds(self) -> int:
+        """The sweep interval the freshness bound was derived from."""
+        return self._sweep_interval_seconds
+
+    @property
+    def freshness_bound_seconds(self) -> int:
+        """The EFFECTIVE holder-row freshness bound (seconds).
+
+        ``max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, sweep_interval_seconds)``
+        — the 120 s FLOOR, widened to the configured sweep interval when
+        the interval is larger. The bound never drops below the floor,
+        so the guard's protection cannot be configured away.
+        """
+        return self._freshness_bound_seconds
 
     @property
     def instance_repository(self) -> Any:
@@ -1320,12 +1380,13 @@ class JobLockReclaimEvaluator:
         """The §10 STATUS-FREE freshness guard — the named refusal, or
         ``None`` when the holder row is provably STALE.
 
-        THE GUARD: a holder row whose ``updated_at`` is INSIDE
-        ``HOLDER_ROW_FRESHNESS_GUARD_SECONDS`` of now may be a holder
-        that was REVIVED (a revival bumps ``updated_at``) — and the
-        zombie's own non-terminal status is circular bookkeeping, not
-        liveness, so the liveness walk cannot see it. Freshness that
-        cannot be established ⇒ REFUSE.
+        THE GUARD: a holder row whose ``updated_at`` is INSIDE the
+        EFFECTIVE bound (``self._freshness_bound_seconds`` =
+        ``max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, sweep_interval_seconds)``)
+        of now may be a holder that was REVIVED (a revival bumps
+        ``updated_at``) — and the zombie's own non-terminal status is
+        circular bookkeeping, not liveness, so the liveness walk cannot
+        see it. Freshness that cannot be established ⇒ REFUSE.
 
         * a stamp OLDER than the bound ⇒ the row was not touched inside
           the race window ⇒ the candidate proceeds;
@@ -1361,13 +1422,13 @@ class JobLockReclaimEvaluator:
                 ),
             )
         age_seconds = (datetime.now(UTC) - stamp).total_seconds()
-        if age_seconds < HOLDER_ROW_FRESHNESS_GUARD_SECONDS:
+        if age_seconds < self._freshness_bound_seconds:
             return _HolderRowFreshness(
                 token=REFUSAL_HOLDER_ROW_FRESH,
                 detail=(
                     f"the holder row was touched {age_seconds:.1f}s ago "
                     f"(updated_at={snapshot.updated_at!r}) — inside the "
-                    f"{HOLDER_ROW_FRESHNESS_GUARD_SECONDS}s freshness "
+                    f"{self._freshness_bound_seconds}s freshness "
                     "guard, so it may have been REVIVED (a revival bumps "
                     "updated_at) and its liveness cannot be established — "
                     "the lock is KEPT"
