@@ -1281,11 +1281,21 @@ _run_ladder(record):
 
 The record is **metadata only** — never an environment, never a command line, never a payload:
 
+The durable surface is the **shared channel's ten-key schema** (the allow-list), so the lane's
+record is **MAPPED** onto it — the surface/unit/tracking-id/reason travel in the `marker`, and the
+ceiling/budget travel as integers:
+
 ```json
-{"ts": "<iso>", "kind": "containment-kill", "instance_id": "...", "lane": "bash",
- "surface": "bash.exec", "tracking_id": "...", "unit": "ensemble-exec-....service",
- "limit_bytes": 0, "peak_bytes": 0, "reason": "...", "budget": {...}, "evidence": "<path-or-ref>"}
+{"ts": "<iso>", "kind": "containment_kill", "event_id": "<32 hex>",
+ "instance_id": "...", "lane": "bash", "steps_used": 0, "budget": 0, "ceiling": 0,
+ "marker": "surface:bash.exec|unit:ensemble-exec-....service|tracking:<id>|reason:<why>",
+ "evidence": "<path-or-ref>"}
 ```
+
+**THE KIND SLUG IS UNDERSCORED, EVERYWHERE** (fix cluster G, M3): the channel's kind grammar is
+`^[a-z][a-z0-9_]{0,63}$` — it has **no hyphen** — so `containment-kill` would be **REFUSED** by
+the channel. The vocabulary is `containment_kill` and `containment_kill_unsucceeded`, in the code,
+in the pins, in this appendix and in the ledger.
 
 `kind` is a **stable string** — it is what distinguishes a containment kill from a trip or a loop
 termination on the channel. `evidence` is a path-or-ref the observer can follow; when the guard
@@ -1294,7 +1304,8 @@ knows of no durable location the appender stamps the file the record lands in.
 **The record cannot claim a kill that never happened (fix cycle C1 × 4d).** The pre-kill
 record cannot be un-written — writing it before the signal IS the ordering — so when the kill
 then could **not** be issued (a refusal, a failed kill, an already-dead group) the guard appends a
-**correction** record `kind="containment-kill-unsucceeded"` carrying the outcome. A reader sees the
+**correction** record `kind="containment_kill_unsucceeded"` carrying the outcome (`outcome:<status>:<reason>`,
+folded into the `marker`). A reader sees the
 decision and the outcome as a pair; the channel never reads as a successful kill that did not
 happen. (This mattered: until fix cycle C1 the enforcer's kill was a **no-op in production** — the
 handle carried no enforcer — so the durable record would have asserted a kill that never
@@ -1313,11 +1324,15 @@ package holds only the `DurableAppend` type alias (`ram_guard/events.py`, beside
 (the FastAPI lifespan). The file sits **beside the budget snapshot** — one durable directory on the
 install tree.
 
-> **MARKED SEAM (item 4e).** `make_durable_appender` is the **narrow internal stand-in** for the
-> shared durable-channel module's append API. When that module lands, the function body is replaced
-> by a delegation to the seam's append API and **nothing else changes** — the guard keeps calling
-> the injected callable and the ORDER stays. **Rotation is seam-owned**: this function NEVER
-> truncates and NEVER rotates the log.
+> **THE SEAM HAS LANDED** (item 4e / fix cluster G). The shared durable-channel module is
+> `daemon/services/observer_channel/`, and `make_durable_appender` now writes **through it**: the
+> injected channel's `append_record` when one is wired, and — when none is — **the seam's OWN
+> primitives** (its metadata-only shape check, its LOAD-BEARING `flock` on the channel directory,
+> its rotation rule and its append primitive). **There is no second writer with a weaker
+> discipline** (fix cluster G, M1): the old fallback took NO lock, applied NO shape check and
+> serialised with `json.dumps(..., default=str)` — a fallback stringifier can only ever leak an
+> object's repr — and its docstring claimed "the SAME discipline". It did not have it.
+> **Rotation is seam-owned**: the lane NEVER truncates and NEVER rotates the log.
 
 #### ⚠️ TRAP 1 — TWO `state.json` FILES IN THE INSTALL TREE
 
@@ -1331,9 +1346,9 @@ filename-keyed lookup in the install tree is a live-corruption hazard: the promo
 makes a promote resumable, and a RAM-guard snapshot overwriting it would be an outage dressed as an
 instrument.
 
-⇒ **This must be ASSERTED in a test when the channel move (item 4e) lands** — a test that resolves
-both paths and asserts they are distinct, and that the publisher never resolves to the
-`releases/state.json` path. *(Not yet written: the move is pending on the seam.)*
+⇒ **This IS asserted** (item 4e): `tests/unit/services/test_ram_guard_channel_4e.py` resolves both
+paths and asserts they are distinct, and that publishing the snapshot leaves the promote journal
+untouched.
 
 ### K.9 The publisher — path rules, the volatile refusal, and the counter
 
@@ -1394,8 +1409,11 @@ The boot line is the at-a-glance posture (`daemon/api.py:5724-5740`):
   *(Its §7.1 carries a warning that `budget.py:79-87` still describes the superseded
   "MemAvailable + Σ live consumption" base — that paragraph was CORRECTED in `a3efd6883`; the
   handover was committed verbatim and the warning is now historical.)*
-* **No version / release is cut by this lane.** The channel move (4e) is still owed; until the
-  release that carries it is promoted, a nest built from this tree has **no durable lane-death
-  surface beyond this lane's own append** — the trip signal rides the **in-process bus** only, and
-  the containment-kill record rides **this lane's own `events.jsonl` appender behind the marked
-  seam** (§K.8.1) — it is fsynced BEFORE the kill, but it is **not** yet the shared channel.
+* **No version / release is cut by this lane.** The channel move (4e) has LANDED **in the code**,
+  but it ships in the **first batched release cut from `latest` after the v0.32.40 promotion** that
+  carries BOTH the turn-budget seam module AND this lane's publisher move — NOT v0.32.40 (staged
+  from `310ec5ec6`, which predates both). Until that release is promoted, a nest built from this
+  tree has **no durable lane-death surface beyond this lane's own append** — the trip signal rides
+  the **in-process bus** only, and the containment-kill record rides **this lane's own
+  `events.jsonl` appender** (§K.8.1) — it is fsynced BEFORE the kill, but it is **not** yet the
+  promoted shared channel.

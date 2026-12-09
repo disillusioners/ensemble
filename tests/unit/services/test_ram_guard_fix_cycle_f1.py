@@ -220,13 +220,20 @@ def test_the_cgroup_path_is_read_from_the_controlgroup_property(tmp_path):
 
 
 def test_a_controlgroup_miss_is_logged_not_silent(tmp_path, caplog):
-    """THE PIN (C, b) — a miss is an ERROR, never a silent ``None``."""
+    """THE PIN (C, b) — a miss is LOGGED, never a silent ``None``.
+
+    The LEVEL moved in fix cluster G (M2): the read sat on the 1 Hz hot
+    path and a garbage-collected unit lingering in the registry produced
+    ONE ERROR PER SECOND PER RECORD.  A vanished unit is a FACT, not a
+    fault ⇒ the miss is a WARNING — and it is COUNTED (the cache's
+    ``misses``), which the fix-cluster-G pins assert.
+    """
     import logging
 
     def runner(argv, timeout=None):
         return _Completed(stdout="\n")
 
-    with caplog.at_level(logging.ERROR, logger="daemon.services.ram_guard.platform.linux_cgroup"):
+    with caplog.at_level(logging.WARNING, logger="daemon.services.ram_guard.platform.linux_cgroup"):
         resolved = linux_cgroup._cgroup_dir_for(
             "ensemble-exec-t-1.service", tmp_path / "cgroup", runner=runner
         )
@@ -234,3 +241,6 @@ def test_a_controlgroup_miss_is_logged_not_silent(tmp_path, caplog):
     assert any("ControlGroup" in message for message in caplog.messages), (
         caplog.messages
     )
+    levels = [record.levelno for record in caplog.records]
+    assert logging.WARNING in levels
+    assert logging.ERROR not in levels

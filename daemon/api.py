@@ -5748,9 +5748,35 @@ def _boot_ram_guard(app, manager, config):
                         _boot_epoch_value = int(_boot_dt.timestamp())
                 except Exception:  # noqa: BLE001 — the epoch is optional
                     _boot_epoch_value = None
+                # The SEAM-BACKED snapshot writer (fix cluster G, M1): when
+                # the shared channel could not be opened, the publisher
+                # still writes THROUGH the seam's own discipline (its
+                # advisory lock, its metadata-only shape check, its atomic
+                # replace) — it is NOT a second, weaker writer.  With
+                # neither wired the publisher REFUSES the snapshot and
+                # says so.
+                _snapshot_writer = None
+                if _channel is None and _snapshot_path is not None:
+                    try:
+                        from daemon.services.ram_guard_events import (
+                            make_durable_snapshot_writer,
+                        )
+
+                        _snapshot_writer = make_durable_snapshot_writer(
+                            _snapshot_path
+                        )
+                    except Exception as _writer_exc:  # noqa: BLE001
+                        logger.error(
+                            "[RamGuard] the seam-backed snapshot writer "
+                            "could not be built (%s) — the budget snapshot "
+                            "will be REFUSED (not written unchecked); the "
+                            "enforcement path is unaffected",
+                            type(_writer_exc).__name__,
+                        )
                 _publisher = BudgetPublisher(
                     _snapshot_path,
                     channel=_channel,
+                    snapshot_writer=_snapshot_writer,
                     boot_epoch=_boot_epoch_value,
                     instance_id="daemon-%d" % os.getpid(),
                     interval_seconds=(

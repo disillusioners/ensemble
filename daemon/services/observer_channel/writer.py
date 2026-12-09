@@ -133,8 +133,24 @@ KIND_TURN_BUDGET_TRIP = "turn_budget_trip"
 #: WITHOUT reading the daemon's logs.
 KIND_LOOP_TERMINATION = "loop_termination"
 
+#: The RAM-guard lane's containment kill — the kind its durable
+#: containment-kill record carries (the lane's own writer, in this shared
+#: channel).
+KIND_CONTAINMENT_KILL = "containment_kill"
+
+#: The RAM-guard lane's CORRECTION record — the kill could NOT be issued.
+#: It is a kind of its own so the ledger can never read a failed kill as a
+#: successful one.  The slug is UNDERSCORED: the kind grammar
+#: (``_KIND_RE``) has no hyphen.
+KIND_CONTAINMENT_KILL_UNSUCCEEDED = "containment_kill_unsucceeded"
+
 #: Every kind this module knows about.
-KNOWN_KINDS: tuple[str, ...] = (KIND_TURN_BUDGET_TRIP, KIND_LOOP_TERMINATION)
+KNOWN_KINDS: tuple[str, ...] = (
+    KIND_TURN_BUDGET_TRIP,
+    KIND_LOOP_TERMINATION,
+    KIND_CONTAINMENT_KILL,
+    KIND_CONTAINMENT_KILL_UNSUCCEEDED,
+)
 
 #: The event record's field set — the SCHEMA FLOOR.  The record is an
 #: ALLOW-LIST: a key that is not on this list is REFUSED, which is what

@@ -71,8 +71,31 @@ TRIPWIRE_TRANSPARENT_TOKENS = frozenset(
         "stdbuf",
         "timeout",
         "xargs",
+        # ── fix cluster G — the KNOWN EXEC WRAPPERS (the narrowing) ──
+        # The tripwire used to treat EVERY unrecognised leading token as a
+        # wrapper (an OPEN set).  That is a FALSE-REFUSE generator: an
+        # unknown binary followed by a literal `systemd-run` token is a
+        # DATA usage (`mysterybin systemd-run`), not an exec.  The set is
+        # now CLOSED: the exec wrappers we KNOW are listed here, and an
+        # unknown token STOPS the scan.  The residual (a wrapper nobody
+        # knows) is an ACCIDENT-GUARD residual, not a boundary — the fence
+        # is.
+        "setsid",
+        "ionice",
+        "chrt",
+        "taskset",
+        "unshare",
+        "runuser",
+        "busybox",
+        "flock",
     }
 )
+
+#: The wrappers whose next argument is a BARE NUMBER (a scheduling
+#: priority: ``chrt 5 systemd-run true``, ``nice 5 systemd-run true``).
+#: Without this the number would be taken for the payload and the scan
+#: would stop on it.
+WRAPPER_NUMERIC_ARGUMENT_TOKENS = frozenset({"chrt", "nice"})
 
 #: The wrapper flags that TAKE A VALUE.  The value is consumed and NOTHING
 #: more — the payload token is never swallowed (fix cluster B, M1).
@@ -86,6 +109,14 @@ WRAPPER_VALUE_FLAGS = {
     "time": frozenset({"-f", "--format", "-o", "--output"}),
     "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
     "command": frozenset(),  # `command -p` takes NO value (rows 12-15)
+    "setsid": frozenset(),
+    "ionice": frozenset({"-c", "--class"}),
+    "chrt": frozenset(),
+    "taskset": frozenset({"-c", "--cpu-list", "-p", "--pid-list"}),
+    "unshare": frozenset(),
+    "runuser": frozenset({"-u", "--user", "-g", "--group"}),
+    "busybox": frozenset(),
+    "flock": frozenset({"-w", "--wait"}),
     "xargs": frozenset(
         {
             "-n",
@@ -124,6 +155,26 @@ WRAPPER_NON_VALUE_FLAGS = {
     ),
     "command": frozenset({"-v", "--verbose"}),
     "xargs": frozenset({"-0", "-x", "-t", "-r", "-L", "-p", "-s", "-e"}),
+    "setsid": frozenset({"-f", "--fork", "-w", "--wait"}),
+    "ionice": frozenset({"-n", "--noautotask"}),
+    "chrt": frozenset(),
+    "taskset": frozenset(),
+    "unshare": frozenset(
+        {
+            "--fork",
+            "--pid",
+            "--mount",
+            "--user",
+            "--net",
+            "--uts",
+            "--ipc",
+            "--cgroup",
+            "--map-root-user",
+        }
+    ),
+    "runuser": frozenset({"--"}),
+    "busybox": frozenset(),
+    "flock": frozenset({"-n", "-x", "-s", "--shared", "--exclusive"}),
 }
 
 #: The commands whose ARGUMENTS ARE DATA — they do not execute the next
@@ -423,6 +474,11 @@ def _skip_wrapper_args(
         if base == "timeout" and _DURATION_RE.match(token):
             index += 1
             continue
+        if base in WRAPPER_NUMERIC_ARGUMENT_TOKENS and token.isdigit():
+            # `chrt 5 systemd-run true` — the bare number is the PRIORITY,
+            # not the payload (fix cluster G).
+            index += 1
+            continue
         # `env -` — the bare `-` is an OPERAND ("ignore the environment"),
         # not a flag and not the payload (rows 12-15).
         if token == "-" and base in ("env", "nice"):
@@ -526,16 +582,17 @@ def _segment_positions(
                     )
             break
         if base not in TRIPWIRE_DATA_COMMANDS:
-            # OPEN wrapper set (row 16): an UNRECOGNISED leading token is
-            # treated as a WRAPPER (the scan continues past it) rather than
-            # as the command position — so `setsid systemd-run ...`,
-            # `ionice -c 3 systemd-run ...`, `unshare --fork systemd-run ...`
-            # are all refused.  The DATA-COMMAND allowlist keeps the
-            # ruling's ALLOW cases (`echo systemd-run`, `grep systemd-run
-            # docs.md`) working.
-            index, extra = _skip_wrapper_args(tokens, index + 1, base)
-            positions.extend(extra)
-            continue
+            # The wrapper set is CLOSED (fix cluster G — the false-refuse
+            # narrowing).  A KNOWN wrapper (TRIPWIRE_TRANSPARENT_TOKENS,
+            # handled above) is looked past; an UNRECOGNISED token is NOT
+            # assumed to be one: the scan STOPS at it.  `mysterybin
+            # systemd-run` is a DATA usage — an ARGUMENT, not an exec —
+            # and refusing it was a false refusal with no safety gain.
+            # The exec wrappers we know (setsid, ionice, chrt, taskset,
+            # unshare, runuser, busybox, flock) are still looked past, and
+            # the DATA-COMMAND allowlist keeps the ruling's ALLOW cases
+            # (`echo systemd-run`, `grep systemd-run docs.md`) working.
+            break
         break
     # The command SUBSTITUTIONS — recursed into (rows 9-11).
     for script in _substitution_scripts(segment_text):
@@ -636,10 +693,11 @@ def command_mints_unit(command: Any) -> str:
     obfuscated payload (a variable, a base64 blob, a shell function, a
     deeper ``-c`` nesting) can still smuggle the call past it.  The real
     boundaries are the unit's ``MemoryMax`` (the cap still applies) and
-    the opt-in ``InaccessiblePaths=-/run/dbus`` fence
-    (``RAM_GUARD_EXEC_DENY_UNIT_SPAWN``, which denies the SYSTEM bus — it
-    does NOT cover the user bus).  The tripwire narrows one escape; it
-    is not a boundary.
+    the opt-in ``InaccessiblePaths`` fence
+    (``RAM_GUARD_EXEC_DENY_UNIT_SPAWN``), which denies BOTH bus sockets
+    — the SYSTEM bus (``/run/dbus``) AND the USER bus
+    (``/run/user/<uid>/bus``).  The tripwire narrows one escape; it is
+    not a boundary.
     """
     for token in command_positions(command):
         if _tripwire_basename(token) == TRIPWIRE_TOKEN:

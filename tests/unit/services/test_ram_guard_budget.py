@@ -44,6 +44,7 @@ from daemon.services.ram_guard.publisher import (
     resolve_snapshot_path,
     volatile_path_reason,
 )
+from daemon.services.ram_guard_events import make_durable_snapshot_writer
 
 MIB = 1024 * 1024
 GIB = 1024 * MIB
@@ -255,7 +256,7 @@ class TestDurablePublisher:
     def test_publish_writes_a_file_that_parses(self, tmp_path):
         """(ii) publish ⇒ the file exists and parses."""
         target = tmp_path / "state" / "state.json"
-        publisher = BudgetPublisher(target, boot_epoch=1234, instance_id="daemon-7")
+        publisher = BudgetPublisher(target, boot_epoch=1234, instance_id="daemon-7", snapshot_writer=make_durable_snapshot_writer(target))
         document = {
             "schema_version": 1,
             "generated_at": 1.0,
@@ -277,7 +278,7 @@ class TestDurablePublisher:
     def test_the_snapshot_survives_the_writers_exit(self, tmp_path):
         """(iii) write, drop the writer, re-read — the file is still there."""
         target = tmp_path / "state" / "state.json"
-        publisher = BudgetPublisher(target, boot_epoch=99, instance_id="daemon-1")
+        publisher = BudgetPublisher(target, boot_epoch=99, instance_id="daemon-1", snapshot_writer=make_durable_snapshot_writer(target))
         assert publisher.publish({"schema_version": 1, "instance_id": "daemon-1"})
         publisher.close()
         del publisher
@@ -287,13 +288,18 @@ class TestDurablePublisher:
     def test_a_reader_never_observes_a_partial_file(self, tmp_path):
         """(iv) atomicity: the reader always sees a COMPLETE document."""
         target = tmp_path / "state" / "state.json"
-        publisher = BudgetPublisher(target, boot_epoch=5, instance_id="daemon-2")
+        publisher = BudgetPublisher(target, boot_epoch=5, instance_id="daemon-2", snapshot_writer=make_durable_snapshot_writer(target))
         document = {
             "schema_version": 1,
             "instance_id": "daemon-2",
+            # The shared channel caps a snapshot at 256 KiB (fix cluster G):
+            # the seam's writer REFUSES an oversized payload, so the
+            # atomicity pin uses a document that fits the cap.  (The live
+            # fleet is bounded by the budget — every execution holds at
+            # least 256 MiB — so the real snapshot is far below the cap.)
             "executions": [
                 {"tracking_id": "t-%d" % index, "usage_bytes": index}
-                for index in range(20000)
+                for index in range(3000)
             ],
         }
         assert publisher.publish(document) is True
@@ -342,7 +348,7 @@ class TestDurablePublisher:
         """(vi) timestamp + boot epoch + instance id — a reader can tell a
         live snapshot from a stale one."""
         target = tmp_path / "state" / "state.json"
-        publisher = BudgetPublisher(target, boot_epoch=4242, instance_id="daemon-9")
+        publisher = BudgetPublisher(target, boot_epoch=4242, instance_id="daemon-9", snapshot_writer=make_durable_snapshot_writer(target))
         assert publisher.publish(
             {
                 "schema_version": 1,
@@ -356,7 +362,7 @@ class TestDurablePublisher:
         assert parsed["boot_epoch"] == 4242
         assert parsed["instance_id"] == "daemon-9"
         # A DIFFERENT daemon life ⇒ a different boot epoch ⇒ distinguishable.
-        other = BudgetPublisher(target, boot_epoch=9999, instance_id="daemon-10")
+        other = BudgetPublisher(target, boot_epoch=9999, instance_id="daemon-10", snapshot_writer=make_durable_snapshot_writer(target))
         assert other.publish(
             {
                 "schema_version": 1,

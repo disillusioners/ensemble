@@ -243,7 +243,13 @@ def test_the_real_unit_alive_reads_the_real_cgroup_path(tmp_path, monkeypatch):
         linux_cgroup, "run", lambda argv, timeout=None: _Completed()
     )
 
-    enforcer = linux_cgroup.LinuxCgroupEnforcer(cgroup_root=cgroup_root)
+    # The `ControlGroup` cache's TTL is the ENFORCER's (fix cluster G, M2):
+    # this pin is about the READ ITSELF, so the cache is switched off here
+    # (a zero TTL) — the TTL's own behaviour is pinned in
+    # ``test_ram_guard_fix_cluster_g.py``.
+    enforcer = linux_cgroup.LinuxCgroupEnforcer(
+        cgroup_root=cgroup_root, cgroup_cache_ttl_seconds=0.0
+    )
     handle = ArmedExecution(
         kind="linux-cgroup",
         pid=4242,

@@ -73,6 +73,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -479,8 +480,59 @@ class UnitOutcome:
         return bool(self.oom_killed) or self.result == "oom-kill"
 
 
+#: The sentinel for "nothing cached" — a cached MISS (``None``) is a
+#: DIFFERENT answer from "not cached".
+_CACHE_ABSENT = object()
+
+
+class ControlGroupCache:
+    """The unit → cgroup-path cache (fix cluster G, M2).
+
+    **The ``ControlGroup`` read is a FORKED ``systemctl show``** (~10 ms)
+    and it sat on the 1 Hz hot path — once per RECORD per tick, with NO
+    cache — and BOTH miss paths logged at ERROR, so a garbage-collected
+    unit lingering in the registry produced ONE ERROR PER SECOND PER
+    RECORD.
+
+    The enforcer OWNS this mapping.  One tick-interval TTL turns the
+    steady state into ONE read per unit per tick, and a MISS is cached
+    too — so a lingering record cannot produce a log line per second.  A
+    miss is logged at WARNING (it is a fact about a vanished unit, not a
+    fault) and COUNTED.
+    """
+
+    def __init__(self, *, ttl_seconds: float = 1.0, clock=time.monotonic) -> None:
+        self._ttl = max(0.0, float(ttl_seconds))
+        self._clock = clock
+        self._entries: Dict[tuple, tuple] = {}
+        #: The forked reads this cache has caused.
+        self.reads = 0
+        #: The reads served from the cache.
+        self.hits = 0
+        #: The reads whose answer was "the cgroup path is UNKNOWN".
+        self.misses = 0
+
+    def get(self, key: tuple):
+        """The cached answer for ``key`` (``_CACHE_ABSENT`` ⇒ not cached)."""
+        entry = self._entries.get(key)
+        if entry is None:
+            return _CACHE_ABSENT
+        expires_at, path = entry
+        if self._clock() >= expires_at:
+            return _CACHE_ABSENT
+        return path
+
+    def put(self, key: tuple, path: Optional[Path]) -> None:
+        """Cache the answer (a MISS is cached too)."""
+        self._entries[key] = (self._clock() + self._ttl, path)
+
+    def stats(self) -> Dict[str, int]:
+        """The cache's counters."""
+        return {"reads": self.reads, "hits": self.hits, "misses": self.misses}
+
+
 def _cgroup_dir_for(
-    unit: str, cgroup_root: Path, runner=None
+    unit: str, cgroup_root: Path, runner=None, cache=None
 ) -> Optional[Path]:
     """The unit's cgroup directory — **READ** from the unit, never derived.
 
@@ -492,18 +544,31 @@ def _cgroup_dir_for(
     ``ControlGroup`` property is the authority, and every miss or
     fallback is now an ERROR — never silent.
     """
+    key = (str(unit), str(cgroup_root))
+    if cache is not None:
+        cached = cache.get(key)
+        if cached is not _CACHE_ABSENT:
+            cache.hits += 1
+            return cached
+        cache.reads += 1
     runner = runner or run
     completed = runner(
         ["systemctl", "show", str(unit), "-p", "ControlGroup", "--value"],
         timeout=10.0,
     )
     if completed.returncode != 0:
-        logger.error(
+        # A MISS is a WARNING, not an ERROR (fix cluster G, M2): a unit
+        # that was garbage collected is a FACT, not a fault — and at ERROR
+        # it produced one line per second per record.
+        logger.warning(
             "ram-guard: could not read the ControlGroup of %s (rc=%d) — the "
             "cgroup path is UNKNOWN; the unit is treated as NOT alive",
             unit,
             completed.returncode,
         )
+        if cache is not None:
+            cache.misses += 1
+            cache.put(key, None)
         return None
     raw = (completed.stdout or "").strip()
     # Tolerant of BOTH shapes: ``--value`` prints the bare value, a plain
@@ -511,22 +576,30 @@ def _cgroup_dir_for(
     if "=" in raw:
         raw = raw.split("=", 1)[1].strip()
     if not raw or raw == "/":
-        logger.error(
+        logger.warning(
             "ram-guard: the unit %s reports NO ControlGroup — the cgroup path "
             "is UNKNOWN (the unit may have vanished)",
             unit,
         )
+        if cache is not None:
+            cache.misses += 1
+            cache.put(key, None)
         return None
     candidate = Path(cgroup_root) / raw.lstrip("/")
     if not candidate.is_dir():
-        logger.error(
+        logger.warning(
             "ram-guard: the ControlGroup of %s (%s) does not exist under %s — "
             "the cgroup path is UNKNOWN",
             unit,
             raw,
             cgroup_root,
         )
+        if cache is not None:
+            cache.misses += 1
+            cache.put(key, None)
         return None
+    if cache is not None:
+        cache.put(key, candidate)
     return candidate
 
 
@@ -775,11 +848,18 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         swap_max_bytes: int = 0,
         deny_unit_spawn: bool = False,
         cgroup_root: Path = Path("/sys/fs/cgroup"),
+        cgroup_cache_ttl_seconds: float = 1.0,
     ) -> None:
         self._swap_max_bytes = int(swap_max_bytes or 0)
         self._deny_unit_spawn = bool(deny_unit_spawn)
         self._cgroup_root = Path(cgroup_root)
         self._capability: Optional[ContainmentCapability] = None
+        # The unit → cgroup-path cache (fix cluster G, M2).  One tick
+        # interval: the steady state is ONE forked `systemctl show` per
+        # unit per tick, not one per record per tick.
+        self._cgroup_cache = ControlGroupCache(
+            ttl_seconds=float(cgroup_cache_ttl_seconds)
+        )
 
     # ── The capability ─────────────────────────────────────────────────────
 
@@ -893,7 +973,9 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         """The cgroup's own accounting — no sampling needed."""
         if not handle.unit:
             return UsageBytes()
-        cgroup = _cgroup_dir_for(handle.unit, self._cgroup_root)
+        cgroup = _cgroup_dir_for(
+            handle.unit, self._cgroup_root, cache=self._cgroup_cache
+        )
         if cgroup is None:
             return UsageBytes(complete=False, metric="cgroup")
         current = _read_int_file(cgroup / "memory.current")
@@ -921,7 +1003,16 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         """
         if not handle.unit:
             return None
-        return _cgroup_dir_for(handle.unit, self._cgroup_root) is not None
+        return (
+            _cgroup_dir_for(
+                handle.unit, self._cgroup_root, cache=self._cgroup_cache
+            )
+            is not None
+        )
+
+    def cgroup_cache_stats(self) -> Dict[str, int]:
+        """The ``ControlGroup`` cache's counters (reads / hits / misses)."""
+        return self._cgroup_cache.stats()
 
     # ── The kill ───────────────────────────────────────────────────────────
 

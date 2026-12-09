@@ -31,9 +31,19 @@ ledger) is unreadable.
   last-write-wins) and ``events.jsonl`` (the event ledger, whose
   rotation the seam owns).  This lane is NOT a second writer of any
   other record.  The seam's writer is INJECTED at the composition root
-  (the import freeze forbids the package importing ``daemon/``), and the
-  publisher falls back to its own atomic write when no channel was
-  injected (the degraded mode, and the unit tests' seam).
+  (the import freeze forbids the package importing ``daemon/``).
+
+  **THERE IS NO SECOND WRITER WITH A WEAKER DISCIPLINE (fix cluster G,
+  M1).**  When no channel was injected, the publisher uses the
+  SEAM-BACKED writer (``ram_guard_events.make_durable_snapshot_writer``
+  — the shared channel's OWN lock, its metadata-only shape check, its
+  atomic replace and its temp-file shape).  When neither is wired the
+  publisher REFUSES the snapshot and says so: the old inline fallback
+  took NO advisory lock, applied NO shape check and serialised with
+  ``json.dumps(..., default=str)`` — a fallback stringifier can only
+  ever leak an object's repr — and its docstring claimed "the SAME
+  discipline".  It did not have it.  Now it is either the seam's
+  discipline or a refusal.
 * NEVER the current release directory, NEVER under ``releases/``,
   NEVER under ``/tmp`` (or any tmpfs).  A volatile path is REFUSED:
   the publisher logs an ERROR naming the resolved path, counts the
@@ -55,9 +65,7 @@ exists and is skipped when it does not), no signals.
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 import tempfile
 import time
 from pathlib import Path
@@ -182,7 +190,12 @@ def resolve_snapshot_path(
 
     Resolution order:
 
-    1. ``configured`` (the operator's explicit choice);
+    1. ``configured`` — the operator's explicit choice, and it names the
+       **CHANNEL DIRECTORY** (the same semantics as
+       :func:`resolve_channel_dir`); the file name is the seam's, so the
+       two members can never be split across two directories and the
+       snapshot can never be resolved ONTO a directory (fix cluster G,
+       the divergent-semantics minor);
     2. ``<install_root>/.agents/shared/state/state.json``
        where ``<install_root>`` is the ancestor containing ``releases/``;
     3. ``<data_dir>/.agents/shared/state/state.json``;
@@ -190,7 +203,7 @@ def resolve_snapshot_path(
        unpublished and says so).
     """
     if configured:
-        return Path(configured).expanduser()
+        return Path(configured).expanduser() / SNAPSHOT_FILE_NAME
     here = Path(module_file) if module_file else Path(__file__)
     install_root = _find_install_root(here)
     if install_root is None:
@@ -249,6 +262,7 @@ class BudgetPublisher:
         path: Optional[Path] = None,
         *,
         channel: Any = None,
+        snapshot_writer: Any = None,
         boot_epoch: Optional[int] = None,
         instance_id: str = "",
         interval_seconds: float = 5.0,
@@ -256,12 +270,18 @@ class BudgetPublisher:
     ) -> None:
         self._path = Path(path) if path is not None else None
         #: The INJECTED shared-channel writer (the seam's
-        #: ``ObserverChannel``).  ``None`` ⇒ the degraded mode: the
-        #: publisher's own atomic write, with the SAME discipline.  The
-        #: import freeze (arch §7) forbids the package importing
-        #: ``daemon/``, so the seam arrives by injection at the
-        #: composition root.
+        #: ``ObserverChannel``).  The import freeze (arch §7) forbids the
+        #: package importing ``daemon/``, so the seam arrives by injection
+        #: at the composition root.
         self._channel = channel
+        #: The INJECTED SEAM-BACKED writer — the fallback when no channel
+        #: was injected.  It is the shared channel's OWN discipline (the
+        #: advisory lock, the metadata-only shape check, the atomic
+        #: replace), reached through
+        #: ``ram_guard_events.make_durable_snapshot_writer`` — NOT a
+        #: second, weaker writer (fix cluster G, M1).  ``None`` ⇒ the
+        #: snapshot is REFUSED (and counted), never written unchecked.
+        self._snapshot_writer = snapshot_writer
         self._boot_epoch = boot_epoch
         self._instance_id = str(instance_id or "")
         self._interval_seconds = max(0.0, float(interval_seconds))
@@ -363,66 +383,45 @@ class BudgetPublisher:
             self._published = True
             self._last_published_at = self._clock()
             return True
-        try:
-            payload = json.dumps(document, sort_keys=True, default=str)
-        except (TypeError, ValueError) as exc:
-            self._publish_failures += 1
-            logger.error(
-                "ram-guard: budget snapshot NOT serialisable (%s) — the "
-                "observer's read-side is degraded",
-                type(exc).__name__,
-            )
-            return False
-        tmp_path = None
-        try:
-            parent = self._path.parent
-            parent.mkdir(parents=True, exist_ok=True)
-            handle, tmp_name = tempfile.mkstemp(
-                prefix=self._path.name + ".", suffix=".tmp", dir=str(parent)
-            )
-            tmp_path = Path(tmp_name)
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                stream.write(payload)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(str(tmp_path), str(self._path))
-            tmp_path = None
-            self._fsync_dir(parent)
-        except OSError as exc:
-            self._publish_failures += 1
-            logger.error(
-                "ram-guard: budget snapshot NOT published to %s (%s) — the "
-                "observer's read-side is degraded; the enforcement path is "
-                "unaffected",
-                self._path,
-                type(exc).__name__,
-            )
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
-            return False
-        self._published = True
-        self._last_published_at = float(self._clock())
-        return True
-
-    @staticmethod
-    def _fsync_dir(parent: Path) -> None:
-        """``fsync`` the directory so the rename is durable (best effort)."""
-        try:
-            fd = os.open(str(parent), os.O_RDONLY)
-        except OSError:
-            return
-        try:
-            os.fsync(fd)
-        except OSError:
-            pass
-        finally:
+        if self._snapshot_writer is not None:
+            # The SEAM-BACKED writer (fix cluster G, M1): the shared
+            # channel's OWN advisory lock, its metadata-only shape check,
+            # its atomic replace and its temp-file shape.  It is NOT a
+            # weaker second writer — it is the seam's discipline.
+            failure = None
             try:
-                os.close(fd)
-            except OSError:
-                pass
+                ok = bool(self._snapshot_writer(document))
+            except Exception as exc:  # noqa: BLE001 — never raises into the guard
+                ok = False
+                failure = type(exc).__name__
+            if not ok:
+                self._publish_failures += 1
+                logger.error(
+                    "ram-guard: the budget snapshot was NOT published "
+                    "through the seam-backed writer (%s) — the observer's "
+                    "read-side is degraded; the enforcement path is "
+                    "unaffected",
+                    failure or "the writer refused",
+                )
+                return False
+            self._published = True
+            self._last_published_at = float(self._clock())
+            return True
+        # NO WRITER AT ALL — REFUSE.  The old inline fallback wrote an
+        # UNLOCKED, UNCHECKED, ``default=str``-serialised snapshot and
+        # called it "the SAME discipline"; it was not.  A refusal is
+        # visible (an ERROR + a counted failure) and the enforcement path
+        # is unaffected (fix cluster G, M1).
+        self._publish_failures += 1
+        logger.error(
+            "ram-guard: the budget snapshot is REFUSED — no durable writer "
+            "is wired (the shared channel was not injected and no "
+            "seam-backed writer was provided).  The fallback writer is "
+            "DELETED, not degraded: an unlocked, unchecked write is worse "
+            "than no snapshot.  The observer's read-side is degraded; the "
+            "enforcement path is unaffected"
+        )
+        return False
 
     def close(self) -> None:
         """Close the publisher — the file is NEVER deleted.

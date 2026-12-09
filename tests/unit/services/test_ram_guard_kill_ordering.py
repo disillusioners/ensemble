@@ -62,6 +62,22 @@ RECORD_KEYS = (
     "evidence",
 )
 
+#: The SHARED CHANNEL's ten-key schema (fix cluster G) — the durable
+#: surface is the channel's allow-list, so the lane's record is MAPPED
+#: onto it.
+SEAM_RECORD_KEYS = (
+    "ts",
+    "kind",
+    "event_id",
+    "instance_id",
+    "lane",
+    "steps_used",
+    "budget",
+    "ceiling",
+    "marker",
+    "evidence",
+)
+
 
 def _drive_a_breach(guard, record):
     """Tick → the breach is detected → the lane services it (the kill)."""
@@ -79,7 +95,7 @@ def test_the_durable_record_is_written_and_fsynced_before_the_kill(
     """The append+fsync PRECEDES the ladder call — asserted, not implied."""
     root = build_tree(tmp_path / "proc")
     events = tmp_path / "channel" / "events.jsonl"
-    real_appender = make_durable_appender(path=events)
+    real_appender = make_durable_appender(path=events, allow_tmp=True)
     order: list[str] = []
 
     def spy(record):
@@ -123,7 +139,7 @@ def test_a_killed_execution_leaves_a_readable_event(tmp_path, kill_census):
     root = build_tree(tmp_path / "proc")
     events = tmp_path / "channel" / "events.jsonl"
     guard, _root = make_guard(
-        tmp_path, root=root, durable_append=make_durable_appender(path=events)
+        tmp_path, root=root, durable_append=make_durable_appender(path=events, allow_tmp=True)
     )
 
     record = register(guard)
@@ -134,18 +150,22 @@ def test_a_killed_execution_leaves_a_readable_event(tmp_path, kill_census):
     lines = [line for line in events.read_text(encoding="utf-8").splitlines() if line]
     assert len(lines) == 1, lines
 
+    # The durable surface is the SHARED CHANNEL's ten-key schema (fix
+    # cluster G): the lane's record is MAPPED onto it, so the ledger holds
+    # an allow-listed record and never an environment or a payload.
     payload = json.loads(lines[0])
-    assert tuple(payload.keys()) == RECORD_KEYS
+    assert tuple(payload.keys()) == SEAM_RECORD_KEYS
     assert payload["kind"] == DURABLE_KIND_CONTAINMENT_KILL
-    assert payload["tracking_id"] == TRACKING_ID
     assert payload["instance_id"] == "i-1"
     assert payload["lane"] == "bash"
-    assert payload["limit_bytes"] == CEILING_BYTES
-    assert payload["peak_bytes"] >= 0
-    assert payload["reason"]
-    assert isinstance(payload["budget"], dict)
-    # The evidence pointer names the file the record landed in.
-    assert payload["evidence"] == str(events)
+    assert payload["ceiling"] == CEILING_BYTES
+    assert isinstance(payload["budget"], int)
+    assert payload["budget"] >= 0
+    # The surface/unit/tracking-id/reason travel in the marker.
+    assert "tracking:%s" % TRACKING_ID in payload["marker"]
+    assert "surface:bash.exec" in payload["marker"]
+    assert "reason:" in payload["marker"]
+    assert payload["evidence"]
 
 
 def test_the_record_is_metadata_only(tmp_path, kill_census):
@@ -153,7 +173,7 @@ def test_the_record_is_metadata_only(tmp_path, kill_census):
     root = build_tree(tmp_path / "proc")
     events = tmp_path / "channel" / "events.jsonl"
     guard, _root = make_guard(
-        tmp_path, root=root, durable_append=make_durable_appender(path=events)
+        tmp_path, root=root, durable_append=make_durable_appender(path=events, allow_tmp=True)
     )
     record = register(guard)
     _drive_a_breach(guard, record)
@@ -219,7 +239,7 @@ def test_a_successful_append_does_not_bump_the_failure_counter(tmp_path, kill_ce
     root = build_tree(tmp_path / "proc")
     events = tmp_path / "channel" / "events.jsonl"
     guard, _root = make_guard(
-        tmp_path, root=root, durable_append=make_durable_appender(path=events)
+        tmp_path, root=root, durable_append=make_durable_appender(path=events, allow_tmp=True)
     )
     record = register(guard)
     _drive_a_breach(guard, record)
@@ -234,17 +254,19 @@ def test_a_successful_append_does_not_bump_the_failure_counter(tmp_path, kill_ce
 def test_the_appender_creates_the_directory_and_appends_one_fsynced_line(tmp_path):
     """The append creates the parent, writes ONE line and reports success."""
     target = tmp_path / "deep" / "channel" / "events.jsonl"
-    appender = make_durable_appender(path=target)
+    appender = make_durable_appender(path=target, allow_tmp=True)
 
-    assert appender({"kind": "containment-kill", "tracking_id": "t-9"}) is True
-    assert appender({"kind": "containment-kill", "tracking_id": "t-10"}) is True
+    stamp = "2026-12-09T03:27:15.581768+00:00"
+    assert appender({"kind": "containment_kill", "tracking_id": "t-9", "ts": stamp}) is True
+    assert appender({"kind": "containment_kill", "tracking_id": "t-10", "ts": stamp}) is True
 
     lines = [line for line in target.read_text(encoding="utf-8").splitlines() if line]
     assert len(lines) == 2
     first = json.loads(lines[0])
-    assert first["tracking_id"] == "t-9"
-    # An absent ``evidence`` is stamped with the file the record lands in.
-    assert first["evidence"] == str(target)
+    # The durable surface is the seam's ten-key schema (fix cluster G).
+    assert tuple(first.keys()) == SEAM_RECORD_KEYS
+    assert "tracking:t-9" in first["marker"]
+    assert first["kind"] == "containment_kill"
 
 
 def test_the_appender_reports_failure_instead_of_raising(tmp_path):
@@ -252,9 +274,9 @@ def test_the_appender_reports_failure_instead_of_raising(tmp_path):
     blocker = tmp_path / "blocker"
     blocker.write_text("i am a file, not a directory", encoding="utf-8")
     target = blocker / "channel" / "events.jsonl"
-    appender = make_durable_appender(path=target)
+    appender = make_durable_appender(path=target, allow_tmp=True)
 
-    assert appender({"kind": "containment-kill"}) is False
+    assert appender({"kind": "containment_kill", "ts": "2026-12-09T03:27:15+00:00"}) is False
 
 
 def test_the_appender_without_a_path_reports_failure():

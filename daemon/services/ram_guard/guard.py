@@ -175,13 +175,18 @@ COUNTER_KEYS: tuple[str, ...] = (
 #: loop termination on the shared channel.
 DURABLE_KIND_CONTAINMENT_KILL = "containment_kill"
 
-#: The CORRECTION record (fix cycle C1 × item 4d).  Item 4d writes
-#: ``kind="containment-kill"`` BEFORE the signal — that ordering IS the
-#: safety rule and it cannot wait for the outcome.  So when the kill
+#: The CORRECTION record (fix cycle C1 × item 4d, fix cluster G N1).  Item
+#: 4d writes ``kind="containment_kill"`` BEFORE the signal — that ordering
+#: IS the safety rule and it cannot wait for the outcome.  So when the kill
 #: then could NOT be issued (a refusal, a failed kill, an already-dead
 #: group) the channel must not read as a kill that never happened: this
 #: record is appended with the outcome, and the two read as a pair.
-DURABLE_KIND_CONTAINMENT_KILL_UNSUCCEEDED = "containment-kill-unsucceeded"
+#:
+#: **THE SLUG IS UNDERSCORED** (fix cluster G, N1 + M3): the shared
+#: channel's kind grammar is ``^[a-z][a-z0-9_]{0,63}$`` — it has NO
+#: hyphen — so the hyphenated spelling would be REFUSED by the channel.
+#: One vocabulary, everywhere: code, pins, docs and the runbook.
+DURABLE_KIND_CONTAINMENT_KILL_UNSUCCEEDED = "containment_kill_unsucceeded"
 
 #: The eleven-field heartbeat (§15 B23 — ordered, exact).
 HEARTBEAT_KEYS: tuple[str, ...] = (
@@ -1867,7 +1872,7 @@ class RamGuard:
 
         The pre-kill record cannot be un-written (it is the receipt that
         makes the ordering safe), so honesty is restored by appending
-        ``kind="containment-kill-unsucceeded"`` with the outcome.  The
+        ``kind="containment_kill_unsucceeded"`` with the outcome.  The
         same failure discipline as ``_append_durable``: never raise,
         count the failure, never withhold anything.
         """
