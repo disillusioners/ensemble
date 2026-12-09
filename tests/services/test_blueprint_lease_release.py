@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -1821,6 +1822,479 @@ class TestAgedButKeptLeaseIsNotSilent:
             "not fire"
         )
         assert _lease(project_repo, pid) is None
+
+
+# ── 12. THE MISSING PINS (commit 14) ────────────────────────────────────
+#
+# The independent review of commits 12 (785c70d99) + 13 (5142f8276) ran
+# the mutation legs and found THREE pins that were CLAIMED but did NOT
+# EXIST — every one of the three mutations yielded ZERO red:
+#
+#   1. the K2/K4 keep-arm reasons (NO-QUEUE-SERVICE / PROBE-RAISED /
+#      INDETERMINATE) had NO pin at all — only the ALIVE arm was pinned
+#      (``TestAgedButKeptLeaseIsNotSilent`` above);
+#   2. the job-less arm of ``_lease_is_lost`` had NO pin;
+#   3. the TTL gate on the job-less deletion had NO pin.
+#
+# A claim that a pin exists when it does not is the exact class this lane
+# removes, so the pins are added here. THE PRODUCTION CODE IS UNTOUCHED
+# (it is correct and reviewed) — this section is test-only.
+#
+# THE CODE IS THE AUTHORITY FOR THE EMITTED STRINGS. The keep path warns
+# (coordinator.py:929-946):
+#
+#   "C7: AGED lease KEPT for project %s (job=%s, age=%s, ttl=%s min,
+#    reason=%s) — the backing job is %s, so the TTL does not release it;
+#    ..."
+#
+# and the reason is one of NO-QUEUE-SERVICE (no queue service, :864-866),
+# ALIVE (the job is live, :876-878), PROBE-RAISED (the probe itself
+# raised, :883) and INDETERMINATE (the probe could not determine the
+# verdict, :883).
+#
+# ⚠ THE PROBE-RAISED ARM IS NOT THE "get_job RAISED" ARM. An exception
+# raised BY ``get_job`` is caught INSIDE ``_job_is_terminal``
+# (coordinator.py:1256-1263), which returns ``None`` — so the caller
+# cannot tell a swallowed exception from a clean indeterminate, and the
+# emitted reason is ``INDETERMINATE``, NOT ``PROBE-RAISED``.
+# ``PROBE-RAISED`` is reached only when the probe ESCAPES
+# ``_job_is_terminal`` — the ``getattr(svc, "get_job", None)`` at
+# coordinator.py:1254 sits OUTSIDE that method's try block, so a service
+# whose ``get_job`` ATTRIBUTE access raises reaches it. The
+# ``_RaisingGetJobAttributeService`` double below is exactly that shape.
+
+
+def _write_lease(project_repo, pid, *, job_id, claimed_at, run_token="tok"):
+    """Write a lease with an explicit shape (``job_id`` may be ``None``)."""
+    project_repo.set_metadata(
+        pid,
+        LEASE_META_KEY,
+        {
+            "run_token": run_token,
+            "job_id": job_id,
+            "mode": "rebuild",
+            "claimed_at": claimed_at,
+        },
+    )
+
+
+def _iso_minutes_ago(minutes: float) -> str:
+    """An ISO-8601 timestamp ``minutes`` minutes in the past."""
+    return (
+        datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    ).isoformat()
+
+
+class _RaisingGetJobAttributeService:
+    """A service whose ``get_job`` ATTRIBUTE access raises.
+
+    This is the ONLY shape that reaches the ``PROBE-RAISED`` arm: the
+    exception escapes ``_job_is_terminal`` (the ``getattr`` at
+    coordinator.py:1254 is OUTSIDE that method's try block), so the
+    caller in ``_lease_is_lost`` sees a RAISED probe rather than a
+    swallowed one.
+    """
+
+    @property
+    def get_job(self):
+        raise RuntimeError("queue probe exploded")
+
+
+class TestAgedKeepReasonsArePinned:
+    """K2/K4 — every aged-keep arm NAMES the reason it kept the lease.
+
+    The keep path is rate-limited per project; the autouse
+    ``_reset_kept_lease_warning_state`` fixture gives every test a clean
+    limiter, so exactly ONE line is expected per evaluation.
+    """
+
+    def test_the_no_queue_service_arm_keeps_the_lease_and_names_the_reason(
+        self, project_repo, pid, monkeypatch, caplog,
+    ):
+        """K2 — no queue service: KEEP the lease, name the reason."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(project_repository=project_repo)
+        _write_lease(
+            project_repo, pid,
+            job_id="job-no-queue", claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.is_active(pid)) is True, (
+                "with no queue service the verdict is INDETERMINATE — the "
+                "lease must be KEPT"
+            )
+
+        warnings = _kept_lease_warnings(caplog)
+        assert len(warnings) == 1, (
+            f"the aged-keep path must warn exactly once, got {warnings!r}"
+        )
+        line = warnings[0]
+        assert "reason=NO-QUEUE-SERVICE" in line, (
+            f"the no-queue-service arm must name its reason: {line}"
+        )
+        assert "job-no-queue" in line, f"the warning must name the job: {line}"
+        assert _lease(project_repo, pid) is not None, (
+            "the lease must stay held while the probe is impossible"
+        )
+
+    def test_the_probe_raised_arm_keeps_the_lease_and_names_the_reason(
+        self, project_repo, pid, monkeypatch, caplog,
+    ):
+        """K4 — a probe that ESCAPES keeps the lease and says PROBE-RAISED."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_RaisingGetJobAttributeService(),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id="job-probe-raised", claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.is_active(pid)) is True, (
+                "a probe that raised cannot license a release — the lease "
+                "must be KEPT"
+            )
+
+        warnings = _kept_lease_warnings(caplog)
+        assert len(warnings) == 1, (
+            f"the aged-keep path must warn exactly once, got {warnings!r}"
+        )
+        line = warnings[0]
+        assert "reason=PROBE-RAISED" in line, (
+            f"a raised probe must name its reason: {line}"
+        )
+        assert "probe error" in line, (
+            f"the raised probe must be reported in the line: {line}"
+        )
+        assert "queue probe exploded" in line, (
+            f"the raised probe must be quoted: {line}"
+        )
+        assert _lease(project_repo, pid) is not None, (
+            "the lease must stay held after a raised probe"
+        )
+
+    def test_a_raising_queue_read_keeps_the_lease_as_indeterminate(
+        self, project_repo, pid, monkeypatch, caplog,
+    ):
+        """A ``get_job`` that RAISES is swallowed by the probe.
+
+        ``_job_is_terminal`` catches the exception internally and returns
+        ``None`` (coordinator.py:1256-1263), so the caller cannot tell it
+        from a clean indeterminate — the emitted reason is
+        ``INDETERMINATE``, NOT ``PROBE-RAISED``. Pinning the distinction
+        keeps the two arms from being silently merged later.
+        """
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(raises=True),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id="job-queue-raises", claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.is_active(pid)) is True
+
+        warnings = _kept_lease_warnings(caplog)
+        assert len(warnings) == 1, (
+            f"the aged-keep path must warn exactly once, got {warnings!r}"
+        )
+        line = warnings[0]
+        assert "reason=INDETERMINATE" in line, (
+            f"a swallowed queue exception is INDETERMINATE: {line}"
+        )
+        assert "reason=PROBE-RAISED" not in line, (
+            f"a swallowed queue exception must NOT claim PROBE-RAISED: {line}"
+        )
+        assert _lease(project_repo, pid) is not None
+
+    def test_a_service_without_a_usable_api_keeps_the_lease_as_indeterminate(
+        self, project_repo, pid, monkeypatch, caplog,
+    ):
+        """No usable read API: INDETERMINATE — "I could not look"."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_NoApiJobService(),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id="job-no-api", claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.is_active(pid)) is True
+
+        warnings = _kept_lease_warnings(caplog)
+        assert len(warnings) == 1, (
+            f"the aged-keep path must warn exactly once, got {warnings!r}"
+        )
+        assert "reason=INDETERMINATE" in warnings[0], warnings[0]
+        assert _lease(project_repo, pid) is not None
+
+    def test_an_unrecognised_admission_state_keeps_the_lease_as_indeterminate(
+        self, project_repo, pid, monkeypatch, caplog,
+    ):
+        """An unknown row state: INDETERMINATE, never terminal."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="something-else")
+            ),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id="job-weird-state", claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.is_active(pid)) is True
+
+        warnings = _kept_lease_warnings(caplog)
+        assert len(warnings) == 1, (
+            f"the aged-keep path must warn exactly once, got {warnings!r}"
+        )
+        assert "reason=INDETERMINATE" in warnings[0], warnings[0]
+        assert _lease(project_repo, pid) is not None
+
+
+class TestJobLessLeaseArms:
+    """Item 2 + Item 3 — the job-less lease arms (lost, released, TTL-gated)."""
+
+    def test_an_aged_job_less_lease_is_treated_as_absent(
+        self, project_repo, pid, monkeypatch,
+    ):
+        """A job-less lease is LOST — it cannot block a claim.
+
+        ``_lease_is_lost`` (coordinator.py:858-860) has nothing to probe
+        without a ``job_id``, so the lease is lost however old it is and
+        ``is_active`` reports it as ABSENT.
+        """
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(project_repository=project_repo)
+        _write_lease(
+            project_repo, pid,
+            job_id=None, claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        assert _run(coord.is_active(pid)) is False, (
+            "a job-less lease must not report itself as active"
+        )
+
+    def test_an_aged_job_less_lease_is_released_and_the_release_is_recorded(
+        self, project_repo, pid, monkeypatch, caplog,
+    ):
+        """The sweep releases the job-less lease AND records the release.
+
+        The release happens on the LOST-LEASE (TTL) leg
+        (coordinator.py:981-992), which records it at INFO with
+        ``job=None`` — the job-aware leg's own LOUD warning
+        (coordinator.py:1181-1187) is the SECOND line of defence and is
+        only reached when the TTL leg did not release.
+        """
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(project_repository=project_repo)
+        _write_lease(
+            project_repo, pid,
+            job_id=None, claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        with caplog.at_level(logging.INFO, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.sweep_expired_leases()) == 1
+
+        assert _lease(project_repo, pid) is None, (
+            "an aged job-less lease must be released by the sweep"
+        )
+        records = [
+            rec.getMessage() for rec in caplog.records
+            if "released lost lease" in rec.getMessage()
+        ]
+        assert len(records) == 1, (
+            f"the release must be recorded exactly once, got {records!r}"
+        )
+        assert "job=None" in records[0], (
+            f"the record must name the (absent) job: {records[0]}"
+        )
+        assert pid in records[0], f"the record must name the project: {records[0]}"
+
+    def test_an_aged_job_less_lease_is_released_with_a_queue_service_present(
+        self, project_repo, pid, monkeypatch,
+    ):
+        """A queue service does not change the job-less verdict."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="active")
+            ),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id=None, claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        assert _run(coord.sweep_expired_leases()) == 1
+        assert _lease(project_repo, pid) is None, (
+            "an aged job-less lease must be released even with a live job "
+            "in the queue — it has no job_id to point at"
+        )
+
+    def test_the_startup_reconcile_releases_an_aged_job_less_lease(
+        self, project_repo, pid, monkeypatch,
+    ):
+        """The boot pass releases the job-less lease too."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(project_repository=project_repo)
+        _write_lease(
+            project_repo, pid,
+            job_id=None, claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        assert _run(coord.reconcile_on_startup()) == 1
+        assert _lease(project_repo, pid) is None
+
+    def test_a_job_less_lease_inside_its_ttl_is_not_released_by_the_sweep(
+        self, project_repo, pid, monkeypatch,
+    ):
+        """Item 3 — the TTL gate holds: inside the TTL the lease stays.
+
+        Without the gate on the job-less deletion
+        (coordinator.py:1175-1176) the job-aware leg would delete a
+        FRESH job-less lease — a lease that is not yet even BACKED OFF.
+        """
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="active")
+            ),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id=None, claimed_at=_iso_minutes_ago(5),
+        )
+
+        assert _run(coord.sweep_expired_leases()) == 0, (
+            "a job-less lease INSIDE its TTL must not be released"
+        )
+        assert _lease(project_repo, pid) is not None, (
+            "a job-less lease INSIDE its TTL must stay held"
+        )
+
+    def test_a_job_less_lease_inside_its_ttl_is_not_released_by_the_reconcile(
+        self, project_repo, pid, monkeypatch,
+    ):
+        """The boot pass honours the TTL gate as well."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="active")
+            ),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id=None, claimed_at=_iso_minutes_ago(5),
+        )
+
+        assert _run(coord.reconcile_on_startup()) == 0
+        assert _lease(project_repo, pid) is not None
+
+    def test_a_job_less_lease_past_its_ttl_is_released_by_the_sweep(
+        self, project_repo, pid, monkeypatch,
+    ):
+        """The other direction: PAST the TTL the job-less lease goes."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="active")
+            ),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id=None, claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        assert _run(coord.sweep_expired_leases()) == 1
+        assert _lease(project_repo, pid) is None
+
+    def test_the_job_aware_leg_records_the_job_less_release_loudly(
+        self, project_repo, pid, monkeypatch, caplog,
+    ):
+        """Item 2 — the job-aware leg's job-less release is LOUD.
+
+        The lease is released (a job-less lease can never be coalesced,
+        so keeping it forever would make the project permanently
+        un-buildable) AND the release says so at WARNING
+        (coordinator.py:1181-1187).
+        """
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="active")
+            ),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id=None, claimed_at=_iso_minutes_ago(24 * 60),
+        )
+        lease = _lease(project_repo, pid)
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord._maybe_release_orphaned(pid, lease)) is True
+
+        assert _lease(project_repo, pid) is None, (
+            "the job-aware leg must release the job-less lease"
+        )
+        loud = [
+            rec.getMessage() for rec in caplog.records
+            if rec.levelno == logging.WARNING
+            and "job-less lease" in rec.getMessage()
+        ]
+        assert len(loud) == 1, (
+            f"the job-less release must be recorded loudly, got {loud!r}"
+        )
+        assert pid in loud[0], f"the record must name the project: {loud[0]}"
+
+    def test_the_job_aware_leg_keeps_a_job_less_lease_inside_its_ttl(
+        self, project_repo, pid, monkeypatch, caplog,
+    ):
+        """Item 3 — the TTL gate on the job-less deletion, unit-level."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="active")
+            ),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id=None, claimed_at=_iso_minutes_ago(5),
+        )
+        lease = _lease(project_repo, pid)
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord._maybe_release_orphaned(pid, lease)) is False
+
+        assert _lease(project_repo, pid) is not None, (
+            "a job-less lease INSIDE its TTL must stay held"
+        )
+        loud = [
+            rec.getMessage() for rec in caplog.records
+            if rec.levelno == logging.WARNING
+            and "job-less lease" in rec.getMessage()
+        ]
+        assert loud == [], (
+            f"nothing is released inside the TTL — nothing to report: {loud!r}"
+        )
 
 
 # ── 11. THE RELEASE SELF-GUARD (commit 9, B5) ──────────────────────────
