@@ -141,6 +141,7 @@ async def test_the_real_tracked_arm_sets_the_enforcer_on_the_handle(monkeypatch)
 
 
 def _armed_for(enforcer, unit="ensemble-exec-t-1.service"):
+    """A HAND-WIRED handle — kept only as the characterization fixture."""
     return ArmedExecution(
         kind=getattr(enforcer, "name", "?"),
         pid=4242,
@@ -153,24 +154,53 @@ def _armed_for(enforcer, unit="ensemble-exec-t-1.service"):
     )
 
 
-def test_terminate_armed_really_kills_the_unit(monkeypatch):
-    """``terminate_armed`` reaches ``kill_unit`` — the UNIT, not the client.
+async def _arm_for_real(enforcer, monkeypatch, tracking_id=TRACKING_ID):
+    """The handle from the REAL ``arm()`` — no hand-wired ``enforcer=``.
 
-    RED against the pre-fix tree: the helper returned False without
-    calling anything, so a timeout killed only the ``--wait`` client.
+    **Fix cluster E:** the helper-dispatch pins used to hand-build the
+    handle, so they could not catch the C1 class recurring through the
+    production path.  These are END-TO-END: ``arm()`` → the helper.
+    """
+    fake = _FakeAsyncio()
+    monkeypatch.setattr(linux_cgroup, "asyncio", fake)
+    request = MemoryRequest(
+        argv=["/bin/true"],
+        cwd=None,
+        env={},
+        stdin=None,
+        stdout=None,
+        stderr=None,
+        shell=False,
+        tracking_id=tracking_id,
+        lane="bash",
+        instance_id="i-1",
+    )
+    return await enforcer.arm(request, 64 * MIB)
+
+
+@pytest.mark.asyncio
+async def test_terminate_armed_really_kills_the_unit(monkeypatch):
+    """END-TO-END: ``arm()`` → ``terminate_armed`` → ``kill_unit``.
+
+    The UNIT, not the client.  RED against the pre-fix tree: the helper
+    returned False without calling anything, so a timeout killed only the
+    ``--wait`` client — and with the handle hand-built, the class could
+    also recur through the production path (fix cluster E).
     """
     seen: list[tuple] = []
     monkeypatch.setattr(
         linux_cgroup, "kill_unit", lambda unit, **kw: seen.append((unit, kw)) or True
     )
     enforcer = linux_cgroup.LinuxCgroupEnforcer()
+    armed = await _arm_for_real(enforcer, monkeypatch)
 
-    assert terminate_armed(_armed_for(enforcer), force=True) is True
+    assert terminate_armed(armed, force=True) is True
 
     assert seen == [("ensemble-exec-t-1.service", {"signal": "KILL"})], seen
 
 
-def test_release_armed_really_cleans_the_unit_up(monkeypatch):
+@pytest.mark.asyncio
+async def test_release_armed_really_cleans_the_unit_up(monkeypatch):
     """``release_armed`` reaches ``cleanup_unit`` — stop + reset-failed.
 
     RED against the pre-fix tree: the helper returned without calling
@@ -182,13 +212,15 @@ def test_release_armed_really_cleans_the_unit_up(monkeypatch):
         linux_cgroup, "cleanup_unit", lambda unit, **kw: seen.append(unit) or True
     )
     enforcer = linux_cgroup.LinuxCgroupEnforcer()
+    armed = await _arm_for_real(enforcer, monkeypatch)
 
-    release_armed(_armed_for(enforcer))
+    release_armed(armed)
 
     assert seen == ["ensemble-exec-t-1.service"], seen
 
 
-def test_classify_armed_really_reads_the_unit_outcome(monkeypatch):
+@pytest.mark.asyncio
+async def test_classify_armed_really_reads_the_unit_outcome(monkeypatch):
     """A cgroup-OOM is READ — the verdict is not fabricated.
 
     RED against the pre-fix tree: the helper returned ``None``, so the
@@ -207,8 +239,9 @@ def test_classify_armed_really_reads_the_unit_outcome(monkeypatch):
         ),
     )
     enforcer = linux_cgroup.LinuxCgroupEnforcer()
+    armed = await _arm_for_real(enforcer, monkeypatch)
 
-    verdict = classify_armed(_armed_for(enforcer), 137)
+    verdict = classify_armed(armed, 137)
 
     assert verdict is not None, "classify_armed returned None — the verdict is unprovable"
     assert verdict.kind == EXIT_ENFORCER_OOM, verdict

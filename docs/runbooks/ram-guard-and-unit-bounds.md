@@ -1087,19 +1087,38 @@ The tripwire refuses a command that would mint its own unit. **Fix cycle B (C3/M
 * it is a **TEXT tripwire**: an obfuscated payload (a variable, a base64 blob, a shell function) can
   still smuggle the call past it. The real boundaries are the unit's `MemoryMax` (the cap still
   applies to whatever the payload does) and the `InaccessiblePaths=-/run/dbus` fence;
-* the fence denies the **SYSTEM bus only** — it does **not** cover the **user bus**.
+* the fence denies the **SYSTEM bus only** — the **user bus** (the per-user D-Bus) is **not**
+  denied, so a guarded execution can still reach it. **That half is an OWED hardening** (it is not
+  covered here, and the knob's own help says so); it is not flipped in this lane — the default
+  stays **OFF**, which blinds `systemctl` inside guarded executions (a real house workflow) and is
+  the Emperor's decision.
 
 **The tripwire keys on COMMAND POSITION, not on any occurrence** (the front-door ruling, fix
 cluster C1). An earlier revision refused *any* argv element whose basename was `systemd-run` — that
 refused `echo systemd-run` and `grep systemd-run <file>`, and agents legitimately grep this
 codebase for `systemd-run`. A visible false refusal on a read-only grep is worse than the residual
-it closes. The rule now is:
+it closes.
+
+**The position is computed PER SHELL SEGMENT** (fix cluster E, N1). A shell string is **one** argv
+element (`["/bin/sh", "-c", <string>]`) and the **shell** parses the separators at run time — so
+`echo hi; systemd-run --unit=escape true` really does mint its own uncapped sibling unit under
+`/system.slice/`, escaping both `MemoryMax` and the accounting. Examining only the first segment
+re-opened the bypass the C3 fix had closed. The command is now split on `;`, `&&`, `||`, `|`, `&`
+and newlines (**respecting quotes** — a `;` inside quotes is not a separator), and **every**
+segment's command position is examined.
 
 | Refused | Allowed |
 |---|---|
-| the **first** token is `systemd-run` | `echo systemd-run` (the word as a plain ARGUMENT) |
+| `systemd-run` is the command position of **any** segment — `echo hi; systemd-run …`, `true && systemd-run …`, `cat f \| systemd-run …` | `echo systemd-run` (the word as a plain ARGUMENT) |
 | the token that **follows a wrapper chain** — `sudo`/`env`/`nice`/`nohup`/`stdbuf`/`exec`/`time`/`timeout`/`command`/`xargs` — is `systemd-run` | `grep systemd-run docs.md`, `rg -n systemd-run .` |
-| **one level** of `-c` nesting: `sh -c "systemd-run …"` / `bash -c "systemd-run …"` | `cat docs.md \| grep systemd-run` |
+| a **combined interpreter flag** — `bash -lc "systemd-run …"`, `sh -ec "systemd-run …"` — carries it | `cat docs.md \| grep systemd-run` (the second segment's command position is `grep`) |
+| a `-c` **script's** segments carry it — `bash -c "cd /tmp; systemd-run …"` | `echo a; echo b`, `true && echo hi` |
+
+A wrapper's **value-taking** flags consume their value and nothing more (`sudo -u/-g`, `nice -n`,
+`timeout -s/-k` plus its positional duration, `env -u`, `stdbuf -o/-e`, `xargs -n/-I/-d/-P`), so
+`sudo -u nobody echo hi`, `env FOO=1 echo hi` and `nice -n 5 echo hi` stay ALLOWED. A wrapper flag
+whose value-takingness is **UNKNOWN** has its next token consumed **and** that token treated as a
+candidate position — the payload must not be able to hide behind an unrecognised flag.
 
 Deeper nesting (a variable, a base64 blob, a shell function, a nested `sh -c`) is the documented
 obfuscation residual — **not a claim**.

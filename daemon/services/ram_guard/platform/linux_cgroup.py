@@ -475,9 +475,20 @@ class UnitOutcome:
 
 
 def _cgroup_dir_for(unit: str, cgroup_root: Path) -> Optional[Path]:
-    """The unit's cgroup directory (best-effort, may be gone)."""
-    name = unit[:-1] if unit.endswith(".service") else unit
-    candidate = Path(cgroup_root) / "system.slice" / f"{name}.service"
+    """The unit's cgroup directory (best-effort, may be gone).
+
+    **Fix cluster E — the path was WRONG.**  The old shape stripped ONE
+    character (``unit[:-1]``) and then appended ``".service"``, so
+    ``ensemble-exec-t-1.service`` became
+    ``ensemble-exec-t-1.servic.service`` — a directory that never
+    exists.  Every cgroup-path lookup therefore returned ``None``:
+    ``unit_alive`` said the unit was GONE (so M2's containment-aware
+    liveness was inert and the reservation returned while the payload
+    ran) and ``usage()`` reported ``complete=False`` (the cgroup
+    enforcer's own accounting was blind).  systemd names the cgroup
+    AFTER the unit, so the candidate is the unit name VERBATIM.
+    """
+    candidate = Path(cgroup_root) / "system.slice" / str(unit)
     if candidate.is_dir():
         return candidate
     return None

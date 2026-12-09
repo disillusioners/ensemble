@@ -1635,9 +1635,11 @@ class RamGuardConfig(BaseSettings):
         description=(
             "Opt-in fence: deny the child unit access to /run/dbus so it "
             "cannot mint its own scope. SCOPE: it denies the SYSTEM bus "
-            "only — it does NOT cover the user bus. OFF by default — it "
-            "blinds legitimate systemctl reads inside guarded executions. "
-            "Env RAM_GUARD_EXEC_DENY_UNIT_SPAWN."
+            "ONLY — the USER bus (the per-user D-Bus) is NOT denied, so a "
+            "guarded execution can still reach it; that half is an OWED "
+            "hardening, not covered here. OFF by default — it blinds "
+            "legitimate systemctl reads inside guarded executions. Env "
+            "RAM_GUARD_EXEC_DENY_UNIT_SPAWN."
         ),
     )
 

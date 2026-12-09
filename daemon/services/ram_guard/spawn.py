@@ -72,6 +72,56 @@ TRIPWIRE_TRANSPARENT_TOKENS = frozenset(
     }
 )
 
+#: The wrapper flags that TAKE A VALUE.  The value is consumed and NOTHING
+#: more — the payload token is never swallowed (fix cluster B, M1).
+WRAPPER_VALUE_FLAGS = {
+    "sudo": frozenset({"-u", "--user", "-g", "--group"}),
+    "env": frozenset({"-u", "--unset", "-C", "--chdir"}),
+    "nice": frozenset({"-n", "--adjustment", "-p", "--pid", "-g", "--pgid"}),
+    "nohup": frozenset(),
+    "stdbuf": frozenset({"-o", "--output", "-e", "--error", "-i", "--input"}),
+    "exec": frozenset(),
+    "time": frozenset({"-f", "--format", "-o", "--output"}),
+    "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
+    "command": frozenset({"-p", "--profile"}),
+    "xargs": frozenset(
+        {
+            "-n",
+            "--max-args",
+            "-I",
+            "--replace",
+            "-d",
+            "--delimiter",
+            "-P",
+            "--max-procs",
+            "-a",
+            "--arg-file",
+        }
+    ),
+}
+
+#: The wrapper flags that take NO value.  A flag in NEITHER set is
+#: UNKNOWN: its value-takingness cannot be established, so the payload's
+#: position cannot be trusted — the scan then treats the token after it as
+#: a CANDIDATE position as well (fail toward refusal) instead of blindly
+#: skipping it.
+WRAPPER_NON_VALUE_FLAGS = {
+    "sudo": frozenset({"-n", "-H", "-E", "-S", "-b", "-k", "-s", "-l", "-v", "-i"}),
+    "env": frozenset({"-i", "--ignore-environment", "-0", "-"}),
+    "nice": frozenset(),
+    "nohup": frozenset(),
+    "stdbuf": frozenset(),
+    "exec": frozenset(),
+    "time": frozenset({"-v", "--verbose", "-p", "--portability"}),
+    "timeout": frozenset(
+        {"-v", "--verbose", "--preserve-status", "--foreground", "-z"}
+    ),
+    "command": frozenset({"-v", "--verbose"}),
+    "xargs": frozenset(
+        {"-0", "-E", "-x", "-t", "-r", "-L", "-p", "-s", "-e"}
+    ),
+}
+
 #: The interpreters whose ``-c`` payload is ONE level of nesting deep.
 #: ``sh -c "systemd-run ..."`` mints a unit exactly like ``sh -c`` does
 #: anything else, so the payload's COMMAND POSITION is inspected too.
@@ -102,49 +152,6 @@ def _shell_tokens(command: str) -> List[str]:
     return [token for token in re.split(r"[\s;&|()]+", command) if token]
 
 
-def leading_token_is_systemd_run(command: str) -> bool:
-    """Is the command's LEADING token ``systemd-run``?
-
-    The check looks past env assignments (``FOO=bar cmd``) and past the
-    transparent wrappers (``sudo``, ``nohup``, ``time``, ``nice``,
-    ``exec``, ``env``, ``command``, ``stdbuf``) and past a ``timeout N``
-    prefix.  It is a **tripwire, not a boundary** — D1 is explicit that
-    it narrows one escape, not all of them.
-    """
-    tokens = _shell_tokens(command)
-    index = 0
-    while index < len(tokens):
-        token = tokens[index]
-        if "=" in token and not token.startswith("=") and "/" not in token:
-            index += 1
-            continue
-        base = token.rsplit("/", 1)[-1]
-        if base in TRIPWIRE_TRANSPARENT_TOKENS:
-            index += 1
-            # M1 (fix cycle B): consume ONLY the wrapper's own FLAGS.
-            # The old loop consumed the token AFTER the flag, so the
-            # PAYLOAD token was skipped and `sudo -n systemd-run ...`
-            # was ALLOWED — a fail-open.  A flag that takes a VALUE
-            # consumes that value (and only that value): `-u`/`--user`
-            # and `-g`/`--group`.
-            while index < len(tokens) and tokens[index].startswith("-"):
-                flag = tokens[index]
-                index += 1
-                if flag in ("-u", "--user", "-g", "--group"):
-                    if index < len(tokens) and not tokens[index].startswith("-"):
-                        index += 1
-            continue
-        if base == "timeout":
-            index += 1
-            while index < len(tokens) and (
-                tokens[index].startswith("-") or tokens[index].isdigit()
-            ):
-                index += 1
-            continue
-        return base == TRIPWIRE_TOKEN
-    return False
-
-
 def command_tokens(command: Any) -> List[str]:
     """The command's TOKENS — BOTH shapes, one tokeniser.
 
@@ -163,6 +170,67 @@ def _tripwire_basename(token: str) -> str:
     return str(token).strip("\"'").rsplit("/", 1)[-1]
 
 
+def shell_segments(command: str) -> List[str]:
+    """Split a shell command into SEGMENTS on the shell separators.
+
+    The separators are ``;``, ``&&``, ``||``, ``|``, ``&`` and newlines.
+    A separator inside QUOTES is not a separator (and an escaped one is
+    not either) — ``echo "a; b"`` is ONE segment.
+
+    **Why segments (fix cluster E, N1).**  A shell string is ONE argv
+    element (``["/bin/sh", "-c", <string>]``) and the SHELL parses the
+    separators at run time — so ``echo hi; systemd-run --unit=escape true``
+    really does mint its own uncapped sibling unit.  The tripwire must
+    therefore examine EVERY segment, not only the first.
+    """
+    segments: List[str] = []
+    current: List[str] = []
+    quote: Optional[str] = None
+    index = 0
+    length = len(command)
+    while index < length:
+        char = command[index]
+        if quote is not None:
+            current.append(char)
+            if char == "\\" and quote == '"' and index + 1 < length:
+                current.append(command[index + 1])
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in ("'", '"'):
+            quote = char
+            current.append(char)
+            index += 1
+            continue
+        if char == "\\" and index + 1 < length:
+            current.append(char)
+            current.append(command[index + 1])
+            index += 2
+            continue
+        if char in (";", "\n"):
+            segments.append("".join(current))
+            current = []
+            index += 1
+            continue
+        if char == "|":
+            segments.append("".join(current))
+            current = []
+            index += 2 if command.startswith("||", index) else 1
+            continue
+        if char == "&":
+            segments.append("".join(current))
+            current = []
+            index += 2 if command.startswith("&&", index) else 1
+            continue
+        current.append(char)
+        index += 1
+    segments.append("".join(current))
+    return [segment for segment in (part.strip() for part in segments) if segment]
+
+
 def _is_env_assignment(token: str) -> bool:
     return (
         "=" in token
@@ -172,36 +240,69 @@ def _is_env_assignment(token: str) -> bool:
     )
 
 
-def _skip_wrapper_args(tokens: List[str], index: int, base: str) -> int:
+def _skip_wrapper_args(
+    tokens: List[str], index: int, base: str
+) -> tuple:
     """Skip a transparent wrapper's own arguments — never its payload.
 
-    **M1 (fix cycle B).**  Only the FLAG is consumed; ``-u``/``--user``
-    and ``-g``/``--group`` consume their value (and only their value);
-    ``timeout`` consumes its numeric duration.  The PAYLOAD token is
-    never consumed — that bug let ``sudo -n systemd-run ...`` through.
+    Returns ``(next_index, extra_candidates)``.
+
+    **M1 (fix cycle B).**  A KNOWN value-taking flag consumes its value
+    and nothing more (``sudo -u``/``-g``, ``nice -n``, ``timeout
+    -s``/``-k``, ``env -u``, ``stdbuf -o``/``-e``, ``xargs
+    -n``/``-I``/``-d``/``-P``); ``timeout`` also consumes its positional
+    duration.  The PAYLOAD token is never consumed — that bug let
+    ``sudo -n systemd-run ...`` through.
+
+    **Fix cluster E (N1).**  A flag in NEITHER grammar is UNKNOWN: its
+    value-takingness cannot be established, so the payload's position
+    cannot be trusted.  The token after it is consumed (it may be the
+    flag's value) **and it is also returned as a CANDIDATE command
+    position** — the payload must not be able to hide behind an
+    unrecognised flag.
     """
+    extra: List[str] = []
+    value_flags = WRAPPER_VALUE_FLAGS.get(base, frozenset())
+    non_value_flags = WRAPPER_NON_VALUE_FLAGS.get(base, frozenset())
     while index < len(tokens):
         token = tokens[index]
         if token.startswith("-") and token != "-":
             flag = token
             index += 1
-            if flag in ("-u", "--user", "-g", "--group"):
+            if flag in value_flags:
                 if index < len(tokens) and not tokens[index].startswith("-"):
                     index += 1
+                continue
+            if flag in non_value_flags:
+                continue
+            # UNKNOWN flag — the token after it may be its value, so it is
+            # consumed, and it is ALSO a candidate position.
+            if index < len(tokens):
+                extra.append(tokens[index])
+                index += 1
             continue
         if base == "timeout" and token.isdigit():
             index += 1
             continue
         break
-    return index
+    return index, extra
 
 
 def _interpreter_script(tokens: List[str], index: int) -> Optional[str]:
-    """The script of ``<interpreter> -c <script>`` — ONE level deep."""
+    """The script of ``<interpreter> <flags> <script>``.
+
+    COMBINED short flags are recognised: ``bash -lc "..."``, ``sh -ec
+    "..."`` — a ``c`` anywhere in the cluster means "the next token is a
+    command string".
+    """
     while index < len(tokens):
         token = tokens[index]
         if token.startswith("-") and token != "-":
             if token in ("-c", "--command"):
+                if index + 1 < len(tokens):
+                    return tokens[index + 1]
+                return None
+            if not token.startswith("--") and "c" in token[1:]:
                 if index + 1 < len(tokens):
                     return tokens[index + 1]
                 return None
@@ -211,27 +312,21 @@ def _interpreter_script(tokens: List[str], index: int) -> Optional[str]:
     return None
 
 
-def command_positions(tokens: List[str], depth: int = 0) -> List[str]:
-    """The tokens that sit in a COMMAND POSITION.
+def command_segments(command: Any) -> List[List[str]]:
+    """The command's SEGMENTS — each a token list.
 
-    **The tripwire keys on POSITION, not on any occurrence** (the
-    front-door ruling, fix cycle C1): refusing ``echo systemd-run`` — the
-    word as a plain ARGUMENT — is a usability regression with no safety
-    gain (agents legitimately grep this codebase for ``systemd-run``).
-
-    A command position is:
-
-    * the FIRST token of the command (after any env assignments);
-    * the token that FOLLOWS a transparent wrapper chain (``sudo``,
-      ``env``, ``nice``, ``nohup``, ``stdbuf``, ``exec``, ``time``,
-      ``timeout``, ``command``, ``xargs``), with the wrapper's own
-      flags and value-pairs consumed;
-    * ONE level of ``-c`` nesting: when the command-position token is a
-      shell/interpreter followed by ``-c`` and a script, the SCRIPT's
-      command position is inspected too.
-
-    Deeper nesting is the documented obfuscation residual — not a claim.
+    A shell STRING is split on the shell separators (``shell_segments``);
+    a LIST/TUPLE is ONE segment (its elements are an argv and are not
+    split further — an element may legitimately contain a space or a
+    ``;``).
     """
+    if isinstance(command, (list, tuple)):
+        return [[str(item) for item in command]]
+    return [_shell_tokens(segment) for segment in shell_segments(str(command))]
+
+
+def _segment_positions(tokens: List[str], depth: int = 0) -> List[str]:
+    """The command positions of ONE segment (it holds no separators)."""
     positions: List[str] = []
     index = 0
     while index < len(tokens):
@@ -242,15 +337,53 @@ def command_positions(tokens: List[str], depth: int = 0) -> List[str]:
         base = _tripwire_basename(token)
         positions.append(token)
         if base in TRIPWIRE_TRANSPARENT_TOKENS:
-            index = _skip_wrapper_args(tokens, index + 1, base)
+            index, extra = _skip_wrapper_args(tokens, index + 1, base)
+            positions.extend(extra)
             continue
-        if base in TRIPWIRE_INTERPRETER_TOKENS and depth < 1:
+        if base in TRIPWIRE_INTERPRETER_TOKENS and depth < 2:
             script = _interpreter_script(tokens, index + 1)
             if script:
-                positions.extend(
-                    command_positions(_shell_tokens(script), depth + 1)
-                )
+                for segment in shell_segments(script):
+                    positions.extend(
+                        _segment_positions(_shell_tokens(segment), depth + 1)
+                    )
         break
+    return positions
+
+
+def command_positions(command: Any, depth: int = 0) -> List[str]:
+    """The tokens that sit in a COMMAND POSITION — PER SHELL SEGMENT.
+
+    **The tripwire keys on POSITION, not on any occurrence** (the
+    front-door ruling, fix cycle C1): refusing ``echo systemd-run`` — the
+    word as a plain ARGUMENT — is a usability regression with no safety
+    gain (agents legitimately grep this codebase for ``systemd-run``).
+
+    **Fix cluster E (N1) — the position is computed PER SEGMENT.**  A
+    shell string is one argv element and the SHELL parses the separators
+    at run time, so ``echo hi; systemd-run --unit=escape true`` really
+    does mint its own uncapped sibling unit.  Examining only the first
+    segment re-opened the C3-class bypass; every segment is examined now.
+
+    Within a segment, a command position is:
+
+    * the FIRST token (after any env assignments);
+    * the token that FOLLOWS a transparent wrapper chain (``sudo``,
+      ``env``, ``nice``, ``nohup``, ``stdbuf``, ``exec``, ``time``,
+      ``timeout``, ``command``, ``xargs``), with the wrapper's own flags
+      and value-pairs consumed;
+    * the token after an UNKNOWN wrapper flag (it may be the flag's
+      value — it is checked as a candidate too, so the payload cannot
+      hide behind an unrecognised flag);
+    * the command positions of a ``-c`` SCRIPT's segments — including
+      COMBINED interpreter flags (``bash -lc "..."``, ``sh -ec "..."``),
+      to a depth cap of 2.
+
+    Deeper nesting is the documented obfuscation residual — not a claim.
+    """
+    positions: List[str] = []
+    for tokens in command_segments(command):
+        positions.extend(_segment_positions(tokens, depth))
     return positions
 
 
@@ -282,7 +415,7 @@ def command_mints_unit(command: Any) -> str:
     does NOT cover the user bus).  The tripwire narrows one escape; it
     is not a boundary.
     """
-    for token in command_positions(command_tokens(command)):
+    for token in command_positions(command):
         if _tripwire_basename(token) == TRIPWIRE_TOKEN:
             return token
     return ""
@@ -648,7 +781,6 @@ __all__ = [
     "command_positions",
     "command_tokens",
     "command_to_argv",
-    "leading_token_is_systemd_run",
     "release_prepared",
     "prepare_spawn",
     "release_armed",

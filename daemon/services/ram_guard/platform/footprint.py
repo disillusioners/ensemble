@@ -205,12 +205,30 @@ class LinuxDaemonFootprint(MemoryFootprint):
         The per-pid exclusion uses ``RssAnon`` — the same anonymous-only
         metric as the cgroup line, so the two never disagree about what
         counts (a cache-like term is subtracted on neither side).
+
+        **The bound on the exclusion's error.**  The cgroup value and the
+        per-pid values are read at slightly different instants, so a stale
+        read can mis-state the exclusion by the sum of the AFFECTED
+        executions' footprints — several executions, not one.  The error
+        cuts in the **over-grant** direction (an UNDER-counted ``D``
+        enlarges ``A − D − R``), and it is bounded by the ``0.60 × A``
+        term and the 6 GiB hard cap — the fleet can never be granted more
+        than the host's available memory.  The pid set is resolved as
+        late as the implementation allows (immediately before the per-pid
+        reads), which shrinks the window.
         """
         measured = self.anon_bytes()
         if measured is None:
             return None
+        pids = exclude_pids
+        if callable(pids):
+            # Resolved AS LATE AS POSSIBLE: the pid set is read AFTER the
+            # cgroup value and immediately before the per-pid reads, so
+            # the window between "which pids are excluded" and "what do
+            # they use" is as small as the implementation allows.
+            pids = pids()
         excluded = 0
-        for pid in exclude_pids or ():
+        for pid in pids or ():
             value = _read_rss_anon(self._proc_root, int(pid))
             if value is not None:
                 excluded += int(value)

@@ -137,7 +137,11 @@ def test_the_dead_tripwire_duplicate_is_deleted():
     assert not hasattr(linux_cgroup, "FORWARD_DENYLIST_PREFIXES")
     assert "leading_token_is_systemd_run" not in linux_cgroup.__all__
     # The LIVE copy is spawn.py's.
-    assert hasattr(spawn_mod, "leading_token_is_systemd_run")
+    # The duplicate is gone from BOTH places (fix cluster E, N2): the
+    # spawn.py copy was DEAD (no production caller) and implemented a
+    # DIFFERENT rule from the live path — the same hazard C1 removed
+    # from linux_cgroup.py.
+    assert not hasattr(spawn_mod, "leading_token_is_systemd_run")
 
 
 # ── M2 — the reservation is NOT returned while the unit lives ──────────────

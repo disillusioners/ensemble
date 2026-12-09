@@ -558,7 +558,13 @@ class RamGuard:
                 # method falls back to the plain measurement.
                 own = getattr(provider, "own_anon_bytes", None)
                 if callable(own):
-                    value = own(exclude_pids=self._in_cgroup_guarded_pids())
+                    # A CALLABLE: the provider resolves the pid set as
+                    # late as possible (right before the per-pid reads),
+                    # which shrinks the window between the cgroup value
+                    # and the excluded pids' usage.
+                    value = own(
+                        exclude_pids=lambda: self._in_cgroup_guarded_pids()
+                    )
                 else:
                     value = provider.anon_bytes()
             except Exception:  # noqa: BLE001 — the seam never raises into the core

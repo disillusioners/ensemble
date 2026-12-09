@@ -30,7 +30,6 @@ from daemon.services.ram_guard.platform.base import Capability, MemoryRequest
 from daemon.services.ram_guard.spawn import (
     command_mints_unit,
     command_tokens,
-    leading_token_is_systemd_run,
     prepare_spawn,
 )
 
@@ -199,13 +198,19 @@ def test_the_tokeniser_handles_both_shapes():
         "exec systemd-run --unit=x true",
     ],
 )
-def test_the_leading_token_check_is_not_bypassed_by_a_wrapper_flag(command):
+def test_the_tripwire_is_not_bypassed_by_a_wrapper_flag(command):
     """THE M1 PIN — a wrapper's FLAG no longer swallows the payload token.
 
     RED against the pre-fix tree: the inner loop consumed the token AFTER
-    the flag, so ``sudo -n systemd-run ...`` returned False — ALLOWED.
+    the flag, so ``sudo -n systemd-run ...`` was ALLOWED.
+
+    **Repointed at the LIVE path (fix cluster E, N2):** the pin used to
+    exercise the DEAD ``leading_token_is_systemd_run`` duplicate, which
+    implemented a DIFFERENT rule from the production path — the same
+    hazard C1 removed from ``linux_cgroup.py``.  The duplicate is deleted;
+    the pin now discriminates the live tripwire.
     """
-    assert leading_token_is_systemd_run(command) is True, command
+    assert command_mints_unit(command), command
 
 
 @pytest.mark.parametrize(
@@ -221,9 +226,12 @@ def test_the_leading_token_check_is_not_bypassed_by_a_wrapper_flag(command):
         "echo hi",
     ],
 )
-def test_the_leading_token_check_still_allows_the_legitimate_shapes(command):
-    """The legitimate wrapper shapes are still allowed (no over-blocking)."""
-    assert leading_token_is_systemd_run(command) is False, command
+def test_the_tripwire_still_allows_the_legitimate_shapes(command):
+    """The legitimate wrapper shapes are still allowed (no over-blocking).
+
+    Repointed at the LIVE path (fix cluster E, N2).
+    """
+    assert not command_mints_unit(command), command
 
 
 def test_command_mints_unit_reports_the_offending_token():
@@ -327,5 +335,9 @@ def test_the_config_description_states_the_fence_scope():
     from daemon.config import RamGuardConfig
 
     description = RamGuardConfig.model_fields["exec_deny_unit_spawn"].description
-    assert "user bus" in description, description
-    assert "SYSTEM bus" in description, description
+    lowered = description.lower()
+    assert "user bus" in lowered, description
+    assert "system bus" in lowered, description
+    # And what remains UNCOVERED is named (the user-bus half is an owed
+    # hardening, not a silent gap — fix cluster E).
+    assert "not denied" in lowered or "does not cover" in lowered, description
