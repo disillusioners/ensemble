@@ -1585,3 +1585,29 @@ The lane's +6 hits are the five guideline marker occurrences and the one negativ
 **Correction (the same append-only row, one commit later):** the §2X count "21" was measured BEFORE this ledger row's own commit — at the FINAL tip (`07017dff6`) the measured count for `d3cc4aecb..HEAD` is **22** (`git rev-list --count`). The lesson stands: count the range at the tip you certify.
 
 **Correction (the same append-only row, one commit later):** the §2X count "21" was measured BEFORE this ledger row's own commit — at the FINAL tip (`07017dff6`) the measured count for `d3cc4aecb..HEAD` is **23** (`git rev-list --count`, including both ledger corrections). A count that names itself is a count that cannot converge: the certified number is the one measured at the tip the tester verifies, which the tester re-measures.
+
+## 2Y. The FINAL-FINAL PASS (round 5) — the three r5 Criticals closed, the registration closed, and the accepted-gap rows (2026-12-08; append-only)
+
+**#1 (export family) — FIXED and pinned.** `export VAR=value` is an assignment-bearing builtin (the assignments are merged into the command's env and checked for the four redirect keys). The bypass matrix gains the three export shapes (pinned REFUSE-AT-STAGING); the false-refusal matrix gains `export FOO=bar; git commit -m z` (ALLOW). The substitution result must be EXACTLY the binary (a path-suffixed substitution is a different binary and is ALLOWED — pinned). Measured: with the pre-fix guard restored (shim) the three export shapes land in NO-OP (ALLOWED) instead of REFUSE-AT-STAGING.
+
+**#2 (env -S '--') — FIXED and pinned.** GNU env still applies NAME=VALUE assignments after `--`; the guard's `--` handling (hunk 1 of BLOCKER 2) skipped them. The peel's `--` now continues (assignments after it are assignments, not the command) and the post-peel leading assignments are peeled into the env set and re-tested. The bypass matrix gains the `env --` shapes (pinned REFUSE-AT-STAGING); the false-refusal matrix gains the benign forms `env -- git commit -m z` and `env -- A=1 git commit -m z` (ALLOW — a benign assignment after `--` is treated as an ASSIGNMENT, not dropped, per A-N-1). X1 E2E re-run: the guard REFUSES and the branch tip KEEPS `.agents/x.md` (measured: before == after).
+
+**#3 (stash pathspec family) — FIXED and pinned.** The stash refusal covers EVERY stash carrying `-u`/`--include-untracked`/`-a`/`--all` regardless of pathspec, AND any stash whose pathspec names `.ephemeral` (with or without `-u`). A plain stash (no -u, no .ephemeral pathspec) is ALLOWED (the backstop is the standing L2 at stage). The remediation short-circuit no longer misclassifies a pathspec as an action (the action is read from the words BEFORE the `--` separator). Measured: with the pre-fix gate restored (shim) `git stash -u -- .ephemeral` is ALLOWED (the leak); after the fix REFUSE.
+
+**§4 (accepted gap, NO code) — the §2W row.** `git reset --hard|--mixed <branch>` ⇒ ALLOW ⇒ a `.ephemeral/side.txt` from another branch's commit lands at HEAD; the guard blocks neither the reset nor the later separate-call commit. The standing L2 at stage is the backstop. Recorded here with the numbers.
+
+**§5 (accepted gap) — the F4 writer-split.** The writer-split test passes only via a monkeypatched `copyfileobj`; under a REAL concurrent appender the mirror keeps a PREFIX (7 lines), the source the tail (33), and the note must say DECLINED (writer active) — never "reconciled". The round-4 fix's decline window (source hash before/after copy) is microseconds. The F4 leg in `tests/unit/tools/test_ephemeral_bash_reconciler.py` pins the DECLINED note; the real-concurrent-appender race is recorded as an accepted gap (the note NEVER says "reconciled"). Recorded here.
+
+**§6 (accepted gap) — the N2 over-refusal.** With a mirror path already in the index, `stash pop` / `read-tree -m -u HEAD` / `checkout-index -f -a` / `checkout -b` are refused though they commit nothing — and `read-tree -m -u HEAD` is the guard's OWN index-wipe remedy. The fix scopes the N2 refusal to `stash` / `stash push` (with `-a`/`--all`) and ALLOWS the four remediation verbs (pinned). Recorded here.
+
+**§7 (accepted gap) — the credential pack runtime.** PASS 38/38 but 310.54 s pytest / 321.3 s wall — OVER the house 300 s cap (+7.1%); the registered row grants `timeout 900` (3× the cap); the trend is 165.4 → 238.3 → 310.5 s as `.ephemeral` grew 11,911 → 14,205 files. The sweep's ephemeral enumeration is the growth path; the pack must not breach the house cap silently. Recorded here WITH the numbers; the fix (slimming the enumeration) is a tester-lane item, not a coder-lane item. The lane says explicitly: ledgered with the numbers, not fixed.
+
+**The `_stash_action` note — recorded.** `_stash_action` takes the first non-flag argument; `--quiet=push`-style forms are unmodelled. The unmodelled forms resolve to the creating action, which is the SAFE (refusal) direction. Recorded as a residual.
+
+**The registration — CLOSED.** `tests/packs/ephemeral_preexisting_reds_test.sh` is now registered in the PACKS.md ephemeral block (the commit-guard pack stays green at 392 nodes; the pre-existing-reds pack runs 30 nodes and reports the expected pre-existing red). `tests/unit/services/test_kms_lite.py` rides the code-writers pack (36 nodes, GREEN). Every lane test file is now in a GATES list.
+
+**The bypass-matrix.md count — CORRECTED.** The measured table says 91 shapes (68 REFUSE-AT-STAGING, 9 RESIDUE-then-commit-REFUSED, 9 NO-OP, 1 COMMITTED-LEAK = {own-46}); the previous "80 shapes" was stale.
+
+**The PACKS.md stamp — re-stamped** at the FINAL FIX PASS code tip `0d9c38439` with the measured node counts (commit-guard 392, readthrough 29, bash 27, arms 15, code-writers 36, janitor 44, doc-deny 9, split-gate 9, router 75, kill-switch 27, credential 38).
+
+*Appended 2026-12-08 by the FINAL-FINAL PASS (end-of-file append only — no line above was inserted, deleted or rewritten).*
