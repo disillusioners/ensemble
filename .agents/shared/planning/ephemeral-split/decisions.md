@@ -1687,3 +1687,62 @@ them as owned rather than as gaps:
   under the 300 s cap; pre-merge 241.79 s + ephemeral leg 167.94 s).
 
 *Appended 2026-12-09 by the I3 close-out (append-only).*
+
+## 4A. Final-gate findings F1–F4 (2026-12-09; append-only, supersede where a figure is corrected)
+
+**F1 — the commit-guard node count is CORRECTED (supersedes the 392 figure).**
+The `ephemeral_commit_guard_test` row carried **392**; the same 14 `GATES=`
+collect **533** nodes (measured from the tree:
+84+36+20+9+6+3+11+5+17+29+61+233+17+2 = **533**). The `392` was stale — the
+round's added shapes (B1/B2/B3/I5) and the matrix's 3-assertion parametrization
+(class + TREE-WIPE + redirect-target) grew the pack from 392 to 533. The row is
+now **533/533**.
+
+**Block totals (recomputed from the measured per-row counts — the 743 figure is NOT carried).**
+- 10 primary packs: router 75 + readthrough 29 + bash 28 + commit-guard **533** +
+  kill-switch 27 + split-gate 9 + allowlist-arms 15 + code-writers 46 +
+  doc-deny 9 + janitor 44 = **815**.
+- + preexisting-reds **30** (29 passed + 1 expected red) = **845**.
+- + credential pre-merge **37** (1 deselected) = **882**.
+- + credential ephemeral **1** = **883**.
+- + lane-touched-house **2186** (the FINDING-2 registration pack, NEW) = **3069**.
+So the pre-existing block total is **883** (was 742 with the stale 392:
+742 − 392 + 533 = **883**); the full total including the new registration pack is
+**3069**. Every count is measured from the tree (per-file sums pasted in the
+pack rows).
+
+**F2 — GATES coverage closed; FOREIGN modules stay sweep-covered.**
+The 8 lane-touched house modules that were in NO `tests/packs/*.sh` GATES list
+are now registered in `tests/packs/ephemeral_lane_touched_house_tests_test.sh`
+(one-line reason per module): `test_kms_raw_row_migration.py` (27),
+`test_builtin_mcp_servers.py` (88), `test_plane_operator_route_gates.py` (9),
+`test_prompt_section_reference_integrity.py` (1935),
+`test_disk_executor_family_declaration.py` (22), `test_persona_neutrality.py` (4),
+`test_metrics_family_adjudication.py` (48),
+`test_filesystem_walk_guardrails.py` (53) = **2186 nodes**; run: 19 failed /
+2150 passed / 17 errors — the 19 reds are the recorded pre-existing set (17
+PROMPTREGEX, 1 persona lore, 1 metrics allowlist), the 17 errors the
+builtin-MCP memoir-config ENV-induced family. **FOREIGN modules stay
+sweep-covered BY DESIGN** — the lane never touched these, so they are NOT
+pack-covered and are verified only by the unit-shard sweep (19/19 NET-NEW 0).
+The FOREIGN set (in no pack, not lane-touched): `test_kms_marker_roundtrip.py`,
+`test_proactive_compaction_fix_p1b.py`, `test_blueprint_scope.py`,
+`test_compaction_escape_hatches_round2.py`, `test_disk_class_budget.py`,
+`test_resource_threshold_response_revision.py`. (`ephemeral_guard_matrix_helpers.py`
+is a shared helper module, not a test module.)
+
+**F3 — `git stash create` residual (recorded precisely).**
+`git stash create` writes a **dangling commit object** carrying `.ephemeral/x`
+in the tracked fixture—**no ref-level exposure** (the blob pre-exists in the
+fixture; no `refs/stash` is created). The creating-stash refusal covers
+`stash`/`push`/`save`; `stash create` is NOT a ref-writing form and is left as
+a recorded residual (the pre-existing blob is the carrier, not a new leak).
+One row; no code.
+
+**F4 — 12-vs-13 count note (recorded, not rewritten).**
+`e4908e8a2`'s commit message says "12 rows" where `PACKS.md` carries **13**
+ephemeral rows (the 13th is the `credential_literal_scan_ephemeral_test` leg
+registered at I4). The message is not rewritten (history is immutable); the
+discrepancy is recorded here.
+
+*Appended 2026-12-09 by the final-gate registration pass (append-only).*
