@@ -362,10 +362,19 @@ def _split_assignments(words: list[str]) -> tuple[dict[str, str], list[str]]:
     """Peel leading ``VAR=value`` assignments off a segment."""
     env: dict[str, str] = {}
     i = 0
-    while i < len(words) and _ASSIGNMENT_RE.match(words[i]):
-        name, _, value = words[i].partition("=")
-        env[name] = value
-        i += 1
+    while i < len(words):
+        if words[i] == "--":
+            # FINAL-FIX BLOCKER 2: GNU env keeps applying NAME=VALUE after
+            # '--', so the terminator does NOT stop the peel (it is
+            # consumed) — the assignments after it are still assignments.
+            i += 1
+            continue
+        if _ASSIGNMENT_RE.match(words[i]):
+            name, _, value = words[i].partition("=")
+            env[name] = value
+            i += 1
+            continue
+        break
     return env, words[i:]
 
 
@@ -1147,6 +1156,19 @@ def detect_intent(
         if not words:
             continue
         cmd = words[0]
+        # FINAL FIX (export family): ``export VAR=value`` is an
+        # assignment-bearing builtin — the assignments are part of the
+        # command's env and are checked for the four redirect keys.
+        if _basename(cmd) == "export":
+            for w in words[1:]:
+                if _ASSIGNMENT_RE.match(w):
+                    name, _, value = w.partition("=")
+                    seg_env[name] = value
+            if any(k in seg_env for k in (
+                "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY",
+            )):
+                env_redirect = True
         # NEW-C1: the command word is matched by BASENAME — an absolute
         # path (``/usr/bin/git commit -m z``) is the same invocation.
         cmd_base = _basename(cmd)

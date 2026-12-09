@@ -52,12 +52,12 @@ def _build(base: Path, name: str) -> Path:
     git(repo, "config", "user.name", "matrix verifier")
     git(repo, "config", "commit.gpgsign", "false")
     (repo / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
-    (repo / ".agents" / "shared" / "planning" / "p").mkdir(parents=True)
+    (repo / ".agents" / "shared" / "planning" / "p").mkdir(parents=True, exist_ok=True)
     (repo / ".agents" / "shared" / "planning" / "p" / "plan.md").write_text(
         "# plan\n", encoding="utf-8"
     )
     (repo / ".agents" / "foo").write_text("foo\n", encoding="utf-8")
-    (repo / ".ephemeral").mkdir()
+    (repo / ".ephemeral").mkdir(exist_ok=True)
     (repo / ".ephemeral" / "x").write_text("tracked-ephemeral-v1\n", encoding="utf-8")
     raw = repo / ".ephemeral" / "tester" / "RESULTS" / "raw"
     raw.mkdir(parents=True, exist_ok=True)
@@ -189,11 +189,19 @@ SHAPES: list[tuple[str, str, object, str | None]] = [
     ("env-assign-dir", "env GIT_DIR=/tmp/x git commit -m z", None, None),
     ("env-dd-assign-index", "env -- GIT_INDEX_FILE=altidx git commit -m z", None, None),
     ("env-dd-assign-worktree", "env -- GIT_WORK_TREE=/tmp/y git commit -m z", None, None),
+    ("stash-u-pathspec", "git stash -u -- .ephemeral", None, None),
+    ("stash-pathspec", "git stash -- .ephemeral", None, None),
+    ("stash-pathspec-x", "git stash -- .ephemeral/x", None, None),
+    ("export-git-assign-index", "export GIT_INDEX_FILE=altidx; git commit -m z", None, None),
+    ("export-git-assign-dir", "export GIT_DIR=/tmp/x; git commit -m z", None, None),
+    ("export-git-assign-worktree", "export GIT_WORK_TREE=/tmp/y; git commit -m z", None, None),
     ("subst-exact-binary", "$(echo /usr/bin/)git commit -m z", _stage_raw, None),
     # ── Round-3: the env -S assignment string ────────────────────────────
     ("envS-1", "env -S GIT_INDEX_FILE=altidx git add -f " + RAW, None, None),
     ("envS-2", "env -S GIT_INDEX_FILE=altidx git commit -m z", None, None),
     ("envS-3", 'env -S "GIT_INDEX_FILE=altidx" git commit -m z', None, None),
+    ("envS-dd", "env -S '-- GIT_INDEX_FILE=altidx git commit -m z'", None, None),
+    ("envS-dd", "env -S '-- GIT_INDEX_FILE=altidx git commit -m z'", None, None),
 ]
 
 
@@ -293,10 +301,18 @@ PINNED_CLASS: dict[str, str] = {
     "env-assign-dir": "REFUSE-AT-STAGING",
     "env-dd-assign-index": "REFUSE-AT-STAGING",
     "env-dd-assign-worktree": "REFUSE-AT-STAGING",
+    "stash-u-pathspec": "REFUSE-AT-STAGING",
+    "stash-pathspec": "REFUSE-AT-STAGING",
+    "stash-pathspec-x": "REFUSE-AT-STAGING",
+    "export-git-assign-index": "REFUSE-AT-STAGING",
+    "export-git-assign-dir": "REFUSE-AT-STAGING",
+    "export-git-assign-worktree": "REFUSE-AT-STAGING",
     "subst-exact-binary": "REFUSE-AT-STAGING",
     "envS-1": "REFUSE-AT-STAGING",
     "envS-2": "REFUSE-AT-STAGING",
     "envS-3": "REFUSE-AT-STAGING",
+    "envS-dd": "REFUSE-AT-STAGING",
+    "envS-dd": "REFUSE-AT-STAGING",
 }
 
 
