@@ -2846,7 +2846,8 @@ class ServicesConfig(BaseSettings):
     # entry alone would be a DEAD OVERRIDE (a silent no-op that looks
     # writable and is not). A managed-key surface is a SEPARATE lane
     # that needs BOTH the registry entry AND a re-point of the resolver
-    # at ``daemon/api.py:4261``.
+    # at ``daemon/api.py:4271`` (import) / ``daemon/api.py:4283``
+    # (construction).
     #
     # RESTART-SCOPED: the value is read ONCE at BOOT (the lifespan's
     # job-lock sweep wiring), exactly like
