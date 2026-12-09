@@ -56,20 +56,34 @@ from daemon._special_token_fingerprint import fingerprint_special_tokens
 # of "this turn hit the step ceiling" — the parent then revives the child into
 # the SAME wall.
 #
-# IMPORT DEFENSIVENESS: the import is guarded so a LangGraph version bump that
-# moves/renames the class can never break THIS module's import (every error
-# path in the daemon imports it). The name+module matcher in
-# :func:`_is_graph_recursion_error` keeps the lane working even when the
-# direct import is unavailable.
+# IMPORT DEFENSIVENESS: the import is guarded so that ANY failure while
+# importing the class — a LangGraph version bump that RELOCATES it, a broken
+# install, or a non-ImportError raised during the import — can never break
+# THIS module's import (every error path in the daemon imports it). The guard
+# catches ``Exception`` (not just ``ImportError``) on purpose: a broken
+# langgraph install must degrade this module, never break it.
+#
+# A RENAME is NOT covered by either detector: the isinstance check compares
+# against the imported symbol and the fallback matches the literal class name
+# ``GraphRecursionError``. A renamed class (e.g. ``RecursionCeilingError``)
+# falls through to the generic ``runtime_error`` lane — only a RELOCATION is
+# tolerated by the name+module matcher in :func:`_is_graph_recursion_error`.
+logger = logging.getLogger(__name__)
+
 try:  # pragma: no cover - the direct import path is environment-dependent
     from langgraph.errors import GraphRecursionError as _GraphRecursionError
-except ImportError:  # pragma: no cover - LangGraph missing/relocated the class
+except Exception as _langgraph_import_err:  # pragma: no cover - missing/broken
+    # Degraded value: ``None`` keeps the name+module matcher in charge.
     _GraphRecursionError = None
+    logger.warning(
+        "message_processing_errors: could not import "
+        "langgraph.errors.GraphRecursionError (%s) — falling back to the "
+        "name+module matcher",
+        type(_langgraph_import_err).__name__,
+    )
 
 if TYPE_CHECKING:
     pass
-
-logger = logging.getLogger(__name__)
 
 
 def _truncate_error(error: str, max_len: int = MAX_ERROR_LEN) -> str:
@@ -98,15 +112,29 @@ def _truncate_error(error: str, max_len: int = MAX_ERROR_LEN) -> str:
 def _is_graph_recursion_error(e: Exception) -> bool:
     """Return True when ``e`` is a LangGraph recursion-ceiling exhaustion.
 
-    Two independent detectors, so a LangGraph version bump that relocates or
-    renames the class cannot silently downgrade the terminal back to the
-    generic ``runtime_error`` lane:
+    Two independent detectors, so a LangGraph version bump that RELOCATES the
+    class cannot silently downgrade the terminal back to the generic
+    ``runtime_error`` lane:
 
     1. ``isinstance`` against the imported class (fast, exact).
     2. A class-name + module-name match (the fallback used when the direct
        import is unavailable). The module check keeps the matcher narrow: only
        a class named ``GraphRecursionError`` living under ``langgraph.*``
        qualifies.
+
+    BOUNDARY — a RENAME defeats BOTH detectors: the isinstance check compares
+    against the imported symbol, and the fallback matches the literal class
+    name ``GraphRecursionError``. A class renamed to e.g.
+    ``RecursionCeilingError`` falls through to the generic ``runtime_error``
+    lane. Only a RELOCATION is tolerated by the fallback.
+
+    BOUNDARY — a class whose ``__module__`` is SPOOFED to a ``langgraph.*``
+    path matches BY DESIGN: the fallback is a name+module string match, so any
+    class that claims to live under ``langgraph.errors`` and carries the name
+    ``GraphRecursionError`` is treated as a recursion-ceiling exhaustion. The
+    trade-off is deliberate — a false positive routes the parent to the
+    budget-cut guidance (a terminus, not a fault), while a false negative
+    lets the parent retry into the same wall.
 
     Args:
         e: The exception to test.
@@ -121,9 +149,18 @@ def _is_graph_recursion_error(e: Exception) -> bool:
         except TypeError:  # pragma: no cover - defensive: non-class symbol
             pass
     exc_type = type(e)
+    # ``__module__`` is not guaranteed to be a string: a class built with
+    # ``type("X", (RuntimeError,), {"__module__": None})`` carries None. An
+    # unconditional ``.split(".")`` would raise AttributeError INSIDE this
+    # matcher, and the matcher is called from ``_classify_error_type`` —
+    # which runs BEFORE the first ``try:`` of the error handler, so the
+    # AttributeError would escape the handler and the parent report would
+    # never be sent. A defensive helper that crashes and suppresses the
+    # report is worse than no helper.
+    module = exc_type.__module__ or ""
     return (
         exc_type.__name__ == "GraphRecursionError"
-        and exc_type.__module__.split(".")[0] == "langgraph"
+        and module.split(".")[0] == "langgraph"
     )
 
 

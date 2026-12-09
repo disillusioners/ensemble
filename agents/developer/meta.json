@@ -16,5 +16,6 @@
     "allow": ["instance", "bash", "proc", "filesystem", "time", "self", "help", "image", "knowledge", "mcp", "context", "shared_meta_kv", "service", "pok", "nest-report", "project_future"],
     "deny": ["edit_file", "write_file"]
   },
-  "team_members": ["coder", "worker"]
+  "team_members": ["coder", "worker"],
+  "recursion_limit_multiplier": 7
 }

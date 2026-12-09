@@ -78,9 +78,19 @@ Do not wait for the failed instance to recover by itself."""
 #
 # This is a DELIBERATE terminus, NOT a fault: it stays OUT of
 # ``CRITICAL_ERROR_TYPES`` (severity ``warning``).
+#
+# THE TERMINAL FACT IS IN-BAND: the type-specific block REPLACES the generic
+# hint, and the generic hint was the only place that told the parent the
+# instance is terminal. Without that fact a parent can read "continue with a
+# NARROWER scope" as *wait for the cut turn to continue* rather than
+# *re-dispatch*. On this path the instance IS made terminal —
+# ``handle_message_processing_error`` publishes ``status="error"`` — so the
+# sentence is TRUE. It deliberately avoids the word "revive" (a revive
+# re-enters the same wall).
 TURN_BUDGET_EXHAUSTED_GUIDANCE = """\
 [TURN BUDGET EXHAUSTED]
 This turn was cut by the step budget, not by a fault — the work done before the cut is preserved in the checkpoint.
+The instance's status is ERROR and it will not resume on its own — re-dispatch a narrower scope.
 Recovery: continue with a NARROWER scope, or with a larger step budget for that agent. Do not retry the same scope into the same wall."""
 
 

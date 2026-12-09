@@ -328,6 +328,83 @@ class TestRecursionErrorClassification:
 
 
 # ---------------------------------------------------------------------------
+# (f) DEGRADED EXCEPTION ATTRIBUTES — the classifier must NEVER crash
+# ---------------------------------------------------------------------------
+
+
+class TestDegradedExceptionAttributes:
+    """A hostile/degraded ``__module__`` must not crash the classifier.
+
+    ``exc_type.__module__`` is not guaranteed to be a string: a class
+    built with ``type("X", (RuntimeError,), {"__module__": None})`` carries
+    ``None``. The matcher used to call ``exc_type.__module__.split(".")``
+    unconditionally, so such an exception raised ``AttributeError`` INSIDE
+    ``_classify_error_type``.
+
+    THAT IS NOT A COSMETIC BUG. ``_classify_error_type`` is called at
+    ``handle_message_processing_error`` BEFORE the first ``try:`` block, so
+    the ``AttributeError`` escaped the whole error handler and the PARENT
+    REPORT WAS NEVER SENT — the exact failure this lane exists to fix,
+    reintroduced by the guard that was meant to prevent it. A defensive
+    helper that crashes and suppresses the report is worse than no helper.
+    """
+
+    @staticmethod
+    def _none_module_recursion_error() -> Exception:
+        """An exception whose class carries ``__module__ = None``."""
+        return type(
+            "GraphRecursionError",
+            (RuntimeError,),
+            {"__module__": None},
+        )("Recursion limit of 300 reached")
+
+    def test_classification_does_not_raise_on_a_none_module(self):
+        """(f) The classifier returns a lane instead of raising."""
+        error = self._none_module_recursion_error()
+
+        # Must not raise AttributeError.
+        result = _classify_error_type(error)
+
+        # ``__module__ is None`` means the class does NOT live under
+        # ``langgraph.*``, so the narrow matcher must NOT match it: it
+        # falls through to the generic RuntimeError lane.
+        assert result == "runtime_error", (
+            f"expected the generic runtime_error lane, got {result!r}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_parent_report_is_not_suppressed_by_a_none_module(self):
+        """(f) The parent still receives the report."""
+        from daemon.services.message_processing_errors import (
+            handle_message_processing_error,
+        )
+
+        manager = _make_manager()
+        # Neutralise the other two side-effects (DB event, lifecycle
+        # publish) so only the parent-report side-effect is observed.
+        manager._event_bus = None
+        manager._event_repo = None
+        manager._publish_instance_lifecycle_event = None
+        send_error_report = AsyncMock()
+        manager._send_error_report = send_error_report
+
+        await handle_message_processing_error(
+            instance_manager=manager,
+            instance_id=CHILD_ID,
+            error=self._none_module_recursion_error(),
+            message_id="msg-none-module-1",
+        )
+
+        send_error_report.assert_awaited_once()
+        kwargs = send_error_report.await_args.kwargs
+        assert kwargs["error_type"] == "runtime_error", (
+            "the parent must still be told what happened, got "
+            f"{kwargs['error_type']!r}"
+        )
+        assert kwargs["instance_id"] == CHILD_ID
+
+
+# ---------------------------------------------------------------------------
 # (d) Every pre-existing classification is unchanged
 # ---------------------------------------------------------------------------
 
@@ -440,6 +517,36 @@ class TestParentReceivesTheDistinctType:
         assert "Try revive" not in message
 
     @pytest.mark.asyncio
+    async def test_guidance_states_the_terminal_fact(self):
+        """(c) The guidance says the instance is TERMINAL and will not resume.
+
+        The type-specific block REPLACES the generic hint, and the generic
+        hint was the only place that told the parent the instance is
+        terminal. Without that in-band fact a parent can read "continue
+        with a NARROWER scope" as *wait for the cut turn to continue*
+        rather than *re-dispatch*. On this path the instance IS made
+        terminal (``handle_message_processing_error`` publishes
+        ``status="error"``), so the sentence is TRUE.
+
+        The word "revive" must stay ABSENT (a revive re-enters the same
+        wall) — the terminal sentence uses "re-dispatch" instead.
+        """
+        message = await _send_error_report_and_get_message(
+            error="Recursion limit of 300 reached without hitting a stop condition.",
+            error_type="turn_budget_exhausted",
+        )
+
+        guidance = TYPE_SPECIFIC_GUIDANCE["turn_budget_exhausted"].lower()
+        assert "status is error" in guidance, (
+            "the guidance must state the instance's terminal status, got "
+            f"{guidance!r}"
+        )
+        assert "will not resume on its own" in guidance
+        assert "revive" not in guidance
+        # The report carries the same guidance the parent will read.
+        assert "status is error" in message.lower()
+
+    @pytest.mark.asyncio
     async def test_existing_types_still_carry_the_generic_hint(self):
         """NEGATIVE: no existing type's report changed."""
         message = await _send_error_report_and_get_message(
@@ -516,6 +623,71 @@ class TestParentReceivesTheDistinctType:
 
 class TestModuleImportSafety:
     """The module imports even without ``langgraph.errors.GraphRecursionError``."""
+
+    def test_non_import_error_during_the_import_degrades_safely(self):
+        """(e) A BROKEN langgraph install must not break THIS module's import.
+
+        The guard used to catch ``ImportError`` only, so ANY other failure
+        raised while importing the class (a broken install raising e.g.
+        ``RuntimeError`` during module execution) propagated out of the
+        module body and broke the import of THIS module — and every error
+        path in the daemon imports it. The guard now degrades on ANY
+        exception and keeps ``_GraphRecursionError = None`` so the
+        name+module fallback still carries the classification.
+        """
+        import daemon.services.message_processing_errors as live_module
+
+        module_path = live_module.__file__
+        assert module_path is not None
+
+        class _BrokenLanggraph:
+            """Module-like object whose attribute access explodes."""
+
+            def __getattr__(self, name):
+                raise RuntimeError("langgraph install is broken")
+
+        spec = importlib.util.spec_from_file_location(
+            "daemon.services.message_processing_errors_broken_import_probe",
+            module_path,
+        )
+        assert spec is not None and spec.loader is not None
+        probe = importlib.util.module_from_spec(spec)
+
+        with patch.dict(sys.modules, {"langgraph.errors": _BrokenLanggraph()}):
+            # Must NOT raise — the module still loads.
+            spec.loader.exec_module(probe)
+
+            # Degraded value kept: the fallback matcher carries the lane.
+            assert probe._GraphRecursionError is None
+
+            class GraphRecursionError(RuntimeError):  # noqa: N801
+                __module__ = "langgraph.errors"
+
+            assert probe._is_graph_recursion_error(GraphRecursionError()) is True
+            assert probe._classify_error_type(GraphRecursionError()) == (
+                "turn_budget_exhausted"
+            )
+
+        # The live module is untouched by the probe.
+        assert live_module._classify_error_type(ValueError("nope")) == (
+            "invalid_data"
+        )
+
+    def test_docstring_states_that_a_rename_defeats_both_detectors(self):
+        """(e) The matcher documents the boundary it does NOT cover."""
+        doc = (_is_graph_recursion_error.__doc__ or "").lower()
+        assert "rename" in doc, (
+            "the docstring must state that a RENAME defeats both detectors"
+        )
+        assert "defeats both detectors" in doc
+
+    def test_docstring_states_the_spoofed_module_boundary(self):
+        """(e) The matcher documents the spoof it accepts BY DESIGN."""
+        doc = (_is_graph_recursion_error.__doc__ or "").lower()
+        assert "spoof" in doc, (
+            "the docstring must state that a spoofed __module__ matches"
+        )
+        assert "by design" in doc
 
     def test_module_imports_without_langgraph_graph_recursion_error(self):
         """(e) Simulate the class being unavailable — the module still imports.
