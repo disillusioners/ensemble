@@ -1017,7 +1017,7 @@ class ReleasePointer(Protocol):
 | Aspect | Linux today | macOS | Windows |
 |---|---|---|---|
 | **Pointer** | `releases/<ver>` — a **relative symlink** (`scripts/upgrade/lib.sh:7308-7315`) | 🟢 **identical** — relative symlinks work `[PLATFORM]`; the `mv -h` vs `mv -T` dispatch already handles the BSD difference | 🔴 **the symlink is the problem.** `daemon/services/release_pointer_check.py:118-125` assumes `is_symlink()`/`os.readlink`. Windows `[PLATFORM]` symlinks need Developer Mode or `SeCreateSymbolicLinkPrivilege`; **directory JUNCTIONS (`mkLink /J`) do not** ⇒ the pointer can be a junction — **or** the pointer becomes a file (a pointer-file redesign) |
-| **State contract** | 🟢 `releases/state.json` — a clean JSON contract (`lib.sh:1530-1545`: `current`/`previous`/`in_flight`/`rollback_window_count`/`cooldown_until`/`quarantined`/`history`) | 🟢 identical | 🟢 identical |
+| **State contract** | 🟢 `releases/state.json` — a clean JSON contract (`lib.sh:1530-1545`: `current`/`previous`/`in_flight`/`rollback_window_count`/`cooldown_until`/`quarantined`/`history`) — **the LIVE PROD journal** (scope note: §7.2 O-4) | 🟢 identical | 🟢 identical |
 | **Drift behaviour** | **Non-blocking by design** — warning token `release-pointer-drift` (`daemon/services/release_pointer_check.py:45`); it does **not** stop a drift | identical | identical |
 | **Blast radius** | The release/rollback machinery is the house's **crown jewel**; a bad flip is unrecoverable | — | — |
 | **Privilege** (per platform) | **NONE** — a symlink flip inside the operator-owned `releases/` tree (`lib.sh:7308-7315`); no unit, no capability, no elevation | **NONE** — the same `mv -h -f` flip under the operator uid; `launchctl` plays no part (`lib.sh:7296`) | **NONE for a junction** — `mkLink /J` needs no privilege `[PLATFORM]`; a *real* symlink would need Developer Mode or `SeCreateSymbolicLinkPrivilege` `[PLATFORM]` (§6.2) |
@@ -1046,7 +1046,7 @@ a future target.**
 | `id -u` | `lib.sh:7519` (launchd `[PLATFORM]` domain `gui/$(id -u)`), `:8179`; `watchdog-watcher.sh:336` | 🟢 POSIX-ish |
 | **locks in the ceremony** | **`flock` is ABSENT** from `scripts/maintenance/` (0) and from the ceremony path (`lib.sh:71`, `executor_family.sh:473,604` are comments saying NOT used); real locks are **mkdir-CAS**: `executor_family.sh:492-495,538-545` (ln CAS steal), `:614` (`kill -0`), `launcher.sh:3170`, `upgrade_tools.py:5628-5640` | 🟢 **portable** |
 | **release layout** | `releases/<ver>/{ensemble-prod, agents/, frontend/dist/, launcher.sh, config.yaml, scripts/upgrade/*, daemon/plugin_subsystem/}` + provenance sidecars (`stage.sh:5-40`, `:685`, `:360-363`) | 🟢 **plain directories + symlinks** |
-| **`state.json` schema** | `lib.sh:1527-1555`: `current` / `previous` / `in_flight` / `rollback_window_count` / `cooldown_until` / `quarantined[]` / `history[]`. **`previous` is a JOURNAL FIELD, not a symlink.** Retention `RETENTION_KEEP=3` (`lib.sh:422`) | 🟢 **pure JSON** |
+| **`state.json` schema** | `lib.sh:1527-1555`: `current` / `previous` / `in_flight` / `rollback_window_count` / `cooldown_until` / `quarantined[]` / `history[]`. **`previous` is a JOURNAL FIELD, not a symlink.** Retention `RETENTION_KEEP=3` (`lib.sh:422`) — **the LIVE PROD journal** (scope note: §7.2 O-4) | 🟢 **pure JSON** |
 | **`current` + the second alias** | `atomic_flip` (`lib.sh:7293-7310`) → `ln -sfn "releases/$ver" "$INSTALL_DIR/current.new.$$"` (`:7308`) → `mv -h -f` / `mv -T -f`. Launcher carries a **byte-identical standalone twin** `_js_flip_current` (`launcher.sh:3467-3489`). A **SECOND alias `releases/current` is ceremony-owned**: `lib.sh:7326`, maintenance `:7320-7365`, repair CLI `pointer-alias-repair.sh` | 🟢 **macOS `[PLATFORM]` fine; Windows-only problem** |
 | **bare `readlink` (no `-f`)** | reads use bare `readlink`: `lib.sh:4728,6240,7348,7373,12129,12132,12153,12750`; `rollback.sh:85`; `launcher.sh:4537,5039,5580` | 🟢 portable |
 | **PyInstaller** | `ensemble.spec:132-152` — **ONE-FILE EXE**; `console=True` (`:146`), `upx=True` (`:142`), `runtime_tmpdir=None` (`:144`), `runtime_hooks=['rthook_tiktoken.py','rthook_ssl.py']` (`:114`), `binaries=[]` (`:8`), `hiddenimports=` (`:42-113`), `excludes=` (`:115-123`). **NO Linux-only artifact; NO arch gate** (0 hits for `uname -m` / `uname -p` / `dpkg --print-architecture`). Built **per-host, never cross-built** (`stage.sh:272`) | 🟡 **per-OS build, not per-OS code** |
@@ -1648,18 +1648,42 @@ adapter columns; a new subsection beside the existing `ensemble-treecheck.servic
 | **W-5** | **The `Persistent=true` catch-up semantics on macOS** | The deployment doc names it as the delta (*"missed timer windows during sleep are skipped"*, `docs/deployment.md:335`); launchd has **no** equivalent. The protection oneshot timers (`OnCalendar=*:0/30` + `Persistent=true`, `OnBootSec=60`) are a **Linux-side** construct whose macOS analogue is `StartInterval`/`StartCalendarInterval`. | A macOS nest runs the **periodic** protections (treecheck / install-snapshot) and the missed-window gap becomes material. |
 | **W-6** | **The `mcps_client` / Remote Hand GOOS matrix** | The daemon **never execs** Go — the seam is a **WebSocket protocol** (`/api/mcps-gateway/ws`, `daemon/services/mcps_gateway/config.py:12`), portable by construction; the daemon-side gateway is pure Python. The hand's own build matrix is **UNPROVEN** — **a cross-repo question** (no goreleaser, no GOOS list in this repo; evidence is macOS-leaning: LaunchAgent install, `.app` bundle, `~/Library/Application Support` config). **Do not repeat the hypothesis that it is already cross-platform.** | A macOS nest must run the Remote Hand — then the hand's build matrix becomes a **release** dependency of the macOS deployment. |
 
-> ### 🔴 CROSS-LANE COUPLING — THE PROMOTE IS BLOCKED ON THE JOURNAL, NOT ONLY THE RECLAIM (O-4)
+> ### 🔴 CROSS-LANE COUPLING — THE JOURNAL ROLE FIELDS ARE RESTORED; THE INTEGRITY PREFLIGHT
+> MUST RE-RUN AGAINST THE FINAL TIP (O-4)
 >
-> 1. **The promote's integrity preflight reads the journal's `current` / `previous` ROLE FIELDS,
->    and they are CORRUPTED:** `current="v6"`, `previous="v5"` — to be restored to
->    **v0.32.38 / v0.32.35** per the journal's own **01:34:57Z** commit (POK
->    `deploy-01-journal-role-fields-restore-gate`: *"promote.sh sources CUR from that field, so
->    any next promote aborts at preflight exit 78"*).
->    ⇒ **The journal restore is a HARD PRECONDITION OF THE PROMOTE as well as of the reclaim.**
->    **The reclaim lane owns it. ⛔ This map does not attempt any restore.**
-> 2. **The staged v0.32.40's `source_commit` is exactly `310ec5ec6` while `origin/latest` has
->    moved to `1de7076f5`** ⇒ **the staged release's integrity preflight MUST BE RE-RUN against the
->    moved base.** The **owner's ceremony to order.**
+> 1. **THE JOURNAL ROLE FIELDS ARE RESTORED — this precondition is SATISFIED (measured, not
+>    relayed).** The **LIVE PROD journal** is `/home/nea/agents-ensemble/releases/state.json`:
+>    **`current='v0.32.38'`, `previous='v0.32.35'`, `in_flight=None`** — **restored at 00:57:43Z**
+>    by the sanctioned single writer under `lock_acquire`; the pre-repair backup is
+>    `releases/state.json.pre-role-repair.20261209T005741Z.bak`; the **`journal_role_restore`
+>    event was appended verbatim**; the lock was released; the `current` symlink was **untouched**;
+>    **14 top-level keys**; **history length 319**. Independently corroborated by the reclaim
+>    lane's **sonic-leader at 01:01:30Z**, and measured across **every** `state.json` on the host
+>    at **2026-12-09T02:36:27Z** (front door). ⇒ **The journal is no longer a blocker; this map's
+>    earlier "the restore is a hard precondition" statement is SUPERSEDED.**
+>    · **PROVENANCE OF THIS DOCUMENT'S OWN EARLIER CLAIM — do not read this map's earlier wording
+>    as a measurement:** *this map carried the `v6`/`v5` value as a **SECONDHAND** assertion
+>    relayed in the front door's 2026-12-08 message and **never read by this lane** (the install
+>    dir was outside its read constraint); corrected **2026-12-09** against the live journal
+>    (front-door measurement **02:36:27Z**; sonic-leader corroboration **01:01:30Z**).*
+>    · **The `v6`/`v5` pair survives ONLY inside the PRE-REPAIR SNAPSHOT**
+>      `.install-snapshots/snap-20261208T210001Z/…` — **the SNAPSHOT's value, NOT the live
+>      journal's**, exactly where a pre-repair snapshot should keep it. The post-repair snapshot
+>      `snap-20261209T013001Z` carries the **restored** roles.
+>    · ⚠️ **SCOPE WARNING — the DEMO nest's journal is a SEPARATE LEDGER.**
+>      `/home/nea/agents-ensemble-demo/releases/state.json` carries **`current='v0.16.3'`,
+>      `previous='v0.16.2-demo-e2e'`** — **prod roles must NEVER be restored into it.** Every
+>      journal reference in this document is scoped to the **LIVE PROD** journal path above.
+>    · ⇒ **WHAT THE RECLAIM LANE STILL OWNS (this replaces the restore as the outstanding item):**
+>      the **SEAM FENCE + its one-shot review verdict** — the drill-gate commit **`8bd60490c`**
+>      has landed (one file, version-shaped role tokens) and **the parity pin is still unpinned**.
+>      That is the outstanding release condition.
+> 2. **THE SECOND PRECONDITION STANDS, SHARPENED.** The staged **v0.32.40**'s `source_commit`
+>    (`310ec5ec6`) **no longer matches the tree it was cut from** (tip **`4235f2083`**) ⇒ **the
+>    staged release's integrity preflight MUST BE RE-RUN against the FINAL TIP.** And the sharpest
+>    form of the hazard: **a preflight that asserted a stale role value would fail for the WRONG
+>    REASON** — the worst way to fail. The roles are restored, so a preflight failure now means
+>    **the tip moved**, not that the journal is corrupt. The **owner's ceremony to order.**
 > 3. **THE D2 PROC-CENSUS HELPER — LANDED at `4235f2083` AND READ (2026-12-08).** It landed
 >    **after this tree was gated**, so it is **NOT in our base `db0c61521`**; the sync will bring
 >    it in. **The four read obligations are CLOSED:** **unit name** ✅ `ensemble-proc-census.service`
@@ -1982,10 +2006,16 @@ map refuses to assert**, because only a **READ** (not a grep) can settle them. T
 **Two of the owner's decisions rest on unverified axes** — (a) and (b) above are
 `single-author-unverified`.
 
-**Cross-lane coupling (O-4):** the **promote** is blocked on the **journal restore** — the
-journal's `current` / `previous` role fields are CORRUPTED (`current="v6"`, `previous="v5"`) ⇒
-the journal restore is a **HARD PRECONDITION OF THE PROMOTE as well as of the reclaim**. Full
-statement in §7.2.
+**Cross-lane coupling (O-4):** the journal's `current` / `previous` role fields are **RESTORED**
+(`current='v0.32.38'`, `previous='v0.32.35'`, `in_flight=None` — measured 2026-12-09 **02:36:27Z**,
+front door; corroborated **01:01:30Z**, sonic-leader) ⇒ that precondition is **SATISFIED**. The
+live journal is `/home/nea/agents-ensemble/releases/state.json`; the **DEMO** nest's
+`/home/nea/agents-ensemble-demo/releases/state.json` is a **SEPARATE LEDGER**
+(`current='v0.16.3'`, `previous='v0.16.2-demo-e2e'`) into which **prod roles must NEVER be
+restored**. What remains outstanding is the **reclaim lane's SEAM FENCE + its one-shot review
+verdict** (drill-gate `8bd60490c` landed; the parity pin is still unpinned) and the **integrity
+preflight re-run against the FINAL TIP** — a preflight asserting a stale role value would fail
+for the **WRONG REASON**. Full statement in §7.2.
 
 **Lane B is fully appended** (verbatim in `inventories.md` under "Lane B — shell substrate
 + tool vocabulary", between the `<!-- LANE-B-BEGIN -->` / `<!-- LANE-B-END -->` markers).
