@@ -4422,10 +4422,35 @@ class JobQueueService:
         # the code. Both gates now call the same shared count helper
         # and compare against the same bound.
         #
-        # ``B = 0`` is the registry default and is EXACTLY the
-        # pre-threshold gate over the same population (``count <= 0`` ≡
-        # ``NOT EXISTS``), so the deploy is inert until an operator sets
-        # a bound.
+        # ``B = 0`` IS THE REGISTRY DEFAULT, AND IT IS **NOT** "EXACTLY
+        # THE PRE-THRESHOLD GATE" (bg-claim-gate-parity, commit 9,
+        # 2026-12-09 — the B3 correction). The earlier wording here
+        # ("``B = 0`` ... is EXACTLY the pre-threshold gate over the same
+        # population") was misleading: ``count <= 0`` is ``NOT EXISTS``
+        # over the R4 union witness set, and that union is NOT the set
+        # the pre-threshold predicates read. The DIRECTION differs per
+        # gate, and the aggregate direction is not claimed:
+        #
+        #   * GATE A (this gate's sibling, the recency-bounded
+        #     enumeration): at B=0 it behaves as it did BEFORE the
+        #     threshold — the population and the window are unchanged.
+        #   * GATE B (this gate): LOOSER at B=0. Its pre-threshold
+        #     predicate was the UNBOUNDED job-side + task-side boolean;
+        #     the R4 count is recency-windowed, so OLDER witnesses age
+        #     out and no longer hold the gate.
+        #   * THE CLAIM GATE: BOTH ways — LOOSER on the recency axis
+        #     (older task witnesses age out ⇒ fewer witnesses ⇒ a LOWER
+        #     count) AND **STRICTER** on the job-only axis: a
+        #     queued/active non-background JobItem with NO task (a
+        #     JOB-ONLY witness) is in the R4 union and therefore HOLDS
+        #     the background candidate at B=0, where the pre-threshold
+        #     task-side boolean did NOT. This STRICTER direction was
+        #     UNDISCLOSED until this correction; it is now pinned by a
+        #     test (``tests/job_queue/test_background_admission_threshold
+        #     .py::TestJobOnlyWitnessBlocksAtBoundZero``).
+        #
+        # The deploy stays INERT because 0 is the registry DEFAULT and
+        # the operator opts in by setting a bound.
         non_background_active = False
         has_background_candidate = any(
             queue_type_map.get(job.queue_id) == "background" for job in pending
@@ -4674,11 +4699,41 @@ class JobQueueService:
     def _background_witness_repositories(self) -> list:
         """The repositories that can read the threshold population.
 
-        The TASK-side repository FIRST (the population is task-side),
-        then the job-side repository as the fallback. Both render the
-        SAME shared ``SELECT COUNT(*)<body>`` — the fallback is a
-        wiring fallback, not a different population. Gate A
-        (``JobProcessor._background_admission_verdict``) uses the same order.
+        The TASK-side repository FIRST, then the job-side repository as
+        the fallback.
+
+        THE POPULATION IS NOT "TASK-SIDE" (bg-claim-gate-parity, commit
+        9, 2026-12-09 — the B2 docstring correction). The earlier
+        wording here ("the population is task-side") was FALSE as
+        shipped: the live population is the RECENCY-WINDOWED JOB+TASK
+        UNION, de-duplicated by work item (R4). The TASK-side repository
+        is merely PREFERRED; the JOB-side fallback computes the SAME
+        union through the SAME shared function
+        (``count_recent_non_background_work_items``), so it is a WIRING
+        fallback, not a different population.
+
+        (The sibling claim in this docstring — "Both render the SAME
+        shared ``SELECT COUNT(*)<body>``" — was ALSO false and is
+        corrected here: the queue gates render NO SQL count at all. They
+        read a PYTHON enumeration set-union; the CLAIM gate folds the
+        SQL union count into its statement.)
+
+        THE POPULATION IS DEFINED ONCE CONCEPTUALLY AND RENDERED TWICE
+        BY DOCTRINE — never by choice:
+
+        * the CLAIM gate folds the count into ONE SQL statement (no
+          TOCTOU window: the decision is made inside the statement);
+        * the two QUEUE gates are PYTHON PROBE-THEN-ACT (the job side
+          admits through a multi-step flow that cannot be folded into
+          one statement), so their TOCTOU gap is real and bounded by
+          the claim gate's re-check.
+
+        The two renderings AGREE semantically, and the agreement is
+        pinned by ``TestThreeGateAgreement``
+        (``tests/job_queue/test_background_queue_admission_threshold.py``)
+        against an INDEPENDENT oracle — the oracle is hand-computed
+        from the fixture, not re-rendered from the implementation's own
+        body.
 
         The resolution is delegated to
         ``background_admission.witness_repositories`` — the ONE place
@@ -5824,9 +5879,39 @@ class JobQueueService:
                 f"trigger_next_job_sync called with queue_id for job {job.job_id}. "
                 "Lock acquisition will not work properly. Use async trigger_next_job() instead."
             )
-            # B1 note: this path does NOT acquire a lock (no INSERT into
+            # ROUTED SEAM ``start-job-atomic-lock-free`` — the comment
+            # that used to live here was a FALSE SAFETY CLAIM (fixed in
+            # bg-claim-gate-parity, commit 9, 2026-12-09 — the B4 close).
+            # It said: "this path does NOT acquire a lock (no INSERT into
             # ``job_locks``), so the trigger ``trg_job_locks_active_guard``
-            # is not fired. ``start_job_atomic`` alone is safe here.
+            # is not fired. ``start_job_atomic`` alone is safe here."
+            #
+            # THAT IS FALSE ON POSTGRESQL. ``start_job_atomic`` transitions
+            # the row to ``admission_state='active'`` WITHOUT inserting a
+            # ``job_locks`` row, and the PG-side CONSTRAINT TRIGGER
+            # ``trg_job_queue_items_active_lock_guard`` (installed by
+            # ``daemon/manager.py::_ensure_postgres_columns`` — the
+            # function at manager.py:10380, the trigger at manager.py:10384)
+            # is ``AFTER INSERT OR UPDATE OF admission_state ...
+            # DEFERRABLE INITIALLY DEFERRED``: it does NOT fire at the
+            # UPDATE, it fires AT COMMIT, and it RAISES
+            # ``integrity_constraint_violation`` ('admission_state=active
+            # requires a job_locks row') for a non-``message`` job whose
+            # instance has no lock row.
+            #
+            # THE CHARACTERISATION: a PG ABORT AT COMMIT — WORSE than a
+            # gate bypass. A bypass would admit work it should not; this
+            # path ROLLS THE WHOLE TRANSACTION BACK, so the job never
+            # starts and the failure surfaces at COMMIT (not at the
+            # UPDATE), far from the call that caused it. SQLite has NO
+            # such trigger, so the path works there — the defect is
+            # PG-only and therefore invisible to every SQLite test.
+            #
+            # NOT FIXED HERE. The fix belongs to the queued-job lock
+            # discipline (acquire the lock in the same transaction as
+            # the start — the shape ``start_job_atomic_with_lock`` already
+            # implements), which is a different lane's blast radius. This
+            # lane ROUTES the finding by name.
             try:
                 return self._repository.start_job_atomic(next_job.job_id, instance_id)
             except ValueError:

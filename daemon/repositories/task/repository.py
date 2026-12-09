@@ -662,12 +662,14 @@ class TaskRepository:
             )
             return None
 
-    def _background_candidate_exists(
+    def _background_candidate_identity(
         self, conn: Any, *, now_str: str
-    ) -> bool | None:
-        """REPORT-ONLY probe: is there an ELIGIBLE pending BACKGROUND task?
+    ) -> tuple[str | None, str | None, bool]:
+        """REPORT-ONLY probe: ONE eligible pending BACKGROUND task.
 
-        THE HOLD RECEIPT'S ATTRIBUTION GUARD (commit 7, 2026-12-08).
+        THE HOLD RECEIPT'S ATTRIBUTION GUARD (commit 7, 2026-12-08) and
+        its IDENTITY (commit 9, 2026-12-09 — the B6 close).
+
         Until this probe existed, the claim gate's HOLD receipt fired on
         ANY unsuccessful claim whose count exceeded the bound — including
         ordinary-only fleets and fleets with NOTHING claimable. At the
@@ -678,13 +680,19 @@ class TaskRepository:
         false.
 
         The HOLD attribution is therefore: **a background candidate
-        existed AND the fleet count exceeded the bound** — i.e. the
-        threshold was a POSSIBLE blocker. This is NOT per-gate blocker
-        attribution: the probe does not prove the BACKGROUND gate is what
-        blocked the claim (the per-instance / pause / cross-system guards
-        could have done so too); it only proves a background job was
-        actually waiting, so the receipt is about the background lane and
-        not about nothing.
+        existed AND the claim took nothing** — the BRANCH. This is NOT
+        per-gate blocker attribution: the probe does not prove the
+        BACKGROUND gate is what blocked the claim (the per-instance /
+        pause / cross-system guards could have done so too); it only
+        proves a background job was actually waiting, so the receipt is
+        about the background lane and not about nothing.
+
+        THE IDENTITY (B6). The probe returns the CANDIDATE'S ID, not
+        just a boolean: a HOLD receipt that cannot name the task it
+        blocked is not evidence — it is an assertion. The receipt cites
+        the candidate's ``work_id`` (the queue's own id vocabulary:
+        ``JobItem.job_id == Task.work_id``) and the candidate's PROJECT
+        (resolved through its instance).
 
         NOT A DECISION INPUT: it is read AFTER the claim statement ran,
         on the claim's own connection, and NOTHING it returns flows into
@@ -692,37 +700,74 @@ class TaskRepository:
         decision remains 100% inside the claim statement.
 
         Returns:
-            ``True`` when at least one PENDING ``is_background`` task is
-            eligible on its retry gate; ``False`` when there is none;
-            ``None`` when the probe could not run (the receipt is then
-            SKIPPED — a receipt that cannot attribute its hold is worse
-            than no receipt).
+            ``(candidate_work_id, candidate_project_id, determined)``:
+
+            * ``(work_id, project_id, True)`` — an eligible pending
+              BACKGROUND candidate exists; its identity is returned;
+            * ``(None, None, True)`` — the probe ran and there is NO
+              candidate;
+            * ``(None, None, False)`` — the probe could not run (the
+              receipt is then SKIPPED — a receipt that cannot attribute
+              its hold is worse than no receipt).
         """
         try:
-            raw = conn.execute(
+            row = conn.execute(
                 text(
-                    "SELECT EXISTS ("
-                    "  SELECT 1 FROM task"
-                    "  WHERE status = :status_pending"
-                    "    AND is_background = :is_background_true"
-                    "    AND (next_retry_at IS NULL"
-                    "         OR next_retry_at <= :now_str)"
-                    ")"
+                    "SELECT t.work_id, i.project_id"
+                    " FROM task t"
+                    " LEFT JOIN instances i ON i.instance_id = t.instance_id"
+                    " WHERE t.status = :status_pending"
+                    "    AND t.is_background = :is_background_true"
+                    "    AND (t.next_retry_at IS NULL"
+                    "         OR t.next_retry_at <= :now_str)"
+                    " ORDER BY t.created_at ASC"
+                    " LIMIT 1"
                 ),
                 {
                     "status_pending": TaskStatus.PENDING.value,
                     "is_background_true": True,
                     "now_str": now_str,
                 },
-            ).scalar()
+            ).first()
         except Exception as exc:  # noqa: BLE001 — report-only, never breaks the claim
             logger.warning(
                 "event=background_admission_candidate_probe_unavailable "
                 "error=%s",
                 type(exc).__name__,
             )
+            return (None, None, False)
+        if row is None:
+            return (None, None, True)
+        return (str(row[0]), (str(row[1]) if row[1] else None), True)
+
+    def _task_project_id(self, conn: Any, instance_id: str | None) -> str | None:
+        """Resolve a task's PROJECT through its instance (REPORT-ONLY).
+
+        The ``task`` table carries no ``project_id`` — the project lives
+        on the ``instances`` row the task belongs to. The receipt's
+        ``project_id`` field therefore needs this one-hop lookup.
+
+        Returns ``None`` when the instance is unknown or the read fails
+        (a receipt that names the task but not its project is better
+        than one that names a fabricated project).
+        """
+        if not instance_id:
             return None
-        return bool(raw)
+        try:
+            project_id = conn.execute(
+                text(
+                    "SELECT project_id FROM instances WHERE instance_id = :iid"
+                ),
+                {"iid": instance_id},
+            ).scalar()
+        except Exception as exc:  # noqa: BLE001 — report-only, never breaks the claim
+            logger.warning(
+                "event=background_admission_project_probe_unavailable "
+                "error=%s",
+                type(exc).__name__,
+            )
+            return None
+        return str(project_id) if project_id else None
 
     def _emit_background_admission_receipt(
         self,
@@ -730,6 +775,8 @@ class TaskRepository:
         bound: Any,
         count: int | None,
         decision: str,
+        job_id: str | None = None,
+        project_id: str | None = None,
     ) -> None:
         """Emit the per-decision BACKGROUND admission receipt.
 
@@ -754,8 +801,8 @@ class TaskRepository:
           visible HERE.
         * ``decision`` — ``admit`` / ``hold``, DERIVED FROM THE BRANCH
           the claim actually took (the claimed row for ADMIT; the
-          candidate-existence probe + count for HOLD), NEVER re-derived
-          from the count here.
+          candidate-identity probe for HOLD), NEVER re-derived from the
+          count here.
         * ``source`` — the tier the bound came from (``db`` / ``env`` /
           ``yaml`` / ``default``).
         * ``gate`` — WHICH gate decided. ``claim`` here; the two
@@ -764,10 +811,17 @@ class TaskRepository:
           agreement observable in production logs: one bound, one
           boundary, three gates (one population, implemented twice —
           semantic agreement, not shared construction).
+        * ``job_id`` / ``project_id`` — the IDENTITY of the thing that
+          was decided (commit 9, 2026-12-09 — the B6 close): the
+          CLAIMED task's ``work_id`` + its project on an ADMIT, the
+          BLOCKED background candidate's ``work_id`` + its project on a
+          HOLD. A receipt that cannot name what it decided is an
+          assertion, not evidence.
 
         Volume: BACKGROUND-ONLY. A background ADMIT fires once; a HOLD
-        fires only when a BACKGROUND candidate actually existed and the
-        count exceeded the bound (the attribution guard). An ordinary
+        fires only when a BACKGROUND candidate actually existed AND the
+        claim took nothing (the attribution guard — the BRANCH, not a
+        re-comparison of the count). An ordinary
         claim fires NO background receipt. The line
         IS the receipt — there is deliberately NO Prometheus metric (an
         event-value addition would be a label-vocabulary change).
@@ -792,6 +846,8 @@ class TaskRepository:
             bound=bound,
             decision=decision,
             gate="claim",
+            job_id=job_id,
+            project_id=project_id,
             level=(
                 logging.WARNING if decision == "hold" else logging.INFO
             ),
@@ -4408,14 +4464,30 @@ class TaskRepository:
                     --   pre-threshold boolean gate verbatim: the boolean
                     --   gate was the TASK-side set WITHOUT the recency
                     --   window and WITHOUT the job side, so at B=0 the
-                    --   R4 count is STRICTER on the recency axis (older
-                    --   task witnesses now age out ⇒ fewer witnesses ⇒
-                    --   count LOWER ⇒ gate LOOSER on the recency axis)
-                    --   and counts JOB-ONLY witnesses too. ``0`` remains
-                    --   the registry default so the deploy is inert
-                    --   until an operator sets a bound; the claim-path
-                    --   behavioural parity at B=0 is NOT asserted (only
-                    --   the boundary ``count <= 0`` is).
+                    --   claim gate changed BOTH WAYS (bg-claim-gate-
+                    --   parity, commit 9, 2026-12-09 — the B3
+                    --   correction; the earlier wording here said
+                    --   "STRICTER on the recency axis" and then
+                    --   concluded "gate LOOSER", which was
+                    --   self-contradictory):
+                    --     - LOOSER on the recency axis: older task
+                    --       witnesses now age out ⇒ fewer witnesses ⇒ a
+                    --       LOWER count ⇒ the gate holds LESS often.
+                    --     - STRICTER on the job-only axis: a
+                    --       queued/active non-background JobItem with
+                    --       NO task (a JOB-ONLY witness) IS in the R4
+                    --       union and therefore HOLDS the background
+                    --       candidate at B=0, where the pre-threshold
+                    --       task-side boolean did NOT. This STRICTER
+                    --       direction was UNDISCLOSED until this
+                    --       correction; it is pinned by a test
+                    --       (tests/job_queue/test_background_admission_
+                    --       threshold.py::TestJobOnlyWitnessBlocksAt
+                    --       BoundZero).
+                    --   ``0`` remains the registry default so the deploy
+                    --   is inert until an operator sets a bound; the
+                    --   claim-path behavioural parity at B=0 is NOT
+                    --   asserted (only the boundary ``count <= 0`` is).
                     --   * The count subquery is UNCORRELATED with the
                     --   candidate: it references ONLY its own aliases
                     --   (``j`` / ``i`` / ``t`` / ``_qi`` and the ``w_``
@@ -4887,11 +4959,21 @@ class TaskRepository:
                     conn, windowed=background_count_windowed
                 )
             )
-            # REPORT-ONLY: did a BACKGROUND candidate actually exist?
-            # Feeds the HOLD receipt's attribution GUARD only — never the
-            # decision (the claim statement already ran above). Read on
-            # the SAME connection, inside the SAME transaction.
-            background_candidate_exists = self._background_candidate_exists(
+            # REPORT-ONLY: which BACKGROUND candidate was waiting?
+            # Feeds the HOLD receipt's attribution GUARD and its IDENTITY
+            # — never the decision (the claim statement already ran
+            # above). Read on the SAME connection, inside the SAME
+            # transaction.
+            #
+            # B6 (commit 9): the probe returns the CANDIDATE'S IDENTITY
+            # (work_id + project), not just a boolean — a receipt that
+            # cannot name the task it blocked is an assertion, not
+            # evidence.
+            (
+                background_candidate_id,
+                background_candidate_project_id,
+                background_candidate_determined,
+            ) = self._background_candidate_identity(
                 conn, now_str=now_str
             )
 
@@ -4945,8 +5027,15 @@ class TaskRepository:
                 # committed (M1 / F-RECEIPT-1), so the return moves
                 # below the ``with`` block.
                 claimed_task = None
+                claimed_task_project_id: str | None = None
             else:
                 claimed_task = self._row_to_task(row)
+                # B6: the claimed task's PROJECT, resolved inside the
+                # claim's OWN transaction (the receipt is emitted after
+                # the commit, so the lookup cannot run there).
+                claimed_task_project_id = self._task_project_id(
+                    conn, getattr(claimed_task, "instance_id", None)
+                )
 
         # ── The BACKGROUND admission RECEIPT (M1 / F-RECEIPT-1) ───────
         # EMITTED AFTER THE BRANCH AND AFTER THE COMMIT: the receipt can
@@ -4967,32 +5056,56 @@ class TaskRepository:
         # the background lane's ONLY persisted evidence of a real hold,
         # so a false positive per ordinary claim destroys it.
         #
-        # The attribution is: **a background candidate existed AND the
-        # count exceeded the bound** — the threshold was a POSSIBLE
-        # blocker. NOT per-gate blocker attribution (the probe proves a
-        # background job was waiting, not that the background gate is
-        # what blocked this particular claim).
+        # THE ATTRIBUTION IS THE BRANCH (B7, commit 9, 2026-12-09):
+        # **a background candidate existed AND the claim took nothing.**
+        #
+        # THE COUNT CONJUNCT IS GONE. At the reviewed HEAD the HOLD
+        # branch ALSO required ``count > bound``, which made the
+        # decision PARTLY count-derived — and the comment claiming
+        # "never re-derived from the count here" was therefore FALSE
+        # (a comment claiming a property the code does not have is the
+        # same class of defect as a false docstring). Dropping the
+        # conjunct makes the comment TRUE and closes the residual the
+        # review named: a GENUINE background hold whose re-read count
+        # had fallen to ``<= bound`` emitted NO receipt at all (the
+        # hold was real, the re-read count had moved, and the receipt
+        # stayed silent).
+        #
+        # WHAT THE RECEIPT NOW MEANS: "a background candidate was
+        # waiting and the claim did not admit it". It is NOT per-gate
+        # blocker attribution — the threshold was a POSSIBLE blocker,
+        # and the cited count is the same-transaction RE-READ (it may be
+        # at or below the bound).
         #
         # THE DECISION IS DERIVED FROM THE ROW / THE BRANCH — never
         # re-derived from the count here. The ADMIT branch stays
-        # row-derived; the HOLD branch additionally requires the
-        # existence probe.
+        # row-derived; the HOLD branch requires the candidate-identity
+        # probe (and a probe that could not determine anything emits NO
+        # receipt at all).
+        background_decision: str | None = None
+        background_receipt_job_id: str | None = None
+        background_receipt_project_id: str | None = None
         if row is not None and getattr(row, "is_background", False):
             background_decision = "admit"
+            # B6: name the CLAIMED task and its project.
+            background_receipt_job_id = getattr(claimed_task, "work_id", None)
+            background_receipt_project_id = claimed_task_project_id
         elif (
             row is None
-            and background_candidate_exists is True
-            and background_admission_count is not None
-            and background_admission_count > int(background_bound.value)
+            and background_candidate_determined
+            and background_candidate_id is not None
         ):
             background_decision = "hold"
-        else:
-            background_decision = None
+            # B6: name the BLOCKED candidate and its project.
+            background_receipt_job_id = background_candidate_id
+            background_receipt_project_id = background_candidate_project_id
         if background_decision is not None:
             self._emit_background_admission_receipt(
                 bound=background_bound,
                 count=background_admission_count,
                 decision=background_decision,
+                job_id=background_receipt_job_id,
+                project_id=background_receipt_project_id,
             )
 
         if claimed_task is None:

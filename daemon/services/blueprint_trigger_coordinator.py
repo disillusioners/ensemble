@@ -186,6 +186,24 @@ LEASE_TTL_ENV_VAR = "BLUEPRINT_LEASE_TTL_MINUTES"
 KEPT_LEASE_WARNING_INTERVAL_MINUTES = 60
 
 
+#: How many times the daemon-side release (B5's self-guard) probes the
+#: backing job's terminality before it refuses.
+#:
+#: WHY A RETRY (bg-claim-gate-parity, commit 9, 2026-12-09): the
+#: observer commits the JobItem's terminal transition and THEN calls the
+#: release, so a probe that lands inside that window reads the row as
+#: still ALIVE and would refuse a legitimate release. The retry is
+#: BOUNDED — a genuinely alive job costs a bounded delay and is then
+#: REFUSED (fail-closed); the guard never waits for a verdict it cannot
+#: get.
+RELEASE_GUARD_PROBE_ATTEMPTS = 3
+
+
+#: The delay between the guard's probes, in seconds.
+RELEASE_GUARD_PROBE_DELAY_SECONDS = 0.1
+
+
+
 #: The per-project rate limiter for the aged-but-kept lease WARNING.
 #:
 #: Module-level (the house's module-global pattern — the same shape as
@@ -534,7 +552,9 @@ class BlueprintTriggerCoordinator:
             )
             return True
 
-    async def release_by_job(self, project_id: str, job_id: str) -> bool:
+    async def release_by_job(
+        self, project_id: str, job_id: str, *, actor: str = "unknown-caller",
+    ) -> bool:
         """Release the lease when it NAMES ``job_id`` (token-agnostic).
 
         THE DAEMON-SIDE RELEASE SEAM. The agent-side :meth:`release`
@@ -554,7 +574,47 @@ class BlueprintTriggerCoordinator:
         lease whose job is alive-but-stale-tokened: it fires the instant
         that job terminalizes.
 
-        Returns False when the lease is absent or names another job.
+        THE SELF-GUARD (bg-claim-gate-parity, commit 9, 2026-12-09 — the
+        B5 close). This method BYPASSES the TTL-age test AND the
+        terminality test by design — it is the "the job is done, free the
+        lease now" seam — and until this commit the ONLY thing standing
+        between it and a wrong release was CALL-SITE DISCIPLINE (the
+        observer's two call sites). A call-site discipline is not a
+        guard: any future caller (or a caller that fires before the
+        terminalization commits) releases a lease whose job is STILL
+        RUNNING — and a released lease lets the next scan enqueue a
+        DUPLICATE build of a live project.
+
+        So the release now REQUIRES the backing job to be TERMINAL
+        (:meth:`_job_is_terminal` is ``True``): a job that is ALIVE
+        (``False``) is REFUSED, and an INDETERMINATE probe (``None`` —
+        the queue raised, no usable API, an unrecognised state) is
+        REFUSED as well ("I could not look" never licenses an actuating
+        decision — the house guideline
+        ``guideline-fail-closed-census-gate``).
+
+        THE OBSERVER'S TERMINALIZATION CALL CAN RACE THIS PROBE. The
+        observer commits the JobItem's terminal transition and THEN calls
+        this method; a probe that observed the row before that commit
+        was visible would read it as still ALIVE and refuse a legitimate
+        release. The guard therefore PROBES A FEW TIMES (bounded retry,
+        :data:`RELEASE_GUARD_PROBE_ATTEMPTS` /
+        :data:`RELEASE_GUARD_PROBE_DELAY_SECONDS`) before it refuses. If
+        the job is still not terminal after the retries, the release is
+        REFUSED (fail-closed) and the refusal is logged at WARNING with
+        the ACTOR — the lease stays held, which is CORRECT for a job
+        that is genuinely still running (the lost-lease TTL path is the
+        backstop once the job is gone or terminal).
+
+        Args:
+            project_id: The project whose lease is released.
+            job_id: The job the lease must NAME.
+            actor: Who is asking for the release (the caller's identity,
+                logged on a refusal). The observer passes
+                ``"job-feedback-observer"``.
+
+        Returns False when the lease is absent, names another job, or the
+        backing job is not (yet) terminal.
         """
         lock = await self._get_lock(project_id)
         async with lock:
@@ -563,15 +623,67 @@ class BlueprintTriggerCoordinator:
                 return False
             if not job_id or existing.get("job_id") != job_id:
                 return False
+            verdict = await self._probe_job_terminality(job_id)
+            if verdict is not True:
+                logger.warning(
+                    "C7: REFUSING the daemon-side lease release for project "
+                    "%s (job=%s, actor=%s): the backing job is %s — a lease "
+                    "whose job is not terminal must NOT be released (the "
+                    "release would let the next scan enqueue a DUPLICATE "
+                    "build). The lease stays held; the lost-lease TTL path "
+                    "is the backstop once the job is gone or terminal.",
+                    project_id,
+                    job_id,
+                    actor,
+                    "ALIVE" if verdict is False else "INDETERMINATE",
+                )
+                return False
             self._delete_lease(project_id)
             logger.info(
                 "C7: released lease for project %s by job_id=%s "
-                "(token-%s...)",
+                "(token-%s..., actor=%s)",
                 project_id,
                 job_id,
                 str(existing.get("run_token") or "")[:8],
+                actor,
             )
             return True
+
+    async def _probe_job_terminality(self, job_id: str) -> bool | None:
+        """Probe the job's terminality for the release guard (bounded retry).
+
+        Returns the tri-state of :meth:`_job_is_terminal` (``True`` =
+        terminal / gone / soft-deleted, ``False`` = alive, ``None`` =
+        indeterminate).
+
+        THE RETRY absorbs the observer's terminalization race: the
+        observer commits the JobItem's terminal transition and THEN
+        calls the release, so a probe that lands inside that window
+        reads the row as still ALIVE. The retry re-reads a few times
+        before the caller refuses.
+
+        The retry is BOUNDED (:data:`RELEASE_GUARD_PROBE_ATTEMPTS`
+        attempts, :data:`RELEASE_GUARD_PROBE_DELAY_SECONDS` apart): a
+        genuinely alive job costs a bounded delay and is then REFUSED —
+        the guard never waits for a verdict it cannot get.
+
+        Never raises: a raising probe is INDETERMINATE (``None``), and
+        the caller refuses on ``None``.
+        """
+        verdict: bool | None = None
+        for attempt in range(RELEASE_GUARD_PROBE_ATTEMPTS):
+            try:
+                verdict = await self._job_is_terminal(job_id)
+            except Exception as exc:  # noqa: BLE001 — indeterminate, never raises
+                logger.warning(
+                    "C7: queue probe failed for job %s: %s", job_id, exc,
+                )
+                verdict = None
+            if verdict is True:
+                return True
+            if attempt + 1 < RELEASE_GUARD_PROBE_ATTEMPTS:
+                await asyncio.sleep(RELEASE_GUARD_PROBE_DELAY_SECONDS)
+        return verdict
 
     # ── is_active ────────────────────────────────────────────────────
 

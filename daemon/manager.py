@@ -8456,8 +8456,33 @@ class InstanceManager:
         """
         coordinator = getattr(self, "_blueprint_trigger_coordinator", None)
         if coordinator is None:
-            logger.debug(
-                "_run_blueprint_lease_sweep: no coordinator wired — skipping"
+            # THE MANAGER-SIDE GUARD (bg-claim-gate-parity, commit 9,
+            # 2026-12-09 — the B8 close). Commit 7's body claimed
+            # "daemon/manager.py - NOT TOUCHED ... This commit needs
+            # neither" — that claim was INCORRECT against M3(ii), and
+            # commit 7's body cannot be amended (never-force), so the
+            # correction is carried here.
+            #
+            # WHAT M3(ii) OWED (and what this hunk now carries): the
+            # manager-side counterpart of the coordinator's TWO-LINE BOOT
+            # GUARD (``if await self._maybe_release_expired(...):
+            # released += 1; continue`` — the guard that makes the boot
+            # pass apply the TTL/lost-lease evaluation AT ALL).
+            #
+            # THE SKIP MUST NOT BE SILENT. This wrapper used to log the
+            # missing coordinator at DEBUG and return: a skip that
+            # leaves the wedged build leases UNRELEASED — the exact
+            # condition this sweep exists to end — with NO operational
+            # signal. The skip is still permitted (there is nothing to
+            # sweep without a coordinator), but it is now LOGGED AT
+            # WARNING with its consequence named, so a wiring defect
+            # that would strand every C7 build lease is visible on the
+            # ops dashboard instead of hiding at DEBUG.
+            logger.warning(
+                "_run_blueprint_lease_sweep: no blueprint trigger "
+                "coordinator wired — the C7 build-lease sweep is SKIPPED: "
+                "any wedged build lease stays wedged and UNRELEASED "
+                "(the TTL/lost-lease evaluation never runs)"
             )
             return
         try:

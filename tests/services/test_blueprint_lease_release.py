@@ -281,11 +281,26 @@ class TestDaemonSideRelease:
         job_repo,
         project_repo,
         pid,
+        engine,
     ):
         """THE PRIMARY PRODUCTION PATH.
 
         claim → enqueue a real job → the job terminalizes → the observer's
         release seam runs → the lease is FREE.
+
+        RE-PINNED (commit 9, B5): the daemon-side release is
+        SELF-GUARDED — it fires only when the backing job is TERMINAL.
+        Two things this harness must therefore provide (production
+        provides both):
+          * the coordinator is WIRED to the queue service (the guard's
+            authority — ``manager.py`` calls
+            ``coordinator.set_job_queue_service(service)``); and
+          * the JobItem row is TERMINAL when the release runs. The
+            observer's DB half is STUBBED here (it needs a
+            WriteGuardSession over the instance manager's engine), so the
+            stub's effect on the row is simulated: the row is moved to
+            ``done`` before the finalize runs, exactly as the real
+            terminalization would.
         """
         claim, job_id = _run(
             _claim_and_enqueue(
@@ -306,6 +321,10 @@ class TestDaemonSideRelease:
         assert row.project_id == pid
         assert "project_id" not in row.job_metadata
 
+        # The guard's two production preconditions.
+        coordinator.set_job_queue_service(job_queue_service)
+        _set_admission_state(engine, job_id, "done")
+
         observer = _make_observer(job_repo=job_repo, coordinator=coordinator)
         ctx = _ProcessingJobContext(instance_id="inst-1", job_id=job_id)
         _run(observer._finalize_job(ctx, "inst-1", "completed"))
@@ -321,8 +340,15 @@ class TestDaemonSideRelease:
         job_repo,
         project_repo,
         pid,
+        engine,
     ):
-        """The FAILED/ERROR terminal branch releases the lease too."""
+        """The FAILED/ERROR terminal branch releases the lease too.
+
+        RE-PINNED (commit 9, B5) — see the note on the sibling node:
+        the release is self-guarded, so the coordinator is wired to the
+        queue service and the JobItem row is TERMINAL (``dead``) when
+        the release runs.
+        """
         claim, job_id = _run(
             _claim_and_enqueue(
                 coordinator=coordinator,
@@ -331,6 +357,9 @@ class TestDaemonSideRelease:
             )
         )
         assert claim.run_token
+
+        coordinator.set_job_queue_service(job_queue_service)
+        _set_admission_state(engine, job_id, "dead")
 
         observer = _make_observer(job_repo=job_repo, coordinator=coordinator)
         ctx = _ProcessingJobContext(instance_id="inst-1", job_id=job_id)
@@ -1340,7 +1369,7 @@ class TestStaleTokenDaemonRelease:
     """The STALE-TOKEN LEASE PIN — the daemon-side release keys on job_id."""
 
     def test_a_lease_naming_a_terminalized_job_is_released_despite_a_token_mismatch(
-        self, coordinator, project_repo, pid,
+        self, project_repo, pid,
     ):
         """(a) job_id matches, token does NOT ⇒ RELEASED daemon-side.
 
@@ -1349,6 +1378,13 @@ class TestStaleTokenDaemonRelease:
         lease names a DIFFERENT token. A token-keyed release returns
         False on the mismatch and the lease pinning the terminal job is
         never freed. ``release_by_job`` keys on the lease's ``job_id``.
+
+        RE-PINNED (commit 9, B5): the daemon-side release is now
+        SELF-GUARDED — it releases ONLY when the backing job is
+        TERMINAL. The coordinator is therefore wired to a queue service
+        whose ``get_job`` reports the terminal row; without one the
+        probe is INDETERMINATE and the release is REFUSED (that is the
+        guard, not a regression — see ``TestReleaseByJobSelfGuard``).
         """
         # A lease whose token is from an EARLIER scan.
         project_repo.set_metadata(
@@ -1361,8 +1397,14 @@ class TestStaleTokenDaemonRelease:
                 "claimed_at": "2026-12-08T00:00:00+00:00",
             },
         )
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="done")
+            ),
+        )
         # The daemon-side release names the terminalized job.
-        assert _run(coordinator.release_by_job(pid, "job-terminal")) is True
+        assert _run(coord.release_by_job(pid, "job-terminal")) is True
         assert project_repo.get_metadata(pid, LEASE_META_KEY) is None
 
     def test_a_lease_naming_a_DIFFERENT_job_is_NOT_released(
@@ -1412,13 +1454,20 @@ class TestStaleTokenDaemonRelease:
         assert _run(coordinator.is_active(pid)) is True
 
     def test_the_observer_releases_by_job_id_on_terminalization(
-        self, coordinator, job_queue_service, job_repo, project_repo, pid,
+        self, coordinator, job_queue_service, job_repo, project_repo, pid, engine,
     ):
         """(a, seam-level) The observer's seam keys on the lease's job_id.
 
         A real blueprinter job terminalizes; the observer's release runs
         for real and frees the lease EVEN IF the lease's token differ
         from the job's stored token (the stranded shape).
+
+        RE-PINNED (commit 9, B5): the release is SELF-GUARDED — it fires
+        only when the backing job is TERMINAL. The observer's DB half is
+        STUBBED in this harness (it needs a WriteGuardSession over the
+        instance manager's engine), so the stub's effect on the JobItem
+        row is simulated here: the row is moved to ``done`` BEFORE the
+        finalize runs, exactly as the real terminalization would.
         """
         claim, job_id = _run(
             _claim_and_enqueue(
@@ -1433,6 +1482,11 @@ class TestStaleTokenDaemonRelease:
         stale = dict(lease)
         stale["run_token"] = "token-from-an-earlier-scan"
         project_repo.set_metadata(pid, LEASE_META_KEY, stale)
+        # The guard's precondition: the backing job is TERMINAL.
+        _set_admission_state(engine, job_id, "done")
+        # The coordinator must be able to PROBE the job (the guard's
+        # authority is the queue service).
+        coordinator.set_job_queue_service(job_queue_service)
 
         observer = _make_observer(job_repo=job_repo, coordinator=coordinator)
         ctx = _ProcessingJobContext(instance_id="inst-1", job_id=job_id)
@@ -1767,3 +1821,185 @@ class TestAgedButKeptLeaseIsNotSilent:
             "not fire"
         )
         assert _lease(project_repo, pid) is None
+
+
+# ── 11. THE RELEASE SELF-GUARD (commit 9, B5) ──────────────────────────
+#
+# ``release_by_job`` bypasses the TTL-age test AND the terminality test
+# by design — it is the "the job is done, free the lease now" seam — and
+# the ONLY thing standing between it and a wrong release was CALL-SITE
+# DISCIPLINE. A call-site discipline is not a guard: a release that
+# fires while the job is still RUNNING lets the next scan enqueue a
+# DUPLICATE build of a live project.
+#
+# So the release REQUIRES a TERMINAL verdict, REFUSES an ALIVE job and
+# REFUSES an INDETERMINATE one, and logs every refusal at WARNING with
+# the ACTOR.
+
+
+class TestReleaseByJobSelfGuard:
+    """B5 — the daemon-side release is self-guarding."""
+
+    @staticmethod
+    def _lease_naming(project_repo, pid, job_id="job-guarded"):
+        project_repo.set_metadata(
+            pid,
+            LEASE_META_KEY,
+            {
+                "run_token": "tok",
+                "job_id": job_id,
+                "mode": "rebuild",
+                "claimed_at": "2026-12-08T00:00:00+00:00",
+            },
+        )
+
+    def test_it_releases_when_the_backing_job_is_terminal(self, project_repo, pid):
+        self._lease_naming(project_repo, pid)
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="done")
+            ),
+        )
+        assert _run(coord.release_by_job(pid, "job-guarded")) is True
+        assert _lease(project_repo, pid) is None
+
+    def test_it_refuses_when_the_backing_job_is_alive(self, project_repo, pid):
+        """A LIVE job's lease must NOT be released (no duplicate builds)."""
+        self._lease_naming(project_repo, pid)
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="active")
+            ),
+        )
+        assert _run(coord.release_by_job(pid, "job-guarded")) is False
+        assert _lease(project_repo, pid) is not None, (
+            "the lease must stay held while its job is alive"
+        )
+
+    def test_it_refuses_when_the_probe_is_indeterminate(self, project_repo, pid):
+        """"I could not look" never licenses an actuating decision."""
+        self._lease_naming(project_repo, pid)
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(raises=True),
+        )
+        assert _run(coord.release_by_job(pid, "job-guarded")) is False
+        assert _lease(project_repo, pid) is not None
+
+    def test_it_refuses_when_no_queue_service_is_wired(self, project_repo, pid):
+        """No probe available ⇒ indeterminate ⇒ REFUSED."""
+        self._lease_naming(project_repo, pid)
+        coord = BlueprintTriggerCoordinator(project_repository=project_repo)
+        assert _run(coord.release_by_job(pid, "job-guarded")) is False
+        assert _lease(project_repo, pid) is not None
+
+    def test_a_cross_project_release_is_still_impossible(
+        self, project_repo, pid,
+    ):
+        """The guard does not widen the cross-project boundary."""
+        other_project = project_repo.create(name="other", project_type="general")
+        self._lease_naming(project_repo, pid)
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="done")
+            ),
+        )
+        # The OTHER project's id must not free THIS project's lease.
+        assert _run(
+            coord.release_by_job(other_project.project_id, "job-guarded")
+        ) is False
+        assert _lease(project_repo, pid) is not None
+
+    def test_the_refusal_is_logged_at_warning_with_the_actor(
+        self, project_repo, pid, caplog,
+    ):
+        """A refusal names WHO asked and WHAT the job's state was."""
+        self._lease_naming(project_repo, pid)
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            job_queue_service=_StubJobService(
+                job=_StubJob(admission_state="active")
+            ),
+        )
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(
+                coord.release_by_job(pid, "job-guarded", actor="unit-test-actor")
+            ) is False
+
+        refusals = [
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.levelno == logging.WARNING
+            and "REFUSING the daemon-side lease release" in rec.getMessage()
+        ]
+        assert len(refusals) == 1, f"expected ONE refusal line, got {refusals!r}"
+        line = refusals[0]
+        assert "unit-test-actor" in line, (
+            f"the refusal must name the ACTOR: {line}"
+        )
+        assert "job-guarded" in line, f"the refusal must name the job: {line}"
+        assert "ALIVE" in line, (
+            f"the refusal must name the job's state (ALIVE / "
+            f"INDETERMINATE): {line}"
+        )
+
+
+# ── 12. THE MANAGER-SIDE SWEEP GUARD (commit 9, B8) ───────────────────
+#
+# The manager's ``_run_blueprint_lease_sweep`` wrapper used to skip
+# SILENTLY (DEBUG) when the coordinator was not wired. That skip leaves
+# the wedged build leases UNRELEASED — the exact condition the sweep
+# exists to end — with NO operational signal. The skip is still
+# permitted; the SILENCE is not.
+
+
+class TestManagerSweepGuard:
+    """B8 — the manager-side counterpart of the two-line boot guard."""
+
+    def test_the_manager_sweep_skip_is_not_silent(self, caplog):
+        """A missing coordinator must be VISIBLE (WARNING), not DEBUG."""
+        from daemon.manager import InstanceManager
+
+        class _NoCoordinator:
+            pass
+
+        with caplog.at_level(logging.WARNING, logger="daemon.manager"):
+            asyncio.run(
+                InstanceManager._run_blueprint_lease_sweep(_NoCoordinator())
+            )
+
+        warnings = [
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.levelno == logging.WARNING
+            and "blueprint_lease_sweep" in rec.getMessage()
+        ]
+        assert warnings, (
+            "the manager's lease-sweep skip must NOT be silent — a silent "
+            "skip leaves the wedged build leases unreleased"
+        )
+        assert "UNRELEASED" in warnings[0], (
+            f"the warning must name the consequence: {warnings[0]}"
+        )
+
+    def test_the_manager_sweep_still_calls_the_coordinator(self):
+        """The guard does not change the wired path — the sweep still runs."""
+        from daemon.manager import InstanceManager
+
+        calls = []
+
+        class _Coordinator:
+            async def sweep_expired_leases(self):
+                calls.append(True)
+                return 0
+
+        class _WithCoordinator:
+            _blueprint_trigger_coordinator = _Coordinator()
+
+        asyncio.run(
+            InstanceManager._run_blueprint_lease_sweep(_WithCoordinator())
+        )
+        assert calls == [True], "the wired path must still sweep"

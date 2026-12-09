@@ -596,9 +596,14 @@ def _parse_receipt(line: str, *, with_identity: bool = False) -> dict:
 
 
 def _receipt_for(caplog, gate: str) -> dict:
-    """The LAST receipt emitted by ``gate`` (queue gates carry identity)."""
+    """The LAST receipt emitted by ``gate``.
+
+    ALL THREE gates carry the identity fields (B6, commit 9,
+    2026-12-09): the CLAIM gate names the claimed task / the blocked
+    candidate, the queue gates name the queue job.
+    """
     matching = [
-        _parse_receipt(line, with_identity=gate.startswith("queue_"))
+        _parse_receipt(line, with_identity=True)
         for line in _receipt_lines(caplog)
         if f"gate={gate}" in line
     ]

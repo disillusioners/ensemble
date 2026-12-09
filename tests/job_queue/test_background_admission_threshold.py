@@ -11,16 +11,21 @@ It is now a COUNT comparison against a MANAGED BOUND ``B``::
     AND ( task.is_background = false
           OR (SELECT COUNT(*)<shared witness body>) <= :background_bound )
 
-The witness population is UNCHANGED — the SAME shared definition
-(``daemon/repositories/job_queue/_idle_predicate_sql
-.task_idle_witness_body``) the standalone admission probe consumes, and
-it stays FLEET-WIDE (explicitly NOT project-scoped).
+The witness population is the RECENCY-WINDOWED JOB+TASK UNION,
+DE-DUPLICATED by work item (R4 — the earlier "task-only, unchanged"
+wording was superseded), and it stays FLEET-WIDE (explicitly NOT
+project-scoped).
 
 ``B = 0`` is the registry DEFAULT and is DELIBERATE: ``count <= 0`` is
-exactly ``NOT EXISTS`` over the same witness set, i.e. the pre-threshold
-gate. The deploy is therefore INERT until an operator sets a bound, and
-the pinned global-scope test (``tests/job_queue/test_background_queue.py``)
-plus commit 1's parity assertions stay green UNCHANGED.
+``NOT EXISTS`` over that union. It is NOT byte-identical to the
+pre-threshold gate — at B=0 the claim gate is LOOSER on the recency axis
+(older witnesses age out) AND STRICTER on the job-only axis (a
+queued/active non-background JobItem with NO task now HOLDS the
+background candidate, where the old task-side boolean did not — see
+``TestJobOnlyWitnessBlocksAtBoundZero``). The deploy is therefore
+INERT until an operator sets a bound, and the pinned global-scope test
+(``tests/job_queue/test_background_queue.py``) plus commit 1's parity
+assertions stay green UNCHANGED.
 
 These tests discriminate in BOTH directions — a build that (i) ignores
 the bound, (ii) clamps it, (iii) correlates the count to the candidate,
@@ -327,8 +332,10 @@ def _seed_candidate(
     """
     instance_id = f"inst-candidate-{uuid.uuid4().hex[:8]}"
     _insert_instance(engine, instance_id, project_id=project_id)
+    work_id = str(uuid.uuid4())
     task_id = _insert_task(
         engine,
+        work_id=work_id,
         instance_id=instance_id,
         status=TaskStatus.PENDING.value,
         is_deferred=False,
@@ -337,6 +344,10 @@ def _seed_candidate(
     )
     return {
         "task_id": task_id,
+        # B6 (commit 9): the receipt names the task by its ``work_id``
+        # (the queue's own id vocabulary — JobItem.job_id ==
+        # Task.work_id), so the fixture exposes it.
+        "work_id": work_id,
         "instance_id": instance_id,
         "project_id": project_id,
     }
@@ -402,6 +413,9 @@ def _parse_receipt(line: str) -> dict:
     for token in parts[1:]:
         key, _, value = token.partition("=")
         fields[key] = value
+    # B6 (commit 9, 2026-12-09): the CLAIM gate now carries the SAME
+    # trailing identity fields the queue gates carry — the receipt must
+    # name WHAT it decided (the claimed task, or the blocked candidate).
     assert list(fields) == [
         "count",
         "bound",
@@ -409,6 +423,8 @@ def _parse_receipt(line: str) -> dict:
         "decision",
         "source",
         "gate",
+        "job_id",
+        "project_id",
     ], line
     return {
         "count": int(fields["count"]),
@@ -417,6 +433,8 @@ def _parse_receipt(line: str) -> dict:
         "decision": fields["decision"],
         "source": fields["source"],
         "gate": fields["gate"],
+        "job_id": fields.get("job_id"),
+        "project_id": fields.get("project_id"),
     }
 
 
@@ -487,6 +505,122 @@ class TestBoundZeroRestoresTheOldGate:
             "the background candidate is NOT claimed — it was weakened"
         )
         assert "is_background=True" in body
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (a2) A JOB-ONLY WITNESS BLOCKS AT B=0 (the STRICTER direction, B3)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# The pre-threshold claim gate was the TASK-side boolean: a queued or
+# active non-background JOB row with NO task did not witness against the
+# background lane. The R4 union COUNTS job-only witnesses, so at B=0
+# such a row now HOLDS the background candidate — the STRICTER direction
+# that commit 9 discloses (and that was UNDISCLOSED until then).
+#
+# The node discriminates in BOTH directions: the SAME fixture is HELD at
+# B=0 and ADMITTED at B=1, so the hold is attributable to the counted
+# job-only witness and to nothing else.
+
+
+def _seed_job_only_witness(
+    engine,
+    *,
+    admission_state: str = AdmissionState.QUEUED.value,
+    project_id: str = "proj-A",
+) -> str:
+    """Seed ONE JOB-ONLY witness: a live non-background JobItem, NO task.
+
+    The job sits on a NON-TERMINAL instance (so the busy-set's legacy
+    clause matches) and has NO row in ``task`` with its ``job_id`` — the
+    defining property of a job-only witness.
+    """
+    instance_id = f"inst-jobonly-{uuid.uuid4().hex[:8]}"
+    _insert_instance(engine, instance_id, project_id=project_id)
+    return _insert_job_item(
+        engine,
+        instance_id=instance_id,
+        project_id=project_id,
+        admission_state=admission_state,
+    )
+
+
+class TestJobOnlyWitnessBlocksAtBoundZero:
+    """B3 — the STRICTER direction of the R4 population, pinned."""
+
+    def test_a_job_only_witness_holds_the_background_candidate_at_bound_zero(
+        self, engine
+    ):
+        repo = _repo_with_bound(engine, 0)
+        job_id = _seed_job_only_witness(engine)
+        candidate = _seed_candidate(engine, is_background=True)
+
+        assert repo.claim_pending_task("worker-1") is None, (
+            "a JOB-ONLY witness (a live non-background JobItem with no "
+            "task) must HOLD the background candidate at B=0 — the R4 "
+            "union counts it"
+        )
+        # The candidate is still claimable in its own right (the hold is
+        # the GATE's, not a claimed row).
+        with engine.begin() as conn:
+            status = conn.execute(
+                text("SELECT status FROM task WHERE id = :id"),
+                {"id": candidate["task_id"]},
+            ).scalar()
+        assert status == TaskStatus.PENDING.value
+
+    def test_the_same_fixture_is_admitted_once_the_bound_allows_the_count(
+        self, engine
+    ):
+        """The discriminator: at B=1 the SAME fixture admits."""
+        repo = _repo_with_bound(engine, 1)
+        _seed_job_only_witness(engine)
+        candidate = _seed_candidate(engine, is_background=True)
+
+        claimed = repo.claim_pending_task("worker-1")
+        assert claimed is not None, (
+            "count == bound must ADMIT — the hold at B=0 must come from "
+            "the counted job-only witness, not from another rule"
+        )
+        assert claimed.id == candidate["task_id"]
+
+    def test_an_ordinary_candidate_is_still_claimed_with_a_job_only_witness(
+        self, engine
+    ):
+        """Ordinary admission is unchanged by the job-only witness."""
+        repo = _repo_with_bound(engine, 0)
+        _seed_job_only_witness(engine)
+        candidate = _seed_candidate(engine, is_background=False)
+
+        claimed = repo.claim_pending_task("worker-1")
+        assert claimed is not None
+        assert claimed.id == candidate["task_id"]
+
+    def test_the_receipt_cites_the_job_only_witness_in_the_count(
+        self, engine, caplog
+    ):
+        """The counted population INCLUDES the job-only witness (count=1).
+
+        The count is read from the receipt — the hand-computed oracle is
+        1 (the fixture holds exactly ONE witness row, and it is a job
+        row, not a task row).
+        """
+        repo = _repo_with_bound(engine, 0)
+        _seed_job_only_witness(engine)
+        _seed_candidate(engine, is_background=True)
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.repositories.task.repository"
+        ):
+            assert repo.claim_pending_task("worker-1") is None
+
+        lines = _receipt_lines(caplog)
+        assert len(lines) == 1, f"expected exactly ONE receipt line, got {lines}"
+        receipt = _parse_receipt(lines[0])
+        assert receipt["count"] == 1, (
+            "the receipt must cite the job-only witness in the count "
+            "(hand-computed: exactly ONE witness row in the fixture)"
+        )
+        assert receipt["decision"] == "hold"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1237,14 +1371,18 @@ class TestG3ConsumerFailsSafe:
 class TestReceiptProbeIsReportOnly:
     """F2: no SEPARATE count-then-decide query — the probe never decides."""
 
-    def test_the_candidate_exists_probe_never_reaches_a_return(self):
-        """AST: ``background_candidate_exists`` is report-only.
+    def test_the_candidate_identity_probe_never_reaches_a_return(self):
+        """AST: ``background_candidate_*`` is report-only.
 
-        The attribution probe (an EXISTS read for an eligible PENDING
-        background candidate) is read AFTER the claim statement ran and
-        exists ONLY to gate whether a HOLD receipt is warranted. It must
-        never appear in a RETURN expression — that would turn it into a
-        decision input and re-open the count-then-claim TOCTOU class.
+        The attribution probe (a read for an eligible PENDING background
+        candidate) is read AFTER the claim statement ran and exists ONLY
+        to gate whether a HOLD receipt is warranted. It must never appear
+        in a RETURN expression — that would turn it into a decision
+        input and re-open the count-then-claim TOCTOU class.
+
+        RE-PINNED (commit 9, B6): the probe now returns the candidate's
+        IDENTITY (work_id + project) instead of a boolean, so the pin
+        looks for the IDENTITY variable names.
         """
         import ast
         import textwrap
@@ -1259,18 +1397,147 @@ class TestReceiptProbeIsReportOnly:
         assert returns
         for node in returns:
             segment = ast.get_source_segment(src, node) or ""
-            assert "background_candidate_exists" not in segment, (
+            assert "background_candidate_id" not in segment, (
+                "the attribution probe must NOT decide the claim's outcome "
+                "— it is report-only (F2)"
+            )
+            assert "background_candidate_determined" not in segment, (
                 "the attribution probe must NOT decide the claim's outcome "
                 "— it is report-only (F2)"
             )
 
     def test_the_probe_is_a_report_only_helper_with_markers(self):
-        """The helper documents REPORT-ONLY and is called from the receipt path."""
+        """The helper documents REPORT-ONLY and is called from the receipt path.
+
+        RE-PINNED (commit 9, B6): the helper is now
+        ``_background_candidate_identity`` (it returns the candidate's
+        identity, not a boolean).
+        """
         from daemon.repositories.task.repository import TaskRepository
 
         helper_src = inspect.getsource(
-            TaskRepository._background_candidate_exists
+            TaskRepository._background_candidate_identity
         )
         assert "REPORT-ONLY" in helper_src
         claim_src = inspect.getsource(TaskRepository.claim_pending_task)
-        assert "_background_candidate_exists" in claim_src
+        assert "_background_candidate_identity" in claim_src
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# (h) The receipt carries IDENTITY, and the HOLD is BRANCH-derived
+#      (B6 + B7, commit 9, 2026-12-09)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# B6: the emitter supports ``job_id`` / ``project_id``; the queue gates
+# passed them; the CLAIM gate passed NEITHER — so a HOLD receipt could
+# not name the task it blocked. The claim gate now names WHAT it
+# decided: the claimed task on an ADMIT, the blocked candidate on a
+# HOLD.
+#
+# B7: at the reviewed HEAD the HOLD branch ALSO required
+# ``count > bound`` — the decision was PARTLY count-derived, and the
+# comment claiming "never re-derived from the count here" was FALSE.
+# The conjunct is GONE: the HOLD is derived from the BRANCH (the claim
+# took nothing AND a background candidate existed).
+
+
+class TestClaimReceiptIdentity:
+    """B6 — the claim gate's receipt names what it decided."""
+
+    def test_the_hold_receipt_names_the_blocked_candidate(
+        self, engine, caplog
+    ):
+        repo = _repo_with_bound(engine, 0)
+        candidate = _seed_candidate(engine, is_background=True)
+        _seed_witness(engine)
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.repositories.task.repository"
+        ):
+            assert repo.claim_pending_task("worker-1") is None
+
+        receipt = _parse_receipt(_receipt_lines(caplog)[0])
+        assert receipt["decision"] == "hold"
+        assert receipt["job_id"] == candidate["work_id"], (
+            "the HOLD receipt must name the background candidate it "
+            "blocked (its work_id)"
+        )
+        assert receipt["project_id"] == candidate["project_id"], (
+            "the HOLD receipt must name the candidate's project"
+        )
+
+    def test_the_admit_receipt_names_the_claimed_task(self, engine, caplog):
+        repo = _repo_with_bound(engine, 8)
+        candidate = _seed_candidate(engine, is_background=True)
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.repositories.task.repository"
+        ):
+            claimed = repo.claim_pending_task("worker-1")
+        assert claimed is not None
+
+        receipt = _parse_receipt(_receipt_lines(caplog)[0])
+        assert receipt["decision"] == "admit"
+        assert receipt["job_id"] == candidate["work_id"], (
+            "the ADMIT receipt must name the claimed task"
+        )
+        assert receipt["project_id"] == candidate["project_id"], (
+            "the ADMIT receipt must name the claimed task's project"
+        )
+
+
+class TestHoldIsBranchDerived:
+    """B7 — the HOLD comes from the BRANCH, not from re-comparing the count."""
+
+    def test_a_hold_whose_re_read_count_is_at_or_below_the_bound_still_emits(
+        self, engine, caplog
+    ):
+        """B7 (a) — the residual the review named, closed.
+
+        THE FIXTURE: the background candidate sits on an instance that
+        already has a RUNNING task, so the claim's PER-INSTANCE guard
+        excludes it and the claim takes nothing. The re-read count is
+        1 (the running task is a witness) and the bound is 1 — so
+        ``count > bound`` is FALSE.
+
+        At the reviewed HEAD the HOLD branch required that conjunct, so
+        this genuine hold emitted NO receipt: the lane's only persisted
+        evidence of a real hold went SILENT whenever the count happened
+        to sit at or below the bound. With the conjunct dropped the
+        receipt is emitted from the BRANCH.
+        """
+        repo = _repo_with_bound(engine, 1)
+        candidate = _seed_candidate(engine, is_background=True)
+        # A RUNNING task on the CANDIDATE's own instance: it witnesses
+        # (count = 1) and it blocks the candidate through the
+        # per-instance guard.
+        _insert_task(
+            engine,
+            instance_id=candidate["instance_id"],
+            status=TaskStatus.RUNNING.value,
+            is_deferred=False,
+            is_background=False,
+            next_retry_at=None,
+        )
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.repositories.task.repository"
+        ):
+            assert repo.claim_pending_task("worker-1") is None, (
+                "the per-instance guard must exclude the candidate"
+            )
+
+        lines = _receipt_lines(caplog)
+        assert len(lines) == 1, (
+            f"a genuine hold must emit its receipt even when the re-read "
+            f"count is at or below the bound, got {lines!r}"
+        )
+        receipt = _parse_receipt(lines[0])
+        assert receipt["decision"] == "hold"
+        assert receipt["count"] == 1
+        assert receipt["bound"] == 1
+        assert receipt["count"] <= receipt["bound"], (
+            "the fixture's whole point: the re-read count is NOT above "
+            "the bound — the receipt must come from the branch"
+        )
+        assert receipt["job_id"] == candidate["work_id"]

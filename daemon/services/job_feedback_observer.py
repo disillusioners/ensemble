@@ -1803,7 +1803,14 @@ class JobFeedbackObserver:
             # without a coordinator claim carries no token). The release
             # itself names the terminalized job regardless of its token,
             # so a stale-token stranded build is freed.
-            released = await coordinator.release_by_job(project_id, job_id)
+            #
+            # The actor is passed so the coordinator's SELF-GUARD (B5,
+            # commit 9) can name WHO asked for the release when it
+            # refuses one — a refusal without an actor is an anonymous
+            # refusal.
+            released = await coordinator.release_by_job(
+                project_id, job_id, actor="job-feedback-observer"
+            )
             logger.info(
                 "Observer: blueprint lease release for project %s "
                 "(job_id=%s, token-%s...): %s",
@@ -1813,7 +1820,8 @@ class JobFeedbackObserver:
                 (
                     "released"
                     if released
-                    else "not found/already released/names another job"
+                    else "not found/already released/names another job/"
+                    "refused (the backing job is not terminal)"
                 ),
             )
             return released

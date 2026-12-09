@@ -157,8 +157,10 @@ receipt site. The receipt is emitted AFTER the branch, so it can never
 describe a state the gate did not take. Only the BACKGROUND lane emits
 one — an ordinary job never produces a background receipt: the CLAIM
 gate additionally requires that an ELIGIBLE PENDING BACKGROUND candidate
-EXISTED (a report-only EXISTS probe) before it emits a HOLD, so an
-ordinary-only fleet emits NOTHING (commit 7, 2026-12-08 — without the
+EXISTED (a report-only identity probe — commit 9, 2026-12-09, B6: it
+returns the candidate's ``work_id`` + project, not a boolean, so the
+receipt can NAME what it decided) AND that the claim took nothing, so
+an ordinary-only fleet emits NOTHING (commit 7, 2026-12-08 — without the
 guard, every unsuccessful ordinary claim at ``B = 0`` emitted a false
 HOLD WARNING, drowning the lane's only persisted evidence of a real
 hold). The HOLD branch is logged at WARNING: a background hold is a
@@ -170,6 +172,22 @@ cited; at the CLAIM gate the count is a SAME-TRANSACTION RE-READ (the
 claim's RETURNING yields task columns only, so the count is a second
 statement on the same connection) — a DISCLOSED, LEADER-ACCEPTED
 approximation, NOT tracked as a follow-up.
+
+THE CLAIM GATE'S HOLD IS BRANCH-DERIVED (B7, commit 9, 2026-12-09). The
+claim gate's HOLD does NOT re-compare ``count > bound``: at the reviewed
+HEAD it did, which made the decision PARTLY count-derived and the
+comment claiming "never re-derived from the count here" FALSE (a
+comment claiming a property the code does not have is the same class of
+defect as a false docstring). The conjunct is GONE: the HOLD means "a
+background candidate was waiting and the claim did not admit it", and
+the cited count is the re-read — it may sit at or BELOW the bound. The
+threshold was a POSSIBLE blocker, never a proven per-gate one.
+
+THE RECEIPT CARRIES IDENTITY (B6, commit 9, 2026-12-09). All three
+gates append ``job_id=`` and ``project_id=`` — the queue gates name the
+queue job; the CLAIM gate names the CLAIMED task (ADMIT) or the
+BLOCKED background candidate (HOLD). A receipt that cannot name what it
+decided is an assertion, not evidence.
 
 ``B = 0`` AND THE POPULATION (corrected for R4). The pre-threshold gate
 was a boolean over the DEFINITION OF THE DAY; ``B = 0`` makes the
@@ -184,7 +202,12 @@ direction is stated rather than glossed:
     unbounded count and is now backwards.)
   * JOB-ONLY WITNESSES — the R4 union COUNTS them; the old task-only
     boolean did not, so a queued/active non-background JobItem with no
-    task now holds the gate where before it did not.
+    task now holds the gate where before it did not. THIS IS THE
+    STRICTER DIRECTION, and it applies to the CLAIM gate in particular
+    (B3, commit 9: at ``B = 0`` the claim gate changed BOTH ways —
+    LOOSER on the recency axis, STRICTER on the job-only axis; the
+    stricter direction was UNDISCLOSED until this correction, and it is
+    now pinned by a test).
   * So ``B = 0`` is NOT "identical to today" at any gate. The
     aggregate direction is not claimed; the deploy stays INERT because
     ``0`` is the registry default and the operator opts in.
@@ -542,9 +565,35 @@ def witness_repositories(*repos: Any) -> list:
     """The repositories that can read the threshold population.
 
     Preference order is the CALLER's order (the task-side repository
-    first — the population IS task-side — then the job-side
-    repository). Mocks and repositories without the count method are
-    dropped, and duplicates are collapsed by identity.
+    first, then the job-side repository). Mocks and repositories without
+    the count method are dropped, and duplicates are collapsed by
+    identity.
+
+    THE POPULATION IS NOT "TASK-SIDE" (bg-claim-gate-parity, commit 9,
+    2026-12-09 — the B2 docstring correction). The earlier wording here
+    ("the population IS task-side") was FALSE as shipped: the live
+    population is the RECENCY-WINDOWED JOB+TASK UNION, de-duplicated by
+    work item (R4). The TASK-side repository is merely PREFERRED — it
+    exposes the shared counting helper — while the JOB-side repository
+    computes the SAME union through the SAME shared function, so the
+    fallback is a WIRING fallback, not a different population.
+
+    THE POPULATION IS DEFINED ONCE CONCEPTUALLY AND RENDERED TWICE BY
+    DOCTRINE — never by choice:
+
+    * the CLAIM gate folds the count into ONE SQL statement (its
+      anti-starvation invariant: the decision is made inside the
+      statement, so there is NO TOCTOU window);
+    * the two QUEUE gates are PYTHON PROBE-THEN-ACT (the job side admits
+      through a multi-step flow — pause → slot/lock → FIFO → instance
+      spawn — that cannot be folded into one statement), so their TOCTOU
+      gap is real and is bounded by the claim gate's re-check.
+
+    The two renderings AGREE semantically, and that agreement is pinned
+    by ``TestThreeGateAgreement``
+    (``tests/job_queue/test_background_queue_admission_threshold.py``)
+    against an INDEPENDENT oracle — the oracle is hand-computed from
+    the fixture, not re-rendered from the implementation's own body.
 
     THE POINT: BOTH QUEUE GATES call this with the SAME order, so they
     resolve the SAME source. If one gate accepted a mock and the other
