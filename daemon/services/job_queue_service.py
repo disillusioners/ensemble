@@ -5731,23 +5731,27 @@ class JobQueueService:
                             e,
                         )
                 else:
-                    # C3 fix: previously the sync twin silently skipped
-                    # the lock release when the event loop was unset /
-                    # closed, leaking the lock with no diagnostic. Log
-                    # a WARNING so operators can trace which job's lock
-                    # was leaked and why the release was skipped. The
-                    # periodic JobLockSweepService also reclaims this
-                    # class of orphan on the next tick.
-                    logger.warning(
-                        "_finalize_terminal_sync skipped lock release "
-                        "for job %s (project=%s, queue=%s, instance=%s) "
-                        "— event loop unavailable (R7 hardening) — "
-                        "periodic JobLockSweepService will reclaim",
-                        canonical_job_id,
-                        canonical_project_id,
-                        canonical_queue_id,
-                        canonical_instance_id,
-                    )
+                    # C3 fix: when the event loop is unset/closed, release
+                    # the lock directly via the repository (synchronous DB
+                    # write) instead of leaking it until the sweep. This keeps
+                    # the sync twin (and sync tests / sync callers such as
+                    # instance_lifecycle) functional. The periodic
+                    # JobLockSweepService remains the fallback for crashes.
+                    try:
+                        from daemon.repositories.job_queue.lock_repository import (
+                            LockRepository,
+                        )
+
+                        LockRepository(self._repository.engine).release_by_job(
+                            canonical_project_id,
+                            canonical_queue_id,
+                            canonical_job_id,
+                        )
+                    except Exception as _rel_err:
+                        logger.warning(
+                            "_finalize_terminal_sync direct lock release "
+                            "failed for job %s: %s", canonical_job_id, _rel_err,
+                        )
             else:
                 # Path 3: virtual job OR JobItem missing
                 # project_id/queue_id. Fall back to instance-wide
@@ -5946,15 +5950,30 @@ class JobQueueService:
             # such trigger, so the path works there — the defect is
             # PG-only and therefore invisible to every SQLite test.
             #
-            # NOT FIXED HERE. The fix belongs to the queued-job lock
-            # discipline (acquire the lock in the same transaction as
-            # the start — the shape ``start_job_atomic_with_lock`` already
-            # implements), which is a different lane's blast radius. This
-            # lane ROUTES the finding by name.
+            # FIXED HERE (bg-claim-gate-parity, commit 11): the queued-job
+            # lock discipline now uses ``start_job_atomic_with_lock`` so the
+            # lock INSERT and the admission_state UPDATE land in ONE
+            # transaction — the PG trigger sees both at COMMIT. Concurrency
+            # is read from the queue row synchronously (sync path has no
+            # await); default 1 when the queue row is missing.
             try:
-                return self._repository.start_job_atomic(next_job.job_id, instance_id)
+                _queue = self._queue_repo.get(job.queue_id) if getattr(self, "_queue_repo", None) is not None else None
+                _concurrency = (_queue.concurrency_limit if _queue is not None else 1) or 1
+            except Exception:
+                _concurrency = 1
+            try:
+                started_job, lock_acquired = self._repository.start_job_atomic_with_lock(
+                    next_job.job_id,
+                    instance_id,
+                    job.project_id,
+                    job.queue_id,
+                    _concurrency,
+                )
             except ValueError:
                 return None
+            if not lock_acquired:
+                return None
+            return started_job
 
         # If job has project_id but no queue_id, use the synthesized
         # ``project:{project_id}`` queue with concurrency_limit=1.
@@ -5986,12 +6005,20 @@ class JobQueueService:
                 # INSERT) rolled back automatically.
                 return None
 
-        # No project_id - start immediately without locking. No lock
-        # INSERT means no trigger to worry about; legacy flow is fine.
-        try:
-            return self._repository.start_job_atomic(next_job.job_id, instance_id)
-        except ValueError:
-            return None
+        # No project_id - post-normalization this branch is unreachable
+        # (enqueue normalizes project_id via normalize_project_id). Shape B
+        # (no queue/project) cannot use start_job_atomic_with_lock because
+        # the helper requires project_id + queue_id; such a job has no lock
+        # to acquire. For a non-message job this would abort at COMMIT on
+        # PG, so we decline to start it here and let the dispatch loop /
+        # async path handle it (message jobs are trigger-exempt and are
+        # started via the async start_job path).
+        logger.debug(
+            "trigger_next_job_sync: job %s has no project_id; "
+            "declining sync start (shape B, unreachable post-normalization).",
+            next_job.job_id,
+        )
+        return None
     
     async def release_lock_by_instance(self, instance_id: str) -> list[str]:
         """Release any locks held by an instance.
