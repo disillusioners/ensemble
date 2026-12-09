@@ -1150,12 +1150,46 @@ def background_witness_union_count_sql(*, windowed: bool) -> str:
     the cap's fail-closed overflow rule stays with the Python
     enumeration surfaces (the queue gates), which hold on overflow.
 
-    THE RESIDUAL (disclosed). The recency filter is applied IN SQL
-    here, so an UNPARSEABLE ``created_at`` compares lexically and can
-    fail OPEN, where the house's Python filter fails CLOSED. The
-    timestamp formats are verified: ``task.created_at`` is a naive-UTC
-    datetime (the house's DC-A fix — TZ-independent digits) and
-    ``job_queue_items.created_at`` is a TEXT column carrying the
+    THE RESIDUAL (disclosed, TWO independent legs — B4).
+
+    (a) TASK-SIDE LEXICAL UNDER-COUNT (FAIL-OPEN). The task-side
+    recency filter compares ``task.created_at`` (a DATETIME column) to
+    the cutoff in SQL. A row whose ``created_at`` is stored in a
+    SPACE-SEPARATED form (rather than the house's ISO-8601 ``T`` form)
+    compares LEXICALLY and can be UNDER-COUNTED — a recent row reads
+    as older than the cutoff and is dropped from the witness set. The
+    result is that BACKGROUND work is ADMITTED while the fleet is BUSY:
+    FAIL-OPEN, the exact starvation this lane exists to end. The
+    job-side filter (``job_queue_items.created_at``, a TEXT column
+    carrying the house's ``+00:00`` string) is byte-comparable and is
+    NOT affected; only the task side under-counts. PG execution is
+    unavailable in this environment, so the under-count is recorded as
+    the leader's PG-leg measurement, not re-proven here.
+
+    (b) PG DROPS THE OFFSET. On PostgreSQL the recency cutoff's
+    timezone offset is dropped in the comparison, so the effective
+    window on PG can differ from the SQLite window. Disclosed, not
+    fixed.
+
+    FAIL DIRECTION: fail-OPEN (background admitted while busy). The
+    shipped default bound is 0, at which ``count <= 0`` is
+    ``NOT EXISTS`` over the witness set: an under-count at bound 0
+    cannot by itself cause an admission, because the comparison is
+    already at the strictest point. Arming
+    ``background_admission_bound > 0`` WITHOUT the cross-dialect
+    normalisation arms the fail-open direction — the operator must
+    understand that the threshold population may be under-counted on
+    PG before raising the bound.
+
+    CROSS-DIALECT NORMALISATION IS DELIBERATELY NOT ATTEMPTED IN THIS
+    COMMIT: the last attempt (``:name`` vs ``%s``) broke the build.
+    It is routed as a NAMED SEAM: ``background-witness-cross-dialect-normalisation``. Until that seam lands, the disclosure above is
+    the contract and the shipped default (bound 0) keeps the under-count
+    from causing an admission.
+
+    The timestamp formats are verified: ``task.created_at`` is a
+    naive-UTC datetime (the house's DC-A fix — TZ-independent digits)
+    and ``job_queue_items.created_at`` is a TEXT column carrying the
     house's ISO-8601 ``+00:00`` string, byte-comparable with the
     cutoffs below.
     """

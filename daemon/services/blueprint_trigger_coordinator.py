@@ -847,29 +847,29 @@ class BlueprintTriggerCoordinator:
         if self._job_queue_service is None:
             # R2: no queue to consult -> INDETERMINATE. "I could not
             # look" is NOT "nothing in flight" -> KEEP the lease.
+            self._warn_aged_lease_kept(
+                project_id, lease, job_id, reason="NO-QUEUE-SERVICE",
+            )
             return False
+        probe_exc = None
         try:
             verdict = await self._job_is_terminal(job_id)
-        except Exception as exc:
-            logger.warning(
-                "C7: queue probe failed for job %s: %s", job_id, exc,
-            )
-            verdict = None  # Indeterminate.
+        except Exception as exc:  # noqa: BLE001 — indeterminate, never raises
+            probe_exc = exc
+            verdict = None
         if verdict is False:
             # The job is ALIVE -> the lease is not lost, however old.
-            # THE AGED-BUT-KEPT WARNING (bg-claim-gate-parity, commit 8).
-            # A keep that says nothing is an INVISIBLE wedge: the project
-            # stays blocked by a lease nobody reports. The keep path
-            # therefore WARNS (rate-limited per project) naming the
-            # project, the job, the lease's AGE and the TTL — the four
-            # facts an operator needs to decide whether the build is
-            # genuinely still running or is wedged.
-            self._warn_aged_lease_kept(project_id, lease, job_id)
+            self._warn_aged_lease_kept(
+                project_id, lease, job_id, reason="ALIVE",
+            )
             return False
         if verdict is None:
             # INDETERMINATE -> "I could not look" is NOT "nothing in
-            # flight". Keep the lease: a failed probe must never
-            # license an actuating decision.
+            # flight". Keep the lease.
+            reason = "PROBE-RAISED" if probe_exc is not None else "INDETERMINATE"
+            self._warn_aged_lease_kept(
+                project_id, lease, job_id, reason=reason, exc=probe_exc,
+            )
             return False
         # True (terminal / soft-deleted / gone) -> the TTL may fire and
         # the lease may be treated as absent.
@@ -877,16 +877,20 @@ class BlueprintTriggerCoordinator:
 
     def _warn_aged_lease_kept(
         self, project_id: str, lease: dict[str, Any], job_id: str,
+        *, reason: str = "ALIVE", exc: Exception | None = None,
     ) -> None:
         """Warn (rate-limited) that an AGED lease is being KEPT.
 
         THE VISIBILITY SEAM (bg-claim-gate-parity, commit 8, 2026-12-09).
-        The keep path — an aged lease whose backing job is still ALIVE —
-        was SILENT: the lease stayed held, the project stayed blocked,
-        and NOTHING said so. In a lane whose purpose is to END INVISIBLE
+        The keep path — an aged lease whose backing job is ALIVE,
+        INDETERMINATE, NO-QUEUE-SERVICE, or whose probe RAISED — was
+        SILENT: the lease stayed held, the project stayed blocked, and
+        NOTHING said so. In a lane whose purpose is to END INVISIBLE
         STARVATION, a silent keep is the worst possible outcome, so the
-        keep path now emits a WARNING naming the four facts an operator
-        needs: the PROJECT, the JOB, the lease's AGE and the TTL.
+        keep path now emits a WARNING naming the PROJECT, the JOB, the
+        lease's AGE, the TTL and the REASON (one of ALIVE,
+        INDETERMINATE, NO-QUEUE-SERVICE, PROBE-RAISED) for all three
+        aged arms, not only the ALIVE case.
 
         RATE-LIMITED PER PROJECT
         (:data:`KEPT_LEASE_WARNING_INTERVAL_MINUTES`). The limiter is
@@ -910,9 +914,9 @@ class BlueprintTriggerCoordinator:
                 return
             logger.warning(
                 "C7: AGED lease KEPT for project %s (job=%s, age=%s, "
-                "ttl=%s min) — the backing job is ALIVE, so the TTL does "
-                "not release it; the lease stays held until the job "
-                "terminalizes (rate-limited to one line per %s min)",
+                "ttl=%s min, reason=%s) — the backing job is %s, so the "
+                "TTL does not release it; the lease stays held until the "
+                "job terminalizes (rate-limited to one line per %s min)%s",
                 project_id,
                 job_id,
                 (
@@ -921,7 +925,10 @@ class BlueprintTriggerCoordinator:
                     else "unknown"
                 ),
                 ttl_minutes,
+                reason,
+                reason,
                 KEPT_LEASE_WARNING_INTERVAL_MINUTES,
+                (f" (probe error: {exc})" if exc is not None else ""),
             )
         except Exception as exc:  # noqa: BLE001 — a warning never breaks a claim
             logger.warning(
@@ -1219,7 +1226,11 @@ class BlueprintTriggerCoordinator:
         if callable(get_job):
             try:
                 job = await get_job(job_id)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 — indeterminate
+                logger.warning(
+                    "C7: _job_is_terminal get_job raised for job %s: %s",
+                    job_id, exc,
+                )
                 return None  # unknown — don't release on a queue blip
             if job is None:
                 return True  # the job row is gone — the lease is orphaned
@@ -1237,6 +1248,11 @@ class BlueprintTriggerCoordinator:
         # TTL sweep is the backstop. (The old code returned True here,
         # which released the lease on any service that did not expose
         # ``get_job``.)
+        logger.warning(
+            "C7: _job_is_terminal: no usable get_job API for job %s "
+            "(service=%r) — INDETERMINATE, keeping lease",
+            job_id, type(self._job_queue_service).__name__,
+        )
         return None
 
     @staticmethod

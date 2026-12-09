@@ -634,7 +634,7 @@ class TaskRepository:
         re-read time). Carrying the count out of the SAME statement
         would need a CTE or a RETURNING subquery — the latter is
         UNPROVEN on PostgreSQL in this environment (dialect-neutrality
-        cannot be proven here), so the second statement is KEPT and the
+        cannot be proven here), so the statement is KEPT and the
         difference is disclosed rather than papered over.
 
         Returns:
@@ -5034,8 +5034,8 @@ class TaskRepository:
 
             # ── The BACKGROUND admission DECISION + COUNT ─────────────
             # (computed INSIDE the claim's own transaction: the count
-            # read must run on the OPEN connection — it is a
-            # SAME-TRANSACTION RE-READ, the disclosed approximation.)
+            # read runs on the OPEN connection — a SAME-TRANSACTION
+            # READ, the disclosed approximation.)
             #
             # THE DECISION IS DERIVED FROM THE ROW / THE BRANCH — never
             # re-derived from the count here (bg-claim-gate-parity,
@@ -5124,7 +5124,7 @@ class TaskRepository:
         # WHAT THE RECEIPT NOW MEANS: "a background candidate was
         # waiting and the claim did not admit it". It is NOT per-gate
         # blocker attribution — the threshold was a POSSIBLE blocker,
-        # and the cited count is the same-transaction RE-READ (it may be
+        # and the cited count is a same-transaction READ (it may be
         # at or below the bound).
         #
         # THE DECISION IS DERIVED FROM THE ROW / THE BRANCH — never
@@ -5132,12 +5132,6 @@ class TaskRepository:
         # row-derived; the HOLD branch requires the candidate-identity
         # probe (and a probe that could not determine anything emits NO
         # receipt at all).
-            if background_decision is not None:
-                background_admission_count = (
-                    self._read_background_admission_count(
-                        conn, windowed=background_count_windowed
-                    )
-                )
         if background_decision is not None:
             self._emit_background_admission_receipt(
                 bound=background_bound,

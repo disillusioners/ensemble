@@ -73,7 +73,13 @@ what makes the warning safe on the hot paths — `try_claim` and
 `is_active` both pass through it). Its presence means:
 
 * the lease is **older than the TTL**, AND
-* the backing job still reads as **ALIVE** (`queued` / `active`).
+* the backing job still reads as **ALIVE** (`queued` / `active`),
+  **INDETERMINATE** (the probe could not determine terminality),
+  **NO-QUEUE-SERVICE** (no queue was wired to consult), or the probe
+  **RAISED** (the queue errored). The line carries a `reason=` field
+  naming which of the four arms kept the lease (ALIVE /
+  INDETERMINATE / NO-QUEUE-SERVICE / PROBE-RAISED). Only the ALIVE
+  case was warned before; all three aged keep arms now warn.
 
 Two questions decide what to do:
 

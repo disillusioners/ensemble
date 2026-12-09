@@ -1764,6 +1764,34 @@ class TestTheCountIsBackgroundOnly:
         count_statements = [
             s for s in statements if _is_standalone_count_read(s)
         ]
-        assert count_statements, (
-            "a BACKGROUND decision must still read the count it cites"
+        assert len(count_statements) == 1, (
+            "a BACKGROUND decision must read the count it cites EXACTLY "
+            "ONCE (the doubled uncapped read was deleted); got "
+            f"{len(count_statements)}: {count_statements}"
+        )
+
+
+class TestB4PgParityDisclosurePin:
+    """B4 (commit 12): the PG-parity residual is disclosed in the
+    ``_idle_predicate_sql`` docstring. Pin the disclosure so it cannot
+    silently outlive the code.
+    """
+
+    def test_residual_docstring_discloses_fail_open_under_count(self):
+        import inspect
+
+        from daemon.repositories.job_queue import _idle_predicate_sql
+
+        src = inspect.getsource(
+            _idle_predicate_sql.background_witness_union_count_sql
+        )
+        assert "FAIL-OPEN" in src, "B4 disclosure must state fail-open direction"
+        assert "UNDER-COUNT" in src or "under-count" in src.lower(), (
+            "B4 disclosure must document the task-side lexical under-count"
+        )
+        assert "background-witness-cross-dialect-normalisation" in src, (
+            "B4 must route the normalisation as a named seam"
+        )
+        assert "background_admission_bound > 0" in src, (
+            "B4 must state the arming consequence"
         )
