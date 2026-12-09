@@ -1143,10 +1143,30 @@ def check(
         elif _sub == "checkout" and ({"-b", "-B"} & set(_call.flags)):
             # a BRANCH creation — the pointer moves, nothing is committed.
             _is_remed = True
-        elif _sub == "stash" and _stash_action(_call) not in _STASH_CREATING:
+        elif _sub == "stash":
             # ``stash pop``/``apply``/``drop``/``clear`` … REMOVE or restore
             # a stash — they never CREATE one (the N2 over-refusal).
-            _is_remed = True
+            _args = list(_call.args)
+            _action = ""
+            for _a in _args:
+                if _a == "--":
+                    break
+                if _a.startswith("-"):
+                    continue
+                _action = _a
+                break
+            if _action in _STASH_CREATING:
+                # A creating form — remediation ONLY if it carries no
+                # untracked/-a/--all and no .ephemeral pathspec (otherwise
+                # it is a leak, handled by the N2 block below).
+                _flags = set(_call.flags) | set(_args)
+                if not (_flags & {"-u", "--include-untracked", "-a", "--all"}) and not any(
+                    a.split("/", 1)[0] == ".ephemeral"
+                    for a in _args if not a.startswith("-") and a != "--"
+                ):
+                    _is_remed = True
+            else:
+                _is_remed = True
         if not _is_remed:
             _remediation = False
             break
@@ -1295,39 +1315,56 @@ def check(
     #     ignored mirror).
     for call in intent.calls:
         if call.subcommand == "stash":
-            if _stash_action(call) not in _STASH_CREATING:
+            # The stash action is the first positional that appears BEFORE
+            # any '--' separator — the pathspec comes after '--' and must
+            # NOT be mistaken for the action (the round-4 C3 addition).
+            _args = list(call.args)
+            _action = ""
+            for _a in _args:
+                if _a == "--":
+                    break
+                if _a.startswith("-"):
+                    continue
+                _action = _a
+                break
+            if _action not in _STASH_CREATING:
                 continue  # pop/apply/drop/... — remediation, never a leak
-            _stash_all = (
-                bool(call.flags & {"-a", "--all"})
-                or "-a" in call.args
-                or "--all" in call.args
+            _stash_flags = set(call.flags) | set(_args)
+            _carries_untracked = bool(
+                _stash_flags & {"-u", "--include-untracked", "-a", "--all"}
             )
-            if _stash_all:
+            _pathspecs = [
+                a for a in _args if not a.startswith("-") and a != "--"
+            ]
+            _pathspec_eph = any(
+                p.split("/", 1)[0] == ".ephemeral" for p in _pathspecs
+            )
+            # The refusal covers EVERY stash carrying -u/--include-
+            # untracked/-a/--all regardless of pathspec, AND any stash whose
+            # pathspec names .ephemeral (with or without -u).  A plain
+            # stash (no -u, no .ephemeral pathspec) is ALLOWED — the
+            # backstop is the standing L2 at stage (the r5 #3 ruling).
+            if _carries_untracked:
                 return _refuse(
-                    "git stash -a / --all would carry .ephemeral/ content into "
-                    "the stash commit",
+                    "git stash would carry .ephemeral/ content into the "
+                    "stash commit (untracked/ignored paths swept in)",
                     resolution=resolution,
                     cls="ephemeral",
                     adoption=adoption,
                     fix="git stash",
                 )
-            _tracked_mirror = _run_git(
-                ["git", "ls-files", "--", ".ephemeral"], ctx.root, ctx.git_env
-            )
-            if _tracked_mirror.stdout.strip():
-                _first = _tracked_mirror.stdout.strip().splitlines()[0]
+            if _pathspec_eph:
                 return _refuse(
-                    "git stash would carry the tracked .ephemeral/ path into "
-                    "the stash commit",
+                    "git stash would carry the .ephemeral/ path into the stash "
+                    "commit",
                     resolution=resolution,
-                    path=_first,
+                    path=_pathspecs[0] if _pathspecs else ".ephemeral",
                     cls="ephemeral",
                     adoption=adoption,
-                    fix=(
-                        "git rm --cached -- " + _first
-                        + " && git stash  (the mirror must not be tracked)"
-                    ),
+                    fix="git stash",
                 )
+            # neither carries untracked nor names .ephemeral — ALLOWED
+            continue
 
     # (1) Force-adding an .ephemeral literal — the leak vector itself.
     if (intent.force_add_ephemeral or force_added_ephemeral) and ephemeral_paths:
