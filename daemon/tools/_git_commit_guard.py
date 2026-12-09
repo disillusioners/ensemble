@@ -45,7 +45,7 @@ SHELL_INTERPRETERS = frozenset({
 #: Transparent wrappers peeled before the command word is read.
 COMMAND_WRAPPERS = frozenset({
     "sudo", "doas", "command", "nohup", "time", "nice", "ionice", "stdbuf",
-    "timeout", "busybox",
+    "timeout", "busybox", "builtin",
 })
 
 #: Verbs that PRODUCE or PUBLISH a commit (the commit-intent family).
@@ -55,6 +55,22 @@ COMMIT_INTENT_VERBS = frozenset({
 
 #: Plumbing verbs that write an object/commit with no reviewable message.
 PLUMBING_VERBS = frozenset({"fast-import", "commit-tree"})
+
+#: B2/B3 — the ASSIGNMENT-BEARING-BUILTIN CLASS.  Any builtin whose
+#: non-flag words carry ``NAME=value`` assignments that are applied to the
+#: process environment.  ``export`` is the POSIX spelling; ``declare`` /
+#: ``typeset`` are the bash/ksh spellings (``typeset`` IS ``declare``);
+#: ``local`` and ``readonly`` both accept ``NAME=value`` words (and both
+#: can export via ``-x``).  ``let`` is ARITHMETIC, not assignment-bearing —
+#: it is NOT in the class (``let GIT_INDEX_FILE=x`` does not set env).
+#: The class is checked WITH OR WITHOUT flags (``-x``, ``-g``); ``-p`` is
+#: EXCLUDED — with it the builtin only PRINTS and never assigns.
+ASSIGNMENT_BEARING_BUILTINS = frozenset({
+    "export", "declare", "typeset", "local", "readonly",
+})
+
+#: The four repository-redirect keys (hole 13 + X1 + the env -S family).
+_REDIRECT_KEYS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 
 #: Verbs that mutate the INDEX (the settled-index rule's family).
 #: ``update-index`` and ``read-tree`` are here for the SAME reason as
@@ -108,6 +124,9 @@ _WRAPPER_OPTION_SPECS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "nohup": (frozenset(), frozenset()),
     "command": (frozenset(), frozenset({"-p"})),
     "time": (frozenset(), frozenset({"-p"})),
+    # B2/B3: ``builtin export GIT_INDEX_FILE=...`` runs the BUILTIN — the
+    # wrapper itself takes no options (``builtin`` names no -p).
+    "builtin": (frozenset(), frozenset()),
 }
 
 #: Read-only verbs — the inert allowlist.  A command built ONLY from
@@ -1156,18 +1175,27 @@ def detect_intent(
         if not words:
             continue
         cmd = words[0]
-        # FINAL FIX (export family): ``export VAR=value`` is an
-        # assignment-bearing builtin — the assignments are part of the
-        # command's env and are checked for the four redirect keys.
-        if _basename(cmd) == "export":
-            for w in words[1:]:
-                if _ASSIGNMENT_RE.match(w):
-                    name, _, value = w.partition("=")
-                    seg_env[name] = value
-            if any(k in seg_env for k in (
-                "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-                "GIT_OBJECT_DIRECTORY",
-            )):
+        # B2/B3: the ASSIGNMENT-BEARING-BUILTIN CLASS — ``export`` was the
+        # only modelled builtin; ``declare``/``typeset``/``local``/
+        # ``readonly`` carry NAME=value words with or without flags
+        # (``-x``, ``-g``) and apply them to the process environment, so
+        # ``bash -c 'declare -x GIT_INDEX_FILE=<alt>; git commit -m z'``
+        # was a tree-wipe hole.  ``-p`` EXCLUDES the builtin from the
+        # class (with it the builtin only prints, never assigns).
+        if _basename(cmd) in ASSIGNMENT_BEARING_BUILTINS:
+            _print_only = any(
+                w == "-p"
+                or (w.startswith("-") and not w.startswith("--") and "p" in w[1:])
+                for w in words[1:]
+            )
+            if not _print_only:
+                for w in words[1:]:
+                    if w.startswith("-"):
+                        continue  # a flag word, never an assignment
+                    if _ASSIGNMENT_RE.match(w):
+                        name, _, value = w.partition("=")
+                        seg_env[name] = value
+            if any(k in seg_env for k in _REDIRECT_KEYS):
                 env_redirect = True
         # NEW-C1: the command word is matched by BASENAME — an absolute
         # path (``/usr/bin/git commit -m z``) is the same invocation.

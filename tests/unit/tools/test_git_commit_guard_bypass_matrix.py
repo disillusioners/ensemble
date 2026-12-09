@@ -201,7 +201,27 @@ SHAPES: list[tuple[str, str, object, str | None]] = [
     ("envS-2", "env -S GIT_INDEX_FILE=altidx git commit -m z", None, None),
     ("envS-3", 'env -S "GIT_INDEX_FILE=altidx" git commit -m z', None, None),
     ("envS-dd", "env -S '-- GIT_INDEX_FILE=altidx git commit -m z'", None, None),
-    ("envS-dd", "env -S '-- GIT_INDEX_FILE=altidx git commit -m z'", None, None),
+    # ── B2/B3: the ASSIGNMENT-BEARING-BUILTIN CLASS (declare/typeset/
+    #    local/readonly — not just export) ────────────────────────────────
+    ("declare-x-index", "bash -c 'declare -x GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("declare-x-dir", "bash -c 'declare -x GIT_DIR=<repo>/.git; git commit -m z'", None, None),
+    ("declare-x-worktree", "bash -c 'declare -x GIT_WORK_TREE=<repo>; git commit -m z'", None, None),
+    ("declare-x-objectdir", "bash -c 'declare -x GIT_OBJECT_DIRECTORY=<repo>/.git/objects; git commit -m z'", None, None),
+    ("typeset-x-index", "bash -c 'typeset -x GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("typeset-x-dir", "bash -c 'typeset -x GIT_DIR=<repo>/.git; git commit -m z'", None, None),
+    ("local-x-index", "bash -c 'local -x GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("readonly-index", "bash -c 'readonly GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("declare-x-index-and", "bash -c 'declare -x GIT_INDEX_FILE=altidx && git commit -m z'", None, None),
+    ("declare-x-index-quoted", "bash -c '\"declare\" -x GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("declare-x-index-escaped", "bash -c '\\declare -x GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("declare-x-index-command", "bash -c 'command declare -x GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("declare-x-index-builtin", "bash -c 'builtin declare -x GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("export-builtin", "bash -c 'builtin export GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("exec-env-declare", "bash -c 'exec env GIT_INDEX_FILE=altidx git commit -m z'", None, None),
+    ("export-quoted", "bash -c '\"export\" GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("export-escaped", "bash -c '\\export GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("export-command", "bash -c 'command export GIT_INDEX_FILE=altidx; git commit -m z'", None, None),
+    ("export-exec-env", "bash -c 'exec env GIT_INDEX_FILE=altidx git commit -m z'", None, None),
 ]
 
 
@@ -312,7 +332,26 @@ PINNED_CLASS: dict[str, str] = {
     "envS-2": "REFUSE-AT-STAGING",
     "envS-3": "REFUSE-AT-STAGING",
     "envS-dd": "REFUSE-AT-STAGING",
-    "envS-dd": "REFUSE-AT-STAGING",
+    # ── B2/B3: the assignment-bearing-builtin class ──────────────────────
+    "declare-x-index": "REFUSE-AT-STAGING",
+    "declare-x-dir": "REFUSE-AT-STAGING",
+    "declare-x-worktree": "REFUSE-AT-STAGING",
+    "declare-x-objectdir": "REFUSE-AT-STAGING",
+    "typeset-x-index": "REFUSE-AT-STAGING",
+    "typeset-x-dir": "REFUSE-AT-STAGING",
+    "local-x-index": "REFUSE-AT-STAGING",
+    "readonly-index": "REFUSE-AT-STAGING",
+    "declare-x-index-and": "REFUSE-AT-STAGING",
+    "declare-x-index-quoted": "REFUSE-AT-STAGING",
+    "declare-x-index-escaped": "REFUSE-AT-STAGING",
+    "declare-x-index-command": "REFUSE-AT-STAGING",
+    "declare-x-index-builtin": "REFUSE-AT-STAGING",
+    "export-builtin": "REFUSE-AT-STAGING",
+    "exec-env-declare": "REFUSE-AT-STAGING",
+    "export-quoted": "REFUSE-AT-STAGING",
+    "export-escaped": "REFUSE-AT-STAGING",
+    "export-command": "REFUSE-AT-STAGING",
+    "export-exec-env": "REFUSE-AT-STAGING",
 }
 
 
