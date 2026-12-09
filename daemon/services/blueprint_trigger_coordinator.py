@@ -983,12 +983,20 @@ class BlueprintTriggerCoordinator:
                 # alive — keep the lease.
                 return False
             self._delete_lease(project_id)
-            logger.info(
-                "C7: released lost lease for project %s (job=%s, "
-                "claimed_at=%s)",
-                project_id, existing.get("job_id"),
-                existing.get("claimed_at"),
-            )
+            if not existing.get("job_id"):
+                logger.warning(
+                    "C7: released lost lease for project %s (job=%s, "
+                    "claimed_at=%s)",
+                    project_id, existing.get("job_id"),
+                    existing.get("claimed_at"),
+                )
+            else:
+                logger.info(
+                    "C7: released lost lease for project %s (job=%s, "
+                    "claimed_at=%s)",
+                    project_id, existing.get("job_id"),
+                    existing.get("claimed_at"),
+                )
             return True
 
     # ── periodic sweep ───────────────────────────────────────────────

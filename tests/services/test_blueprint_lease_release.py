@@ -2090,13 +2090,17 @@ class TestJobLessLeaseArms:
     def test_an_aged_job_less_lease_is_released_and_the_release_is_recorded(
         self, project_repo, pid, monkeypatch, caplog,
     ):
-        """The sweep releases the job-less lease AND records the release.
+        """The sweep releases the job-less lease AND records the release at WARNING.
 
         The release happens on the LOST-LEASE (TTL) leg
-        (coordinator.py:981-992), which records it at INFO with
-        ``job=None`` — the job-aware leg's own LOUD warning
-        (coordinator.py:1181-1187) is the SECOND line of defence and is
-        only reached when the TTL leg did not release.
+        (coordinator.py:987), the SHARED release line reached by both the
+        job-less arm (``_lease_is_lost`` returns True with a falsy
+        ``job_id``) and the general expired-lease arm. The level is chosen
+        by the presence of ``job_id``: a job-less (malformed / legacy)
+        lease is released at WARNING (leader ruling — commit 15), while the
+        general expired-lease release stays at INFO. The job-aware leg's
+        own LOUD warning (coordinator.py:1181-1187) is the SECOND line of
+        defence and is only reached when the TTL leg did not release.
         """
         monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
         coord = BlueprintTriggerCoordinator(project_repository=project_repo)
@@ -2105,23 +2109,77 @@ class TestJobLessLeaseArms:
             job_id=None, claimed_at=_iso_minutes_ago(24 * 60),
         )
 
-        with caplog.at_level(logging.INFO, logger=_COORDINATOR_LOGGER):
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
             assert _run(coord.sweep_expired_leases()) == 1
 
         assert _lease(project_repo, pid) is None, (
             "an aged job-less lease must be released by the sweep"
         )
         records = [
-            rec.getMessage() for rec in caplog.records
+            rec for rec in caplog.records
             if "released lost lease" in rec.getMessage()
         ]
         assert len(records) == 1, (
-            f"the release must be recorded exactly once, got {records!r}"
+            f"the release must be recorded exactly once, got "
+            f"{[r.getMessage() for r in records]!r}"
         )
-        assert "job=None" in records[0], (
-            f"the record must name the (absent) job: {records[0]}"
+        assert records[0].levelno == logging.WARNING, (
+            "the LIVE job-less release must be WARNING (invisible at "
+            f"INFO), got {records[0].levelname}"
         )
-        assert pid in records[0], f"the record must name the project: {records[0]}"
+        message = records[0].getMessage()
+        assert "job=None" in message, (
+            f"the record must name the (absent) job: {message}"
+        )
+        assert pid in message, f"the record must name the project: {message}"
+
+    def test_an_aged_general_expired_lease_is_released_at_info(
+        self, project_repo, pid, monkeypatch, caplog,
+    ):
+        """The GENERAL expired-lease release stays at INFO (do NOT promote).
+
+        A lease WITH a ``job_id`` whose backing job is GONE is released by
+        the same shared line at ``coordinator.py:987``. That is a NORMAL,
+        expected event — the ruling (commit 15) explicitly says DO NOT
+        promote the general expired-lease release. Because the level is
+        chosen by the presence of ``job_id``, a job-bearing lease must be
+        recorded at INFO.
+        """
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = BlueprintTriggerCoordinator(
+            project_repository=project_repo,
+            # ``get_job`` returns None ⇒ the backing job is GONE ⇒ the
+            # lease is LOST via the TTL leg, but it still carries a job_id.
+            job_queue_service=_StubJobService(job=None),
+        )
+        _write_lease(
+            project_repo, pid,
+            job_id="job-general-gone", claimed_at=_iso_minutes_ago(24 * 60),
+        )
+
+        with caplog.at_level(logging.INFO, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.sweep_expired_leases()) == 1
+
+        assert _lease(project_repo, pid) is None, (
+            "an aged expired lease with a gone job must be released"
+        )
+        records = [
+            rec for rec in caplog.records
+            if "released lost lease" in rec.getMessage()
+        ]
+        assert len(records) == 1, (
+            f"the release must be recorded exactly once, got "
+            f"{[r.getMessage() for r in records]!r}"
+        )
+        assert records[0].levelno == logging.INFO, (
+            "the GENERAL expired-lease release must stay INFO (a normal, "
+            f"expected event), got {records[0].levelname}"
+        )
+        message = records[0].getMessage()
+        assert "job=job-general-gone" in message, (
+            f"the record must name the backing job: {message}"
+        )
+        assert pid in message, f"the record must name the project: {message}"
 
     def test_an_aged_job_less_lease_is_released_with_a_queue_service_present(
         self, project_repo, pid, monkeypatch,
