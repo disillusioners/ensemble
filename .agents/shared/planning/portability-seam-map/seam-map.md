@@ -1674,10 +1674,18 @@ adapter columns; a new subsection beside the existing `ensemble-treecheck.servic
 >      `/home/nea/agents-ensemble-demo/releases/state.json` carries **`current='v0.16.3'`,
 >      `previous='v0.16.2-demo-e2e'`** — **prod roles must NEVER be restored into it.** Every
 >      journal reference in this document is scoped to the **LIVE PROD** journal path above.
->    · ⇒ **WHAT THE RECLAIM LANE STILL OWNS (this replaces the restore as the outstanding item):**
->      the **SEAM FENCE + its one-shot review verdict** — the drill-gate commit **`8bd60490c`**
->      has landed (one file, version-shaped role tokens) and **the parity pin is still unpinned**.
->      That is the outstanding release condition.
+>    · ⇒ **THE RECLAIM VERDICT IS DELIVERED — AND IT FAILED** (recorded as received, not as pending):
+>      **REVIEW: PASS + TEST: FAIL ⇒ SONIC-VERDICT: FAIL** (front door, 2026-12-09 — *relayed as
+>      received; this map cites no verdict-artefact path of its own for it*). ⇒ **the subject
+>      `8bd60490c` DOES NOT LAND** — it exists locally as a commit and **will not enter `latest`**.
+>      ⇒ **the SEAM FENCE is still OPEN**, and it must now be provided by **the finisher's branch on
+>      its own gate** (the drill-gate commit exists locally as one file of version-shaped role
+>      tokens, but **the parity pin is still unpinned** and the fence did not clear).
+>      **This map's earlier "the verdict is outstanding" wording is SUPERSEDED** — the correction's
+>      own lineage: this item previously named the verdict as the outstanding release condition;
+>      the verdict came in and FAILED, so **what is outstanding is the FENCE, not the verdict**.
+>      · **The consequence, stated honestly: the open fence does NOT block THIS document** — its
+>      tree touches exactly **three paths, none under `scripts/`** — **it blocks the FINISHER'S lane.**
 > 2. **THE SECOND PRECONDITION STANDS, SHARPENED.** The staged **v0.32.40**'s `source_commit`
 >    (`310ec5ec6`) **no longer matches the tree it was cut from** (tip **`4235f2083`**) ⇒ **the
 >    staged release's integrity preflight MUST BE RE-RUN against the FINAL TIP.** And the sharpest
@@ -1692,13 +1700,15 @@ adapter columns; a new subsection beside the existing `ensemble-treecheck.servic
 >    a proc-shaped snapshot dir (DIVERGENCE 3); **`source_fidelity` emission** ✅
 >    `linux-proc`/`"blocking"`, `macos-unimplemented`/`"advisory"` (**MATCH**). Full verdict in
 >    §4 B4. **The LANDED-vs-PENDING split stands:** LANDED is a fact about the REMOTE (the D2
->    helper); PENDING are three facts about the PLAN — the reclaim lane's grammar-gate subject
->    `8bd60490c`, the finisher's fence, and this document's own re-gate against the final merged
->    tree.
+>    helper); PENDING are **now TWO** facts about the PLAN — **the finisher's fence** and **this
+>    document's own re-gate against the final merged tree**. *(Corrected 2026-12-09: it was three
+>    — the reclaim lane's grammar-gate subject `8bd60490c` was the third, and it is no longer
+>    pending because it **FAILED** its one-shot verdict (**REVIEW: PASS + TEST: FAIL ⇒
+>    SONIC-VERDICT: FAIL**) and does not land.)*
 
 ---
 
-> ### 🔵 MERGE PLAN (on release) — merge base, two-sided merge, re-gate on the MERGED tree
+> ### 🔵 MERGE PLAN (RELEASED 2026-12-09 — lanes merge on their own gates) — merge base, two-sided merge, re-gate on the MERGED tree
 >
 > **Measured read-only, locally** (`git merge-base`, `git merge-base --is-ancestor`,
 > `git diff --name-only`, `git log`; **no fetch, no checkout, no build**):
@@ -1708,23 +1718,41 @@ adapter columns; a new subsection beside the existing `ensemble-treecheck.servic
 >    `dd149e48c` does **NOT** contain `4235f2083` (`--is-ancestor` ⇒ exit 1), and `4235f2083` does
 >    **NOT** contain the reclaim lane's reviewed subject `8bd60490c` (exit 1) ⇒ this is a **genuine
 >    TWO-SIDED merge, not a fast-forward**. ⇒ **any diff range measured against a base that is not
->    an ancestor of our tip is a DIFFERENT range from the one that was gated.**
+>    an ancestor of our tip is a DIFFERENT range from the one that was gated.** ⚠️ *That ancestry
+>    fact is still true, but it is **no longer a pending landing**: `8bd60490c` **FAILED** its
+>    one-shot verdict (**REVIEW: PASS + TEST: FAIL ⇒ SONIC-VERDICT: FAIL**, front door,
+>    2026-12-09) ⇒ **it does NOT land and will not enter `latest`.*** **This merge-base reading
+>    and the three-path claim below both go in the merge receipt.**
 > 2. **THE CODE SIDE IS SAFE.** Our tree (`db0c61521..dd149e48c`) touches **exactly three paths** —
 >    `seam-map.md`, `inventories.md` and the approver's tracking ledger — and **does NOT touch
 >    `scripts/upgrade/lib.sh`**, so merging against a moved tip cannot conflict there.
 >    *(Verified: `git diff --name-only db0c61521 dd149e48c` = 3 paths, none under `scripts/`.)*
 > 3. **BUT THE GATE MUST BE RE-RUN ON THE MERGED TREE.** The **18-check mechanical gate ran on a
->    tree lacking** the reclaim lane's grammar check (`8bd60490c` — *"test(drills): p21 upgrade drill
->    … for the identity-field grammar gate"*, `test/drills/p21_upgrade_pipeline_drill.sh`, +92/−78)
->    **and** the finisher's fence ⇒ **the gate's result does not transfer to the merged tree.** ⇒
->    **RE-GATING THE MERGED TREE IS A GATE PRECONDITION**, **distinct from the promote's own
->    integrity preflight** (O-4 items 1–2). ⚠️ *Labelled unverified:* whether `4235f2083`'s own
->    `scripts/upgrade/lib.sh` change (that commit **does** touch the file) collides with anything the
->    reclaim lane's subject carries — **that is a merge-time check, not a read available in this
->    tree.**
-> 4. **LANDING ORDER:** (i) the **reclaim's grammar check** (`8bd60490c`) → (ii) the **finisher's
->    fence applied AS A PATCH onto a base already carrying the grammar check** → (iii) **this
->    document last, re-gated against the final merged tree.**
+>    tree lacking the finisher's fence** — and the reclaim lane's grammar check (`8bd60490c`)
+>    **will never land at all**, because it **FAILED** its one-shot verdict (**REVIEW: PASS +
+>    TEST: FAIL ⇒ SONIC-VERDICT: FAIL**, front door, 2026-12-09) ⇒ **the gate's result does not
+>    transfer to the merged tree.** ⇒ **RE-GATING THE MERGED TREE IS A GATE PRECONDITION**,
+>    **distinct from the promote's own integrity preflight** (O-4 items 1–2). ⚠️ *Superseded:* an
+>    earlier draft of this item asked whether `4235f2083`'s own `scripts/upgrade/lib.sh` change
+>    collides with anything **the reclaim lane's subject carries** — **that question is now MOOT and
+>    is withdrawn**, because the subject does not land. Whether `4235f2083`'s `lib.sh` change
+>    collides with **the finisher's fence** remains a **merge-time check**, not a read available
+>    in this tree.
+> 4. **LANDING ORDER — CORRECTED (2026-12-09):** (i) **the finisher's branch on its own gate** →
+>    (ii) **THIS DOCUMENT LAST, RE-GATED against the final merged tree.**
+>    · **The previous order is SUPERSEDED, and the reason is worth recording: an order whose first
+>    step cannot happen misleads the next owner.** It read *reclaim's grammar check → the finisher's
+>    fence as a patch onto a base already carrying it → this document last* — but the reclaim
+>    subject **FAILED** (**REVIEW: PASS + TEST: FAIL ⇒ SONIC-VERDICT: FAIL**, front door,
+>    2026-12-09) ⇒ **there is no grammar check to land, and therefore NO base carrying it for
+>    anyone to patch.** The finisher's fence is applied **on its own gate**, not onto that base.
+>    · **THIS DOCUMENT IS NOT BLOCKED BY THE FINISHER.** Its tree touches **exactly THREE paths** —
+>    `seam-map.md`, `inventories.md` and the approver's tracking ledger — **none under `scripts/`**
+>    ⇒ it may merge **independently** of the finisher's lane.
+>    · **THE 18-CHECK GATE MUST STILL BE RE-RUN AGAINST THE MERGED TREE** — the gated range is not
+>    the merged range. **This precondition is unchanged and load-bearing.**
+>    · **THE MERGE-BASE READING `db0c61521` AND THE THREE-PATH CLAIM STAY** — both go in the merge
+>    receipt.
 
 ## 8. THE TWO SCOPING QUESTIONS
 
@@ -2012,10 +2040,13 @@ front door; corroborated **01:01:30Z**, sonic-leader) ⇒ that precondition is *
 live journal is `/home/nea/agents-ensemble/releases/state.json`; the **DEMO** nest's
 `/home/nea/agents-ensemble-demo/releases/state.json` is a **SEPARATE LEDGER**
 (`current='v0.16.3'`, `previous='v0.16.2-demo-e2e'`) into which **prod roles must NEVER be
-restored**. What remains outstanding is the **reclaim lane's SEAM FENCE + its one-shot review
-verdict** (drill-gate `8bd60490c` landed; the parity pin is still unpinned) and the **integrity
-preflight re-run against the FINAL TIP** — a preflight asserting a stale role value would fail
-for the **WRONG REASON**. Full statement in §7.2.
+restored**. The reclaim lane's one-shot verdict is **IN and it FAILED** (**REVIEW: PASS + TEST:
+FAIL ⇒ SONIC-VERDICT: FAIL**, front door 2026-12-09) ⇒ the subject `8bd60490c` **does NOT land**
+and **the SEAM FENCE is still OPEN** — to be provided by the finisher's branch on its own gate
+(it does **not** block this document: three paths, none under `scripts/`). What remains
+outstanding is **the fence** and the **integrity preflight re-run against the FINAL TIP** — a
+preflight asserting a stale role value would fail for the **WRONG REASON**. This map's earlier
+"the verdict is outstanding" wording is **SUPERSEDED**. Full statement in §7.2.
 
 **Lane B is fully appended** (verbatim in `inventories.md` under "Lane B — shell substrate
 + tool vocabulary", between the `<!-- LANE-B-BEGIN -->` / `<!-- LANE-B-END -->` markers).
