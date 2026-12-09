@@ -49,10 +49,16 @@ pid + scanner child excluded, boundary-anchored, "(deleted)" filtered) is
 reused by EVERY candidate under rules (a), (b), (c) and --retire-base-class.
 Completeness is gated: an unreadable cwd makes the census PARTIAL, and a
 partial census is UNKNOWN for every candidate whose cwd match cannot be
-excluded — UNKNOWN BLOCKS.  A live cwd inside the candidate is
-"held-by-live-process" and BLOCKS.  The census is re-scanned immediately
-before every removal and the candidate re-evaluated; only UNHELD proceeds.
-WORKTREE_RETIRE_PROC_ROOT is a TEST SEAM ONLY.
+excluded — UNKNOWN BLOCKS.  Sources: --occupancy-source auto (default) runs /proc first, then on a
+partial /proc falls back to the commission-fenced READ-ONLY
+`sudo -n lsof -a -d cwd -Fpn`, merges and records BOTH; `proc`, `lsof`
+and `file` (--occupancy-census, pid<TAB>cwd or lsof -Fpn pairs) select one
+source explicitly.  A partial result after merge fails closed.  A live cwd
+inside the candidate is "held-by-live-process" and BLOCKS; the census is
+re-scanned immediately before every removal; only UNHELD proceeds.
+Report-only classes and stage KEEP roles are NOT gated: they stay REPORT
+with held=unknown under any census.  WORKTREE_RETIRE_PROC_ROOT and
+WORKTREE_RETIRE_LSOF_CMD are TEST SEAMS ONLY.
 
 THE MEASUREMENT CONTRACT
 ------------------------
@@ -506,6 +512,7 @@ rows=[]
 present=0
 gone=0
 unreadable=0
+unreadable_pids=[]
 try:
     entries=os.listdir(root)
 except OSError as exc:
@@ -525,34 +532,40 @@ for name in entries:
         continue
     except OSError:
         unreadable+=1
+        unreadable_pids.append(pid)
         continue
     rows.append([pid,cwd])
-print(json.dumps({"rows":rows,"present":present,"gone":gone,"unreadable":unreadable,"inspectable":len(rows)+gone}))
+print(json.dumps({"rows":rows,"present":present,"gone":gone,"unreadable":unreadable,"unreadable_pids":unreadable_pids,"inspectable":len(rows)+gone}))
 """
 PROC_SCAN_SOURCE = "exec(" + repr(PROC_SCAN_BODY) + ")"
 
+#: Default lsof census command (READ-ONLY; never write with sudo).  The
+#: TEST SEAM env WORKTREE_RETIRE_LSOF_CMD replaces it wholesale.
+DEFAULT_LSOF_CMD = "sudo -n lsof -a -d cwd -Fpn"
 
-def capture_process_occupancy() -> dict:
-    """ONE process-cwd census for the whole run (cwd leg only).
 
-    WORKTREE_RETIRE_PROC_ROOT is a TEST SEAM ONLY (a synthetic process table
-    for pytest); production always reads /proc.
-    """
+def _proc_scan_snapshot() -> dict:
+    """The /proc/*/cwd census leg (cwd only, own pid + scanner child excluded)."""
     proc_root = os.environ.get("WORKTREE_RETIRE_PROC_ROOT", "/proc")
     command = [sys.executable, "-c", PROC_SCAN_SOURCE, proc_root, str(os.getpid())]
-    rc, out, err = run(command, timeout=120)
     snapshot = {
+        "source": "proc",
         "proc_root": proc_root,
         "command": shlex.join(command),
-        "exit": 124 if rc is None else int(rc),
-        "stdout": out,
-        "stderr": err,
+        "exit": 124,
+        "stdout": "",
+        "stderr": "",
         "error": None,
         "rows": [],
         "present": 0,
         "inspectable": 0,
         "unreadable": 0,
+        "unreadable_pids": [],
     }
+    rc, out, err = run(command, timeout=120)
+    snapshot["exit"] = 124 if rc is None else int(rc)
+    snapshot["stdout"] = out
+    snapshot["stderr"] = err
     if rc != 0:
         snapshot["error"] = err.strip() or out.strip() or f"rc={rc}"
         return snapshot
@@ -570,33 +583,267 @@ def capture_process_occupancy() -> dict:
             pid, raw_cwd = int(item[0]), item[1]
         except (TypeError, ValueError, IndexError):
             continue
-        if not isinstance(raw_cwd, str):
+        if not isinstance(raw_cwd, str) or raw_cwd.endswith(" (deleted)"):
             continue
-        if raw_cwd.endswith(" (deleted)"):
-            continue  # filter "(deleted)" — a deleted cwd is no live holder
         try:
             cwd = os.path.realpath(raw_cwd)
         except OSError:
             cwd = raw_cwd
         rows.append((pid, cwd))
-    snapshot["rows"] = rows
-    snapshot["present"] = int(document.get("present", 0))
-    snapshot["inspectable"] = int(document.get("inspectable", len(rows)))
-    snapshot["unreadable"] = int(document.get("unreadable", 0))
+    unreadable_pids: list[int] = []
+    for value in document.get("unreadable_pids", []) if isinstance(document, dict) else []:
+        try:
+            unreadable_pids.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    snapshot.update(
+        rows=rows,
+        present=int(document.get("present", 0)),
+        inspectable=int(document.get("inspectable", len(rows))),
+        unreadable=int(document.get("unreadable", len(unreadable_pids))),
+        unreadable_pids=sorted(set(unreadable_pids)),
+    )
     return snapshot
 
 
+def _parse_lsof_cwd_stream(text: str, own_pid: int, exclude_pids: set[int]) -> list[tuple[int, str]]:
+    """Parse `lsof -Fpn` p<pid>/n<path> pairs into (pid, realpath cwd) rows."""
+    rows: dict[int, str] = {}
+    current: int | None = None
+    for line in text.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            current = int(line[1:])
+        elif line.startswith("n") and current is not None:
+            raw = line[1:]
+            pid = current
+            if pid == own_pid or pid in exclude_pids:
+                continue
+            if raw.endswith(" (deleted)"):
+                continue
+            try:
+                cwd = os.path.realpath(raw)
+            except OSError:
+                cwd = raw
+            rows.setdefault(pid, cwd)
+    return sorted(rows.items())
+
+
+def _lsof_scan_snapshot() -> dict:
+    """The read-only lsof cwd census leg (sudo -n lsof -a -d cwd -Fpn)."""
+    command_text = os.environ.get("WORKTREE_RETIRE_LSOF_CMD", DEFAULT_LSOF_CMD)
+    command = shlex.split(command_text)
+    snapshot = {
+        "source": "lsof",
+        "command": shlex.join(command) if command else command_text,
+        "exit": 124,
+        "stdout": "",
+        "stderr": "",
+        "error": None,
+        "rows": [],
+        "used": False,
+    }
+    if not command:
+        snapshot["error"] = "empty-lsof-command"
+        return snapshot
+    try:
+        child = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+    except OSError as exc:
+        snapshot["error"] = f"lsof-exec-failed:{type(exc).__name__}:{exc}"
+        return snapshot
+    child_pid = child.pid
+    try:
+        out, err = child.communicate(timeout=120)
+        rc = child.returncode
+    except subprocess.TimeoutExpired:
+        child.kill()
+        out, err = child.communicate()
+        rc = None
+    snapshot["exit"] = 124 if rc is None else int(rc)
+    snapshot["stdout"] = out
+    snapshot["stderr"] = err
+    rows = _parse_lsof_cwd_stream(out, os.getpid(), {child_pid})
+    snapshot["rows"] = rows
+    snapshot["used"] = rc == 0
+    if rc != 0:
+        snapshot["error"] = err.strip() or out.strip() or f"rc={rc}"
+    return snapshot
+
+
+def _parse_occupancy_census_file(text: str, own_pid: int) -> list[tuple[int, str]]:
+    """Parse a pre-collected table: `pid<TAB>cwd` lines OR lsof -Fpn pairs."""
+    rows: dict[int, str] = {}
+    current: int | None = None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if "\t" in line:
+            left, right = line.split("\t", 1)
+            left = left.strip()
+            if not left.isdigit():
+                continue
+            pid, raw = int(left), right.strip()
+        elif line.startswith("p") and line[1:].isdigit():
+            current = int(line[1:])
+            continue
+        elif line.startswith("n") and current is not None:
+            pid, raw = current, line[1:]
+        else:
+            continue
+        if pid == own_pid or raw.endswith(" (deleted)"):
+            continue
+        try:
+            cwd = os.path.realpath(raw)
+        except OSError:
+            cwd = raw
+        rows.setdefault(pid, cwd)
+    return sorted(rows.items())
+
+
+def _file_scan_snapshot(path: str) -> dict:
+    snapshot = {
+        "source": "file",
+        "command": f"read {path}",
+        "exit": 0,
+        "stdout": "",
+        "stderr": "",
+        "error": None,
+        "rows": [],
+        "used": False,
+    }
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError as exc:
+        snapshot["exit"] = 2
+        snapshot["error"] = f"occupancy-census-unreadable:{type(exc).__name__}:{exc}"
+        return snapshot
+    snapshot["rows"] = _parse_occupancy_census_file(text, os.getpid())
+    snapshot["stdout"] = text
+    snapshot["used"] = True
+    return snapshot
+
+
+def _proc_complete(snapshot: dict) -> bool:
+    return not snapshot.get("error") and int(snapshot.get("unreadable", 0)) == 0
+
+
+def capture_occupancy(source: str = "auto", census_path: str | None = None) -> dict:
+    """Build ONE occupancy census from the selected source(s).
+
+    auto: /proc first; if incomplete, run lsof and merge; still incomplete =>
+    fail closed.  proc: /proc only.  lsof: lsof only.  file: the pre-collected
+    --occupancy-census table.  Sources that ran are always recorded.
+    """
+    source = (source or "auto").strip().lower()
+    components: list[dict] = []
+    rows: list[tuple[int, str]] = []
+    proc_present = 0
+    proc_readable = 0
+    lsof_used = False
+    lsof_entries = 0
+    unreadable_after: int | None = None
+    complete = False
+    error: str | None = None
+    source_used = source
+
+    if source == "file":
+        if not census_path:
+            error = "occupancy-census-not-provided"
+            components.append({
+                "source": "file", "command": "(none)", "exit": 2,
+                "stdout": "", "stderr": error, "error": error, "rows": [],
+            })
+        else:
+            snapshot = _file_scan_snapshot(census_path)
+            components.append(snapshot)
+            rows = snapshot["rows"]
+            complete = not snapshot["error"]
+            error = snapshot["error"]
+            unreadable_after = 0 if complete else None
+        source_used = "file"
+    elif source == "lsof":
+        snapshot = _lsof_scan_snapshot()
+        components.append(snapshot)
+        rows = snapshot["rows"]
+        lsof_used = bool(snapshot["used"])
+        lsof_entries = len(rows)
+        complete = lsof_used
+        error = snapshot["error"]
+        unreadable_after = 0 if complete else None
+        source_used = "lsof"
+    else:
+        proc = _proc_scan_snapshot()
+        components.append(proc)
+        proc_present = int(proc.get("present", 0))
+        proc_readable = len(proc["rows"])
+        rows = list(proc["rows"])
+        unreadable_pids = set(int(pid) for pid in proc.get("unreadable_pids", []))
+        if _proc_complete(proc):
+            complete = True
+            unreadable_after = 0
+            source_used = "proc"
+        elif source == "auto":
+            lsof = _lsof_scan_snapshot()
+            components.append(lsof)
+            lsof_used = bool(lsof["used"])
+            lsof_entries = len(lsof["rows"])
+            merged = {pid: cwd for pid, cwd in proc["rows"]}
+            for pid, cwd in lsof["rows"]:
+                merged.setdefault(pid, cwd)
+            rows = sorted(merged.items())
+            covered = {pid for pid, _cwd in lsof["rows"]}
+            remaining = unreadable_pids - covered
+            unreadable_after = len(remaining)
+            if proc.get("error"):
+                complete = lsof_used
+            else:
+                complete = lsof_used and not remaining
+            source_used = "proc+lsof"
+            if not complete:
+                error = (
+                    lsof.get("error")
+                    or proc.get("error")
+                    or f"unreadable_after_merge={unreadable_after}"
+                )
+        else:  # explicit proc only
+            complete = False
+            unreadable_after = len(unreadable_pids)
+            error = proc.get("error") or f"unreadable_after_merge={unreadable_after}"
+            source_used = "proc"
+
+    leg_exit = 0
+    if components:
+        last_exit = components[-1].get("exit", 0)
+        leg_exit = 124 if last_exit is None else int(last_exit)
+    return {
+        "source_used": source_used,
+        "proc_present": proc_present,
+        "proc_readable": proc_readable,
+        "lsof_used": lsof_used,
+        "lsof_entries": lsof_entries,
+        "unreadable_after_merge": unreadable_after,
+        "complete": bool(complete),
+        "error": error,
+        "rows": rows,
+        "components": components,
+        "leg_exit": leg_exit,
+    }
+
+
 def occupancy_complete(snapshot: dict | None) -> bool:
-    return bool(snapshot) and not snapshot.get("error") and int(snapshot.get("unreadable", 0)) == 0
+    return bool(snapshot) and bool(snapshot.get("complete"))
 
 
 def occupancy_signature(snapshot: dict | None):
     if not snapshot:
         return None
     return (
+        snapshot.get("source_used"),
+        bool(snapshot.get("complete")),
         snapshot.get("error"),
-        int(snapshot.get("present", 0)),
-        int(snapshot.get("unreadable", 0)),
+        snapshot.get("unreadable_after_merge"),
         tuple(sorted(snapshot.get("rows", []))),
     )
 
@@ -614,12 +861,11 @@ def cwd_inside(cwd: str, candidate_real: str) -> bool:
 
 def occupancy_for(candidate_real: str, snapshot: dict | None) -> dict:
     """The common occupancy verdict for ONE candidate: unheld / held / unknown."""
-    if not snapshot or snapshot.get("error"):
-        reason = (snapshot or {}).get("error") or "scan-unavailable"
+    if not snapshot:
         return {
             "verdict": "unknown",
             "pids": [],
-            "reason": f"process-census-incomplete({reason})",
+            "reason": "process-census-incomplete(scan-unavailable)",
         }
     pids = sorted(
         pid for pid, cwd in snapshot.get("rows", []) if cwd_inside(cwd, candidate_real)
@@ -630,15 +876,14 @@ def occupancy_for(candidate_real: str, snapshot: dict | None) -> dict:
             "pids": pids,
             "reason": "held-by-live-process(pids=" + ",".join(map(str, pids)) + ")",
         }
-    if int(snapshot.get("unreadable", 0)) > 0:
+    if not snapshot.get("complete"):
+        detail = snapshot.get("error") or (
+            f"unreadable_after_merge={snapshot.get('unreadable_after_merge')}"
+        )
         return {
             "verdict": "unknown",
             "pids": [],
-            "reason": (
-                "process-census-incomplete(unreadable="
-                f"{snapshot.get('unreadable')},present={snapshot.get('present')},"
-                f"inspectable={snapshot.get('inspectable')})"
-            ),
+            "reason": f"process-census-incomplete({detail})",
         }
     return {"verdict": "unheld", "pids": [], "reason": None}
 
@@ -977,8 +1222,8 @@ def _measure_for_manifest(candidate: dict, real: str, ctx: dict) -> list[str]:
     return reasons
 
 
-def evaluate(record: dict, ctx: dict) -> dict | None:
-    """Evaluate ONE registration.  The canonical checkout is never a candidate."""
+def _evaluate_inner(record: dict, ctx: dict) -> dict | None:
+    """Classify ONE registration.  The canonical checkout is never a candidate."""
     real = record["real"]
     if real == ctx["canonical"]:
         return None
@@ -1018,20 +1263,18 @@ def evaluate(record: dict, ctx: dict) -> dict | None:
     #    run-wide cwd snapshot; a held/unknown verdict BLOCKS a rule candidate.
     occupancy = occupancy_for(real, ctx.get("occupancy"))
     candidate["held"] = {"verdict": occupancy["verdict"], "pids": list(occupancy["pids"])}
+    candidate["_occupancy_reason"] = occupancy["reason"]
+    candidate["_gated"] = True
 
-    # ── REPORT-ONLY classes: never candidates, whatever their hygiene. ──────
+    # ── REPORT-ONLY classes: never candidates, whatever their hygiene.  They
+    #    stay REPORT and held=unknown under ANY census (ordering fix).
+    # ────────────────────────────────────────────────────────────────────────
     label = report_only_label(real, base, record, ctx)
     if label is not None:
         candidate["class"] = label
         candidate["verdict"] = V_REPORT
         candidate["reasons"] = [label]
-        return candidate
-
-    # Occupancy gate — every rule (a)/(b)/(c)/base.  Unknown is BLOCKED.
-    if occupancy["verdict"] != "unheld":
-        candidate["class"] = "stage" if is_stage else ("base" if is_base else "worktree")
-        candidate["verdict"] = V_BLOCK
-        candidate["reasons"] = [occupancy["reason"]]
+        candidate["_gated"] = False
         return candidate
 
     # ── REGISTRY GATE: before anything else. ────────────────────────────────
@@ -1082,6 +1325,7 @@ def evaluate(record: dict, ctx: dict) -> dict | None:
             candidate["keep_role"] = role
             candidate["verdict"] = V_REPORT
             candidate["reasons"] = [f"keep-role:{role}"]
+            candidate["_gated"] = False  # KEEP roles stay REPORT, held=unknown
             return candidate
         current_version = parse_version(ctx.get("current")) if ctx.get("current") else None
         if current_version is None:
@@ -1094,6 +1338,7 @@ def evaluate(record: dict, ctx: dict) -> dict | None:
             candidate["keep_role"] = "in-pipeline"
             candidate["verdict"] = V_REPORT
             candidate["reasons"] = ["keep-role:in-pipeline"]
+            candidate["_gated"] = False
             return candidate
         reasons: list[str] = []
         if not candidate["clean"]:
@@ -1244,6 +1489,31 @@ def evaluate(record: dict, ctx: dict) -> dict | None:
     return candidate
 
 
+def evaluate(record: dict, ctx: dict) -> dict | None:
+    """Rule verdict + the common occupancy gate.
+
+    Report-only classes and stage KEEP roles are NEVER gated: they remain
+    REPORT with held=unknown under any census.  Every other (rule) candidate
+    becomes BLOCK when the census is held or incomplete.
+    """
+    candidate = _evaluate_inner(record, ctx)
+    if candidate is None:
+        return None
+    if not candidate.pop("_gated", True):
+        candidate["held"] = {"verdict": "unknown", "pids": []}
+        candidate.pop("_occupancy_reason", None)
+        return candidate
+    reason = candidate.pop("_occupancy_reason", None)
+    held = candidate.get("held") or {"verdict": "unknown", "pids": []}
+    if held.get("verdict") != "unheld":
+        blocker = reason or "process-census-incomplete(scan-unavailable)"
+        candidate["verdict"] = V_BLOCK
+        candidate["reasons"] = [blocker] + [
+            item for item in candidate["reasons"] if item != blocker
+        ]
+    return candidate
+
+
 def evaluate_all(ctx: dict) -> list[dict]:
     candidates = []
     for record in ctx["census"]:
@@ -1339,7 +1609,7 @@ def classifier_positive_control():
             # a clean pass (the occupancy gate has its own synthetic controls).
             "occupancy": {
                 "error": None, "rows": [], "present": 0,
-                "inspectable": 0, "unreadable": 0,
+                "inspectable": 0, "unreadable": 0, "complete": True,
             },
             "maxdepth": 3,
             "du_timeout": 10.0,
@@ -1907,7 +2177,9 @@ def execute_removals(args, ctx: dict, candidates: list[dict], legs: list[dict], 
         # re-evaluate; a verdict change means SKIP + RECORD.
         before_fingerprint = fresh_ctx["fingerprint"]
         # Occupancy freshness: re-scan immediately before EVERY removal.
-        fresh_occupancy = capture_process_occupancy()
+        fresh_occupancy = capture_occupancy(
+            args.occupancy_source, args.occupancy_census
+        )
         if occupancy_signature(fresh_occupancy) != occupancy_signature(ctx.get("occupancy")):
             notes.append(
                 "process occupancy census changed during the run; candidate "
@@ -2038,6 +2310,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--retire-base-class", action="store_true",
                         help="OPT-IN: let *-base/*l3base trees enter rule (a), with all "
                              "gates plus the process-cwd occupancy check (default OFF)")
+    parser.add_argument("--occupancy-source", choices=("auto", "proc", "lsof", "file"),
+                        default="auto",
+                        help="process-cwd census source; auto=/proc then lsof fallback")
+    parser.add_argument("--occupancy-census", default=None, metavar="FILE",
+                        help="pre-collected complete table (pid<TAB>cwd or lsof -Fpn) for --occupancy-source file")
     parser.add_argument("--maxdepth", type=int, default=3)
     parser.add_argument("--du-timeout", type=float, default=30.0)
     parser.add_argument("--self-audit", default="nothing learned")
@@ -2085,6 +2362,12 @@ def _summary_lines(
         f"fleet: deduped_real_bytes={census.get('fleet_real_bytes_deduped')} "
         f"per_tree_sum_real_bytes={census.get('per_tree_sum_real_bytes')} "
         f"hardlink_residual_bytes={census.get('hardlink_residual_bytes')}",
+        f"occupancy: source={census.get('occupancy', {}).get('source_used')} "
+        f"complete={census.get('occupancy', {}).get('complete')} "
+        f"proc={census.get('occupancy', {}).get('proc_readable')}/"
+        f"{census.get('occupancy', {}).get('proc_present')} "
+        f"lsof_used={census.get('occupancy', {}).get('lsof_used')} "
+        f"unreadable_after_merge={census.get('occupancy', {}).get('unreadable_after_merge')}",
     ]
     retire = [candidate for candidate in candidates if candidate["verdict"] == V_RETIRE]
     blocked = [candidate for candidate in candidates if candidate["verdict"] == V_BLOCK]
@@ -2200,7 +2483,17 @@ def run_main(args) -> int:
             "--no-fetch disables the fetch"
         )
     # ONE process-cwd census for the whole run (re-scanned before removals).
-    occupancy = capture_process_occupancy()
+    if args.occupancy_source == "file" and not args.occupancy_census:
+        raise UsageError("--occupancy-source file requires --occupancy-census FILE")
+    occupancy = capture_occupancy(args.occupancy_source, args.occupancy_census)
+    notes.append(
+        "occupancy census: source_used=" + str(occupancy["source_used"])
+        + f" proc_readable={occupancy['proc_readable']}/{occupancy['proc_present']}"
+        + f" lsof_used={occupancy['lsof_used']}"
+        + f" lsof_entries={occupancy['lsof_entries']}"
+        + f" unreadable_after_merge={occupancy['unreadable_after_merge']}"
+        + f" complete={occupancy['complete']}"
+    )
     ctx = make_context(args)
     ctx["occupancy"] = occupancy
     ctx["run_id"] = run_id
@@ -2238,21 +2531,30 @@ def run_main(args) -> int:
         "kind": "READ-ONLY", "id": "2", "name": "census-union", "body": census_body, "exit": 0,
     })
     # READ-ONLY leg 2b: the process occupancy census (exact scan command line).
-    occupancy_body = [
-        f"command: {occupancy['command']}",
-        f"proc_root: {occupancy['proc_root']}",
-        f"entries_present: {occupancy['present']}",
-        f"entries_inspectable: {occupancy['inspectable']}",
-        f"unreadable_cwd: {occupancy['unreadable']}",
-        f"complete: {occupancy_complete(occupancy)}",
-    ]
+    occupancy_meta = {
+        "source_used": occupancy["source_used"],
+        "proc_present": occupancy["proc_present"],
+        "proc_readable": occupancy["proc_readable"],
+        "lsof_used": occupancy["lsof_used"],
+        "lsof_entries": occupancy["lsof_entries"],
+        "unreadable_after_merge": occupancy["unreadable_after_merge"],
+        "complete": occupancy["complete"],
+    }
+    occupancy_body = [f"census.occupancy: {json.dumps(occupancy_meta)}"]
     if occupancy.get("error"):
-        occupancy_body.append(f"error: {occupancy['error']}")
-    if occupancy["stderr"].strip():
-        occupancy_body.append(f"stderr: {occupancy['stderr'].strip()}")
-    occupancy_body.append(
-        "stdout: " + (occupancy["stdout"].strip() or "(empty)")
-    )
+        occupancy_body.append(f"occupancy_error: {occupancy['error']}")
+    for component in occupancy["components"]:
+        occupancy_body.append(
+            f"source: {component['source']} command: {component.get('command')}"
+        )
+        occupancy_body.append(f"source_exit: {component.get('exit')}")
+        if (component.get("stderr") or "").strip():
+            occupancy_body.append(
+                f"source_stderr: {component['stderr'].strip()}"
+            )
+        occupancy_body.append(
+            "source_stdout: " + ((component.get("stdout") or "").strip() or "(empty)")
+        )
     occupancy_body.append(f"cwd_rows: {len(occupancy['rows'])}")
     for pid, cwd in occupancy["rows"]:
         occupancy_body.append(f"row: pid={pid} cwd={cwd}")
@@ -2260,7 +2562,7 @@ def run_main(args) -> int:
         occupancy_body.append("(no readable cwd rows)")
     legs.append({
         "kind": "READ-ONLY", "id": "2b", "name": "process occupancy census",
-        "body": occupancy_body, "exit": occupancy["exit"],
+        "body": occupancy_body, "exit": occupancy["leg_exit"],
     })
     # READ-ONLY leg 3: classifier positive control.
     legs.append({
@@ -2362,6 +2664,15 @@ def run_main(args) -> int:
     census_block["fleet_real_bytes_deduped"] = ctx["fleet"]["fleet_real_bytes_deduped"]
     census_block["per_tree_sum_real_bytes"] = ctx["fleet"]["per_tree_sum_real_bytes"]
     census_block["hardlink_residual_bytes"] = ctx["fleet"]["hardlink_residual_bytes"]
+    census_block["occupancy"] = {
+        "source_used": occupancy["source_used"],
+        "proc_present": occupancy["proc_present"],
+        "proc_readable": occupancy["proc_readable"],
+        "lsof_used": occupancy["lsof_used"],
+        "lsof_entries": occupancy["lsof_entries"],
+        "unreadable_after_merge": occupancy["unreadable_after_merge"],
+        "complete": occupancy["complete"],
+    }
     receipt = {
         "schema": SCHEMA_ID,
         "run_id": run_id,
