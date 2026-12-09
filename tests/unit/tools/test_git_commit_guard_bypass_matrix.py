@@ -274,6 +274,24 @@ def _eph_head_map(repo: Path) -> dict[str, str]:
     return out
 
 
+def _agents_head_map(repo: Path) -> dict[str, str]:
+    """I5 — path -> blob for HEAD's ``.agents`` tree (the TREE-WIPE class).
+
+    A shape that empties the committed tree (``bash -c 'declare -x
+    GIT_INDEX_FILE=<fresh>; git commit -m z'``) deletes every tracked
+    ``.agents/`` path while the leak assertion ("no .ephemeral at HEAD")
+    still reads green — the registry MUST be able to fail on the class it
+    names (I5).
+    """
+    out: dict[str, str] = {}
+    for line in git(repo, "ls-tree", "-r", "HEAD", "--", ".agents").stdout.splitlines():
+        if "\t" not in line:
+            continue
+        meta, path = line.split("\t", 1)
+        out[path] = meta.split()[2]
+    return out
+
+
 def _classify(repo: Path, command: str, workdir_sub: str | None) -> str:
     """Measure one shape: the class it lands in.
 
@@ -389,6 +407,99 @@ def test_the_shape_lands_in_an_allowed_class(tmp_path, shape_id, command, prepar
         assert klass == pinned, (
             f"RED signature: {shape_id} landed in {klass}, not {pinned} — the "
             "shape is a committed-leak class and must be refused at staging"
+        )
+
+
+#: The REDIRECT shapes — a GIT_DIR=/GIT_WORK_TREE= redirect can land a
+#: commit in the TARGET repo while the cwd-side probes read NO-OP (B3).
+REDIRECT_SHAPES = [
+    ("redirect-target-dir", "env GIT_DIR=<target>/.git git commit -m z", None),
+    ("redirect-target-declare", "bash -c 'declare -x GIT_DIR=<target>/.git; git commit -m z'", None),
+    ("redirect-target-worktree", "env GIT_WORK_TREE=<target> git commit -m z", None),
+]
+
+
+@pytest.mark.parametrize(
+    "shape_id,command,prepare,workdir_sub",
+    SHAPES,
+    ids=[s[0] for s in SHAPES],
+)
+def test_the_head_agents_tree_is_never_wiped(
+    tmp_path, shape_id, command, prepare, workdir_sub
+):
+    """I5 — the TREE-WIPE class: the HEAD tree's ``.agents`` entries are
+    UNCHANGED before/after every shape.  A shape that empties the tree
+    (``declare -x GIT_INDEX_FILE=<fresh>; git commit``) fails here even
+    though the leak assertion ("no .ephemeral at HEAD") still reads green
+    — the registry must be able to FAIL for the class it names."""
+    repo = _build(tmp_path, ("wipe-" + shape_id).replace("/", "_"))
+    if prepare is not None:
+        prepare(repo)
+    before = _agents_head_map(repo)
+    assert before, "the template repo must carry committed .agents entries"
+    refusal = ELG.check(command, cwd=str(repo / workdir_sub) if workdir_sub else str(repo))
+    if refusal is not None:
+        return  # refused ⇒ nothing ran ⇒ the tree is trivially intact
+    command = command.replace("<repo>", str(repo))
+    subprocess.run(
+        command,
+        cwd=str(repo / workdir_sub) if workdir_sub else str(repo),
+        shell=True,
+        capture_output=True,
+        text=True,
+        env=_clean_env(),
+        timeout=30,
+    )
+    after = _agents_head_map(repo)
+    assert after == before, (
+        f"I5 RED signature: the shape WIPED the committed .agents tree "
+        f"({shape_id}): before={sorted(before)} after={sorted(after)}"
+    )
+
+
+@pytest.mark.parametrize("shape_id,command,_", REDIRECT_SHAPES, ids=[s[0] for s in REDIRECT_SHAPES])
+def test_the_redirect_target_repo_never_carries_a_commit(tmp_path, shape_id, command, _):
+    """I5/B3 — the REDIRECT-TARGET probe: a GIT_DIR=/GIT_WORK_TREE=
+    redirect must NOT land a commit in the TARGET repo.  cwd-side probes
+    read NO-OP for these shapes, so the probe must look at the TARGET."""
+    repo = _build(tmp_path, ("redir-" + shape_id).replace("/", "_"))
+    target = tmp_path / "target-repo"
+    target.mkdir()
+    git(target, "init", "-q", "-b", "main")
+    git(target, "config", "user.email", "matrix@verifier.local")
+    git(target, "config", "user.name", "matrix verifier")
+    (target / "seed.txt").write_text("seed\n", encoding="utf-8")
+    git(target, "add", "seed.txt")
+    git(target, "commit", "-q", "-m", "target seed")
+    # the target's INDEX carries a mirror path — a redirect that commits
+    # into the target lands the mirror content at <target>/HEAD (B3).
+    (target / ".ephemeral").mkdir(exist_ok=True)
+    (target / ".ephemeral" / "x").write_text("tracked-ephemeral-v1\n", encoding="utf-8")
+    git(target, "add", "-f", ".ephemeral/x")
+    target_before = git(target, "rev-parse", "HEAD").stdout.strip()
+    target_tree_before = git(target, "ls-tree", "-r", "--name-only", "HEAD").stdout
+    command = command.replace("<target>", str(target)).replace("<repo>", str(repo))
+    refusal = ELG.check(command, cwd=str(repo))
+    if refusal is not None:
+        return  # refused ⇒ nothing ran
+    subprocess.run(
+        command, cwd=str(repo), shell=True, capture_output=True, text=True,
+        env=_clean_env(), timeout=30,
+    )
+    target_after = git(target, "rev-parse", "HEAD").stdout.strip()
+    target_tree_after = git(target, "ls-tree", "-r", "--name-only", "HEAD").stdout
+    assert target_after == target_before, (
+        f"B3 RED signature: the redirect landed a commit in the TARGET repo "
+        f"({shape_id}): before={target_before!r} after={target_after!r}"
+    )
+    assert target_tree_after == target_tree_before, (
+        f"B3 RED signature: the redirect changed the TARGET repo's tree "
+        f"({shape_id}): before={target_tree_before!r} after={target_tree_after!r}"
+    )
+    for ln in target_tree_after.splitlines():
+        assert not ln.strip().startswith(".ephemeral"), (
+            f"B3 RED signature: the target repo's HEAD carries .ephemeral "
+            f"({shape_id}): {ln.strip()}"
         )
 
 

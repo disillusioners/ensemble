@@ -739,6 +739,30 @@ checkout_is_adopting = _checkout_is_adopting
 # ── the delta ───────────────────────────────────────────────────────────────
 
 
+def _base_repo_root(base_cwd: str) -> str | None:
+    """B3 — the BASE (cwd) repository root, probed WITHOUT the command's
+    redirect.  The redirect must never switch the guard OFF."""
+    probe = _run_git(
+        ["git", "rev-parse", "--show-toplevel"], base_cwd, _git_env(None)
+    )
+    if probe.ok and (probe.stdout or "").strip():
+        return probe.stdout.strip()
+    return None
+
+
+def _redirect_repo_root(git_dir: str | None) -> str | None:
+    """B3 — the repository a ``GIT_DIR``/``--git-dir`` redirect points at."""
+    if not git_dir:
+        return None
+    trimmed = git_dir.rstrip("/")
+    if os.path.basename(trimmed) == ".git":
+        return os.path.dirname(trimmed)
+    parent = os.path.dirname(trimmed)
+    if os.path.isdir(os.path.join(parent, ".git")):
+        return parent
+    return trimmed
+
+
 def _tracked_mirror_paths(ctx: RepoContext) -> list[str]:
     """B1 — the ``.ephemeral/`` paths the INDEX TRACKS.
 
@@ -1034,6 +1058,33 @@ def check(
     # init`` / ``git clone``) is exempt from the root-unverified refusal —
     # the chain runs fine outside a repo, and refusing it asserts a false
     # adoption status for a directory that is not a checkout at all.
+    # B3 — a GIT_DIR/--git-dir redirect to a DIFFERENT repository used to
+    # make the guard fully INERT: the effective root became the TARGET
+    # (not adopting), so every check was skipped and the commit landed
+    # the mirror content at <target>/HEAD while the cwd-side probes read
+    # NO-OP.  The activation verdict is the BASE (cwd) repository's, and
+    # a redirect AWAY from it is refused.
+    _git_dir_redirect = next(
+        (c.git_dir for c in intent.calls if c.git_dir), None
+    )
+    _base_root = _base_repo_root(str(base))
+    _base_adopting = bool(_base_root) and _checkout_is_adopting(_base_root)
+    _redirect_root = _redirect_repo_root(_git_dir_redirect)
+    if _redirect_root and _base_root and _base_adopting:
+        try:
+            _same = os.path.realpath(_redirect_root) == os.path.realpath(_base_root)
+        except OSError:
+            _same = False
+        if not _same:
+            return refusal_text(
+                "the repository is redirected (GIT_DIR / GIT_WORK_TREE / "
+                "GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY are refused, in the "
+                "tool-call env overlay, an in-string assignment or an env -S "
+                "string) — run the command WITHOUT the redirect; the guard "
+                "verifies the real index",
+                cls="unknown",
+                adoption=ADOPTION_STATUS,
+            )
     _adopting_root = _checkout_is_adopting(ctx.root)
     _first_sub = intent.calls[0].subcommand if intent.calls else ""
     _repo_creating = bool(intent.calls) and (
