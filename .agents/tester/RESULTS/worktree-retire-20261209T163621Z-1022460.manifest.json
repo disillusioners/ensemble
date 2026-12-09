@@ -1,0 +1,55 @@
+{
+  "schema": "worktree-retire-manifest/v1",
+  "run_id": "20261209T163621Z-1022460",
+  "archive_mode": "manifest-replaces-payload",
+  "entries": [
+    {
+      "path": "/home/nea/ensemble-src-wt-portability-seam-map",
+      "head": "695e9de3fd2c17cd96c26dd81fabb18f8d868b62",
+      "tree_sha": "229c156c17f349b28652cb7d03453945474cbdb9",
+      "real_bytes": 439283712,
+      "apparent_bytes": 391195448,
+      "removed_at": "2026-12-09T16:38:26Z"
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-rag-tools",
+      "head": "f6dde5613efb94fbdca9c936ad8a10893489b666",
+      "tree_sha": "d957b341162f9bc9efa611b7894c7e2ceabe2ffa",
+      "real_bytes": 650395648,
+      "apparent_bytes": 576167502,
+      "removed_at": "2026-12-09T16:38:28Z"
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-record",
+      "head": "b47351d9f844d21b48eefe5bf0da1bbd89be16d3",
+      "tree_sha": "2484fbdcd20aee4eccde41760fe4df202d783168",
+      "real_bytes": 437211136,
+      "apparent_bytes": 389329626,
+      "removed_at": "2026-12-09T16:38:30Z"
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-wavec-r3",
+      "head": "8cfe78b90f16aed78e782c640be156419e348fb1",
+      "tree_sha": "252734242858c935e32470d68ba350adae0b31e5",
+      "real_bytes": 438075392,
+      "apparent_bytes": 390089942,
+      "removed_at": "2026-12-09T16:38:32Z"
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.26",
+      "head": "49411714d5311bf3e328c96379efac77d51b0db1",
+      "tree_sha": "60a540ceb12fc99b881a712e161582e11a80a053",
+      "real_bytes": 874704896,
+      "apparent_bytes": 801521116,
+      "removed_at": "2026-12-09T16:38:34Z"
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.28",
+      "head": "4d173f65275e1688ccc420a09e6a3880667ecbcd",
+      "tree_sha": "3ffbcde59e391e196a999b1ecfff34058c3a2339",
+      "real_bytes": 436879360,
+      "apparent_bytes": 389040193,
+      "removed_at": "2026-12-09T16:38:36Z"
+    }
+  ]
+}

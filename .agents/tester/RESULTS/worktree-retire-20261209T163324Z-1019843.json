@@ -1,0 +1,3739 @@
+{
+  "schema": "worktree-retire-receipt/v1",
+  "run_id": "20261209T163324Z-1019843",
+  "mode": "dry-run",
+  "archive_mode": "manifest-replaces-payload",
+  "started_at": "2026-12-09T16:33:24Z",
+  "finished_at": "2026-12-09T16:34:48Z",
+  "runtime_s": 84.181,
+  "repo": "/home/nea/ensemble-src",
+  "latest_ref": "origin/latest",
+  "latest_sha": "c050ea56c92f298115a0586d7a3bcf55daa2e3e1",
+  "df_before": {
+    "size": 246918062080,
+    "used": 236807606272,
+    "avail": 10093678592,
+    "ratio": 0.959053
+  },
+  "df_after": {
+    "size": 246918062080,
+    "used": 236807643136,
+    "avail": 10093641728,
+    "ratio": 0.959054
+  },
+  "bytes_freed_df": -36864,
+  "census": {
+    "registrations_total": 107,
+    "linked": 106,
+    "canonical": "/home/nea/ensemble-src",
+    "canonical_count": 1,
+    "tmp": [
+      "/tmp/base-wt",
+      "/tmp/eph-p2base",
+      "/tmp/wt-m6fc",
+      "/tmp/wt-review-preflight",
+      "/tmp/wt-sgt",
+      "/tmp/wt-sgt-base"
+    ],
+    "raw_store_entries": 106,
+    "fleet_real_bytes_deduped": 52130484224,
+    "per_tree_sum_real_bytes": 57629720576,
+    "hardlink_residual_bytes": 5499236352,
+    "occupancy": {
+      "source_used": "proc+lsof",
+      "proc_present": 249,
+      "proc_readable": 16,
+      "lsof_used": true,
+      "lsof_entries": 251,
+      "unreadable_after_merge": 0,
+      "complete": true
+    }
+  },
+  "candidates": [
+    {
+      "path": "/home/nea/.ens-scratch/ramguard-final/final",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "d4-protect(commits-nowhere-else:17)"
+      ],
+      "head": "ff9c9d6309433106fcec15aee8ac9884383c1a90",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 17,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-ari-managing-empyrea",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=1"
+      ],
+      "head": "306cd48c50dc5437e4f09e28211bd615bc5e45f3",
+      "branch": "refs/heads/feature/ari-managing-empyrea",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 1,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 429756416,
+      "apparent_bytes": 382297425,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-ari-room-working-tags",
+      "class": "merged-pushed",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=2"
+      ],
+      "head": "0f63e145d8d363754cc1e78285a0839917130a23",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 651558912,
+      "apparent_bytes": 578568785,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-base-a3c10b9",
+      "class": "base",
+      "verdict": "REPORT",
+      "reasons": [
+        "base"
+      ],
+      "head": "a3c10b9ce50d90539dea7164892cefa4c6a78fe9",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-boot-recovery-stranded-lanes",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=8"
+      ],
+      "head": "b36e16f43dd366e44675c3d7dc6f29ee5e9f4b3d",
+      "branch": "refs/heads/fix/boot-recovery-stranded-lanes",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 8,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 11,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 997679104,
+      "apparent_bytes": 913095494,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-corrective-gen-max-plus-one",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/corrective-gen-max-plus-one)"
+      ],
+      "head": "bb634ec92ae9f55eaeae173356a75e0102d54529",
+      "branch": "refs/heads/fix/corrective-gen-max-plus-one",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 642699264,
+      "apparent_bytes": 570173045,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-credguard",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=2"
+      ],
+      "head": "10e6c2f9b315624b83ec42897a60adef9c552e34",
+      "branch": "refs/heads/feature/credential-guard",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 5,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 437846016,
+      "apparent_bytes": 389406345,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-credguard-curated",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=11"
+      ],
+      "head": "7ec2c31e8cd7513694bcffae7211c20462231963",
+      "branch": "refs/heads/feature/credential-guard-curated",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 11,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 437411840,
+      "apparent_bytes": 389499441,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-credguard-raw",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=7"
+      ],
+      "head": "9e3a4de07537fa6e6bf2bf66d4a9572b14574397",
+      "branch": "refs/heads/feature/credential-guard-raw",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 13,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438562816,
+      "apparent_bytes": 389552264,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-detector",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-detector)"
+      ],
+      "head": "a435b1a2b4940dc94dc9099f28f3627eb0d9ea73",
+      "branch": "refs/heads/sonic/dfg-detector",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 465375232,
+      "apparent_bytes": 413558529,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-docs",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-docs)"
+      ],
+      "head": "5098ccfa6c7d6a0c02d91aa2ef8148de50829dd6",
+      "branch": "refs/heads/sonic/dfg-docs",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 3,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438194176,
+      "apparent_bytes": 390157665,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-docs-r2",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-docs-r2)"
+      ],
+      "head": "36bcff3ebfbe0ec2d54a4e45467b4296c525652c",
+      "branch": "refs/heads/sonic/dfg-docs-r2",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 13,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438300672,
+      "apparent_bytes": 390270661,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-docs-r3",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-docs-r3)"
+      ],
+      "head": "fff13074ec6a6158a4f69c306ecc834cc931644a",
+      "branch": "refs/heads/sonic/dfg-docs-r3",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 20,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438407168,
+      "apparent_bytes": 390393355,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-gate",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-gate)"
+      ],
+      "head": "95d46a299c3a7c9dbadfb5a561d4e59c3ca13e8f",
+      "branch": "refs/heads/sonic/dfg-gate",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 3,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438292480,
+      "apparent_bytes": 390185807,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-gate-r2",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-gate-r2)"
+      ],
+      "head": "51b9db1ccc780329f5e36dee974a6b26c450f3ba",
+      "branch": "refs/heads/sonic/dfg-gate-r2",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 13,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438304768,
+      "apparent_bytes": 390267505,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-packs",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-packs)"
+      ],
+      "head": "fe96519455eb9304d77dbb1face040e75addc2c8",
+      "branch": "refs/heads/sonic/dfg-packs",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 3,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438267904,
+      "apparent_bytes": 390262034,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-diag-corrective",
+      "class": "merged-pushed",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=2"
+      ],
+      "head": "8cae66dd74e2323a049a1bd77411145d41fb222f",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 430604288,
+      "apparent_bytes": 383082333,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-disk-floor-gate",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=1"
+      ],
+      "head": "264d9002253da95242cc493610861c5713fbf02b",
+      "branch": "refs/heads/feature/disk-floor-gate",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 1,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 22,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 454053888,
+      "apparent_bytes": 402808462,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-disk-levers-stage",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=1"
+      ],
+      "head": "d5bd2caaaff4967b1ce94ce1e20b28bc4d29a742",
+      "branch": "refs/heads/sonic/disk-levers-stage",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 1,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 3,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 643612672,
+      "apparent_bytes": 570976781,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-fix1-ens-db",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/fix1-ens-db-returning)"
+      ],
+      "head": "58503c077eb16a31ca015dbda0b4f94acebd5451",
+      "branch": "refs/heads/sonic/fix1-ens-db-returning",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 432693248,
+      "apparent_bytes": 385094467,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-fix2-disk-docs",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/fix2-disk-cleanup-docs)"
+      ],
+      "head": "189c7ef1076fe2fc2b788e601845b5dd7bf47d39",
+      "branch": "refs/heads/sonic/fix2-disk-cleanup-docs",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 432693248,
+      "apparent_bytes": 385089902,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-ifg-guard",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/invoke-frame-guard-ifg-guard)"
+      ],
+      "head": "b06937229a13db4ceb294155750a3e8cd2440f27",
+      "branch": "refs/heads/feature/invoke-frame-guard-ifg-guard",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 3,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 428625920,
+      "apparent_bytes": 381261225,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-ifg-guard-r2",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/invoke-frame-guard-ifg-guard-r2)"
+      ],
+      "head": "dce36cdbee33ca1ac2b1c4058932424f59630dfa",
+      "branch": "refs/heads/feature/invoke-frame-guard-ifg-guard-r2",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 4,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 428601344,
+      "apparent_bytes": 381269448,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-integrate-v0336",
+      "class": "latest-branch",
+      "verdict": "REPORT",
+      "reasons": [
+        "latest-branch"
+      ],
+      "head": "98f9343ab24e99e27aead479bd0e58c91538b834",
+      "branch": "refs/heads/latest",
+      "detached": false,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-invoke-frame-guard",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=2"
+      ],
+      "head": "be0df4f366f24ee415ce3c9b11daa916f2775fab",
+      "branch": "refs/heads/feature/invoke-frame-guard",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 2,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 12,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 428687360,
+      "apparent_bytes": 381328803,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-lane-cleanup",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/lane-completion-cleanup)"
+      ],
+      "head": "7a42a163dc03e637942e4269372f7fdcf14b022c",
+      "branch": "refs/heads/feature/lane-completion-cleanup",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 2,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 448077824,
+      "apparent_bytes": 398319096,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-lcr-core",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/lcr-core)"
+      ],
+      "head": "6b01bac644e2bf4ea19fa06bf5fd7e9190d8b3d4",
+      "branch": "refs/heads/sonic/lcr-core",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 2,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 128077824,
+      "apparent_bytes": 114469389,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-lcr-dryrun",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/lcr-dryrun)"
+      ],
+      "head": "d8ba3127b45217ef8b7d410bc308808af9500304",
+      "branch": "refs/heads/sonic/lcr-dryrun",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 2,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 126013440,
+      "apparent_bytes": 113758778,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-lcr-hook",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/lcr-hook)"
+      ],
+      "head": "49233ad1f5b3a3b64ff2c86671f542c16409873c",
+      "branch": "refs/heads/sonic/lcr-hook",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 2,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 126578688,
+      "apparent_bytes": 115369363,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-learning-engine",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=7"
+      ],
+      "head": "921dad1533fc9a270eb34a333c6d8a2529be9776",
+      "branch": "refs/heads/feature/learning-engine",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 19,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 439193600,
+      "apparent_bytes": 389084381,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-maintainer-disk-skill",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/mod/disk-levers-maintainer-disk-skill)"
+      ],
+      "head": "cd98671729257aa7d2c55104cef0940f3bf8ad71",
+      "branch": "refs/heads/mod/disk-levers-maintainer-disk-skill",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 431763456,
+      "apparent_bytes": 384170089,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-never-claimed-detector",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/nc-detector-window)"
+      ],
+      "head": "59b1ef4d5faea9b11d2288b765a7d2ef5dbec012",
+      "branch": "refs/heads/fix/nc-detector-window",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 9,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 447479808,
+      "apparent_bytes": 398370014,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-never-claimed-diagnostic",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/nc-packs-disclosure)"
+      ],
+      "head": "7b05b0642ac088874c5a572dead56477c2164a40",
+      "branch": "refs/heads/fix/nc-packs-disclosure",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 14,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 447143936,
+      "apparent_bytes": 398309611,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-never-claimed-frozen-detector",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/never-claimed-frozen-detector)"
+      ],
+      "head": "f4c01b23be13efe0a380f737c9b93a9b3bfe604b",
+      "branch": "refs/heads/feature/never-claimed-frozen-detector",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 17,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 458137600,
+      "apparent_bytes": 408371810,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-never-claimed-sweep",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/nc-sweep-announce)"
+      ],
+      "head": "2f1fed45f3318d092d1082ab7c71dd84869406f0",
+      "branch": "refs/heads/fix/nc-sweep-announce",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 9,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 457420800,
+      "apparent_bytes": 407737430,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pa-remedy",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=1"
+      ],
+      "head": "cab2b8d125ada33386cb28f5450a2894aeb86890",
+      "branch": "refs/heads/feature/pointer-alias-remedy-path",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 1,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 641064960,
+      "apparent_bytes": 568675915,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pbt-relbump",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pbt-relbump)"
+      ],
+      "head": "3a6b2339c53b2ea1a8a50b2d410f4d87c792e322",
+      "branch": "refs/heads/sonic/pbt-relbump",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 433307648,
+      "apparent_bytes": 385574477,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-base",
+      "class": "base",
+      "verdict": "REPORT",
+      "reasons": [
+        "base"
+      ],
+      "head": "01d271f818514aa768013a8b38d3802780418b50",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-cap-mut",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pok-gate-judge-cap-m2)"
+      ],
+      "head": "fe0221f937640b9427fff3e9fdbccf57283411b4",
+      "branch": "refs/heads/sonic/pok-gate-judge-cap-m2",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 643502080,
+      "apparent_bytes": 570945055,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-cap-src",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pok-gate-judge-cap-m1)"
+      ],
+      "head": "1458cc3a225b2fedf930a5168d2c4ffc618e2e6f",
+      "branch": "refs/heads/sonic/pok-gate-judge-cap-m1",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 643452928,
+      "apparent_bytes": 570940477,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-escape-budget",
+      "class": "merged-pushed",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=6"
+      ],
+      "head": "a3c10b9ce50d90539dea7164892cefa4c6a78fe9",
+      "branch": "refs/heads/fix/pok-gate-escape-budget",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 1,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 1342316544,
+      "apparent_bytes": 1177319687,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-fallback",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(unpushed-branch=1)"
+      ],
+      "head": "06b02442408aa3b8a910e583e2bd78667ccb4106",
+      "branch": "refs/heads/sonic/pok-gate-heuristic-fallback",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": 1,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 434372608,
+      "apparent_bytes": 386750426,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-judge-cap",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=1"
+      ],
+      "head": "4253253e86c7a8d9595405cc9bbe146deff5a7bc",
+      "branch": "refs/heads/sonic/pok-gate-judge-cap",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 1,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 3,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 643506176,
+      "apparent_bytes": 570977362,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-m1-gate",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pok-gate-fallback-m1)"
+      ],
+      "head": "dad553acc5c04e537106c951b19fba7cc19ad2e3",
+      "branch": "refs/heads/sonic/pok-gate-fallback-m1",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 105865216,
+      "apparent_bytes": 97534978,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-m2-fallback",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pok-gate-fallback-m2)"
+      ],
+      "head": "10005ad960b10765f9d7469ac98e69f7353f9817",
+      "branch": "refs/heads/sonic/pok-gate-fallback-m2",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 105869312,
+      "apparent_bytes": 97543122,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pool-probe",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/pool-probe-alive-count)"
+      ],
+      "head": "95b9cc66d8dcbb658ea26e428db9b9c68b2a3575",
+      "branch": "refs/heads/fix/pool-probe-alive-count",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438738944,
+      "apparent_bytes": 390267939,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-portability-seam-map",
+      "class": "merged-pushed",
+      "verdict": "RETIRE",
+      "reasons": [
+        "merged-into-latest",
+        "porcelain-empty",
+        "pushed"
+      ],
+      "head": "695e9de3fd2c17cd96c26dd81fabb18f8d868b62",
+      "branch": "refs/heads/planning/portability-seam-map",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": true,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 439283712,
+      "apparent_bytes": 391195448,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-promptver-teardown-fix",
+      "class": "merged-pushed",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=3"
+      ],
+      "head": "ae6476c60eb95c45a57d5701f54ef480f569ab95",
+      "branch": "refs/heads/sonic/promptver-teardown-fix",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 2,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 432771072,
+      "apparent_bytes": 385119905,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pytest-stale-lock",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/mod/disk-levers-pytest-stale-lock)"
+      ],
+      "head": "d246226a6076093ea9447eded363549d1ce2bf5f",
+      "branch": "refs/heads/mod/disk-levers-pytest-stale-lock",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 431677440,
+      "apparent_bytes": 384142747,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-rag-merge-cert",
+      "class": "merged-pushed",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=2"
+      ],
+      "head": "6bfeab95bece3e62b64a0d75873c979d0d30b7fb",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 2,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 468348928,
+      "apparent_bytes": 412795310,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-rag-tools",
+      "class": "merged-pushed",
+      "verdict": "RETIRE",
+      "reasons": [
+        "merged-into-latest",
+        "porcelain-empty",
+        "pushed"
+      ],
+      "head": "f6dde5613efb94fbdca9c936ad8a10893489b666",
+      "branch": "refs/heads/fix/rag-tool-layer-defects",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": true,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 650395648,
+      "apparent_bytes": 576167502,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-rc-tg",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "d4-protect(commits-nowhere-else:4)"
+      ],
+      "head": "792413ddc219af81e3a60746fa1532c05e0d967d",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 4,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-release-v0.32.11",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/release/v0.32.11)"
+      ],
+      "head": "1f8c350e59326c1bdf751888b7892d1f5c452f5c",
+      "branch": "refs/heads/release/v0.32.11",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 643444736,
+      "apparent_bytes": 570909960,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-base",
+      "class": "base",
+      "verdict": "REPORT",
+      "reasons": [
+        "base"
+      ],
+      "head": "db0c61521dd5e889d5449f7710cd5fb3ff1adc0a",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-core",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/retention-core)"
+      ],
+      "head": "a29587e35ac9999a7378b8559defdb4fb45fe50f",
+      "branch": "refs/heads/sonic/retention-core",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 6,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 3137536,
+      "apparent_bytes": 2901984,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-grammar",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/retention-grammar)"
+      ],
+      "head": "8bd60490c3c929dbb2947d5124a111c18e73fc41",
+      "branch": "refs/heads/sonic/retention-grammar",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 23,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 456036352,
+      "apparent_bytes": 405995063,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-pack",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/retention-pack)"
+      ],
+      "head": "6bba9145fd5ececc91a44b7b03de2a30f3e441ca",
+      "branch": "refs/heads/sonic/retention-pack",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 10,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 11096064,
+      "apparent_bytes": 10487510,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-supersession",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/retention-supersession-proof)"
+      ],
+      "head": "9893511a9c48efe1c44eff385bef32c143ac568a",
+      "branch": "refs/heads/sonic/retention-supersession-proof",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 24,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 75374592,
+      "apparent_bytes": 68744442,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-scripts-pin",
+      "class": "scripts-pin",
+      "verdict": "REPORT",
+      "reasons": [
+        "scripts-pin"
+      ],
+      "head": "92da6b2cca3a86841114c3ed130ffe499cc428e4",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sfw-rail",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=1"
+      ],
+      "head": "481c111bec477a57b05708bfe5982d50fec0f468",
+      "branch": "refs/heads/feature/sfw-pp1-rail-fix",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 1,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 430661632,
+      "apparent_bytes": 383112729,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-skill-delivery-truth",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=2"
+      ],
+      "head": "07a3c17113ea69c25084e658da73c34676f2ef3c",
+      "branch": "refs/heads/feature/skill-delivery-truth",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 2,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 641081344,
+      "apparent_bytes": 568717897,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-skill-servable",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/skill-injection-servable-diagnosis)"
+      ],
+      "head": "5e4ef58de6069003d80ccc366112a11144f7a8d3",
+      "branch": "refs/heads/feature/skill-injection-servable-diagnosis",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 2,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 428675072,
+      "apparent_bytes": 381289155,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-snapshot-repair",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=1"
+      ],
+      "head": "c4e5a805fd0f8ae41abc5e1a8be031b3d682e945",
+      "branch": "refs/heads/feature/snapshot-repair-lane",
+      "detached": false,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 12,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 647372800,
+      "apparent_bytes": 572829500,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-preflight-base",
+      "class": "base",
+      "verdict": "REPORT",
+      "reasons": [
+        "base"
+      ],
+      "head": "a3c10b9ce50d90539dea7164892cefa4c6a78fe9",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-preflight-verify",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/preflight-hook-instrument)"
+      ],
+      "head": "c8a40b093153e5cb98f545a349b216c858f82661",
+      "branch": "refs/heads/sonic/preflight-hook-instrument",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 991752192,
+      "apparent_bytes": 923535912,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-stage-gate",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/stage-gate-instruments)"
+      ],
+      "head": "cf46a77358508824ea8c05db46378a400a449763",
+      "branch": "refs/heads/feature/stage-gate-instruments",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 26,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 512475136,
+      "apparent_bytes": 447458281,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-tester-disk",
+      "class": "merged-pushed",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=3"
+      ],
+      "head": "772d1e8cb6d1cca401140baebcc7621cd15347b5",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 2,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 436711424,
+      "apparent_bytes": 388752359,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-tester-preflight",
+      "class": "merged-pushed",
+      "verdict": "BLOCK",
+      "reasons": [
+        "dirty=4"
+      ],
+      "head": "91f99cdbd9347d8039cb414901ff58395945d47d",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 3,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 714305536,
+      "apparent_bytes": 656342816,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-tester-preflight-base",
+      "class": "base",
+      "verdict": "REPORT",
+      "reasons": [
+        "base"
+      ],
+      "head": "a3c10b9ce50d90539dea7164892cefa4c6a78fe9",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "active(<5d)"
+      ],
+      "head": "55ebeacea8069a5cc31a947c27e8b6572b061d21",
+      "branch": "refs/heads/sonic/v1record-remediation",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": true,
+      "unpushed_branch": 0,
+      "unpushed_latest": 13,
+      "reachable_latest": false,
+      "newest_write_age_days": 1.407,
+      "real_bytes": 437977088,
+      "apparent_bytes": 390093561,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-artifacts",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-artifacts)"
+      ],
+      "head": "e2eeffd8a4f799daa90beb566c823a2053b84c51",
+      "branch": "refs/heads/sonic/v1record-artifacts",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 437972992,
+      "apparent_bytes": 390085051,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-leader",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-leader)"
+      ],
+      "head": "89523c38837fb910887d8bef018663cd4296337d",
+      "branch": "refs/heads/sonic/v1record-leader",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 437215232,
+      "apparent_bytes": 389329672,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-pack",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-pack)"
+      ],
+      "head": "1169f67e1167b1507a43ea4ee52bc87a9a2b256c",
+      "branch": "refs/heads/sonic/v1record-pack",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 9,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 437993472,
+      "apparent_bytes": 390090248,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-record",
+      "class": "merged-pushed",
+      "verdict": "RETIRE",
+      "reasons": [
+        "merged-into-latest",
+        "porcelain-empty",
+        "pushed"
+      ],
+      "head": "b47351d9f844d21b48eefe5bf0da1bbd89be16d3",
+      "branch": "refs/heads/sonic/v1record-record",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": true,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 437211136,
+      "apparent_bytes": 389329626,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-records",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-records)"
+      ],
+      "head": "ae0ff7d6c899324b8d222d44a55cc81f1fb69ca4",
+      "branch": "refs/heads/sonic/v1record-records",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 9,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 437977088,
+      "apparent_bytes": 390087389,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-spec",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-spec)"
+      ],
+      "head": "5155f6729a0b11c1675d307ef0a240a92b6f18fd",
+      "branch": "refs/heads/sonic/v1record-spec",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 437231616,
+      "apparent_bytes": 389331428,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-spec11",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-spec11)"
+      ],
+      "head": "69b907cbde5aed9b4bbed37ca5357e8cc433894f",
+      "branch": "refs/heads/sonic/v1record-spec11",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 437211136,
+      "apparent_bytes": 389330044,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-wavec-base-7f2aaf96",
+      "class": "base",
+      "verdict": "REPORT",
+      "reasons": [
+        "base"
+      ],
+      "head": "7f2aaf960c41d6cd0fc3c9a05d8340c78f29c759",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-wavec-r3",
+      "class": "merged-pushed",
+      "verdict": "RETIRE",
+      "reasons": [
+        "merged-into-latest",
+        "porcelain-empty",
+        "pushed"
+      ],
+      "head": "8cfe78b90f16aed78e782c640be156419e348fb1",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": true,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 438075392,
+      "apparent_bytes": 390089942,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-worktree-retire",
+      "class": "protected",
+      "verdict": "REPORT",
+      "reasons": [
+        "protected"
+      ],
+      "head": "4ee6b2b6945b16f3557a5020e299033ca9a746a3",
+      "branch": "refs/heads/sonic/worktree-auto-retirement",
+      "detached": false,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sr-item6b",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "d4-protect(commits-nowhere-else:1)"
+      ],
+      "head": "c56f71d481227460b78b4e0be6b59b6bd4f54052",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sr-item6c",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "d4-protect(commits-nowhere-else:1)"
+      ],
+      "head": "c56f71d481227460b78b4e0be6b59b6bd4f54052",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.16",
+      "class": "stage",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed-latest=1"
+      ],
+      "head": "b5aee07e1973ef02befa4c0c788bfa2bcfe8ee7c",
+      "branch": "refs/heads/release/v0.32.16",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": true,
+      "stage_version": "v0.32.16",
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.26",
+      "class": "stage",
+      "verdict": "RETIRE",
+      "reasons": [
+        "superseded(version=v0.32.26,current=v0.32.38)",
+        "clean",
+        "latest-contained"
+      ],
+      "head": "49411714d5311bf3e328c96379efac77d51b0db1",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 874704896,
+      "apparent_bytes": 801521116,
+      "is_stage": true,
+      "stage_version": "v0.32.26",
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.28",
+      "class": "stage",
+      "verdict": "RETIRE",
+      "reasons": [
+        "superseded(version=v0.32.28,current=v0.32.38)",
+        "clean",
+        "latest-contained"
+      ],
+      "head": "4d173f65275e1688ccc420a09e6a3880667ecbcd",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": 436879360,
+      "apparent_bytes": 389040193,
+      "is_stage": true,
+      "stage_version": "v0.32.28",
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.39",
+      "class": "stage",
+      "verdict": "REPORT",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ],
+      "head": "db0c61521dd5e889d5449f7710cd5fb3ff1adc0a",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 1,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": true,
+      "stage_version": "v0.32.39",
+      "keep_role": "in-pipeline",
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.40",
+      "class": "stage",
+      "verdict": "REPORT",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ],
+      "head": "310ec5ec6b01eeb64bf776dc4ccc4cd53ad93d6d",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": true,
+      "stage_version": "v0.32.40",
+      "keep_role": "in-pipeline",
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.41",
+      "class": "stage",
+      "verdict": "REPORT",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ],
+      "head": "c90c93ab606c6abf72cfe16d7e1dce723602eeb5",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": true,
+      "stage_version": "v0.32.41",
+      "keep_role": "in-pipeline",
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.42",
+      "class": "stage",
+      "verdict": "REPORT",
+      "reasons": [
+        "keep-role:staged"
+      ],
+      "head": "92da6b2cca3a86841114c3ed130ffe499cc428e4",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": true,
+      "stage_version": "v0.32.42",
+      "keep_role": "staged",
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.43",
+      "class": "stage",
+      "verdict": "REPORT",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ],
+      "head": "d064479f483105de96a352926a40e956eb6f248b",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": true,
+      "stage_version": "v0.32.43",
+      "keep_role": "in-pipeline",
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0332",
+      "class": "stage",
+      "verdict": "REPORT",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ],
+      "head": "b13a2362f3e046fa98bfcc3813c599e5f937605f",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": false,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": true,
+      "stage_version": "v0332",
+      "keep_role": "in-pipeline",
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0333",
+      "class": "stage",
+      "verdict": "REPORT",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ],
+      "head": "97b103270dcc9db14a80ee3878003042f797ff94",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": true,
+      "stage_version": "v0333",
+      "keep_role": "in-pipeline",
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0335",
+      "class": "stage",
+      "verdict": "REPORT",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ],
+      "head": "69427d1eab9632e832b3bc32bbd0a093184c65bd",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": 0,
+      "reachable_latest": true,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": true,
+      "stage_version": "v0335",
+      "keep_role": "in-pipeline",
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stall-fix",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/stall-empty-assistant-content)"
+      ],
+      "head": "47f59f59e03f73107e390c5c70c2134e557125ef",
+      "branch": "refs/heads/fix/stall-empty-assistant-content",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438972416,
+      "apparent_bytes": 390643987,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-v03236",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/v0.32.36-option-b)"
+      ],
+      "head": "0cdfa711dca21131d53530767105c96679cf52bd",
+      "branch": "refs/heads/feature/v0.32.36-option-b",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 14,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438439936,
+      "apparent_bytes": 390416182,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-v3236-cut",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/optb-compose)"
+      ],
+      "head": "4900163b018a67b5b9d864ef9595a874c3dc5263",
+      "branch": "refs/heads/optb-compose",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 38,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 653012992,
+      "apparent_bytes": 577677696,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-v3236-item2",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/v3236-item2-pok-gate)"
+      ],
+      "head": "a30df7d43ad611d1f96ecdb463a4123fa71affeb",
+      "branch": "refs/heads/feature/v3236-item2-pok-gate",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 1,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 442380288,
+      "apparent_bytes": 390309538,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-v3236-item4",
+      "class": "worktree",
+      "verdict": "BLOCK",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/v3236-item4-preflight)"
+      ],
+      "head": "fe0b0fc21ded4c3d4c7d9f1bc85b4558baff30e6",
+      "branch": "refs/heads/feature/v3236-item4-preflight",
+      "detached": false,
+      "locked": false,
+      "clean": true,
+      "untracked": 0,
+      "pushed": false,
+      "unpushed_branch": null,
+      "unpushed_latest": 2,
+      "reachable_latest": false,
+      "newest_write_age_days": null,
+      "real_bytes": 438386688,
+      "apparent_bytes": 390258740,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unheld",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-wr-instrument",
+      "class": "protected",
+      "verdict": "REPORT",
+      "reasons": [
+        "protected"
+      ],
+      "head": "e56ffdef92246972b20ea94cd36aba6f9c87c7e4",
+      "branch": "refs/heads/sonic/wr-instrument",
+      "detached": false,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-wr-tests",
+      "class": "protected",
+      "verdict": "REPORT",
+      "reasons": [
+        "protected"
+      ],
+      "head": "ae49a1877a8a27cc96ea2eacc938bca745110376",
+      "branch": "refs/heads/sonic/wr-tests",
+      "detached": false,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/tmp/base-wt",
+      "class": "tmp",
+      "verdict": "REPORT",
+      "reasons": [
+        "tmp"
+      ],
+      "head": "5f5bbcd8989ba4041c37dd710889930e7011c9ab",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/tmp/eph-p2base",
+      "class": "tmp",
+      "verdict": "REPORT",
+      "reasons": [
+        "tmp"
+      ],
+      "head": "bb19aef7234572f0ad01898828b70e50fe688957",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/tmp/wt-m6fc",
+      "class": "tmp",
+      "verdict": "REPORT",
+      "reasons": [
+        "tmp"
+      ],
+      "head": "6fcab8161c353609eb19d36cf69a297fff2627f1",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/tmp/wt-review-preflight",
+      "class": "tmp",
+      "verdict": "REPORT",
+      "reasons": [
+        "tmp"
+      ],
+      "head": "b47351d9f844d21b48eefe5bf0da1bbd89be16d3",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/tmp/wt-sgt",
+      "class": "tmp",
+      "verdict": "REPORT",
+      "reasons": [
+        "tmp"
+      ],
+      "head": "cf46a77358508824ea8c05db46378a400a449763",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    },
+    {
+      "path": "/tmp/wt-sgt-base",
+      "class": "tmp",
+      "verdict": "REPORT",
+      "reasons": [
+        "tmp"
+      ],
+      "head": "1308f8c5f715a18851e881cdd4173a8b07160287",
+      "branch": null,
+      "detached": true,
+      "locked": false,
+      "clean": null,
+      "untracked": null,
+      "pushed": null,
+      "unpushed_branch": null,
+      "unpushed_latest": null,
+      "reachable_latest": null,
+      "newest_write_age_days": null,
+      "real_bytes": null,
+      "apparent_bytes": null,
+      "is_stage": false,
+      "stage_version": null,
+      "keep_role": null,
+      "held": {
+        "verdict": "unknown",
+        "pids": []
+      }
+    }
+  ],
+  "retired": [],
+  "blocked": [
+    {
+      "path": "/home/nea/.ens-scratch/ramguard-final/final",
+      "reasons": [
+        "d4-protect(commits-nowhere-else:17)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-ari-managing-empyrea",
+      "reasons": [
+        "dirty=1"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-ari-room-working-tags",
+      "reasons": [
+        "dirty=2"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-boot-recovery-stranded-lanes",
+      "reasons": [
+        "dirty=8"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-corrective-gen-max-plus-one",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/corrective-gen-max-plus-one)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-credguard",
+      "reasons": [
+        "dirty=2"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-credguard-curated",
+      "reasons": [
+        "dirty=11"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-credguard-raw",
+      "reasons": [
+        "dirty=7"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-detector",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-detector)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-docs",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-docs)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-docs-r2",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-docs-r2)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-docs-r3",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-docs-r3)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-gate",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-gate)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-gate-r2",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-gate-r2)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-dfg-packs",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/dfg-packs)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-diag-corrective",
+      "reasons": [
+        "dirty=2"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-disk-floor-gate",
+      "reasons": [
+        "dirty=1"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-disk-levers-stage",
+      "reasons": [
+        "dirty=1"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-fix1-ens-db",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/fix1-ens-db-returning)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-fix2-disk-docs",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/fix2-disk-cleanup-docs)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-ifg-guard",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/invoke-frame-guard-ifg-guard)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-ifg-guard-r2",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/invoke-frame-guard-ifg-guard-r2)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-invoke-frame-guard",
+      "reasons": [
+        "dirty=2"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-lane-cleanup",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/lane-completion-cleanup)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-lcr-core",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/lcr-core)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-lcr-dryrun",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/lcr-dryrun)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-lcr-hook",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/lcr-hook)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-learning-engine",
+      "reasons": [
+        "dirty=7"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-maintainer-disk-skill",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/mod/disk-levers-maintainer-disk-skill)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-never-claimed-detector",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/nc-detector-window)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-never-claimed-diagnostic",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/nc-packs-disclosure)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-never-claimed-frozen-detector",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/never-claimed-frozen-detector)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-never-claimed-sweep",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/nc-sweep-announce)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pa-remedy",
+      "reasons": [
+        "dirty=1"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pbt-relbump",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pbt-relbump)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-cap-mut",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pok-gate-judge-cap-m2)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-cap-src",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pok-gate-judge-cap-m1)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-escape-budget",
+      "reasons": [
+        "dirty=6"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-fallback",
+      "reasons": [
+        "unpushed(unpushed-branch=1)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-judge-cap",
+      "reasons": [
+        "dirty=1"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-m1-gate",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pok-gate-fallback-m1)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-m2-fallback",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/pok-gate-fallback-m2)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pool-probe",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/pool-probe-alive-count)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-promptver-teardown-fix",
+      "reasons": [
+        "dirty=3"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pytest-stale-lock",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/mod/disk-levers-pytest-stale-lock)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-rag-merge-cert",
+      "reasons": [
+        "dirty=2"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-rc-tg",
+      "reasons": [
+        "d4-protect(commits-nowhere-else:4)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-release-v0.32.11",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/release/v0.32.11)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-core",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/retention-core)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-grammar",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/retention-grammar)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-pack",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/retention-pack)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-supersession",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/retention-supersession-proof)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sfw-rail",
+      "reasons": [
+        "dirty=1"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-skill-delivery-truth",
+      "reasons": [
+        "dirty=2"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-skill-servable",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/skill-injection-servable-diagnosis)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-snapshot-repair",
+      "reasons": [
+        "dirty=1"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-preflight-verify",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/preflight-hook-instrument)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-stage-gate",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/stage-gate-instruments)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-tester-disk",
+      "reasons": [
+        "dirty=3"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-tester-preflight",
+      "reasons": [
+        "dirty=4"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record",
+      "reasons": [
+        "active(<5d)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-artifacts",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-artifacts)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-leader",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-leader)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-pack",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-pack)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-records",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-records)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-spec",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-spec)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-v1record-spec11",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/sonic/v1record-spec11)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sr-item6b",
+      "reasons": [
+        "d4-protect(commits-nowhere-else:1)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sr-item6c",
+      "reasons": [
+        "d4-protect(commits-nowhere-else:1)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.16",
+      "reasons": [
+        "unpushed-latest=1"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stall-fix",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/fix/stall-empty-assistant-content)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-v03236",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/v0.32.36-option-b)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-v3236-cut",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/optb-compose)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-v3236-item2",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/v3236-item2-pok-gate)"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-v3236-item4",
+      "reasons": [
+        "unpushed(no-remote-ref:refs/remotes/origin/feature/v3236-item4-preflight)"
+      ]
+    }
+  ],
+  "reported": [
+    {
+      "path": "/home/nea/ensemble-src-wt-base-a3c10b9",
+      "reasons": [
+        "base"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-integrate-v0336",
+      "reasons": [
+        "latest-branch"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-pok-gate-base",
+      "reasons": [
+        "base"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-retention-base",
+      "reasons": [
+        "base"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-scripts-pin",
+      "reasons": [
+        "scripts-pin"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-preflight-base",
+      "reasons": [
+        "base"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-tester-preflight-base",
+      "reasons": [
+        "base"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-wavec-base-7f2aaf96",
+      "reasons": [
+        "base"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-sonic-worktree-retire",
+      "reasons": [
+        "protected"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.39",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.40",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.41",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.42",
+      "reasons": [
+        "keep-role:staged"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0.32.43",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0332",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0333",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-stage-v0335",
+      "reasons": [
+        "keep-role:in-pipeline"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-wr-instrument",
+      "reasons": [
+        "protected"
+      ]
+    },
+    {
+      "path": "/home/nea/ensemble-src-wt-wr-tests",
+      "reasons": [
+        "protected"
+      ]
+    },
+    {
+      "path": "/tmp/base-wt",
+      "reasons": [
+        "tmp"
+      ]
+    },
+    {
+      "path": "/tmp/eph-p2base",
+      "reasons": [
+        "tmp"
+      ]
+    },
+    {
+      "path": "/tmp/wt-m6fc",
+      "reasons": [
+        "tmp"
+      ]
+    },
+    {
+      "path": "/tmp/wt-review-preflight",
+      "reasons": [
+        "tmp"
+      ]
+    },
+    {
+      "path": "/tmp/wt-sgt",
+      "reasons": [
+        "tmp"
+      ]
+    },
+    {
+      "path": "/tmp/wt-sgt-base",
+      "reasons": [
+        "tmp"
+      ]
+    }
+  ],
+  "manifest": {
+    "path": null,
+    "entries": []
+  },
+  "positive_control": {
+    "classifier": "pass",
+    "known_size": "pass",
+    "measurement": "pass",
+    "detail": {
+      "classifier": {
+        "merged_clean_retire": true,
+        "dirty_block": true,
+        "unpushed_block": true,
+        "verdicts": {
+          "wt-dirty": {
+            "verdict": "BLOCK",
+            "reasons": [
+              "dirty=1"
+            ]
+          },
+          "wt-merged": {
+            "verdict": "RETIRE",
+            "reasons": [
+              "merged-into-latest",
+              "porcelain-empty",
+              "pushed"
+            ]
+          },
+          "wt-unpushed": {
+            "verdict": "BLOCK",
+            "reasons": [
+              "unpushed(no-remote-ref:refs/remotes/origin/feature)"
+            ]
+          }
+        }
+      },
+      "known_size": {
+        "allocated_block_bytes": 4096,
+        "large": {
+          "written_bytes": 16777216,
+          "du_real_bytes": 16781312,
+          "delta_bytes": 4096,
+          "within_one_block": true,
+          "error": null
+        },
+        "small": {
+          "written_bytes": 1048576,
+          "du_real_bytes": 1048576,
+          "delta_bytes": 0,
+          "within_one_block": true,
+          "error": null
+        }
+      },
+      "measurement": {
+        "before_used": 236807606272,
+        "after_write_used": 236874719232,
+        "after_delete_used": 236807606272,
+        "rise_bytes": 67112960,
+        "rise_required_bytes": 33554432,
+        "return_delta_bytes": 0,
+        "return_tolerance_bytes": 67108864,
+        "write_ok": true,
+        "delete_ok": true
+      }
+    }
+  },
+  "interval": {
+    "threshold_ratio": 0.96,
+    "bytes_to_threshold": 233696460,
+    "creations_per_day": 14.571429,
+    "avg_tree_real_bytes": 491797021,
+    "days": 0.033,
+    "weeks": 0.005,
+    "months": 0.001,
+    "band": {
+      "rate_min_per_day": 3.0,
+      "rate_max_per_day": 51.0,
+      "days_at_min_rate": 0.158,
+      "days_at_max_rate": 0.009
+    },
+    "assumptions": [
+      "growth model = worktree-class pump only (creations_per_day \u00d7 avg real tree bytes); volume-level tap not modeled",
+      "df used counters are filesystem-wide bytes, sampled before/after; concurrent churn is possible",
+      "du -s --block-size=1 is REAL allocated blocks; du -sb is APPARENT bytes",
+      "per-tree real_bytes = single-invocation du on that path; hardlink-shared inodes may be counted in >1 tree",
+      "creations_per_day is a 7-day rolling worktree dir-mtime proxy, not an event log",
+      "avg_tree_real_bytes source: deduped fleet mean (one du -sc invocation; hardlink-shared inodes counted once)",
+      "days assume linear growth at the mean rate; the band uses the 7-day min/max daily rates"
+    ]
+  },
+  "self_audit": "dry-run reconnaissance: establishes the pre-run population and the retire set; no action taken",
+  "notes": [
+    "census 5c9a858c (2026-12-09): worktree fleet 44.65 GiB deduped marginal across 98 dirs; stage trees ~13.4 GiB nominal (per-tree measured here)",
+    "volume tap: /tmp +44.56 GiB over 13 days (26 Nov -> 9 Dec) = ~3.4 GiB/day; home -29.70 GiB; var -22.58 GiB; net -7.47 GiB; ~85% of freed home+var bytes re-consumed by /tmp (same instrument)",
+    "unclassed /tmp scratch: ~65 GiB (16,475 ad-hoc dirs + 13,399 loose files; top ten ~19.4 GiB) with no class row and no owner - NOT measured by this instrument (census owns the class)",
+    "hourly patrol disk-threshold-maintenance-90 re-armed, next fire 15:07Z",
+    "protect: the 3 lane worktrees (integration + 2 module) are operator-protected; their branches are unpublished at dry-run time",
+    "fetch ran (git -C /home/nea/ensemble-src fetch origin latest rc=0 From github.com:disillusioners/ensemble); remote-tracking refs may have been updated; --no-fetch disables the fetch",
+    "occupancy census: source_used=proc+lsof proc_readable=16/249 lsof_used=True lsof_entries=251 unreadable_after_merge=0 complete=True"
+  ]
+}
