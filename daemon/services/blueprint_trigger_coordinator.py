@@ -26,6 +26,11 @@ The coordinator guarantees:
   released by the periodic sweep and is treated as absent by the next
   claim. A lease whose job is still alive is NEVER expired by the TTL
   — the TTL recovers a lost lease, it does not abandon a running one.
+  That keep is NOT silent: an aged lease whose job is still alive
+  emits a rate-limited WARNING naming the project, the job, the age
+  and the TTL (``KEPT_LEASE_WARNING_INTERVAL_MINUTES``, one line per
+  project per hour by default), so a wedged lease can never be an
+  invisible one.
 
 Supported modes
 ---------------
@@ -100,6 +105,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, TYPE_CHECKING
@@ -155,6 +162,88 @@ DEFAULT_LEASE_TTL_MINUTES = 180
 #: operator knobs, so a config change takes effect on the next claim or
 #: sweep without a daemon restart.
 LEASE_TTL_ENV_VAR = "BLUEPRINT_LEASE_TTL_MINUTES"
+
+
+#: The interval, in MINUTES, between two AGED-BUT-KEPT lease warnings for
+#: the SAME project.
+#:
+#: WHY THIS EXISTS (bg-claim-gate-parity, commit 8, 2026-12-09). An aged
+#: lease whose backing job is still ALIVE is KEPT (the TTL is a lost-lease
+#: backstop, not a licence to abandon a running build). Before this
+#: constant the keep path was SILENT: the lease stayed held forever and
+#: NOTHING reported it. A silent keep is not acceptable in a lane about
+#: visibility, so the keep path now emits a WARNING.
+#:
+#: THE RATE LIMITER IS WHAT MAKES THE HOT PATH SAFE. The keep path is
+#: inside :meth:`BlueprintTriggerCoordinator._lease_is_lost`, which EVERY
+#: caller passes through — including the HOT paths
+#: (:meth:`BlueprintTriggerCoordinator.try_claim` on every trigger and
+#: :meth:`BlueprintTriggerCoordinator.is_active` on every poll). Without a
+#: limiter those hot paths would emit one WARNING per call, forever. The
+#: limiter bounds the emission to at most ONE line per project per
+#: interval, so the hot path pays a dict lookup and the operator still
+#: gets a periodic "this lease is aged and being kept" signal.
+KEPT_LEASE_WARNING_INTERVAL_MINUTES = 60
+
+
+#: The per-project rate limiter for the aged-but-kept lease WARNING.
+#:
+#: Module-level (the house's module-global pattern — the same shape as
+#: ``daemon/services/background_admission.py``'s cache): the limiter
+#: belongs to the PROCESS, not to a coordinator instance, so a daemon
+#: that rebuilds the coordinator (or a test that builds several) cannot
+#: lose the "already warned" state and re-emit on every call.
+#:
+#: Keyed by ``project_id``; the value is the monotonic timestamp of the
+#: last emission for that project.
+_KEPT_LEASE_WARNING_LOCK = threading.Lock()
+_KEPT_LEASE_WARNING_LAST: dict[str, float] = {}
+
+
+def _monotonic_now() -> float:
+    """Return the monotonic clock reading (seconds).
+
+    A separate seam so the rate limiter can be driven deterministically
+    in tests without touching the process-wide clock.
+    """
+    return time.monotonic()
+
+
+def reset_kept_lease_warning_state() -> None:
+    """Clear the aged-but-kept warning rate-limiter state (TEST-ONLY).
+
+    The limiter is module-global (see
+    :data:`_KEPT_LEASE_WARNING_LAST`), so a test that asserts the
+    "one warning per interval" behaviour must be able to start from a
+    clean slate. Production code never calls this.
+    """
+    with _KEPT_LEASE_WARNING_LOCK:
+        _KEPT_LEASE_WARNING_LAST.clear()
+
+
+def _kept_lease_warning_due(project_id: str, now: float) -> bool:
+    """Return True when the aged-but-kept warning may be emitted.
+
+    The limiter is PER PROJECT: one project's noisy lease must not
+    silence another project's warning. At most ONE emission per project
+    per :data:`KEPT_LEASE_WARNING_INTERVAL_MINUTES`.
+
+    The map is pruned when it grows past a small bound (the number of
+    projects is bounded in practice, but a daemon that churns through
+    many projects must not accumulate dead entries forever).
+    """
+    interval_seconds = KEPT_LEASE_WARNING_INTERVAL_MINUTES * 60.0
+    with _KEPT_LEASE_WARNING_LOCK:
+        last = _KEPT_LEASE_WARNING_LAST.get(project_id)
+        if last is not None and (now - last) < interval_seconds:
+            return False
+        if len(_KEPT_LEASE_WARNING_LAST) > 256:
+            for key, stamp in list(_KEPT_LEASE_WARNING_LAST.items()):
+                if (now - stamp) >= interval_seconds:
+                    del _KEPT_LEASE_WARNING_LAST[key]
+        _KEPT_LEASE_WARNING_LAST[project_id] = now
+        return True
+
 
 
 #: The canonical terminal set for a queue job, in the four-value
@@ -546,6 +635,33 @@ class BlueprintTriggerCoordinator:
         age_seconds = (datetime.now(timezone.utc) - claimed).total_seconds()
         return age_seconds > ttl_minutes * 60
 
+    @staticmethod
+    def _lease_age_minutes(lease: dict[str, Any]) -> float | None:
+        """Return the lease's AGE in minutes, or ``None`` when unknowable.
+
+        The age is measured from the lease's ``claimed_at`` field — the
+        same clock :meth:`_lease_is_expired` uses, so the number quoted
+        in the aged-but-kept warning and the expiry decision can never
+        disagree.
+
+        ``None`` means "the age could not be read" (no ``claimed_at``,
+        or an unparsable one). The caller then quotes ``age=unknown``
+        rather than a fabricated number — the house rule is that an
+        unprovable number is worse than no number.
+        """
+        claimed_at = lease.get("claimed_at")
+        if not claimed_at:
+            return None
+        try:
+            claimed = datetime.fromisoformat(str(claimed_at))
+        except (TypeError, ValueError):
+            return None
+        if claimed.tzinfo is None:
+            claimed = claimed.replace(tzinfo=timezone.utc)
+        return (
+            datetime.now(timezone.utc) - claimed
+        ).total_seconds() / 60.0
+
     async def _lease_is_lost(
         self, project_id: str, lease: dict[str, Any],
     ) -> bool:
@@ -629,6 +745,14 @@ class BlueprintTriggerCoordinator:
             verdict = None  # Indeterminate.
         if verdict is False:
             # The job is ALIVE -> the lease is not lost, however old.
+            # THE AGED-BUT-KEPT WARNING (bg-claim-gate-parity, commit 8).
+            # A keep that says nothing is an INVISIBLE wedge: the project
+            # stays blocked by a lease nobody reports. The keep path
+            # therefore WARNS (rate-limited per project) naming the
+            # project, the job, the lease's AGE and the TTL — the four
+            # facts an operator needs to decide whether the build is
+            # genuinely still running or is wedged.
+            self._warn_aged_lease_kept(project_id, lease, job_id)
             return False
         if verdict is None:
             # INDETERMINATE -> "I could not look" is NOT "nothing in
@@ -638,6 +762,62 @@ class BlueprintTriggerCoordinator:
         # True (terminal / soft-deleted / gone) -> the TTL may fire and
         # the lease may be treated as absent.
         return True
+
+    def _warn_aged_lease_kept(
+        self, project_id: str, lease: dict[str, Any], job_id: str,
+    ) -> None:
+        """Warn (rate-limited) that an AGED lease is being KEPT.
+
+        THE VISIBILITY SEAM (bg-claim-gate-parity, commit 8, 2026-12-09).
+        The keep path — an aged lease whose backing job is still ALIVE —
+        was SILENT: the lease stayed held, the project stayed blocked,
+        and NOTHING said so. In a lane whose purpose is to END INVISIBLE
+        STARVATION, a silent keep is the worst possible outcome, so the
+        keep path now emits a WARNING naming the four facts an operator
+        needs: the PROJECT, the JOB, the lease's AGE and the TTL.
+
+        RATE-LIMITED PER PROJECT
+        (:data:`KEPT_LEASE_WARNING_INTERVAL_MINUTES`). The limiter is
+        what makes the emission safe on the HOT paths
+        (:meth:`try_claim` and :meth:`is_active` both pass through
+        :meth:`_lease_is_lost`), which would otherwise log on EVERY
+        call. The limiter bounds the noise to one line per project per
+        interval while keeping the signal alive for a genuinely stuck
+        lease.
+
+        The age is quoted from the lease's OWN ``claimed_at`` (the same
+        clock the expiry decision used), so the number in the log and
+        the decision that produced it can never disagree.
+
+        Never raises: a warning must not break a claim.
+        """
+        try:
+            ttl_minutes = _lease_ttl_minutes()
+            age_minutes = self._lease_age_minutes(lease)
+            if not _kept_lease_warning_due(project_id, _monotonic_now()):
+                return
+            logger.warning(
+                "C7: AGED lease KEPT for project %s (job=%s, age=%s, "
+                "ttl=%s min) — the backing job is ALIVE, so the TTL does "
+                "not release it; the lease stays held until the job "
+                "terminalizes (rate-limited to one line per %s min)",
+                project_id,
+                job_id,
+                (
+                    f"{age_minutes:.1f} min"
+                    if age_minutes is not None
+                    else "unknown"
+                ),
+                ttl_minutes,
+                KEPT_LEASE_WARNING_INTERVAL_MINUTES,
+            )
+        except Exception as exc:  # noqa: BLE001 — a warning never breaks a claim
+            logger.warning(
+                "C7: failed to emit the aged-lease-kept warning for "
+                "project %s: %s",
+                project_id,
+                exc,
+            )
 
     async def _maybe_release_expired(
         self, project_id: str, lease: dict[str, Any],

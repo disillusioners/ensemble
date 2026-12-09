@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -40,6 +41,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel
 
 import daemon.constants
+import daemon.services.blueprint_trigger_coordinator as coordinator_module
 from daemon.repositories.job_queue.lock_repository import LockRepository
 from daemon.repositories.job_queue.queue_repository import JobQueueRepository
 from daemon.repositories.job_queue.repository import JobRepository
@@ -1530,3 +1532,238 @@ class TestFirstBootSweepGuard:
         _age_current_lease(project_repo, pid)
         assert _run(coord.reconcile_on_startup()) == 0
         assert _lease(project_repo, pid) is not None
+
+
+# ── 10. THE AGED-BUT-KEPT LEASE MUST NOT BE SILENT (commit 8, B1) ─────
+#
+# The keep path (an aged lease whose backing job is still ALIVE) was
+# SILENT: the lease stayed held, the project stayed blocked, and NOTHING
+# reported it. In a lane whose stated purpose is to END INVISIBLE
+# STARVATION, a silent keep is the worst possible outcome — it leaves
+# the invisibility in place.
+#
+# The fix emits a WARNING naming the PROJECT, the JOB, the lease's AGE
+# and the TTL, RATE-LIMITED PER PROJECT — the limiter is what makes the
+# emission safe on the hot paths (try_claim / is_active both pass
+# through the keep path).
+
+
+_COORDINATOR_LOGGER = "daemon.services.blueprint_trigger_coordinator"
+
+
+@pytest.fixture(autouse=True)
+def _reset_kept_lease_warning_state():
+    """The rate limiter is module-global — every test starts clean."""
+    coordinator_module.reset_kept_lease_warning_state()
+    yield
+    coordinator_module.reset_kept_lease_warning_state()
+
+
+def _kept_lease_warnings(caplog) -> list[str]:
+    """Every AGED-lease-KEPT warning line, in emission order."""
+    return [
+        rec.getMessage()
+        for rec in caplog.records
+        if rec.levelno == logging.WARNING
+        and "AGED lease KEPT" in rec.getMessage()
+    ]
+
+
+class TestAgedButKeptLeaseIsNotSilent:
+    """B1 — the keep path WARNS (rate-limited per project)."""
+
+    def test_an_aged_but_kept_lease_emits_one_warning_naming_the_facts(
+        self,
+        coordinator_with_queue,
+        job_queue_service,
+        project_repo,
+        pid,
+        engine,
+        monkeypatch,
+        caplog,
+    ):
+        """ONE WARNING naming the project, the job, the age and the TTL."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = coordinator_with_queue
+        _claim, job_id = _run(
+            _claim_and_enqueue(
+                coordinator=coord,
+                job_queue_service=job_queue_service,
+                project_id=pid,
+                mode="rebuild",
+                trigger_type="rebuild",
+                job_id="job-aged-kept",
+            )
+        )
+        _set_admission_state(engine, job_id, "active")
+        _age_current_lease(project_repo, pid)
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.is_active(pid)) is True
+
+        warnings = _kept_lease_warnings(caplog)
+        assert len(warnings) == 1, (
+            f"the aged-but-kept path must warn exactly once, got {warnings!r}"
+        )
+        line = warnings[0]
+        assert pid in line, f"the warning must name the project: {line}"
+        assert job_id in line, f"the warning must name the job: {line}"
+        assert "ttl=180 min" in line, f"the warning must name the TTL: {line}"
+        assert "age=" in line, f"the warning must name the age: {line}"
+        age_minutes = float(
+            line.split("age=", 1)[1].split(" min", 1)[0].split(",")[0]
+        )
+        assert age_minutes > 180, (
+            f"the quoted age must exceed the TTL (it is the lease's age): {line}"
+        )
+
+    def test_a_second_evaluation_inside_the_rate_window_is_silent(
+        self,
+        coordinator_with_queue,
+        job_queue_service,
+        project_repo,
+        pid,
+        engine,
+        monkeypatch,
+        caplog,
+    ):
+        """The rate limiter bounds the hot path: ONE line per interval."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = coordinator_with_queue
+        _claim, job_id = _run(
+            _claim_and_enqueue(
+                coordinator=coord,
+                job_queue_service=job_queue_service,
+                project_id=pid,
+                mode="rebuild",
+                trigger_type="rebuild",
+                job_id="job-aged-kept-2",
+            )
+        )
+        _set_admission_state(engine, job_id, "active")
+        _age_current_lease(project_repo, pid)
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.is_active(pid)) is True
+            assert _run(coord.is_active(pid)) is True
+            assert _run(coord.sweep_expired_leases()) == 0
+
+        assert len(_kept_lease_warnings(caplog)) == 1, (
+            "the rate limiter must collapse the repeated hot-path "
+            "evaluations into ONE line"
+        )
+
+    def test_after_the_rate_window_a_new_line_is_emitted(
+        self,
+        coordinator_with_queue,
+        job_queue_service,
+        project_repo,
+        pid,
+        engine,
+        monkeypatch,
+        caplog,
+    ):
+        """Past the window the signal comes back — the lease stays visible."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        clock = {"now": 1000.0}
+        monkeypatch.setattr(
+            coordinator_module, "_monotonic_now", lambda: clock["now"]
+        )
+        coord = coordinator_with_queue
+        _claim, job_id = _run(
+            _claim_and_enqueue(
+                coordinator=coord,
+                job_queue_service=job_queue_service,
+                project_id=pid,
+                mode="rebuild",
+                trigger_type="rebuild",
+                job_id="job-aged-kept-3",
+            )
+        )
+        _set_admission_state(engine, job_id, "active")
+        _age_current_lease(project_repo, pid)
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.is_active(pid)) is True
+            assert len(_kept_lease_warnings(caplog)) == 1
+            # Still inside the window → no second line.
+            clock["now"] += (
+                coordinator_module.KEPT_LEASE_WARNING_INTERVAL_MINUTES * 60
+            ) - 1
+            assert _run(coord.is_active(pid)) is True
+            assert len(_kept_lease_warnings(caplog)) == 1
+            # Past the window → a NEW line.
+            clock["now"] += 2
+            assert _run(coord.is_active(pid)) is True
+
+        warnings = _kept_lease_warnings(caplog)
+        assert len(warnings) == 2, (
+            f"a new interval must produce a new line, got {warnings!r}"
+        )
+
+    def test_a_lease_inside_the_ttl_never_warns(
+        self,
+        coordinator_with_queue,
+        job_queue_service,
+        project_repo,
+        pid,
+        engine,
+        monkeypatch,
+        caplog,
+    ):
+        """Inside the TTL there is nothing to report — no warning."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = coordinator_with_queue
+        _claim, job_id = _run(
+            _claim_and_enqueue(
+                coordinator=coord,
+                job_queue_service=job_queue_service,
+                project_id=pid,
+                mode="rebuild",
+                trigger_type="rebuild",
+                job_id="job-fresh-kept",
+            )
+        )
+        _set_admission_state(engine, job_id, "active")
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.is_active(pid)) is True
+
+        assert _kept_lease_warnings(caplog) == [], (
+            "a lease INSIDE the TTL is not aged — it must not warn"
+        )
+
+    def test_a_terminal_job_releases_instead_of_warning(
+        self,
+        coordinator_with_queue,
+        job_queue_service,
+        project_repo,
+        pid,
+        engine,
+        monkeypatch,
+        caplog,
+    ):
+        """A gone/terminal job takes the RELEASE path — no keep-warning."""
+        monkeypatch.setenv("BLUEPRINT_LEASE_TTL_MINUTES", "180")
+        coord = coordinator_with_queue
+        _claim, job_id = _run(
+            _claim_and_enqueue(
+                coordinator=coord,
+                job_queue_service=job_queue_service,
+                project_id=pid,
+                mode="rebuild",
+                trigger_type="rebuild",
+                job_id="job-terminal-kept",
+            )
+        )
+        _set_admission_state(engine, job_id, "done")
+        _age_current_lease(project_repo, pid)
+
+        with caplog.at_level(logging.WARNING, logger=_COORDINATOR_LOGGER):
+            assert _run(coord.sweep_expired_leases()) == 1
+
+        assert _kept_lease_warnings(caplog) == [], (
+            "a terminal job RELEASES the lease — the keep-warning must "
+            "not fire"
+        )
+        assert _lease(project_repo, pid) is None
