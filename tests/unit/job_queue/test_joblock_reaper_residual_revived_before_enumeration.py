@@ -106,6 +106,7 @@ from daemon.repositories.task.models import Task, TaskStatus
 from daemon.services import job_lock_reclaim
 from daemon.services.job_lock_manager import JobLockManager
 from daemon.services.job_lock_reclaim import (
+    HOLDER_ROW_FRESHNESS_GUARD_SECONDS,
     LEG_DEAD_HOLDER,
     MODE_REPORT_ONLY,
     REFUSAL_HOLDER_ROW_FRESH,
@@ -846,6 +847,92 @@ async def test_freshness_guard_is_default_on_and_has_no_disable_surface(
     )
     assert report.reclaimed == 0
     assert lock_id in _lock_ids(engine)
+
+    # ── (d) the None (default) constructor path keeps the floor ──
+    default_evaluator = JobLockReclaimEvaluator(
+        engine,
+        reclaim_enabled=True,
+        instance_repository=SQLModelInstanceRepository(engine),
+        sweep_interval_seconds=None,
+    )
+    assert (
+        default_evaluator.freshness_bound_seconds
+        >= HOLDER_ROW_FRESHNESS_GUARD_SECONDS
+    ), (
+        "§10: a default-constructed (None interval) evaluator's bound must "
+        "be >= the floor; got "
+        f"{default_evaluator.freshness_bound_seconds}"
+    )
+
+    # ── (a)+(b) interval sweep: bound >= floor for EVERY constructible
+    # interval; the min over the sweep == the floor (no narrowing) ──
+    _INTERVALS = (1, 30, 90, 119, 120, 121, 300, 3600)
+    _bounds = []
+    for _i in _INTERVALS:
+        _ev = JobLockReclaimEvaluator(
+            engine,
+            reclaim_enabled=True,
+            instance_repository=SQLModelInstanceRepository(engine),
+            sweep_interval_seconds=_i,
+        )
+        _bounds.append((_i, _ev.freshness_bound_seconds))
+        assert _ev.freshness_bound_seconds >= HOLDER_ROW_FRESHNESS_GUARD_SECONDS, (
+            f"§10: interval={_i} produced bound "
+            f"{_ev.freshness_bound_seconds} < floor "
+            f"{HOLDER_ROW_FRESHNESS_GUARD_SECONDS}"
+        )
+    assert min(b for _, b in _bounds) == HOLDER_ROW_FRESHNESS_GUARD_SECONDS, (
+        "§10: no constructible interval may produce a bound below the floor; "
+        f"min={min(b for _, b in _bounds)} intervals={_bounds}"
+    )
+    assert JobLockReclaimEvaluator(
+        engine,
+        reclaim_enabled=True,
+        instance_repository=SQLModelInstanceRepository(engine),
+        sweep_interval_seconds=1,
+    ).freshness_bound_seconds == max(
+        HOLDER_ROW_FRESHNESS_GUARD_SECONDS, 1
+    ), "§10: bound must be max(floor, interval), floor arm intact"
+
+    # ── (c) behavioural bite: a fast interval (30) with a holder row
+    # aged ~60s (between 30 and the 120 floor) is REFUSED — a narrowed
+    # guard would have RECLAIMED it ──
+    _stamp60 = (
+        datetime.now(timezone.utc) - timedelta(seconds=60)
+    ).isoformat()
+    _holder60 = _seed_instance(
+        engine,
+        status=InstanceStatus.COMPLETED.value,
+        updated_at=_stamp60,
+    )
+    _job60 = _seed_job(
+        engine,
+        admission_state=AdmissionState.ACTIVE.value,
+        instance_id=_holder60,
+    )
+    _seed_task(
+        engine,
+        job_id=_job60,
+        instance_id=_holder60,
+        status=TaskStatus.COMPLETED.value,
+    )
+    _lock60 = _seed_lock(
+        engine, job_id=_job60, instance_id=_holder60, lock_slot=1
+    )
+    _ev30 = JobLockReclaimEvaluator(
+        engine,
+        reclaim_enabled=True,
+        instance_repository=SQLModelInstanceRepository(engine),
+        sweep_interval_seconds=30,
+    )
+    _report60 = await _ev30.run_once()
+    _tokens60 = [r.token for r in _report60.refusals]
+    assert REFUSAL_HOLDER_ROW_FRESH in _tokens60, (
+        f"§10: a 60s-old holder under a 30s interval must be REFUSED by "
+        f"the 120s floor; got tokens={_tokens60}"
+    )
+    assert _report60.reclaimed == 0
+    assert _lock60 in _lock_ids(engine)
 
     # ── half 2: the NO-DISABLE-SURFACE pins ──
     ctor_params = inspect.signature(
