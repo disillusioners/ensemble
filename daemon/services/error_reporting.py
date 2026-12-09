@@ -64,6 +64,54 @@ Recovery options:
 Do not wait for the failed instance to recover by itself."""
 
 
+# Type-specific guidance for the graph recursion-ceiling terminal
+# (``turn_budget_exhausted`` — minted by ``_classify_error_type`` in
+# ``daemon/services/message_processing_errors.py`` when the agent's per-turn
+# step budget is exhausted).
+#
+# WHY a separate block: the generic hint above tells the parent to "revive
+# AT MOST ONCE" and, on a second failure, to spawn a replacement. For a budget
+# cut BOTH are wrong — the turn was cut by the step ceiling, not by a fault,
+# and a replacement with the same budget hits the SAME wall. The work done up
+# to the cut is preserved in the checkpoint, so the recovery is to continue
+# with a NARROWER scope or a larger budget.
+#
+# This is a DELIBERATE terminus, NOT a fault: it stays OUT of
+# ``CRITICAL_ERROR_TYPES`` (severity ``warning``).
+#
+# THE TERMINAL FACT IS IN-BAND: the type-specific block REPLACES the generic
+# hint, and the generic hint was the only place that told the parent the
+# instance is terminal. Without that fact a parent can read "continue with a
+# NARROWER scope" as *wait for the cut turn to continue* rather than
+# *re-dispatch*. On this path the instance IS made terminal —
+# ``handle_message_processing_error`` publishes ``status="error"`` — so the
+# sentence is TRUE. It deliberately avoids the word "revive" (a revive
+# re-enters the same wall).
+TURN_BUDGET_EXHAUSTED_GUIDANCE = """\
+[TURN BUDGET EXHAUSTED]
+This turn was cut by the step budget, not by a fault — the work done before the cut is preserved in the checkpoint.
+The instance's status is ERROR and it will not resume on its own — re-dispatch a narrower scope.
+Recovery: continue with a NARROWER scope, or with a larger step budget for that agent. Do not retry the same scope into the same wall."""
+
+
+# Per-error-type guidance overrides. ``RECOVERY_GUIDANCE_HINT`` stays the
+# fallback for every type that has no specific block — the generic hint is
+# appended to EVERY error report exactly as before, so no existing type's
+# report changes.
+#
+# The override EXISTS because the generic hint's recovery ladder ("revive it
+# AT MOST ONCE", then "spawn a replacement") is actively wrong for a budget
+# cut: a revived child with the SAME step budget hits the SAME wall. The
+# type-specific block says what actually recovers this terminal.
+#
+# Keys are the error_type strings minted by ``_classify_error_type``
+# (``daemon/services/message_processing_errors.py``) — same
+# cross-module-string convention as ``CRITICAL_ERROR_TYPES`` above.
+TYPE_SPECIFIC_GUIDANCE: dict[str, str] = {
+    "turn_budget_exhausted": TURN_BUDGET_EXHAUSTED_GUIDANCE,
+}
+
+
 class _ErrorReportDbResult(NamedTuple):
     """Result of the sync DB half of :meth:`ErrorReportingService._send_error_report`.
 
@@ -963,12 +1011,22 @@ class ErrorReportingService:
             # user-message path in ``instance_messaging.enqueue_message``.
             # Matches the system-message convention used by the
             # completion-report path.
+            # Guidance block: the generic RECOVERY_GUIDANCE_HINT for every
+            # type that has no type-specific override (i.e. every existing
+            # type — their reports are byte-identical to before), and the
+            # type-specific block for the types that DO have one. The
+            # override REPLACES the generic ladder for that type on purpose:
+            # the generic "revive AT MOST ONCE, then spawn a replacement"
+            # advice is wrong for a step-budget cut (a revive re-enters the
+            # same wall), so shipping both would contradict itself.
+            guidance = TYPE_SPECIFIC_GUIDANCE.get(error_type, RECOVERY_GUIDANCE_HINT)
+
             error_report = (
                 f"⚠️ {agent_name} encountered an error:\n\n"
                 f"**Error Type:** {error_type}\n"
                 f"**Severity:** {severity}\n"
                 f"**Details:** {truncated_error}"
-                f"\n\n{RECOVERY_GUIDANCE_HINT}"
+                f"\n\n{guidance}"
             )
 
             result = await self._manager.enqueue_message(
