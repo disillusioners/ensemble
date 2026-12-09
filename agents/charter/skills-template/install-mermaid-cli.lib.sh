@@ -59,7 +59,11 @@ charter_readiness_probe() {
     # Signal 2 — mmdcPath absolute + executable
     local mmdc_path
     mmdc_path=$(jq -r '.mmdcPath // ""' "$CHARTER_PUPPETEER_CONFIG" 2>/dev/null)
-    if [ -z "$mmdc_path" ] || [ "${mmdc_path:0:1}" != "/" ] || [ ! -x "$mmdc_path" ]; then
+    case "$mmdc_path" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    if [ -z "$mmdc_path" ] || [ ! -x "$mmdc_path" ]; then
         return 1
     fi
 
@@ -69,7 +73,11 @@ charter_readiness_probe() {
     # upgrade). Probing on every render survives moves.
     local puppeteer_path
     puppeteer_path=$(jq -r '.puppeteerConfig.executablePath // ""' "$CHARTER_PUPPETEER_CONFIG" 2>/dev/null)
-    if [ -z "$puppeteer_path" ] || [ "${puppeteer_path:0:1}" != "/" ] || [ ! -x "$puppeteer_path" ]; then
+    case "$puppeteer_path" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    if [ -z "$puppeteer_path" ] || [ ! -x "$puppeteer_path" ]; then
         return 1
     fi
 

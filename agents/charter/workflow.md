@@ -151,6 +151,8 @@ the render path:
 - `2` install-in-progress-other — another charter holds the lock; log it, write the async queue marker, degrade this turn (text-only Mermaid, no marker)
 - any OTHER probe failure (jq missing, config unreadable, lib error) — the wired skip path: `⚠️ Validation skipped`, text-only, no marker. NEVER render with an unresolved toolchain.
 
+Shell contract (POSIX): the daemon's Bash tool runs `/bin/sh` (= dash on this host). Every code block in Steps 5.0/5.4/5.5 must stay POSIX — no bash-only parameter expansion (`${var:N:M}`), no `[[ ]]`, no arrays. `SECONDS` is empty under dash.
+
 ```bash
 # 0. READINESS_PROBE — single source of truth lives in
 #    skills-template/install-mermaid-cli.lib.sh (extracted pure
