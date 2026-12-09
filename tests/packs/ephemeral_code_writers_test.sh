@@ -48,7 +48,7 @@ export PYTHONDONTWRITEBYTECODE=1
 echo "[pack-fence] tree=$TREE"
 echo "[pack-fence] interpreter=$PY"
 
-GATES="tests/unit/services/test_ephemeral_code_writers.py"
+GATES="tests/unit/services/test_ephemeral_code_writers.py tests/unit/services/test_kms_lite.py"
 for g in $GATES; do
   if [ ! -f "$TREE/$g" ]; then
     echo "FAIL: gate target missing: $g (the gate module is NOT in this tree)"
