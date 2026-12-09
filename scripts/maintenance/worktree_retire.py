@@ -456,10 +456,12 @@ def build_census(repo: str):
 
 
 def census_summary(records: list[dict], raw: dict, canonical: str) -> dict:
+    canonical_count = sum(1 for record in records if record["real"] == canonical)
     return {
         "registrations_total": len(records),
         "linked": sum(1 for record in records if record["real"] != canonical),
-        "canonical": sum(1 for record in records if record["real"] == canonical),
+        "canonical": canonical,
+        "canonical_count": canonical_count,
         "tmp": sorted(
             record["real"]
             for record in records
@@ -1463,7 +1465,8 @@ def _evaluate_inner(record: dict, ctx: dict) -> dict | None:
         candidate["reasons"] = [f"newest-write-unknown({age_error})"]
         return candidate
     if age < REPORT_WINDOW_DAYS:
-        candidate["verdict"] = V_REPORT
+        # <5d is NOT abandoned and NOT report-only: it is a BLOCKED candidate.
+        candidate["verdict"] = V_BLOCK
         candidate["reasons"] = [f"active(<{REPORT_WINDOW_DAYS:g}d)"]
         return candidate
     if age < ABANDONED_DAYS:
@@ -1930,7 +1933,7 @@ def compute_interval(
         "df used counters are filesystem-wide bytes, sampled before/after; concurrent churn is possible",
         "du -s --block-size=1 is REAL allocated blocks; du -sb is APPARENT bytes",
         "per-tree real_bytes = single-invocation du on that path; hardlink-shared inodes may be counted in >1 tree",
-        "creations_per_day is a 7-day rolling worktree-DIRECTORY-mtime proxy, not an event log",
+        "creations_per_day is a 7-day rolling worktree dir-mtime proxy, not an event log",
         f"avg_tree_real_bytes source: {average_source}",
         "days assume linear growth at the mean rate; the band uses the 7-day min/max daily rates",
     ]
@@ -2520,6 +2523,12 @@ def run_main(args) -> int:
         f"linked: {sum(1 for record in ctx['census'] if record['real'] != repo)}",
         f"canonical: {repo}",
         f"raw_store_entries: {len(ctx['raw'])}",
+        f"fleet_real_bytes_deduped: {ctx['fleet']['fleet_real_bytes_deduped']} "
+        "(one du -sc --block-size=1 over all paths; hardlink-shared inodes counted once)",
+        f"per_tree_sum_real_bytes: {ctx['fleet']['per_tree_sum_real_bytes']} "
+        "(sum of per-tree du; hardlink-shared inodes may be counted in >1 tree)",
+        f"hardlink_residual_bytes: {ctx['fleet']['hardlink_residual_bytes']} "
+        "(per_tree_sum - fleet_deduped; hardlink sharing is expected, never forced to balance)",
     ]
     for record in ctx["census"]:
         census_body.append(
@@ -2544,9 +2553,9 @@ def run_main(args) -> int:
     if occupancy.get("error"):
         occupancy_body.append(f"occupancy_error: {occupancy['error']}")
     for component in occupancy["components"]:
-        occupancy_body.append(
-            f"source: {component['source']} command: {component.get('command')}"
-        )
+        # SPEC AMENDMENT 2: the leg carries the exact scan command line.
+        occupancy_body.append(f"command: {component.get('command')}")
+        occupancy_body.append(f"source: {component['source']}")
         occupancy_body.append(f"source_exit: {component.get('exit')}")
         if (component.get("stderr") or "").strip():
             occupancy_body.append(
@@ -2701,6 +2710,7 @@ def run_main(args) -> int:
         "manifest": {"path": manifest_path, "entries": manifest_entries},
         "positive_control": {
             "classifier": control["classifier"],
+            "known_size": control["known_size"],
             "measurement": control["measurement"],
             "detail": control["detail"],
         },
