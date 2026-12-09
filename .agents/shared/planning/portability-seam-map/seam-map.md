@@ -132,6 +132,9 @@ absence of `ss`/`lsof` — so "no non-`/proc` arm" is a *design* choice, and the
 >
 > **⛔ The phrase "grep-verified closure" is BANNED in this document** — it names something that
 > does not exist.
+>
+> **D2 RE-STAMP:** the D2 proc-census helper **landed on `origin/latest` at `4235f2083`** after
+> this tree was gated — **`LANDED-UNREAD`; verify at sync**.
 
 **THE TWO CONTENT AXES — `single-author-unverified` (O-2).** *"Not found by grep"* and
 *"proven absent"* are **SEPARATE COLUMNS** and are never merged:
@@ -792,6 +795,17 @@ class CensusSource(Protocol):
 > **per-pid-member**, **per-source** and **per-run** levels (`member_state`,
 > `source_fidelity`, `visibility`).
 
+> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
+> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
+> ref), so this passage's ***"PROPOSED, NOT PRESENT"* (the COMPLETENESS STAMP)** statement about the Linux helper is
+> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
+> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
+> `source_fidelity` emission have NOT been read here** — they must be verified against the
+> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
+> step. The map's design statements that do **not** depend on the helper's internals are
+> **UNCHANGED** — they are the contract the landed helper must be checked against. The
+> original text is preserved below for provenance.
+
 **The transport is a PROC-SHAPED SNAPSHOT** consumed via `PROC_ROOT` / `--proc-root`
 (`scripts/maintenance/retire_stage_trees.sh:97` and `:110` — ⚠️ **`:110` is a TEST SEAM
 ONLY today**; `scripts/upgrade/lib.sh:12090 ENSEMBLE_RETENTION_PROC_ROOT`).
@@ -811,6 +825,17 @@ else ⇒ **REFUSE, never clear** (`scripts/maintenance/retire_stage_trees.sh:326
 | **OWNERSHIP** (KV) | `ENSEMBLE_WT_CENSUS` / `--census FILE` (`scripts/maintenance/retire_stage_trees.sh:96,109,282-293`); consumed at `scripts/maintenance/disk_reclaim_eligibility.py:1395,1383,1244-1258` | 🟢 **YES** — DB + JSON, no OS dependency | missing/empty ⇒ `OWNERSHIP_UNKNOWN` ⇒ **REFUSE** |
 | **LIVENESS** (proc-shaped) | `CensusSource` → `ProcCensusSnapshot` via `PROC_ROOT` / `--proc-root` | 🔴 **NO** — the producer is platform-bound; the **interface** is portable | `visibility != "full"` ⇒ `held=unknown(...)` ⇒ **REFUSE** — and, per A7, the macOS `[PLATFORM]` oracle is `advisory`-only: it can never clear, it can only escalate |
 | **LIVENESS on WINDOWS** | 🔴 **No `/proc`, no unprivileged equivalent.** `psutil` over `NtQuerySystemInformation` gives pid/cmdline; **another user's** processes need **elevation** (`OpenProcess` → `SeDebugPrivilege`) `[PLATFORM]`; **cwd/exe of arbitrary pids has NO unprivileged Windows equivalent** `[PLATFORM]`. ⇒ the Windows leg of B4 is a **REDESIGN**, not a port | 🔴 **NO** | as above |
+
+> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
+> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
+> ref), so this passage's ***"PROPOSED, NOT BUILT"* / *"No such unit exists today"*** statement about the Linux helper is
+> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
+> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
+> `source_fidelity` emission have NOT been read here** — they must be verified against the
+> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
+> step. The map's design statements that do **not** depend on the helper's internals are
+> **UNCHANGED** — they are the contract the landed helper must be checked against. The
+> original text is preserved below for provenance.
 
 **Linux implementation — ⚠️ PROPOSED, NOT BUILT.** The helper is an **IMPLEMENTATION of
 the interface, never the interface**. The named unit `ensemble-proc-census.service` —
@@ -1128,6 +1153,17 @@ the flag table may contain**.
    digest helpers (`scan-offline.sh:92`, `provision.sh:45`, `mirror-refresh.sh:63`) and the
    remaining sites enumerated in the B8.5 table above.
 
+> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
+> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
+> ref), so this passage's ***"OUT OF THIS TREE"* (conversion-order item 2)** statement about the Linux helper is
+> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
+> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
+> `source_fidelity` emission have NOT been read here** — they must be verified against the
+> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
+> step. The map's design statements that do **not** depend on the helper's internals are
+> **UNCHANGED** — they are the contract the landed helper must be checked against. The
+> original text is preserved above for provenance.
+
 **⚠️ THE TENSION, stated honestly — D4 is NOT free.** The ceremony's `shasum` is **NOT already
 portable via `hashlib`**: it **shells out** (`lib.sh:978`), so "just use hashlib" is a *change*,
 not a *port*. And `launcher.sh` is **python3-free BY DESIGN** — the file says so itself:
@@ -1412,6 +1448,17 @@ Windows column is entirely greenfield.
 | **D-3** | **The RAM-guard transient-unit authority** | A **polkit rule** granting `org.freedesktop.systemd1.manage-units` scoped to a **named unit family regex** (e.g. `^ens-ramguard-[0-9A-Za-z@._-]+\.service$`) to the **local group `ensemble-admins`**, `subject.local`, on the **system bus** (the user bus is unavailable). The **payload is pinned to the daemon's uid/gid** (the default is **root**). | 🟢 **YES in principle** — "the parent enforces the limit" maps to `RLIMIT_AS` on macOS and to "the creating process owns the Job Object" on Windows. **Neither needs root.** | 🟡 **YES**: `MemoryEnforcer` (the branch's `platform/linux_cgroup.py`) — cost **HIGH** (the wrapper must live **inside** the handle, never outside it; the kill becomes a `force` **boolean**, not a signal; the reason vocabulary and envelope are pinned by exact-set tests). Mostly **policy**, not code — reuse `build_service_argv` (`daemon/tools/upgrade_journal.py:6017-6092`) rather than re-implement. | `systemd-run` | **Transient-unit authority on the system bus, granted to the daemon's service account (never root); the payload pinned to the daemon's uid/gid; a NEW named one-shot unit — NOT the daemon unit.** The daemon unit needs **no `Delegate=`, no `MemoryMax=`, no edit** (it is a generated artifact). |
 | **D-4** | **Log retention** | **`/etc/systemd/journald.conf`** → `SystemMaxUse=1G` (plus a `systemd-journald` restart). ⚠️ **This was applied on 2026-12-08 as a HOST MUTATION by the maintenancer, not a repo mechanism** — recorded at `.agents/maintenancer/RESULTS/evidence/journald-cap-20261208T035155Z/` ⚠️ **OUT-OF-TREE** — that path is **not in this worktree** (ENOENT); it is a live-host artefact, unreadable from this tree (journald 3.8 G → 997 M, volume 98 % → 97 %); **there is no repo artifact that applies it**. | 🟢 **YES** — every OS has a log-retention knob (macOS: `newsyslog`; Windows: Event Log size/retention). | 🟡 **YES**: a `LogRetention` adapter reading platform-native usage + a reclaim action — cost **LOW** (advisory-only today; no mutation path to port). | `journalctl --disk-usage`, `journald.conf` | **journald config only — root on the host, no daemon unit, no daemon privilege.** ⚠️ *Live-host context (2026-12-08): journald was at 3.8 G with the volume at 98 %; `SystemMaxUse` was commented out; it was set to 1G by the maintenancer → 997 M. That was a **host mutation, not a repo mechanism** — the `LogRetention` adapter has **no in-repo home**.* |
 
+> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
+> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
+> ref), so this passage's ***"A **new named one-shot unit** — `ensemble-proc-census.service`"* (the **D-2** row)** statement about the Linux helper is
+> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
+> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
+> `source_fidelity` emission have NOT been read here** — they must be verified against the
+> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
+> step. The map's design statements that do **not** depend on the helper's internals are
+> **UNCHANGED** — they are the contract the landed helper must be checked against. The
+> original text is preserved above for provenance.
+
 ### 6.2 The remaining seams — deployment vs code
 
 | Seam | Deployment closure (artifact) | Portable in principle? | Code closure (adapter + cost) | Platform-only? | Blast radius |
@@ -1444,6 +1491,17 @@ deployment document (`docs/deployment.md`); there is no `docs/install*.md`, no
 `install`, `uninstall`, `install-deps`, `stop`, `stop-by-port`, `plist-install`,
 `watchdog-install`, `deploy-demo`, `deploy-live`, `stage-demo`, `upgrade-stage`,
 `upgrade-promote`, `upgrade-rollback`, `upgrade-status` (`Makefile:257-552`).
+
+> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
+> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
+> ref), so this passage's ***"is being written into it by a separate lane"*** statement about the Linux helper is
+> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
+> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
+> `source_fidelity` emission have NOT been read here** — they must be verified against the
+> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
+> step. The map's design statements that do **not** depend on the helper's internals are
+> **UNCHANGED** — they are the contract the landed helper must be checked against. The
+> original text is preserved below for provenance.
 
 **⚠️ THE DOCUMENT IS UNDER ACTIVE CHANGE** — the D2 deployment (one named one-shot helper
 unit with ONE capability for the stage-tree census + a pinned script + a devops handover +
@@ -1537,6 +1595,11 @@ adapter columns; a new subsection beside the existing `ensemble-treecheck.servic
 > 2. **The staged v0.32.40's `source_commit` is exactly `310ec5ec6` while `origin/latest` has
 >    moved to `1de7076f5`** ⇒ **the staged release's integrity preflight MUST BE RE-RUN against the
 >    moved base.** The **owner's ceremony to order.**
+> 3. **THE D2 PROC-CENSUS HELPER HAS LANDED on `origin/latest` at `4235f2083`**
+>    (2026-12-08T22:23:32Z, per the remote ref) — **after this tree was gated**, so it is **NOT in
+>    our base `db0c61521`** and is **`LANDED-UNREAD`**: the sync will bring it in, and its shape
+>    must be **READ** at sync time (unit name, capability grant, census-file contract,
+>    `source_fidelity` emission) — not grepped.
 
 ---
 
