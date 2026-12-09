@@ -39,11 +39,12 @@ from typing import Any
 import pytest
 
 from daemon.repositories.event.models import EventKind
-from daemon.services.ram_guard import ladder as ladder_mod
+from daemon.services.ram_guard.platform import ladder as ladder_mod
 from daemon.services.ram_guard.events import RamBreachEmitter
 from daemon.services.ram_guard.verdict import (
     STATE_BREACHED,
     STATE_KILLED,
+    STATE_RELEASED,
 )
 from daemon.services.ram_guard_events import (
     _log_ram_event_future_exception,
@@ -94,21 +95,16 @@ def _wait_until(predicate, timeout: float = 2.0, interval: float = 0.01) -> bool
 
 
 @pytest.fixture
-def kill_census(monkeypatch):
-    """Record ``(pgid, sig)`` without delivering — nothing is signalled."""
-    calls: list[tuple[int, int]] = []
+def kill_census(monkeypatch, tmp_path):
+    """The house census — records AND DELIVERS (the 2026-12-08 re-cut).
 
-    def _spy_kill(pid, sig):  # noqa: ANN001
-        if sig != 0:
-            raise AssertionError(f"NON-PROBE os.kill: ({pid}, {sig})")
+    The HARDENED kill signals the accounted UNION PER PID; the double
+    delivers it to the fake tree so the post-kill union is PROVABLY
+    empty and the verdict is ``KILLED`` (never ``KILL_FAILED``).
+    """
+    from tests.unit.services.ram_guard_fixtures import install_kill_census
 
-    def _rec_killpg(pgid, sig):  # noqa: ANN001
-        calls.append((pgid, sig))
-
-    monkeypatch.setattr(ladder_mod.os, "kill", _spy_kill)
-    monkeypatch.setattr(ladder_mod.os, "killpg", _rec_killpg)
-    monkeypatch.setattr(ladder_mod.time, "sleep", lambda s: None)
-    return calls
+    return install_kill_census(monkeypatch, tmp_path)
 
 
 # ── Loop-thread helper (a REAL live loop for the scheduling legs) ──────────
@@ -402,6 +398,18 @@ class TestLifespanWiring:
         assert "make_ram_breach_emitter(" in api_source
         assert "manager._event_bus" in api_source  # the bus source
 
+    def test_the_durable_appender_is_wired_at_the_composition_root(self, api_source):
+        """Item 4d — the durable append is INJECTED, never imported by the package.
+
+        The import freeze (arch §7) forbids ``ram_guard`` from importing any
+        channel module, so the append surface is built HERE and handed to the
+        guard as a callable — the same shape as the breach emitter.
+        """
+        assert "make_durable_appender(" in api_source
+        assert "durable_append=_durable_append" in api_source
+        # The file sits BESIDE the budget snapshot — ONE durable directory.
+        assert '"events.jsonl"' in api_source
+
     def test_both_app_state_postures_exist(self, api_source):
         assert api_source.count("app.state.ram_guard = None") >= 2  # OFF + shutdown
         assert "app.state.ram_guard = _ram_guard" in api_source  # ON
@@ -485,12 +493,21 @@ class TestLifespanWiring:
 
 
 def _drive_kill(guard, register_record=True):
-    """One tick (detect) + one lane pass (kill) — the deterministic drive."""
+    """One tick (detect) + one lane pass (kill) — the deterministic drive.
+
+    THE RE-CUT (2026-12-08): the census DELIVERS the kill to the fake
+    tree, so the post-kill union is PROVABLY empty and the hardened
+    verdict is ``KILLED`` (never ``KILL_FAILED``).  The record is then
+    RELEASED (the watch is over) — the KILLED verdict is carried by the
+    REASON and by the PUBLISHED payload (the emit happens BEFORE the
+    release), which is what these pins assert.
+    """
     record = register(guard) if register_record else None
     guard._tick_once()
     assert record.state == STATE_BREACHED
     guard._lane_once()
-    assert record.state == STATE_KILLED
+    assert record.reason.startswith("killed:"), record.reason
+    assert record.state in (STATE_KILLED, STATE_RELEASED)
     return record
 
 
@@ -512,13 +529,27 @@ class TestGuardIntegration:
         assert counters["ram_events_emitted"] == 0
         assert counters["ram_kills"] == 1
         # The transition log line — the journal fallback for the drop.
-        transition_lines = [
-            rec for rec in caplog.records
-            if rec.levelno == logging.INFO and "ram-guard:" in rec.getMessage()
-        ]
+        #
+        # THE RE-CUT (2026-12-08): the guard now publishes ONE structured
+        # SPAWN line per guarded execution (D4), so "the first ram-guard:
+        # line" is no longer the TRANSITION line.  The pin selects the
+        # transition line by its PUBLISHED PAYLOAD (the envelope's code)
+        # — the spawn line carries no envelope and is skipped.
+        transition_lines = []
+        for rec in caplog.records:
+            if rec.levelno != logging.INFO:
+                continue
+            message = rec.getMessage()
+            if "ram-guard:" not in message:
+                continue
+            try:
+                parsed = json.loads(message.split("ram-guard:", 1)[1].strip())
+            except (TypeError, ValueError):
+                continue
+            if parsed.get("code") == "ram_limit_exceeded":
+                transition_lines.append(parsed)
         assert transition_lines, "the WATCHING→KILLED transition line is missing"
-        body = transition_lines[0].getMessage()
-        payload = json.loads(body.split("ram-guard:", 1)[1].strip())
+        payload = transition_lines[0]
         assert payload["code"] == "ram_limit_exceeded"
         assert payload["state"] == "KILLED"
         assert payload["tracking_id"] == TRACKING_ID

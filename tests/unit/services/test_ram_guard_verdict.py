@@ -77,7 +77,7 @@ def test_rearm_constants_are_absent_from_the_config_field_set():
     §4.6: "Module constants (not knobs): the §4.1a pair, …").
     """
     from daemon.services.ram_guard import ceiling as ceiling_mod
-    from daemon.services.ram_guard import ladder as ladder_mod
+    from daemon.services.ram_guard.platform import ladder as ladder_mod
     from daemon.services.ram_guard import verdict as verdict_mod
 
     # The constants are MODULE attributes — they are not fields of the

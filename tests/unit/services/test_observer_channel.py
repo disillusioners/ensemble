@@ -50,6 +50,8 @@ from daemon.services.observer_channel import (
     DEFAULT_MAX_EVENT_LINES,
     KIND_LOOP_TERMINATION,
     KIND_TURN_BUDGET_TRIP,
+    KIND_CONTAINMENT_KILL,
+    KIND_CONTAINMENT_KILL_UNSUCCEEDED,
     KNOWN_KINDS,
     REASON_CONFLICTING_PATH_ARGUMENTS,
     REASON_CREDENTIAL_SHAPE,
@@ -1035,7 +1037,15 @@ class TestVocabularyAndBoundary:
     def test_the_kind_constants_are_the_documented_vocabulary(self):
         assert KIND_TURN_BUDGET_TRIP == "turn_budget_trip"
         assert KIND_LOOP_TERMINATION == "loop_termination"
-        assert set(KNOWN_KINDS) == {KIND_TURN_BUDGET_TRIP, KIND_LOOP_TERMINATION}
+        # The vocabulary GREW: the RAM-guard lane writes two kinds into the
+        # shared channel (`containment_kill` and its CORRECTION kind), so
+        # an operator enumerating the kinds must see them (fix cluster G).
+        assert set(KNOWN_KINDS) == {
+            KIND_TURN_BUDGET_TRIP,
+            KIND_LOOP_TERMINATION,
+            KIND_CONTAINMENT_KILL,
+            KIND_CONTAINMENT_KILL_UNSUCCEEDED,
+        }
 
     def test_the_two_terminators_are_distinguishable_without_the_logs(
         self, channel: ObserverChannel

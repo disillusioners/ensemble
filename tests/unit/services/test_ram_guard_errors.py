@@ -88,6 +88,13 @@ def test_envelope_key_set_is_the_exact_ordered_list():
         "ram_breach_observed",
         "coincident_timeout",
         "timeout_seconds",
+        # ── The 2026-12-08 tool-level keys (the 25 above keep their
+        # relative order; the MESSAGE stays last — the house shape) ──
+        "containment",
+        "unit",
+        "ceiling_source",
+        "budget",
+        "capability",
         "message",
     )
 
@@ -161,10 +168,21 @@ def test_envelope_numerics_precede_message():
 
 
 def test_event_payload_key_set_is_the_envelope_plus_exactly_four():
-    """§15 B3 — the envelope key set + exactly four event-only keys."""
-    assert EVENT_ONLY_KEYS == ("trigger", "state", "tracking_id", "breach_at")
+    """§15 B3 — the envelope key set + exactly four event-only keys.
+
+    The 2026-12-08 tool-level fix appended a FIFTH event-only key (the
+    work/job reference) so a kill can be attributed to the work that
+    caused it; the four original keys and their order are unchanged.
+    """
+    assert EVENT_ONLY_KEYS == (
+        "trigger",
+        "state",
+        "tracking_id",
+        "breach_at",
+        "job_ref",
+    )
     assert EVENT_PAYLOAD_KEYS == ENVELOPE_KEYS + EVENT_ONLY_KEYS
-    assert len(EVENT_PAYLOAD_KEYS) == len(ENVELOPE_KEYS) + 4
+    assert len(EVENT_PAYLOAD_KEYS) == len(ENVELOPE_KEYS) + 5
 
 
 def test_event_payload_is_produced_in_the_pinned_order():
@@ -230,10 +248,28 @@ def test_negative_space_is_enforced_at_the_producer():
         if key == "message":
             assert isinstance(value, str)
             continue
+        if key == "budget":
+            # The budget BLOCK is numbers only (the fleet/lane limits,
+            # the reservations, the remaining bytes) — never a path, a
+            # command or an identifier.
+            assert isinstance(value, dict)
+            for budget_key, budget_value in value.items():
+                assert isinstance(budget_key, str)
+                assert budget_value is None or isinstance(
+                    budget_value, (int, float, bool)
+                ), (budget_key, budget_value)
+            continue
         assert value is None or isinstance(value, (int, float, bool, str)), (key, value)
     # The only strings are the fixed vocabulary — never a path, a
     # command or a repr.
     strings = {k: v for k, v in payload.items() if isinstance(v, str)}
+    #
+    # THE RE-CUT (2026-12-08): the tool-level envelope added three
+    # vocabulary strings (``containment`` / ``ceiling_source`` /
+    # ``capability``).  The allow-list is EXTENDED, and each new string
+    # is pinned to its OWN closed vocabulary below — so the negative
+    # space still holds (a path or a command can never appear in any of
+    # them).
     assert set(strings) <= {
         "code",
         "surface",
@@ -244,7 +280,27 @@ def test_negative_space_is_enforced_at_the_producer():
         "tracking_id",
         "trigger",
         "message",
+        "containment",
+        "ceiling_source",
+        "capability",
     }
+    assert payload["containment"] in (
+        "",
+        "service",
+        "tracked",
+        "unavailable",
+        "none",
+    ), payload["containment"]
+    assert payload["ceiling_source"] in (
+        "",
+        "mem-available",
+        "floor-fallback",
+        "explicit",
+    ), payload["ceiling_source"]
+    assert payload["capability"] == "" or (
+        "platform=" in payload["capability"]
+        and "unavailable" in payload["capability"]
+    ), payload["capability"]
     for key, value in strings.items():
         if key == "message":
             continue

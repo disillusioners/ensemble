@@ -1,0 +1,1122 @@
+"""``platform.linux_cgroup`` — the LINUX-CGROUP enforcer (D1).
+
+One of the TWO Linux implementations of the ONE seam
+(:class:`~daemon.services.ram_guard.platform.base.MemoryEnforcer`).
+The other is ``linux-tracked`` (Option B).  The tool lanes never know
+which one they are talking to.
+
+
+Contract: the 2026-12-08 tool-level fix, decision D1 (leader-ratified
+from the investigation + the Maintenancer's Dec-7 forensics + the
+front door's kernel-journal cross-check).
+
+**What this layer buys.**  The pre-fix guard was a SAMPLING guard: it
+polled ``/proc`` once a second and killed a process group when the
+summed RSS of the tracked tree crossed a ceiling.  On the Dec-7 host the
+ceiling was 8.171 GiB of an 11.67 GiB machine, so the guard's own
+detection lag (worst case ~1.51 s ⇒ 0.52–1.40 GiB of overshoot at the
+measured 1,187.7 MiB/s allocation rate) put the host into the kernel's
+death window BEFORE the kill landed.  This layer moves the enforcement
+into the **kernel**: every guarded execution runs inside a transient
+systemd SERVICE with ``MemoryMax`` set to its reservation, so the
+overrun is stopped by the cgroup OOM killer, at the cap, with zero
+sampling lag, and the kill is confined to that unit's cgroup.
+
+**Why a SERVICE and not a SCOPE.**  A ``--scope`` unit inherits the
+caller's session and process group — the daemon's own upgrade lane
+learned this the hard way (the 2026-10-07 v0.18.0 chain killed a
+promote ceremony because the scope stayed registrable in the daemon's
+``BashProcessRegistry`` killpg sweep; see
+``daemon/tools/upgrade_journal.py``'s Option-D note).  A transient
+SERVICE has NEITHER the daemon's pgid lineage NOR its cgroup: the
+payload is a child of systemd, in its own cgroup, a **sibling** of the
+daemon unit's cgroup — so an OOM kill inside it cannot set the daemon
+unit's ``OOMPolicy``, and the daemon unit's own ``MemoryMax`` is not
+touched (it stays OUT OF SCOPE by the Emperor's fence).
+
+**PROVEN on this host (2026-12-08, kernel journal):** a transient
+service with ``MemoryMax=64M`` running a 400 MiB allocation produced
+``oom-kill:constraint=CONSTRAINT_MEMCG oom_memcg=/system.slice/<unit>``,
+``Killed process … anon-rss:65280kB UID:1000``, ``Memory peak: 64.0M``
+— and the host was NOT OOM-killed.
+
+**Mandatories (D1).**
+
+* ``--uid`` / ``--gid`` are pinned to the daemon's own uid/gid.  The
+  system bus runs a transient service's payload as **root** otherwise
+  (measured) — an agent-facing path must never do that.
+* The execution environment is forwarded EXPLICITLY (a transient
+  service inherits the *manager's* environment, not the caller's) —
+  including ``PATH``, the working directory and the
+  ``ENSEMBLE_BASH_TRACKING_ID`` ownership stamp.
+* Stdio rides ``--pipe`` so the tool's own capture files receive the
+  payload's output.
+* The tool's timeout/kill paths target the **UNIT**
+  (``systemctl kill`` / ``systemctl stop``), never only the ``--wait``
+  client: killing the client leaves the payload running.
+* The unit's outcome is read BEFORE it is garbage-collected (hence no
+  ``--collect`` on the spawn path) so ``Result=oom-kill`` and the
+  cgroup's ``memory.events`` are observable; the unit is then cleaned up
+  (``reset-failed`` + stop) so no unit rows leak.
+* A boot sweep stops and cleans any ``ensemble-exec-*.service`` left by
+  a previous daemon life (their consumer is gone) and logs the count; a
+  failed sweep is an ERROR, never silent.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import platform
+import shutil
+import subprocess
+import sys
+import time
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from .base import (
+    EXIT_ENFORCER_OOM,
+    EXIT_OK,
+    EXIT_TIMEOUT,
+    EXIT_UNATTRIBUTED,
+    ArmedExecution,
+    Capability,
+    ExitClass,
+    MemoryEnforcer,
+    MemoryRequest,
+    UsageBytes,
+)
+from .ladder import OWNERSHIP_ENV_VAR_BY_LANE
+
+logger = logging.getLogger(__name__)
+
+# ── Modes and constants ─────────────────────────────────────────────────────
+#
+# The CONTAINMENT MODES live ONCE, in ``platform/__init__.py``
+# (``MODE_REQUIRE`` / ``MODE_AUTO`` / ``MODE_TRACKED`` /
+# ``CONTAINMENT_MODES``).  This module carried a SECOND, duplicate set of
+# constants (``CONTAINMENT_MODE_*``) with NO caller — two sources of
+# truth for the same three strings, free to drift.  DELETED (fix
+# cluster D); ``git grep`` proved zero callers before the removal.
+
+#: The containment ACTUALLY in force for one execution.
+CONTAINMENT_KIND_SERVICE = "service"
+CONTAINMENT_KIND_TRACKED = "tracked"
+
+#: The transient unit's name prefix — the boot sweep's selector.
+UNIT_PREFIX = "ensemble-exec-"
+
+#: The unit name is what the boot sweep selects on.
+UNIT_SUFFIX = ".service"
+
+#: The capability-failure classifications (addendum 3 item 1: the refusal
+#: must NAME the failure mode).  Each one names WHAT is missing, never a
+#: repr.
+CAPABILITY_OK = ""
+#: (a) the ``systemd-run`` client is not on PATH.
+CAPABILITY_SYSTEMD_RUN_ABSENT = "systemd-run-absent"
+#: (a) the ``systemd-run`` client is on PATH but not executable.
+CAPABILITY_SYSTEMD_RUN_NOT_EXECUTABLE = "systemd-run-not-executable"
+#: (b) the system bus is unreachable (a D-Bus failure).
+CAPABILITY_DBUS_UNAVAILABLE = "dbus-unavailable"
+#: (c) the account/group is not authorized to mint a transient unit.
+CAPABILITY_AUTHORIZATION_DENIED = "authorization-denied"
+#: (d) the unit creation was refused for another reason — the manager's
+#: own message is propagated.
+CAPABILITY_SPAWN_FAILED = "unit-creation-refused"
+
+#: The environment names forwarded into the transient unit — an
+#: **ALLOW-LIST**, never a deny-list and never parity.
+#:
+#: **WHY AN ALLOW-LIST.**  The transient unit's ``Environment=``
+#: property is readable by ANY local user: a property read needs no
+#: polkit action, so whatever lands there is PUBLIC to the machine.
+#: Forwarding the daemon's environment (parity) therefore publishes the
+#: daemon's LIVE CREDENTIALS — the LLM provider key, the system
+#: encryption key, the MCP/tool secrets.  A deny-list cannot fix that:
+#: it fails the first time a NEW secret appears, and the daemon's
+#: environment is exactly where secrets accumulate.  An allow-list is
+#: also LEGIBLE: one tuple, read at a glance, says exactly what leaves
+#: the daemon.
+#:
+#: Each entry is justified:
+#:
+#: * ``PATH``    — the command must find its binaries;
+#: * ``HOME``    — the tool resolves paths against it (``~`` expansion);
+#: * ``LANG``    — the child's output encoding (a C locale breaks UTF-8);
+#: * ``TMPDIR``  — the child's scratch space;
+#: * the two tracking stamps — the guard's OWN ownership stamps: the
+#:   lane-aware P6 ownership check and the hardened tracking union both
+#:   read them out of the child's ``/proc/<pid>/environ``.
+#:
+#: NOTHING ELSE LEAVES THE DAEMON.  A variable that is not on this list
+#: is not forwarded — not even when the tool's own child would have
+#: received it (the contained execution is deliberately the narrower
+#: environment).
+FORWARDED_ENV_NAMES: Tuple[str, ...] = (
+    "PATH",
+    "HOME",
+    "LANG",
+    "TMPDIR",
+)
+
+#: The ownership stamp (the guard's P6 authorisation and the hardened
+#: tracking union both read it).
+TRACKING_ENV_BASH = "ENSEMBLE_BASH_TRACKING_ID"
+TRACKING_ENV_PROC = "ENSEMBLE_PROC_TRACKING_ID"
+
+#: The wrappers that may precede the real command token.  The tripwire
+#: looks past them.
+TRIPWIRE_TRANSPARENT_TOKENS = frozenset(
+    {"sudo", "nohup", "time", "nice", "exec", "env", "command", "stdbuf"}
+)
+
+#: The tripwire's target — a command that mints its OWN scope would
+#: leave the capped cgroup.
+TRIPWIRE_TOKEN = "systemd-run"
+
+
+def forward_env(
+    env: Dict[str, str],
+    *,
+    extra: Optional[Dict[str, str]] = None,
+    tracking_env_var: Optional[str] = None,
+    tracking_id: Optional[str] = None,
+) -> Dict[str, str]:
+    """The environment forwarded into the transient unit.
+
+    **The ALLOW-LIST is the only filter** (see
+    :data:`FORWARDED_ENV_NAMES`): a name that is not on the list is not
+    forwarded, whatever the source env carries.  The daemon's LIVE
+    CREDENTIALS can therefore never reach the unit's ``Environment=``
+    property, which any local user can read.
+
+    The guard's OWN stamp is added on top (the lane's ownership stamp —
+    the P6 ownership check and the hardened union read it out of the
+    child's ``/proc/<pid>/environ``).
+    """
+    forwarded: Dict[str, str] = {}
+    for name in FORWARDED_ENV_NAMES:
+        value = (env or {}).get(name)
+        if value is not None:
+            forwarded[name] = str(value)
+    for name, value in (extra or {}).items():
+        if value is None:
+            continue
+        if name not in FORWARDED_ENV_NAMES:
+            continue
+        forwarded[str(name)] = str(value)
+    if tracking_env_var and tracking_id:
+        forwarded[tracking_env_var] = str(tracking_id)
+    return forwarded
+
+
+
+# ── The capability ──────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ContainmentCapability:
+    """The boot-time probe result — WHAT is missing, named."""
+
+    available: bool
+    reason: str = CAPABILITY_OK
+    systemd_run_path: Optional[str] = None
+    #: The payload's uid/gid.  ``-1`` ⇒ "resolve at use time"
+    #: (``os.geteuid()`` / ``os.getegid()``).  **Never 0** — 0 is ROOT and
+    #: the system bus runs a payload as ROOT unless the uid is pinned.
+    uid: int = -1
+    gid: int = -1
+
+    def as_dict(self) -> Dict[str, object]:
+        return {
+            "available": bool(self.available),
+            "reason": self.reason,
+            "systemd_run_path": self.systemd_run_path,
+            "uid": int(self.uid),
+            "gid": int(self.gid),
+        }
+
+    def describe(self, platform_name: str = "") -> str:
+        """The refusal's capability line — the classification + the platform.
+
+        The shape: ``<classification> (platform=<platform>)`` — e.g.
+        ``authorization-denied (platform=Linux)`` or
+        ``no memory enforcer for Darwin (macos-rlimit not implemented)``.
+
+        **This is the SINGLE renderer of that shape** (fix cluster C2): the
+        PLATFORM goes in the platform slot — never a host path (the old
+        shape rendered ``(platform=/usr/bin/systemd-run)``, which broke the
+        contract and leaked a filesystem detail into the envelope).
+        """
+        name = platform_name or platform.system()
+        return "%s (platform=%s)" % (self.reason or "unknown", name)
+
+
+def classify_spawn_failure(stderr_text: str, returncode: int) -> str:
+    """Classify a ``systemd-run`` failure into ONE capability reason.
+
+    The four classes (addendum 3 item 1):
+
+    (a) the client is absent / not executable;
+    (b) the system bus is unreachable;
+    (c) the account is not authorized (polkit);
+    (d) the unit creation was refused for another reason.
+    """
+    text = (stderr_text or "").lower()
+    if "failed to connect to bus" in text or "no medium found" in text:
+        return CAPABILITY_DBUS_UNAVAILABLE
+    if "failed to connect to" in text and "bus" in text:
+        return CAPABILITY_DBUS_UNAVAILABLE
+    if "not permitted" in text or "interactive authentication required" in text:
+        return CAPABILITY_AUTHORIZATION_DENIED
+    if "access denied" in text or "authorization" in text:
+        return CAPABILITY_AUTHORIZATION_DENIED
+    if "polkit" in text:
+        return CAPABILITY_AUTHORIZATION_DENIED
+    if "invalid unit name" in text:
+        return CAPABILITY_SPAWN_FAILED
+    if returncode == 127 or "no such file or directory" in text:
+        return CAPABILITY_SYSTEMD_RUN_ABSENT
+    if "permission denied" in text and "systemd-run" in text:
+        return CAPABILITY_SYSTEMD_RUN_NOT_EXECUTABLE
+    return CAPABILITY_SPAWN_FAILED
+
+
+def probe_capability(
+    *,
+    proc_root: Path = Path("/proc"),
+    runner=None,
+) -> ContainmentCapability:
+    """Probe the transient-service capability ONCE at boot.
+
+    The probe is a real transient unit with a trivial payload — the
+    daemon MUST know whether the primary containment is available before
+    it claims one.  A probe failure is a STATED capability reason, never
+    a silent downgrade.
+    """
+    uid = os.geteuid()
+    gid = os.getegid()
+    path = shutil.which("systemd-run")
+    if path is None:
+        return ContainmentCapability(
+            available=False,
+            reason=CAPABILITY_SYSTEMD_RUN_ABSENT,
+            systemd_run_path=None,
+            uid=uid,
+            gid=gid,
+        )
+    if not os.access(path, os.X_OK):
+        return ContainmentCapability(
+            available=False,
+            reason=CAPABILITY_SYSTEMD_RUN_NOT_EXECUTABLE,
+            systemd_run_path=path,
+            uid=uid,
+            gid=gid,
+        )
+    probe_unit = f"{UNIT_PREFIX}probe-{os.getpid()}"
+    argv = [
+        path,
+        "--unit=" + probe_unit,
+        "--wait",
+        "--collect",
+        "--quiet",
+        f"--uid={uid}",
+        f"--gid={gid}",
+        "--",
+        "/bin/true",
+    ]
+    try:
+        runner = runner or run
+        completed = runner(argv, timeout=15.0)
+    except Exception as exc:  # noqa: BLE001 — the probe never raises out
+        return ContainmentCapability(
+            available=False,
+            reason=CAPABILITY_SPAWN_FAILED,
+            systemd_run_path=path,
+            uid=uid,
+            gid=gid,
+        )
+    if completed.returncode == 0:
+        # The probe is NON-DESTRUCTIVE (a ``true`` payload) and leaves NO
+        # unit behind: the probe unit is stopped + reset-failed here.
+        try:
+            cleanup_unit(probe_unit, runner=runner)
+        except Exception:  # noqa: BLE001 — the cleanup never breaks the probe
+            pass
+        return ContainmentCapability(
+            available=True,
+            reason=CAPABILITY_OK,
+            systemd_run_path=path,
+            uid=uid,
+            gid=gid,
+        )
+    classification = classify_spawn_failure(
+        completed.stderr or "", completed.returncode
+    )
+    # The failed probe must not leak a unit either.
+    try:
+        cleanup_unit(probe_unit, runner=runner)
+    except Exception:  # noqa: BLE001 — the cleanup never breaks the probe
+        pass
+    return ContainmentCapability(
+        available=False,
+        reason=classification,
+        systemd_run_path=path,
+        uid=uid,
+        gid=gid,
+    )
+
+
+# ── The spawn path ──────────────────────────────────────────────────────────
+
+
+def build_unit_name(tracking_id: str) -> str:
+    """``ensemble-exec-<tracking_id>.service`` — the unit name ↔ record map."""
+    safe = re.sub(r"[^A-Za-z0-9_.:-]", "-", str(tracking_id))
+    if not safe or not safe[0].isalnum():
+        safe = "x" + safe
+    return f"{UNIT_PREFIX}{safe}{UNIT_SUFFIX}"
+
+
+def build_service_argv(
+    *,
+    tracking_id: str,
+    argv: Sequence[str],
+    memory_max_bytes: int,
+    swap_max_bytes: int = 0,
+    working_directory: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+    extra_env: Optional[Dict[str, str]] = None,
+    tracking_env_var: Optional[str] = None,
+    systemd_run_path: str = "systemd-run",
+    uid: Optional[int] = None,
+    gid: Optional[int] = None,
+    deny_unit_spawn: bool = False,
+) -> List[str]:
+    """The ``systemd-run`` argv — the transient service that CONTAINS the execution.
+
+    The shape is the daemon's proven upgrade-lane shape
+    (``daemon/tools/upgrade_journal.py``'s ``build_service_argv``) with
+    the containment properties added.
+    """
+    if uid is not None and int(uid) < 0:
+        raise ValueError(
+            "the payload uid is unresolved (-1) — refusing to build the unit"
+        )
+    if gid is not None and int(gid) < 0:
+        raise ValueError(
+            "the payload gid is unresolved (-1) — refusing to build the unit"
+        )
+    unit = build_unit_name(tracking_id)
+    head: List[str] = [systemd_run_path]
+    head.append("--unit=" + unit)
+    head.append("--wait")
+    head.append("--pipe")
+    head.append("--quiet")
+    head.append(f"--uid={os.geteuid() if uid is None else uid}")
+    head.append(f"--gid={os.getegid() if gid is None else gid}")
+    head.append("--property=MemoryMax=" + str(int(memory_max_bytes)))
+    head.append("--property=MemorySwapMax=" + str(int(swap_max_bytes)))
+    head.append("--property=OOMPolicy=stop")
+    head.append("--property=KillMode=control-group")
+    if deny_unit_spawn:
+        # ── fix cluster F1 (F) — the fence covers BOTH buses ──
+        # Probe P2 (2026-12-08, disposable units on this host):
+        #   InaccessiblePaths=-/run/dbus              ⇒ the SYSTEM bus is
+        #     denied ("Failed to connect to bus: Permission denied") — unit
+        #     minting is DENIED, and so are `systemctl` reads.
+        #   + InaccessiblePaths=-/run/user/<uid>/bus  ⇒ the USER bus is
+        #     denied too ("No medium found" on this host, which has no
+        #     user D-Bus; the path is denied regardless).
+        # Probe P1 (PrivateUsers=yes) did NOT deny minting — the polkit
+        # grant rests on the caller's uid, which the namespace preserves.
+        head.append("--property=InaccessiblePaths=-/run/dbus")
+        resolved_uid = os.geteuid() if uid is None else int(uid)
+        head.append(
+            "--property=InaccessiblePaths=-/run/user/%d/bus" % int(resolved_uid)
+        )
+    if working_directory:
+        head.append("--working-directory=" + str(working_directory))
+    forwarded = forward_env(
+        env or {},
+        extra=extra_env,
+        tracking_env_var=tracking_env_var,
+        tracking_id=tracking_id,
+    )
+    # The ALLOW-LISTED values only (never the daemon's environment) —
+    # the property is world-readable, so only non-secret names may
+    # travel this way.
+    for key in sorted(forwarded):
+        head.append(f"--setenv={key}={forwarded[key]}")
+    head.append("--")
+    head.extend(str(item) for item in argv)
+    return head
+
+
+@dataclass(frozen=True)
+class UnitOutcome:
+    """What the unit's terminal state says."""
+
+    unit: str
+    result: str = ""
+    exec_main_code: Optional[str] = None
+    exec_main_status: Optional[int] = None
+    oom_killed: bool = False
+    peak_bytes: Optional[int] = None
+    #: The unit vanished before its state could be read (it was garbage
+    #: collected) — the cause is then UNPROVABLE.
+    vanished: bool = False
+    error: str = ""
+
+    @property
+    def proven_oom(self) -> bool:
+        """Is the OOM cause PROVEN (not inferred from an exit code)?"""
+        return bool(self.oom_killed) or self.result == "oom-kill"
+
+
+#: The sentinel for "nothing cached" — a cached MISS (``None``) is a
+#: DIFFERENT answer from "not cached".
+_CACHE_ABSENT = object()
+
+
+class ControlGroupCache:
+    """The unit → cgroup-path cache (fix cluster G, M2).
+
+    **The ``ControlGroup`` read is a FORKED ``systemctl show``** (~10 ms)
+    and it sat on the 1 Hz hot path — once per RECORD per tick, with NO
+    cache — and BOTH miss paths logged at ERROR, so a garbage-collected
+    unit lingering in the registry produced ONE ERROR PER SECOND PER
+    RECORD.
+
+    The enforcer OWNS this mapping.  One tick-interval TTL turns the
+    steady state into ONE read per unit per tick, and a MISS is cached
+    too — so a lingering record cannot produce a log line per second.  A
+    miss is logged at WARNING (it is a fact about a vanished unit, not a
+    fault) and COUNTED.
+    """
+
+    def __init__(self, *, ttl_seconds: float = 1.0, clock=time.monotonic) -> None:
+        self._ttl = max(0.0, float(ttl_seconds))
+        self._clock = clock
+        self._entries: Dict[tuple, tuple] = {}
+        #: The forked reads this cache has caused.
+        self.reads = 0
+        #: The reads served from the cache.
+        self.hits = 0
+        #: The reads whose answer was "the cgroup path is UNKNOWN".
+        self.misses = 0
+
+    def get(self, key: tuple):
+        """The cached answer for ``key`` (``_CACHE_ABSENT`` ⇒ not cached)."""
+        entry = self._entries.get(key)
+        if entry is None:
+            return _CACHE_ABSENT
+        expires_at, path = entry
+        if self._clock() >= expires_at:
+            return _CACHE_ABSENT
+        return path
+
+    def put(self, key: tuple, path: Optional[Path]) -> None:
+        """Cache the answer (a MISS is cached too)."""
+        self._entries[key] = (self._clock() + self._ttl, path)
+
+    def stats(self) -> Dict[str, int]:
+        """The cache's counters."""
+        return {"reads": self.reads, "hits": self.hits, "misses": self.misses}
+
+
+def _cgroup_dir_for(
+    unit: str, cgroup_root: Path, runner=None, cache=None
+) -> Optional[Path]:
+    """The unit's cgroup directory — **READ** from the unit, never derived.
+
+    **Fix cluster F1 (C).**  The path used to be DERIVED
+    (``/system.slice/<unit>``) and a miss returned ``None`` SILENTLY —
+    so a future ``--slice``, a renamed cgroup, or (as cluster E found) a
+    mis-derived name made ``unit_alive`` report "gone" and the
+    reservation was released while the payload ran.  The unit's OWN
+    ``ControlGroup`` property is the authority, and every miss or
+    fallback is now an ERROR — never silent.
+    """
+    key = (str(unit), str(cgroup_root))
+    if cache is not None:
+        cached = cache.get(key)
+        if cached is not _CACHE_ABSENT:
+            cache.hits += 1
+            return cached
+        cache.reads += 1
+    runner = runner or run
+    completed = runner(
+        ["systemctl", "show", str(unit), "-p", "ControlGroup", "--value"],
+        timeout=10.0,
+    )
+    if completed.returncode != 0:
+        # A MISS is a WARNING, not an ERROR (fix cluster G, M2): a unit
+        # that was garbage collected is a FACT, not a fault — and at ERROR
+        # it produced one line per second per record.
+        logger.warning(
+            "ram-guard: could not read the ControlGroup of %s (rc=%d) — the "
+            "cgroup path is UNKNOWN; the unit is treated as NOT alive",
+            unit,
+            completed.returncode,
+        )
+        if cache is not None:
+            cache.misses += 1
+            cache.put(key, None)
+        return None
+    raw = (completed.stdout or "").strip()
+    # Tolerant of BOTH shapes: ``--value`` prints the bare value, a plain
+    # ``systemctl show -p ControlGroup`` prints ``ControlGroup=<value>``.
+    if "=" in raw:
+        raw = raw.split("=", 1)[1].strip()
+    if not raw or raw == "/":
+        logger.warning(
+            "ram-guard: the unit %s reports NO ControlGroup — the cgroup path "
+            "is UNKNOWN (the unit may have vanished)",
+            unit,
+        )
+        if cache is not None:
+            cache.misses += 1
+            cache.put(key, None)
+        return None
+    candidate = Path(cgroup_root) / raw.lstrip("/")
+    if not candidate.is_dir():
+        logger.warning(
+            "ram-guard: the ControlGroup of %s (%s) does not exist under %s — "
+            "the cgroup path is UNKNOWN",
+            unit,
+            raw,
+            cgroup_root,
+        )
+        if cache is not None:
+            cache.misses += 1
+            cache.put(key, None)
+        return None
+    if cache is not None:
+        cache.put(key, candidate)
+    return candidate
+
+
+def read_unit_outcome(
+    unit: str,
+    *,
+    cgroup_root: Path = Path("/sys/fs/cgroup"),
+    runner=None,
+) -> UnitOutcome:
+    """Read the unit's terminal state BEFORE it is garbage-collected.
+
+    The OOM cause is read from TWO independent sources — the unit's
+    ``Result`` (``oom-kill``) and the cgroup's ``memory.events``
+    (``oom_kill <N>``) — so the envelope's cause is PROVEN, not inferred
+    from an exit code.  A unit that has already vanished yields
+    ``vanished=True`` ⇒ the cause is UNPROVABLE and the caller must
+    publish the unattributed-kill envelope.
+    """
+    runner = runner or run
+    completed = runner(
+        [
+            "systemctl",
+            "show",
+            unit,
+            "-p",
+            "Result",
+            "-p",
+            "ExecMainCode",
+            "-p",
+            "ExecMainStatus",
+            # ── fix cluster C2 ──
+            # On systemd 255 ``systemctl show <not-found>.service`` returns
+            # rc=0 with ``LoadState=not-found`` — so a GARBAGE-COLLECTED
+            # unit read as a phantom success (Result=""), and
+            # ``classify()`` (which checks ``vanished`` FIRST) published
+            # ``killed:sigkill-unattributed`` for a proven-0 run.
+            "-p",
+            "LoadState",
+        ],
+        timeout=10.0,
+    )
+    if completed.returncode != 0:
+        return UnitOutcome(
+            unit=unit,
+            vanished=True,
+            error=classify_spawn_failure(completed.stderr or "", completed.returncode),
+        )
+    fields: Dict[str, str] = {}
+    for line in (completed.stdout or "").splitlines():
+        if "=" in line:
+            key, _, value = line.partition("=")
+            fields[key.strip()] = value.strip()
+    # A unit that no longer exists (garbage-collected, or never created)
+    # is VANISHED — the cause is unprovable, never a phantom success.
+    if fields.get("LoadState", "").strip() == "not-found":
+        return UnitOutcome(unit=unit, vanished=True, error="unit-not-found")
+    result = fields.get("Result", "")
+    status: Optional[int] = None
+    if fields.get("ExecMainStatus", "").lstrip("-").isdigit():
+        status = int(fields["ExecMainStatus"])
+
+    oom_killed = result == "oom-kill"
+    peak: Optional[int] = None
+    cgroup = _cgroup_dir_for(unit, cgroup_root)
+    if cgroup is not None:
+        try:
+            events = (cgroup / "memory.events").read_text()
+        except (OSError, ValueError):
+            events = ""
+        for line in events.splitlines():
+            if line.startswith("oom_kill "):
+                try:
+                    if int(line.split()[1]) > 0:
+                        oom_killed = True
+                except (IndexError, ValueError):
+                    pass
+            if line.startswith("max "):
+                try:
+                    if int(line.split()[1]) > 0:
+                        oom_killed = oom_killed or result == "oom-kill"
+                except (IndexError, ValueError):
+                    pass
+        try:
+            peak_raw = (cgroup / "memory.peak").read_text().strip()
+            if peak_raw.isdigit():
+                peak = int(peak_raw)
+        except (OSError, ValueError):
+            peak = None
+    return UnitOutcome(
+        unit=unit,
+        result=result,
+        exec_main_code=fields.get("ExecMainCode"),
+        exec_main_status=status,
+        oom_killed=oom_killed,
+        peak_bytes=peak,
+        vanished=False,
+    )
+
+
+def kill_unit(unit: str, *, signal: str = "KILL", runner=None) -> bool:
+    """``systemctl kill`` the UNIT — the payload, not just the client."""
+    runner = runner or run
+    completed = runner(
+        ["systemctl", "kill", "--signal=" + signal, unit],
+        timeout=15.0,
+    )
+    return completed.returncode == 0
+
+
+def stop_unit(unit: str, *, runner=None) -> bool:
+    """``systemctl stop`` the unit — the graceful sibling of the kill."""
+    runner = runner or run
+    completed = runner(["systemctl", "stop", unit], timeout=20.0)
+    return completed.returncode == 0
+
+
+def cleanup_unit(unit: str, *, runner=None) -> bool:
+    """Clean the unit up so no unit rows leak: stop + ``reset-failed``."""
+    stop_unit(unit, runner=None)
+    runner = runner or run
+    completed = runner(["systemctl", "reset-failed", unit], timeout=10.0)
+    return completed.returncode == 0
+
+
+def list_exec_units(
+    *, prefix: str = UNIT_PREFIX, runner=None
+) -> List[str]:
+    """The lingering ``ensemble-exec-*.service`` units — the boot sweep's selector."""
+    runner = runner or run
+    completed = runner(
+        ["systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend"],
+        timeout=20.0,
+    )
+    if completed.returncode != 0:
+        return []
+    units: List[str] = []
+    for line in (completed.stdout or "").splitlines():
+        name = line.split()[0] if line.split() else ""
+        if name.startswith(prefix):
+            units.append(name)
+    return units
+
+
+#: The BOOT SWEEP's cap — the number of lingering units ONE boot will
+#: stop.  Each stop has a 20 s timeout, so an unbounded sweep after a
+#: crash that left TERM-ignoring orphans is a Boot-SLO exposure (fix
+#: cluster C2).  The remainder is REPORTED, never silently kept.
+BOOT_SWEEP_MAX_UNITS = 32
+
+
+def boot_sweep(
+    *, prefix: str = UNIT_PREFIX, runner=None, max_units: int = BOOT_SWEEP_MAX_UNITS
+) -> Tuple[int, List[str]]:
+    """Stop + clean every lingering exec unit from a previous daemon life.
+
+    Their consumer (the previous daemon) is gone, so a surviving unit is
+    an ORPHAN that still holds a ``MemoryMax`` reservation against the
+    host.  Returns ``(stopped_count, errors)``; a non-empty ``errors``
+    list is an ERROR the caller must surface (never silent).
+
+    **BOUNDED (fix cluster C2):** at most ``max_units`` units are stopped
+    per boot; the units beyond the cap are reported as an ERROR (they
+    remain CAPPED — a leak, not a safety hole) instead of extending the
+    boot by 20 s each.
+    """
+    stopped = 0
+    errors: List[str] = []
+    units = list_exec_units(prefix=prefix, runner=None)
+    if max_units is not None and len(units) > int(max_units):
+        errors.append(
+            "boot sweep cap reached: %d lingering unit(s) beyond the "
+            "cap of %d were NOT stopped this boot"
+            % (len(units) - int(max_units), int(max_units))
+        )
+        units = units[: int(max_units)]
+    for unit in units:
+        try:
+            cleanup_unit(unit, runner=None)
+            stopped += 1
+        except Exception as exc:  # noqa: BLE001 — the sweep never raises
+            errors.append(f"{unit}: {type(exc).__name__}")
+    return stopped, errors
+
+
+# ── The subprocess helper (injectable for the tests) ────────────────────────
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    """The bounded subprocess result."""
+
+    returncode: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+def run(argv: Sequence[str], *, timeout: float = 15.0) -> CommandResult:
+    """A bounded subprocess run — no shell, no environment inheritance."""
+    try:
+        completed = subprocess.run(  # noqa: S603 — a fixed argv, no shell
+            list(argv),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return CommandResult(returncode=124, stderr="timeout")
+    except (OSError, ValueError) as exc:
+        return CommandResult(returncode=127, stderr=f"{type(exc).__name__}: {exc}")
+    return CommandResult(
+        returncode=completed.returncode,
+        stdout=(completed.stdout or b"").decode("utf-8", errors="replace"),
+        stderr=(completed.stderr or b"").decode("utf-8", errors="replace"),
+    )
+
+
+# ── The enforcer (the seam implementation) ─────────────────────────────────
+
+
+class LinuxCgroupEnforcer(MemoryEnforcer):
+    """The Linux CGROUP enforcer — the transient unit with ``MemoryMax``.
+
+    The launch: the command runs inside a transient systemd SERVICE
+    (``ensemble-exec-<tracking id>.service``) created via
+    ``systemd-run`` on the SYSTEM bus.  The unit's cgroup is a SIBLING
+    of the daemon unit's cgroup, so an OOM kill inside it cannot set
+    the daemon unit's ``OOMPolicy``, and the daemon unit's own
+    ``MemoryMax`` is not touched (it stays OUT OF SCOPE by the
+    Emperor's fence).
+
+    The kill: the unit, not the process group — ``systemctl kill`` /
+    ``systemctl stop`` reach the WHOLE cgroup, including the members
+    that left the tracked group.
+    """
+
+    name = "linux-cgroup"
+
+    def unit_name(self, tracking_id: str) -> Optional[str]:
+        """The transient unit's name for ``tracking_id``."""
+        return build_unit_name(tracking_id)
+
+    def __init__(
+        self,
+        *,
+        swap_max_bytes: int = 0,
+        deny_unit_spawn: bool = False,
+        cgroup_root: Path = Path("/sys/fs/cgroup"),
+        cgroup_cache_ttl_seconds: float = 1.0,
+    ) -> None:
+        self._swap_max_bytes = int(swap_max_bytes or 0)
+        self._deny_unit_spawn = bool(deny_unit_spawn)
+        self._cgroup_root = Path(cgroup_root)
+        self._capability: Optional[ContainmentCapability] = None
+        # The unit → cgroup-path cache (fix cluster G, M2).  One tick
+        # interval: the steady state is ONE forked `systemctl show` per
+        # unit per tick, not one per record per tick.
+        self._cgroup_cache = ControlGroupCache(
+            ttl_seconds=float(cgroup_cache_ttl_seconds)
+        )
+
+    # ── The capability ─────────────────────────────────────────────────────
+
+    def probe(self) -> Capability:
+        """Probe the transient-service capability ONCE."""
+        if self._capability is None:
+            self._capability = probe_capability()
+        reason = self._capability.reason
+        if self._capability.available:
+            return Capability(available=True, reason=reason)
+        # ``describe()`` is the SINGLE renderer of the capability line.
+        # The PLATFORM goes in ``detail`` — never a host path: the old
+        # shape put ``systemd_run_path`` there, so the envelope rendered
+        # ``(platform=/usr/bin/systemd-run)`` and broke the contract
+        # ``capability=<classification> (platform=<platform>)``.
+        described = self._capability.describe(platform.system())
+        classification, _, platform_part = described.partition(" (platform=")
+        return Capability(
+            available=False,
+            reason=classification or reason or "transient units unavailable",
+            detail=platform_part.rstrip(")").strip() or platform.system(),
+        )
+
+    # ── The launch ─────────────────────────────────────────────────────────
+
+    async def arm(
+        self, request: MemoryRequest, budget_bytes: int
+    ) -> ArmedExecution:
+        """Launch the command INSIDE the transient unit.
+
+        The tool's own wrapper lives INSIDE the handle (addendum 2 P3):
+        the unit is the boundary, so nothing the tool spawns can live
+        outside the accounting.
+        """
+        argv = build_service_argv(
+            tracking_id=request.tracking_id,
+            argv=list(request.argv),
+            memory_max_bytes=int(budget_bytes),
+            swap_max_bytes=self._swap_max_bytes,
+            # The CURRENT directory, not ``/`` — systemd's default
+            # WorkingDirectory is ``/``, and the tool's contract says
+            # "current directory" (fix cluster C2).
+            working_directory=request.cwd or os.getcwd(),
+            env=dict(request.env),
+            extra_env=None,
+            tracking_env_var=OWNERSHIP_ENV_VAR_BY_LANE.get(request.lane),
+            systemd_run_path=getattr(self._capability, "systemd_run_path", None)
+            or "systemd-run",
+            uid=self._resolved_uid(),
+            gid=self._resolved_gid(),
+            deny_unit_spawn=self._deny_unit_spawn,
+        )
+        kwargs: dict = {}
+        if sys.platform != "win32":
+            kwargs["start_new_session"] = True
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=request.stdin if request.stdin is not None else asyncio.subprocess.DEVNULL,
+            stdout=request.stdout if request.stdout is not None else asyncio.subprocess.PIPE,
+            stderr=request.stderr if request.stderr is not None else asyncio.subprocess.STDOUT,
+            cwd=request.cwd,
+            env=None,
+            **kwargs,
+        )
+        unit = build_unit_name(request.tracking_id)
+        return ArmedExecution(
+            kind=self.name,
+            pid=int(proc.pid),
+            pgid=int(proc.pid),
+            unit=unit,
+            tracking_id=request.tracking_id,
+            process=proc,
+            metadata={
+                "lane": request.lane,
+                "instance_id": request.instance_id,
+                "budget_bytes": int(budget_bytes),
+            },
+            # C1 (fix cycle): the handle's way back to the mechanism.
+            # Without this the three tool-side helpers
+            # (terminate/classify/release) found ``None`` and SILENTLY
+            # no-op'd — the timeout killed only the ``--wait`` client,
+            # the kernel's OOM verdict was never read, and every
+            # execution leaked a unit row AND its world-readable
+            # ExecStart.  A test double supplied the field production
+            # never set, which is exactly why the suite stayed green.
+            enforcer=self,
+        )
+
+    # ── The accounting ─────────────────────────────────────────────────────
+
+    def _resolved_uid(self) -> Optional[int]:
+        """The payload's uid — the capability's, or the process's own.
+
+        ``-1`` (the "unset" marker) resolves to ``os.geteuid()``.  It is
+        NEVER 0: the system bus runs a payload as ROOT unless the uid is
+        pinned (fix cluster C2).
+        """
+        raw = getattr(self._capability, "uid", None)
+        if raw is None or int(raw) < 0:
+            return os.geteuid()
+        return int(raw)
+
+    def _resolved_gid(self) -> Optional[int]:
+        """The payload's gid — the capability's, or the process's own."""
+        raw = getattr(self._capability, "gid", None)
+        if raw is None or int(raw) < 0:
+            return os.getegid()
+        return int(raw)
+
+    def usage(self, handle: ArmedExecution) -> UsageBytes:
+        """The cgroup's own accounting — no sampling needed."""
+        if not handle.unit:
+            return UsageBytes()
+        cgroup = _cgroup_dir_for(
+            handle.unit, self._cgroup_root, cache=self._cgroup_cache
+        )
+        if cgroup is None:
+            return UsageBytes(complete=False, metric="cgroup")
+        current = _read_int_file(cgroup / "memory.current")
+        peak = _read_int_file(cgroup / "memory.peak")
+        return UsageBytes(
+            rss_bytes=int(current or 0),
+            swap_bytes=0,
+            deciding_bytes=int(current or 0),
+            member_count=0,
+            complete=current is not None,
+            metric="cgroup:memory.current",
+        )
+
+    def deciding_bytes(self, handle: ArmedExecution) -> int:
+        """The kernel decides — there is no sampling-based deciding value."""
+        return 0
+
+    def unit_alive(self, handle: ArmedExecution) -> Optional[bool]:
+        """Is the unit's cgroup still there?
+
+        **Fix cycle C1 (M2).**  The unit's cgroup directory is the unit's
+        LIVENESS: while it exists the payload may still be running, so the
+        reservation must NOT go back to the fleet budget.  ``None`` ⇒ no
+        unit (the question does not apply).
+        """
+        if not handle.unit:
+            return None
+        return (
+            _cgroup_dir_for(
+                handle.unit, self._cgroup_root, cache=self._cgroup_cache
+            )
+            is not None
+        )
+
+    def cgroup_cache_stats(self) -> Dict[str, int]:
+        """The ``ControlGroup`` cache's counters (reads / hits / misses)."""
+        return self._cgroup_cache.stats()
+
+    # ── The kill ───────────────────────────────────────────────────────────
+
+    def terminate(
+        self, handle: ArmedExecution, *, force: bool = False
+    ) -> bool:
+        """Kill the UNIT — the whole cgroup, not the ``--wait`` client."""
+        if not handle.unit:
+            return False
+        return kill_unit(handle.unit, signal="KILL" if force else "TERM")
+
+    # ── The verdict ────────────────────────────────────────────────────────
+
+    def classify(
+        self, handle: ArmedExecution, exit_code: Optional[int]
+    ) -> ExitClass:
+        """How did the execution end?  The unit's OWN state is the proof."""
+        if not handle.unit:
+            return ExitClass(
+                kind=EXIT_UNATTRIBUTED, reason="no unit to classify"
+            )
+        outcome = read_unit_outcome(handle.unit, cgroup_root=self._cgroup_root)
+        if outcome.vanished:
+            # The unit was gone before its state could be read — the
+            # cause is UNPROVABLE (never mapped to success).
+            return ExitClass(
+                kind=EXIT_UNATTRIBUTED,
+                reason="killed:sigkill-unattributed",
+                peak_bytes=outcome.peak_bytes,
+            )
+        if outcome.proven_oom:
+            return ExitClass(
+                kind=EXIT_ENFORCER_OOM,
+                reason="cgroup-oom-kill",
+                peak_bytes=outcome.peak_bytes,
+            )
+        if exit_code == 0:
+            return ExitClass(kind=EXIT_OK, peak_bytes=outcome.peak_bytes)
+        if exit_code in (137, -9):
+            return ExitClass(
+                kind=EXIT_UNATTRIBUTED,
+                reason="killed:sigkill-unattributed",
+                peak_bytes=outcome.peak_bytes,
+            )
+        if exit_code in (143, -15):
+            return ExitClass(
+                kind=EXIT_TIMEOUT, reason="sigterm", peak_bytes=outcome.peak_bytes
+            )
+        return ExitClass(
+            kind=EXIT_UNATTRIBUTED,
+            reason=f"exit:{exit_code}",
+            peak_bytes=outcome.peak_bytes,
+        )
+
+    def release(self, handle: ArmedExecution) -> None:
+        """Clean the unit up so no unit rows leak."""
+        if handle.unit:
+            try:
+                cleanup_unit(handle.unit)
+            except Exception:  # noqa: BLE001 — the cleanup never raises
+                logger.warning(
+                    "ram-guard: unit cleanup failed (unit=%s)", handle.unit
+                )
+
+
+def _read_int_file(path: Path) -> Optional[int]:
+    try:
+        raw = path.read_text().strip()
+    except (OSError, ValueError):
+        return None
+    if not raw.isdigit():
+        return None
+    return int(raw)
+
+
+__all__ = [
+    "CAPABILITY_AUTHORIZATION_DENIED",
+    "CAPABILITY_DBUS_UNAVAILABLE",
+    "CAPABILITY_OK",
+    "CAPABILITY_SPAWN_FAILED",
+    "CAPABILITY_SYSTEMD_RUN_ABSENT",
+    "CAPABILITY_SYSTEMD_RUN_NOT_EXECUTABLE",
+    "CONTAINMENT_KIND_SERVICE",
+    "CONTAINMENT_KIND_TRACKED",
+    "FORWARDED_ENV_NAMES",
+    "TRACKING_ENV_BASH",
+    "TRACKING_ENV_PROC",
+    "TRIPWIRE_TOKEN",
+    "UNIT_PREFIX",
+    "UNIT_SUFFIX",
+    "CommandResult",
+    "ContainmentCapability",
+    "UnitOutcome",
+    "boot_sweep",
+    "build_service_argv",
+    "build_unit_name",
+    "classify_spawn_failure",
+    "cleanup_unit",
+    "forward_env",
+    "kill_unit",
+    "LinuxCgroupEnforcer",
+    "list_exec_units",
+    "probe_capability",
+    "read_unit_outcome",
+    "run",
+    "stop_unit",
+]

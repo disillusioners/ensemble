@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from daemon.services.ram_guard import tree_reader
-from daemon.services.ram_guard.tree_reader import (
+from daemon.services.ram_guard.platform import linux_proc as tree_reader
+from daemon.services.ram_guard.platform.linux_proc import (
     METRIC_PSS,
     METRIC_RSS,
     exceeds,
@@ -25,7 +25,12 @@ from daemon.services.ram_guard.tree_reader import (
 )
 from tests.unit.services.ram_guard_fixtures import FakeProc, write_proc_tree
 
-PACKAGE_DIR = Path(tree_reader.__file__).resolve().parent
+#: The PACKAGE root (the portable core).  ``tree_reader`` is the
+#: platform module now — the 2026-12-08 tool-level fix moved the
+#: /proc readers into the platform seam.
+PACKAGE_DIR = Path(tree_reader.__file__).resolve().parent.parent
+#: The platform seam's directory.
+SEAM_DIR = PACKAGE_DIR / "platform"
 
 
 # ── S1 — a single-process tree reading ─────────────────────────────────────
@@ -282,7 +287,7 @@ def test_package_imports_nothing_from_daemon():
         "bash_spawn_reaper",
     }
     offenders: list[str] = []
-    for source in sorted(PACKAGE_DIR.glob("*.py")):
+    for source in sorted(PACKAGE_DIR.glob("*.py")) + sorted(SEAM_DIR.glob("*.py")):
         tree = ast.parse(source.read_text(), filename=str(source))
         for node in ast.walk(tree):
             names: list[str] = []
@@ -303,17 +308,45 @@ def test_package_imports_nothing_from_daemon():
 
 
 def test_package_module_decomposition_is_frozen():
-    """The §7 decomposition — the seven in-package modules, no more."""
+    """The decomposition — the portable core plus the platform seam.
+
+    The 2026-12-08 tool-level fix split the package into the PORTABLE
+    CORE (the derivation, the ledger, the records, the envelope, the
+    reason vocabulary, the tool-facing spawn path) and the PLATFORM
+    SEAM (the one interface + the Linux implementations).  The core
+    names are pinned here; the seam's names are pinned below.
+    """
     names = {path.stem for path in PACKAGE_DIR.glob("*.py")}
     assert names == {
         "__init__",
+        "budget",
         "ceiling",
         "errors",
         "events",
         "guard",
-        "ladder",
-        "tree_reader",
+        # ADDENDUM 4/5 — the OBSERVATION role's portable projection and
+        # the durable atomic publisher (stdlib file I/O only).
+        "publisher",
+        "reasons",
+        "snapshot",
+        "spawn",
+        "support",
         "verdict",
+    }
+    seam_names = {path.stem for path in SEAM_DIR.glob("*.py")}
+    assert seam_names == {
+        "__init__",
+        "base",
+        # The daemon's own ANONYMOUS footprint (the ``D`` term).
+        "footprint",
+        "ladder",
+        # The Linux volatile-mount probe (the publisher's injected
+        # answer — the publisher itself reads no platform file).
+        "linux_paths",
+        "linux_cgroup",
+        "linux_proc",
+        "linux_tracked",
+        "memory_info",
     }
     # The emitter implementation lives OUTSIDE the package.
     outside = PACKAGE_DIR.parent / "ram_guard_events.py"

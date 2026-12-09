@@ -14,6 +14,7 @@ import re
 import re as _re
 import signal
 import sys
+import time
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
@@ -119,9 +120,17 @@ from daemon.services.ram_guard import (
 )
 from daemon.services.ram_guard.errors import (
     breach_observed as _ram_breach_observed_canonical,
+    build_refusal_envelope as _build_refusal_envelope,
     format_ram_envelope as _format_ram_envelope,
 )
-from daemon.services.ram_guard.tree_reader import (
+from daemon.services.ram_guard.spawn import (
+    arm_prepared as _arm_prepared,
+    classify_armed as _classify_armed,
+    prepare_spawn as _prepare_spawn,
+    release_armed as _release_armed,
+    terminate_armed as _terminate_armed,
+)
+from daemon.services.ram_guard.support import (
     classify_proc_stat_error as _classify_proc_stat_error,
 )
 from daemon.services.ram_guard.guard import (
@@ -1003,6 +1012,14 @@ def _ram_register_spawn(
     start_time_jiffies: int | None,
     start_time_status: str | None = None,
     ceiling_bytes: int | None,
+    unit: str | None = None,
+    containment: str = "tracked",
+    ceiling_source: str = "",
+    budget: dict | None = None,
+    lane_key: str = "daemon",
+    reserved_bytes: int = 0,
+    sid: int = -1,
+    job_ref: str | None = None,
 ) -> "_RamSpawnRecord | None":
     """S1 — register the spawn with the RAM guard.
 
@@ -1026,6 +1043,14 @@ def _ram_register_spawn(
             start_time_jiffies=start_time_jiffies,
             start_time_status=start_time_status,
             ceiling_bytes=ceiling_bytes,
+            unit=unit,
+            containment=containment,
+            ceiling_source=ceiling_source,
+            budget=budget,
+            lane_key=lane_key,
+            reserved_bytes=reserved_bytes,
+            sid=sid,
+            job_ref=job_ref,
         )
     except Exception as exc:
         # Fail-open: a registration failure must NOT break the bash lane.
@@ -1366,6 +1391,11 @@ async def bash(
     # Gating (instance_id present AND master switch ON) is applied at the
     # stamp/write sites; minting itself is inert.
     tracking_id: str | None = uuid4().hex if instance_id is not None else None
+    # The 2026-12-08 tool-level state — the shared admission/containment
+    # outcome (``prepared``) and the transient unit that carries the
+    # execution (``_contained_unit``).
+    prepared = None
+    _armed = None
     # rogue-containment pkill overlay guard (adjudication 1): refuse
     # kill-like commands targeting live ensemble processes/ports/install
     # roots unless a fenced test context marker is present.
@@ -1502,7 +1532,49 @@ async def bash(
             if instance_id is not None:
                 for v in _RAM_FOREIGN_OWNERSHIP_ENV_VARS:
                     assembled_env.pop(v, None)
-            if isinstance(command, list):
+            # ── THE SHARED ADMISSION + CONTAINMENT (D1/D2/D3/D6) ──
+            # One path for both surfaces: the tripwire, the ceiling, the
+            # fleet/lane reservation and the containment decision.  A
+            # refusal returns the TYPED envelope and the command is never
+            # started.
+            _guard_obj = _get_ram_guard()
+            prepared = _prepare_spawn(
+                guard=_guard_obj,
+                tracking_id=tracking_id or "",
+                instance_id=instance_id,
+                lane="bash",
+                command=command,
+                workdir=workdir,
+                env=assembled_env,
+                stdin=stdin_arg,
+                stdout=stdout_file,
+                stderr=stderr_file,
+                ceiling_bytes=ram_ceiling_bytes,
+            )
+            if not prepared.admitted:
+                return _build_refusal_envelope(
+                    prepared.reason or "refused",
+                    surface="bash.exec",
+                    ceiling_bytes=prepared.ceiling_bytes,
+                    ceiling_source=prepared.ceiling_source,
+                    budget=prepared.budget,
+                    containment=prepared.containment,
+                    unit=prepared.unit,
+                    capability_reason=prepared.capability_reason,
+                    capability=prepared.capability_reason,
+                )
+            if prepared.enforcer is not None:
+                # The CONTAINED path — the platform's enforcer launches
+                # the execution (the cgroup enforcer runs it inside a
+                # transient unit with MemoryMax = the reservation; the
+                # tracked enforcer runs it the ordinary way and accounts
+                # for it).  The tool NEVER touches a mechanism.
+                # arm_prepared — the arm WITH the reservation returned
+                # when the launch fails (fix cycle C2).
+                _armed = await _arm_prepared(prepared)
+                proc = _armed.process
+                prepared.unit = _armed.unit
+            elif isinstance(command, list):
                 proc = await asyncio.create_subprocess_exec(
                     *command,
                     stdin=stdin_arg,
@@ -1566,7 +1638,19 @@ async def bash(
                 pgid=pgid,
                 start_time_jiffies=bash_start_time_jiffies,
                 start_time_status=bash_start_time_status,
-                ceiling_bytes=ram_ceiling_bytes,
+                # The GRANTED ceiling — the one the admission actually
+                # awarded, which is also the unit's ``MemoryMax``.  The
+                # REQUESTED ceiling (``ram_ceiling_bytes``) is what the
+                # caller asked for; registering it diverged from the
+                # cap the kernel enforces (fix cluster C2).
+                ceiling_bytes=prepared.ceiling_bytes,
+                unit=prepared.unit,
+                containment=prepared.containment,
+                ceiling_source=prepared.ceiling_source,
+                budget=prepared.budget,
+                lane_key=prepared.lane_key,
+                reserved_bytes=prepared.ceiling_bytes,
+                job_ref=None,
             )
             await get_bash_process_registry().register(instance_id, proc.pid, pgid)
             # D14 alignment: sanitize the command string BEFORE
@@ -1689,6 +1773,11 @@ async def bash(
                 # call that could race against PID recycling if the process just
                 # exited between the SIGTERM and the SIGKILL window.
                 await _kill_process(proc, pgid=pgid)
+                # D1(iv) — the CONTAINED payload is NOT the client: killing
+                # the ``--wait`` client leaves the payload running, so the
+                # ENFORCER kills the whole execution too.
+                if _armed is not None:
+                    _terminate_armed(_armed, force=True)
 
         # ── S2 — the guard's verdict (the ONLY RAM discriminator) ──
         # The await has returned: the guard's execution-lane thread may
@@ -1700,10 +1789,37 @@ async def bash(
         ram_kill = _ram_is_kill(ram_record)
         ram_breach = _ram_breach_observed(ram_record)
 
+        # ── D1(v) — the CONTAINMENT verdict (the kernel's own) ──
+        # The unit's Result / memory.events are read AFTER the client
+        # exited but BEFORE the unit is cleaned up (no --collect on the
+        # spawn path ⇒ the unit is still there).  A proven cgroup OOM is
+        # the kill: the kernel stopped the execution at its MemoryMax.
+        if _armed is not None:
+            _exit_class = _classify_armed(_armed, proc.returncode)
+            if _exit_class is not None and getattr(
+                _exit_class, "enforcer_oom", False
+            ):
+                if not ram_kill:
+                    _record = _read_ram_verdict(tracking_id) if tracking_id else None
+                    if _record is not None:
+                        _record.mark_killed_by_cgroup(time.time(), "cgroup-oom-kill")
+                        if getattr(_exit_class, "peak_bytes", None):
+                            _record.observed_peak_bytes = max(
+                                int(_record.observed_peak_bytes),
+                                int(_exit_class.peak_bytes),
+                            )
+                        ram_record = _record
+                    ram_kill = True
+                    ram_breach = True
+            # The enforcer's resources are released (the unit cleanup).
+            _release_armed(_armed)
+
         if timed_out and timeout_kill_deferred and not ram_kill:
             # The guard REFUSED the kill (it never signalled) — the
             # timeout arm's own kill contract still stands.
             await _kill_process(proc, pgid=pgid)
+            if _armed is not None:
+                _terminate_armed(_armed, force=True)
 
         if ram_kill:
             # ── The RAM arm (S4/S6) — it PREEMPTS the success arm, the

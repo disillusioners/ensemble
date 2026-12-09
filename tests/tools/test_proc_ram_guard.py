@@ -129,6 +129,39 @@ class _RecordingGuard:
         self.events: list = []
         self._reads = 0
 
+    # ── the 2026-12-08 ADMISSION + ARMING seam ────────────────────────────
+    # The lanes now go through ``prepare_spawn``: the tripwire, the
+    # admission (``admit``) and the containment (``resolve_enforcer`` →
+    # ``arm``).  The double implements that seam with the SAME contract
+    # (a real ``AdmissionOutcome`` and a real spawn) — the assertions are
+    # NOT weakened to accommodate it.  The admissions are recorded on
+    # their OWN list: the ORDERING assertions read ``events`` and must
+    # see exactly the lane's own ordering.
+
+    def admit(self, **kwargs):
+        from tests.helpers.ram_guard_lane_doubles import guard_double_admission
+
+        from tests.helpers.ram_guard_lane_doubles import (
+            LANE_DOUBLE_CEILING_BYTES,
+        )
+
+        return guard_double_admission(
+            self,
+            instance_id=kwargs.get("instance_id"),
+            lane=kwargs.get("lane", "bash"),
+            # The REQUESTED ceiling (the internal/test seam) must reach
+            # the admission — the GRANTED ceiling is what the tools
+            # register (fix cluster C2).
+            ceiling_bytes=(
+                kwargs.get("ceiling_bytes") or LANE_DOUBLE_CEILING_BYTES
+            ),
+        )
+
+    def resolve_enforcer(self, mode=None):
+        from tests.helpers.ram_guard_lane_doubles import guard_double_enforcer
+
+        return guard_double_enforcer(self)
+
     # ── the guard's registry API (the facade calls exactly these) ──
     def register(self, **kwargs):
         self.events.append(("register", kwargs))
@@ -212,6 +245,16 @@ def real_guard():
         poll_interval_ms=100,
         grace_ms=100,
         pss_confirm_deadline_ms=250,
+        # The TRACKED mode — the sampling lane.
+        #
+        # These legs assert the GUARD'S OWN kill path (the ladder's
+        # verdict, the proc lane's ``ram_killed: true`` surface).  Under
+        # the default ``require`` mode the execution would instead be
+        # contained by the KERNEL (a transient unit with MemoryMax) and
+        # the verdict would be the cgroup's OOM — a different contract,
+        # exercised by the opt-in real-scope test.  The mode is the
+        # CONTAINMENT under test; the ASSERTIONS are unchanged.
+        containment_mode="tracked",
     )
     set_ram_guard(guard)
     guard.start()
@@ -398,7 +441,7 @@ class TestNoSubreaper:
 class TestP6AbsentStamp:
     def test_absent_stamp_proceeds_and_counts(self, tmp_path):
         from daemon.services.ram_guard import set_ram_guard
-        from daemon.services.ram_guard.ladder import ram_kill_ladder
+        from daemon.services.ram_guard.platform.ladder import ram_kill_ladder
         from tests.unit.services.test_ram_guard_ladder import (
             build_tree, SYNTHETIC_PGID, LEADER_START,
         )
@@ -658,7 +701,7 @@ class TestNegativePaths:
     def test_non_linux_platform_guard_refuses(self, tmp_path):
         # The ladder's P0 refuses on non-Linux platforms.  We exercise the
         # ladder directly with platform="win32".
-        from daemon.services.ram_guard.ladder import ram_kill_ladder
+        from daemon.services.ram_guard.platform.ladder import ram_kill_ladder
         from tests.unit.services.test_ram_guard_ladder import (
             build_tree, SYNTHETIC_PGID, LEADER_START,
         )
@@ -672,7 +715,7 @@ class TestNegativePaths:
         assert reason == "refused:platform-unsupported"
 
     def test_unreadable_proc_proceeds_and_counts(self, tmp_path):
-        from daemon.services.ram_guard.ladder import ram_kill_ladder
+        from daemon.services.ram_guard.platform.ladder import ram_kill_ladder
         from tests.unit.services.test_ram_guard_ladder import (
             LEADER_START,
             SYNTHETIC_PGID,
@@ -730,10 +773,16 @@ class TestInternalCeilingSeam:
             await manager.cleanup_instance(unique_instance_id)
 
     @pytest.mark.asyncio
-    async def test_the_default_path_uses_the_guard_resolved_ceiling(
+    async def test_the_default_path_registers_the_granted_ceiling(
         self, unique_instance_id, recording_guard
     ):
-        """T1 — the default path passes NO override: the guard resolves."""
+        """T1 — the default path registers the GRANTED ceiling (fix cluster C2).
+
+        The registered ceiling is the one the admission awarded — which is
+        also the unit's ``MemoryMax``.  It used to be ``None`` ("the
+        guard's own resolved ceiling"), which diverged from the enforced
+        cap.
+        """
         from daemon.tools.proc_tools import get_background_process_manager
 
         manager = get_background_process_manager()
@@ -744,9 +793,16 @@ class TestInternalCeilingSeam:
             timeout_seconds=0,
         )
         try:
+            from tests.helpers.ram_guard_lane_doubles import (
+                LANE_DOUBLE_CEILING_BYTES,
+            )
+
             assert err is None
             assert len(recording_guard.registered) == 1
-            assert recording_guard.registered[0]["ceiling_bytes"] is None
+            assert (
+                recording_guard.registered[0]["ceiling_bytes"]
+                == LANE_DOUBLE_CEILING_BYTES
+            )
         finally:
             await manager.cleanup_instance(unique_instance_id)
 
@@ -1188,9 +1244,14 @@ class TestSpawnWindowOrphanRelease:
 
         manager = get_background_process_manager()
 
-        async def slow_spawn(command, **kwargs):
+        async def slow_spawn(command, *args, **kwargs):
             """The spawn window: sleep, clean up INSIDE it, then return
-            a mock proc (the C2 shape, verbatim)."""
+            a mock proc (the C2 shape, verbatim).
+
+            The 2026-12-08 seam: the enforcer spawns the ARGV form
+            (``/bin/sh -c <command>``), so the mock takes the extra
+            positional argv elements.
+            """
             await asyncio.sleep(0.1)
             await manager.cleanup_instance(unique_instance_id)
             mock_proc = MagicMock()
@@ -1201,8 +1262,14 @@ class TestSpawnWindowOrphanRelease:
             mock_proc.wait = AsyncMock(return_value=-9)
             return mock_proc
 
+        # The 2026-12-08 seam: the lane now launches the command through
+        # the ENFORCER (``prepare_spawn`` → ``arm``), which spawns with
+        # ``create_subprocess_exec`` on the ARGV form (``/bin/sh -c ...``
+        # — the same thing the shell form ran).  ``asyncio`` is ONE module
+        # object, so patching it here intercepts the enforcer's spawn too:
+        # the spawn-window race is unchanged, only its seam moved.
         with patch(
-            "daemon.tools.proc_tools.asyncio.create_subprocess_shell",
+            "daemon.tools.proc_tools.asyncio.create_subprocess_exec",
             new=slow_spawn,
         ):
             process_id, err = await manager.start_process(
@@ -1248,7 +1315,7 @@ class TestOwnershipStampIsolation:
     """
 
     def test_the_child_env_carries_no_foreign_ownership_stamp(self, monkeypatch):
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR
 
         monkeypatch.setenv(OWNERSHIP_ENV_VAR, "a-foreign-ambient-id")
         env = proc_tools_module._build_child_env("proc-abc12345")
@@ -1260,7 +1327,7 @@ class TestOwnershipStampIsolation:
         assert env[proc_tools_module._TRACKING_ENV_VAR] == "proc-abc12345"
 
     def test_the_strip_is_a_no_op_without_the_ambient_stamp(self, monkeypatch):
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR
 
         monkeypatch.delenv(OWNERSHIP_ENV_VAR, raising=False)
         env = proc_tools_module._build_child_env("proc-abc12345")
@@ -1275,7 +1342,7 @@ class TestOwnershipStampIsolation:
         rename on either side cannot silently blind the P6 check.
         """
         from daemon.services.bash_spawn_reaper import BASH_TRACKING_ENV_VAR
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR_BY_LANE
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR_BY_LANE
 
         assert OWNERSHIP_ENV_VAR_BY_LANE["proc"] == (
             proc_tools_module._TRACKING_ENV_VAR
@@ -1290,7 +1357,7 @@ class TestForeignStampSmuggling:
     """Leader ruling B: an env overlay cannot forge the OTHER lane's stamp."""
 
     def test_the_overlay_cannot_smuggle_a_foreign_stamp(self, monkeypatch):
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR
         from daemon.tools import proc_tools as pt
 
         monkeypatch.setenv(OWNERSHIP_ENV_VAR, "a-foreign-ambient-id")
@@ -1306,7 +1373,7 @@ class TestForeignStampSmuggling:
         assert env[pt._TRACKING_ENV_VAR] == "proc-abc12345"
 
     def test_the_overlay_cannot_clobber_the_own_stamp(self, monkeypatch):
-        from daemon.services.ram_guard.ladder import OWNERSHIP_ENV_VAR
+        from daemon.services.ram_guard.platform.ladder import OWNERSHIP_ENV_VAR
         from daemon.tools import proc_tools as pt
 
         env = pt._build_child_env(
@@ -1455,7 +1522,7 @@ class TestEnsemble32ProcClassifyParity:
         from daemon.services.ram_guard import set_ram_guard, get_ram_guard
         from daemon.services.ram_guard.guard import RamGuard
         import daemon.tools.proc_tools as pt
-        import daemon.services.ram_guard.tree_reader as tr
+        import daemon.services.ram_guard.platform.linux_proc as tr
         guard = RamGuard(enabled=True, resolved_ceiling=(1024*1024, "test"), platform="linux")
         set_ram_guard(guard)
         monkeypatch.setattr(pt, "_read_stat_entry", lambda root, pid: tr.StatRead(pid=pid, status="absent"))
@@ -1475,7 +1542,7 @@ class TestEnsemble32ProcClassifyParity:
         from daemon.services.ram_guard import set_ram_guard, get_ram_guard
         from daemon.services.ram_guard.guard import RamGuard
         import daemon.tools.proc_tools as pt
-        import daemon.services.ram_guard.tree_reader as tr
+        import daemon.services.ram_guard.platform.linux_proc as tr
         guard = RamGuard(enabled=True, resolved_ceiling=(1024*1024, "test"), platform="linux")
         set_ram_guard(guard)
         monkeypatch.setattr(pt, "_read_stat_entry", lambda root, pid: tr.StatRead(pid=pid, status="unreadable"))
@@ -1496,7 +1563,7 @@ class TestEnsemble32ProcClassifyParity:
         from daemon.services.ram_guard import set_ram_guard, get_ram_guard
         from daemon.services.ram_guard.guard import RamGuard
         import daemon.tools.proc_tools as pt
-        import daemon.services.ram_guard.tree_reader as tr
+        import daemon.services.ram_guard.platform.linux_proc as tr
         guard = RamGuard(enabled=True, resolved_ceiling=(1024*1024, "test"), platform="linux")
         set_ram_guard(guard)
         monkeypatch.setattr(pt, "_read_stat_entry", lambda root, pid: tr.StatRead(pid=pid, status="ok", start_time_jiffies=42))

@@ -64,6 +64,8 @@ class FakeProc:
     pss_state: str = "ok"
     #: The ownership-stamp environ bytes (or ``None`` ⇒ no environ file).
     environ: bytes | None = None
+    #: The ``VmSwap:`` value in kB — ``None`` ⇒ no ``VmSwap:`` line.
+    vm_swap_kb: int | None = None
     #: The extra ``stat`` tail fields — the builder fills the rest.
     extra: dict[str, int] = field(default_factory=dict)
 
@@ -106,11 +108,14 @@ def write_proc_tree(
     *,
     mem_total_kb: int | None = None,
     cgroup_lines: list[str] | None = None,
+    mem_available_kb: int | None = None,
 ) -> Path:
     """Materialise a fake ``/proc`` tree under ``root``.
 
     ``mem_total_kb`` writes a ``meminfo``; ``cgroup_lines`` writes
-    ``self/cgroup`` (the cgroup detector's input).
+    ``self/cgroup`` (the cgroup detector's input).  ``mem_available_kb``
+    writes the ``MemAvailable:`` line — the ONLY input to the derived
+    ceiling (D2).
     """
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -130,6 +135,8 @@ def write_proc_tree(
             if proc.rss_kb is not None:
                 lines.append("VmRSS:\t%d kB" % proc.rss_kb)
             lines.append("VmHWM:\t%d kB" % (proc.rss_kb or 0))
+            if proc.vm_swap_kb is not None:
+                lines.append("VmSwap:\t%d kB" % proc.vm_swap_kb)
             (pid_dir / "status").write_text("\n".join(lines) + "\n")
 
         if proc.pss_state == "unreadable":
@@ -143,10 +150,14 @@ def write_proc_tree(
         if proc.environ is not None:
             (pid_dir / "environ").write_bytes(proc.environ)
 
-    if mem_total_kb is not None:
-        (root / "meminfo").write_text(
-            "MemTotal:       %d kB\nMemFree:         1024 kB\n" % mem_total_kb
-        )
+    if mem_total_kb is not None or mem_available_kb is not None:
+        lines = []
+        if mem_total_kb is not None:
+            lines.append("MemTotal:       %d kB" % mem_total_kb)
+        if mem_available_kb is not None:
+            lines.append("MemAvailable:   %d kB" % mem_available_kb)
+        lines.append("MemFree:         1024 kB")
+        (root / "meminfo").write_text("\n".join(lines) + "\n")
     if cgroup_lines is not None:
         (root / "self").mkdir(exist_ok=True)
         (root / "self" / "cgroup").write_text("\n".join(cgroup_lines) + "\n")
@@ -167,3 +178,104 @@ def kill_tree(root: Path, pids: list[int]) -> None:
                 if target.is_dir():
                     continue
                 target.unlink()
+
+
+# ── The house census (shared) ──────────────────────────────────────────────
+
+
+class KillCensus(list):
+    """The recorded signals — the house ``(pid_or_pgid, sig)`` list, plus
+    the per-leg breakdown so a pin can assert WHICH leg delivered.
+
+    A plain ``list`` subclass: every existing assertion (``census == []``,
+    ``for (_pid, sig) in census``) keeps reading.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        #: The per-PID (union) signals.
+        self.per_pid: list = []
+        #: The per-GROUP signals.
+        self.per_group: list = []
+
+
+def install_kill_census(monkeypatch, tmp_path, *, deliver: bool = True) -> KillCensus:
+    """The house census — records EVERY signal and DELIVERS it.
+
+    **The 2026-12-08 re-cut.**  The ladder's HARDENED leg signals the
+    accounted UNION PER PID (a member that left the tracked process
+    group — the Dec-7 shape), so a double that RAISES on any non-zero
+    per-pid signal makes the new contract untestable.  The double now
+    DELIVERS: the signalled member is removed from the fake tree, so
+    the post-grace union is PROVABLY empty and the hardened verdict is
+    ``KILLED`` (never ``KILL_FAILED``).
+
+    ``deliver=False`` is the discriminating CONTROL: the fake tree stays
+    alive, so the verdict is ``KILL_FAILED`` and the record STAYS in the
+    ledger (the survivors are still the daemon's problem).
+    """
+    import shutil as _shutil
+
+    from daemon.services.ram_guard.platform import ladder as ladder_mod
+    from daemon.services.ram_guard.platform.linux_proc import parse_stat_line
+
+    census = KillCensus()
+
+    def _roots():
+        found = []
+        try:
+            candidates = sorted(tmp_path.rglob("*"))
+        except OSError:
+            return found
+        for candidate in candidates:
+            if not candidate.is_dir():
+                continue
+            try:
+                children = list(candidate.iterdir())
+            except OSError:
+                continue
+            if any(
+                child.is_dir()
+                and child.name.isdigit()
+                and (child / "stat").exists()
+                for child in children
+            ):
+                found.append(candidate)
+        return found
+
+    def _deliver(pgid=None, pid=None):
+        if not deliver:
+            return
+        for root in _roots():
+            for entry in sorted(root.iterdir()):
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    text = (entry / "stat").read_text()
+                except (OSError, ValueError):
+                    continue
+                parsed = parse_stat_line(text)
+                if parsed is None:
+                    continue
+                pgrp = parsed[2]
+                if (pgid is not None and pgrp == pgid) or (
+                    pid is not None and int(entry.name) == pid
+                ):
+                    _shutil.rmtree(entry, ignore_errors=True)
+
+    def _rec_kill(pid, sig):
+        if sig != 0:
+            census.append((pid, sig))
+            census.per_pid.append((pid, sig))
+            _deliver(pid=pid)
+
+    def _rec_killpg(pgid, sig):
+        census.append((pgid, sig))
+        census.per_group.append((pgid, sig))
+        _deliver(pgid=pgid)
+
+    monkeypatch.setattr(ladder_mod.os, "kill", _rec_kill)
+    monkeypatch.setattr(ladder_mod.os, "killpg", _rec_killpg)
+    monkeypatch.setattr(ladder_mod.time, "sleep", lambda s: None)
+    return census
+

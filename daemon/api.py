@@ -5564,6 +5564,25 @@ async def lifespan(app: FastAPI):
     await manager.shutdown()
 
 
+def _ram_guard_wiring_values(config) -> dict:
+    """The operator's CONFIGURED values, as the guard takes them.
+
+    A BEHAVIOURAL seam for the wiring (fix cluster F1's hygiene): the
+    values the operator sets in the config are the values the guard —
+    and therefore the enforcer, and therefore the transient unit — gets.
+    A test asserts the whole chain, so a revert that keeps the tokens
+    but changes their MEANING (a hard-coded 0, an inverted flag) reds.
+    """
+    return {
+        "exec_swap_max_bytes": int(
+            getattr(config.ram_guard, "exec_swap_max_bytes", 0) or 0
+        ),
+        "exec_deny_unit_spawn": bool(
+            getattr(config.ram_guard, "exec_deny_unit_spawn", False)
+        ),
+    }
+
+
 def _boot_ram_guard(app, manager, config):
     """The RAM-guard composition root — ONE boot-time construction.
 
@@ -5581,9 +5600,48 @@ def _boot_ram_guard(app, manager, config):
     resource-monitor house shape) without crashing the lifespan.
     """
     app.state.ram_guard = None
+    # ── D1(vi) — the BOOT SWEEP ──
+    # Any ``ensemble-exec-*.service`` left by a previous daemon life is
+    # an ORPHAN: its consumer is gone but it still holds a MemoryMax
+    # reservation against the host.  The sweep stops + cleans them and
+    # logs the count.  A failed sweep is an ERROR, never silent — the
+    # units remain CAPPED, so the failure is a leak, not a safety hole.
+    #
+    # ── fix cluster C2 ──
+    # The sweep ran UNCONDITIONALLY and SYNCHRONOUSLY in the lifespan,
+    # BEFORE the OFF check — a Boot-SLO exposure after a crash that left
+    # TERM-ignoring orphans (each stop has a 20 s timeout).  It now runs
+    # ONLY when the guard is enabled, and it is BOUNDED (a capped number
+    # of units per boot; the rest are reported, never silently kept).
+    if config.ram_guard_derived_switch:
+        try:
+            from daemon.services.ram_guard.platform.linux_cgroup import (
+                boot_sweep as _ram_boot_sweep,
+            )
+
+            _swept, _sweep_errors = _ram_boot_sweep()
+            if _swept:
+                logger.info(
+                    "[RamGuard] boot sweep: stopped %d lingering exec unit(s)",
+                    _swept,
+                )
+            if _sweep_errors:
+                logger.error(
+                    "[RamGuard] boot sweep FAILED for %d unit(s) — they "
+                    "remain capped but are leaking: %s",
+                    len(_sweep_errors),
+                    ", ".join(_sweep_errors),
+                )
+        except Exception as _sweep_exc:  # noqa: BLE001 — never aborts boot
+            logger.error(
+                "[RamGuard] boot sweep FAILED (%s: %s) — lingering exec "
+                "units were NOT cleaned; they remain capped",
+                type(_sweep_exc).__name__,
+                _sweep_exc,
+            )
     if config.ram_guard_derived_switch:
         import sys as _sys
-        from daemon.services.ram_guard.ladder import platform_supported
+        from daemon.services.ram_guard.platform.ladder import platform_supported
         if not platform_supported(_sys.platform):
             # Non-Linux: the guard is inert (no thread, no registration,
             # no measurement). Mirror the OFF line style.
@@ -5603,28 +5661,283 @@ def _boot_ram_guard(app, manager, config):
                 make_ram_breach_emitter,
             )
 
+            # ── D1(vii) — the BOOT CAPABILITY CHECK (the platform seam) ──
+            # Resolve the platform's enforcer ONCE, before the guard
+            # claims one.  The probe is NON-DESTRUCTIVE (a ``true``
+            # payload) and leaves no unit behind.  On failure the daemon
+            # STILL STARTS, but the guard REFUSES every execution (the
+            # fail-closed default) and the boot line says so.
+            _containment_mode = str(
+                getattr(config.ram_guard, "containment", "require") or "require"
+            )
+            _capability = None
+            try:
+                from daemon.services.ram_guard.platform import (
+                    resolve_enforcer as _ram_resolve_enforcer,
+                )
+
+                # C4 (fix cycle B): the probe uses the SAME knobs the
+                # real enforcer will use, so the probe unit carries the
+                # same MemorySwapMax / InaccessiblePaths shape.
+                _probe_enforcer, _capability = _ram_resolve_enforcer(
+                    _containment_mode,
+                    swap_max_bytes=int(
+                        getattr(config.ram_guard, "exec_swap_max_bytes", 0) or 0
+                    ),
+                    deny_unit_spawn=bool(
+                        getattr(config.ram_guard, "exec_deny_unit_spawn", False)
+                    ),
+                )
+            except Exception as _probe_exc:  # noqa: BLE001 — the probe never aborts boot
+                logger.error(
+                    "[RamGuard] containment capability probe FAILED "
+                    "(%s: %s)",
+                    type(_probe_exc).__name__,
+                    _probe_exc,
+                )
+                _capability = None
+            # ── ADDENDUM 4/5 — the DURABLE publisher (the observer) ──
+            # The path is resolved HERE (the composition root), never in
+            # the core: the core never resolves a path and never writes a
+            # file.  A volatile path (under releases/ or /tmp) is REFUSED
+            # by the publisher itself — the ENFORCEMENT path is
+            # unaffected by the observer's read-side degrading.
+            _snapshot_path = None
+            _publisher = None
+            _snapshot_published = False
+            _boot_epoch_value = None
+            try:
+                from daemon.services.ram_guard.publisher import (
+                    BudgetPublisher,
+                    resolve_channel_dir,
+                    resolve_snapshot_path,
+                    set_volatile_mount_probe,
+                )
+
+                # ── the SHARED OBSERVER CHANNEL (fix cluster F1, item 4e) ──
+                # ONE directory, TWO members: `state.json` (this lane's
+                # snapshot — SINGLE-WRITER, last-write-wins) and
+                # `events.jsonl` (the ledger, whose rotation the seam
+                # owns).  The seam arrives by INJECTION here — the
+                # import freeze forbids the ram_guard package importing
+                # daemon/, so the package never names it.
+                _channel = None
+                try:
+                    from daemon.services.observer_channel import ObserverChannel
+
+                    _channel_dir = resolve_channel_dir(
+                        getattr(config.ram_guard, "budget_snapshot_path", None)
+                        or None,
+                        module_file=Path(__file__),
+                        data_dir=str(getattr(app.state, "data_dir", "") or "") or None,
+                    )
+                    if _channel_dir is not None:
+                        _channel = ObserverChannel(
+                            channel_path=str(_channel_dir)
+                        )
+                except Exception as _channel_exc:  # noqa: BLE001 — never abort boot
+                    logger.error(
+                        "[RamGuard] the shared observer channel could not be "
+                        "opened (%s) — the durable snapshot and the event "
+                        "ledger fall back to the lane's own writer; the "
+                        "enforcement path is unaffected",
+                        type(_channel_exc).__name__,
+                    )
+
+                # The platform's volatile-mount answer (the publisher
+                # itself reads no platform file).
+                try:
+                    from daemon.services.ram_guard.platform.linux_paths import (
+                        is_volatile_mount,
+                    )
+
+                    set_volatile_mount_probe(is_volatile_mount)
+                except Exception:  # noqa: BLE001 — the probe is optional
+                    pass
+
+                _snapshot_path = resolve_snapshot_path(
+                    getattr(config.ram_guard, "budget_snapshot_path", None)
+                    or None,
+                    module_file=Path(__file__),
+                    data_dir=str(getattr(app.state, "data_dir", "") or "") or None,
+                )
+                _boot_epoch_value = None
+                try:
+                    from daemon.services.boot_epoch import get_boot_epoch as _get_boot
+
+                    _boot_dt = _get_boot()
+                    if _boot_dt is not None:
+                        _boot_epoch_value = int(_boot_dt.timestamp())
+                except Exception:  # noqa: BLE001 — the epoch is optional
+                    _boot_epoch_value = None
+                # The SEAM-BACKED snapshot writer (fix cluster G, M1): when
+                # the shared channel could not be opened, the publisher
+                # still writes THROUGH the seam's own discipline (its
+                # advisory lock, its metadata-only shape check, its atomic
+                # replace) — it is NOT a second, weaker writer.  With
+                # neither wired the publisher REFUSES the snapshot and
+                # says so.
+                _snapshot_writer = None
+                if _channel is None and _snapshot_path is not None:
+                    try:
+                        from daemon.services.ram_guard_events import (
+                            make_durable_snapshot_writer,
+                        )
+
+                        _snapshot_writer = make_durable_snapshot_writer(
+                            _snapshot_path
+                        )
+                    except Exception as _writer_exc:  # noqa: BLE001
+                        logger.error(
+                            "[RamGuard] the seam-backed snapshot writer "
+                            "could not be built (%s) — the budget snapshot "
+                            "will be REFUSED (not written unchecked); the "
+                            "enforcement path is unaffected",
+                            type(_writer_exc).__name__,
+                        )
+                _publisher = BudgetPublisher(
+                    _snapshot_path,
+                    channel=_channel,
+                    snapshot_writer=_snapshot_writer,
+                    boot_epoch=_boot_epoch_value,
+                    instance_id="daemon-%d" % os.getpid(),
+                    interval_seconds=(
+                        float(config.ram_guard.budget_publish_interval_ms) / 1000.0
+                    ),
+                )
+            except Exception as _publisher_exc:  # noqa: BLE001 — never abort boot
+                logger.error(
+                    "[RamGuard] the durable budget snapshot publisher could "
+                    "not be created (%s) — the observer's read-side is "
+                    "degraded; the enforcement path is unaffected",
+                    type(_publisher_exc).__name__,
+                )
+
+            # ── item 4d — the DURABLE containment-kill append (the ORDER) ──
+            # The kill path writes AND FSYNCS the record BEFORE the kill is
+            # issued.  The append surface is INJECTED (the import freeze
+            # forbids the package from importing any channel module), so
+            # it is built here at the composition root and handed to the
+            # guard.  The file sits BESIDE the budget snapshot: ONE durable
+            # directory on the install tree.
+            #   MARKED SEAM (item 4e): `make_durable_appender` is the narrow
+            #   internal stand-in for the shared durable-channel module's
+            #   append API; when that module lands this wiring delegates to
+            #   it and the guard does not change.
+            _durable_append = None
+            _events_path = None
+            try:
+                from daemon.services.ram_guard_events import (
+                    make_durable_appender,
+                )
+
+                _publisher_path = (
+                    None if _publisher is None else getattr(_publisher, "path", None)
+                )
+                if _publisher_path is not None:
+                    _events_path = Path(_publisher_path).parent / "events.jsonl"
+                # The SHARED CHANNEL's append API when the channel was
+                # opened; the lane's own appender (the degraded mode, and
+                # the unit tests' seam) otherwise.  Either way the append
+                # happens BEFORE the kill and the lane never truncates or
+                # rotates the event log.
+                _durable_append = make_durable_appender(
+                    path=_events_path, channel=_channel
+                )
+            except Exception as _append_exc:  # noqa: BLE001 — never abort boot
+                _durable_append = None
+                logger.error(
+                    "[RamGuard] the durable containment-kill append surface "
+                    "could not be created (%s) — every kill will be counted "
+                    "as an unwritten record; the enforcement path is "
+                    "unaffected and the ORDER guarantee still holds",
+                    type(_append_exc).__name__,
+                )
             _ram_guard = RamGuard(
                 enabled=True,
                 ceiling_mib=config.ram_guard.ceiling_mib,
                 poll_interval_ms=config.ram_guard.poll_interval_ms,
                 grace_ms=config.ram_guard.grace_ms,
                 pss_confirm_deadline_ms=config.ram_guard.pss_confirm_deadline_ms,
+                ceiling_fraction=config.ram_guard.ceiling_fraction,
+                ceiling_floor_bytes=config.ram_guard.ceiling_floor_bytes,
+                ceiling_hard_cap_bytes=config.ram_guard.ceiling_hard_cap_bytes,
+                fleet_fraction=config.ram_guard.fleet_fraction,
+                fleet_reserve_bytes=config.ram_guard.fleet_reserve_bytes,
+                fleet_hard_cap_bytes=config.ram_guard.fleet_hard_cap_bytes,
+                lane_fraction=config.ram_guard.lane_fraction,
+                containment_mode=_containment_mode,
+                **_ram_guard_wiring_values(config),
+                publisher=_publisher,
+                budget_snapshot_path=(
+                    None if _snapshot_path is None else str(_snapshot_path)
+                ),
+                publish_interval_seconds=(
+                    float(config.ram_guard.budget_publish_interval_ms) / 1000.0
+                ),
+                daemon_instance_id="daemon-%d" % os.getpid(),
+                boot_epoch=_boot_epoch_value,
                 emitter=make_ram_breach_emitter(
                     manager=manager,
                     event_bus=getattr(manager, "_event_bus", None),
                 ),
+                durable_append=_durable_append,
             )
             _ram_guard.start()
             app.state.ram_guard = _ram_guard
             set_ram_guard(_ram_guard)
+            # The containment actually in force: the service lane needs
+            # the capability AND a mode that permits it.
+            _containment_kind = "tracked"
+            _containment_reason = "mode=tracked"
+            if _containment_mode != "tracked":
+                if _capability is not None and getattr(_capability, "available", False):
+                    _containment_kind = "service"
+                    _containment_reason = "capability=available"
+                else:
+                    _containment_reason = (
+                        "mode=" + _containment_mode + " capability="
+                        + str(getattr(_capability, "reason", "not-probed"))
+                    )
+            _enforcer_available = bool(
+                _capability is not None and getattr(_capability, "available", False)
+            )
+            if _containment_mode == "require" and not _enforcer_available:
+                logger.error(
+                    "[RamGuard] containment UNAVAILABLE (%s) — the guard is "
+                    "FAIL-CLOSED: every guarded execution is REFUSED with "
+                    "the typed envelope naming the missing capability; "
+                    "nothing is run unguarded",
+                    _containment_reason,
+                )
+            from daemon.services.ram_guard.platform.memory_info import (
+                read_mem_available_bytes as _ram_read_mem_available,
+            )
+
+            _fleet_budget = _ram_guard.budget_ledger.fleet_budget_bytes(
+                mem_available_bytes=_ram_read_mem_available(Path("/proc")) or 0,
+                daemon_anon_bytes=_ram_guard._daemon_anon_bytes(),
+                reserve_bytes=config.ram_guard.fleet_reserve_bytes,
+            )
+            if _publisher is not None:
+                _snapshot_published = bool(_ram_guard._publish_snapshot())
             logger.info(
-                "[RamGuard] started (ceiling=%d bytes source=%s "
-                "poll_ms=%d grace_ms=%d confirm_ms=%d)",
+                "[RamGuard] started (containment=%s reason=%s "
+                "per_exec_ceiling=%d bytes source=%s fleet=%d bytes "
+                "poll_ms=%d grace_ms=%d confirm_ms=%d fail_closed=%s "
+                "snapshot_published=%s)",
+                _containment_kind,
+                _containment_reason,
                 _ram_guard.resolved_ceiling_bytes,
                 _ram_guard.ceiling_source,
+                _fleet_budget,
                 config.ram_guard.poll_interval_ms,
                 config.ram_guard.grace_ms,
                 config.ram_guard.pss_confirm_deadline_ms,
+                "true" if (
+                    _containment_mode == "require" and not _enforcer_available
+                ) else "false",
+                "true" if _snapshot_published else "false",
             )
         except Exception as ram_guard_boot_exc:
             try:

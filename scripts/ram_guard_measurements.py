@@ -32,7 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from daemon.services.ram_guard.tree_reader import (  # noqa: E402
+from daemon.services.ram_guard.platform.linux_proc import (  # noqa: E402
     read_tree_pss,
     read_tree_rss,
     scan_proc,
