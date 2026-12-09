@@ -1469,6 +1469,43 @@ class InstanceMessagingService:
             self._config.limits.graph_recursion_limit, agent_meta
         )
 
+    def _resolve_turn_step_budget_for_meta(
+        self,
+        agent_meta: Any | None,
+        *,
+        ceiling: int,
+        agent_class: str | None = None,
+    ) -> int:
+        """Compute the effective per-turn graph-step budget from agent metadata.
+
+        Thin wrapper over :func:`daemon.registry.resolve_turn_step_budget`
+        so the ``resolve_turn_step_budget`` import lives in exactly one
+        messaging site (kept local for test-mockability parity with
+        :meth:`_resolve_agent_meta_from_row`). Applies the agent's
+        ``turn_step_budget`` / ``turn_step_budget_multiplier`` and the
+        operator's per-class table
+        (``limits.turn_step_budget_by_agent``) on top of the global
+        ``limits.turn_step_budget`` base, clamped below ``ceiling``.
+
+        Args:
+            agent_meta: Pre-resolved agent metadata (may be ``None``).
+            ceiling: The effective recursion limit for this run.
+            agent_class: Optional agent-class label (registry composite
+                key) used for the class table and the clamp WARN.
+
+        Returns:
+            The effective per-turn step budget as a non-negative ``int``.
+        """
+        from ..registry import resolve_turn_step_budget
+
+        return resolve_turn_step_budget(
+            self._config.limits.turn_step_budget,
+            agent_meta,
+            ceiling=ceiling,
+            class_budgets=self._config.limits.turn_step_budget_by_agent,
+            agent_class=agent_class,
+        )
+
     def _effective_recursion_limit(self, instance_row: Any) -> int:
         """Compute the per-instance LangGraph ``recursion_limit``.
 
@@ -4519,6 +4556,43 @@ class InstanceMessagingService:
         config["recursion_limit"] = self._resolve_recursion_limit_for_meta(
             _messaging_agent_meta
         )
+
+        # Per-agent turn-step budget (live at the dispatch site). Mirrors
+        # the recursion-limit override above: resolve from the already-
+        # resolved agent metadata and the operator's per-class table, then
+        # clamp below the effective recursion ceiling. ``config`` is not
+        # consumed until the astream call below, so updating
+        # ``config["configurable"]`` here is safe.
+        _turn_step_budget_agent_class: str | None = None
+        try:
+            from ..registry import compose_agent_space_key
+
+            _turn_step_budget_agent_class = compose_agent_space_key(
+                getattr(_instance_row_for_meta, "agent_id", None),
+                getattr(_instance_row_for_meta, "agent_tag", None),
+            )
+        except NameError:
+            _turn_step_budget_agent_class = None
+        if not _turn_step_budget_agent_class and _messaging_agent_meta is not None:
+            try:
+                from ..registry import compose_agent_space_key
+
+                _turn_step_budget_agent_class = compose_agent_space_key(
+                    getattr(_messaging_agent_meta, "id", None),
+                    getattr(_messaging_agent_meta, "version_tag", None),
+                )
+            except Exception:  # pragma: no cover - defensive
+                _turn_step_budget_agent_class = None
+
+        config["configurable"]["turn_step_budget"] = (
+            self._resolve_turn_step_budget_for_meta(
+                _messaging_agent_meta,
+                ceiling=config["recursion_limit"],
+                agent_class=_turn_step_budget_agent_class,
+            )
+        )
+        if _turn_step_budget_agent_class:
+            config["configurable"]["agent_id"] = _turn_step_budget_agent_class
 
         # ── Hybrid Context Injection (2026-07-29) ─────────────────────────
         # Capture the once-per-instance ``project_injected`` flag from

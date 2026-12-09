@@ -5,7 +5,7 @@ import logging
 import re
 import sys
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -529,6 +529,39 @@ class AgentMetadata(BaseModel):
             "``limits.graph_recursion_limit``)."
         ),
     )
+    turn_step_budget_multiplier: float = Field(
+        default=1.0,
+        description=(
+            "Multiplier applied to the global "
+            "``limits.turn_step_budget`` for this agent. The turn-step "
+            "budget is the guard that ends a long turn LOUDLY (the "
+            "[LOOP TERMINATION] terminal) instead of letting it die on "
+            "LangGraph's recursion ceiling. Ignored when "
+            "``turn_step_budget`` is set. Non-positive / invalid values "
+            "are treated as ``1.0`` (no change) at resolution time. "
+            "Default 1.0. LIVE at the dispatch site "
+            "(InstanceMessagingService._process_message_with_tracking via "
+            "_resolve_turn_step_budget_for_meta): the per-agent resolver "
+            "(daemon.registry.resolve_turn_step_budget) is called there, "
+            "so this multiplier has effect. The class table "
+            "(limits.turn_step_budget_by_agent) sits between the absolute "
+            "knob and the multiplier in precedence."
+        ),
+    )
+    turn_step_budget: int | None = Field(
+        default=None,
+        description=(
+            "Absolute per-turn graph-step budget override for this "
+            "agent. When set to a positive integer it takes priority "
+            "over ``turn_step_budget_multiplier``. ``None`` (default) "
+            "means defer to the multiplier (and ultimately the global "
+            "``limits.turn_step_budget``). LIVE at the dispatch site "
+            "(InstanceMessagingService._process_message_with_tracking via "
+            "_resolve_turn_step_budget_for_meta); the class table "
+            "(limits.turn_step_budget_by_agent) sits between this "
+            "absolute knob and the multiplier."
+        ),
+    )
 
     model_config = ConfigDict(
         extra="ignore",
@@ -603,6 +636,180 @@ def resolve_recursion_limit(base_limit: int, agent_meta: "AgentMetadata | None")
         return base_limit
 
     return max(1, int(base_limit * multiplier))
+
+
+def resolve_turn_step_budget(
+    base_budget: int,
+    agent_meta: "AgentMetadata | None" = None,
+    *,
+    ceiling: int | None = None,
+    class_budgets: Mapping[str, int] | None = None,
+    agent_class: str | None = None,
+) -> int:
+    """Return the effective per-turn graph-step budget for an agent.
+
+    Applies the per-agent override / multiplier / class table declared
+    in ``meta.json`` and the operator's per-class table on top of the
+    global ``limits.turn_step_budget`` base value, so a long-running
+    working agent (e.g. worker, coder) can be granted a larger per-turn
+    step quota without raising the global budget.
+
+    The shape and the precedence MIRROR :func:`resolve_recursion_limit`
+    exactly — the two guards are the same kind of knob (a per-agent
+    ceiling on a graph-level budget), and one resolver that reads
+    differently from the other would be a trap.
+
+    Precedence (first match wins):
+        1. ``agent_meta.turn_step_budget`` — a positive absolute
+           override (meta.json knob).
+        2. ``class_budgets[label]`` — a positive int from the
+           operator's per-class table (the measured-band override; this
+           is where developer=1008 comes from since meta.json is
+           off-limits). Label = ``agent_class`` if given, else derived
+           from ``agent_meta`` (id + version_tag via
+           ``compose_agent_space_key``), else None (no class-table
+           lookup).
+        3. ``base_budget * agent_meta.turn_step_budget_multiplier`` —
+           the multiplier path (default multiplier is ``1.0``).
+           Non-positive / invalid → fall through.
+        4. ``base_budget``.
+
+    CLAMP: when ``ceiling`` is an int > 0 and the resolved budget is
+    >= ceiling, return ``ceiling - 1`` (0 if ceiling == 1) and emit
+    ONE ``logger.warning`` mirroring graph.py's
+    ``_warn_turn_step_budget_unreachable`` message family (prefix
+    ``[TURN-BUDGET] budget unreachable`` and the "recursion limit
+    stops the run FIRST" semantics) extended with
+    ``agent=<label or ?>``, ``budget=<b>``, ``ceiling=<c>``,
+    ``clamped_to=<c-1>``. The clamp applies to the FINAL value on
+    every path (including the base path, where it fires when the
+    configured base itself is >= the ceiling — the same
+    misconfiguration the boot WARN flags). No resolved budget can be
+    unreachable.
+
+    KILL-SWITCH: a zero-valued base (``0`` or ``0.0``) returns ``0``
+    for EVERY agent and overrides the absolute tier, the class table
+    AND the multiplier tier — so ``LimitsConfig.turn_step_budget``'s
+    contract "0 = the guard is fully OFF … kill-switched" holds for
+    per-agent knobs too: no per-agent budget can resurrect the guard
+    once the base is 0.
+
+    Production caller:
+    ``InstanceMessagingService._process_message_with_tracking`` via
+    ``_resolve_turn_step_budget_for_meta`` (sets
+    ``config["configurable"]["turn_step_budget"]`` per run).
+
+    The base (240) is a provisional MEASUREMENT threshold chosen to
+    sit below every current ceiling, not a claim about any class's
+    band; classes with no measured band fall through to the base —
+    they get measured, not guessed.
+
+    Defensive against duck-typed / partial metadata objects and bad
+    config values: any non-positive multiplier, non-int absolute, or
+    missing attribute falls through to ``base_budget`` so a malformed
+    ``meta.json`` can never zero-out the guard.
+
+    Args:
+        base_budget: The global ``limits.turn_step_budget`` value.
+        agent_meta: The agent's :class:`AgentMetadata` (or a
+            duck-typed object exposing the optional
+            ``turn_step_budget`` / ``turn_step_budget_multiplier`` /
+            ``id`` / ``version_tag`` attributes). ``None`` is treated
+            as "no per-agent override".
+        ceiling: The effective recursion limit for this run; when an
+            int > 0 the resolved budget is clamped below it. ``None``
+            or <= 0 disables the clamp.
+        class_budgets: Optional mapping from agent-class label to a
+            per-class budget (the operator's measured-band override).
+        agent_class: Optional explicit agent-class label (registry
+            composite key, e.g. ``"developer[v2]"``). When omitted it
+            is derived from ``agent_meta``.
+
+    Returns:
+        The effective per-turn step budget as a non-negative ``int``.
+        ``0`` means the guard is OFF for that agent.
+    """
+    # KILL-SWITCH (FIRST check): a zero-valued base is a GLOBAL OFF for
+    # every agent — it overrides the absolute tier, the class table AND
+    # the multiplier tier, so "0 = the guard is fully OFF" holds for
+    # per-agent knobs too. ``base_budget == 0`` covers both ``0`` and
+    # ``0.0``; a non-numeric base falls through to the base path below
+    # (which resolves to 0 defensively).
+    if base_budget == 0:
+        return 0
+
+    # Resolve the class label first (used for the class table and the
+    # clamp WARN).
+    label = agent_class
+    if not label and agent_meta is not None:
+        label = compose_agent_space_key(
+            getattr(agent_meta, "id", None),
+            getattr(agent_meta, "version_tag", None),
+        )
+
+    resolved = None
+
+    # 1. absolute override (meta.json knob)
+    if agent_meta is not None:
+        absolute = getattr(agent_meta, "turn_step_budget", None)
+        if isinstance(absolute, int) and not isinstance(absolute, bool) and absolute > 0:
+            resolved = absolute
+
+    # 2. class table (operator's measured-band override)
+    if resolved is None and label is not None and class_budgets:
+        try:
+            val = (
+                class_budgets.get(label)
+                if hasattr(class_budgets, "get")
+                else class_budgets[label]
+            )
+        except Exception:
+            val = None
+        if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+            resolved = val
+
+    # 3. multiplier path
+    if resolved is None and agent_meta is not None:
+        multiplier = getattr(agent_meta, "turn_step_budget_multiplier", 1.0)
+        if not (
+            isinstance(multiplier, bool)
+            or not isinstance(multiplier, (int, float))
+            or multiplier <= 0
+        ):
+            try:
+                resolved = max(0, int(base_budget * multiplier))
+            except (TypeError, ValueError):
+                resolved = None
+
+    # 4. base
+    if resolved is None:
+        try:
+            resolved = max(0, int(base_budget))
+        except (TypeError, ValueError):
+            resolved = 0
+
+    # Clamp: no resolved budget may be unreachable relative to the
+    # recursion ceiling.
+    if isinstance(ceiling, int) and not isinstance(ceiling, bool) and ceiling > 0:
+        if resolved >= ceiling:
+            clamped = ceiling - 1 if ceiling > 1 else 0
+            logger.warning(
+                "[TURN-BUDGET] budget unreachable: turn_step_budget=%d is at "
+                "or above the graph recursion ceiling=%d — the recursion "
+                "limit stops the run FIRST, so the budget guard can never "
+                "fire. agent=%s, budget=%d, ceiling=%d, clamped_to=%d. "
+                "Raise limits.graph_recursion_limit above the budget.",
+                resolved,
+                ceiling,
+                label if label else "?",
+                resolved,
+                ceiling,
+                clamped,
+            )
+            resolved = clamped
+
+    return resolved if resolved is not None else 0
+
 
 
 class AgentRegistry:
@@ -747,6 +954,15 @@ class AgentRegistry:
                     ),
                     recursion_limit_multiplier=meta.get("recursion_limit_multiplier", 1.0),
                     recursion_limit=meta.get("recursion_limit"),
+                    # The turn-step budget (release 1) — the per-agent
+                    # override / multiplier for the guard that ends a
+                    # long turn LOUDLY. Mapped here for the same reason
+                    # as the recursion pair: a field that is not mapped
+                    # at discovery never leaves its default.
+                    turn_step_budget_multiplier=meta.get(
+                        "turn_step_budget_multiplier", 1.0
+                    ),
+                    turn_step_budget=meta.get("turn_step_budget"),
                     # ``mcp_full_access`` (Approach B): per-agent opt-out
                     # from the CR-3 read-only strip. Missing/None means
                     # no opt-out (empty list); unknown entries are
@@ -813,6 +1029,10 @@ class AgentRegistry:
                         ),
                         recursion_limit_multiplier=meta.get("recursion_limit_multiplier", 1.0),
                         recursion_limit=meta.get("recursion_limit"),
+                        turn_step_budget_multiplier=meta.get(
+                            "turn_step_budget_multiplier", 1.0
+                        ),
+                        turn_step_budget=meta.get("turn_step_budget"),
                         mcp_full_access=meta.get("mcp_full_access", []) or [],
                     )
                 except Exception as e2:
