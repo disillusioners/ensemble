@@ -1,4 +1,21 @@
-"""Centralized agent registry for discovering and managing agent metadata."""
+"""Centralized agent registry for discovering and managing agent metadata.
+
+Size rationale (~1827 lines, refreshed 2026-12-09): this file is the ONE
+registry unit — directory discovery (versioned ``base[tag]`` parsing +
+custom-agent merge) and the resolution surface layered on top of it
+(``get`` / ``get_resolved`` / ``get_version`` / ``resolve_to_id``), plus
+the two mirrored per-agent budget resolvers (``resolve_recursion_limit``
+and ``resolve_turn_step_budget``) and the single composite-key derivation
+(``compose_agent_space_key``). The resolvers are DELIBERATELY mirror
+implementations of one another (a per-agent ceiling on a graph-level
+budget) — splitting them into separate modules would let their precedence
+tables drift, which is the exact trap the mirror exists to prevent. The
+composite key must stay beside discovery because it IS discovery's key
+format (``_parse_agent_dir_name``), and every ``agent_space_key`` seam
+depends on that one derivation. The turn-step-budget lane grew this file
+~222 lines into the 1000-3000 band; a future split would have to keep the
+two resolvers' parity and the single composite-key derivation together.
+"""
 
 import json
 import logging

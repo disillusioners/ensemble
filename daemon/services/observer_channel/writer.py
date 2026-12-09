@@ -29,6 +29,18 @@ Two rules dominate the implementation:
 * **NEVER CRASH THE CALLER.**  Every public entry point returns a typed
   result carrying a stable machine-readable reason code.  Exceptions are
   caught broadly at the boundary and converted into that typed failure.
+
+Size rationale (~1513 lines, refreshed 2026-12-09): the write half is ONE
+cohesion unit — path resolution, the atomic snapshot writer, the
+append-only event writer, the rotation and the secret guard — bound by the
+two rules above. The secret guard is consulted from EVERY write site, the
+rotation is inseparable from the append (a line must land in exactly one
+generation under the lock), and both writers share the one resolution
+helper and the typed result envelope. Splitting them would scatter the
+single METADATA-ONLY check away from the writes it protects and force the
+lock/rotation contract to be re-taught at each boundary. The read half is
+ALREADY a separate module (``reader.py``), which is the natural seam; what
+remains here is the irreducible write surface, not ambition.
 """
 
 from __future__ import annotations

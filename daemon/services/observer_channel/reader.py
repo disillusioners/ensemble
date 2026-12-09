@@ -22,7 +22,6 @@ module, reads no settings and touches no database.
 from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
 from typing import Any, Optional
 
@@ -31,8 +30,6 @@ from .writer import (
     ROTATED_EVENTS_FILENAME,
     STATE_FILENAME,
 )
-
-logger = logging.getLogger(__name__)
 
 #: The member names, in the order the reader walks them.
 _GENERATION_ORDER = (ROTATED_EVENTS_FILENAME, EVENTS_FILENAME)

@@ -4532,6 +4532,7 @@ class InstanceMessagingService:
         # Resolution reuses :meth:`_resolve_agent_meta_from_row` so the
         # versioned (``get_version`` → ``get_resolved``) fallback lives
         # in one place (S2 fix preserved by the helper).
+        _instance_row_for_meta: Any | None = None
         _messaging_agent_meta: Any | None = None
         try:
             _instance_row_for_meta = await asyncio.to_thread(
@@ -4567,22 +4568,39 @@ class InstanceMessagingService:
         try:
             from ..registry import compose_agent_space_key
 
-            _turn_step_budget_agent_class = compose_agent_space_key(
-                getattr(_instance_row_for_meta, "agent_id", None),
-                getattr(_instance_row_for_meta, "agent_tag", None),
-            )
-        except NameError:
-            _turn_step_budget_agent_class = None
-        if not _turn_step_budget_agent_class and _messaging_agent_meta is not None:
-            try:
-                from ..registry import compose_agent_space_key
-
-                _turn_step_budget_agent_class = compose_agent_space_key(
+            # Two label sources, IN ORDER: the instance row first
+            # (authoritative ``agent_id``/``agent_tag``), then the
+            # resolved meta (``id``/``version_tag``). First non-empty
+            # label wins — ``compose_agent_space_key`` returns ``None``
+            # for a missing base id, so ``None``/``""`` means "try the
+            # next source".
+            for _base_id, _tag in (
+                (
+                    getattr(_instance_row_for_meta, "agent_id", None),
+                    getattr(_instance_row_for_meta, "agent_tag", None),
+                ),
+                (
                     getattr(_messaging_agent_meta, "id", None),
                     getattr(_messaging_agent_meta, "version_tag", None),
-                )
-            except Exception:  # pragma: no cover - defensive
-                _turn_step_budget_agent_class = None
+                ),
+            ):
+                _label = compose_agent_space_key(_base_id, _tag)
+                if _label:
+                    _turn_step_budget_agent_class = _label
+                    break
+        except ImportError as _label_exc:  # pragma: no cover - defensive
+            # A failing ``from ..registry import compose_agent_space_key``
+            # raises ``ImportError`` (incl. ``ModuleNotFoundError``), so
+            # that — not ``NameError`` — is what this guard catches.
+            # ``_instance_row_for_meta`` is initialised above, so no
+            # ``NameError`` can arise here. Degrade to no label (the guard
+            # then falls back to the instance id for its lane); the
+            # DEBUG names the cause so the degrade path is observable.
+            logger.debug(
+                f"[Messaging] Failed to derive turn-step-budget agent class "
+                f"for {instance_id[:8]}...: {_label_exc}"
+            )
+            _turn_step_budget_agent_class = None
 
         config["configurable"]["turn_step_budget"] = (
             self._resolve_turn_step_budget_for_meta(
