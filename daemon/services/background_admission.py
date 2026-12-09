@@ -5,17 +5,16 @@ THRESHOLD-based. A background candidate is admitted when the FLEET-WIDE
 count of RECENT non-background WORK ITEMS — the SAME shared witness set the
 atomic claim path folds into its BACKGROUND gate
 (``daemon/repositories/job_queue/_idle_predicate_sql
-.task_idle_witness_body``) — is AT OR BELOW a tunable bound ``B``.
+.background_witness_union_count_sql``) — is AT OR BELOW a tunable
+bound ``B``.
 
-THE POPULATION, STATED PRECISELY. The count is the number of live
-non-background **TASKS**: a task whose lane flag is
-``is_background = false`` (defer work IS non-background work — it
-counts), that JOINs an ``instances`` row (an INNER join — a task whose
-instance row is missing is NOT a witness), whose linked JobItem is not
-TERMINAL (``done``/``dead``, not soft-deleted), and whose status is
-``running``/``paused`` — OR ``pending`` with a linked JobItem that is
-not still ``queued``. A task with NO linked JobItem at all COUNTS. It
-is NOT "all live work": it is this TASK-side witness set only.
+THE POPULATION, STATED PRECISELY. The count is the RECENCY-WINDOWED
+JOB+TASK UNION (R4): JOB-side witnesses (queued/active non-background
+JobItems) UNION TASK-side witnesses (the shared task-side idle
+definition), DE-DUPLICATED by work item. It is NOT "all live work" and
+NOT a task-only set — the task-only statement was the RETIRED fact
+superseded by R4. The live definition is
+``_idle_predicate_sql.background_witness_union_count_sql``.
 
 WITNESSES ARE NOT SLOTS. The count is a count of TASK WITNESSES, not
 of occupied claim slots: a ``pending`` task with no linked JobItem

@@ -880,18 +880,57 @@ class TestTriggerNextJobSync:
             "trigger_next_job_sync must acquire a job_locks row via "
             "start_job_atomic_with_lock (PG abort-at-COMMIT otherwise)"
         )
-        assert any(lk.job_id == next_job.job_id for lk in after_locks)
+        assert any(
+            lk.job_id == next_job.job_id
+            and lk.instance_id == next_job.instance_id
+            for lk in after_locks
+        )
 
     def test_trigger_next_job_sync_uses_locked_helper_ast_pin(self):
-        """AST pin: the queue-scoped path uses start_job_atomic_with_lock."""
+        """AST pin: the queue-scoped path uses start_job_atomic_with_lock.
+
+        Real AST pin (not a text pin): parse the module, locate the
+        ``trigger_next_job_sync`` method, walk its AST for ``Call`` nodes
+        and assert the locked helper is called and the unlocked helper
+        is not.
+        """
         import ast
         import inspect
 
         from daemon.services import job_queue_service as m
 
-        src = inspect.getsource(m.JobQueueService.trigger_next_job_sync)
-        assert "start_job_atomic_with_lock" in src
-        assert "start_job_atomic(" not in src.replace("start_job_atomic_with_lock(", "")
+        module_path = inspect.getsourcefile(m)
+        with open(module_path) as fh:
+            tree = ast.parse(fh.read())
+
+        target = None
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name == "JobQueueService":
+                for item in node.body:
+                    if (
+                        isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and item.name == "trigger_next_job_sync"
+                    ):
+                        target = item
+                        break
+        assert target is not None, "trigger_next_job_sync not found"
+
+        call_names = set()
+        for node in ast.walk(target):
+            if isinstance(node, ast.Call):
+                func = node.func
+                if isinstance(func, ast.Attribute):
+                    call_names.add(func.attr)
+                elif isinstance(func, ast.Name):
+                    call_names.add(func.id)
+
+        assert "start_job_atomic_with_lock" in call_names, (
+            "trigger_next_job_sync must call start_job_atomic_with_lock"
+        )
+        assert "start_job_atomic" not in call_names, (
+            "trigger_next_job_sync must not call the unlocked "
+            "start_job_atomic"
+        )
 
 
 class TestJobQueueServiceQueueAwareEnqueue:

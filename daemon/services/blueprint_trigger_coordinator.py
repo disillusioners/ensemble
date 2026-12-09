@@ -201,6 +201,7 @@ RELEASE_GUARD_PROBE_ATTEMPTS = 3
 
 #: The delay between the guard's probes, in seconds.
 RELEASE_GUARD_PROBE_DELAY_SECONDS = 0.1
+RELEASE_GUARD_PROBE_TIMEOUT_SECONDS = 5.0
 
 
 
@@ -623,7 +624,20 @@ class BlueprintTriggerCoordinator:
                 return False
             if not job_id or existing.get("job_id") != job_id:
                 return False
-            verdict = await self._probe_job_terminality(job_id)
+            try:
+                verdict = await asyncio.wait_for(
+                    self._probe_job_terminality(job_id),
+                    timeout=RELEASE_GUARD_PROBE_TIMEOUT_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "C7: release_by_job probe TIMED OUT for job %s "
+                    "(held the per-project lock for %s s) — treating as "
+                    "INDETERMINATE, keeping lease",
+                    job_id,
+                    RELEASE_GUARD_PROBE_TIMEOUT_SECONDS,
+                )
+                verdict = None
             if verdict is not True:
                 logger.warning(
                     "C7: REFUSING the daemon-side lease release for project "
@@ -1156,6 +1170,21 @@ class BlueprintTriggerCoordinator:
                 return False
             job_id = existing.get("job_id")
             if not job_id:
+                # Item 3 (commit 13): a job-less lease inside its TTL
+                # is NOT released — the TTL is the backstop.
+                if not self._lease_is_expired(existing):
+                    return False
+                # Item 2 (commit 13): keep the release (a job-less
+                # lease can never be coalesced, so keeping it forever
+                # makes the project permanently un-buildable) but make
+                # it LOUD.
+                logger.warning(
+                    "C7: releasing job-less lease for project %s "
+                    "(no job_id) — a lease with no job_id cannot be "
+                    "coalesced, so keeping it forever would make the "
+                    "project permanently un-buildable; releasing it.",
+                    project_id,
+                )
                 self._delete_lease(project_id)
                 return True  # Lease released
             try:

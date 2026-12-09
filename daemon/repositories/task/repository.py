@@ -637,6 +637,15 @@ class TaskRepository:
         cannot be proven here), so the statement is KEPT and the
         difference is disclosed rather than papered over.
 
+        D-1 UNDER-REPORTING CONSEQUENCE: because the count is a
+        post-decision re-read, a genuine hold can be UNDER-REPORTED
+        (no receipt emitted) when the re-read count has moved below
+        the bound even though the claim held. Closing that gap would
+        require a pre-claim read, which would move the probe in front
+        of the decision it reports on; the probe stays post-decision
+        and report-only, and the gap is named here rather than
+        papered over.
+
         Returns:
             The count, or ``None`` when it could not be read.
         """
@@ -5068,6 +5077,14 @@ class TaskRepository:
                     background_candidate_project_id
                 )
 
+            # D-1 UNDER-REPORTING CONSEQUENCE: because the count is a
+            # post-decision re-read, a genuine hold can be UNDER-REPORTED
+            # (no receipt emitted) when the re-read count has moved below
+            # the bound even though the claim held. Closing that gap
+            # would require a pre-claim read, which would move the probe
+            # in front of the decision it reports on; the probe stays
+            # post-decision and report-only, and the gap is named here.
+            #
             # THE COUNT IS READ ONLY WHEN THE RECEIPT WILL BE EMITTED
             # (bg-claim-gate-parity, commit 10, 2026-12-09 — item 2).
             #

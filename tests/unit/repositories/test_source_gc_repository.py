@@ -954,7 +954,7 @@ class TestP11BootNoBehaviorChange:
         # ("# BACKGROUND admission THRESHOLD (bg-claim-gate-parity, ..."),
         # so the tuple entry alone satisfies the marker check. Token is the
         # hyphenated lane name, disjoint from every other marker over the
-        # span (verified: 1 occurrence, in this lane's own hunk).
+        # span (verified: 2 occurrences, both in this lane's own hunks).
         "bg-claim-gate-parity",
         # cycle-3 (2026-11-20): the SELF-SERVICE-PROMOTE lane's sanctioned
         # changes to daemon/manager.py — the executor unit-identity stamper
