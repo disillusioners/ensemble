@@ -42,6 +42,18 @@ there (a nested registration would be destroyed by removing the container).
 The raw store is re-read immediately before every removal and the candidate
 is re-evaluated; a verdict change means SKIP + RECORD, never a force.
 
+LIVE-PROCESS OCCUPANCY (common to every rule)
+---------------------------------------------
+One run-wide process-cwd census (read-only /proc/*/cwd, cwd leg only, own
+pid + scanner child excluded, boundary-anchored, "(deleted)" filtered) is
+reused by EVERY candidate under rules (a), (b), (c) and --retire-base-class.
+Completeness is gated: an unreadable cwd makes the census PARTIAL, and a
+partial census is UNKNOWN for every candidate whose cwd match cannot be
+excluded — UNKNOWN BLOCKS.  A live cwd inside the candidate is
+"held-by-live-process" and BLOCKS.  The census is re-scanned immediately
+before every removal and the candidate re-evaluated; only UNHELD proceeds.
+WORKTREE_RETIRE_PROC_ROOT is a TEST SEAM ONLY.
+
 THE MEASUREMENT CONTRACT
 ------------------------
 bytes_freed is df -B1 used(before) - used(after), never manifest arithmetic.
@@ -482,65 +494,162 @@ def registry_gate(candidate_real: str, raw: dict) -> str | None:
     return None
 
 
-def scan_process_cwd():
-    """ONE /proc pass: ``(rows, unreadable_count)`` or None when /proc fails.
+#: The occupancy scan program.  It is passed to `python3 -c` as a ONE-LINE
+#: source (`exec(<repr of body>)`) so the receipt can carry the exact command
+#: line without embedded newlines.  Read-only; cwd leg ONLY (the exe leg is
+#: unreliable for venv interpreters); own pid excluded; "(deleted)" filtered.
+PROC_SCAN_BODY = """
+import json,os,sys
+root=sys.argv[1]
+own=int(sys.argv[2])
+rows=[]
+present=0
+gone=0
+unreadable=0
+try:
+    entries=os.listdir(root)
+except OSError as exc:
+    print(json.dumps({"error": type(exc).__name__+":"+str(exc)}))
+    sys.exit(2)
+for name in entries:
+    if not name.isdigit():
+        continue
+    pid=int(name)
+    if pid==own or pid==os.getpid():
+        continue
+    present+=1
+    try:
+        cwd=os.readlink(os.path.join(root,name,"cwd"))
+    except FileNotFoundError:
+        gone+=1
+        continue
+    except OSError:
+        unreadable+=1
+        continue
+    rows.append([pid,cwd])
+print(json.dumps({"rows":rows,"present":present,"gone":gone,"unreadable":unreadable,"inspectable":len(rows)+gone}))
+"""
+PROC_SCAN_SOURCE = "exec(" + repr(PROC_SCAN_BODY) + ")"
 
-    A process whose ``/proc/<pid>/cwd`` cannot be read may be sitting in the
-    candidate tree, so an unreadable entry is UNKNOWN-HELD, never unheld.
-    The scanner's own pid is excluded (the `git -C` cwd trap).
+
+def capture_process_occupancy() -> dict:
+    """ONE process-cwd census for the whole run (cwd leg only).
 
     WORKTREE_RETIRE_PROC_ROOT is a TEST SEAM ONLY (a synthetic process table
     for pytest); production always reads /proc.
     """
     proc_root = os.environ.get("WORKTREE_RETIRE_PROC_ROOT", "/proc")
+    command = [sys.executable, "-c", PROC_SCAN_SOURCE, proc_root, str(os.getpid())]
+    rc, out, err = run(command, timeout=120)
+    snapshot = {
+        "proc_root": proc_root,
+        "command": shlex.join(command),
+        "exit": 124 if rc is None else int(rc),
+        "stdout": out,
+        "stderr": err,
+        "error": None,
+        "rows": [],
+        "present": 0,
+        "inspectable": 0,
+        "unreadable": 0,
+    }
+    if rc != 0:
+        snapshot["error"] = err.strip() or out.strip() or f"rc={rc}"
+        return snapshot
     try:
-        entries = os.listdir(proc_root)
-    except OSError:
-        return None
+        document = json.loads(out)
+    except ValueError as exc:
+        snapshot["error"] = f"scan-output-unparseable:{exc}"
+        return snapshot
+    if isinstance(document, dict) and document.get("error"):
+        snapshot["error"] = str(document["error"])
+        return snapshot
     rows: list[tuple[int, str]] = []
-    unreadable = 0
-    own = os.getpid()
-    for entry in entries:
-        if not entry.isdigit():
-            continue
-        pid = int(entry)
-        if pid == own:
-            continue
-        pid_dir = os.path.join(proc_root, entry)
+    for item in document.get("rows", []) if isinstance(document, dict) else []:
         try:
-            with open(os.path.join(pid_dir, "cmdline"), "rb") as handle:
-                handle.read(1)
-        except FileNotFoundError:
-            continue  # the process exited between listdir and read
-        except OSError:
-            unreadable += 1
+            pid, raw_cwd = int(item[0]), item[1]
+        except (TypeError, ValueError, IndexError):
             continue
+        if not isinstance(raw_cwd, str):
+            continue
+        if raw_cwd.endswith(" (deleted)"):
+            continue  # filter "(deleted)" — a deleted cwd is no live holder
         try:
-            cwd = os.readlink(os.path.join(pid_dir, "cwd"))
-        except FileNotFoundError:
-            continue
+            cwd = os.path.realpath(raw_cwd)
         except OSError:
-            unreadable += 1
-            continue
+            cwd = raw_cwd
         rows.append((pid, cwd))
-    return rows, unreadable
+    snapshot["rows"] = rows
+    snapshot["present"] = int(document.get("present", 0))
+    snapshot["inspectable"] = int(document.get("inspectable", len(rows)))
+    snapshot["unreadable"] = int(document.get("unreadable", 0))
+    return snapshot
 
 
-def process_occupancy(candidate_real: str):
-    """``(held_pids, refusal_reasons)`` for the process-cwd occupancy gate."""
-    scan = scan_process_cwd()
-    if scan is None:
-        return None, ["proc-census-unavailable(/proc unreadable)"]
-    rows, unreadable = scan
-    held = sorted(
-        pid for pid, cwd in rows
-        if cwd and path_is_within(os.path.realpath(cwd), candidate_real)
+def occupancy_complete(snapshot: dict | None) -> bool:
+    return bool(snapshot) and not snapshot.get("error") and int(snapshot.get("unreadable", 0)) == 0
+
+
+def occupancy_signature(snapshot: dict | None):
+    if not snapshot:
+        return None
+    return (
+        snapshot.get("error"),
+        int(snapshot.get("present", 0)),
+        int(snapshot.get("unreadable", 0)),
+        tuple(sorted(snapshot.get("rows", []))),
     )
-    if held:
-        return held, ["held=pids:" + ",".join(map(str, held))]
-    if unreadable:
-        return None, [f"proc-census-partial(unreadable={unreadable})+unknown-held"]
-    return [], None
+
+
+def cwd_inside(cwd: str, candidate_real: str) -> bool:
+    """Boundary-anchored: cwd == realpath OR cwd starts with realpath + '/'."""
+    real = candidate_real.rstrip("/") or "/"
+    path = cwd.rstrip("/") or "/"
+    if path == real:
+        return True
+    if real == "/":
+        return path.startswith("/")
+    return path.startswith(real + "/")
+
+
+def occupancy_for(candidate_real: str, snapshot: dict | None) -> dict:
+    """The common occupancy verdict for ONE candidate: unheld / held / unknown."""
+    if not snapshot or snapshot.get("error"):
+        reason = (snapshot or {}).get("error") or "scan-unavailable"
+        return {
+            "verdict": "unknown",
+            "pids": [],
+            "reason": f"process-census-incomplete({reason})",
+        }
+    pids = sorted(
+        pid for pid, cwd in snapshot.get("rows", []) if cwd_inside(cwd, candidate_real)
+    )
+    if pids:
+        return {
+            "verdict": "held",
+            "pids": pids,
+            "reason": "held-by-live-process(pids=" + ",".join(map(str, pids)) + ")",
+        }
+    if int(snapshot.get("unreadable", 0)) > 0:
+        return {
+            "verdict": "unknown",
+            "pids": [],
+            "reason": (
+                "process-census-incomplete(unreadable="
+                f"{snapshot.get('unreadable')},present={snapshot.get('present')},"
+                f"inspectable={snapshot.get('inspectable')})"
+            ),
+        }
+    return {"verdict": "unheld", "pids": [], "reason": None}
+
+
+def held_display(candidate: dict) -> str:
+    held = candidate.get("held") or {}
+    verdict = held.get("verdict", "unknown")
+    pids = held.get("pids") or []
+    if verdict == "held":
+        return "held:pids:" + ",".join(map(str, pids)) if pids else "held"
+    return verdict
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -835,6 +944,10 @@ def _public_candidate(candidate: dict) -> dict:
         "is_stage": candidate["is_stage"],
         "stage_version": candidate["stage_version"],
         "keep_role": candidate["keep_role"],
+        "held": {
+            "verdict": (candidate.get("held") or {}).get("verdict", "unknown"),
+            "pids": list((candidate.get("held") or {}).get("pids", [])),
+        },
     }
 
 
@@ -895,10 +1008,16 @@ def evaluate(record: dict, ctx: dict) -> dict | None:
         "is_stage": is_stage,
         "stage_version": version_tag,
         "keep_role": None,
+        "held": {"verdict": "unknown", "pids": []},
         "_tree_sha": None,
     }
     if not candidate["head"] and os.path.isdir(real):
         candidate["head"] = rev_parse(real, "HEAD")
+
+    # ── LIVE-PROCESS OCCUPANCY (common to every rule): computed from the ONE
+    #    run-wide cwd snapshot; a held/unknown verdict BLOCKS a rule candidate.
+    occupancy = occupancy_for(real, ctx.get("occupancy"))
+    candidate["held"] = {"verdict": occupancy["verdict"], "pids": list(occupancy["pids"])}
 
     # ── REPORT-ONLY classes: never candidates, whatever their hygiene. ──────
     label = report_only_label(real, base, record, ctx)
@@ -906,6 +1025,13 @@ def evaluate(record: dict, ctx: dict) -> dict | None:
         candidate["class"] = label
         candidate["verdict"] = V_REPORT
         candidate["reasons"] = [label]
+        return candidate
+
+    # Occupancy gate — every rule (a)/(b)/(c)/base.  Unknown is BLOCKED.
+    if occupancy["verdict"] != "unheld":
+        candidate["class"] = "stage" if is_stage else ("base" if is_base else "worktree")
+        candidate["verdict"] = V_BLOCK
+        candidate["reasons"] = [occupancy["reason"]]
         return candidate
 
     # ── REGISTRY GATE: before anything else. ────────────────────────────────
@@ -1019,11 +1145,6 @@ def evaluate(record: dict, ctx: dict) -> dict | None:
     #    process-cwd occupancy check.  Base trees never enter rule (b).
     if is_base:
         candidate["class"] = "base"
-        _held, occupancy_reasons = process_occupancy(real)
-        if occupancy_reasons:
-            candidate["verdict"] = V_BLOCK
-            candidate["reasons"] = occupancy_reasons
-            return candidate
         if candidate["clean"] and candidate["reachable_latest"]:
             candidate["pushed"] = True
             reasons = list(measure_reasons)
@@ -1213,6 +1334,13 @@ def classifier_positive_control():
             "fingerprint": registry_fingerprint(raw),
             "census": census,
             "retire_base_class": False,
+            # The classifier control exercises CLASSIFICATION only; it uses a
+            # synthetic complete/empty process table so the occupancy gate is
+            # a clean pass (the occupancy gate has its own synthetic controls).
+            "occupancy": {
+                "error": None, "rows": [], "present": 0,
+                "inspectable": 0, "unreadable": 0,
+            },
             "maxdepth": 3,
             "du_timeout": 10.0,
         }
@@ -1715,6 +1843,7 @@ def execute_removals(args, ctx: dict, candidates: list[dict], legs: list[dict], 
     # Pre-manifest re-check against the current registry, so the payload
     # manifest describes trees that are still RETIRE at this instant.
     fresh_ctx = make_context(args)
+    fresh_ctx["occupancy"] = ctx.get("occupancy")
     fresh_by_path: dict[str, dict] = {}
     for record in fresh_ctx["census"]:
         candidate = evaluate(record, fresh_ctx)
@@ -1777,7 +1906,15 @@ def execute_removals(args, ctx: dict, candidates: list[dict], legs: list[dict], 
         # Re-read the RAW STORE immediately before EVERY removal and
         # re-evaluate; a verdict change means SKIP + RECORD.
         before_fingerprint = fresh_ctx["fingerprint"]
+        # Occupancy freshness: re-scan immediately before EVERY removal.
+        fresh_occupancy = capture_process_occupancy()
+        if occupancy_signature(fresh_occupancy) != occupancy_signature(ctx.get("occupancy")):
+            notes.append(
+                "process occupancy census changed during the run; candidate "
+                "re-evaluated before removal: " + candidate["path"]
+            )
         current_ctx = make_context(args)
+        current_ctx["occupancy"] = fresh_occupancy
         if current_ctx["fingerprint"] != before_fingerprint:
             notes.append(
                 "raw store changed during the run; candidate re-evaluated before removal: "
@@ -1958,6 +2095,7 @@ def _summary_lines(
     for candidate in candidates:
         lines.append(
             f"{candidate['verdict']} {candidate['path']} class={candidate['class']} "
+            f"held={held_display(candidate)} "
             f"reasons={','.join(candidate['reasons']) or '-'}"
         )
     before = receipt["df_before"]
@@ -2061,7 +2199,10 @@ def run_main(args) -> int:
             f"fetch ran ({fetch_display}); remote-tracking refs may have been updated; "
             "--no-fetch disables the fetch"
         )
+    # ONE process-cwd census for the whole run (re-scanned before removals).
+    occupancy = capture_process_occupancy()
     ctx = make_context(args)
+    ctx["occupancy"] = occupancy
     ctx["run_id"] = run_id
     ctx["receipt_dir"] = receipt_dir
     # Hardlink discipline: per-tree sum vs ONE deduped fleet invocation.
@@ -2096,6 +2237,31 @@ def run_main(args) -> int:
     legs.append({
         "kind": "READ-ONLY", "id": "2", "name": "census-union", "body": census_body, "exit": 0,
     })
+    # READ-ONLY leg 2b: the process occupancy census (exact scan command line).
+    occupancy_body = [
+        f"command: {occupancy['command']}",
+        f"proc_root: {occupancy['proc_root']}",
+        f"entries_present: {occupancy['present']}",
+        f"entries_inspectable: {occupancy['inspectable']}",
+        f"unreadable_cwd: {occupancy['unreadable']}",
+        f"complete: {occupancy_complete(occupancy)}",
+    ]
+    if occupancy.get("error"):
+        occupancy_body.append(f"error: {occupancy['error']}")
+    if occupancy["stderr"].strip():
+        occupancy_body.append(f"stderr: {occupancy['stderr'].strip()}")
+    occupancy_body.append(
+        "stdout: " + (occupancy["stdout"].strip() or "(empty)")
+    )
+    occupancy_body.append(f"cwd_rows: {len(occupancy['rows'])}")
+    for pid, cwd in occupancy["rows"]:
+        occupancy_body.append(f"row: pid={pid} cwd={cwd}")
+    if not occupancy["rows"]:
+        occupancy_body.append("(no readable cwd rows)")
+    legs.append({
+        "kind": "READ-ONLY", "id": "2b", "name": "process occupancy census",
+        "body": occupancy_body, "exit": occupancy["exit"],
+    })
     # READ-ONLY leg 3: classifier positive control.
     legs.append({
         "kind": "READ-ONLY", "id": "3", "name": "positive-control-classifier",
@@ -2126,6 +2292,7 @@ def run_main(args) -> int:
     for candidate in candidates:
         verdict_body.append(
             f"{candidate['verdict']} {candidate['path']} class={candidate['class']} "
+            f"held={held_display(candidate)} "
             f"reasons={','.join(candidate['reasons']) or '-'}"
         )
         if candidate["real_bytes"] is not None or candidate["apparent_bytes"] is not None:
