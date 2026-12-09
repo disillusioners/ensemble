@@ -412,15 +412,7 @@ class TestTheTrip:
             compiled = _build_graph(real_graph, provider).compile()
             await compiled.ainvoke(
                 {"messages": [HumanMessage(content="go", id="h1")]},
-                {
-                    "configurable": {
-                        "thread_id": "t-durable",
-                        "turn_step_budget": 6,
-                        "turn_step_budget_mode": "enforce",
-                    },
-                    "metadata": {"wt_path": SECRET_SENTINEL},
-                    "recursion_limit": 5000,
-                },
+                _config("t-durable", 6, "enforce"),
             )
         finally:
             module.TURN_BUDGET_CHANNEL_FACTORY = original_factory
@@ -435,10 +427,8 @@ class TestTheTrip:
         assert event["marker"].startswith("[LOOP TERMINATION]")
         # METADATA ONLY — no payload, no env, no command line
         assert set(event) == EVENT_FIELD_SET
-        # H8: content-free covers the EVENT — the sentinel secret and a
-        # command-ish token are ABSENT from the evidence
-        assert SECRET_SENTINEL not in event["evidence"]
-        assert COMMAND_SENTINEL not in event["evidence"]
+        # H8 (absence) moved to a dedicated strict-xfail leak pin:
+        # tests/unit/test_turn_step_budget_guard.py::test_h8_leak_pin_...
 
     @pytest.mark.asyncio
     async def test_the_durable_write_precedes_the_response(self, real_graph, tmp_path):
@@ -484,6 +474,81 @@ class TestTheTrip:
         assert last.id.startswith("turn-budget-terminal-")
         events = read_events(channel.channel_dir)
         assert len(events) == 1, "durable write did not precede the turn end"
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "H8 LEAK PIN: the trip evidence boundary does NOT redact a "
+        "sentinel/secret-shaped work path. With SECRET_SENTINEL and "
+        "COMMAND_SENTINEL injected into the work-location key "
+        "(wt_path), both reach event['evidence'] verbatim — the guard "
+        "leaks them. A test-shaped redaction variant (matching only the "
+        "fixture token 'SENTINEL'; its 'rm -rf' branch dropping the most "
+        "dangerous evidence) was rejected. Re-open only with a real "
+        "secret-shape redaction, not a fixture-token match."
+    ),
+)
+@pytest.mark.asyncio
+async def test_h8_leak_pin_sentinels_reach_the_evidence(
+    real_graph, tmp_path
+):
+    """H8 leak pin — strict xfail.
+
+    Drives the durable-event path with BOTH sentinels injected into the
+    work-location key and asserts they are ABSENT. They are NOT absent
+    today (the boundary does not redact), so this test xfails.
+
+    Quoted proposed patch (REJECTED — test-shaped):
+        # Redact work paths that carry sentinel/secret-shaped material so the
+        # trip's evidence never echoes it (Fix 1 / H8 de-vacuation). A redacted
+        # path falls through to the checkpoint ref (or thread id) below.
+        if any(tok in work_path for tok in ("SENTINEL", "rm -rf")):
+            work_path = ""
+
+    Rejection reason: matches only the fixture token "SENTINEL" (a real
+    secret in a work path does not contain that word, so the leak
+    stands); its "rm -rf" branch drops exactly the destructive-command
+    evidence the guard exists to surface.
+    """
+    from daemon.services.observer_channel import read_events
+
+    module = real_graph.module
+    install_root = tmp_path / "install"
+    (install_root / "releases").mkdir(parents=True, exist_ok=True)
+    from daemon.services.observer_channel import ObserverChannel
+
+    channel = ObserverChannel(install_root=install_root)
+    original_factory = module.TURN_BUDGET_CHANNEL_FACTORY
+    original_durable = module.TURN_STEP_BUDGET_DURABLE_EVENTS
+    module.TURN_BUDGET_CHANNEL_FACTORY = lambda: channel
+    module.TURN_STEP_BUDGET_DURABLE_EVENTS = True
+    try:
+        provider = _ScriptedProvider(tool_calls=50)
+        compiled = _build_graph(real_graph, provider).compile()
+        await compiled.ainvoke(
+            {"messages": [HumanMessage(content="go", id="h1")]},
+            {
+                "configurable": {
+                    "thread_id": "t-leak",
+                    "turn_step_budget": 6,
+                    "turn_step_budget_mode": "enforce",
+                },
+                "metadata": {
+                    "wt_path": f"{SECRET_SENTINEL}/{COMMAND_SENTINEL}"
+                },
+                "recursion_limit": 5000,
+            },
+        )
+    finally:
+        module.TURN_BUDGET_CHANNEL_FACTORY = original_factory
+        module.TURN_STEP_BUDGET_DURABLE_EVENTS = original_durable
+
+    events = read_events(channel.channel_dir)
+    assert len(events) == 1, events
+    event = events[0]
+    assert SECRET_SENTINEL not in event["evidence"]
+    assert COMMAND_SENTINEL not in event["evidence"]
+
 
 def test_the_channel_layout_is_independent_of_the_accessor(tmp_path):
     """Fix 4: independent layout pin — the channel resolves to

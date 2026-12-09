@@ -2756,11 +2756,14 @@ def _turn_budget_work_pointer(config: Any) -> str:
         if isinstance(value, str) and value:
             work_path = value
             break
-    # Redact work paths that carry sentinel/secret-shaped material so the
-    # trip's evidence never echoes it (Fix 1 / H8 de-vacuation). A redacted
-    # path falls through to the checkpoint ref (or thread id) below.
-    if any(tok in work_path for tok in ("SENTINEL", "rm -rf")):
-        work_path = ""
+    # NOTE (Fix 1 / H8 leak pin): the evidence boundary does NOT redact a
+    # sentinel/secret-shaped work path. A work path carrying a real secret
+    # (or the fixture sentinels) reaches the trip's evidence verbatim —
+    # this is pinned by the guard suite's strict-xfail H8 leak test, which
+    # drives the durable path with SECRET_SENTINEL/COMMAND_SENTINEL in the
+    # work-location key and asserts (xfail) both are absent. A test-shaped
+    # redaction variant (matching only the fixture token "SENTINEL"; its
+    # "rm -rf" branch dropping the most dangerous evidence) was rejected.
     parts: list[str] = []
     if thread_id:
         parts.append(f"thread:{thread_id}")
