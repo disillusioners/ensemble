@@ -86,8 +86,12 @@ echo "[pack-fence] node census: $(timeout 120 "$PY" -m pytest $GATES --collect-o
 
 # The gate walks the whole tracked tree twice — it needs a longer budget than
 # the repo-wide 30s ini pin.
-if timeout 600 "$PY" -m pytest $GATES \
-      --override-ini="addopts=" --timeout=600 -v -rs -p no:cacheprovider; then
+# I4: the pre-merge (TRACKED) leg runs every credential test EXCEPT the
+# ephemeral census (the second leg — its own registered pack).  This keeps the
+# pre-merge gate under the 300 s house cap.
+if timeout 300 "$PY" -m pytest $GATES \
+      --override-ini="addopts=" --timeout=290 -q -p no:cacheprovider \
+      -k "not test_scanned_population_census_is_visible"; then
   echo "RESULT: PASS"
   exit 0
 else

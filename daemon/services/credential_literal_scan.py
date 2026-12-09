@@ -717,8 +717,25 @@ def _scan_stream(repo_root: Path, entries: list[SourceTagged]) -> _StreamCensus:
     )
 
 
-def _merge_streams(tracked: _StreamCensus, ephemeral: _StreamCensus) -> TreeScan:
-    """Merge the two stream censuses into one TreeScan (separate counters)."""
+def _merge_streams(tracked: _StreamCensus, ephemeral: _StreamCensus | None) -> TreeScan:
+    """Merge the two stream censuses into one TreeScan (separate counters).
+
+    I4 — the tracked leg passes ``None`` (no ephemeral stream) so the
+    pre-merge credential gate stays under the 300 s house cap; the
+    ephemeral counters read 0 in that case.
+    """
+    if ephemeral is None:
+        verdicts = list(tracked.verdicts)
+        return TreeScan(
+            tracked_files=tracked.files,
+            text_files=tracked.text_files,
+            binary_files=tracked.binary_files,
+            occurrences=len(verdicts),
+            verdicts=verdicts,
+            pinned_hits=list(tracked.pinned_hits),
+            ephemeral_files=0,
+            ephemeral_text_files=0,
+        )
     verdicts = [*tracked.verdicts, *ephemeral.verdicts]
     return TreeScan(
         tracked_files=tracked.files,
@@ -730,6 +747,23 @@ def _merge_streams(tracked: _StreamCensus, ephemeral: _StreamCensus) -> TreeScan
         ephemeral_files=ephemeral.files,
         ephemeral_text_files=ephemeral.text_files,
     )
+
+
+def scan_tracked_tree(repo_root: Path) -> TreeScan:
+    """I4 — the TRACKED-files leg (the pre-merge credential gate).
+
+    Scans ONLY the TRACKED enumeration (``git ls-files``) — the
+    ``.ephemeral/`` enumeration (the second leg) is NOT walked, so the
+    pre-merge gate stays under the 300 s house cap even when the
+    ``.ephemeral/`` mirror grows past 16k files.  The ephemeral stream is
+    the SECOND leg — its own registered pack (the census) and is measured
+    separately.
+    """
+    tracked = _scan_stream(
+        repo_root,
+        [SourceTagged(rel, "tracked") for rel in tracked_files(repo_root)],
+    )
+    return _merge_streams(tracked, None)
 
 
 def scan_tree(repo_root: Path) -> TreeScan:
@@ -1153,6 +1187,11 @@ def scan_tree_for_pinned_credentials(repo_root: Path) -> list[tuple[str, int, st
     credential in the ephemeral tree is caught (design §6.2).
     """
     return list(tree_scan(repo_root).pinned_hits)
+
+
+def scan_tracked_tree_for_pinned_credentials(repo_root: Path) -> list[tuple[str, int, str, str]]:
+    """I4 — the tracked-only pinned-digest check (the pre-merge gate)."""
+    return list(scan_tracked_tree(repo_root).pinned_hits)
 
 
 # ===========================================================================

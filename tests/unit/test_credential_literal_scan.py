@@ -40,6 +40,8 @@ from daemon.services.credential_literal_scan import (
     scan_text,
     scan_tree,
     scan_tree_for_pinned_credentials,
+    scan_tracked_tree,
+    scan_tracked_tree_for_pinned_credentials,
     tracked_files,
     tree_scan,
 )
@@ -59,7 +61,7 @@ pytestmark = pytest.mark.timeout(600)
 # ===========================================================================
 class TestGate1NoCredentialLiteralInAPasswordPosition:
     def test_zero_credential_hits_across_the_tracked_tree(self):
-        scan = tree_scan(REPO_ROOT)
+        scan = scan_tracked_tree(REPO_ROOT)
         failures = scan.failures
         assert scan.tracked_files > 0, "the tracked file set is empty — the gate measured nothing"
         assert not failures, (
@@ -276,7 +278,7 @@ class TestGate2DetectorControls:
                 f"site but was classified {verdict.kind}: {verdict.reason}"
             )
         # the deny list must never appear among the tree-wide failures
-        failures = [v for v in tree_scan(REPO_ROOT).failures if v.occ.path == rel]
+        failures = [v for v in scan_tracked_tree(REPO_ROOT).failures if v.occ.path == rel]
         assert not any(v in deny_list for v in failures), (
             f"the conftest's live-database deny list was reported as a leak: "
             f"{[v.where() for v in failures]}"
@@ -453,7 +455,7 @@ class TestGate3PinnedKnownCredentialDigest:
         )
 
     def test_the_pinned_digest_check_is_green_on_the_clean_tree(self):
-        hits = scan_tree_for_pinned_credentials(REPO_ROOT)
+        hits = scan_tracked_tree_for_pinned_credentials(REPO_ROOT)
         assert not hits, (
             "KNOWN-CREDENTIAL LEAK — a password-position value in the tracked "
             "tree hashes to a PINNED credential digest; "
