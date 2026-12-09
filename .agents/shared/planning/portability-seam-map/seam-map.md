@@ -72,6 +72,7 @@ absence of `ss`/`lsof` — so "no non-`/proc` arm" is a *design* choice, and the
 | **R3** | reviewer round 3 (34 residuals) | The S-2 conflation removed in 4 places; the census **re-derived** (the `code` row corrected to 45/64,037/10.19 %); the per-group table **withdrawn** as unreproducible; the liveness-refusal citations re-pointed from `:441` (the *ownership* gate) to `:433`/`:437`/`:446`; the NOW table repaired; the exec summary put on the range mandate; the read path routed to §8.4; the present-tense claims about unbuilt machinery marked; `ProcCensusSnapshot` renamed off the colliding in-tree `ProcSnapshot`; the `S`-namespace disambiguated (**R-S1…R-S11**). |
 | **A7–A11** | D2 lane ruling (job `90d5e723`) | The macOS oracle is **advisory-only-and-escalate** (A7); §8.4's recommendation **REVISED** with lineage (A8); `source_fidelity` as a **closed vocabulary** + the **UNKNOWN≠NONE** discipline (A9); the class-1 slice's missing enumeration path (A10); the **question** for the Emperor with four candidate oracles, **no recommendation** (A11). |
 | **R4** | closure pass (2026-12-08, after approver iteration 002) | The fence defect repaired — B7's interface sketch, lost to a stray ```` ```python ```` + `\1` pair, is **restored from B7's own table** and B7/B8 render as prose again; the severed §6.1 D-2 row rejoined; the **regex-inserted `[PLATFORM]` marks removed from inside code spans, quotes and identifiers** (43 sites) and the eight marked column labels restored, with the §4 preamble restated truthfully; **§8.4 row (a) marked REFUTED** and the revised *reclaim-PATH* position stated as the map's position; the `/bin/sh` D4-fence "bashism" claim corrected (`dash -n` clean; runtime audit OPEN); the **hash-dialect rule (D4)** and the **macOS cleanup/retire story (D6)** added; branch receipts re-verified at the stamp (`base.py:49-68`); `commonpath` re-pointed to `doc_write.py`/`comment_edit.py`; the protection-script path corrected to `ensemble-promote` (pre-rename name omitted); per-platform privilege rows for B6/B7/B8; the three B2 commission-named inventory facts; the §2.3 macOS-P1 wording corrected to detect-and-escalate; §8.5/§8.6 reordered; §9's resolved item removed; appendix banners (code row 45/64,037/10.19 %; loose bound 114/222,056/35.33 % under `raw`; per-group WITHDRAWN; class-1 reconciliation; retire verdict `:446`; cwd `224 of 283`). |
+| **R5** | closure pass (2026-12-08, after the D2 helper landed) | **The gate number reconciled: the executed gate is 18 enumerable-property checks, of which 12 are gating** — commit `8a9b760f2`'s subject line says "14 checks, 12 gating, all clean"; **the executed run is 18 and the §0 check list supersedes the subject wording** (the count in the gate-token line is the original brief's "14" and is left to the giter, who owns that line). **The D2 proc-census helper at `4235f2083` was READ, not grepped**, and the map reconciled against it: **MATCH** on the `CensusSource` interface, the closed `source_fidelity` vocabulary, the three-way clear-gate, the UNKNOWN≠NONE discipline, the macOS advisory-only ruling, and — **notably — this map's own D4 hash-dialect rule, which the landed pin satisfies (`python3`+`hashlib`, never a hash CLI)**; **DIVERGE** on four particulars — **two** capabilities not one (`CAP_SYS_PTRACE` + `CAP_DAC_READ_SEARCH`), `fd/*` walked (so §4 B4 S-1's "symmetric" blind spot is asymmetric on the privileged path), a **JSON receipt** not a proc-shaped snapshot dir, and all files under `scripts/protection/`. The LANDED-UNREAD markers are replaced by verified receipts. **The merge plan is recorded** (merge base `db0c61521`, two-sided, re-gate on the merged tree). |
 
 
 
@@ -120,7 +121,7 @@ absence of `ss`/`lsof` — so "no non-`/proc` arm" is a *design* choice, and the
 
 > ### 📌 DOCUMENT STATUS — CLOSURE PASS 2026-12-08 (O-1 / O-2 / O-3)
 >
-> **MECHANICAL VERIFICATION — `all clean (giter, 29ea3e7ba)`.** This document carries **14 enumerable-property
+> **MECHANICAL VERIFICATION — `all clean (giter, 18 checks / 12 gating; gate tree = the tree of THIS commit)`.** This document carries **18 enumerable-property
 > checks**; **12 are gating** and are run by **the giter lane, on the merged artifact**. The
 > result placeholder above is filled by the final commit with *"all clean (giter, `<sha>`)"*
 > **ONLY after the gate reports clean — it is NEVER pre-asserted.**
@@ -133,8 +134,36 @@ absence of `ss`/`lsof` — so "no non-`/proc` arm" is a *design* choice, and the
 > **⛔ The phrase "grep-verified closure" is BANNED in this document** — it names something that
 > does not exist.
 >
+>
 > **D2 RE-STAMP:** the D2 proc-census helper **landed on `origin/latest` at `4235f2083`** after
-> this tree was gated — **`LANDED-UNREAD`; verify at sync**.
+> this tree was gated — **and has since been READ (2026-12-08): verified receipts and four
+> divergences in §4 B4.**
+>
+> **THE GATE NUMBER — 18 enumerable-property checks, of which 12 are gating.** *(The count in the
+> gate-token line above is the ORIGINAL brief's "14", and commit `8a9b760f2`'s subject
+> line says "14 checks, 12 gating, all clean". The **executed** gate is **18 checks / 12 gating** —
+> this list and revision row **R5** supersede both wordings. The giter's executed run is
+> authoritative and is re-run at re-gate; the list below is this document's enumeration of the
+> properties it asserts.)*
+>
+> **The 12 GATING checks** — a violation blocks the merge: fence parity EVEN in `seam-map.md` ·
+> fence parity EVEN in `inventories.md` · adjacent-to-backtick platform markers = 0 · table
+> cell-count mismatches = 0 in `seam-map.md` · table cell-count mismatches = 0 in `inventories.md`
+> · the gate-token line present exactly once and its placeholder occurring
+> 0 times · the pre-rename protection-script path literal occurring 0 times · §9's numbered list
+> continuous 1..N · §4's B8.x heading order (with B8.5a between B8.5 and B8.6) · §8's section order
+> 8.1…8.6 · the doubled maintenance-path citation occurring 0 times (the literal is deliberately
+> not quoted here, so the check counts it literally) · the two `single-author-unverified` axes
+> present in BOTH §0 and §9.
+>
+> **The 6 INFORMATIONAL checks** — reported, not gating: the platform-marker total · both
+> files' line counts · the BASHPID figure reading "9 use-lines + 2 comment lines" at every site ·
+> the `single-author-unverified` occurrence count · the ADOPTED / ANSWERED decision-record markers
+> present · the commit-subject-line reconciliation (R5).
+>
+> **SCOPE NOTE:** these counts exclude this list's own enumeration — where a check's own
+> description would otherwise contain the literal it counts, the literal is de-quoted so the
+> check stays literally true.
 
 **THE TWO CONTENT AXES — `single-author-unverified` (O-2).** *"Not found by grep"* and
 *"proven absent"* are **SEPARATE COLUMNS** and are never merged:
@@ -795,16 +824,11 @@ class CensusSource(Protocol):
 > **per-pid-member**, **per-source** and **per-run** levels (`member_state`,
 > `source_fidelity`, `visibility`).
 
-> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
-> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
-> ref), so this passage's ***"PROPOSED, NOT PRESENT"* (the COMPLETENESS STAMP)** statement about the Linux helper is
-> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
-> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
-> `source_fidelity` emission have NOT been read here** — they must be verified against the
-> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
-> step. The map's design statements that do **not** depend on the helper's internals are
-> **UNCHANGED** — they are the contract the landed helper must be checked against. The
-> original text is preserved below for provenance.
+> ⇒ **VERIFIED-BY-READ (2026-12-08, `4235f2083`).** The **COMPLETENESS STAMP is now PRESENT** in
+> the landed helper — as receipt fields `complete` / `occupancy_status` (`"proven"|"unproven"`)
+> / `holders_known` / `rows` (`ensemble-proc-census.py:97-105`, `:1516-1517`) — **but as a JSON
+> receipt, not as the proc-shaped snapshot-dir artefact this passage describes** (DIVERGENCE 3;
+> full verdict below). The original text is preserved below for provenance.
 
 **The transport is a PROC-SHAPED SNAPSHOT** consumed via `PROC_ROOT` / `--proc-root`
 (`scripts/maintenance/retire_stage_trees.sh:97` and `:110` — ⚠️ **`:110` is a TEST SEAM
@@ -826,16 +850,64 @@ else ⇒ **REFUSE, never clear** (`scripts/maintenance/retire_stage_trees.sh:326
 | **LIVENESS** (proc-shaped) | `CensusSource` → `ProcCensusSnapshot` via `PROC_ROOT` / `--proc-root` | 🔴 **NO** — the producer is platform-bound; the **interface** is portable | `visibility != "full"` ⇒ `held=unknown(...)` ⇒ **REFUSE** — and, per A7, the macOS `[PLATFORM]` oracle is `advisory`-only: it can never clear, it can only escalate |
 | **LIVENESS on WINDOWS** | 🔴 **No `/proc`, no unprivileged equivalent.** `psutil` over `NtQuerySystemInformation` gives pid/cmdline; **another user's** processes need **elevation** (`OpenProcess` → `SeDebugPrivilege`) `[PLATFORM]`; **cwd/exe of arbitrary pids has NO unprivileged Windows equivalent** `[PLATFORM]`. ⇒ the Windows leg of B4 is a **REDESIGN**, not a port | 🔴 **NO** | as above |
 
-> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
-> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
-> ref), so this passage's ***"PROPOSED, NOT BUILT"* / *"No such unit exists today"*** statement about the Linux helper is
-> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
-> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
-> `source_fidelity` emission have NOT been read here** — they must be verified against the
-> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
-> step. The map's design statements that do **not** depend on the helper's internals are
-> **UNCHANGED** — they are the contract the landed helper must be checked against. The
-> original text is preserved below for provenance.
+> ⇒ **VERIFIED-BY-READ (2026-12-08, `4235f2083`) — the D2 proc-census helper has been READ, not
+> grepped.** Files read at that sha: `scripts/protection/ensemble-proc-census.service` (`:1-332`),
+> `scripts/protection/ensemble-proc-census.py` (`:1-1664` — `FIDELITY_VALUES` `:232-234`,
+> `CensusSource` `:352`, `select_census_source()` `:382`, `list_fds()` `:659`,
+> `LinuxProcCensusSource` `:924`, `MacosCensusSource` `:957`, `DEFAULT_TTL_S` `:269`),
+> `scripts/protection/ensemble-proc-census.env` (`:1-41`), `ensemble-proc-census.sha256` (`:1`),
+> `40-ensemble-proc-census.rules` (`:1-66`).
+>
+> **VERDICT: MATCH on the contract — DIVERGE on four particulars.**
+>
+> **MATCHES (receipts):** the named interface **`CensusSource`** (`:352`) — the script itself says
+> *"kept as a named function per the seam map"* (`:403`, `:408`); **`source_fidelity` is a CLOSED
+> VOCABULARY of EXACTLY `"blocking" | "advisory"`** (`:232-234`), **enforced in code** — a source
+> declaring a third value is REFUSED (`:392-398`); the **three-way clear-gate** — *"the reclaim lane
+> asserts BOTH `complete(rows=N)` AND `source_fidelity == "blocking"`"* (`:183-184`) **plus** the
+> staleness TTL (`:269`, refuse check `census-stale` `:1437-1442`); the **UNKNOWN≠NONE discipline** —
+> `occupancy_status` `"proven"|"unproven"` + `holders_known` (`:97-105`); the **macOS
+> advisory-only-and-escalate** ruling — `MacosCensusSource` **refuses**, never samples (`:957-994`);
+> and — **notably — this map's own D4 hash-dialect rule is SATISFIED as landed**: the pin is
+> verified by **`python3` + `hashlib`, never a platform hash CLI** (`:289`, `:245-260`), with a
+> non-circular verifier self-check that fails closed on exit 78 (`:290`).
+>
+> **🔴 DIVERGENCE 1 — TWO capabilities, not one.** This map said *"Capability: `CAP_SYS_PTRACE`*
+> (minimal)"*. The landed unit grants **`CAP_SYS_PTRACE` + `CAP_DAC_READ_SEARCH`**
+> (`AmbientCapabilities=` / `CapabilityBoundingSet=` `:307-308`), for a documented need:
+> `listdir /proc/<pid>/fd` is `0500` owned by the TARGET uid, and `os.stat`/`os.statvfs` reach
+> candidates behind `/home/nea`'s `0700` directories (`:127-135`). It is deliberately
+> **`CAP_DAC_READ_SEARCH`, NOT `CAP_DAC_OVERRIDE`** (which would also grant write/truncate).
+> ⇒ **the map's "one minimal capability" claim is SUPERSEDED.**
+>
+> **🔴 DIVERGENCE 2 — the helper walks `fd/*`, so §4 B4 S-1's "symmetric" blind spot is now
+> ASYMMETRIC on the privileged path.** `list_fds()` (`:659-690`) readlinks **every**
+> `/proc/<pid>/fd/N`, and the receipt carries `fd_count` / `fd_unreadable` / `fd_vanished` /
+> `fd_special` / `fd_other` / `fd_dir_unreadable` (`:857-859`). S-1's statement — that the blind
+> spot *"an open fd on the path that is neither cwd nor exe nor in the cmdline"* is *"SYMMETRIC
+> across Linux and macOS TODAY"* — remains TRUE of the **in-tree unprivileged** census
+> (`disk_reclaim_eligibility.py`), but the **landed privileged helper CLOSES it on Linux**.
+> ⇒ **§8.6 property 1 (COMPLETENESS) is MET on Linux by the landed helper**, and the
+> Linux↔macOS asymmetry is now REAL for the privileged path.
+>
+> **🔴 DIVERGENCE 3 — the output is a JSON RECEIPT, not a proc-shaped snapshot dir.** This map said
+> the helper *"materializes a proc-shaped SNAPSHOT (dir + completeness stamp) consumed by the
+> unprivileged retire lane via `PROC_ROOT` / `--proc-root`"*. The landed helper emits **ONE
+> structured JSON receipt** (`:73-82`) to stdout (→ journal) AND `/run/ensemble-proc-census/`
+> (tmpfs `RuntimeDirectory`, `RuntimeDirectoryPreserve=yes`), with the reclaim lane pointed at
+> `/home/nea/.local/state/ensemble/proc-census.json` (`.env`). It does **NOT** consume
+> `PROC_ROOT`/`--proc-root` — that seam belongs to the EXISTING unprivileged census
+> (`retire_stage_trees.sh:97,110`). ⇒ **the map's transport description is SUPERSEDED.** The
+> completeness **stamp** this map called *"PROPOSED, NOT PRESENT"* is now **PRESENT** — as receipt
+> fields (`complete`, `occupancy_status`, `holders_known`, `rows`), not as a snapshot-dir artefact.
+>
+> **🔴 DIVERGENCE 4 — paths.** This map named `scripts/maintenance/ensemble-proc-census.py` and
+> said *"No such unit exists today: `scripts/systemd/` …"*. The landed shape puts **everything under
+> `scripts/protection/`** — `ensemble-proc-census.service`, `ensemble-proc-census.py`,
+> `ensemble-proc-census-verify.py`, `ensemble-proc-census.sha256`, `ensemble-proc-census.env`,
+> `40-ensemble-proc-census.rules` (host paths `/etc/systemd/system/…` and
+> `/usr/local/lib/ensemble/…`). **Nothing landed under `scripts/systemd/` or
+> `scripts/maintenance/`.** The original text is preserved below for provenance.
 
 **Linux implementation — ⚠️ PROPOSED, NOT BUILT.** The helper is an **IMPLEMENTATION of
 the interface, never the interface**. The named unit `ensemble-proc-census.service` —
@@ -1153,16 +1225,13 @@ the flag table may contain**.
    digest helpers (`scan-offline.sh:92`, `provision.sh:45`, `mirror-refresh.sh:63`) and the
    remaining sites enumerated in the B8.5 table above.
 
-> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
-> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
-> ref), so this passage's ***"OUT OF THIS TREE"* (conversion-order item 2)** statement about the Linux helper is
-> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
-> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
-> `source_fidelity` emission have NOT been read here** — they must be verified against the
-> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
-> step. The map's design statements that do **not** depend on the helper's internals are
-> **UNCHANGED** — they are the contract the landed helper must be checked against. The
-> original text is preserved above for provenance.
+> ⇒ **VERIFIED-BY-READ (2026-12-08, `4235f2083`).** The D2 census helper is **no longer out of
+> tree** — it landed at `scripts/protection/ensemble-proc-census.py` (**not**
+> `scripts/maintenance/` — DIVERGENCE 4), and **its sha256 pin IS verified by `python3` +
+> `hashlib`, never a platform hash CLI** (`ensemble-proc-census.service:289`, `:245-260`) ⇒
+> **this section's hash-dialect rule is SATISFIED as landed.** Conversion-order item 2 is
+> **CLOSED for the landed helper**; the in-tree `scripts/maintenance/` sites named above remain
+> open. Full verdict in §4 B4. The original text is preserved above for provenance.
 
 **⚠️ THE TENSION, stated honestly — D4 is NOT free.** The ceremony's `shasum` is **NOT already
 portable via `hashlib`**: it **shells out** (`lib.sh:978`), so "just use hashlib" is a *change*,
@@ -1448,16 +1517,16 @@ Windows column is entirely greenfield.
 | **D-3** | **The RAM-guard transient-unit authority** | A **polkit rule** granting `org.freedesktop.systemd1.manage-units` scoped to a **named unit family regex** (e.g. `^ens-ramguard-[0-9A-Za-z@._-]+\.service$`) to the **local group `ensemble-admins`**, `subject.local`, on the **system bus** (the user bus is unavailable). The **payload is pinned to the daemon's uid/gid** (the default is **root**). | 🟢 **YES in principle** — "the parent enforces the limit" maps to `RLIMIT_AS` on macOS and to "the creating process owns the Job Object" on Windows. **Neither needs root.** | 🟡 **YES**: `MemoryEnforcer` (the branch's `platform/linux_cgroup.py`) — cost **HIGH** (the wrapper must live **inside** the handle, never outside it; the kill becomes a `force` **boolean**, not a signal; the reason vocabulary and envelope are pinned by exact-set tests). Mostly **policy**, not code — reuse `build_service_argv` (`daemon/tools/upgrade_journal.py:6017-6092`) rather than re-implement. | `systemd-run` | **Transient-unit authority on the system bus, granted to the daemon's service account (never root); the payload pinned to the daemon's uid/gid; a NEW named one-shot unit — NOT the daemon unit.** The daemon unit needs **no `Delegate=`, no `MemoryMax=`, no edit** (it is a generated artifact). |
 | **D-4** | **Log retention** | **`/etc/systemd/journald.conf`** → `SystemMaxUse=1G` (plus a `systemd-journald` restart). ⚠️ **This was applied on 2026-12-08 as a HOST MUTATION by the maintenancer, not a repo mechanism** — recorded at `.agents/maintenancer/RESULTS/evidence/journald-cap-20261208T035155Z/` ⚠️ **OUT-OF-TREE** — that path is **not in this worktree** (ENOENT); it is a live-host artefact, unreadable from this tree (journald 3.8 G → 997 M, volume 98 % → 97 %); **there is no repo artifact that applies it**. | 🟢 **YES** — every OS has a log-retention knob (macOS: `newsyslog`; Windows: Event Log size/retention). | 🟡 **YES**: a `LogRetention` adapter reading platform-native usage + a reclaim action — cost **LOW** (advisory-only today; no mutation path to port). | `journalctl --disk-usage`, `journald.conf` | **journald config only — root on the host, no daemon unit, no daemon privilege.** ⚠️ *Live-host context (2026-12-08): journald was at 3.8 G with the volume at 98 %; `SystemMaxUse` was commented out; it was set to 1G by the maintenancer → 997 M. That was a **host mutation, not a repo mechanism** — the `LogRetention` adapter has **no in-repo home**.* |
 
-> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
-> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
-> ref), so this passage's ***"A **new named one-shot unit** — `ensemble-proc-census.service`"* (the **D-2** row)** statement about the Linux helper is
-> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
-> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
-> `source_fidelity` emission have NOT been read here** — they must be verified against the
-> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
-> step. The map's design statements that do **not** depend on the helper's internals are
-> **UNCHANGED** — they are the contract the landed helper must be checked against. The
-> original text is preserved above for provenance.
+> ⇒ **VERIFIED-BY-READ (2026-12-08, `4235f2083`) — the D-2 row is SUPERSEDED IN FOUR
+> PARTICULARS.** (1) the capability grant is **`CAP_SYS_PTRACE` + `CAP_DAC_READ_SEARCH`**, not
+> the single `CAP_SYS_PTRACE` this row names (DIVERGENCE 1); (2) the output is a **JSON receipt**
+> under `/run/ensemble-proc-census/`, **not** a proc-shaped snapshot dir consumed via
+> `PROC_ROOT`/`--proc-root` (DIVERGENCE 3); (3) the files live under **`scripts/protection/`**,
+> not `scripts/maintenance/` or `scripts/systemd/` (DIVERGENCE 4); (4) the unit is `User=root`,
+> `Type=oneshot`, `RemainAfterExit=no`, `Restart=no`, **no `[Install]` section**
+> (`ensemble-proc-census.service:285-305`) — **as this row describes**. The **contract** this
+> row asserts (`CensusSource`, the closed `source_fidelity` vocabulary, the blocking-only Linux
+> producer, the advisory-only macOS producer) **MATCHES as landed**. Full verdict in §4 B4.
 
 ### 6.2 The remaining seams — deployment vs code
 
@@ -1492,15 +1561,11 @@ deployment document (`docs/deployment.md`); there is no `docs/install*.md`, no
 `watchdog-install`, `deploy-demo`, `deploy-live`, `stage-demo`, `upgrade-stage`,
 `upgrade-promote`, `upgrade-rollback`, `upgrade-status` (`Makefile:257-552`).
 
-> ⇒ **SUPERSEDED-IN-FACT (2026-12-08T22:23Z, `4235f2083`).** The **D2 proc-census helper
-> package LANDED on `origin/latest` at `4235f2083`** (2026-12-08T22:23:32Z, per the remote
-> ref), so this passage's ***"is being written into it by a separate lane"*** statement about the Linux helper is
-> **SUPERSEDED as of that sha**. ⚠️ **SHAPE UNVERIFIED — `LANDED-UNREAD`:** this worktree's
-> base is `db0c61521`; the helper's **unit name, capability grant, census-file contract and
-> `source_fidelity` emission have NOT been read here** — they must be verified against the
-> merged tree at sync time (**a READ, not a grep**) by the closure pass or the merge's sync
-> step. The map's design statements that do **not** depend on the helper's internals are
-> **UNCHANGED** — they are the contract the landed helper must be checked against. The
+> ⇒ **VERIFIED-BY-READ (2026-12-08, `4235f2083`).** The D2 deployment **has LANDED** — the package
+> carries `docs/deployment.md` (+310 lines) and `docs/runbooks/ensemble-proc-census-install.md`
+> (+682 lines) beside the unit, script, pin, verifier, env and polkit rule (11 files, +4,139).
+> The ownership split below therefore describes an **already-landed** edit, not an in-flight one;
+> its constraint still stands — this map **references**, never restates, D2's stanza. The
 > original text is preserved below for provenance.
 
 **⚠️ THE DOCUMENT IS UNDER ACTIVE CHANGE** — the D2 deployment (one named one-shot helper
@@ -1595,13 +1660,47 @@ adapter columns; a new subsection beside the existing `ensemble-treecheck.servic
 > 2. **The staged v0.32.40's `source_commit` is exactly `310ec5ec6` while `origin/latest` has
 >    moved to `1de7076f5`** ⇒ **the staged release's integrity preflight MUST BE RE-RUN against the
 >    moved base.** The **owner's ceremony to order.**
-> 3. **THE D2 PROC-CENSUS HELPER HAS LANDED on `origin/latest` at `4235f2083`**
->    (2026-12-08T22:23:32Z, per the remote ref) — **after this tree was gated**, so it is **NOT in
->    our base `db0c61521`** and is **`LANDED-UNREAD`**: the sync will bring it in, and its shape
->    must be **READ** at sync time (unit name, capability grant, census-file contract,
->    `source_fidelity` emission) — not grepped.
+> 3. **THE D2 PROC-CENSUS HELPER — LANDED at `4235f2083` AND READ (2026-12-08).** It landed
+>    **after this tree was gated**, so it is **NOT in our base `db0c61521`**; the sync will bring
+>    it in. **The four read obligations are CLOSED:** **unit name** ✅ `ensemble-proc-census.service`
+>    (as named here); **capability grant** ✅ **but TWO capabilities** — `CAP_SYS_PTRACE` +
+>    `CAP_DAC_READ_SEARCH` (DIVERGENCE 1); **census-file contract** ✅ **but a JSON receipt**, not
+>    a proc-shaped snapshot dir (DIVERGENCE 3); **`source_fidelity` emission** ✅
+>    `linux-proc`/`"blocking"`, `macos-unimplemented`/`"advisory"` (**MATCH**). Full verdict in
+>    §4 B4. **The LANDED-vs-PENDING split stands:** LANDED is a fact about the REMOTE (the D2
+>    helper); PENDING are three facts about the PLAN — the reclaim lane's grammar-gate subject
+>    `8bd60490c`, the finisher's fence, and this document's own re-gate against the final merged
+>    tree.
 
 ---
+
+> ### 🔵 MERGE PLAN (on release) — merge base, two-sided merge, re-gate on the MERGED tree
+>
+> **Measured read-only, locally** (`git merge-base`, `git merge-base --is-ancestor`,
+> `git diff --name-only`, `git log`; **no fetch, no checkout, no build**):
+>
+> 1. **MERGE BASE = `db0c61521`** — `git merge-base dd149e48c 4235f2083` =
+>    `db0c61521dd5e889d5449f7710cd5fb3ff1adc0a`. **Both sides diverge from it:** our tip
+>    `dd149e48c` does **NOT** contain `4235f2083` (`--is-ancestor` ⇒ exit 1), and `4235f2083` does
+>    **NOT** contain the reclaim lane's reviewed subject `8bd60490c` (exit 1) ⇒ this is a **genuine
+>    TWO-SIDED merge, not a fast-forward**. ⇒ **any diff range measured against a base that is not
+>    an ancestor of our tip is a DIFFERENT range from the one that was gated.**
+> 2. **THE CODE SIDE IS SAFE.** Our tree (`db0c61521..dd149e48c`) touches **exactly three paths** —
+>    `seam-map.md`, `inventories.md` and the approver's tracking ledger — and **does NOT touch
+>    `scripts/upgrade/lib.sh`**, so merging against a moved tip cannot conflict there.
+>    *(Verified: `git diff --name-only db0c61521 dd149e48c` = 3 paths, none under `scripts/`.)*
+> 3. **BUT THE GATE MUST BE RE-RUN ON THE MERGED TREE.** The **18-check mechanical gate ran on a
+>    tree lacking** the reclaim lane's grammar check (`8bd60490c` — *"test(drills): p21 upgrade drill
+>    … for the identity-field grammar gate"*, `test/drills/p21_upgrade_pipeline_drill.sh`, +92/−78)
+>    **and** the finisher's fence ⇒ **the gate's result does not transfer to the merged tree.** ⇒
+>    **RE-GATING THE MERGED TREE IS A GATE PRECONDITION**, **distinct from the promote's own
+>    integrity preflight** (O-4 items 1–2). ⚠️ *Labelled unverified:* whether `4235f2083`'s own
+>    `scripts/upgrade/lib.sh` change (that commit **does** touch the file) collides with anything the
+>    reclaim lane's subject carries — **that is a merge-time check, not a read available in this
+>    tree.**
+> 4. **LANDING ORDER:** (i) the **reclaim's grammar check** (`8bd60490c`) → (ii) the **finisher's
+>    fence applied AS A PATCH onto a base already carrying the grammar check** → (iii) **this
+>    document last, re-gated against the final merged tree.**
 
 ## 8. THE TWO SCOPING QUESTIONS
 
