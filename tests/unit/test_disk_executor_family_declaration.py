@@ -7,10 +7,11 @@ DECLARED, by name, in all three declaration places:
   2. EXECUTOR_FAMILY_PATHS          — the daemon mirror         (daemon/tools/upgrade_journal.py)
   3. executor_family_exec_paths()   — the exec-bit list         (scripts/upgrade/executor_family.sh)
 
-The five NEW maintenance artifacts of this commission must each be declared by name:
+The six NEW maintenance artifacts of this commission must each be declared by name:
   scripts/maintenance/disk_class_budget.py       (100644 — non-executable)
   scripts/maintenance/disk_reclaim_eligibility.py (100644 — non-executable)
   scripts/maintenance/disk_velocity.py            (100644 — non-executable)
+  scripts/maintenance/disk_class_ephemeral.py     (100644 — non-executable)
   scripts/maintenance/promote_outcome.py          (100644 — non-executable)
   scripts/maintenance/retire_stage_trees.sh       (100755 — executable, in the exec list)
 
@@ -34,6 +35,7 @@ NEW_MEMBERS = (
     "scripts/maintenance/disk_class_budget.py",
     "scripts/maintenance/disk_reclaim_eligibility.py",
     "scripts/maintenance/disk_velocity.py",
+    "scripts/maintenance/disk_class_ephemeral.py",
     "scripts/maintenance/promote_outcome.py",
     "scripts/maintenance/one_time_tasks.py",
     "scripts/maintenance/evidence_receipt_lint.py",
@@ -45,6 +47,7 @@ NON_EXEC_NEW = (
     "scripts/maintenance/disk_class_budget.py",
     "scripts/maintenance/disk_reclaim_eligibility.py",
     "scripts/maintenance/disk_velocity.py",
+    "scripts/maintenance/disk_class_ephemeral.py",
     "scripts/maintenance/promote_outcome.py",
     "scripts/maintenance/one_time_tasks.py",
     "scripts/maintenance/evidence_receipt_lint.py",

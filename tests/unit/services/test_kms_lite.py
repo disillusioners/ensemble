@@ -47,7 +47,16 @@ def _reset_kms_store():
 def _isolate_cwd(tmp_path, monkeypatch):
     """P3-WP12a: every mint emits a ``kms_issue`` audit line via the
     canonical lane (resolved from CWD). Chdir into the test tmp dir so
-    test runs never touch the repo's real audit lane."""
+    test runs never touch the repo's real audit lane.
+
+    Round-3 N1: the tmp dir is made ADOPTING (`.agents/` anchor +
+    `/.ephemeral/` ignore line) so the install-audit lane re-points to
+    the mirror path — the contract the assertions pin. A non-adopting
+    checkout keeps the committed `.agents/...` path (pinned separately
+    by `test_ephemeral_code_writers.py`).
+    """
+    (tmp_path / ".agents").mkdir(exist_ok=True)
+    (tmp_path / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     yield
 
@@ -344,7 +353,7 @@ class TestKmsIssueAuditLine:
             pass
         audit_path = (
             tmp_path
-            / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+            / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         )
         assert audit_path.exists()
         lines = [
@@ -372,17 +381,35 @@ class TestKmsIssueAuditLine:
     ) -> None:
         monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode())
         kms_lite.reset_store_for_tests()
-        # Make the audit lane unwritable: the preferred path's parent is
-        # a FILE, so mkdir/open inside the writer fails.
-        blocker = tmp_path / ".agents"
+        # N1-b: make the audit lane unwritable — the blocker must be an
+        # ANCESTOR of the adopting mirror path
+        # (``.ephemeral/shared/planning/designer-agent/install-audit.jsonl``),
+        # so the preferred tree genuinely cannot be created.  The previous
+        # blocker (``not-a-dir``) was NOT an ancestor, so the failure branch
+        # never ran and the leg was a tautology.
+        blocker = tmp_path / ".ephemeral"
         blocker.write_text("not a directory")
+        data_dir = tmp_path / "fallback-data"
+        data_dir.mkdir(exist_ok=True)
+        monkeypatch.setenv("ENSEMBLE_DATA_DIR", str(data_dir))
         try:
+            from daemon.services.install_audit import resolve_install_audit_path
+
+            resolved, is_fallback = resolve_install_audit_path(workdir=tmp_path)
+            assert is_fallback is True, (
+                "N1-b RED signature: the fallback leg did not run — the "
+                "blocker is not an ancestor of the mirror path"
+            )
+            assert resolved == data_dir / "install-audit.jsonl"
             record = kms_lite.kms_request(
                 service="opendesign", reason="audit-failure test"
             )
             # Mint succeeded despite the audit-lane failure.
             assert record["handle"].startswith("KMS_HANDLE_")
             assert kms_lite.kms_fingerprint(record["handle"]) is not None
+            assert (data_dir / "install-audit.jsonl").exists(), (
+                "the fallback lane must have received the audit line"
+            )
         finally:
             kms_lite.reset_store_for_tests()
 

@@ -918,6 +918,7 @@ async def lifespan(app: FastAPI):
         warn_default_allowed_models_applied,
         warn_deprecated_allowed_models_env,
         warn_deprecated_reasoning_echo_env,
+        ephemeral_redirect_boot_state,
     )
     from daemon.services.job_queue_service import JobQueueService
     from daemon.services.job_lock_manager import JobLockManager
@@ -937,7 +938,21 @@ async def lifespan(app: FastAPI):
     from daemon.repositories.job_queue.dead_letter_repository import DeadLetterRepository
     from daemon.repositories.instance.repository import SQLModelInstanceRepository
     from daemon.repositories import create_job_repository
-    
+
+    # Phase 2 T2.6 (ephemeral-split): the kill-switch is read ONCE at boot
+    # from the PROCESS env — this first capture IS the boot read and it
+    # emits the one startup line (INFO when clean; ERROR naming
+    # "redirect=off, operator acknowledgement, gate=enforcing" or the
+    # garbage literal).  Later env changes never take effect without a
+    # restart; no runtime break-glass exists (leader L2).
+    try:
+        ephemeral_redirect_boot_state()
+    except Exception as _eph_state_exc:  # noqa: BLE001 — boot must proceed
+        daemon_logger.warning(
+            "ephemeral redirect: boot-state capture skipped (%s)",
+            _eph_state_exc,
+        )
+
     # Load ensemble.json FIRST (database backend selection).
     # This is the chicken-and-egg resolution: ensemble_config picks the DB engine
     # *before* config.yaml is consulted. The default data_dir matches the
@@ -7967,6 +7982,14 @@ def create_app(auth_config: "AuthConfig | None" = None) -> FastAPI:
                 body["detail"] = detail
             except Exception:  # noqa: BLE001 — advisory must never 500 the probe
                 pass
+            # Ephemeral-split kill-switch health field (Phase 2 T2.6).
+            try:
+                from daemon.config import ephemeral_redirect_health as _eph_health
+
+                detail["ephemeral_redirect"] = _eph_health()
+                body["detail"] = detail
+            except Exception:  # noqa: BLE001 — advisory must never 500 the probe
+                pass
             return JSONResponse(
                 status_code=503,
                 content=body,
@@ -7984,6 +8007,16 @@ def create_app(auth_config: "AuthConfig | None" = None) -> FastAPI:
             payload.setdefault("detail", {})["memoir"] = _read_memoir_snapshot(
                 request.app.state
             )
+        except Exception:  # noqa: BLE001 — advisory must never 500 the probe
+            pass
+        # Ephemeral-split kill-switch health field (Phase 2 T2.6): "off"
+        # only when the boot env carried exactly "0". ADVISORY — never
+        # affects the verdict (same post-verdict injection shape as the
+        # memoir block above).
+        try:
+            from daemon.config import ephemeral_redirect_health as _eph_health
+
+            payload.setdefault("detail", {})["ephemeral_redirect"] = _eph_health()
         except Exception:  # noqa: BLE001 — advisory must never 500 the probe
             pass
         if composite.ready:

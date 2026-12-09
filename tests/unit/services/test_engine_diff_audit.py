@@ -71,6 +71,35 @@ BASE_SHA = "8894f86a853c5fcba2173ab29405f02c71c1f3ef"
 # and `daemon/services/orphan_watcher_sweep.py` (ONE newly declared row, added
 # by this lane with its sanctioning comment below).
 EXPECTED_DAEMON_PATHS: frozenset[str] = frozenset({
+    # --- EPHEMERAL-SPLIT LANE (2026-12-07) — the lane's OWN new daemon/ ------
+    # paths, registered the allowlist's proper way (an ownership-map row per
+    # path, with the owning lane named).  F3b: the lane's daemon/ footprint
+    # was 13 paths of OFFENDERS because these seven NEW files had no rows.
+    "daemon/services/credential_literal_scan.py",  # ephemeral-split T4.1 module move (the credential classifier, one truth)
+    "daemon/services/ephemeral_bash.py",  # ephemeral-split T2.5 bash write side (tripwire + reconciler)
+    "daemon/services/ephemeral_default_manifest.py",  # ephemeral-split T2.5 the daemon-side default manifest layer
+    "daemon/services/ephemeral_leak_gate.py",  # ephemeral-split T1.4 the commit-intent guard (the only daemon-side prevention layer)
+    "daemon/services/ephemeral_manifest.py",  # ephemeral-split T2.5 the two-layer manifest + overlay
+    "daemon/services/ephemeral_router.py",  # ephemeral-split T2.2 the write-path router
+    "daemon/tools/_git_commit_guard.py",  # ephemeral-split T1.4 the pure intent detector (the guard's lexical core)
+    # --- EPHEMERAL-SPLIT LANE (2026-12-08, round-4 F3b/§4) — the lane's
+    # MODIFIED (pre-existing) daemon paths, each with its sanctioning row.
+    # The seven NEW paths above are registered; these twelve are the lane's
+    # EDITS to house modules (the router/guard seams live IN the write
+    # path, so the lane must edit the tool modules themselves).  Map
+    # 81 -> 93 entries.
+    "daemon/services/doc_commit_service.py",  # ephemeral-split I4 — the doc write-side denylist (.ephemeral/ doc paths refused)
+    "daemon/services/install_audit.py",  # ephemeral-split I6 — the install-audit re-point (adoption-gated, committed-path fallback)
+    "daemon/services/project_skill_source/manifest.py",  # ephemeral-split — the skill-source manifest row (the .agents/ anchor's sibling surface)
+    "daemon/tools/_edit_engine.py",  # ephemeral-split — the edit engine's write-path seam (a router redirection point)
+    "daemon/tools/_truncate.py",  # ephemeral-split B5 — the head+tail truncation (house convention 10f4a0261)
+    "daemon/tools/bash.py",  # ephemeral-split T2.5/F5/N8 — the bash seam (the reconciler + the RAM-breach completion path)
+    "daemon/tools/comment_edit.py",  # ephemeral-split — the comment-edit write path (a router redirection point)
+    "daemon/tools/doc_write.py",  # ephemeral-split — the doc-write path (a router redirection point)
+    "daemon/tools/filesystem.py",  # ephemeral-split T2.2/I3/I9/F6/B2 — the write_file/edit_file path + the contextual walk
+    "daemon/tools/proc_tools.py",  # ephemeral-split — the proc seam (the commit-intent guard's third seam)
+    "daemon/tools/service_tools.py",  # ephemeral-split — the service seam (the commit-intent guard's fourth seam)
+    "daemon/tools/upgrade_journal.py",  # ephemeral-split — the upgrade journal row (the daemon-side mirror of the executor family)
     # --- P1: migrations (phase1 §0.3, two migration rows) -----------------
     "daemon/migrations/versions/20261121_120000_create_engine_jobs.sql",
     "daemon/migrations/versions/20261121_120001_create_engine_runs.sql",

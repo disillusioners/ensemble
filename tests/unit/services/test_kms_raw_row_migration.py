@@ -66,7 +66,14 @@ def _isolate_kms_store():
 def _isolate_cwd(tmp_path, monkeypatch):
     """P3-WP12a: every mint now emits a ``kms_issue`` audit line via the
     canonical lane (resolved from CWD). Chdir into the test tmp dir so
-    test runs never touch the repo's real audit lane."""
+    test runs never touch the repo's real audit lane.
+
+    Round-3 N1: the tmp dir is made ADOPTING (`.agents/` anchor +
+    `/.ephemeral/` ignore line) so the install-audit lane re-points to
+    the mirror path — the contract the assertions pin.
+    """
+    (tmp_path / ".agents").mkdir(exist_ok=True)
+    (tmp_path / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     yield
 
@@ -221,7 +228,7 @@ class TestFreshMigrate:
     def test_no_rows_is_noop(
         self, sqlite_engine: Engine, fernet_key: str, tmp_path: Path
     ) -> None:
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -241,7 +248,7 @@ class TestFreshMigrate:
             name="opendesign",
             env={"LOG_LEVEL": "info", "MY_MCP_TRANSPORT": "stdio"},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -265,7 +272,7 @@ class TestFreshMigrate:
             name="opendesign",
             env={"OPEN_DESIGN_API_KEY": "sk-test-plain"},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -318,7 +325,7 @@ class TestFreshMigrate:
                 "LOG_LEVEL": "info",  # not a secret
             },
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -357,7 +364,7 @@ class TestIdempotentRerun:
             name="opendesign",
             env={"OPEN_DESIGN_API_KEY": "sk-test-plain"},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
 
         # First pass: live run, emits one audit line.
         s1 = migrate.run_migration(
@@ -422,7 +429,7 @@ class TestMixedRows:
             env={"LOG_LEVEL": "info"},
         )
 
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -466,7 +473,7 @@ class TestAuditLineShape:
             name="opendesign",
             env={"OPEN_DESIGN_API_KEY": "plain-XYZ"},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         migrate.run_migration(sqlite_engine, jsonl_path=jsonl, dry_run=False)
         lines = _migration_lines(jsonl)
         assert len(lines) == 1
@@ -506,7 +513,7 @@ class TestAuditLineShape:
             name="opendesign",
             env={"OPEN_DESIGN_API_KEY": plaintext_marker},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         migrate.run_migration(sqlite_engine, jsonl_path=jsonl, dry_run=False)
         line = _audit_lines(jsonl)[0]
         # The plaintext MUST NOT appear anywhere in the audit line.
@@ -532,7 +539,7 @@ class TestDryRun:
         row = _make_row(
             sqlite_engine, name="opendesign", env=original_env
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
 
         before_size = kms_lite_mod._get_store().size()
         summary = migrate.run_migration(
@@ -592,7 +599,7 @@ class TestPerRowFailureIsolation:
 
         monkeypatch.setattr(migrate, "kms_request", selective_kms_request)
 
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False, fail_fast=False
         )
@@ -653,7 +660,7 @@ class TestPerRowFailureIsolation:
 
         monkeypatch.setattr(migrate, "kms_request", selective_kms_request)
 
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine,
             jsonl_path=jsonl,
@@ -693,7 +700,7 @@ class TestKMSUnavailable:
             name="opendesign",
             env={"OPEN_DESIGN_API_KEY": "plain-secret"},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -727,7 +734,7 @@ class TestStrictMatcherSubsetApplied:
             name="opendesign",
             env={"OPENAI_API_BASE": original_url},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -754,7 +761,7 @@ class TestStrictMatcherSubsetApplied:
             name="opendesign",
             env={"MCP_EXTRA_HEADERS": original_headers},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -773,7 +780,7 @@ class TestStrictMatcherSubsetApplied:
             name="opendesign",
             env={"OPEN_DESIGN_API_KEY": "sk-test-plain"},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -790,7 +797,7 @@ class TestStrictMatcherSubsetApplied:
             name="opendesign",
             env={"X_AUTH_TOKEN": "token-plain-xyz"},
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -812,7 +819,7 @@ class TestStrictMatcherSubsetApplied:
                 "OPEN_DESIGN_API_KEY": "sk-plain-mixed",
             },
         )
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         summary = migrate.run_migration(
             sqlite_engine, jsonl_path=jsonl, dry_run=False
         )
@@ -842,7 +849,7 @@ class TestOperationalHardGate:
     def test_cli_refuses_postgres_without_flag(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         # No --i-know-this-replaces-credentials, no --dry-run, non-SQLite
         # --db-url ⇒ refusal exit.
         with pytest.raises(SystemExit) as excinfo:
@@ -875,7 +882,7 @@ class TestOperationalHardGate:
         # SQLite engine and prove the gate does not stop the call.
         from unittest.mock import patch
 
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         with patch.object(migrate, "_build_engine", return_value=sqlite_engine):
             rc = migrate.main(
                 [
@@ -896,7 +903,7 @@ class TestOperationalHardGate:
     ) -> None:
         from unittest.mock import patch
 
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         # SQLite URL + no flag ⇒ gate exempt, no refusal.
         with patch.object(migrate, "_build_engine", return_value=sqlite_engine):
             rc = migrate.main(
@@ -914,7 +921,7 @@ class TestOperationalHardGate:
     ) -> None:
         from unittest.mock import patch
 
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         # Postgres URL + --dry-run ⇒ gate exempt (read-only).
         with patch.object(migrate, "_build_engine", return_value=sqlite_engine):
             rc = migrate.main(
@@ -934,7 +941,7 @@ class TestOperationalHardGate:
         """``run_migration()`` is the programmatic entry point used by
         tests and dev scripts. The hard-gate is CLI-only — programmatic
         callers are assumed to know what they are doing."""
-        jsonl = tmp_path / ".agents/shared/planning/designer-agent/install-audit.jsonl"
+        jsonl = tmp_path / ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
         # The function accepts an Engine directly; no --db-url is parsed,
         # so the gate cannot fire. This must always succeed regardless
         # of engine type.

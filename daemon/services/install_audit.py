@@ -14,7 +14,7 @@ handles-not-secrets).
 
 Path resolution (documented contract, mirrored by tests):
 
-1. **Preferred** — ``<workdir>/.agents/shared/planning/designer-agent/install-audit.jsonl``
+1. **Preferred** — ``<workdir>/.ephemeral/shared/planning/designer-agent/install-audit.jsonl``
    where ``workdir`` is the explicit argument or, when omitted,
    ``os.getcwd()`` (the daemon's cwd is the project root in dev/ops
    lanes, so this resolves inside the feature's planning tree).
@@ -50,7 +50,25 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 #: Preferred audit-lane location, relative to the active project/workdir.
+#: Phase 2 T2.9 (ephemeral-split B4 / design.md §6.5): RE-POINTED to the
+#: ``.ephemeral/`` mirror — the install-audit.jsonl is an append-only
+#: operational lane (side-carred five times by lanes; exactly the churn
+#: class the split removes).  ``scripts/migrations/kms_lite_raw_row_migrate.py``
+#: imports THIS constant (one shared re-point; a single-sided re-point
+#: diverges the two consumers and is caught by
+#: ``tests/unit/services/test_ephemeral_code_writers.py``).  Accepted
+#: behaviour change (design §6.5): the lane stops being served at
+#: ``/views/planning/…`` — an audit log, not a served artifact.
 INSTALL_AUDIT_RELATIVE_PATH = Path(
+    ".ephemeral/shared/planning/designer-agent/install-audit.jsonl"
+)
+
+#: The COMMITTED (pre-re-point) layout — the historical audit trail is
+#: tracked at this path (I6).  In a NON-ADOPTING checkout the re-point does
+#: not apply (nothing ignores `.ephemeral/` there), so the writer must keep
+#: using the committed path — otherwise every mint would create an
+#: unignored `.ephemeral/` tree (noise relocated, not new).
+INSTALL_AUDIT_COMMITTED_RELATIVE_PATH = Path(
     ".agents/shared/planning/designer-agent/install-audit.jsonl"
 )
 
@@ -100,7 +118,20 @@ def resolve_install_audit_path(workdir: str | Path | None = None) -> tuple[Path,
     when the preferred location cannot be opened for append.
     """
     base = Path(workdir) if workdir else Path.cwd()
-    preferred = base / INSTALL_AUDIT_RELATIVE_PATH
+    # I6: the re-point applies ONLY in an ADOPTING checkout (the gate's ONE
+    # predicate — the router, the read side and the guard all use it).  A
+    # non-adopting checkout keeps the COMMITTED path (nothing ignores
+    # `.ephemeral/` there, so the re-point would only create noise).
+    try:
+        from daemon.services.ephemeral_leak_gate import checkout_is_adopting
+
+        adopting = checkout_is_adopting(str(base))
+    except Exception:
+        adopting = False
+    relative = (
+        INSTALL_AUDIT_RELATIVE_PATH if adopting else INSTALL_AUDIT_COMMITTED_RELATIVE_PATH
+    )
+    preferred = base / relative
     try:
         preferred.parent.mkdir(parents=True, exist_ok=True)
         # Probe writability with the same mode the append will use.

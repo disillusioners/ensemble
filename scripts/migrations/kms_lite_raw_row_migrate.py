@@ -60,7 +60,7 @@ Options::
     --dry-run           Report what would migrate; change nothing; no audit lines.
     --jsonl-path PATH   Override the audit jsonl output path. Must end
                         with the canonical lane layout
-                        ``.agents/shared/planning/designer-agent/install-audit.jsonl``
+                        ``.ephemeral/shared/planning/designer-agent/install-audit.jsonl``
                         (treated as ``<workdir>/`` + that layout).
                         Default: the same canonical lane under the repo
                         root — the ONE file shared with the daemon's
@@ -153,6 +153,7 @@ from sqlalchemy.engine import Engine
 # :data:`_SECRET_KEY_MARKERS` below for why ``BASE``/``HEADERS`` are
 # excluded from the rewrite subset but kept in the presentation layer.
 from daemon.services.install_audit import (
+    INSTALL_AUDIT_COMMITTED_RELATIVE_PATH,
     INSTALL_AUDIT_RELATIVE_PATH,
     append_install_audit,
 )
@@ -230,7 +231,7 @@ DEFAULT_ACTOR = "migration:kms_lite_raw_row_migrate"
 
 # P3-WP12a audit-lane unification: the default audit path is the
 # CANONICAL lane owned by daemon/services/install_audit.py —
-# ``<repo>/.agents/shared/planning/designer-agent/install-audit.jsonl`` —
+# ``<repo>/.ephemeral/shared/planning/designer-agent/install-audit.jsonl`` —
 # the SAME file the daemon's configure-builtin + kms_issue writers use,
 # so §6 row 2 (mcp_install + kms_issue + migration lines in one lane)
 # holds by construction. The old script-private ``planning/designer-agent/``
@@ -301,13 +302,19 @@ def _audit_workdir(jsonl_path: Path) -> Path:
     path is a hard CLI error (fail loud) rather than silently writing
     somewhere else.
     """
-    rel_parts = INSTALL_AUDIT_RELATIVE_PATH.parts
     parts = jsonl_path.parts
-    if len(parts) >= len(rel_parts) and parts[-len(rel_parts):] == rel_parts:
-        return Path(*parts[: len(parts) - len(rel_parts)])
+    # I6: EITHER layout is accepted — the re-pointed one (`.ephemeral/…`)
+    # and the COMMITTED one (`.agents/…`, where the historical audit trail
+    # is tracked).  The audit trail must stay whole: a path that matches
+    # neither is a hard CLI error (fail loud).
+    for candidate in (INSTALL_AUDIT_RELATIVE_PATH, INSTALL_AUDIT_COMMITTED_RELATIVE_PATH):
+        rel_parts = candidate.parts
+        if len(parts) >= len(rel_parts) and parts[-len(rel_parts):] == rel_parts:
+            return Path(*parts[: len(parts) - len(rel_parts)])
     raise ValueError(
-        f"--jsonl-path must end with '{INSTALL_AUDIT_RELATIVE_PATH}' "
-        f"(the canonical install-audit lane); got: {jsonl_path}"
+        f"--jsonl-path must end with '{INSTALL_AUDIT_RELATIVE_PATH}' or "
+        f"'{INSTALL_AUDIT_COMMITTED_RELATIVE_PATH}' (the install-audit lane); "
+        f"got: {jsonl_path}"
     )
 
 

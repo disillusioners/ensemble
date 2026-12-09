@@ -227,7 +227,7 @@ def client(app, tmp_path, monkeypatch):
     """Create FastAPI TestClient.
 
     P3-WP5: configure-builtin now writes a §7.4 install-audit line to
-    ``<cwd>/.agents/shared/planning/designer-agent/install-audit.jsonl``
+    ``<cwd>/.ephemeral/shared/planning/designer-agent/install-audit.jsonl``
     on every real mutation. Redirect cwd into tmp so test runs never
     litter the repo tree with audit lines.
     """

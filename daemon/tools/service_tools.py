@@ -254,6 +254,24 @@ def create_service_tools(
         service_manager = getattr(manager, "_service_tool_manager", None)
         if service_manager is None:
             return {"name": name, **_manager_unavailable_marker()}
+        # ephemeral-split Phase 1 T1.4: commit-intent guard (service seam).
+        # The service's own cwd is passed so the guard verifies the
+        # repository the service would run in — not the daemon's cwd.
+        try:
+            from daemon.services import ephemeral_leak_gate as _elg
+            _svc_refusal = _elg.check(command, cwd=cwd, workdir=cwd)
+        except Exception as _ge:
+            # NOTE (consolidated round): the bash seam and the proc seam log
+            # the guard-unavailable branch at ERROR — this seam stays LOUD
+            # the same way (a silent fail-closed looks like a hang).
+            logger.error(
+                "service_start: ephemeral commit-intent guard UNAVAILABLE "
+                "(%s: %s) — fail-closed by policy",
+                type(_ge).__name__, _ge,
+            )
+            _svc_refusal = "REFUSED: guard unavailable (fail-closed)"
+        if _svc_refusal is not None:
+            return {"status": "refused", "message": _svc_refusal}
         return await service_manager.start(
             name=name,
             argv=command,

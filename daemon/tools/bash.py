@@ -155,6 +155,28 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _ephemeral_post_call_reconcile(workdir: str | None) -> str | None:
+    """The T2.5 post-call reconciler (best-effort; never raises).
+
+    Delegates to ``daemon.services.ephemeral_bash.reconcile`` — bound to
+    BL-1's ONE activation predicate and OFF at kill-switch "0".  Any
+    failure is logged and swallowed: a reconciliation gap must never turn
+    into a broken tool result (the commit-intent guard remains the last
+    preventive layer).
+    """
+    try:
+        from daemon.services.ephemeral_bash import reconcile as _eph_reconcile
+
+        return _eph_reconcile(workdir=workdir)
+    except Exception as exc:
+        logger.warning(
+            "bash: ephemeral reconciler failed (%s: %s) — skipped; the "
+            "commit-intent guard remains the last preventive layer",
+            type(exc).__name__, exc,
+        )
+        return None
+
+
 def _apply_output_compaction(content: str, command=None) -> str:
     """Run the domain compactor, degrading to no compaction on failure.
 
@@ -1429,6 +1451,47 @@ async def bash(
             "only inside a fenced mirror. Scratch-sentinel/"
             "scratch-named targets are allowed without the marker."
         )
+    # ephemeral-split Phase 1 T1.4: commit-intent guard (bash seam).
+    # FAIL-CLOSED: a broken guard import must never silently disable the
+    # leak preventer (N9's fail-open must not be inherited).
+    try:
+        from daemon.services import ephemeral_leak_gate as _elg
+        _guard_refusal = _elg.check(
+            command, cwd=workdir, env=env, input=input, workdir=workdir,
+        )
+    except Exception as _guard_exc:
+        logger.error(
+            "bash: ephemeral commit-intent guard UNAVAILABLE (%s: %s) — "
+            "this command is NOT commit-checked. FAIL-CLOSED by policy.",
+            type(_guard_exc).__name__,
+            _guard_exc,
+        )
+        _guard_refusal = (
+            "REFUSED: the ephemeral commit-intent guard is unavailable "
+            f"({type(_guard_exc).__name__}) — failing closed; re-run once the "
+            "daemon's guard module is importable."
+        )
+    if _guard_refusal is not None:
+        return _guard_refusal
+    # Phase 2 T2.5: the TRIGGER-ONLY tripwire — the cost gate for the
+    # post-call reconciler.  It NEVER prevents (the refusal lane above is
+    # the commit-intent guard's); a triggered command still runs.  Any
+    # tripwire failure is inert (no trigger ⇒ no enumeration).
+    _ephemeral_reconcile_armed = False
+    try:
+        from daemon.services.ephemeral_bash import tripwire as _eph_tripwire
+
+        # F5: the reconciliation arms only for a WRITE-ISH command — a read
+        # that merely MENTIONS .agents must never relocate anything.
+        from daemon.services.ephemeral_bash import is_write_ish as _eph_write_ish
+        _ephemeral_reconcile_armed = (
+            _eph_tripwire(command, workdir) and _eph_write_ish(command)
+        )
+    except Exception as _eph_trip_exc:
+        logger.debug(
+            "bash: ephemeral tripwire unavailable (%s) — no reconciliation",
+            _eph_trip_exc,
+        )
     try:
         # start_new_session=True (Unix) creates a new process group so that
         # backgrounded children (e.g., `nohup ... &`) can be killed together
@@ -1937,6 +2000,13 @@ async def bash(
 
         if timed_out:
             if ram_breach:
+                # N8: the RAM-breach branch runs the reconciler TOO — a
+                # timed-out command still WROTE what it wrote before the
+                # kill (the same completion path the plain timeout takes).
+                if _ephemeral_reconcile_armed:
+                    _eph_note = _ephemeral_post_call_reconcile(workdir)
+                    if _eph_note:
+                        output_parts.append(_eph_note)
                 # The COINCIDENCE — the timeout won the race against the
                 # guard (arch §17.5 / test-plan O7): the code follows the
                 # claim token and the observed breach is reported beside
@@ -1950,6 +2020,12 @@ async def bash(
                     coincident_timeout=True,
                     timeout_seconds=(float(timeout) if timeout else None),
                 )
+            # T2.5: a timed-out command still WROTE what it wrote before
+            # the kill — the reconciler runs on this completion path too.
+            if _ephemeral_reconcile_armed:
+                _eph_note = _ephemeral_post_call_reconcile(workdir)
+                if _eph_note:
+                    content = f"{content}\n{_eph_note}"
             return content + f"ERROR: Command timed out after {timeout} seconds"
 
         # QW2 (Phase 0): replace the legacy front-slice (``content[:150000]``)
@@ -1968,7 +2044,16 @@ async def bash(
         # ── The additive RAM surfaces (arch §15 B25) — they ride AFTER
         # the truncation so they are never swallowed, and they are
         # ADDITIVE: the command's output is never swallowed. ──
-        return _ram_additive_surface(content, ram_record)
+        result = _ram_additive_surface(content, ram_record)
+        # Phase 2 T2.5: the post-call reconciler — TWO arms (untracked
+        # ephemeral-shaped ⇒ relocate + report; tracked-modified ⇒
+        # report-only).  Runs ONLY when the tripwire armed it; the note
+        # rides AFTER every truncation surface so it is never swallowed.
+        if _ephemeral_reconcile_armed:
+            _eph_note = _ephemeral_post_call_reconcile(workdir)
+            if _eph_note:
+                result = f"{result}\n{_eph_note}"
+        return result
 
     except asyncio.CancelledError:
         # Cancellation at EITHER await point (spawn or wait_for).

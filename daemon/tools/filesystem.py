@@ -142,6 +142,17 @@ WALK_EXCLUDED_DIRS: frozenset[str] = frozenset({
 WALK_ALLOWED_HIDDEN_DIRS: frozenset[str] = frozenset({
     ".agents",
 })
+# Phase 2 T2.4 (design.md §2.6.3): `.ephemeral` is traversable CONTEXTUALLY,
+# not flat — only as the SIBLING of a `.agents` directory (see the
+# `_bounded_walk` pruning rule).  Exact-name matching: `.ephemeral-x` /
+# `.ephemerals` stay pruned by the hidden-dir rule.
+WALK_EPHEMERAL_DIR: str = ".ephemeral"
+# The mirror's OWN walk sub-budget (files + bytes) — the committed tree is
+# never starved of the 10,000-candidate cap by the mirror's share.  Walk
+# bounds themselves are UNCHANGED (depth 10, 10,000 files, 1.5 MB/file,
+# 20 s, 10,000 matches).
+WALK_EPHEMERAL_MAX_FILES: int = 2_000  # the mirror's file share of the walk
+WALK_EPHEMERAL_MAX_BYTES: int = 50_000_000  # the mirror's byte share (~50 MB)
 WALK_MAX_DEPTH: int = 10  # visit dirs at depths 0..N, scan files at depths 0..N
 WALK_MAX_FILE_COUNT: int = 10_000  # bound the materialized candidate list
 WALK_MAX_FILE_SIZE_BYTES: int = 1_500_000  # ~1.5 MB — grep_files per-file read cap
@@ -1085,7 +1096,9 @@ class WalkReport:
             those caps fires, the walk stops and the reason is recorded in
             ``stopped_reason``.
         stopped_reason: ``None`` if the walk completed normally; one of
-            ``"file_count"`` / ``"depth"`` / ``"timeout"`` if a cap fired.
+            ``"file_count"`` / ``"depth"`` / ``"timeout"`` /
+            ``"ephemeral_budget"`` (T2.4 — the mirror's own file+byte
+            sub-budget) if a cap fired.
             Drives the "Search incomplete" notice appended to tool results
             and pins WHERE the walker stalled — the only diagnostic callers
             need to act on (no separate path field).
@@ -1165,6 +1178,11 @@ def _bounded_walk(
     deadline = time.monotonic() + timeout_seconds
     timed_out = False
     saw_depth_cap = False
+    eph_files = 0
+    eph_bytes = 0
+    # I3: the mirror's share hit its budget — the mirror subtree is PRUNED
+    # and the walk CONTINUES (the committed tree must never be starved).
+    mirror_pruned = False
 
     for dirpath, dirs, fnames in os.walk(
         str(search_path), topdown=True, followlinks=False,
@@ -1187,12 +1205,21 @@ def _bounded_walk(
         # Hidden-dir allowlist (WALK_ALLOWED_HIDDEN_DIRS) takes precedence
         # over the startswith(".") rule — e.g. ".agents/" is allowlisted
         # because plans/conventions live there and must stay searchable.
+        # T2.4: `.ephemeral` is traversable CONTEXTUALLY — only as the
+        # SIBLING of a `.agents` directory, so `<checkout>/.ephemeral` is
+        # walkable and `<checkout>/src/.ephemeral` is not.  Exact-name
+        # matching: near-misses stay pruned by the hidden-dir rule.
         # Sorted for deterministic walk order — helps test reproducibility.
         allowed_hidden = globals()["WALK_ALLOWED_HIDDEN_DIRS"]
+        ephemeral_dir = globals()["WALK_EPHEMERAL_DIR"]
         kept_dirs = sorted(
             d for d in dirs
             if d not in excluded
-            and (not d.startswith(".") or d in allowed_hidden)
+            and (
+                not d.startswith(".")
+                or d in allowed_hidden
+                or (d == ephemeral_dir and (current / ".agents").is_dir())
+            )
         )
         dirs[:] = kept_dirs
 
@@ -1207,12 +1234,42 @@ def _bounded_walk(
             dirs[:] = []
 
         # Add files (don't follow symlinks — already enforced by followlinks=False).
+        # T2.4: the mirror's OWN sub-budget (files + bytes) bounds the
+        # `.ephemeral` share of the candidate list — the committed tree is
+        # never starved of the global 10,000-candidate cap by the mirror.
+        try:
+            in_mirror = ephemeral_dir in current.relative_to(search_path).parts
+        except ValueError:
+            in_mirror = False
         for fname in fnames:
             full = current / fname
             # is_file() filters out symlinks-to-directories, sockets, etc.
             if not full.is_file():
                 continue
             files.append(full)
+            if in_mirror:
+                eph_files += 1
+                try:
+                    eph_bytes += full.stat().st_size
+                except OSError:
+                    pass
+                if (
+                    eph_files >= globals()["WALK_EPHEMERAL_MAX_FILES"]
+                    or eph_bytes >= globals()["WALK_EPHEMERAL_MAX_BYTES"]
+                ):
+                    # I3: PRUNE the remaining `.ephemeral` subtree and CONTINUE.
+                    # The old shape RETURNED here, so the mirror's share
+                    # starved the COMMITTED tree of the whole walk (measured:
+                    # with the cap at 5, nine committed directories — every
+                    # one sorting AFTER `.ephemeral` — were never visited).
+                    # The mirror's share is capped; the walk goes on.
+                    mirror_pruned = True
+                    # B2: prune at the PARENT (mirror) level — stop descending
+                    # into further mirror subdirectories.  The old form removed
+                    # only dirs named ".ephemeral", which never exists inside
+                    # the mirror, so the prune was a no-op.
+                    dirs[:] = []
+                    break
             # Stop-the-walk on count cap (don't keep walking to discard later).
             if len(files) >= max_file_count:
                 return WalkReport(
@@ -1227,6 +1284,10 @@ def _bounded_walk(
         stopped_reason = "timeout"
     elif saw_depth_cap:
         stopped_reason = "depth"
+    elif mirror_pruned:
+        # the MIRROR's share hit its budget — the committed tree was still
+        # walked (the reason is recorded, not a walk-stop)
+        stopped_reason = "ephemeral_budget"
 
     return WalkReport(
         files=files,
@@ -1300,6 +1361,13 @@ def _walk_truncation_notice(
         reasons.append(f"depth cap reached ({max_depth} levels)")
     elif report.stopped_reason == "timeout":
         reasons.append(f"timeout ({timeout_seconds:g}s)")
+    elif report.stopped_reason == "ephemeral_budget":
+        g_ = globals()
+        reasons.append(
+            "ephemeral mirror sub-budget reached "
+            f"({g_['WALK_EPHEMERAL_MAX_FILES']:,} files / "
+            f"{g_['WALK_EPHEMERAL_MAX_BYTES'] / 1_048_576:.0f}MB)"
+        )
     if report.post_walk_phase_timed_out == "read":
         # Grep read phase (file read_text + line scan) ran past the
         # walker's deadline. Reported as a separate reason so the caller
@@ -1356,10 +1424,29 @@ def list_directory(
         
         if not dir_path.is_dir():
             return f"ERROR: Not a directory: {path}"
-        
-        entries = []
+
+        # Phase 2 T2.3: the listing UNION (design.md §2.6.2) — the mirror
+        # entries of this directory join the committed entries; the `+`
+        # marker means "the mirror shadows this entry" (M newer by
+        # st_mtime_ns, tie ⇒ mirror per the read-side ruling).
+        mirror_dir = _ephemeral_read_through_dir(dir_path)
+        mirror_entries: dict = {}
+        if mirror_dir is not None and mirror_dir.is_dir():
+            try:
+                for entry in mirror_dir.iterdir():
+                    mirror_entries[entry.name] = entry
+            except OSError:
+                mirror_entries = {}
+
+        # F6: the union is keyed by NAME and rendered in SORT order — the
+        # mirror-only entries used to be APPENDED after the committed ones,
+        # so in a directory over the 150-line cap no mirror-only entry was
+        # ever visible (the truncation cut them).
+        display_by_name: dict = {}
+        seen_names: set = set()
         for entry in sorted(dir_path.iterdir()):
             name = entry.name
+            seen_names.add(name)
 
             # D-N7: a SCOPED agent never sees a denied basename — not
             # even as a NAME (and regardless of ``show_hidden``).
@@ -1379,19 +1466,51 @@ def list_directory(
             if not show_hidden and name.startswith("."):
                 continue
             
-            # Add type indicator
+            # T2.3: the `+` marker — appended LAST after `/`, `@`, `*` —
+            # when the mirror entry shadows this committed entry.  The
+            # mirror lookup uses the RAW name (before any marker suffix).
+            m_entry = mirror_entries.get(entry.name)
+            shadowed = m_entry is not None and _mirror_shadows(entry, m_entry)
             if entry.is_dir():
                 name += "/"
             elif entry.is_symlink():
                 name += "@"
             elif os.access(entry, os.X_OK):
                 name += "*"
-            
-            entries.append(name)
-        
-        if not entries:
+            if shadowed:
+                name += "+"
+
+            display_by_name[name] = name
+
+        # Mirror-only entries (no committed counterpart) listed normally.
+        for m_name in sorted(set(mirror_entries) - seen_names):
+            m_entry = mirror_entries[m_name]
+            # D-N7 parity: a SCOPED agent never sees a denied basename.
+            if list_scope and _is_scope_denied_basename(m_name):
+                continue
+            # I9: the mirror-only branch applies the SAME two filters the
+            # committed branch applies — a SCOPED agent never sees a symlink
+            # (the anchor cannot be trusted to contain the TARGET), and a
+            # hidden name is hidden unless `show_hidden` was asked for.
+            if list_scope and m_entry.is_symlink():
+                continue
+            if not show_hidden and m_name.startswith("."):
+                continue
+            m_display = m_name
+            if m_entry.is_dir():
+                m_display += "/"
+            elif m_entry.is_symlink():
+                m_display += "@"
+            elif os.access(m_entry, os.X_OK):
+                m_display += "*"
+            display_by_name[m_display] = m_display
+
+        if not display_by_name:
             return f"(empty directory: {dir_path})"
-        
+
+        # F6: the union in SORT order (the `+`-suffixed committed names and
+        # the mirror-only names interleave by name)
+        entries = sorted(display_by_name.values())
         # Apply truncation for safety
         content = "\n".join(entries)
         result = truncate_output(
@@ -1423,6 +1542,9 @@ Returns:
     - / suffix for directories
     - @ suffix for symlinks
     - * suffix for executables
+    - + suffix (appended LAST) when the .ephemeral/ mirror shadows the
+      committed entry (mirror newer by st_mtime_ns — the read-through
+      union; design.md §2.6.2). Mirror-only entries list normally.
 """
 
 @register_tool_category("filesystem")
@@ -1441,14 +1563,18 @@ def read_file(
     if err:
         return err
 
+    # Phase 2 T2.3: read-through shadow (design.md §2.6.1) — the resolver
+    # stays resolution-only; the shadow is a READ-side concern.
+    read_path, shadow_note = _ephemeral_read_through(file_path)
+
     try:
-        if not file_path.exists():
+        if not read_path.exists():
             return f"ERROR: File does not exist: {path}"
         
-        if not file_path.is_file():
+        if not read_path.is_file():
             return f"ERROR: Not a file: {path}"
         
-        lines = file_path.read_text(encoding="utf-8").splitlines()
+        lines = read_path.read_text(encoding="utf-8").splitlines()
         
         # Apply offset and limit (1-indexed offset)
         start = max(0, offset - 1)
@@ -1464,7 +1590,7 @@ def read_file(
             result.append(f"{i}: {line}")
         
         total_lines = len(lines)
-        header = f"File: {file_path} ({total_lines} lines total)\n{'-' * 40}\n"
+        header = f"File: {read_path} ({total_lines} lines total){shadow_note}\n{'-' * 40}\n"
         formatted_content = header + "\n".join(result)
         
         # Check if truncation needed (character limit for safety)
@@ -1966,6 +2092,167 @@ def _atomic_write_text(target: Path, content: str) -> None:
         raise
 
 
+# ── the ephemeral redirect hook (Phase 2 T2.1c/T2.2 — design.md §2.3) ───────
+#
+# POST-RESOLVE hook at the TWO write sites ONLY (write_file + edit_file) —
+# the same two sites where the prompt-artifact guard is wired.  The resolver
+# ``_resolve_within_workdir`` stays RESOLUTION-ONLY (it is shared with
+# reads; precedent: daemon/tools/prompt_artifacts.py — a resolver-INTERNAL
+# guard would fire on reads).  ORDER: resolve → redirect → check_write.
+# Absolute glob/grep roots bypass the resolver entirely via
+# ``_resolve_search_root`` and are untouched.
+
+
+def _apply_ephemeral_redirect(
+    file_path: Path, tool_name: str, *, cow_seed: bool = False
+) -> tuple[Path, str | None, dict | None]:
+    """Route one write path; on a redirect return the mirror + the note.
+
+    Returns ``(final_path, result_note, redirect_info)`` — ``note`` is the
+    ``[ephemeral]`` line the tool result carries; ``redirect_info`` is the
+    ``redirect: {from, to, class, manifest_version}`` payload field for
+    edit_file's structured envelope.
+
+    ``cow_seed=True`` (T2.2) seeds the mirror from the COMMITTED bytes via
+    ``_atomic_write_bytes`` BEFORE ``check_write`` AND before record
+    capture — an edit of a committed ephemeral-shaped file reads, CASes
+    and rolls back on the mirror, never on the committed original.
+    """
+    try:
+        from daemon.services.ephemeral_router import route_write_path, split_anchor
+
+        decision = route_write_path(file_path)
+    except Exception as exc:  # the router is a convenience — never fail a write
+        logger.error(
+            "ephemeral_router: routing failed for %s (%s: %s) — writing "
+            "where aimed",
+            file_path, type(exc).__name__, exc,
+        )
+        return file_path, None, None
+    if not decision.redirected:
+        return file_path, None, None
+    mirror = decision.final
+    if cow_seed and not mirror.exists() and file_path.is_file():
+        try:
+            data = file_path.read_bytes()
+            mirror.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write_bytes(mirror, data)
+        except OSError as exc:
+            # Seeding is best-effort: on failure the write proceeds against
+            # a FRESH mirror (the committed original is never touched).
+            logger.warning(
+                "ephemeral_router: COW seed failed for %s (%s: %s) — the "
+                "mirror starts fresh",
+                file_path, type(exc).__name__, exc,
+            )
+    # Observability (§2.4): ONE INFO line, repo-relative paths, no content.
+    try:
+        split = split_anchor(mirror)
+        base = split[0] if split else file_path.parent
+        orig_rel = os.path.relpath(decision.original, base)
+        target_rel = os.path.relpath(mirror, base)
+    except (ValueError, OSError):
+        orig_rel, target_rel = str(decision.original), str(mirror)
+    logger.info(
+        "ephemeral_redirect agent=%s tool=%s original=%s target=%s "
+        "class=%s manifest_version=%s",
+        current_caller_agent_id() or "unknown",
+        tool_name, orig_rel, target_rel,
+        decision.class_id, decision.manifest_token,
+    )
+    note = (
+        f"[ephemeral] {decision.original} → {mirror} "
+        f"(class={decision.class_id}, manifest={decision.manifest_token})"
+    )
+    info = {
+        "from": str(decision.original),
+        "to": str(mirror),
+        "class": decision.class_id,
+        "manifest_version": decision.manifest_token,
+    }
+    return mirror, note, info
+
+
+def _ephemeral_read_through(file_path: Path) -> tuple[Path, str]:
+    """Read-through shadow resolution (Phase 2 T2.3 — design.md §2.6.1).
+
+    Returns ``(read_path, header_suffix)``.  The mirror computation is
+    manifest-INDEPENDENT and ACTIVE only under the router's BL-1 predicate
+    (root anchor + adopting checkout + kill-switch on) — in a non-adopting
+    checkout the read side NEVER consults a mirror.  Shadow by NEWER
+    ``st_mtime_ns`` (architect §7):
+
+      M absent            ⇒ read C (byte-identical to today)
+      M present, C absent ⇒ read M
+      both                ⇒ M newer ⇒ read M (the shadow)
+                            C newer ⇒ read C (checkout bump ⇒ stale-copy
+                            hazard resolved)
+                            tie    ⇒ read M + a ``shadow_tie`` log line
+                            (leader ruling: the mirror wins a tie)
+    """
+    try:
+        from daemon.services.ephemeral_router import shadow_candidate
+
+        mirror = shadow_candidate(file_path)
+    except Exception as exc:  # reads must never fail over the shadow
+        logger.error(
+            "ephemeral read-through: shadow lookup failed for %s (%s: %s) "
+            "— reading the committed path",
+            file_path, type(exc).__name__, exc,
+        )
+        return file_path, ""
+    if mirror is None:
+        return file_path, ""
+    mirror_exists = mirror.is_file()
+    if not mirror_exists:
+        return file_path, ""
+    if not file_path.is_file():
+        return mirror, ""
+    try:
+        m_mirror = mirror.stat().st_mtime_ns
+        m_committed = file_path.stat().st_mtime_ns
+    except OSError:
+        return file_path, ""
+    if m_mirror > m_committed:
+        return mirror, f" [ephemeral shadow of {file_path}]"
+    if m_committed > m_mirror:
+        return file_path, f" [committed copy is newer than {mirror}; mirror ignored]"
+    # Tie: the mirror wins (leader ruling) + the diagnostic log line.
+    logger.info(
+        "shadow_tie mirror=%s committed=%s — mirror used",
+        mirror, file_path,
+    )
+    return mirror, (
+        f" [mirror and committed copy share an mtime; mirror used — shadow_tie]"
+    )
+
+
+def _ephemeral_read_through_dir(dir_path: Path) -> Path | None:
+    """The mirror DIRECTORY candidate for ``dir_path`` (list-side union).
+
+    Same BL-1 activation predicate as the file read-through (root anchor
+    + adopting checkout + kill-switch on); manifest-INDEPENDENT geometry.
+    """
+    try:
+        from daemon.services.ephemeral_router import shadow_candidate
+
+        return shadow_candidate(dir_path)
+    except Exception:
+        return None
+
+
+def _mirror_shadows(committed_entry: Path, mirror_entry: Path) -> bool:
+    """True when the mirror entry shadows the committed one (§2.6.2).
+
+    ``st_mtime_ns`` comparison; a TIE shadows (the read-side ruling — the
+    mirror wins ties — keeps the listing and the read consistent).
+    """
+    try:
+        return mirror_entry.stat().st_mtime_ns >= committed_entry.stat().st_mtime_ns
+    except OSError:
+        return False
+
+
 @register_tool_category("filesystem")
 @tool
 def write_file(
@@ -1978,6 +2265,15 @@ def write_file(
     file_path, err = _resolve_within_workdir(path, workdir)
     if err:
         return err
+
+    # Phase 2 T2.1c: the ephemeral redirect runs BEFORE the prompt-artifact
+    # guard (order: resolve → redirect → check_write — design.md §2.3.1;
+    # the two guards are structurally disjoint so the order changes no
+    # verdict).  append=True seeds the COW copy FIRST (T2.2) so the append
+    # lands on a mirror that carries the committed bytes.
+    file_path, redirect_note, _redirect_info = _apply_ephemeral_redirect(
+        file_path, "write_file", cow_seed=bool(append)
+    )
 
     # Phase A T9 (C3 binding): refuse writes targeting versioned prompt
     # artifacts under agents/<name>/*.md. Shared helper at the TWO post-resolve
@@ -2032,6 +2328,8 @@ def write_file(
                     )
 
         action = "Appended to" if append else "Written to"
+        if redirect_note:
+            return f"SUCCESS: {action} {file_path}\n{redirect_note}"
         return f"SUCCESS: {action} {file_path}"
 
     except Exception as e:
@@ -2463,6 +2761,14 @@ def edit_file(
             EditEngineError(INVALID_PATH, err), str(path)
         )
 
+    # Phase 2 T2.1c: the ephemeral redirect runs BEFORE the prompt-artifact
+    # guard (resolve → redirect → check_write, design.md §2.3.1).  COW seed
+    # (T2.2) happens HERE — before check_write AND before record capture —
+    # so read → apply → CAS commit → rollback all operate on ONE path.
+    file_path, redirect_note, redirect_info = _apply_ephemeral_redirect(
+        file_path, "edit_file", cow_seed=True
+    )
+
     guard_err = _check_prompt_artifact_write(file_path)
     if guard_err:
         if legacy_shape:
@@ -2518,7 +2824,10 @@ def edit_file(
                         "Re-read the file and retry."
                     )
 
-            return f"SUCCESS: {action} in {file_path}"
+            return (
+                f"SUCCESS: {action} in {file_path}"
+                + (f"\n{redirect_note}" if redirect_note else "")
+            )
 
         except Exception as e:
             return f"ERROR: {str(e)}"
@@ -2677,6 +2986,7 @@ def edit_file(
                 lock_target,
                 record,
                 outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used=outcome.strategy_used,
                 lines_added=outcome.lines_added,
@@ -2711,6 +3021,7 @@ def edit_file(
                 lock_target,
                 record,
                 outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used="lines",
                 lines_added=outcome.lines_added,
@@ -2735,6 +3046,7 @@ def edit_file(
                 lock_target,
                 record,
                 outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used="lines",
                 lines_added=outcome.lines_added,
@@ -2763,6 +3075,7 @@ def edit_file(
                 lock_target,
                 record,
                 outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used="insert",
                 lines_added=outcome.lines_added,
@@ -2796,6 +3109,7 @@ def edit_file(
                 lock_target,
                 record,
                 patch_outcome.new_lines,
+                redirect=redirect_info,
                 op=op,
                 strategy_used="patch",
                 lines_added=patch_outcome.lines_added,
@@ -2839,12 +3153,18 @@ def _commit_edit(
     patch_offsets=None,
     message="",
     verify=None,
+    redirect=None,
 ) -> str:
     """Shared write/CAS/read-back/verify commit path for all edit_file ops.
 
     `verify` is an optional callable taking the new text (str) and returning
     (ok: bool, failure_message: str). On failure the original bytes are
     restored and a VERIFICATION_FAILED envelope is returned.
+
+    ``redirect`` (Phase 2 T2.1c) carries the ephemeral-redirect provenance
+    ``{from, to, class, manifest_version}`` into the success envelope — the
+    design §2.4 requirement that edit_file's structured payload names the
+    redirection.
     """
     intended_bytes = record.encode("".join(new_lines))
     try:
@@ -2921,6 +3241,8 @@ def _commit_edit(
         kwargs["hunks_applied"] = hunks_applied
     if patch_offsets is not None:
         kwargs["patch_offsets"] = patch_offsets
+    if redirect:
+        kwargs["redirect"] = redirect
     return success_payload(**kwargs)
 
 

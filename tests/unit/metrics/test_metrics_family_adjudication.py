@@ -180,6 +180,35 @@ ALLOWED_DAEMON_DIFF = (
     "daemon/services/decision/types.py",
     "daemon/services/settings_service.py",
     "daemon/services/snapshot_search_service.py",
+    # --- ephemeral-split lane (2026-12-08, F3b) ---------------------------
+    # The lane's OWN daemon/ footprint (19 paths, measured as
+    # `git diff --name-only 6e27995e2..HEAD -- daemon/` minus the two
+    # already recorded: daemon/api.py (ALLOWED + PRIOR) and
+    # daemon/config.py (LANE_OWNED)).  Each entry names the lane row that
+    # sanctions it — the ephemeral-split DESIGN (the write-path router,
+    # the commit-intent guard, the manifest layers, the janitor's
+    # classifier move) and the house write-path surfaces the lane had to
+    # touch (the router/guard seams are IN the write path, so the lane
+    # edits the tool modules themselves).
+    "daemon/services/credential_literal_scan.py",  # ephemeral-split T4.1 — the credential classifier (one truth; the module moved out of the tool layer)
+    "daemon/services/doc_commit_service.py",  # ephemeral-split I4 — the doc write-side denylist (the .ephemeral/ doc paths are refused)
+    "daemon/services/ephemeral_bash.py",  # ephemeral-split T2.5 — the bash write side (tripwire + reconciler)
+    "daemon/services/ephemeral_default_manifest.py",  # ephemeral-split T2.5 — the daemon-side default manifest layer
+    "daemon/services/ephemeral_leak_gate.py",  # ephemeral-split T1.4 — the commit-intent guard (the only daemon-side prevention layer)
+    "daemon/services/ephemeral_manifest.py",  # ephemeral-split T2.5 — the two-layer manifest + overlay
+    "daemon/services/ephemeral_router.py",  # ephemeral-split T2.2 — the write-path router
+    "daemon/services/install_audit.py",  # ephemeral-split I6 — the install-audit re-point (adoption-gated, committed-path fallback)
+    "daemon/services/project_skill_source/manifest.py",  # ephemeral-split — the skill-source manifest row (the .agents/ anchor's sibling surface)
+    "daemon/tools/_edit_engine.py",  # ephemeral-split — the edit engine's write-path seam (the router's redirection point)
+    "daemon/tools/_git_commit_guard.py",  # ephemeral-split T1.4 — the pure intent detector (the guard's lexical core)
+    "daemon/tools/_truncate.py",  # ephemeral-split B5 — the head+tail truncation (house convention 10f4a0261)
+    "daemon/tools/bash.py",  # ephemeral-split T2.5/F5/N8 — the bash seam (the reconciler + the RAM-breach completion path)
+    "daemon/tools/comment_edit.py",  # ephemeral-split — the comment-edit write path (a router redirection point)
+    "daemon/tools/doc_write.py",  # ephemeral-split — the doc-write path (a router redirection point)
+    "daemon/tools/filesystem.py",  # ephemeral-split T2.2/I3/I9/F6 — the write_file/edit_file path + the contextual walk
+    "daemon/tools/proc_tools.py",  # ephemeral-split — the proc seam (the commit-intent guard's third seam)
+    "daemon/tools/service_tools.py",  # ephemeral-split — the service seam (the commit-intent guard's fourth seam)
+    "daemon/tools/upgrade_journal.py",  # ephemeral-split — the upgrade journal row (the daemon-side mirror of the executor family)
 )
 
 #: The allowlist entries that predate THIS lane — the metrics-query
@@ -199,6 +228,31 @@ PRIOR_ALLOWLIST_ENTRIES = frozenset(
         "daemon/services/metrics_query/ring.py",
         "daemon/services/metrics_query/sampler.py",
         "daemon/services/metrics_query/selectors.py",
+        # --- ephemeral-split lane (2026-12-08, F3b) -------------------------
+        # The ephemeral-split lane's daemon/ footprint, landed BEFORE this
+        # pin's base re-anchor: recorded as PRIOR entries so they are not
+        # read as this lane's new offenders.  (Same 19 paths as the
+        # ALLOWED_DAEMON_DIFF block above; each one's sanctioning row is
+        # named there.)
+        "daemon/services/credential_literal_scan.py",
+        "daemon/services/doc_commit_service.py",
+        "daemon/services/ephemeral_bash.py",
+        "daemon/services/ephemeral_default_manifest.py",
+        "daemon/services/ephemeral_leak_gate.py",
+        "daemon/services/ephemeral_manifest.py",
+        "daemon/services/ephemeral_router.py",
+        "daemon/services/install_audit.py",
+        "daemon/services/project_skill_source/manifest.py",
+        "daemon/tools/_edit_engine.py",
+        "daemon/tools/_git_commit_guard.py",
+        "daemon/tools/_truncate.py",
+        "daemon/tools/bash.py",
+        "daemon/tools/comment_edit.py",
+        "daemon/tools/doc_write.py",
+        "daemon/tools/filesystem.py",
+        "daemon/tools/proc_tools.py",
+        "daemon/tools/service_tools.py",
+        "daemon/tools/upgrade_journal.py",
     }
 )
 
