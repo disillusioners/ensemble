@@ -1649,3 +1649,41 @@ there.
 
 *Appended 2026-12-08 by the docs-only close-out (append-only — §2Y §5 is
 left in place, superseded by this section).*
+
+## 3A. I3 — numbering + ownership of the §2W / §2Y accepted-gap rows (2026-12-09; append-only)
+
+**§2W rows (numbered, with owners)** — the §2W section above carried these as
+unnumbered bullets; they are now numbered and owned so the tester's ledger reads
+them as owned rather than as gaps:
+
+- **W-1 (owner: coder)** — N2 over-refusal (IMPLEMENTED, not deferred): the
+  N2 refusal is scoped to the stash CREATING forms; `stash pop`/`apply`/
+  `drop`/`clear`, `read-tree -m -u HEAD`, `checkout-index -f -a` and
+  `checkout -b` are REMEDIATION and ALLOWED.
+- **W-2 (owner: coder)** — A9 exotic residuals (ACCEPTED GAP): `watch -n 60`,
+  `parallel -j` and `find . -ok` still ALLOW; not practical on this host.
+- **W-3 (owner: coder)** — B3 read profile (ACCEPTED GAP): the 3× RAM read
+  is closed; the 3× I/O is not.
+- **W-4 (owner: coder)** — N1 count (a Note, not a defect): methodological
+  difference (13 vs 14), same root cause.
+- **W-5 (owner: coder)** — NEW-3 pack-scope claim (CORRECTED): 597/0 is
+  pack-scoped, not a lane verdict.
+- **W-6 (owner: coder)** — round-3 fix-free pins (A2/A8/A17/N2, B2/B3/B4).
+- **W-7 (owner: coder)** — the char-cap defect (RECORDED with its measurement).
+
+**§2Y rows (numbered, with owners)** — the §2Y rows were already numbered
+(§4/§5/§6/§7) but unowned; owners now assigned:
+
+- **§4 (owner: giter — stage L2 backstop; coder owns the guard if ever fixed)**
+  — reset propagation: `git reset --hard|--mixed <branch>` ⇒ ALLOW ⇒ a
+  committed `.ephemeral/side.txt` lands at HEAD; the guard blocks neither
+  the reset nor the later separate-call commit; the standing L2 at stage is
+  the backstop. **STILL OPEN at a910a796f** (B1/B2/B3 are the merge
+  blockers; this row is the accepted gap that B1 composes with).
+- **§5 (owner: coder)** — F4 writer-split — SUPERSEDED by §2Z (FIXED,
+  branch (a)).
+- **§6 (owner: coder)** — N2 over-refusal — IMPLEMENTED (the leader's ruling).
+- **§7 (owner: coder)** — credential pack runtime — FIXED by I4 (split
+  under the 300 s cap; pre-merge 241.79 s + ephemeral leg 167.94 s).
+
+*Appended 2026-12-09 by the I3 close-out (append-only).*
