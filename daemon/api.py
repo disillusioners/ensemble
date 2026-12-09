@@ -1370,7 +1370,29 @@ async def lifespan(app: FastAPI):
     
     # Create LockRepository for job lock persistence
     lock_repo = LockRepository(engine=manager.engine)
-    job_lock_manager = JobLockManager(lock_repo=lock_repo)
+    # Seam ``job-lock-reaper-act`` — the HOLDER-DERIVED leg's arming
+    # gate. A CONFIG knob (NOT a managed key: the engine resolver never
+    # consults the settings service, so a registry entry alone would be
+    # a DEAD OVERRIDE). Read ONCE here, at BOOT ⇒ RESTART-SCOPED. The
+    # default (False) keeps the new leg REPORT-ONLY; the PRE-EXISTING
+    # terminality sweep is untouched and stays ALWAYS-ON.
+    #
+    # ``sweep_interval_seconds`` is the SAME config value the sweep
+    # service ticks on (``config.services.job_lock_sweep_interval_seconds``
+    # — the single source of truth). It is the second term of the
+    # freshness guard's EFFECTIVE BOUND
+    # (``max(HOLDER_ROW_FRESHNESS_GUARD_SECONDS, interval)``), resolved
+    # ONCE here at BOOT: the guard's race window therefore moves WITH the
+    # configured interval instead of silently re-opening the §10 hazard.
+    # It never arms the lane and it never NARROWS the guard (the 120 s
+    # floor always holds).
+    job_lock_manager = JobLockManager(
+        lock_repo=lock_repo,
+        holder_derived_reclaim_enabled=(
+            config.services.job_lock_sweep_holder_derived_reclaim_enabled
+        ),
+        sweep_interval_seconds=config.services.job_lock_sweep_interval_seconds,
+    )
 
     # JobLockManager: clear any job locks left behind by a previous
     # process that died mid-execution (C12). Companion to the

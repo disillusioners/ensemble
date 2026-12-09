@@ -2933,6 +2933,55 @@ class ServicesConfig(BaseSettings):
             "Override via SERVICES_JOB_LOCK_SWEEP_INTERVAL_SECONDS."
         ),
     )
+    # Seam ``job-lock-reaper-act`` — the HOLDER-DERIVED leg of the
+    # job-lock sweep. The shipped criterion above is TERMINALITY-ONLY: it
+    # joins ``job_queue_items`` only and never reads ``instances``, so a
+    # lock whose HOLDER is provably dead while its JobItem still reads
+    # ``active`` is invisible to it and the queue's slot
+    # (``uq_job_locks_slot``) stays occupied forever. This knob gates the
+    # NEW holder-derived leg ONLY — the pre-existing terminality sweep
+    # stays ALWAYS-ON (project-owner hard policy: "a kill-switch
+    # defaulting OFF that gates a fix is an unacceptable deliverable").
+    #
+    # DEFAULT FALSE = REPORT-ONLY: the leg enumerates the lock
+    # population against the holder-derived criterion (the ported
+    # Pattern-(h) discounted mission-live verdict + the (h)
+    # instance-inflight probe), logs SET A / SET B / holds / refusals,
+    # and frees NOTHING.
+    #
+    # There is deliberately NO managed-key entry for this knob: the
+    # engine resolver never consults the settings service, so a registry
+    # entry alone would be a DEAD OVERRIDE (a silent no-op that looks
+    # writable and is not). A managed-key surface is a SEPARATE lane
+    # that needs BOTH the registry entry AND a re-point of the resolver
+    # at ``daemon/api.py:4271`` (import) / ``daemon/api.py:4283``
+    # (construction).
+    #
+    # RESTART-SCOPED: the value is read ONCE at BOOT (the lifespan's
+    # job-lock sweep wiring), exactly like
+    # ``job_lock_sweep_interval_seconds`` — a change applies at the next
+    # daemon restart, never mid-tick.
+    job_lock_sweep_holder_derived_reclaim_enabled: bool = Field(
+        default=False,
+        description=(
+            "Seam 'job-lock-reaper-act': whether the HOLDER-DERIVED "
+            "leg of the job-lock sweep may RECLAIM (destroy) locks "
+            "whose holder is PROVABLY DEAD while its JobItem still "
+            "reads 'active' (the wedge the terminality-only sweep "
+            "can never see). Default FALSE = REPORT-ONLY: the leg "
+            "enumerates and LOGS (SET A / SET B / holds / named "
+            "refusals) and frees NOTHING. True = the qualifying rows "
+            "are deleted in ONE transaction (DELETE-only on "
+            "job_locks; the slot release is proven inside the same "
+            "transaction and is visible to the queue's admission "
+            "check with zero propagation delay). The leg NEVER frees "
+            "a lock whose holder is ALIVE, and an unreadable / "
+            "absent / indeterminate holder state REFUSES toward HOLD "
+            "with a named token. RESTART-SCOPED (read once at BOOT). "
+            "Override via "
+            "SERVICES_JOB_LOCK_SWEEP_HOLDER_DERIVED_RECLAIM_ENABLED."
+        ),
+    )
     # v0.15.3 P1 Item 4 — upgrade-journal sweep + executor reaper knobs.
     # ALWAYS-ON infrastructure (no kill-switch — same HARD POLICY as the
     # F3 sweep); the levers are the interval + the reaper wait.

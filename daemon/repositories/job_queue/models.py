@@ -9,10 +9,10 @@ from __future__ import annotations
 import enum
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
-from pydantic import BaseModel, field_validator, model_validator
-from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Text, UniqueConstraint, text
+from pydantic import BaseModel, model_validator
+from sqlalchemy import CheckConstraint, Column, Index, Integer, String, UniqueConstraint, text
 from sqlmodel import SQLModel, Field
 
 from daemon.repositories.infra.types import JSONBType
@@ -520,6 +520,75 @@ class JobLock(SQLModel, table=True):
     # unused at release time.
     lock_slot: int = Field(default=0)
     acquired_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+class LockReclaimTarget(NamedTuple):
+    """One lock row a holder-derived reclaim will attempt to free.
+
+    A plain value object (NOT an ORM row): the reclaim is a HARD delete
+    of the row keyed by ``lock_id`` — the row IS the slot claim
+    (``uq_job_locks_slot`` on ``(project_id, queue_id, lock_slot)``), so
+    deleting it releases the slot in the same statement. ``job_id``
+    rides along as a consistency guard: the DELETE is scoped to
+    ``(lock_id, job_id)`` so a re-acquired row (a NEW ``lock_id`` per
+    ``try_acquire_slot``) can never be hit by a stale enumeration, and
+    ``(project_id, queue_id, lock_slot)`` is carried so the reclaim can
+    prove the slot is free INSIDE the same transaction.
+
+    The HOLDER fields (``holder_instance_id`` +
+    ``holder_updated_at_snapshot``) are the reclaim's TOCTOU guard: the
+    reclaim transaction re-reads the holder's instance row and compares
+    its ``updated_at`` with the snapshot taken at the ENUMERATION. A row
+    that MOVED under us (e.g. the holder was REVIVED — the revival
+    path bumps ``updated_at``) is INDETERMINATE ⇒ the lock is KEPT.
+
+    The snapshot is a CHANGE DETECTOR, never a liveness verdict: the
+    holder's ``Instance.status`` is NOT read by the transaction at all
+    (the mission-live verdict is the liveness authority — the zombie's
+    own non-terminal status is circular bookkeeping, not liveness).
+    """
+
+    lock_id: str
+    project_id: str
+    queue_id: str
+    job_id: str
+    lock_slot: int
+    holder_instance_id: str | None = None
+    holder_updated_at_snapshot: str | None = None
+
+
+class LockReclaimSkip(NamedTuple):
+    """One lock the reclaim transaction REFUSED to delete.
+
+    The in-transaction guards tripped (the holder changed, the holder
+    owns a live task row, the holder's tree grew a live descendant, or
+    the holder's row vanished) ⇒ the lock is KEPT and the named token
+    says why.
+    """
+
+    lock_id: str
+    project_id: str
+    queue_id: str
+    job_id: str
+    holder_instance_id: str | None
+    token: str
+    detail: str
+
+
+class LockReclaimOutcome(NamedTuple):
+    """The transactional reclaim's result (``LockRepository.reclaim_locks``).
+
+    ``reclaimed_lock_ids`` is the POSITIVE signal (which rows were
+    actually deleted this pass); ``slots_verified`` counts the rows whose
+    ``(project_id, queue_id, lock_slot)`` was proven free inside the
+    same transaction; ``skipped`` names the rows the in-transaction
+    guards refused (with their token).
+    """
+
+    reclaimed: int
+    reclaimed_lock_ids: tuple[str, ...]
+    slots_verified: int
+    skipped: tuple[LockReclaimSkip, ...] = ()
 
 
 class DeadLetterItem(SQLModel, table=True):

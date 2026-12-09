@@ -115,6 +115,7 @@ class TestIdlePolicyTiering:
         "skill_ab_inactivity_sweep",
         "project_skill_gc",
         "blueprint_daily_scan",
+        "blueprint_lease_sweep",
         "malloc_trim",
         "dependency_bus_lock_reap",
         "anomaly_retention",
@@ -184,7 +185,12 @@ class TestIdlePolicyTiering:
             if policy == IdlePolicy.UN_GATED
         }
         assert un_gated == self.REGISTERED_JOBS - self.RECLAIM_JOBS
-        assert len(un_gated) == 10
+        # DERIVED count, not a hardcoded literal: the literal was stale
+        # at HEAD (it said 10 while the table held 11 UN_GATED jobs) and
+        # would go stale again on the next registration. The set
+        # equality above is the real assertion; this line only pins the
+        # SIZE of that set against the same source of truth.
+        assert len(un_gated) == len(self.REGISTERED_JOBS - self.RECLAIM_JOBS)
 
     def test_unknown_job_name_defaults_to_idle_gated(self):
         """An unregistered job never runs unattended (conservative)."""

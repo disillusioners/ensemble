@@ -1232,38 +1232,48 @@ class TestPostSettlePhase2Fix:
         # The claim-guard's t2 (the defer-gate folding EXISTS inside
         # ``claim_pending_task``) correctly finds NO active task in this
         # scenario: the only non-deferred task (the parent message
-        # Task) is COMPLETED, which is outside t2's
-        # ``status IN (pending, running, paused)`` set. This is the
-        # exact subquery shape folded into the atomic claim
+        # Task) is COMPLETED, which is outside t2's status set
+        # (running / paused, or pending). This is the exact subquery
+        # shape folded into the atomic claim
         # (``daemon/repositories/task/repository.py``,
         # ``claim_pending_task`` defer queue idle gate clause, the
         # ``AND NOT (task.is_deferred = :is_deferred_true AND EXISTS
-        # (...))`` fold at lines 1357-1371) — asserted directly because
-        # the claim's OUTER guards would mask t2's verdict (see below).
+        # (...))`` fold) — asserted directly because the claim's OUTER
+        # guards would mask t2's verdict (see below).
+        #
+        # RE-BUILT 2026-12-08 (shared-definition refactor): the mirror
+        # is now rendered from the SAME shared definition the claim
+        # path uses (``_idle_predicate_sql.task_idle_witness_body``),
+        # so the mirror can no longer drift from production. The only
+        # difference is the correlation target: production correlates on
+        # the outer candidate alias (``task.instance_id``); the mirror
+        # binds it as ``:cand_instance`` because it is a standalone
+        # statement.
         t2_sql = text(
-            """
-            SELECT EXISTS (
-                SELECT 1 FROM task t2
-                JOIN instances i2 ON t2.instance_id = i2.instance_id
-                WHERE t2.status IN (:s_pending, :s_running, :s_paused)
-                  AND t2.is_deferred = :not_deferred
-                  AND i2.project_id = (
-                      SELECT i_cand.project_id FROM instances i_cand
-                      WHERE i_cand.instance_id = :cand_instance
-                  )
+            "SELECT EXISTS ( SELECT 1"
+            + _idle_predicate_sql.task_idle_witness_body(
+                task_alias="t2",
+                instance_alias="i2",
+                flag_column="is_deferred",
+                flag_bind=":is_deferred_false",
+                scope_sql=(
+                    " AND i2.project_id = ("
+                    " SELECT i_cand.project_id FROM instances i_cand"
+                    " WHERE i_cand.instance_id = :cand_instance"
+                    " )"
+                ),
             )
-            """
+            + ")"
         )
+        t2_binds = _idle_predicate_sql.task_idle_witness_binds(
+            flag_bind=":is_deferred_false",
+            flag_value=False,
+        )
+        t2_binds["cand_instance"] = "inst-defer-f"
         with fb_engine.begin() as conn:
             t2_found_work = conn.execute(
                 t2_sql,
-                {
-                    "s_pending": TaskStatus.PENDING.value,
-                    "s_running": TaskStatus.RUNNING.value,
-                    "s_paused": TaskStatus.PAUSED.value,
-                    "not_deferred": False,
-                    "cand_instance": "inst-defer-f",
-                },
+                t2_binds,
             ).scalar_one()
         assert not t2_found_work, (
             "the claim-guard's t2 found active non-deferred task work — "
@@ -1293,11 +1303,26 @@ class TestPostSettlePhase2Fix:
 
         Pins that the production source of
         ``daemon/repositories/task/repository.py`` (the ``claim_pending_task``
-        defer queue idle gate clause) still contains the expected
-        folding-logic substring. Catches accidental rewrites of the
-        claim's task-granular atomic race-guard (the inline ``AND NOT
-        (... AND EXISTS (...))`` block at lines 1357-1371) — the
-        folding proof above relies on this exact SQL shape.
+        defer queue idle gate clause) still wires the defer gate through
+        the SHARED task-side idle-witness definition, and that the
+        rendered body keeps the alias-scoped shape the folding proof
+        above mirrors with ``t2_sql``. Catches accidental rewrites of the
+        claim's task-granular atomic race-guard (the ``AND NOT
+        (... AND EXISTS (...))`` fold) — the folding proof above relies
+        on this exact SQL shape.
+
+        RE-PINNED 2026-12-08 (shared-definition refactor): the defer
+        gate's witness predicate is no longer a hand-written SQL literal
+        inside ``claim_pending_task`` — it is rendered from
+        ``daemon/repositories/job_queue/_idle_predicate_sql
+        .task_idle_witness_body``, the SAME definition the standalone
+        probe consumes. The old pin asserted the literal SQL text of the
+        inline copy; that text is gone BY DESIGN (that inline copy was
+        the defect — it was stricter than the probe). The pin now
+        asserts (a) the shared-definition wiring and (b) the RENDERED
+        body, which is what the folding proof mirrors. The pin's
+        PURPOSE — catching an accidental rewrite of the claim's defer
+        gate — is preserved; only its representation changed.
 
         Cheap green (cheap-green reviewer item 2026-09-03):
         ``inspect.getsource`` is the cheapest possible pin — a
@@ -1319,11 +1344,13 @@ class TestPostSettlePhase2Fix:
             # is active non-deferred work in the same project.
             "task.is_deferred = :is_deferred_true",
             "AND EXISTS (",
-            "SELECT 1 FROM task t2",
-            "JOIN instances i2",
-            "ON t2.instance_id = i2.instance_id",
-            "t2.status IN (:status_pending, :status_running, :status_paused)",
-            "t2.is_deferred = :is_deferred_false",
+            # The gate renders its witness body from the shared
+            # definition (no second literal copy of the predicate).
+            "task_idle_witness_body(",
+            'task_alias="t2"',
+            'instance_alias="i2"',
+            'flag_column="is_deferred"',
+            'flag_bind=":is_deferred_false"',
             # The subproject scoping: the candidate's instance_id
             # resolves to its project_id, and t2 must share it.
             "i2.project_id = (",
@@ -1340,6 +1367,38 @@ class TestPostSettlePhase2Fix:
             "claim-guard refactored; the folding proof-test above "
             "(t2_sql mirrors this exact shape) would silently drift. "
             f"Missing: {missing}"
+        )
+        # The rendered witness body must keep the alias-scoped shape the
+        # folding proof mirrors (join order, lane flag, status set).
+        rendered = _idle_predicate_sql.task_idle_witness_body(
+            task_alias="t2",
+            instance_alias="i2",
+            flag_column="is_deferred",
+            flag_bind=":is_deferred_false",
+            scope_sql=(
+                " AND i2.project_id = ("
+                " SELECT i_cand.project_id"
+                " FROM instances i_cand"
+                " WHERE i_cand.instance_id = task.instance_id"
+                " )"
+            ),
+        )
+        rendered_substrings = (
+            "FROM task t2",
+            "JOIN instances i2 ON t2.instance_id = i2.instance_id",
+            "t2.is_deferred = :is_deferred_false",
+            "t2.status IN (:status_running, :status_paused)",
+            "t2.status = :status_pending",
+            ":qi_queued",
+            ":qi_done",
+            ":qi_dead",
+        )
+        missing_rendered = [s for s in rendered_substrings if s not in rendered]
+        assert not missing_rendered, (
+            "the rendered task-side idle-witness body no longer carries "
+            "the expected shape — the folding proof-test above "
+            "(t2_sql mirrors this exact shape) would silently drift. "
+            f"Missing: {missing_rendered}"
         )
 
     def test_defer_candidate_own_live_instance_does_not_self_deadlock(
