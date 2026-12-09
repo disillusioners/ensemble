@@ -1424,7 +1424,7 @@ class TestInstallerSkillHygiene:
 #   agents/ari/workflow.md <- 26f68f44ce975839a5d3dea7b3617909e1284c719a1a266bab15f3a34d461c43 (content-sha256) | ari-voice doctrine amendment 2026-10-25: no AUTOMATIC chat delivery; the deliberate notify_user opt-in is the ONE chat path
 SEALED_SHA_BASELINES: dict[str, str] = {
     # Phase A — charter agent + install skill + chart innate skill + ari workflow (8)
-    "agents/charter/workflow.md": "2a5078f93bd2dcfe427900e85c075ee9671b8aedae17d07c7ef6abb6df4603ab",
+    "agents/charter/workflow.md": "3871e2b7830ca2442d3d158327a198c037ea85e505660071bceb2f347b00fee7",  # re-pinned 2026-12-09 (charter-mermaid-posix-probe: Step 5.0 warm branch added)
     # agents/charter/rule.md re-pinned 2026-11-05 (nest-anomaly-report phase 5 /
     # C8): the duty section was APPENDED to this file by the phase-5 duty
     # ceremony, so the pinned content-sha256 moved with the real bytes.
@@ -1440,7 +1440,7 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # (2026-11-05 nest-anomaly-report phase 5 / C9 grant).
     "agents/charter/meta.json": "f624efb93e9233a7eb821c1e4827f901ffa50e00d2bb1ed4ccd30b837cc9dd2b",
     "agents/charter/skills-template/install-mermaid-cli.md": "ee43576c9b9d746c8ce6563c85ed289567e9fcebadc75c0bd7ede417aaaa667e",
-    "agents/charter/skills-template/install-mermaid-cli.lib.sh": "fcd6f4612d6077a81fe521341e6e2332d1f5da31880d3fc710decbc0579fedbf",
+    "agents/charter/skills-template/install-mermaid-cli.lib.sh": "5b3cad9cc57581c79dfe8f5d0d497f04b325a6117aa7b446e54740d49965793e",  # re-pinned 2026-12-09 (charter-mermaid-posix-probe: POSIX probe fix)
     "agents/_prompt_system/innate-skills/chart/skill.md": "fa29084d7dc0f86c87d667ef46dcfc060fa11e20e0b647295cdd75ff43353515",
     # agents/ari/workflow.md re-pinned 2026-11-06 (ari-pm-terminology-RESIDUAL):
     # whole-file genericization of the LAST residual product mentions outside

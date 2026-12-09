@@ -66,3 +66,55 @@ def test_probe_under_sh_returns_zero_and_no_bad_substitution(tmp_path):
     assert "syntax error" not in proc.stderr.lower(), proc.stderr
     assert "probe_rc=0" in proc.stdout, (proc.stdout, proc.stderr)
     assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+
+
+def _extract_step50_block():
+    text = WORKFLOW_PATH.read_text()
+    idx = text.index("### Step 5.0")
+    rest = text[idx:]
+    start = rest.index("```bash")
+    start = rest.index("\n", start) + 1
+    end = rest.index("```", start)
+    return rest[start:end]
+
+
+def test_step50_warm_path_does_not_skip(tmp_path):
+    standin = tmp_path / "standin"
+    standin.write_text("#!/bin/sh\nexit 0\n")
+    standin.chmod(0o755)
+
+    cfg = tmp_path / "cfg.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "mermaidCli": 12,
+                "mmdcPath": str(standin),
+                "puppeteerConfig": {
+                    "executablePath": str(standin),
+                    "args": [],
+                },
+            }
+        )
+    )
+
+    home = tmp_path / "home"
+    home.mkdir()
+
+    block = _extract_step50_block()
+    harness = block + '\necho "WARM_MMDC=$MMDC_BIN"\necho "WARM_PUPP=$PUPPETEER_EXECUTABLE_PATH"\n'
+
+    env = dict(os.environ)
+    env["CHARTER_PUPPETEER_CONFIG"] = str(cfg)
+    env["HOME"] = str(home)
+
+    proc = subprocess.run(
+        ["sh", "-c", harness], capture_output=True, text=True, env=env, cwd=str(REPO_ROOT)
+    )
+
+    combined = proc.stdout + proc.stderr
+    assert "Validation skipped" not in combined, combined
+    assert "install_in_progress_other" not in combined, combined
+    assert "install_self_heal_capped" not in combined, combined
+    assert proc.returncode == 0, (proc.returncode, combined)
+    assert "WARM_MMDC=" + str(standin) in proc.stdout, proc.stdout
+    assert "WARM_PUPP=" + str(standin) in proc.stdout, proc.stdout
