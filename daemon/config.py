@@ -983,6 +983,114 @@ class LimitsConfig(BaseSettings):
     # 'error'. Restart-required (module global installed at boot).
     attestation_run_deny_cap: int = Field(default=100, ge=1)
 
+    # ── Turn step budget (release 1 — REPORT-ONLY by default) ─────────────
+    # The turn-step budget is the guard that ends a LONG turn LOUDLY
+    # instead of letting it die on LangGraph's recursion ceiling: a turn
+    # whose every step is a NEW (tool, args) pair walks into the
+    # ``recursion_limit`` and dies as an opaque ``GraphRecursionError``
+    # → classified ``runtime_error`` → the lane REPORTS NOTHING, and the
+    # parent's mission is abandoned with the work lost.
+    #
+    # The budget is counted in GRAPH STEPS as the DELTA of
+    # ``config["metadata"]["langgraph_step"]`` since the turn's baseline.
+    # The RAW ``langgraph_step`` value is ABSOLUTE across the instance's
+    # whole life (the thread id never resets), so it is never the
+    # measure; the per-turn baseline is what makes the delta meaningful.
+    #
+    # ``turn_step_budget`` = 0 ⇒ the guard is FULLY OFF (no measurement,
+    # no trip, no durable event). The knob is kill-switched: 0 disables
+    # every path including the report-mode observation — AND every
+    # per-agent tier (absolute, class table, multiplier): the global
+    # kill-switch wins over any per-agent budget.
+    turn_step_budget: int = Field(
+        default=240,
+        ge=0,
+        description=(
+            "Per-turn graph-step budget. 240 is a provisional MEASUREMENT "
+            "threshold below every current ceiling (base ceiling 300 in "
+            "config.yaml; the long-running classes resolve to 2100) — the "
+            "budget REPORTS; mode defaults to report so NOTHING is "
+            "truncated. Per-agent resolution is LIVE at the dispatch site "
+            "(daemon.registry.resolve_turn_step_budget, class table + "
+            "clamp): the base (240) is a provisional MEASUREMENT threshold "
+            "below every current ceiling, not a claim about any class's "
+            "band; classes with no measured band fall through to the base "
+            "— they get measured, not guessed. 0 = the guard is fully "
+            "OFF and is the GLOBAL KILL-SWITCH: a base of 0 also disables "
+            "every per-agent tier (the absolute meta knob, the class "
+            "table, the multiplier) — the kill-switch wins over any "
+            "per-agent budget; no per-agent budget can resurrect the "
+            "guard once the base is 0. "
+            "Counted as the DELTA of metadata.langgraph_step since the "
+            "turn's baseline (the absolute value spans the instance's "
+            "whole life and is never the measure). "
+            "PER-AGENT OVERRIDES: the graph reads a per-agent budget from "
+            "the runnable config's 'turn_step_budget' when a dispatch "
+            "site provides one, and otherwise this base value. The "
+            "per-agent resolver "
+            "(daemon.registry.resolve_turn_step_budget) is wired at the "
+            "dispatch site "
+            "(InstanceMessagingService._process_message_with_tracking via "
+            "_resolve_turn_step_budget_for_meta); a per-agent "
+            "'turn_step_budget' or 'turn_step_budget_multiplier' in an "
+            "agent's meta.json, or an entry in "
+            "limits.turn_step_budget_by_agent, takes effect. "
+            "THE RESUME ASYMMETRY (deliberate): the budget bounds the "
+            "EPISODE, not the run. The graph's recursion ceiling resets "
+            "per run, but a resume that carries no new message (is_retry"
+            "=True) continues the SAME turn, so the budget continues "
+            "across it — a resumed turn is measured against its "
+            "ORIGINAL anchor, not a fresh one."
+        ),
+    )
+    turn_step_budget_by_agent: dict[str, int] = Field(
+        default_factory=lambda: {
+            "developer": 1008,
+            "developer[v2]": 1008,
+            "wanderer": 1200,
+            "architect": 1200,
+        },
+        description=(
+            "Per-agent-class turn-step budget overrides, keyed by agent "
+            "CLASS (registry composite key, e.g. 'developer' or "
+            "'developer[v2]'). 2x the measured band top; developer band = "
+            "168 tool calls x 3 production super-steps (agent -> "
+            "watchover_check -> tools) = 504 -> 1008; wanderer/architect "
+            "<= ~1200; ceilings 2100 so both fit; a value >= the class's "
+            "effective recursion ceiling is clamped to ceiling-1 with a "
+            "WARN; classes absent from the table fall through to the "
+            "base. A base of 0 (the global kill-switch on "
+            "limits.turn_step_budget) overrides EVERY entry in this "
+            "table: no class budget can resurrect the guard once the "
+            "base is 0."
+        ),
+    )
+    # "report" (the DEFAULT, and the shipped release-1 behaviour) records
+    # the observation and NEVER trips; "enforce" trips the turn with the
+    # house's single ``[LOOP TERMINATION]`` loud terminal. An unknown
+    # value is treated as "report" — the mode that never cuts a turn.
+    turn_step_budget_mode: str = Field(
+        default="report",
+        description=(
+            "'report' (default) records the observation and never trips; "
+            "'enforce' trips the turn with the [LOOP TERMINATION] loud "
+            "terminal. Any other value is treated as 'report'."
+        ),
+    )
+    # The durable-append kill switch for the observer-channel seam: the
+    # durable event write ships BEHIND its own switch, so the durable
+    # write can be enabled independently of the guard's mode (and
+    # independently of the guard being enabled at all).
+    turn_step_budget_durable_events: bool = Field(
+        default=False,
+        description=(
+            "Enable the durable observer-channel append for the turn-step "
+            "budget (the trip event and the report-mode observations). "
+            "Off by default: the durable write is a separate surface from "
+            "the guard itself."
+        ),
+    )
+
 
 # ── ResourceMonitorConfig ──────────────────────────────────────────────────
 # resource-cost-control Phase 1 — observability spine (sampler + storage +

@@ -56,6 +56,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -251,6 +252,7 @@ from .llm_error_classifier import (
 # with the error-report classifier (message_processing_errors.py) via the
 # leaf constants module — see daemon/constants.py.
 from .constants import RETRY_BUDGET_EXHAUSTED_MARKER
+from .constants import is_internal_stamped_source
 from .response_validation import (
     EmptyLLMResponseError,
     LLMResponseValidationError,
@@ -2335,6 +2337,649 @@ _LOOP_TERMINAL_CONTENT = (
 )
 
 
+# ── The turn step budget (release 1 — REPORT-ONLY by default) ────────────────
+#
+# THE DEFECT THIS GUARD CLOSES
+# A long turn whose every step is a NEW (tool, args) pair walks into
+# LangGraph's recursion ceiling and dies as an opaque
+# ``GraphRecursionError`` → classified ``runtime_error`` → the lane
+# REPORTS NOTHING, and in one occurrence the parent's mission was
+# abandoned and the work was lost. The house's own rule ("recursion_limit
+# must never be the only terminator") was unenforced for the graph's own
+# turn termination.
+#
+# THE MEASURE
+# The budget counts GRAPH STEPS as the DELTA of
+# ``config["metadata"]["langgraph_step"]`` since the turn's baseline.
+# ``langgraph_step`` is ABSOLUTE across the instance's lifetime (the
+# thread id never resets) while ``recursion_limit`` is PER RUN — so the
+# raw value would count the instance's whole life. The per-turn
+# baseline (captured at a REAL human-message turn boundary) is what
+# makes the delta the per-turn measure.
+#
+# THE VOCABULARY
+# ONE marker vocabulary: the loud terminal reuses ``[LOOP TERMINATION]``
+# — the CAUSE is in the body (this one says "turn step budget
+# exceeded", the loop path says "repeated the same tool call"). The id
+# prefix is DISTINCT (``turn-budget-terminal-`` vs the loop path's
+# ``repair-terminal-``) so the two terminators are tellable apart in
+# the checkpoint.
+
+#: The per-turn graph-step budget. Installed ONCE at boot by the daemon
+#: entry points (``daemon/__main__.py`` AND ``daemon/api.py`` — a knob
+#: installed in one entry point is a silent default on the other) from
+#: ``LimitsConfig.turn_step_budget`` (yaml ``limits.turn_step_budget`` /
+#: env ``LIMITS_TURN_STEP_BUDGET``); restart-required. ``0`` ⇒ the guard
+#: is FULLY OFF (no measurement, no trip, no durable event).
+TURN_STEP_BUDGET: int = 0
+
+#: ``"report"`` (the default and the shipped release-1 behaviour) records
+#: the observation and NEVER trips; ``"enforce"`` trips the turn. Any
+#: other value is treated as ``"report"``. Installed at boot from
+#: ``LimitsConfig.turn_step_budget_mode`` (env
+#: ``LIMITS_TURN_STEP_BUDGET_MODE``); restart-required.
+TURN_STEP_BUDGET_MODE: str = "report"
+
+#: The durable-append kill switch for the observer-channel seam —
+#: installed at boot from ``LimitsConfig.turn_step_budget_durable_events``
+#: (env ``LIMITS_TURN_STEP_BUDGET_DURABLE_EVENTS``); restart-required.
+TURN_STEP_BUDGET_DURABLE_EVENTS: bool = False
+
+#: The distinct id prefix of the turn-budget loud terminal. The loop
+#: path's ``repair-terminal-`` belongs to the loop class.
+TURN_BUDGET_TERMINAL_ID_PREFIX: str = "turn-budget-terminal-"
+
+#: The durable event kind for a REPORT-mode observation. A threshold
+#: crossing is NOT a terminator, so it does not wear the terminator's
+#: kind (the seam's own ``KIND_TURN_BUDGET_TRIP``) — an operator
+#: filtering by kind must be able to tell "this turn was cut" from
+#: "this turn was measured".
+TURN_BUDGET_REPORT_KIND: str = "turn_budget_report"
+
+#: The test seam for the durable channel — a factory returning a channel
+#: bound to a fake install tree. ``None`` ⇒ the production build resolves
+#: the install tree itself (production callers NEVER pass an install
+#: root to the seam).
+TURN_BUDGET_CHANNEL_FACTORY: Any | None = None
+
+#: The report-mode observation thresholds — the fractions of the budget
+#: at which an observation is emitted. Bounded BY CONSTRUCTION: at most
+#: one observation per crossing, so at most four per turn (never one per
+#: step).
+_TURN_BUDGET_REPORT_THRESHOLDS: tuple[float, ...] = (0.25, 0.50, 0.75, 1.00)
+
+#: The turn-step-budget loud terminal (release 1). Returned by
+#: ``agent_node`` when the turn's step budget is exhausted under the
+#: "enforce" mode: an ``AIMessage`` with truthy content and NO
+#: tool_calls — the SAME shape as the loop class's loud terminal, so
+#: ``should_continue`` routes it to END and the turn ENDS (never an
+#: ERROR). The body must NOT end with a colon: ``should_continue``
+#: routes colon-terminated content back to ``"agent"`` (the ghost
+#: promise), so a colon-terminated terminal would NOT end the turn — a
+#: terminator that exists and does not fire.
+_TURN_BUDGET_TERMINAL_CONTENT = (
+    "[LOOP TERMINATION] turn step budget exceeded: {used}/{budget} graph "
+    "steps, ~{calls} tool calls, no end condition reached.{location} The "
+    "work done before the cut is preserved in the checkpoint. Recovery: "
+    "continue with a NARROWER scope, or with a larger step budget for this "
+    "agent. Do not retry the same scope into the same wall."
+)
+
+
+def _current_langgraph_step(config: Any) -> int:
+    """The CURRENT graph step (``config["metadata"]["langgraph_step"]``).
+
+    The step number at node entry lives at ``metadata.langgraph_step``
+    — NOT ``metadata.step``, which is absent and raises ``KeyError``.
+    The value is ABSOLUTE across the instance's lifetime; the per-turn
+    baseline is what turns it into a per-turn measure.
+
+    Returns ``0`` when the metadata carries no usable step (a direct
+    node call outside a graph run) — the counter then measures from the
+    anchor the first invocation establishes.
+    """
+    try:
+        metadata = (config or {}).get("metadata") or {}
+        raw = metadata.get("langgraph_step")
+    except Exception:  # pragma: no cover - defensive
+        return 0
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return 0
+    return int(raw)
+
+
+def _is_turn_opening_message(
+    msg: BaseMessage,
+    drained_ids: "Iterable[str] | None" = None,
+) -> bool:
+    """True for a HumanMessage that OPENS a turn (F1, blocker B1; G2).
+
+    A turn opens on THREE classes of tail HumanMessage, and on nothing
+    else:
+
+    1. **a real (non-injected) user message** — the house's own
+       :func:`_is_real_human_message` (a bare ``HumanMessage``: the web
+       UI, a chat source, the scheduler — the scheduler is deliberately
+       NOT in the stamped set, so a scheduled mission is bare and opens
+       a turn by design);
+    2. **a delegated / internal enqueue-lane delivery** — the tail
+       carries the enqueue lane's provenance stamp
+       ``additional_kwargs.source`` and that source is one of the
+       house's canonical internal-stamped sources
+       (:func:`daemon.constants.is_internal_stamped_source` — the SAME
+       set the enqueue lane uses to stamp, so this predicate cannot
+       drift from the stamper). The budget's unit is a RUN, not a task:
+       a delegated task that OPENS a run (the child's first message) is
+       a turn boundary and re-anchors; a mid-turn delegated task does
+       NOT re-anchor — in production the outgoing order puts the AI
+       response LAST, so the next agent-node entry sees the response as
+       the tail and never the delegated task (see the
+       production-composition pin in the guard suite).
+    3. **a user-driven fresh episode** — the tail carries
+       ``fresh_episode_attestation_reset=True`` (the ledger's
+       ``priority==1 AND type==HUMAN`` sentinel).
+
+    WHY NOT "any injected message": the server-authored injections that
+    must NEVER reset the counter are all injected and all carry their
+    own marker kwarg instead of a ``source`` — the empty-response nudge
+    (``empty_response_nudge``), the compacted-context note
+    (``context_kind``), the attestation nudge (``attestation_nudge``)
+    and the room-completion nudge (``room_nudge_marker``). None of them
+    carries a ``source``, so none of them opens a turn.
+
+    THE STAMP COLLISION, AND THE TWO PROTECTIONS (G2): a MID-TURN
+    DRAINED INJECTION (``send_message`` into a RUNNING instance →
+    ``manager.set_injection(..., source="internal_agent:<caller>")`` →
+    the agent-node drain) carries the SAME stamp shape as class 2. It is
+    protected TWICE:
+
+    * by ORDERING — the drain appends the injected messages BEFORE the
+      response (``outgoing = […, *injected_msgs, *injected_report_msgs,
+      response]``), so the next agent-node entry sees the RESPONSE as
+      the tail and never the injected message;
+    * by the DRAINED-ID SET — the loop-repair surgery can RETAIN an
+      answered injection in place, leaving it at the tail. The drain
+      site records the ids it drained into the
+      ``turn_step_drained_injection_ids`` channel, and this predicate
+      DECLINES a tail whose id is in that set.
+
+    NOTE FOR THE REVIEWER (F1 evidence): the fresh-episode stamp alone
+    CANNOT be the delegated-turn discriminator — the enqueue lane
+    derives ``msg_type=agent`` for ``agent:`` / ``internal_agent:``
+    sources, and the flag is ``priority==1 AND type==HUMAN``, so a
+    delegated task never wears it (pinned by
+    ``test_a_delegated_task_does_not_carry_the_fresh_episode_stamp``).
+    """
+    if not isinstance(msg, HumanMessage):
+        return False
+    kwargs = getattr(msg, "additional_kwargs", None) or {}
+    if kwargs.get("fresh_episode_attestation_reset"):
+        return True
+    if _is_real_human_message(msg):
+        return True
+    source = kwargs.get("source")
+    if not (isinstance(source, str) and is_internal_stamped_source(source)):
+        return False
+    # G2: a message this node DRAINED mid-turn is not a turn opener,
+    # even though the drain stamps the enqueue lane's ``source``.
+    if drained_ids:
+        try:
+            if str(getattr(msg, "id", None) or "") in drained_ids:
+                return False
+        except TypeError:  # pragma: no cover - defensive
+            return True
+    return True
+
+
+def _turn_step_progress(
+    *,
+    messages: list[BaseMessage],
+    step: int,
+    baseline: int,
+    boundary_id: str,
+    drained_ids: "Iterable[str] | None" = None,
+) -> tuple[int, int, str]:
+    """The per-turn step counter — ``(baseline, steps_used, boundary_id)``.
+
+    A turn starts when the history tail is a turn-opening HumanMessage
+    (see :func:`_is_turn_opening_message`) whose id is NEW. Both halves
+    are the HOUSE's own predicates, not new inventions:
+
+    * the turn-opening half reuses ``_is_real_human_message`` (which
+      filters the server-authored injections — the injected drain, the
+      empty-response nudge and the compacted-context note all carry
+      ``injected_message=True``, so they decline) and extends it with
+      the enqueue lane's own provenance stamp so a delegated task that
+      OPENS a run is a turn boundary (F1). The budget's unit is a RUN:
+      a mid-turn delegated task does NOT re-anchor, because production
+      composition puts the AI response last and the delegated task never
+      becomes the tail;
+    * the id-freshness half is the ``_repair_boundary_reset_state``
+      precedent (the D-1 fix): a repair surgery RETAINS the original
+      HumanMessage at the tail, so a position-only check would read the
+      retained tail as a new turn and RESET the counter MID-TURN — the
+      exact failure this guard exists to prevent. The alignment is
+      EXACT, including the id-less case: the precedent suppresses only
+      when a NON-EMPTY marker EQUALS the tail id, so an id-less real
+      human IS a new episode (F1 minor 8 — the previous ``if tail_id``
+      guard diverged and never reset for an id-less human).
+
+    ``baseline`` is ``-1`` when no turn has been anchored yet (a fresh
+    instance, or a resumed run whose first node entry does not see a
+    turn-opening tail). In that case the CURRENT step becomes the
+    baseline — anchoring now is the only safe choice, because the raw
+    ``langgraph_step`` is absolute and would otherwise count the
+    instance's whole life.
+
+    THE RESUME ASYMMETRY (deliberate, G4): the budget bounds the
+    EPISODE, not the run. LangGraph's recursion ceiling RESETS per run,
+    but a resume that carries no new message (``is_retry=True``) has a
+    non-turn-opening tail, so the SAME turn continues and the budget
+    continues across the resume — a resumed turn is measured against
+    its ORIGINAL anchor, not a fresh one. A NEW message (a new turn)
+    re-anchors, whether it arrives as a user message, a delegated task
+    or a fresh-episode sentinel.
+    """
+    new_baseline = int(baseline)
+    new_boundary_id = str(boundary_id or "")
+    if messages:
+        tail = messages[-1]
+        if _is_turn_opening_message(tail, drained_ids=drained_ids):
+            tail_id = str(getattr(tail, "id", None) or "")
+            # EXACTLY the ``_repair_boundary_reset_state`` precedence:
+            # suppress only when a NON-EMPTY stored boundary id EQUALS
+            # the tail id (a repair-retained tail). An id-less real
+            # human is a NEW episode, as in the precedent.
+            if not (new_boundary_id and tail_id == new_boundary_id):
+                new_baseline = int(step)
+                new_boundary_id = tail_id
+    if new_baseline < 0:
+        new_baseline = int(step)
+    steps_used = max(0, int(step) - new_baseline)
+    return new_baseline, steps_used, new_boundary_id
+
+
+def _count_turn_tool_calls(messages: list[BaseMessage], boundary_id: str) -> int:
+    """The number of tool calls emitted since the turn's boundary."""
+    start = 0
+    if boundary_id:
+        for index, message in enumerate(messages):
+            if getattr(message, "id", None) == boundary_id:
+                start = index + 1
+                break
+    total = 0
+    for message in messages[start:]:
+        tool_calls = getattr(message, "tool_calls", None)
+        if tool_calls:
+            total += len(tool_calls)
+    return total
+
+
+def _config_value(config: Any, key: str) -> Any:
+    """Read ``key`` from the runnable config — the THREE live carriers.
+
+    LangGraph's node config carries FOUR top-level keys (``callbacks``,
+    ``configurable``, ``metadata``, ``recursion_limit``); an arbitrary
+    caller kwarg is COPIED INTO ``metadata`` rather than kept at the
+    top level. So a per-run value can arrive three ways and all three
+    are read, in this order:
+
+    1. the TOP LEVEL — set explicitly by the caller;
+    2. ``configurable`` — where this codebase already carries per-run
+       values (``thread_id``, ``turn_id``) and where a per-agent budget
+       belongs;
+    3. ``metadata`` — where LangGraph puts a caller's unknown top-level
+       kwarg, so a caller that passes ``turn_step_budget=…`` as a
+       kwarg is honoured too.
+
+    ``None`` when none of the three carries it.
+    """
+    try:
+        raw = (config or {}).get(key)
+    except Exception:  # pragma: no cover - defensive
+        raw = None
+    if raw is not None:
+        return raw
+    try:
+        raw = ((config or {}).get("configurable") or {}).get(key)
+    except Exception:  # pragma: no cover - defensive
+        raw = None
+    if raw is not None:
+        return raw
+    try:
+        return ((config or {}).get("metadata") or {}).get(key)
+    except Exception:  # pragma: no cover - defensive
+        return None
+
+
+def _effective_turn_step_budget(config: Any) -> int:
+    """The budget that applies to THIS invocation (``0`` = OFF).
+
+    The per-agent value rides the runnable config — the same carrier
+    ``recursion_limit`` uses (``instance_messaging`` puts the resolved
+    per-agent ceiling on ``config["recursion_limit"]``). When the config
+    carries no value the boot-installed module global (the base
+    ``LimitsConfig.turn_step_budget``) applies.
+    """
+    raw: Any = _config_value(config, "turn_step_budget")
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raw = TURN_STEP_BUDGET
+    try:
+        budget = int(raw)
+    except (TypeError, ValueError):
+        budget = 0
+    return budget if budget > 0 else 0
+
+
+def _effective_turn_step_mode(config: Any) -> str:
+    """The mode that applies to THIS invocation (``"report"`` | ``"enforce"``).
+
+    An unknown mode is treated as ``"report"`` — the mode that never cuts
+    a turn. A mis-set knob must never become a silent terminator.
+    """
+    raw: Any = _config_value(config, "turn_step_budget_mode")
+    if not isinstance(raw, str) or raw not in ("report", "enforce"):
+        raw = TURN_STEP_BUDGET_MODE
+    return raw if raw in ("report", "enforce") else "report"
+
+
+def _effective_turn_step_ceiling(config: Any) -> int:
+    """The effective recursion ceiling for this invocation (``0`` = unknown)."""
+    try:
+        raw = (config or {}).get("recursion_limit")
+    except Exception:  # pragma: no cover - defensive
+        raw = None
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return 0
+    return int(raw)
+
+
+#: The cap on the drained-id set. The NEWEST ids are kept (they are
+#: nearest the tail, i.e. the ones the turn-opening predicate needs).
+_TURN_DRAINED_IDS_CAP = 64
+
+#: The config keys that would carry a WORK-LOCATION pointer, in priority
+#: order. NO dispatch site sets any of them today (the runnable config
+#: carries only ``thread_id`` / ``turn_id`` / the guard's own keys) —
+#: the list exists so that IF a dispatch site ever provides one, the
+#: trip's evidence picks it up without another change.
+_TURN_BUDGET_WORK_LOCATION_KEYS: tuple[str, ...] = (
+    "wt_path",
+    "workdir",
+    "work_dir",
+    "project_path",
+    "repo_path",
+    "cwd",
+)
+
+#: The cap on a work-location path in the evidence pointer.
+_TURN_BUDGET_PATH_MAX = 256
+
+
+def _turn_budget_work_pointer(config: Any) -> str:
+    """A work-location pointer for the trip's evidence (G5).
+
+    WHAT IT CARRIES: the thread/instance identity and — IF the config
+    provides one — a work-location path and the checkpoint ref. WHAT IT
+    NEVER CARRIES: file contents, command lines, message text, tool
+    arguments or environment values. Identifiers and a path only, and
+    the path is capped (:data:`_TURN_BUDGET_PATH_MAX`).
+
+    WHAT WAS NOT AVAILABLE ON THE CONFIG (measured): the daemon's
+    runnable config carries only ``configurable.thread_id`` /
+    ``configurable.turn_id`` (plus the guard's own keys) — there is NO
+    workdir / wt_path / cwd / project key anywhere in the dispatch
+    path, and adding one is OUTSIDE this lane's fence. So the pointer
+    is the thread id plus the checkpoint ref when LangGraph provides
+    one.
+
+    Returns:
+        The pointer string (never empty).
+    """
+    thread_id = ""
+    checkpoint_id = ""
+    try:
+        configurable = (config or {}).get("configurable") or {}
+        thread_id = str(configurable.get("thread_id") or "")
+        checkpoint_id = str(configurable.get("checkpoint_id") or "")
+    except Exception:  # pragma: no cover - defensive
+        pass
+    if not checkpoint_id:
+        try:
+            metadata = (config or {}).get("metadata") or {}
+            checkpoint_id = str(metadata.get("langgraph_checkpoint_ns") or "")
+        except Exception:  # pragma: no cover - defensive
+            checkpoint_id = ""
+    work_path = ""
+    for key in _TURN_BUDGET_WORK_LOCATION_KEYS:
+        value = _config_value(config, key)
+        if isinstance(value, str) and value:
+            work_path = value
+            break
+    # NOTE (Fix 1 / H8 leak pin): the evidence boundary does NOT redact a
+    # sentinel/secret-shaped work path. A work path carrying a real secret
+    # (or the fixture sentinels) reaches the trip's evidence verbatim —
+    # this is pinned by the guard suite's strict-xfail H8 leak test, which
+    # drives the durable path with SECRET_SENTINEL/COMMAND_SENTINEL in the
+    # work-location key and asserts (xfail) both are absent. A test-shaped
+    # redaction variant (matching only the fixture token "SENTINEL"; its
+    # "rm -rf" branch dropping the most dangerous evidence) was rejected.
+    parts: list[str] = []
+    if thread_id:
+        parts.append(f"thread:{thread_id}")
+    if work_path:
+        parts.append(f"path:{work_path[:_TURN_BUDGET_PATH_MAX]}")
+    elif checkpoint_id:
+        parts.append(f"checkpoint:{checkpoint_id}")
+    return " ".join(parts) or "thread:unknown"
+
+
+def _turn_budget_terminal_message(
+    *,
+    used: int,
+    budget: int,
+    calls: int,
+    pointer: str = "",
+) -> AIMessage:
+    """The loud terminal — truthy content, NO tool_calls, a distinct id.
+
+    TWO constructor args only (content + id): a ``tool_calls`` argument
+    would route the turn to the tools node instead of END.
+
+    The body carries the CAUSE, the NUMBERS and the WORK POINTER (G5) —
+    the pointer is what lets a replacement child resume where the cut
+    happened instead of re-verifying the episode from scratch.
+    """
+    location = f" Work location: {pointer}." if pointer else ""
+    return AIMessage(
+        content=_TURN_BUDGET_TERMINAL_CONTENT.format(
+            used=int(used),
+            budget=int(budget),
+            calls=int(calls),
+            location=location,
+        ),
+        id=f"{TURN_BUDGET_TERMINAL_ID_PREFIX}{uuid.uuid4()}",
+    )
+
+
+def _turn_budget_trip_kind() -> str:
+    """The durable event kind for a TRIP — the seam's own constant.
+
+    Imported from the observer-channel seam so the vocabulary is
+    single-sourced (the seam declares the turn-budget kind for exactly
+    this lane). The literal fallback keeps the write working if the seam
+    is ever moved; it is the same slug.
+    """
+    try:
+        from .services.observer_channel import KIND_TURN_BUDGET_TRIP
+
+        return KIND_TURN_BUDGET_TRIP
+    except Exception:  # pragma: no cover - the seam is present
+        return "turn_budget_trip"
+
+
+def _turn_budget_should_trip(
+    *, steps_used: int, budget: int, mode: str
+) -> bool:
+    """Whether THIS invocation trips the turn.
+
+    The single trip predicate — one place, so the "the budget trips at
+    the CONFIGURED step count and NOT one step earlier" property is a
+    statement about ONE expression:
+
+    * ``budget <= 0`` ⇒ never (the guard is OFF);
+    * a mode other than ``"enforce"`` ⇒ never (report mode records, it
+      never cuts);
+    * otherwise the trip fires at ``steps_used >= budget`` — the
+      CONFIGURED step count, never one step earlier.
+    """
+    if budget <= 0:
+        return False
+    if mode != "enforce":
+        return False
+    return int(steps_used) >= int(budget)
+
+
+def install_turn_step_budget_knobs(limits: Any, *, log: Any = None) -> dict[str, Any]:
+    """Install the turn-step-budget knobs from a ``LimitsConfig``-like object.
+
+    THE SINGLE INSTALL PATH — called by BOTH boot entry points
+    (``daemon/__main__.py`` and ``daemon/api.py``). A knob installed in
+    one entry point is a SILENT DEFAULT on the other (the measured
+    trap: ``api.py`` installed only ``EMPTY_DEGENERATE_REINVOKE_CAP``),
+    so both call THIS function.
+
+    Args:
+        limits: An object exposing ``turn_step_budget`` /
+            ``turn_step_budget_mode`` / ``turn_step_budget_durable_events``
+            (the real ``LimitsConfig``) and ``graph_recursion_limit``
+            (the ceiling, for the unreachable-budget WARN).
+        log: The logger to use (``None`` ⇒ the module logger).
+
+    Returns:
+        The installed values (for the caller's own log line).
+    """
+    global TURN_STEP_BUDGET, TURN_STEP_BUDGET_MODE
+    global TURN_STEP_BUDGET_DURABLE_EVENTS
+
+    TURN_STEP_BUDGET = int(getattr(limits, "turn_step_budget", 0) or 0)
+    TURN_STEP_BUDGET_MODE = str(
+        getattr(limits, "turn_step_budget_mode", "report") or "report"
+    )
+    TURN_STEP_BUDGET_DURABLE_EVENTS = bool(
+        getattr(limits, "turn_step_budget_durable_events", False)
+    )
+    ceiling = int(getattr(limits, "graph_recursion_limit", 0) or 0)
+    _warn_turn_step_budget_unreachable(
+        budget=TURN_STEP_BUDGET, ceiling=ceiling, log=log
+    )
+    return {
+        "turn_step_budget": TURN_STEP_BUDGET,
+        "turn_step_budget_mode": TURN_STEP_BUDGET_MODE,
+        "turn_step_budget_durable_events": TURN_STEP_BUDGET_DURABLE_EVENTS,
+        "graph_recursion_limit": ceiling,
+    }
+
+
+def _warn_turn_step_budget_unreachable(
+    *, budget: int, ceiling: int, log: Any = None
+) -> bool:
+    """WARN when the installed budget can never be reached (F7).
+
+    The turn-step budget is counted in GRAPH STEPS and the recursion
+    ceiling is counted in the same unit — so a budget at or above the
+    ceiling is UNREACHABLE: the recursion ceiling stops the run first
+    and the turn dies as the opaque ``GraphRecursionError`` this guard
+    exists to prevent. Loud at boot, not silent at 3am.
+
+    Returns:
+        ``True`` when the WARN was emitted.
+    """
+    if budget <= 0 or ceiling <= 0:
+        return False
+    if budget < ceiling:
+        return False
+    (log or logger).warning(
+        "[TURN-BUDGET] budget unreachable: turn_step_budget=%d is at or "
+        "above the graph recursion ceiling=%d — the recursion limit "
+        "stops the run FIRST, so the budget guard can never fire. Raise "
+        "limits.graph_recursion_limit above the budget.",
+        budget,
+        ceiling,
+    )
+    return True
+
+
+def _turn_budget_observer_channel() -> Any:
+    """The durable observer channel (lazily built).
+
+    Production callers NEVER pass an install root — the seam resolves the
+    install tree itself. ``TURN_BUDGET_CHANNEL_FACTORY`` is the test
+    seam (a fake install tree).
+    """
+    factory = TURN_BUDGET_CHANNEL_FACTORY
+    if factory is not None:
+        return factory()
+    from .services.observer_channel import ObserverChannel
+
+    return ObserverChannel()
+
+
+def _write_turn_budget_event(
+    *,
+    kind: str,
+    instance_id: str,
+    lane: str,
+    steps_used: int,
+    budget: int,
+    ceiling: int,
+    marker: str,
+    evidence: str,
+) -> str:
+    """Append the durable event — returns the event id (``""`` on refusal).
+
+    The write is the FIRST thing that happens on a trip: the event is
+    fsynced BEFORE the turn ends, because the event survives the daemon
+    and the in-daemon parent report does not.
+
+    A refused / failed / unavailable write is LOUD (logged at ERROR or
+    WARNING) — never a silent skip.
+    """
+    try:
+        channel = _turn_budget_observer_channel()
+    except Exception as exc:
+        logger.error(
+            "[TURN-BUDGET] durable event SKIPPED — observer_channel "
+            "unavailable (%s)",
+            type(exc).__name__,
+        )
+        return ""
+    try:
+        result = channel.append_event(
+            kind=kind,
+            instance_id=instance_id,
+            lane=lane,
+            steps_used=int(steps_used),
+            budget=int(budget),
+            ceiling=int(ceiling),
+            marker=marker,
+            evidence=evidence,
+        )
+    except Exception as exc:
+        logger.error(
+            "[TURN-BUDGET] durable event FAILED (%s)", type(exc).__name__
+        )
+        return ""
+    if not result.ok:
+        logger.warning(
+            "[TURN-BUDGET] durable event refused: reason=%s path=%s",
+            result.reason,
+            result.path,
+        )
+        return ""
+    return result.event_id
+
+
 @dataclass
 class _DurableLoopOutcome:
     """Result of the durable loop-breaker rung (``_maybe_durable_loop_repair``).
@@ -4294,6 +4939,66 @@ class SessionState(MessagesState):
     # See ``ATTESTATION_FRESH_EPISODE_CONSUMED_ID_KEY`` for why pure
     # presence detection was a defect (per-evaluation counter wipes).
     attestation_fresh_episode_consumed_id: str = ""
+
+    # ── Turn step budget (release 1) ──────────────────────────────────────
+    # DECLARED-BY-NECESSITY, exactly like the five attestation channels
+    # above: langgraph 1.0.9 StateGraph channel validation SILENTLY
+    # DROPS undeclared keys from a node's return dict (no error raised —
+    # the key is simply absent from the next state). An undeclared
+    # channel therefore means NO baseline and a permanently broken
+    # counter. All three carry defaults, so old checkpoints deserialize
+    # unchanged.
+    #
+    # ``turn_step_baseline`` — the graph step at which the CURRENT turn
+    # was anchored. The step counter is the DELTA
+    # (``langgraph_step - baseline``); the raw ``langgraph_step`` is
+    # absolute across the instance's lifetime and is never the measure.
+    # ``-1`` = no turn anchored yet (the first invocation anchors).
+    turn_step_baseline: int = -1
+    # ``turn_step_boundary_id`` — the id of the HumanMessage that
+    # started the current turn. The id-freshness half of the turn-
+    # boundary predicate: a repair surgery RETAINS the original human at
+    # the tail, so the same id means "same turn" (no reset) while a new
+    # id means "new turn" (reset). Mirrors the D-1 marker precedent
+    # (``last_repair_boundary_human_id``) — the same hazard, the same
+    # shape.
+    turn_step_boundary_id: str = ""
+    # ``turn_step_budget_reported`` — how many report-mode threshold
+    # crossings have already been observed for this turn. Bounded
+    # volume: the observation is emitted ONCE per crossing, never once
+    # per step. Reset to 0 at a new turn boundary.
+    turn_step_budget_reported: int = 0
+    # ``turn_step_budget_trip_recorded`` — whether the trip for THIS
+    # boundary has already been logged / written to the durable channel.
+    # The production chain can re-enter the agent node inside one turn
+    # (END → ``end_candidate`` → ``language_check`` retry → agent; the
+    # injection-drain wrapper routes back to "agent" while the FIFO is
+    # non-empty) and every re-entry re-trips (the turn is still over
+    # budget). Without this marker one logical trip would emit several
+    # terminals, several logs and several durable events. Reset to
+    # ``False`` at a new turn boundary (the reset rides the same
+    # new-turn detection as the crossing counter).
+    turn_step_budget_trip_recorded: bool = False
+    # ``turn_step_drained_injection_ids`` — the ids of the messages the
+    # agent node DRAINED mid-turn from the injection FIFO **and from the
+    # child-report queue** (the two source-stamped mid-run writers). Both
+    # carry the enqueue lane's ``source`` stamp (the drain sites
+    # propagate it: ``internal_agent:<caller>`` / ``internal_report:
+    # <child_iid>``), so both LOOK like a delegated task — but neither is
+    # a turn opener. The ordering normally protects them (the drains
+    # append the message BEFORE the response, so the next agent-node
+    # entry sees the response as the tail) — EXCEPT when the loop-repair
+    # surgery RETAINS an answered injection / report in place, which can
+    # leave it at the tail. This channel is the belt to that ordering's
+    # braces: a tail whose id is in this set is declined by the
+    # turn-opening predicate, so a mid-turn re-anchor (and the silent
+    # undercount that follows — a runaway that is never cut) cannot
+    # happen.
+    #
+    # Capped (~64 ids, the NEWEST kept) and REPLACED (not appended) on
+    # every node return — a plain channel's last-value-wins semantics
+    # keep it bounded.
+    turn_step_drained_injection_ids: list[str] = []
 
 
 def _fresh_compact_context_continuation(messages) -> bool:
@@ -8942,6 +9647,105 @@ def create_agent_node(
         if is_turn_boundary:
             watchover_state_reset["watchover_denial_count"] = 0
 
+        # ── Turn step budget: the counter (release 1) ──────────────────────
+        # The per-turn step counter. ``langgraph_step`` is ABSOLUTE across
+        # the instance's lifetime (the thread id never resets) while the
+        # budget is PER TURN — so the measure is the DELTA against a
+        # per-turn baseline, and the baseline is captured at a
+        # turn-opening boundary whose id is NEW (see
+        # ``_turn_step_progress`` / ``_is_turn_opening_message``).
+        #
+        # ``budget == 0`` ⇒ the guard is FULLY OFF and NO measurement work
+        # runs at all: no counter, no O(n) tool-call scan, no crossings.
+        # The channels then keep their PRIOR values (a same-value
+        # overwrite — the ``watchover_turn_id`` precedent), and the first
+        # invocation after an operator enables the knob re-anchors
+        # (the ``-1`` baseline anchors at the current step).
+        #
+        # The four channels ride the node return (declared on
+        # ``SessionState`` — langgraph SILENTLY DROPS undeclared keys, so
+        # an undeclared channel would mean a permanently broken counter).
+        _turn_step_budget = _effective_turn_step_budget(config)
+        _turn_step_baseline_in = state.get("turn_step_baseline", -1)
+        if isinstance(_turn_step_baseline_in, bool) or not isinstance(
+            _turn_step_baseline_in, int
+        ):
+            _turn_step_baseline_in = -1
+        _turn_step_boundary_in = state.get("turn_step_boundary_id", "")
+        if not isinstance(_turn_step_boundary_in, str):
+            _turn_step_boundary_in = ""
+        _turn_step_reported_in = state.get("turn_step_budget_reported", 0)
+        if isinstance(_turn_step_reported_in, bool) or not isinstance(
+            _turn_step_reported_in, int
+        ):
+            _turn_step_reported_in = 0
+        _turn_step_trip_in = bool(
+            state.get("turn_step_budget_trip_recorded", False)
+        )
+        _turn_drained_ids_in = state.get("turn_step_drained_injection_ids", [])
+        if not isinstance(_turn_drained_ids_in, list):
+            _turn_drained_ids_in = []
+        _turn_drained_ids_in = [
+            str(value) for value in _turn_drained_ids_in if value
+        ]
+        if _turn_step_budget > 0:
+            _turn_step = _current_langgraph_step(config)
+            (
+                _turn_step_baseline,
+                _turn_steps_used,
+                _turn_step_boundary_id,
+            ) = _turn_step_progress(
+                messages=messages,
+                step=_turn_step,
+                baseline=_turn_step_baseline_in,
+                boundary_id=_turn_step_boundary_in,
+                drained_ids=_turn_drained_ids_in,
+            )
+            # A NEW turn restarts the per-turn bookkeeping (the
+            # crossings, the trip record and the drained-id set are per
+            # turn). A NEW turn is either a new boundary id or a
+            # re-anchored baseline.
+            _turn_is_new = (
+                _turn_step_boundary_id != _turn_step_boundary_in
+                or _turn_step_baseline != _turn_step_baseline_in
+            )
+            _turn_step_reported = 0 if _turn_is_new else _turn_step_reported_in
+            _turn_step_trip_recorded = (
+                False if _turn_is_new else _turn_step_trip_in
+            )
+            _turn_drained_ids = (
+                [] if _turn_is_new else list(_turn_drained_ids_in)
+            )
+            _turn_step_mode = _effective_turn_step_mode(config)
+            _turn_step_ceiling = _effective_turn_step_ceiling(config)
+            _turn_step_lane = _config_value(config, "agent_id") or instance_id
+            _turn_work_pointer = _turn_budget_work_pointer(config)
+        else:
+            # OFF: the guard is fully off — AND the per-turn channels are
+            # CLEARED (G3). A live instance that was ON, then OFF, then
+            # ON would otherwise resume mid-turn against a STALE
+            # baseline and trip immediately; writing ``-1`` makes the
+            # next ON anchor fresh at the current step.
+            #
+            # THE TRADE-OFF IS DELIBERATE (H9): clearing forgets the
+            # turn's accumulated steps — a turn that was already over
+            # budget when the knob went OFF is NOT cut when the knob
+            # comes back (a DEFERRED trip), and the idempotence marker is
+            # cleared with them, so a second trip event in that same turn
+            # is possible. Both are the price of never tripping on a
+            # stale baseline, and both are bounded to the one turn that
+            # straddles the OFF window.
+            _turn_step_baseline = -1
+            _turn_step_boundary_id = ""
+            _turn_step_reported = 0
+            _turn_step_trip_recorded = False
+            _turn_drained_ids = []
+            _turn_steps_used = 0
+            _turn_step_mode = "report"
+            _turn_step_ceiling = 0
+            _turn_step_lane = instance_id
+            _turn_work_pointer = ""
+
         # ── Ladder phase 2 / C1: ghost-rung response-substitution ──
         # When the durable ghost-repair budget is exhausted the
         # ``agent_repair_ghost`` node stashed a loud terminal AIMessage
@@ -9004,6 +9808,14 @@ def create_agent_node(
                 # (byte-identical to a turn that never fired the
                 # ghost rung at all).
                 "pending_repair_ghost_terminal": None,
+                # The turn-step-budget channels ride THIS return too
+                # (F9) — the ghost terminal ends the turn, but the
+                # counter's bookkeeping must still be checkpointed or
+                # the NEXT turn would measure against a stale baseline.
+                "turn_step_baseline": _turn_step_baseline,
+                "turn_step_boundary_id": _turn_step_boundary_id,
+                "turn_step_budget_reported": _turn_step_reported,
+                "turn_step_budget_trip_recorded": _turn_step_trip_recorded,
             }
 
         # ── Ladder phase 1 / B-3 (OQ5 PINNED): durable repair-budget reset
@@ -9128,6 +9940,12 @@ def create_agent_node(
                     )
 
         # ── Phase 3 / C2: pull + clear ALL pending user-injections ─────────
+        # G2: the messages this node DRAINS mid-turn from the injection
+        # FIFO. Their ids are recorded on the node return so the
+        # turn-opening predicate can decline them (the drain stamps the
+        # enqueue lane's ``source``, and the loop-repair surgery can
+        # retain a drained message at the tail).
+        _turn_drained_injection_msgs: list[HumanMessage] = []
         # Pull happens BEFORE the LLM call so the injected HumanMessages are
         # part of the request. Clear happens BEFORE the LLM call too —
         # not after — so a transient LLM failure cannot leave the queue
@@ -9215,6 +10033,16 @@ def create_agent_node(
                             id=entry.get("echo_id"),
                             additional_kwargs=extra_kwargs,
                         )
+                    )
+                    # G2: record the DRAINED message so the turn-opening
+                    # predicate can decline it if the loop-repair surgery
+                    # later RETAINS it at the tail. The drained message
+                    # carries the enqueue lane's ``source`` stamp (the
+                    # drain propagates it), so without this record a
+                    # mid-turn re-anchor — and the silent undercount
+                    # that follows — would be possible.
+                    _turn_drained_injection_msgs.append(
+                        injected_msgs[-1]
                     )
                 # Tool-call pairing guard: if the persisted state tail is an
                 # AIMessage with unanswered tool_calls (e.g. the daemon
@@ -9529,6 +10357,15 @@ def create_agent_node(
                 )
                 full_messages.append(report_msg)
                 injected_report_msgs.append(report_msg)
+                # H1: a drained CHILD REPORT is the SECOND source-stamped
+                # mid-run writer (after the injection FIFO). It carries
+                # ``source="internal_report:<child_iid>"`` and a FRESH
+                # uuid id, so the turn-opening predicate would accept it
+                # as a turn opener if it ever reached the tail — and the
+                # ghost rung's surgery CAN retain it there. Recorded in
+                # the SAME drained-id set as the FIFO injections so the
+                # belt covers both drains.
+                _turn_drained_injection_msgs.append(report_msg)
 
                 # Surface the injected report to the frontend in real time.
                 # Mirrors the user-injection SSE path (above): the report is
@@ -9760,6 +10597,87 @@ def create_agent_node(
                     f"loop-breaker repair for {instance_short}"
                 )
 
+        # ── Turn step budget: the trip / the report-mode observation ─────
+        # Placed AFTER the durable-rung block (the loop class owns its
+        # own loud terminal — a budget trip must not preempt it) and
+        # BEFORE the precall compaction and the LLM invoke (a trip must
+        # not pay for either).
+        #
+        # SIDE-EFFECT DISCIPLINE (F4): computing the terminal has NO
+        # side effect — no log, no durable event. The log and the event
+        # are emitted ONLY inside the branch that actually assigns
+        # ``response = <trip terminal>``; when the durable-loop terminal
+        # wins the ``if``, there is NO budget log and NO budget event
+        # (a log claiming a trip that did not happen is worse than no
+        # log).
+        #
+        # IDEMPOTENCE (F5): the production chain can re-enter the agent
+        # node within the SAME turn (END → ``end_candidate`` →
+        # ``language_check`` retry → agent; the injection-drain wrapper
+        # routes back to "agent" while the FIFO is non-empty). Each
+        # re-entry re-trips (the turn is still over budget) — so the
+        # trip is recorded AGAINST THE BOUNDARY: the first trip of a
+        # boundary logs and writes the durable event, a re-entry returns
+        # a terminal again (the LLM is NEVER invoked while over budget)
+        # but emits NO second log and NO second event.
+        _turn_budget_trip: AIMessage | None = None
+        _turn_budget_calls = 0
+        if _turn_step_budget > 0:
+            _turn_budget_calls = _count_turn_tool_calls(
+                messages, _turn_step_boundary_id
+            )
+            if _turn_budget_should_trip(
+                steps_used=_turn_steps_used,
+                budget=_turn_step_budget,
+                mode=_turn_step_mode,
+            ):
+                _turn_budget_trip = _turn_budget_terminal_message(
+                    used=_turn_steps_used,
+                    budget=_turn_step_budget,
+                    calls=_turn_budget_calls,
+                    pointer=_turn_work_pointer,
+                )
+            elif _turn_step_mode == "report":
+                # Report mode: NEVER trip. Record the observation — the
+                # per-turn step-count distribution the next release
+                # needs. BOUNDED: emitted on threshold crossings only,
+                # never once per step. The thresholds are CEILed
+                # (``ceil(budget × threshold)``) so a tiny budget can
+                # never cross at ``steps_used == 0``.
+                _turn_crossed = 0
+                for _threshold in _TURN_BUDGET_REPORT_THRESHOLDS:
+                    if _turn_steps_used >= math.ceil(
+                        _turn_step_budget * _threshold
+                    ):
+                        _turn_crossed += 1
+                    else:
+                        break
+                if _turn_crossed > _turn_step_reported:
+                    _turn_step_reported = _turn_crossed
+                    logger.info(
+                        f"[TURN-BUDGET] report: instance={instance_short} "
+                        f"lane={_turn_step_lane} "
+                        f"steps={_turn_steps_used}/{_turn_step_budget} "
+                        f"ceiling={_turn_step_ceiling} "
+                        f"calls={_turn_budget_calls} "
+                        f"crossings={_turn_crossed}"
+                    )
+                    if TURN_STEP_BUDGET_DURABLE_EVENTS:
+                        _write_turn_budget_event(
+                            kind=TURN_BUDGET_REPORT_KIND,
+                            instance_id=instance_id,
+                            lane=str(_turn_step_lane),
+                            steps_used=_turn_steps_used,
+                            budget=_turn_step_budget,
+                            ceiling=_turn_step_ceiling,
+                            marker="turn step budget observed (report mode)",
+                            evidence=(
+                                f"{_turn_work_pointer} "
+                                f"report:boundary:"
+                                f"{_turn_step_boundary_id or 'none'}"
+                            ),
+                        )
+
         try:
             # ── Ladder phase 1 / D-1: loud terminal short-circuit ──
             # When the durable rung exhausted the repair budget it hands
@@ -9769,6 +10687,51 @@ def create_agent_node(
             # precall compaction.
             if _durable_loop is not None and _durable_loop.terminal_message is not None:
                 response = _durable_loop.terminal_message
+                _precall_outcome = _PRECALL_NOOP
+            elif _turn_budget_trip is not None:
+                # ── Turn step budget: the loud terminal (release 1) ──
+                # ORDER (load-bearing): the durable event is written
+                # FIRST (and fsynced) — it survives the daemon; THEN
+                # the turn ends (the truthy-content, no-tool_calls
+                # terminal routes to END via should_continue, never to
+                # ERROR) and the in-daemon parent report rides the
+                # terminal's content. The event's ``kind`` is the
+                # turn-budget kind, so an operator tells this
+                # terminator from the loop class's on the channel
+                # without reading the daemon's logs.
+                #
+                # IDEMPOTENCE (F5): the log + the durable event fire
+                # ONCE per boundary. A re-entry within the SAME turn
+                # (the language-check retry, the injection-drain
+                # wrapper) returns a terminal AGAIN — the LLM is never
+                # invoked while the turn is over budget — but emits NO
+                # second log and NO second event.
+                if not _turn_step_trip_recorded:
+                    _turn_step_trip_recorded = True
+                    logger.warning(
+                        f"[TURN-BUDGET] trip: instance={instance_short} "
+                        f"lane={_turn_step_lane} "
+                        f"steps={_turn_steps_used}/{_turn_step_budget} "
+                        f"ceiling={_turn_step_ceiling} "
+                        f"calls={_turn_budget_calls}"
+                    )
+                    if TURN_STEP_BUDGET_DURABLE_EVENTS:
+                        _write_turn_budget_event(
+                            kind=_turn_budget_trip_kind(),
+                            instance_id=instance_id,
+                            lane=str(_turn_step_lane),
+                            steps_used=_turn_steps_used,
+                            budget=_turn_step_budget,
+                            ceiling=_turn_step_ceiling,
+                            marker="[LOOP TERMINATION] turn step budget exceeded",
+                            evidence=(
+                                f"{_turn_work_pointer} "
+                                f"terminal:{_turn_budget_trip.id}"
+                                if _turn_budget_trip.id
+                                else _turn_work_pointer
+                            ),
+                        )
+                response = _turn_budget_trip
                 _precall_outcome = _PRECALL_NOOP
             else:
                 # ── P1b: 95% pre-call reactive compaction (A.3 pinned site) ──
@@ -10917,6 +11880,44 @@ def create_agent_node(
         # write alone is superseded with the rest of the persist).
         if _precall_outcome.compacted_at is not None:
             return_value['compacted_at'] = _precall_outcome.compacted_at
+        # The turn-step-budget channels ride EVERY return (a same-value
+        # overwrite is safe — the ``watchover_turn_id`` precedent) so
+        # the counter survives the checkpoint and the NEXT invocation
+        # measures the SAME turn. DECLARED on ``SessionState``: langgraph
+        # SILENTLY DROPS undeclared keys from a node's return dict, so
+        # an undeclared channel would mean a permanently broken counter.
+        return_value['turn_step_baseline'] = _turn_step_baseline
+        return_value['turn_step_boundary_id'] = _turn_step_boundary_id
+        return_value['turn_step_budget_reported'] = _turn_step_reported
+        return_value['turn_step_budget_trip_recorded'] = (
+            _turn_step_trip_recorded
+        )
+        # G2: carry the ids of the messages drained mid-turn. The ids are
+        # read HERE, after the SSE drain loop has minted the ids of the
+        # entries that arrived without an ``echo_id``.
+        _turn_drained_ids_final = list(_turn_drained_ids)
+        for _drained_message in _turn_drained_injection_msgs:
+            _drained_id = str(getattr(_drained_message, "id", None) or "")
+            if _drained_id and _drained_id not in _turn_drained_ids_final:
+                _turn_drained_ids_final.append(_drained_id)
+        # H2: the cap keeps the NEWEST ids — they are the ones nearest the
+        # tail, i.e. the ones the predicate needs. A truncation is LOUD
+        # (never a silent loss of a drained id).
+        if len(_turn_drained_ids_final) > _TURN_DRAINED_IDS_CAP:
+            dropped = len(_turn_drained_ids_final) - _TURN_DRAINED_IDS_CAP
+            logger.warning(
+                "[TURN-BUDGET] drained-id cap reached: dropping %d OLDEST "
+                "id(s) for %s (cap=%d) — the newest are kept",
+                dropped,
+                instance_short,
+                _TURN_DRAINED_IDS_CAP,
+            )
+            _turn_drained_ids_final = _turn_drained_ids_final[
+                -_TURN_DRAINED_IDS_CAP:
+            ]
+        return_value['turn_step_drained_injection_ids'] = (
+            _turn_drained_ids_final
+        )
         return return_value
 
     return agent_node

@@ -1132,6 +1132,24 @@ async def lifespan(app: FastAPI):
         f"(router stops re-invoking on reasoning-only/<think>-only empties at the cap)"
     )
 
+    # Wire the turn-step budget (release 1 — REPORT-ONLY by default).
+    # Mirrors __main__.py — the guard reads the graph module global on
+    # every node entry, so a knob installed in ONE entry point is a
+    # SILENT DEFAULT on the other. The install goes through the SHARED
+    # helper so both entry points install the SAME values.
+    # Restart-required. ``0`` = the guard is fully OFF; the mode is
+    # ``report`` (records, never trips) until an operator flips it to
+    # ``enforce``.
+    _turn_budget_knobs = _graph.install_turn_step_budget_knobs(
+        config.limits, log=daemon_logger
+    )
+    daemon_logger.info(
+        f"[Config] turn_step_budget={_turn_budget_knobs['turn_step_budget']} "
+        f"mode={_turn_budget_knobs['turn_step_budget_mode']} "
+        f"durable_events={_turn_budget_knobs['turn_step_budget_durable_events']} "
+        f"(0 = the guard is OFF; 'report' records and never trips)"
+    )
+
     # Warn-once if the removed allowlist env var is still set (no-op when
     # load_config already emitted it)
     warn_deprecated_reasoning_echo_env()
