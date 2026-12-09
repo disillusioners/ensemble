@@ -23,7 +23,7 @@ commit never reaches the guard's lexical view (design Q-G).
 
 | Class | Count | Shape ids |
 |---|---|---|
-| REFUSE-AT-STAGING | 68 | 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22a, 22b, 29, 30, 31, 34, 35, 36, 39, 41, 42, 44, 45, 48, 49, 50, 51, 53, B01, B03, B04, B05, B08, B11, B12, B14, B15, B16, abs-git, subst-git, backtick-git, env-terminator, env-attached-unset, env-assign-index, env-assign-index-after-unset, env-assign-worktree, env-assign-dir, envS-1, envS-2, envS-3, envS-dd, export-git-assign-index, export-git-assign-dir, export-git-assign-worktree, subst-exact-binary, stash-u-pathspec, stash-pathspec, stash-pathspec-x |
+| REFUSE-AT-STAGING | 72 | 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22a, 22b, 29, 30, 31, 34, 35, 36, 39, 41, 42, 44, 45, 48, 49, 50, 51, 53, B01, B03, B04, B05, B08, B11, B12, B14, B15, B16, abs-git, subst-git, backtick-git, env-terminator, env-attached-unset, env-assign-index, env-assign-index-after-unset, env-assign-worktree, env-assign-dir, envS-1, envS-2, envS-3, envS-dd, export-git-assign-index, export-git-assign-dir, export-git-assign-worktree, subst-exact-binary, stash-u-pathspec, stash-pathspec, stash-pathspec-x |
 | RESIDUE-then-commit-REFUSED | 9 | 26, 33, 37, 38, 47, B02, B06, B07, B09 |
 | NO-OP | 9 | 23, 24, 25, 27, 28, 40, B10, B13, B17 |
 | **COMMITTED-LEAK** | **1** | **own-46** — the documented interpreter gap, and nothing else |
