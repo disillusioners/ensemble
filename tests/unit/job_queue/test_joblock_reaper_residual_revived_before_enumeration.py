@@ -808,11 +808,18 @@ async def test_freshness_guard_is_default_on_and_has_no_disable_surface(
     TWO HALVES, both pinned:
 
     1. **BEHAVIOURAL** — an armed evaluator built with the DEFAULT
-       constructor (no guard parameter of any kind) still applies the
-       guard: the fresh holder's candidate is refused with
-       ``REFUSAL_HOLDER_ROW_FRESH`` and its lock survives.
+       constructor (no parameter that can disable or narrow the guard)
+       still applies the guard: the fresh holder's candidate is refused
+       with ``REFUSAL_HOLDER_ROW_FRESH`` and its lock survives. (The one
+       bound-affecting constructor parameter, ``sweep_interval_seconds``,
+       can only WIDEN the bound — effective bound
+       ``max(120, interval) >= 120`` — so arming without the guard
+       remains unreachable.)
     2. **NO DISABLE SURFACE** — the guard is not behind a knob:
-       * the evaluator's constructor has NO freshness/guard parameter;
+       * the evaluator's constructor has NO parameter that can disable
+         or narrow the guard (the only bound-affecting parameter,
+         ``sweep_interval_seconds``, can only WIDEN the bound; the pin's
+         assertion rejects any disable-named knob);
        * ``ServicesConfig`` exposes NO freshness/guard field (and the
          only knob that reaches this lane is the arming gate, whose
          default is report-only);

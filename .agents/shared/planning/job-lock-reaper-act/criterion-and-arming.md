@@ -501,8 +501,11 @@ never assumed.
   the candidate is still ENUMERATED (the report-only soak measures the
   false-positive rate through `holder_status`), so the guard changes NOTHING
   in the measurement path. When the lane is armed the guard is ON, and there
-  is **NO knob that disables it** (no config field, no env var, no
-  constructor parameter — pinned by
+  is **NO knob that disables or narrows it** (no config field, no env var,
+  and no constructor parameter that can disable or narrow the guard; the
+  one bound-affecting constructor parameter, `sweep_interval_seconds`,
+  can only WIDEN the bound — effective bound `max(120, interval) >= 120`,
+  so the 120 s floor always holds — pinned by
   `test_freshness_guard_is_default_on_and_has_no_disable_surface`).
 * **120 s IS DELIBERATE — IT IS THE FLOOR, NOT THE WHOLE BOUND** — it MUST
   exceed the sweep's 90 s interval, so a holder revived BETWEEN two ticks is

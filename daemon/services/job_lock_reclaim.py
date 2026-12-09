@@ -211,7 +211,11 @@ instead of silently re-opening the hazard.
   INERT and the candidate is still ENUMERATED — the report-only soak
   measures the false-positive rate through ``holder_status``. When the
   lane is armed the guard is ON and there is **no knob that disables
-  it** (no config field, no env var, no constructor parameter).
+  or narrows it** (no config field, no env var, and no constructor
+  parameter that can disable or narrow the guard; the one
+  bound-affecting constructor parameter, ``sweep_interval_seconds``,
+  can only WIDEN the bound — effective bound
+  ``max(120, interval) >= 120``, so the 120 s floor always holds).
 * IT IS A **RACE-WINDOW BOUND, NOT A RETENTION POLICY**: a holder
   revived OUTSIDE the bound and idle since is still PROVEN DEAD (that
   is the irreducible status-free limit — see the design doc §10).
