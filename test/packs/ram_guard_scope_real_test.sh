@@ -18,6 +18,23 @@
 #
 # The pack runs ONCE, in a quiet window, on the tester's schedule — it
 # is NOT part of the ordinary gate.
+#
+# ⛔ TRAP — "SKIP SCOPE-REAL" CANNOT BE EXPRESSED AS AN ENV OVERRIDE.
+# This pack sets `ENSEMBLE_RAM_GUARD_REAL_SCOPE=1` INLINE on its own pytest
+# invocation (line ~44, `ENSEMBLE_RAM_GUARD_REAL_SCOPE=1 timeout 300 ...`),
+# deliberately overriding the ambient value. An external
+# `env -u ENSEMBLE_RAM_GUARD_REAL_SCOPE` — or `ENSEMBLE_RAM_GUARD_REAL_SCOPE=0` —
+# therefore CANNOT skip the real leg: the inline assignment wins and the
+# transient unit plus its 64 MiB hog still run. The only way to honour a
+# "skip scope-real" instruction is to NOT INVOKE THIS PACK.
+#
+# Evidence 2026-12-09 (reviewer run): the pack minted
+# `ensemble-exec-t-real-scope.service` and triggered a GENUINE kernel memcg
+# OOM-kill (`oom-kill:constraint=CONSTRAINT_MEMCG`, `Failed with result
+# 'oom-kill'`, applied `MemoryMax=67108864`). Blast radius verified ZERO;
+# anomaly `cf50647d` filed. That is why the pack is opt-in by SCHEDULE
+# (which pack the runner invokes), never by environment.
+
 
 PACK_NAME="ram_guard_scope_real_test"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
