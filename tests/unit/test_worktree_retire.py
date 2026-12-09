@@ -245,6 +245,14 @@ def scratch_root() -> Path:
     try:
         yield root
     finally:
+        # restore any pid dir chmod'd 000 by the partial-census fixture BEFORE
+        # the recursive delete (a 000 dir cannot be traversed by rmtree).
+        for pid_dir in list(_PROC_DIRS_TO_RESTORE):
+            try:
+                os.chmod(pid_dir, 0o755)
+            except OSError:
+                pass
+        _PROC_DIRS_TO_RESTORE.clear()
         shutil.rmtree(root, ignore_errors=True)
 
 
@@ -475,13 +483,20 @@ PROC_ROOT_ENV = "WORKTREE_RETIRE_PROC_ROOT"
 #: SPEC AMENDMENT 3 — the fake-``lsof`` injection point.
 LSOF_ENV = "WORKTREE_RETIRE_LSOF_CMD"
 
+#: pid dirs chmod'd 000 by ``fake_proc(partial_pids=...)``; restored at session
+#: teardown so the recursive scratch delete can traverse them.
+_PROC_DIRS_TO_RESTORE: list[Path] = []
+
 
 def fake_proc(root: Path, holders: dict[int, Path | str], *, partial_pids=()) -> Path:
-    """A synthetic ``/proc``: ``<pid>/cwd`` symlinks + unresolvable pids.
+    """A synthetic ``/proc``: ``<pid>/cwd`` symlinks + UNREADABLE pids.
 
-    ``holders`` maps a pid to the cwd its process is sitting in.  ``partial_pids``
-    creates a numeric pid directory with NO ``cwd`` entry — the census cannot
-    resolve it, which must make the census PARTIAL.
+    ``holders`` maps a pid to the cwd its process is sitting in.
+    ``partial_pids`` makes the census genuinely PARTIAL: the pid directory is
+    created WITH a ``cwd`` symlink and then chmod'd ``000``, so the scan's
+    ``os.readlink`` raises ``PermissionError``.  (A pid dir with NO ``cwd``
+    entry is a GONE process — real ``/proc`` race semantics — and is NOT a
+    partial census.)
     """
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -490,8 +505,18 @@ def fake_proc(root: Path, holders: dict[int, Path | str], *, partial_pids=()) ->
         pid_dir.mkdir()
         os.symlink(str(cwd), pid_dir / "cwd")
     for pid in partial_pids:
-        (root / str(pid)).mkdir()
+        pid_dir = root / str(pid)
+        pid_dir.mkdir()
+        os.symlink(str(root), pid_dir / "cwd")
+        os.chmod(pid_dir, 0o000)
+        _PROC_DIRS_TO_RESTORE.append(pid_dir)
     return root
+
+
+def require_non_root() -> None:
+    """The partial fixture needs mode bits enforced: root bypasses them."""
+    if os.geteuid() == 0:
+        pytest.skip("partial-proc fixture needs a non-root scanner: root bypasses mode 000")
 
 
 def fake_lsof(rig: Rig, records: str, rc: int = 0) -> Path:
@@ -807,17 +832,22 @@ class TestCliContract:
         assert "the harness learned something" in tail
 
     def test_notes_and_self_audit_are_recorded(self, rig):
+        operator_notes = ["first note", "second note"]
         run = run_retire(
-            rig, "--note", "first note", "--note", "second note", "--self-audit", "audit text"
+            rig, "--note", operator_notes[0], "--note", operator_notes[1],
+            "--self-audit", "audit text",
         )
         assert run.rc == 0
         notes = [str(n) for n in run.receipt.get("notes", [])]
-        assert notes == ["first note", "second note"], notes
+        # M2-1: the instrument appends its OWN operational notes (fetch ran,
+        # occupancy telemetry, interval-unbounded) AFTER the operator's; the
+        # contract is "operator notes rendered verbatim, first, in order".
+        assert notes[: len(operator_notes)] == operator_notes, notes
         assert str(run.receipt.get("self_audit", "")) == "audit text"
         # SPEC AMENDMENT 1: notes[] renders VERBATIM in the markdown receipt
         assert run.receipt_md is not None
         markdown = run.receipt_md.read_text(encoding="utf-8")
-        for note in notes:
+        for note in operator_notes:
             assert note in markdown, f"note {note!r} is not rendered verbatim in the receipt"
 
     def test_maxdepth_and_du_timeout_are_accepted(self, rig):
@@ -1353,7 +1383,11 @@ class TestMutationSemantics:
         entry = retired_entry(run, wt)
         assert entry, "the retired tree must appear in retired[]"
         command = str(entry.get("command", ""))
-        assert command.strip().startswith("git worktree remove"), command
+        # M2-2: the honest exact form is `git -C <repo> worktree remove <path>`;
+        # the global `-C <repo>` prefix is optional, nothing else is.
+        assert re.fullmatch(r"git(?:\s+-C\s+\S+)?\s+worktree\s+remove\s+\S+", command.strip()), (
+            f"the removal command must be plain `git [-C <repo>] worktree remove <path>`, got {command!r}"
+        )
         assert "--force" not in command, command
         assert "rm -rf" not in command, command
         assert "prune" not in command.lower(), command
@@ -1597,6 +1631,7 @@ class TestProcessOccupancy:
         assert "900002" in [str(p) for p in held["pids"]], held
 
     def test_partial_process_census_blocks(self, rig):
+        require_non_root()
         wt = rig.worktree(rig.root / "cand", detach=True)
         proc = fake_proc(rig.root / "fake-proc", {}, partial_pids=(900003,))
         # a FAILING lsof fallback keeps the census partial (auto source)
@@ -1726,6 +1761,7 @@ class TestOccupancyFallback:
         return outside
 
     def test_auto_lsof_fallback_completes_a_partial_proc_census(self, rig):
+        require_non_root()
         wt = rig.worktree(rig.root / "cand", detach=True)
         outside = self._outside(rig)
         proc = fake_proc(rig.root / "fake-proc", {}, partial_pids=(900050,))
@@ -1742,11 +1778,15 @@ class TestOccupancyFallback:
         occ = run.receipt["census"]["occupancy"]
         assert occ["complete"] is True, occ
         assert occ["lsof_used"] is True, occ
-        assert occ["proc_readable"] is False, occ
+        # M2-4: proc_readable is an INT COUNT (readable rows), never a bool.
+        assert int(occ["proc_readable"]) == 0, occ
+        if int(occ["proc_present"] or 0):
+            assert int(occ["proc_readable"]) < int(occ["proc_present"]), occ
         assert not occ["unreadable_after_merge"], occ
         assert "lsof" in str(occ["source_used"]).lower(), occ
 
     def test_both_sources_partial_blocks(self, rig):
+        require_non_root()
         wt = rig.worktree(rig.root / "cand", detach=True)
         proc = fake_proc(rig.root / "fake-proc", {}, partial_pids=(900051,))
         lsof = fake_lsof(rig, "", rc=1)
@@ -1766,6 +1806,7 @@ class TestOccupancyFallback:
         assert occ["unreadable_after_merge"], occ
 
     def test_occupancy_source_proc_does_not_fall_back(self, rig):
+        require_non_root()
         wt = rig.worktree(rig.root / "cand", detach=True)
         outside = self._outside(rig)
         proc = fake_proc(rig.root / "fake-proc", {}, partial_pids=(900052,))
@@ -1854,6 +1895,7 @@ class TestOccupancyFallback:
         assert "900061" in [str(p) for p in held["pids"]], held
 
     def test_report_only_classes_stay_report_under_a_partial_census(self, rig):
+        require_non_root()
         base = rig.worktree(rig.root / "ensemble-src-wt-foo-base", detach=True)
         stage_keep = rig.worktree(rig.root / "wt-stage-v0.32.38", detach=True)
         proc = fake_proc(rig.root / "fake-proc", {}, partial_pids=(900070,))
