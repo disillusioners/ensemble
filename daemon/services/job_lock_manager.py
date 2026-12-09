@@ -46,7 +46,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from daemon.repositories.job_queue.models import JobLockInfo
@@ -112,7 +112,11 @@ class JobLockManager:
         self._reclaim_evaluator = JobLockReclaimEvaluator(
             lock_repo.engine,
             reclaim_enabled=bool(holder_derived_reclaim_enabled),
-            sweep_interval_seconds=sweep_interval_seconds,
+            sweep_interval_seconds=(
+                None
+                if sweep_interval_seconds is None
+                else max(1, int(sweep_interval_seconds))
+            ),
         )
 
     @property

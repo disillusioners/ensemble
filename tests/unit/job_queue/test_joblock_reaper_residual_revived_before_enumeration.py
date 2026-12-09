@@ -72,6 +72,9 @@ as the REAL revival write shape: ``status = 'running'`` +
 does the same flip via the ORM ``before_update`` listener that
 auto-stamps ``updated_at`` — ``daemon/repositories/instance/models.py:196-201``).
 No production file is written; no live DB is touched.
+Size-band rationale: this file sits in the 1000-3000 line band because it
+pins the §10 residual hazard, the status-free freshness guard, and their
+measurement in one place.
 """
 
 from __future__ import annotations

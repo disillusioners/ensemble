@@ -47,8 +47,10 @@ The new leg's destructive mode is gated by ONE plain config knob:
 resolver never consults the settings service, so a registry entry alone
 would look writable and be inert. A managed-key surface for this lane is
 a SEPARATE lane that requires BOTH (a) the registry entry AND (b)
-re-pointing the resolver at ``daemon/api.py:4261`` (the engine's
-``EngineSwitchResolver`` / kill-switch read point).
+re-pointing the resolver at ``daemon/api.py:4271`` (the
+``EngineSwitchResolver`` import) / ``daemon/api.py:4283`` (the
+``EngineSwitchResolver(resolver=os.environ.get)`` construction — the engine's
+kill-switch read point).
 
 THE PRE-EXISTING TERMINALITY SWEEP IS UNTOUCHED (RULING K-3)
 ------------------------------------------------------------
@@ -72,7 +74,9 @@ v1 of this lane carried a bespoke discriminator (instance-status
 terminality + task-claim + descendants + a two-sample checkpoint
 fingerprint). That discriminator is SUPERSEDED. This module PORTS the
 Pattern-(h) zombie-close leg
-(``daemon/services/job_recovery_service.py:5038-5085``) — the house's
+(``daemon/services/job_recovery_service.py:5030`` — the
+``_pattern_h_zombie_active_close`` method; decision chain
+``:5056-5073``) — the house's
 already-fail-closed liveness chokepoint.
 
 The (h) leg's decision chain, mapped onto a LOCK:
@@ -235,6 +239,26 @@ actually read the population it clears against. Therefore:
   never "nothing to do", never a silent pass;
 * assertions are POSITIVE (the reclaim happened; the exact token),
   never exclusion-only.
+
+FILE SIZE / STRUCTURE (why this module is this large)
+----------------------------------------------------
+The seam stays in ONE module on purpose — single criterion, one
+vocabulary, one transaction boundary — so the three internal blocks
+below are kept together rather than split across files:
+
+* vocabulary constants — lines 273-461 (approx. 189 lines): the
+  refusal vocabulary (REFUSAL_* / ENUMERATION_* / LEG_* / MODE_* /
+  MEASUREMENT_* / HOLDER_ROW_* tokens) that the repository and the
+  tests re-export and assert against by name;
+* report / verdict dataclasses — lines 462-598 (approx. 137 lines):
+  the frozen shapes (HolderSnapshot, _HolderRowFreshness, HolderLiveness,
+  ReclaimCandidate, ReclaimRefusal, ReclaimHold, ReclaimReport,
+  ReclaimOutcome) the criterion returns;
+* JobLockReclaimEvaluator — lines 599-1655 (approx. 1057 lines):
+  enumerate -> classify -> reclaim, including the in-transaction
+  re-checks and the §10 status-free freshness guard.
+
+Spans were measured at tip bf532b3d0; they drift as the file evolves.
 """
 
 from __future__ import annotations
@@ -643,7 +667,7 @@ class JobLockReclaimEvaluator:
         self._sweep_interval_seconds = (
             DEFAULT_JOB_LOCK_SWEEP_INTERVAL_SECONDS
             if sweep_interval_seconds is None
-            else int(sweep_interval_seconds)
+            else max(1, int(sweep_interval_seconds))
         )
         # The EFFECTIVE bound: the 120 s FLOOR, widened to the configured
         # sweep interval when the interval is larger. The floor is NEVER
@@ -1372,7 +1396,7 @@ class JobLockReclaimEvaluator:
             text_value = text_value[:-1] + "+00:00"
         try:
             parsed = datetime.fromisoformat(text_value)
-        except ValueError:
+        except Exception:
             return None
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=UTC)
@@ -1405,15 +1429,6 @@ class JobLockReclaimEvaluator:
         UNDER-reclaim: it never frees a lock the criterion would have
         kept.
         """
-        if snapshot is None:
-            return _HolderRowFreshness(
-                token=REFUSAL_HOLDER_ROW_TIMESTAMP_UNREADABLE,
-                detail=(
-                    "the holder row carries no snapshot — its "
-                    "updated_at cannot be read, so its freshness cannot "
-                    "be established — the lock is KEPT"
-                ),
-            )
         stamp = self._parse_holder_stamp(snapshot.updated_at)
         if stamp is None:
             return _HolderRowFreshness(

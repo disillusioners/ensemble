@@ -31,7 +31,8 @@ instance holding a lock for a FINALIZED job is therefore reclaimed on
 the next sweep tick — exactly the desired F4 contract. The
 2026-08-24 paused-race guard lives on the
 ``reconcile_turn_mirror`` path
-(``daemon/repositories/task/repository.py:1096-1113``, gated on
+(``daemon/repositories/task/repository.py:3180`` (``reconcile_turn_mirror`` method) /
+``:3295-3320`` (paused-race guard binds), gated on
 ``instance.status IN (waiting_children, paused, running)``) which
 runs ONLY during resume races — a different code path that this
 sweep does NOT touch. The two paths are complementary: this sweep
@@ -53,7 +54,8 @@ a terminal state — a bug, not normal traffic — so a stray race is
 benign (the worker would re-claim on the next tick). The 2026-08-24
 paused-race guard lives on ``reconcile_turn_mirror`` (a different path
 that fires only on resume races), NOT on this sweep — see
-``daemon/repositories/task/repository.py:1096-1113``. This sweep
+``daemon/repositories/task/repository.py:3180`` (``reconcile_turn_mirror``) /
+``:3295-3320`` (paused-race guard). This sweep
 deletes ONLY for jobs whose ``admission_state`` is terminal, so a
 paused instance holding a lock for a still-ACTIVE job is NEVER
 touched.
@@ -359,6 +361,7 @@ class JobLockSweepService:
         if getattr(self._job_lock_manager, "reclaim_enabled", True):
             return self._holder_derived_ticks + 1
         ticks = self._holder_derived_ticks
+        # invariant: next tick >= current whose zero-based offset is a multiple of N
         while (ticks - 1) % self._holder_derived_every_n_ticks != 0:
             ticks += 1
         return ticks

@@ -18,6 +18,8 @@ mode). **The shared helpers STAY HERE** (``_seed_instance``, ``_seed_job``,
 ``_seed_task``, ``_seed_lock``, ``_evaluator``, ``_lock_ids``,
 ``_refusal_tokens``, ``_dead_holder_leg1``, ``_dead_holder_leg2``, …) — the
 sibling suites import them from here by bare module name.
+Size-band rationale: this file sits in the 1000-3000 line band because it
+pins the full criterion plus the shared helpers in one place.
 
 THE CONTRACT PINNED HERE
 ------------------------
@@ -98,32 +100,12 @@ from daemon.repositories.task.models import Task, TaskStatus
 from daemon.services import job_lock_reclaim
 from daemon.services.job_lock_manager import JobLockManager
 from daemon.services.job_lock_reclaim import (
-    ENUMERATION_ERROR_EMPTY_POPULATION,
-    ENUMERATION_ERROR_JOB_POPULATION_UNREADABLE,
-    ENUMERATION_ERROR_POPULATION_UNREADABLE,
     HOLDER_HAS_LIVE_WORK,
     HOLDER_MISSION_LIVE,
     LEG_DEAD_HOLDER,
     LEG_TERMINAL_JOB,
-    MEASUREMENT_DEGRADED,
     MEASUREMENT_OK,
-    MODE_RECLAIM,
     MODE_REPORT_ONLY,
-    REFUSAL_BACKING_TASK_MISSING,
-    REFUSAL_BACKING_TASK_NOT_TERMINAL,
-    REFUSAL_BUS_PENDING,
-    REFUSAL_BUS_UNAVAILABLE,
-    REFUSAL_HOLDER_LIVENESS_ERROR,
-    REFUSAL_HOLDER_LIVENESS_TIMED_OUT,
-    REFUSAL_HOLDER_LIVENESS_UNWIRED,
-    REFUSAL_HOLDER_NOT_RECORDED,
-    REFUSAL_HOLDER_STATE_MISSING,
-    REFUSAL_HOLDER_STATE_UNREADABLE,
-    REFUSAL_INFLIGHT_PROBE_UNREADABLE,
-    REFUSAL_JOB_OWNER_MISMATCH,
-    REFUSAL_JOB_STATE_UNREADABLE,
-    REFUSAL_JOB_STATE_UNKNOWN,
-    REFUSAL_LOCK_QUEUE_MISMATCH,
     REFUSAL_RECHECK_HOLDER_CHANGED,
     REFUSAL_RECHECK_HOLDER_LIVE_WORK,
     REFUSAL_RECHECK_HOLDER_MISSING,
@@ -133,7 +115,6 @@ from daemon.services.job_lock_reclaim import (
     JobLockReclaimEvaluator,
 )
 from daemon.services.job_lock_sweep import JobLockSweepService
-from daemon.services.mission_live_guard import MissionLiveVerdict
 
 
 # ─────────────────────────────────────────────────────────────────────

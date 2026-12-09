@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import List, Sequence
 
 from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlmodel import Session as SQLModelSession, select
 
 from .models import (
@@ -358,8 +358,8 @@ class LockRepository:
     # --------------------------------------------------------
 
     def reclaim_locks(
-        self, targets: Sequence["LockReclaimTarget"]
-    ) -> "LockReclaimOutcome":
+        self, targets: Sequence[LockReclaimTarget]
+    ) -> LockReclaimOutcome:
         """Delete the given lock rows in ONE transaction (idempotent).
 
         The holder-derived reclaim (seam ``job-lock-reaper-act``). The
@@ -514,11 +514,11 @@ class LockRepository:
 
     def _recheck_holder_in_txn(
         self,
-        conn,
-        target: "LockReclaimTarget",
+        conn: Connection,
+        target: LockReclaimTarget,
         *,
         dialect: str,
-    ) -> "LockReclaimSkip | None":
+    ) -> LockReclaimSkip | None:
         """The in-transaction liveness re-check (the C4 TOCTOU closure).
 
         Returns ``None`` when the candidate may be deleted, or a

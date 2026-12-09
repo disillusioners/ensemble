@@ -191,7 +191,7 @@ Idempotent: the second pass sees `rowcount == 0` per target → `reclaimed == 0`
 | type / default | `bool` / **`False`** (⇒ REPORT-ONLY) |
 | where read | `daemon/api.py` — the job-lock sweep wiring, ONCE, at BOOT |
 | restart semantics | RESTART-SCOPED (like `services.job_lock_sweep_interval_seconds`) |
-| managed key | **NONE — deliberately.** A `ManagedKeySpec` here would be a DEAD OVERRIDE: the engine resolver never consults the settings service, so a registry entry alone would look writable and be inert. A managed-key surface is a SEPARATE lane needing BOTH the registry entry AND a re-point of the resolver at `daemon/api.py:4272` (the `EngineSwitchResolver(resolver=os.environ.get)` construction — the engine's kill-switch READ point; the class is imported at `daemon/api.py:4260`) |
+| managed key | **NONE — deliberately.** A `ManagedKeySpec` here would be a DEAD OVERRIDE: the engine resolver never consults the settings service, so a registry entry alone would look writable and be inert. A managed-key surface is a SEPARATE lane needing BOTH the registry entry AND a re-point of the resolver at `daemon/api.py:4283` (the `EngineSwitchResolver(resolver=os.environ.get)` construction — the engine's kill-switch READ point; the class is imported at `daemon/api.py:4271`) |
 
 **There is NO arming flip to perform in this cut.** Turning the new leg from
 dry-run to destructive is a config/env flip + daemon restart — never a code
@@ -223,7 +223,7 @@ edit. Owner: the Emperor's ceremony. Nothing is armed here.
 `job_locks` row; a later re-arm of that job to `admission_state='active'` is
 REJECTED by the PROD-shape deferred constraint trigger
 `trg_job_queue_items_active_lock_guard` ("admission_state=active requires a
-job_locks row", `daemon/manager.py:10352-10356`). ⇒ **RECLAIMED WORK CAN NEVER
+job_locks row", `daemon/manager.py:10352-10353` (defs) / `:10356-10357` (trigger lines)). ⇒ **RECLAIMED WORK CAN NEVER
 RETURN TO `active` THROUGH A DIRECT RE-ARM** — the JobItem is stuck: it still
 reads `active`, it holds no lock, and the trigger refuses any UPDATE that puts
 it back to `active`. LEG 1 has no such interaction (a terminal-job lock's

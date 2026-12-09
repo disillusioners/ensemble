@@ -11,8 +11,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Final, NamedTuple
 
-from pydantic import BaseModel, field_validator, model_validator
-from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Text, UniqueConstraint, text
+from pydantic import BaseModel, model_validator
+from sqlalchemy import CheckConstraint, Column, Index, Integer, String, UniqueConstraint, text
 from sqlmodel import SQLModel, Field
 
 from daemon.repositories.infra.types import JSONBType
