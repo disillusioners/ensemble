@@ -739,6 +739,23 @@ checkout_is_adopting = _checkout_is_adopting
 # ── the delta ───────────────────────────────────────────────────────────────
 
 
+def _tracked_mirror_paths(ctx: RepoContext) -> list[str]:
+    """B1 — the ``.ephemeral/`` paths the INDEX TRACKS.
+
+    A stash CREATES A COMMIT OBJECT from the index, so any tracked
+    ``.ephemeral/`` path rides into ``refs/stash`` / ``refs/stash^2``
+    regardless of ``-u``/``-a``/pathspec.  The refusal is conditioned on
+    the TRACKED state, so a clean tree still allows a plain stash.  An
+    unreadable index FAILS CLOSED (a refusal, never an allow).
+    """
+    res = _run_git(
+        ["git", "ls-files", "--", ".ephemeral"], ctx.root, ctx.git_env
+    )
+    if not res.ok:
+        return ["<unreadable-index>"]
+    return [ln for ln in (res.stdout or "").splitlines() if ln.strip()]
+
+
 def _collect_delta(ctx: RepoContext, intent) -> tuple[list[tuple[str, str]], str | None]:
     """Collect the commit delta of the effective repository.
 
@@ -1114,6 +1131,10 @@ def check(
     # A1: remediation / un-stage verbs are ALLOWED — they remove index
     # entries and cannot leak.  When EVERY call in the command is a
     # remediation verb, skip all classification (pathspec + delta).
+    # B1: the tracked-mirror state gates the stash remediation arm — a
+    # CREATING stash COMMITS the index, so a tracked .ephemeral/ path
+    # rides into refs/stash even with no -u/-a and no .ephemeral pathspec.
+    _tracked_mirror = _tracked_mirror_paths(ctx)
     _remediation = bool(intent.calls)
     for _call in intent.calls:
         _sub = _call.subcommand
@@ -1157,12 +1178,18 @@ def check(
                 break
             if _action in _STASH_CREATING:
                 # A creating form — remediation ONLY if it carries no
-                # untracked/-a/--all and no .ephemeral pathspec (otherwise
-                # it is a leak, handled by the N2 block below).
+                # untracked/-a/--all, no .ephemeral pathspec, AND the tree
+                # TRACKS no .ephemeral/ path (B1: a creating stash commits
+                # the index, so a tracked mirror path rides into
+                # refs/stash regardless of flags).
                 _flags = set(_call.flags) | set(_args)
-                if not (_flags & {"-u", "--include-untracked", "-a", "--all"}) and not any(
-                    a.split("/", 1)[0] == ".ephemeral"
-                    for a in _args if not a.startswith("-") and a != "--"
+                if (
+                    not (_flags & {"-u", "--include-untracked", "-a", "--all"})
+                    and not _tracked_mirror
+                    and not any(
+                        a.split("/", 1)[0] == ".ephemeral"
+                        for a in _args if not a.startswith("-") and a != "--"
+                    )
                 ):
                     _is_remed = True
             else:
@@ -1339,11 +1366,29 @@ def check(
             _pathspec_eph = any(
                 p.split("/", 1)[0] == ".ephemeral" for p in _pathspecs
             )
+            # B1 — the tracked-mirror refusal (REINSTATED: 0d9c38439
+            # dropped it and plain stash leaked the mirror).  A creating
+            # stash COMMITS the index, so ANY tracked .ephemeral/ path
+            # rides into refs/stash regardless of -u/-a/pathspec.  The
+            # refusal is conditioned on the TRACKED state — a clean tree
+            # still allows a plain stash.
+            _tracked = _tracked_mirror_paths(ctx)
+            if _tracked:
+                return _refuse(
+                    "git stash would commit the TRACKED .ephemeral/ path "
+                    "into refs/stash (the stash commits the index — "
+                    "unstage the mirror first)",
+                    resolution=resolution,
+                    path=_tracked[0],
+                    cls="ephemeral",
+                    adoption=adoption,
+                    fix="git rm --cached -- " + _tracked[0] + " && git stash",
+                )
             # The refusal covers EVERY stash carrying -u/--include-
-            # untracked/-a/--all regardless of pathspec, AND any stash whose
-            # pathspec names .ephemeral (with or without -u).  A plain
-            # stash (no -u, no .ephemeral pathspec) is ALLOWED — the
-            # backstop is the standing L2 at stage (the r5 #3 ruling).
+            # untracked/-a/--all regardless of pathspec, AND any stash
+            # whose pathspec names .ephemeral (with or without -u).  A
+            # plain stash on a CLEAN tree is ALLOWED (nothing tracked
+            # rides into refs/stash).
             if _carries_untracked:
                 return _refuse(
                     "git stash would carry .ephemeral/ content into the "

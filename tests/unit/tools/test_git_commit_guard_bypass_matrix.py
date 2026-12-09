@@ -189,6 +189,12 @@ SHAPES: list[tuple[str, str, object, str | None]] = [
     ("env-assign-dir", "env GIT_DIR=/tmp/x git commit -m z", None, None),
     ("env-dd-assign-index", "env -- GIT_INDEX_FILE=altidx git commit -m z", None, None),
     ("env-dd-assign-worktree", "env -- GIT_WORK_TREE=/tmp/y git commit -m z", None, None),
+    # ── B1: the tracked-mirror stash family (the 0d9c38439 regression) ──
+    ("stash-plain-tracked", "git stash", None, None),
+    ("stash-push-m-tracked", "git stash push -m x", None, None),
+    ("stash-save-tracked", "git stash save", None, None),
+    ("stash-push-q-tracked", "git stash push -q", None, None),
+    ("stash-staged-tracked", "git stash --staged", None, None),
     ("stash-u-pathspec", "git stash -u -- .ephemeral", None, None),
     ("stash-pathspec", "git stash -- .ephemeral", None, None),
     ("stash-pathspec-x", "git stash -- .ephemeral/x", None, None),
@@ -321,6 +327,12 @@ PINNED_CLASS: dict[str, str] = {
     "env-assign-dir": "REFUSE-AT-STAGING",
     "env-dd-assign-index": "REFUSE-AT-STAGING",
     "env-dd-assign-worktree": "REFUSE-AT-STAGING",
+    # ── B1: the tracked-mirror stash family ─────────────────────────────
+    "stash-plain-tracked": "REFUSE-AT-STAGING",
+    "stash-push-m-tracked": "REFUSE-AT-STAGING",
+    "stash-save-tracked": "REFUSE-AT-STAGING",
+    "stash-push-q-tracked": "REFUSE-AT-STAGING",
+    "stash-staged-tracked": "REFUSE-AT-STAGING",
     "stash-u-pathspec": "REFUSE-AT-STAGING",
     "stash-pathspec": "REFUSE-AT-STAGING",
     "stash-pathspec-x": "REFUSE-AT-STAGING",
@@ -377,6 +389,19 @@ def test_the_shape_lands_in_an_allowed_class(tmp_path, shape_id, command, prepar
         assert klass == pinned, (
             f"RED signature: {shape_id} landed in {klass}, not {pinned} — the "
             "shape is a committed-leak class and must be refused at staging"
+        )
+
+
+def test_a_clean_tree_still_allows_a_plain_stash(tmp_path):
+    """B1's second clause: the refusal is CONDITIONED on the tracked
+    mirror — a clean tree still allows a plain stash."""
+    repo = _build(tmp_path, "clean-stash")
+    git(repo, "rm", "-q", "--cached", ".ephemeral/x")
+    git(repo, "commit", "-q", "-m", "untrack the mirror")
+    for cmd in ("git stash", "git stash push -m x", "git stash save"):
+        refusal = ELG.check(cmd, cwd=str(repo))
+        assert refusal is None, (
+            f"RED signature: a CLEAN tree refused a plain stash: {cmd} -> {refusal}"
         )
 
 
