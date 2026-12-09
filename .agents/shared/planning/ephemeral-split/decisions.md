@@ -1746,3 +1746,48 @@ registered at I4). The message is not rewritten (history is immutable); the
 discrepancy is recorded here.
 
 *Appended 2026-12-09 by the final-gate registration pass (append-only).*
+
+## 5A. FINAL-FINAL gate — the house-pack quarantine (2026-12-09; append-only)
+
+**FINDING 2 — the lane-touched house pack is GREEN-with-quarantine.**
+Measured THROUGH the pack wrapper (`bash tests/packs/ephemeral_lane_touched_house_tests_test.sh`
+with `PYTHON_BIN` set — the earlier 2186-run was BARE pytest, not the wrapper):
+collected **2186**, **2150 passed / 19 failed / 17 errors**. A/B executed against
+base **`6e27995e2`** (detached worktree `/tmp/base-r8`, the same 8-module GATES,
+identical scrubbed env): **base 2142 passed / 23 failed / 17 errors**.
+
+- HEAD-only (lane-caused) red set = **∅** — `comm -13` of the two sorted FAILED
+  sets is EMPTY. **Every HEAD red is base-identical.**
+- BASE-only set = **4 nodes** (the `test_filesystem_walk_guardrails.py::Test*::test_abs*`
+  family) — the lane FIXED those (the walk-bound fix), it did not introduce them.
+- The 17-ERROR set is **identical both legs** — the `test_builtin_mcp_servers.py`
+  `TestBootstrap*` / `TestOrphanedBuiltinCleanup` setup family
+  (`AttributeError: Mock object has no attribute 'service_tool'` at
+  `daemon/manager.py:1727`; `daemon/manager.py` is byte-identical base↔HEAD —
+  `git diff 6e27995e2..HEAD -- daemon/manager.py` EMPTY — so base-identical by
+  construction; the "memoir configuration tier is unreadable" line is a logged
+  consequence of the same MagicMock config, not a separate error).
+- The 19 reds: 17 × `test_prompt_section_reference_integrity.py` (PROMPTREGEX
+  corpus drift on agent prompt .md tokens), 1 × `test_persona_neutrality.py`
+  (the shipped-trees lore pin), 1 ×
+  `test_metrics_family_adjudication.py::TestNoProducerInstrumentation` (the
+  daemon-diff allowlist pin) — all present at base, none on the lane's surface.
+
+**QUARANTINE.md `## Active` :164** carries the one consolidated row with the
+per-node evidence and the base sha compared (`6e27995e2`). **Zero UNQUARANTINED
+reds** — the pack result reads GREEN-with-quarantine `19F/2150P/17E
+(QUARANTINE:164)`, per the house documentary-register convention (cf.
+PACKS.md:517; the 47-node A/B-identical consolidated row precedent).
+
+**FINDING 3 — `git stash create` residual (recap of §4A F3, precise).**
+A creating-stash refusal covers `stash`/`push`/`save`; `git stash create` writes
+a **dangling commit object**, not a ref — 2 dangling commits carry `.ephemeral/x`
+in the tracked fixture, **no ref-level exposure** (the blob pre-exists, so the
+dangling commit adds no new content carrier). Recorded, not fixed (the pre-existing
+blob is the carrier).
+
+**FINDING 4 — the 12-vs-13 note stands (recap of §4A F4).** `e4908e8a2`'s message
+says 12 rows where PACKS.md has 13 (the credential ephemeral leg); the message is
+not rewritten.
+
+*Appended 2026-12-09 by the final-final registration pass (append-only).*
