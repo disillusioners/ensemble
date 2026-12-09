@@ -29,6 +29,8 @@ every fallback is STATED.
 from __future__ import annotations
 
 import logging
+import re
+import shlex
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
@@ -83,7 +85,7 @@ WRAPPER_VALUE_FLAGS = {
     "exec": frozenset(),
     "time": frozenset({"-f", "--format", "-o", "--output"}),
     "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
-    "command": frozenset({"-p", "--profile"}),
+    "command": frozenset(),  # `command -p` takes NO value (rows 12-15)
     "xargs": frozenset(
         {
             "-n",
@@ -96,6 +98,8 @@ WRAPPER_VALUE_FLAGS = {
             "--max-procs",
             "-a",
             "--arg-file",
+            "-E",  # the eof STR — `xargs -E END cmd` (rows 12-15)
+            "--eof",
         }
     ),
 }
@@ -108,6 +112,8 @@ WRAPPER_VALUE_FLAGS = {
 WRAPPER_NON_VALUE_FLAGS = {
     "sudo": frozenset({"-n", "-H", "-E", "-S", "-b", "-k", "-s", "-l", "-v", "-i"}),
     "env": frozenset({"-i", "--ignore-environment", "-0", "-"}),
+    # `command -p` = "use a default PATH" — a FLAG, not a value pair.
+    "command": frozenset({"-p", "--default-path", "-v", "-V"}),
     "nice": frozenset(),
     "nohup": frozenset(),
     "stdbuf": frozenset(),
@@ -117,10 +123,101 @@ WRAPPER_NON_VALUE_FLAGS = {
         {"-v", "--verbose", "--preserve-status", "--foreground", "-z"}
     ),
     "command": frozenset({"-v", "--verbose"}),
-    "xargs": frozenset(
-        {"-0", "-E", "-x", "-t", "-r", "-L", "-p", "-s", "-e"}
-    ),
+    "xargs": frozenset({"-0", "-x", "-t", "-r", "-L", "-p", "-s", "-e"}),
 }
+
+#: The commands whose ARGUMENTS ARE DATA — they do not execute the next
+#: token.  Everything ELSE that is unrecognised is treated as a WRAPPER
+#: (fix cluster F1, row 16: the closed allowlist let `setsid`,
+#: `ionice`, `chrt`, `taskset`, `unshare`, `runuser`, `su`, `busybox`,
+#: `flock`, `script`, `watch`, `parallel` … all bypass the tripwire).
+TRIPWIRE_DATA_COMMANDS = frozenset(
+    {
+        "echo",
+        "printf",
+        "grep",
+        "rg",
+        "ag",
+        "ack",
+        "cat",
+        "tac",
+        "less",
+        "more",
+        "ls",
+        "ll",
+        "find",
+        "head",
+        "tail",
+        "wc",
+        "sort",
+        "uniq",
+        "cut",
+        "tr",
+        "sed",
+        "awk",
+        "gawk",
+        "test",
+        "[",
+        "[[",
+        "true",
+        "false",
+        "basename",
+        "dirname",
+        "readlink",
+        "stat",
+        "file",
+        "diff",
+        "which",
+        "type",
+        "export",
+        "local",
+        "readonly",
+        "unset",
+        "shift",
+        "cd",
+        "pwd",
+        "pushd",
+        "popd",
+    }
+)
+
+#: The shell KEYWORDS — the class the tripwire deliberately does NOT chase
+#: (fix cluster F1): a keyword can open a nested command context the
+#: scan does not model.  They are made VISIBLE instead (the coverage
+#: flags), never silently unscanned.
+TRIPWIRE_SHELL_KEYWORDS = frozenset(
+    {
+        "if",
+        "then",
+        "elif",
+        "else",
+        "fi",
+        "for",
+        "while",
+        "until",
+        "do",
+        "done",
+        "case",
+        "esac",
+        "{",
+        "}",
+        "!",
+        "[[",
+        "]]",
+        "((",
+        "))",
+        "function",
+        "select",
+        "in",
+    }
+)
+
+#: The recursion depth cap for ``-c`` scripts and command substitutions.
+TRIPWIRE_MAX_DEPTH = 2
+
+#: A ``timeout`` duration — a bare number, or one with a unit suffix
+#: (rows 12-15: ``timeout 5s cmd`` — a digit-only test missed it).
+_DURATION_RE = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 
 #: The interpreters whose ``-c`` payload is ONE level of nesting deep.
 #: ``sh -c "systemd-run ..."`` mints a unit exactly like ``sh -c`` does
@@ -146,10 +243,22 @@ TRIPWIRE_TOKEN = "systemd-run"
 
 
 def _shell_tokens(command: str) -> List[str]:
-    """A whitespace split of a shell command string (token SHAPE only)."""
-    import re
+    """A shell command string → its TOKENS, quote-aware.
 
-    return [token for token in re.split(r"[\s;&|()]+", command) if token]
+    **Fix cluster F1 (rows 1-2).**  The old shape split on whitespace and
+    the shell separators, so ``bash -c 'cd /tmp; systemd-run ...'`` lost
+    its script at the first word (``'cd``) and the quoted payload was
+    NEVER scanned — while the LIST form of the same command was refused.
+    ``shlex`` keeps a quoted argument as ONE token, so both forms now
+    behave identically.  An unparseable string falls back to the
+    whitespace split (never a silent pass).
+    """
+    try:
+        return shlex.split(command)
+    except ValueError:
+        import re
+
+        return [token for token in re.split(r"[\s;&|()]+", command) if token]
 
 
 def command_tokens(command: Any) -> List[str]:
@@ -231,6 +340,36 @@ def shell_segments(command: str) -> List[str]:
     return [segment for segment in (part.strip() for part in segments) if segment]
 
 
+def _substitution_scripts(text: str) -> List[str]:
+    """The ``$( … )`` and `` ` … ` `` payloads of a segment.
+
+    Fix cluster F1 (rows 9-11): a payload hidden in a command
+    substitution or a backtick is EXECUTED by the shell, so the scan
+    must recurse into them.
+    """
+    found: List[str] = []
+    index = 0
+    while True:
+        start = text.find("$(", index)
+        if start < 0:
+            break
+        depth = 0
+        cursor = start + 1
+        while cursor < len(text):
+            if text[cursor] == "(":
+                depth += 1
+            elif text[cursor] == ")":
+                depth -= 1
+                if depth == 0:
+                    found.append(text[start + 2 : cursor])
+                    break
+            cursor += 1
+        index = cursor + 1 if cursor > start else start + 2
+    for match in re.finditer(r"`([^`]*)`", text):
+        found.append(match.group(1))
+    return found
+
+
 def _is_env_assignment(token: str) -> bool:
     return (
         "=" in token
@@ -281,7 +420,12 @@ def _skip_wrapper_args(
                 extra.append(tokens[index])
                 index += 1
             continue
-        if base == "timeout" and token.isdigit():
+        if base == "timeout" and _DURATION_RE.match(token):
+            index += 1
+            continue
+        # `env -` — the bare `-` is an OPERAND ("ignore the environment"),
+        # not a flag and not the payload (rows 12-15).
+        if token == "-" and base in ("env", "nice"):
             index += 1
             continue
         break
@@ -325,8 +469,20 @@ def command_segments(command: Any) -> List[List[str]]:
     return [_shell_tokens(segment) for segment in shell_segments(str(command))]
 
 
-def _segment_positions(tokens: List[str], depth: int = 0) -> List[str]:
-    """The command positions of ONE segment (it holds no separators)."""
+def _segment_positions(
+    segment_text: str,
+    tokens: List[str],
+    depth: int = 0,
+    unscanned: Optional[set] = None,
+) -> List[str]:
+    """The command positions of ONE segment (it holds no separators).
+
+    ``unscanned`` accumulates the classes this scan did NOT model (the
+    shell keywords, a substitution past the depth cap) so the coverage
+    LIMIT is observable rather than silent.
+    """
+    if unscanned is None:
+        unscanned = set()
     positions: List[str] = []
     index = 0
     while index < len(tokens):
@@ -336,19 +492,91 @@ def _segment_positions(tokens: List[str], depth: int = 0) -> List[str]:
             continue
         base = _tripwire_basename(token)
         positions.append(token)
+        if base == TRIPWIRE_TOKEN:
+            # The TARGET IS the command position — the scan STOPS here.
+            # (Without this the OPEN wrapper set would scan PAST it and
+            # allow the very command it must refuse.)
+            break
+        if base in TRIPWIRE_SHELL_KEYWORDS:
+            # NOT chased — made visible.
+            unscanned.add("shell-keyword")
+            break
         if base in TRIPWIRE_TRANSPARENT_TOKENS:
             index, extra = _skip_wrapper_args(tokens, index + 1, base)
             positions.extend(extra)
             continue
-        if base in TRIPWIRE_INTERPRETER_TOKENS and depth < 2:
+        if base == "eval":
+            # `eval '<script>'` — the ARGUMENT is a script (rows 9-11).
+            if index + 1 < len(tokens):
+                for piece in shell_segments(tokens[index + 1]):
+                    positions.extend(
+                        _segment_positions(
+                            piece, _shell_tokens(piece), depth + 1, unscanned
+                        )
+                    )
+            break
+        if base in TRIPWIRE_INTERPRETER_TOKENS and depth < TRIPWIRE_MAX_DEPTH:
             script = _interpreter_script(tokens, index + 1)
             if script:
-                for segment in shell_segments(script):
+                for piece in shell_segments(script):
                     positions.extend(
-                        _segment_positions(_shell_tokens(segment), depth + 1)
+                        _segment_positions(
+                            piece, _shell_tokens(piece), depth + 1, unscanned
+                        )
                     )
+            break
+        if base not in TRIPWIRE_DATA_COMMANDS:
+            # OPEN wrapper set (row 16): an UNRECOGNISED leading token is
+            # treated as a WRAPPER (the scan continues past it) rather than
+            # as the command position — so `setsid systemd-run ...`,
+            # `ionice -c 3 systemd-run ...`, `unshare --fork systemd-run ...`
+            # are all refused.  The DATA-COMMAND allowlist keeps the
+            # ruling's ALLOW cases (`echo systemd-run`, `grep systemd-run
+            # docs.md`) working.
+            index, extra = _skip_wrapper_args(tokens, index + 1, base)
+            positions.extend(extra)
+            continue
         break
+    # The command SUBSTITUTIONS — recursed into (rows 9-11).
+    for script in _substitution_scripts(segment_text):
+        if depth >= TRIPWIRE_MAX_DEPTH:
+            unscanned.add("command-substitution")
+            continue
+        for piece in shell_segments(script):
+            positions.extend(
+                _segment_positions(
+                    piece, _shell_tokens(piece), depth + 1, unscanned
+                )
+            )
     return positions
+
+
+def _scan_positions(command: Any) -> tuple:
+    """``(positions, unscanned_classes)`` for a command."""
+    unscanned: set = set()
+    positions: List[str] = []
+    if isinstance(command, (list, tuple)):
+        segments = [[str(item) for item in command]]
+    else:
+        segments = [
+            _shell_tokens(segment) for segment in shell_segments(str(command))
+        ]
+    for tokens in segments:
+        text = " ".join(tokens)
+        positions.extend(_segment_positions(text, tokens, 0, unscanned))
+    return positions, unscanned
+
+
+def tripwire_coverage_flags(command: Any) -> List[str]:
+    """The classes the tripwire did NOT model — VISIBLE, never silent.
+
+    Fix cluster F1: the shell-keyword classes (rows 3-8) and a
+    substitution past the depth cap are **deliberately not chased** with
+    more grammar; they are reported so the operator can see the coverage
+    LIMIT instead of assuming a boundary.
+    """
+    _positions, unscanned = _scan_positions(command)
+    return sorted(unscanned)
 
 
 def command_positions(command: Any, depth: int = 0) -> List[str]:
@@ -381,9 +609,7 @@ def command_positions(command: Any, depth: int = 0) -> List[str]:
 
     Deeper nesting is the documented obfuscation residual — not a claim.
     """
-    positions: List[str] = []
-    for tokens in command_segments(command):
-        positions.extend(_segment_positions(tokens, depth))
+    positions, _unscanned = _scan_positions(command)
     return positions
 
 
@@ -581,18 +807,35 @@ def prepare_spawn(
     # LIST[str] argv) and EVERY token — a list whose first element was
     # 'systemd-run' minted its own unit inside the capped unit.
     _mints = command_mints_unit(command)
+    _flags = tripwire_coverage_flags(command)
     if _mints:
         logger.error(
             "ram-guard: tripwire REFUSED the command (tracking_id=%s "
             "reason=%s) — '%s' would mint its own scope and leave the "
-            "capped cgroup",
+            "capped cgroup%s",
             tracking_id,
             REASON_UNIT_SPAWN_REFUSED,
             _mints,
+            (
+                " — NOT-MODELLED CLASSES IN THIS COMMAND: " + ", ".join(_flags)
+                if _flags
+                else ""
+            ),
         )
         return PreparedSpawn(
             admitted=False,
             reason=REASON_UNIT_SPAWN_REFUSED,
+        )
+    elif _flags:
+        # The tripwire did NOT model a class in this command (a shell
+        # keyword, a substitution past the depth cap).  The command is
+        # ALLOWED — but the coverage LIMIT is VISIBLE, not silent.
+        logger.warning(
+            "ram-guard: the tripwire did NOT model %s in this command "
+            "(tracking_id=%s) — it is an ACCIDENT guard, not a boundary; "
+            "a payload hidden in that class would not be seen",
+            ", ".join(_flags),
+            tracking_id,
         )
 
     if guard is None:

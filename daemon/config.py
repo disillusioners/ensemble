@@ -1633,12 +1633,17 @@ class RamGuardConfig(BaseSettings):
     exec_deny_unit_spawn: bool = Field(
         default=False,
         description=(
-            "Opt-in fence: deny the child unit access to /run/dbus so it "
-            "cannot mint its own scope. SCOPE: it denies the SYSTEM bus "
-            "ONLY — the USER bus (the per-user D-Bus) is NOT denied, so a "
-            "guarded execution can still reach it; that half is an OWED "
-            "hardening, not covered here. OFF by default — it blinds "
-            "legitimate systemctl reads inside guarded executions. Env "
+            "Opt-in fence: deny the child unit access to the D-Bus "
+            "sockets so it cannot mint its own scope. EXACT SCOPE: it "
+            "denies the SYSTEM bus (/run/dbus) AND the USER bus "
+            "(/run/user/<uid>/bus) — both, since the fence rewrite "
+            "(2026-12-08, probe P2b). WHAT REMAINS UNCOVERED: it is a "
+            "PATH denial, not a sandbox — a payload that finds another "
+            "route to a bus (a different socket, a setuid helper) is not "
+            "stopped, and it says nothing about the unit's MemoryMax "
+            "(the real cap). COST: systemctl and every other D-Bus "
+            "client stop working INSIDE the guarded execution. OFF by "
+            "default — it blinds that house workflow. Env "
             "RAM_GUARD_EXEC_DENY_UNIT_SPAWN."
         ),
     )

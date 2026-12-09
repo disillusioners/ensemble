@@ -906,6 +906,32 @@ reservation is KEPT); the pgid/sid/union predicate still answers it for the `tra
 no unit. Both release gates (the explicit release and the liveness sweep) read the same field, so
 they follow together.
 
+#### K.3.g The fence — its exact scope, and the probes behind it
+
+**Probes (2026-12-08, disposable transient units on this host, ≤ 64 MiB, nothing on the live
+daemon):**
+
+| Probe | Result |
+|---|---|
+| **P1** `PrivateUsers=yes` | **NOT a boundary.** The payload kept its uid (`id -u` → 1000), so the polkit grant (which rests on the caller's identity) still applied: the unit-minting attempt **succeeded**. Property reads worked. |
+| **P2** `InaccessiblePaths=-/run/dbus` | The **system bus** is denied — `Failed to connect to bus: Permission denied`. Minting is **denied**, and so are `systemctl` property reads (the known cost). |
+| **P2b** + `InaccessiblePaths=-/run/user/<uid>/bus` | The **user bus** is denied too (`No medium found` on this host, which has no user D-Bus; the path is denied regardless). |
+
+**P3 — the choice: P2, with BOTH bus paths.** It is the only mechanism that denies unit-minting on
+both buses. Its cost is that `systemctl` (and any D-Bus client) stops working *inside* the guarded
+execution. `PrivateUsers=yes` was rejected: it does not deny minting at all.
+
+**The knob:** `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` (default **OFF** — the Emperor's ruling: the threat
+model is an accidental runaway, and an ON default would break the house workflow of `systemctl`
+inside guarded executions). When ON it adds
+`InaccessiblePaths=-/run/dbus` **and** `InaccessiblePaths=-/run/user/<uid>/bus` to the transient
+unit.
+
+**Exact scope — what is denied:** the **system bus** and the **user bus** sockets. **What remains
+uncovered:** `InaccessiblePaths` is a path denial, not a sandbox — a payload that finds another
+route to a bus (a different socket, a setuid helper) is not stopped; and the fence says nothing
+about the kernel's own `MemoryMax`, which is the real cap.
+
 ### K.3.f The `ExecStart` exposure — the command body is world-readable (M5)
 
 **The window.** With the C1 cleanup the transient unit is stopped when the execution
@@ -1064,64 +1090,42 @@ systemd-run --unit=ensemble-exec-<id>.service --wait --pipe --quiet \
   scope — **leave it OFF unless needed**, because it also blinds legitimate `systemctl` reads inside
   guarded executions.
 
-#### K.3.d The tripwire — its scope, and what it is NOT
+#### K.3.d The tripwire — an ACCIDENT guard, NOT a boundary
 
-The tripwire refuses a command that would mint its own unit. **Fix cycle B (C3/M1)** widened it:
+> **READ THIS BEFORE BELIEVING ANY COVERAGE CLAIM.** The tripwire has been bypassed **three times in
+> three cycles** (leading-token only → first-position only → keyword/substitution blind). It is now
+> an explicitly-documented **UX/ACCIDENT guard**: it stops the shapes an agent produces *by
+> accident*. It is **NOT a security boundary**, and no claim below should be read as one.
 
-* **BOTH command shapes.** A shell *string* and a `List[str]` argv are both tokenised. Before the
-  fix the check ran on strings only, so a **list** whose first element was `systemd-run` minted its
-  own unit *inside* the capped unit — a sibling under `/system.slice/` with **no `MemoryMax`**:
-  the payload escaped both the cap and the accounting.
-* **EVERY token, not just the first.** `sudo -n systemd-run …`, `env -i systemd-run …`,
-  `nice --quiet systemd-run …` and `sh -c 'systemd-run …'` are all refused. (Before the fix the
-  wrapper's option-skip consumed the *payload* token, so `sudo -n systemd-run …` was **allowed** —
-  a fail-open.)
-* **The fence knob reaches the enforcer.** `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` and
-  `RAM_GUARD_EXEC_SWAP_MAX_BYTES` are threaded through the enforcer factory; before the fix the
-  factory built the enforcer with **no arguments**, so the documented opt-in was accepted, stored
-  and **never applied** — false assurance on the only hard boundary against a contained payload
-  minting its own unit.
+**What it actually refuses (fix cluster F1):**
 
-**What the tripwire is NOT** — stated, not hidden:
-
-* it is a **TEXT tripwire**: an obfuscated payload (a variable, a base64 blob, a shell function) can
-  still smuggle the call past it. The real boundaries are the unit's `MemoryMax` (the cap still
-  applies to whatever the payload does) and the `InaccessiblePaths=-/run/dbus` fence;
-* the fence denies the **SYSTEM bus only** — the **user bus** (the per-user D-Bus) is **not**
-  denied, so a guarded execution can still reach it. **That half is an OWED hardening** (it is not
-  covered here, and the knob's own help says so); it is not flipped in this lane — the default
-  stays **OFF**, which blinds `systemctl` inside guarded executions (a real house workflow) and is
-  the Emperor's decision.
-
-**The tripwire keys on COMMAND POSITION, not on any occurrence** (the front-door ruling, fix
-cluster C1). An earlier revision refused *any* argv element whose basename was `systemd-run` — that
-refused `echo systemd-run` and `grep systemd-run <file>`, and agents legitimately grep this
-codebase for `systemd-run`. A visible false refusal on a read-only grep is worse than the residual
-it closes.
-
-**The position is computed PER SHELL SEGMENT** (fix cluster E, N1). A shell string is **one** argv
-element (`["/bin/sh", "-c", <string>]`) and the **shell** parses the separators at run time — so
-`echo hi; systemd-run --unit=escape true` really does mint its own uncapped sibling unit under
-`/system.slice/`, escaping both `MemoryMax` and the accounting. Examining only the first segment
-re-opened the bypass the C3 fix had closed. The command is now split on `;`, `&&`, `||`, `|`, `&`
-and newlines (**respecting quotes** — a `;` inside quotes is not a separator), and **every**
-segment's command position is examined.
-
-| Refused | Allowed |
+| Refused | Why |
 |---|---|
-| `systemd-run` is the command position of **any** segment — `echo hi; systemd-run …`, `true && systemd-run …`, `cat f \| systemd-run …` | `echo systemd-run` (the word as a plain ARGUMENT) |
-| the token that **follows a wrapper chain** — `sudo`/`env`/`nice`/`nohup`/`stdbuf`/`exec`/`time`/`timeout`/`command`/`xargs` — is `systemd-run` | `grep systemd-run docs.md`, `rg -n systemd-run .` |
-| a **combined interpreter flag** — `bash -lc "systemd-run …"`, `sh -ec "systemd-run …"` — carries it | `cat docs.md \| grep systemd-run` (the second segment's command position is `grep`) |
-| a `-c` **script's** segments carry it — `bash -c "cd /tmp; systemd-run …"` | `echo a; echo b`, `true && echo hi` |
+| `systemd-run` in the **command position of any segment** — `echo hi; systemd-run …`, `true && systemd-run …`, `cat f \| systemd-run …` | the shell parses the separator at run time, so the payload really would mint a sibling unit under `/system.slice/` |
+| the token after a **wrapper chain** — `sudo`/`env`/`nice`/`nohup`/`stdbuf`/`exec`/`time`/`timeout`/`command`/`xargs` | `sudo -n systemd-run …` is the accidental shape |
+| the token after an **unrecognised** leading token — `setsid`, `ionice`, `chrt`, `taskset`, `unshare`, `runuser`, `su`, `busybox`, `flock` … | the wrapper set is **OPEN** (row 16) |
+| a **combined interpreter flag** — `bash -lc "systemd-run …"`, `sh -ec "systemd-run …"` | and the `-c` script's own segments, recursively (depth cap 2) |
+| a **command substitution or backtick** — `$(systemd-run …)`, `` `systemd-run …` `` | and `eval '<script>'`, whose argument is a script |
 
-A wrapper's **value-taking** flags consume their value and nothing more (`sudo -u/-g`, `nice -n`,
-`timeout -s/-k` plus its positional duration, `env -u`, `stdbuf -o/-e`, `xargs -n/-I/-d/-P`), so
-`sudo -u nobody echo hi`, `env FOO=1 echo hi` and `nice -n 5 echo hi` stay ALLOWED. A wrapper flag
-whose value-takingness is **UNKNOWN** has its next token consumed **and** that token treated as a
-candidate position — the payload must not be able to hide behind an unrecognised flag.
+**What it allows (deliberately):** `echo systemd-run` · `grep systemd-run docs.md` ·
+`cat docs.md | grep systemd-run` — the word as a plain **ARGUMENT** is not a command position. A
+visible false refusal on a read-only grep is worse than the residual it closes.
 
-Deeper nesting (a variable, a base64 blob, a shell function, a nested `sh -c`) is the documented
-obfuscation residual — **not a claim**.
+**The residual classes — NAMED, and made VISIBLE rather than silently unscanned:**
+
+* the **shell keywords** — `if/then`, `elif`, `for/while/until/do`, `case …)`, `{`, `!`, `[[ ]]`,
+  `(( ))`. These open nested command contexts the scan does not model. They are **deliberately not
+  chased** with more grammar; instead, a command containing one is **ALLOWED and REPORTED** — the
+  guard logs the not-modelled classes so the coverage limit is observable.
+* a **substitution past the depth cap** (2 levels) — likewise reported.
+* the **wrapper grammars** are hand-written, not exhaustive: a wrapper flag whose value-takingness
+  is unknown has its next token consumed **and** that token treated as a candidate position, but a
+  wrapper whose grammar is *wrong* could still hide the payload.
+
+**⇒ WITH THE FENCE OFF, THE TRIPWIRE IS THE ONLY BARRIER AGAINST A CONTAINED PAYLOAD MINTING ITS
+OWN UNIT — AND IT IS NOT A BOUNDARY.** On this platform there is **no hard boundary** against that
+escape unless the fence is ON (§K.3.g). The containment weight therefore rests on the ledger's
+fleet cap plus the unit's `MemoryMax`, and the escape risk is NAMED, not closed.
 
 #### K.3.b Why the sampling lane cannot be the primary (the measured burst)
 
@@ -1380,6 +1384,6 @@ The boot line is the at-a-glance posture (`daemon/api.py:5724-5740`):
   handover was committed verbatim and the warning is now historical.)*
 * **No version / release is cut by this lane.** The channel move (4e) is still owed; until the
   release that carries it is promoted, a nest built from this tree has **no durable lane-death
-  surface beyond this lane's own append** — the trip signal rides the in-process bus, and the
-  containment-kill record rides `events.jsonl` behind the marked seam (§K.8.1), NOT the shared
-  channel yet.
+  surface beyond this lane's own append** — the trip signal rides the **in-process bus** only, and
+  the containment-kill record rides **this lane's own `events.jsonl` appender behind the marked
+  seam** (§K.8.1) — it is fsynced BEFORE the kill, but it is **not** yet the shared channel.

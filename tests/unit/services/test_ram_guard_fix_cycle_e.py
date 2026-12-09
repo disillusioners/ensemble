@@ -188,7 +188,7 @@ def test_the_guard_constructor_receives_the_operators_knobs():
 # ── link 2 — the REAL unit_alive, against a real cgroup path shape ─────────
 
 
-def test_the_real_unit_alive_reads_the_real_cgroup_path(tmp_path):
+def test_the_real_unit_alive_reads_the_real_cgroup_path(tmp_path, monkeypatch):
     """THE LINK-2 PIN — the REAL implementation, on a REAL path shape.
 
     RED against a revert here: M2's liveness would be INERT in
@@ -199,6 +199,17 @@ def test_the_real_unit_alive_reads_the_real_cgroup_path(tmp_path):
     unit_dir = cgroup_root / "system.slice" / "ensemble-exec-t-1.service"
     unit_dir.mkdir(parents=True)
     (unit_dir / "memory.current").write_text("1048576\n")
+
+    # The unit's OWN ControlGroup property is the authority (fix cluster
+    # F1, C) — the `systemctl` read is stubbed at the module seam.
+    class _Completed:
+        stdout = "ControlGroup=/system.slice/ensemble-exec-t-1.service\n"
+        stderr = ""
+        returncode = 0
+
+    monkeypatch.setattr(
+        linux_cgroup, "run", lambda argv, timeout=None: _Completed()
+    )
 
     enforcer = linux_cgroup.LinuxCgroupEnforcer(cgroup_root=cgroup_root)
     handle = ArmedExecution(

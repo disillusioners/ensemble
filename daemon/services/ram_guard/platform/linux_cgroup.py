@@ -434,7 +434,21 @@ def build_service_argv(
     head.append("--property=OOMPolicy=stop")
     head.append("--property=KillMode=control-group")
     if deny_unit_spawn:
+        # ── fix cluster F1 (F) — the fence covers BOTH buses ──
+        # Probe P2 (2026-12-08, disposable units on this host):
+        #   InaccessiblePaths=-/run/dbus              ⇒ the SYSTEM bus is
+        #     denied ("Failed to connect to bus: Permission denied") — unit
+        #     minting is DENIED, and so are `systemctl` reads.
+        #   + InaccessiblePaths=-/run/user/<uid>/bus  ⇒ the USER bus is
+        #     denied too ("No medium found" on this host, which has no
+        #     user D-Bus; the path is denied regardless).
+        # Probe P1 (PrivateUsers=yes) did NOT deny minting — the polkit
+        # grant rests on the caller's uid, which the namespace preserves.
         head.append("--property=InaccessiblePaths=-/run/dbus")
+        resolved_uid = os.geteuid() if uid is None else int(uid)
+        head.append(
+            "--property=InaccessiblePaths=-/run/user/%d/bus" % int(resolved_uid)
+        )
     if working_directory:
         head.append("--working-directory=" + str(working_directory))
     forwarded = forward_env(
@@ -474,24 +488,55 @@ class UnitOutcome:
         return bool(self.oom_killed) or self.result == "oom-kill"
 
 
-def _cgroup_dir_for(unit: str, cgroup_root: Path) -> Optional[Path]:
-    """The unit's cgroup directory (best-effort, may be gone).
+def _cgroup_dir_for(
+    unit: str, cgroup_root: Path, runner=None
+) -> Optional[Path]:
+    """The unit's cgroup directory — **READ** from the unit, never derived.
 
-    **Fix cluster E — the path was WRONG.**  The old shape stripped ONE
-    character (``unit[:-1]``) and then appended ``".service"``, so
-    ``ensemble-exec-t-1.service`` became
-    ``ensemble-exec-t-1.servic.service`` — a directory that never
-    exists.  Every cgroup-path lookup therefore returned ``None``:
-    ``unit_alive`` said the unit was GONE (so M2's containment-aware
-    liveness was inert and the reservation returned while the payload
-    ran) and ``usage()`` reported ``complete=False`` (the cgroup
-    enforcer's own accounting was blind).  systemd names the cgroup
-    AFTER the unit, so the candidate is the unit name VERBATIM.
+    **Fix cluster F1 (C).**  The path used to be DERIVED
+    (``/system.slice/<unit>``) and a miss returned ``None`` SILENTLY —
+    so a future ``--slice``, a renamed cgroup, or (as cluster E found) a
+    mis-derived name made ``unit_alive`` report "gone" and the
+    reservation was released while the payload ran.  The unit's OWN
+    ``ControlGroup`` property is the authority, and every miss or
+    fallback is now an ERROR — never silent.
     """
-    candidate = Path(cgroup_root) / "system.slice" / str(unit)
-    if candidate.is_dir():
-        return candidate
-    return None
+    runner = runner or run
+    completed = runner(
+        ["systemctl", "show", str(unit), "-p", "ControlGroup", "--value"],
+        timeout=10.0,
+    )
+    if completed.returncode != 0:
+        logger.error(
+            "ram-guard: could not read the ControlGroup of %s (rc=%d) — the "
+            "cgroup path is UNKNOWN; the unit is treated as NOT alive",
+            unit,
+            completed.returncode,
+        )
+        return None
+    raw = (completed.stdout or "").strip()
+    # Tolerant of BOTH shapes: ``--value`` prints the bare value, a plain
+    # ``systemctl show -p ControlGroup`` prints ``ControlGroup=<value>``.
+    if "=" in raw:
+        raw = raw.split("=", 1)[1].strip()
+    if not raw or raw == "/":
+        logger.error(
+            "ram-guard: the unit %s reports NO ControlGroup — the cgroup path "
+            "is UNKNOWN (the unit may have vanished)",
+            unit,
+        )
+        return None
+    candidate = Path(cgroup_root) / raw.lstrip("/")
+    if not candidate.is_dir():
+        logger.error(
+            "ram-guard: the ControlGroup of %s (%s) does not exist under %s — "
+            "the cgroup path is UNKNOWN",
+            unit,
+            raw,
+            cgroup_root,
+        )
+        return None
+    return candidate
 
 
 def read_unit_outcome(

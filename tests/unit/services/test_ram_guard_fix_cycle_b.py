@@ -340,4 +340,8 @@ def test_the_config_description_states_the_fence_scope():
     assert "system bus" in lowered, description
     # And what remains UNCOVERED is named (the user-bus half is an owed
     # hardening, not a silent gap — fix cluster E).
-    assert "not denied" in lowered or "does not cover" in lowered, description
+    # The fence's EXACT scope is stated: it denies BOTH buses, and what
+    # remains uncovered is named (fix cluster F1).
+    assert "/run/dbus" in description, description
+    assert "/run/user/" in description, description
+    assert "uncovered" in lowered, description
