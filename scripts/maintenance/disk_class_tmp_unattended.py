@@ -429,13 +429,14 @@ def candidate_age_seconds(cand: str, now: float) -> tuple[Optional[float], str]:
     return max(0.0, now - newest_mtime), basis
 
 
-def make_context(args, now: Optional[float] = None) -> dict:
+def make_context(args, occupancy=None, now: Optional[float] = None) -> dict:
     if now is None:
         now = time.time()
     root = getattr(args, "root", SCOPE_ROOT)
-    occ_source = getattr(args, "occupancy_source", "auto")
-    occ_census = getattr(args, "occupancy_census", None)
-    occupancy = capture_occupancy(occ_source, occ_census)
+    if occupancy is None:
+        occ_source = getattr(args, "occupancy_source", "auto")
+        occ_census = getattr(args, "occupancy_census", None)
+        occupancy = capture_occupancy(occ_source, occ_census)
     hold_files = getattr(args, "hold_file", None) or []
     hold_dirs = getattr(args, "hold_dir", None) or []
     hf_list = collect_hold_files(hold_files, hold_dirs)
@@ -619,6 +620,7 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser.add_argument("--age-seconds", type=int, default=None, dest="age_seconds")
     parser.add_argument("--occupancy-source", choices=("auto", "proc", "lsof", "file"), default="auto", dest="occupancy_source")
     parser.add_argument("--occupancy-census", default=None, dest="occupancy_census")
+    parser.add_argument("--verbose", action="store_true", dest="verbose")
     args = parser.parse_args(list(argv) if argv is not None else None)
     args.hold_file = args.hold_file or []
     args.hold_dir = args.hold_dir or []
@@ -648,16 +650,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         sys.stderr.write("refused: occupancy census incomplete\n")
         return EXIT_CENSUS_INCOMPLETE
 
-    ctx = make_context(args)
-    ctx["occupancy"] = occupancy
+    ctx = make_context(args, occupancy=occupancy)
     ctx["now"] = time.time()
 
     try:
-        entries = sorted(os.listdir(args.root))
+        _entries = sorted(os.listdir(args.root))
     except OSError as exc:
         sys.stderr.write(f"cannot list root {args.root}: {exc}\n")
         return EXIT_USAGE_REFUSED
-    cand_paths = [os.path.join(args.root, name) for name in entries]
+    import stat as _stat
+    dir_names = []
+    non_dir_count = 0
+    for name in _entries:
+        p = os.path.join(args.root, name)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            non_dir_count += 1
+            continue
+        if _stat.S_ISDIR(st.st_mode):
+            dir_names.append(name)
+        else:
+            non_dir_count += 1
+    cand_paths = [os.path.join(args.root, name) for name in dir_names]
 
     results = []
     for cp in cand_paths:
@@ -672,6 +687,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for r in results:
         if r["verdict"] == "block" and r.get("reason"):
             block_reason_counts[r["reason"]] = block_reason_counts.get(r["reason"], 0) + 1
+    skip_reason_counts: dict[str, int] = {}
+    for r in results:
+        if r["verdict"] == "skip" and r.get("reason"):
+            skip_reason_counts[r["reason"]] = skip_reason_counts.get(r["reason"], 0) + 1
 
     git_repos = [r for r in results if os.path.lexists(os.path.join(r["path"], ".git"))]
     git_count = len(git_repos)
@@ -694,14 +713,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             elif r["verdict"] == "block":
                 print(f"  BLOCK reason={r['reason']} {r['path']}")
             elif r["verdict"] == "skip":
-                print(f"  SKIP reason={r['reason']} {r['path']}")
-        print(f"  SUMMARY retire={retire_n} block={block_n} skip={skip_n}")
+                if getattr(args, "verbose", False):
+                    print(f"  SKIP reason={r['reason']} {r['path']}")
+        print(f"  SUMMARY retire={retire_n} block={block_n} skip={skip_n} non_directories={non_dir_count}")
         for token in FENCE_ORDER + [AGE_UNREADABLE]:
             if block_reason_counts.get(token, 0) > 0:
                 print(f"  block_reason[{token}]={block_reason_counts[token]}")
         for token, cnt in block_reason_counts.items():
             if token not in FENCE_ORDER and token != AGE_UNREADABLE and cnt > 0:
                 print(f"  block_reason[{token}]={cnt}")
+        # skip_reason lines
+        skip_reason_counts: dict[str, int] = {}
+        for r in results:
+            if r["verdict"] == "skip" and r.get("reason"):
+                skip_reason_counts[r["reason"]] = skip_reason_counts.get(r["reason"], 0) + 1
+        for token, cnt in skip_reason_counts.items():
+            if cnt > 0:
+                print(f"  skip_reason[{token}]={cnt}")
         print(f"  GIT_REPOS count={git_count} bytes={git_bytes}")
         print(f"  HOLDS count={holds_count}")
         print(f"  REGISTERED_WORKTREES_UNDER_TMP count={reg_under_tmp}")
@@ -774,7 +802,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "retire": retire_n,
             "block": block_n,
             "skip": skip_n,
+            "non_directories": non_dir_count,
             "block_reasons": block_reason_counts,
+            "skip_reasons": skip_reason_counts,
+
             "git_repos": {"count": git_count, "bytes": git_bytes},
             "holds": holds_count,
             "registered_worktrees_under_tmp": reg_under_tmp,

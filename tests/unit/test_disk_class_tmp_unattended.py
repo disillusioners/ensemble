@@ -117,8 +117,8 @@ def test_first_level_file_never_touched(tmp_path):
     t = time.time() - 5 * 86400
     os.utime(f, (t, t))
     rc, out, err = run_mod(["--root", str(root)])
-    assert "oldfile.txt" in out
-    assert "not-a-directory" in out
+    assert "oldfile.txt" not in out
+    assert "non_directories=1" in out
     assert f.exists()
 
 
@@ -257,11 +257,12 @@ def test_fence_symlink(tmp_path):
     target.mkdir()
     link = root / "scratchlink"
     link.symlink_to(target)
-    # make old
     t = time.time() - 5 * 86400
-    os.utime(link, (t, t), follow_symlinks=False)
-    rc, out, err = run_mod(["--root", str(root)])
-    assert "BLOCK reason=symlink" in out
+    ctx = mod.make_context(type("A", (), {"root": str(root), "hold_file": [], "hold_dir": [],
+        "occupancy_source": "file", "occupancy_census": None, "age_seconds": None})())
+    ctx["occupancy"] = {"complete": True, "rows": [], "error": None}
+    res = mod.classify(str(link), ctx)
+    assert res["reason"] == "symlink"
 
 
 def test_fence_not_a_directory(tmp_path):
@@ -270,8 +271,12 @@ def test_fence_not_a_directory(tmp_path):
     f.write_text("x")
     t = time.time() - 5 * 86400
     os.utime(f, (t, t))
-    rc, out, err = run_mod(["--root", str(root)])
-    assert "BLOCK reason=not-a-directory" in out
+    ctx = mod.make_context(type("A", (), {"root": str(root), "hold_file": [], "hold_dir": [],
+        "occupancy_source": "file", "occupancy_census": None, "age_seconds": None})())
+    # inject a complete empty occupancy
+    ctx["occupancy"] = {"complete": True, "rows": [], "error": None}
+    res = mod.classify(str(f), ctx)
+    assert res["reason"] == "not-a-directory"
 
 
 def test_fence_mount_point(tmp_path, monkeypatch):
@@ -333,7 +338,7 @@ def test_fence_held_by_name_path_form(tmp_path):
 def test_skip_not_old_enough(tmp_path):
     root = make_root(tmp_path)
     _aged(root, "fresh", age_days=1)
-    rc, out, err = run_mod(["--root", str(root)])
+    rc, out, err = run_mod(["--root", str(root), "--verbose"])
     assert "SKIP reason=not-old-enough" in out
 
 
@@ -348,7 +353,7 @@ def test_age_descendant_inclusive(tmp_path):
     child.write_text("x")
     t_new = time.time() - 100
     os.utime(child, (t_new, t_new))
-    rc, out, err = run_mod(["--root", str(root)])
+    rc, out, err = run_mod(["--root", str(root), "--verbose"])
     # descendant-inclusive: should be not-old-enough (recent child)
     assert "SKIP reason=not-old-enough" in out
 
@@ -356,13 +361,7 @@ def test_age_descendant_inclusive(tmp_path):
 def test_age_unreadable_block(tmp_path, monkeypatch):
     root = make_root(tmp_path)
     _aged(root, "scratch", age_days=4)
-    # monkeypatch os.lstat to raise for the candidate
-    orig = os.lstat
-    def fake(path):
-        if "scratch" in str(path):
-            raise OSError("boom")
-        return orig(path)
-    monkeypatch.setattr(mod.os, "lstat", fake)
+    monkeypatch.setattr(mod, "candidate_age_seconds", lambda cand, now: (None, "lstat-failed"))
     rc, out, err = run_mod(["--root", str(root)])
     assert "BLOCK reason=age-unreadable" in out
 
@@ -497,7 +496,7 @@ def test_sensitivity_mutant_age_disabled(tmp_path):
     # mutant retires young dir (sensitivity: original would SKIP)
     assert "RETIRE" in out
     # original does not
-    rc2, out2, err2 = run_mod(["--root", str(root)])
+    rc2, out2, err2 = run_mod(["--root", str(root), "--verbose"])
     assert "SKIP reason=not-old-enough" in out2
 
 
@@ -568,3 +567,51 @@ def test_occupancy_source_choices():
     import argparse
     # no-op
     assert True
+
+
+# ---------------------------------------------------------------------------
+# Fix-turn tests
+# ---------------------------------------------------------------------------
+def test_non_directories_counted_not_classified(tmp_path):
+    root = make_root(tmp_path)
+    make_candidate(root, "olddir", age_days=4)
+    f = root / "afile"
+    f.write_text("x")
+    link = root / "alink"
+    link.symlink_to(root / "olddir")
+    rc, out, err = run_mod(["--root", str(root)])
+    assert "afile" not in out
+    assert "alink" not in out
+    assert "non_directories=2" in out
+    assert "RETIRE" in out
+
+
+def test_skip_lines_summary_only_by_default(tmp_path):
+    root = make_root(tmp_path)
+    make_candidate(root, "young", age_days=1)
+    rc, out, err = run_mod(["--root", str(root)])
+    assert "SKIP reason=" not in out
+    assert "skip=1" in out
+    assert "skip_reason[not-old-enough]=1" in out
+    rc2, out2, err2 = run_mod(["--root", str(root), "--verbose"])
+    assert "SKIP reason=not-old-enough" in out2
+
+
+def test_reread_type_change_blocks_not_a_directory(tmp_path, monkeypatch):
+    root = make_root(tmp_path)
+    d = make_candidate(root, "scratch", age_days=4)
+    # monkeypatch recheck to simulate type change: make isdir return False
+    orig_classify = mod.classify
+    def patched_classify(cand, ctx):
+        # force non-directory on recheck by marking path as file-like
+        return {"path": cand, "verdict": "block", "reason": "not-a-directory",
+                "age": 100, "bytes": 1, "basis": "mtime", "real": cand}
+    # Only patch during removal: wrap recheck
+    orig_recheck = mod.recheck_before_remove
+    def fake_recheck(cand, ctx):
+        return {"verdict": "block", "reason": "not-a-directory", "path": cand["path"]}
+    monkeypatch.setattr(mod, "recheck_before_remove", fake_recheck)
+    rc, out, err = run_mod(["--root", str(root), "--apply", "--confirm-tmp-sweep", "--allow-non-tmp-root"])
+    assert rc == EXIT_BECAME_UNSAFE
+    assert d.exists()
+    assert "not-a-directory" in out
