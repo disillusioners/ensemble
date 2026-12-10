@@ -7,7 +7,7 @@
 # module and exists only on the integration tip):
 #   tests/unit/services/test_schedule_condition.py        (module sched-metric-condition)
 #   tests/unit/sources/test_scheduler_condition_gate.py   (module sched-metric-gate)
-#   tests/unit/metrics/test_metrics_family_w6.py          (module sched-metric-metrics)
+#   tests/unit/metrics/test_metrics_family_w6.py          (the F25 host-resource family, host-resource-metrics-alerts lane; landed on origin/latest)
 #   tests/unit/routers/test_schedules_condition_rest.py   (module sched-metric-rest)
 #
 # PRE-MERGE POSTURE (this module tree): all four files are ABSENT, so every
