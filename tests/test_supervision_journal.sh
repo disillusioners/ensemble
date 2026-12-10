@@ -136,6 +136,11 @@ mkdir -p "$FAKE_REPO/scripts/upgrade" "$FAKE_REPO/agents/leader" \
          "$FAKE_REPO/plugins/opendesign" \
          "$FAKE_REPO/daemon/plugin_subsystem" \
          "$FAKE_HOME/agents-ensemble"
+# Hermetic fake home: pin the toolchain caches OUT of it — stage.sh's build
+# path runs `uv run`, so the uv cache must not resolve under the fake HOME.
+# One export block covers every per-command HOME="$FAKE_HOME" child below.
+export GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build
+export UV_CACHE_DIR=/home/nea/.cache/uv
 
 # Stub plugins/ payload — stage.sh:275 precondition ([ ! -d $REPO_ROOT/plugins ])
 # refuses FAIL-CLOSED (exit 78) without it; same trap that bit

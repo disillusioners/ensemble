@@ -357,6 +357,7 @@ fi
 
 TOK_OUT="$PF_SB/token.out"
 ( cd "$PF_SB" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="$PF_SB/tmp" PORT=18079 \
+      GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
       LOG_TAG=pf-pack-i ENSEMBLE_PROMOTE_WATCHDOG=1 INSTALL_DIR="$TOK_TARGET" \
       timeout -k 5 120 bash "$UNARMED_DIR/promote.sh" sandbox --version v0.0.1-test \
       > "$TOK_OUT" 2>&1 )
@@ -381,6 +382,7 @@ fi
 # ceremony from a new daemon).
 ARM_OUT="$PF_SB/armed.out"
 ( cd "$PF_SB" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="$PF_SB/tmp" PORT=18080 \
+      GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
       LOG_TAG=pf-pack-i ENSEMBLE_PROMOTE_WATCHDOG=1 INSTALL_DIR="$TOK_TARGET" \
       timeout -k 5 120 bash "$PROMOTE" sandbox --version v0.0.1-test \
       > "$ARM_OUT" 2>&1 )

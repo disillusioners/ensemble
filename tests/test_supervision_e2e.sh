@@ -276,6 +276,11 @@ make_fixture() { # <dir> [port] — sets up FIX + REPO + HOME + stages vA/vB
              "$repo/daemon/plugin_subsystem" \
              "$home/agents-ensemble" "$sbx" \
              "$fix/releases"
+    # Hermetic fake home: pin the toolchain caches OUT of it — stage.sh's
+    # build path runs `uv run`, so the uv cache must not resolve under the
+    # fixture HOME. The exports are inherited by every HOME="$home" child.
+    export GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build
+    export UV_CACHE_DIR=/home/nea/.cache/uv
     cp "$UPGRADE_DIR/lib.sh"     "$repo/scripts/upgrade/lib.sh"
 
     # Stub plugins/ payload — stage.sh:275 precondition ([ ! -d $REPO_ROOT/plugins ])

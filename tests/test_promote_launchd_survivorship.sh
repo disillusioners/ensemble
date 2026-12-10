@@ -142,6 +142,7 @@ case "\$1" in
         # starts from a minimal env (HOME + a launchd-ish PATH).
         logfile="\$(sed -n 's/.*<string>\\(.*\\)<\\/string>.*/\\1/p' "\$plist" | sed -n '4p')"
         nohup env -i HOME="\${HOME:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \\
+            GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \\
             python3 -c 'import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \\
             /bin/bash "\$wrapper" </dev/null >>"\${logfile:-/dev/null}" 2>&1 &
         echo "\$!" >> "\$spawned"

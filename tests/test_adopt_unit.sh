@@ -430,6 +430,7 @@ HOMEFIX="$WORK/home-root/install-under-home"
 mkdir -p "$(dirname "$HOMEFIX")"
 make_install "$HOMEFIX"
 HH_OUT="$(HOME="$WORK/home-root" UNIT_DIR="$UNITDIR" POLKIT_RULES_DIR="$POLKIT" \
+    GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
     ADOPT_SYSTEMD_RUN_DIR="$RUND" SYSTEMCTL_BIN="$SCBIN/systemctl" \
     ADOPT_USER=ens-adm DRY_RUN=1 bash "$ADOPT" "$HOMEFIX" 2>&1)"
 assert_contains "WorkingDirectory relativized to %h under HOME" "WorkingDirectory=%h/install-under-home" "$HH_OUT"

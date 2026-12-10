@@ -194,6 +194,7 @@ grep -q "threshold 600s" "$TMP/tunable.out" && _pass || _fail "malformed thresho
 # is resolved or named, and set -u never sees an unbound $1.
 echo "== watcher: absent/empty INSTALL_DIR → usage refusal (nonzero) =="
 env -i HOME="$TMP/no-such-home" PATH="/usr/bin:/bin" \
+    GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
     bash "$WATCHER" >"$TMP/noargs.out" 2>&1
 RC_NOARGS=$?
 [ "$RC_NOARGS" -ne 0 ] && _pass || _fail "no-args: must exit NONZERO (explicit-only INSTALL_DIR usage error; got $RC_NOARGS)"
@@ -207,6 +208,7 @@ grep -q "unbound variable" "$TMP/noargs.out" \
     && _fail "no-args: must not abort on unbound \$1 under set -u" || _pass
 # empty-string INSTALL_DIR → the same refusal (an empty dir is no dir)
 env -i HOME="$TMP/no-such-home" PATH="/usr/bin:/bin" \
+    GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
     bash "$WATCHER" "" >"$TMP/emptyarg.out" 2>&1
 RC_EMPTY=$?
 [ "$RC_EMPTY" -ne 0 ] && _pass || _fail "empty INSTALL_DIR: must exit NONZERO (got $RC_EMPTY)"

@@ -78,6 +78,11 @@ FAKE_HOME="$FIXTURE/home"
 mkdir -p "$FAKE_REPO/scripts" "$FAKE_REPO/agents" \
          "$FAKE_REPO/frontend/dist/frontend/browser" \
          "$FAKE_REPO/dist" "$FAKE_HOME"
+# Hermetic fake home: pin the toolchain caches OUT of it — deploy.sh's build
+# path runs `uv run`, so the uv cache must not resolve under the fake HOME.
+# One export block covers every per-command HOME="$FAKE_HOME" child below.
+export GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build
+export UV_CACHE_DIR=/home/nea/.cache/uv
 
 cp "$DEPLOY" "$FAKE_REPO/scripts/deploy.sh"
 chmod +x "$FAKE_REPO/scripts/deploy.sh"
