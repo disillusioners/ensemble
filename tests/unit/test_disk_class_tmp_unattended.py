@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -89,7 +90,27 @@ def make_census_file(tmp_path, rows=None, complete=True):
     return str(p)
 
 
-def run_mod(argv):
+_EV_BASE: Path | None = None
+
+
+@pytest.fixture(autouse=True)
+def _capture_ev_base(tmp_path):
+    """Choke point: every apply invocation without --evidence-dir gets one under tmp_path."""
+    global _EV_BASE
+    _EV_BASE = tmp_path
+    yield
+    _EV_BASE = None
+
+
+def run_mod(argv, tmp_path=None):
+    argv = list(argv)
+    if "--apply" in argv and "--evidence-dir" not in argv:
+        base = tmp_path if tmp_path is not None else _EV_BASE
+        if base is not None:
+            evdir = Path(tempfile.mkdtemp(prefix="evidence-inject-", dir=str(base)))
+        else:
+            evdir = Path(tempfile.mkdtemp(prefix="tmpcls-ev-"))
+        argv = argv + ["--evidence-dir", str(evdir)]
     import io
     from contextlib import redirect_stdout, redirect_stderr
     buf = io.StringIO()
@@ -659,3 +680,21 @@ def test_explicit_md_hold_file_refused(tmp_path):
     mdfile.write_text("# docs\n")
     rc, out, err = run_mod(["--root", str(root), "--hold-file", str(mdfile)])
     assert rc == EXIT_USAGE_REFUSED
+
+
+def test_suite_never_writes_into_repo_tree(tmp_path):
+    root = make_root(tmp_path)
+    make_candidate(root, "scratch", age_days=4)
+    base = REPO_ROOT / ".agents" / "shared" / "planning" / "sonic-team" / "tmp-unattended" / "evidence"
+    before = sorted(p.name for p in base.iterdir()) if base.is_dir() else None
+    rc, out, err = run_mod(["--root", str(root), "--apply", "--confirm-tmp-sweep", "--allow-non-tmp-root"])
+    after = sorted(p.name for p in base.iterdir()) if base.is_dir() else None
+    assert before == after
+
+
+def test_explicit_evidence_dir_honoured(tmp_path):
+    root = make_root(tmp_path)
+    make_candidate(root, "scratch", age_days=4)
+    ev = tmp_path / "explicit-ev"
+    rc, out, err = run_mod(["--root", str(root), "--apply", "--confirm-tmp-sweep", "--allow-non-tmp-root", "--evidence-dir", str(ev)])
+    assert (ev / "manifest.json").exists()
