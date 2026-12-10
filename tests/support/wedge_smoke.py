@@ -573,6 +573,8 @@ def scratch_env(*, tmp_path: Path, port: int, pg_env: Iterable[tuple[str, str]])
     fake_home.mkdir(parents=True, exist_ok=True)
     env = {
         "HOME": str(fake_home),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
         "ENSEMBLE_DATA_DIR": str(tmp_path / "data"),
         "DAEMON_PORT": str(port),
         "ENSEMBLE_SELF_ENV": "sandbox",

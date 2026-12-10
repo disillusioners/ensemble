@@ -34,6 +34,8 @@ def _scratch_repo(tmp_path: Path) -> Path:
         "GIT_CONFIG_GLOBAL": str(repo / ".gitconfig"),
         "GIT_CONFIG_SYSTEM": "/dev/null",
         "HOME": str(repo),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
     }
 
     def git(*args):
@@ -58,6 +60,8 @@ def _stage(repo: Path, version: str = "v0.0.1") -> subprocess.CompletedProcess:
         "GIT_CONFIG_GLOBAL": str(repo / ".gitconfig"),
         "GIT_CONFIG_SYSTEM": "/dev/null",
         "HOME": str(repo),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
     }
     return subprocess.run(
         ["bash", str(repo / "scripts" / "upgrade" / "stage.sh"), "--skip-build"],
@@ -88,6 +92,8 @@ def test_a_tracked_ephemeral_path_refuses_the_stage(tmp_path):
             "GIT_CONFIG_GLOBAL": str(repo / ".gitconfig"),
             "GIT_CONFIG_SYSTEM": "/dev/null",
             "HOME": str(repo),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
         },
     )
     result = _stage(repo)

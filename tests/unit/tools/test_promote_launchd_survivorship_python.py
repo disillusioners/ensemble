@@ -78,7 +78,7 @@ LAUNCHCTL_STUB = textwrap.dedent(
             wrapper="$(sed -n '/<key>ProgramArguments<\\/key>/,/<\\/array>/p' "$plist" | sed -n 's/.*<string>\\(.*\\)<\\/string>.*/\\1/p' | sed -n '2p')"
             [ -n "$wrapper" ] && [ -f "$wrapper" ] || { echo "stub: cannot resolve wrapper" >&2; exit 3; }
             logfile="$(sed -n 's/.*<string>\\(.*\\)<\\/string>.*/\\1/p' "$plist" | sed -n '4p')"
-            nohup env -i HOME="${HOME:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \\
+            nohup env -i HOME="${HOME:-/tmp}" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build PATH=/usr/bin:/bin:/usr/sbin:/sbin \\
                 python3 -c 'import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \\
                 /bin/bash "$wrapper" </dev/null >>"${logfile:-/dev/null}" 2>&1 &
             exit 0

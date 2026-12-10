@@ -45,6 +45,8 @@ def _git(repo: Path, *args, check: bool = True) -> subprocess.CompletedProcess:
         "GIT_CONFIG_GLOBAL": str(repo / ".gitconfig"),
         "GIT_CONFIG_SYSTEM": "/dev/null",
         "HOME": str(repo),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
     }
     proc = subprocess.run(
         ["git", *args], cwd=str(repo), capture_output=True, text=True, env=env, check=False

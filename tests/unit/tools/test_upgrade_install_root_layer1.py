@@ -559,6 +559,8 @@ class TestHomeEdgeShapes:
         fake_home = tmp_path / "fake-home"
         fake_home.mkdir()
         monkeypatch.setenv("HOME", str(fake_home) + "/")
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         _silence_env_markers(monkeypatch)
         monkeypatch.setattr(ut.sys, "frozen", False, raising=False)
         assert ut._install_root_candidates("agents-ensemble") == [
@@ -586,6 +588,8 @@ class TestHomeEdgeShapes:
         link_home = tmp_path / "link-home"
         link_home.symlink_to(real_home)
         monkeypatch.setenv("HOME", str(link_home))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         _silence_env_markers(monkeypatch)
         monkeypatch.setattr(ut.sys, "frozen", False, raising=False)
         assert ut._canonical_install_root("agents-ensemble") == (

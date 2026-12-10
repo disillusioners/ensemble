@@ -466,6 +466,8 @@ class TestFiveLegs:
                     "GIT_CONFIG_GLOBAL": str(repo / "no-gitconfig"),
                     "GIT_CONFIG_SYSTEM": "/dev/null",
                     "HOME": str(tmp_path),
+                    "GOMODCACHE": "/home/nea/go/pkg/mod",
+                    "GOCACHE": "/home/nea/.cache/go-build",
                 },
                 check=False, timeout=30,
             )

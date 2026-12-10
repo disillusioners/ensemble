@@ -287,6 +287,8 @@ class DaemonChild:
         env = dict(scratch.env())
         env.update({
             "HOME": str(workdir / "fake-home"),
+            "GOMODCACHE": "/home/nea/go/pkg/mod",
+            "GOCACHE": "/home/nea/.cache/go-build",
             "ENSEMBLE_DATA_DIR": str(workdir / "data"),
             "ENSEMBLE_SELF_ENV": "demo",
             "ENSEMBLE_AUTH_ENABLED": "false",   # auth inert for the driver
