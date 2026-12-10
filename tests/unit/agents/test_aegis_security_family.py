@@ -1115,6 +1115,8 @@ class TestInstallerFencesAndLibraryContract:
         scratch_home.mkdir()
         env = dict(os.environ)
         env["HOME"] = str(scratch_home)
+        env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+        env["GOCACHE"] = "/home/nea/.cache/go-build"
         for _k in [k for k in env if k.startswith("POSTGRES_")]:
             env.pop(_k, None)
         result = subprocess.run(
@@ -1206,6 +1208,8 @@ class TestInstallerFencesAndLibraryContract:
         corpus_badgen = sandbox / "corpora" / "badgen.hashes"
         env = dict(os.environ)
         env["HOME"] = str(scratch_home)
+        env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+        env["GOCACHE"] = "/home/nea/.cache/go-build"
         env["SANDBOX"] = str(sandbox)
         env["GEN_IN"] = str(generator)
         env["GEN_OUT"] = str(outside_generator)
@@ -1719,6 +1723,8 @@ class TestCorpusContainmentExecuted:
         scratch_home.mkdir(exist_ok=True)
         env = dict(os.environ)
         env["HOME"] = str(scratch_home)
+        env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+        env["GOCACHE"] = "/home/nea/.cache/go-build"
         env["ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES"] = "0"
         for _k in [k for k in env if k.startswith("POSTGRES_")]:
             env.pop(_k, None)
@@ -1779,6 +1785,8 @@ def _run_probe(
     scratch_home.mkdir(exist_ok=True)
     env = dict(os.environ)
     env["HOME"] = str(scratch_home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     env["ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES"] = "0"
     for _k in [k for k in env if k.startswith("POSTGRES_")]:
         env.pop(_k, None)
@@ -2544,6 +2552,8 @@ class TestRound3RideAlongs:
         scratch_home.mkdir()
         env = dict(os.environ)
         env["HOME"] = str(scratch_home)
+        env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+        env["GOCACHE"] = "/home/nea/.cache/go-build"
         env["ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES"] = "0"
         for _k in [k for k in env if k.startswith("POSTGRES_")]:
             env.pop(_k, None)
@@ -2842,6 +2852,8 @@ def _install_fixture(
 
     env = dict(os.environ)
     env["HOME"] = str(roots["home"])
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     env["PATH"] = f"{stubs}:{env.get('PATH', '/usr/bin:/bin')}"
     env["AEGIS_TOOLBENCH_ROOT"] = str(roots["toolbench"])
     env["AEGIS_STATE_HOME"] = str(roots["state"])

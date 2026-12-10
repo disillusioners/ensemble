@@ -38,6 +38,8 @@ SCRUBBED_VARS = ("DISK_SWEEP_FENCE_ROOTS", "HOME")
 def _base_env(home: Path, extra: dict | None = None) -> dict:
     env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_VARS}
     env["HOME"] = str(home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     if extra:
         env.update(extra)
     return env

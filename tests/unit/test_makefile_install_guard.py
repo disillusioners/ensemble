@@ -87,6 +87,10 @@ def _base_env(
 ) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_VARS}
     env["HOME"] = str(home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
+    env["PIP_CACHE_DIR"] = "/home/nea/.cache/pip"
+    env["UV_CACHE_DIR"] = "/home/nea/.cache/uv"
     if drop_home:
         # F-02 arm probe: HOME must be genuinely ABSENT from the child env —
         # popping it is the only honest way to test the "unset" spelling
@@ -641,6 +645,7 @@ class TestSudoArm:
         refused = subprocess.run(
             ["sudo", "-n", "env",
              f"HOME={fake_home}", f"INSTALL_DIR={live}",
+             "GOMODCACHE=/home/nea/go/pkg/mod", "GOCACHE=/home/nea/.cache/go-build",  # fake-HOME fence: pin toolchain caches
              "make", "-s", "uninstall"],
             cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=60,
         )
@@ -652,6 +657,7 @@ class TestSudoArm:
             proceeded = subprocess.run(
                 ["sudo", "-n", "env",
                  f"HOME={fake_home}", f"INSTALL_DIR={live}",
+                 "GOMODCACHE=/home/nea/go/pkg/mod", "GOCACHE=/home/nea/.cache/go-build",  # fake-HOME fence: pin toolchain caches
                  "ENSEMBLE_INSTALL_LIVE=1",
                  "make", "-s", "uninstall"],
                 cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=60,

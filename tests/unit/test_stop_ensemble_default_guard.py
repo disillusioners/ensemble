@@ -85,6 +85,8 @@ REFUSE_RC = 78
 def _base_env(home: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_VARS}
     env["HOME"] = str(home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     env.update(extra or {})
     return env
 

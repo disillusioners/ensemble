@@ -263,6 +263,8 @@ def test_readiness_probe_warm_returns_zero(tmp_path):
     env["CHARTER_PUPPETEER_CONFIG"] = str(config)
     # Use a private HOME so the lock check is clean
     env["HOME"] = str(tmp_path)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
 
     result = subprocess.run(
         ["bash", "-c",
@@ -289,6 +291,8 @@ def test_readiness_probe_cold_returns_one_and_invokes_install(tmp_path):
     env = os.environ.copy()
     env["CHARTER_PUPPETEER_CONFIG"] = str(tmp_path / "missing.json")
     env["HOME"] = str(tmp_path)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
 
     result = subprocess.run(
         ["bash", "-c",
@@ -312,6 +316,8 @@ def test_readiness_probe_install_in_progress_returns_two(tmp_path):
     """Lock file present; probe returns 2 (install-in-progress-other)."""
     env = os.environ.copy()
     env["HOME"] = str(tmp_path)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     # Create the lock file
     (tmp_path / ".cache" / "charter").mkdir(parents=True)
     (tmp_path / ".cache" / "charter" / "mermaid-install.lock").touch()
@@ -350,6 +356,8 @@ def test_hybrid_executor_prewarm_renders_warm_first_try(tmp_path):
     env = os.environ.copy()
     env["CHARTER_PUPPETEER_CONFIG"] = str(config)
     env["HOME"] = str(tmp_path)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
 
     # Two consecutive probe calls — both should be warm.
     result = subprocess.run(
@@ -628,6 +636,8 @@ def _run_lib(script: str, home: Path) -> subprocess.CompletedProcess:
     clean probe environment (no inherited stale-window override)."""
     env = os.environ.copy()
     env["HOME"] = str(home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     env.pop("CHARTER_LOCK_STALE_SECS", None)
     env["CHARTER_PUPPETEER_CONFIG"] = str(home / "unset-config.json")
     return subprocess.run(

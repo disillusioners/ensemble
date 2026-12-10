@@ -93,6 +93,8 @@ def test_probe_under_sh_returns_zero_and_no_bad_substitution(tmp_path):
     env = dict(os.environ)
     env["CHARTER_PUPPETEER_CONFIG"] = str(cfg)
     env["HOME"] = str(home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
 
     script = (
         f". {LIB_PATH}; "
@@ -128,6 +130,8 @@ def test_step50_warm_path_does_not_skip(tmp_path):
     env = dict(os.environ)
     env["CHARTER_PUPPETEER_CONFIG"] = str(cfg)
     env["HOME"] = str(home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
 
     proc = subprocess.run(
         ["sh", "-c", harness], capture_output=True, text=True, env=env, cwd=str(REPO_ROOT)
@@ -211,6 +215,8 @@ def test_step5_chain_emits_png_end_to_end(tmp_path):
     env = dict(os.environ)
     env["CHARTER_PUPPETEER_CONFIG"] = str(cfg_path)
     env["HOME"] = str(home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
 
     proc = subprocess.run(
         ["sh", "-c", script],

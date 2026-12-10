@@ -127,6 +127,8 @@ def _git_child_env() -> dict[str, str]:
     }
     env.setdefault("PATH", "/usr/bin:/bin")
     env.setdefault("HOME", "/tmp")
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     return env
 OPT_IN_NAME_VAR = "ENSEMBLE_DETECTOR_E2E_DB_NAME"
 
@@ -206,6 +208,8 @@ def _synthetic_env(tmp_path: Path) -> dict[str, str]:
     fake_home = tmp_path / "fake_home"
     fake_home.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(fake_home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     env["POSTGRES_HOST"] = FAKE_HOST
     env["POSTGRES_PORT"] = "1"            # reserved port: connection refused instantly
     env["POSTGRES_DB"] = FAKE_DB
