@@ -81,7 +81,7 @@ run_leg() {
   # RESULT labels below unreachable. A red leg still fails the pack at the
   # checks below (fail-closed preserved).
   set +e
-  timeout 280s env HOME="$FAKE_HOME" ENSEMBLE_SELF_ENV=dev \
+  timeout 280s env HOME="$FAKE_HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build ENSEMBLE_SELF_ENV=dev \
     POSTGRES_HOST="$PG_HOST" POSTGRES_PORT="$PG_PORT" \
     POSTGRES_DB="$SCRATCH_DB" POSTGRES_USER="$SCRATCH_ROLE" POSTGRES_PASSWORD="$SCRATCH_PW" \
     PG_TEST_HOST="$PG_HOST" PG_TEST_PORT="$PG_PORT" \

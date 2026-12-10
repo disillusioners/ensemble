@@ -87,6 +87,8 @@ case "$HOME" in
     fi
     echo "[lane] HOME=$HOME is outside allowlist; exporting FAKE_HOME=$FAKE_HOME"
     export HOME="$FAKE_HOME"
+    export GOMODCACHE=/home/nea/go/pkg/mod
+    export GOCACHE=/home/nea/.cache/go-build
     ;;
 esac
 
@@ -382,7 +384,7 @@ lane_a_inprocess_fallback() {
   log "fallback: in-process generate_image invocation via python driver"
   assert_budget
   local out_file="/tmp/lane_a_inprocess_${RANDOM}.json"
-  ( cd "$WT_DIR" && PATH="$HOME/.local/bin:$PATH" HOME="$HOME" \
+  ( cd "$WT_DIR" && PATH="$HOME/.local/bin:$PATH" HOME="$HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
     IMAGE_GEN_MODEL="$IMAGE_GEN_MODEL" \
     IMAGE_GEN_BASE_URL="http://localhost:4123/v1" \
     IMAGE_GEN_API_KEY="proxy-store-token" \

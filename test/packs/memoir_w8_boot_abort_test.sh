@@ -249,6 +249,8 @@ boot_binary() {  # $1 root  $2 db  $3 daemon port  $4 log  $5 wait-seconds
     ENSEMBLE_CONFIG="$root/config.yaml" \
     ENSEMBLE_DATA_DIR="$root/data" \
     HOME="$root/home" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
     ENSEMBLE_ORPHAN_F1_ENABLED=0 \
     ENSEMBLE_MEMOIR_ENABLED=false \
     RAG_IS_REQUIRED=false \
