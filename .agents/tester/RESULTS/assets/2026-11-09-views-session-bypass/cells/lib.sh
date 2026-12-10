@@ -33,6 +33,8 @@ export FENCE
 FAKE_HOME="$FENCE/home"
 mkdir -p "$FAKE_HOME"
 export HOME="$FAKE_HOME"
+export GOMODCACHE=/home/nea/go/pkg/mod
+export GOCACHE=/home/nea/.cache/go-build
 case "$HOME" in "$FENCE"/home) ;; *) echo "HOME GUARD FAIL: $HOME"; exit 99;; esac
 
 export PORT="${CELLS_PORT:-8083}"

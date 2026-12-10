@@ -88,6 +88,8 @@ TRUE_HOME="${HOME:-}"
 FAKE_HOME="${TMPDIR:-/tmp}/rogue-mirror-home-$$"
 mkdir -p "$FAKE_HOME"
 export HOME="$FAKE_HOME"
+export GOMODCACHE=/home/nea/go/pkg/mod
+export GOCACHE=/home/nea/.cache/go-build
 # Stage 1: the HOME export must have taken.
 if [ "$HOME" = "$TRUE_HOME" ]; then
   echo "FATAL F1-stage1: HOME export did not take (HOME=$HOME == TRUE_HOME=$TRUE_HOME)" >&2

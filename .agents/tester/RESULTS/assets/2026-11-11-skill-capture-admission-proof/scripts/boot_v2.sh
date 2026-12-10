@@ -28,6 +28,8 @@ for v in $(env | sed -n 's/^\(ENSEMBLE_AUTH_[A-Z_]*\)=.*/\1/p'); do unset "$v"; 
 PGPORT=$(cat "$EV/pg_port.txt")
 
 export HOME="$FAKE_HOME"
+export GOMODCACHE=/home/nea/go/pkg/mod
+export GOCACHE=/home/nea/.cache/go-build
 export XDG_CONFIG_HOME="$FAKE_HOME/.config"
 export XDG_CACHE_HOME="$FAKE_HOME/.cache"
 export XDG_DATA_HOME="$FAKE_HOME/.local/share"
