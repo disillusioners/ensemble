@@ -218,11 +218,13 @@ class TestSingleClassKey:
         # needs must NOT cite the row's own guard line
         assert "never reclaim a live lane's subtree" not in entry.needs
 
-    def test_registration_patch_retargets_policy_doc_class_8(self):
+    def test_registration_patch_retargets_policy_doc_class_9(self):
         text = POLICY_PATH.read_text(encoding="utf-8")
-        # Class 8 — NOT Class 10 (the sibling renumbered: Class 10 is leak detection)
-        assert "### Class 8 — the `.ephemeral/` class name — not-executable" in text
-        assert "### Class 10 — leak detection" in text
+        # Class 9 — NOT Class 8 or Class 11 (the sibling renumbered at v1.3.3:
+        # the new /tmp first-level class took Class 3, pushing `.ephemeral/`
+        # from Class 8 to Class 9 and leak detection from Class 10 to 11).
+        assert "### Class 9 — the `.ephemeral/` class name — not-executable" in text
+        assert "### Class 11 — leak detection" in text
 
     def test_registration_patch_preserves_the_commission_substring(self):
         text = POLICY_PATH.read_text(encoding="utf-8")
@@ -265,7 +267,7 @@ class TestMeasureOnlyInterlock:
         assert entry.measured_bytes is None
         assert entry.measured_label == "UNMEASURED"
         assert entry.executability == "not-executable"
-        assert budget.EXPECTED_POLICY_VERSION == "1.3.2"
+        assert budget.EXPECTED_POLICY_VERSION == "1.3.3"
 
 
 # ---------------------------------------------------------------------------
@@ -1024,7 +1026,7 @@ class TestCensusAndPolicy:
         # agree, so the guard is ACTIVE (the four-file bump is ruling-gated).
         text = POLICY_PATH.read_text(encoding="utf-8")
         version = budget.parse_frontmatter_version(text)
-        assert version == budget.EXPECTED_POLICY_VERSION == "1.3.2"
+        assert version == budget.EXPECTED_POLICY_VERSION == "1.3.3"
         assert budget.entry_for("ephemeral-dir") is not None
 
     def test_exit_codes_are_0_2_3_4_5(self):

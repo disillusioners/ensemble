@@ -58,11 +58,16 @@ CITATIONS_TEST_FILE = REPO_ROOT / "tests" / "unit" / "test_packs_row_citations.p
 #:   so no body carrying the head can fit under 1,200);
 #:   6,750 raised for the commissioned superset (6,648 measured);
 #:   8,600 raised again after the Emperor's 2026-12-05 class rulings took
-#:   the body to 8,482 (ten classes, janitor semantics, growth-rate budgets).
+#:   the body to 8,482 (ten classes, janitor semantics, growth-rate budgets);
+#:   9,300 raised for the ELEVENTH class (tmp-first-level-unattended, the
+#:   Emperor's 2026-12-10 /tmp override). 8,600 could not stand: the base
+#:   body already measured 8,596 (4 tokens of headroom) and the MANDATED
+#:   table row alone is 180 tokens, so the cap raise is arithmetic, not a
+#:   choice — 9,120 measured, ~2% headroom kept.
 #: Each raise is deliberate and measured; the body was never shrunk to fit
-#: the cap. The tight-headroom character is kept on purpose (~1%), so the
+#: the cap. The tight-headroom character is kept on purpose (~1-2%), so the
 #: cap stays a tripwire rather than a rubber stamp.
-ARI_SKILL_TOKEN_CAP = 8600
+ARI_SKILL_TOKEN_CAP = 9300
 ARI_SKILL_FILE = (
     REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
 )
