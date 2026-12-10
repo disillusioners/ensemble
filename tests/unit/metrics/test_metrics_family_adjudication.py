@@ -116,6 +116,14 @@ LANE_OWNED_DAEMON = frozenset(
         "daemon/services/decision/types.py",
         "daemon/services/settings_service.py",
         "daemon/services/snapshot_search_service.py",
+        # host-resource-metrics-alerts lane (PART A, 2026-12-10): M2/M3
+        # own the alerting package; this lane allowlists it (both-directions
+        # pin requires every ALLOWED entry to be lane-owned).
+        "daemon/services/metrics_query/alerting/__init__.py",
+        "daemon/services/metrics_query/alerting/rules.py",
+        "daemon/services/metrics_query/alerting/engine.py",
+        "daemon/services/metrics_query/alerting/bridge.py",
+        "daemon/services/metrics_query/alerting/adapter.py",
     }
 )
 
@@ -209,6 +217,13 @@ ALLOWED_DAEMON_DIFF = (
     "daemon/tools/proc_tools.py",  # ephemeral-split — the proc seam (the commit-intent guard's third seam)
     "daemon/tools/service_tools.py",  # ephemeral-split — the service seam (the commit-intent guard's fourth seam)
     "daemon/tools/upgrade_journal.py",  # ephemeral-split — the upgrade journal row (the daemon-side mirror of the executor family)
+    # host-resource-metrics-alerts lane (PART A, 2026-12-10): M2/M3 own
+    # the alerting package; allowlisted here (both-directions pin).
+    "daemon/services/metrics_query/alerting/__init__.py",
+    "daemon/services/metrics_query/alerting/rules.py",
+    "daemon/services/metrics_query/alerting/engine.py",
+    "daemon/services/metrics_query/alerting/bridge.py",
+    "daemon/services/metrics_query/alerting/adapter.py",
 )
 
 #: The allowlist entries that predate THIS lane — the metrics-query
@@ -539,10 +554,10 @@ def _closed_label_space(metrics: list[cm.Metric]) -> int:
 class TestTheAdjudicationTable:
     def test_every_catalog_family_carries_exactly_one_verdict(self) -> None:
         verdicts = adjudication.CATALOG_FAMILY_VERDICTS
-        assert len(verdicts) == 29
+        assert len(verdicts) == 30
         expected = (
             {"F0.1", "F0.2", "F0.3", "F0.4"}
-            | {f"F{n}" for n in range(1, 25)}
+            | {f"F{n}" for n in range(1, 26)}
             | {"decision_overlay"}
         )
         assert set(verdicts) == expected
@@ -554,7 +569,7 @@ class TestTheAdjudicationTable:
         verdicts = adjudication.CATALOG_FAMILY_VERDICTS
         full = [f for f, (v, _s) in verdicts.items() if v == "IN"]
         partial = [f for f, (v, _s) in verdicts.items() if v == "PARTIAL"]
-        assert len(full) == 13
+        assert len(full) == 14
         assert len(partial) == 6
         assert tuple(sorted(full + partial)) == tuple(sorted(adjudication.REGISTERED_FAMILIES))
 
@@ -1300,7 +1315,7 @@ class TestTheF24Family:
         ]
         measured = _closed_label_space(wiring_metrics)
         total = adjudication.BASELINE_SERIES + measured
-        assert total == 625
+        assert total == 641
         assert total <= adjudication.GLOBAL_SERIES_CAP
         # The freeze is cardinality-faithful: F21's release label still
         # contributes exactly the 10 series the claim counted.
