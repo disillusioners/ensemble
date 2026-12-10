@@ -35,6 +35,7 @@ from daemon.repositories.task.models import TaskStatus
 from daemon.services.job_lock_manager import JobLockManager
 from daemon.services.job_state_machine import job_state_machine, InvalidTransitionError
 from daemon.services import background_admission
+from daemon.services import peak_hours
 from daemon.services.mission_live_guard import (
     MISSION_LIVE_ORPHAN_TIMEOUT_SECONDS,
     evaluate_mission_live,
@@ -4131,7 +4132,10 @@ class JobQueueService:
                     raise
     
     def _background_gate_holds_for(self, job: JobItem | None) -> bool:
-        """F-BYPASS-4 — the BACKGROUND threshold on the UNGATED paths.
+        """F-BYPASS-4 — the BACKGROUND threshold AND peak-hours gate on the UNGATED paths.
+
+        Applies BOTH gates: the peak-hours gate (for peak-gated queues) and
+        the BACKGROUND threshold gate (for background queues).
 
         ``_get_next_job(queue_id=…)`` and ``trigger_next_job_sync`` pick
         ``pending[0]`` WITHOUT consulting the admission gates — so a
@@ -4162,6 +4166,18 @@ class JobQueueService:
         queue = (
             self._queue_repo.get(job.queue_id) if job.queue_id else None
         )
+        if peak_hours.is_peak_gated_queue(queue):
+            verdict = peak_hours.evaluate_peak_admission()
+            if verdict.hold:
+                peak_hours.emit_peak_receipt(
+                    logger,
+                    verdict=verdict,
+                    gate="queue_b",
+                    job_id=getattr(job, "job_id", None),
+                    project_id=getattr(job, "project_id", None),
+                    level=logging.WARNING,
+                )
+                return True
         if queue is None or queue.queue_type != "background":
             return False
         verdict = self._background_admission_verdict_sync()
@@ -4289,6 +4305,7 @@ class JobQueueService:
         # needs to distinguish both gate lanes, not collapse them.
         unique_queue_ids = {job.queue_id for job in pending if job.queue_id}
         queue_type_map: dict[str, str] = {}  # queue_id -> queue_type string
+        peak_gated_ids: set[str] = set()  # queue_ids that are peak-gated
         for qid in unique_queue_ids:
             queue = await asyncio.to_thread(self._queue_repo.get, qid)
             # Default to "fifo" for missing/unknown queues so an
@@ -4299,6 +4316,8 @@ class JobQueueService:
             # therefore eligible). The string default preserves that
             # backward-compatible fallback.
             queue_type_map[qid] = queue.queue_type if queue else "fifo"
+            if queue is not None and peak_hours.is_peak_gated_queue(queue):
+                peak_gated_ids.add(qid)
 
         # Compute the two idle flags ONCE per call (gate A also runs
         # both checks in :meth:`JobProcessor._process_next_job`, so the
@@ -4493,6 +4512,18 @@ class JobQueueService:
             background_verdict = await self._background_admission_verdict()
             non_background_active = background_verdict.hold
 
+        # Peak-hours gate: evaluate ONCE per call, only when at least one
+        # pending candidate sits on a peak-gated queue. peak_hours is sync;
+        # move it off the loop.
+        peak_verdict = None
+        has_peak_gated_candidate = any(
+            job.queue_id in peak_gated_ids for job in pending
+        )
+        if has_peak_gated_candidate:
+            peak_verdict = await asyncio.to_thread(
+                peak_hours.evaluate_peak_admission
+            )
+
         # Iterate through pending jobs and select first eligible.
         # Three-way admission decision:
         #   * FIFO / PARALLEL (and any unknown queue_type — see the
@@ -4512,6 +4543,7 @@ class JobQueueService:
         # ONE receipt per selection (F-HYG-6) — the flag is set by the
         # background branch below.
         background_receipt_emitted = False
+        peak_receipt_emitted = False
 
         for job in pending:
             queue_type = queue_type_map.get(job.queue_id, "fifo")
@@ -4590,6 +4622,34 @@ class JobQueueService:
                     )
                 if non_background_active:
                     # Skip this background job and continue checking
+                    continue
+                return job
+            if job.queue_id in peak_gated_ids:
+                # Peak-hours gate (peak-gates-ab). Keys on the reserved
+                # queue NAME, never on queue_type. ONE receipt per call.
+                if not peak_receipt_emitted:
+                    peak_receipt_emitted = True
+                    _pv = peak_verdict
+                    _hold = bool(_pv is not None and _pv.hold)
+                    _overridden = bool(
+                        _pv is not None
+                        and getattr(_pv, "reason", None)
+                        == "peak_hold_overridden"
+                    )
+                    if _pv is not None:
+                        peak_hours.emit_peak_receipt(
+                            logger,
+                            verdict=_pv,
+                            gate="queue_b",
+                            job_id=getattr(job, "job_id", None),
+                            project_id=getattr(job, "project_id", None),
+                            level=(
+                                logging.WARNING
+                                if (_hold or _overridden)
+                                else logging.INFO
+                            ),
+                        )
+                if peak_verdict is not None and peak_verdict.hold:
                     continue
                 return job
             # FIFO / PARALLEL / unknown: always safe to return
