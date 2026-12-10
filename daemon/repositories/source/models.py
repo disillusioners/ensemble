@@ -70,6 +70,27 @@ class ExecutionStatus(str, enum.Enum):
     # exercise it; a future suppression path ratifies the member first.
     SUPPRESSED = "suppressed"                # operator intent won (mirrors re-arm skipped_operator)
 
+    # ── SCHEDULE METRIC CONDITIONS (commission schedule-metric-conditions,
+    # module sched-metric-gate) — PURE PYTHON over the existing TEXT column
+    # (same precedent as ``deferred`` and the Addendum-A members: NO
+    # migration).  BOTH are CONDITION outcomes, NEVER fire outcomes.
+    #
+    # THE FIRE OUTCOME DELIBERATELY MINTS NO NEW STATUS: a fire that passed
+    # the gate runs today's status vocabulary unchanged (``triggered`` →
+    # ``dispatched`` / ``executed`` / …) and its condition detail rides the
+    # row's ``error_message`` (written at start by
+    # ``record_execution_start(detail=...)``, preserved through completion).
+    # Minting a ``fired``/other start status would BLIND the fire-path
+    # supervision, which keys on ``triggered`` — verified call sites:
+    # ``get_running_executions`` selects ``status == TRIGGERED``
+    # (repository.py:1728); ``_RECEIPT_OPEN_STATES`` carries TRIGGERED as
+    # the entry state every dispatched/executed advance starts from
+    # (repository.py:1743); the supervisor's stale-selection
+    # ``stale_dispatched`` includes TRIGGERED (repository.py:2053) and
+    # ``_REDRIVABLE_RECEIPT_STATES`` (:1766) re-drives it.
+    SKIPPED_BY_CONDITION = "skipped_by_condition"  # gate said skip — no instance row, no turn
+    CONDITION_ERROR = "condition_error"            # malformed config / evaluation failed — no instance row, no turn
+
     @classmethod
     def is_valid(cls, status: str) -> bool:
         return status in cls._value2member_map_

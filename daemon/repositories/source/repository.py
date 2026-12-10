@@ -1628,6 +1628,8 @@ class SQLModelSourceRepository:
         schedule_id: str,
         instance_id: str | None = None,
         execution_id: str | None = None,
+        *,
+        detail: str | None = None,
     ) -> ScheduleExecution:
         """Record a new execution with status 'triggered'.
         
@@ -1635,12 +1637,19 @@ class SQLModelSourceRepository:
             schedule_id: The schedule that triggered this execution
             instance_id: Optional instance ID associated with the execution
             execution_id: Optional execution ID (generated if not provided)
+            detail: Optional SCHEDULE METRIC CONDITION detail (the
+                ``{"condition": …}`` payload the metric-condition gate
+                recorded on a fire that PASSED the gate) stored on the
+                row's ``error_message`` at INSERT. Keyword-only;
+                ``None`` (the default) is byte-for-byte today's
+                behaviour — every pre-existing caller passes nothing.
         """
         with Session(self.engine) as session:
             execution = ScheduleExecution(
                 schedule_id=schedule_id,
                 instance_id=instance_id,
                 status=ExecutionStatus.TRIGGERED.value,
+                error_message=detail,
             )
             
             # Use provided execution_id if available
@@ -1681,7 +1690,22 @@ class SQLModelSourceRepository:
                 return execution
 
             execution.status = status
-            execution.error_message = error_message
+            # SCHEDULE METRIC CONDITIONS: the fire's condition detail rides
+            # ``error_message`` (written at INSERT by
+            # ``record_execution_start(detail=...)``). When the completion
+            # carries NO message and the row STORES the condition sentinel
+            # (``{"condition": …}``), KEEP the stored value instead of
+            # wiping it — "why did this fire?" survives the row's
+            # completion. Bounded to that sentinel ONLY: every other row
+            # keeps today's overwrite semantics exactly (a completion that
+            # DOES carry a message still overwrites, and a row without the
+            # sentinel still clears to NULL).
+            if not (
+                error_message is None
+                and execution.error_message
+                and execution.error_message.startswith('{"condition":')
+            ):
+                execution.error_message = error_message
             execution.completed_at = datetime.now(timezone.utc).isoformat()
             
             session.commit()
@@ -1809,7 +1833,20 @@ class SQLModelSourceRepository:
                 execution.task_id = task_id
                 execution.job_item_id = job_item_id
                 execution.completed_at = None
-                execution.error_message = None
+                # SCHEDULE METRIC CONDITIONS: the fire's condition detail
+                # (the ``{"condition": …}`` sentinel on ``error_message``)
+                # SURVIVES the dispatched advance — without this the
+                # manager-ful fire path (``_route_via_job_queue`` →
+                # ``_write_receipt_dispatched``) would wipe it at the FIRST
+                # step after start and the completion-time preservation in
+                # :meth:`record_execution_complete` would have nothing left
+                # to preserve. Bounded to that sentinel only: every other
+                # row keeps today's clear-exactly semantics.
+                if not (
+                    execution.error_message
+                    and execution.error_message.startswith('{"condition":')
+                ):
+                    execution.error_message = None
             session.commit()
             session.refresh(execution)
             return execution
@@ -1847,6 +1884,81 @@ class SQLModelSourceRepository:
                 # Preserve or receive; never invent, never erase (§2.2.3).
                 execution.instance_id = instance_id or execution.instance_id
                 execution.error_message = reason
+                execution.completed_at = datetime.now(timezone.utc).isoformat()
+            session.commit()
+            session.refresh(execution)
+            return execution
+
+    # ── SCHEDULE METRIC CONDITIONS (commission schedule-metric-conditions,
+    # module sched-metric-gate) ── the gate's OWN ledger rows: a condition
+    # outcome (skip / error) is a TERMINAL, side-effect-free receipt — the
+    # fire produced NO instance row, NO message_queue row, NO Task row, NO
+    # turn; this row is the ONLY durable trace of the tick.
+
+    #: The ONLY statuses :meth:`record_condition_outcome` may mint. A FIRE
+    #: outcome must never pass through here — the fire runs today's status
+    #: vocabulary (``triggered`` → ``dispatched`` / ``executed`` / …) with
+    #: its condition detail on ``error_message`` (see the ExecutionStatus
+    #: comment block in models.py for the ``triggered``-keying proof).
+    _CONDITION_OUTCOME_STATUSES = (
+        ExecutionStatus.SKIPPED_BY_CONDITION.value,
+        ExecutionStatus.CONDITION_ERROR.value,
+    )
+
+    def record_condition_outcome(
+        self,
+        *,
+        schedule_id: str,
+        execution_id: str,
+        status: str,
+        detail: str | None = None,
+    ) -> ScheduleExecution | None:
+        """Record ONE terminal condition-outcome row (skip / error).
+
+        Modeled on :meth:`record_execution_never_started`: insert-if-absent,
+        then set status / ``error_message=detail`` / ``completed_at=now``.
+        ``instance_id`` stays NULL by contract — a condition outcome began
+        NO turn and touched NO instance (the only permitted NULL-instance
+        states besides never-started / failed-to-dispatch).
+
+        Args:
+            schedule_id: The schedule whose tick was gated.
+            execution_id: The fire's OWN minted execution id (the gate runs
+                on the id minted at the top of ``_emit_scheduled_message``,
+                so the outcome row and a fire of the SAME tick can never be
+                confused).
+            status: Exactly one of ``skipped_by_condition`` /
+                ``condition_error`` — anything else is REFUSED (this
+                method must never mint a fire status).
+            detail: The ``{"condition": …}`` payload (≤900 chars) carrying
+                metric / op / threshold / observed / decision — the
+                operator's "why did this tick not fire?".
+
+        Raises:
+            ValueError: for any status outside the two condition statuses.
+        """
+        if status not in self._CONDITION_OUTCOME_STATUSES:
+            raise ValueError(
+                f"record_condition_outcome refuses non-condition status "
+                f"{status!r} (allowed: {self._CONDITION_OUTCOME_STATUSES}) — "
+                f"a fire outcome must never be minted here"
+            )
+        with Session(self.engine) as session:
+            execution = session.get(ScheduleExecution, execution_id)
+            if execution is None:
+                execution = ScheduleExecution(
+                    execution_id=execution_id,
+                    schedule_id=schedule_id,
+                )
+                session.add(execution)
+            if execution.status in self._RECEIPT_OPEN_STATES or execution.status in (
+                self._CONDITION_OUTCOME_STATUSES
+            ):
+                execution.status = status
+                # instance_id stays NULL by contract (the condition outcome
+                # began no turn) — never inherited, never invented.
+                execution.instance_id = None
+                execution.error_message = detail
                 execution.completed_at = datetime.now(timezone.utc).isoformat()
             session.commit()
             session.refresh(execution)
