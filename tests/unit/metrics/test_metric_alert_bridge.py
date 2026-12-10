@@ -130,6 +130,13 @@ class _LoopThread:
     def __enter__(self) -> asyncio.AbstractEventLoop:
         self.thread.start()
         assert self.ready.wait(timeout=5)
+        # The loop must be RUNNING before the test submits (the bridge
+        # drops a bound-but-not-running loop): poke the loop and wait
+        # for the poke — call_soon_threadsafe callbacks execute only
+        # once run_forever() is live.
+        started = threading.Event()
+        self.loop.call_soon_threadsafe(started.set)
+        assert started.wait(timeout=5)
         return self.loop
 
     def __exit__(self, *exc) -> None:
@@ -196,6 +203,39 @@ class TestLoopGoneLogsOnce:
             r for r in caplog.records if "bind_loop" in r.getMessage()
         ]
         assert len(warnings) == 1
+
+
+class TestShutdownWindowDrop:
+    def test_a_bound_but_not_running_loop_is_dropped(self, caplog) -> None:
+        """The shutdown-window pin: a loop that is BOUND but NOT
+        RUNNING is gone for handoff purposes — the queued coroutine
+        would otherwise sit un-awaited until loop close (RuntimeWarning).
+        submit returns False, nothing is queued, the drop is logged
+        ONCE through the existing log-once path, and NO RuntimeWarning
+        is raised."""
+        import warnings
+
+        bridge = AlertEmissionBridge()
+        loop = asyncio.new_event_loop()  # created, never started
+        try:
+            bridge.bind_loop(loop)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                with caplog.at_level(
+                    logging.WARNING,
+                    logger="daemon.services.metrics_query.alerting.bridge",
+                ):
+                    assert bridge.submit(_transition()) is False
+            assert bridge.queued_count() == 0
+            assert not any(
+                issubclass(w.category, RuntimeWarning) for w in caught
+            ), [str(w.message) for w in caught]
+            drop_warnings = [
+                r for r in caplog.records if "bind_loop" in r.getMessage()
+            ]
+            assert len(drop_warnings) == 1
+        finally:
+            loop.close()
 
 
 class TestRealHandoff:
