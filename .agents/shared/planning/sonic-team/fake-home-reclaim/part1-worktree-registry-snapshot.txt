@@ -1,0 +1,503 @@
+### REPO /home/nea/Code/Vikey/.git
+worktree /home/nea/Code/Vikey
+HEAD 5307dc8e33082f43ac1e9f0342ac0690b94e4364
+branch refs/heads/main
+
+### REPO /home/nea/Code/constella/.git
+worktree /home/nea/Code/constella
+HEAD 40244de10fe0b1d977bf5bad8f5c0074e3038180
+branch refs/heads/main
+
+### REPO /home/nea/Code/data-center-scripts/.git
+worktree /home/nea/Code/data-center-scripts
+HEAD 94d2e8cd8fd48beef456600526df0e841d306489
+branch refs/heads/latest
+
+worktree /home/nea/Code/data-center-scripts-wt-psql18-sts-memory-floor
+HEAD b47959d4f6ab04d2770c1306368d3f469c25b9d3
+branch refs/heads/guard/psql18-sts-memory-floor
+
+### REPO /home/nea/Code/empyrea/.git
+worktree /home/nea/Code/empyrea
+HEAD 00ed85441c6ae142d9ef865e4541829786565b8d
+branch refs/heads/main
+
+### REPO /home/nea/Code/mcps_client/.git
+worktree /home/nea/Code/mcps_client
+HEAD 4fbc58502684ddaa92643fb67144530aea1887ac
+branch refs/heads/main
+
+### REPO /home/nea/Code/opensource-projects/Hy-Memory/.git
+worktree /home/nea/Code/opensource-projects/Hy-Memory
+HEAD 2f9e028c504847a8fb888232b5c4dc3a4ca7aeb7
+branch refs/heads/main
+
+### REPO /home/nea/Code/opensource-projects/LightRAG/.git
+worktree /home/nea/Code/opensource-projects/LightRAG
+HEAD aaebfe1bb8d55deb6a4304d357a3bf4c92fcd40a
+branch refs/heads/main
+
+### REPO /home/nea/Code/opensource-projects/MemoryScope/.git
+worktree /home/nea/Code/opensource-projects/MemoryScope
+HEAD c6049c3fc18da6c8f52e28ebd7211002b81d8044
+branch refs/heads/main
+
+### REPO /home/nea/Code/opensource-projects/ReMe/.git
+worktree /home/nea/Code/opensource-projects/ReMe
+HEAD c6049c3fc18da6c8f52e28ebd7211002b81d8044
+branch refs/heads/main
+
+### REPO /home/nea/Code/opensource-projects/TokenEconomizer/.git
+worktree /home/nea/Code/opensource-projects/TokenEconomizer
+HEAD f1b91a40e9537c3e5fce146385366cbb009f5ecc
+branch refs/heads/main
+
+### REPO /home/nea/Code/opensource-projects/llm-supervisor-proxy/.git
+worktree /home/nea/Code/opensource-projects/llm-supervisor-proxy
+HEAD 5ce0ead14f6c076dfd97b0a5b0152d2689824675
+branch refs/heads/master
+
+worktree /home/nea/Code/opensource-projects/llm-supervisor-proxy-wt-fe-model-form-provider-imggen-9router
+HEAD a2952a9104ed527b5a196c610b4eb38dce064bd0
+branch refs/heads/feature/fe-model-form-provider-imggen-9router
+
+worktree /home/nea/Code/opensource-projects/llm-supervisor-proxy-wt-responses-api-adapter
+HEAD 17782c25ef572e5cba03a9d3e378f02b2832dd10
+branch refs/heads/feature/responses-api-adapter
+
+### REPO /home/nea/Code/opensource-projects/tencentdb-agent-memory/.git
+worktree /home/nea/Code/opensource-projects/tencentdb-agent-memory
+HEAD 2002196f2d7c22ea267cfcaf67c5a6fa861df681
+branch refs/heads/feat/server_team
+
+### REPO /home/nea/Code/street-food-map/.git
+worktree /home/nea/Code/street-food-map
+HEAD 2c643a81820027e214e9ad61fd614366930ff815
+branch refs/heads/latest
+
+### REPO /home/nea/Code/vkey/.git
+worktree /home/nea/Code/vkey
+HEAD 096c841836231f3ea1e2cd26f9e960f800fec587
+branch refs/heads/main
+
+### REPO /home/nea/ensemble-src/.git
+worktree /home/nea/ensemble-src
+HEAD bf4bfde6e720d889bb5dc00dfe9490ceb5dbafc1
+detached
+
+worktree /home/nea/.ens-scratch/ramguard-final/final
+HEAD ff9c9d6309433106fcec15aee8ac9884383c1a90
+detached
+
+worktree /home/nea/ensemble-src-wt-ari-managing-empyrea
+HEAD 306cd48c50dc5437e4f09e28211bd615bc5e45f3
+branch refs/heads/feature/ari-managing-empyrea
+
+worktree /home/nea/ensemble-src-wt-ari-room-working-tags
+HEAD 0f63e145d8d363754cc1e78285a0839917130a23
+detached
+
+worktree /home/nea/ensemble-src-wt-base-a3c10b9
+HEAD a3c10b9ce50d90539dea7164892cefa4c6a78fe9
+detached
+
+worktree /home/nea/ensemble-src-wt-boot-recovery-stranded-lanes
+HEAD b36e16f43dd366e44675c3d7dc6f29ee5e9f4b3d
+branch refs/heads/fix/boot-recovery-stranded-lanes
+
+worktree /home/nea/ensemble-src-wt-corrective-gen-max-plus-one
+HEAD bb634ec92ae9f55eaeae173356a75e0102d54529
+branch refs/heads/fix/corrective-gen-max-plus-one
+
+worktree /home/nea/ensemble-src-wt-credguard
+HEAD 10e6c2f9b315624b83ec42897a60adef9c552e34
+branch refs/heads/feature/credential-guard
+
+worktree /home/nea/ensemble-src-wt-credguard-curated
+HEAD 7ec2c31e8cd7513694bcffae7211c20462231963
+branch refs/heads/feature/credential-guard-curated
+
+worktree /home/nea/ensemble-src-wt-credguard-raw
+HEAD 9e3a4de07537fa6e6bf2bf66d4a9572b14574397
+branch refs/heads/feature/credential-guard-raw
+
+worktree /home/nea/ensemble-src-wt-dfg-detector
+HEAD a435b1a2b4940dc94dc9099f28f3627eb0d9ea73
+branch refs/heads/sonic/dfg-detector
+
+worktree /home/nea/ensemble-src-wt-dfg-docs
+HEAD 5098ccfa6c7d6a0c02d91aa2ef8148de50829dd6
+branch refs/heads/sonic/dfg-docs
+
+worktree /home/nea/ensemble-src-wt-dfg-docs-r2
+HEAD 36bcff3ebfbe0ec2d54a4e45467b4296c525652c
+branch refs/heads/sonic/dfg-docs-r2
+
+worktree /home/nea/ensemble-src-wt-dfg-docs-r3
+HEAD fff13074ec6a6158a4f69c306ecc834cc931644a
+branch refs/heads/sonic/dfg-docs-r3
+
+worktree /home/nea/ensemble-src-wt-dfg-gate
+HEAD 95d46a299c3a7c9dbadfb5a561d4e59c3ca13e8f
+branch refs/heads/sonic/dfg-gate
+
+worktree /home/nea/ensemble-src-wt-dfg-gate-r2
+HEAD 51b9db1ccc780329f5e36dee974a6b26c450f3ba
+branch refs/heads/sonic/dfg-gate-r2
+
+worktree /home/nea/ensemble-src-wt-dfg-packs
+HEAD fe96519455eb9304d77dbb1face040e75addc2c8
+branch refs/heads/sonic/dfg-packs
+
+worktree /home/nea/ensemble-src-wt-diag-corrective
+HEAD 8cae66dd74e2323a049a1bd77411145d41fb222f
+detached
+
+worktree /home/nea/ensemble-src-wt-disk-floor-gate
+HEAD 264d9002253da95242cc493610861c5713fbf02b
+branch refs/heads/feature/disk-floor-gate
+
+worktree /home/nea/ensemble-src-wt-disk-levers-stage
+HEAD d5bd2caaaff4967b1ce94ce1e20b28bc4d29a742
+branch refs/heads/sonic/disk-levers-stage
+
+worktree /home/nea/ensemble-src-wt-fake-home-reclaim
+HEAD 674c0bdd66851590d098c88d8e7d1f36b287ac3b
+branch refs/heads/sonic/fake-home-reclaim
+
+worktree /home/nea/ensemble-src-wt-fix1-ens-db
+HEAD 58503c077eb16a31ca015dbda0b4f94acebd5451
+branch refs/heads/sonic/fix1-ens-db-returning
+
+worktree /home/nea/ensemble-src-wt-fix2-disk-docs
+HEAD 189c7ef1076fe2fc2b788e601845b5dd7bf47d39
+branch refs/heads/sonic/fix2-disk-cleanup-docs
+
+worktree /home/nea/ensemble-src-wt-ifg-guard
+HEAD b06937229a13db4ceb294155750a3e8cd2440f27
+branch refs/heads/feature/invoke-frame-guard-ifg-guard
+
+worktree /home/nea/ensemble-src-wt-ifg-guard-r2
+HEAD dce36cdbee33ca1ac2b1c4058932424f59630dfa
+branch refs/heads/feature/invoke-frame-guard-ifg-guard-r2
+
+worktree /home/nea/ensemble-src-wt-integrate-v0336
+HEAD 98f9343ab24e99e27aead479bd0e58c91538b834
+branch refs/heads/latest
+
+worktree /home/nea/ensemble-src-wt-invoke-frame-guard
+HEAD be0df4f366f24ee415ce3c9b11daa916f2775fab
+branch refs/heads/feature/invoke-frame-guard
+
+worktree /home/nea/ensemble-src-wt-lane-cleanup
+HEAD 7a42a163dc03e637942e4269372f7fdcf14b022c
+branch refs/heads/feature/lane-completion-cleanup
+
+worktree /home/nea/ensemble-src-wt-lcr-core
+HEAD 6b01bac644e2bf4ea19fa06bf5fd7e9190d8b3d4
+branch refs/heads/sonic/lcr-core
+
+worktree /home/nea/ensemble-src-wt-lcr-dryrun
+HEAD d8ba3127b45217ef8b7d410bc308808af9500304
+branch refs/heads/sonic/lcr-dryrun
+
+worktree /home/nea/ensemble-src-wt-lcr-hook
+HEAD 49233ad1f5b3a3b64ff2c86671f542c16409873c
+branch refs/heads/sonic/lcr-hook
+
+worktree /home/nea/ensemble-src-wt-learning-engine
+HEAD 921dad1533fc9a270eb34a333c6d8a2529be9776
+branch refs/heads/feature/learning-engine
+
+worktree /home/nea/ensemble-src-wt-maintainer-disk-skill
+HEAD cd98671729257aa7d2c55104cef0940f3bf8ad71
+branch refs/heads/mod/disk-levers-maintainer-disk-skill
+
+worktree /home/nea/ensemble-src-wt-never-claimed-detector
+HEAD 59b1ef4d5faea9b11d2288b765a7d2ef5dbec012
+branch refs/heads/fix/nc-detector-window
+
+worktree /home/nea/ensemble-src-wt-never-claimed-diagnostic
+HEAD 7b05b0642ac088874c5a572dead56477c2164a40
+branch refs/heads/fix/nc-packs-disclosure
+
+worktree /home/nea/ensemble-src-wt-never-claimed-frozen-detector
+HEAD f4c01b23be13efe0a380f737c9b93a9b3bfe604b
+branch refs/heads/feature/never-claimed-frozen-detector
+
+worktree /home/nea/ensemble-src-wt-never-claimed-sweep
+HEAD 2f1fed45f3318d092d1082ab7c71dd84869406f0
+branch refs/heads/fix/nc-sweep-announce
+
+worktree /home/nea/ensemble-src-wt-pa-remedy
+HEAD cab2b8d125ada33386cb28f5450a2894aeb86890
+branch refs/heads/feature/pointer-alias-remedy-path
+
+worktree /home/nea/ensemble-src-wt-pbt-relbump
+HEAD 3a6b2339c53b2ea1a8a50b2d410f4d87c792e322
+branch refs/heads/sonic/pbt-relbump
+
+worktree /home/nea/ensemble-src-wt-pok-gate-base
+HEAD 01d271f818514aa768013a8b38d3802780418b50
+detached
+
+worktree /home/nea/ensemble-src-wt-pok-gate-cap-mut
+HEAD fe0221f937640b9427fff3e9fdbccf57283411b4
+branch refs/heads/sonic/pok-gate-judge-cap-m2
+
+worktree /home/nea/ensemble-src-wt-pok-gate-cap-src
+HEAD 1458cc3a225b2fedf930a5168d2c4ffc618e2e6f
+branch refs/heads/sonic/pok-gate-judge-cap-m1
+
+worktree /home/nea/ensemble-src-wt-pok-gate-escape-budget
+HEAD a3c10b9ce50d90539dea7164892cefa4c6a78fe9
+branch refs/heads/fix/pok-gate-escape-budget
+
+worktree /home/nea/ensemble-src-wt-pok-gate-fallback
+HEAD 06b02442408aa3b8a910e583e2bd78667ccb4106
+branch refs/heads/sonic/pok-gate-heuristic-fallback
+
+worktree /home/nea/ensemble-src-wt-pok-gate-judge-cap
+HEAD 4253253e86c7a8d9595405cc9bbe146deff5a7bc
+branch refs/heads/sonic/pok-gate-judge-cap
+
+worktree /home/nea/ensemble-src-wt-pok-m1-gate
+HEAD dad553acc5c04e537106c951b19fba7cc19ad2e3
+branch refs/heads/sonic/pok-gate-fallback-m1
+
+worktree /home/nea/ensemble-src-wt-pok-m2-fallback
+HEAD 10005ad960b10765f9d7469ac98e69f7353f9817
+branch refs/heads/sonic/pok-gate-fallback-m2
+
+worktree /home/nea/ensemble-src-wt-pool-probe
+HEAD 95b9cc66d8dcbb658ea26e428db9b9c68b2a3575
+branch refs/heads/fix/pool-probe-alive-count
+
+worktree /home/nea/ensemble-src-wt-promptver-teardown-fix
+HEAD ae6476c60eb95c45a57d5701f54ef480f569ab95
+branch refs/heads/sonic/promptver-teardown-fix
+
+worktree /home/nea/ensemble-src-wt-pytest-stale-lock
+HEAD d246226a6076093ea9447eded363549d1ce2bf5f
+branch refs/heads/mod/disk-levers-pytest-stale-lock
+
+worktree /home/nea/ensemble-src-wt-rag-merge-cert
+HEAD 6bfeab95bece3e62b64a0d75873c979d0d30b7fb
+detached
+
+worktree /home/nea/ensemble-src-wt-rc-tg
+HEAD 792413ddc219af81e3a60746fa1532c05e0d967d
+detached
+
+worktree /home/nea/ensemble-src-wt-release-v0.32.11
+HEAD 1f8c350e59326c1bdf751888b7892d1f5c452f5c
+branch refs/heads/release/v0.32.11
+
+worktree /home/nea/ensemble-src-wt-retention-base
+HEAD db0c61521dd5e889d5449f7710cd5fb3ff1adc0a
+detached
+
+worktree /home/nea/ensemble-src-wt-retention-core
+HEAD a29587e35ac9999a7378b8559defdb4fb45fe50f
+branch refs/heads/sonic/retention-core
+
+worktree /home/nea/ensemble-src-wt-retention-grammar
+HEAD 8bd60490c3c929dbb2947d5124a111c18e73fc41
+branch refs/heads/sonic/retention-grammar
+
+worktree /home/nea/ensemble-src-wt-retention-pack
+HEAD 6bba9145fd5ececc91a44b7b03de2a30f3e441ca
+branch refs/heads/sonic/retention-pack
+
+worktree /home/nea/ensemble-src-wt-retention-supersession
+HEAD 9893511a9c48efe1c44eff385bef32c143ac568a
+branch refs/heads/sonic/retention-supersession-proof
+
+worktree /home/nea/ensemble-src-wt-scripts-pin
+HEAD 92da6b2cca3a86841114c3ed130ffe499cc428e4
+detached
+
+worktree /home/nea/ensemble-src-wt-sfw-rail
+HEAD 481c111bec477a57b05708bfe5982d50fec0f468
+branch refs/heads/feature/sfw-pp1-rail-fix
+
+worktree /home/nea/ensemble-src-wt-skill-delivery-truth
+HEAD 07a3c17113ea69c25084e658da73c34676f2ef3c
+branch refs/heads/feature/skill-delivery-truth
+
+worktree /home/nea/ensemble-src-wt-skill-servable
+HEAD 5e4ef58de6069003d80ccc366112a11144f7a8d3
+branch refs/heads/feature/skill-injection-servable-diagnosis
+
+worktree /home/nea/ensemble-src-wt-snapshot-repair
+HEAD c4e5a805fd0f8ae41abc5e1a8be031b3d682e945
+branch refs/heads/feature/snapshot-repair-lane
+
+worktree /home/nea/ensemble-src-wt-sonic-preflight-base
+HEAD a3c10b9ce50d90539dea7164892cefa4c6a78fe9
+detached
+
+worktree /home/nea/ensemble-src-wt-sonic-preflight-verify
+HEAD c8a40b093153e5cb98f545a349b216c858f82661
+branch refs/heads/sonic/preflight-hook-instrument
+
+worktree /home/nea/ensemble-src-wt-sonic-stage-gate
+HEAD cf46a77358508824ea8c05db46378a400a449763
+branch refs/heads/feature/stage-gate-instruments
+
+worktree /home/nea/ensemble-src-wt-sonic-tester-disk
+HEAD 772d1e8cb6d1cca401140baebcc7621cd15347b5
+detached
+
+worktree /home/nea/ensemble-src-wt-sonic-tester-preflight
+HEAD 91f99cdbd9347d8039cb414901ff58395945d47d
+detached
+
+worktree /home/nea/ensemble-src-wt-sonic-tester-preflight-base
+HEAD a3c10b9ce50d90539dea7164892cefa4c6a78fe9
+detached
+
+worktree /home/nea/ensemble-src-wt-sonic-v1record
+HEAD 55ebeacea8069a5cc31a947c27e8b6572b061d21
+branch refs/heads/sonic/v1record-remediation
+
+worktree /home/nea/ensemble-src-wt-sonic-v1record-artifacts
+HEAD e2eeffd8a4f799daa90beb566c823a2053b84c51
+branch refs/heads/sonic/v1record-artifacts
+
+worktree /home/nea/ensemble-src-wt-sonic-v1record-leader
+HEAD 89523c38837fb910887d8bef018663cd4296337d
+branch refs/heads/sonic/v1record-leader
+
+worktree /home/nea/ensemble-src-wt-sonic-v1record-pack
+HEAD 1169f67e1167b1507a43ea4ee52bc87a9a2b256c
+branch refs/heads/sonic/v1record-pack
+
+worktree /home/nea/ensemble-src-wt-sonic-v1record-records
+HEAD ae0ff7d6c899324b8d222d44a55cc81f1fb69ca4
+branch refs/heads/sonic/v1record-records
+
+worktree /home/nea/ensemble-src-wt-sonic-v1record-spec
+HEAD 5155f6729a0b11c1675d307ef0a240a92b6f18fd
+branch refs/heads/sonic/v1record-spec
+
+worktree /home/nea/ensemble-src-wt-sonic-v1record-spec11
+HEAD 69b907cbde5aed9b4bbed37ca5357e8cc433894f
+branch refs/heads/sonic/v1record-spec11
+
+worktree /home/nea/ensemble-src-wt-sonic-wavec-base-7f2aaf96
+HEAD 7f2aaf960c41d6cd0fc3c9a05d8340c78f29c759
+detached
+
+worktree /home/nea/ensemble-src-wt-sr-item6b
+HEAD c56f71d481227460b78b4e0be6b59b6bd4f54052
+detached
+
+worktree /home/nea/ensemble-src-wt-sr-item6c
+HEAD c56f71d481227460b78b4e0be6b59b6bd4f54052
+detached
+
+worktree /home/nea/ensemble-src-wt-stage-v0.32.16
+HEAD b5aee07e1973ef02befa4c0c788bfa2bcfe8ee7c
+branch refs/heads/release/v0.32.16
+
+worktree /home/nea/ensemble-src-wt-stage-v0.32.39
+HEAD db0c61521dd5e889d5449f7710cd5fb3ff1adc0a
+detached
+
+worktree /home/nea/ensemble-src-wt-stage-v0.32.40
+HEAD 310ec5ec6b01eeb64bf776dc4ccc4cd53ad93d6d
+detached
+
+worktree /home/nea/ensemble-src-wt-stage-v0.32.41
+HEAD c90c93ab606c6abf72cfe16d7e1dce723602eeb5
+detached
+
+worktree /home/nea/ensemble-src-wt-stage-v0.32.42
+HEAD 92da6b2cca3a86841114c3ed130ffe499cc428e4
+detached
+
+worktree /home/nea/ensemble-src-wt-stage-v0.32.43
+HEAD d064479f483105de96a352926a40e956eb6f248b
+detached
+
+worktree /home/nea/ensemble-src-wt-stage-v0.32.44
+HEAD 674c0bdd66851590d098c88d8e7d1f36b287ac3b
+detached
+
+worktree /home/nea/ensemble-src-wt-stage-v0332
+HEAD b13a2362f3e046fa98bfcc3813c599e5f937605f
+detached
+
+worktree /home/nea/ensemble-src-wt-stage-v0333
+HEAD 97b103270dcc9db14a80ee3878003042f797ff94
+detached
+
+worktree /home/nea/ensemble-src-wt-stage-v0335
+HEAD 69427d1eab9632e832b3bc32bbd0a093184c65bd
+detached
+
+worktree /home/nea/ensemble-src-wt-stall-fix
+HEAD 47f59f59e03f73107e390c5c70c2134e557125ef
+branch refs/heads/fix/stall-empty-assistant-content
+
+worktree /home/nea/ensemble-src-wt-v03236
+HEAD 0cdfa711dca21131d53530767105c96679cf52bd
+branch refs/heads/feature/v0.32.36-option-b
+
+worktree /home/nea/ensemble-src-wt-v3236-cut
+HEAD 4900163b018a67b5b9d864ef9595a874c3dc5263
+branch refs/heads/optb-compose
+
+worktree /home/nea/ensemble-src-wt-v3236-item2
+HEAD a30df7d43ad611d1f96ecdb463a4123fa71affeb
+branch refs/heads/feature/v3236-item2-pok-gate
+
+worktree /home/nea/ensemble-src-wt-v3236-item4
+HEAD fe0b0fc21ded4c3d4c7d9f1bc85b4558baff30e6
+branch refs/heads/feature/v3236-item4-preflight
+
+worktree /tmp/base-wt
+HEAD 5f5bbcd8989ba4041c37dd710889930e7011c9ab
+detached
+
+worktree /tmp/eph-p2base
+HEAD bb19aef7234572f0ad01898828b70e50fe688957
+detached
+
+worktree /tmp/wt-m6fc
+HEAD 6fcab8161c353609eb19d36cf69a297fff2627f1
+detached
+
+worktree /tmp/wt-review-preflight
+HEAD b47351d9f844d21b48eefe5bf0da1bbd89be16d3
+detached
+
+worktree /tmp/wt-sgt
+HEAD cf46a77358508824ea8c05db46378a400a449763
+detached
+
+worktree /tmp/wt-sgt-base
+HEAD 1308f8c5f715a18851e881cdd4173a8b07160287
+detached
+
+### REPO /home/nea/flutter/.git
+worktree /home/nea/flutter
+HEAD abaf9c523780a608bd46686fd5e53740a07077f8
+branch refs/heads/stable
+
+### REPO /home/nea/opt/open-design/.git
+worktree /home/nea/opt/open-design
+HEAD 53231d40b778d88eba23f35547bf99485d3ae9fc
+branch refs/heads/main
+
+### REPO /home/nea/rc-frozen-clone/.git
+worktree /home/nea/rc-frozen-clone
+HEAD f1a47d25019337d488eb147c08ce30dcf92111d9
+detached
+
+### REPO /home/nea/vkey-secverify-evidence-20261105/.git
+worktree /home/nea/vkey-secverify-evidence-20261105
+HEAD b627f7f206313249ea5876f71f4497ffe9f657b4
+branch refs/heads/master
+
