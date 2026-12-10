@@ -65,8 +65,8 @@ class JobQueueMgmtService:
         - system_parallel_queue: Parallel queue with concurrency_limit=5
         - system_kb_fifo_queue: FIFO queue for KB import jobs with concurrency_limit=1
         - system_defer_queue: Defer queue with concurrency_limit=1
-        - system_background_queue: Background queue with concurrency_limit=1
-          (only processes when ALL projects are idle)
+        - system_background_queue: FIFO queue with concurrency_limit=1
+          (does not pull during blueprint peak hours)
         
         Idempotent: skips creation if queue already exists.
         
@@ -151,8 +151,8 @@ class JobQueueMgmtService:
             background_queue = await asyncio.to_thread(
                 self._queue_repo.create,
                 project_id=project_id, queue_name="system_background_queue",
-                queue_type="background", concurrency_limit=1, is_system=True,
-                description="System background queue - only processes when ALL projects are idle",
+                queue_type="fifo", concurrency_limit=1, is_system=True,
+                description="System background queue - FIFO; does not pull during blueprint peak hours (Settings -> Blueprint peak hours)",
             )
         system_queues.append(background_queue)
         
@@ -302,6 +302,34 @@ class JobQueueMgmtService:
         else:
             queue_dict["bad_state_jobs"] = 0
 
+        # Peak-hours read surface (bg-queue-peak-gate, 2026-12-10).
+        pending_count = counts.get(AdmissionState.QUEUED.value, 0)
+        oldest_pending = await asyncio.to_thread(
+            self._queue_repo.oldest_pending_created_at, queue.queue_id
+        )
+        if oldest_pending is None or pending_count == 0:
+            queue_dict["oldest_pending_age_seconds"] = None
+        else:
+            from datetime import datetime, timezone
+
+            now = datetime.now(timezone.utc)
+            age = int((now - oldest_pending).total_seconds())
+            if age < 0:
+                age = 0
+            queue_dict["oldest_pending_age_seconds"] = age
+
+        from daemon.services import peak_hours
+
+        held = False
+        reason: str | None = None
+        if pending_count > 0 and peak_hours.is_peak_gated_queue(queue):
+            verdict = await asyncio.to_thread(peak_hours.evaluate_peak_admission)
+            if getattr(verdict, "hold", False):
+                held = True
+                reason = getattr(verdict, "reason", None)
+        queue_dict["held_for_peak_hours"] = held
+        queue_dict["peak_hold_reason"] = reason
+
         return queue_dict
     
     async def get_queue(
@@ -359,6 +387,35 @@ class JobQueueMgmtService:
                 )
             else:
                 queue_dict["bad_state_jobs"] = 0
+
+            # Peak-hours read surface (bg-queue-peak-gate, 2026-12-10).
+            pending_count = counts.get(AdmissionState.QUEUED.value, 0)
+            oldest_pending = await asyncio.to_thread(
+                self._queue_repo.oldest_pending_created_at, queue.queue_id
+            )
+            if oldest_pending is None or pending_count == 0:
+                queue_dict["oldest_pending_age_seconds"] = None
+            else:
+                from datetime import datetime, timezone
+
+                now = datetime.now(timezone.utc)
+                age = int((now - oldest_pending).total_seconds())
+                if age < 0:
+                    age = 0
+                queue_dict["oldest_pending_age_seconds"] = age
+
+            from daemon.services import peak_hours
+
+            held = False
+            reason: str | None = None
+            if pending_count > 0 and peak_hours.is_peak_gated_queue(queue):
+                verdict = await asyncio.to_thread(peak_hours.evaluate_peak_admission)
+                if getattr(verdict, "hold", False):
+                    held = True
+                    reason = getattr(verdict, "reason", None)
+            queue_dict["held_for_peak_hours"] = held
+            queue_dict["peak_hold_reason"] = reason
+
             result.append(queue_dict)
         
         return result

@@ -132,10 +132,10 @@ class TestAutoProvisionSystemQueues:
             call(
                 project_id="proj-1",
                 queue_name="system_background_queue",
-                queue_type="background",
+                queue_type="fifo",
                 concurrency_limit=1,
                 is_system=True,
-                description="System background queue - only processes when ALL projects are idle",
+                description="System background queue - FIFO; does not pull during blueprint peak hours (Settings -> Blueprint peak hours)",
             ),
         ])
 
@@ -169,7 +169,7 @@ class TestAutoProvisionSystemQueues:
             make_queue(queue_name="system_parallel_queue", queue_type="parallel", is_system=True),
             make_queue(queue_name="system_kb_fifo_queue", queue_type="fifo", is_system=True),
             make_queue(queue_name="system_defer_queue", queue_type="defer", is_system=True),
-            make_queue(queue_name="system_background_queue", queue_type="background", is_system=True),
+            make_queue(queue_name="system_background_queue", queue_type="fifo", is_system=True),
         ]
         mock_queue_repo.create.side_effect = created
 
@@ -179,7 +179,7 @@ class TestAutoProvisionSystemQueues:
         assert result[1].queue_type == "parallel"
         assert result[2].queue_type == "fifo"
         assert result[3].queue_type == "defer"
-        assert result[4].queue_type == "background"
+        assert result[4].queue_type == "fifo"
 
     @pytest.mark.asyncio
     async def test_auto_provision_sets_system_flag(self, service, mock_queue_repo):

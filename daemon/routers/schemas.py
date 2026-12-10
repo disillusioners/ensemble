@@ -623,6 +623,18 @@ class JobQueueResponse(BaseModel):
             "JobItem is terminal (done/dead)"
         ),
     )
+    oldest_pending_age_seconds: int | None = Field(
+        default=None,
+        description="Age in seconds of the oldest pending (queued) job, or None if none",
+    )
+    held_for_peak_hours: bool = Field(
+        default=False,
+        description="Whether the queue is currently held for peak hours",
+    )
+    peak_hold_reason: str | None = Field(
+        default=None,
+        description="Reason the queue is held for peak hours (if held)",
+    )
     
     model_config = {
         "json_schema_extra": {
@@ -639,7 +651,10 @@ class JobQueueResponse(BaseModel):
                 "updated_at": "2025-03-15T10:00:00",
                 "active_jobs": 0,
                 "pending_jobs": 5,
-                "bad_state_jobs": 0
+                "bad_state_jobs": 0,
+                "oldest_pending_age_seconds": None,
+                "held_for_peak_hours": False,
+                "peak_hold_reason": None
             }
         }
     }
