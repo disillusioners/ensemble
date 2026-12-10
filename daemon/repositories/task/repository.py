@@ -514,6 +514,7 @@ class TaskRepository:
         engine: Engine,
         on_pending_task: Callable[[], None] | None = None,
         background_bound_provider: Callable[[], Any] | None = None,
+        peak_verdict_provider: Callable[[], Any] | None = None,
     ):
         """Initialize repository with a database engine.
 
@@ -539,6 +540,15 @@ class TaskRepository:
         # it must never share the claim's transaction).
         self._background_bound_provider = (
             background_bound_provider or self._default_background_bound_provider
+        )
+        # The PEAK admission verdict provider (system_background_queue
+        # lane, peak-claim-gate). ``None`` ⇒ the default provider (the
+        # peak_hours module's ``evaluate_peak_admission``). The provider
+        # is consulted ONCE per claim call, OUTSIDE the claim transaction
+        # (a resolution may read the DB / metadata — it must never share
+        # the claim's transaction).
+        self._peak_verdict_provider = (
+            peak_verdict_provider or self._default_peak_verdict_provider
         )
         # liveness-instrument-truth lane — P1-7: cumulative drift volume
         # counter; surfaced per call as ``turn_mirror_drift_count``.
@@ -611,6 +621,58 @@ class TaskRepository:
             "fallback=default",
         )
         return TaskRepository._default_background_bound()
+
+    @staticmethod
+    def _default_peak_verdict_provider() -> Any:
+        """The DEFAULT peak-verdict provider (peak_hours module).
+
+        The import is deferred (call time, not import time) so the
+        repository keeps no import-time coupling to the peak_hours
+        service.
+        """
+        from daemon.services.peak_hours import evaluate_peak_admission
+
+        return evaluate_peak_admission()
+
+    def _resolve_peak_verdict(self) -> Any:
+        """Resolve the PEAK admission verdict in force (defensive).
+
+        NEVER raises: a provider that raises, or that returns a shape
+        this repository cannot read, degrades to an ADMIT-shaped
+        fallback (fail-OPEN — a broken peak surface must never starve
+        the queue).
+        """
+        provider = self._peak_verdict_provider
+        try:
+            verdict = provider()
+        except Exception as exc:  # noqa: BLE001 — fail-OPEN
+            logger.warning(
+                "event=peak_admission_verdict_unavailable "
+                "error=%s fallback=admit",
+                type(exc).__name__,
+            )
+            return self._default_peak_verdict()
+        if not hasattr(verdict, "hold"):
+            logger.warning(
+                "event=peak_admission_verdict_unreadable "
+                "fallback=admit",
+            )
+            return self._default_peak_verdict()
+        return verdict
+
+    @staticmethod
+    def _default_peak_verdict() -> Any:
+        """The ADMIT-shaped fallback verdict (fail-OPEN posture)."""
+        from daemon.services.peak_hours import PeakVerdict
+
+        return PeakVerdict(
+            hold=False,
+            decision="admit",
+            reason="none",
+            window=None,
+            local_hour=None,
+            hold_streak_seconds=0,
+        )
 
     def _read_background_admission_count(
         self,
@@ -741,6 +803,56 @@ class TaskRepository:
         except Exception as exc:  # noqa: BLE001 — report-only, never breaks the claim
             logger.warning(
                 "event=background_admission_candidate_probe_unavailable "
+                "error=%s",
+                type(exc).__name__,
+            )
+            return (None, None, False)
+        if row is None:
+            return (None, None, True)
+        return (str(row[0]), (str(row[1]) if row[1] else None), True)
+
+    def _peak_candidate_identity(
+        self, conn: Any, *, now_str: str
+    ) -> tuple[str | None, str | None, bool]:
+        """REPORT-ONLY probe: ONE eligible pending task linked to the
+        peak-gated queue (system_background_queue).
+
+        Mirrors ``_background_candidate_identity``. Feeds the HOLD
+        receipt's identity (work_id + project) — never the decision.
+
+        Returns:
+            ``(candidate_work_id, candidate_project_id, determined)``.
+        """
+        try:
+            from daemon.services import peak_hours as _ph
+            gated_name = _ph.PEAK_GATED_QUEUE_NAME
+            row = conn.execute(
+                text(
+                    "SELECT t.work_id, i.project_id"
+                    " FROM task t"
+                    " LEFT JOIN instances i ON i.instance_id = t.instance_id"
+                    " WHERE t.status = :status_pending"
+                    "    AND (t.next_retry_at IS NULL"
+                    "         OR t.next_retry_at <= :now_str)"
+                    "    AND EXISTS ("
+                    "        SELECT 1 FROM job_queue_items _pk"
+                    "        JOIN job_queues _pkq ON _pk.queue_id = _pkq.queue_id"
+                    "        WHERE _pk.job_id = t.work_id"
+                    "          AND _pkq.queue_name = :peak_gated_queue_name"
+                    "          AND _pk.deleted_at IS NULL"
+                    "    )"
+                    " ORDER BY t.created_at ASC"
+                    " LIMIT 1"
+                ),
+                {
+                    "status_pending": TaskStatus.PENDING.value,
+                    "now_str": now_str,
+                    "peak_gated_queue_name": gated_name,
+                },
+            ).first()
+        except Exception as exc:  # noqa: BLE001 — report-only, never breaks the claim
+            logger.warning(
+                "event=peak_admission_candidate_probe_unavailable "
                 "error=%s",
                 type(exc).__name__,
             )
@@ -4260,6 +4372,15 @@ class TaskRepository:
         # clamped.
         background_bound = self._resolve_background_bound()
 
+        # The PEAK admission verdict (system_background_queue lane,
+        # peak-claim-gate). Resolved BEFORE the claim transaction opens:
+        # the provider may read the settings DB / metadata and must never
+        # share the claim's transaction. The resolved value feeds a NAMED
+        # bind (``:peak_holds``) — it is never interpolated into the SQL
+        # text.
+        peak_verdict = self._resolve_peak_verdict()
+        from daemon.services import peak_hours as _peak_hours
+
         with self.engine.begin() as conn:
             # The defer queue idle gate is folded INTO the atomic
             # claim's inner SELECT (not a separate Python pre-check).
@@ -4517,6 +4638,26 @@ class TaskRepository:
                     AND (
                         task.is_background = :is_background_false
                         OR ({background_witness_sql}) <= :background_bound
+                    )
+                    -- Peak-hours admission gate (system_background_queue
+                    -- lane, peak-claim-gate). Folded into the SAME atomic
+                    -- claim statement (no Python pre-check). A NO-OP for
+                    -- every candidate not linked to the peak-gated queue
+                    -- and for any ``peak_holds=False``: SQL may still
+                    -- evaluate the EXISTS for non-matching candidates (a
+                    -- performance property, never a semantic one). The
+                    -- reserved queue NAME is the lane identity because the
+                    -- Task row carries no queue identity. Key on the
+                    -- NAME, never on queue_type.
+                    AND NOT (
+                        :peak_holds
+                        AND EXISTS (
+                            SELECT 1 FROM job_queue_items _pk
+                            JOIN job_queues _pkq ON _pk.queue_id = _pkq.queue_id
+                            WHERE _pk.job_id = task.work_id
+                              AND _pkq.queue_name = :peak_gated_queue_name
+                              AND _pk.deleted_at IS NULL
+                        )
                     )
                     -- Queue-awareness guard (FIFO concurrency fix,
                     -- 2026-07-26). The Task-claim path is
@@ -4916,6 +5057,13 @@ class TaskRepository:
                 # gate it served (the lane flag is now tested against
                 # the FALSE value instead).
                 "is_background_false": False,
+                # Peak-hours admission gate (system_background_queue
+                # lane, peak-claim-gate): NAMED binds only. ``peak_holds``
+                # is the resolved verdict's hold flag; the gated queue
+                # name is the reserved constant. Neither is interpolated
+                # into the SQL text.
+                "peak_holds": bool(getattr(peak_verdict, "hold", False)),
+                "peak_gated_queue_name": _peak_hours.PEAK_GATED_QUEUE_NAME,
                 # The admission bound ``B`` (managed key
                 # ``limits.background_admission_bound``). A NAMED bind —
                 # the value is NEVER interpolated into the SQL text, and
@@ -4978,6 +5126,17 @@ class TaskRepository:
                 background_candidate_project_id,
                 background_candidate_determined,
             ) = self._background_candidate_identity(
+                conn, now_str=now_str
+            )
+
+            # REPORT-ONLY: which PEAK-GATED candidate was waiting?
+            # Mirrors the background probe above. Feeds the HOLD receipt's
+            # attribution + identity — never the decision.
+            (
+                peak_candidate_id,
+                peak_candidate_project_id,
+                peak_candidate_determined,
+            ) = self._peak_candidate_identity(
                 conn, now_str=now_str
             )
 
@@ -5077,6 +5236,47 @@ class TaskRepository:
                     background_candidate_project_id
                 )
 
+            # ── The PEAK admission DECISION (peak-claim-gate) ────────
+            # Mirrors the background decision above: ADMIT when the
+            # CLAIMED task is linked to the peak-gated queue; HOLD when
+            # the claim took nothing AND a pending peak-gated candidate
+            # exists. No count re-read — the peak receipt carries the
+            # window/hour from the resolved verdict instead.
+            peak_decision: str | None = None
+            peak_receipt_job_id: str | None = None
+            peak_receipt_project_id: str | None = None
+            if row is not None:
+                claimed_task_peak_gated = False
+                try:
+                    linked = conn.execute(
+                        text(
+                            "SELECT 1 FROM job_queue_items _pk "
+                            "JOIN job_queues _pkq ON _pk.queue_id = _pkq.queue_id "
+                            "WHERE _pk.job_id = :job_id "
+                            "  AND _pkq.queue_name = :peak_gated_queue_name "
+                            "  AND _pk.deleted_at IS NULL "
+                            "LIMIT 1"
+                        ),
+                        {
+                            "job_id": getattr(claimed_task, "work_id", None),
+                            "peak_gated_queue_name": _peak_hours.PEAK_GATED_QUEUE_NAME,
+                        },
+                    ).first()
+                    claimed_task_peak_gated = linked is not None
+                except Exception:  # noqa: BLE001
+                    claimed_task_peak_gated = False
+                if claimed_task_peak_gated:
+                    peak_decision = "admit"
+                    peak_receipt_job_id = getattr(claimed_task, "work_id", None)
+                    peak_receipt_project_id = claimed_task_project_id
+            elif (
+                peak_candidate_determined
+                and peak_candidate_id is not None
+            ):
+                peak_decision = "hold"
+                peak_receipt_job_id = peak_candidate_id
+                peak_receipt_project_id = peak_candidate_project_id
+
             # D-1 UNDER-REPORTING CONSEQUENCE: because the count is a
             # post-decision re-read, a genuine hold can be UNDER-REPORTED
             # (no receipt emitted) when the re-read count has moved below
@@ -5156,6 +5356,24 @@ class TaskRepository:
                 decision=background_decision,
                 job_id=background_receipt_job_id,
                 project_id=background_receipt_project_id,
+            )
+
+        # ── The PEAK admission RECEIPT (M1 / F-RECEIPT-1) ──────────
+        # EMITTED AFTER THE BRANCH AND AFTER THE COMMIT. Mirror of the
+        # background receipt above. The peak receipt carries the
+        # window/hour from the resolved verdict instead of count/bound.
+        # Never emit when no peak-gated candidate was involved (an
+        # ordinary-only fleet stays silent).
+        if peak_decision is not None:
+            _peak_hours.emit_peak_receipt(
+                logger,
+                verdict=peak_verdict,
+                gate="claim",
+                job_id=peak_receipt_job_id,
+                project_id=peak_receipt_project_id,
+                level=(
+                    logging.WARNING if peak_decision == "hold" else logging.INFO
+                ),
             )
 
         if claimed_task is None:
