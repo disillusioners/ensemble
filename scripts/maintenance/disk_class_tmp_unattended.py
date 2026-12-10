@@ -81,11 +81,16 @@ be shoe-horned into an unrelated token, hiding the real reason.
 
 HOLD-BY-NAME: ``--hold-file F`` and ``--hold-dir D``, both REPEATABLE.  Default
 hold dir ``<repo>/.agents/shared/maintenance/holds/`` — NEVER under /tmp, never
-under any sweep class.  A marker file whose CONTENT names a candidate path
-blocks that candidate with reason ``held-by-name``.  Marker format accepted:
-the candidate absolute path appears in the file content (also ``path: <p>`` or
-``path=<p>``).  Missing hold dir = zero holds, NOT an error.  Dry-run reports
-the hold count.
+under any sweep class.  A marker file whose CONTENT names a candidate path in
+the STRUCTURED form blocks that candidate with reason ``held-by-name``.
+Marker format accepted: a line matching ``path:`` or ``path=`` followed by an
+absolute path (a leading ``held `` is accepted).  A BARE occurrence of a path
+in prose is NOT a hold.  Documentation is NEVER a marker: a README/``.md``
+documents the convention; it does not assert a hold — a marker is an explicit,
+non-documentation file.  Documentation files are SKIPPED when scanning hold
+dirs; an explicit ``--hold-file`` that IS a README/``.md`` is an operator
+error and is REFUSED (rc 2).  Missing hold dir = zero holds, NOT an error.
+Dry-run reports the hold count.
 
 MANIFEST-BEFORE-REMOVE: before ANY removal, write a manifest into an evidence
 dir (default ``<repo>/.agents/shared/planning/sonic-team/tmp-unattended/evidence/
@@ -294,13 +299,13 @@ def collect_hold_files(hold_files: Sequence[str], hold_dirs: Sequence[str]) -> l
         if os.path.isdir(d):
             for name in sorted(os.listdir(d)):
                 p = os.path.join(d, name)
-                if os.path.isfile(p):
+                if os.path.isfile(p) and not is_documentation_file(p):
                     files.append(p)
     dd = _default_hold_dir()
     if os.path.isdir(dd):
         for name in sorted(os.listdir(dd)):
             p = os.path.join(dd, name)
-            if os.path.isfile(p):
+            if os.path.isfile(p) and not is_documentation_file(p):
                 files.append(p)
     seen = set()
     out = []
@@ -323,10 +328,37 @@ def collect_hold_contents(hold_files_list: Sequence[str]) -> list[str]:
     return contents
 
 
+def is_documentation_file(path: str) -> bool:
+    """A README/``.md`` documents the convention; it does not assert a hold."""
+    base = os.path.basename(path)
+    if base.lower().startswith("readme"):
+        return True
+    if base.lower().endswith(".md"):
+        return True
+    return False
+
+
+_HELD_LINE_RE = re.compile(r"^\s*(?:held\s+)?path\s*[:=]\s*(\S+)\s*$")
+
+
+def extract_held_paths(content: str) -> list[str]:
+    """Structured marker lines only: ``path: <abs>`` / ``path=<abs>`` (leading ``held `` ok)."""
+    out = []
+    for line in content.splitlines():
+        m = _HELD_LINE_RE.match(line)
+        if not m:
+            continue
+        val = m.group(1).strip()
+        if val.startswith("/"):
+            out.append(val)
+    return out
+
+
 def is_held_by_name(cand_real: str, hold_contents: Sequence[str]) -> bool:
     for content in hold_contents:
-        if cand_real in content:
-            return True
+        for held in extract_held_paths(content):
+            if held == cand_real or held.rstrip("/") == cand_real.rstrip("/"):
+                return True
     return False
 
 
@@ -639,6 +671,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return EXIT_USAGE_REFUSED
     if args.apply and args.allow_non_tmp_root:
         sys.stderr.write("!!! LOUD BANNER: --allow-non-tmp-root active; operating on " + root_real + " !!!\n")
+    for f in (args.hold_file or []):
+        if is_documentation_file(f):
+            sys.stderr.write(
+                f"refused: --hold-file {f} is a README/.md documentation file, "
+                "not a hold marker; write a structured marker file instead\n"
+            )
+            return EXIT_USAGE_REFUSED
 
     try:
         occupancy = capture_occupancy(args.occupancy_source, args.occupancy_census)
