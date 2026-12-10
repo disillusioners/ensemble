@@ -77,6 +77,8 @@ def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     ):
         env.pop(key, None)
     env["HOME"] = tempfile.mkdtemp(prefix="mcp-warmup-probe-home-")
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     env["ENSEMBLE_SELF_ENV"] = "dev"
     env["PYTHONPATH"] = str(repo_root())
     if extra:

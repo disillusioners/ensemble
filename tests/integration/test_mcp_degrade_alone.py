@@ -260,6 +260,8 @@ def _child_env(db, home: str) -> dict[str, str]:
     env["POSTGRES_USER"] = db.role
     env["POSTGRES_PASSWORD"] = db.password
     env["HOME"] = home
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     env["ENSEMBLE_SELF_ENV"] = "dev"
     env["PYTHONPATH"] = str(REPO_ROOT)
     return env
