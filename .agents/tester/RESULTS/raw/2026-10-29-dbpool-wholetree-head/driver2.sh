@@ -4,7 +4,7 @@
 # METHOD-MATCH CHECK vs base leg (<scratch>, read verbatim):
 #   timeout 1500 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
 #     -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \
-#     ENSEMBLE_SELF_ENV=dev HOME="$(mktemp -d)" \
+#     ENSEMBLE_SELF_ENV=dev HOME="$(mktemp -d)" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
 #     "$PY" -m pytest "${IDS[@]}" -q --tb=no -rfE --timeout=120
 #   * chunk size 400 ids, same id-list boundaries as attempt 1
 #   * ONE pytest process at a time (strictly sequential)
@@ -30,7 +30,7 @@ run_list() {
   mapfile -t IDS < "$list"
   timeout 1500 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
     -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \
-    ENSEMBLE_SELF_ENV=dev HOME="$(mktemp -d)" \
+    ENSEMBLE_SELF_ENV=dev HOME="$(mktemp -d)" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
     "$PY" -m pytest "${IDS[@]}" -q --tb=no -rfE --timeout=120 \
     > "$OUT/$base.full.log" 2>&1
   rc=$?

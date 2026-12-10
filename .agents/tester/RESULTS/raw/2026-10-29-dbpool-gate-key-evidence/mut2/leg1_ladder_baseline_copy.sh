@@ -101,7 +101,7 @@ expected_for_row() {
 
 # ── the FULL Class-1 fence prefix (all five parts, every command) ─────
 fence_env() {
-  echo "env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT HOME=\"\$(mktemp -d)\""
+  echo "env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT HOME=\"\$(mktemp -d)\" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build"
 }
 
 # ── interpreter certification (first step of every gate) ─────────────
@@ -113,7 +113,7 @@ certify() {
   local resolved rc
   _new_home
   resolved=$(cd "$WORKTREE" && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
-     -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT HOME="$NEW_HOME" \
+     -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT HOME="$NEW_HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
      "$PY" -c "import daemon,pytest; print(daemon.__file__, pytest.__version__)")
   rc=$?
   echo "$resolved"
@@ -185,7 +185,7 @@ run_row() {
   summary=$(cd "$WORKTREE" && \
     env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
         -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \
-    HOME="$NEW_HOME" \
+    HOME="$NEW_HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
     "$PY" -m pytest "$@" "${marker_args[@]}" -q --tb=short 2>&1 | tail -3)
   run_rc=$?
   echo "$summary"

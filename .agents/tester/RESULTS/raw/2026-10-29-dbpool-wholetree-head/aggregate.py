@@ -4,7 +4,7 @@
 ATTEMPT 2 (authoritative): <scratch> — chunks run with
   timeout 1500 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD
     -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT
-    ENSEMBLE_SELF_ENV=dev HOME=$(mktemp -d) python -m pytest <ids> -q --tb=no -rfE --timeout=120
+    ENSEMBLE_SELF_ENV=dev HOME=$(mktemp -d) GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build python -m pytest <ids> -q --tb=no -rfE --timeout=120
 (method-matched to the BASE leg's <scratch>).
 
 Rules:
