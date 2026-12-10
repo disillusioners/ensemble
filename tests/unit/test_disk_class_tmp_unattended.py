@@ -282,9 +282,9 @@ def test_fence_not_a_directory(tmp_path):
 def test_fence_mount_point(tmp_path, monkeypatch):
     root = make_root(tmp_path)
     _aged(root, "scratch", age_days=4)
-    # monkeypatch os.path.ismount to return True for any path
+    census = make_census_file(tmp_path, rows=[])
     monkeypatch.setattr(mod.os.path, "ismount", lambda p: True)
-    rc, out, err = run_mod(["--root", str(root)])
+    rc, out, err = run_mod(["--root", str(root), "--occupancy-source", "file", "--occupancy-census", census])
     assert "BLOCK reason=mount-point" in out
 
 
@@ -318,7 +318,7 @@ def test_fence_held_by_name(tmp_path):
     root = make_root(tmp_path)
     d = _aged(root, "scratch", age_days=4)
     holdfile = tmp_path / "hold.txt"
-    holdfile.write_text(str(d.resolve()) + "\n")
+    holdfile.write_text(f"path: {d.resolve()}\n")
     rc, out, err = run_mod(["--root", str(root), "--hold-file", str(holdfile)])
     assert "BLOCK reason=held-by-name" in out
 
@@ -615,3 +615,47 @@ def test_reread_type_change_blocks_not_a_directory(tmp_path, monkeypatch):
     assert rc == EXIT_BECAME_UNSAFE
     assert d.exists()
     assert "not-a-directory" in out
+
+
+def test_readme_in_default_hold_dir_is_not_a_marker(tmp_path, monkeypatch):
+    root = make_root(tmp_path)
+    d = _aged(root, "scratch", age_days=4)
+    holds = tmp_path / "holds"
+    holds.mkdir()
+    readme = holds / "README.md"
+    readme.write_text(
+        "# Holds convention\n\n"
+        "Example:\n"
+        f"held path: {d.resolve()}\n"
+        "held path: /tmp/some-investigation-tree\n"
+    )
+    monkeypatch.setattr(mod, "_default_hold_dir", lambda: str(holds))
+    rc, out, err = run_mod(["--root", str(root)])
+    assert "held-by-name" not in out
+    assert "HOLDS count=0" in out
+    # a genuinely non-.md structured marker in the same dir DOES still block
+    marker = holds / "hold-real.txt"
+    marker.write_text(f"path: {d.resolve()}\n")
+    rc2, out2, err2 = run_mod(["--root", str(root)])
+    assert "BLOCK reason=held-by-name" in out2
+    assert "HOLDS count=1" in out2
+
+
+def test_bare_path_in_prose_is_not_a_hold(tmp_path):
+    root = make_root(tmp_path)
+    d = _aged(root, "scratch", age_days=4)
+    holdfile = tmp_path / "prose.txt"
+    holdfile.write_text(
+        "We once saw " + str(d.resolve()) + " in a transcript. Not a hold.\n"
+    )
+    rc, out, err = run_mod(["--root", str(root), "--hold-file", str(holdfile)])
+    assert "held-by-name" not in out
+
+
+def test_explicit_md_hold_file_refused(tmp_path):
+    root = make_root(tmp_path)
+    make_candidate(root, "scratch", age_days=4)
+    mdfile = tmp_path / "README.md"
+    mdfile.write_text("# docs\n")
+    rc, out, err = run_mod(["--root", str(root), "--hold-file", str(mdfile)])
+    assert rc == EXIT_USAGE_REFUSED
