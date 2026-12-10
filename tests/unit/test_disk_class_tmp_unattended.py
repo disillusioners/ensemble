@@ -4,7 +4,9 @@ HARD RULES honoured by every fixture here:
   * No test touches real /tmp, real repos, or the install tree.
   * Every filesystem fixture is built under pytest ``tmp_path``; every run
     uses ``--root <fixture>``.
-  * Occupancy injected via ``--occupancy-census`` (no real sudo/lsof).
+  * Occupancy injected via ``--occupancy-census`` (no real sudo/lsof); every
+    test that does not override occupancy gets a COMPLETE synthetic census
+    injected by ``run_mod`` (choke point).
   * Module loaded with the importlib convention from
     ``tests/unit/test_disk_class_ephemeral.py``.
 """
@@ -104,6 +106,7 @@ def _capture_ev_base(tmp_path):
 
 def run_mod(argv, tmp_path=None):
     argv = list(argv)
+    # Choke point 1: evidence dir under tmp_path for apply runs.
     if "--apply" in argv and "--evidence-dir" not in argv:
         base = tmp_path if tmp_path is not None else _EV_BASE
         if base is not None:
@@ -111,6 +114,19 @@ def run_mod(argv, tmp_path=None):
         else:
             evdir = Path(tempfile.mkdtemp(prefix="tmpcls-ev-"))
         argv = argv + ["--evidence-dir", str(evdir)]
+    # Choke point 2: a COMPLETE synthetic census by default (no process holds
+    # anything).  No test may reach the live auto/proc/lsof source; tests that
+    # deliberately exercise occupancy pass their own --occupancy-source /
+    # --occupancy-census and bypass this injection.
+    if "--occupancy-source" not in argv and "--occupancy-census" not in argv:
+        base = tmp_path if tmp_path is not None else _EV_BASE
+        if base is not None:
+            cdir = Path(tempfile.mkdtemp(prefix="census-inject-", dir=str(base)))
+        else:
+            cdir = Path(tempfile.mkdtemp(prefix="tmpcls-census-"))
+        census = cdir / "census.txt"
+        census.write_text("")
+        argv = argv + ["--occupancy-source", "file", "--occupancy-census", str(census)]
     import io
     from contextlib import redirect_stdout, redirect_stderr
     buf = io.StringIO()
@@ -506,13 +522,14 @@ def test_sensitivity_mutant_age_disabled(tmp_path):
     sys.modules[spec.name] = mmod
     spec.loader.exec_module(mmod)
     root = make_root(tmp_path / "r1")
+    (tmp_path / "census.txt").write_text("")
     make_candidate(root, "young", age_days=1)
     # run via module main
     import io
     from contextlib import redirect_stdout
     buf = io.StringIO()
     with redirect_stdout(buf):
-        rc = mmod.main(["--root", str(root)])
+        rc = mmod.main(["--root", str(root), "--occupancy-source", "file", "--occupancy-census", str(tmp_path / "census.txt")])
     out = buf.getvalue()
     # mutant retires young dir (sensitivity: original would SKIP)
     assert "RETIRE" in out
@@ -534,13 +551,14 @@ def test_sensitivity_mutant_git_fence_removed(tmp_path):
     sys.modules[spec.name] = mmod
     spec.loader.exec_module(mmod)
     root = make_root(tmp_path / "r2")
+    (tmp_path / "census.txt").write_text("")
     d = make_candidate(root, "repo", age_days=4)
     (d / ".git").mkdir()
     import io
     from contextlib import redirect_stdout
     buf = io.StringIO()
     with redirect_stdout(buf):
-        rc = mmod.main(["--root", str(root)])
+        rc = mmod.main(["--root", str(root), "--occupancy-source", "file", "--occupancy-census", str(tmp_path / "census.txt")])
     out = buf.getvalue()
     # mutant does not block on git (may retire or skip on age; age 4 -> retire)
     assert "git-repo-may-be-investigation" not in out
