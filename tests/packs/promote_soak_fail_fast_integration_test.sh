@@ -52,6 +52,10 @@ echo "Started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo
 
 soak_pack_fake_home
+# The sourced helper just exported the FAKE HOME: pin the toolchain caches
+# so the fake home never captures them (covers gate_soak, the fake daemon
+# and every HOME="$SOAK_PACK_FAKE_HOME" child below).
+export GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build
 soak_pack_scrub_env
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/soak-failfast-int.XXXXXX")" || {

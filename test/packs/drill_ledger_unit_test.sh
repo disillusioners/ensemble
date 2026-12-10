@@ -119,6 +119,9 @@ FIXTURE="$(mktemp -d "${TMPDIR:-/tmp}/ledger-test.XXXXXX")"
 FIXTURE="$(cd "$FIXTURE" && pwd)"
 FAKE_HOME="$FIXTURE/home"
 mkdir -p "$FAKE_HOME"
+# Hermetic fake home: pin the toolchain caches OUT of it (shared,
+# content-addressed paths) — covers every run_ckpt/HOME-prefix child below.
+export GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build
 cleanup() { rm -rf "$FIXTURE"; }
 trap cleanup EXIT
 

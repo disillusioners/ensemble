@@ -82,6 +82,11 @@ mkdir -p "$FAKE_REPO/scripts/upgrade" "$FAKE_REPO/agents/leader" \
          "$FAKE_REPO/frontend/dist/frontend/browser" \
          "$FAKE_REPO/plugins/stub_plugin" \
          "$FAKE_HOME/agents-ensemble"
+# Hermetic fake home: pin the toolchain caches OUT of it — stage.sh's build
+# path runs `uv run`, so the uv cache must not resolve under the fake HOME.
+# One export block covers every per-command HOME="$FAKE_HOME" child below.
+export GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build
+export UV_CACHE_DIR=/home/nea/.cache/uv
 
 # Fake LIVE install under the fake HOME (PORT staged only) so the live
 # target resolves and the live-guard — not the port-resolution failure —

@@ -667,6 +667,7 @@ mkdir -p "$A4_TARGET"
 printf 'binary\n' > "$A4_TARGET/ensemble-prod"
 mkjournal
 ( cd "$PF_SB" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="$PF_SB/tmp" PORT=18081 \
+      GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
       LOG_TAG=pf-a4 INSTALL_DIR="$INSTALL_DIR" PREFLIGHT_STEP_BUDGET_S=3 \
       timeout -k 5 180 bash "$A4_SCRIPTS/upgrade/promote.sh" sandbox --version v0.0.1-test \
       > "$PF_SB/a4.out" 2> "$PF_SB/a4.err" )
@@ -797,6 +798,7 @@ j["current"] = "v0.0.1-test"
 json.dump(j, open(p, "w"))
 PYA
     ( cd "$PF_SB" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="$PF_SB/tmp" PORT=18082 \
+          GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
           LOG_TAG=pf-adopt INSTALL_DIR="$INSTALL_DIR" \
           timeout -k 5 180 bash "$W1_SCRIPTS/upgrade/promote.sh" sandbox --version v0.0.1-test \
           > "$PF_SB/adopt.out" 2> "$PF_SB/adopt.err" )

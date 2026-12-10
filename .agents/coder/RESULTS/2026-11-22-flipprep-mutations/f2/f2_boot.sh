@@ -38,7 +38,7 @@ cd /home/nea/ensemble-src-wt-engine-flipprep && \
 CMD
   echo "--------------------------------------------------------------"
   echo "EFFECTIVE FENCE (as seen by the launched process):"
-  env -i HOME="$HOME" PATH="$PATH" bash -c '
+  env -i HOME="$HOME" PATH="$PATH" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build bash -c '
     set -a; . ./.env; set +a
     export PORT='"$PORT"' DAEMON_PORT='"$PORT"' \
       POSTGRES_DB=ensemble_dev POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \

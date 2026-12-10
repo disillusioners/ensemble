@@ -160,6 +160,9 @@ FIXTURE="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-alerting.XXXXXX")"
 FIXTURE="$(cd "$FIXTURE" && pwd)"
 FAKE_HOME="$FIXTURE/home"
 mkdir -p "$FAKE_HOME"
+# Hermetic fake home: pin the toolchain caches OUT of it — covers the
+# driver.py child below (and any future fake-HOME child).
+export GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build
 cleanup() { rm -rf "$FIXTURE"; }
 trap cleanup EXIT
 
