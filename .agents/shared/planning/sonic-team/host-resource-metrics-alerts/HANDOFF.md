@@ -4,8 +4,10 @@ HANDOFF_PATH = .agents/shared/planning/sonic-team/host-resource-metrics-alerts/H
 Absolute (accepting tree): /home/nea/ensemble-src-wt-host-metrics-int2/.agents/shared/planning/sonic-team/host-resource-metrics-alerts/HANDOFF.md
 
 Feature branch: sonic/host-resource-metrics-alerts-r2
-Integration code tip (merge): 6a182f9fb (merge(fix-r2)); this HANDOFF rides the next commit — the release tag
-v0.32.48 is placed on the HANDOFF tip (its tree == 6a182f9fb + this file).
+Integration code tip (merge): 6a182f9fb (merge(fix-r2)); this HANDOFF rode the next commit and origin/latest
+then MOVED to 3e86b88c0 (sibling docs-only handoff), merged in without conflict (drift merge 12cbc186e). The
+release tag v0.32.48 is placed on that final tip; its tree == 6a182f9fb + this file + the sibling's
+schedule-metric-conditions/HANDOFF.md.
 Base for this revision: origin/latest = 3b50688cc ("! New version 0.32.47"); the original lane tip 12f8ab497
 is its ANCESTOR (the sched-metric lanes merged after us and DROPPED their metrics slot — see DECISION below).
 File counts (corrected): the ORIGINAL lane diff 1aa79f9f4..12f8ab497 = **26 files**; this revision round's
