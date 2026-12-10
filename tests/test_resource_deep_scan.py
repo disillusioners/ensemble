@@ -46,6 +46,8 @@ def _fence_session(tmp_path_factory):
     fake_home = tmp_path_factory.mktemp("fake_home_deep_scan")
     real_home = os.environ.get("HOME")
     os.environ["HOME"] = str(fake_home)
+    os.environ["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+    os.environ["GOCACHE"] = "/home/nea/.cache/go-build"
     saved = {
         k: os.environ.get(k)
         for k in list(os.environ)

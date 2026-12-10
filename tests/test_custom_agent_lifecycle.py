@@ -90,6 +90,8 @@ def _fence_session():
         fake = tempfile.mkdtemp(prefix="ens-fake-home-")
         os.environ["FAKE_HOME"] = fake
         os.environ["HOME"] = fake
+        os.environ["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
+        os.environ["GOCACHE"] = "/home/nea/.cache/go-build"
         created = True
     try:
         yield
