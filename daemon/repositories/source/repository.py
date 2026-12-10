@@ -1663,6 +1663,34 @@ class SQLModelSourceRepository:
             logger.info(f"Recorded execution start: execution_id={execution.execution_id}, schedule_id={schedule_id}")
             return execution
 
+    # ── SCHEDULE METRIC CONDITIONS (commission schedule-metric-conditions,
+    # module sched-metric-gate) ── the ONE narrow preservation rule shared
+    # by every terminal writer in the record_execution_* family: keep the
+    # STORED ``error_message`` ONLY when the incoming message is None AND
+    # the stored value starts with the condition sentinel (``{"condition":``
+    # — owned by ``daemon.services.schedule_condition.detail_json``). The
+    # fire's "why did this fire?" answer then survives the row's terminal
+    # closure (the operator reads the FINAL row). Every other case is
+    # today's semantics byte-for-byte.
+    _CONDITION_DETAIL_PREFIX = '{"condition":'
+
+    def _preserve_condition_detail(
+        self, incoming: str | None, stored: str | None
+    ) -> str | None:
+        """Apply the narrow condition-detail preservation rule.
+
+        Returns the value to write: the STORED sentinel payload when
+        ``incoming`` is None and ``stored`` carries the condition detail,
+        otherwise ``incoming`` unchanged.
+        """
+        if (
+            incoming is None
+            and stored
+            and stored.startswith(self._CONDITION_DETAIL_PREFIX)
+        ):
+            return stored
+        return incoming
+
     def record_execution_complete(
         self,
         execution_id: str,
@@ -1693,19 +1721,13 @@ class SQLModelSourceRepository:
             # SCHEDULE METRIC CONDITIONS: the fire's condition detail rides
             # ``error_message`` (written at INSERT by
             # ``record_execution_start(detail=...)``). When the completion
-            # carries NO message and the row STORES the condition sentinel
-            # (``{"condition": …}``), KEEP the stored value instead of
-            # wiping it — "why did this fire?" survives the row's
-            # completion. Bounded to that sentinel ONLY: every other row
-            # keeps today's overwrite semantics exactly (a completion that
-            # DOES carry a message still overwrites, and a row without the
-            # sentinel still clears to NULL).
-            if not (
-                error_message is None
-                and execution.error_message
-                and execution.error_message.startswith('{"condition":')
-            ):
-                execution.error_message = error_message
+            # carries NO message and the row STORES the condition sentinel,
+            # KEEP the stored value instead of wiping it — "why did this
+            # fire?" survives the row's completion. Bounded to that sentinel
+            # ONLY (see ``_preserve_condition_detail``).
+            execution.error_message = self._preserve_condition_detail(
+                error_message, execution.error_message
+            )
             execution.completed_at = datetime.now(timezone.utc).isoformat()
             
             session.commit()
@@ -1834,19 +1856,15 @@ class SQLModelSourceRepository:
                 execution.job_item_id = job_item_id
                 execution.completed_at = None
                 # SCHEDULE METRIC CONDITIONS: the fire's condition detail
-                # (the ``{"condition": …}`` sentinel on ``error_message``)
                 # SURVIVES the dispatched advance — without this the
                 # manager-ful fire path (``_route_via_job_queue`` →
                 # ``_write_receipt_dispatched``) would wipe it at the FIRST
-                # step after start and the completion-time preservation in
-                # :meth:`record_execution_complete` would have nothing left
-                # to preserve. Bounded to that sentinel only: every other
-                # row keeps today's clear-exactly semantics.
-                if not (
-                    execution.error_message
-                    and execution.error_message.startswith('{"condition":')
-                ):
-                    execution.error_message = None
+                # step after start and the completion-time preservation
+                # would have nothing left to preserve. Bounded to the
+                # sentinel only (see ``_preserve_condition_detail``).
+                execution.error_message = self._preserve_condition_detail(
+                    None, execution.error_message
+                )
             session.commit()
             session.refresh(execution)
             return execution
@@ -1883,7 +1901,9 @@ class SQLModelSourceRepository:
                 execution.status = ExecutionStatus.NEVER_STARTED.value
                 # Preserve or receive; never invent, never erase (§2.2.3).
                 execution.instance_id = instance_id or execution.instance_id
-                execution.error_message = reason
+                execution.error_message = self._preserve_condition_detail(
+                    reason, execution.error_message
+                )
                 execution.completed_at = datetime.now(timezone.utc).isoformat()
             session.commit()
             session.refresh(execution)
@@ -1995,7 +2015,9 @@ class SQLModelSourceRepository:
                 ExecutionStatus.DEFERRED.value,
             ):
                 execution.status = ExecutionStatus.FAILED_TO_DISPATCH.value
-                execution.error_message = reason
+                execution.error_message = self._preserve_condition_detail(
+                    reason, execution.error_message
+                )
                 execution.redrive_reason = reason
                 execution.completed_at = datetime.now(timezone.utc).isoformat()
             session.commit()
@@ -2022,6 +2044,25 @@ class SQLModelSourceRepository:
         with Session(self.engine) as session:
             # ONE conditional statement, rowcount-checked (I4). A.1: a
             # completed fire never carries a NULL instance handle.
+            # SCHEDULE METRIC CONDITIONS: the fire's condition detail
+            # SURVIVES the terminal closure when the incoming
+            # ``error_message`` is None and the stored value carries the
+            # condition sentinel — "why did this fire?" stays answerable
+            # on the FINAL row an operator reads. Bounded to the sentinel
+            # only (see ``_preserve_condition_detail``); every other row
+            # keeps today's overwrite semantics byte-for-byte.
+            if error_message is None:
+                _em_value = case(
+                    (
+                        col(ScheduleExecution.error_message).like(
+                            self._CONDITION_DETAIL_PREFIX + "%"
+                        ),
+                        col(ScheduleExecution.error_message),
+                    ),
+                    else_=None,
+                )
+            else:
+                _em_value = error_message
             stmt = (
                 update(ScheduleExecution)
                 .where(col(ScheduleExecution.job_item_id) == job_item_id)
@@ -2030,7 +2071,7 @@ class SQLModelSourceRepository:
                 .values(
                     status=ExecutionStatus.EXECUTED.value,
                     outcome=outcome,
-                    error_message=error_message,
+                    error_message=_em_value,
                     completed_at=datetime.now(timezone.utc).isoformat(),
                 )
             )
