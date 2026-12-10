@@ -348,6 +348,39 @@ def _scheduler_mint_armed() -> bool:
     return not _mode_is_off()
 
 
+# ── SCHEDULE METRIC CONDITIONS (commission schedule-metric-conditions,
+# module sched-metric-gate) ────────────────────────────────────────────────
+
+#: Sentinel prefix of every condition-detail payload (owned by
+#: ``daemon.services.schedule_condition.detail_json`` — the JSON always
+#: starts with ``{"condition":``). The repository's completion-time
+#: preservation and the dispatched-receipt advance both key on THIS exact
+#: prefix; do not change it independently of that module.
+_CONDITION_DETAIL_SENTINEL = '{"condition":'
+
+#: The extra wall-clock slack (seconds) the gate's ``asyncio.wait_for``
+#: adds over the evaluator's own hard timeout. The evaluator enforces its
+#: own timeout internally (``schedule_condition.DEFAULT_TIMEOUT_S``); the
+#: outer bound exists so a stalled ``asyncio.to_thread`` handoff itself
+#: can never stall the tick.
+_CONDITION_GATE_SLACK_S = 0.5
+
+
+def _schedule_condition_module():
+    """Import the schedule-condition evaluator lazily.
+
+    The module is owned by a parallel module (merge slot 1) and this
+    adapter must stay importable without it — the scheduler's entire
+    existing behaviour (and its test suite) lives on this import path, so
+    a HARD module-level import would couple the whole adapter to the
+    condition module's presence. Every use site wraps this accessor and
+    degrades to the loud ``condition_error`` outcome when the import
+    fails (fail-closed: an unevaluable condition never fires silently).
+    """
+    from daemon.services import schedule_condition as _module
+    return _module
+
+
 class SchedulerAdapter(MessageSourceAdapter):
     """Adapter that triggers messages on a schedule.
     
@@ -579,6 +612,17 @@ class SchedulerAdapter(MessageSourceAdapter):
                 f"priority={self._priority}"
             )
         
+        # SCHEDULE METRIC CONDITIONS (commission
+        # schedule-metric-conditions, module sched-metric-gate): the gate
+        # state is initialized BEFORE ``_parse_schedule_config`` runs —
+        # the parse below may populate either field and both must exist
+        # by then. ``_condition`` holds a parsed
+        # ``schedule_condition.ScheduleCondition``; ``_condition_error``
+        # holds the validation code of a MALFORMED condition (the
+        # schedule still arms; every tick records ``condition_error``).
+        self._condition = None
+        self._condition_error: str | None = None
+
         # Parse and validate schedule configuration
         self._parse_schedule_config(scheduler_config)
         
@@ -712,6 +756,38 @@ class SchedulerAdapter(MessageSourceAdapter):
                 "'schedule' (cron), 'interval_seconds', or 'run_at'"
             )
         
+        # SCHEDULE METRIC CONDITIONS (commission
+        # schedule-metric-conditions, module sched-metric-gate): parse the
+        # optional ``condition`` block. A VALID condition stores a parsed
+        # ``ScheduleCondition`` on ``self._condition``; a MALFORMED one is
+        # NOT an arming failure — the schedule STILL ARMS and
+        # ``self._condition_error`` carries the validation code, so EVERY
+        # tick records a ``condition_error`` row (loud, never a silent
+        # skip) until the operator fixes the config. An import failure of
+        # the evaluator module degrades the same way (fail-closed).
+        condition_raw = scheduler_config.get("condition")
+        if condition_raw is not None:
+            try:
+                _sc = _schedule_condition_module()
+                self._condition = _sc.parse_condition(condition_raw)
+                logger.info(
+                    f"Schedule {self.source_id}: metric condition armed "
+                    f"(metric={getattr(self._condition, 'metric', '?')})"
+                )
+            except Exception as exc:  # noqa: BLE001 — the schedule still arms
+                # ConditionValidationError (``exc.code``) or an evaluator
+                # import failure: both keep the schedule ARMED with a
+                # recorded error — every tick then writes a
+                # ``condition_error`` row instead of firing unevaluated.
+                _code = getattr(exc, "code", None) or type(exc).__name__
+                self._condition = None
+                self._condition_error = str(_code)
+                logger.error(
+                    f"Schedule {self.source_id}: metric condition INVALID "
+                    f"(code={_code}) — the schedule stays ARMED and every "
+                    f"tick records condition_error; fix the config: {exc}"
+                )
+
         # Validate agent and message
         if not self._agent:
             logger.warning("No 'agent' specified in scheduler config")
@@ -2999,6 +3075,7 @@ Original scheduled task:
         trigger_type: str,
         *,
         semaphore_held: bool = False,
+        condition_detail: str | None = None,
     ) -> dict[str, Any]:
         """Shared execution logic for scheduled and manual triggers.
         
@@ -3019,6 +3096,14 @@ Original scheduled task:
                 by one per re-drive, forever (the verifier measured
                 1 → 2). Acquiring here makes acquire/release symmetric
                 for EVERY caller.
+            condition_detail: Optional SCHEDULE METRIC CONDITION detail
+                (the ``{"condition": …}`` payload) recorded on THIS
+                fire's row at the ``triggered`` start write — "why did
+                this fire?" rides the fire's own ledger row. Fire-scoped
+                CALL parameter (never an instance attribute: concurrent
+                fires would cross-contaminate rows); ``None`` (the
+                default) keeps every pre-existing caller's behaviour
+                byte-for-byte (redrive / supersede pass nothing).
 
         Returns:
             A truthful outcome dict — ``{"status": "dispatched",
@@ -3059,7 +3144,10 @@ Original scheduled task:
         logger.debug(f"Starting execution {execution_id}, running={self._running_executions}")
         
         try:
-            # Call execution callback with triggered status
+            # Call execution callback with triggered status. The condition
+            # detail (when the metric-condition gate passed this fire)
+            # rides the row's ``error_message`` from birth — the registry
+            # callback stores it at INSERT (record_execution_start(detail=...)).
             if self._execution_callback:
                 try:
                     self._execution_callback(
@@ -3067,7 +3155,7 @@ Original scheduled task:
                         schedule_id=self.source_id,
                         status=ExecutionStatus.TRIGGERED.value,
                         instance_id=None,
-                        error_message=None,
+                        error_message=condition_detail,
                     )
                 except Exception as e:
                     logger.warning(f"Execution callback error: {e}")
@@ -3634,6 +3722,248 @@ Original scheduled task:
             except Exception as e:
                 logger.warning(f"Execution callback error: {e}")
     
+    # ── SCHEDULE METRIC CONDITIONS — the gate (module sched-metric-gate) ──
+    # The gate sits at the TOP of the fire path (``_emit_scheduled_message``,
+    # BEFORE ``_resolve_deferrable_target`` / the age cap / the semaphore /
+    # ``_execute_run``) so a refused condition produces NO instance row, NO
+    # message_queue row, NO Task row, NO turn — the ONLY durable trace of
+    # the tick is the ONE ``schedule_executions`` row written here.
+    # NEVER move the gate below ``_execute_run``, after the semaphore, or
+    # into the ``_instance_mode`` branches: any later placement has already
+    # minted side effects (and the slot discipline) before the decision.
+
+    async def _write_condition_outcome(
+        self, execution_id: str, status: str, detail: str | None
+    ) -> None:
+        """Write ONE terminal condition-outcome ledger row (fail-soft).
+
+        The write is a receipt, never a decision: a FAILED write is logged
+        LOUDLY and the caller still refuses to fire on skip/error. This
+        helper NEVER raises into the fire loop.
+        """
+        repo = self._source_repo
+        if repo is None or not hasattr(repo, "record_condition_outcome"):
+            logger.error(
+                "Scheduler %s: condition outcome %s for %s could NOT be "
+                "recorded (no source_repo / no record_condition_outcome) — "
+                "the tick is still refused, but the ledger row is MISSING",
+                self.source_id,
+                status,
+                execution_id,
+            )
+            return
+        try:
+            await self._call_repo(
+                repo.record_condition_outcome,
+                schedule_id=self.source_id,
+                execution_id=execution_id,
+                status=status,
+                detail=detail,
+            )
+        except Exception as exc:  # noqa: BLE001 — fail-soft, never into the loop
+            logger.error(
+                "Scheduler %s: condition outcome write FAILED for %s "
+                "(status=%s): %s — the tick is still refused, but the "
+                "ledger row is MISSING",
+                self.source_id,
+                execution_id,
+                status,
+                exc,
+            )
+
+    async def _condition_gate(self, execution_id: str) -> tuple[bool, str | None]:
+        """The metric-condition gate — decide whether this fire may proceed.
+
+        Returns ``(proceed, condition_detail)``:
+
+        * ``(True, None)`` — no condition configured (byte-for-byte
+          today's behaviour; the evaluator is NEVER called);
+        * ``(True, <{"condition": …} json>``) — the condition evaluated
+          to ``fire``; the JSON rides the fire's OWN row via
+          ``_execute_run(..., condition_detail=...)``;
+        * ``(False, None)`` — skip or error: ONE terminal
+          ``schedule_executions`` row (``skipped_by_condition`` /
+          ``condition_error``) was written and NOTHING else happened.
+
+        The evaluation runs OFF-LOOP (``asyncio.to_thread``) under an
+        outer ``asyncio.wait_for`` bound of the evaluator's own timeout
+        plus slack, so a stalled metric provider can never stall the
+        scheduler tick (the evaluator's internal hard timeout fires
+        first; this bound is the seatbelt around the handoff itself).
+        """
+        # No condition configured and no stored validation error: the
+        # byte-for-byte legacy path — do NOT even import the evaluator.
+        if self._condition is None and self._condition_error is None:
+            return (True, None)
+
+        # A malformed condition (recorded at config-parse time): every
+        # tick records a loud ``condition_error`` row — never a silent
+        # skip, never a fire.
+        if self._condition_error is not None:
+            detail = {
+                "decision": "error",
+                "reason": "condition_validation_error",
+                "code": self._condition_error,
+                "resolution": "skipped",
+            }
+            logger.error(
+                "Scheduler %s: fire %s REFUSED by condition gate "
+                "(config validation error code=%s)",
+                self.source_id,
+                execution_id,
+                self._condition_error,
+            )
+            await self._write_condition_outcome(
+                execution_id,
+                ExecutionStatus.CONDITION_ERROR.value,
+                await self._condition_detail_json(detail),
+            )
+            return (False, None)
+
+        try:
+            _sc = _schedule_condition_module()
+        except Exception as imp_exc:  # noqa: BLE001 — fail-closed, loud
+            logger.error(
+                "Scheduler %s: fire %s REFUSED — the schedule-condition "
+                "evaluator is UNAVAILABLE (%s: %s)",
+                self.source_id,
+                execution_id,
+                type(imp_exc).__name__,
+                imp_exc,
+            )
+            await self._write_condition_outcome(
+                execution_id,
+                ExecutionStatus.CONDITION_ERROR.value,
+                await self._condition_detail_json({
+                    "decision": "error",
+                    "reason": "evaluator_unavailable",
+                    "resolution": "skipped",
+                }),
+            )
+            return (False, None)
+
+        try:
+            decision = await asyncio.wait_for(
+                asyncio.to_thread(_sc.evaluate, self._condition),
+                timeout=_sc.DEFAULT_TIMEOUT_S + _CONDITION_GATE_SLACK_S,
+            )
+        except asyncio.TimeoutError:
+            logger.error(
+                "Scheduler %s: fire %s REFUSED — the condition evaluation "
+                "exceeded its bound (%ss); the tick is not stalled",
+                self.source_id,
+                execution_id,
+                _sc.DEFAULT_TIMEOUT_S + _CONDITION_GATE_SLACK_S,
+            )
+            await self._write_condition_outcome(
+                execution_id,
+                ExecutionStatus.CONDITION_ERROR.value,
+                await self._condition_detail_json({
+                    "decision": "error",
+                    "reason": "evaluation_timeout",
+                    "timeout_s": _sc.DEFAULT_TIMEOUT_S + _CONDITION_GATE_SLACK_S,
+                    "resolution": "skipped",
+                }),
+            )
+            return (False, None)
+        except Exception as eval_exc:  # noqa: BLE001 — the evaluator raised
+            logger.error(
+                "Scheduler %s: fire %s REFUSED — the condition evaluation "
+                "RAISED (%s: %s)",
+                self.source_id,
+                execution_id,
+                type(eval_exc).__name__,
+                eval_exc,
+            )
+            await self._write_condition_outcome(
+                execution_id,
+                ExecutionStatus.CONDITION_ERROR.value,
+                await self._condition_detail_json({
+                    "decision": "error",
+                    "reason": "evaluation_raised",
+                    "error": f"{type(eval_exc).__name__}: {eval_exc}",
+                    "resolution": "skipped",
+                }),
+            )
+            return (False, None)
+
+        detail_json_text = await self._condition_detail_json(
+            getattr(decision, "detail", None) or {}
+        )
+        decision_value = getattr(decision, "decision", "error")
+        if decision_value == "fire":
+            logger.info(
+                "Scheduler %s: condition gate PASSED for fire %s (%s)",
+                self.source_id,
+                execution_id,
+                detail_json_text[:200],
+            )
+            return (True, detail_json_text)
+        if decision_value == "skip":
+            logger.info(
+                "Scheduler %s: fire %s SKIPPED by condition gate (%s)",
+                self.source_id,
+                execution_id,
+                detail_json_text[:200],
+            )
+            await self._write_condition_outcome(
+                execution_id,
+                ExecutionStatus.SKIPPED_BY_CONDITION.value,
+                detail_json_text,
+            )
+            return (False, None)
+        # "error" (and anything unrecognised — fail-closed): the metric
+        # could not be read; refuse the fire and record WHY.
+        logger.error(
+            "Scheduler %s: fire %s REFUSED — condition decision=%s (%s)",
+            self.source_id,
+            execution_id,
+            decision_value,
+            detail_json_text[:200],
+        )
+        await self._write_condition_outcome(
+            execution_id,
+            ExecutionStatus.CONDITION_ERROR.value,
+            detail_json_text,
+        )
+        return (False, None)
+
+    async def _condition_detail_json(self, detail: dict) -> str | None:
+        """Serialize a condition detail through the evaluator's writer.
+
+        Never raises: a serialization failure degrades to ``None`` (the
+        ledger row then carries no detail, but the decision itself is
+        unaffected — logged loudly). The ``{"condition": …}`` sentinel
+        prefix is what the repository's completion-time preservation keys
+        on; a degraded ``None`` simply keeps today's clear semantics.
+        """
+        try:
+            _sc = _schedule_condition_module()
+            text = _sc.detail_json(dict(detail or {}))
+            if not text.startswith(_CONDITION_DETAIL_SENTINEL):
+                # Cross-module contract guard: the repository's
+                # completion-time preservation keys on the sentinel prefix;
+                # a drifted evaluator payload would silently lose the
+                # "why did this fire?" answer at completion. Loud, but the
+                # DECISION is unaffected — the text still rides the row.
+                logger.warning(
+                    "Scheduler %s: condition detail payload does NOT start "
+                    "with the %r sentinel — the completion-time preservation "
+                    "will not recognize this row",
+                    self.source_id,
+                    _CONDITION_DETAIL_SENTINEL,
+                )
+            return text
+        except Exception as exc:  # noqa: BLE001 — decoration must never gate the decision
+            logger.warning(
+                "Scheduler %s: condition detail serialization failed (%s: %s) "
+                "— the ledger row carries no detail",
+                self.source_id,
+                type(exc).__name__,
+                exc,
+            )
+            return None
+
     async def _emit_scheduled_message(self) -> None:
         """Emit the scheduled message to the message handler.
 
@@ -3650,6 +3980,24 @@ Original scheduled task:
         # The per-fire outcome (DEC-9 CRIT-1) — reset for every fire.
         self._fire_outcome = self.FIRE_OUTCOME_DIRECT
         self._rearm_cadence_slept = False
+
+        # ── THE METRIC-CONDITION GATE — FIRST, ABOVE EVERY SIDE EFFECT ──
+        # (commission schedule-metric-conditions, module sched-metric-gate)
+        # This placement IS load-bearing: the gate runs BEFORE
+        # ``_resolve_deferrable_target``, the age-cap block, the
+        # semaphore acquire and ``_execute_run``, so a refused condition
+        # (skip / error / timeout / malformed config) produces NO
+        # instance row, NO message_queue row, NO Task row, NO turn — the
+        # ONLY durable trace of the tick is the ONE
+        # ``schedule_executions`` row the gate itself writes. The
+        # ``condition_detail`` (when the gate PASSES) is carried into
+        # ``_execute_run`` as a fire-scoped parameter — NEVER through an
+        # instance attribute, which concurrent fires would
+        # cross-contaminate. A schedule WITHOUT a condition never enters
+        # the gate's evaluator (byte-for-byte today's behaviour).
+        proceed, condition_detail = await self._condition_gate(execution_id)
+        if not proceed:
+            return
 
         # R9 / W5: the deferrable target is resolved READ-ONLY at the
         # call site — the mapper is never re-entered (its mapping-miss
@@ -3733,8 +4081,17 @@ Original scheduled task:
                             logger.warning(f"Execution callback error: {e}")
                     return  # finally still runs, releases semaphore
 
-            # Execute the scheduled run (its finally handles semaphore release)
-            await self._execute_run(execution_id, "scheduled", semaphore_held=True)
+            # Execute the scheduled run (its finally handles semaphore release).
+            # The condition detail rides the CALL (fire-scoped parameter —
+            # never an instance attribute, which concurrent fires would
+            # cross-contaminate); ``None`` for a schedule without a
+            # condition keeps the row's ``error_message`` untouched.
+            await self._execute_run(
+                execution_id,
+                "scheduled",
+                semaphore_held=True,
+                condition_detail=condition_detail,
+            )
             semaphore_held = False  # _execute_run's finally releases it
             if self._fire_outcome == self.FIRE_OUTCOME_DIRECT:
                 # A DELIVERED occurrence closes the non-delivery episode
@@ -3750,11 +4107,51 @@ Original scheduled task:
             if semaphore_held and self._execution_semaphore:
                 self._execution_semaphore.release()
     
+    def _manual_bypass_condition_detail(self) -> str | None:
+        """The manual trigger's condition-BYPASS detail (fail-soft).
+
+        A manual trigger BYPASSES the metric-condition gate — an operator
+        asking NOW wins over a metric condition. The bypass is recorded
+        TRUTHFULLY on the fire's own row: the detail carries
+        ``decision: "fired"`` + ``bypassed: "manual"`` (plus the
+        validation code when only a config error exists). Never raises:
+        a detail-decoration failure degrades to ``None`` and the manual
+        fire proceeds regardless.
+        """
+        if self._condition is None and self._condition_error is None:
+            return None
+        try:
+            _sc = _schedule_condition_module()
+            if self._condition is not None:
+                return _sc.detail_json(_sc.bypass_detail(self._condition))
+            return _sc.detail_json({
+                "decision": "fired",
+                "bypassed": "manual",
+                "code": self._condition_error,
+                "reason": "condition_validation_error",
+            })
+        except Exception as exc:  # noqa: BLE001 — decoration must never block a manual fire
+            logger.warning(
+                "Scheduler %s: manual-trigger condition bypass detail "
+                "could not be built (%s: %s) — the bypassed fire proceeds "
+                "without a condition detail",
+                self.source_id,
+                type(exc).__name__,
+                exc,
+            )
+            return None
+
     async def _execute_trigger(self, execution_id: str) -> None:
         """Execute a manual trigger.
         
         Manual triggers ALWAYS use immediate execution (no job queue).
         This is a deliberate design for immediate user feedback.
+        
+        SCHEDULE METRIC CONDITIONS: a manual trigger BYPASSES the
+        metric-condition gate (an operator asking NOW wins) — but the
+        bypass is TRUTHFUL in the ledger: the fire's row carries the
+        ``bypassed: "manual"`` detail (see
+        ``_manual_bypass_condition_detail``).
         
         Args:
             execution_id: Unique ID for this execution
@@ -3787,8 +4184,16 @@ Original scheduled task:
                             logger.warning(f"Execution callback error: {e}")
                     return  # finally still runs, releases semaphore
             
-            # Execute the manual trigger (its finally handles semaphore release)
-            await self._execute_run(execution_id, "manual", semaphore_held=True)
+            # Execute the manual trigger (its finally handles semaphore
+            # release). The manual fire BYPASSES the condition gate — an
+            # operator asking NOW wins — and records the bypass truthfully
+            # on its own row.
+            await self._execute_run(
+                execution_id,
+                "manual",
+                semaphore_held=True,
+                condition_detail=self._manual_bypass_condition_detail(),
+            )
             semaphore_held = False  # _execute_run's finally releases it
         finally:
             if semaphore_held and self._execution_semaphore:

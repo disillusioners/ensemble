@@ -152,7 +152,7 @@ class ScheduleUpdate(BaseModel):
     """Request for updating a schedule."""
 
     name: str | None = Field(default=None, description="Display name for the schedule", min_length=1, max_length=128)
-    config: dict[str, Any] | None = Field(default=None, description="Schedule configuration (partial updates)")
+    config: dict[str, Any] | None = Field(default=None, description="Schedule configuration (partial updates). The condition block rides this free-form config: a merge preserves a stored condition when the key is omitted; 'condition': null removes it; a present condition is shape-validated at the write boundary.")
     instance_mode: str | None = Field(
         default=None,
         description="Instance mode: 'new_instance' (default) creates new instance per execution, 'reuse_instance' reuses existing instance. Note: a one_time schedule defaults to 'new_instance' unless 'reuse_instance' is explicitly requested (the caller-bound wake)."
@@ -246,9 +246,21 @@ class ScheduleCreate(BaseModel):
         le=6,
         description="0=Sun..6=Sat (matches phase-2 / cron DOW)",
     )
+
     run_at: datetime | None = Field(
         default=None,
         description="tz-aware preferred; naive → treated as local per resolved tz",
+    )
+    condition: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Optional fire condition: {'type': 'metric', 'metric': <registered "
+            "metric name>, 'op': 'lt|lte|gt|gte|eq', 'threshold': <number>, "
+            "'on_no_data': 'open|closed' (default open)}. SHAPE is validated "
+            "at write time (400 + a condition_ code on failure); metric "
+            "EXISTENCE is NOT validated at write time — a typo surfaces "
+            "later as condition_error in the execution ledger."
+        ),
     )
 
     @model_validator(mode="after")
@@ -322,6 +334,8 @@ class ScheduleDetailRestResponse(BaseModel):
     enabled: bool = True
     #: Derived armed flag: enabled is True AND status not in {cancelled, stopped}.
     armed: bool = True
+    #: Optional fire condition echoed from the stored config (sched-metric-rest).
+    condition: dict[str, Any] | None = None
 
 
 class ScheduleCancelRestResponse(BaseModel):

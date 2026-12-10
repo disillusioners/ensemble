@@ -705,10 +705,17 @@ class SourceRegistry:
                 """Thread-safe wrapper for execution callback."""
                 try:
                     if status == "triggered":
+                        # SCHEDULE METRIC CONDITIONS: ``error_message`` on a
+                        # ``triggered`` callback carries the fire's condition
+                        # detail (the ``{"condition": …}`` payload the gate
+                        # recorded for a fire that PASSED the gate) — store
+                        # it at INSERT so "why did this fire?" rides the
+                        # fire's own row from birth.
                         repo.record_execution_start(
                             schedule_id=schedule_id,
                             instance_id=instance_id,
                             execution_id=execution_id,
+                            detail=error_message,
                         )
                     # Addendum A closed vocabulary: all receipt statuses are
                     # terminal writes over the existing TEXT column. The

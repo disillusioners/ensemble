@@ -281,3 +281,49 @@ class TestReset:
         w6._last_readings["ensemble_load1"] = 9.9
         w6.reset_readings_for_tests()
         assert w6.last_readings()["ensemble_load1"] is None
+
+
+class TestProducerFailureInvalidatesReadings:
+    """The stale-readings pin: a producer failure mid-body must leave
+    the readings map INVALIDATED (all None), never the PREVIOUS tick's
+    values — the alert adapter (registered LAST in the same stage-A
+    tick) would otherwise evaluate stale values and freeze alerts."""
+
+    def test_a_raising_tick_invalidates_last_readings_no_stale(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        # A healthy first tick leaves REAL values behind (the stale hazard).
+        (tmp_path / "loadavg").write_text("0.50 0.75 1.00 2/100 12345\n")
+        monkeypatch.setattr(w6, "PROC_ROOT", tmp_path)
+        w6.reset_readings_for_tests()
+        w6.adapt_f25(None)
+        assert w6.last_readings()["ensemble_load1"] == 0.50
+
+        # Tick 2: a reader that is NOT try-wrapped inside adapt_f25
+        # (read_loadavg — its call site is bare) raises mid-body.
+        def boom(*args, **kwargs):
+            raise RuntimeError("w6 reader exploded")
+
+        monkeypatch.setattr(w6, "read_loadavg", boom)
+        with pytest.raises(RuntimeError):
+            w6.adapt_f25(None)
+
+        # The map was invalidated at ENTRY — no stale values survive,
+        # and the exception was NOT swallowed.
+        assert w6.last_readings() == {
+            name: None for name in w6.HOST_METRIC_NAMES
+        }
+
+    def test_a_healthy_tick_still_lands_the_real_readings(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        # The entry-time invalidation must not disturb the happy path:
+        # the final assignment still lands this tick's real readings.
+        (tmp_path / "loadavg").write_text("0.10 0.20 0.30 2/100 12345\n")
+        monkeypatch.setattr(w6, "PROC_ROOT", tmp_path)
+        w6.reset_readings_for_tests()
+        w6.adapt_f25(None)
+        r = w6.last_readings()
+        assert r["ensemble_load1"] == 0.10
+        assert r["ensemble_load5"] == 0.20
+        assert r["ensemble_load15"] == 0.30
