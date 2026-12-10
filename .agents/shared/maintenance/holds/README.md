@@ -2,6 +2,21 @@
 
 A hold marker lives in THIS directory — never under /tmp and never under any sweep class root.
 
+## Marker eligibility (read this first)
+
+A marker MUST be an explicit, non-documentation file: `README*` and any `*.md`
+file in this directory are IGNORED by the sweeper and can never assert a hold.
+
+The structured form is REQUIRED: a line `path: <absolute path>` (or
+`path=<absolute path>`), optionally prefixed with `held ` (e.g. `held path: ...`).
+A bare path mentioned in prose does NOT hold anything.
+
+Passing a `.md` file explicitly via `--hold-file` is REFUSED (rc 2) rather than
+silently ignored.
+
+The examples below are ILLUSTRATIONS inside documentation and therefore inert —
+they describe the convention; they assert no hold.
+
 ## Format
 
 A marker file's content names:
@@ -23,7 +38,9 @@ cadence: weekly
 - The dry-run reports the hold count.
 - An absent directory means zero holds (not an error).
 
-## Worked example
+## Worked example (illustration only — inert)
+
+The block below is documentation; it asserts NO hold.
 
 Marker file `.agents/shared/maintenance/holds/hold-investigation.txt`:
 
