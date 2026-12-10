@@ -132,6 +132,8 @@ def scratch(monkeypatch):
     home = base / "home"
     home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     try:
         yield base
     finally:

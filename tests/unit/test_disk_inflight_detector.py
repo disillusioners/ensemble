@@ -1409,6 +1409,8 @@ def test_post_connect_database_name_mismatch_is_refused(tmp_path, monkeypatch, c
 
     adapter = MismatchedAdapter()
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     code = detector.main(
         ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
          "--allow-db", "fixture_db", "--state-file", str(tmp_path / "state.json"),
@@ -1459,6 +1461,10 @@ def _census_child_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k in CENSUS_CHILD_ENV_ALLOWLIST}
     env.setdefault("PATH", "/usr/bin:/bin")
     env.setdefault("HOME", "/tmp")
+    # Reachability: exported pins do NOT survive a fresh env-dict builder —
+    # the pins ride INSIDE so the census child never buys a fake-HOME cache.
+    env.setdefault("GOMODCACHE", "/home/nea/go/pkg/mod")
+    env.setdefault("GOCACHE", "/home/nea/.cache/go-build")
     return env
 
 
@@ -1930,6 +1936,8 @@ def _cli(tmp_path, monkeypatch, argv, adapter=None, env=None, calls=None):
                 "POSTGRES_USER", "POSTGRES_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     for key, value in (env or {}).items():
         monkeypatch.setenv(key, value)
@@ -2098,6 +2106,8 @@ def test_default_state_file_uses_xdg_state_home(tmp_path, monkeypatch):
 def test_default_state_file_falls_back_to_local_state(tmp_path, monkeypatch):
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     path = detector.default_state_file()
     assert path.startswith(str(tmp_path / "home" / ".local" / "state"))
     assert "releases" not in path

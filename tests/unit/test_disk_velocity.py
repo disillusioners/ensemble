@@ -200,6 +200,8 @@ def _run_detector(
                 "POSTGRES_USER", "POSTGRES_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
 
     state = tmp_path / "state.json"
@@ -805,6 +807,8 @@ def test_a_corrupt_event_file_is_loud(tmp_path, monkeypatch, capsys):
                 "POSTGRES_USER", "POSTGRES_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     state = tmp_path / "state.json"
     events = tmp_path / "events.json"
@@ -854,6 +858,8 @@ def test_the_level_trigger_semantics_are_unchanged(tmp_path, monkeypatch, capsys
                 "POSTGRES_USER", "POSTGRES_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(detector, "disk_usage_pct", _sampler(4 * GIB, 96 * GIB, pct=96.0))
     code = detector.main([

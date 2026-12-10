@@ -99,6 +99,8 @@ class TestConstruction:
         """
         sentinel = workdir.parent
         monkeypatch.setenv("HOME", str(sentinel))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         target = sentinel / "workspace_test_workdir"
         target.mkdir()
         try:

@@ -281,6 +281,8 @@ def _scrub_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in SCRUBBED_KEYS:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
 
 
@@ -884,6 +886,10 @@ def _wrapper_subprocess_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ["HOME"],
+        # Reachability: the pins ride INSIDE the fresh dict (a fresh env-dict
+        # builder does not inherit exported pins) — never a fake-HOME cache.
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
         "XDG_STATE_HOME": os.environ["XDG_STATE_HOME"],
         "LANG": os.environ.get("LANG", "C.UTF-8"),
     }

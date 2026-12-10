@@ -69,6 +69,8 @@ def apply_fence(monkeypatch: Any, tmp_path: Path) -> tuple[Path, tuple[str, ...]
     fake_home.mkdir(parents=True, exist_ok=True)
     (fake_home / FAKE_HOME_SENTINEL).write_text("fake\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     return fake_home, auth_names
 
 
