@@ -28,7 +28,7 @@
 -- Convert system_background_queue from background to FIFO.
 UPDATE job_queues
 SET queue_type = 'fifo',
-    description = 'System background queue - FIFO' || char(59) || ' does not pull during blueprint peak hours (Settings -> Blueprint peak hours)'
+    description = 'System background queue - FIFO. Does not pull during blueprint peak hours (Settings -> Blueprint peak hours)'
 WHERE queue_name = 'system_background_queue'
   AND queue_type = 'background';
 

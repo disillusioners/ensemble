@@ -7059,7 +7059,11 @@ class InstanceManager:
                 project_repository_provider=lambda: self._project_repository
             )
         except Exception as exc:  # noqa: BLE001 — defensive wiring
-            logger.warning("peak gate inert")
+            logger.warning(
+                "[PeakHours] boot wiring failed (%s) — peak gate inert "
+                "(always eligible)",
+                type(exc).__name__,
+            )
 
     def set_pending_system_execution(self, instance_id: str, spec: dict) -> None:
         """Arm the post-turn executor trigger marker (D-FA1.4). Called by the
@@ -10716,7 +10720,7 @@ class InstanceManager:
             # on re-run.
             (
                 "UPDATE job_queues SET queue_type = 'fifo', "
-                "description = 'System background queue - FIFO; does not pull during blueprint peak hours (Settings -> Blueprint peak hours)' "
+                "description = 'System background queue - FIFO. Does not pull during blueprint peak hours (Settings -> Blueprint peak hours)' "
                 "WHERE queue_name = 'system_background_queue' "
                 "AND queue_type = 'background'"
             ),

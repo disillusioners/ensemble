@@ -135,7 +135,7 @@ class TestAutoProvisionSystemQueues:
                 queue_type="fifo",
                 concurrency_limit=1,
                 is_system=True,
-                description="System background queue - FIFO; does not pull during blueprint peak hours (Settings -> Blueprint peak hours)",
+                description="System background queue - FIFO. Does not pull during blueprint peak hours (Settings -> Blueprint peak hours)",
             ),
         ])
 

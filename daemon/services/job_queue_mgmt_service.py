@@ -152,7 +152,7 @@ class JobQueueMgmtService:
                 self._queue_repo.create,
                 project_id=project_id, queue_name="system_background_queue",
                 queue_type="fifo", concurrency_limit=1, is_system=True,
-                description="System background queue - FIFO; does not pull during blueprint peak hours (Settings -> Blueprint peak hours)",
+                description="System background queue - FIFO. Does not pull during blueprint peak hours (Settings -> Blueprint peak hours)",
             )
         system_queues.append(background_queue)
         

@@ -36,7 +36,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSIONS_DIR = REPO_ROOT / "daemon" / "migrations" / "versions"
 MIGRATION_FILENAME = "20261210_000001_system_background_queue_to_fifo_peak_gated.sql"
 MIGRATION_VERSION = "20261210_000001"
-NEW_DESCRIPTION = "System background queue - FIFO; does not pull during blueprint peak hours (Settings -> Blueprint peak hours)"
+NEW_DESCRIPTION = "System background queue - FIFO. Does not pull during blueprint peak hours (Settings -> Blueprint peak hours)"
 OLD_DESCRIPTION = "System background queue - only processes when ALL projects are idle"
 
 
@@ -369,7 +369,7 @@ async def test_provisioning_fifo():
     assert bg_call.kwargs.get("queue_type") == "fifo"
     assert (
         bg_call.kwargs.get("description")
-        == "System background queue - FIFO; does not pull during blueprint peak hours (Settings -> Blueprint peak hours)"
+        == "System background queue - FIFO. Does not pull during blueprint peak hours (Settings -> Blueprint peak hours)"
     )
 
 
