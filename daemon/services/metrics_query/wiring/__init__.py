@@ -58,12 +58,14 @@ from daemon.services.metrics_query.wiring.w2 import register_w2_adapters
 from daemon.services.metrics_query.wiring.w3 import register_w3_adapters
 from daemon.services.metrics_query.wiring.w4 import register_w4_adapters
 from daemon.services.metrics_query.wiring.w5 import register_w5_adapters
+from daemon.services.metrics_query.wiring.w6 import register_w6_adapters
 
 register_w1_adapters()
 register_w2_adapters()
 register_w3_adapters()
 register_w4_adapters()
 register_w5_adapters()
+register_w6_adapters()
 
 
 def default_adapters() -> tuple[PullAdapter, ...]:
