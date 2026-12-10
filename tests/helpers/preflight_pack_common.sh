@@ -87,6 +87,8 @@ pf_fence_init() {
     unset UP_TARGET LOG_TAG
 
     export HOME="$PF_FAKE_HOME"
+    export GOMODCACHE=/home/nea/go/pkg/mod
+    export GOCACHE=/home/nea/.cache/go-build
     export PORT=8079
     export LOG_TAG=pf-pack
     export INSTALL_DIR="$PF_SB/install"

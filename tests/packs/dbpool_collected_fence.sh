@@ -58,6 +58,8 @@ _TMP_OUT=$(mktemp)
 set +e
 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \
   HOME="$_TMP_HOME" \
+  GOMODCACHE=/home/nea/go/pkg/mod \
+  GOCACHE=/home/nea/.cache/go-build \
   /home/nea/ensemble-src/.venv/bin/python -m pytest "$@" "${ARGS[@]}" --collect-only -q >"$_TMP_OUT" 2>&1
 _PYTEST_RC=$?
 set -e

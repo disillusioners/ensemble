@@ -71,6 +71,8 @@ env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD \
     -u POSTGRES_PORT -u DATABASE_URL -u DATABASE_URL_POSTGRES \
     -u ENSEMBLE_CONFIG -u PGHOST -u PGPORT -u PGDATABASE -u PGUSER -u PGPASSWORD \
     HOME="$FAKE_HOME" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
     timeout 300 "$PY" -m pytest \
     tests/unit/services/test_schedule_fire_watch.py \
     --tb=short -q -rA -p no:cacheprovider \

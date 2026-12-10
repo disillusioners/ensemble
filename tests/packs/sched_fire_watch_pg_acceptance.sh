@@ -166,6 +166,8 @@ env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD \
     -u POSTGRES_PORT -u DATABASE_URL -u DATABASE_URL_POSTGRES \
     -u ENSEMBLE_CONFIG -u PGHOST -u PGPORT -u PGDATABASE -u PGUSER -u PGPASSWORD \
     HOME="$FAKE_HOME" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
     PYTHONPATH="$TREE" \
     timeout 600 "$PY" -m pytest \
     tests/e2e/test_sched_fire_watch_pg_out_of_tree.py \

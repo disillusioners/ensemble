@@ -113,6 +113,9 @@ soak_pack_fake_home() {
     esac
     export HOME="$SOAK_PACK_FAKE_HOME"
     export SOAK_PACK_FAKE_HOME
+    export GOMODCACHE=/home/nea/go/pkg/mod
+    export GOCACHE=/home/nea/.cache/go-build
+    export UV_CACHE_DIR=/home/nea/.cache/uv
 }
 
 # ── 2. THE PER-VARIABLE ENV SCRUB ───────────────────────────────────

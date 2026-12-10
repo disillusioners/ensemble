@@ -71,6 +71,8 @@ setup_fake_home() {
     FAKE_HOME="$(mktemp -d /tmp/ens-upglib-home.XXXXXX)"
     _register_fixture "$FAKE_HOME"
     export HOME="$FAKE_HOME"
+    export GOMODCACHE=/home/nea/go/pkg/mod
+    export GOCACHE=/home/nea/.cache/go-build
 }
 
 preflight_guard() {

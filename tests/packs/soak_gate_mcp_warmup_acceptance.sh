@@ -100,6 +100,9 @@ soak_start_child() {
     rm -f "$report" "$ready"
     env -u POSTGRES_URL -u DAEMON_PORT -u PORT \
         HOME="$SOAK_PACK_FAKE_HOME" \
+        GOMODCACHE=/home/nea/go/pkg/mod \
+        GOCACHE=/home/nea/.cache/go-build \
+        UV_CACHE_DIR=/home/nea/.cache/uv \
         POSTGRES_HOST="$POSTGRES_HOST" POSTGRES_PORT="$POSTGRES_PORT" \
         POSTGRES_DB="$POSTGRES_DB" POSTGRES_USER="$POSTGRES_USER" POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
         PORT="$port" \
@@ -387,6 +390,9 @@ tests/unit/test_context7_builtin.py::TestContext7Bootstrap::test_schema_drift_re
 UNIT_LOG="$WORKDIR/unit.log"
 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
     HOME="$SOAK_PACK_FAKE_HOME" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
+    UV_CACHE_DIR=/home/nea/.cache/uv \
     # The unit set carries the KNOWN-BASELINE reds (documented below) —
     # the rc capture must be errexit-safe under `set -e`.
     UNIT_RC=0
@@ -440,6 +446,9 @@ fi
 INTEG_LOG="$WORKDIR/integration.log"
 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
     HOME="$SOAK_PACK_FAKE_HOME" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
+    UV_CACHE_DIR=/home/nea/.cache/uv \
     # The rc capture must be errexit-safe under `set -e` (the gate
     # ASSERTS the rc, it does not abort on it).
     INTEG_RC=0
@@ -480,6 +489,9 @@ for p in "${PACK_FILES[@]}"; do
     prc=0
     env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
         HOME="$SOAK_PACK_FAKE_HOME" \
+        GOMODCACHE=/home/nea/go/pkg/mod \
+        GOCACHE=/home/nea/.cache/go-build \
+        UV_CACHE_DIR=/home/nea/.cache/uv \
         bash "$REPO_ROOT/$p" > "$plog" 2>&1 || prc=$?
     if [ "$prc" = "0" ]; then
         PACK_PASS=$(( PACK_PASS + 1 ))

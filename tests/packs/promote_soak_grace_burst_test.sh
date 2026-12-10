@@ -259,6 +259,9 @@ rm -f "$REPORT" "$READY"
 env | sort > "$WORKDIR/child-env.txt"
 env -u POSTGRES_URL -u DAEMON_PORT -u PORT \
     HOME="$SOAK_PACK_FAKE_HOME" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
+    UV_CACHE_DIR=/home/nea/.cache/uv \
     POSTGRES_HOST="$POSTGRES_HOST" POSTGRES_PORT="$POSTGRES_PORT" \
     POSTGRES_DB="$POSTGRES_DB" POSTGRES_USER="$POSTGRES_USER" POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
     PORT="$BURST_PORT" \

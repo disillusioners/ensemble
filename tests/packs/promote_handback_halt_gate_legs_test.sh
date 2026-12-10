@@ -115,6 +115,8 @@ leg_sandbox() {
     FAKE_HOME="$(mktemp -d "/home/nea/.phh-gate-legs-${tag}.XXXXXX")"
     chmod 700 "$FAKE_HOME"
     export HOME="$FAKE_HOME"
+    export GOMODCACHE=/home/nea/go/pkg/mod
+    export GOCACHE=/home/nea/.cache/go-build
     INSTALL_DIR="$FAKE_HOME/agents-ensemble"
     mkdir -p "$INSTALL_DIR/releases"
     LISTENER_PID=""
