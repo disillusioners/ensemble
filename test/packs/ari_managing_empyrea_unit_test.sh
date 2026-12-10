@@ -84,7 +84,7 @@ echo "[pack-fence] FAKE_HOME=$FAKE_HOME daemon=$RESOLVED"
 
 # Per-variable scrub runner (the scrub list is explicit — never a glob).
 run_py() {
-  env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_PORT -u DATABASE_URL -u DATABASE_URL_POSTGRES -u ENSEMBLE_CONFIG HOME="$FAKE_HOME" timeout 300 "$PY" "$@"
+  env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_PORT -u DATABASE_URL -u DATABASE_URL_POSTGRES -u ENSEMBLE_CONFIG HOME="$FAKE_HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build timeout 300 "$PY" "$@"
 }
 
 RC=0
@@ -99,7 +99,7 @@ if [ ! -f "$TREE/$BACKEND_PINS" ]; then
   LEG_STATUS+=("a:FAIL(target-missing)")
   RC=1
 else
-  echo "[pack-fence] node census: $(env HOME="$FAKE_HOME" timeout 60 "$PY" -m pytest "$BACKEND_PINS" --collect-only -q -p no:cacheprovider 2>/dev/null | grep -E "collected|no tests ran" | tail -n 1)"
+  echo "[pack-fence] node census: $(env HOME="$FAKE_HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build timeout 60 "$PY" -m pytest "$BACKEND_PINS" --collect-only -q -p no:cacheprovider 2>/dev/null | grep -E "collected|no tests ran" | tail -n 1)"
   LEG_A_LOG="$FAKE_HOME/leg-a.log"
   if run_py -m pytest "$BACKEND_PINS" --tb=short -q -rA -p no:cacheprovider 2>&1 | tee "$LEG_A_LOG"; then
     LEG_STATUS+=("a:PASS")
@@ -120,7 +120,7 @@ if [ ! -f "$TREE/$FENCE_TEST" ]; then
   LEG_STATUS+=("b:FAIL(target-missing)")
   RC=1
 else
-  echo "[pack-fence] node census: $(env HOME="$FAKE_HOME" timeout 60 "$PY" -m pytest "$FENCE_TEST" --collect-only -q -p no:cacheprovider 2>/dev/null | grep -E "collected|no tests ran" | tail -n 1)"
+  echo "[pack-fence] node census: $(env HOME="$FAKE_HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build timeout 60 "$PY" -m pytest "$FENCE_TEST" --collect-only -q -p no:cacheprovider 2>/dev/null | grep -E "collected|no tests ran" | tail -n 1)"
   LEG_B_LOG="$FAKE_HOME/leg-b.log"
   if run_py -m pytest "$FENCE_TEST" --tb=short -q -rs -p no:cacheprovider 2>&1 | tee "$LEG_B_LOG"; then
     LEG_STATUS+=("b:PASS")
@@ -141,7 +141,7 @@ if [ ! -f "$TREE/$TOKEN_GATE" ]; then
   LEG_STATUS+=("b2:FAIL(target-missing)")
   RC=1
 else
-  echo "[pack-fence] node census: $(env HOME="$FAKE_HOME" timeout 60 "$PY" -m pytest "$TOKEN_GATE" --collect-only -q -p no:cacheprovider 2>/dev/null | grep -E "collected|no tests ran" | tail -n 1)"
+  echo "[pack-fence] node census: $(env HOME="$FAKE_HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build timeout 60 "$PY" -m pytest "$TOKEN_GATE" --collect-only -q -p no:cacheprovider 2>/dev/null | grep -E "collected|no tests ran" | tail -n 1)"
   LEG_B2_LOG="$FAKE_HOME/leg-b2.log"
   if run_py -m pytest "$TOKEN_GATE" --tb=short -q -rs -p no:cacheprovider 2>&1 | tee "$LEG_B2_LOG"; then
     LEG_STATUS+=("b2:PASS")

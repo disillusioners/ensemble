@@ -214,6 +214,8 @@ SCRUB=(
 run_pytest() {
   "${SCRUB[@]}" \
     HOME="$FAKE_HOME" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
     XDG_CACHE_HOME="$FAKE_HOME/cache" \
     PYTHONPATH="$PROJECT_DIR" \
     "$PY" -m pytest "$@" -q --tb=line --override-ini="addopts="
@@ -245,6 +247,8 @@ echo "--- phase 0: the import guard ---"
 IMPORT_GUARD_LOG="$FAKE_HOME/import-guard.log"
 "${SCRUB[@]}" \
   HOME="$FAKE_HOME" \
+  GOMODCACHE=/home/nea/go/pkg/mod \
+  GOCACHE=/home/nea/.cache/go-build \
   XDG_CACHE_HOME="$FAKE_HOME/cache" \
   PYTHONPATH="$PROJECT_DIR" \
   "$PY" - "$PROJECT_DIR" >"$IMPORT_GUARD_LOG" 2>&1 <<'GUARDEOF'

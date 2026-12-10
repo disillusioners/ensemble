@@ -462,6 +462,8 @@ ENSEMBLE_SELF_ENV=dev
 ENSEMBLE_CONFIG=${REPO_ROOT}/config.yaml
 PYTHONPATH=${REPO_ROOT}
 HOME=${FAKE_HOME}
+GOMODCACHE=/home/nea/go/pkg/mod
+GOCACHE=/home/nea/.cache/go-build
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 LANG=C.UTF-8
 DATA_DIR=${SCRATCH}/data
@@ -530,7 +532,7 @@ EOF
     # scratch dir): daemon package + config.yaml + agents/ must all resolve.
     RESOLVE="$(
         cd "$SCRATCH" || exit 1
-        env -i PATH=/usr/bin:/bin HOME="$FAKE_HOME" \
+        env -i PATH=/usr/bin:/bin HOME="$FAKE_HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
             PYTHONPATH="$REPO_ROOT" ENSEMBLE_CONFIG="$REPO_ROOT/config.yaml" \
             "$REPO_ROOT/.venv/bin/python" -c \
             'import daemon,os,pathlib;print(daemon.__file__);print(pathlib.Path(daemon.__file__).parent.parent/"agents");print(os.environ.get("ENSEMBLE_CONFIG"))' 2>/dev/null
@@ -647,7 +649,7 @@ MOCK_EOF
     # verifies this (a wrapper shell would fork and $! would point at the
     # wrapper, not the listener — the socket owner is the authoritative
     # exact PID).
-    env -i PATH=/usr/bin:/bin HOME="$FAKE_HOME" \
+    env -i PATH=/usr/bin:/bin HOME="$FAKE_HOME" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
         "$MOCK_PY" "$MOCK_SCRIPT" --host 127.0.0.1 --port "$MOCK_PORT" \
         > "$BUNDLE/mock_llm.log" 2>&1 &
     MOCK_PID=$!

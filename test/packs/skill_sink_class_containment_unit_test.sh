@@ -216,6 +216,8 @@ run_pytest() {
   timeout "$tmo" "${SCRUB[@]}" \
     ENSEMBLE_SELF_ENV=dev \
     HOME="$FAKE_HOME" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
     XDG_CACHE_HOME="$FAKE_HOME/cache" \
     PYTHONPATH="$PROJECT_DIR" \
     sh -c "$FENCE_SNIPPET" sh "$SCRUB_WRAPPER" "$@" > "$log" 2>&1
@@ -230,6 +232,8 @@ GUARD_RC=0
 timeout "${CENSUS_TIMEOUT_S}" "${SCRUB[@]}" \
   ENSEMBLE_SELF_ENV=dev \
   HOME="$FAKE_HOME" \
+  GOMODCACHE=/home/nea/go/pkg/mod \
+  GOCACHE=/home/nea/.cache/go-build \
   XDG_CACHE_HOME="$FAKE_HOME/cache" \
   PYTHONPATH="$PROJECT_DIR" \
   "$PY" - "$PROJECT_DIR" >> "$GUARD_LOG" 2>&1 <<'GUARDEOF' || GUARD_RC=$?

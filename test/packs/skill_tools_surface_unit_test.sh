@@ -166,6 +166,8 @@ FAKE_HOME="$(mktemp -d /tmp/skill-tools-surface-pack-XXXXXX)"
 scrub() {
     env "${ENV_UNSET[@]}" ENSEMBLE_SELF_ENV=dev \
         HOME="$FAKE_HOME" \
+        GOMODCACHE=/home/nea/go/pkg/mod \
+        GOCACHE=/home/nea/.cache/go-build \
         XDG_CACHE_HOME="$FAKE_HOME/cache" \
         PYTHONPATH="$PROJECT_DIR" \
         sh -c "$FENCE_SNIPPET" sh "$@"
@@ -194,6 +196,8 @@ echo
 # SCRUB_CMD is an argv ARRAY (a shell function cannot be wrapped by `timeout`).
 SCRUB_CMD=(env "${ENV_UNSET[@]}" ENSEMBLE_SELF_ENV=dev
     HOME="$FAKE_HOME"
+    GOMODCACHE=/home/nea/go/pkg/mod
+    GOCACHE=/home/nea/.cache/go-build
     XDG_CACHE_HOME="$FAKE_HOME/cache"
     PYTHONPATH="$PROJECT_DIR"
     sh -c "$FENCE_SNIPPET" sh ./scripts/run_tests_scrubbed.sh)
