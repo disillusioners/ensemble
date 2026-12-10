@@ -173,6 +173,13 @@ class ScheduleCreatePayload(BaseModel):
         default="new_instance",
         description="new_instance (default) | reuse_instance",
     )
+    condition: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Optional fire condition block (sched-metric-rest); validated at "
+            "write time in the service; omitted from config when None."
+        ),
+    )
 
 
 class ScheduleCreateResponse(BaseModel):
@@ -249,6 +256,9 @@ class ScheduleDetail(BaseModel):
     #: Derived armed flag: ``enabled`` is True AND ``status`` not in
     #: {cancelled, stopped}.  A disarmed row renders NO next-fire.
     armed: bool = True
+    #: Optional fire condition echoed from the stored config
+    #: (sched-metric-rest).  ``None`` when the row carries none.
+    condition: dict[str, Any] | None = None
 
 
 class ScheduleListItem(ScheduleDetail):
@@ -483,6 +493,8 @@ def _build_config_json(
     # One-time schedules are forced to new_instance by the adapter anyway;
     # store the requested value so the echo is honest.
     config["instance_mode"] = payload.instance_mode
+    if payload.condition is not None:
+        config["condition"] = payload.condition
     if run_at_iso is not None:
         config["run_at"] = run_at_iso
     if cron_expression is not None:
@@ -1010,12 +1022,44 @@ def _row_to_detail(
         window=ScheduleWindow(**view["window"]) if view["window"] else None,
         enabled=bool(getattr(row, "enabled", True)),
         armed=is_armed(getattr(row, "enabled", True), getattr(row, "status", None)),
+        condition=config.get("condition"),
     )
 
 
 # ---------------------------------------------------------------------------
 # Service functions (module-level async; phase 3 imports these names verbatim)
 # ---------------------------------------------------------------------------
+
+
+def _validate_condition_shape(condition: Any) -> None:
+    """Validate the OPTIONAL fire condition block (SHAPE only — sched-metric-rest).
+
+    Delegates to the frozen ``schedule_condition`` contract: ``parse_condition``
+    raises ``ConditionValidationError`` with a ``.code`` in the ``condition_*``
+    family and a bounded ``str(exc)``. The failure is re-raised as
+    ``ValueError(f"{exc.code}: {exc}")`` — the same ValueError space every
+    other create-input error uses, so the REST boundary (routers/schedules.py
+    POST) maps the leading code to a 400 with
+    ``detail={"code": <condition_ code>, "message": str(e)}``.
+
+    Metric EXISTENCE is deliberately NOT checked here (commission ruling):
+    a typo'd metric name is a FIRE-time concern and surfaces later as
+    ``condition_error`` in the execution ledger.
+    """
+    if condition is None:
+        return
+    # Lazy import: the dependency is frozen and written in parallel
+    # (slot sched-metric-condition); importing at module scope would make
+    # THIS module unimportable until that branch merges.
+    from daemon.services.schedule_condition import (
+        ConditionValidationError,
+        parse_condition,
+    )
+
+    try:
+        parse_condition(condition)
+    except ConditionValidationError as exc:
+        raise ValueError(f"{exc.code}: {exc}") from exc
 
 
 async def create_schedule(
@@ -1034,6 +1078,10 @@ async def create_schedule(
     """
     if isinstance(payload, dict):
         payload = ScheduleCreatePayload.model_validate(payload)
+
+    # (0) Condition SHAPE validation (sched-metric-rest) — before any DB
+    # touch, so an invalid block fails fast carrying its condition_ code.
+    _validate_condition_shape(payload.condition)
 
     repo = _require_repo()
 
