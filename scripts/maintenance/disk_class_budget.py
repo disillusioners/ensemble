@@ -10,7 +10,7 @@ class that is over its budget is an ACTION even when the disk is far from 90 %.
 
 This module OWNS the machine-side budget table (the enforced numbers).  The
 POLICY side of the same table lives in
-``agents/ari/skills-template/resource-threshold-response.md`` (v1.3.2, written
+``agents/ari/skills-template/resource-threshold-response.md`` (v1.3.3, written
 by a sibling module).  The drift tripwire in
 ``tests/unit/test_disk_class_budget.py`` parses that file when present and
 compares its class-key set to :data:`BUDGET_TABLE`.
@@ -32,6 +32,10 @@ DESIGN RULES
   figures come from out-of-band observation, never from a live /tmp
   enumeration by this module.  This module MEASURES and DECIDES only; it
   removes nothing (no host cleanup, no deletions, no /tmp sweeps).
+  ``tmp-first-level-unattended`` is the ONE scoped exception: an
+  Empire-scoped override (Emperor ruling 2026-12-10) permits FIRST-LEVEL
+  /tmp enumeration for that class alone, and only under its age guard +
+  ordered fence set — never a general /tmp enumeration, never a recursion.
 * ext4 has no reflink and hardlinks write through — never proposed here.
 * Root mtimes are clobbered — btime / max-descendant-mtime only (not used
   here; noted for callers).
@@ -120,7 +124,7 @@ KIB = 1024
 
 UNMEASURED = "UNMEASURED"
 
-EXPECTED_POLICY_VERSION = "1.3.2"
+EXPECTED_POLICY_VERSION = "1.3.3"
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY_PATH = _REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
@@ -161,7 +165,15 @@ if not _OWNERSHIP_IMPORTED:
 NOT_APPLICABLE = "NOT_APPLICABLE"
 
 # Classes that have no lane-ownership concept: explicitly cleared (permissive).
-NO_OWNERSHIP_CLASSES = frozenset({"journald-vacuum-keep-1GiB", "user-caches"})
+# ``tmp-first-level-unattended`` is here because it has NO lane-ownership
+# concept — it is an Empire-scoped override, not a lane's working state.  A
+# LANE-OWNED class with no supplied verdict fails closed to OWNERSHIP_UNKNOWN
+# (see ``resolve_ownership`` below) and would silently DISABLE the class;
+# that is the WRONG outcome for an Emperor-authorized override, so the class
+# is cleared explicitly instead.
+NO_OWNERSHIP_CLASSES = frozenset(
+    {"journald-vacuum-keep-1GiB", "user-caches", "tmp-first-level-unattended"}
+)
 
 
 def resolve_ownership(class_key: str, ownership_verdicts=None) -> str:
@@ -343,6 +355,37 @@ BUDGET_TABLE: List[BudgetEntry] = [
         "the current release's tree and the rollback target's tree. Growth: ~1.07 GiB "
         "per promote — the class REGROWS (v0.32.25's promote added a tree while "
         "superseding v0.32.24's); a one-time reclaim is undone in ~13 promotes.",
+    ),
+    BudgetEntry(
+        class_key="tmp-first-level-unattended",
+        measured_bytes=0,
+        byte_budget=0,
+        measured_label="0 B eligible (measured 2026-12-10T09:08:39Z: 199 "
+        "first-level /tmp dirs, 63 older than 3d, every one fenced — 51 "
+        ".git-marked, 8 dot-dirs, 3 system-private, 1 with a recent descendant)",
+        guard="AGE GUARD IS THE BOUND (first-level /tmp directory untouched for "
+        "> 3*86400 s, descendant-inclusive recency); ordered fences: dot / "
+        "systemd-private / systemd-tmpfiles / snap-private-tmp / snap. / "
+        "hsperfdata / registered-worktree / registered-worktree-ancestor / "
+        "in-use / .git-marker / symlink / not-a-directory / mount-point / "
+        "nested-git / secret-bearing / held-by-name; SCOPED OVERRIDE — /tmp "
+        "ONLY; never generalised to /home, /var or the worktree forest",
+        needs="none — authorized (Emperor ruling 2026-12-10: aggressive cleanup "
+        "inside /tmp is permitted because /tmp is temporary and recoverable)",
+        executability=EXECUTABLE_NOW,
+        provenance="tmp first-level unattended dirs; measured 2026-12-10T09:08:39Z: "
+        "199 first-level /tmp dirs, 63 older than 3d, every one fenced (51 "
+        ".git-marked, 8 dot-dirs, 3 system-private, 1 with a recent descendant) — "
+        "so ZERO bytes are eligible TODAY and measured_bytes is honestly 0. "
+        "Emperor ruling 2026-12-10, verbatim fragment: 'any first level sub dir "
+        "in tmp not touched in 3days, just remove it'. CORRECTION: .git-marked "
+        "/tmp dirs are open-source repos under investigation (QnA / "
+        "external-experience mining) and are NOT scratch — hence the .git-marker "
+        "and nested-git fences. byte_budget=0 here does NOT mean measure-only. "
+        "Unlike the ephemeral-dir sibling, the AGE GUARD is this class's bound "
+        "and the selective rule is the ordered fence set; the module's apply "
+        "gate is the fence+age selection, never an over-budget test. Growth: "
+        "bounded by 3 days of accumulation once wired.",
     ),
     BudgetEntry(
         class_key="pytest-scratch-residue",

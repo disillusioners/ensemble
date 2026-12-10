@@ -3,10 +3,10 @@
 Tests the per-class budget table, its evaluation, and the budget-aware
 selection (bytes, not percentage, as the action trigger).  Also carries the
 drift tripwire that compares this module's class keys against the policy side
-in ``agents/ari/skills-template/resource-threshold-response.md`` (v1.3.2).
+in ``agents/ari/skills-template/resource-threshold-response.md`` (v1.3.3).
 
 The drift tripwire FAILS LOUDLY when the policy file is absent or its
-frontmatter version is not the expected revision (1.3.2).  A mismatch means
+frontmatter version is not the expected revision (1.3.3).  A mismatch means
 the tripwire is DISARMED — the code side was left behind — and a DISARMED
 tripwire must NEVER read as a pass: it FAILS.  It never skips: a skip is a
 green-looking pass (pytest exits 0 with the leg skipped), which is exactly
@@ -24,7 +24,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_class_budget.py"
 POLICY_PATH = REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
-EXPECTED_POLICY_VERSION = "1.3.2"
+EXPECTED_POLICY_VERSION = "1.3.3"
 
 
 def _load():
@@ -299,6 +299,7 @@ EXECUTABILITY_EXPECTED = {
     "orphaned-run-dir-scratch": "not-executable",
     "shakedown-fleet-tmp": "executable-now",
     "superseded-release-stage-trees": "executable-now",
+    "tmp-first-level-unattended": "executable-now",
     "pytest-scratch-residue": "not-executable",
     "user-caches": "needs-one-time-step",
     "tmp-test-clones": "not-executable",
@@ -500,4 +501,4 @@ def test_policy_version_constant():
         f"literal below), or one of them is a second, silently divergent "
         f"truth"
     )
-    assert mod.EXPECTED_POLICY_VERSION == "1.3.2"
+    assert mod.EXPECTED_POLICY_VERSION == "1.3.3"

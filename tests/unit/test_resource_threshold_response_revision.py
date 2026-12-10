@@ -1,18 +1,19 @@
-"""Revision guard for agents/ari/skills-template/resource-threshold-response.md (v1.3.1).
+"""Revision guard for agents/ari/skills-template/resource-threshold-response.md (v1.3.3).
 
-Pins TWO containment contracts, the version agreement between the skill
-frontmatter and agents/ari/skill-set.yaml, the seven ranked reclaim classes,
+Pins the containment contracts, the version agreement between the skill
+frontmatter and agents/ari/skill-set.yaml, the eleven ranked reclaim classes,
 the velocity trigger, and FIXTURE 6 (ceiling vs bytes).
 
-- ``test_strict_superset_of_v1_3_1`` pins the CAPTURED v1.3.1 revision
-  (tests/fixtures/resource_threshold_response/v1.3.1.md — a byte capture of
+- ``test_strict_superset_of_v1_3_2`` pins the CAPTURED v1.3.2 revision
+  (tests/fixtures/resource_threshold_response/v1.3.2.md — a byte capture of
   the post-fix skill) against the live body: the live skill must contain
   every line of its own captured revision, or the body drifted without a
-  re-capture.
-- ``test_v1_2_2_lineage_preserved_minus_named_exemptions`` pins the
-  INHERITED v1.2.2 lineage against the live body, except for an explicit,
-  NAMED, exact-length list of the v1.2.2 fixture lines the v1.3.1
-  Measure-block truth fix legitimately changed.
+  re-capture — except the NAMED, exact-length list of lines the v1.3.3
+  class insertion legitimately renumbered.
+- ``test_v1_3_1_lineage_preserved_minus_named_exemptions`` and
+  ``test_v1_2_2_lineage_preserved_minus_named_exemptions`` pin the
+  INHERITED lineages against the live body, except for their own explicit,
+  NAMED, exact-length exemption lists.
 
 It also pins the EXECUTABILITY dimension of the per-class budget table: the
 ``Executability`` column (spelled exactly), the three-value closed
@@ -54,6 +55,7 @@ EXECUTABILITY_BY_CLASS = {
     "orphaned-run-dir-scratch": "not-executable",
     "shakedown-fleet-tmp": "executable-now",
     "superseded-release-stage-trees": "executable-now",
+    "tmp-first-level-unattended": "executable-now",
     "pytest-scratch-residue": "not-executable",
     "user-caches": "needs-one-time-step",
     "tmp-test-clones": "not-executable",
@@ -71,6 +73,7 @@ EXECUTABILITY_RANK = {
 CLASS_ORDER = [
     "shakedown-fleet-tmp",
     "superseded-release-stage-trees",
+    "tmp-first-level-unattended",
     "journald-vacuum-keep-1GiB",
     "user-caches",
     "orphaned-run-dir-scratch",
@@ -221,16 +224,49 @@ def _skillset_version(text: str) -> str:
     return m.group(1)
 
 
+#: The EXACT v1.3.2 fixture lines the v1.3.3 class-insertion legitimately
+#: RENUMBERED (byte-identical to the fixture lines they exempt): the eight
+#: narrative headings ``### Class 3`` .. ``### Class 10`` moved to
+#: ``### Class 4`` .. ``### Class 11`` when ``### Class 3 — /tmp first-level
+#: dirs untouched 3 days`` was inserted at position THIRD (the executability
+#: order is load-bearing: the new class is executable-now and must not
+#: outrank Class 1 or Class 2, nor be outranked by needs-one-time-step).
+V1_3_2_LEGITIMATE_AMENDMENTS = [
+    "### Class 3 — journald, /var/log/journal — needs-one-time-step",
+    "### Class 4 — user caches (~/.cache 2.55 GiB + ~/.npm 1.20 GiB + /var/cache 0.54 GiB) — needs-one-time-step",
+    "### Class 5 — orphaned run-dir scratch — not-executable",
+    "### Class 6 — .pytest-scratch residue in live trees — not-executable",
+    "### Class 7 — ~/.local/share — not-executable",
+    "### Class 8 — the `.ephemeral/` class name — not-executable",
+    "### Class 9 — 36 /tmp test clones — not-executable",
+    "### Class 10 — leak detection — not-executable",
+]
+
+
 def test_strict_superset_of_v1_3_2():
     """The live body must contain every line of its own captured v1.3.2 revision.
 
     The fixture is a byte capture of the post-fix skill; a line dropped or
-    changed in the live body without a RE-CAPTURE fails here.
+    changed in the live body without a RE-CAPTURE fails here.  The ONLY
+    exemptions are the NAMED, EXACT-length amendments above (the eight
+    renumbered narrative headings) — the exemption list is asserted
+    non-empty and of EXACT length so it can never silently widen.
     """
     fixture_lines = [ln for ln in FIXTURE.read_text().splitlines() if ln.strip()]
     new_lines = SKILL.read_text().splitlines()
+    assert V1_3_2_LEGITIMATE_AMENDMENTS, "exemption list must be non-empty"
+    assert len(V1_3_2_LEGITIMATE_AMENDMENTS) == 8, (
+        "exemption list must stay EXACTLY 8 lines — a wider list would let "
+        "the v1.3.2 lineage erode silently: %r" % (V1_3_2_LEGITIMATE_AMENDMENTS,)
+    )
+    for ex in V1_3_2_LEGITIMATE_AMENDMENTS:
+        assert ex in fixture_lines, (
+            "exemption names no verbatim v1.3.2 fixture line: %r" % ex
+        )
     for ln in fixture_lines:
         if ln.strip() == "version: 1.3.2":
+            continue
+        if ln in V1_3_2_LEGITIMATE_AMENDMENTS:
             continue
         assert ln in new_lines, "v1.3.2 line dropped from live body: %r" % ln
 
@@ -275,10 +311,22 @@ def test_v1_3_1_lineage_preserved_minus_named_exemptions():
         assert ex in fixture_lines, (
             "exemption names no verbatim v1.3.1 fixture line: %r" % ex
         )
+    # The v1.3.3 class insertion RENUMBERED the SAME eight narrative headings
+    # in this lineage too (the v1.3.1 and v1.3.2 captures carry byte-identical
+    # Class 3..Class 10 headings — asserted below, so the share is PROVEN, not
+    # assumed). They are one named amendment fact, so ONE named list governs
+    # both lineage pins; the v1.3.1-SPECIFIC list above stays EXACTLY 5.
+    for ex in V1_3_2_LEGITIMATE_AMENDMENTS:
+        assert ex in fixture_lines, (
+            "the renumbering amendment names no verbatim v1.3.1 fixture line: %r"
+            % ex
+        )
     for ln in fixture_lines:
         if ln.strip() == "version: 1.3.1":
             continue
         if ln in V1_3_1_LEGITIMATE_AMENDMENTS:
+            continue
+        if ln in V1_3_2_LEGITIMATE_AMENDMENTS:
             continue
         assert ln in new_lines, (
             "v1.3.1 lineage line dropped or changed without a named "
@@ -399,11 +447,11 @@ def test_the_two_new_class_keys_are_present():
     assert ".ephemeral/ commission (5f863964)" in text
 
 
-def test_budget_table_has_ten_rows_and_the_pinned_budgets():
-    """The per-class budget TABLE carries the ten ruled rows and their budgets."""
+def test_budget_table_has_eleven_rows_and_the_pinned_budgets():
+    """The per-class budget TABLE carries the eleven ruled rows and their budgets."""
     text = SKILL.read_text()
     table = _budget_table_rows()
-    assert len(table) == 10, "the budget table must carry exactly ten rows, got %d" % len(table)
+    assert len(table) == 11, "the budget table must carry exactly eleven rows, got %d" % len(table)
     assert [r[0] for r in table] == CLASS_ORDER
     budgets = {r[0]: r[1] for r in table}
     assert budgets == {
@@ -411,6 +459,7 @@ def test_budget_table_has_ten_rows_and_the_pinned_budgets():
         "orphaned-run-dir-scratch": 0,
         "shakedown-fleet-tmp": 1073741824,
         "superseded-release-stage-trees": 2688968489,
+        "tmp-first-level-unattended": 0,
         "pytest-scratch-residue": 536870912,
         "user-caches": 0,
         "tmp-test-clones": 2147483648,
@@ -446,7 +495,7 @@ def test_executability_column_is_spelled_exactly_and_sits_after_the_unblock_ruli
 
 
 def test_executability_column_parses_to_the_pinned_values():
-    """The Executability column parses to the ten pinned verdicts."""
+    """The Executability column parses to the eleven pinned verdicts."""
     parsed = _policy_executability()
     assert set(parsed) == set(EXECUTABILITY_BY_CLASS), (
         "executability key set drift: %s" % sorted(parsed)
@@ -487,7 +536,7 @@ def test_the_class_order_encodes_executability():
         int(m.group(1))
         for m in re.finditer(r"^### Class (\d+) — ", SKILL.read_text(), re.M)
     ]
-    assert numbers == list(range(1, 11)), (
+    assert numbers == list(range(1, 12)), (
         "the narrative class numbering is not consecutive: %s" % numbers
     )
 
