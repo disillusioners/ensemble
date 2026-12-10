@@ -442,6 +442,38 @@ def tree_bytes(path: str) -> int:
     return total
 
 
+def max_descendant_mtime_including_dirs(path: str) -> Optional[float]:
+    """Newest mtime among ALL descendant entries (files AND directories).
+
+    WHY THIS EXISTS (do not delete): the sibling's
+    ``disk_reclaim_eligibility.max_descendant_mtime`` considers REGULAR FILES
+    only.  A tree made of directories with zero files therefore yields
+    ``newest is None``, and a caller that trusted that would silently fall back
+    to a top-level mtime that LIES about content churn (on 2026-12-10
+    ``/tmp/v3236-fx-jb80wxm0`` had a 3-day-old top mtime and a child
+    directory written two hours ago, with zero regular files).  This helper
+    includes DIRECTORY mtimes at every depth so a directory-only tree is never
+    misclassified as cold.  The sibling is NOT modified: its files-only
+    semantics may be correct for its other consumers.
+    """
+    newest: Optional[float] = None
+    try:
+        for dirpath, dirnames, filenames in os.walk(
+            path, onerror=lambda exc: None, followlinks=False
+        ):
+            for name in list(dirnames) + list(filenames):
+                full = os.path.join(dirpath, name)
+                try:
+                    st = os.lstat(full)
+                except OSError:
+                    continue
+                if newest is None or st.st_mtime > newest:
+                    newest = st.st_mtime
+    except OSError:
+        return None
+    return newest
+
+
 def candidate_age_seconds(cand: str, now: float) -> tuple[Optional[float], str]:
     try:
         st = os.lstat(cand)
@@ -450,7 +482,7 @@ def candidate_age_seconds(cand: str, now: float) -> tuple[Optional[float], str]:
     mtimes = [st.st_mtime]
     basis = "mtime"
     if os.path.isdir(cand) and not os.path.islink(cand):
-        newest, _path = _elig.max_descendant_mtime(cand)
+        newest = max_descendant_mtime_including_dirs(cand)
         if newest is not None:
             mtimes.append(newest)
             basis = "max(dir-mtime,descendant-mtime)"
