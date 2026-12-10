@@ -400,3 +400,29 @@ def test_static_pin_conjunct_present():
 
 
 # ── (g) regression handled by invocation ────────────────────────────────────
+
+
+# ── HOLD receipt gated on peak_holds (re-brief fix) ────────────────────────
+
+
+def test_no_peak_receipt_when_blocked_by_queue_guard_outside_peak(engine, caplog):
+    repo = TaskRepository(
+        engine,
+        background_bound_provider=lambda: BackgroundBound(value=10, source="db", pool=7),
+        peak_verdict_provider=lambda: _peak_verdict(False),
+    )
+    inst = f"inst-p-{uuid.uuid4().hex[:6]}"
+    _insert_instance(engine, inst)
+    tid, work = _insert_task(engine, instance_id=inst, is_background=False)
+    qid = f"q-{uuid.uuid4().hex[:6]}"
+    _insert_queue(engine, queue_id=qid, queue_name="system_background_queue")
+    _insert_job_item_peak(
+        engine, job_id=work, instance_id=inst, queue_id=qid,
+        admission_state="queued",
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        claimed = repo.claim_pending_task("worker-1")
+    assert claimed is None
+    lines = [r.getMessage() for r in caplog.records if "event=peak_admission_decided" in r.getMessage()]
+    assert lines == []

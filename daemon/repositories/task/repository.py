@@ -5270,9 +5270,16 @@ class TaskRepository:
                     peak_receipt_job_id = getattr(claimed_task, "work_id", None)
                     peak_receipt_project_id = claimed_task_project_id
             elif (
-                peak_candidate_determined
+                bool(getattr(peak_verdict, "hold", False))
+                and peak_candidate_determined
                 and peak_candidate_id is not None
             ):
+                # The HOLD receipt is emitted only when the gate HELD:
+                # the verdict is resolved PRE-decision and is exact here
+                # (unlike the background lane's disclosed post-decision
+                # re-read approximation), so the conjunct is exact — no
+                # false peak-hold signal for a candidate blocked by
+                # another guard (e.g. the queue-awareness guard).
                 peak_decision = "hold"
                 peak_receipt_job_id = peak_candidate_id
                 peak_receipt_project_id = peak_candidate_project_id
