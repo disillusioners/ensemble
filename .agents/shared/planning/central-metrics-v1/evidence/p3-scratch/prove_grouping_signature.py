@@ -59,6 +59,8 @@ SCRUB_VARS = [
 def fenced_env(fake_home: Path) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in SCRUB_VARS}
     env["HOME"] = str(fake_home)
+    env["GOMODCACHE"] = "/home/nea/go/pkg/mod"
+    env["GOCACHE"] = "/home/nea/.cache/go-build"
     env["OPENAI_BASE_URL"] = "http://127.0.0.1:9/v1"
     env["OPENAI_BASE_URL_BACKUP"] = "http://127.0.0.1:9/v1"
     env["OPENAI_REQUEST_TIMEOUT"] = "5"

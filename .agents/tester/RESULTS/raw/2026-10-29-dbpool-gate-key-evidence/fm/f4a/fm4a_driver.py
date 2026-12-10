@@ -24,7 +24,7 @@ Run (certified idiom — cd the worktree, main-venv interpreter, fenced env):
   cd <worktree> && \\
   env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \\
       -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \\
-      HOME="$(mktemp -d)" ENSEMBLE_SELF_ENV=dev \\
+      HOME="$(mktemp -d)" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build ENSEMBLE_SELF_ENV=dev \\
       <canonical-venv> <scratch>
 """
 

@@ -28,7 +28,7 @@ run_list() {
   [ "$n" -eq 0 ] && { echo "0" > "$OUT/$base.rc"; : > "$OUT/$base.full.log"; return 0; }
   timeout 1500 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
     -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \
-    ENSEMBLE_SELF_ENV=dev HOME="$(mktemp -d)" \
+    ENSEMBLE_SELF_ENV=dev HOME="$(mktemp -d)" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
     "$PY" -m pytest "${IDS[@]}" -q --tb=no -rfE --timeout=120 \
     > "$OUT/$base.full.log" 2>&1
   rc=$?
