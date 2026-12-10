@@ -716,3 +716,96 @@ def test_explicit_evidence_dir_honoured(tmp_path):
     ev = tmp_path / "explicit-ev"
     rc, out, err = run_mod(["--root", str(root), "--apply", "--confirm-tmp-sweep", "--allow-non-tmp-root", "--evidence-dir", str(ev)])
     assert (ev / "manifest.json").exists()
+
+
+def test_age_dir_only_tree_with_recent_subdir_is_not_retired(tmp_path):
+    root = make_root(tmp_path)
+    d = root / "old"
+    d.mkdir()
+    t_old = time.time() - 4 * 86400
+    os.utime(d, (t_old, t_old))
+    child = d / "child"
+    child.mkdir()
+    t_new = time.time() - 100
+    os.utime(child, (t_new, t_new))
+    os.utime(d, (t_old, t_old))
+    rc, out, err = run_mod(["--root", str(root), "--verbose"])
+    assert "SKIP reason=not-old-enough" in out
+    assert "RETIRE" not in out
+
+
+def test_age_empty_dir_tree_uses_inner_dir_mtime(tmp_path):
+    root = make_root(tmp_path)
+    outer = root / "outer"
+    outer.mkdir()
+    t_old = time.time() - 4 * 86400
+    os.utime(outer, (t_old, t_old))
+    inner = outer / "inner"
+    inner.mkdir()
+    t_new = time.time() - 100
+    os.utime(inner, (t_new, t_new))
+    os.utime(outer, (t_old, t_old))
+    rc, out, err = run_mod(["--root", str(root), "--verbose"])
+    assert "SKIP reason=not-old-enough" in out
+    assert "RETIRE" not in out
+
+
+def test_age_truly_empty_dir_uses_own_mtime(tmp_path):
+    root = make_root(tmp_path)
+    d = root / "emptyold"
+    d.mkdir()
+    t_old = time.time() - 4 * 86400
+    os.utime(d, (t_old, t_old))
+    rc, out, err = run_mod(["--root", str(root)])
+    assert "RETIRE" in out
+    assert "emptyold" in out
+
+
+
+
+def test_sensitivity_mutant_dir_mtime_leg_removed(tmp_path):
+    lines = SCRIPT_PATH.read_text().splitlines(keepends=True)
+    # find helper function span
+    start = next(i for i, l in enumerate(lines) if l.startswith("def max_descendant_mtime_including_dirs"))
+    # find next top-level def after helper
+    end = next(i for i in range(start + 1, len(lines)) if lines[i] and not lines[i][0].isspace() and lines[i].startswith("def "))
+    # rebuild: replace helper body with a no-op returning None
+    new_helper = ["def max_descendant_mtime_including_dirs(path):\n", "    return None\n", "\n"]
+    lines = lines[:start] + new_helper + lines[end:]
+    # disable the call site
+    for i, l in enumerate(lines):
+        if "newest = max_descendant_mtime_including_dirs(cand)" in l:
+            lines[i] = l.replace("newest = max_descendant_mtime_including_dirs(cand)", "newest = None")
+    # fix HERE
+    for i, l in enumerate(lines):
+        if "HERE = os.path.dirname(os.path.abspath(__file__))" in l:
+            lines[i] = 'HERE = r"' + str(MAINTENANCE_DIR) + '"\n'
+    mutated = "".join(lines)
+    mpath = tmp_path / "mutant_dirmtime.py"
+    mpath.write_text(mutated)
+    spec = importlib.util.spec_from_file_location("mutant_dirmtime_mod", mpath)
+    mmod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mmod
+    spec.loader.exec_module(mmod)
+    root = make_root(tmp_path / "r3")
+    (tmp_path / "census.txt").write_text("")
+    d = root / "old"
+    d.mkdir()
+    t_old = time.time() - 4 * 86400
+    os.utime(d, (t_old, t_old))
+    child = d / "child"
+    child.mkdir()
+    t_new = time.time() - 100
+    os.utime(child, (t_new, t_new))
+    os.utime(d, (t_old, t_old))
+    import io
+    from contextlib import redirect_stdout
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = mmod.main(["--root", str(root), "--occupancy-source", "file", "--occupancy-census", str(tmp_path / "census.txt")])
+    out = buf.getvalue()
+    # mutant (no dir-mtime leg) retires the dir-only recent tree
+    assert "RETIRE" in out
+    # original does not
+    rc2, out2, err2 = run_mod(["--root", str(root), "--verbose"])
+    assert "SKIP reason=not-old-enough" in out2
