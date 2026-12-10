@@ -430,6 +430,7 @@ FH="$(mktemp -d "$PACK_ROOT/fakehome.XXXXXX")"
 set +e
 P3_OUT="$(env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
     HOME="$FH" INSTALL_DIR="$p3" PORT=8377 UP_TARGET=sandbox VERSION=vNOPE-absent \
+    GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build \
     ENSEMBLE_SELF_ENV=dev ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 \
     bash "$PROMOTE" sandbox 2>&1)"
 P3_RC=$?
