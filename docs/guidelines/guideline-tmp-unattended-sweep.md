@@ -39,11 +39,25 @@ What NOT to do:
 
 ## 5. Verification & probe
 
-Dry-run command: run the sweep in dry-run (default) against /tmp and inspect the manifest + verdict lines. Expected verdict tokens: the fence refusal tokens (`REFUSED_PROTECTED`, `REFUSED_ENUMERATION_ERROR`, `REFUSED_LINKED_WORKTREE`, `REFUSED_REGISTERED_WORKTREE`, `FENCE_OK`) and the hold token `BLOCK reason=held-by-name`.
+Command to run: `<python> scripts/maintenance/disk_class_tmp_unattended.py --root /tmp` (dry-run is the default; add `--verbose` for per-path SKIP lines).
 
-Live dry-run numbers: pending capture at the integration tip — this guideline is draft and the dry-run has not been executed in this tree. The numbers are recorded in the integration handoff once the probe runs.
+Per-candidate lines: `RETIRE <path> age=<s> bytes=<n>` · `BLOCK reason=<token> <path>` · and (only with `--verbose`) `SKIP reason=not-old-enough <path>`.
 
-What an unrun probe MEANS: the class is UNVERIFIED for this deployment; do not rely on the lane until the dry-run is archived. A skipped probe is an open risk, not a pass.
+Closed reason vocabulary (exactly these 18 tokens): not-first-level, dot-dir, systemd-private, systemd-tmpfiles, snap-private-tmp, snap, hsperfdata, registered-worktree, registered-worktree-ancestor, in-use, git-repo-may-be-investigation, symlink, not-a-directory, mount-point, nested-git, secret-bearing-content, held-by-name, age-unreadable.
+
+Summary shape: `SUMMARY retire=<n> block=<n> skip=<n> non_directories=<n>`, then one `block_reason[<token>]=<n>` per non-zero reason and `skip_reason[not-old-enough]=<n>`, then `GIT_REPOS count=<n> bytes=<n>`, `HOLDS count=<n>`, `REGISTERED_WORKTREES_UNDER_TMP count=<n>`, `DF_BEFORE`/`DF_AFTER` (identical in dry-run).
+
+Live dry-run numbers (measured at the integration tip 2026-12-10T11:02:36Z, real /tmp, rc=0, stderr empty):
+  SUMMARY retire=0 block=197 skip=34 non_directories=13596
+  block_reason[dot-dir]=9 · [systemd-private]=7 · [snap-private-tmp]=1 · [hsperfdata]=1 · [registered-worktree]=5 · [git-repo-may-be-investigation]=163 · [nested-git]=9 · [secret-bearing-content]=2
+  skip_reason[not-old-enough]=34
+  GIT_REPOS count=168 bytes=21812761604 (≈20.31 GiB)
+  HOLDS count=0 · REGISTERED_WORKTREES_UNDER_TMP count=5
+  DF_BEFORE == DF_AFTER: /dev/sda1 246918062080 total, 159619637248 used, 87281647616 avail, 65%
+
+retire=0 on the first live run — the rule catches almost nothing on day one because the old scratch was already swept by hand; the value is STEADY-STATE: /tmp can never again hold more than ~3 days of accumulation. `retire=0` is the expected day-one result, NOT a broken rule. The figures are a POINT-IN-TIME SNAPSHOT (churn moves them).
+
+What an unrun probe MEANS: the class is UNVERIFIED for that deployment; do not rely on the lane until the dry-run is archived. A skipped probe is an open risk, not a pass.
 
 ## 6. Evidence discipline
 
@@ -59,7 +73,7 @@ NOT YET. The rule catches almost nothing on day one because old scratch was alre
 
 ## 9. Status
 
-draft (2026-12-10). Honest gap line: the live dry-run numbers (§5) are UNVERIFIED in this tree; the unit suite and pack are pre-integration (slot 2 / slot 4); the budget table row is owned by a sibling module and may not be present in this tree.
+draft (2026-12-10). The dry-run ran at the tip on 2026-12-10 (rc=0, stderr empty) with the numbers in §5. Honest gap line: `--apply` has NOT been run against the real /tmp (by design — the code defaults to dry-run), so the removal path is exercised only by fixtures and the unit suite; the unit suite and pack are pre-integration (slot 2 / slot 4); the budget table row is owned by a sibling module and may not be present in this tree.
 
 ## 10. Source-of-truth pointers
 
