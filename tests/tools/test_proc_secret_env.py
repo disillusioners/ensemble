@@ -108,6 +108,8 @@ def _fake_home(monkeypatch, tmp_path) -> Iterator[str]:
     fake_home = tmp_path / "fake-home"
     fake_home.mkdir()
     monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
     yield str(fake_home)
 
 

@@ -119,6 +119,8 @@ def install_fake_home(monkeypatch: Any, base: Any) -> Path:
     assert resolved != Path("/").resolve(), "the fake HOME must not be /"
 
     monkeypatch.setenv("HOME", str(resolved))
+    monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
 
     # The mechanical proof: a HOME-derived resolution NOW lands in the
     # fake. If this ever stops holding, the fence is broken and the

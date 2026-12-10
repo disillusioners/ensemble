@@ -1798,6 +1798,8 @@ class TestVSCodeServerManager:
         """
         # Set at least one value we can check survives untouched.
         monkeypatch.setenv("HOME", "/tmp/fake-home-for-test")
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         monkeypatch.setenv("PATH", "/usr/bin:/bin")
         # Also seed a sensitive var so the strip path is exercised in
         # the same call (regression guard against the strip block being
