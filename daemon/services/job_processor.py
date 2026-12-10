@@ -1015,6 +1015,10 @@ class JobProcessor:
             if project_pause_cache[pid]:
                 continue
 
+            # Reset per-queue: peak_verdict must not leak across queues in
+            # one sweep (peak-gates-ab re-brief defect 2).
+            peak_verdict = None
+
             # Defer queue check: only process when project is completely idle
             # Only applies to queues with queue_type attribute (skip mock/test objects)
             pending = await asyncio.to_thread(
@@ -1608,6 +1612,11 @@ class JobProcessor:
                         job_id=getattr(started_job, "job_id", None),
                         project_id=getattr(queue, "project_id", None),
                     )
+                if started_job is None:
+                    # Lock acquisition failed or job was cancelled
+                    logger.debug(f"[TRACE] _process_next_job: SKIP job {job.job_id[:8]}... — start_job returned None (lock contention or cancelled)")
+                    continue
+
                 if peak_verdict is not None and not peak_verdict.hold:
                     peak_hours.emit_peak_receipt(
                         logger,
@@ -1622,10 +1631,6 @@ class JobProcessor:
                             else logging.INFO
                         ),
                     )
-                if started_job is None:
-                    # Lock acquisition failed or job was cancelled
-                    logger.debug(f"[TRACE] _process_next_job: SKIP job {job.job_id[:8]}... — start_job returned None (lock contention or cancelled)")
-                    continue
 
                 logger.debug(
                     f"[TRACE] _process_next_job: started_job {started_job.job_id[:8]}... "

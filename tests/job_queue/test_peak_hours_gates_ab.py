@@ -361,3 +361,130 @@ def test_ast_pin_references():
     assert "peak_hours.evaluate_peak_admission" in jp_src
     assert "peak_hours.is_peak_gated_queue" in jqs_src
     assert "peak_hours.evaluate_peak_admission" in jqs_src
+
+
+# ── Re-brief test legs (Gate A ADMIT receipt) ────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_gate_a_peak_none_start_job_no_false_admit(caplog):
+    from tests.job_queue.test_job_processor import MockQueue, MockJob, MockProject
+    from unittest.mock import AsyncMock
+
+    # peak_hours outside window => admit (hold False)
+    now_outside = datetime(2026, 1, 1, 8, 0, tzinfo=timezone.utc)
+    _configure_peak(WINDOW_MAPPING, now_outside)
+
+    peak_queue = MockQueue("q-peak", "proj-1", queue_name="system_background_queue", queue_type="fifo")
+    ord_queue = MockQueue("q-ord", "proj-1", queue_name="ordinary", queue_type="fifo")
+
+    peak_job = MockJob("job-peak", project_id="proj-1", queue_id="q-peak")
+    ord_job = MockJob("job-ord", project_id="proj-1", queue_id="q-ord")
+
+    from unittest.mock import MagicMock
+    queue_repo = MagicMock()
+    queue_repo.list_queues_with_admittable_work = MagicMock(return_value=[peak_queue, ord_queue])
+
+    queue_service = MagicMock()
+    queue_service._repository = MagicMock()
+
+    def _pending(qid):
+        if qid == "q-peak":
+            return [peak_job]
+        return [ord_job]
+
+    queue_service._repository.list_pending_by_queue = MagicMock(side_effect=_pending)
+
+    started_ord = MagicMock()
+    started_ord.job_id = "job-ord"
+    started_ord.instance_id = None
+    started_ord.job_type = "task"
+
+    async def _start(job_id):
+        if job_id == "job-peak":
+            return None
+        return started_ord
+
+    queue_service.start_job = AsyncMock(side_effect=_start)
+
+    project_repo = MagicMock()
+    project_repo.get = MagicMock(return_value=MockProject("proj-1", job_queue_paused=False))
+
+    instance_manager = MagicMock()
+    instance_manager.spawn_instance_with_mcp = AsyncMock(return_value="instance-1")
+    instance_manager.enqueue_message = AsyncMock()
+    instance_manager.get_instance = AsyncMock(return_value=MagicMock())
+    instance_manager._instance_repository = MagicMock()
+
+    processor = JobProcessor(
+        queue_service=queue_service,
+        instance_manager=instance_manager,
+        project_repo=project_repo,
+        queue_repo=queue_repo,
+    )
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        await processor._process_next_job()
+
+    peak_receipts = [
+        r for r in caplog.records
+        if "event=peak_admission_decided" in r.getMessage()
+    ]
+    assert peak_receipts == [], [r.getMessage() for r in peak_receipts]
+    # ordinary job started
+    queue_service.start_job.assert_any_call("job-ord")
+
+
+@pytest.mark.asyncio
+async def test_gate_a_peak_admit_receipt_names_admitted_job(caplog):
+    from tests.job_queue.test_job_processor import MockQueue, MockJob, MockProject
+    from unittest.mock import AsyncMock, MagicMock
+
+    now_outside = datetime(2026, 1, 1, 8, 0, tzinfo=timezone.utc)
+    _configure_peak(WINDOW_MAPPING, now_outside)
+
+    peak_queue = MockQueue("q-peak", "proj-1", queue_name="system_background_queue", queue_type="fifo")
+    peak_job = MockJob("job-head", project_id="proj-1", queue_id="q-peak")
+
+    queue_repo = MagicMock()
+    queue_repo.list_queues_with_admittable_work = MagicMock(return_value=[peak_queue])
+
+    queue_service = MagicMock()
+    queue_service._repository = MagicMock()
+    queue_service._repository.list_pending_by_queue = MagicMock(return_value=[peak_job])
+
+    admitted = MagicMock()
+    admitted.job_id = "job-admitted"
+    admitted.instance_id = None
+    admitted.job_type = "task"
+    queue_service.start_job = AsyncMock(return_value=admitted)
+
+    project_repo = MagicMock()
+    project_repo.get = MagicMock(return_value=MockProject("proj-1", job_queue_paused=False))
+
+    instance_manager = MagicMock()
+    instance_manager.spawn_instance_with_mcp = AsyncMock(return_value="instance-1")
+    instance_manager.enqueue_message = AsyncMock()
+    instance_manager.get_instance = AsyncMock(return_value=MagicMock())
+    instance_manager._instance_repository = MagicMock()
+
+    processor = JobProcessor(
+        queue_service=queue_service,
+        instance_manager=instance_manager,
+        project_repo=project_repo,
+        queue_repo=queue_repo,
+    )
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        await processor._process_next_job()
+
+    peak_receipts = [
+        r for r in caplog.records
+        if "event=peak_admission_decided" in r.getMessage()
+        and "gate=queue_a" in r.getMessage()
+        and "decision=admit" in r.getMessage()
+    ]
+    assert len(peak_receipts) == 1
+    assert "job_id=job-admitted" in peak_receipts[0].getMessage()
