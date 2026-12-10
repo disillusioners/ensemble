@@ -56,6 +56,8 @@ Run (house form — scratch PG, per-variable env scrub, marker override)::
     env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
         -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \
     HOME="$(mktemp -d)" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
     PG_TEST_HOST=127.0.0.1 PG_TEST_PORT=5433 PG_TEST_DB=<scratch db> \
     PG_TEST_USER=<scratch role> PG_TEST_PASSWORD=<scratch pw> \
     /home/nea/ensemble-src/.venv/bin/python -m pytest \

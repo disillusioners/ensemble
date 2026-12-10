@@ -180,6 +180,8 @@ def run_shell(script_body: str, *, timeout: int = 30, extra_env: dict | None = N
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(PARITY_HOME),  # never the real home; canon guard passes
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
         "TARGET": "sandbox",
         "INSTALL_DIR": "",  # set per call via extra_env
         "PORT": str(SELF_PORT),
@@ -1022,6 +1024,8 @@ async def main() -> int:
         # inside the sandbox (this is what keeps _resolve_install_dir("live")
         # on the FAKE tree — the REAL resolution code, a fake target).
         os.environ["HOME"] = str(FAKE_HOME)
+        os.environ["GOMODCACHE"] = "/home/nea/go/pkg/mod"
+        os.environ["GOCACHE"] = "/home/nea/.cache/go-build"
         FAKE_HOME.mkdir(parents=True, exist_ok=True)
         build_fixtures()
 

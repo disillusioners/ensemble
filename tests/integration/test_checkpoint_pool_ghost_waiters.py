@@ -43,7 +43,7 @@ RUN (a deselected/skipped pin is a FAILED gate)::
 
     env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \\
         -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \\
-        HOME="$(mktemp -d)" .venv/bin/pytest \\
+        HOME="$(mktemp -d)" GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build .venv/bin/pytest \\
         tests/integration/test_checkpoint_pool_ghost_waiters.py \\
         --override-ini="addopts=" -m integration -q
 """
