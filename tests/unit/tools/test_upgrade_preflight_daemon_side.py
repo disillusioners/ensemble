@@ -926,6 +926,8 @@ def shell_fence(tmp_path: Path):
     env: dict[str, str] = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(home),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
         "TMPDIR": str(tmp_path / "tmp"),
         "PORT": "8079",
         "LOG_TAG": "pf-pack-h",
@@ -1038,6 +1040,8 @@ class TestDemoArmConfirmForwarding:
         home = tmp_path / "fake-home"
         home.mkdir()
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         demo_install = self._prepare_install(home / "agents-ensemble-demo")
         assert drain.arm_and_drain(
             "promote", "r-demo-fwd-1", install_dir=demo_install,
@@ -1057,6 +1061,8 @@ class TestDemoArmConfirmForwarding:
         home = tmp_path / "fake-home"
         home.mkdir()
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         demo_install = self._prepare_install(home / "agents-ensemble-demo")
         assert drain.arm_and_drain(
             "promote", "r-demo-fwd-live", env="live", install_dir=demo_install,
@@ -1072,6 +1078,8 @@ class TestDemoArmConfirmForwarding:
         home = tmp_path / "fake-home"
         home.mkdir()
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         demo_install = self._prepare_install(home / "agents-ensemble-demo")
         assert drain.arm_and_drain(
             "promote", "r-demo-fwd-sbx", env="sandbox", install_dir=demo_install,
@@ -1086,6 +1094,8 @@ class TestDemoArmConfirmForwarding:
         home = tmp_path / "fake-home"
         home.mkdir()
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         demo_install = self._prepare_install(home / "agents-ensemble-demo")
         assert drain.arm_and_drain(
             "promote", "r-demo-fwd-unknown", env="", install_dir=demo_install,
@@ -1101,6 +1111,8 @@ class TestDemoArmConfirmForwarding:
         home = tmp_path / "fake-home"
         home.mkdir()
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         other = self._prepare_install(tmp_path / "not-the-demo-install")
         assert drain.arm_and_drain(
             "promote", "r-demo-fwd-other", install_dir=other,
@@ -1117,6 +1129,8 @@ class TestDemoArmConfirmForwarding:
         home = tmp_path / "layer1" / "agents-ensemble-demo"
         home.mkdir(parents=True)
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         demo_install = self._prepare_install(home)
         assert drain.arm_and_drain(
             "promote", "r-demo-fwd-layer1", install_dir=demo_install,
@@ -1132,6 +1146,8 @@ class TestDemoArmConfirmForwarding:
         home = tmp_path / "fake-home"
         home.mkdir()
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         demo_install = self._prepare_install(home / "agents-ensemble-demo")
         assert drain.arm_and_drain(
             "restart", "r-demo-fwd-restart", install_dir=demo_install,

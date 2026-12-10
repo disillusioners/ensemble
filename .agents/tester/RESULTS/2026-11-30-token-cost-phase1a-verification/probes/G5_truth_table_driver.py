@@ -7,7 +7,7 @@ Every cell is an isolated subprocess under the binding FENCE:
       [-u <SWITCH> for UNSET cells]
       PYTHONPATH=<tree> ENSEMBLE_SELF_ENV=dev
       ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1
-      HOME=<FAKE_HOME> <venv python> <worker> ...
+      HOME=<FAKE_HOME> GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build <venv python> <worker> ...
 
 Modes:
   run   --tree T --out TSV [--base]   : execute all cells, write TSV
@@ -85,6 +85,8 @@ def run_cell(tree: str, switch: str, label: str, raw: str, fake_home: str):
         "ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0",
         "PYTHONDONTWRITEBYTECODE=1",
         f"HOME={fake_home}",
+        "GOMODCACHE=/home/nea/go/pkg/mod",
+        "GOCACHE=/home/nea/.cache/go-build",
         PY,
         str(WORKER),
         "--tree", tree,

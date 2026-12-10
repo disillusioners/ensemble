@@ -314,6 +314,8 @@ class Rig:
         env.update(
             {
                 "HOME": str(self.home),
+                "GOMODCACHE": "/home/nea/go/pkg/mod",
+                "GOCACHE": "/home/nea/.cache/go-build",
                 "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_CONFIG_GLOBAL": str(self.home / ".gitconfig"),
                 "GIT_CONFIG_SYSTEM": os.devnull,

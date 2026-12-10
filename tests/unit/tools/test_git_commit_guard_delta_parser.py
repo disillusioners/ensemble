@@ -123,6 +123,8 @@ def _adopting_repo(tmp_path: Path) -> Path:
         "GIT_CONFIG_GLOBAL": str(repo / ".gitconfig"),
         "GIT_CONFIG_SYSTEM": "/dev/null",
         "HOME": str(repo),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
     }
 
     def git(*args):
@@ -155,6 +157,8 @@ def _git(repo: Path, *args) -> subprocess.CompletedProcess:
         "GIT_CONFIG_GLOBAL": str(repo / ".gitconfig"),
         "GIT_CONFIG_SYSTEM": "/dev/null",
         "HOME": str(repo),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
     }
     return subprocess.run(["git", *args], cwd=str(repo), capture_output=True, text=True, env=env)
 
@@ -237,6 +241,8 @@ class TestF7PathspecMagic:
             "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
             "GIT_CONFIG_SYSTEM": "/dev/null",
             "HOME": str(tmp_path),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
         }
         subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
                        capture_output=True, check=True, env=env)

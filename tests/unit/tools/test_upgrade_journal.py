@@ -162,6 +162,8 @@ def _bash_lib(install_dir: Path, script: str) -> subprocess.CompletedProcess:
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": _isolated_home(install_dir.parent),  # M3: never the real home
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
         "INSTALL_DIR": str(install_dir),
     }
     return subprocess.run(
@@ -487,6 +489,8 @@ class TestLockProtocol:
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": _isolated_home(install.parent),  # M3: never the real home
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
             "INSTALL_DIR": str(install),
         }
         # Direction 1: Python holds → lib.sh (live subshell) sees it busy.
@@ -1414,6 +1418,8 @@ class TestExecutorSpawn:
     def test_env_allowlist_pure_function(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("PATH", "/usr/bin:/bin")
         monkeypatch.setenv("HOME", "/tmp/fake-home")
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         monkeypatch.setenv("INSTALL_DIR", "/tmp/fake-install")
         monkeypatch.setenv("PORT", "8399")
         monkeypatch.setenv("POSTGRES_DB", "ensemble_sandbox")
@@ -3159,6 +3165,8 @@ class TestStopScriptSiblingProbe:
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(home),
+            "GOMODCACHE": "/home/nea/go/pkg/mod",
+            "GOCACHE": "/home/nea/.cache/go-build",
             "INSTALL_DIR": str(install),
             "PORT": "8399",
             "POSTGRES_DB": "test_db",

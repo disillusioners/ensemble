@@ -604,6 +604,8 @@ class TestReadPairParity:
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": _isolated_home(tmp_path),  # M3: never the real home
+            "GOMODCACHE": "/home/nea/go/pkg/mod",
+            "GOCACHE": "/home/nea/.cache/go-build",
             "INSTALL_DIR": str(inst),
             "POSTGRES_DB": "ensemble_sandbox",
         }
@@ -652,6 +654,8 @@ class TestReadPairParity:
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": _isolated_home(inst.parent),  # M3: never the real home
+            "GOMODCACHE": "/home/nea/go/pkg/mod",
+            "GOCACHE": "/home/nea/.cache/go-build",
             "TARGET": "sandbox",
             "INSTALL_DIR": str(inst),
             "PORT": str(SANDBOX_PORT),
@@ -2444,6 +2448,8 @@ class TestSystemRestartMatrix:
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": _isolated_home(install.parent),  # M3: never the real home
+            "GOMODCACHE": "/home/nea/go/pkg/mod",
+            "GOCACHE": "/home/nea/.cache/go-build",
             "INSTALL_DIR": str(install),
             "PORT": str(SANDBOX_PORT),
             "POSTGRES_DB": "ensemble_sandbox",
@@ -2473,6 +2479,8 @@ class TestSystemRestartMatrix:
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": _isolated_home(install.parent),  # M3: never the real home
+            "GOMODCACHE": "/home/nea/go/pkg/mod",
+            "GOCACHE": "/home/nea/.cache/go-build",
             "INSTALL_DIR": str(install),
             "PORT": str(SANDBOX_PORT),
             "POSTGRES_DB": "ensemble_sandbox",
@@ -4551,6 +4559,8 @@ class TestArmPreflightStopScriptSibling:
         live = live_harness
         scripts = self._scripts_tree(tmp_path, name="home-scripts")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("GOMODCACHE", "/home/nea/go/pkg/mod")
+        monkeypatch.setenv("GOCACHE", "/home/nea/.cache/go-build")
         monkeypatch.setenv("ENSEMBLE_UPGRADE_SCRIPTS_DIR", "~/home-scripts/upgrade")
         run_id, out = await TestArmPreflightBeforeBurn._armed_call(live)
         assert _refusal_reason(out) == "preflight-stop-script-missing", out

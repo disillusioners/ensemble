@@ -68,6 +68,8 @@ class TestI9F6ListingUnion:
             "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
             "GIT_CONFIG_SYSTEM": "/dev/null",
             "HOME": str(tmp_path),
+            "GOMODCACHE": "/home/nea/go/pkg/mod",
+            "GOCACHE": "/home/nea/.cache/go-build",
         }
         subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(tmp_path),
                        capture_output=True, check=True, env=env)
@@ -184,6 +186,8 @@ class TestF4CopyVerifyDelete:
             "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
             "GIT_CONFIG_SYSTEM": "/dev/null",
             "HOME": str(tmp_path),
+            "GOMODCACHE": "/home/nea/go/pkg/mod",
+            "GOCACHE": "/home/nea/.cache/go-build",
         }
         subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
                        capture_output=True, check=True, env=env)
@@ -253,7 +257,7 @@ class TestOverRefusalRulings:
         repo = tmp_path / "repo"
         repo.mkdir()
         env = {**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
-               "GIT_CONFIG_SYSTEM": "/dev/null", "HOME": str(tmp_path)}
+               "GIT_CONFIG_SYSTEM": "/dev/null", "HOME": str(tmp_path), "GOMODCACHE": "/home/nea/go/pkg/mod", "GOCACHE": "/home/nea/.cache/go-build"}
         subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
                        capture_output=True, check=True, env=env)
         (repo / ".agents").mkdir()
@@ -268,7 +272,7 @@ class TestOverRefusalRulings:
         repo = tmp_path / "repo"
         repo.mkdir()
         env = {**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
-               "GIT_CONFIG_SYSTEM": "/dev/null", "HOME": str(tmp_path)}
+               "GIT_CONFIG_SYSTEM": "/dev/null", "HOME": str(tmp_path), "GOMODCACHE": "/home/nea/go/pkg/mod", "GOCACHE": "/home/nea/.cache/go-build"}
         subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
                        capture_output=True, check=True, env=env)
         (repo / ".agents").mkdir()
@@ -293,7 +297,7 @@ class TestF9RootAnchorSelfMaterialises:
         repo = tmp_path / "repo"
         repo.mkdir()
         env = {**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"),
-               "GIT_CONFIG_SYSTEM": "/dev/null", "HOME": str(tmp_path)}
+               "GIT_CONFIG_SYSTEM": "/dev/null", "HOME": str(tmp_path), "GOMODCACHE": "/home/nea/go/pkg/mod", "GOCACHE": "/home/nea/.cache/go-build"}
         subprocess.run(["git", "init", "-q", "-b", "latest"], cwd=str(repo),
                        capture_output=True, check=True, env=env)
         (repo / ".gitignore").write_text("/.ephemeral/\n", encoding="utf-8")

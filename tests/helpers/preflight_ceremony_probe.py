@@ -72,6 +72,8 @@ def _git(cwd: Path, *args: str) -> str:
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(cwd),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
         "GIT_AUTHOR_NAME": "pf", "GIT_AUTHOR_EMAIL": "pf@example.invalid",
         "GIT_COMMITTER_NAME": "pf", "GIT_COMMITTER_EMAIL": "pf@example.invalid",
         "GIT_CONFIG_NOSYSTEM": "1",
