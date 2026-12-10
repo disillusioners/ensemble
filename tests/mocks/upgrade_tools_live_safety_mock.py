@@ -180,6 +180,8 @@ def run_shell(script_body: str, *, timeout: int = 30, extra_env: dict | None = N
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(PARITY_HOME),  # never the real home; canon guard passes
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
         "TARGET": "sandbox",
         "INSTALL_DIR": "",  # set per call via extra_env
         "PORT": str(SELF_PORT),
