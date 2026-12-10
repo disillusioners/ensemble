@@ -3362,6 +3362,31 @@ async def lifespan(app: FastAPI):
         )
         _metrics_sampler.start()
         app.state.metrics_sampler = _metrics_sampler
+        # Metric-threshold alerts (host-resource commission, part C): bind
+        # the emission bridge to the running loop + the anomaly-service
+        # resolver now that the sampler booted successfully. Alert
+        # EVALUATION itself runs inside the sampler tick (the adapter);
+        # this only arms the emission side.
+        try:
+            from daemon.services.metrics_query.alerting.bridge import get_bridge
+
+            get_bridge().bind_loop(asyncio.get_running_loop())
+            from daemon.services.skill_capture_observability import (
+                resolve_anomaly_service,
+            )
+
+            get_bridge().bind_service_resolver(
+                lambda: resolve_anomaly_service(manager)
+            )
+            logger.info(
+                "[MetricAlerts] armed — evaluation in the sampler tick, "
+                "emission on the event loop"
+            )
+        except Exception as metric_alerts_arm_exc:  # noqa: BLE001
+            logger.warning(
+                "[MetricAlerts] arming failed: %s", metric_alerts_arm_exc,
+                exc_info=True,
+            )
     except Exception as metrics_query_boot_exc:
         app.state.metrics_query = None
         # Fail-visible, not implicit: the tool door's handle is cleared in
@@ -3373,6 +3398,12 @@ async def lifespan(app: FastAPI):
             "[Metrics] query provider/sampler DISABLED — boot failed: %s",
             metrics_query_boot_exc,
             exc_info=True,
+        )
+        logger.warning(
+            "[MetricAlerts] INACTIVE — the metrics sampler did not boot; "
+            "no metric-threshold alert is evaluated "
+            "(ENSEMBLE_METRICS_ENABLED gates EXPOSITION only, alerting is "
+            "gated by the sampler)"
         )
 
     # Registry providers (metrics-collection P0 T5): the publisher
@@ -5305,6 +5336,17 @@ async def lifespan(app: FastAPI):
     # door's handle, so the tool can never read a live-but-shutting-down
     # provider after the door's handle is gone.
     manager.metrics_query_provider = None
+
+    # Metric-threshold alerts: unbind the loop before the bridge sees a
+    # closing loop.
+    try:
+        from daemon.services.metrics_query.alerting.bridge import get_bridge
+
+        get_bridge().bind_loop(None)
+    except Exception as metric_alerts_stop_exc:  # noqa: BLE001
+        logger.warning(
+            "[MetricAlerts] unbind failed: %s", metric_alerts_stop_exc
+        )
 
     # ── Metrics exposition listener stop (metrics-collection P0 T1) ─────
     # Drain order: AFTER the resource-monitor stop and the wedge-capture

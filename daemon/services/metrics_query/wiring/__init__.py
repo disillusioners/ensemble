@@ -34,6 +34,10 @@ acyclic.
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 from daemon.services.metrics_query.wiring.accumulate import DeltaAccumulator
 from daemon.services.metrics_query.wiring.registry import (
     FAMILY_SPECS,
@@ -58,12 +62,25 @@ from daemon.services.metrics_query.wiring.w2 import register_w2_adapters
 from daemon.services.metrics_query.wiring.w3 import register_w3_adapters
 from daemon.services.metrics_query.wiring.w4 import register_w4_adapters
 from daemon.services.metrics_query.wiring.w5 import register_w5_adapters
+from daemon.services.metrics_query.wiring.w6 import register_w6_adapters
 
 register_w1_adapters()
 register_w2_adapters()
 register_w3_adapters()
 register_w4_adapters()
 register_w5_adapters()
+register_w6_adapters()
+
+try:
+    from daemon.services.metrics_query.alerting.adapter import (
+        register_alert_adapter,
+    )
+
+    register_alert_adapter()
+except Exception:  # noqa: BLE001 — the alert seam must never disable the families
+    logger.warning(
+        "metrics wiring: alert adapter registration failed", exc_info=True
+    )
 
 
 def default_adapters() -> tuple[PullAdapter, ...]:
