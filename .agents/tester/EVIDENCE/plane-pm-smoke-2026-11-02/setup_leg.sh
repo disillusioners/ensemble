@@ -22,6 +22,8 @@ case "$SLUG_MODE" in e2e|nea|unset) : ;; *) echo "FATAL: bad slug mode" >&2; exi
 # ── F1 scratch root + FAKE_HOME ────────────────────────────────────────────
 SCRATCH=$(mktemp -d "<scratch>${LEG}.scratch.XXXXXX")
 FAKE_HOME=$(mktemp -d "<scratch>${LEG}.home.XXXXXX")
+export GOMODCACHE=/home/nea/go/pkg/mod
+export GOCACHE=/home/nea/.cache/go-build
 
 # ── F6 escape guard: neither path may sit under a real install shape ───────
 for p in "$SCRATCH" "$FAKE_HOME" "$FAKE_HOME/agents-ensemble"; do

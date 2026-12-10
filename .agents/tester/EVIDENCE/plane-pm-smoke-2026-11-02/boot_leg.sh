@@ -29,6 +29,8 @@ fi
 ENVARGS=(
     "PATH=/usr/local/bin:/usr/bin:/bin"
     "HOME=$FAKE_HOME"
+    "GOMODCACHE=/home/nea/go/pkg/mod"
+    "GOCACHE=/home/nea/.cache/go-build"
     "PYTHONPATH=$WT"
     "PYTHONUNBUFFERED=1"
     "PYTHONDONTWRITEBYTECODE=1"

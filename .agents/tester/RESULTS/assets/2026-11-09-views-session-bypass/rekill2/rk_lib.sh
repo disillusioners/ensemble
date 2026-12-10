@@ -65,6 +65,8 @@ load_env() {
   export ENSEMBLE_DATA_DIR="$FENCE/data"
   mkdir -p "$FENCE/home"
   export HOME="$FENCE/home"
+  export GOMODCACHE=/home/nea/go/pkg/mod
+  export GOCACHE=/home/nea/.cache/go-build
 }
 
 # ── probe helper: label + expectation + status + headers + body head ────

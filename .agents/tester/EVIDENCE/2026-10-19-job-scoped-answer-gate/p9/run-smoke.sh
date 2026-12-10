@@ -9,6 +9,8 @@ mkdir -p "$EVIDENCE"
 # ── Fence 1: FAKE_HOME ────────────────────────────────────────────────
 FAKE_HOME="$(mktemp -d <scratch>)"
 export HOME="$FAKE_HOME"
+export GOMODCACHE=/home/nea/go/pkg/mod
+export GOCACHE=/home/nea/.cache/go-build
 export FAKE_HOME
 echo "[fence] FAKE_HOME=$FAKE_HOME"
 

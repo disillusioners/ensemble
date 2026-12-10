@@ -69,6 +69,8 @@ load_env() {
   # FAKE_HOME — never resolve HOME-derived/live-shaped paths (2026-10-12 rule).
   mkdir -p "$FENCE/home"
   export HOME="$FENCE/home"
+  export GOMODCACHE=/home/nea/go/pkg/mod
+  export GOCACHE=/home/nea/.cache/go-build
 }
 
 # ── probe helper: label + command + status + headers + body head ────────

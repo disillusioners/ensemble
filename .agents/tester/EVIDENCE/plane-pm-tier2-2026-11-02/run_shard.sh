@@ -13,6 +13,8 @@ env -u POSTGRES_USER -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRE
   PYTHONDONTWRITEBYTECODE=1 \
   ENSEMBLE_SELF_ENV=dev \
   HOME="$FAKEHOME" \
+  GOMODCACHE=/home/nea/go/pkg/mod \
+  GOCACHE=/home/nea/.cache/go-build \
   timeout 1500 .venv/bin/python -m pytest -p no:cacheprovider -p no:randomly -n auto \
   --timeout=120 --override-ini="timeout=120" \
   "${NODEIDS[@]}" -q --tb=no -rEf > "$OUT" 2>&1
