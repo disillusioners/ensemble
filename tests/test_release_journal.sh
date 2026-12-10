@@ -3139,6 +3139,8 @@ mkdir -p "$EMPTY_HOME"
 # cross-run pollution is bounded.
 rm -f "$EMPTY_HOME/.local/bin/uv"
 UV_OUT="$(env -i HOME="$EMPTY_HOME" PATH="/nonexistent:/usr/bin:/bin" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
     VERSION="$SBX_V1" TARGET=sandbox INSTALL_DIR="$SBX" PORT="$SBX_PORT" \
     bash "$FAKE_REPO/scripts/upgrade/stage.sh" sandbox 2>&1)"
 UV_RC=$?
@@ -3166,6 +3168,8 @@ fi
 # the env scrub above being pathological.
 if command -v uv >/dev/null 2>&1; then
     SB_OUT="$(env -i HOME="$FAKE_HOME" PATH="$PATH" \
+        GOMODCACHE=/home/nea/go/pkg/mod \
+        GOCACHE=/home/nea/.cache/go-build \
         VERSION="$SBX_V1" TARGET=sandbox INSTALL_DIR="$SBX" PORT="$SBX_PORT" \
         bash "$FAKE_REPO/scripts/upgrade/stage.sh" sandbox --skip-build "$FIXTURE/stub-prod" 2>&1)"
     SB_RC=$?
