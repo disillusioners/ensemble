@@ -39,8 +39,8 @@ THE HANDOFF
    ``asyncio.run_coroutine_threadsafe(self._emit(t), loop)`` and
    attaches a done-callback that logs exceptions — the sampler thread
    never awaits, never blocks, never sees the loop's failures;
-3. degrades cleanly: loop absent/closed ⇒ log ONCE (a flag, not per
-   call) then DROP — the alert is lost, the tick is not.
+3. degrades cleanly: loop absent/closed/not-running ⇒ log ONCE (a
+   flag, not per call) then DROP — the alert is lost, the tick is not.
 
 ``_emit`` resolves the anomaly service LATE (every emission): the
 service appears only after boot wiring, so the resolver may return
@@ -163,7 +163,8 @@ class AlertEmissionBridge:
         """Hand ONE transition to the loop — NEVER blocks, NEVER raises.
 
         Returns ``True`` when the transition was queued and handed off,
-        ``False`` when it was dropped (unbound/closed loop, duplicate).
+        ``False`` when it was dropped (unbound/closed/not-running loop,
+        duplicate).
         The boolean is a telemetry convenience — a caller may ignore it;
         the bridge never propagates a failure to the caller.
 
@@ -173,7 +174,11 @@ class AlertEmissionBridge:
         """
         try:
             loop = self._loop
-            if loop is None or loop.is_closed():
+            if (
+                loop is None
+                or loop.is_closed()
+                or not loop.is_running()
+            ):
                 self._warn_loop_gone()
                 return False
             dedupe_key = (transition.rule.rule_id, transition.kind, transition.at)
@@ -290,12 +295,13 @@ class AlertEmissionBridge:
             )
 
     def _warn_loop_gone(self) -> None:
-        """Loop absent/closed — log ONCE, then drop silently."""
+        """Loop absent/closed/not-running — log ONCE, then drop silently."""
         if self._loop_warned:
             return
         self._loop_warned = True
         logger.warning(
-            "metric-alerts bridge: no bound (or closed) event loop — "
+            "metric-alerts bridge: no bound (or closed / not-running) "
+            "event loop — "
             "alert emissions are DROPPED until bind_loop() (this warning "
             "logs once)"
         )

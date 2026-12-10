@@ -65,6 +65,13 @@ class _LoopThread:
     def __enter__(self):
         self.thread.start()
         assert self.ready.wait(timeout=5)
+        # The loop must be RUNNING before the harness submits (the
+        # bridge drops a bound-but-not-running loop): poke the loop and
+        # wait for the poke — call_soon_threadsafe callbacks execute
+        # only once run_forever() is live.
+        started = threading.Event()
+        self.loop.call_soon_threadsafe(started.set)
+        assert started.wait(timeout=5)
         return self.loop
 
     def __exit__(self, *exc):
@@ -171,10 +178,17 @@ def main() -> int:
 
         with Session(eng) as session:
             rows = list(session.exec(__import__("sqlmodel").select(AnomalyReport)).all())
-        assert len(rows) >= 2, len(rows)
+        # REAL assertions (order-independent): exactly 2 persisted rows,
+        # severities {major, minor}, BOTH resource-exhaustion.
+        assert len(rows) == 2, [(r.category, r.severity) for r in rows]
         for r in rows:
             print("PERSISTED:", r.category, r.severity, r.description)
-        assert rows[0].category == "resource-exhaustion"
+        assert {r.severity for r in rows} == {"major", "minor"}, sorted(
+            r.severity for r in rows
+        )
+        assert {r.category for r in rows} == {"resource-exhaustion"}, sorted(
+            r.category for r in rows
+        )
 
         print("LIVE-PROOF: PASS")
         return 0
