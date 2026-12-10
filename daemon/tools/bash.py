@@ -117,6 +117,7 @@ from daemon.services.ram_guard import (
     read_verdict as _read_ram_verdict,
     register as _ram_register,
     release as _ram_guard_release,
+    release_grant as _ram_guard_release_grant,
 )
 from daemon.services.ram_guard.errors import (
     breach_observed as _ram_breach_observed_canonical,
@@ -1025,6 +1026,24 @@ def _ram_wait_deadline_ms(guard) -> int:
     return max(RAM_GUARD_WAIT_DEADLINE_MS, adaptive)
 
 
+def _release_grant_best_effort(reservation_id: str) -> None:
+    """The LEDGER release, best-effort (never breaks the caller).
+
+    The release is bookkeeping — a failure (an unwired guard, a guard
+    without the v0.32.49 seam) must never break the spawn path; the TTL
+    safety net is the backstop.
+    """
+    if not reservation_id:
+        return
+    try:
+        _ram_guard_release_grant(reservation_id)
+    except Exception as exc:  # noqa: BLE001 — the release never breaks the lane
+        logger.warning(
+            "bash: ram-guard ledger release failed (best-effort): %s: %s",
+            type(exc).__name__, exc,
+        )
+
+
 def _ram_register_spawn(
     *,
     tracking_id: str | None,
@@ -1042,6 +1061,7 @@ def _ram_register_spawn(
     reserved_bytes: int = 0,
     sid: int = -1,
     job_ref: str | None = None,
+    reservation_id: str = "",
 ) -> "_RamSpawnRecord | None":
     """S1 — register the spawn with the RAM guard.
 
@@ -1050,10 +1070,21 @@ def _ram_register_spawn(
     ceiling is the guard's RESOLVED ceiling unless an INTERNAL override
     is passed (the per-call test seam — the LLM-facing schema has NO
     ceiling parameter; the SECURITY RULING in phase3-plan.md T1).
+
+    **v0.32.49 — the ledger-first leak closure (§6).**  The admission
+    minted an in-flight ledger entry keyed by ``reservation_id``.  A
+    registration that returns ``None`` (guard inactive / missing ids /
+    absent leader) or RAISES releases that entry HERE, before returning
+    — the leak shapes ``register-returns-None`` and ``register-raises``
+    can no longer strand a grant.  (A SUCCESSFUL registration hands the
+    entry off inside the guard; the lane's finally repeats the release
+    idempotently.)
     """
     if not _ram_guard_active():
+        _release_grant_best_effort(reservation_id)
         return None
     if not tracking_id or not instance_id:
+        _release_grant_best_effort(reservation_id)
         return None
     try:
         return _ram_register(
@@ -1080,6 +1111,10 @@ def _ram_register_spawn(
             "bash: ram-guard registration failed (fail-open): %s: %s",
             type(exc).__name__, exc,
         )
+        # The admission's in-flight entry goes back — a failed
+        # registration never strands a grant (§6, the register-raises
+        # shape).
+        _release_grant_best_effort(reservation_id)
         return None
 
 
@@ -1183,19 +1218,44 @@ def _ram_breach_observed(record: "_RamSpawnRecord | None") -> bool:
     return _ram_breach_observed_canonical(record)
 
 
-def _ram_lane_release(tracking_id: str | None) -> bool:
-    """The lane's finally-shaped release — CONDITIONAL on the watch.
+def _ram_lane_release(
+    tracking_id: str | None, reservation_id: str | None = None
+) -> bool:
+    """The lane's finally-shaped release — LEDGER-FIRST, then conditional.
 
-    arch §4.3.1 item 4 / §15 B21: a lane exit is a NOTIFICATION, not
-    the end of the watch.  The guard's own release API refuses a
-    CLAIMED record (its release is deferred to the lane) and refuses a
-    record whose GROUP is still live (the liveness sweep owns that
-    release) — the lane simply ASKS.  A record that was NEVER sampled
-    is left alone too: its group membership is UNKNOWN, and releasing
-    it could drop a live watch (the ``cmd &`` shape).
+    **v0.32.49 (§6):** the admission's in-flight ledger entry is
+    released FIRST and UNCONDITIONALLY (by ``reservation_id``) — this is
+    what closes the three register shapes:
+
+    * ``register`` returned ``None`` (guard inactive / missing ids /
+      absent leader) — the helper released it too; this repeat is
+      idempotent;
+    * ``register`` raised — the helper released it; idempotent;
+    * ``register`` was NEVER CALLED (``instance_id is None`` at the
+      registration gate) — WITHOUT the ledger-first release the grant
+      stranded until the daemon restart; now the finally returns it.
+
+    arch §4.3.1 item 4 / §15 B21 (UNCHANGED): the RECORD-side release
+    stays CONDITIONAL on the watch.  A lane exit is a NOTIFICATION, not
+    the end of the watch: the guard's own release API refuses a CLAIMED
+    record (its release is deferred to the lane) and refuses a record
+    whose GROUP is still live (the liveness sweep owns that release) —
+    the lane simply ASKS.  A record that was NEVER sampled is left
+    alone: its group membership is UNKNOWN, and releasing it could drop
+    a live watch (the ``cmd &`` shape).  The TTL safety net (5 s) is the
+    backstop for an entry whose release never ran at all.
     """
+    grant_released = False
+    if reservation_id:
+        try:
+            grant_released = bool(_ram_guard_release_grant(reservation_id))
+        except Exception as exc:
+            logger.warning(
+                "bash: ram-guard ledger release failed (best-effort): %s: %s",
+                type(exc).__name__, exc,
+            )
     if not tracking_id:
-        return False
+        return grant_released
     try:
         record = _read_ram_verdict(tracking_id)
         if (
@@ -1203,14 +1263,15 @@ def _ram_lane_release(tracking_id: str | None) -> bool:
             and not record.is_terminal
             and record.samples <= 0
         ):
-            return False
-        return _ram_guard_release(tracking_id)
+            return grant_released
+        released = bool(_ram_guard_release(tracking_id))
+        return released or grant_released
     except Exception as exc:
         logger.warning(
             "bash: ram-guard release failed (best-effort): %s: %s",
             type(exc).__name__, exc,
         )
-        return False
+        return grant_released
 
 
 def _ram_release_class(released: bool, record: "_RamSpawnRecord | None") -> str:
@@ -1418,6 +1479,10 @@ async def bash(
     # execution (``_contained_unit``).
     prepared = None
     _armed = None
+    # v0.32.49 — the admission's in-flight LEDGER entry id (minted at
+    # admit; the lane's finally releases it LEDGER-FIRST).  Empty until
+    # the admission ran; empty when the guard/gate was OFF (no entry).
+    reservation_id: str = ""
     # rogue-containment pkill overlay guard (adjudication 1): refuse
     # kill-like commands targeting live ensemble processes/ports/install
     # roots unless a fenced test context marker is present.
@@ -1614,6 +1679,12 @@ async def bash(
                 stderr=stderr_file,
                 ceiling_bytes=ram_ceiling_bytes,
             )
+            # v0.32.49 — capture the admission's in-flight LEDGER entry
+            # id: the finally releases it LEDGER-FIRST (idempotent), so
+            # a spawn that never registers (the ``instance_id is None``
+            # registration gate, a failed launch) can never strand the
+            # grant until a daemon restart.
+            reservation_id = str(getattr(prepared, "reservation_id", "") or "")
             if not prepared.admitted:
                 return _build_refusal_envelope(
                     prepared.reason or "refused",
@@ -1714,6 +1785,7 @@ async def bash(
                 lane_key=prepared.lane_key,
                 reserved_bytes=prepared.ceiling_bytes,
                 job_ref=None,
+                reservation_id=reservation_id,
             )
             await get_bash_process_registry().register(instance_id, proc.pid, pgid)
             # D14 alignment: sanitize the command string BEFORE
@@ -2115,17 +2187,21 @@ async def bash(
         # record's release stays deferred to the lane (arch §15 B21).
         # (The finally-shaped release below is the general backstop for
         # all six exit paths; this is the arm's own bookkeeping.)
-        _ram_lane_release(tracking_id)
+        _ram_lane_release(tracking_id, reservation_id)
         return f"ERROR: {str(e)}"
     finally:
         # ── The lane's finally-shaped guard release (T8) ──
         # It covers ALL SIX bash exit paths (success, timeout, RAM,
-        # cancel, generic-exception, spawn-failure).  The release is
-        # CONDITIONAL on the watch being finished: a lane exit is a
-        # NOTIFICATION, never the end of a live watch, and a CLAIMED
-        # record's release is deferred to the lane (arch §4.3.1 item 4
-        # / §15 B21).  Best-effort: it can never break the return path.
-        _ram_lane_release(tracking_id)
+        # cancel, generic-exception, spawn-failure).  The LEDGER release
+        # (v0.32.49) runs FIRST and UNCONDITIONALLY — the admission's
+        # in-flight entry is returned even when the spawn never
+        # registered (the ``instance_id is None`` gate, a failed
+        # launch).  The RECORD-side release is CONDITIONAL on the watch
+        # being finished: a lane exit is a NOTIFICATION, never the end
+        # of a live watch, and a CLAIMED record's release is deferred
+        # to the lane (arch §4.3.1 item 4 / §15 B21).  Best-effort: it
+        # can never break the return path.
+        _ram_lane_release(tracking_id, reservation_id)
         # Clean up temp files.
         for f in (stdout_file, stderr_file, stdin_file):
             if f is None:

@@ -47,7 +47,7 @@ from .platform.base import (
     MemoryEnforcer,
     MemoryRequest,
 )
-from .errors import CONTAINMENT_UNAVAILABLE
+from .errors import CONTAINMENT_NONE, CONTAINMENT_UNAVAILABLE
 from .reasons import (
     OWNERSHIP_ENV_VAR_BY_LANE,
     REASON_BUDGET_EXHAUSTED,
@@ -752,8 +752,19 @@ class PreparedSpawn:
     #: The capability that made the containment unavailable.
     capability_reason: str = ""
     #: The bytes this preparation RESERVED at admission (fix cycle C2).
-    #: ``0`` when nothing was reserved (a tripwire refusal, an OFF guard).
+    #: ``0`` when nothing was reserved (a tripwire refusal, an OFF gate).
+    #: (v0.32.49: the PROVISIONAL paper ``min(F, ceiling)`` — the
+    #: ledger's paper, never the ceiling itself.)
     reserved_bytes: int = 0
+    #: The id the admission's in-flight ledger entry is keyed by
+    #: (v0.32.49).  Every release — the lane's finally, the registration
+    #: hand-off, the spawn-failure path — pops the entry by THIS id;
+    #: amounts are never matched.
+    reservation_id: str = ""
+    #: The ledger's provisional paper at admission (v0.32.49) — the
+    #: envelope's ``reservation_bytes`` carries the fleet's Σ paper from
+    #: the budget block; this is THIS admission's own paper.
+    reservation_bytes: int = 0
     #: Returns that reservation to the ledger.  ``None`` ⇒ nothing to
     #: return (already returned, or nothing was reserved).
     release_fn: Optional[Callable[[], None]] = None
@@ -771,25 +782,42 @@ def command_to_argv(command: Any) -> List[str]:
     return ["/bin/sh", "-c", str(command)]
 
 
-def _release_reservation(guard, *, lane_key: str, reserved_bytes: int) -> None:
+def _release_reservation(
+    guard,
+    *,
+    lane_key: str = "daemon",
+    reserved_bytes: int = 0,
+    reservation_id: str = "",
+) -> None:
     """Return an admission's reservation to the guard's ledger.
 
     NEVER raises into the spawn path: the ledger is the guard's, and a
     failure to return a grant must not turn a typed refusal into a
     crash.  The guard's own method is idempotent per-record; this helper
     is the spawn-side half of fix cycle C2.
+
+    **v0.32.49:** the release is BY RESERVATION ID — the admission's
+    in-flight ledger entry pops by its id (amounts are never matched).
+    The legacy ``reserved_bytes``/``lane_key`` remain accepted for
+    call-site compatibility and are informational only.
     """
-    reserved = int(reserved_bytes or 0)
-    if reserved <= 0 or guard is None:
+    if guard is None:
+        return
+    rid = str(reservation_id or "")
+    if not rid:
         return
     try:
-        guard.release_reservation(lane_key=lane_key, reserved_bytes=reserved)
+        guard.release_reservation(
+            lane_key=lane_key, reserved_bytes=reserved_bytes, reservation_id=rid
+        )
     except Exception:  # noqa: BLE001 — never raise into the spawn path
         logger.warning(
             "ram-guard: could not return the reserved %d bytes to the "
-            "budget (lane=%s) — the ledger may leak this grant",
-            reserved,
+            "budget (lane=%s reservation_id=%s) — the ledger may leak "
+            "this grant until the TTL net reclaims it",
+            int(reserved_bytes or 0),
             lane_key,
+            rid,
             exc_info=True,
         )
 
@@ -909,12 +937,20 @@ def prepare_spawn(
         ceiling_bytes=ceiling_bytes,
     )
     if not outcome.admitted:
+        # THE BUDGET REFUSAL — the envelope tells the truth (§5.2):
+        # ``containment="none"`` (nothing was armed — "unavailable" is
+        # reserved for the enforcer-absent refusal, a different fact),
+        # ``ceiling_source="fleet-budget"`` (the refusal's own source —
+        # the outcome already carries it) and the budget-truth keys
+        # ride the outcome's budget block.
         return PreparedSpawn(
             admitted=False,
             reason=outcome.reason or REASON_BUDGET_EXHAUSTED,
             ceiling_source=outcome.ceiling_source,
             budget=outcome.budget,
             lane_key=outcome.lane_key,
+            containment=CONTAINMENT_NONE,
+            reservation_id=getattr(outcome, "reservation_id", "") or "",
         )
 
     # ── 3. THE ENFORCER (the platform seam) ──
@@ -934,11 +970,13 @@ def prepare_spawn(
         # this a `containment-unavailable` refusal leaks a grant and the
         # NEXT spawn is refused with `budget-exhausted`, MASKING the real
         # reason.  The release happens BEFORE the refusal is returned so
-        # the typed reason survives.
+        # the typed reason survives.  (v0.32.49: the release is by the
+        # admission's RESERVATION ID — the in-flight entry pops.)
         _release_reservation(
             guard,
             lane_key=outcome.lane_key,
             reserved_bytes=outcome.reserved_bytes,
+            reservation_id=getattr(outcome, "reservation_id", "") or "",
         )
         return PreparedSpawn(
             admitted=False,
@@ -979,11 +1017,14 @@ def prepare_spawn(
         capability=capability,
         request=request,
         reserved_bytes=int(getattr(outcome, "reserved_bytes", 0) or 0),
+        reservation_id=getattr(outcome, "reservation_id", "") or "",
+        reservation_bytes=int(getattr(outcome, "reserved_bytes", 0) or 0),
         release_fn=(
             lambda: _release_reservation(
                 guard,
                 lane_key=outcome.lane_key,
                 reserved_bytes=outcome.reserved_bytes,
+                reservation_id=getattr(outcome, "reservation_id", "") or "",
             )
         ),
     )

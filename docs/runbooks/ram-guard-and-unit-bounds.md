@@ -337,12 +337,19 @@ commission report), never as an assertion.
 | `RAM_GUARD_POLL_INTERVAL_MS` | `200` | `[50, 2000]` | Tick cadence; one shared `/proc` scan per tick for all spawns (~9–10 ms at ~251 pids). |
 | `RAM_GUARD_GRACE_MS` | `250` | `[0, 2000]` | TERM → KILL grace; `0` is legal and deliberate (hard quarantine). |
 | `RAM_GUARD_PSS_CONFIRM_DEADLINE_MS` | `250` | `[50, 2000]` | One-shot PSS confirm deadline; expiry ⇒ kill on RSS evidence (fail-open, item 11). |
+| `RAM_GUARD_RESERVE_MARGIN_BYTES` | `268435456` (256 MiB) | `ge=0`; `floor + margin ≤ reserve_cap` (validator, boot abort) | The growth margin `M` a SAMPLED execution carries as ledger paper (v0.32.49): `reservation = clamp(measured + M, floor, min(ceiling, RC))`. |
+| `RAM_GUARD_RESERVE_CAP_BYTES` | `2147483648` (2 GiB) | `≤ fleet_hard_cap // 2` (k = 2 — validator, boot abort) | The per-execution LEDGER cap `RC` — never `MemoryMax`; the kernel enforces the ceiling independently of the ledger. |
+| `RAM_GUARD_UNMEASURED_BUDGET_BYTES` | `2147483648` (2 GiB) | `[ceiling_floor, fleet_hard_cap]` (validator, boot abort) | The cap `U` on the total PROVISIONAL paper (in-flight + registered-unsampled): a projection can never push the paper past `min(U, L − F)`. |
+| `RAM_GUARD_ADMISSION_GATE` | **ON** | empty ⇒ ON; `0`,`false`,`no`,`off` ⇒ OFF | **OFF disables ONLY the pre-spawn refusal** (the v0.31.68 posture) — registration, measurement and the kill ladder stay armed; the surgical brake for exactly the 2026-12-10 starvation class. The master `ENSEMBLE_RAM_GUARD` switch remains the full no-op. |
 
 **Module constants — not knobs** (no env surface; a change is a code change):
 `RAM_GUARD_REARM_MAX_EXTRA_BYTES = 33554432` · `RAM_GUARD_REARM_MIN_GROWTH_BYTES = 134217728` ·
 `RAM_GUARD_PENDING_MAX = 2` · `RAM_GUARD_GRACE_POLL_SLICE_SECONDS = 0.025` · `WAIT_SLACK_MS = 250` ·
 reader caps `RAM_GUARD_MAX_TREE_DEPTH = 32` / `RAM_GUARD_MAX_TREE_NODES = 256` ·
-`RAM_GUARD_SWEEP_EVERY_TICKS = 25` · `RAM_GUARD_RELEASED_CACHE_MAX = 256`.
+`RAM_GUARD_SWEEP_EVERY_TICKS = 25` · `RAM_GUARD_RELEASED_CACHE_MAX = 256` ·
+the in-flight TTL net `INFLIGHT_TTL_S = 5.0` (v0.32.49 — the never-registered
+admission's paper is reclaimed by the tick's reconciliation, counted in
+`ram_budget_inflight_reclaimed`).
 
 **The yaml block is comment-only** — do not add `ram_guard:` keys to `config.yaml`; the env tier
 is the contract, and yaml-vs-env precedence has bitten this repo before.
@@ -710,6 +717,28 @@ fleet_budget = max(0, min( RAM_GUARD_FLEET_FRACTION(0.6) × A ,
                            RAM_GUARD_FLEET_HARD_CAP_BYTES(6 GiB) ))
 lane_budget  = RAM_GUARD_LANE_FRACTION(0.75) × fleet_budget
 ```
+
+**The reservation is NOT the ceiling (v0.32.49 — the measured-anchored
+ledger).**  The fleet/lane limits above are UNCHANGED (no re-base); what
+changed is what the LEDGER holds against them.  Per execution:
+
+```
+ceiling_i     = min(requested, lane_remaining, fleet_remaining)   # FIXED at admission = MemoryMax
+reservation_i = clamp(measured_i + M, F, min(ceiling_i, RC))      # re-derived per tick
+```
+
+A FRESH execution holds only `F` (the 256 MiB admission floor) until its
+first sample; the per-tick reconciliation re-derives every lane's
+`reserved_bytes` from (records ∪ in-flight) — never accumulated.  The
+reason split: `budget-exhausted` is emitted ONLY when
+`Σ measured + F > L` (the genuine measured shortage, `budget_kind=
+"measured"`); every projection-bound refusal is
+`budget-reservation-saturated` (`budget_kind="projection"`, transient,
+self-healing ≤ 1 tick).  There is NO aggregate Σ-ceiling bound — bounding
+Σ granted ceilings ≤ k×L is the same worst-case-projection fallacy that
+caused the 2026-12-10 outage; the real OOM protection is per-exec kernel
+`MemoryMax` plus the 1 Hz measured kill lane, both untouched.  The
+admission invariant: `R_fleet + F ≤ L` AND `R_lane + F ≤ lane_lim`.
 
 * **The "+ Σ live fleet usage" term is GONE.**  It treated the fleet's own
   consumption as SPENDABLE headroom: at `A = 2 GiB` with a 2.8 GiB baseline

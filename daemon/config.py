@@ -1489,6 +1489,19 @@ class RamGuardConfig(BaseSettings):
     * ``lane_fraction``             — fraction of the fleet budget one
       lane (instance) may hold (default 0.75).
 
+    The MEASURED-ANCHORED LEDGER family (v0.32.49 — the reservation is
+    NOT the ceiling; it is re-derived per tick from what the execution
+    measures):
+
+    * ``reserve_margin_bytes``      — the growth margin M a sampled
+      execution carries (default 256 MiB).
+    * ``reserve_cap_bytes``         — the per-execution LEDGER cap RC
+      (default 2 GiB — never ``MemoryMax``).
+    * ``unmeasured_budget_bytes``   — the cap U on the total provisional
+      paper (default 2 GiB).
+    * ``admission_gate``            — default ON; OFF disables ONLY the
+      pre-spawn refusal (measure + kill stay armed).
+
     The OBSERVATION family (addendum 4/5):
 
     * ``budget_snapshot_path``      — the durable snapshot path (UNSET
@@ -1555,6 +1568,9 @@ class RamGuardConfig(BaseSettings):
         "fleet_reserve_bytes",
         "fleet_hard_cap_bytes",
         "exec_swap_max_bytes",
+        "reserve_margin_bytes",
+        "reserve_cap_bytes",
+        "unmeasured_budget_bytes",
         mode="before",
     )
     @classmethod
@@ -1569,7 +1585,19 @@ class RamGuardConfig(BaseSettings):
                 "ceiling_hard_cap_bytes": 4294967296,
                 "fleet_reserve_bytes": 536870912,
                 "fleet_hard_cap_bytes": 6442450944,
+                "reserve_margin_bytes": 268435456,
+                "reserve_cap_bytes": 2147483648,
+                "unmeasured_budget_bytes": 2147483648,
             }[info.field_name]
+        return v
+
+    @field_validator("admission_gate", mode="before")
+    @classmethod
+    def _empty_admission_gate_is_on(cls, v):  # noqa: ANN001
+        # An EMPTY string binds the DEFAULT (ON) — never a boot abort,
+        # and never the OFF posture (an empty export is not an intent).
+        if isinstance(v, str) and not v.strip():
+            return True
         return v
 
     @model_validator(mode="after")
@@ -1579,12 +1607,68 @@ class RamGuardConfig(BaseSettings):
         Never clamped silently: an operator who inverted the pair meant
         something, and the guard must not guess which of the two was
         meant.  (The master switch OFF still bypasses validation.)
+
+        **The measured-anchored ledger bounds (v0.32.49, §7)** — each
+        violation a ``ValueError`` boot abort:
+
+        * ``ceiling_floor ≤ floor + margin ≤ reserve_cap`` — a margin
+          never exceeds the cap (and the cap is never below the floor);
+        * ``reserve_cap ≤ fleet_hard_cap // 2`` — k = 2: two
+          maximally-reserved executions fit the hard cap.  (The
+          validator's operand is the RESERVE CAP, not the 4 GiB ceiling
+          hard cap: validating ``fleet_hard_cap ≥ 2 × ceiling_hard_cap``
+          would make today's defaults (6 < 8) abort boot.  The ceiling
+          cap legitimately exceeds the ledger trust cap because the
+          kernel enforces ``MemoryMax`` independently of the ledger.)
+        * ``ceiling_floor ≤ unmeasured_budget ≤ fleet_hard_cap``.
+
+        Defaults are valid: 6 GiB ≥ 2 × 2 GiB.
         """
         if self.ceiling_floor_bytes > self.ceiling_hard_cap_bytes:
             raise ValueError(
                 "RAM_GUARD_CEILING_FLOOR_BYTES (%d) must not exceed "
                 "RAM_GUARD_CEILING_HARD_CAP_BYTES (%d)"
                 % (self.ceiling_floor_bytes, self.ceiling_hard_cap_bytes)
+            )
+        floor = self.ceiling_floor_bytes
+        margin_plus_floor = floor + self.reserve_margin_bytes
+        if margin_plus_floor > self.reserve_cap_bytes:
+            raise ValueError(
+                "RAM_GUARD_RESERVE_MARGIN_BYTES (%d) + "
+                "RAM_GUARD_CEILING_FLOOR_BYTES (%d) = %d must not exceed "
+                "RAM_GUARD_RESERVE_CAP_BYTES (%d) — a margin never "
+                "exceeds the per-execution ledger cap"
+                % (
+                    self.reserve_margin_bytes,
+                    floor,
+                    margin_plus_floor,
+                    self.reserve_cap_bytes,
+                )
+            )
+        if self.reserve_cap_bytes > self.fleet_hard_cap_bytes // 2:
+            raise ValueError(
+                "RAM_GUARD_RESERVE_CAP_BYTES (%d) must not exceed "
+                "RAM_GUARD_FLEET_HARD_CAP_BYTES // 2 (%d) — two "
+                "maximally-reserved executions must fit the fleet hard "
+                "cap (k = 2)"
+                % (
+                    self.reserve_cap_bytes,
+                    self.fleet_hard_cap_bytes // 2,
+                )
+            )
+        if (
+            self.unmeasured_budget_bytes < floor
+            or self.unmeasured_budget_bytes > self.fleet_hard_cap_bytes
+        ):
+            raise ValueError(
+                "RAM_GUARD_UNMEASURED_BUDGET_BYTES (%d) must be within "
+                "[RAM_GUARD_CEILING_FLOOR_BYTES (%d), "
+                "RAM_GUARD_FLEET_HARD_CAP_BYTES (%d)]"
+                % (
+                    self.unmeasured_budget_bytes,
+                    floor,
+                    self.fleet_hard_cap_bytes,
+                )
             )
         return self
 
@@ -1704,6 +1788,51 @@ class RamGuardConfig(BaseSettings):
         description=(
             "Fraction of the fleet budget ONE lane (instance) may hold. "
             "Env RAM_GUARD_LANE_FRACTION."
+        ),
+    )
+
+    # ── The measured-anchored reservation knobs (v0.32.49, §3.1/§7) ───────
+
+    reserve_margin_bytes: int = Field(
+        default=268435456,
+        ge=0,
+        description=(
+            "The growth MARGIN (M, 256 MiB default) a SAMPLED execution "
+            "carries as ledger paper: reservation = clamp(measured + M, "
+            "floor, min(ceiling, reserve_cap)).  Env "
+            "RAM_GUARD_RESERVE_MARGIN_BYTES."
+        ),
+    )
+    reserve_cap_bytes: int = Field(
+        default=2147483648,
+        ge=0,
+        description=(
+            "The per-execution LEDGER cap (RC, 2 GiB default) — never "
+            "MemoryMax.  Validated <= fleet_hard_cap // 2 (k = 2: two "
+            "maximally-reserved executions fit the fleet hard cap). Env "
+            "RAM_GUARD_RESERVE_CAP_BYTES."
+        ),
+    )
+    unmeasured_budget_bytes: int = Field(
+        default=2147483648,
+        ge=0,
+        description=(
+            "The UNMEASURED-exposure cap (U, 2 GiB default): the total "
+            "provisional paper (in-flight + registered-unsampled) may "
+            "never exceed min(U, fleet_limit - floor). Env "
+            "RAM_GUARD_UNMEASURED_BUDGET_BYTES."
+        ),
+    )
+    admission_gate: bool = Field(
+        default=True,
+        description=(
+            "The ADMISSION GATE — default ON.  OFF disables ONLY the "
+            "pre-spawn refusal (the v0.31.68 posture: no gate, measure "
+            "+ kill stay armed); it is the surgical brake for exactly "
+            "this regression class.  The master ENSEMBLE_RAM_GUARD "
+            "switch remains the full no-op.  Env "
+            "RAM_GUARD_ADMISSION_GATE (an empty value binds the ON "
+            "default; OFF values 0/false/no/off)."
         ),
     )
 

@@ -413,6 +413,9 @@ class _RefusingGuard:
             # an unknown D is fail-closed (the fleet budget is 0 and the
             # admission is refused) — fix cluster C2.
             daemon_anon_bytes=256 * MIB,
+            # The reservation id the double's release can pop (v0.32.49:
+            # the release is BY ID, never an amount match).
+            reservation_id=tracking_id,
         )
         return AdmissionOutcome(
             admitted=result.admitted,
@@ -422,6 +425,7 @@ class _RefusingGuard:
             reason=result.reason,
             lane_key=result.lane_key,
             reserved_bytes=result.reserved_bytes,
+            reservation_id=result.reservation_id,
         )
 
     def resolve_enforcer(self, mode):
@@ -429,9 +433,13 @@ class _RefusingGuard:
 
         return None, Capability(available=False, reason="no memory enforcer")
 
-    def release_reservation(self, *, lane_key, reserved_bytes):
-        self.released.append((lane_key, reserved_bytes))
-        self._ledger.release(lane_key=lane_key, reserved_bytes=reserved_bytes)
+    def release_reservation(
+        self, *, lane_key="daemon", reserved_bytes=0, reservation_id=""
+    ):
+        # v0.32.49: the spawn-side release pops the in-flight entry BY
+        # ID (the id is the observable; the amount is informational).
+        self.released.append((lane_key, reservation_id))
+        self._ledger.release_grant(reservation_id)
 
 
 def test_the_containment_unavailable_refusal_returns_its_reservation():
@@ -454,9 +462,11 @@ def test_the_containment_unavailable_refusal_returns_its_reservation():
 
     assert prepared.admitted is False
     assert prepared.reason == "containment-unavailable"
-    # The grant is BACK — the ledger is empty.
+    # The grant is BACK — the ledger is empty.  (v0.32.49: the release
+    # is BY RESERVATION ID — the observable is the popped entry's id,
+    # never an amount match.)
     assert len(guard.released) == 1, guard.released
-    assert guard.released[0][1] > 0, guard.released
+    assert guard.released[0][1], guard.released
     assert ledger.fleet_reserved_bytes() == 0, ledger.fleet_reserved_bytes()
 
     # And the SECOND spawn is refused for the REAL reason, not budget.

@@ -186,6 +186,11 @@ class SpawnRecord:
     budget: dict = field(default_factory=dict)
     #: The bytes this execution RESERVED against the fleet budget.
     reserved_bytes: int = 0
+    #: The DERIVED reservation paper the ledger holds for this record
+    #: (v0.32.49): ``clamp(measured + M, F, min(ceiling, RC))`` —
+    #: re-written by the tick's reconciliation, never accumulated.  The
+    #: envelope's ``reservation_bytes`` key carries it.
+    reservation_bytes: int = 0
     #: Has that reservation been RETURNED to the ledger?  The ONE flag
     #: that makes the retire idempotent (fix cycle C2): every exit path
     #: (``release()``, the liveness sweep, the lane's pop, a register

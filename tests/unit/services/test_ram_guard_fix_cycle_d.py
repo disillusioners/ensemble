@@ -35,10 +35,19 @@ GIB = 1024 * MIB
 
 
 def test_concurrent_admissions_cannot_exceed_the_fleet_budget():
-    """THE D1 PIN — the Σ of the granted ceilings never exceeds the limit.
+    """THE D1 PIN — the Σ of the granted PAPER never exceeds the limit.
 
     The check-and-grant is INSIDE the ledger's lock, so N concurrent
     admissions cannot each be granted against the SAME remaining budget.
+
+    **v0.32.49 adaptation (reason stated).**  The reservation is the
+    DERIVED paper — a fresh execution holds only the floor F (256 MiB) —
+    so the scenario that saturates under concurrency is now the
+    UNMEASURED-EXPOSURE CAP U (2 GiB default), not the static ceiling
+    stack: 12 concurrent fresh admissions × F = 3 GiB of provisional
+    paper against U = 2 GiB ⇒ exactly 8 admitted and 4 refused WHATEVER
+    the interleaving.  (Σ granted CEILINGS may exceed the limit by
+    design — the kernel caps each execution; the paper never does.)
     """
     ledger = BudgetLedger()
     limit = ledger.fleet_budget_bytes(
@@ -55,7 +64,7 @@ def test_concurrent_admissions_cannot_exceed_the_fleet_budget():
     def admit(index: int) -> None:
         result = ledger.admit(
             lane_key="i-%d" % index,
-            requested_ceiling_bytes=1 * GIB,
+            requested_ceiling_bytes=256 * MIB,
             mem_available_bytes=8 * GIB,
             daemon_anon_bytes=2 * GIB,
             reserve_bytes=512 * MIB,
@@ -66,7 +75,7 @@ def test_concurrent_admissions_cannot_exceed_the_fleet_budget():
             else:
                 refused.append(str(result.reason))
 
-    threads = [threading.Thread(target=admit, args=(index,)) for index in range(8)]
+    threads = [threading.Thread(target=admit, args=(index,)) for index in range(12)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -76,6 +85,10 @@ def test_concurrent_admissions_cannot_exceed_the_fleet_budget():
     assert total <= limit, (total, limit)
     assert granted, "every admission was refused"
     assert refused, "the race let every admission through"
+    # The unmeasured cap is EXACT under the serialized lock: 8 fresh
+    # executions fill U = 2 GiB, the rest are refused.
+    assert len(granted) == 8, (len(granted), refused)
+    assert total == 8 * 256 * MIB, total
     # And the ledger agrees with what was granted.
     assert ledger.fleet_reserved_bytes() == total, (
         ledger.fleet_reserved_bytes(),
