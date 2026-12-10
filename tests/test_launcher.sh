@@ -1491,6 +1491,8 @@ fi
 # ─── 13. Supervisor-env PATH strategy (design §iv Layer 2) ─────────────────
 section "supervisor PATH strategy (§iv Layer 2)"
 LP_TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/launcher-pathtest.XXXXXX")"
+export GOMODCACHE=/home/nea/go/pkg/mod    # hermetic fake-home rule: pin shared Go module cache
+export GOCACHE=/home/nea/.cache/go-build  # hermetic fake-home rule: pin shared Go build cache
 # Fake-HOME fence (hermetic): a fake nvm tree + tool stubs. NO real
 # ~/.nvm reads anywhere below — HOME is always overridden inside the
 # subshells that exercise nvm resolution.

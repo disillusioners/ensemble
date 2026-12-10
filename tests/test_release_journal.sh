@@ -90,6 +90,8 @@ FIXTURE="$(cd "$FIXTURE" && pwd)"
 _register_fixture "$FIXTURE"
 FAKE_REPO="$FIXTURE/repo"
 FAKE_HOME="$FIXTURE/home"
+export GOMODCACHE=/home/nea/go/pkg/mod    # hermetic fake-home rule: pin shared Go module cache
+export GOCACHE=/home/nea/.cache/go-build  # hermetic fake-home rule: pin shared Go build cache
 mkdir -p "$FAKE_REPO/scripts/upgrade" "$FAKE_REPO/agents/leader" \
          "$FAKE_REPO/daemon/migrations/versions" \
          "$FAKE_REPO/frontend/dist/frontend/browser" \
