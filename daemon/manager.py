@@ -7043,6 +7043,28 @@ class InstanceManager:
                 type(exc).__name__,
             )
 
+        # Peak-hours gate (bg-queue-peak-gate, 2026-12-10) — wire the
+        # project repository provider into the peak_hours module so the
+        # system_background_queue pull gate resolves the window from the
+        # system-default project's metadata SSOT.
+        #
+        # DEFENSIVE: a test-double manager (or a service double without
+        # the registration seam) must NEVER break the boot wiring — the
+        # whole block is wrapped, and a failure degrades to "peak gate
+        # inert" (always eligible).
+        try:
+            from daemon.services import peak_hours
+
+            peak_hours.configure(
+                project_repository_provider=lambda: self._project_repository
+            )
+        except Exception as exc:  # noqa: BLE001 — defensive wiring
+            logger.warning(
+                "[PeakHours] boot wiring failed (%s) — peak gate inert "
+                "(always eligible)",
+                type(exc).__name__,
+            )
+
     def set_pending_system_execution(self, instance_id: str, spec: dict) -> None:
         """Arm the post-turn executor trigger marker (D-FA1.4). Called by the
         actor tools at arm time; consumed by
@@ -10685,6 +10707,31 @@ class InstanceManager:
                 "JOIN job_queues q ON ji.queue_id = q.queue_id "
                 "WHERE ji.job_id = task.work_id "
                 "AND q.queue_type = 'background' "
+                "AND ji.deleted_at IS NULL"
+                ")"
+            ),
+            # ── System background queue -> FIFO + peak-gated (2026-12-10) ──
+            # SQLite counterpart: 20261210_000001_system_background_queue_to_fifo_peak_gated.sql.
+            # Converts the reserved ``system_background_queue`` from 'background'
+            # to 'fifo' and clears ``task.is_background`` for tasks whose linked
+            # JobItem sits on that queue. The two UPDATE statements are kept
+            # byte-identical to the SQLite migration so the two paths converge
+            # on the same final state. Both are guarded so they are idempotent
+            # on re-run.
+            (
+                "UPDATE job_queues SET queue_type = 'fifo', "
+                "description = 'System background queue - FIFO. Does not pull during blueprint peak hours (Settings -> Blueprint peak hours)' "
+                "WHERE queue_name = 'system_background_queue' "
+                "AND queue_type = 'background'"
+            ),
+            (
+                "UPDATE task SET\nis_background = FALSE "
+                "WHERE task.is_background = TRUE "
+                "AND EXISTS ("
+                "SELECT 1 FROM job_queue_items ji "
+                "JOIN job_queues q ON ji.queue_id = q.queue_id "
+                "WHERE ji.job_id = task.work_id "
+                "AND q.queue_name = 'system_background_queue' "
                 "AND ji.deleted_at IS NULL"
                 ")"
             ),

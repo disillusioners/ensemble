@@ -116,6 +116,14 @@ LANE_OWNED_DAEMON = frozenset(
         "daemon/services/decision/types.py",
         "daemon/services/settings_service.py",
         "daemon/services/snapshot_search_service.py",
+        # host-resource-metrics-alerts lane (PART A, 2026-12-10): M2/M3
+        # own the alerting package; this lane allowlists it (both-directions
+        # pin requires every ALLOWED entry to be lane-owned).
+        "daemon/services/metrics_query/alerting/__init__.py",
+        "daemon/services/metrics_query/alerting/rules.py",
+        "daemon/services/metrics_query/alerting/engine.py",
+        "daemon/services/metrics_query/alerting/bridge.py",
+        "daemon/services/metrics_query/alerting/adapter.py",
     }
 )
 
@@ -209,6 +217,13 @@ ALLOWED_DAEMON_DIFF = (
     "daemon/tools/proc_tools.py",  # ephemeral-split — the proc seam (the commit-intent guard's third seam)
     "daemon/tools/service_tools.py",  # ephemeral-split — the service seam (the commit-intent guard's fourth seam)
     "daemon/tools/upgrade_journal.py",  # ephemeral-split — the upgrade journal row (the daemon-side mirror of the executor family)
+    # host-resource-metrics-alerts lane (PART A, 2026-12-10): M2/M3 own
+    # the alerting package; allowlisted here (both-directions pin).
+    "daemon/services/metrics_query/alerting/__init__.py",
+    "daemon/services/metrics_query/alerting/rules.py",
+    "daemon/services/metrics_query/alerting/engine.py",
+    "daemon/services/metrics_query/alerting/bridge.py",
+    "daemon/services/metrics_query/alerting/adapter.py",
 )
 
 #: The allowlist entries that predate THIS lane — the metrics-query
@@ -539,10 +554,10 @@ def _closed_label_space(metrics: list[cm.Metric]) -> int:
 class TestTheAdjudicationTable:
     def test_every_catalog_family_carries_exactly_one_verdict(self) -> None:
         verdicts = adjudication.CATALOG_FAMILY_VERDICTS
-        assert len(verdicts) == 29
+        assert len(verdicts) == 30
         expected = (
             {"F0.1", "F0.2", "F0.3", "F0.4"}
-            | {f"F{n}" for n in range(1, 25)}
+            | {f"F{n}" for n in range(1, 26)}
             | {"decision_overlay"}
         )
         assert set(verdicts) == expected
@@ -554,7 +569,7 @@ class TestTheAdjudicationTable:
         verdicts = adjudication.CATALOG_FAMILY_VERDICTS
         full = [f for f, (v, _s) in verdicts.items() if v == "IN"]
         partial = [f for f, (v, _s) in verdicts.items() if v == "PARTIAL"]
-        assert len(full) == 13
+        assert len(full) == 14
         assert len(partial) == 6
         assert tuple(sorted(full + partial)) == tuple(sorted(adjudication.REGISTERED_FAMILIES))
 
@@ -1253,8 +1268,11 @@ class TestTheF24Family:
         }
     )
 
-    def test_the_measured_total_is_630_under_the_cap(self, monkeypatch) -> None:
-        """THE claim (D18 / B5) — 89 baseline + 536 measured = 625 ≤ 2000.
+    def test_the_measured_total_is_646_under_the_cap(self, monkeypatch) -> None:
+        """THE claim (D18 / B5) — 89 baseline + measured ≤ 2000.  The
+        merged tree MEASURES 89 + 557 = 646 (the host-resource-metrics-
+        alerts lane's 641 + this lane's 5 F10 queue-name label values,
+        measured on the merged tree, not arithmetic-guessed).
 
         THE CONVENTION IS EXPLICIT (D18's correction arc): the claim's
         helper measures the WIRING-registered families — the decision
@@ -1262,7 +1280,9 @@ class TestTheF24Family:
         ``daemon/services/decision/metrics.py`` and rides the pack's
         enforced cumulative instead: 89 + 813 + 134 = 1036 ≤ 2000,
         covered by ``test_the_cumulative_count_stays_inside_the_global_
-        cap``). 491 today (89 + 402) + 134 (F24) = 625.  The == pin is
+        cap``).  At the F24 lane's landing the wiring families measured
+        491 (89 + 402) + 134 (F24) = 625; the merged tree now measures
+        557 → 646.  The == pin is
         the convention pin: a future family that moves the wiring
         closed space must consciously re-pin this number (the
         predicate-ledger discipline) — a silent drift REDs here.
@@ -1276,7 +1296,7 @@ class TestTheF24Family:
         and 625 on 2026-11-21 (v0.31.24 was staged in between), and under
         a synthetic HOME holding ONE release dir the UNFROZEN pin reads
         618 on the SAME tree — the pin was a host clock, not a
-        regression gate. Under the freeze all three read 625.
+        regression gate. Under the freeze the merged tree reads 646.
         """
         version_metric = next(
             m for m in registry.registered_family_metrics() if "version" in m.label_keys
@@ -1300,7 +1320,7 @@ class TestTheF24Family:
         ]
         measured = _closed_label_space(wiring_metrics)
         total = adjudication.BASELINE_SERIES + measured
-        assert total == 630
+        assert total == 646
         assert total <= adjudication.GLOBAL_SERIES_CAP
         # The freeze is cardinality-faithful: F21's release label still
         # contributes exactly the 10 series the claim counted.

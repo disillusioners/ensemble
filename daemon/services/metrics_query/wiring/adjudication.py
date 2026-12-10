@@ -48,7 +48,7 @@ F24        IN            the tool-usage family (the phase-1 observation
                          metrics_query/wiring/w5.py)
 =========  ===========  =================================================
 
-**13 full + 6 partial = 19 of 29** — the plan's binding subset.
+**14 full + 6 partial = 20 of 30** — the plan's binding subset.
 
 The ``decision_overlay`` family joined the census on 2026-11-09 (the
 Decision Module P1 lane): it is registered through the WIRING registrar
@@ -112,6 +112,13 @@ CATALOG_FAMILY_VERDICTS: dict[str, tuple[str, str]] = {
         "daemon/services/metrics_query/wiring/w5.py::on_tool_usage_event "
         "(the phase-1 observation tap's write-time sink)",
     ),
+    # The host-resource-metrics-alerts lane (PART A) — F25, cluster W6:
+    # 16 unlabelled gauges over host resources (disk/mem/swap/load/cpu/PSI).
+    "F25": (
+        "IN",
+        "daemon/services/metrics_query/wiring/w6.py::adapt_f25 "
+        "(host resources — the daemon data-dir volume)",
+    ),
 }
 
 #: The verdicts the table may carry.
@@ -140,6 +147,8 @@ REGISTERED_FAMILIES: tuple[str, ...] = (
     "decision_overlay",
     # The tool-usage-metrics-p1 lane's own family (2026-11-21, Phase 2).
     "F24",
+    # The host-resource-metrics-alerts lane (PART A, 2026-12-10).
+    "F25",
 )
 
 #: The canonical names of every metric that must be ABSENT from the
@@ -240,6 +249,10 @@ FAMILY_SERIES_BANDS: dict[str, int] = {
     # 89 baseline ≈ 1095) may be cited separately, never as the
     # headline.
     "F24": 160,
+    # F25 — the host-resource family (PART A, 2026-12-10): 16 unlabelled
+    # gauges (disk 4 + mem 3 + swap 2 + load 3 + cpu 1 + PSI 3) = 16
+    # series, unlabelled ⇒ 1 each.
+    "F25": 16,
 }
 
 #: The registered baseline (the catalog convention, F7c-inclusive).

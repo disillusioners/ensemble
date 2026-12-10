@@ -17,6 +17,7 @@ from daemon.repositories.job_queue.models import AdmissionState
 from daemon.services.dependency_bus import get_dependency_bus
 from daemon.services.dispatch_intent import build_intent, key_for_job
 from daemon.services import background_admission
+from daemon.services import peak_hours
 from daemon.services.messaging_types import _assert_linkage_contract
 from daemon.services.pool_orchestrator import safe_notify_all_pools
 from daemon.services.job_queue_service import (
@@ -976,6 +977,7 @@ class JobProcessor:
         # background branch below; ``None`` for every other lane). The
         # ADMIT receipt is emitted after the admit (see below).
         background_verdict: background_admission.BackgroundVerdict | None = None
+        peak_verdict: peak_hours.PeakVerdict | None = None
 
         for queue in queues_with_work:
             # Level 2 pause check: Individual queue pause
@@ -1012,6 +1014,10 @@ class JobProcessor:
                     project_pause_cache[pid] = None
             if project_pause_cache[pid]:
                 continue
+
+            # Reset per-queue: peak_verdict must not leak across queues in
+            # one sweep (peak-gates-ab re-brief defect 2).
+            peak_verdict = None
 
             # Defer queue check: only process when project is completely idle
             # Only applies to queues with queue_type attribute (skip mock/test objects)
@@ -1095,6 +1101,27 @@ class JobProcessor:
                             else None
                         ),
                         project_id=getattr(queue, "project_id", None),
+                    )
+                    continue
+
+            if peak_hours.is_peak_gated_queue(queue) and pending:
+                # Gate A peak-hours sibling (peak-gates-ab). Applies the
+                # peak-window predicate to the reserved
+                # ``system_background_queue`` queue. Keys on the queue
+                # NAME, never on queue_type.
+                peak_verdict = await asyncio.to_thread(peak_hours.evaluate_peak_admission)
+                if peak_verdict.hold:
+                    peak_hours.emit_peak_receipt(
+                        logger,
+                        verdict=peak_verdict,
+                        gate="queue_a",
+                        job_id=(
+                            getattr(pending[0], "job_id", None)
+                            if pending
+                            else None
+                        ),
+                        project_id=getattr(queue, "project_id", None),
+                        level=logging.WARNING,
                     )
                     continue
 
@@ -1589,6 +1616,21 @@ class JobProcessor:
                     # Lock acquisition failed or job was cancelled
                     logger.debug(f"[TRACE] _process_next_job: SKIP job {job.job_id[:8]}... — start_job returned None (lock contention or cancelled)")
                     continue
+
+                if peak_verdict is not None and not peak_verdict.hold:
+                    peak_hours.emit_peak_receipt(
+                        logger,
+                        verdict=peak_verdict,
+                        gate="queue_a",
+                        job_id=getattr(started_job, "job_id", None),
+                        project_id=getattr(queue, "project_id", None),
+                        level=(
+                            logging.WARNING
+                            if getattr(peak_verdict, "reason", None)
+                            == "peak_hold_overridden"
+                            else logging.INFO
+                        ),
+                    )
 
                 logger.debug(
                     f"[TRACE] _process_next_job: started_job {started_job.job_id[:8]}... "

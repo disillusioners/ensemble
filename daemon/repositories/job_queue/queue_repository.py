@@ -350,8 +350,65 @@ class JobQueueRepository:
             
             return counts
 
+    def oldest_pending_created_at(self, queue_id: str) -> datetime | None:
+        """Return the earliest ``created_at`` among queued (non-deleted) jobs.
+
+        Returns ``None`` when the queue has no pending (queued) jobs. The
+        stored timestamp is parsed for both SQLite text and PostgreSQL
+        datetime columns; a naive value is treated as UTC.
+        """
+        from .models import AdmissionState as _AdmissionState
+
+        with SQLModelSession(self.engine) as db_session:
+            stmt = (
+                select(func.min(JobItem.created_at))
+                .where(JobItem.queue_id == queue_id)
+                .where(JobItem.admission_state == _AdmissionState.QUEUED.value)
+                .where(JobItem.deleted_at.is_(None))
+            )
+            result = db_session.exec(stmt).one()
+
+        if result is None:
+            return None
+        # func.min returns a scalar (possibly wrapped in a Row/tuple).
+        value = result
+        if isinstance(value, (tuple, list)):
+            value = value[0] if value else None
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value if value.tzinfo is not None else value.replace(
+                tzinfo=timezone.utc
+            )
+        if not isinstance(value, str):
+            # Some drivers return other types (e.g. datetime subclasses
+            # already handled); fall back to str conversion.
+            try:
+                value = str(value)
+            except Exception:  # noqa: BLE001
+                return None
+        text_value = value.strip()
+        if not text_value:
+            return None
+        if text_value.endswith("Z"):
+            text_value = text_value[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text_value)
+        except ValueError:
+            parsed = None
+            for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+                try:
+                    parsed = datetime.strptime(text_value, fmt)
+                    break
+                except ValueError:
+                    continue
+            if parsed is None:
+                return None
+        return parsed if parsed.tzinfo is not None else parsed.replace(
+            tzinfo=timezone.utc
+        )
+
     # Backward-compat alias for the renamed method.
-    count_jobs_by_status = count_jobs_by_admission
 
     def reassign_pending_jobs_atomic(
         self,
