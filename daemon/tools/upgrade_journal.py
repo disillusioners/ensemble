@@ -5294,6 +5294,7 @@ EXECUTOR_FAMILY_PATHS: tuple[str, ...] = (
     "scripts/maintenance/disk_reclaim_eligibility.py",
     "scripts/maintenance/disk_velocity.py",
     "scripts/maintenance/disk_class_ephemeral.py",
+    "scripts/maintenance/disk_class_tmp_unattended.py",
     "scripts/maintenance/promote_outcome.py",
     "scripts/maintenance/one_time_tasks.py",
     "scripts/maintenance/evidence_receipt_lint.py",
