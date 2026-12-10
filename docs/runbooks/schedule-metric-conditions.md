@@ -154,17 +154,23 @@ Read the LATEST row for the schedule and answer from the ledger alone:
 
 ## F25 metrics (in-process registry)
 
+The condition feature owns **no metric of its own** — it consumes registered
+metrics by name. The four disk metrics below are published by the **F25
+host-resource family** (16 unlabelled gauges, cluster W6, file
+`daemon/services/metrics_query/wiring/w6.py`), landed by the
+`host-resource-metrics-alerts` lane on origin/latest `12f8ab497`. One
+`os.statvfs` probe of the daemon data-dir volume feeds all of them.
+
 | Metric | Meaning |
 |---|---|
 | `ensemble_disk_avail_bytes` | `f_bavail * f_frsize` — bytes available to non-root. |
-| `ensemble_disk_size_bytes` | Total volume size. |
-| `ensemble_disk_used_bytes` | Size − avail. |
-| `ensemble_disk_used_ratio` | `(size − avail) / size` — NOT df's rounded-up `Use%`. |
+| `ensemble_disk_size_bytes` | `f_blocks * f_frsize` — total volume size. |
+| `ensemble_disk_used_bytes` | `(f_blocks − f_bfree) * f_frsize` — used (includes root-reserved blocks; NOT `size − avail`). |
+| `ensemble_disk_used_ratio` | `used / size` with THAT `used` — NOT df's rounded-up `Use%`. |
 
-**Path.** The sampled path is env `ENSEMBLE_DISK_METRIC_PATH`, default
-`/home/nea/agents-ensemble`. Any path on the SAME volume yields the same
-numbers. A failed `statvfs` publishes NOTHING — the last value ages out of
-the freshness window rather than looking fresh.
+**Path.** The probe path is the daemon data dir (`_data_dir()`); `statvfs`
+only needs SOME path on the volume. A failed `statvfs` publishes NOTHING —
+the last value ages out of the freshness window rather than looking fresh.
 
 ## Worked example: converting `disk-threshold-maintenance-90`
 
