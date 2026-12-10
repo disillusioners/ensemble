@@ -32,6 +32,8 @@ scrub, a ``mktemp -d`` HOME, and the worktree as CWD)::
     env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
         -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \
     HOME="$(mktemp -d)" \
+    GOMODCACHE=/home/nea/go/pkg/mod \
+    GOCACHE=/home/nea/.cache/go-build \
     /home/nea/ensemble-src/.venv/bin/python -m pytest \
         tests/unit/tools/test_dbpool_txn_hygiene.py --tb=short -q
 """

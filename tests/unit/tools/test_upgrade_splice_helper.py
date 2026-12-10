@@ -272,7 +272,7 @@ class TestLiveInstallRefusal:
             [PY, str(HELPER), str(live_state), "append-history", "x", "y"],
             capture_output=True,
             text=True,
-            env={**os.environ, "PYTHONPATH": "", "HOME": str(fake_home)},
+            env={**os.environ, "PYTHONPATH": "", "HOME": str(fake_home), "GOMODCACHE": "/home/nea/go/pkg/mod", "GOCACHE": "/home/nea/.cache/go-build"},
             timeout=10,
         )
         assert rc.returncode == 78
@@ -294,7 +294,7 @@ class TestLiveInstallRefusal:
             [PY, str(HELPER), str(live_state), "append-history", "x", "y"],
             capture_output=True,
             text=True,
-            env={**os.environ, "PYTHONPATH": "", "HOME": str(fake_home)},
+            env={**os.environ, "PYTHONPATH": "", "HOME": str(fake_home), "GOMODCACHE": "/home/nea/go/pkg/mod", "GOCACHE": "/home/nea/.cache/go-build"},
             timeout=10,
         )
         assert rc.returncode == 78
