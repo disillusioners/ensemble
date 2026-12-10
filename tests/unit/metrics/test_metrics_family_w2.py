@@ -301,6 +301,89 @@ class TestF10QueueDepth:
 
         assert set(vocab.admission_states()) == {m.value for m in AdmissionState}
 
+    def test_system_queue_names_match_reserved(self) -> None:
+        from daemon.services.job_queue_mgmt_service import RESERVED_QUEUE_NAMES
+
+        assert set(vocab.SYSTEM_QUEUE_NAMES) == set(RESERVED_QUEUE_NAMES)
+
+    def test_oldest_pending_age_registration_metadata(self) -> None:
+        from daemon.services.metrics_query.wiring import registry
+
+        matches = [
+            m for m in registry.registered_family_metrics()
+            if m.name == "ensemble_job_queue_oldest_pending_age_seconds"
+        ]
+        assert len(matches) == 1
+        metric = matches[0]
+        assert metric.family == "F10"
+        assert metric.kind == "gauge"
+        assert metric.label_keys == (vocab.QUEUE_NAME_KEY,)
+        assert metric.allowed_values == {vocab.QUEUE_NAME_KEY: frozenset(vocab.SYSTEM_QUEUE_NAMES)}
+
+    def test_oldest_pending_age_over_sqlite(self) -> None:
+        import datetime
+
+        now = datetime.datetime.now(datetime.timezone.utc)
+        old_time = (now - datetime.timedelta(seconds=100)).isoformat()
+        new_time = (now - datetime.timedelta(seconds=10)).isoformat()
+
+        conn = _FakeConnection(
+            {
+                "GROUP BY admission_state": [("queued", 6), ("active", 1)],
+                "GROUP BY q.queue_name": [
+                    ("system_background_queue", old_time),
+                    ("custom_queue", old_time),
+                ],
+            }
+        )
+        wiring_sources.bind_sources(
+            wiring_sources.WiringSources(
+                dsn="postgresql://fake", db_connect=lambda dsn, **kwargs: conn
+            )
+        )
+        w2.adapt_f10(None)
+
+        age = w2.job_queue_oldest_pending_age_seconds.get(
+            queue_name="system_background_queue"
+        )
+        assert age >= 95 and age <= 105
+
+        # a vocabulary name with no pending rows reads 0
+        assert (
+            w2.job_queue_oldest_pending_age_seconds.get(queue_name="system_fifo_queue")
+            == 0
+        )
+
+        # custom queue name is not exported as a series
+        keys = [
+            dict(k) for k in w2.job_queue_oldest_pending_age_seconds.series_keys()
+        ]
+        assert not any(d.get("queue_name") == "custom_queue" for d in keys)
+
+    def test_oldest_pending_age_postgres_datetime(self) -> None:
+        import datetime
+
+        now = datetime.datetime.now(datetime.timezone.utc)
+        old_dt = now - datetime.timedelta(seconds=100)
+
+        conn = _FakeConnection(
+            {
+                "GROUP BY admission_state": [("queued", 1)],
+                "GROUP BY q.queue_name": [("system_parallel_queue", old_dt)],
+            }
+        )
+        wiring_sources.bind_sources(
+            wiring_sources.WiringSources(
+                dsn="postgresql://fake", db_connect=lambda dsn, **kwargs: conn
+            )
+        )
+        w2.adapt_f10(None)
+
+        age = w2.job_queue_oldest_pending_age_seconds.get(
+            queue_name="system_parallel_queue"
+        )
+        assert age >= 95 and age <= 105
+
 
 class TestF11WorkerPool:
     """``metrics_family_f11_partial`` — the worker pool."""

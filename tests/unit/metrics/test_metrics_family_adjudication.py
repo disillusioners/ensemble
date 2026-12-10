@@ -1253,7 +1253,7 @@ class TestTheF24Family:
         }
     )
 
-    def test_the_measured_total_is_625_under_the_cap(self, monkeypatch) -> None:
+    def test_the_measured_total_is_630_under_the_cap(self, monkeypatch) -> None:
         """THE claim (D18 / B5) — 89 baseline + 536 measured = 625 ≤ 2000.
 
         THE CONVENTION IS EXPLICIT (D18's correction arc): the claim's
@@ -1300,7 +1300,7 @@ class TestTheF24Family:
         ]
         measured = _closed_label_space(wiring_metrics)
         total = adjudication.BASELINE_SERIES + measured
-        assert total == 625
+        assert total == 630
         assert total <= adjudication.GLOBAL_SERIES_CAP
         # The freeze is cardinality-faithful: F21's release label still
         # contributes exactly the 10 series the claim counted.

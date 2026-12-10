@@ -200,7 +200,9 @@ FAMILY_SERIES_BANDS: dict[str, int] = {
     "F7": 20,
     "F8": 4,
     "F9": 53,
-    "F10": 6,
+    # F10 — 4 admission states + dead_letter + created_total + 5
+    # queue-name label values for ensemble_job_queue_oldest_pending_age_seconds.
+    "F10": 11,
     "F11": 16,
     "F12": 117,
     "F13": 19,

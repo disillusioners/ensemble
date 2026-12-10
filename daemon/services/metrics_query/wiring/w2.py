@@ -38,6 +38,7 @@ Their absence is pinned by the adjudication pack.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from daemon.services.metrics_query.wiring import db, vocab
@@ -199,6 +200,26 @@ job_queue_depth = register_family_metric(
     # inline dict literal keyed by "admission_state" as a WRITE SITE.
     allowed_values={vocab.ADMISSION_STATE_KEY: vocab.admission_states()},
     help="The number of job-queue items per admission state.",
+    source_idiom="registry",
+    durability="durable",
+    cardinality_weight=1,
+)
+
+
+job_queue_oldest_pending_age_seconds = register_family_metric(
+    family="F10",
+    cluster=CLUSTER,
+    name="ensemble_job_queue_oldest_pending_age_seconds",
+    kind="gauge",
+    verdict="IN",
+    seam="daemon/repositories/job_queue/queue_repository.py (oldest pending)",
+    label_keys=(vocab.QUEUE_NAME_KEY,),
+    allowed_values={vocab.QUEUE_NAME_KEY: vocab.SYSTEM_QUEUE_NAMES},
+    help=(
+        "Age in seconds of the oldest queued (pending) job per SYSTEM "
+        "queue name, oldest across projects; 0 = no pending work on that "
+        "queue name."
+    ),
     source_idiom="registry",
     durability="durable",
     cardinality_weight=1,
@@ -524,6 +545,38 @@ _QUEUE_DEPTH_SQL = (
     "SELECT admission_state, COUNT(*) FROM job_queue_items GROUP BY admission_state"
 )
 
+_QUEUE_OLDEST_PENDING_SQL = (
+    "SELECT q.queue_name, MIN(j.created_at) "
+    "FROM job_queue_items j JOIN job_queues q ON j.queue_id = q.queue_id "
+    "WHERE j.admission_state = 'queued' AND j.deleted_at IS NULL "
+    "GROUP BY q.queue_name"
+)
+
+
+def _parse_created_at(value: Any) -> datetime | None:
+    """Parse a ``created_at`` value from either dialect.
+
+    SQLite yields ISO text; PostgreSQL yields a datetime.  Naive values
+    are UTC per the house convention.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        text_value = str(value).strip()
+        if not text_value:
+            return None
+        if text_value.endswith("Z") or text_value.endswith("z"):
+            text_value = text_value[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(text_value)
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
 
 def adapt_f10(sampler: Any) -> None:
     """F10 — the job-queue depth gauges (the durable admission state)."""
@@ -532,8 +585,10 @@ def adapt_f10(sampler: Any) -> None:
         return
     with db.one_shot(sources.dsn, application_name="ensemble-metrics-w2-queue", connect=sources.db_connect) as conn:
         rows = db.fetch_rows(conn, _QUEUE_DEPTH_SQL)
+        oldest_rows = db.fetch_rows(conn, _QUEUE_OLDEST_PENDING_SQL)
     if not rows:
-        return
+        # Still reset oldest-pending series below; fall through.
+        rows = []
     total = 0
     dead = 0
     for state, count in rows:
@@ -548,6 +603,25 @@ def adapt_f10(sampler: Any) -> None:
         job_queue_depth.set(value, admission_state=token)
     dead_letter_items.set(dead)
     job_queue_items_created_total.set(total)
+
+    # Oldest-pending age per SYSTEM queue name.  Reset every vocabulary
+    # name to 0 first so a drained queue cannot keep a stale high value.
+    vocab_names = set(vocab.SYSTEM_QUEUE_NAMES)
+    for name in vocab.SYSTEM_QUEUE_NAMES:
+        job_queue_oldest_pending_age_seconds.set(0, queue_name=name)
+    now = datetime.now(timezone.utc)
+    for queue_name, created_at in oldest_rows:
+        name = str(queue_name)
+        if name not in vocab_names:
+            # Custom (non-vocabulary) queue name — skip silently.
+            continue
+        parsed = _parse_created_at(created_at)
+        if parsed is None:
+            continue
+        age = int((now - parsed).total_seconds())
+        if age < 0:
+            age = 0
+        job_queue_oldest_pending_age_seconds.set(age, queue_name=name)
 
 
 # ── the F11 adapter ───────────────────────────────────────────────────────
