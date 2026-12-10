@@ -58,6 +58,8 @@ bad() { FAIL=$((FAIL + 1)); printf '  FAIL: %s\n' "$*"; }
 FAKE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/devsh-trap-guard-home.XXXXXX")"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/devsh-trap-guard.XXXXXX")"
 export HOME="$FAKE_HOME"
+export GOMODCACHE=/home/nea/go/pkg/mod    # hermetic fake-home rule: pin shared Go module cache
+export GOCACHE=/home/nea/.cache/go-build  # hermetic fake-home rule: pin shared Go build cache
 escape_guard_ok=1
 for p in "$FAKE_HOME" "$SCRATCH"; do
     case "$p" in

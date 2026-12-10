@@ -102,6 +102,8 @@ case "$FAKE_HOME" in
 esac
 trap 'KEEP=$?; if [ "$KEEP" = "0" ]; then rm -rf "$FAKE_HOME"; else echo "FAKE_HOME kept: $FAKE_HOME" >&2; fi' EXIT
 export HOME="$FAKE_HOME"
+export GOMODCACHE=/home/nea/go/pkg/mod    # hermetic fake-home rule: pin shared Go module cache
+export GOCACHE=/home/nea/.cache/go-build  # hermetic fake-home rule: pin shared Go build cache
 
 SIM_PORT="${SIM_PORT:-39713}"
 # SF-3: 8088 (ensemble self-system lane) joins the refusal set.

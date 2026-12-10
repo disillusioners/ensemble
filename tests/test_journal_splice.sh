@@ -786,6 +786,8 @@ section "11. C4 live-install refusal: pipeline-lock-held waiver"
 # $HOME (tmp/home-shaped/agents-ensemble/...) — the REAL live install
 # is never touched (constraint: no live install touches).
 LIVE_HOME="$(mktemp -d -t splice-live-home-XXXXXX)"; _register_fixture "$LIVE_HOME"
+export GOMODCACHE=/home/nea/go/pkg/mod    # hermetic fake-home rule: pin shared Go module cache
+export GOCACHE=/home/nea/.cache/go-build  # hermetic fake-home rule: pin shared Go build cache
 # $HOME is the SANDBOX home-shaped dir; the install sits directly
 # beneath it — the exact shape _live_install_root() checks
 # (Path.home()/agents-ensemble). $TMP/home-shaped = this HOME.

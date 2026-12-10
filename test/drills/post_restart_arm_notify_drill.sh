@@ -50,6 +50,8 @@ run_scenario() { # <id> <self_env> [extra env assignments...]
     env -u ENSEMBLE_POST_RESTART_ARM_NOTIFY -u ENSEMBLE_DEPLOY_LIVE \
         -u ENSEMBLE_UPGRADE_LIVE -u PORT -u INSTALL_DIR \
         HOME="$home" ENSEMBLE_SELF_ENV="$self_env" \
+        GOMODCACHE=/home/nea/go/pkg/mod \
+        GOCACHE=/home/nea/.cache/go-build \
         ENSEMBLE_WAKE_DRILL_RUN_DIR="$RUN_DIR" \
         PYTHONDONTWRITEBYTECODE=1 \
         "$@" "$REPO_ROOT/.venv/bin/python" "$DRIVER" --scenario "$id" \

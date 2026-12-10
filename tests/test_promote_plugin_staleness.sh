@@ -611,6 +611,8 @@ cp "$REPO_ROOT/daemon/plugin_subsystem/promote_staleness.py" \
    "$FIXTURE/repo-stale/daemon/plugin_subsystem/promote_staleness.py"
 
 E2E_HOME="$FIXTURE/home"
+export GOMODCACHE=/home/nea/go/pkg/mod    # hermetic fake-home rule: pin shared Go module cache
+export GOCACHE=/home/nea/.cache/go-build  # hermetic fake-home rule: pin shared Go build cache
 _make_install_fixture "$E2E_HOME" "v9.9.9"
 e2e_out="$(_run_promote "$FIXTURE/repo-stale")"
 e2e_rc=$?

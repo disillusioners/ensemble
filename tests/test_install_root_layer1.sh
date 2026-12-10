@@ -85,6 +85,8 @@ HOME="$LEGACY_HOME"
 . "$LIB"
 HOME="$LEGACY_HOME"
 export HOME
+export GOMODCACHE=/home/nea/go/pkg/mod    # hermetic fake-home rule: pin shared Go module cache
+export GOCACHE=/home/nea/.cache/go-build  # hermetic fake-home rule: pin shared Go build cache
 
 # ─── _install_dir_candidates ────────────────────────────────────────────────
 section "_install_dir_candidates — both HOME shapes"
