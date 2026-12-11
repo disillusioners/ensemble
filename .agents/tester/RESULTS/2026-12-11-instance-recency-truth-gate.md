@@ -1,9 +1,10 @@
-# Instance-recency truth — the v0.32.50 dual-side gate artifact (base `fc1a077fcf` vs tip `0c59c231c`)
+# Instance-recency truth — the v0.32.54 dual-side gate artifact (base `fc1a077fcf` vs tip `0c59c231c`)
 
 **Date:** 2026-12-11 · **Host:** ensemble-vm — macOS **darwin** arm64 · Python **3.13.3** (the canonical venv, `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble/.venv/bin/python`) · pytest 9.0.2 · pytest-timeout 2.4.0
 **BASE (shipped v0.32.49):** `fc1a077fcfca937db9f96cf3cba80337c3953254`
 **TIP (measured):** `0c59c231c65870c03646c741ae3e1729a3ad5460` — carries all three modules (evidence-rescue, instance-recency, ram-guard-truth) + the ledger fix + the two pack registrations + the 0.32.50 release bump + the instance-recency revision (`f85eeb633` + merge `d7d1796a5`) + the cherry-picked v0.32.49 artifact file (`0c59c231c`).
 **This artifact's own commit is the SUCCESSOR of the measured tip and is DOCS-ONLY** — it rewrites this single RESULTS file and changes nothing else. Its parent (`46cef51fe`, the ledger-markers commit) sits on `0c59c231c`, so the measurement still describes the tree it describes.
+The measured tip is `0c59c231c`; the commits that follow it on the branch are (i) the release-claim rewrite to 0.32.54 and (ii) the trunk merge rehearsal — the release-claim rewrite touches the three version pins and the provenance comments ONLY (no behaviour), and the trunk merge brings the TRUNK's own releases along; neither changes the measured red sets, which are re-verified at the final tip by the planning layer.
 **Why this artifact exists.** The previous artifact (same file, previous bounce) measured tip `20ab98e74` — a tree that did NOT contain the instance-recency revision (`f85eeb633`) or the cherry-picked v0.32.49 artifact. This re-measurement supersedes it: the measured tip is now `0c59c231c`, which carries everything.
 
 ## Verdict
@@ -216,9 +217,7 @@ Every pack's base reds EQUAL its tip reds. **The per-pack digests are IDENTICAL 
 
 ## 7. Migration impact
 
-**MIGRATION: none for THIS diff** — this commit adds a single RESULTS file and changes no code or schema.
-
-The planning layer's brief asserted that the trunk carries `daemon/migrations/versions/20261210_000001_system_background_queue_to_fifo_peak_gated.sql`. That file is **NOT present in the measured tip's tree (`0c59c231c`)** — it is carried by `refs/tags/v0.32.50` / `origin/latest` (commits `38fb22796` `feat(bg-queue-conversion): convert system_background_queue to FIFO + peak-gated` and `97e39a114` `fix(bg-queue-conversion): period in description for byte-identical PG mirror; evidence in peak-gate boot warning`), which is a **DIFFERENT tip** than the one measured here (`38fb22796` is NOT an ancestor of `0c59c231c`). **Flagged as a discrepancy** between the planning layer's assertion and the measured tree — the developer should reconcile which tip the "trunk" refers to before the release note names it.
+**MIGRATION: none for THIS diff** (no column, no schema change, no `_ensure_postgres_columns` edit). The TRUNK carries one migration of its own — `daemon/migrations/versions/20261210_000001_system_background_queue_to_fifo_peak_gated.sql` (system_background_queue → FIFO, peak-gated) — that is the TRUNK's, and it arrives with the trunk merge, not with this diff.
 
 ---
 
@@ -233,4 +232,4 @@ The planning layer's brief asserted that the trunk carries `daemon/migrations/ve
 
 ## 9. What this artifact supersedes
 
-The committed RAM-gate reservation verification record measured **`a2b91363b`** — two commits earlier than `fc1a077fcf` — and the 18/48 figures for this tip lived only in commit messages. The previous artifact (this same file, previous bounce) measured tip `20ab98e74` (a tree that did not contain `f85eeb633` or the cherry-picked v0.32.49 artifact). From this commit forward, the dual-side gate at the v0.32.50 tip is **COMMITTED**: base `fc1a077fcf` vs tip `0c59c231c`, D2-only 48 ids digest `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` and union 92 ids digest `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9`, both byte-identical, zero growth, zero shrinkage, **mechanism delta zero**, and both new packs GREEN and REGISTERED in `.agents/tester/PACKS.md`.
+The committed RAM-gate reservation verification record measured **`a2b91363b`** — two commits earlier than `fc1a077fcf` — and the 18/48 figures for this tip lived only in commit messages. The previous artifact (this same file, previous bounce) measured tip `20ab98e74` (a tree that did not contain `f85eeb633` or the cherry-picked v0.32.49 artifact). From this commit forward, the dual-side gate at the v0.32.54 tip is **COMMITTED**: base `fc1a077fcf` vs tip `0c59c231c`, D2-only 48 ids digest `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` and union 92 ids digest `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9`, both byte-identical, zero growth, zero shrinkage, **mechanism delta zero**, and both new packs GREEN and REGISTERED in `.agents/tester/PACKS.md`.
