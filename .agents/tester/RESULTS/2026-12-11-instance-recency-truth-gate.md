@@ -1,11 +1,12 @@
-# Instance-recency truth — the v0.32.54 dual-side gate artifact (base `fc1a077fcf` vs tip `0c59c231c`)
+# Instance-recency truth — the v0.32.54 dual-side gate artifact (base `fc1a077fcf` vs tip `c5cb3b44b`)
 
 **Date:** 2026-12-11 · **Host:** ensemble-vm — macOS **darwin** arm64 · Python **3.13.3** (the canonical venv, `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble/.venv/bin/python`) · pytest 9.0.2 · pytest-timeout 2.4.0
 **BASE (shipped v0.32.49):** `fc1a077fcfca937db9f96cf3cba80337c3953254`
-**TIP (measured):** `0c59c231c65870c03646c741ae3e1729a3ad5460` — carries all three modules (evidence-rescue, instance-recency, ram-guard-truth) + the ledger fix + the two pack registrations + the 0.32.50 release bump + the instance-recency revision (`f85eeb633` + merge `d7d1796a5`) + the cherry-picked v0.32.49 artifact file (`0c59c231c`).
-**This artifact's own commit is the SUCCESSOR of the measured tip and is DOCS-ONLY** — it rewrites this single RESULTS file and changes nothing else. Its parent (`46cef51fe`, the ledger-markers commit) sits on `0c59c231c`, so the measurement still describes the tree it describes.
-The measured tip is `0c59c231c`; the commits that follow it on the branch are (i) the release-claim rewrite to 0.32.54 and (ii) the trunk merge rehearsal — the release-claim rewrite touches the three version pins and the provenance comments ONLY (no behaviour), and the trunk merge brings the TRUNK's own releases along; neither changes the measured red sets, which are re-verified at the final tip by the planning layer.
-**Why this artifact exists.** The previous artifact (same file, previous bounce) measured tip `20ab98e74` — a tree that did NOT contain the instance-recency revision (`f85eeb633`) or the cherry-picked v0.32.49 artifact. This re-measurement supersedes it: the measured tip is now `0c59c231c`, which carries everything.
+**TIP (measured):** `c5cb3b44b820228d45dba96afcdabd04d3572979` — carries all three modules (evidence-rescue, instance-recency, ram-guard-truth) + the ledger fix + the release-hygiene note + the ledger pointer + the two pack registrations + the release-claim rewrite to 0.32.54 + the instance-recency revision (`f85eeb633` + merge `d7d1796a5`) + the cherry-picked v0.32.49 artifact file (`0c59c231c`).
+**This artifact's own commit is the SUCCESSOR of the measured tip and is DOCS-ONLY** — it rewrites this single RESULTS file and changes nothing else. Its parent (`6c583d268`, the release-hygiene commit) sits on `c5cb3b44b`, so the measurement still describes the tree it describes.
+The measured tip is `c5cb3b44b`; the commits that follow it on the branch are (i) the release-claim rewrite to 0.32.54 and (ii) the trunk merge rehearsal — the release-claim rewrite touches the three version pins and the provenance comments ONLY (no behaviour), and the trunk merge brings the TRUNK's own releases along; neither changes the measured red sets, which are re-verified at the final tip by the planning layer.
+Anti-stale hazards honoured on the re-run: stale `.pyc` cleared in BOTH trees before the runs (the version-literal hazard) and the interpreter pinned to the canonical venv 3.13.3 on every leg.
+**Why this artifact exists.** The previous artifact (same file, previous bounce) measured tip `20ab98e74` — a tree that did NOT contain the instance-recency revision (`f85eeb633`) or the cherry-picked v0.32.49 artifact. This re-measurement supersedes it: the measured tip is now `c5cb3b44b`, which carries everything (including the re-run that confirmed byte-identical red sets).
 
 ## Verdict
 
@@ -28,7 +29,7 @@ bash /tmp/sonic-gate/gate.sh <base|tip> <worktree> <outdir>
 bash /tmp/sonic-gate/redset_diff.sh <base-outdir> <tip-outdir>
 ```
 
-`gate.sh` materialises each leg as its own tree (BASE at `fc1a077fcf`, TIP at `0c59c231c`), runs every pack against that tree, and writes the per-pack red sets (BY NODE ID) into `<outdir>`. `redset_diff.sh` unions them per leg, sorts the node ids, and `comm`-compares the two legs.
+`gate.sh` materialises each leg as its own tree (BASE at `fc1a077fcf`, TIP at `c5cb3b44b`), runs every pack against that tree, and writes the per-pack red sets (BY NODE ID) into `<outdir>`. `redset_diff.sh` unions them per leg, sorts the node ids, and `comm`-compares the two legs.
 
 ### 1.2 The FENCE PREFIX (in full — part of every invocation)
 
@@ -96,7 +97,7 @@ The same 34-file D2 set, giter's node-id recipe `grep -E '^(FAILED|ERROR) [^ ]+'
 | leg | tree | red node ids | sha256 |
 |---|---|---|---|
 | base | `fc1a077fcfca937db9f96cf3cba80337c3953254` | 48 | `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` |
-| tip | `0c59c231c65870c03646c741ae3e1729a3ad5460` | 48 | `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` |
+| tip | `c5cb3b44b820228d45dba96afcdabd04d3572979` | 48 | `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` |
 
 ```
 comm -13 <base-node-ids> <tip-node-ids>   ⇒  EMPTY
@@ -110,7 +111,7 @@ The digest is the **SAME string giter recorded** (`27b95d20…`), so the two art
 | leg | tree | red node ids | sha256 |
 |---|---|---|---|
 | base | `fc1a077fcfca937db9f96cf3cba80337c3953254` | 92 | `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9` |
-| tip | `0c59c231c65870c03646c741ae3e1729a3ad5460` | 92 | `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9` |
+| tip | `c5cb3b44b820228d45dba96afcdabd04d3572979` | 92 | `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9` |
 
 ```
 comm -13 <base-node-ids> <tip-node-ids>   ⇒  EMPTY
@@ -232,4 +233,4 @@ Every pack's base reds EQUAL its tip reds. **The per-pack digests are IDENTICAL 
 
 ## 9. What this artifact supersedes
 
-The committed RAM-gate reservation verification record measured **`a2b91363b`** — two commits earlier than `fc1a077fcf` — and the 18/48 figures for this tip lived only in commit messages. The previous artifact (this same file, previous bounce) measured tip `20ab98e74` (a tree that did not contain `f85eeb633` or the cherry-picked v0.32.49 artifact). From this commit forward, the dual-side gate at the v0.32.54 tip is **COMMITTED**: base `fc1a077fcf` vs tip `0c59c231c`, D2-only 48 ids digest `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` and union 92 ids digest `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9`, both byte-identical, zero growth, zero shrinkage, **mechanism delta zero**, and both new packs GREEN and REGISTERED in `.agents/tester/PACKS.md`.
+The committed RAM-gate reservation verification record measured **`a2b91363b`** — two commits earlier than `fc1a077fcf` — and the 18/48 figures for this tip lived only in commit messages. The previous artifact (this same file, previous bounce) measured tip `20ab98e74` (a tree that did not contain `f85eeb633` or the cherry-picked v0.32.49 artifact). From this commit forward, the dual-side gate at the v0.32.54 tip is **COMMITTED**: base `fc1a077fcf` vs tip `c5cb3b44b`, D2-only 48 ids digest `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` and union 92 ids digest `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9`, both byte-identical, zero growth, zero shrinkage, **mechanism delta zero**, and both new packs GREEN and REGISTERED in `.agents/tester/PACKS.md`.
