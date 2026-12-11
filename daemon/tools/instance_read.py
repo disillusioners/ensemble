@@ -134,6 +134,8 @@ INSTANCE_READ_AUTHORIZED_AGENTS: frozenset[str] = frozenset({"ari", "maintenance
 MAX_LIST_LIMIT = 200
 #: The default census page size.
 DEFAULT_LIST_LIMIT = 50
+#: Valid ``order`` values for ``instance_list``.
+INSTANCE_LIST_ORDERS: tuple[str, ...] = ("pinned", "activity")
 #: The default ``instance_health`` threshold, in minutes.
 DEFAULT_STALE_MINUTES = 30
 #: The default staleness threshold, in seconds — DERIVED from the one
@@ -403,6 +405,29 @@ def _pending_counts_by_instance(manager: Any) -> dict[str, int]:
         return {}
 
 
+def _live_heartbeats_by_instance(
+    manager: Any, instance_ids: list[str]
+) -> dict[str, Any]:
+    """ONE grouped query over the page's live heartbeats (fail-open).
+
+    Delegates to ``repo.max_live_heartbeat_by_instance``. Returns ``{}``
+    on any failure (including a missing repository or a non-dict result)
+    so fake managers in existing tests keep passing.
+    """
+    repo = getattr(manager, "_instance_repository", None)
+    if repo is None:
+        return {}
+    try:
+        result = repo.max_live_heartbeat_by_instance(list(instance_ids))
+    except Exception as exc:  # noqa: BLE001 — read-only probe
+        logger.debug("instance_read: live-heartbeat read failed: %s", exc)
+        return {}
+    if not isinstance(result, dict):
+        logger.debug("instance_read: live-heartbeat result not a dict: %r", result)
+        return {}
+    return result
+
+
 def _lineage_max_activity(manager: Any, instance_id: str) -> str | None:
     """MAX(last_activity_at) across the instance's PERMANENT lineage.
 
@@ -547,6 +572,7 @@ def _census_row(
     pending_count: int,
     pack_present: bool,
     activity_iso: str | None,
+    live_heartbeat: Any = None,
 ) -> dict[str, Any]:
     """Shape ONE census row from a ``manager.list_instances`` dict.
 
@@ -558,10 +584,31 @@ def _census_row(
     marker = _pause_marker_of(metadata)
     children = info.get("children") or []
     age_seconds = _seconds_since(info.get("created_at"), now=now)
-    idle_seconds = _seconds_since(
-        activity_iso if activity_iso is not None else info.get("last_activity_at"),
-        now=now,
+    # EFFECTIVE RECENCY = the freshest of the turn-boundary stamp
+    # (``activity_iso`` for waiting_children rows via the R4 lineage MAX,
+    # else ``info["last_activity_at"]``) and the row's own live-task
+    # heartbeat (intra-turn witness). Compare parsed instants, never strings.
+    base_value = (
+        activity_iso if activity_iso is not None else info.get("last_activity_at")
     )
+
+    def _to_instant(value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            return value if value.tzinfo is not None else value.replace(
+                tzinfo=timezone.utc
+            )
+        return _parse_iso(value)
+
+    base_inst = _to_instant(base_value)
+    hb_inst = _to_instant(live_heartbeat)
+    if hb_inst is not None and (base_inst is None or hb_inst > base_inst):
+        effective_inst = hb_inst
+    else:
+        effective_inst = base_inst
+    if effective_inst is None:
+        idle_seconds = None
+    else:
+        idle_seconds = max(0, int((now - effective_inst).total_seconds()))
     stale = idle_seconds is not None and idle_seconds > stale_seconds
     return {
         "instance_id": info.get("instance_id"),
@@ -598,6 +645,17 @@ class InstanceListInput(BaseModel):
                 "terminated | queued | waiting_children | failed. Omit for "
                 "all statuses. Any other value is refused with "
                 "reason=unknown-status-value."
+            ),
+        ),
+    ]
+    order: Annotated[
+        str,
+        Field(
+            default="activity",
+            description=(
+                "Ordering: 'pinned' or 'activity' (default 'activity'). "
+                "Any other value is refused with "
+                "reason=unknown-order-value."
             ),
         ),
     ]
@@ -697,6 +755,7 @@ def create_instance_read_tools(
         status: str | None = None,
         limit: int = DEFAULT_LIST_LIMIT,
         offset: int = 0,
+        order: str = "activity",
     ) -> str:
         """Fleet census — one cheap row per instance. Use tool_help("instance_list") for details."""
         if not _is_instance_read_authorized(caller_agent_id):
@@ -710,6 +769,12 @@ def create_instance_read_tools(
                     f"{status!r} is not an instance status. Valid values: "
                     + ", ".join(s.value for s in InstanceStatus)
                 ),
+            )
+        if order not in INSTANCE_LIST_ORDERS:
+            return _refusal(
+                "INSTANCE_LIST",
+                "unknown-order-value",
+                f"{order!r} is not an ordering. Valid values: pinned, activity",
             )
         if not isinstance(limit, int) or isinstance(limit, bool):
             return _refusal(
@@ -739,6 +804,7 @@ def create_instance_read_tools(
                 limit=limit,
                 offset=applied_offset,
                 status=status,
+                order=order,
             )
         except Exception as exc:  # noqa: BLE001 — tool boundary swallows all
             logger.exception("instance_list failed")
@@ -746,6 +812,13 @@ def create_instance_read_tools(
 
         pending_counts = await asyncio.to_thread(_pending_counts_by_instance, manager)
         now = datetime.now(timezone.utc)
+
+        # Page's live heartbeats in ONE query (fail-open). Used to compute
+        # effective recency per row (intra-turn witness).
+        page_ids = [ (info.get("instance_id") or "") for info in rows ]
+        live_hbs = await asyncio.to_thread(
+            _live_heartbeats_by_instance, manager, page_ids
+        )
 
         census: list[dict[str, Any]] = []
         for info in rows:
@@ -765,6 +838,7 @@ def create_instance_read_tools(
                     pending_count=pending_counts.get(instance_id, 0),
                     pack_present=_question_pack_of(manager, instance_id) is not None,
                     activity_iso=activity_iso,
+                    live_heartbeat=live_hbs.get(instance_id),
                 )
             )
 
@@ -805,6 +879,7 @@ def create_instance_read_tools(
                 "offset": applied_offset,
                 "offset_clamped": clamped_offset,
                 "stale_threshold_seconds": DEFAULT_STALE_SECONDS,
+                "order": order,
             },
         }
         return json.dumps(payload, default=str)
@@ -836,6 +911,19 @@ Args:
         `offset=limit` continues where the previous page ended. A
         negative value is clamped to 0 and the clamp is VISIBLE in
         `filters_applied.offset_clamped`.
+    order: Ordering of the census rows. 'pinned' (historical pinned-first)
+        or 'activity' (default). 'activity' puts live (non-terminal) rows
+        first; within a tier, most-recently-active first, where a row's
+        activity is its EFFECTIVE recency = the freshest of its last
+        turn-boundary stamp (`last_activity_at`), its live-task heartbeat
+        (intra-turn, at most `task_heartbeat_interval_seconds` = 30 s
+        fresh while a turn runs) and — for `waiting_children` rows — the
+        R4 lineage MAX; then `updated_at`, then `created_at`, then
+        `instance_id`. `instances.last_activity_at` itself still freezes
+        (it is a turn-boundary stamp) and per-row ordering does NOT
+        aggregate a `waiting_children` row's lineage (its children are
+        their own rows in the flat census). Any other value is refused
+        with `reason=unknown-order-value`.
 
 Returns:
     One JSON string: `rows` (the census), `count` (rows in THIS page),
