@@ -14,7 +14,7 @@ SYSTEM_QUEUES = {
     "system_parallel_queue": {"type": "parallel", "concurrency": 5},
     "system_kb_fifo_queue": {"type": "fifo", "concurrency": 1},
     "system_defer_queue": {"type": "defer", "concurrency": 1},
-    "system_background_queue": {"type": "background", "concurrency": 1},
+    "system_background_queue": {"type": "fifo", "concurrency": 1},
 }
 
 

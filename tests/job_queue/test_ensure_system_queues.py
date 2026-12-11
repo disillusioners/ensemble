@@ -507,7 +507,7 @@ class TestEnsureSystemQueuesAPI:
         # system_background_queue
         assert background is not None
         assert background.queue_name == "system_background_queue"
-        assert background.queue_type == "background"
+        assert background.queue_type == "fifo"
         assert background.concurrency_limit == 1
         assert background.is_system is True
 

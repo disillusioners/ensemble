@@ -426,8 +426,9 @@ class TestDeferVsBackgroundScopeAsymmetry:
 
 class TestAutoProvisioningCreatesBackgroundQueue:
     """``JobQueueMgmtService.auto_provision_system_queues`` must create the
-    ``system_background_queue`` with ``queue_type='background'`` and
-    ``concurrency_limit=1`` (alongside the other four system queues).
+    ``system_background_queue`` with ``queue_type='fifo'`` (converted; does
+    not pull during blueprint peak hours) and ``concurrency_limit=1``
+    (alongside the other four system queues).
     """
 
     @pytest.mark.asyncio
@@ -451,7 +452,7 @@ class TestAutoProvisioningCreatesBackgroundQueue:
     async def test_background_queue_has_correct_type_and_concurrency(
         self, queue_mgmt_service, queue_repository
     ):
-        """system_background_queue is type='background' with concurrency=1.
+        """system_background_queue is type='fifo' (converted) with concurrency=1.
 
         We re-fetch by name (rather than trusting the return value's
         instance attributes) so the test fails on a real DB write, not on
@@ -465,12 +466,12 @@ class TestAutoProvisioningCreatesBackgroundQueue:
         )
         assert background is not None
         assert background.queue_name == "system_background_queue"
-        assert background.queue_type == QueueType.BACKGROUND.value
-        assert background.queue_type == "background"
+        assert background.queue_type == QueueType.FIFO.value
+        assert background.queue_type == "fifo"
         assert background.concurrency_limit == 1
         assert background.is_system is True
         assert background.description is not None
-        assert "ALL projects" in background.description
+        assert "peak hours" in background.description
 
     @pytest.mark.asyncio
     async def test_auto_provision_is_idempotent_for_background_queue(

@@ -189,6 +189,27 @@ READINESS_OUTCOMES: tuple[str, ...] = (
 ADMISSION_STATE_KEY = "admission_state"
 
 
+#: The queue-name LABEL KEY, named once (mirrors the
+#: ``ADMISSION_STATE_KEY`` precedent — the static scanner treats an
+#: inline dict literal keyed by a raw string as a write site).
+QUEUE_NAME_KEY = "queue_name"
+
+#: The five reserved SYSTEM queue names, as LITERALS (do NOT import
+#: ``daemon.services.job_queue_mgmt_service`` here — it would drag the
+#: repository models into the registry import graph; precedent:
+#: ``daemon/services/queue_ref.py`` mirrors RESERVED_QUEUE_NAMES as
+#: literals for the same reason).  Set equality with
+#: ``daemon.services.job_queue_mgmt_service.RESERVED_QUEUE_NAMES`` is
+#: pinned by a test.
+SYSTEM_QUEUE_NAMES: tuple[str, ...] = (
+    "system_fifo_queue",
+    "system_parallel_queue",
+    "system_kb_fifo_queue",
+    "system_defer_queue",
+    "system_background_queue",
+)
+
+
 def _admission_states() -> tuple[str, ...]:
     from daemon.repositories.job_queue.models import AdmissionState
 
@@ -375,6 +396,8 @@ __all__ = [
     "POOL_NAMES",
     "POOL_NATIVE_QUANTITIES",
     "POOL_REQUEST_ERROR_KINDS",
+    "QUEUE_NAME_KEY",
+    "SYSTEM_QUEUE_NAMES",
     "READINESS_COMPONENTS",
     "READINESS_OUTCOMES",
     "RELEASE_VERSIONS",

@@ -128,6 +128,9 @@ CHART_PRIMARY_ROSTER: tuple[RosterFamily, ...] = (
                 "ensemble_job_queue_depth", CHART_ROLE_LINE, "{admission_state}"
             ),
             RosterSeries(
+                "ensemble_job_queue_oldest_pending_age_seconds", CHART_ROLE_LINE, "{queue_name}"
+            ),
+            RosterSeries(
                 "ensemble_job_queue_items_created_total", CHART_ROLE_STEP, ""
             ),
         ),

@@ -127,6 +127,9 @@ def _queue_to_response(queue_data) -> JobQueueResponse:
             active_jobs=queue_data.get("active_jobs", 0),
             pending_jobs=queue_data.get("pending_jobs", 0),
             bad_state_jobs=queue_data.get("bad_state_jobs", 0),
+            oldest_pending_age_seconds=queue_data.get("oldest_pending_age_seconds"),
+            held_for_peak_hours=queue_data.get("held_for_peak_hours", False),
+            peak_hold_reason=queue_data.get("peak_hold_reason"),
         )
     else:
         # JobQueue model object
@@ -144,6 +147,9 @@ def _queue_to_response(queue_data) -> JobQueueResponse:
             active_jobs=0,
             pending_jobs=0,
             bad_state_jobs=0,
+            oldest_pending_age_seconds=None,
+            held_for_peak_hours=False,
+            peak_hold_reason=None,
         )
 
 

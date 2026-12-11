@@ -38,6 +38,7 @@ other checkout) and never leaked across roots.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -924,17 +925,22 @@ def refusal_text(
     mirror: str | None = None,
     fix: str | None = None,
     adoption: str | None = None,
+    code: str = "",
+    detail: str | None = None,
+    hint: str | None = None,
+    relocate_tail: bool = False,
 ) -> str:
     """Build the refusal string.
 
-    It names the offending PATH, the CLASS, the MANIFEST token, the MIRROR
-    destination and the FIX — and it never echoes file content.  The tail
-    carries the "relocate with mv, do NOT rm/discard" clause verbatim
-    (design §2.3.2): the giter's Close Gate says "discard your own
-    scratch", and without this line evidence gets destroyed.
+    Returns TWO lines separated by a single "\\n":
+      LINE 1 — the legacy human text (same parts/order/join/prefix), with the
+      "relocate with mv, do NOT rm/discard." tail appended ONLY when
+      ``relocate_tail=True``.
+      LINE 2 — a JSON object with keys in fixed order:
+      ok, code, surface, reason, detail, hint, message.
 
-    In an ADOPTING checkout the refusal also states the checkout's
-    adopting status explicitly (BL-1 sub-clause, design.md §3.4).
+    ``reason`` (the envelope field) = the legacy reason string up to the
+    first " — ".
     """
     parts = [f"REFUSED: {reason}"]
     if path:
@@ -949,8 +955,32 @@ def refusal_text(
         parts.append(f"fix: {fix}")
     if adoption:
         parts.append(adoption)
-    parts.append("relocate with mv, do NOT rm/discard.")
-    return " — ".join(parts)
+    if relocate_tail:
+        parts.append("relocate with mv, do NOT rm/discard.")
+    line1 = " — ".join(parts)
+
+    if detail is None:
+        if path is not None:
+            detail = f"path: {path} — class: {cls if cls is not None else 'unknown'}"
+        else:
+            detail = "cwd: (unknown)"
+    if hint is None:
+        if code == "git_ephemeral_path":
+            hint = fix if fix else "relocate the offending path with mv (see the fix line)"
+        else:
+            hint = ""
+
+    reason_field = reason.split(" — ", 1)[0]
+    payload = {
+        "ok": False,
+        "code": code,
+        "surface": "bash.exec",
+        "reason": reason_field,
+        "detail": detail,
+        "hint": hint,
+        "message": line1,
+    }
+    return line1 + "\n" + json.dumps(payload, ensure_ascii=False)
 
 
 def _refuse(
@@ -962,6 +992,10 @@ def _refuse(
     fix: str | None = None,
     adoption: str | None = None,
     index_entry: bool = False,
+    code: str = "",
+    detail: str | None = None,
+    hint: str | None = None,
+    relocate_tail: bool = False,
 ) -> str:
     mirror = mirror_for(path) if path else None
     text = refusal_text(
@@ -974,6 +1008,10 @@ def _refuse(
             _fix_for(path, mirror, index_entry=index_entry) if path else None
         ),
         adoption=adoption,
+        code=code,
+        detail=detail,
+        hint=hint,
+        relocate_tail=relocate_tail,
     )
     # Phase 2 T2.6 — the kill-switch's GATE arm: the gate is ENFORCING for
     # EVERY switch value (never report-only), and at redirect=off each
@@ -1084,6 +1122,10 @@ def check(
                 "verifies the real index",
                 cls="unknown",
                 adoption=ADOPTION_STATUS,
+                code="git_repository_redirected",
+                detail=f"cwd: {intent.cwd or base}",
+                hint="the repository is redirected (GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY) — run the command WITHOUT the redirect",
+                relocate_tail=False,
             )
     _adopting_root = _checkout_is_adopting(ctx.root)
     _first_sub = intent.calls[0].subcommand if intent.calls else ""
@@ -1095,14 +1137,48 @@ def check(
         # C3: the ROOT could not be verified (the probe failed) and the cwd
         # is not ITSELF an adopting root — the guard cannot know whether the
         # command runs in a protected checkout, so it FAILS CLOSED.
+        _eff_cwd = intent.cwd or base
+        _unexpanded = None
+        for _c in intent.calls:
+            for _val in (list(_c.paths) + [_c.cwd, _c.git_dir, _c.work_tree, _c.index_file, _c.operand]):
+                if _val and "$" in str(_val):
+                    _unexpanded = _val
+                    break
+            if _unexpanded is not None:
+                break
+        if _unexpanded is not None:
+            return refusal_text(
+                "cannot verify index — the repository root could not be "
+                "determined (the root probe failed)",
+                cls="unknown",
+                adoption=ADOPTION_STATUS if _adopting_root else None,
+                code="git_path_unexpanded",
+                detail=f"operand: {_unexpanded} — cwd: {_eff_cwd}",
+                hint="the git path holds an unexpanded shell variable — the guard reads the raw command string and does not expand it; use a literal path (or pass `workdir=<repo path>`)",
+                relocate_tail=False,
+            )
+        if workdir is None:
+            _hint = (
+                f"no `workdir` was supplied and the effective cwd "
+                f"(`{_eff_cwd}`) is not a git repository — pass "
+                f"`workdir=<repo path>`"
+            )
+            _detail = f"cwd: {_eff_cwd}"
+        else:
+            _hint = (
+                f"the supplied `workdir` (`{_eff_cwd}`) is not a git "
+                f"repository — pass `workdir=<repo path>`"
+            )
+            _detail = f"cwd: {_eff_cwd} — workdir: {workdir}"
         return refusal_text(
             "cannot verify index — the repository root could not be "
             "determined (the root probe failed)",
             cls="unknown",
-            # NEW-C4/A4: the adoption status is asserted ONLY when the
-            # checkout really is adopting (the old text claimed adoption
-            # for a directory that is not a checkout at all).
             adoption=ADOPTION_STATUS if _adopting_root else None,
+            code="git_root_unverified",
+            detail=_detail,
+            hint=_hint,
+            relocate_tail=False,
         )
     if not _checkout_is_adopting(ctx.root):
         return None
@@ -1119,6 +1195,10 @@ def check(
             f"resolved ({type(exc).__name__}: {exc})",
             cls="unknown",
             adoption=adoption,
+            code="git_manifest_unresolvable",
+            detail=f"cwd: {intent.cwd or base}",
+            hint="the ephemeral manifest could not be resolved in this checkout — run the command in a checkout whose root .gitignore carries the /.ephemeral/ line",
+            relocate_tail=False,
         )
 
     # X1: the mass-deletion sanity check — a delta that deletes EVERY
@@ -1160,6 +1240,9 @@ def check(
             cls="unknown",
             adoption=adoption,
             fix="restore the index (git reset --hard HEAD) before committing",
+            code="git_mass_deletion",
+            hint="the commit would delete the entire tracked .agents tree — restore the index (git reset --hard HEAD) and stage the intended paths instead",
+            relocate_tail=False,
         )
 
     # Hole 13 — a repository redirect is refused (the tool-call env
@@ -1177,6 +1260,10 @@ def check(
             "verifies the real index",
             cls="unknown",
             adoption=adoption,
+            code="git_repository_redirected",
+            detail=f"cwd: {intent.cwd or base}",
+            hint="the repository is redirected (GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY) — run the command WITHOUT the redirect",
+            relocate_tail=False,
         )
 
     # A1: remediation / un-stage verbs are ALLOWED — they remove index
@@ -1296,6 +1383,10 @@ def check(
             resolution=resolution,
             cls="unknown",
             adoption=adoption,
+            code="git_operand_unreadable",
+            detail=f"cwd: {intent.cwd or base}",
+            hint="the pathspec/patch/mbox operand could not be read — name an explicit readable path (the guard reads the raw command string)",
+            relocate_tail=False,
         )
 
     # ── F1: the `.agents/` CLASSIFICATION gate ─────────────────────────────
@@ -1334,6 +1425,9 @@ def check(
                 path=path,
                 cls="unknown",
                 adoption=adoption,
+                code="git_manifest_unresolvable",
+                hint="the ephemeral manifest could not be resolved in this checkout — run the command in a checkout whose root .gitignore carries the /.ephemeral/ line",
+                relocate_tail=False,
             )
         durability, class_id = _agents_classification(relative)
         if durability == "ephemeral":
@@ -1344,6 +1438,9 @@ def check(
                 path=path,
                 cls=class_id,
                 adoption=adoption,
+                code="git_ephemeral_path",
+                hint=None,
+                relocate_tail=True,
             )
 
     # A2: a patch fed via stdin (``git am`` / ``git apply --index`` with no
@@ -1364,6 +1461,10 @@ def check(
                     resolution=resolution,
                     cls="unknown",
                     adoption=adoption,
+                    code="git_patch_uninspectable",
+                    detail=f"cwd: {intent.cwd or base}",
+                    hint="the patch body comes from stdin and cannot be inspected — write the patch to a file outside .ephemeral/ and pass that path",
+                    relocate_tail=False,
                 )
         if call.subcommand == "apply":
             # A2: an apply whose body comes from STDIN (``-`` or no
@@ -1380,6 +1481,10 @@ def check(
                     resolution=resolution,
                     cls="unknown",
                     adoption=adoption,
+                    code="git_patch_uninspectable",
+                    detail=f"cwd: {intent.cwd or base}",
+                    hint="the patch body comes from stdin and cannot be inspected — write the patch to a file outside .ephemeral/ and pass that path",
+                    relocate_tail=False,
                 )
 
     # N2: a stash CREATES A COMMIT OBJECT — .ephemeral/ content that rides
@@ -1434,6 +1539,9 @@ def check(
                     cls="ephemeral",
                     adoption=adoption,
                     fix="git rm --cached -- " + _tracked[0] + " && git stash",
+                    code="git_ephemeral_path",
+                    hint=None,
+                    relocate_tail=True,
                 )
             # The refusal covers EVERY stash carrying -u/--include-
             # untracked/-a/--all regardless of pathspec, AND any stash
@@ -1448,6 +1556,9 @@ def check(
                     cls="ephemeral",
                     adoption=adoption,
                     fix="git stash",
+                    code="git_ephemeral_path",
+                    hint=None,
+                    relocate_tail=True,
                 )
             if _pathspec_eph:
                 return _refuse(
@@ -1458,6 +1569,9 @@ def check(
                     cls="ephemeral",
                     adoption=adoption,
                     fix="git stash",
+                    code="git_ephemeral_path",
+                    hint=None,
+                    relocate_tail=True,
                 )
             # neither carries untracked nor names .ephemeral — ALLOWED
             continue
@@ -1471,6 +1585,9 @@ def check(
             path=path,
             cls="ephemeral",
             adoption=adoption,
+            code="git_ephemeral_path",
+            hint=None,
+            relocate_tail=True,
         )
 
     # (2) The manifest-INDEPENDENT hard rule: a path whose FIRST segment
@@ -1483,6 +1600,9 @@ def check(
             path=path,
             cls="ephemeral",
             adoption=adoption,
+            code="git_ephemeral_path",
+            hint=None,
+            relocate_tail=True,
         )
 
     # (3) A work-tree redirect points the command at a DIFFERENT tree than
@@ -1496,6 +1616,10 @@ def check(
             resolution=resolution,
             cls="unknown",
             adoption=adoption,
+            code="git_work_tree_redirected",
+            detail=f"cwd: {intent.cwd or base}",
+            hint="the work tree is redirected to a different directory than the repository — run the command without the redirect",
+            relocate_tail=False,
         )
 
     # (4) The settled-index rule — a commit intent paired in the SAME
@@ -1507,6 +1631,10 @@ def check(
             resolution=resolution,
             cls="unknown",
             adoption=adoption,
+            code="git_commit_paired_index_mutation",
+            detail=f"cwd: {intent.cwd or base}",
+            hint="the command pairs a commit with an index-mutating verb — stage in a separate call, then commit",
+            relocate_tail=False,
         )
 
     # (5) `git pull` — a fetch+merge with an unknowable pre-state (M7(a)).
@@ -1517,6 +1645,10 @@ def check(
             cls="unknown",
             fix=PULL_FIX_LINE,
             adoption=adoption,
+            code="git_pull_refused",
+            detail=f"cwd: {intent.cwd or base}",
+            hint="git pull is refused in a project checkout — fetch and merge explicitly (git fetch origin latest && git merge --no-ff origin/latest)",
+            relocate_tail=False,
         )
 
     # (6) Plumbing verbs are refused outright (hole 21).
@@ -1526,6 +1658,10 @@ def check(
             resolution=resolution,
             cls="unknown",
             adoption=adoption,
+            code="git_plumbing_refused",
+            detail=f"cwd: {intent.cwd or base}",
+            hint="the plumbing verbs are refused outright — use the porcelain commit path (git add <path> && git commit -m <message>)",
+            relocate_tail=False,
         )
 
     # (7) The delta check — the index / untracked / worktree / range legs.
@@ -1559,6 +1695,10 @@ def check(
             resolution=resolution,
             cls="unknown",
             adoption=adoption,
+            code="git_index_unverifiable",
+            detail=f"cwd: {intent.cwd or base}",
+            hint="the index could not be verified for this command — re-run it in the project checkout (pass `workdir=<repo path>`)",
+            relocate_tail=False,
         )
 
     # L6: the ``add``-under-``.agents/`` trigger is an EARLY FEEDBACK
@@ -1583,6 +1723,9 @@ def check(
                 cls="ephemeral",
                 adoption=adoption,
                 index_entry=True,
+                code="git_ephemeral_path",
+                hint=None,
+                relocate_tail=True,
             )
         if relative.split("/", 1)[0] == ".agents":
             # F1 — the staged `.agents/` path is CLASSIFIED: an
@@ -1597,6 +1740,9 @@ def check(
                     cls=class_id,
                     adoption=adoption,
                     index_entry=True,
+                    code="git_ephemeral_path",
+                    hint=None,
+                    relocate_tail=True,
                 )
 
     # (9) The manifest fail-closed row — a manifest that cannot be read
@@ -1614,6 +1760,9 @@ def check(
                     path=path,
                     cls="unknown",
                     adoption=adoption,
+                    code="git_manifest_unresolvable",
+                    hint="the ephemeral manifest could not be resolved in this checkout — run the command in a checkout whose root .gitignore carries the /.ephemeral/ line",
+                    relocate_tail=False,
                 )
 
     # X1 narrow sanity check: a delta that deletes EVERY tracked .agents/
