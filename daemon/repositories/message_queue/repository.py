@@ -174,6 +174,10 @@ MESSAGE_TIMEOUT_SECONDS = 3600  # 1 hour
 
 logger = logging.getLogger(__name__)
 
+# Sentinel for an *omitted* boot_epoch argument (legacy / sync /
+# test callers). Distinct from an explicitly-passed None.
+_BOOT_EPOCH_UNSET = object()
+
 
 def _coerce_datetime(value: Any) -> datetime | None:
     """Coerce a RETURNING column value to a ``datetime`` (or ``None``).
@@ -1348,7 +1352,7 @@ class SQLModelMessageQueueRepository:
         self,
         preserve_in_flight: bool = False,
         *,
-        boot_epoch: datetime | None = None,
+        boot_epoch: Any = _BOOT_EPOCH_UNSET,
     ) -> list[str]:
         """CAPTURE_PHASE: read the doomed-id set + emit audit log line.
 
@@ -1374,9 +1378,9 @@ class SQLModelMessageQueueRepository:
         (QUEUE_DISCARD_ON_STARTUP=false) or no rows match the
         doomed predicate.
 
-        boot_epoch is retained for parity with ``clear_all`` (the
-        F-1 arm-3 predicate doesn't consume it; passing None is
-        safe).
+        boot_epoch is retained for parity with ``clear_all`` and
+        consumed by the g8-discard refusal + per-row heartbeat arm;
+        an explicitly-passed ``None`` refuses (fail-closed).
         """
         # m1 (2026-10-03) — lazy import (circular-dep safe).
         from daemon.repositories.task.repository import (
@@ -1386,6 +1390,50 @@ class SQLModelMessageQueueRepository:
         arm3_active = _message_queue_boot_auto_continued_preserve_enabled()
         with Session(self.engine) as session:
             if preserve_in_flight:
+                # g8-discard (occ#8 root fix) — WIPE-LEVEL REFUSAL.
+                if boot_epoch is not _BOOT_EPOCH_UNSET:
+                    _freshest_hb_row = session.exec(
+                        text("SELECT MAX(last_heartbeat_at) FROM task")
+                    ).first()
+                    _freshest_hb = _freshest_hb_row[0] if _freshest_hb_row else None
+                    if boot_epoch is None:
+                        logger.warning(
+                            "JOURNAL: MessageQueueRepository.capture_doomed_ids_and_audit "
+                            "discard_refused:boot_epoch_unavailable "
+                            "(boot_epoch=None; freshest_heartbeat=%s) — "
+                            "refusing boot-recovery discard; returning empty doomed list.",
+                            _freshest_hb,
+                        )
+                        return []
+                    _live_writer_row = session.exec(
+                        text(
+                            "SELECT 1 FROM task "
+                            "WHERE last_heartbeat_at IS NOT NULL "
+                            "AND last_heartbeat_at >= :boot_epoch "
+                            "LIMIT 1"
+                        ),
+                        params={"boot_epoch": boot_epoch},
+                    ).first()
+                    if _live_writer_row is not None:
+                        logger.warning(
+                            "JOURNAL: MessageQueueRepository.capture_doomed_ids_and_audit "
+                            "discard_refused:live_heartbeat_at_or_after_boot_epoch "
+                            "(boot_epoch=%s; freshest_heartbeat=%s) — "
+                            "refusing boot-recovery discard; returning empty doomed list.",
+                            boot_epoch,
+                            _freshest_hb,
+                        )
+                        return []
+                # g8-discard: per-row heartbeat keep arm availability.
+                if boot_epoch is not _BOOT_EPOCH_UNSET and boot_epoch is not None:
+                    _hb_keep_sql = (
+                        " OR (task.last_heartbeat_at IS NOT NULL "
+                        "AND task.last_heartbeat_at >= :boot_epoch)"
+                    )
+                    _hb_params = {"boot_epoch": boot_epoch}
+                else:
+                    _hb_keep_sql = ""
+                    _hb_params = {}
                 if arm3_active:
                     _terminal_instance_statuses_sql = (
                         "(" + ",".join(
@@ -1438,8 +1486,10 @@ class SQLModelMessageQueueRepository:
                         "WHERE status IN ('running', 'paused')"
                         f"{_fp1_arm_sql}{_event_arm_sql}"
                         f"{_arm3_keep_sql}"
+                        f"{_hb_keep_sql}"
                         ")"
-                    )
+                    ),
+                    params=_hb_params,
                 ).all()
                 doomed_ids = [r[0] for r in doomed_rows]
                 logger.warning(
@@ -1604,7 +1654,7 @@ class SQLModelMessageQueueRepository:
         self,
         preserve_in_flight: bool = False,
         *,
-        boot_epoch: datetime | None = None,
+        boot_epoch: Any = _BOOT_EPOCH_UNSET,
     ) -> int:
         """Synchronous coordinator: capture + DELETE in one shot.
 
@@ -1626,9 +1676,9 @@ class SQLModelMessageQueueRepository:
                 deleted (mirrors :meth:`TaskRepository.clear_all`'s
                 preserve mode; the F-1 arm-3 still applies).
             boot_epoch: Captured boot epoch (naive-UTC, ``None``
-                when capture failed). The F-1 arm-3 does NOT
-                consume it (the EXISTS co-condition is on
-                ``instances.status`` only).
+                when capture failed). Consumed by the g8-discard
+                wipe-level refusal and per-row heartbeat arm; an
+                explicitly-passed ``None`` refuses (fail-closed).
 
         Returns:
             Number of messages deleted.
@@ -1641,6 +1691,50 @@ class SQLModelMessageQueueRepository:
         arm3_active = _message_queue_boot_auto_continued_preserve_enabled()
         with Session(self.engine) as session:
             if preserve_in_flight:
+                # g8-discard (occ#8 root fix) — WIPE-LEVEL REFUSAL.
+                if boot_epoch is not _BOOT_EPOCH_UNSET:
+                    _freshest_hb_row = session.exec(
+                        text("SELECT MAX(last_heartbeat_at) FROM task")
+                    ).first()
+                    _freshest_hb = _freshest_hb_row[0] if _freshest_hb_row else None
+                    if boot_epoch is None:
+                        logger.warning(
+                            "JOURNAL: MessageQueueRepository.clear_all "
+                            "discard_refused:boot_epoch_unavailable "
+                            "(boot_epoch=None; freshest_heartbeat=%s) — "
+                            "refusing boot-recovery discard; deleting NOTHING.",
+                            _freshest_hb,
+                        )
+                        return 0
+                    _live_writer_row = session.exec(
+                        text(
+                            "SELECT 1 FROM task "
+                            "WHERE last_heartbeat_at IS NOT NULL "
+                            "AND last_heartbeat_at >= :boot_epoch "
+                            "LIMIT 1"
+                        ),
+                        params={"boot_epoch": boot_epoch},
+                    ).first()
+                    if _live_writer_row is not None:
+                        logger.warning(
+                            "JOURNAL: MessageQueueRepository.clear_all "
+                            "discard_refused:live_heartbeat_at_or_after_boot_epoch "
+                            "(boot_epoch=%s; freshest_heartbeat=%s) — "
+                            "refusing boot-recovery discard; deleting NOTHING.",
+                            boot_epoch,
+                            _freshest_hb,
+                        )
+                        return 0
+                # g8-discard: per-row heartbeat keep arm availability.
+                if boot_epoch is not _BOOT_EPOCH_UNSET and boot_epoch is not None:
+                    _hb_keep_sql = (
+                        " OR (task.last_heartbeat_at IS NOT NULL "
+                        "AND task.last_heartbeat_at >= :boot_epoch)"
+                    )
+                    _hb_params = {"boot_epoch": boot_epoch}
+                else:
+                    _hb_keep_sql = ""
+                    _hb_params = {}
                 if arm3_active:
                     # F-1 arm 3 SQL fragment — terminal-stamped
                     # rows of non-terminal instances (symmetric to
@@ -1696,8 +1790,10 @@ class SQLModelMessageQueueRepository:
                         "WHERE status IN ('running', 'paused')"
                         f"{_fp1_arm_sql}{_event_arm_sql}"
                         f"{_arm3_keep_sql}"
+                        f"{_hb_keep_sql}"
                         ")"
-                    )
+                    ),
+                    params=_hb_params,
                 ).all()
                 doomed_ids = [r[0] for r in doomed_rows]
                 logger.warning(
@@ -1736,8 +1832,10 @@ class SQLModelMessageQueueRepository:
                         "WHERE status IN ('running', 'paused')"
                         f"{_fp1_arm_sql}{_event_arm_sql}"
                         f"{_arm3_keep_sql}"
+                        f"{_hb_keep_sql}"
                         ")"
-                    )
+                    ),
+                    params=_hb_params,
                 )
             else:
                 doomed_rows = session.exec(
