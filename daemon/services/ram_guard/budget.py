@@ -155,8 +155,13 @@ class BudgetSnapshot:
     #: BUDGET TERM WAS INVOLVED IN THIS DECISION.**  It is NOT "admitted
     #: and therefore unknown": an ADMITTED, gate-ON decision is a
     #: PROJECTION (the paper behind the grant is ``min(F, ceiling)``
-    #: with ``samples == 0`` — the ledger's own definition of a
-    #: projection, ``_paper_of``), so it reads ``projection``.  ``""``
+    #: with ``samples == 0`` — the UNSAMPLED case of
+    #: ``clamp(measured + M, F, min(ceiling, RC))``, the ledger's own
+    #: definition of a projection, ``_paper_of``), so it reads
+    #: ``projection``.  (``M`` — the MARGIN, the ADDITIVE term of a
+    #: SAMPLED execution — is NOT ``F``: ``M`` is added above the
+    #: measured usage, ``F`` is the floor / clamp lower bound; they
+    #: merely default to the same 256 MiB.)  ``""``
     #: covers (a) the gate-OFF / disabled admission — NO ledger decision
     #: was taken at all (the guard's OFF short-circuit) — and (b) a
     #: refusal produced by a NON-BUDGET reason (the tripwire, the
@@ -734,7 +739,12 @@ class BudgetLedger:
                 # The grant's paper is ``min(F, ceiling)`` with
                 # ``samples == 0``: nothing is MEASURED yet, so the
                 # decision is a PROJECTION by the ledger's own
-                # definition (``_paper_of``).  ``measured`` would be a
+                # definition (``_paper_of``).  (``min(F, ceiling)`` is
+                # the UNSAMPLED case of
+                # ``clamp(measured + M, F, min(ceiling, RC))`` — ``M``
+                # is the ADDITIVE margin of a SAMPLED execution, ``F``
+                # the floor / clamp lower bound; two distinct knobs with
+                # the same 256 MiB default.)  ``measured`` would be a
                 # lie (nothing was measured), ``inconsistent`` would be
                 # a lie, and ``""`` said nothing at all.  The vocabulary
                 # stays CLOSED — no fourth value.
