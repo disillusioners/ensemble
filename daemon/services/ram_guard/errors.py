@@ -166,9 +166,34 @@ BUDGET_KINDS: tuple[str, ...] = (
     BUDGET_KIND_INCONSISTENT,
 )
 
+#: The refusal reasons that a BUDGET TERM produced — the ONLY refusals
+#: that may carry a ``budget_kind``.  A refusal by ANY other reason
+#: (the tripwire's ``unit-spawn-refused``, the enforcer-absent
+#: ``containment-unavailable``) is NOT a budget decision: it must never
+#: claim a budget term, or the envelope would read as "the projection
+#: paper produced this refusal" — FALSE.
+#:
+#: The literals mirror ``reasons.py`` (``REASON_BUDGET_EXHAUSTED`` /
+#: ``REASON_BUDGET_RESERVATION_SATURATED``) and ``budget.py``
+#: (``REASON_BUDGET_INCONSISTENT``) — the same idiom as
+#: ``PRE_SPAWN_REFUSAL_REASONS`` below.  They are NOT imported: this
+#: module is the envelope producer and must not depend on the ledger.
+BUDGET_REFUSAL_REASONS: frozenset = frozenset(
+    {
+        "budget-exhausted",
+        "budget-reservation-saturated",
+        "budget-inconsistent",
+    }
+)
 
-def _epoch_to_iso(epoch_seconds: float) -> str:
-    """An epoch float → an ISO-8601 UTC string (the ``ts_iso`` shape)."""
+
+def epoch_to_iso(epoch_seconds: float) -> str:
+    """An epoch float → an ISO-8601 UTC string (the ``ts_iso`` shape).
+
+    PUBLIC (v0.32.50): the guard's SPAWN log line publishes the SAME
+    ``ts_iso`` shape as the kill envelope, so the two surfaces can never
+    drift — one formatter, two publishers.
+    """
     return (
         datetime.fromtimestamp(float(epoch_seconds), tz=timezone.utc)
         .isoformat(timespec="milliseconds")
@@ -176,8 +201,17 @@ def _epoch_to_iso(epoch_seconds: float) -> str:
     )
 
 
-def _budget_int(budget: Optional[dict], key: str, default: int = 0) -> int:
-    """An int out of the budget block (``None``/missing ⇒ the default)."""
+#: The historical private spelling — the SAME function (one
+#: implementation, two names).
+_epoch_to_iso = epoch_to_iso
+
+
+def budget_int(budget: Optional[dict], key: str, default: int = 0) -> int:
+    """An int out of the budget block (``None``/missing ⇒ the default).
+
+    PUBLIC (v0.32.50): the spawn log line reads the budget block with
+    the SAME reader the envelope uses.
+    """
     try:
         value = (budget or {}).get(key)
     except AttributeError:
@@ -185,6 +219,10 @@ def _budget_int(budget: Optional[dict], key: str, default: int = 0) -> int:
     if value is None:
         return int(default)
     return int(value)
+
+
+#: The historical private spelling — the SAME function.
+_budget_int = budget_int
 
 
 def _budget_str(budget: Optional[dict], key: str, default: str = "") -> str:
@@ -196,6 +234,17 @@ def _budget_str(budget: Optional[dict], key: str, default: str = "") -> str:
     if value is None:
         return str(default)
     return str(value)
+
+
+def budget_kind_of(budget: Optional[dict]) -> str:
+    """The CLAMPED ``budget_kind`` out of a budget block.
+
+    ``""`` when the block carries no kind, or a kind OUTSIDE the closed
+    vocabulary (``BUDGET_KINDS``): a garbage kind is never published —
+    the vocabulary is closed and the sentinel is the only other value.
+    """
+    kind = _budget_str(budget, "budget_kind", "")
+    return kind if kind in BUDGET_KINDS else ""
 
 
 def surface_for_lane(lane: Optional[str]) -> str:
@@ -380,12 +429,33 @@ def build_refusal_envelope(
     usage), ``admission_floor_bytes`` (``F``) and ``budget_kind`` (which
     term produced the refusal).  ``rearm_threshold_bytes`` is **0** — a
     refusal arms no watch (it stopped being a copy of the zero ceiling).
+
+    **``budget_kind`` NEVER MISATTRIBUTES (v0.32.50).**  The kind is
+    published ONLY for a BUDGET refusal (``budget-exhausted`` /
+    ``budget-reservation-saturated`` / ``budget-inconsistent``) whose
+    block carries a kind INSIDE the closed vocabulary.  A refusal by any
+    other reason (the tripwire's ``unit-spawn-refused``, the
+    enforcer-absent ``containment-unavailable``) publishes ``""`` — a
+    non-budget refusal NEVER claims a budget term, even though the block
+    it carries is the ADMITTED snapshot (whose kind is ``projection``).
     """
     import time as _time
 
     stamp = float(ts) if ts is not None else _time.time()
     budget_block = dict(budget or {})
-    budget_kind = _budget_str(budget_block, "budget_kind", "")
+    # ── C3 (v0.32.50) — the refusal MUST NOT MISATTRIBUTE ──
+    # The block handed to a NON-BUDGET refusal carries the ADMITTED
+    # snapshot's kind (``projection`` since the admitted path is a
+    # projection) — publishing it would read as "the projection term
+    # produced this refusal", which is FALSE: the tripwire refused the
+    # command, or the enforcer was absent.  So the kind is taken from
+    # the block ONLY for a BUDGET refusal, and only when the block's
+    # kind is IN the closed vocabulary.
+    budget_kind = ""
+    if str(reason) in BUDGET_REFUSAL_REASONS:
+        candidate = _budget_str(budget_block, "budget_kind", "")
+        if candidate in BUDGET_KINDS:
+            budget_kind = candidate
     payload: dict[str, Any] = {
         "ok": False,
         "code": RAM_LIMIT_EXCEEDED_CODE,

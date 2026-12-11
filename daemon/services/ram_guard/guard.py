@@ -75,7 +75,10 @@ from .platform import MODE_REQUIRE, resolve_enforcer
 from .platform.base import ArmedExecution, Capability, MemoryEnforcer
 from .errors import (
     CEILING_SOURCE_FLEET_BUDGET,
+    budget_int,
+    budget_kind_of,
     build_ram_event_payload,
+    epoch_to_iso,
     surface_for_lane,
 )
 from .snapshot import ExecutionEntry, LaneView, build_budget_snapshot
@@ -839,6 +842,15 @@ class RamGuard:
             # coherent admitted snapshot, not a keyless dict.  The
             # zero-snapshot: the gate-OFF admission reserves nothing and
             # derived no limits.
+            #
+            # v0.32.50 — WHY ``""`` HERE (and only here): the gate-OFF
+            # admission took NO LEDGER DECISION AT ALL (no ledger
+            # entry, no paper, no limits derived).  ``""`` means
+            # exactly ONE thing — "no budget term was involved in this
+            # decision" — and that is the truth here.  It is NOT the
+            # gate-ON admitted path: that one IS a projection (the
+            # paper behind the grant is ``min(F, ceiling)`` with
+            # ``samples == 0``) and reads ``projection``.
             return AdmissionOutcome(
                 admitted=True,
                 ceiling_bytes=requested_ceiling,
@@ -1960,10 +1972,38 @@ class RamGuard:
         that gap: it names the instance, the lane, the tracking id, the
         containment, the unit and the budget state.  CONTENT-FREE — ids
         and numbers only (no argv, no env, no paths, no reprs).
+
+        **THE TRUTH KEYS (v0.32.50).**  The line carries the SAME
+        record-scoped facts the kill envelope carries — ``ts_iso`` (the
+        ISO form of the SAME ``ts`` value, never a second clock read),
+        ``reservation_bytes`` (the ledger's derived paper),
+        ``measured_bytes`` (the record's observed peak),
+        ``admission_floor_bytes`` (``F``) and ``budget_kind`` (WHICH
+        TERM this decision was) — at TOP LEVEL, so a reader never has
+        to dig into the nested block to learn whether the spawn was a
+        projection.  The ``budget_kind`` is CLAMPED to the closed
+        vocabulary: a kind outside it reads ``""``.
         """
+        stamp = time.time()
+        budget_block = getattr(record, "budget", None) or {}
         payload = {
             "event": "spawn",
-            "ts": time.time(),
+            "ts": stamp,
+            # ── The truth keys — the kill envelope's formulas, mirrored ──
+            "ts_iso": epoch_to_iso(stamp),
+            "reservation_bytes": int(
+                getattr(record, "reservation_bytes", 0) or 0
+            ),
+            "measured_bytes": int(getattr(record, "observed_peak_bytes", 0) or 0),
+            "admission_floor_bytes": budget_int(
+                budget_block, "admission_floor_bytes", 0
+            ),
+            # The CLAMPED kind — the top level and the nested block can
+            # never DISAGREE about the vocabulary: the nested block is
+            # the raw snapshot, the top level is the closed-vocabulary
+            # truth ("projection" on the gate-ON admitted path, "" on
+            # the gate-OFF path — no ledger decision at all).
+            "budget_kind": budget_kind_of(budget_block),
             "instance_id": record.instance_id,
             "job_ref": getattr(record, "job_ref", None),
             "lane": record.lane,
@@ -1975,7 +2015,7 @@ class RamGuard:
             "peak_bytes": int(record.observed_peak_bytes),
             "reason": record.reason or "",
             "ceiling_source": getattr(record, "ceiling_source", ""),
-            "budget": dict(getattr(record, "budget", {}) or {}),
+            "budget": dict(budget_block),
         }
         logger.info("ram-guard: %s", json.dumps(payload, default=str))
 
