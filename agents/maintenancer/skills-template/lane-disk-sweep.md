@@ -271,9 +271,9 @@ Each of these is routed to the lane or team that owns it; I do not apply them.
 ## tmp-first-level-unattended class (added 2026-12-10)
 
 - **Class key:** `tmp-first-level-unattended`.
-- **Dry-run-first invocation:** run the sweep in dry-run (the default) against `/tmp` first; review the manifest + verdict lines before any apply.
+- **Dry-run-first invocation:** run the sweep in dry-run (the default) against `/tmp` first; review the VERDICT LINES + SUMMARY before any apply (the manifest is written at apply time, before removal).
 - **Apply interlock:** `--apply --confirm-tmp-sweep`. A non-`/tmp` root additionally needs `--allow-non-tmp-root` (test-only).
 - **.git rationale:** `.git`-marked directories are open-source repos pulled for investigation (QnA / mining external experience); they are work in progress and may be the only local copy of an in-flight investigation, so they are never age-swept.
-- **Budget table selects the class:** no new cron — the existing disk sweep schedule carries it; the budget table row (`tmp-first-level-unattended` in `scripts/maintenance/disk_class_budget.py`) selects the class.
+- **Actuation (PENDING):** the live schedule row `disk-threshold-maintenance-90` (a DB row OUTSIDE this repo) is the actuator — its task message must NAME the class key `tmp-first-level-unattended`; that change is PENDING (the front door applies it after this artifact ships), so until it lands the class is declared-but-inert. No new cron — the existing disk sweep schedule carries it. (The budget table row, `tmp-first-level-unattended` in `scripts/maintenance/disk_class_budget.py`, is the POLICY declaration of the class, not the selector.)
 
 <!-- END ADDED 2026-12-10 -->
