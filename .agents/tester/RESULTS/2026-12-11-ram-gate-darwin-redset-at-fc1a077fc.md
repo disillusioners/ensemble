@@ -1,7 +1,8 @@
-# Darwin red-set at `fc1a077fcf` — MEASURED (v0.32.49 / origin/latest)
+# Darwin red-set at `fc1a077fcf` — MEASURED (tag `v0.32.49`; was `origin/latest` at measurement time)
 
 **Date:** 2026-12-11
-**Subject:** the darwin red-set at `fc1a077fcfca937db9f96cf3cba80337c3953254` (== tag `v0.32.49` == `origin/latest`) vs base `c113e00cd14cbf69139633d2778f3ee3b7949b9f`
+**Subject:** the darwin red-set at `fc1a077fcfca937db9f96cf3cba80337c3953254` (== tag `v0.32.49`; was `origin/latest` at measurement time) vs base `c113e00cd14cbf69139633d2778f3ee3b7949b9f`
+**Scope:** the measured commit `fc1a077fcf` (tag `v0.32.49`) was `origin/latest` at measurement time (2026-12-11); `origin/latest` has since advanced — every ref and SHA below is a measurement-time resolution, and no value here describes the current tip of main.
 **Nature:** MEASUREMENT job. No code changed, no daemon touched, no release cut, no SSH, no `make install/uninstall/deploy-*`.
 **Question:** is the darwin red set at `fc1a077fcf` byte-identical to base `c113e00cd`?
 
