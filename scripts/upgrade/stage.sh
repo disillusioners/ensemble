@@ -1164,6 +1164,16 @@ fi
 # sidecar (any required key absent) REFUSES the stage (exit 78) BEFORE
 # the payload is swapped in — never a half receipt, never empty values.
 BE_PROV_ARTIFACT="$BINARY_SRC"
+# NOTE (receipt capture): the receipt captures the sidecar of
+# frontend/dist/frontend/browser/index.html specifically. stage.sh's FE
+# VERIFIER (above, _verify_artifact_provenance "$_FE_TARGET") falls back
+# to the FIRST file under browser/ when index.html is absent. The two
+# only DIVERGE in that fallback case, and the divergence is safe: the FE
+# build wrapper scripts/upgrade/_build_frontend.sh REFUSES to write a
+# sidecar for a build that produced no browser/index.html, so the
+# fallback branch is unreachable in a sanctioned build. Do NOT "fix" this
+# by generalising the receipt to the verifier's target — the receipt's
+# contract is pinned to index.html.build-provenance.json.
 FE_PROV_ARTIFACT="$REPO_ROOT/frontend/dist/frontend/browser/index.html"
 BE_PROV_SIDECAR="$(_provenance_path "$BE_PROV_ARTIFACT")"
 FE_PROV_SIDECAR="$(_provenance_path "$FE_PROV_ARTIFACT")"
