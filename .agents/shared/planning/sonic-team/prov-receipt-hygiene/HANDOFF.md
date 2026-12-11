@@ -88,8 +88,14 @@ predicate, which is the conservative direction (a narrower class ⇒ fewer remov
 **(D) JOURNAL HYGIENE — THE EVICTION → STAGED-ROW PATH.** Route chosen: **make the keep
 rule cross-check that `releases/<v>` exists** (the READ-side repair), NOT clearing or
 annotating the `staged` row on eviction (the WRITE-side alternative), because that row's
-format is FROZEN and greppable and a write-side repair reaches only future rows, never
-the historical ones. The `staged-release` keep role is now granted ONLY while
+format is FROZEN and greppable (lib.sh `_retention_staged_line`) and a write-side repair
+can only annotate rows written AFTER it lands — the evictions that already happened
+carried no annotation, so the historical pins need the read-side repair. **The eviction
+path is NOT inert**: the live journal carries **9** `retention_evict` rows as of
+2026-12-11 (v0.32.46, v0.32.47, v0.32.42, v0.32.48, v0.32.50, v0.32.51, v0.32.52,
+v0.32.53, v0.32.54) — including v0.32.51 and v0.32.52, the very rows this cross-check
+repairs. (An earlier draft of the module brief asserted "zero eviction rows"; that was
+measured at an older commit and is false today.) The `staged-release` keep role is now granted ONLY while
 `<install_root>/releases/<tag>` exists; when it is ABSENT the tag is recorded with the
 label `staged-release-void` and the reason token `staged-release-dir-absent` and the tree
 falls through to the NORMAL ladder (the ladder's own verdict stands — this change only
@@ -139,12 +145,28 @@ identical tokens: `scripts/maintenance/retire_stage_trees.sh` and
   The reclaim path's §9(iv) carry rule (a class tree's `dist/` + `frontend/dist/` must be
   carried/archived) is the mitigation; it is the reclaim lane's obligation, not this
   lane's. This lane removed nothing.
-- **The reach of the (D) repair is smaller than the commission's headline figure.** The
-  commission cites 4,896,174,080 B across `wt-stage-v0.32.51`, `-v0.32.52` and `-v03247`.
-  Measured: the python planner changes only 3 of 121 candidates (v0.32.42 / v0.32.51 /
-  v0.32.52 ≈ 3.26 GB). `ensemble-src-wt-stage-v03247` is NOT staged-pinned at all — its
-  name-derived version `v03247` ≠ the journal's `v0.32.47`, so it is pinned by the
-  **in-pipeline** role, which this commission does not touch (anomaly `c1b141c5`).
+- **The (D) repair's reach is PER IMPLEMENTATION — the two differ by exactly one tree.**
+  The SHELL EXECUTOR `scripts/maintenance/retire_stage_trees.sh` derives a tree's version
+  from its TAG (`git describe --tags --exact-match`), so `ensemble-src-wt-stage-v03247`
+  resolves to `v0.32.47` and IS reached; measured with `du -B1`, its set is
+  {v0.32.51, v0.32.52, v03247} = **4,896,174,080 B** — the commission's headline figure
+  exactly. The PYTHON PLANNER `scripts/maintenance/worktree_retire.py` derives the version
+  from the NAME (`STAGE_GLOB = "*wt-stage-*"` + `stage_version_tag(base)`), so `v03247`
+  parses as `v03247` (≠ the journal's `v0.32.47`) and it is NOT reached there; its set is
+  {v0.32.42, v0.32.51, v0.32.52} = **4,888,072,192 B** (3 of 121 candidates change). So the
+  executor reaches all three trees the commission named and the planner misses v03247 by
+  its name-derived version (anomaly `c1b141c5`) — an earlier draft of this handoff
+  claimed v03247 was "not staged-pinned at all", which is true only of the planner.
+- **The revision-1 fixes are NOT in the staged artifact (leader ruling).** The four review
+  findings are merged to `origin/latest` and PUSHED with NO new tag and NO re-stage:
+  `docs/` is not in the release payload, the HANDOFF is not shipped, tests are not shipped;
+  the only finding that touches shipped bytes is F4 — a COMMENT in
+  `scripts/maintenance/retire_stage_trees.sh`, which IS pinned by `scripts_tree_sha256`.
+  So `v0.32.57` remains the staged release at `986dbd10b` and carries the pre-F4 comment
+  (its "zero eviction rows" sub-claim); a full rebuild + ~1.5 GiB second stage tree to
+  re-cut a release over one comment was ruled disproportionate on a disk-pressured host,
+  and an untagged `v0.32.58` with no staged artifact would be a dangling release. The
+  residual is disclosed by the leader, not silently absorbed here.
 - **The two keep-rule implementations differ in how they derive a tree's version**
   (tag-derived in the shell executor, name-derived in the python planner). They now agree
   on the cross-check and its tokens, but the class derivation still differs.
