@@ -1,0 +1,195 @@
+"""Stage provenance receipt — durable capture of both build-provenance
+sidecars into the release manifest (module sonic-prov-stage).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+UPGRADE_DIR = REPO_ROOT / "scripts" / "upgrade"
+EXECUTOR_FAMILY = UPGRADE_DIR / "executor_family.sh"
+
+
+def _env(repo: Path, home: Path) -> dict:
+    return {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": str(repo / ".gitconfig"),
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "HOME": str(home),
+        "GOMODCACHE": "/home/nea/go/pkg/mod",
+        "GOCACHE": "/home/nea/.cache/go-build",
+        "UV_CACHE_DIR": "/home/nea/.cache/uv",
+        "ENSEMBLE_FENCED_TEST_CONTEXT": "1",
+    }
+
+
+def _git(repo: Path, env: dict, *args):
+    r = subprocess.run(["git", *args], cwd=str(repo), capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+
+
+def _scratch_repo(tmp_path: Path):
+    repo = tmp_path / "repo"
+    (repo / "scripts" / "upgrade").mkdir(parents=True)
+    # copy scripts
+    for name in ("stage.sh", "lib.sh", "executor_family.sh", "promote.sh",
+                 "rollback.sh", "status.sh"):
+        src = UPGRADE_DIR / name
+        if src.exists():
+            shutil.copy2(src, repo / "scripts" / "upgrade" / name)
+    if (REPO_ROOT / "scripts" / "stop-ensemble.sh").exists():
+        (repo / "scripts").mkdir(exist_ok=True)
+        shutil.copy2(REPO_ROOT / "scripts" / "stop-ensemble.sh",
+                     repo / "scripts" / "stop-ensemble.sh")
+    env = _env(repo, tmp_path / "home")
+    (tmp_path / "home" / "agents-ensemble").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "home" / "agents-ensemble" / ".env").write_text("PORT=4999\n")
+    # executor family paths
+    if EXECUTOR_FAMILY.exists():
+        # source to get list
+        pass
+    # create stub payloads
+    (repo / "agents" / "leader").mkdir(parents=True, exist_ok=True)
+    (repo / "daemon" / "migrations" / "versions").mkdir(parents=True, exist_ok=True)
+    (repo / "frontend" / "dist" / "frontend" / "browser").mkdir(parents=True, exist_ok=True)
+    (repo / "plugins" / "stub_plugin").mkdir(parents=True, exist_ok=True)
+    (repo / "docs" / "guidelines").mkdir(parents=True, exist_ok=True)
+    (repo / "dist").mkdir(parents=True, exist_ok=True)
+    (repo / "launcher.sh").write_text("#!/bin/bash\n# stub\n")
+    (repo / "agents" / "leader" / "soul.md").write_text("stub\n")
+    (repo / "config.yaml").write_text("port: 1\n")
+    (repo / "frontend" / "dist" / "frontend" / "browser" / "index.html").write_text("stub-index\n")
+    (repo / "frontend" / "dist" / "frontend" / "browser" / "main.js").write_text("stub-app\n")
+    (repo / "daemon" / "migrations" / "versions" / "20260101_000001_init.sql").write_text(
+        "CREATE TABLE x (id int);\n")
+    (repo / "plugins" / "stub_plugin" / "MANIFEST.yaml").write_text(
+        "plugin: stub_plugin\nlicense: Apache-2.0\n")
+    (repo / "plugins" / "stub_plugin" / "data.txt").write_text("stub\n")
+    (repo / "docs" / "guidelines" / "g.md").write_text("g\n")
+    (repo / "dist" / "ensemble-prod").write_text("#!/bin/bash\nexit 0\n")
+    (repo / "dist" / "ensemble-prod").chmod(0o755)
+    # copy executor family files if needed
+    if EXECUTOR_FAMILY.exists():
+        # run executor_family_paths
+        out = subprocess.run(
+            ["bash", "-c", f"source {EXECUTOR_FAMILY}; executor_family_paths"],
+            capture_output=True, text=True)
+        for line in out.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            src = REPO_ROOT / line
+            dst = repo / line
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.exists():
+                shutil.copy2(src, dst)
+    # daemon/tools/upgrade_tools.py (floor commit source)
+    (repo / "daemon" / "tools").mkdir(parents=True, exist_ok=True)
+    if (REPO_ROOT / "daemon" / "tools" / "upgrade_tools.py").exists():
+        shutil.copy2(REPO_ROOT / "daemon" / "tools" / "upgrade_tools.py",
+                     repo / "daemon" / "tools" / "upgrade_tools.py")
+    (repo / ".gitignore").write_text("dist/\n*.build-provenance.json\n")
+    _git(repo, env, "init", "-q", "-b", "latest")
+    _git(repo, env, "add", "-A")
+    _git(repo, env, "-c", "user.email=t@t.com", "-c", "user.name=t", "commit", "-q", "-m", "fixture")
+    _git(repo, env, "tag", "v0.0.1")
+    head = subprocess.run(["git","-C",str(repo),"rev-parse","HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    # align stamp + floor to this fixture's HEAD so the provenance gates pass
+    lib = repo / "scripts" / "upgrade" / "lib.sh"
+    if lib.exists():
+        txt = lib.read_text()
+        import re
+        txt = re.sub(r'^PIPELINE_SCRIPTS_REV=.*$', f'PIPELINE_SCRIPTS_REV={head}',
+                     txt, count=1, flags=re.M)
+        lib.write_text(txt)
+    ut = repo / "daemon" / "tools" / "upgrade_tools.py"
+    if ut.exists():
+        txt = ut.read_text()
+        txt = txt.replace(
+            'PIPELINE_SCRIPTS_FLOOR_COMMIT = "9ef06d6248d0bcc0a71b202c06a36693e3283102"',
+            f'PIPELINE_SCRIPTS_FLOOR_COMMIT = "{head}"')
+        ut.write_text(txt)
+    return repo, env
+
+
+def _stamp(repo, env, artifact, head):
+    dirty = "false"
+    subprocess.run(
+        ["bash", "-c",
+         f'. {repo}/scripts/upgrade/lib.sh; _provenance_write "{artifact}" "{head}" "{dirty}" "stub:test"'],
+        cwd=str(repo), env={**env, "REPO_ROOT": str(repo)}, capture_output=True, text=True,
+        check=False)
+    # _provenance_write uses REPO_ROOT env; ensure
+    subprocess.run(
+        ["bash", "-c",
+         f'REPO_ROOT="{repo}" . {repo}/scripts/upgrade/lib.sh; _provenance_write "{artifact}" "{head}" "false" "stub:test"'],
+        capture_output=True, text=True, check=False)
+
+
+def _run_stage(repo, env, version, binary_src, home, install_dir):
+    out_path = install_dir / "stage_output.txt"
+    if out_path.exists():
+        out_path.unlink()
+    sentinel = install_dir / "stage_done.txt"
+    if sentinel.exists():
+        sentinel.unlink()
+    cmd = (
+        f"export VERSION={version} HOME={home} INSTALL_DIR={install_dir} PORT=18388 "
+        f"ENSEMBLE_INSTALL_DEMO=1 GIT_CONFIG_GLOBAL={repo}/.gitconfig "
+        f"GIT_CONFIG_SYSTEM=/dev/null GOMODCACHE=/home/nea/go/pkg/mod "
+        f"GOCACHE=/home/nea/.cache/go-build UV_CACHE_DIR=/home/nea/.cache/uv "
+        f"ENSEMBLE_FENCED_TEST_CONTEXT=1; "
+        f"cd {repo} && bash scripts/upgrade/stage.sh sandbox --skip-build "
+        f"> {out_path} 2>&1; echo EXIT=$? >> {out_path}; touch {sentinel}"
+    )
+    subprocess.Popen(
+        ["bash", "-c", cmd], start_new_session=True,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    # poll for completion
+    import time
+    for _ in range(120):
+        if sentinel.exists():
+            break
+        time.sleep(1)
+    text = out_path.read_text() if out_path.exists() else ""
+    file_rc = 0
+    for line in text.splitlines():
+        if line.startswith("EXIT="):
+            try:
+                file_rc = int(line.split("=", 1)[1])
+            except ValueError:
+                pass
+    class Result:
+        pass
+    r = Result()
+    r.returncode = file_rc if sentinel.exists() else 124
+    r.stdout = text
+    r.stderr = ""
+    return r
+
+
+def test_source_pin_rm_and_tree_map_order():
+    text = (REPO_ROOT / "scripts" / "upgrade" / "stage.sh").read_text()
+    assert 'rm -f "$STAGE_TMP/frontend/dist/frontend/browser/index.html.build-provenance.json"' in text
+    # FE tree map computed after rm: check that frontend_map/_frontend_map generation occurs after rm line
+    rm_idx = text.index('rm -f "$STAGE_TMP/frontend/dist/frontend/browser/index.html.build-provenance.json"')
+    # find a frontend map computation after rm
+    after = text[rm_idx:]
+    assert "frontend_manifest" in after or "frontend_map" in after or "FRONTEND_TREE" in after
+
+
+def test_manifest_heredoc_contains_stage_provenance_key():
+    text = (REPO_ROOT / "scripts" / "upgrade" / "stage.sh").read_text()
+    assert "stage_provenance" in text
+    # ensure in heredoc region
+    heredoc_idx = text.index('cat > "$STAGE_TMP/manifest.json"')
+    assert "stage_provenance" in text[heredoc_idx:]
