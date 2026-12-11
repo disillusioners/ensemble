@@ -1,14 +1,27 @@
-# ram-gate-reservation — DEFERRED followups (operator-mandated, NOT this release)
+# ram-gate-reservation — the followups ledger (the DEFERRED rows + the rows FIXED / PARTIALLY CLOSED in v0.32.50)
 
 Scope: items reviewed and ACCEPTED-AS-DEFERRED at the convergence pass on
 `fix/ram-gate-reservation` @ `777f42d1e` (+ convergence commit). Each row: what /
 where (file:line at the convergence tip, re-verified where marked ✓) / one-line
-fix. **Do NOT fix in this release.** 12 Medium + 18 Low + 2 tester residuals (32 rows; 4 added 2026-12-11 — RECONSTRUCTION from fc1a077fc; L6 closed by sonic/mod-ram-guard-truth).
+fix. **Do NOT fix in this release — that instruction is SCOPED to the DEFERRED
+rows only; the rows marked FIXED / PARTIALLY CLOSED are NOT deferred.**
+
+**13 Medium + 18 Low + 2 tester residuals (33 rows).** The counts are ROW-LEVEL:
+one row (L6) is half-open, so the split is **3 FIXED / 1 PARTIALLY CLOSED /
+29 DEFERRED**. FIXED in v0.32.50 — ac2fb47d6: M9 (runbook counter census stale)
+and B1-fc1 (the reconcile-fence WARNING is neither LATCHED nor COUNTED). FIXED
+in v0.32.50 — f360e371c: C1-fc1 (the spawn log line carried NO `ts_iso` and an
+out-of-vocabulary `budget_kind`). PARTIALLY CLOSED in v0.32.50 — f360e371c: L6
+(refusal `budget_kind` can fall outside the closed triple) — the `budget.py:718`
+admitted-snapshot half is closed; the `errors.py:289` hardcode half REMAINS OPEN
+— DEFERRED (the kill envelope still hardcodes `BUDGET_KIND_MEASURED`). 4 rows
+added 2026-12-11 — RECONSTRUCTION from fc1a077fc (each of those rows carries the
+reconstruction marker).
 
 Anchors re-verified against the convergence tip on 2026-12-11; drift corrections
 are marked **(drift-corrected)** with the HEAD value.
 
-## Medium (12)
+## Medium (13)
 
 - **M3 — duplicated release helper.** `daemon/tools/bash.py:1025-1041`
   (`_release_grant_best_effort`) vs the inline copy at `bash.py:1250-1258`, and
@@ -52,6 +65,12 @@ are marked **(drift-corrected)** with the HEAD value.
   appended at `guard.py:182` ✓); the C.3 code block (`:421-427`) omits the key.
   Fix: bump C.3 to 21 keys and append `ram_budget_inflight_reclaimed` to the
   block (the pin `test_counter_set_is_the_exact_ordered_set` already pins 21).
+  Status: **FIXED in v0.32.50 — ac2fb47d6** (the runbook's C.3 census now reads
+  22 keys — `docs/runbooks/ram-guard-and-unit-bounds.md:418` — and the code block
+  lists BOTH ledger counters, `ram_budget_inflight_reclaimed` and
+  `ram_budget_reconcile_failures`; `COUNTER_KEYS` is 22 keys at
+  `guard.py:172-206` — drift-corrected from the convergence tip's `:156-183` —
+  and the pin now pins 22).
 - **M10 — `registry_view` parameters untyped.** (drift-corrected — dispatch
   cited budget.py:445/494/756/844/875; at the convergence tip the params are)
   `budget.py:448` (`reservation_papers`), `:497` (`admit` default), `:759`
@@ -88,9 +107,35 @@ are marked **(drift-corrected)** with the HEAD value.
   line. Fix: append a counter key, latch the warning, bump the counter at the
   fence. **(RECONSTRUCTION — the leader's verbatim report was not relayed to
   this lane; reconstructed from fc1a077fcfca937db9f96cf3cba80337c3953254 +
-  the leader's hints)** Status: NOT deferred — being fixed in v0.32.50 by the
-  parallel module on branch `sonic/mod-ram-guard-truth` (commit subject unknown
-  to this lane); do not fix here.
+  the leader's hints)** Status: **FIXED in v0.32.50 — ac2fb47d6** (the counter
+  `ram_budget_reconcile_failures` is appended to `COUNTER_KEYS` and bumped on
+  EVERY failure; the WARNING is LATCHED per fault signature — one line per
+  episode, re-arming only after >= 10 clean reconciles AND >= 60 s; the three
+  exact pins ride the SAME commit: `tests/unit/routers/test_resources_ram_guard.py`,
+  `tests/unit/services/test_ram_guard_guard.py` and
+  `tests/unit/services/test_ram_guard_kill_ordering.py`; the fence lives at
+  `guard.py:1106-1157` in the merged tip — drift-corrected from the convergence
+  tip's `:1046-1053` — and the three legs keep their OWN dispositions).
+
+- **C1-fc1 — the spawn log line carried NO `ts_iso` and an out-of-vocabulary
+  `budget_kind`.** `daemon/services/ram_guard/guard.py` (`_log_spawn`, the REAL
+  emission site — the kill envelope at `errors.py:281` already set `ts_iso`, the
+  spawn line did not) ✓. What: the line carried `ts` (epoch) + a nested `budget`
+  sub-dict and NO `ts_iso` key at all, while the admitted block's `budget_kind`
+  was `""` — outside the closed `BUDGET_KINDS` vocabulary and conflating three
+  distinct states (admitted-with-provisional-paper / admitted-with-the-gate-OFF
+  / refused-with-no-kind). Fix: populate the truth keys at top level on the
+  emission path (`ts_iso`, `reservation_bytes`, `measured_bytes`,
+  `admission_floor_bytes`, `budget_kind`) and make the admitted path's kind
+  truthful (`projection` — the paper behind a fresh grant is `min(F, ceiling)`
+  with `samples == 0`, the ledger's own definition of a projection).
+  Status: **FIXED in v0.32.50 — f360e371c** (the emission site is `_log_spawn`;
+  the same commit defines `""` as "no budget term was involved" and makes the
+  refusal builder take a kind ONLY for a budget refusal). Anchors: the truth
+  keys now live at `guard.py:2125` (`ts_iso`) and `guard.py:2138`
+  (`budget_kind`), the envelope's own `ts_iso` at `errors.py:329` — the
+  convergence tip's `_log_spawn` was `guard.py:1955-1980`, whose payload had
+  `ts` at `:1966` and NO `ts_iso` (drift-corrected).
 
 ## Low (18)
 
@@ -123,9 +168,11 @@ are marked **(drift-corrected)** with the HEAD value.
   record's own budget block does not carry.
   Fix: read the kind from the record's budget block (`_budget_str`) and clamp
   to `BUDGET_KINDS`.
-  Status (2026-12-11): partially closed by sonic/mod-ram-guard-truth @ f360e371c —
-  the budget.py:718 admitted-snapshot half now carries BUDGET_KIND_PROJECTION; the
-  errors.py:289 hardcode half stays open.
+  Status: **PARTIALLY CLOSED in v0.32.50 — f360e371c** (the `budget.py:718`
+  admitted-snapshot half now carries `BUDGET_KIND_PROJECTION`); the
+  `errors.py:289` hardcode half REMAINS OPEN — DEFERRED (the kill envelope still
+  hardcodes `BUDGET_KIND_MEASURED`; drift-corrected — the merged tip carries it
+  at `errors.py:338`). Do NOT widen this row — a follow-up row is its right home.
 - **L7 — layered falsy fallbacks can relabel an unknown refusal.**
   `spawn.py:948` (`reason=outcome.reason or REASON_BUDGET_EXHAUSTED`),
   `bash.py:1690` (`prepared.reason or "refused"`), `proc_tools.py:1866`
