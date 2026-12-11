@@ -1,4 +1,4 @@
-# ram-gate-reservation — the followups ledger (the DEFERRED rows + the rows FIXED / PARTIALLY CLOSED in v0.32.50)
+# ram-gate-reservation — the followups ledger (the DEFERRED rows + the rows FIXED / PARTIALLY CLOSED)
 
 Scope: items reviewed and ACCEPTED-AS-DEFERRED at the convergence pass on
 `fix/ram-gate-reservation` @ `777f42d1e` (+ convergence commit). Each row: what /
@@ -8,15 +8,16 @@ rows only; the rows marked FIXED / PARTIALLY CLOSED are NOT deferred.**
 
 **13 Medium + 18 Low + 2 tester residuals (33 rows).** The counts are ROW-LEVEL:
 one row (L6) is half-open, so the split is **3 FIXED / 1 PARTIALLY CLOSED /
-29 DEFERRED**. FIXED in v0.32.50 — ac2fb47d6: M9 (runbook counter census stale)
+29 DEFERRED**. FIXED — ac2fb47d6: M9 (runbook counter census stale)
 and B1-fc1 (the reconcile-fence WARNING is neither LATCHED nor COUNTED). FIXED
-in v0.32.50 — f360e371c: C1-fc1 (the spawn log line carried NO `ts_iso` and an
-out-of-vocabulary `budget_kind`). PARTIALLY CLOSED in v0.32.50 — f360e371c: L6
+— f360e371c: C1-fc1 (the spawn log line carried NO `ts_iso` and an
+out-of-vocabulary `budget_kind`). PARTIALLY CLOSED — f360e371c: L6
 (refusal `budget_kind` can fall outside the closed triple) — the `budget.py:718`
 admitted-snapshot half is closed; the `errors.py:289` hardcode half REMAINS OPEN
 — DEFERRED (the kill envelope still hardcodes `BUDGET_KIND_MEASURED`). 4 rows
 added 2026-12-11 — RECONSTRUCTION from fc1a077fc (each of those rows carries the
-reconstruction marker).
+reconstruction marker). Base the dual-side gate ran against: `fc1a077fcf`
+(the shipped tip).
 
 Anchors re-verified against the convergence tip on 2026-12-11; drift corrections
 are marked **(drift-corrected)** with the HEAD value.
@@ -65,7 +66,7 @@ are marked **(drift-corrected)** with the HEAD value.
   appended at `guard.py:182` ✓); the C.3 code block (`:421-427`) omits the key.
   Fix: bump C.3 to 21 keys and append `ram_budget_inflight_reclaimed` to the
   block (the pin `test_counter_set_is_the_exact_ordered_set` already pins 21).
-  Status: **FIXED in v0.32.50 — ac2fb47d6** (the runbook's C.3 census now reads
+  Status: **FIXED — ac2fb47d6** (the runbook's C.3 census now reads
   22 keys — `docs/runbooks/ram-guard-and-unit-bounds.md:418` — and the code block
   lists BOTH ledger counters, `ram_budget_inflight_reclaimed` and
   `ram_budget_reconcile_failures`; `COUNTER_KEYS` is 22 keys at
@@ -107,7 +108,7 @@ are marked **(drift-corrected)** with the HEAD value.
   line. Fix: append a counter key, latch the warning, bump the counter at the
   fence. **(RECONSTRUCTION — the leader's verbatim report was not relayed to
   this lane; reconstructed from fc1a077fcfca937db9f96cf3cba80337c3953254 +
-  the leader's hints)** Status: **FIXED in v0.32.50 — ac2fb47d6** (the counter
+  the leader's hints)** Status: **FIXED — ac2fb47d6** (the counter
   `ram_budget_reconcile_failures` is appended to `COUNTER_KEYS` and bumped on
   EVERY failure; the WARNING is LATCHED per fault signature — one line per
   episode, re-arming only after >= 10 clean reconciles AND >= 60 s; the three
@@ -129,7 +130,7 @@ are marked **(drift-corrected)** with the HEAD value.
   `admission_floor_bytes`, `budget_kind`) and make the admitted path's kind
   truthful (`projection` — the paper behind a fresh grant is `min(F, ceiling)`
   with `samples == 0`, the ledger's own definition of a projection).
-  Status: **FIXED in v0.32.50 — f360e371c** (the emission site is `_log_spawn`;
+  Status: **FIXED — f360e371c** (the emission site is `_log_spawn`;
   the same commit defines `""` as "no budget term was involved" and makes the
   refusal builder take a kind ONLY for a budget refusal). Anchors: the truth
   keys now live at `guard.py:2125` (`ts_iso`) and `guard.py:2138`
@@ -168,7 +169,7 @@ are marked **(drift-corrected)** with the HEAD value.
   record's own budget block does not carry.
   Fix: read the kind from the record's budget block (`_budget_str`) and clamp
   to `BUDGET_KINDS`.
-  Status: **PARTIALLY CLOSED in v0.32.50 — f360e371c** (the `budget.py:718`
+  Status: **PARTIALLY CLOSED — f360e371c** (the `budget.py:718`
   admitted-snapshot half now carries `BUDGET_KIND_PROJECTION`); the
   `errors.py:289` hardcode half REMAINS OPEN — DEFERRED (the kill envelope still
   hardcodes `BUDGET_KIND_MEASURED`; drift-corrected — the merged tip carries it
