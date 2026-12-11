@@ -1,5 +1,5 @@
 # ENSEMBLE-32: platform-fixture rationale — see docs/runbooks/ram-guard-and-unit-bounds.md "Test-platform census"
-"""The reconcile FENCE — LATCHED + COUNTED (B1-fc1, v0.32.50).
+"""The reconcile FENCE — LATCHED + COUNTED (B1-fc1, v0.32.54).
 
 **The defect.**  ``_reconcile_budget`` is the ledger's single
 reconciliation chokepoint: the 1 Hz measurement tick, the ADMIT leg and

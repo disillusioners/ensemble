@@ -362,7 +362,7 @@ the in-flight TTL net `INFLIGHT_TTL_S = 5.0` (v0.32.49 — the never-registered
 admission's paper is reclaimed by the tick's reconciliation, counted in
 `ram_budget_inflight_reclaimed`) ·
 the reconcile-fence latch `RAM_GUARD_RECONCILE_LATCH_REARM_SUCCESSES = 10` /
-`RAM_GUARD_RECONCILE_LATCH_REARM_SECONDS = 60.0` (v0.32.50 — the two re-arm legs
+`RAM_GUARD_RECONCILE_LATCH_REARM_SECONDS = 60.0` (v0.32.54 — the two re-arm legs
 of the latched WARNING; the failure counter is `ram_budget_reconcile_failures`,
 see C.3.c).
 
@@ -420,7 +420,7 @@ enabled.
 > **THE HISTORY (append-only).** 16 original keys · **3 APPENDED on 2026-12-08**
 > (`ram_kill_failures`, `ram_budget_refusals`, `ram_containment_fallbacks`) · **1 APPENDED by item 4d**
 > (`ram_containment_event_failures`) · **1 APPENDED by v0.32.49** (`ram_budget_inflight_reclaimed`) ·
-> **1 APPENDED by v0.32.50** (`ram_budget_reconcile_failures`).  Every key keeps its position — the
+> **1 APPENDED by v0.32.54** (`ram_budget_reconcile_failures`).  Every key keeps its position — the
 > set only ever grows at the tail.
 > The pin is `tests/unit/services/test_ram_guard_guard.py::test_counter_set_is_the_exact_ordered_set`
 > (`daemon/services/ram_guard/guard.py`; `len(COUNTER_KEYS) == 22`). The mutation leg that proves it is `M12`.
@@ -433,7 +433,7 @@ ram_kill_failures, ram_budget_refusals, ram_containment_fallbacks
 ram_containment_event_failures
 # ── APPENDED by v0.32.49 (order preserved above) ─────────────────────────
 ram_budget_inflight_reclaimed
-# ── APPENDED by v0.32.50 (order preserved above) ─────────────────────────
+# ── APPENDED by v0.32.54 (order preserved above) ─────────────────────────
 ram_budget_reconcile_failures
 ```
 
@@ -475,11 +475,11 @@ unaffected). This is a **known growth vector, named rather than fixed**: the evi
 lanes, an LRU bound, or dropping zero-reservation lanes) is a follow-up, and the snapshot's refusal
 is VISIBLE (an ERROR + `snapshot_publish_failures`), never silent.
 
-### C.3.c The reconcile fence — the WARNING is LATCHED, the counter is NOT (v0.32.50)
+### C.3.c The reconcile fence — the WARNING is LATCHED, the counter is NOT (v0.32.54)
 
 `_reconcile_budget` is the ledger's single reconciliation chokepoint: the 1 Hz measurement tick, the
 ADMIT leg and the RELEASE leg all call it. Its fence catches every failure and logs a WARNING. Before
-v0.32.50 that WARNING was emitted on EVERY failure — a persistent fault logged one line per second,
+v0.32.54 that WARNING was emitted on EVERY failure — a persistent fault logged one line per second,
 unbounded — and NOTHING counted it, so `GET /api/resources/ram-guard` could not show that the
 ledger's read-side was degraded.
 

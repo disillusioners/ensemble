@@ -1,5 +1,5 @@
 # ENSEMBLE-32: platform-fixture rationale — see docs/runbooks/ram-guard-and-unit-bounds.md "Test-platform census"
-"""The SPAWN LINE's TRUTH KEYS + the ADMITTED path's truthful kind (v0.32.50).
+"""The SPAWN LINE's TRUTH KEYS + the ADMITTED path's truthful kind (v0.32.54).
 
 **What this pins.**  Two truths that the spawn trace and the admission
 snapshot used to withhold:

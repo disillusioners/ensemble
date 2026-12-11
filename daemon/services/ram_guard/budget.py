@@ -151,7 +151,7 @@ class BudgetSnapshot:
     #: Which term produced THIS decision: ``measured`` | ``projection``
     #: | ``inconsistent`` | ``""``.
     #:
-    #: **THE ``""`` SENTINEL HAS EXACTLY ONE MEANING (v0.32.50): NO
+    #: **THE ``""`` SENTINEL HAS EXACTLY ONE MEANING (v0.32.54): NO
     #: BUDGET TERM WAS INVOLVED IN THIS DECISION.**  It is NOT "admitted
     #: and therefore unknown": an ADMITTED, gate-ON decision is a
     #: PROJECTION (the paper behind the grant is ``min(F, ceiling)``
@@ -735,7 +735,7 @@ class BudgetLedger:
                 fleet_measured_bytes=measured,
                 fleet_unmeasured_bytes=provisional + paper,
                 admission_floor_bytes=floor,
-                # ── v0.32.50 — the ADMITTED path is TRUTHFUL ──
+                # ── v0.32.54 — the ADMITTED path is TRUTHFUL ──
                 # The grant's paper is ``min(F, ceiling)`` with
                 # ``samples == 0``: nothing is MEASURED yet, so the
                 # decision is a PROJECTION by the ledger's own
