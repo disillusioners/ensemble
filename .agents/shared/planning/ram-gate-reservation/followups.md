@@ -6,7 +6,7 @@ where (file:line at the convergence tip, re-verified where marked ✓) / one-lin
 fix. **Do NOT fix in this release — that instruction is SCOPED to the DEFERRED
 rows only; the rows marked FIXED / PARTIALLY CLOSED are NOT deferred.**
 
-**13 Medium + 18 Low + 2 tester residuals (33 rows).** The counts are ROW-LEVEL:
+**13 Medium + 18 Low + 3 tester residuals (34 rows).** The counts are ROW-LEVEL:
 one row (L6) is half-open, so the split is **3 FIXED / 1 PARTIALLY CLOSED /
 29 DEFERRED**. FIXED — ac2fb47d6: M9 (runbook counter census stale)
 and B1-fc1 (the reconcile-fence WARNING is neither LATCHED nor COUNTED). FIXED
@@ -278,7 +278,7 @@ Release hygiene: see [release-hygiene.md](release-hygiene.md) (the rule: an unre
   lane; reconstructed from fc1a077fcfca937db9f96cf3cba80337c3953254 + the
   leader's hints)**
 
-## Tester residuals (2, carried from the tester's verification record)
+## Tester residuals (3, carried from the tester's verification record)
 
 - **F3 残余 — stale audit pins (BASE_SHA / LANE_BASE re-anchor).** The metrics
   adjudication pins stay red on PRE-EXISTING stale-anchor bulk:
@@ -297,6 +297,9 @@ Release hygiene: see [release-hygiene.md](release-hygiene.md) (the rule: an unre
   as O1).
   Fix: add the darwin per-user volatile roots (`$TMPDIR`, `/var/folders/…`) to
   `tmp_roots` — or fail-closed when the probe is unavailable on darwin.
+
+
+- **F4 — two touched production files have NO registered pack.** `daemon/services/instance_lifecycle.py` and `daemon/manager.py` are in this release's blast radius, and no registered pack in PACKS.md names either directly (found by the independent tester 2026-12-11, §3; added by the releaser at integration so the gap does not die in a report). They were covered only transitively, through packs naming OTHER touched files. Fix: register a pack that names them, or state in PACKS.md which pack is deemed to cover them and on what grounds — "a pack that is not registered is not gate-verifiable".
 
 ---
 Convergence pass context: H1 (docstring/code alignment, zero behavior change)
