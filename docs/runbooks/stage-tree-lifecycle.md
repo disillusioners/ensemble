@@ -350,6 +350,108 @@ WITH the tree. If anything else remains (an untracked evidence file, a modified 
 doc) it is a REFUSAL: land or archive it first — never `--force`, never `rm -rf` the tree,
 never `git clean`.
 
+### S6 PROVENANCE EVIDENCE PRESENT — else VOID-BY-ABSENCE
+
+**The rule.** The close is REFUSED when the promoted release's build-provenance evidence
+is ABSENT FROM BOTH SOURCES (§4):
+
+- the **DURABLE RECEIPT** — `releases/<v>/manifest.json` → `stage_provenance` → `be` /
+  `fe` — the STAGE-TIME RECORD, written at stage time by `scripts/upgrade/stage.sh`, and
+  it SURVIVES the stage tree; and
+- the **SIDECARS** — `<path>/dist/ensemble-prod.build-provenance.json` and
+  `<path>/frontend/dist/frontend/browser/index.html.build-provenance.json` — the
+  tree-local copy of the same stage-time facts.
+
+When BOTH are absent the close is REFUSED, and that release's build provenance is
+DECLARED VOID-BY-ABSENCE:
+
+```text
+wt-stage-refuse: path=<path> guard=S6 reason=void-by-absence
+wt-stage-void: version=<v> tag=<tag> reason=void-by-absence
+```
+
+**THE FOUR LEGS — the receipt is read FIRST, and exactly one of these fires.**
+
+| receipt present? | sidecars present? | verdict |
+|---|---|---|
+| YES | YES | the close proceeds; the RECEIPT supplies the values and the sidecars corroborate them (§4) |
+| YES | NO | the close proceeds ON THE RECEIPT — this is the case the receipt exists for: the sidecars died with the tree, the stage-time record did not |
+| NO | YES | the close proceeds ON THE SIDECARS — a release staged before the receipt landed; the facts are tree-local and are NOT durable |
+| NO | NO | **REFUSED — `guard=S6 reason=void-by-absence`; the release is VOID-BY-ABSENCE** |
+
+**"RECEIPT ABSENT" INCLUDES AN UNREADABLE RECEIPT.** A `releases/<v>/manifest.json` that
+was retention-evicted, and a manifest that carries no `stage_provenance` block (every
+release staged before this receipt landed), are the SAME absence — neither is
+"provisionally present", and neither is a licence to go looking for the sidecars.
+
+**THE ABSENCE IS A FINDING, NOT A FILE-NOT-FOUND.** A void-by-absence is recorded in the
+PROVENANCE REGISTER (§10) — the durable statement that the release's build provenance is
+unrecoverable on this host. It is never re-derived by looking again for a tree.
+
+### RETIRE-RULE DECISION POINTS — THE DEFAULTS ARE FROZEN
+
+Three questions sit on the RETIRE side of this class. Each is recorded here with the
+DEFAULT THAT IS KEPT, so that no lane widens the class by accident. **THE RULING IS THE
+EMPEROR'S (the leader's) — this runbook RECORDS the defaults; it does not make them.**
+
+**DP-1 — criterion (b) "carrying build-provenance sidecars": BOTH, or AT-LEAST-ONE?**
+
+- **THE QUESTION.** Does a tree qualify as a release stage tree when it carries only ONE
+  of the two build-provenance sidecars?
+- **THE ALTERNATIVES.** (i) BOTH sidecars — the BE sidecar AND the FE sidecar;
+  (ii) AT-LEAST-ONE sidecar.
+- **DEFAULT KEPT: (i) BOTH sidecars.** NOT APPLIED: (ii) at-least-one.
+- **WHAT THE REJECTED ALTERNATIVE WOULD ADMIT.** (ii) would admit
+  `ensemble-src-wt-stage-v0.32.43` and `ensemble-src-wt-stage-v0.32.44` — both DETACHED
+  at their release tags, both carrying the FE sidecar ONLY (the BE sidecar is ABSENT in
+  both) — i.e. FE-only trees would become class members, and a class member is a tree the
+  ceremony lane may CLOSE.
+- **THE RULING IS THE EMPEROR'S.**
+
+**DP-2 — criterion (a) "detached at a release tag": DETACHED, or ON-THE-RELEASE-BRANCH?**
+
+- **THE QUESTION.** Must a class member's HEAD be DETACHED at a release tag, or is a tree
+  checked out ON the release branch at that tag enough?
+- **THE ALTERNATIVES.** (i) DETACHED at a release tag; (ii) a tree on the release branch
+  at the tag.
+- **DEFAULT KEPT: (i) DETACHED at a release tag.** NOT APPLIED: (ii) on-the-release-
+  branch.
+- **WHAT THE REJECTED ALTERNATIVE WOULD ADMIT.** (ii) would admit
+  `ensemble-src-wt-stage-v0.32.16` — it carries BOTH sidecars, but its HEAD is
+  `refs/heads/release/v0.32.16` (NOT detached) and its sidecars' `git_head`
+  (`d9db17884cb52980af2e072eec854b99a12a7d63`) is NOT the tree's HEAD
+  (`b5aee07e1973ef02befa4c0c788bfa2bcfe8ee7c`). It is the IN-FLIGHT release's stage tree;
+  a class member may be closed, and that one must NOT be closed before its own promote.
+- **THE RULING IS THE EMPEROR'S.**
+
+**DP-3 — the removal verb for standalone clones that ARE class members but have NO
+applicable removal verb.**
+
+- **THE QUESTION.** A class member that is a STANDALONE CLONE (not a registered
+  worktree) has no `git worktree remove` to apply to it, and `rm -rf` is barred. What
+  verb removes it?
+- **THE ALTERNATIVES.** (i) ARCHIVE-MOVE into `/home/nea/reclaim-archive/<ts>-<label>/`
+  with a manifest — the existing archive-first rule
+  (`agents/giter/skills-template/worktree-reclaim.md`, RULE 3 (d)); (ii) BARE DELETION
+  (`rm -rf`) — never.
+- **DEFAULT KEPT: no removal under this runbook.** (i) is a PROPOSAL ONLY — it is not a
+  verb this runbook grants, and nothing here executes it.
+- **WHAT THE REJECTED ALTERNATIVE WOULD ADMIT.** (ii) would destroy the tree's
+  build-provenance sidecars and its payload — the 2026-12-04 loss class (§9 (iv)), in
+  which nine releases lost their ONLY build-provenance copy.
+- **THE TWO TREES IN SCOPE (measured 2026-12-11).** `ensemble-src-wt-stage-bgqpg`
+  (DETACHED at tag v0.32.50; both sidecars present; 1,434,890,240 B at the capture — a
+  CAPTURE-TIME figure; the tree's footprint MOVES, and a same-day re-measure reads
+  1,640,943,616 B) and `ensemble-src-wt-bgqpg-fix` (on branch
+  `sonic/bgqpg-handoff-fix`; tag v0.32.53). Both are class members by the predicate, and
+  NEITHER has an applicable removal verb: `git worktree remove` does not apply to an
+  own-main-worktree clone.
+- **THIS COMMISSION DOES NOT EXECUTE IT.** Reclaim decisions stay with the TYPED RECLAIM
+  LANES, and a stage-tree reclaim lane is BARRED until 2026-12-12T11:29:45Z. The
+  archive-move is a PROPOSAL for that lane to adjudicate — NEVER bare deletion, and
+  NEVER an archive-move executed from this lane.
+- **THE RULING IS THE EMPEROR'S.**
+
 ### On any failure
 `wt-stage-refuse: path=<path> guard=<S#> reason=<short>` in the report. The tree is left
 untouched and never forced.
@@ -358,8 +460,43 @@ untouched and never forced.
 
 ## 4. BEFORE THE REMOVAL — CAPTURE THE ATTESTATION
 
-The build-provenance sidecars live ONLY inside the stage tree (the FE sidecar is
-deliberately excluded from the payload).
+**THE READ ORDER IS FIXED: THE DURABLE RECEIPT FIRST, THE SIDECARS SECOND.** The
+build-provenance facts live in TWO places. They used to live ONLY inside the stage tree
+(the FE sidecar is deliberately excluded from the payload); the DURABLE RECEIPT is now
+the stage-time record that OUTLIVES the tree.
+
+### READ ORDER — THE DURABLE RECEIPT FIRST, THE SIDECARS SECOND
+
+**SOURCE 1 — THE DURABLE RECEIPT (FIRST).** The release manifest's `stage_provenance`
+block:
+
+```text
+/home/nea/agents-ensemble/releases/<v>/manifest.json  ->  stage_provenance  ->  be | fe
+```
+
+Each of `be` / `fe` carries `git_head`, `git_dirty`, `artifact_sha256`, `build_at`,
+`build_tool` and `artifact_path`. It is written at STAGE TIME by
+`scripts/upgrade/stage.sh` and it SURVIVES the stage tree — it is the only copy of these
+facts that outlives the removal.
+
+**SOURCE 2 — THE SIDECARS (SECOND).** The tree-local copies of the same stage-time
+facts:
+
+```text
+<path>/dist/ensemble-prod.build-provenance.json
+<path>/frontend/dist/frontend/browser/index.html.build-provenance.json
+```
+
+**WHICH ONE WINS.** The RECEIPT wins — it is the stage-time record of the build that was
+promoted; the sidecar is the tree-local copy of the same facts. When both are present
+they must AGREE: a disagreement is a PROVENANCE DEFECT — it is REPORTED (the receipt's
+value is what goes into the receipt) and it is never resolved by preference. When the
+receipt is absent (an evicted manifest, or a release staged before the receipt landed)
+the sidecars are the source, and their facts are NOT durable.
+
+**BOTH ABSENT ⇒ VOID-BY-ABSENCE.** The attestation is unsatisfiable when the receipt is
+absent AND the sidecars are absent; the close is then REFUSED and the release is
+declared VOID-BY-ABSENCE (§3, S6; §10).
 
 **The sidecar key set is EXACTLY seven keys — `artifact_path`, `artifact_sha256`,
 `build_at`, `build_tool`, `git_dirty`, `git_head`, `git_head_short`** (measured 2026-12-04
@@ -374,24 +511,32 @@ came from somewhere ELSE — the table below says where.
 
 | receipt field | source |
 |---|---|
-| `git_head` | the tree's BE sidecar `<path>/dist/ensemble-prod.build-provenance.json` |
-| `git_head_short` | the same sidecar (the truncated `git_head`) |
-| `git_dirty` | the same sidecar — BUILD-TIME dirtiness; S5 re-checks present-tense cleanliness |
-| `build_at` | the same sidecar |
-| `build_tool` | the same sidecar |
-| `artifact_sha256` | the same sidecar — and it RE-HASHES: `sha256(<path>/dist/ensemble-prod)` must equal it |
-| `artifact_path` | the same sidecar (the built artifact's path inside the tree) |
+| `git_head` | **FIRST** the DURABLE RECEIPT — `releases/<v>/manifest.json` → `stage_provenance` → `be.git_head`; **SECOND** the tree's BE sidecar `<path>/dist/ensemble-prod.build-provenance.json`. The receipt wins — it is the stage-time record; the sidecar is the tree-local copy. |
+| `git_head_short` | the BE sidecar only (the truncated `git_head`) — the receipt carries no truncated head |
+| `git_dirty` | **FIRST** the DURABLE RECEIPT (`stage_provenance.be.git_dirty`); **SECOND** the same sidecar — BUILD-TIME dirtiness; S5 re-checks present-tense cleanliness |
+| `build_at` | **FIRST** the DURABLE RECEIPT (`stage_provenance.be.build_at`); **SECOND** the same sidecar |
+| `build_tool` | **FIRST** the DURABLE RECEIPT (`stage_provenance.be.build_tool`); **SECOND** the same sidecar |
+| `artifact_sha256` | **FIRST** the DURABLE RECEIPT (`stage_provenance.be.artifact_sha256`); **SECOND** the same sidecar — and it RE-HASHES: `sha256(<path>/dist/ensemble-prod)` must equal it |
+| `artifact_path` | **FIRST** the DURABLE RECEIPT (`stage_provenance.be.artifact_path`); **SECOND** the same sidecar (the built artifact's path inside the tree) |
 | `rb_source` | **NOT the sidecar.** The RELEASE JOURNAL's `staged` event — `releases/state.json` → `history[]` entry with `event=staged` → `rollback_safe=<bool> source=<src>` — plus the stage receipt's stdout `source=` line (`scripts/upgrade/stage.sh:1416`, journalled at `:1448`). Stdout/journal-only today and NOT part of the release payload — which is exactly why it dies with the log. |
 | `version` | the RELEASE's version — the release directory / journal row. Never the sidecar. |
 | `tag` | the RELEASE'S OWN tag — the tag `<v>` was published under. Never inferred from the tree's name. |
-| `fe_sha256` | the FE sidecar's `artifact_sha256` — a RECORD, never a discriminator (capture-time figure: 3 distinct values across the 16 class trees; one value spans six trees and SIX release tags — v0.32.8, v0.32.11, v0.32.12, v0.32.13, v0.32.14, v0.32.15. Since then the class has shrunk to 5 trees carrying ONE distinct FE value, 2 host-wide counting the canonical checkout — attestation addendum, §3 pointer) |
+| `fe_sha256` | **FIRST** the DURABLE RECEIPT (`stage_provenance.fe.artifact_sha256`); **SECOND** the FE sidecar's `artifact_sha256` — a RECORD, never a discriminator (capture-time figure: 3 distinct values across the 16 class trees; one value spans six trees and SIX release tags — v0.32.8, v0.32.11, v0.32.12, v0.32.13, v0.32.14, v0.32.15. Since then the class has shrunk to 5 trees carrying ONE distinct FE value, 2 host-wide counting the canonical checkout — attestation addendum, §3 pointer) |
 
-So read them into the receipt FIRST:
+So read them into the receipt IN THIS ORDER:
 
-- `<path>/dist/ensemble-prod.build-provenance.json`;
-- `<path>/frontend/dist/frontend/browser/index.html.build-provenance.json`;
-- the release journal's `staged` event (for `rb_source` / `rollback_safe`) and the stage
-  receipt's stdout `source=` line.
+1. the DURABLE RECEIPT — `releases/<v>/manifest.json` → `stage_provenance` → `be` / `fe`
+   (FIRST);
+2. the SIDECARS — `<path>/dist/ensemble-prod.build-provenance.json` and
+   `<path>/frontend/dist/frontend/browser/index.html.build-provenance.json` (SECOND);
+3. the release journal's `staged` event (for `rb_source` / `rollback_safe`) and the stage
+   receipt's stdout `source=` line.
+
+**THE RECEIPT SURVIVES THE STAGE TREE, NOT THE RELEASE DIRECTORY.** `stage_provenance`
+lives INSIDE `releases/<v>/manifest.json`, so it outlives the removal of the stage tree —
+which is what it is for — but it is evicted with the release directory exactly like every
+other release-directory fact (§9 (ii)). "Durable" here means "durable past the CLOSE",
+not "durable past retention".
 
 The journal outlives the tree AND the release directory: measured 2026-12-04, the `staged`
 rows for v0.32.13 and v0.32.14 survive in `releases/state.json` although those release
@@ -400,13 +545,17 @@ all — it is a journal fact, never a sidecar fact.
 
 Survives elsewhere: `manifest.source_commit`, `manifest.binary_sha256`, the FE manifest sha.
 
-Exists nowhere else — NOT in the release payload: `git_dirty`, `build_at`, `build_tool`.
-The `rollback_safe` SOURCE survives only in the journal (and in the stage log), never in
-the payload — which is why it is captured, and why the capture must happen BEFORE the
-removal.
+**`git_dirty`, `build_at` and `build_tool` NOW SURVIVE OUTSIDE THE TREE TOO** — they are
+in the manifest's `stage_provenance` block (SOURCE 1, above). Before that receipt landed
+they existed NOWHERE else — NOT in the release payload — which is why the capture had to
+happen BEFORE the removal, and why a release whose tree is gone AND whose manifest
+carries no `stage_provenance` is VOID-BY-ABSENCE (§3, S6). The `rollback_safe` SOURCE
+survives only in the journal (and in the stage log), never in the payload.
 
 The same loss was recorded for v0.25.2 — `.agents/tester/PACKS.md:2970` ("build-provenance
-sidecars destroyed with staging worktree").
+sidecars destroyed with staging worktree"). **v0.32.56 is the SECOND release in that gap
+class** — and it is a DIFFERENT loss: its provenance is missing BY ABSENCE, not by
+destruction (§10, PROVENANCE REGISTER).
 
 ---
 
@@ -429,11 +578,11 @@ tree that is no longer registered is not re-created, not touched and not re-clos
 **THE OPERATOR-RUN PATH.** When the promote is operator-run (no ari turn), the operator's
 lane closes the stage tree under the SAME gate and emits the SAME `wt-stage-close:` line.
 There is no second gate, no second receipt vocabulary and no exemption for the operator:
-the operator's lane runs S1-S5 exactly as the ceremony lane does, a failure of any leg is
+the operator's lane runs S1-S6 exactly as the ceremony lane does, a failure of any leg is
 the SAME `wt-stage-refuse:` line with the SAME reason, and the operator's close is
 re-derived on the same terms after a daemon restart (§8).
 
-Only when S1-S5 pass, in this order:
+Only when S1-S6 pass, in this order:
 
 1. `git worktree remove <path>` WITHOUT `--force` (if git itself refuses, that is a
    refusal — report it);
@@ -474,10 +623,18 @@ A refusal is:
 wt-stage-refuse: path=<path> guard=<S#> reason=<short>
 ```
 
+A void-by-absence (§3, S6) is a refusal PLUS a release-level declaration:
+
+```text
+wt-stage-void: version=<v> tag=<tag> reason=void-by-absence
+```
+
 Two receipt vocabularies exist, one per gate — TASK trees close with `wt-close:` and refuse
 with `wt-refuse:`, STAGE trees close with `wt-stage-close:` and refuse with
 `wt-stage-refuse:` — and they never cross: a `wt-close:` line NEVER closes a stage tree
-and a `wt-stage-close:` line NEVER closes a task tree.
+and a `wt-stage-close:` line NEVER closes a task tree. `wt-stage-void:` is a STAGE-family
+line: it is never emitted for a task tree, and it never replaces a refusal — a
+void-by-absence is reported AS a refusal, with the void declaration beside it.
 
 ---
 
@@ -516,7 +673,7 @@ after the upgrade journal's current release == `<v>`; a tree already closed is n
 re-closed. The restart does not cancel the close: the close is re-derived from state that
 SURVIVES the restart — the upgrade journal's current release and the worktree registry —
 never from the interrupted turn's memory. The first turn after the restart re-reads both;
-only a tree that is still registered AND still passes S1-S5 is closed. Under the
+only a tree that is still registered AND still passes S1-S6 is closed. Under the
 operator-run path (§5) the re-arm belongs to the operator's lane on its first turn after
 the same journal condition, and the two paths share the gate, the receipt vocabulary and
 the never-re-close rule.
@@ -525,8 +682,8 @@ the never-re-close rule.
 
 ## 9. OPEN RULINGS (the Emperor's)
 
-All FIVE rulings are carried here with their dispositions. None of them is closed by this
-runbook.
+All FIVE rulings are carried here with their dispositions. **(iii) is CLOSED by this release
+(v0.32.57) — the other FOUR remain OPEN.**
 
 **(i) The earlier close point — OPEN.** Closing before the ceremony makes the S1 skills
 unrunnable (their sidecar waypoints live only in the tree), so the close stays after the
@@ -542,12 +699,15 @@ an S2a manifest-match: the manifest is gone from `releases/<v>/`, and S2b proves
 commit-consistency only — it cannot tell the promoted build from a rebuild of the same tag.
 Until that read exists, the evicted trees stay on the S2b ladder.
 
-**(iii) The manifest-field recommendation — OPEN, and a `stage.sh` change (a separate
-pipeline ruling).** The manifest is the right home for the fields that die with the tree:
-add the FE sidecar sha, `git_dirty` and `build_at` to `manifest.json` at stage time. That
-is a `scripts/upgrade/stage.sh` change. It matters to this runbook because the runbook dies
-with its branch if it never merges — the manifest is the home that OUTLIVES the branch,
-and the sidecar inside the tree does not.
+**(iii) The manifest-field recommendation — CLOSED BY THIS RELEASE (v0.32.57): the manifest
+carries the stage-time provenance receipt.** The manifest IS the right home for the
+fields that die with the tree, and it now holds them: `stage_provenance` (BE + FE) is
+written into `releases/<v>/manifest.json` at stage time by `scripts/upgrade/stage.sh`, and
+it SURVIVES the stage tree (§4 — the DURABLE RECEIPT, read FIRST). That closes the
+recommendation itself, and with it the reason it was left open: the §4 attestation was
+unsatisfiable once the tree was gone — now it is satisfiable from the receipt, and a
+release with NEITHER source is declared VOID-BY-ABSENCE instead of left silent (§3, S6;
+§10). **Rulings (i), (ii), (iv) and (v) remain OPEN.**
 
 **(iv) The THREE dirty trees must be LANDED or ARCHIVED before any removal — OPEN, and a
 hard precondition.** All three were class trees and all three were dirty, so S5 refused
@@ -668,7 +828,35 @@ name-based enumeration is a LABEL, the predicate is what decides.
 
 ---
 
-## 10. HOW THIS LANE LANDS
+## 10. PROVENANCE REGISTER
+
+One row per release whose build provenance was declared VOID-BY-ABSENCE (§3, S6). The
+register is the durable statement that the facts are unrecoverable on this host — it is
+NOT re-derived by looking for a tree again, and it is never withdrawn when a tree
+disappears.
+
+| version | tag | promoted + committed | reason | consequence |
+|---|---|---|---|---|
+| **v0.32.56** | `v0.32.56` (`872cafc8cd3e3a9ec3a2fd98514fd28c94883365`) | 2026-12-11T11:10:33Z — run `r-20261211-105644-7f5a` | NO tree on the host is BOTH detached at the v0.32.56 tag AND carrying build-provenance sidecars; the shipped `releases/v0.32.56/ensemble-prod` DOES match the manifest's `binary_sha256` `023ff47afc5626f027c162b387f736ad7dba9fa4958946da0e348562fc25a15f` | the ceremony-lane close of that stage tree was REFUSED at S2 (`reason=refuse-unverifiable`); the release's BUILD PROVENANCE is unrecoverable — anomaly `95aa57b7` |
+
+**THE BINARY IS PROVEN; THE BUILD PROVENANCE IS NOT.** Those are two different claims and
+the register keeps them apart: the shipped binary matches the manifest's `binary_sha256`,
+so the ARTIFACT is identified; what no host can now produce is the stage-time record of
+HOW it was built (`git_head`, `git_dirty`, `build_at`, `build_tool`) — v0.32.56 was staged
+before the durable receipt existed, and no tree carries its sidecars.
+
+**THE SECOND RELEASE IN THE v0.25.2 GAP CLASS.** v0.25.2 lost its build-provenance
+sidecars WITH its staging worktree (`.agents/tester/PACKS.md:2970`); v0.32.56 is the
+SECOND release in that class — and it is a DIFFERENT loss: v0.32.56's provenance is
+missing BY ABSENCE (no tree on this host ever carried it), not by destruction.
+
+**A VOID-BY-ABSENCE IS NOT A BAD-RELEASE VERDICT.** The register records PROVENANCE only.
+It never blocks a promote, never says a shipped artifact is wrong, and never retracts a
+release — the artifact evidence is a separate and intact line (§7).
+
+---
+
+## 11. HOW THIS LANE LANDS
 
 - **THE MERGE** — this lane lands as a `--no-ff` MERGE, never a rebase: the lane's own
   commits stay untouched (their shas do not change), the sealed files (`agents/**`) are
