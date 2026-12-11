@@ -1212,6 +1212,113 @@ def _iter_count_chunks(text: str, chunk_size: int):
         start = end
 
 
+# ---------------------------------------------------------------------------
+# AGGREGATE PAYLOAD BUDGET for the token estimator (kg1-tokencap, 2026-12-11)
+# ---------------------------------------------------------------------------
+# The estimator hands the WHOLE payload to the tiktoken encoder on every
+# call, so a pathological message can make the event loop encode megabytes
+# before every LLM call (``daemon/graph.py::_maybe_precall_compact_95`` calls
+# ``estimate_messages_tokens`` over the full LLM-bound payload).
+#
+# The BUDGET below bounds the AGGREGATE text handed to the encoder across
+# the WHOLE message list of ONE payload estimate — NOT each message
+# separately. A per-TEXT cap would repeat the defect the existing
+# ``ENSEMBLE_TOKEN_COUNT_THRESHOLD`` has: that threshold is applied PER CALL
+# inside ``estimate_tokens``, and every call sees ONE message's text, so it
+# can never engage for a many-message history. The AGGREGATE is what the
+# encoder actually eats.
+#
+# NAMED BEHAVIOUR — ``aggregate-budget-prefix-plus-byte-remainder``:
+#   * BELOW the budget: NOTHING changes. Every piece is counted by exactly
+#     the same per-call estimator as before (same integer per message, same
+#     total) — BYTE-IDENTICAL to the uncapped result.
+#   * AT the budget: the whole payload is still counted exactly (the
+#     remainder is empty) — identical to the uncapped result.
+#   * ABOVE the budget: the pieces that FIT are counted exactly (today's
+#     per-call semantics); the first piece that does not fit contributes
+#     count(affordable prefix) + byte-bound(its rest); every LATER piece
+#     contributes its byte bound alone. The TOTAL is therefore an
+#     OVER-estimate — NEVER an under-estimate.
+#
+# THE BOUND (a LOWER BOUND on chars-per-token): the remainder term is the
+# UTF-8 BYTE LENGTH of the text beyond the budget, i.e. at most ONE token
+# per BYTE. The bound comes from ``daemon/_token_encoder.py``'s
+# ``conservative_token_bound`` (divisor
+# ``_CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN`` == 1): a cl100k token covers at
+# least ONE byte, so ``tokens <= byte_length`` holds for EVERY UTF-8 input
+# (ASCII, CJK and emoji alike). In CHAR terms this is a chars-per-token
+# lower bound of 1/4 (an astral char is 4 bytes and can cost up to 4
+# tokens); the byte form is the tightest provable statement.
+#
+# COMPACTION DIRECTION (the point of the exercise): an over-estimate makes
+# the 95 % pre-call gate fire EARLIER, never later. ``daemon/graph.py``'s
+# ``_maybe_precall_compact_95`` compares the estimate against the trigger
+# window; a LARGER estimate can only move the decision EARLIER (compact
+# sooner), never delay it. Counting stays reference-only (Emperor ruling
+# 2026-11-19: "Counting only for reference low drift allowed"), and NO
+# message is ever dropped, truncated or rejected by the budget — only the
+# ENCODER'S INPUT is bounded.
+#
+# KNOB: ``ENSEMBLE_TOKEN_ESTIMATE_PAYLOAD_CAP`` — the aggregate budget in
+# CHARACTERS per payload estimate. ``0`` (or ``off``/``none``/``false``/
+# ``no``) DISABLES the budget (today's behaviour; this is also the
+# reference path the payload-level negative control compares against).
+# Garbage => the default.
+_TOKEN_ESTIMATE_PAYLOAD_CAP_ENV = "ENSEMBLE_TOKEN_ESTIMATE_PAYLOAD_CAP"
+
+#: Default aggregate budget: 4 MiB of CHARACTERS per payload estimate.
+#:
+#: SIZING (why not smaller): the largest LEGITIMATE payload the estimator
+#: sees in production is the compaction summarization prompt — the pinned
+#: extreme in ``tests/unit/test_compaction.py`` is a 350K-token prompt =
+#: 1_922_548 CHARACTERS (measured). A budget below that would over-count
+#: the prompt and move the ADAPTIVE SUMMARIZATION TIMEOUT
+#: (``daemon/compaction.py::_summarization_timeout_s``) — a real, pinned
+#: production behaviour. 4 MiB leaves >2x headroom over that extreme, so
+#: EVERY legitimate payload is counted byte-identically to today and the
+#: capped path engages only for PATHOLOGICAL multi-megabyte payloads (a
+#: pasted 50 MB blob, a runaway generated file). There the encoder work is
+#: bounded to 4 MiB (measured on this host: ~8 MB/s of prose, ~0.6 MB/s for
+#: a single unbroken run — so a 10 MB payload drops from ~0.97 s to ~0.41 s
+#: of event-loop time, and a 10 MB unbroken run from ~16 s to ~7 s).
+_TOKEN_ESTIMATE_PAYLOAD_CAP_DEFAULT = 4_194_304
+
+#: The NAME of the capped behaviour (see above). Exposed so a caller — and
+#: a reviewer — can NAME what it gets instead of reverse-engineering it.
+_TOKEN_ESTIMATE_CAPPED_MODE = "aggregate-budget-prefix-plus-byte-remainder"
+
+#: Values that DISABLE the budget (kill-switch).
+_TOKEN_ESTIMATE_PAYLOAD_CAP_OFF = frozenset({"0", "off", "none", "false", "no"})
+
+
+def _token_estimate_payload_cap() -> int | None:
+    """Read the estimator's AGGREGATE payload budget at CALL TIME.
+
+    Returns the budget in CHARACTERS, or ``None`` when it is DISABLED.
+
+    * absent/empty -> :data:`_TOKEN_ESTIMATE_PAYLOAD_CAP_DEFAULT`
+    * ``0``/``off``/``none``/``false``/``no`` -> ``None`` (NO budget —
+      today's behaviour, byte-for-byte; also the payload-level negative
+      control's reference path)
+    * a positive integer -> that many characters
+    * a negative integer -> ``None`` (disabled); garbage -> the default
+    """
+    import os
+
+    raw = os.environ.get(_TOKEN_ESTIMATE_PAYLOAD_CAP_ENV, "").strip().lower()
+    if not raw:
+        return _TOKEN_ESTIMATE_PAYLOAD_CAP_DEFAULT
+    if raw in _TOKEN_ESTIMATE_PAYLOAD_CAP_OFF:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return _TOKEN_ESTIMATE_PAYLOAD_CAP_DEFAULT
+    if value <= 0:
+        return None
+    return value
+
+
 # Rate-limit for the estimate-path special-token WARNING: at most one line
 # per distinct token fingerprint per interval, so a message that persists in
 # checkpoint history (re-estimated every turn) cannot spam the log.
@@ -1366,6 +1473,20 @@ def estimate_messages_tokens(messages: list) -> int:
 
     Tool-schema counting is OUT of scope (deferred per the brief).
 
+    AGGREGATE PAYLOAD BUDGET (kg1-tokencap, 2026-12-11): ONE call's encoder
+    input is bounded by ``ENSEMBLE_TOKEN_ESTIMATE_PAYLOAD_CAP`` characters
+    (default 4 MiB) ACROSS THE WHOLE MESSAGE LIST — the aggregate, not each
+    message separately. The pieces that fit are counted exactly (today's
+    per-call semantics, unchanged); the first piece that does not fit
+    contributes count(affordable prefix) + byte-bound(its rest) and every
+    later piece contributes its byte bound alone, where the byte bound is the
+    UTF-8 byte length — at most ONE token per BYTE, a PROVABLE upper bound
+    (:func:`daemon._token_encoder.conservative_token_bound`). The total is
+    therefore an OVER-estimate — never an under-estimate — so the compaction
+    95 % gate fires EARLIER, never later. Below the budget the result is
+    BYTE-IDENTICAL to the uncapped implementation (same integer per message,
+    same total), and nothing is ever dropped, truncated or rejected.
+
     Args:
         messages: List of LangChain BaseMessage objects.
 
@@ -1374,6 +1495,40 @@ def estimate_messages_tokens(messages: list) -> int:
     """
     if not messages:
         return 0
+
+    from ._token_encoder import conservative_token_bound
+
+    # The AGGREGATE encoder budget for THIS payload estimate (None = no
+    # budget). Every text piece handed to the encoder draws from it; the
+    # text beyond the budget is counted with the conservative byte bound.
+    _remaining: int | None = _token_estimate_payload_cap()
+
+    def _count(piece: str) -> int:
+        """Count one text piece against this call's AGGREGATE budget.
+
+        Below the budget: today's per-call estimator, unchanged. Above it:
+        the affordable prefix is counted exactly and the rest contributes
+        the conservative byte bound (an OVER-estimate, never an
+        under-estimate).
+        """
+        nonlocal _remaining
+        if _remaining is None:
+            return estimate_tokens(piece)
+        if len(piece) <= _remaining:
+            _remaining -= len(piece)
+            return estimate_tokens(piece)
+        # The budget cannot afford this piece: count the affordable prefix
+        # exactly and count the rest by the byte bound; the budget is then
+        # exhausted for every LATER piece.
+        prefix = piece[:_remaining]
+        remainder = piece[_remaining:]
+        _remaining = 0
+        # The text beyond the budget is never ENCODED, but the
+        # special-token diagnostic still covers it — the warning must not
+        # hide behind the budget.
+        _maybe_warn_special_tokens(remainder)
+        count = estimate_tokens(prefix) if prefix else 0
+        return count + conservative_token_bound(remainder)
 
     # Lazy config read so the loader module remains importable
     # without the daemon stack initialized (test fixtures,
@@ -1466,7 +1621,7 @@ def estimate_messages_tokens(messages: list) -> int:
         text_part = ""
         if isinstance(block, dict):
             text_part = block.get("text", "") or ""
-        text_cost = estimate_tokens(str(text_part)) if text_part else 0
+        text_cost = _count(str(text_part)) if text_part else 0
         btype = _classify_block_type(block)
         if btype == "image":
             return text_cost + weights[0]
@@ -1490,9 +1645,9 @@ def estimate_messages_tokens(messages: list) -> int:
                 if isinstance(block, dict):
                     total += _block_tokens(block, block_weights)
                 else:
-                    total += estimate_tokens(str(block))
+                    total += _count(str(block))
         else:
-            total += estimate_tokens(str(content))
+            total += _count(str(content))
 
         # Per-message overhead (~4 tokens for role markers, separators)
         total += 4
@@ -1501,22 +1656,22 @@ def estimate_messages_tokens(messages: list) -> int:
         if hasattr(msg, "tool_calls") and msg.tool_calls:
             for tc in msg.tool_calls:
                 if isinstance(tc, dict):
-                    total += estimate_tokens(str(tc.get("args", {})))
-                    total += estimate_tokens(tc.get("name", ""))
+                    total += _count(str(tc.get("args", {})))
+                    total += _count(tc.get("name", ""))
                 else:
-                    total += estimate_tokens(str(getattr(tc, "args", {})))
-                    total += estimate_tokens(getattr(tc, "name", ""))
+                    total += _count(str(getattr(tc, "args", {})))
+                    total += _count(getattr(tc, "name", ""))
                 total += 3  # function call formatting overhead
 
         # Tool response metadata
         if hasattr(msg, "name") and msg.name:
-            total += estimate_tokens(msg.name) + 2
+            total += _count(msg.name) + 2
 
         # Additional kwargs (thinking, reasoning)
         if hasattr(msg, "additional_kwargs") and msg.additional_kwargs:
             for key, val in msg.additional_kwargs.items():
                 if key in ("reasoning_content", "thinking"):
-                    total += estimate_tokens(str(val))
+                    total += _count(str(val))
 
     return total
 
