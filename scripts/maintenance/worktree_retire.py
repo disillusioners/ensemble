@@ -69,6 +69,20 @@ verdict: before any verdict is trusted a synthetic classifier fixture must
 prove merged+clean=>RETIRE / dirty=>BLOCK / unpushed=>BLOCK, and a 64 MiB
 receipt-dir write must move df used by >=32 MiB and return on delete.
 
+THE STAGED-RELEASE CROSS-CHECK
+------------------------------
+A "staged" keep role is granted ONLY IF the staged release's directory still
+exists (`<install_root>/releases/<tag>`).  A staged release whose release
+directory was evicted — scripts/upgrade/lib.sh's `retention_evict` REMOVES the
+directory and LEAVES the journal's `staged` row — must not pin its stage tree
+forever: the role is VOIDED, the keep-role label `staged-release-void` and the
+reason token `staged-release-dir-absent` are RECORDED (the tokens are
+IDENTICAL to the sibling executor scripts/maintenance/retire_stage_trees.sh —
+two implementations of one rule must not drift), and the candidate falls
+through to the NORMAL ladder.  This module removes NOTHING by itself: the
+void only decides the keep role.  An UNKNOWN install root NEVER drops a keep
+role — a keep role is never dropped on an unknown.
+
 Stdlib only (Python 3.13).
 """
 
@@ -80,6 +94,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -980,25 +995,142 @@ def scripts_pin_paths(state: object, repo: str) -> set[str]:
     return paths
 
 
-def stage_keep_role(version: tuple[int, ...], version_tag: str | None, ctx: dict) -> str | None:
-    """The keep ROLE of a stage tree, or None when it is a retire candidate."""
+#: THE STAGED-RELEASE CROSS-CHECK — the keep-role label and the reason token
+#: for a staged release whose RELEASE DIRECTORY no longer exists.  THE TOKENS
+#: ARE IDENTICAL to the sibling executor
+#: (scripts/maintenance/retire_stage_trees.sh): two implementations of ONE
+#: rule must not drift — a label that means one thing here and another thing
+#: there is a defect waiting to happen.
+KEEP_ROLE_STAGED_RELEASE_VOID = "staged-release-void"
+REASON_STAGED_RELEASE_DIR_ABSENT = "staged-release-dir-absent"
+
+#: The three states of the staged release's directory.
+STAGED_DIR_PRESENT = "present"
+STAGED_DIR_ABSENT = "absent"
+STAGED_DIR_UNKNOWN = "unknown"
+
+
+def install_root_of(ctx: dict) -> str | None:
+    """The install root carried by the decision context, or None.
+
+    ONE SOURCE OF TRUTH: `make_context` opens the release journal with
+    `load_state(args.install_root)` and reads `current` / `rollback` from
+    THAT journal, so the install root is carried through the SAME place —
+    never a second, parallel source.
+    """
+    root = ctx.get("install_root")
+    if not root:
+        return None
+    return str(root)
+
+
+def staged_release_dir_state(version_tag: str | None, ctx: dict) -> str:
+    """``present`` / ``absent`` / ``unknown`` for the staged release's dir.
+
+    The release payload of tag ``V`` lives at ``<install_root>/releases/V``.
+
+    WHY THE CROSS-CHECK EXISTS (the defect it repairs)
+    --------------------------------------------------
+    ``scripts/upgrade/lib.sh``'s ``retention_evict`` REMOVES a release
+    directory but LEAVES the journal's ``staged`` row in place.  The keep
+    rule then reads that row as "staged, not promoted" and pins the stage
+    trees of the evicted releases FOREVER (measured on the live host: the
+    stage trees of v0.32.51 / v0.32.52 / v03247 hold 4,896,174,080 B of
+    REAL allocated blocks).  The cross-check is the chosen repair: a staged
+    role whose release directory is gone is VOID.
+
+    THE WRITE-SIDE ALTERNATIVE WAS REJECTED: the ``staged`` row's format is
+    FROZEN (it is greppable by ``_retention_staged_line`` in
+    ``scripts/upgrade/lib.sh``), so the row cannot be annotated in place; and
+    a write-side repair reaches only the rows written AFTER it — the
+    HISTORICAL rows (the ones that pin the trees today) would survive it.
+    The read-side cross-check covers EVERY row, present and future.
+
+    UNKNOWN IS NOT ABSENT — fail closed
+    -----------------------------------
+    The state is UNKNOWN (and the keep role is KEPT) when:
+      * the install root is absent from the context, missing, or unreadable;
+      * the RELEASE AREA ``<install_root>/releases`` does not exist or is
+        unreadable — an install root may legitimately carry its journal at
+        ``<install_root>/state.json`` with NO release area at all
+        (``load_state`` reads BOTH), so the absence of ``releases/V`` then
+        proves NOTHING about the release;
+      * the tag is unknown, or the directory cannot be stat'ed for a reason
+        other than "it is not there".
+
+    A keep role is NEVER dropped on an unknown.
+    """
+    root = install_root_of(ctx)
+    if root is None:
+        return STAGED_DIR_UNKNOWN
+    area = os.path.join(root, "releases")
+    try:
+        area_stat = os.stat(area)
+    except OSError:
+        # No release area (or it cannot be read): UNKNOWN, never ABSENT.
+        return STAGED_DIR_UNKNOWN
+    if not stat.S_ISDIR(area_stat.st_mode):
+        return STAGED_DIR_UNKNOWN
+    if not version_tag:
+        return STAGED_DIR_UNKNOWN
+    try:
+        tag_stat = os.stat(os.path.join(area, version_tag))
+    except FileNotFoundError:
+        return STAGED_DIR_ABSENT
+    except OSError:
+        return STAGED_DIR_UNKNOWN
+    if not stat.S_ISDIR(tag_stat.st_mode):
+        return STAGED_DIR_ABSENT
+    return STAGED_DIR_PRESENT
+
+
+def stage_keep_decision(version: tuple[int, ...], version_tag: str | None, ctx: dict) -> dict:
+    """The keep-role decision for a stage tree.
+
+    Returns ``{"role": str | None, "void_label": str | None}``:
+
+      * ``role`` is ``current`` / ``rollback`` / ``staged`` / ``in-pipeline``
+        (a KEEP role) or None (no keep role — a retire candidate);
+      * ``void_label`` is set ONLY when the ``staged`` role was CONSIDERED
+        and VOIDED because the staged release's directory no longer exists.
+        The role is then NOT ``staged``: the candidate falls through to the
+        NORMAL ladder, and the label + the reason token are RECORDED on it.
+
+    THE CROSS-CHECK NEVER REMOVES ANYTHING: it decides the keep role only.
+    """
     current = parse_version(ctx.get("current"))
     rollback = parse_version(ctx.get("rollback"))
     if current is not None and version_eq(current, version):
-        return "current"
+        return {"role": "current", "void_label": None}
     if rollback is not None and version_eq(rollback, version):
-        return "rollback"
-    if version_tag is not None and version_tag in ctx["staged_tags"]:
-        return "staged"
-    if version in ctx["staged_versions"]:
-        return "staged"
-    if version_tag is not None and version_tag in ctx["staged_journal_tags"]:
-        return "staged"
-    if version in ctx["staged_journal_versions"]:
-        return "staged"
+        return {"role": "rollback", "void_label": None}
+    staged = (
+        (version_tag is not None and version_tag in (ctx.get("staged_tags") or ()))
+        or version in (ctx.get("staged_versions") or ())
+        or (version_tag is not None and version_tag in (ctx.get("staged_journal_tags") or ()))
+        or version in (ctx.get("staged_journal_versions") or ())
+    )
+    if staged:
+        state = staged_release_dir_state(version_tag, ctx)
+        if state == STAGED_DIR_PRESENT:
+            return {"role": "staged", "void_label": None}
+        if state == STAGED_DIR_ABSENT:
+            # The release directory is GONE: the staged role is VOID.
+            return {"role": None, "void_label": KEEP_ROLE_STAGED_RELEASE_VOID}
+        # UNKNOWN — the keep role is KEPT (never dropped on an unknown).
+        return {"role": "staged", "void_label": None}
     if current is not None and version_gt(version, current):
-        return "in-pipeline"
-    return None
+        return {"role": "in-pipeline", "void_label": None}
+    return {"role": None, "void_label": None}
+
+
+def stage_keep_role(version: tuple[int, ...], version_tag: str | None, ctx: dict) -> str | None:
+    """The keep ROLE of a stage tree, or None when it is a retire candidate.
+
+    The narrow, role-only view of `stage_keep_decision`; the cross-check's
+    void is reported by the decision (label + reason), not by this wrapper.
+    """
+    return stage_keep_decision(version, version_tag, ctx)["role"]
 
 
 def successor_proven(version: tuple[int, ...], ctx: dict) -> tuple[bool, str]:
@@ -1230,6 +1362,35 @@ def _evaluate_inner(record: dict, ctx: dict) -> dict | None:
     if real == ctx["canonical"]:
         return None
     base = os.path.basename(real.rstrip(os.sep)) or real
+    # ── THE STAGE CLASS — DECISION POINT (read this before widening it) ─────
+    #
+    # THIS PLANNER'S CLASS IS THE NAME GLOB.  `docs/runbooks/stage-tree-
+    # lifecycle.md` §3 defines the class by CONTENT: a release stage tree is
+    # (a) DETACHED at a release tag AND (b) CARRYING BOTH build-provenance
+    # sidecars (`dist/ensemble-prod.build-provenance.json` and
+    # `frontend/dist/frontend/browser/index.html.build-provenance.json`).
+    # The name is a HINT in the runbook, never the definition — so THE GLOB
+    # IS WIDER THAN THE RUNBOOK'S PREDICATE: it admits FE-only trees and
+    # branch-attached trees that the content predicate puts OUT of the class.
+    #
+    # (i)   THE DIVERGENCE IS RECORDED, NOT REPAIRED.  The parallel executor
+    #       `scripts/maintenance/retire_stage_trees.sh` implements the CONTENT
+    #       predicate; THIS planner implements the GLOB.  Two implementations
+    #       of one class WILL drift — that divergence is named here so a
+    #       reader of either side knows which predicate it is looking at.
+    # (ii)  THIS COMMISSION DID NOT WIDEN ANYTHING and DID NOT REWRITE THE
+    #       CLASS LOGIC.  The class predicate, the removal verbs, the
+    #       thresholds and the axes are UNCHANGED; the ONLY change is in the
+    #       KEEP-ROLE decision below (the staged-release cross-check), which
+    #       adds a label and a reason and removes NOTHING.
+    # (iii) THE REJECTED WIDENINGS (and what each would admit):
+    #         * "at least ONE sidecar"  => wt-stage-v0.32.43 / wt-stage-v0.32.44
+    #         * "branch-attached at the tag" => ensemble-src-wt-stage-v0.32.16
+    #       Both were rejected: each ADMITS trees the runbook's content
+    #       predicate excludes (a tree carrying only the FE sidecar; a tree
+    #       attached to a branch rather than detached at the tag), and
+    #       widening the class is a release-content decision ABOVE this
+    #       module.  The class is left EXACTLY as it was.
     is_stage = bool(fnmatch.fnmatch(base, STAGE_GLOB))
     is_base = any(pattern.search(base) for pattern in BASE_PATTERNS)
     version_tag = stage_version_tag(base) if is_stage else None
@@ -1322,24 +1483,43 @@ def _evaluate_inner(record: dict, ctx: dict) -> dict | None:
             candidate["verdict"] = V_BLOCK
             candidate["reasons"] = ["stage-version-unparseable"]
             return candidate
-        role = stage_keep_role(version, version_tag, ctx)
+        decision = stage_keep_decision(version, version_tag, ctx)
+        role = decision["role"]
         if role is not None:
             candidate["keep_role"] = role
             candidate["verdict"] = V_REPORT
             candidate["reasons"] = [f"keep-role:{role}"]
             candidate["_gated"] = False  # KEEP roles stay REPORT, held=unknown
             return candidate
+        # ── THE STAGED ROLE WAS CONSIDERED AND VOIDED: the staged release's
+        #    directory no longer exists, so the stage tree is NOT pinned by
+        #    it.  The keep-role label + the reason token are RECORDED and
+        #    the candidate FALLS THROUGH to the normal ladder below — this
+        #    change decides the keep role ONLY; it removes nothing, and the
+        #    ladder's own gates (successor proof, D4, cleanliness, pushed)
+        #    still decide what happens next.
+        void_reasons: list[str] = []
+        if decision["void_label"]:
+            # The keep-role field records the VOIDED role label (the tree is
+            # NOT kept by it — it fell through); the ladder's own verdict and
+            # reasons follow.  An in-pipeline tree below overwrites the label
+            # with the role that actually keeps it.
+            candidate["keep_role"] = decision["void_label"]
+            void_reasons = [
+                f"keep-role:{decision['void_label']}",
+                REASON_STAGED_RELEASE_DIR_ABSENT,
+            ]
         current_version = parse_version(ctx.get("current")) if ctx.get("current") else None
         if current_version is None:
             candidate["verdict"] = V_BLOCK
-            candidate["reasons"] = ["stage-current-unproven(no-state-json-current)"]
+            candidate["reasons"] = [*void_reasons, "stage-current-unproven(no-state-json-current)"]
             return candidate
         if not version_gt(current_version, version):
             # Defensive: anything not recognised above and not below the
             # current release is in-pipeline and is KEPT.
             candidate["keep_role"] = "in-pipeline"
             candidate["verdict"] = V_REPORT
-            candidate["reasons"] = ["keep-role:in-pipeline"]
+            candidate["reasons"] = [*void_reasons, "keep-role:in-pipeline"]
             candidate["_gated"] = False
             return candidate
         reasons: list[str] = []
@@ -1356,15 +1536,16 @@ def _evaluate_inner(record: dict, ctx: dict) -> dict | None:
             reasons.append(d4_reason)
         if reasons:
             candidate["verdict"] = V_BLOCK
-            candidate["reasons"] = reasons
+            candidate["reasons"] = [*void_reasons, *reasons]
             return candidate
         reasons = _measure_for_manifest(candidate, real, ctx)
         if reasons:
             candidate["verdict"] = V_BLOCK
-            candidate["reasons"] = reasons
+            candidate["reasons"] = [*void_reasons, *reasons]
             return candidate
         candidate["verdict"] = V_RETIRE
         candidate["reasons"] = [
+            *void_reasons,
             f"superseded(version={version_tag},current={ctx.get('current')})",
             "clean",
             "latest-contained",
@@ -1592,6 +1773,9 @@ def classifier_positive_control():
             "canonical": os.path.realpath(src),
             "latest_ref": "origin/latest",
             "latest_sha": rev_parse(src, "origin/latest"),
+            # No install root in the control: the staged-release cross-check
+            # is UNKNOWN there, so a keep role is never dropped on an unknown.
+            "install_root": None,
             "state": None,
             "current": None,
             "rollback": None,
@@ -2081,6 +2265,7 @@ def make_context(args) -> dict:
         "canonical": repo,
         "latest_ref": args.latest_ref,
         "latest_sha": latest_sha,
+        "install_root": args.install_root,
         "state": state,
         "state_error": state_error,
         "current": current,
