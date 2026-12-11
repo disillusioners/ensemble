@@ -3,12 +3,12 @@
 Scope: items reviewed and ACCEPTED-AS-DEFERRED at the convergence pass on
 `fix/ram-gate-reservation` @ `777f42d1e` (+ convergence commit). Each row: what /
 where (file:line at the convergence tip, re-verified where marked ✓) / one-line
-fix. **Do NOT fix in this release.** 11 Medium + 15 Low + 2 tester residuals.
+fix. **Do NOT fix in this release.** 12 Medium + 18 Low + 2 tester residuals (32 rows; 4 added 2026-12-11 — RECONSTRUCTION from fc1a077fc; L6 closed by sonic/mod-ram-guard-truth).
 
 Anchors re-verified against the convergence tip on 2026-12-11; drift corrections
 are marked **(drift-corrected)** with the HEAD value.
 
-## Medium (11)
+## Medium (12)
 
 - **M3 — duplicated release helper.** `daemon/tools/bash.py:1025-1041`
   (`_release_grant_best_effort`) vs the inline copy at `bash.py:1250-1258`, and
@@ -76,7 +76,23 @@ are marked **(drift-corrected)** with the HEAD value.
   OFF short-circuits / proc lane) into sibling modules when the next feature
   touches the file (not a drive-by split).
 
-## Low (15)
+- **B1-fc1 — the reconcile-fence WARNING is neither LATCHED nor COUNTED.**
+  `daemon/services/ram_guard/guard.py:1046-1053` (`_reconcile_budget`'s except
+  block) ✓, tick call site `guard.py:1434` ✓, and the absent counter key in
+  `COUNTER_KEYS` (`guard.py:155-183`) ✓. What: the fence logs
+  `logger.warning("ram-guard: budget reconciliation failed ...")` on EVERY call
+  and the tick calls it every tick ⇒ a persistent fault logs one line per
+  second, unbounded (no warn-once / rate-limit latch); and no `COUNTER_KEYS`
+  entry exists ⇒ `health()`'s heartbeat (HEARTBEAT_KEYS + COUNTER_KEYS) cannot
+  show that the ledger's read-side is degraded — the only signal is a log
+  line. Fix: append a counter key, latch the warning, bump the counter at the
+  fence. **(RECONSTRUCTION — the leader's verbatim report was not relayed to
+  this lane; reconstructed from fc1a077fcfca937db9f96cf3cba80337c3953254 +
+  the leader's hints)** Status: NOT deferred — being fixed in v0.32.50 by the
+  parallel module on branch `sonic/mod-ram-guard-truth` (commit subject unknown
+  to this lane); do not fix here.
+
+## Low (18)
 
 - **L1 — function-level time/uuid imports.** `budget.py:519`, `budget.py:773`,
   `errors.py:384` (`import time` / `import time as _time`) ✓ — hoist to module
@@ -107,6 +123,9 @@ are marked **(drift-corrected)** with the HEAD value.
   record's own budget block does not carry.
   Fix: read the kind from the record's budget block (`_budget_str`) and clamp
   to `BUDGET_KINDS`.
+  Status (2026-12-11): partially closed by sonic/mod-ram-guard-truth @ f360e371c —
+  the budget.py:718 admitted-snapshot half now carries BUDGET_KIND_PROJECTION; the
+  errors.py:289 hardcode half stays open.
 - **L7 — layered falsy fallbacks can relabel an unknown refusal.**
   `spawn.py:948` (`reason=outcome.reason or REASON_BUDGET_EXHAUSTED`),
   `bash.py:1690` (`prepared.reason or "refused"`), `proc_tools.py:1866`
@@ -159,6 +178,56 @@ are marked **(drift-corrected)** with the HEAD value.
   `PG_TEST_USER`/`PG_TEST_PASSWORD` (not the whole PG_TEST_* family) ✓.
   Fix: either narrow the PACKS wording to the two variables or widen the
   script's unset to the full PG_TEST_* set.
+
+- **B2-fc1 — the lane-view docstring does not say the view can OVER-REPORT.**
+  `daemon/services/ram_guard/budget.py:204-215` (`_LaneState` docstring) ✓.
+  What: after the H1 reword, the docstring states that `reconcile()` is
+  authoritative and that `release_grant` applies "a best-effort read-side
+  decrement ... so the lane view stays roughly accurate" — it never states
+  that between ticks the lane view can REPORT MORE PAPER THAN THE LANE HOLDS,
+  so an operator can read the lane view and conclude the fleet is over budget
+  when it is not (or under-report when it is not). Mechanics measured:
+  `BudgetLedger.release_grant` (`budget.py:730-757`) subtracts the in-flight
+  provisional paper `min(F, ceiling)` from the lane, skipped when the lane is
+  missing or `lane.unknown` (⇒ OVER-report: the entry is gone but its paper
+  stays counted until the next tick re-derives); a record's derived paper grows
+  with measured usage + margin (`budget.py:224-250` `_paper_of`) between ticks
+  while the view is only re-derived at reconcile (⇒ the view LAGS BELOW the
+  next tick's derivation ⇒ under-report). An over-applied decrement would
+  under-report, but the pop-before-decrement guard (`release_grant` returns
+  False once the entry is absent) makes that cause unreachable in the current
+  mechanics. Fix: one sentence in the `_LaneState` docstring naming the
+  direction and the causes. **(RECONSTRUCTION — the leader's verbatim report
+  was not relayed to this lane; reconstructed from
+  fc1a077fcfca937db9f96cf3cba80337c3953254 + the leader's hints)**
+
+- **B1-delta — the unified fence WARNING lost its leg-specific disposition.**
+  `daemon/services/ram_guard/guard.py:1046-1053` (chokepoint warning) ✓ vs the
+  pre-H2 tick string removed by fc1a077fc (`"...; the heartbeat stamp and the
+  measurement tick are unaffected"`) ✓; three callers with three dispositions:
+  ADMIT leg `guard.py:886-907` (typed fail-closed refusal `budget-inconsistent`),
+  TICK leg `guard.py:1434` (degrades only the observer), RELEASE leg
+  `guard.py:1289-1302` (`release_grant`, the None return is discarded). What:
+  one generic string now covers three dispositions; on the admit leg "the
+  ledger's read-side is degraded" understates a fail-closed refusal. Fix: log
+  the leg's own disposition at the CALL SITE (or pass the leg to the
+  chokepoint), keeping the chokepoint's message leg-neutral. (DEFERRED — not
+  fixed in this release.) **(RECONSTRUCTION — the leader's verbatim report was
+  not relayed to this lane; reconstructed from
+  fc1a077fcfca937db9f96cf3cba80337c3953254 + the leader's hints)**
+
+- **N1 — the chokepoint's docstring does not document its new `None` return.**
+  `daemon/services/ram_guard/guard.py:1015-1034` (`_reconcile_budget` docstring)
+  ✓ (re-measured; method body runs to :1045). What: the docstring describes
+  ONLY the success return ("The RETURN is the reclaims surfaced ONCE...") and
+  never says the method now returns `Optional[int]` where `None` means "the
+  reconcile FAILED" — the very signal the admit leg branches on
+  (`guard.py:886`). A caller reading the docstring cannot tell `None`
+  (failure) from `0` (no reclaims). Fix: document the `Optional[int]` return
+  and the `None` = failure meaning. (DEFERRED — not fixed in this release.)
+  **(RECONSTRUCTION — the leader's verbatim report was not relayed to this
+  lane; reconstructed from fc1a077fcfca937db9f96cf3cba80337c3953254 + the
+  leader's hints)**
 
 ## Tester residuals (2, carried from the tester's verification record)
 
