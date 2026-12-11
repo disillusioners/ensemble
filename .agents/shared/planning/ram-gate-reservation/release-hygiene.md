@@ -24,7 +24,7 @@ refs/heads/latest`:
 | slot | commit | status |
 |---|---|---|
 | v0.32.5 | `907737319` | taken (older release) |
-| v0.32.49 | `fc1a077fc` | taken — this branch's base, the shipped tip ensemble-vm ran against. (The `v0.32.49` tag currently resolves to `0387f052e`, an ancestor of `fc1a077fc`; `fc1a077fc` is the commit this branch was cut from. Re-verify before claiming.) |
+| v0.32.49 | `fc1a077fc` | taken — this branch's base, the shipped tip ensemble-vm ran against. (the `v0.32.49` tag: tag object `0387f052e` → **peeled commit `fc1a077fcf`** — the same commit this branch was cut from (not an ancestor: the tag's owner)) |
 | v0.32.50 | `c8bd757b4` | taken — the bg-queue-peak-gate release |
 | v0.32.51 | `69fca014b` | taken |
 | v0.32.52 | `0d55c111f` | taken |
