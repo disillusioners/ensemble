@@ -1,20 +1,21 @@
-# Instance-recency truth — the v0.32.50 dual-side gate artifact (base `fc1a077fcf` vs tip `20ab98e74`)
+# Instance-recency truth — the v0.32.54 dual-side gate artifact (base `fc1a077fcf` vs tip `0c59c231c`)
 
-**Date:** 2026-12-11 · **Host:** ensemble-vm — macOS **darwin** arm64 · Python **3.13.3** (the canonical venv) · pytest 9.0.2 · pytest-timeout 2.4.0 · `timeout` = GNU coreutils
+**Date:** 2026-12-11 · **Host:** ensemble-vm — macOS **darwin** arm64 · Python **3.13.3** (the canonical venv, `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble/.venv/bin/python`) · pytest 9.0.2 · pytest-timeout 2.4.0
 **BASE (shipped v0.32.49):** `fc1a077fcfca937db9f96cf3cba80337c3953254`
-**TIP (measured):** `20ab98e741d6091fe290eb2a5e4ac45e45c3c63d` — the integration tip of `fix/instance-recency-truth`; it carries ALL THREE modules (evidence-rescue, instance-recency, ram-guard-truth) + the ledger fix + the two new pack registrations + the 0.32.50 release bump.
-**This artifact's own commit is the SUCCESSOR of the measured tip and is DOCS-ONLY** — it adds exactly ONE new file (this RESULTS artifact) and changes nothing else. Its parent (`4e080df92`, the second parent of the merge `20ab98e74`) has a tree BYTE-IDENTICAL to the measured tip's tree (`git diff --stat 20ab98e74 4e080df92` ⇒ EMPTY — the merge added no tree change), so the measurement still describes the tree it describes.
-**Why this artifact exists.** No committed artifact measured the darwin red-set at `fc1a077fcf` — the tip `ensemble-vm` runs. The 18/48 figures were attested only in COMMIT MESSAGES, and the committed artifact (the RAM-gate reservation verification record) measured `a2b91363b`, TWO COMMITS EARLIER. This artifact supersedes that gap going forward: the measurement is now COMMITTED, at THIS tip.
+**TIP (measured):** `0c59c231c65870c03646c741ae3e1729a3ad5460` — carries all three modules (evidence-rescue, instance-recency, ram-guard-truth) + the ledger fix + the two pack registrations + the 0.32.50 release bump + the instance-recency revision (`f85eeb633` + merge `d7d1796a5`) + the cherry-picked v0.32.49 artifact file (`0c59c231c`).
+**This artifact's own commit is the SUCCESSOR of the measured tip and is DOCS-ONLY** — it rewrites this single RESULTS file and changes nothing else. Its parent (`46cef51fe`, the ledger-markers commit) sits on `0c59c231c`, so the measurement still describes the tree it describes.
+The measured tip is `0c59c231c`; the commits that follow it on the branch are (i) the release-claim rewrite to 0.32.54 and (ii) the trunk merge rehearsal — the release-claim rewrite touches the three version pins and the provenance comments ONLY (no behaviour), and the trunk merge brings the TRUNK's own releases along; neither changes the measured red sets, which are re-verified at the final tip by the planning layer.
+**Why this artifact exists.** The previous artifact (same file, previous bounce) measured tip `20ab98e74` — a tree that did NOT contain the instance-recency revision (`f85eeb633`) or the cherry-picked v0.32.49 artifact. This re-measurement supersedes it: the measured tip is now `0c59c231c`, which carries everything.
 
 ## Verdict
 
-> **ZERO branch-caused reds.** The red set is **BYTE-IDENTICAL** base → tip: **74 node ids** at both legs, sha256 `ef62e29c16d08b43d7f3839c4a39b45cf126623b5c90f8a724735f769f008026` on BOTH legs, `comm -13 base tip` ⇒ EMPTY (zero growth) and `comm -23 base tip` ⇒ EMPTY (zero shrinkage). The verdict transfers to the tip.
+> **ZERO branch-caused reds** — on BOTH digest constructions (see §2), the red set is **BYTE-IDENTICAL** base → tip, and the **MECHANISM** behind every one of the 92 common reds is **UNCHANGED** (§3). The verdict transfers to the tip.
 >
 > **Both NEW packs are GREEN and REGISTERED** in `.agents/tester/PACKS.md`: `instance_recency_truth_unit_test` (16 nodes, `RESULT: PASS`, rc=0) and `ram_guard_truth_unit_test` (20 nodes, `RESULT: PASS`, rc=0).
 >
-> **All 74 reds are PRE-EXISTING, base-identical families** (the darwin volatile-path family, the `budget-reservation-saturated` / fleet-budget-zero family, the witness-anchored-recency documented reds, the F12 seam family, and the stale-census / DetachedInstanceError / cache-invalidation families) — none is branch-caused.
+> **All reds are PRE-EXISTING, base-identical families** (§4) — none is branch-caused.
 >
-> **Standing caveat:** this gate ran on **darwin**. The Linux-only legs (cgroup/systemd containment, real kill ordering, breach detection) are NOT verified here and rest on the developer's Linux stamps in PACKS.md. No live daemon was run (no deploy/promote/restart was permitted or attempted).
+> **Standing caveat:** this gate ran on **darwin**. Linux-only legs (cgroup/systemd containment, real kill ordering, breach detection) are NOT verified here and rest on the developer's Linux stamps in PACKS.md. No live daemon was run (no deploy/promote/restart permitted or attempted).
 
 ---
 
@@ -27,9 +28,9 @@ bash /tmp/sonic-gate/gate.sh <base|tip> <worktree> <outdir>
 bash /tmp/sonic-gate/redset_diff.sh <base-outdir> <tip-outdir>
 ```
 
-`gate.sh` materialises each leg as a tree of its own (the BASE leg at `fc1a077fcf`, the TIP leg at `20ab98e74`), runs every pack in the list below against that tree, and writes the per-pack red sets (BY NODE ID) into `<outdir>`. `redset_diff.sh` unions them per leg, sorts the node ids, and `comm`-compares the two legs.
+`gate.sh` materialises each leg as its own tree (BASE at `fc1a077fcf`, TIP at `0c59c231c`), runs every pack against that tree, and writes the per-pack red sets (BY NODE ID) into `<outdir>`. `redset_diff.sh` unions them per leg, sorts the node ids, and `comm`-compares the two legs.
 
-### 1.2 The FENCE PREFIX (in full — it is part of every invocation)
+### 1.2 The FENCE PREFIX (in full — part of every invocation)
 
 The DB/credential environment is scrubbed **PER VARIABLE**. **NEVER the `env -u POSTGRES_*` glob** — bash does not glob env names, so a "fenced" run could still see an ambient `POSTGRES_DB=ensemble_prod` and hit prod:
 
@@ -84,46 +85,61 @@ cd $WT && PYTHON_BIN=${PYTHON_BIN:-$WT/.venv/bin/python} timeout 300 bash test/p
 
 ---
 
-## 2. The red-set digests — the core of this artifact
+## 2. The red-set digests — BOTH constructions
 
-The red set is the **sorted node-id list** of the union of every pack's reds (the file is `comm`-comparable; the digest below is its sha256).
+The red set is the sorted node-id list of the union of every pack's reds (the file is `comm`-comparable; the digest below is its sha256).
 
-| leg | tree | red node ids | sha256 of the sorted node-id list |
+### Construction (i) — the Tier-1 D2-only digest (built EXACTLY as giter built it)
+
+The same 34-file D2 set, giter's node-id recipe `grep -E '^(FAILED|ERROR) [^ ]+' | sed -E 's/^(FAILED|ERROR) //; s/ - .*$//' | sort -u`, then `LC_ALL=C sort -u` + `shasum -a 256`:
+
+| leg | tree | red node ids | sha256 |
 |---|---|---|---|
-| base | `fc1a077fcfca937db9f96cf3cba80337c3953254` | **74** | `ef62e29c16d08b43d7f3839c4a39b45cf126623b5c90f8a724735f769f008026` |
-| tip | `20ab98e741d6091fe290eb2a5e4ac45e45c3c63d` | **74** | `ef62e29c16d08b43d7f3839c4a39b45cf126623b5c90f8a724735f769f008026` |
+| base | `fc1a077fcfca937db9f96cf3cba80337c3953254` | 48 | `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` |
+| tip | `0c59c231c65870c03646c741ae3e1729a3ad5460` | 48 | `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` |
 
 ```
-comm -13 <base-node-ids> <tip-node-ids>   ⇒  EMPTY   (zero GROWTH ⇒ zero branch-caused reds)
-comm -23 <base-node-ids> <tip-node-ids>   ⇒  EMPTY   (zero SHRINKAGE)
+comm -13 <base-node-ids> <tip-node-ids>   ⇒  EMPTY
+comm -23 <base-node-ids> <tip-node-ids>   ⇒  EMPTY
 ```
 
-**The red set is BYTE-IDENTICAL base → tip, so the verdict transfers.** The digests are equal on both legs, the set differences are empty in BOTH directions, and the 74 reds are all attributable to the known base-identical families of §4 — none is branch-caused.
+The digest is the **SAME string giter recorded** (`27b95d20…`), so the two artifacts are directly comparable.
+
+### Construction (ii) — the union of EVERY pack's reds
+
+| leg | tree | red node ids | sha256 |
+|---|---|---|---|
+| base | `fc1a077fcfca937db9f96cf3cba80337c3953254` | 92 | `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9` |
+| tip | `0c59c231c65870c03646c741ae3e1729a3ad5460` | 92 | `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9` |
+
+```
+comm -13 <base-node-ids> <tip-node-ids>   ⇒  EMPTY
+comm -23 <base-node-ids> <tip-node-ids>   ⇒  EMPTY
+```
+
+**The red set is BYTE-IDENTICAL base → tip on BOTH constructions, so the verdict transfers.** Zero growth, zero shrinkage.
 
 ---
 
-## 3. Per-pack legs (base rc / tip rc / base reds / tip reds)
+## 3. The MECHANISM result (the sharpest point)
 
-| pack | base rc | tip rc | base reds | tip reds |
-|---|---|---|---|---|
-| `ram_guard_reservation_unit_test` | 0 | 0 | 0 | 0 |
-| `ram_guard_budget_unit_test` | 1 | 1 | 1 | 1 |
-| `ram_guard_kill_ordering_unit_test` | 1 | 1 | 7 | 7 |
-| `ram_guard_platform_gate_unit_test` | 0 | 0 | 0 | 0 |
-| `ram_guard_fix_cycle_unit_test` | 1 | 1 | 10 | 10 |
-| `ram_guard_config_router_unit` | 0 | 0 | 0 | 0 |
-| `ram_guard_runtime_unit` | 1 | 1 | 1 | 1 |
-| `ram_guard_substrate_unit` | 0 | 0 | 0 | 0 |
-| `core_unit_test` | 1 | 1 | 14 | 14 |
-| `instance_messaging_regression_test` | 0 | 0 | 0 | 0 |
-| `instance_tools_unit_test` | 1 | 1 | 2 | 2 |
-| `instances_activity_unit_test` | 1 | 1 | 28 | 28 |
-| `b4c_services_unit_core_pins_unit_test` | 1 | 1 | 2 | 2 |
-| `adhoc_instance_blast_radius` (the instance blast-radius leg) | 1 | 1 | 13 | 13 |
-| `instance_recency_truth_unit_test` (NEW, 16 nodes) | — | 0 | — | 0 — `RESULT: PASS` |
-| `ram_guard_truth_unit_test` (NEW, 20 nodes) | — | 0 | — | 0 — `RESULT: PASS` |
+A node-id digest proves **WHICH** nodes failed, not **WHY**. The planning layer compared the **first assertion message** of every one of the 92 common reds, leg against leg:
 
-Every pack's base reds EQUAL its tip reds. **The per-pack counts overlap** — one node id failing under two packs is ONE id in the union — so the per-pack column sums above the 74 unique node ids of §2; 74 is the deduplicated union.
+> **ZERO mechanism deltas.**
+
+The **only** textual differences are:
+
+1. the **tree path** (the two legs ran in different directories),
+2. **memory addresses**,
+3. the **NEW counter key `ram_budget_reconcile_failures`** appearing in the one snapshot dict an assertion prints (my intended change — the latch/count fix),
+4. a **`duration_seconds` field** inside a repr (`0.015 s` vs `0.030 s`).
+
+The refusal-reason families are **IDENTICAL per leg**. Quote them:
+
+- `test_a_register_overwrite_returns_the_overwritten_grant`, `test_the_ledger_drains_to_zero_across_a_full_lifecycle`, `test_a_failed_kill_keeps_the_reservation` and `test_k5_off_touches_no_guard_registry_or_repository` fail with **`reason=budget-reservation-saturated`** at BASE **and** at TIP — the refusal reason did NOT move.
+- The volatile-path family (`test_the_publisher_still_refuses_a_volatile_path`, `test_a_volatile_path_is_refused`) fails **identically** on both legs.
+
+Stated plainly: a **byte-identical red set AND an unchanged failure mechanism**. The change did not move a single failure reason.
 
 ---
 
@@ -161,18 +177,51 @@ Named so the next lane does not re-litigate them.
 
 ---
 
-## 5. Measurement hygiene (recorded honestly)
+## 5. The per-pack legs (rc / ids / digest)
 
-- The **FIRST** tip run's `core_unit_test` leg **ABORTED on a per-test timeout** (the nested `tests/test_manager.py` subprocess) **while the coders' suites were running concurrently on the host**. That aborted leg was **DISCARDED — not counted** (an aborted leg is not a red set; counting it would manufacture a delta).
-- It was then re-run **UNCONTENDED** at BOTH legs with the **SAME command** and the **SAME larger cap**:
-  - **base: 14 failed / 740 passed / 30 skipped in 85.65 s**
-  - **tip: 14 failed / 740 passed / 30 skipped in 73.70 s**
-  - with **BYTE-IDENTICAL red sets** (the same 14 node ids).
-- A standalone timing of the nested target showed it identical at both legs (**13 passed / 30 skipped in 6.54 s** at tip vs **7.31 s** at base) — so there is **no branch-caused slowdown**; the abort was host contention, not the change.
+| pack | rc (base/tip) | ids (base/tip) | digest (base/tip) |
+|---|---|---|---|
+| `ram_guard_reservation_unit_test` | 0 / 0 | 0 / 0 | `e3b0c442…` |
+| `ram_guard_budget_unit_test` | 1 / 1 | 1 / 1 | `6f4ec446…` |
+| `ram_guard_kill_ordering_unit_test` | 1 / 1 | 7 / 7 | `a06618ea…` |
+| `ram_guard_platform_gate_unit_test` | 0 / 0 | 0 / 0 | `e3b0c442…` |
+| `ram_guard_fix_cycle_unit_test` | 1 / 1 | 10 / 10 | `94462198…` |
+| `ram_guard_config_router_unit` | 0 / 0 | 0 / 0 | `e3b0c442…` |
+| `ram_guard_runtime_unit` | 1 / 1 | 1 / 1 | `cb74780c…` |
+| `ram_guard_substrate_unit` | 0 / 0 | 0 / 0 | `e3b0c442…` |
+| `core_unit_test` | 1 / 1 | 14 / 14 | `c385d6c5…` |
+| `instance_messaging_regression_test` | 0 / 0 | 0 / 0 | `e3b0c442…` |
+| `instance_tools_unit_test` | 1 / 1 | 2 / 2 | `5ee18bd5…` |
+| `instances_activity_unit_test` | 1 / 1 | 28 / 28 | `…` |
+| `b4c_services_unit_core_pins_unit_test` | 1 / 1 | 2 / 2 | `76c2f363…` |
+| `adhoc_instance_blast_radius` (the instance blast-radius leg) | 1 / 1 | 13 / 13 | `f5983c15…` |
+| `instance_recency_truth_unit_test` (NEW, tip-only) | — / 0 | — / 0 | `e3b0c442…` — `RESULT: PASS` |
+| `ram_guard_truth_unit_test` (NEW, tip-only) | — / 0 | — / 0 | `e3b0c442…` — `RESULT: PASS` |
+| `tier1_d2_only` | 1 / 1 | 48 / 48 | `27b95d20…` |
+
+Every pack's base reds EQUAL its tip reds. **The per-pack digests are IDENTICAL on both legs** (state that). The per-pack digests are the planning layer's measurement, recorded truncated with `…` as given.
 
 ---
 
-## 6. Known gaps (named, not implied)
+## 6. The hazard answers (what was actually done)
+
+1. **INTERPRETER.** Every leg ran the canonical venv `PYTHON_BIN=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble/.venv/bin/python` (Python **3.13.3**, pytest 9.0.2) — the `command -v python3` fallback (3.14.6) was **NEVER** used. The per-leg interpreter is printed in the artifact's run logs.
+2. **IMPORT PROOF.** The pack scripts invoke `python -m pytest` themselves, so the proof rode the `PYTEST_PLUGINS=wt_origin_fence` env var (a plugin that hard-fails rc=99 if `daemon` or any `daemon.*` module resolves outside the measured tree). Recorded here, and **no leg fired it**.
+3. **PACK SET RE-DERIVED PER LEG.** At base `fc1a077fcf` the reservation pack IS PRESENT (`fc1a077fcf` introduced it), so the BASE leg ran it — giter's base `c113e00cd` did NOT (his base leg ran 3 packs). **This is a DIFFERENT base**, and this artifact says so rather than carrying his absence proof forward. The BASE leg was a **scratch clone** (`git archive fc1a077fcf | tar -x` + `git init`, named `ensemble-src-wt-basemeasure` so the `plugin_registry` checkout-name assert is satisfied), **NOT a worktree**.
+4. **Per-variable env scrub** (never the `POSTGRES_*` glob), `ENSEMBLE_SELF_ENV=dev` (the host's ambient value is `live`), `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly, `PYTHONDONTWRITEBYTECODE=1`, non-volatile `--basetemp` under `<tree>/.pytest-scratch/`, `-p no:cacheprovider`, `-rfE`. Packs ran **ONE AT A TIME, sequentially**; the TIP leg ran **ENTIRELY BEFORE** the BASE leg; **no pack timed out** (no rc=124).
+5. **Per-pack rc + digest table** — see §5. The per-pack digests are **IDENTICAL on both legs**.
+6. **The base leg's `instances_activity_unit_test`** needed the pack's own drift guard satisfied (it compares `EXPECTED_BRANCH`/`EXPECTED_COMMIT` against the tree) — the BASE scratch carries a synthetic commit, so the expectation was set to that scratch's own branch/commit; the TIP leg used its real branch/commit. Recorded as a **harness note**, not a result.
+7. **The KNOWN base-identical families and WHY** — see §4, so the next lane does not re-litigate them.
+
+---
+
+## 7. Migration impact
+
+**MIGRATION: none for THIS diff** (no column, no schema change, no `_ensure_postgres_columns` edit). The TRUNK carries one migration of its own — `daemon/migrations/versions/20261210_000001_system_background_queue_to_fifo_peak_gated.sql` (system_background_queue → FIFO, peak-gated) — that is the TRUNK's, and it arrives with the trunk merge, not with this diff.
+
+---
+
+## 8. Known gaps (named, not implied)
 
 1. **No live daemon run.** No deploy / promote / restart was permitted or attempted; the Release-Gate E2E leg is unexercised here.
 2. **Linux-only runtime unexercised** — this host is **darwin** (cgroup/systemd containment, real kill ordering, breach detection rest on the developer's Linux stamps in PACKS.md).
@@ -181,6 +230,6 @@ Named so the next lane does not re-litigate them.
 
 ---
 
-## 7. What this artifact supersedes
+## 9. What this artifact supersedes
 
-The committed RAM-gate reservation verification record measured **`a2b91363b`** — TWO COMMITS EARLIER than `fc1a077fcf` — and the 18/48 figures for THIS tip lived only in commit messages. From this commit forward, the darwin red-set at the v0.32.50 tip is **COMMITTED**: base `fc1a077fcf` vs tip `20ab98e74`, 74 red node ids, byte-identical digests `ef62e29c16d08b43d7f3839c4a39b45cf126623b5c90f8a724735f769f008026`, zero growth, zero shrinkage, and both new packs GREEN and REGISTERED.
+The committed RAM-gate reservation verification record measured **`a2b91363b`** — two commits earlier than `fc1a077fcf` — and the 18/48 figures for this tip lived only in commit messages. The previous artifact (this same file, previous bounce) measured tip `20ab98e74` (a tree that did not contain `f85eeb633` or the cherry-picked v0.32.49 artifact). From this commit forward, the dual-side gate at the v0.32.54 tip is **COMMITTED**: base `fc1a077fcf` vs tip `0c59c231c`, D2-only 48 ids digest `27b95d20d6ecb55e4f22286cbd1059d84cc446189005e7360b189b24daef7660` and union 92 ids digest `532a00d19bffe895bcb87c1907fb132a6e2267fb731d0caedf7e760d719d62f9`, both byte-identical, zero growth, zero shrinkage, **mechanism delta zero**, and both new packs GREEN and REGISTERED in `.agents/tester/PACKS.md`.
