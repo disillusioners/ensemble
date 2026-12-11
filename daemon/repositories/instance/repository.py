@@ -1435,10 +1435,14 @@ class SQLModelInstanceRepository:
 
         1. **Flat pagination (default)**: ``include_descendants=False``. Returns a
            simple paginated list of all instances matching the filters,
-           ordered per ``order`` (``"pinned"`` historical pinned-first, or
-           ``"activity"`` effective recency). Use this for callers that
-           expect a flat list (manager cache cleanup, fuzzy match, project
-           deletion,
+           ordered by ``created_at DESC`` under the DEFAULT ``order="pinned"``
+           — the fc1a077fc statement, byte-identical, so the internal
+           flat-pagination callers (manager cache cleanup, fuzzy match,
+           project deletion, maintenance, agent tools) keep their historical
+           row order. ``order="activity"`` is OPT-IN PER CALL and switches
+           this path to the effective-recency ordering. Use this for callers
+           that expect a flat
+           list (manager cache cleanup, fuzzy match, project deletion,
            maintenance, agent tools).
 
         2. **Root-based pagination with BFS descendant loading**: ``include_descendants=True``.
@@ -1506,7 +1510,11 @@ class SQLModelInstanceRepository:
             order: Ordering. ``"pinned"`` (default) preserves the
                 historical pinned-first ordering byte-for-byte: pinned tier
                 DESC, ``pinned_at`` DESC (NULLs last), ``created_at`` DESC,
-                ``instance_id`` ASC. ``"activity"`` is now honoured by BOTH
+                ``instance_id`` ASC. The DEFAULT flat-path branch is the
+                fc1a077fc statement VERBATIM — the internal flat-pagination
+                callers (maintenance, project delete, fuzzy match, cache
+                cleanup) therefore keep their historical row order.
+                ``"activity"`` is OPT-IN PER CALL and is honoured by BOTH
                 the flat and the root-based pagination paths: it floats live
                 (non-terminal) rows above terminal ones, then EFFECTIVE
                 RECENCY = COALESCE(MAX(task.last_heartbeat_at) over the
@@ -1579,11 +1587,17 @@ class SQLModelInstanceRepository:
                 total = db_session.exec(count_stmt).one()
 
                 if order == "activity":
-                    # Effective recency: COALESCE(live heartbeat MAX over the
+                    # EFFECTIVE RECENCY — OPT-IN PER CALL. This branch is the
+                    # ONLY behavioural change on the flat path; the DEFAULT
+                    # (pinned) branch below is the fc1a077fc statement,
+                    # byte-identical, so the internal flat-pagination callers
+                    # (maintenance, project delete, fuzzy match, cache
+                    # cleanup) keep their historical row order.
+                    #
+                    # Effective recency = COALESCE(live heartbeat MAX over the
                     # instance's LIVE tasks, instances.last_activity_at).
-                    # Flat path honours ``order`` (D1/D3) — previously a
-                    # silent no-op. ``last_activity_at`` itself stays a
-                    # turn-boundary stamp (frozen mid-turn by design).
+                    # ``last_activity_at`` itself stays a turn-boundary stamp
+                    # (frozen mid-turn by design).
                     live_hb = _live_heartbeat_subquery()
                     stmt = (
                         stmt.outerjoin(
@@ -1594,27 +1608,30 @@ class SQLModelInstanceRepository:
                         .offset(offset)
                         .limit(limit)
                     )
-                else:
-                    # NOTE: only pinned=True floats to the top. An explicit pinned=False and a
-                    # never-pinned (NULL) row are treated equivalently as "unpinned" (both map to
-                    # tier 0 via the CASE), then tiebreak on created_at DESC then instance_id.
-                    stmt = (
-                        stmt.outerjoin(
-                            InstanceUiPrefs,
-                            col(Instance.instance_id) == col(InstanceUiPrefs.instance_id),
-                        )
-                        .order_by(
-                            case(
-                                (col(InstanceUiPrefs.pinned).is_(True), literal(1)),
-                                else_=literal(0),
-                            ).desc(),
-                            col(InstanceUiPrefs.pinned_at).desc().nulls_last(),
-                            col(Instance.created_at).desc(),
-                            col(Instance.instance_id).asc(),  # stable final tiebreaker
-                        )
-                        .offset(offset)
-                        .limit(limit)
+                    instances = list(db_session.exec(stmt))
+                    # Flat pagination never truncates — no descendant loading.
+                    return self._enrich_instances(db_session, instances), total, False
+
+                # NOTE: only pinned=True floats to the top. An explicit pinned=False and a
+                # never-pinned (NULL) row are treated equivalently as "unpinned" (both map to
+                # tier 0 via the CASE), then tiebreak on created_at DESC then instance_id.
+                stmt = (
+                    stmt.outerjoin(
+                        InstanceUiPrefs,
+                        col(Instance.instance_id) == col(InstanceUiPrefs.instance_id),
                     )
+                    .order_by(
+                        case(
+                            (col(InstanceUiPrefs.pinned).is_(True), literal(1)),
+                            else_=literal(0),
+                        ).desc(),
+                        col(InstanceUiPrefs.pinned_at).desc().nulls_last(),
+                        col(Instance.created_at).desc(),
+                        col(Instance.instance_id).asc(),  # stable final tiebreaker
+                    )
+                    .offset(offset)
+                    .limit(limit)
+                )
                 instances = list(db_session.exec(stmt))
                 # Flat pagination never truncates — no descendant loading.
                 return self._enrich_instances(db_session, instances), total, False
