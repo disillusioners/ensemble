@@ -342,13 +342,16 @@ def create_postgres_engine(
 
     Args:
         config: EnsembleConfig containing PostgreSQL connection details.
-                ``POSTGRES_*`` environment variables override file values
-                for credential rotation without rewriting ``ensemble.json``.
+                Explicitly-provided config values are never overridden by
+                ambient POSTGRES_* env vars (g8-precedence); absent/
+                defaulted fields fall back to the ambient env for credential
+                rotation without rewriting ensemble.json.
                 NOTE: ``EnsembleConfig`` is the ensemble.json DB-backend
                 config and carries NO ``.limits`` — the managed-key ladder
                 lives on the YAML app ``Config``, so the resolved pool size
                 CANNOT be read off ``config`` here (that defensive read was
                 the severed-knob defect this kwarg fixes).
+        manager_pool_size: The ladder-resolved ``limits.manager_pool_size``
         manager_pool_size: The ladder-resolved ``limits.manager_pool_size``
                 value, threaded EXPLICITLY by callers that hold the
                 boot-applied YAML Config (the manager engine path:
@@ -366,12 +369,14 @@ def create_postgres_engine(
     """
     import os
 
-    pg = config.postgres
-    host = os.environ.get("POSTGRES_HOST", pg.host)
-    port = os.environ.get("POSTGRES_PORT", str(pg.port))
-    db = os.environ.get("POSTGRES_DB", pg.db)
-    user = os.environ.get("POSTGRES_USER", pg.user)
-    password = os.environ.get("POSTGRES_PASSWORD", pg.password)
+    from daemon.ensemble_config import resolve_postgres_settings
+
+    r = resolve_postgres_settings(config)
+    host = r.host
+    port = r.port
+    db = r.db
+    user = r.user
+    password = r.password
 
     # G6: bound the libpq connect phase so a firewall-DROP host fails
     # inside BOOT_DB_TIMEOUT_S instead of hanging on the OS TCP timeout

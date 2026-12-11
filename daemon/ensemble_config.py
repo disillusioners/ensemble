@@ -1,3 +1,5 @@
+
+
 """Ensemble configuration — database selection and connection settings.
 
 The `EnsembleConfig` model is loaded from (or auto-created at) `<data_dir>/ensemble.json`.
@@ -5,13 +7,19 @@ On first startup, the configuration is auto-detected from environment variables:
     - If POSTGRES_HOST AND POSTGRES_DB are both set → default to "postgres"
     - Otherwise → default to "sqlite"
 
-Environment variables take precedence over file values at runtime, which supports
-operations like credential rotation without rewriting the config file.
+Resolution rule (g8-precedence): an EXPLICITLY-provided config value (one that is
+NOT the pydantic default AND NOT empty) is NEVER overridden by an ambient
+``POSTGRES_*`` environment variable. A defaulted/empty/absent field falls back to
+the ambient env var (defaulted == absent, because ensemble.json persists every
+field with its default). ``ENSEMBLE_POSTGRES_ENV_OVERRIDE`` (comma-separated
+field names) opts specific fields back into env ownership for credential
+rotation without rewriting ensemble.json.
 """
 
 import json
 import logging
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -27,6 +35,130 @@ class PostgresConfig(BaseModel):
     db: str = "ensemble"
     user: str = "ensemble"
     password: str = ""
+
+
+# Mapping of config field name -> ambient env var name.
+POSTGRES_FIELD_ENV_NAMES = {
+    "host": "POSTGRES_HOST",
+    "port": "POSTGRES_PORT",
+    "db": "POSTGRES_DB",
+    "user": "POSTGRES_USER",
+    "password": "POSTGRES_PASSWORD",
+}
+
+# Pydantic defaults for PostgresConfig (used to detect "absent"/defaulted).
+_POSTGRES_DEFAULTS = {
+    "host": "localhost",
+    "port": 5432,
+    "db": "ensemble",
+    "user": "ensemble",
+    "password": "",
+}
+
+
+def _is_empty_value(field: str, value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str) and value.strip() == "":
+        return True
+    return False
+
+
+def explicit_postgres_fields(config: "EnsembleConfig") -> set:
+    """Return the set of postgres field names that are EXPLICIT in config.
+
+    EXPLICIT := not the pydantic default AND not empty.
+    """
+    pg = config.postgres
+    result = set()
+    for fname, default in _POSTGRES_DEFAULTS.items():
+        val = getattr(pg, fname)
+        if _is_empty_value(fname, val):
+            continue
+        if val == default:
+            continue
+        result.add(fname)
+    return result
+
+
+def _override_fields() -> set:
+    raw = os.environ.get("ENSEMBLE_POSTGRES_ENV_OVERRIDE", "")
+    out = set()
+    for part in raw.split(","):
+        name = part.strip().lower()
+        if name in POSTGRES_FIELD_ENV_NAMES:
+            out.add(name)
+    return out
+
+
+@dataclass(frozen=True)
+class ResolvedPostgres:
+    host: str
+    port: int
+    db: str
+    user: str
+    password: str
+    sources: dict = field(default_factory=dict)
+
+
+def resolve_postgres_settings(config: "EnsembleConfig") -> ResolvedPostgres:
+    """Resolve postgres settings with provenance-aware precedence.
+
+    EXPLICIT config field (not default, not empty) wins unless the field is
+    named in ENSEMBLE_POSTGRES_ENV_OVERRIDE, in which case the ambient env
+    var owns it. Absent/defaulted/empty fields fall back to the ambient env
+    var, then to the config value (the default).
+    """
+    pg = config.postgres
+    overrides = _override_fields()
+    if overrides:
+        logger.info(
+            "ENSEMBLE_POSTGRES_ENV_OVERRIDE active: environment owns fields %s",
+            sorted(overrides),
+        )
+
+    values = {}
+    sources = {}
+    for fname, env_name in POSTGRES_FIELD_ENV_NAMES.items():
+        config_val = getattr(pg, fname)
+        default_val = _POSTGRES_DEFAULTS[fname]
+        explicit = (not _is_empty_value(fname, config_val)) and (config_val != default_val)
+
+        env_raw = os.environ.get(env_name)
+        env_present = env_raw is not None and str(env_raw).strip() != ""
+
+        if explicit and fname not in overrides:
+            values[fname] = config_val
+            sources[fname] = "config"
+        else:
+            # absent or overridden: env fills
+            if env_present:
+                if fname == "port":
+                    try:
+                        values[fname] = int(env_raw)
+                    except (TypeError, ValueError):
+                        values[fname] = config_val
+                        sources[fname] = "config"
+                        continue
+                else:
+                    values[fname] = env_raw
+                sources[fname] = "env"
+            else:
+                values[fname] = config_val
+                if explicit and fname in overrides:
+                    # overridden but env absent -> config value used
+                    sources[fname] = "config"
+                else:
+                    sources[fname] = "default"
+
+    return ResolvedPostgres(
+        host=values["host"],
+        port=values["port"],
+        db=values["db"],
+        user=values["user"],
+        password=values["password"],
+        sources=sources,
+    )
 
 
 class SqliteConfig(BaseModel):
@@ -116,18 +248,13 @@ class EnsembleConfig(BaseModel):
 
         Format: postgresql+asyncpg://user:password@host:port/db
 
-        Environment variables override file values, supporting credential rotation
-        without rewriting ensemble.json.
+        Explicitly-provided config values are never overridden by ambient
+        env vars (g8-precedence). Absent/defaulted fields fall back to the
+        ambient env. ``ENSEMBLE_POSTGRES_ENV_OVERRIDE`` opts fields into
+        env ownership.
         """
-        pg = self.postgres
-        # Override with ENV vars if set (ENV takes precedence over file)
-        host = os.environ.get("POSTGRES_HOST", pg.host)
-        port = os.environ.get("POSTGRES_PORT", str(pg.port))
-        db = os.environ.get("POSTGRES_DB", pg.db)
-        user = os.environ.get("POSTGRES_USER", pg.user)
-        password = os.environ.get("POSTGRES_PASSWORD", pg.password)
-
-        return f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{db}"
+        r = resolve_postgres_settings(self)
+        return f"postgresql+asyncpg://{r.user}:{r.password}@{r.host}:{r.port}/{r.db}"
 
     @property
     def postgres_env_available(self) -> bool:
@@ -217,25 +344,15 @@ def assert_db_resolution_sanctioned(data_dir) -> None:
 
 
 def resolved_postgres_db_name(config) -> str:
-    """The POST-resolution PostgreSQL DB NAME (env-wins), normalized.
+    """The POST-resolution PostgreSQL DB NAME, normalized.
 
-    Mirrors ``EnsembleConfig.get_postgres_url``'s env-wins expression
-    EXACTLY — ``os.environ.get("POSTGRES_DB", config.postgres.db)`` — so
-    the prod-DSN fence sees the SAME name the connection will use: an
-    ambient ``POSTGRES_DB`` override of a tier-1 file boot is INSIDE the
-    predicate's view (component B2 §4.2/§4.5, the env-wins poison
-    closure). The factory keeps its own inline env-wins line in
-    ``daemon/repositories/factory.create_postgres_engine`` — this
-    resolved-NAME helper MIRRORS that expression (it does not serve
-    both DSN construction sites); the rendered URL is NEVER parsed
-    (passwords containing ``?``/``@`` break URL parsing — the
-    documented reason the factory uses ``URL.create``).
-
-    Normalization follows the house idiom (``_auto_derive_env``'s
-    ``db_hint``): ``.strip().lower()`` before comparison — the predicate
-    is a name-safety check, not a SQL identifier match.
+    Uses the SAME provenance-aware resolver as get_postgres_url so the
+    prod-DSN fence sees the SAME name the connection will use. An
+    explicitly-provided config db is never overridden by an ambient
+    POSTGRES_DB (g8-precedence); a defaulted/absent db falls back to
+    the ambient env.
     """
-    return os.environ.get("POSTGRES_DB", config.postgres.db).strip().lower()
+    return resolve_postgres_settings(config).db.strip().lower()
 
 
 def assert_prod_dsn_sanctioned(ensemble_config) -> None:

@@ -220,27 +220,39 @@ async def _open_sqlite_adapter(db_path: Path) -> CheckpointerAdapter:
 def _build_pg_connection_string(config: EnsembleConfig) -> str:
     """Build the PostgreSQL connection string used by psycopg/asyncpg.
 
-    Honors, in order of precedence:
-    1. ``POSTGRES_URL`` — full DSN, returned as-is
-    2. ``POSTGRES_HOST`` / ``POSTGRES_PORT`` / ``POSTGRES_DB`` / ``POSTGRES_USER`` /
-       ``POSTGRES_PASSWORD`` — env vars (override file values for credential rotation)
-    3. ``config.postgres`` — values loaded from ``ensemble.json``
+    Resolution (g8-precedence): an explicitly-provided config value is never
+    overridden by an ambient ``POSTGRES_*`` env var. Absent/defaulted fields
+    fall back to the ambient env. ``POSTGRES_URL`` is honored ONLY when no
+    postgres field is explicit; otherwise it is ignored (and journaled) so it
+    cannot override an explicit config.
 
     Returns a DSN of the form ``postgresql://user:password@host:port/db`` which is
     accepted by both ``psycopg.AsyncConnection.connect`` and ``asyncpg.create_pool``.
     """
-    # 1. Full DSN shortcut
-    direct = os.environ.get("POSTGRES_URL")
-    if direct:
-        return direct
+    from daemon.ensemble_config import (
+        explicit_postgres_fields,
+        resolve_postgres_settings,
+    )
 
-    # 2/3. Compose from env vars (overriding file values)
-    pg = config.postgres
-    host = os.environ.get("POSTGRES_HOST", pg.host)
-    port = int(os.environ.get("POSTGRES_PORT", str(pg.port)))
-    db = os.environ.get("POSTGRES_DB", pg.db)
-    user = os.environ.get("POSTGRES_USER", pg.user)
-    password = os.environ.get("POSTGRES_PASSWORD", pg.password)
+    # 1. Full DSN shortcut — honored only when no field is explicit.
+    direct = os.environ.get("POSTGRES_URL")
+    explicit = explicit_postgres_fields(config)
+    if direct:
+        if explicit:
+            logger.info(
+                "POSTGRES_URL ignored: explicit postgres config present (%s)",
+                sorted(explicit),
+            )
+        else:
+            return direct
+
+    # 2/3. Compose from resolved settings (explicit wins; absent falls back to env).
+    r = resolve_postgres_settings(config)
+    host = r.host
+    port = r.port
+    db = r.db
+    user = r.user
+    password = r.password
 
     # URL-encode credentials so that special characters in user/password
     # (e.g. ``@``, ``:``, ``/``, ``?``, ``#``) cannot break the DSN.
