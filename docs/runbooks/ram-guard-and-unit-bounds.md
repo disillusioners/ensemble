@@ -342,6 +342,17 @@ commission report), never as an assertion.
 | `RAM_GUARD_UNMEASURED_BUDGET_BYTES` | `2147483648` (2 GiB) | `[ceiling_floor, fleet_hard_cap]` (validator, boot abort) | The cap `U` on the total PROVISIONAL paper (in-flight + registered-unsampled): a projection can never push the paper past `min(U, L − F)`. |
 | `RAM_GUARD_ADMISSION_GATE` | **ON** | empty ⇒ ON; `0`,`false`,`no`,`off` ⇒ OFF | **OFF disables ONLY the pre-spawn refusal** (the v0.31.68 posture) — registration, measurement and the kill ladder stay armed; the surgical brake for exactly the 2026-12-10 starvation class. The master `ENSEMBLE_RAM_GUARD` switch remains the full no-op. |
 
+> **UPGRADE NOTE (v0.32.49, loud by design).** The measured-anchored ledger's boot validators are
+> COUPLED across knobs, so a pre-existing operator setting that was valid before v0.32.49 can now
+> **abort the boot** with a `ValueError` (never silently clamped): `RAM_GUARD_FLEET_HARD_CAP_BYTES`
+> below 4 GiB (e.g. 3 GiB) violates `reserve_cap ≤ fleet_hard_cap // 2` against the default
+> `RAM_GUARD_RESERVE_CAP_BYTES` = 2 GiB, and `RAM_GUARD_CEILING_FLOOR_BYTES` ≥ 2 GiB violates
+> `floor + margin ≤ reserve_cap` against the default 256 MiB margin. Either shape refuses the boot
+> until the operator re-balances the pair (raise the hard cap to ≥ 2 × the reserve cap, or lower
+> the floor/margin into the cap) — or sets `ENSEMBLE_RAM_GUARD=0`, which bypasses validation.
+> This is the documented fail-closed direction: a config the ledger cannot honour must never be
+> guessed into a budget.
+
 **Module constants — not knobs** (no env surface; a change is a code change):
 `RAM_GUARD_REARM_MAX_EXTRA_BYTES = 33554432` · `RAM_GUARD_REARM_MIN_GROWTH_BYTES = 134217728` ·
 `RAM_GUARD_PENDING_MAX = 2` · `RAM_GUARD_GRACE_POLL_SLICE_SECONDS = 0.025` · `WAIT_SLACK_MS = 250` ·
@@ -1025,7 +1036,9 @@ lane_budget  = 0.75 × fleet_budget
 
 admission (SERIALIZED):
     ceiling_i = min(per_exec_ceiling, lane_remaining, fleet_remaining)
-    if ceiling_i < 256 MiB:  REFUSE  (reason="budget-exhausted")
+    if ceiling_i < 256 MiB or ceiling_i <= 0:  REFUSE  (reason="budget-exhausted"
+        iff the measured term is genuinely short, else
+        "budget-reservation-saturated" — the reason split, §5.2)
 ```
 
 `daemon/services/ram_guard/budget.py:15-47`, `:70-95`.
@@ -1082,6 +1095,12 @@ admission (SERIALIZED):
 * **The lane split** (`lane_budget = 0.75 × fleet_budget`) is the per-INSTANCE bound: one instance
   cannot consume the whole fleet. An instance's second concurrent execution competes with its own
   lane remainder *and* the fleet remainder.
+* **A non-positive ceiling is NEVER a grant (v0.32.49 Phase-3, F10).** The refusal predicate is
+  `ceiling_i < floor OR ceiling_i ≤ 0`. The `≤ 0` arm closes a starved-host hole on the
+  FLOOR-EXEMPT path (an explicit per-call ceiling, `floor_bytes = 0`): there `ceiling_i = 0` and
+  `0 < 0` was false, so a `MemoryMax = 0` execution was ADMITTED on a host with no fleet budget.
+  The refusal keeps the reason split — the measured term fits ⇒ `budget-reservation-saturated`
+  (projection). The production floor F (256 MiB) is unchanged; only the exempt path tightens.
 
 ### K.3 The containment shape — the transient service
 

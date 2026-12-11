@@ -1446,7 +1446,11 @@ class BackgroundProcessManager:
                         )
                     info.ram_killed = True
             _release_armed(info.ram_armed)
-        if info.ram_tracking_id:
+        # M1: the gate is the RESERVATION id, not the tracking id — the
+        # ledger release must run even when the registration never ran
+        # (``ram_tracking_id`` stays ""; the record-side release inside
+        # ``_ram_lane_release`` stays conditional on the tracking id).
+        if getattr(info, "ram_reservation_id", ""):
             try:
                 _ram_lane_release(info.ram_tracking_id, info.ram_reservation_id)
             except Exception as exc:  # pragma: no cover — defensive
@@ -1845,7 +1849,16 @@ class BackgroundProcessManager:
         # v0.32.49 — the admission's in-flight LEDGER entry id.  The
         # launch-failure arms below release it LEDGER-FIRST (a spawn
         # that never registers can never strand the grant).
+        # M1 (Phase 3): the id lands on ``info`` IMMEDIATELY — before
+        # the launch and the registration — so the lane's exit / orphan
+        # / cleanup release sites (which now gate on
+        # ``ram_reservation_id``) can return the paper even when the
+        # registration never ran and ``ram_tracking_id`` stays ""
+        # (the register-never-called shape; the pre-fix release sites
+        # gated on the tracking id and stranded the grant until the
+        # TTL net).
         reservation_id = str(getattr(prepared, "reservation_id", "") or "")
+        info.ram_reservation_id = reservation_id
         if not prepared.admitted:
             async with self._lock:
                 bucket.pop(process_id, None)
@@ -1947,7 +1960,8 @@ class BackgroundProcessManager:
         # present AND matching ⇒ ownership VERIFIED (never counted as
         # unverified).  The bash lane does the same with its own id.
         info.ram_tracking_id = ""
-        info.ram_reservation_id = reservation_id
+        # (M1: ``ram_reservation_id`` was assigned right after the
+        # admission — this site no longer re-assigns it.)
         if _ram_guard_active():
             record = _ram_register_spawn(
                 tracking_id=process_id,
@@ -2058,7 +2072,9 @@ class BackgroundProcessManager:
                         task.cancel()
                 # T8 — release the orphan's registration (best-effort,
                 # conditional, idempotent — never ends a live watch).
-                if info.ram_tracking_id:
+                # M1: gated on the RESERVATION id (the ledger release
+                # runs even when the registration never ran).
+                if getattr(info, "ram_reservation_id", ""):
                     try:
                         _ram_lane_release(info.ram_tracking_id, info.ram_reservation_id)
                     except Exception as exc:  # pragma: no cover
@@ -2455,7 +2471,9 @@ class BackgroundProcessManager:
             # T8 — release the guard registration on the cleanup path
             # (conditional, idempotent: a live watch / a claimed record
             # is never ended by a lane exit — the guard owns it).
-            if getattr(info, "ram_tracking_id", ""):
+            # M1: gated on the RESERVATION id (the ledger release runs
+            # even when the registration never ran).
+            if getattr(info, "ram_reservation_id", ""):
                 try:
                     _ram_lane_release(info.ram_tracking_id, info.ram_reservation_id)
                 except Exception as exc:  # pragma: no cover — defensive

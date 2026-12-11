@@ -679,6 +679,12 @@ class RamGuard:
                         unit=getattr(record, "unit", None),
                     )
                 )
+        # M6 (additive) — the measured / provisional split, the same two
+        # numbers the admission refuses on, projected into the observer's
+        # document (the snapshot schema version stays 1).
+        fleet_measured, fleet_unmeasured = self._budget.fleet_measured_unmeasured_bytes(
+            self._registry_view()
+        )
         return build_budget_snapshot(
             fleet_limit_bytes=int(fleet_limit),
             fleet_reserved_bytes=fleet_reserved,
@@ -686,6 +692,8 @@ class RamGuard:
             lane_limit_bytes=int(lane_limit),
             lanes=lanes,
             executions=executions,
+            fleet_measured_bytes=int(fleet_measured),
+            fleet_unmeasured_bytes=int(fleet_unmeasured),
             boot_epoch=self._boot_epoch,
             instance_id=self._daemon_instance_id,
             generated_at=time.time(),
@@ -806,8 +814,53 @@ class RamGuard:
             requested_ceiling = int(ceiling_bytes)
             ceiling_source = CEILING_SOURCE_EXPLICIT
             floor_bytes = 0
+        # ── The OFF short-circuit FIRST (M7): a gate-OFF admission pays
+        # NO host read — neither the MemAvailable read nor the daemon's
+        # own ANONYMOUS-footprint read (the footprint reader logs an
+        # ERROR and fail-closes the fleet budget when UNKNOWN — pure
+        # noise on a path that reserves nothing).  The OFF outcome's
+        # ceiling is the guard's ONE BOOT-TIME SNAPSHOT (or the caller's
+        # explicit per-call ceiling); ``mem_available_bytes`` is 0 —
+        # honest: it was not read. ──
+        if not self._enabled or not self._admission_gate:
+            # The OFF short-circuit (§6 leak table, last row): admitted,
+            # reserved 0, NO ledger entry — mirrors ``register()``'s
+            # disabled refusal and the guard-off posture at
+            # ``spawn.py`` (the pre-existing "the lanes spawn directly"
+            # branch).  Without this, an admission on a disabled guard
+            # reserved paper that ``register()`` then refused to
+            # consume — the register-never-called leak shape.
+            if ceiling_bytes is None:
+                requested_ceiling = int(self._resolved_ceiling_bytes)
+                ceiling_source = str(self._ceiling_source)
+            # M8: the budget block carries the SNAPSHOT SHAPE with
+            # ``budget_kind=""`` — never ``{}`` — so every consumer
+            # (the record's budget block, the envelope builder) reads a
+            # coherent admitted snapshot, not a keyless dict.  The
+            # zero-snapshot: the gate-OFF admission reserves nothing and
+            # derived no limits.
+            return AdmissionOutcome(
+                admitted=True,
+                ceiling_bytes=requested_ceiling,
+                ceiling_source=ceiling_source,
+                budget=BudgetSnapshot(
+                    fleet_limit_bytes=0,
+                    fleet_reserved_bytes=0,
+                    fleet_remaining_bytes=0,
+                    lane_limit_bytes=0,
+                    lane_reserved_bytes=0,
+                    execution_ceiling_bytes=0,
+                    budget_kind="",
+                ).as_dict(),
+                reason=None,
+                lane_key=lane_key,
+                mem_available_bytes=0,
+                reserved_bytes=0,
+                reservation_id="",
+            )
         # ── ONE MemAvailable read per admission (§6) — threaded to both
-        # the ceiling resolver and the ledger. ──
+        # the ceiling resolver and the ledger; BELOW the OFF
+        # short-circuit (M7) so the gate-ON flow only pays it. ──
         available = self._available_bytes()
         if available is None:
             available = 0
@@ -823,25 +876,6 @@ class RamGuard:
                 floor_bytes = 0
         # ── D3 (corrected) — the daemon's own ANONYMOUS footprint (D) ──
         footprint = self._daemon_anon_bytes()
-        if not self._enabled or not self._admission_gate:
-            # The OFF short-circuit (§6 leak table, last row): admitted,
-            # reserved 0, NO ledger entry — mirrors ``register()``'s
-            # disabled refusal and the guard-off posture at
-            # ``spawn.py`` (the pre-existing "the lanes spawn directly"
-            # branch).  Without this, an admission on a disabled guard
-            # reserved paper that ``register()`` then refused to
-            # consume — the register-never-called leak shape.
-            return AdmissionOutcome(
-                admitted=True,
-                ceiling_bytes=requested_ceiling,
-                ceiling_source=ceiling_source,
-                budget={},
-                reason=None,
-                lane_key=lane_key,
-                mem_available_bytes=available,
-                reserved_bytes=0,
-                reservation_id="",
-            )
         # The reservation id: the caller's tracking id when it has one
         # (the common case — the lane's own stamp), else a minted uuid4
         # (no ``""`` key collision; the lane's finally releases it).
@@ -944,10 +978,17 @@ class RamGuard:
             ]
 
     def _flush_budget_reclaims(self) -> int:
-        """Surface the ledger's TTL-net reclaims into the guard counter."""
+        """Surface the ledger's TTL-net reclaims into the guard counter.
+
+        The counter bump holds the guard lock — ``GuardCounters.bump``
+        documents "the caller holds the guard lock" (the tick thread
+        and the admission path both land here; the bump is the only
+        writer).
+        """
         pending = self._budget.take_pending_reclaims()
         if pending:
-            self._counters.bump("ram_budget_inflight_reclaimed", pending)
+            with self._lock:
+                self._counters.bump("ram_budget_inflight_reclaimed", pending)
         return pending
 
     def _reconcile_budget(self, now: float) -> int:
@@ -963,10 +1004,16 @@ class RamGuard:
         ``reservation_bytes`` paper projection for the observer's
         snapshot); it NEVER changes a live record's ``ceiling_bytes`` /
         ``MemoryMax`` / kill threshold.
+
+        The RETURN is the reclaims surfaced ONCE: ``BudgetLedger
+        .reconcile`` already queues each reclaim into
+        ``_pending_reclaims``, so the flush alone carries the count —
+        adding ``reconcile``'s own return double-counted the same
+        event in this method's return value.
         """
         view = self._registry_view()
-        reclaimed = self._budget.reconcile(view, now=now)
-        total = reclaimed + self._flush_budget_reclaims()
+        self._budget.reconcile(view, now=now)
+        total = self._flush_budget_reclaims()
         papers = self._budget.reservation_papers(view)
         with self._lock:
             for record in view:
@@ -1347,7 +1394,20 @@ class RamGuard:
         # re-derived.  It writes ONLY ledger state + each record's
         # ``reservation_bytes`` paper projection — NEVER a live
         # record's ceiling_bytes / MemoryMax / kill threshold. ──
-        self._reconcile_budget(now)
+        # M5: the reconcile is BEST-EFFORT — an exception here must NOT
+        # skip the heartbeat stamp below, skip the snapshot publish, or
+        # count a missed sample (a degraded OBSERVER read-side must
+        # never masquerade as a failed MEASUREMENT tick).
+        try:
+            self._reconcile_budget(now)
+        except Exception as exc:  # noqa: BLE001 — the observer never breaks the tick
+            logger.warning(
+                "ram-guard: the tick's budget reconciliation failed "
+                "(%s: %s) — the ledger's read-side is degraded; the "
+                "heartbeat stamp and the measurement tick are unaffected",
+                type(exc).__name__,
+                exc,
+            )
         # Heartbeat truthfulness (C6): stamp last_tick_at ONLY after a
         # completed scan (a failed tick leaves it stale).
         with self._lock:

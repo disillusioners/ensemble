@@ -47,6 +47,13 @@ def admitted_outcome(
 ) -> AdmissionOutcome:
     """A REAL admitted outcome — the lane's happy path."""
     ceiling = int(ceiling_bytes)
+    # v0.32.49 / M1 (Phase 3): the admission's in-flight entry id.  The
+    # lane's release sites (proc lane) gate on ``ram_reservation_id`` so
+    # the ledger release runs even when the registration never ran; the
+    # recording double carries it so those sites fire (the test seam
+    # tracks the production field).
+    import uuid as _uuid
+
     return AdmissionOutcome(
         admitted=True,
         ceiling_bytes=ceiling,
@@ -62,6 +69,7 @@ def admitted_outcome(
         reason=None,
         lane_key=(instance_id or "daemon"),
         mem_available_bytes=0,
+        reservation_id="ram-res-%s" % _uuid.uuid4().hex,
     )
 
 

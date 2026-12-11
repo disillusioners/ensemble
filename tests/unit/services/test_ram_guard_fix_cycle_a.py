@@ -333,10 +333,15 @@ def test_the_ledger_drains_to_zero_across_a_full_lifecycle(tmp_path, kill_census
     assert second.admitted is True, second.reason
 
 
-def test_release_is_idempotent_no_double_return(tmp_path, kill_census):
+def test_release_is_idempotent_no_double_return(tmp_path, kill_census, monkeypatch):
     """Two exit paths racing one record return the grant ONCE."""
     root = build_tree(tmp_path / "proc")
     guard, _root = make_guard(tmp_path, root=root, daemon_footprint=_FixedFootprint(256 * MIB))
+    # F10 (Phase 3): the admission must succeed with a real ceiling —
+    # patch the platform seam (NullMemoryInfo on darwin) so the guard's
+    # fleet budget is non-zero (the test's subject is the idempotency
+    # of ``_release_reservation_once``, not the admission's refusal).
+    monkeypatch.setattr(guard, "_available_bytes", lambda: 8 * 1024 * 1024 * 1024)
     record, outcome = _admitted_record(guard)
 
     guard._release_reservation_once(record)

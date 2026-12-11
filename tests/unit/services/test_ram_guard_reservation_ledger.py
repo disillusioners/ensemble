@@ -469,6 +469,50 @@ class TestTheDerivedPaperAccounting:
         )
 
 
+# ── F10 — a non-positive ceiling is NEVER a grant ──────────────────────────
+
+
+class TestTheZeroCeilingIsNeverAGrant:
+    """F10 — the floor-EXEMPT path could admit ``ceiling_i = 0``.
+
+    The refusal predicate was ``ceiling_i < floor``: with the floor
+    EXEMPTED (an explicit per-call ceiling, ``floor_bytes = 0``) a
+    starved host (``L = 0``) yields ``ceiling_i = 0`` and ``0 < 0`` is
+    false — the admission GRANTED a zero ceiling (a ``MemoryMax = 0``
+    execution) instead of refusing.  The tightened predicate
+    (``ceiling_i < floor or ceiling_i <= 0``) refuses it.  The
+    production floor F is unchanged — this tightens ONLY the exempt
+    path; the healthy-host explicit admission is the control.
+    """
+
+    def test_an_explicit_ceiling_on_a_starved_host_is_refused(self):
+        ledger = _ledger()
+        # A = 2 GiB with D = 2.8 GiB ⇒ L = 0 ⇒ fleet_remaining = 0 ⇒
+        # ceiling_i = min(4 GiB, 0, 0) = 0 — the explicit (floor-exempt)
+        # request must be REFUSED, never granted at zero.
+        result = _admit(
+            ledger, "i-1", 4 * GIB, 2 * GIB, int(2.8 * GIB), floor_bytes=0
+        )
+        assert result.admitted is False, result.budget.as_dict()
+        assert result.ceiling_bytes == 0, result.budget.as_dict()
+        # The measured term fits (0 + 0 ≤ 0) ⇒ the PROJECTION reason —
+        # the exhaustion code stays reserved for the genuine shortage.
+        assert result.reason == REASON_BUDGET_RESERVATION_SATURATED, result.reason
+        assert result.budget.budget_kind == "projection", result.budget.as_dict()
+        assert ledger.fleet_reserved_bytes() == 0
+        assert ledger.live_grants() == 0
+
+    def test_the_explicit_ceiling_still_admits_on_a_healthy_host(self):
+        """The control: the floor-exempt path is unchanged where it fits."""
+        ledger = _ledger()
+        result = _admit(
+            ledger, "i-1", 4 * GIB, 12 * GIB, int(2.8 * GIB), floor_bytes=0
+        )
+        assert result.admitted is True, result.reason
+        assert result.ceiling_bytes == 4 * GIB, result.budget.as_dict()
+        assert ledger.fleet_reserved_bytes() == result.reserved_bytes > 0
+
+
 # ── The limit is derived INSIDE the lock; the formula is unchanged ─────────
 
 

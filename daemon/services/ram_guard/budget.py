@@ -563,8 +563,21 @@ class BudgetLedger:
                 )
 
             # The TTL safety net: an entry that never registered AND was
-            # never released cannot hold paper forever.
-            self._expire_inflight(stamp)
+            # never released cannot hold paper forever.  The view's ids
+            # are HANDED OFF, never reclaimed (M4): an entry whose record
+            # already exists is a LIVE execution — popping it here is the
+            # hand-off the registration's own release already performed,
+            # not a reclaim.
+            self._expire_inflight(
+                stamp,
+                known_ids=frozenset(
+                    item_id
+                    for item_id, _lane, _ceiling, _measured, _samples in (
+                        _view_fields(item) for item in view
+                    )
+                    if item_id
+                ),
+            )
 
             # ── The ledger's DERIVED view: records ∪ in-flight ──
             inflight_items = list(self._inflight.values())
@@ -642,7 +655,15 @@ class BudgetLedger:
             # The remaining values are TRUE (a NEGATIVE remaining is the
             # SATURATION signal: the fleet is over its own budget ⇒ the
             # new spawn is refused while the live ones continue).
-            if ceiling_i < floor:
+            # F10 (Phase 3): ``ceiling_i <= 0`` is a refusal TOO — the
+            # floor-EXEMPT path (an explicit per-call ceiling,
+            # ``floor_bytes = 0``) used to ADMIT a zero/negative ceiling
+            # on a starved host: ``0 < 0`` is false, so the floor
+            # refusal never fired and a ``MemoryMax = 0`` execution was
+            # granted.  A non-positive ceiling is never a grant; the
+            # reason split still applies (the production floor F is
+            # unchanged — this tightens ONLY the exempt path).
+            if ceiling_i < floor or ceiling_i <= 0:
                 # THE REASON SPLIT (§5.2): the MEASURED term alone
                 # refuses ⇒ the genuine shortage code; the PROJECTION
                 # paper (margins + provisional) ⇒ the saturated code.
@@ -781,15 +802,30 @@ class BudgetLedger:
             self._rederive_lanes(view)
             return reclaimed
 
-    def _expire_inflight(self, now: float) -> int:
+    def _expire_inflight(
+        self, now: float, known_ids: Optional[frozenset] = None
+    ) -> int:
         """The admit-time TTL sweep — the same net, run at admission.
 
         (The tick's :meth:`reconcile` is the owner; this is the second
         sweep so a wedged tick thread cannot strand paper under an
-        admission.)  Returns the number reclaimed.
+        admission.)  **M4 invariant: a live entry is never RECLAIMED
+        here.**  An id the registry view already owns is a REGISTERED,
+        LIVE execution — its entry is HANDED OFF (popped silently, the
+        record owns the derived paper), exactly like
+        :meth:`reconcile`'s hand-off leg; only an entry that is BOTH
+        unknown to the view AND older than the TTL is reclaimed (the
+        leak backstop, counted).  Returns the number reclaimed.
         """
+        known = known_ids if known_ids is not None else frozenset()
         reclaimed = 0
         for rid, entry in list(self._inflight.items()):
+            if rid in known:
+                # The hand-off — NOT a reclaim: the record owns the
+                # reservation now (no leak counter, no error log for a
+                # live execution).
+                self._inflight.pop(rid, None)
+                continue
             if (float(now) - entry.admitted_at) > self._inflight_ttl_seconds:
                 self._inflight.pop(rid, None)
                 reclaimed += 1
@@ -804,6 +840,37 @@ class BudgetLedger:
                     self._inflight_ttl_seconds,
                 )
         return reclaimed
+
+    def fleet_measured_unmeasured_bytes(self, registry_view) -> "tuple[int, int]":
+        """The measured / provisional split of the paper — PURE.
+
+        The same split the admission refuses on: Σ ``last_total_bytes``
+        over SAMPLED records (``fleet_measured_bytes``) and Σ derived
+        paper over UNsampled items — the view's records PLUS this
+        ledger's own in-flight entries (``fleet_unmeasured_bytes``).
+        No mutation, no clock; the observer's snapshot carries it
+        (M6, additive — the snapshot schema version stays 1).
+        """
+        with self._lock:
+            everything = list(registry_view) + list(self._inflight.values())
+            measured = 0
+            unmeasured = 0
+            for _item_id, _lane, ceiling, item_measured, samples in (
+                _view_fields(item) for item in everything
+            ):
+                paper = _paper_of(
+                    ceiling_bytes=ceiling,
+                    last_total_bytes=item_measured,
+                    samples=samples,
+                    floor_bytes=self._ceiling_floor_bytes,
+                    margin_bytes=self._reserve_margin_bytes,
+                    reserve_cap_bytes=self._reserve_cap_bytes,
+                )
+                if int(samples) <= 0:
+                    unmeasured += paper
+                else:
+                    measured += max(0, int(item_measured))
+            return measured, unmeasured
 
     def _rederive_lanes(self, registry_view) -> None:
         """Re-derive EVERY lane's ``reserved_bytes`` from the view.

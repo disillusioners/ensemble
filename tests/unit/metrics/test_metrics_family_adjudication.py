@@ -432,6 +432,9 @@ PRE_EXISTING_DAEMON_OFFENDERS = frozenset(
         "daemon/repositories/bash_spawn/repository.py",  # foreign-lane 6aa357dc3 bash-spawn reaper
         "daemon/services/orphan_watcher_sweep.py",  # foreign-lane 5044dc148 orphan-watcher fix
         "daemon/services/ram_guard/guard.py",  # foreign-lane e924e3e1d ram-guard poll
+        # ram-gate-reservation 831f746b6 (v0.32.49) — the ledger-first
+        # release facade on the guard package (F3 ownership row, 2026-12-11)
+        "daemon/services/ram_guard/__init__.py",  # ram-gate-reservation 831f746b6
         "daemon/services/schedule_fire_notify.py",  # foreign-lane b1b445754 schedule-fire-notify
         "daemon/services/schedule_fire_notify_metrics.py",  # foreign-lane b1b445754 schedule-fire-notify
         "daemon/services/scheduling_service.py",  # foreign-lane b1b445754 schedule-fire-notify

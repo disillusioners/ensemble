@@ -89,7 +89,9 @@ REASON_GROUP_UNKNOWN = "refused:group-unknown"
 #: refusal here — transient, self-healing ≤ 1 tick.
 REASON_BUDGET_RESERVATION_SATURATED = "budget-reservation-saturated"
 
-#: The authoritative exact set — 15 codes (§15 B4; §18.2).
+#: The authoritative exact set — 22 codes: the 15 §15 B4 originals (below,
+#: order unchanged) + the six 2026-12-08 tool-level codes + the v0.32.49
+#: admission code (§15 B4; §18.2; the v0.32.49 measured-anchored ledger).
 REASON_SET: tuple[str, ...] = (
     REASON_TERM_ESRCH,
     REASON_GROUP_DEAD_AFTER_GRACE,
