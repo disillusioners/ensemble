@@ -409,7 +409,7 @@ class JobQueueRepository:
         )
 
     # Backward-compat alias for the renamed method.
-
+    count_jobs_by_status = count_jobs_by_admission
     def reassign_pending_jobs_atomic(
         self,
         from_queue_id: str,
