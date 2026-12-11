@@ -789,8 +789,33 @@ ceiling_i     = min(requested, lane_remaining, fleet_remaining)   # FIXED at adm
 reservation_i = clamp(measured_i + M, F, min(ceiling_i, RC))      # re-derived per tick
 ```
 
-A FRESH execution holds only `F` (the 256 MiB admission floor) until its
-first sample; the per-tick reconciliation re-derives every lane's
+**`M` AND `F` ARE TWO DISTINCT KNOBS — the same 256 MiB default, two
+different files, two different roles.**  A reader who takes the floor
+alone reads the model wrong, so the model is never described by `F`
+alone:
+
+* **`M` — the MARGIN** (`RAM_GUARD_RESERVE_MARGIN_BYTES`, default
+  `268435456` = 256 MiB — `daemon/services/ram_guard/budget.py`): the
+  **ADDITIVE** term a SAMPLED execution carries ABOVE its measured
+  usage (`measured_i + M`).
+* **`F` — the FLOOR** (`RAM_GUARD_CEILING_FLOOR_BYTES`, default
+  `268435456` = 256 MiB — `daemon/services/ram_guard/ceiling.py`): the
+  admission floor and the clamp's **LOWER BOUND** — it bounds, it is
+  never added.
+* **`RC` — the CAP** (`DEFAULT_RESERVE_CAP_BYTES`, default
+  `2147483648` = 2 GiB — `daemon/services/ram_guard/budget.py`): the
+  per-execution LEDGER cap (never `MemoryMax`).
+
+They merely DEFAULT to the same 256 MiB — `M` is added, `F` bounds.  The
+arithmetic lives in ONE place (`_paper_of`, `budget.py`): fresh /
+unsampled ⇒ `min(F, ceiling)`; sampled ⇒
+`clamp(measured + M, F, min(ceiling, RC))`.
+
+A FRESH execution holds only `F` (the 256 MiB admission floor — the
+UNSAMPLED case, `min(F, ceiling)`) until its first sample; from that
+sample on its paper is `clamp(measured_i + M, F, min(ceiling_i, RC))` —
+the measured usage **PLUS the margin `M`**, floored at `F` and capped at
+`min(ceiling_i, RC)`.  The per-tick reconciliation re-derives every lane's
 `reserved_bytes` from (records ∪ in-flight) — never accumulated.  The
 reason split: `budget-exhausted` is emitted ONLY when
 `Σ measured + F > L` (the genuine measured shortage, `budget_kind=
@@ -815,7 +840,10 @@ admission invariant: `R_fleet + F ≤ L` AND `R_lane + F ≤ lane_lim`.
 * **The 256 MiB floor is an ADMISSION floor, never a grant.**  Below it the
   spawn is REFUSED (`budget-exhausted`); the floor is never granted anyway.
   On a starved host (`A − D − R < 256 MiB`) EVERY guarded spawn is refused:
-  that is the intended fail-closed behaviour.
+  that is the intended fail-closed behaviour.  (The floor `F` is NOT the
+  margin `M`: `M` is the ADDITIVE term of a SAMPLED execution's paper,
+  `F` is the clamp's lower bound and the admission floor — two distinct
+  knobs that merely default to the same 256 MiB.)
 * **Saturation:** as the fleet consumes memory `A` falls, so `fleet_budget`
   falls and `Σ reserved` can exceed it ⇒ `fleet_remaining < 0` ⇒ new spawns
   are refused while the existing executions continue (each is kernel-capped
