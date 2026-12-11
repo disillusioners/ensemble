@@ -24,12 +24,25 @@ re-declared); an UNREADABLE /proc/<pid>/cwd is UNKNOWN-HELD, never unheld;
 a PARTIAL process census refuses exactly as the core refuses on a partial
 ProcessTable.
 
+THE CLASS-PREDICATE PINS (the runbook §3 predicate, narrowed in code):
+
+DP-1 (criterion b) — class membership needs BOTH build-provenance sidecars
+(the FE one is FIVE levels deep).  A BE-only tree is NOT a class member.
+DP-2 (criterion a) — class membership needs the tree DETACHED at a release
+tag.  A branch-attached tree is NOT a class member.
+(D)  — the `staged-release` KEEP ROLE is granted only while the staged
+release's OWN directory still exists; a `staged` journal row whose release
+dir was evicted grants NO keep role (label `staged-release-void`, reason
+`staged-release-dir-absent`) and the tree falls through to the NORMAL
+ladder.
+
 Synthetic fixtures build a THROWAWAY git repo in pytest tmp — the real host
 trees are NEVER touched (dry-run only against the real repo; --apply runs
 ONLY against the throwaway fixture).  The real-inventory canary asserts the
 PARTITION BY ROLE — never a candidate count, so it stays green as the host
 grows.
 """
+import ast
 import json
 import os
 import re
@@ -44,6 +57,9 @@ SCRIPT = os.path.abspath(
 REAL_REPO = "/home/nea/ensemble-src"
 REAL_INSTALL_ROOT = "/home/nea/agents-ensemble"
 SIDECAR_REL = "dist/ensemble-prod.build-provenance.json"
+#: The FE sidecar is FIVE levels deep — a shallow sweep misses it.
+FE_SIDECAR_REL = ("frontend/dist/frontend/browser/"
+                  "index.html.build-provenance.json")
 
 #: terminal SUCCESS event names (the executor's set — a rollback/abort/fail
 #: never proves a promotion).  Duplicated here ON PURPOSE: this is the test's
@@ -98,14 +114,29 @@ def commit_file(repo, rel, content, msg):
     return git("rev-parse", "HEAD", cwd=repo)
 
 
-def add_stage_worktree(src, path, commitish, *, sidecar=True, dirt=False):
-    """A THROWAWAY stage-tree fixture: sidecar-carrying registered worktree."""
-    subprocess.run(["git", "-C", str(src), "worktree", "add", "--detach",
-                    str(path), commitish], check=True, capture_output=True)
+def add_stage_worktree(src, path, commitish, *, sidecar=True, dirt=False,
+                       fe_sidecar=True, detached=True):
+    """A THROWAWAY stage-tree fixture: sidecar-carrying registered worktree.
+
+    A REAL class member carries BOTH build-provenance sidecars (the runbook
+    §3 (b) predicate) — `fe_sidecar=False` builds the DP-1 counter-example
+    (a BE-only tree), `detached=False` builds the DP-2 counter-example (a
+    tree sitting ON A BRANCH at a release tag).
+    """
+    args = ["git", "-C", str(src), "worktree", "add"]
+    if detached:
+        args.append("--detach")
+    args += [str(path), str(commitish)]
+    subprocess.run(args, check=True, capture_output=True)
     if sidecar:
         os.makedirs(os.path.join(str(path), "dist"), exist_ok=True)
         with open(os.path.join(str(path), SIDECAR_REL), "w") as f:
             f.write('{"artifact_sha256": "fixture"}\n')
+    if sidecar and fe_sidecar:
+        fe_path = os.path.join(str(path), FE_SIDECAR_REL)
+        os.makedirs(os.path.dirname(fe_path), exist_ok=True)
+        with open(fe_path, "w") as f:
+            f.write('{"artifact_sha256": "fixture-fe"}\n')
     if dirt:
         with open(os.path.join(str(path), "scratch-uncommitted.txt"), "w") as f:
             f.write("uncommitted dirt — the only copy\n")
@@ -117,10 +148,18 @@ def state_json(current, previous, history):
             "in_flight": None, "history": history}
 
 
-def write_state(root, doc):
+def write_state(root, doc, release_dirs=()):
+    """Write the release journal, and the release DIRECTORIES it names.
+
+    A staged release HAS its own directory until retention evicts it —
+    `release_dirs` creates the ones that still exist.  A staged tag whose
+    directory is ABSENT is the (D) keep-rule cross-check's case.
+    """
     os.makedirs(os.path.join(str(root), "releases"), exist_ok=True)
     with open(os.path.join(str(root), "releases", "state.json"), "w") as f:
         json.dump(doc, f)
+    for name in release_dirs:
+        os.makedirs(os.path.join(str(root), "releases", name), exist_ok=True)
 
 
 def write_proc_entry(root, pid, *, cwd=None, unreadable=False, exe=None):
@@ -199,8 +238,9 @@ def fixture_repo(tmp_path_factory):
     git("config", "user.email", "t@example.test", cwd=src)
     git("config", "user.name", "fixture", cwd=src)
     git("remote", "add", "origin", str(origin), cwd=src)
-    # .gitignore ignores dist/ — mirrors the real class (ignored build output)
-    commit_file(src, ".gitignore", "dist/\n", "base")
+    # .gitignore ignores dist/ AND frontend/dist/ — mirrors the real class
+    # (ignored build output: the FE sidecar lives under frontend/dist/)
+    commit_file(src, ".gitignore", "dist/\nfrontend/dist/\n", "base")
     git("push", "origin", "HEAD:refs/heads/latest", cwd=src)
 
     b = commit_file(src, "app.txt", "b\n", "v9.9.9 content")
@@ -229,7 +269,7 @@ def fixture_repo(tmp_path_factory):
                               input="".join(entries), capture_output=True,
                               text=True, check=True).stdout.strip()
 
-    ignore_blob = _blob("dist/\n")
+    ignore_blob = _blob("dist/\nfrontend/dist/\n")
     # UNPUSHED commit C — branches off B, NEVER pushed: origin/latest (at G)
     # does not contain it, so per-tree `origin/latest..HEAD` = 1.
     tree_c = _tree(f"100644 blob {ignore_blob}\t.gitignore\n",
@@ -256,6 +296,9 @@ def fixture_repo(tmp_path_factory):
     staged_ev = {"ts": "2026-12-06T09:00:00Z", "event": "staged",
                  "detail": f"release v9.9.10 staged at {base}/releases/v9.9.10 "
                            "(rollback_safe=true) — awaiting ceremony"}
+    staged_ev_96 = {"ts": "2026-12-05T09:00:00Z", "event": "staged",
+                    "detail": f"release v9.9.6 staged at {base}/releases/v9.9.6 "
+                              "(rollback_safe=true) — awaiting ceremony"}
     commit_ev = {"ts": "2026-12-06T08:00:00Z", "event": "commit",
                  "detail": "promote v9.9.9 committed (gate+soak green; "
                            "previous=v9.9.7; verify_elapsed_s=44s)"}
@@ -264,9 +307,11 @@ def fixture_repo(tmp_path_factory):
 
     install_full = base / "install-full"           # staged + a SUCCESSFUL promote
     write_state(install_full,
-                state_json("v9.9.9", "v9.9.7", [commit_ev, staged_ev, rollback_ev]))
+                state_json("v9.9.9", "v9.9.7", [commit_ev, staged_ev, rollback_ev]),
+                release_dirs=("v9.9.10",))
     install_no_commit = base / "install-nocommit"  # staged, NOTHING promoted
-    write_state(install_no_commit, state_json("v9.9.9", "v9.9.7", [staged_ev]))
+    write_state(install_no_commit, state_json("v9.9.9", "v9.9.7", [staged_ev]),
+                release_dirs=("v9.9.10",))
     install_old_commit = base / "install-oldcommit"  # promote of v9.9.6 only
     write_state(install_old_commit, state_json(
         "v9.9.9", "v9.9.7",
@@ -274,6 +319,18 @@ def fixture_repo(tmp_path_factory):
           "detail": "promote v9.9.6 committed (gate+soak green)"}]))
     install_empty = base / "install-empty"         # NO journal at all
     os.makedirs(install_empty, exist_ok=True)
+    # (D) THE VOIDED-STAGED CASES — a `staged` journal row whose release
+    # DIRECTORY was evicted (retention_evict removes the directory and
+    # leaves the row).  install_void: the staged tag is v9.9.10 (the tree
+    # the whole-class partition uses).  install_void_retire: the staged tag
+    # is v9.9.6 — a tag OLDER than the promoted v9.9.9, so the NORMAL
+    # LADDER can retire that tree once the voided pin stops keeping it.
+    install_void = base / "install-void"
+    write_state(install_void,
+                state_json("v9.9.9", "v9.9.7", [commit_ev, staged_ev, rollback_ev]))
+    install_void_retire = base / "install-void-retire"
+    write_state(install_void_retire,
+                state_json("v9.9.9", "v9.9.7", [commit_ev, staged_ev_96]))
 
     # ---- fake /proc roots -------------------------------------------------
     proc_empty = base / "proc-empty"               # complete census, no holder
@@ -293,6 +350,8 @@ def fixture_repo(tmp_path_factory):
            "install_no_commit": str(install_no_commit),
            "install_old_commit": str(install_old_commit),
            "install_empty": str(install_empty),
+           "install_void": str(install_void),
+           "install_void_retire": str(install_void_retire),
            "proc_empty": str(proc_empty),
            "proc_holder": str(proc_holder),
            "proc_unreadable": str(proc_unreadable)}
@@ -365,7 +424,10 @@ def test_whole_class_partition(fixture_repo, tmp_path):
     v = verdicts(r.stdout)
     assert "KEEP" in v[fr["wts"]["current"]] and "current-release" in v[fr["wts"]["current"]]
     assert "KEEP" in v[fr["wts"]["rollback"]] and "rollback-target" in v[fr["wts"]["rollback"]]
-    assert "KEEP" in v[fr["wts"]["staged"]] and "staged-release" in v[fr["wts"]["staged"]]
+    assert "KEEP" in v[fr["wts"]["staged"]]
+    # the role is compared EXACTLY: `staged-release-void` is a substring of
+    # `staged-release` and must never satisfy a keep-role assertion.
+    assert fields(v[fr["wts"]["staged"]])["role"] == "staged-release"
     assert "RETIRE" in v[fr["wts"]["retire"]]
     assert "REFUSE" in v[fr["wts"]["unpushed"]]
     assert "REFUSE" in v[fr["wts"]["d4"]]
@@ -380,7 +442,8 @@ def fresh_retire_tree(fr, tmp_path, name):
 
     `git worktree remove` is destructive, so apply tests never spend the
     module-scoped fixture's own v9.9.6 tree — each builds a fresh one at the
-    same (already pushed, already tagged) commit.
+    same (already pushed, already tagged) commit.  It carries BOTH
+    build-provenance sidecars: a class member does (runbook §3 (b)).
     """
     path = os.path.join(str(tmp_path), name)
     subprocess.run(["git", "-C", fr["src"], "worktree", "add", "--detach",
@@ -388,6 +451,10 @@ def fresh_retire_tree(fr, tmp_path, name):
     os.makedirs(os.path.join(path, "dist"), exist_ok=True)
     with open(os.path.join(path, SIDECAR_REL), "w") as f:
         f.write('{"artifact_sha256": "fixture"}\n')
+    fe_path = os.path.join(path, FE_SIDECAR_REL)
+    os.makedirs(os.path.dirname(fe_path), exist_ok=True)
+    with open(fe_path, "w") as f:
+        f.write('{"artifact_sha256": "fixture-fe"}\n')
     return path
 
 
@@ -404,7 +471,7 @@ def test_staged_tree_classifies_keep_when_clean_pushed_unheld(fixture_repo, tmp_
     assert r.returncode == 0, r.stderr
     line = verdicts(r.stdout)[fr["wts"]["staged"]]
     assert "KEEP" in line, f"staged tree must KEEP, got: {line}"
-    assert "staged-release" in line, line
+    assert fields(line)["role"] == "staged-release", line
     assert "dirty=0" in line and "unpushed=0" in line and "held=no" in line, line
     # auto-detection agrees with the journal the state file records
     assert "staged-source=journal" in r.stdout
@@ -422,7 +489,7 @@ def test_explicit_staged_flag_protects_without_a_journal(fixture_repo, tmp_path)
     assert r.returncode == 0, r.stderr
     assert "staged-source=cli" in r.stdout
     line = verdicts(r.stdout)[fr["wts"]["staged"]]
-    assert "KEEP" in line and "staged-release" in line, line
+    assert "KEEP" in line and fields(line)["role"] == "staged-release", line
 
 
 # --------------------------------------------------------------------------
@@ -503,7 +570,8 @@ def test_keep_set_by_role_never_retired_even_when_named(fixture_repo, tmp_path):
     v = verdicts(r.stdout)
     assert "KEEP" in v[fr["wts"]["current"]] and "current-release" in v[fr["wts"]["current"]]
     assert "KEEP" in v[fr["wts"]["rollback"]] and "rollback-target" in v[fr["wts"]["rollback"]]
-    assert "KEEP" in v[fr["wts"]["staged"]] and "staged-release" in v[fr["wts"]["staged"]]
+    assert "KEEP" in v[fr["wts"]["staged"]]
+    assert fields(v[fr["wts"]["staged"]])["role"] == "staged-release"
 
 
 # --------------------------------------------------------------------------
@@ -645,6 +713,175 @@ def test_missing_census_source_refused(fixture_repo, tmp_path):
 
 
 # --------------------------------------------------------------------------
+# THE CLASS PREDICATE (runbook §3) — DP-1 (BOTH sidecars) and DP-2
+# (DETACHED at a release tag).  The code was WIDER than the runbook; these
+# cases pin the NARROWED predicate (a narrower class => fewer removals).
+# --------------------------------------------------------------------------
+
+def test_class_member_is_both_sidecars_and_detached_at_a_tag(fixture_repo, tmp_path):
+    """CASE 1 — BOTH sidecars + detached at a tag IS a class member."""
+    fr = fixture_repo
+    r = run(*permissive_args(fr, tmp_path))
+    assert r.returncode == 0, r.stderr
+    v = verdicts(r.stdout)
+    for key in ("current", "rollback", "staged", "retire"):
+        assert fr["wts"][key] in v, (
+            f"{key} carries both sidecars and is detached at a tag — it must "
+            f"be a class member: {r.stdout}")
+
+
+def test_be_only_sidecar_tree_is_not_a_class_member(fixture_repo, tmp_path):
+    """CASE 2 (DP-1) — a tree with ONLY the BE sidecar is NOT in the class.
+
+    The rejected alternative (at-least-one sidecar) would admit the FE-only
+    trees `ensemble-src-wt-stage-v0.32.43` / `-v0.32.44`; this case is the
+    BE-only counter-example of the same shape.  The counter-example tree
+    stays REGISTERED for the module (it is never a candidate, so it never
+    reaches a verdict line and never reaches a removal verb).
+    """
+    fr = fixture_repo
+    be_only = str(add_stage_worktree(fr["src"], fr["base"] / "wt-stage-be-only",
+                                     "v9.9.6", fe_sidecar=False))
+    r = run(*permissive_args(fr, tmp_path))
+    assert r.returncode == 0, r.stderr
+    assert be_only not in verdicts(r.stdout), (
+        f"a BE-only tree is NOT a class member: {r.stdout}")
+
+
+def test_branch_attached_tree_is_not_a_class_member(fixture_repo, tmp_path):
+    """CASE 3 (DP-2) — both sidecars but ON A BRANCH at the tag is NOT in the class.
+
+    `git describe --tags --exact-match` matches this tree too (the rejected
+    alternative — it would admit `ensemble-src-wt-stage-v0.32.16`, the
+    IN-FLIGHT release's own stage tree, which must not be closed before its
+    own promote).
+    """
+    fr = fixture_repo
+    git("branch", "rel/v9.9.9", "v9.9.9", cwd=fr["src"])
+    branch_attached = str(add_stage_worktree(
+        fr["src"], fr["base"] / "wt-stage-branch-attached", "rel/v9.9.9",
+        detached=False))
+    r = run(*permissive_args(fr, tmp_path))
+    assert r.returncode == 0, r.stderr
+    assert branch_attached not in verdicts(r.stdout), (
+        f"a branch-attached tree is NOT a class member: {r.stdout}")
+
+
+# --------------------------------------------------------------------------
+# (D) THE KEEP-RULE CROSS-CHECK — the staged pin vs the release DIRECTORY
+# --------------------------------------------------------------------------
+
+def test_staged_release_with_its_directory_keeps_the_keep_role(fixture_repo, tmp_path):
+    """CASE 4 — a `staged` journal row whose release dir EXISTS keeps the tree."""
+    fr = fixture_repo
+    r = run(*permissive_args(fr, tmp_path))
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["staged"]]
+    assert "KEEP" in line, line
+    assert fields(line)["role"] == "staged-release", line
+    assert "staged-release-dir-absent" not in line, line
+
+
+def test_staged_release_without_its_directory_loses_the_keep_role(fixture_repo, tmp_path):
+    """CASE 5 — a `staged` journal row whose release dir is ABSENT grants NO keep role.
+
+    The record carries the DISTINCT label `staged-release-void` and the
+    reason token `staged-release-dir-absent`.
+    """
+    fr = fixture_repo
+    r = run(*permissive_args(fr, tmp_path, install="install_void"), "--json")
+    assert r.returncode == 0, r.stderr
+    doc = json.loads(r.stdout)
+    records = [c for c in doc["keep"] + doc["refuse"] + doc["retire"]
+               if c["path"] == fr["wts"]["staged"]]
+    assert records, f"the staged tree must still be a candidate: {r.stdout}"
+    rec = records[0]
+    assert rec["role"] == "staged-release-void", rec
+    assert "staged-release-dir-absent" in rec["reasons"], rec
+    assert rec["verdict"] != "KEEP", rec
+
+
+def test_voided_staged_pin_leaves_the_tree_to_the_normal_ladder(fixture_repo, tmp_path):
+    """THE REPAIR — the voided pin does not KEEP the tree any more.
+
+    The staged tag (v9.9.6) is OLDER than the proven-promoted v9.9.9, so
+    once the voided pin stops keeping it, the NORMAL LADDER owns the verdict:
+    every axis is permissive and the successor is proven => RETIRE.  The
+    cross-check token is a RECORD, never an axis failure of its own.
+    """
+    fr = fixture_repo
+    r = run(*permissive_args(fr, tmp_path, install="install_void_retire"), "--json")
+    assert r.returncode == 0, r.stderr
+    doc = json.loads(r.stdout)
+    records = [c for c in doc["keep"] + doc["refuse"] + doc["retire"]
+               if c["path"] == fr["wts"]["retire"]]
+    assert records, f"the tree must still be a candidate: {r.stdout}"
+    rec = records[0]
+    assert rec["role"] == "staged-release-void", rec
+    assert rec["verdict"] == "RETIRE", rec
+    assert rec["reasons"] == ["staged-release-dir-absent"], rec
+
+
+def test_unknown_install_root_never_drops_a_keep_role(fixture_repo, tmp_path):
+    """An install root with NO readable releases/ directory NEVER voids a pin.
+
+    The safe direction is to KEEP: an unknown install root is not evidence
+    that the staged release was evicted.
+    """
+    fr = fixture_repo
+    r = run(*permissive_args(fr, tmp_path, install="install_empty"),
+            "--staged", "v9.9.10")
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["staged"]]
+    assert "KEEP" in line, line
+    assert fields(line)["role"] == "staged-release", line
+
+
+# --------------------------------------------------------------------------
+# THE RECEIPT CONTRACT — the JSON key set and the stdout print count are
+# UNCHANGED by the class-predicate narrowing and the keep-rule cross-check.
+# --------------------------------------------------------------------------
+
+def embedded_python():
+    """The executor's embedded python (the decision core)."""
+    with open(SCRIPT, encoding="utf-8") as fh:
+        text = fh.read()
+    assert "<<'PYEOF'" in text, "the embedded python heredoc moved"
+    return text.split("<<'PYEOF'", 1)[1].split("\nPYEOF", 1)[0]
+
+
+def stdout_print_count():
+    """The number of print statements that reach STDOUT (AST-parsed)."""
+    tree = ast.parse(embedded_python())
+    return sum(
+        1 for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id == "print"
+        and not any(kw.arg == "file" for kw in node.keywords))
+
+
+def test_json_key_set_and_stdout_print_count_are_unchanged(fixture_repo, tmp_path):
+    """CASE 6 — the receipt contract: 14 JSON keys, 7 stdout prints.
+
+    A new role/reason goes into the EXISTING `role` / `reasons` fields: no
+    JSON key is added and no stdout print is added (new evidence would go to
+    STDERR only).
+    """
+    fr = fixture_repo
+    r = run(*permissive_args(fr, tmp_path), "--json")
+    assert r.returncode == 0, r.stderr
+    doc = json.loads(r.stdout)
+    assert set(doc.keys()) == {
+        "current", "rollback", "staged", "staged_source", "staged_journal",
+        "promoted_journal", "release_journal", "proc_census",
+        "ownership_census", "ownership_vocabulary", "apply", "keep", "refuse",
+        "retire"}, sorted(doc.keys())
+    assert stdout_print_count() == 7, (
+        "the stdout print count is a hard invariant (7): "
+        f"{stdout_print_count()}")
+
+
+# --------------------------------------------------------------------------
 # --apply: exact command discipline (DESTRUCTIVE — these run LAST: the
 # whole-class pass retires every fully-proven tree in the fixture, including
 # the module fixture's own v9.9.6 tree, so no dry-run test may follow them
@@ -735,6 +972,11 @@ def test_real_inventory_partition_canary():
          own release state (the same authority the executor reads);
       2. asserts the tree carrying each keep-role tag is KEEP *with that
          role named* — in particular THE STAGED TREE IS KEEP;
+      2b. asserts the (D) KEEP-RULE CROSS-CHECK on the live host: a `staged`
+          journal row whose release DIRECTORY was EVICTED grants NO keep
+          role — the tree is not KEEP by `staged-release`, and when it is a
+          candidate at all it carries `staged-release-void` with the
+          `staged-release-dir-absent` reason;
       3. asserts the partition INVARIANTS on every candidate: any failing
          axis implies REFUSE with that axis named; RETIRE implies every
          axis permissive;
@@ -747,12 +989,20 @@ def test_real_inventory_partition_canary():
                   encoding="utf-8") as fh:
             state = json.load(fh)
     staged_tags, _promoted = journal_walk(state)
+    # (D) THE KEEP-RULE CROSS-CHECK: a `staged` journal row pins a tree ONLY
+    # while the staged release's OWN directory still exists.  A row whose
+    # release dir is GONE grants NO keep role (the tree falls through to the
+    # normal ladder), so it is NOT a keep-role expectation here.
+    staged_kept = [t for t in staged_tags
+                    if os.path.isdir(os.path.join(REAL_INSTALL_ROOT,
+                                                  "releases", t))]
+    staged_void = [t for t in staged_tags if t not in staged_kept]
     role_tags = []
     if state.get("current"):
         role_tags.append(("current-release", state["current"]))
     if state.get("previous"):
         role_tags.append(("rollback-target", state["previous"]))
-    for t in staged_tags:
+    for t in staged_kept:
         role_tags.append(("staged-release", t))
 
     r = run("--repo", REAL_REPO)
@@ -770,11 +1020,30 @@ def test_real_inventory_partition_canary():
                 if tag == want:
                     seen_roles[role] = path
                     assert "KEEP" in line, f"{role} tree must KEEP: {line}"
-                    assert role in line, f"role must be NAMED: {line}"
+                    # the role is compared EXACTLY: `staged-release-void` is a
+                    # substring of `staged-release` and must never satisfy a
+                    # keep-role assertion.
+                    assert f.get("role") == role, f"role must be NAMED: {line}"
     if any(os.path.isdir(p) for p in
            ["/home/nea/ensemble-src-wt-stage-" + t for _, t in role_tags]):
-        assert "staged-release" in seen_roles or not staged_tags, \
+        # the staged tree must be KEEP — but only when it IS a candidate: the
+        # class is CONTENT-defined, so a tree without both sidecars is not in
+        # it and there is no verdict line to keep.
+        staged_candidates = [p for p, line in v.items()
+                             if fields(line).get("tag") in staged_kept]
+        assert "staged-release" in seen_roles or not staged_candidates, \
             f"the staged tree must be KEEP: {seen_roles}"
+
+    # (2b) a VOIDED staged row (its release dir is GONE) grants NO keep role
+    for path, line in v.items():
+        f = fields(line)
+        tag = f.get("tag")
+        if not tag or tag not in staged_void:
+            continue
+        assert f.get("role") != "staged-release", \
+            f"a VOIDED staged row must not keep the tree: {line}"
+        if f.get("role") == "staged-release-void":
+            assert "staged-release-dir-absent" in f.get("reasons", ""), line
 
     # (3) partition invariants — per candidate, no counts
     for path, line in v.items():
@@ -811,9 +1080,13 @@ def test_real_inventory_partition_canary():
                     f"failing axis {needle} must REFUSE: {line}"
                 assert named(), f"axis {needle} must be NAMED: {line}"
         if verdict == "RETIRE":
+            # the cross-check token `staged-release-dir-absent` is a RECORD
+            # of a voided pin, never an axis failure — every AXIS is still
+            # permissive here.
             assert int(f.get("dirty", "1")) == 0 and f.get("unpushed") == "0" \
                 and f.get("held") == "no" and f.get("d4") == "elsewhere" \
-                and reasons == "-", f"RETIRE must be fully permissive: {line}"
+                and reasons in ("-", "staged-release-dir-absent"), \
+                f"RETIRE must be fully permissive: {line}"
 
     # (4) nothing removed
     registered = git("worktree", "list", "--porcelain", cwd=REAL_REPO)
