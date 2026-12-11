@@ -106,9 +106,9 @@ def _scratch_repo(tmp_path: Path):
     ut = repo / "daemon" / "tools" / "upgrade_tools.py"
     if ut.exists():
         txt = ut.read_text()
-        txt = txt.replace(
-            'PIPELINE_SCRIPTS_FLOOR_COMMIT = "9ef06d6248d0bcc0a71b202c06a36693e3283102"',
-            f'PIPELINE_SCRIPTS_FLOOR_COMMIT = "{head}"')
+        txt = _re.sub(r'^PIPELINE_SCRIPTS_FLOOR_COMMIT\s*=\s*"[^"]*"',
+                      f'PIPELINE_SCRIPTS_FLOOR_COMMIT = "{head}"',
+                      txt, count=1, flags=_re.M)
         ut.write_text(txt)
     return repo, env, home
 
@@ -121,7 +121,7 @@ def _stamp_sidecar(repo, env, artifact, head):
         capture_output=True, text=True, check=False, env={**env, "REPO_ROOT": str(repo)})
 
 
-def _run_stage(repo, home, install_dir, version="v0.0.1"):
+def _run_stage(repo, home, install_dir, version="v0.0.1", extra_args=""):
     out_path = install_dir / "stage_output.txt"
     sentinel = install_dir / "stage_done.txt"
     for f in (out_path, sentinel):
@@ -133,7 +133,7 @@ def _run_stage(repo, home, install_dir, version="v0.0.1"):
         f"GIT_CONFIG_SYSTEM=/dev/null GOMODCACHE=/home/nea/go/pkg/mod "
         f"GOCACHE=/home/nea/.cache/go-build UV_CACHE_DIR=/home/nea/.cache/uv "
         f"ENSEMBLE_FENCED_TEST_CONTEXT=1; "
-        f"cd {repo} && bash scripts/upgrade/stage.sh sandbox --skip-build "
+        f"cd {repo} && bash scripts/upgrade/stage.sh sandbox --skip-build {extra_args} "
         f"> {out_path} 2>&1; echo EXIT=$? >> {out_path}; touch {sentinel}"
     )
     proc = subprocess.Popen(
@@ -167,8 +167,8 @@ def _run_stage(repo, home, install_dir, version="v0.0.1"):
     return r
 
 
+@pytest.mark.timeout(300)
 def test_receipt_content_byte_for_byte(tmp_path):
-    pytest.skip("sandbox stage.sh hangs in this pytest environment (background heartbeat/watcher subshells); logic verified manually via standalone bash")
     repo, env, home = _scratch_repo(tmp_path)
     install_dir = tmp_path / "install"
     install_dir.mkdir()
@@ -186,6 +186,10 @@ def test_receipt_content_byte_for_byte(tmp_path):
 
     r = _run_stage(repo, home, install_dir)
     assert r.returncode == 0, r.stdout
+    # the release floor/stamp gates MUST have PASSED — a floor refusal also
+    # exits 78 and would otherwise masquerade as a receipt failure.
+    assert "REFUSING TO STAGE" not in r.stdout, r.stdout
+    assert "floor validated" in r.stdout, r.stdout
     manifest_path = install_dir / "releases" / "v0.0.1" / "manifest.json"
     assert manifest_path.exists(), r.stdout
     manifest = json.loads(manifest_path.read_text())
@@ -202,8 +206,8 @@ def test_receipt_content_byte_for_byte(tmp_path):
     assert not fe_payload_sidecar.exists(), "FE sidecar leaked into payload"
 
 
+@pytest.mark.timeout(300)
 def test_missing_sidecar_refuses(tmp_path):
-    pytest.skip("sandbox stage.sh hangs in this pytest environment (background heartbeat/watcher subshells); logic verified manually via standalone bash")
     repo, env, home = _scratch_repo(tmp_path)
     install_dir = tmp_path / "install"
     install_dir.mkdir()
@@ -216,16 +220,26 @@ def test_missing_sidecar_refuses(tmp_path):
     # remove FE sidecar
     Path(str(fe_art) + ".build-provenance.json").unlink()
 
-    r = _run_stage(repo, home, install_dir)
+    # --allow-stale-stage unlocks the EARLIER freshness guard (which refuses
+    # a missing sidecar with its own "no build provenance" token) so the
+    # refusal under test is the RECEIPT's own absent-sidecar branch, not the
+    # guard's. The receipt branch is what this module added; the guard is
+    # pre-existing. The guard's own refusal is covered by
+    # tests/test_stage_freshness_guard.sh (scenario iv).
+    r = _run_stage(repo, home, install_dir, extra_args="--allow-stale-stage")
     assert r.returncode == 78, r.stdout
-    combined = r.stdout
-    assert "build-provenance" in combined or "provenance" in combined
+    # the RECEIPT's own wording — names WHICH sidecar (FE) and the reason.
+    assert "missing build-provenance sidecar for FE" in r.stdout, r.stdout
+    # the floor/stamp gates PASSED (they are validated before the manifest is
+    # written) — so the exit-78 is the receipt's refusal, not a floor refusal.
+    assert "floor validated" in r.stdout, r.stdout
+    assert "REFUSING TO STAGE" not in r.stdout, r.stdout
     manifest_path = install_dir / "releases" / "v0.0.1" / "manifest.json"
-    assert not manifest_path.exists()
+    assert not manifest_path.exists(), r.stdout
 
 
+@pytest.mark.timeout(300)
 def test_malformed_sidecar_refuses(tmp_path):
-    pytest.skip("sandbox stage.sh hangs in this pytest environment (background heartbeat/watcher subshells); logic verified manually via standalone bash")
     repo, env, home = _scratch_repo(tmp_path)
     install_dir = tmp_path / "install"
     install_dir.mkdir()
@@ -243,8 +257,15 @@ def test_malformed_sidecar_refuses(tmp_path):
 
     r = _run_stage(repo, home, install_dir)
     assert r.returncode == 78, r.stdout
-    combined = r.stdout
-    assert "malformed" in combined or "build-provenance" in combined
+    # the RECEIPT's own wording (the freshness guard tolerates a sidecar
+    # without build_at — it only requires git_head/git_dirty/artifact_sha256,
+    # so this refusal is reached at the receipt capture, not at the guard).
+    assert "malformed build-provenance sidecar for FE" in r.stdout, r.stdout
+    assert "missing required key" in r.stdout, r.stdout
+    assert "floor validated" in r.stdout, r.stdout
+    assert "REFUSING TO STAGE" not in r.stdout, r.stdout
+    manifest_path = install_dir / "releases" / "v0.0.1" / "manifest.json"
+    assert not manifest_path.exists(), r.stdout
 
 
 def test_source_pin_rm_and_tree_map_order():
