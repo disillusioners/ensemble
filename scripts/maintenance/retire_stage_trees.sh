@@ -516,9 +516,14 @@ def evaluate_tree(block, ctx):
         #   (4,896,174,080 B).
         # REJECTED ALTERNATIVE: clearing/annotating the `staged` row on
         #   eviction — that row's format is FROZEN and greppable by lib.sh's
-        #   `_retention_staged_line`, and the live journal carries ZERO
-        #   `retention_evict` rows (the eviction path is inert), so a
-        #   write-side repair cannot fix the historical rows.
+        #   `_retention_staged_line`, so a WRITE-side repair reaches only
+        #   FUTURE rows: the historical `staged` rows are already written in
+        #   that frozen format and the keep rule has already consumed them.
+        #   The live journal carries NINE `retention_evict` rows
+        #   (2026-12-10T17:51:07Z through 2026-12-11T11:11:30Z, incl.
+        #   v0.32.51 and v0.32.52) — the eviction path is NOT inert, and
+        #   those rows did not un-pin the historical trees.  The READ-side
+        #   cross-check is what repairs the historical pins.
         # RULING: the Emperor/leader's; this code states the default it
         #   applies and that the keep rule was NOT widened.
         _present, _known = ctx.staged_release_dir(tag)
