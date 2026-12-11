@@ -6,7 +6,9 @@ disk-sweep registration fence (`scripts/maintenance/disk_sweep_fence.sh`) and th
 disk in-flight detector (`scripts/maintenance/disk_inflight_detector.py`), written
 against the tree at base commit `69427d1eab9632e832b3bc32bbd0a093184c65bd`. No
 code changes and no release version in this commission; every pin in the §10
-register was machine-verified line-by-line at that base.
+register was machine-verified line-by-line at that base, and RE-DERIVED against
+the current origin/latest tip `dbd16a9bd9b0e339a2c04964b13ab39f5d57c5f7` on
+2026-12-12 (see §9).
 **Audience:** both
 
 ---
@@ -131,9 +133,9 @@ reordered.
    rule (`agents/ari/skill-set.yaml:7`).
 2. **Wrong move:** gate a shell consumer on the jq twin
    `jq '.in_flight | length == 0'`
-   (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:350`).
+   (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:352`).
    **Silent consequence:** jq's `length` of `null` is `0`, so the jq shape is
-   TRUE on the degraded payload (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:637`
+   TRUE on the degraded payload (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:639`
    pins the hazard) AND on a shape-reverted one — **a jq twin over the payload
    is DOCUMENTATION, not a control**
    (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:49`). **Signal:**
@@ -209,10 +211,10 @@ dev self-env, per the pack rows' recorded commands):
   fail-closed census contract (the giter read-side gate).
 - `tests/unit/test_disk_inflight_detector_degraded_measurement.py` — THE
   negative control: the contract-conformant consumer
-  `sweep_may_proceed` (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:321`)
+  `sweep_may_proceed` (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:323`)
   stays False on a degraded payload while the hazard predicates are pinned TRUE
-  beside it (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:329`,
-  `tests/unit/test_disk_inflight_detector_degraded_measurement.py:347`); its
+  beside it (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:331`,
+  `tests/unit/test_disk_inflight_detector_degraded_measurement.py:349`); its
   docstring states the hazard predicates "are DOCUMENTATION"
   (`tests/unit/test_disk_inflight_detector_degraded_measurement.py:49`) and its
   mutation legs turn RED on a shape revert or a token lie.
@@ -318,21 +320,75 @@ to this guideline.
   record here. The consumer contracts must not be relied upon as field-proven
   until it does.
 
+## 8a. What actually ships — dated correction (2026-12-12)
+
+**The pass-shaped behaviour critical note `135dec36b` names was REAL, it was
+FIXED, and the fix is VERSION-SCOPED.** This section states exactly what
+ships. It is dated 2026-12-12 and is written against the origin/latest tip
+`dbd16a9bd9b0e339a2c04964b13ab39f5d57c5f7`.
+
+- **It was real for payloads up to and including v0.32.33.** The deployed
+  release payloads still on disk on this host — the v0.32.26 and v0.32.33
+  payloads — emitted the pass-shaped shape on their blind paths: an empty
+  `in_flight` list, `action_needed: False`, and a `disk_pct` of `0.0` where
+  nothing was measured. That is the pass-shaped lie the note names. The note
+  is NOT wrong about that history.
+- **It was FIXED by commit `00fda63df`** ("fix(disk-mgmt): a blind
+  disk-inflight measurement can never read clean", 2026-12-05 22:11:53
+  +0000), first shipped in v0.32.35. Since that commit the degraded path
+  emits NULL census fields together with `"measurement": "degraded"` — the
+  degraded emit's measurement token is pinned at
+  `scripts/maintenance/disk_inflight_detector.py:2975` — and `emit()` FAILS
+  CLOSED to that token for any emit site that forgets to label itself
+  (`scripts/maintenance/disk_inflight_detector.py:2950`); the contract text
+  names every blind path as `"degraded"`
+  (`scripts/maintenance/disk_inflight_detector.py:448`).
+- **The CURRENT SOURCE and the CURRENT LIVE ARTIFACT are both honest.** The
+  origin/latest source carries those NULL emissions, and the live v0.32.57
+  release payload is BYTE-IDENTICAL to that source (byte-for-byte diff of the
+  two detector files, 2026-12-12). cn `135dec36b` is therefore STALE for the
+  current source AND for the current live artifact.
+- **BUT the guarantee is VERSION-SCOPED, and that is the operative
+  consequence.** Pre-v0.32.35 release payloads are still on disk on this host
+  — the v0.32.26 and v0.32.33 payloads among them — and they DO emit the
+  pass-shaped values. Those payloads are ROLLBACK TARGETS, not history: a
+  rollback onto one of them RE-INTRODUCES the lie exactly as the note
+  describes it. So a consumer's `measurement == "ok"` gate
+  (`agents/ari/skill-set.yaml:7`) is MANDATORY on ANY artifact, whatever its
+  version — the token gate is the only part of this contract that survives a
+  rollback.
+- **What this correction does NOT upgrade.** §8's last bullet stands
+  unchanged: the detector consumer contract is still NOT field-proven. The
+  correction above is about what the BYTES emit, not about a production
+  refusal having been observed; the two claims are independent and only the
+  first of them moved.
+
 ## 9. Status
 
 **draft** — 2026-12-06 — authored by sonic module `census-gate-doc`, revised by
 sonic module `census-gate-doc-r2` (sonic-developer commission), revised again by
-sonic module `census-gate-doc-r3` (sonic-developer commission), pins re-derived
-at the origin/latest tip `69427d1eab9632e832b3bc32bbd0a093184c65bd`.
+sonic module `census-gate-doc-r3` (sonic-developer commission), and revised on
+2026-12-12 by sonic module `g8-census` (sonic-developer commission, the
+kingdom-gate-g8 deliverable-3 commission): the §8a dated correction added and
+the pins re-derived at the origin/latest tip
+`dbd16a9bd9b0e339a2c04964b13ab39f5d57c5f7` (re-derivation date 2026-12-12).
 No ratification yet; reviewer + tester own promotion to reviewed/canonical.
 
 **Honest gap line:**
 
 - Every pin in the §10 register was machine-verified against this tree: the
   register was RE-DERIVED at the origin/latest tip
-  `69427d1eab9632e832b3bc32bbd0a093184c65bd` (66 pins — 58 line pins
-  byte-matched at their exact lines; 6 existence pins present; 2 pack names
-  found in `.agents/tester/PACKS.md`; 0 unresolved). Revision round 2 CHANGED
+  `dbd16a9bd9b0e339a2c04964b13ab39f5d57c5f7` on 2026-12-12 (66 pins — 58 line
+  pins byte-matched at their exact lines; 6 existence pins present; 2 pack names
+  found in `.agents/tester/PACKS.md`; 0 unresolved). The register was FIRST
+  re-derived at the tip `69427d1eab9632e832b3bc32bbd0a093184c65bd`; the
+  2026-12-12 re-derivation moved FIVE pins whose targets had drifted by a
+  uniform +2 lines — the four negative-control pins and the jq-twin assertion
+  in `tests/unit/test_disk_inflight_detector_degraded_measurement.py`, which
+  now resolve at `:323`, `:331`, `:349`, `:352` and `:639` respectively — with
+  the ANCHORS unchanged (the same lines of
+  code, re-located); the pin COUNT stayed at 66 and no pin was added or
+  dropped. Revision round 2 CHANGED
   the register by design, per the reviewer's findings — the register went from
   59 to 63 pins THEN (the missing/unreadable-candidates-file pins
   `scripts/maintenance/disk_sweep_fence.sh:786`
@@ -350,7 +406,9 @@ No ratification yet; reviewer + tester own promotion to reviewed/canonical.
   `scripts/maintenance/disk_sweep_fence.sh:989` ADDED) — likewise a deliberate
   change, not drift. NO pin is left UNVERIFIED.
 - §8's last bullet is the guideline's one UNVERIFIED claim area: field-proven
-  detector-consumer refusal is not evidenced from the tree.
+  detector-consumer refusal is not evidenced from the tree. The §8a dated
+  correction does NOT upgrade that claim — it states which BYTES ship, not
+  that a production refusal has been observed.
 - `agents/maintenancer/skills-template/lane-disk-sweep.md` was deliberately NOT
   edited: its destructive-path rules are owned by job `2d66d40b`, NOT this
   commission. This guideline cites it as a pointer only (§10). If that skill
@@ -385,7 +443,8 @@ No ratification yet; reviewer + tester own promotion to reviewed/canonical.
 - **Pin register** — this file's own line-number source of truth, embedded
   verbatim below. Every ATOMIC `file:line` cite in this document IS one of
   these pins. The tree the pins were re-derived against is the origin/latest
-  tip `69427d1eab9632e832b3bc32bbd0a093184c65bd` (66 pins — 58 line pins,
+  tip `dbd16a9bd9b0e339a2c04964b13ab39f5d57c5f7` (re-derived 2026-12-12;
+  66 pins — 58 line pins,
   6 existence pins, 2 pack-name pins; 0 unresolved). SIX cites are RANGES —
   `disk_sweep_fence.sh:1416-1418`,
   `disk_sweep_fence.sh:1610-1611`, `disk_sweep_fence.sh:1266-1329`,
@@ -473,11 +532,11 @@ agents/ari/skill-set.yaml:7 :: consumers MUST gate on
 agents/ari/skills-template/resource-threshold-response.md:41 :: not in_flight and not action_needed
 # --- the jq twin + the naive predicates: DOCUMENTATION, never a control ---
 tests/unit/test_disk_inflight_detector_degraded_measurement.py:49 :: are DOCUMENTATION
-tests/unit/test_disk_inflight_detector_degraded_measurement.py:321 :: def sweep_may_proceed
-tests/unit/test_disk_inflight_detector_degraded_measurement.py:329 :: def bare_truthiness_predicate
-tests/unit/test_disk_inflight_detector_degraded_measurement.py:347 :: def jq_length_predicate
-tests/unit/test_disk_inflight_detector_degraded_measurement.py:350 :: jq '.in_flight | length == 0'
-tests/unit/test_disk_inflight_detector_degraded_measurement.py:637 :: assert jq_length_predicate(sample) is True
+tests/unit/test_disk_inflight_detector_degraded_measurement.py:323 :: def sweep_may_proceed
+tests/unit/test_disk_inflight_detector_degraded_measurement.py:331 :: def bare_truthiness_predicate
+tests/unit/test_disk_inflight_detector_degraded_measurement.py:349 :: def jq_length_predicate
+tests/unit/test_disk_inflight_detector_degraded_measurement.py:352 :: jq '.in_flight | length == 0'
+tests/unit/test_disk_inflight_detector_degraded_measurement.py:639 :: assert jq_length_predicate(sample) is True
 # --- the suites that guard this surface (existence pins) ---
 tests/unit/test_disk_inflight_detector.py
 tests/unit/test_disk_inflight_census_caller_contract.py
