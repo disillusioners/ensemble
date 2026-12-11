@@ -21,6 +21,7 @@ reconstruction marker). Base the dual-side gate ran against: `fc1a077fcf`
 
 Anchors re-verified against the convergence tip on 2026-12-11; drift corrections
 are marked **(drift-corrected)** with the HEAD value.
+Release hygiene: see [release-hygiene.md](release-hygiene.md) (the rule: an unreleased branch must never carry a version string an existing tag already claims).
 
 ## Medium (13)
 
