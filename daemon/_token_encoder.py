@@ -20,6 +20,10 @@ The encoder is **published**, not resolved, on the hot path:
   the next cycle asserts is ``estimate_tokens_conservative(text) >=
   tiktoken_cl100k_count(text)`` over every fixture paragraph, a CJK sample
   AND a multi-emoji sample.
+* :func:`conservative_token_bound` is the SAME provable byte basis WITHOUT
+  the "no encoder published yet" warning: it is the bound used by the
+  capped-estimate path in ``daemon/loader.py``, where the caller HAS an
+  encoder and deliberately declines to encode the tail of a payload.
 
   The divisor is **1**: a token covers at least one byte, so the UTF-8 byte
   length is a PROVABLE upper bound on the token count for EVERY input
@@ -104,6 +108,25 @@ def encoder_status() -> dict[str, Any]:
         }
 
 
+def conservative_token_bound(text: str) -> int:
+    """PROVABLE upper bound on the token count of ``text``. No encoder needed.
+
+    The bound is the UTF-8 **byte length** of ``text`` (divisor
+    ``_CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN``, currently 1): a cl100k token
+    covers at least ONE byte, so ``tokens <= byte_length`` holds for every
+    UTF-8 input (ASCII, CJK and emoji alike) and the bound NEVER
+    under-counts.
+
+    Same proof as :func:`estimate_tokens_conservative`, but WITHOUT the
+    "no cl100k_base encoder published yet" WARNING: the caller HAS an
+    encoder and deliberately chose the byte basis for the part of a payload
+    it did NOT encode (the capped-estimate path in ``daemon/loader.py``).
+    """
+    data = str(text).encode("utf-8", errors="replace")
+    divisor = _CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN
+    return (len(data) + divisor - 1) // divisor
+
+
 def estimate_tokens_conservative(text: str) -> int:
     """CJK-safe conservative token estimate. Never touches tiktoken.
 
@@ -128,12 +151,11 @@ def estimate_tokens_conservative(text: str) -> int:
             "token_encoder: using the conservative byte-basis estimator "
             "(no cl100k_base encoder published yet)."
         )
-    data = str(text).encode("utf-8", errors="replace")
-    divisor = _CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN
-    return (len(data) + divisor - 1) // divisor
+    return conservative_token_bound(text)
 
 
 __all__ = [
+    "conservative_token_bound",
     "estimate_tokens_conservative",
     "encoder_status",
     "get_encoder",
