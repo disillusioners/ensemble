@@ -1,0 +1,799 @@
+"""Public interactive live-view write path (interactive Q&A lane).
+
+This router is the HTTP surface of the interactive live-view feature:
+an agent publishes a question page, a customer answers it in the
+browser, and the answers are committed + the creator is notified.
+
+Four endpoints (C1 — the served page calls them with relative URLs)::
+
+    GET  /views/public/interactive/{view_id}/state
+    POST /views/public/interactive/{view_id}/answer
+    POST /views/public/interactive/{view_id}/commit
+    POST /views/public/interactive/{view_id}/notify
+
+WHY THE PATHS SIT UNDER ``/views/public``
+-----------------------------------------
+``/views/public/**`` is the ONLY prefix the daemon exempts from the
+operator's auth (the code-seeded public tag at
+``tag_routes_by_path(app, path_prefix="/views/public")`` in
+``daemon/api.py``). A write endpoint outside that prefix would sit
+behind the operator's OAuth proxy and be unreachable for the very
+customer the page is written for. The interactive lane therefore
+lives under the same public prefix as the served pages.
+
+WHY THIS ROUTER IS MOUNTED FIRST
+--------------------------------
+The read-only live-views router (``daemon/routers/live_views.py``)
+declares the parametrized catch-all
+``/views/public/{root_name}/{rel_path:path}``. Starlette is
+first-match-wins, so this router MUST be included BEFORE
+``app.include_router(_build_live_views_router())`` — otherwise that
+catch-all steals ``/views/public/interactive/...`` and the write lane
+is dead. The same include must precede the public
+``tag_routes_by_path`` call, otherwise the new routes stay UNTAGGED
+and the auth middleware protects them by default (untagged = deny).
+
+THE WRITE TOKEN IS THE CREDENTIAL
+---------------------------------
+The lane is anonymous (no session, no cookie — the served page
+fetches with ``credentials: 'omit'``), so the per-view WRITE TOKEN
+is the only credential. EVERY endpoint requires it, presented either
+as the ``X-View-Write-Token`` header or as the ``token`` field of the
+JSON body (C2). A missing or wrong token is a 401
+``{"error": "write_token_invalid"}``; no endpoint is reachable
+without it.
+
+An unknown ``view_id`` is the UNIFORM 404 envelope
+(``{"error": "view not found"}``) — the same body the read-only lane
+uses for every miss, so the response never discloses which view ids
+exist. (The view ids are 128-bit random hex — ``secrets.token_hex(16)``
+— so the 404-vs-401 distinction is not an enumeration oracle.)
+
+SERVICE RESOLUTION (parallel-module safety)
+--------------------------------------------
+The service module (``daemon.services.live_view_interactive_service``)
+lands in the tree from a sibling module. This router therefore NEVER
+imports it: the service is resolved from
+``request.app.state.live_view_interactive_service`` at request time
+and DUCK-TYPED (C5). The service's typed error is duck-typed too —
+the router reads ``exc.code`` / ``exc.details`` instead of
+isinstance-checking against a class it may not import. When the
+service is not wired (the lifespan failed to build it) every endpoint
+collapses to the uniform 404 — fail-closed, the passcode substrate's
+posture.
+
+CORS
+----
+The daemon's global ``CORSMiddleware`` already answers with
+``Access-Control-Allow-Origin: *`` for the sandboxed page (the page
+fetches with ``credentials: 'omit'``, so no Cookie is sent and the
+middleware's wildcard stays valid). No per-route CORS header is added
+here, and the global CORS config is untouched.
+
+CACHE
+-----
+Every response carries ``Cache-Control: no-store``. The read-only lane
+caches file bytes (``private, max-age=60``); the interactive lane
+serves MUTABLE, token-gated state — a cached ``/state`` would serve a
+stale question set to the page.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, Response
+
+logger = logging.getLogger(__name__)
+
+#: The interactive lane's URL prefix — under the anonymous public
+#: prefix (see the module docstring).
+INTERACTIVE_PREFIX = "/views/public/interactive"
+
+#: The write-token header (C2). The token may also travel in the
+#: JSON body under the ``token`` field.
+WRITE_TOKEN_HEADER = "X-View-Write-Token"
+
+#: Per-response hardening headers. ``nosniff`` mirrors the read-only
+#: lane; ``no-store`` replaces its ``private, max-age=60`` because
+#: this lane serves mutable, token-gated state.
+_API_HEADERS: dict[str, str] = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+}
+
+#: The question shape (C7). Every question — in the state listing and
+#: in the commit echo — carries exactly these keys.
+_QUESTION_KEYS: tuple[str, ...] = (
+    "id",
+    "ordinal",
+    "text",
+    "answer_type",
+    "required",
+    "recommended_option",
+    "options",
+    "answer",
+    "saved_at",
+)
+
+#: The ``/state`` envelope (C7) — the default for every key the
+#: service did not supply. The service owns the values; these keep
+#: the envelope's shape stable for the page's JS.
+_STATE_DEFAULTS: dict[str, Any] = {
+    "title": "",
+    "creator_agent_id": None,
+    "required_total": 0,
+    "required_answered": 0,
+    "can_commit": False,
+}
+
+#: The ``/answer`` envelope (C7).
+_ANSWER_KEYS: tuple[str, ...] = (
+    "ok",
+    "view_id",
+    "question_id",
+    "saved_at",
+    "answer_count",
+    "required_total",
+    "required_answered",
+    "can_commit",
+)
+
+#: The ``/commit`` envelope (C7).
+_COMMIT_KEYS: tuple[str, ...] = (
+    "ok",
+    "view_id",
+    "committed_at",
+    "answer_set_hash",
+    "answers",
+)
+
+#: The commit sub-object inside the ``/state`` envelope (C7).
+_COMMIT_STATE_KEYS: tuple[str, ...] = ("state", "committed_at", "answer_set_hash")
+
+
+# ─────────────────────────────────────────────────────────────────
+# Response envelopes
+# ─────────────────────────────────────────────────────────────────
+
+
+def _uniform_404() -> Response:
+    """The uniform 404 envelope — the read-only lane's miss body.
+
+    Byte-identical body to the live-views miss envelope
+    (``{"error": "view not found"}``): the response discloses nothing
+    about which view ids exist, which roots are registered, or why the
+    request missed.
+    """
+    return JSONResponse(
+        status_code=404,
+        content={"error": "view not found"},
+        headers=_API_HEADERS,
+    )
+
+
+def _write_token_invalid() -> Response:
+    """401 — the write token is missing or wrong."""
+    return JSONResponse(
+        status_code=401,
+        content={"error": "write_token_invalid"},
+        headers=_API_HEADERS,
+    )
+
+
+def _invalid_answer(reason: str) -> Response:
+    """400 — the answer value was rejected by the service."""
+    return JSONResponse(
+        status_code=400,
+        content={"error": "invalid_answer", "reason": reason},
+        headers=_API_HEADERS,
+    )
+
+
+def _required_unanswered(missing: list[Any]) -> Response:
+    """409 — a required question has no answer yet.
+
+    The gate is SERVER-SIDE: the service decides which required
+    questions are unanswered; the router never trusts a client-side
+    claim that everything is answered.
+    """
+    return JSONResponse(
+        status_code=409,
+        content={
+            "error": "required_unanswered",
+            "missing_question_ids": list(missing),
+        },
+        headers=_API_HEADERS,
+    )
+
+
+def _job_service_unavailable() -> Response:
+    """503 — the job service is not wired, so nobody could be notified."""
+    return JSONResponse(
+        status_code=503,
+        content={"error": "job_service_unavailable"},
+        headers=_API_HEADERS,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────
+# Service / request helpers
+# ─────────────────────────────────────────────────────────────────
+
+
+def _resolve_service(request: Request) -> Any | None:
+    """Return the per-app interactive service, or ``None``.
+
+    The lifespan installs it on ``app.state.live_view_interactive_service``.
+    The router never imports the service module (parallel-module
+    safety) and never isinstance-checks it — the duck-typed surface
+    IS the contract (C5).
+    """
+    return getattr(request.app.state, "live_view_interactive_service", None)
+
+
+async def _read_body(request: Request) -> dict[str, Any]:
+    """Best-effort JSON body parse — never raises, never 422s.
+
+    A malformed / absent body is an EMPTY body here: the error
+    vocabulary of this lane is closed (401 / 404 / 400 / 409 / 503),
+    so a FastAPI request-validation 422 would be a wire-shape
+    deviation.
+    """
+    try:
+        raw = await request.body()
+    except Exception:  # noqa: BLE001 — an unreadable body is an empty body
+        return {}
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except Exception:  # noqa: BLE001 — malformed JSON is an empty body
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _extract_token(request: Request, body: dict[str, Any]) -> str | None:
+    """Extract the write token from the header or the body.
+
+    C2: the header ``X-View-Write-Token`` OR the body field ``token``.
+    A missing token is a 401 — never a "try the other place" probe.
+    """
+    header = request.headers.get(WRITE_TOKEN_HEADER)
+    if isinstance(header, str) and header.strip():
+        return header.strip()
+    token = body.get("token")
+    if isinstance(token, str) and token.strip():
+        return token.strip()
+    return None
+
+
+def _question_to_dict(question: Any) -> dict[str, Any]:
+    """Coerce one question into the C7 question shape.
+
+    The service may hand back plain dicts or model objects; both are
+    normalised to the SAME nine keys so the page's JS never has to
+    branch on the shape.
+    """
+    if isinstance(question, dict):
+        data = dict(question)
+    else:
+        data = {}
+        for key in _QUESTION_KEYS:
+            if hasattr(question, key):
+                data[key] = getattr(question, key)
+        for attr in ("model_dump", "dict"):
+            dumper = getattr(question, attr, None)
+            if not callable(dumper):
+                continue
+            try:
+                extra = dumper()
+            except Exception:  # noqa: BLE001 — a broken dumper is not fatal
+                continue
+            if isinstance(extra, dict):
+                for key, value in extra.items():
+                    data.setdefault(key, value)
+            break
+    for key in _QUESTION_KEYS:
+        data.setdefault(key, None)
+    return data
+
+
+def _normalize_state(state: Any, view_id: str) -> dict[str, Any]:
+    """Normalise the ``/state`` envelope to the C7 shape."""
+    data = dict(state) if isinstance(state, dict) else {}
+    data.setdefault("view_id", view_id)
+    for key, default in _STATE_DEFAULTS.items():
+        data.setdefault(key, default)
+    questions = data.get("questions")
+    data["questions"] = (
+        [_question_to_dict(q) for q in questions]
+        if isinstance(questions, (list, tuple))
+        else []
+    )
+    commit = data.get("commit")
+    commit_data = dict(commit) if isinstance(commit, dict) else {}
+    for key in _COMMIT_STATE_KEYS:
+        commit_data.setdefault(key, None)
+    commit_data.setdefault("state", "none")
+    data["commit"] = commit_data
+    return data
+
+
+def _normalize_answer(result: Any, view_id: str, question_id: str) -> dict[str, Any]:
+    """Normalise the ``/answer`` envelope to the C7 shape."""
+    data = dict(result) if isinstance(result, dict) else {}
+    data.setdefault("ok", True)
+    data.setdefault("view_id", view_id)
+    data.setdefault("question_id", question_id)
+    for key in _ANSWER_KEYS:
+        data.setdefault(key, None)
+    return data
+
+
+def _normalize_commit(result: Any, view_id: str) -> dict[str, Any]:
+    """Normalise the ``/commit`` envelope to the C7 shape."""
+    data = dict(result) if isinstance(result, dict) else {}
+    data.setdefault("ok", True)
+    data.setdefault("view_id", view_id)
+    answers = data.get("answers")
+    data["answers"] = (
+        [_question_to_dict(a) for a in answers]
+        if isinstance(answers, (list, tuple))
+        else []
+    )
+    for key in _COMMIT_KEYS:
+        data.setdefault(key, None)
+    return data
+
+
+def _creator_fields(view: Any) -> tuple[str | None, str | None, str | None]:
+    """Return ``(agent_id, instance_id, project_id)`` of the creator."""
+    agent_id = getattr(view, "creator_agent_id", None)
+    instance_id = getattr(view, "creator_instance_id", None)
+    project_id = getattr(view, "project_id", None)
+    return (
+        agent_id if isinstance(agent_id, str) and agent_id else None,
+        instance_id if isinstance(instance_id, str) and instance_id else None,
+        project_id if isinstance(project_id, str) and project_id else None,
+    )
+
+
+def _view_title(view: Any) -> str:
+    """Best-effort human title of the view (for the job message)."""
+    title = getattr(view, "title", None)
+    return title if isinstance(title, str) else ""
+
+
+def _summarize_answers(answers: list[Any]) -> str:
+    """Compact ``qid=value`` summary of a committed answer set."""
+    parts: list[str] = []
+    for answer in answers:
+        if not isinstance(answer, dict):
+            continue
+        qid = answer.get("id")
+        value = answer.get("answer")
+        if qid is None:
+            continue
+        parts.append(f"{qid}={value!r}")
+    summary = "; ".join(parts)
+    if len(summary) > 800:
+        summary = summary[:800] + "…"
+    return summary
+
+
+# ─────────────────────────────────────────────────────────────────
+# Error mapping
+# ─────────────────────────────────────────────────────────────────
+
+
+def _service_error(exc: Exception) -> Response:
+    """Map a duck-typed service error onto the lane's error vocabulary.
+
+    The service raises ``LiveViewInteractiveError`` with a ``code``
+    (C5). The router never imports that class (parallel-module
+    safety) — it reads ``exc.code`` / ``exc.details``.
+
+    The C5 code → HTTP mapping::
+
+        write_token_invalid → 401 {"error": "write_token_invalid"}
+        required_unanswered → 409 {"error": "required_unanswered",
+                                   "missing_question_ids": [...]}
+        invalid_answer      → 400 {"error": "invalid_answer", "reason": ...}
+        view_not_found     → 404 (the uniform envelope)
+        question_not_found → 404 (the uniform envelope)
+
+    Any other code (or an untyped exception) fails closed: the
+    uniform 404, with the diagnostic kept server-side.
+    """
+    code = getattr(exc, "code", None)
+    details = getattr(exc, "details", None)
+    if not isinstance(details, dict):
+        details = {}
+    if code == "write_token_invalid":
+        return _write_token_invalid()
+    if code == "required_unanswered":
+        return _required_unanswered(_missing_ids(details))
+    if code == "invalid_answer":
+        reason = details.get("reason")
+        return _invalid_answer(
+            str(reason) if isinstance(reason, str) and reason else "invalid answer"
+        )
+    if code in ("view_not_found", "question_not_found"):
+        # ``question_not_found`` is a miss on a sub-resource of a
+        # KNOWN view: the uniform envelope keeps the vocabulary closed
+        # (C7 lists no question-specific error body).
+        return _uniform_404()
+    # Unknown / untyped failure — fail closed. The diagnostic stays
+    # server-side; the client sees the uniform 404.
+    logger.warning(
+        "[LiveViewInteractive] unhandled service error: %s: %s",
+        type(exc).__name__,
+        exc,
+    )
+    return _uniform_404()
+
+
+def _missing_ids(details: dict[str, Any]) -> list[Any]:
+    """Pull the unanswered question ids out of an error's details."""
+    for key in ("missing_question_ids", "missing", "question_ids"):
+        value = details.get(key)
+        if isinstance(value, (list, tuple)):
+            return list(value)
+    return []
+
+
+def _payload_error(payload: dict[str, Any]) -> Response:
+    """Map a service result that REPORTS an error instead of raising."""
+    code = payload.get("error")
+    details = payload.get("details")
+    if not isinstance(details, dict):
+        details = payload
+    if code == "required_unanswered":
+        return _required_unanswered(_missing_ids(details))
+    if code == "invalid_answer":
+        reason = details.get("reason")
+        return _invalid_answer(
+            str(reason) if isinstance(reason, str) and reason else "invalid answer"
+        )
+    if code == "write_token_invalid":
+        return _write_token_invalid()
+    return _uniform_404()
+
+
+# ─────────────────────────────────────────────────────────────────
+# Guard
+# ─────────────────────────────────────────────────────────────────
+
+
+async def _authorize(
+    request: Request, view_id: str
+) -> tuple[Any, str, Any] | Response:
+    """Resolve the service, extract the write token, verify it.
+
+    Returns ``(service, write_token, view)`` on success, or the
+    rejecting ``Response``.
+
+    Order of checks (deliberate):
+
+    1. service wired?  no → uniform 404 (fail-closed).
+    2. token present?  no → 401.
+    3. view known?     no → uniform 404.
+    4. token valid?    no → 401.
+
+    The view lookup precedes the token comparison because the C7
+    contract mandates 404 for an unknown ``view_id``; view ids are
+    128-bit random hex, so the 404-vs-401 distinction is not a
+    practical enumeration oracle.
+    """
+    service = _resolve_service(request)
+    if service is None:
+        return _uniform_404()
+    body = await _read_body(request)
+    token = _extract_token(request, body)
+    if token is None:
+        return _write_token_invalid()
+    try:
+        view = service.get_view(view_id)
+    except Exception as exc:  # noqa: BLE001 — fail closed
+        logger.warning(
+            "[LiveViewInteractive] get_view failed for %s: %s: %s",
+            view_id,
+            type(exc).__name__,
+            exc,
+        )
+        return _uniform_404()
+    if view is None:
+        return _uniform_404()
+    try:
+        valid = service.verify_token(view_id, token)
+    except Exception as exc:  # noqa: BLE001 — fail closed on the credential
+        logger.warning(
+            "[LiveViewInteractive] verify_token failed for %s: %s: %s",
+            view_id,
+            type(exc).__name__,
+            exc,
+        )
+        return _write_token_invalid()
+    if not valid:
+        return _write_token_invalid()
+    return service, token, view
+
+
+# ─────────────────────────────────────────────────────────────────
+# Job signalling
+# ─────────────────────────────────────────────────────────────────
+
+
+async def _enqueue_creator_job(
+    request: Request,
+    view: Any,
+    message: str,
+) -> tuple[str | None, bool]:
+    """Enqueue a job for the view's creator agent.
+
+    Returns ``(job_id, ok)``. ``ok`` is False when the job service is
+    not wired, the view has no creator agent, or the enqueue raised —
+    the caller decides whether that is fatal (for ``/notify`` it is;
+    for ``/commit`` it is not: the commit itself is already durable).
+    """
+    job_service = getattr(request.app.state, "job_queue_service", None)
+    if job_service is None:
+        logger.warning(
+            "[LiveViewInteractive] job queue service not wired — "
+            "creator notification dropped"
+        )
+        return None, False
+    agent_id, instance_id, project_id = _creator_fields(view)
+    if not agent_id:
+        logger.warning(
+            "[LiveViewInteractive] view has no creator agent — "
+            "creator notification dropped"
+        )
+        return None, False
+    try:
+        job = await job_service.enqueue(
+            agent_id=agent_id,
+            message=message,
+            project_id=project_id,
+            priority=5,
+            instance_id=instance_id,
+        )
+    except Exception as exc:  # noqa: BLE001 — the caller maps this
+        logger.warning(
+            "[LiveViewInteractive] creator job enqueue failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return None, False
+    job_id = getattr(job, "job_id", None)
+    if not job_id:
+        job_id = getattr(job, "id", None)
+    return (job_id if isinstance(job_id, str) else None), True
+
+
+# ─────────────────────────────────────────────────────────────────
+# Routes
+# ─────────────────────────────────────────────────────────────────
+
+
+def build_router() -> APIRouter:
+    """Build the interactive write-path router.
+
+    The router does NOT capture the service at build time — it pulls
+    it from ``app.state`` at request time, so the lifespan can wire
+    the real service (built on the manager's shared engine) AFTER
+    ``create_app()`` returns.
+    """
+    router = APIRouter(
+        prefix=INTERACTIVE_PREFIX,
+        tags=["live_view_interactive"],
+    )
+
+    @router.get("/{view_id}/state")
+    async def get_interactive_state(view_id: str, request: Request) -> Response:
+        """GET the interactive view's answer state.
+
+        200 with the C7 envelope: the view identity, the question
+        list (with the current answers), the commit state, and the
+        required/answered counters that drive the page's commit
+        button.
+
+        The write token is REQUIRED here too — the state discloses the
+        question set and the answers in flight, so it is not public
+        data.
+        """
+        guard = await _authorize(request, view_id)
+        if isinstance(guard, Response):
+            return guard
+        service, _token, _view = guard
+        try:
+            state = service.read_state(view_id)
+        except Exception as exc:  # noqa: BLE001 — mapped to the vocabulary
+            return _service_error(exc)
+        return JSONResponse(
+            status_code=200,
+            content=jsonable_encoder(_normalize_state(state, view_id)),
+            headers=_API_HEADERS,
+        )
+
+    @router.post("/{view_id}/answer")
+    async def save_interactive_answer(view_id: str, request: Request) -> Response:
+        """POST one answer — ``{"question_id": ..., "value": ...}``.
+
+        200 with the C7 envelope (``ok`` / ``saved_at`` / the
+        required counters / ``can_commit``). The service owns the
+        answer validation: a rejected value comes back as 400
+        ``{"error": "invalid_answer", "reason": ...}`` and an unknown
+        question as the uniform 404.
+        """
+        guard = await _authorize(request, view_id)
+        if isinstance(guard, Response):
+            return guard
+        service, token, _view = guard
+        body = await _read_body(request)
+        question_id = body.get("question_id")
+        if not isinstance(question_id, str) or not question_id.strip():
+            return _invalid_answer("question_id is required")
+        if "value" not in body:
+            return _invalid_answer("value is required")
+        value = body.get("value")
+        try:
+            result = service.save_answer(
+                view_id,
+                question_id,
+                value,
+                write_token=token,
+            )
+        except Exception as exc:  # noqa: BLE001 — mapped to the vocabulary
+            return _service_error(exc)
+        if isinstance(result, dict) and result.get("error"):
+            return _payload_error(result)
+        return JSONResponse(
+            status_code=200,
+            content=jsonable_encoder(
+                _normalize_answer(result, view_id, question_id)
+            ),
+            headers=_API_HEADERS,
+        )
+
+    @router.post("/{view_id}/commit")
+    async def commit_interactive_answers(view_id: str, request: Request) -> Response:
+        """POST the answer set — commit it and announce it.
+
+        200 with the C7 envelope (``committed_at`` / ``answer_set_hash``
+        / the committed ``answers``).
+
+        409 ``{"error": "required_unanswered", "missing_question_ids":
+        [...]}`` when a required question has no answer — the gate is
+        SERVER-SIDE: the service decides, the router never trusts a
+        client-side claim that everything is answered.
+
+        A successful commit ALSO signals the creator agent (the same
+        job shape as ``/notify``). The signal is best-effort: the
+        commit is already durable, so a missing job service logs a
+        warning instead of rewriting a successful commit into a 503.
+        """
+        guard = await _authorize(request, view_id)
+        if isinstance(guard, Response):
+            return guard
+        service, token, view = guard
+        try:
+            result = service.commit(view_id, write_token=token)
+        except Exception as exc:  # noqa: BLE001 — mapped to the vocabulary
+            return _service_error(exc)
+        if isinstance(result, dict) and result.get("error"):
+            return _payload_error(result)
+        payload = _normalize_commit(result, view_id)
+        # The commit is durable already — the creator signal is
+        # best-effort (a missing job service logs, it does not
+        # rewrite a successful commit into a 503).
+        await _enqueue_creator_job(
+            request,
+            view,
+            _commit_message(view, view_id, payload),
+        )
+        return JSONResponse(
+            status_code=200,
+            content=jsonable_encoder(payload),
+            headers=_API_HEADERS,
+        )
+
+    @router.post("/{view_id}/notify")
+    async def notify_interactive_creator(
+        view_id: str, request: Request
+    ) -> Response:
+        """POST the "tell the creator" control — ``{"message"?}``.
+
+        Enqueues a job for the view's CREATOR agent (the agent that
+        published the page) and marks the view notified.
+
+        200 with the C7 envelope (``ok`` / ``job_id`` /
+        ``notified_agent_id``).
+
+        503 ``{"error": "job_service_unavailable"}`` when the job
+        service is not wired — nothing was notified, so the client
+        must know.
+        """
+        guard = await _authorize(request, view_id)
+        if isinstance(guard, Response):
+            return guard
+        service, _token, view = guard
+        body = await _read_body(request)
+        note = body.get("message")
+        note = note.strip() if isinstance(note, str) else ""
+        job_id, ok = await _enqueue_creator_job(
+            request,
+            view,
+            _notify_message(view, view_id, note),
+        )
+        if not ok:
+            # Nothing was notified (no job service, no creator agent,
+            # or the enqueue failed) — the client must know.
+            return _job_service_unavailable()
+        try:
+            service.mark_notified(view_id)
+        except Exception as exc:  # noqa: BLE001 — the job IS delivered
+            logger.warning(
+                "[LiveViewInteractive] mark_notified failed for %s: %s: %s",
+                view_id,
+                type(exc).__name__,
+                exc,
+            )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "view_id": view_id,
+                "job_id": job_id,
+                "notified_agent_id": _creator_fields(view)[0],
+            },
+            headers=_API_HEADERS,
+        )
+
+    return router
+
+
+def _notify_message(view: Any, view_id: str, note: str) -> str:
+    """The job message for the notify control."""
+    title = _view_title(view)
+    message = (
+        f"[live-view interactive] A viewer asked to be notified about the "
+        f"interactive view {view_id}"
+    )
+    if title:
+        message += f" ({title})"
+    message += "."
+    if note:
+        message += f" Viewer note: {note}"
+    return message
+
+
+def _commit_message(view: Any, view_id: str, payload: dict[str, Any]) -> str:
+    """The job message announcing a committed answer set."""
+    title = _view_title(view)
+    message = (
+        f"[live-view interactive] The answer set for the interactive view "
+        f"{view_id}"
+    )
+    if title:
+        message += f" ({title})"
+    message += " was committed."
+    answer_set_hash = payload.get("answer_set_hash")
+    if answer_set_hash:
+        message += f" answer_set_hash={answer_set_hash}."
+    summary = _summarize_answers(payload.get("answers") or [])
+    if summary:
+        message += f" Answers: {summary}"
+    return message
+
+
+__all__ = [
+    "INTERACTIVE_PREFIX",
+    "WRITE_TOKEN_HEADER",
+    "build_router",
+]
