@@ -251,3 +251,32 @@ Digest form: `grep -E '^(FAILED|ERROR) (tests|test)/' <log> | LC_ALL=C sort -u |
 | adjudication | `f3c16f3b-da54-4bcf-8d92-a6d529d02307` |
 
 Artifacts: `/tmp/ens-ramgate-gate-20261210/{recon,red,suite,neg,host,env,pack-*,leakmut,tier2,adj}/`.
+
+---
+
+## 15. Phase-3 addendum — final verification at `777f42d1e` (2026-12-11)
+
+Subject: `777f42d1e6f75fd1421fa9705785019e20316277` (parent `2fab48eeab681b304fb084df5f9a2585bfe5de1f`), 14 files, +736/−44. Production: `ram_guard/{budget(+77),guard(+108),reasons(+4),snapshot(+18)}.py`, `daemon/tools/proc_tools.py(+26)`; plus five test files and the `tests/helpers/ram_guard_lane_doubles.py` helper.
+
+**Tier-2 repeat decision: NOT repeated — supported by two independent arguments.**
+1. **Mechanical trigger**: all 14 increment paths NO-MATCH against the six core-seam prefixes (`daemon/graph.py`, `manager.py`, `api.py`, `services/instance_messaging.py`, `services/task_processor.py`, `services/job_queue_service.py`). The increment cannot re-trigger Tier 2, and the production edits sit inside the Tier-1 blast radius.
+2. **Residual dual-side run** over every out-of-set test file that references ram_guard/proc_tools/bash tokens (37 paths, 1,261 nodes): BASE-first then TIP-P3, identical shape — 37/37 files present at both revs (32 collecting modules = 1,261 nodes; 5 non-collecting), both legs `7 failed, 1254 passed, 20 deselected`, red digest sha256 `6b0a33fa4629fc33829fe20fb155e071e002e66f2e029862c3279d4d209dcc8e` on BOTH legs, `cmp` rc=0, `comm` both directions empty. The 7 reds are the documented base-identical families (three named verbatim in Active QUARANTINE rows). Combined with the earlier Tier-2: **≈2,098 nodes of dual-side execution, zero branch-caused failures.**
+
+The changed-seam tokens (`ram_reservation_id|ram_tracking_id|_ram_lane_release`) occur in exactly three files — `test_proc_ram_guard.py`, `test_ram_guard_reservation_leaks.py` (both in D1+D2) and the `ram_guard_lane_doubles.py` helper; no out-of-set file pins a changed seam.
+
+**Item results (all eight).**
+
+| Item | Result |
+|---|---|
+| 1 Tier-1 | 837 nodes; `48 failed, 775 passed, 14 skipped, 1 warning in 35.45s`; digest `27b95d20…` byte-identical to base (`cmp` rc=0; `comm` both directions empty); +11 nodes (leaks +9, ledger +2) all green |
+| 2 Reservation suites + pack | `41 passed`; pack `41 passed` + `RESULT: PASS` (Layer 2 intact at `:90`) |
+| 3 Routers + named pins | routers `7 passed`; the 5 named pins (B5 + 4 proc-lane register shapes) `5 passed` |
+| 4 Bash/proc lanes | `15 failed, 118 passed, 10 skipped` — exactly the 10 bash + 5 proc baseline set (sha256 `c8bfb26a…`, `comm` both ways empty) |
+| 5 Negative control + F10 | S1a/S2 refuse `budget-exhausted`/`measured`; S3 admits 4 GiB; **F10**: explicit ceiling on L=0 now REFUSED (`budget-reservation-saturated`/`projection`); mutation (delete `or ceiling_i <= 0`) → `test_an_explicit_ceiling_on_a_starved_host_is_refused` RED (`assert True is False`, admitted with ceiling 0); restore → 3 passed, trees identical |
+| 6 M1 | proc orphan-site gate reverted to `ram_tracking_id` → `TestTheProcLaneOrphanPathReleasesTheGrant::test_the_orphan_path_releases_the_never_registered_grant` RED (`assert 268435456 == 0`); pristine `1 passed` |
+| 7 Host-shape | 8/8 lanes 4.00 GiB (D 1.3/2.0/3.0 GiB); 9th refused `budget-reservation-saturated`/`projection`; H5′ refused (fleet_reserved 4.34 GiB, remaining 0.10 GiB < floor 0.25 GiB); live records' ceilings unchanged |
+| 8 Oscillator | `test_the_failure_counter_is_in_the_counter_set` 5/5 PASS isolated; absent from all 16 digest files (base, pre-fix, fixed, final, p3) |
+
+**Findings after Phase 3:** F1 and F2 closed earlier; **F3: CLOSED by Phase 3** — one reviewed allowlist row per pin (`daemon/services/ram_guard/__init__.py`, each citing `831f746b6`/v0.32.49; the engine pin also gained the owner-hint row), anchors unchanged; history-clone offender sets now byte-equal base↔tip-P3 (engine 167 = 167, metrics 171 = 171; `comm` both directions empty). Both pins remain red only on the pre-existing stale-anchor bulk (unchanged, standing test debt). O1 (darwin volatile-path fail-open in `publisher.py`) pre-existing and untouched by Phase 3; O2–O7 unchanged.
+
+**Verdict at `777f42d1e`: SHIP** — zero branch-caused failures on the declared radius, all new pins mutation-proven, whole-tree net-new remains ∅ (earlier Tier-2 plus the residual run above).
