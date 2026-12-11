@@ -26,6 +26,24 @@
 #   that evidence is a named REFUSAL (successor-unproven(...)), never a
 #   retirement.
 #
+# THE CLASS (content-defined, never name-defined — runbook §3): a candidate
+#   is a tree that carries BOTH build-provenance sidecars
+#   (`dist/ensemble-prod.build-provenance.json` AND
+#   `frontend/dist/frontend/browser/index.html.build-provenance.json`) AND
+#   is DETACHED at a release tag.  The code was WIDER than the runbook
+#   (at-least-one sidecar; detachment not required) — narrowing it is the
+#   conservative direction (a narrower class => fewer removals).  The two
+#   decision points (DP-1, DP-2) are stated at the check site.
+#
+# KEEP-RULE CROSS-CHECK (the staged pin vs the release directory):
+#   the `staged-release` keep role is granted ONLY IF the staged release's
+#   own directory still exists (`<install_root>/releases/<tag>`).  When that
+#   directory is ABSENT the tag does NOT get the keep role: it is recorded
+#   with the label `staged-release-void` and the reason token
+#   `staged-release-dir-absent`, and the tree falls through to the NORMAL
+#   ladder (the ladder's verdict stands; the token is a RECORD, not an axis
+#   failure).  An UNKNOWN/unreadable install root never drops a keep role.
+#
 # ABSOLUTE EXCEPTIONS — hard refusals, never overridable by a flag:
 #   (a) D4 PROTECT: the tree's HEAD commit is reachable from NO local branch,
 #       NO tag, and NO remote-tracking ref — its content exists NOWHERE ELSE.
@@ -111,7 +129,7 @@ while [[ $# -gt 0 ]]; do
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
-    --help|-h) sed -n '1,88p' "$0"; exit 0 ;;
+    --help|-h) sed -n '1,106p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -136,7 +154,13 @@ cli_staged = [t.strip() for t in sys.argv[4].split(",") if t.strip()]
 apply_mode, json_mode = sys.argv[5] == "1", sys.argv[6] == "1"
 install_root, census_arg, proc_root, script_dir = (
     sys.argv[7], sys.argv[8].strip(), sys.argv[9].strip() or "/proc", sys.argv[10])
-SIDECAR = ("dist", "ensemble-prod.build-provenance.json")
+#: THE CLASS PREDICATE's sidecar legs (docs/runbooks/stage-tree-lifecycle.md
+#: §3 (b)) — BOTH build-provenance sidecars, at their EXACT depths.  The FE
+#: sidecar is FIVE levels deep: a shallow sweep misses it.
+SIDECAR_BE = ("dist", "ensemble-prod.build-provenance.json")
+SIDECAR_FE = ("frontend", "dist", "frontend", "browser",
+              "index.html.build-provenance.json")
+SIDECARS = (SIDECAR_BE, SIDECAR_FE)
 
 
 def git(*args, cwd=None, check=True):
@@ -373,6 +397,27 @@ class Ctx:
             return f"ownership={decision.verdict}({decision.reason})"
         return None
 
+    def staged_release_dir(self, tag):
+        """THE KEEP-RULE CROSS-CHECK's read of the staged release's directory.
+
+        Returns (present, known):
+          present — `<install_root>/releases/<tag>` EXISTS (the staged
+                    release is still on disk);
+          known   — the install root's `releases/` directory could be READ,
+                    so an absent directory means EVICTED, not unknown.
+
+        An UNKNOWN or UNREADABLE install root NEVER drops a keep role: the
+        safe direction is to KEEP.
+        """
+        releases_root = os.path.join(install_root, "releases")
+        if not os.path.isdir(releases_root):
+            return False, False  # unknown install root -> keep
+        try:
+            os.listdir(releases_root)
+        except OSError:
+            return False, False  # unreadable install root -> keep
+        return os.path.isdir(os.path.join(releases_root, tag)), True
+
 
 def evaluate_tree(block, ctx):
     """All axes for ONE candidate, against ONE decision pass's inputs."""
@@ -381,8 +426,46 @@ def evaluate_tree(block, ctx):
         return None
     if os.path.realpath(path) == os.path.realpath(repo):
         return None  # canonical checkout is never a candidate
-    if not os.path.isfile(os.path.join(path, *SIDECAR)):
-        return None  # no build-provenance sidecar -> not in the class
+    # ── THE CLASS PREDICATE (docs/runbooks/stage-tree-lifecycle.md §3) ──────
+    # A release stage tree is CONTENT-DEFINED, never name-defined:
+    #   (b) it carries BOTH build-provenance sidecars, AND
+    #   (a) it is DETACHED at a release tag.
+    # The code was WIDER than the runbook; narrowing it is the conservative
+    # direction (a narrower class => fewer removals).
+    #
+    # ── DECISION POINT DP-1 — THE SIDECAR LEG (b) ─────────────────────────
+    # QUESTION: does class membership require BOTH sidecars (the runbook's
+    #   predicate) or AT LEAST ONE (what this code used to accept)?
+    # DEFAULT KEPT (what THIS code applies): BOTH — the BE sidecar AND the
+    #   FE sidecar at its exact five-level path.  A tree carrying only one
+    #   of them is NOT a class member: it returns None, exactly as a tree
+    #   with no sidecar at all does today.
+    # REJECTED ALTERNATIVE: at-least-one sidecar.
+    # WHAT THE REJECTED ALTERNATIVE WOULD ADMIT: the FE-only trees
+    #   `ensemble-src-wt-stage-v0.32.43` and `ensemble-src-wt-stage-v0.32.44`
+    #   — trees that carry NO backend provenance at all.
+    # RULING: the Emperor/leader's.  This code states the default it applies
+    #   and that the predicate was NOT widened.
+    for _sidecar_rel in SIDECARS:
+        if not os.path.isfile(os.path.join(path, *_sidecar_rel)):
+            return None  # a missing sidecar -> not in the class
+    #
+    # ── DECISION POINT DP-2 — THE DETACHMENT LEG (a) ──────────────────────
+    # QUESTION: does class membership require the tree to be DETACHED at a
+    #   release tag (the runbook's predicate), or is a tree sitting ON A
+    #   BRANCH at that tag good enough?  (`git describe --tags --exact-match`
+    #   matches BOTH — that was the wider behaviour.)
+    # DEFAULT KEPT (what THIS code applies): DETACHED — the porcelain block's
+    #   own `detached` flag.  A branch-attached tree is NOT a class member.
+    # REJECTED ALTERNATIVE: branch-attached-at-the-tag counts as the class.
+    # WHAT THE REJECTED ALTERNATIVE WOULD ADMIT: `ensemble-src-wt-stage-v0.32.16`
+    #   — the IN-FLIGHT release's own stage tree (HEAD ->
+    #   refs/heads/release/v0.32.16), which must NOT be closed before its
+    #   own promote.
+    # RULING: the Emperor/leader's.  This code states the default it applies
+    #   and that the predicate was NOT widened.
+    if not block.get("detached"):
+        return None  # branch-attached -> not in the class
     try:
         tag = git("describe", "--tags", "--exact-match", cwd=path, check=False) or ""
     except Exception:
@@ -407,15 +490,46 @@ def evaluate_tree(block, ctx):
 
     # ---- role (THREE keep roles) -------------------------------------------
     role = None
+    staged_void = False
     if current and tag and tag == current:
         role = "current-release"
     elif rollback and tag and tag == rollback:
         role = "rollback-target"
     elif tag and tag in ctx.staged_set:
-        role = "staged-release"
+        # ── (D) THE KEEP-RULE CROSS-CHECK — the staged pin vs the release dir
+        # QUESTION: may a `staged` journal row pin a stage tree FOREVER once
+        #   the staged release's OWN directory is gone?
+        # DEFAULT KEPT (what THIS code applies): the `staged-release` keep
+        #   role is granted ONLY IF `<install_root>/releases/<tag>` still
+        #   EXISTS.  When that directory is ABSENT the tag does NOT get the
+        #   keep role: it is recorded with the DISTINCT label
+        #   `staged-release-void` and the reason token
+        #   `staged-release-dir-absent`, and the tree FALLS THROUGH to the
+        #   normal ladder — the ladder's own verdict stands (the token is a
+        #   RECORD of the voided pin, never an axis failure of its own).
+        #   An UNKNOWN/unreadable install root NEVER drops a keep role: the
+        #   safe direction is to keep.
+        # CONTEXT: retention_evict (scripts/upgrade/lib.sh) removes a
+        #   release directory but leaves the journal's `staged` row, so the
+        #   keep rule kept reading it as "staged, not promoted" and pinned
+        #   the stage trees of v0.32.51 / v0.32.52 / v03247 forever
+        #   (4,896,174,080 B).
+        # REJECTED ALTERNATIVE: clearing/annotating the `staged` row on
+        #   eviction — that row's format is FROZEN and greppable by lib.sh's
+        #   `_retention_staged_line`, and the live journal carries ZERO
+        #   `retention_evict` rows (the eviction path is inert), so a
+        #   write-side repair cannot fix the historical rows.
+        # RULING: the Emperor/leader's; this code states the default it
+        #   applies and that the keep rule was NOT widened.
+        _present, _known = ctx.staged_release_dir(tag)
+        if _present or not _known:
+            role = "staged-release"
+        else:
+            role = "staged-release-void"
+            staged_void = True
 
     reasons = []
-    if role:
+    if role and not staged_void:
         verdict = "KEEP"
         reasons.append(role)
     else:
@@ -444,6 +558,12 @@ def evaluate_tree(block, ctx):
         if not proven:
             reasons.append(unproven)
         verdict = "REFUSE" if reasons else "RETIRE"
+        if staged_void:
+            # THE VOIDED PIN IS RECORDED, never an axis failure: the verdict
+            # above is the NORMAL LADDER's alone — this token never converts
+            # a ladder-RETIRE into a refusal, and it never removes anything
+            # by itself.
+            reasons.insert(0, "staged-release-dir-absent")
 
     ownership_display = "n/a"
     if not VOCAB_OK:
