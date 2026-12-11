@@ -463,3 +463,104 @@ class TestTheSingleMemAvailableRead:
             thread.join()
         assert sum(admitted) <= limit, (sum(admitted), limit)
         assert ledger.fleet_reserved_bytes() == sum(admitted)
+
+
+# ── The proc lane's register shapes (§6 — the M5/M5b non-vacuity pins) ──────
+
+
+proc_mod = importlib.import_module("daemon.tools.proc_tools")
+
+
+class _GrantReleaseSpy:
+    """Thin RECORDING wrapper — DELEGATES to the REAL release_grant.
+
+    Holds the ORIGINAL bound method (captured before the monkeypatch)
+    so the real ``BudgetLedger`` pop runs — never a fake ledger, never
+    a self-call through the patched attribute.
+    """
+
+    def __init__(self, guard: RamGuard) -> None:
+        self._original = guard.release_grant
+        self.released_ids: list[str] = []
+
+    def __call__(self, reservation_id: str) -> bool:
+        released = self._original(reservation_id)
+        if released:
+            self.released_ids.append(str(reservation_id or ""))
+        return released
+
+
+class TestTheProcLaneRegisterShapes:
+    """The proc lane's REAL seams (proc_tools) vs the REAL guard + BudgetLedger."""
+
+    def test_proc_register_returns_none_releases_the_grant(
+        self, installed_guard, monkeypatch
+    ):
+        """The missing-id arm releases the admission's entry."""
+        guard = installed_guard
+        spy = _GrantReleaseSpy(guard)
+        monkeypatch.setattr(guard, "release_grant", spy)
+        outcome = _admit(guard)
+        assert proc_mod._ram_register_spawn(
+            tracking_id="t-1", instance_id=None,
+            pid=4242, pgid=4242, start_time_jiffies=None,
+            ceiling_bytes=CEILING_BYTES,
+            lane_key=outcome.lane_key, reservation_id=outcome.reservation_id,
+        ) is None
+        assert spy.released_ids == [outcome.reservation_id]
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+
+    def test_proc_register_raises_releases_the_grant(
+        self, installed_guard, monkeypatch
+    ):
+        """The fail-open except arm releases the admission's entry."""
+        guard = installed_guard
+        spy = _GrantReleaseSpy(guard)
+        monkeypatch.setattr(guard, "release_grant", spy)
+
+        def _explode(**kwargs):
+            raise RuntimeError("the registration exploded")
+
+        monkeypatch.setattr(proc_mod, "_ram_register", _explode)
+        outcome = _admit(guard)
+        assert proc_mod._ram_register_spawn(
+            tracking_id="t-1", instance_id="i-1",
+            pid=4242, pgid=4242, start_time_jiffies=None,
+            ceiling_bytes=CEILING_BYTES,
+            lane_key=outcome.lane_key, reservation_id=outcome.reservation_id,
+        ) is None
+        assert spy.released_ids == [outcome.reservation_id]
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+
+    def test_proc_lane_exit_releases_the_never_registered_grant(
+        self, installed_guard, monkeypatch
+    ):
+        """``register`` never called ⇒ the lane exit's first release."""
+        guard = installed_guard
+        spy = _GrantReleaseSpy(guard)
+        monkeypatch.setattr(guard, "release_grant", spy)
+        outcome = _admit(guard)
+        assert proc_mod._ram_lane_release(None, outcome.reservation_id) is True
+        assert spy.released_ids == [outcome.reservation_id]
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+
+    def test_proc_registered_record_survives_the_lane_exit(
+        self, installed_guard, monkeypatch
+    ):
+        """The B21 boundary: a LIVE watch is never ended by the lane exit."""
+        guard = installed_guard
+        spy = _GrantReleaseSpy(guard)
+        monkeypatch.setattr(guard, "release_grant", spy)
+        outcome = _admit(guard)
+        record = register(
+            guard, tracking_id="t-1", instance_id="i-1", lane="proc",
+            ceiling_bytes=CEILING_BYTES,
+            reserved_bytes=outcome.reserved_bytes, lane_key=outcome.lane_key,
+        )
+        assert record is not None
+        assert _fleet_reserved(guard) == min(FLOOR, CEILING_BYTES)
+        assert proc_mod._ram_lane_release("t-1", outcome.reservation_id) is False
+        assert guard.read_verdict("t-1") is record
+        # ONE ledger release — the registration hand-off; the lane's
+        # repeat is the idempotent no-op (already handed off).
+        assert spy.released_ids == [outcome.reservation_id]
