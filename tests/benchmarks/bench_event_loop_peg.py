@@ -1,11 +1,23 @@
 """Benchmark harness for the daemon's event-loop peg.
 
 Measures, on the LIVE TREE'S SHAPE (a representative message load, not a
-microbenchmark):
+microbenchmark), BOTH at rest AND under representative concurrent load:
 
   (a) per-message CPU cost      -- process_time delta per message (seconds)
   (b) event-loop lag p50 / p99  -- seconds, from a probe task in the same loop
   (c) process CPU % of one core -- (utime+stime delta) / wall * 100
+
+TWO legs, both reported in one receipt:
+
+  * UNLOADED — one message at a time, sequential.
+  * LOADED   — ``--concurrency`` concurrent tasks in the SAME event loop,
+    each driving a representative message assembly (blueprint area-match
+    + the payload estimate) for ``--messages-per-task`` messages; the
+    total message count is ``concurrency * messages_per_task``.
+
+The live peg varies with load, so the loaded leg is REQUIRED to reproduce
+the production shape; the unloaded leg is kept so BEFORE/AFTER can be
+compared at BOTH.
 
 The harness exercises the REAL production seams:
 
@@ -21,7 +33,8 @@ Usage (from the repo root, with the project venv)::
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
       /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
       --num-blueprints 44 --triggers-per-bp 10 --embedding-dim 1536 \
-      --num-messages 200 --output /tmp/scratchpad/receipt.json
+      --num-messages 200 --concurrency 8 --messages-per-task 25 \
+      --output /tmp/scratchpad/receipt.json
 
 The harness writes NOTHING unless --output is given. All scratch lives
 outside the repo.
@@ -128,37 +141,19 @@ class _FakeEmbeddingService:
         return SkillEmbeddingService.cosine_similarity(a, b)
 
 
-async def run_benchmark(
-    num_blueprints: int,
-    triggers_per_bp: int,
-    embedding_dim: int,
-    num_messages: int,
-    probe_interval: float,
-    seed: int,
-    query: str,
-) -> dict[str, Any]:
-    """Run one full benchmark pass and return the receipt payload (no I/O)."""
-    from daemon.config import BlueprintConfig
-    from daemon.loader import estimate_messages_tokens
-    from daemon.services.blueprint_matcher import BlueprintMatcher
+def _percentile(sorted_values: list[float], p: float) -> float | None:
+    if not sorted_values:
+        return None
+    idx = int(len(sorted_values) * p / 100.0)
+    if idx >= len(sorted_values):
+        idx = len(sorted_values) - 1
+    if idx < 0:
+        idx = 0
+    return sorted_values[idx]
 
-    core, candidates, query_vec = build_blueprint_corpus(
-        num_blueprints=num_blueprints,
-        triggers_per_bp=triggers_per_bp,
-        embedding_dim=embedding_dim,
-        seed=seed,
-        query=query,
-    )
-    repo = _FakeRepo(core, candidates)
-    emb = _FakeEmbeddingService(query_vec)
-    cfg = BlueprintConfig()
-    matcher = BlueprintMatcher(repo, emb, cfg)
 
-    messages = build_messages(num_messages=num_messages, seed=seed)
-
-    # --- event-loop lag probe (same loop) -------------------------------
-    lag_samples: list[float] = []
-    stop = asyncio.Event()
+def _make_probe(probe_interval: float, lag_samples: list[float], stop: asyncio.Event) -> asyncio.Task:
+    """Start the in-loop lag probe task (same loop as the workload)."""
 
     async def probe() -> None:
         loop = asyncio.get_event_loop()
@@ -171,21 +166,37 @@ async def run_benchmark(
                 lag = 0.0
             lag_samples.append(lag)
 
-    probe_task = asyncio.ensure_future(probe())
+    return asyncio.ensure_future(probe())
 
-    # --- measurement ----------------------------------------------------
-    wall0 = time.perf_counter()
-    proc0 = time.process_time()
-    ru0 = resource.getrusage(resource.RUSAGE_SELF)
 
-    per_msg_cpu: list[float] = []
-    for i in range(num_messages):
-        msg_cpu0 = time.process_time()
-        await matcher.match("p", query)
-        estimate_messages_tokens([messages[i % len(messages)]])
-        msg_cpu1 = time.process_time()
-        per_msg_cpu.append(msg_cpu1 - msg_cpu0)
+def _make_matcher(num_blueprints: int, triggers_per_bp: int, embedding_dim: int, seed: int):
+    """Build the matcher through the REAL seams with a duck-typed repo/emb svc."""
+    from daemon.config import BlueprintConfig
+    from daemon.services.blueprint_matcher import BlueprintMatcher
 
+    core, candidates, query_vec = build_blueprint_corpus(
+        num_blueprints=num_blueprints,
+        triggers_per_bp=triggers_per_bp,
+        embedding_dim=embedding_dim,
+        seed=seed,
+    )
+    repo = _FakeRepo(core, candidates)
+    emb = _FakeEmbeddingService(query_vec)
+    cfg = BlueprintConfig()
+    return BlueprintMatcher(repo, emb, cfg)
+
+
+async def _finish_measurement(
+    wall0: float,
+    proc0: float,
+    ru0: Any,
+    lag_samples: list[float],
+    probe_task: asyncio.Task,
+    stop: asyncio.Event,
+    total_messages: int,
+    probe_interval: float,
+) -> dict[str, Any]:
+    """Stop the probe and compute the three metrics from the raw deltas."""
     wall1 = time.perf_counter()
     proc1 = time.process_time()
     ru1 = resource.getrusage(resource.RUSAGE_SELF)
@@ -201,36 +212,14 @@ async def run_benchmark(
     stime_delta = ru1.ru_stime - ru0.ru_stime
     cpu_sum = utime_delta + stime_delta
     cpu_pct = (cpu_sum / wall * 100.0) if wall > 0 else None
-
-    per_msg_mean = (sum(per_msg_cpu) / len(per_msg_cpu)) if per_msg_cpu else None
-
     lag_sorted = sorted(lag_samples)
-
-    def pct(p: float) -> float | None:
-        if not lag_sorted:
-            return None
-        idx = int(len(lag_sorted) * p / 100.0)
-        if idx >= len(lag_sorted):
-            idx = len(lag_sorted) - 1
-        if idx < 0:
-            idx = 0
-        return lag_sorted[idx]
 
     return {
         "metrics": {
-            "per_message_cpu_s": per_msg_mean,
-            "event_loop_lag_p50_s": pct(50.0),
-            "event_loop_lag_p99_s": pct(99.0),
+            "per_message_cpu_s": ((proc1 - proc0) / total_messages) if total_messages > 0 else None,
+            "event_loop_lag_p50_s": _percentile(lag_sorted, 50.0),
+            "event_loop_lag_p99_s": _percentile(lag_sorted, 99.0),
             "process_cpu_percent_of_one_core": cpu_pct,
-        },
-        "shape": {
-            "blueprints": num_blueprints,
-            "triggers_per_blueprint": triggers_per_bp,
-            "embedding_dim": embedding_dim,
-            "messages": num_messages,
-            "probe_interval_s": probe_interval,
-            "seed": seed,
-            "query": query,
         },
         "probe": {
             "interval_s": probe_interval,
@@ -246,18 +235,109 @@ async def run_benchmark(
             "process_time_s": proc1 - proc0,
             "utime_delta_s": utime_delta,
             "stime_delta_s": stime_delta,
-            "per_message_cpu_samples": len(per_msg_cpu),
-        },
-        "seams": [
-            "daemon.services.blueprint_matcher.BlueprintMatcher",
-            "daemon.loader.estimate_messages_tokens",
-        ],
-        "honesty": {
-            "per_message_cpu_s": "process_time delta per message (matcher.match + estimate_messages_tokens)",
-            "event_loop_lag": "measured via in-loop probe task; None if no samples",
-            "process_cpu_percent_of_one_core": "utime+stime delta / wall * 100; None if wall<=0",
+            "total_messages": total_messages,
         },
     }
+
+
+async def run_benchmark(
+    num_blueprints: int,
+    triggers_per_bp: int,
+    embedding_dim: int,
+    num_messages: int,
+    probe_interval: float,
+    seed: int,
+    query: str,
+) -> dict[str, Any]:
+    """Run one UNLOADED benchmark pass and return the receipt payload (no I/O)."""
+    from daemon.loader import estimate_messages_tokens
+
+    matcher = _make_matcher(num_blueprints, triggers_per_bp, embedding_dim, seed)
+    messages = build_messages(num_messages=num_messages, seed=seed)
+
+    lag_samples: list[float] = []
+    stop = asyncio.Event()
+    probe_task = _make_probe(probe_interval, lag_samples, stop)
+
+    wall0 = time.perf_counter()
+    proc0 = time.process_time()
+    ru0 = resource.getrusage(resource.RUSAGE_SELF)
+
+    for i in range(num_messages):
+        await matcher.match("p", query)
+        estimate_messages_tokens([messages[i % len(messages)]])
+
+    result = await _finish_measurement(
+        wall0, proc0, ru0, lag_samples, probe_task, stop, num_messages, probe_interval
+    )
+    result["shape"] = {
+        "blueprints": num_blueprints,
+        "triggers_per_blueprint": triggers_per_bp,
+        "embedding_dim": embedding_dim,
+        "messages": num_messages,
+        "probe_interval_s": probe_interval,
+        "seed": seed,
+        "query": query,
+        "leg": "unloaded",
+    }
+    return result
+
+
+async def run_loaded_benchmark(
+    num_blueprints: int,
+    triggers_per_bp: int,
+    embedding_dim: int,
+    concurrency: int,
+    messages_per_task: int,
+    probe_interval: float,
+    seed: int,
+    query: str,
+) -> dict[str, Any]:
+    """Run one LOADED benchmark pass: N concurrent tasks in the SAME loop.
+
+    Each task drives a representative message assembly (blueprint
+    area-match via ``BlueprintMatcher.match`` + the payload estimate via
+    ``estimate_messages_tokens``) for ``messages_per_task`` messages, so
+    the total message count is ``concurrency * messages_per_task``.
+    """
+    from daemon.loader import estimate_messages_tokens
+
+    matcher = _make_matcher(num_blueprints, triggers_per_bp, embedding_dim, seed)
+    total_messages = concurrency * messages_per_task
+    messages = build_messages(num_messages=total_messages, seed=seed)
+
+    lag_samples: list[float] = []
+    stop = asyncio.Event()
+    probe_task = _make_probe(probe_interval, lag_samples, stop)
+
+    wall0 = time.perf_counter()
+    proc0 = time.process_time()
+    ru0 = resource.getrusage(resource.RUSAGE_SELF)
+
+    async def worker(task_idx: int) -> None:
+        for j in range(messages_per_task):
+            msg_idx = (task_idx * messages_per_task + j) % len(messages)
+            await matcher.match("p", query)
+            estimate_messages_tokens([messages[msg_idx]])
+
+    await asyncio.gather(*[worker(i) for i in range(concurrency)])
+
+    result = await _finish_measurement(
+        wall0, proc0, ru0, lag_samples, probe_task, stop, total_messages, probe_interval
+    )
+    result["shape"] = {
+        "blueprints": num_blueprints,
+        "triggers_per_blueprint": triggers_per_bp,
+        "embedding_dim": embedding_dim,
+        "concurrency": concurrency,
+        "messages_per_task": messages_per_task,
+        "messages_total": total_messages,
+        "probe_interval_s": probe_interval,
+        "seed": seed,
+        "query": query,
+        "leg": "loaded",
+    }
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -266,9 +346,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--triggers-per-bp", type=int, default=10)
     parser.add_argument("--embedding-dim", type=int, default=1536)
     parser.add_argument("--num-messages", type=int, default=200)
+    parser.add_argument("--concurrency", type=int, default=8)
+    parser.add_argument("--messages-per-task", type=int, default=25)
     parser.add_argument("--probe-interval", type=float, default=0.005)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--query", default="database migration common task")
+    parser.add_argument("--leg", choices=("both", "unloaded", "loaded"), default="both")
     parser.add_argument("--output", default=None, help="write receipt JSON to this path")
     parser.add_argument("--expect-prefix", default=None)
     parser.add_argument("--stale-prefix", action="append", default=None)
@@ -290,21 +373,68 @@ def main(argv: list[str] | None = None) -> int:
         print(f"IMPORT GUARD FAILED: {exc}", file=sys.stderr)
         return 3
 
+    unloaded: dict[str, Any] | None = None
+    loaded: dict[str, Any] | None = None
     try:
-        receipt = asyncio.run(
-            run_benchmark(
-                num_blueprints=args.num_blueprints,
-                triggers_per_bp=args.triggers_per_bp,
-                embedding_dim=args.embedding_dim,
-                num_messages=args.num_messages,
-                probe_interval=args.probe_interval,
-                seed=args.seed,
-                query=args.query,
+        if args.leg in ("both", "unloaded"):
+            unloaded = asyncio.run(
+                run_benchmark(
+                    num_blueprints=args.num_blueprints,
+                    triggers_per_bp=args.triggers_per_bp,
+                    embedding_dim=args.embedding_dim,
+                    num_messages=args.num_messages,
+                    probe_interval=args.probe_interval,
+                    seed=args.seed,
+                    query=args.query,
+                )
             )
-        )
+        if args.leg in ("both", "loaded"):
+            loaded = asyncio.run(
+                run_loaded_benchmark(
+                    num_blueprints=args.num_blueprints,
+                    triggers_per_bp=args.triggers_per_bp,
+                    embedding_dim=args.embedding_dim,
+                    concurrency=args.concurrency,
+                    messages_per_task=args.messages_per_task,
+                    probe_interval=args.probe_interval,
+                    seed=args.seed,
+                    query=args.query,
+                )
+            )
     except Exception as exc:  # noqa: BLE001 - report honestly
         print(f"BENCHMARK FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 4
+
+    receipt: dict[str, Any] = {
+        "shape": {
+            "blueprints": args.num_blueprints,
+            "triggers_per_blueprint": args.triggers_per_bp,
+            "embedding_dim": args.embedding_dim,
+            "unloaded_messages": args.num_messages,
+            "loaded_concurrency": args.concurrency,
+            "loaded_messages_per_task": args.messages_per_task,
+            "loaded_messages_total": args.concurrency * args.messages_per_task,
+            "probe_interval_s": args.probe_interval,
+            "seed": args.seed,
+            "query": args.query,
+        },
+        "seams": [
+            "daemon.services.blueprint_matcher.BlueprintMatcher",
+            "daemon.loader.estimate_messages_tokens",
+        ],
+        "honesty": {
+            "per_message_cpu_s": "process_time delta / messages (matcher.match + estimate_messages_tokens)",
+            "event_loop_lag": "measured via in-loop probe task; None if no samples",
+            "process_cpu_percent_of_one_core": "utime+stime delta / wall * 100; None if wall<=0",
+            "loaded_leg": "N concurrent tasks in the SAME event loop; metrics identical in meaning to the unloaded leg",
+        },
+        "unloaded": unloaded,
+        "loaded": loaded,
+    }
+    if args.leg == "unloaded":
+        receipt.pop("loaded", None)
+    elif args.leg == "loaded":
+        receipt.pop("unloaded", None)
 
     text = json.dumps(receipt, indent=2, sort_keys=True)
     print(text)
