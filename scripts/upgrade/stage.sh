@@ -1155,6 +1155,105 @@ else
     _stage_scripts_pin_journal stage-scripts-advance "stage recorded scripts_pin_commit=$SOURCE_COMMIT (intent; no pin dir configured at stage time; version=$VERSION)"
 fi
 
+# ── Stage provenance receipt (durable) ──────────────────────────────────────
+# Capture BOTH build-provenance sidecars into a durable receipt in the
+# manifest, so a release's provenance survives loss of its stage tree
+# (the v0.32.56 loss class). Read from the SOURCE tree (never the staged
+# payload). Values are COPIED VERBATIM from the sidecars; no fabrication,
+# re-stamp, refresh or defaulting. A missing / unreadable / malformed
+# sidecar (any required key absent) REFUSES the stage (exit 78) BEFORE
+# the payload is swapped in — never a half receipt, never empty values.
+BE_PROV_ARTIFACT="$BINARY_SRC"
+FE_PROV_ARTIFACT="$REPO_ROOT/frontend/dist/frontend/browser/index.html"
+BE_PROV_SIDECAR="$(_provenance_path "$BE_PROV_ARTIFACT")"
+FE_PROV_SIDECAR="$(_provenance_path "$FE_PROV_ARTIFACT")"
+
+# BE sidecar
+_be_pr_tmp="$(mktemp -t ens-prov-read.XXXXXX)"
+if _provenance_read "$BE_PROV_ARTIFACT" > "$_be_pr_tmp" 2>/dev/null; then
+    _be_pr_status="ok"
+    _be_pr_json="$(cat "$_be_pr_tmp")"
+else
+    _be_pr_status="$_PROVENANCE_READ_STATUS"
+    _be_pr_json=""
+fi
+rm -f "$_be_pr_tmp"
+case "$_be_pr_status" in
+    absent)
+        _warn "stage: missing build-provenance sidecar for BE: $BE_PROV_SIDECAR"
+        rm -rf "$STAGE_TMP"; exit 78 ;;
+    unreadable)
+        _warn "stage: unreadable build-provenance sidecar for BE: $BE_PROV_SIDECAR"
+        rm -rf "$STAGE_TMP"; exit 78 ;;
+    malformed)
+        _warn "stage: malformed build-provenance sidecar for BE: $BE_PROV_SIDECAR ()"
+        rm -rf "$STAGE_TMP"; exit 78 ;;
+esac
+BE_GIT_HEAD="$(_json_field_quoted "$_be_pr_json" '"git_head":' 2>/dev/null)" || BE_GIT_HEAD=""
+BE_GIT_DIRTY="$(_json_field_quoted "$_be_pr_json" '"git_dirty":' 2>/dev/null)" || BE_GIT_DIRTY=""
+BE_ARTIFACT_SHA256="$(_json_field_quoted "$_be_pr_json" '"artifact_sha256":' 2>/dev/null)" || BE_ARTIFACT_SHA256=""
+BE_BUILD_AT="$(_json_field_quoted "$_be_pr_json" '"build_at":' 2>/dev/null)" || BE_BUILD_AT=""
+BE_BUILD_TOOL="$(_json_field_quoted "$_be_pr_json" '"build_tool":' 2>/dev/null)" || BE_BUILD_TOOL=""
+BE_ARTIFACT_PATH="$(_json_field_quoted "$_be_pr_json" '"artifact_path":' 2>/dev/null)" || BE_ARTIFACT_PATH=""
+if [ -z "$BE_GIT_HEAD" ] || [ -z "$BE_ARTIFACT_SHA256" ] || [ -z "$BE_BUILD_AT" ] || [ -z "$BE_BUILD_TOOL" ] || [ -z "$BE_ARTIFACT_PATH" ]; then
+    _warn "stage: malformed build-provenance sidecar for BE: $BE_PROV_SIDECAR (missing required key)"
+    rm -rf "$STAGE_TMP"; exit 78
+fi
+case "$BE_GIT_DIRTY" in true|false) ;; *)
+    _warn "stage: malformed build-provenance sidecar for BE: $BE_PROV_SIDECAR (git_dirty not a boolean)"
+    rm -rf "$STAGE_TMP"; exit 78 ;;
+esac
+
+# FE sidecar
+_fe_pr_tmp="$(mktemp -t ens-prov-read.XXXXXX)"
+if _provenance_read "$FE_PROV_ARTIFACT" > "$_fe_pr_tmp" 2>/dev/null; then
+    _fe_pr_status="ok"
+    _fe_pr_json="$(cat "$_fe_pr_tmp")"
+else
+    _fe_pr_status="$_PROVENANCE_READ_STATUS"
+    _fe_pr_json=""
+fi
+rm -f "$_fe_pr_tmp"
+case "$_fe_pr_status" in
+    absent)
+        _warn "stage: missing build-provenance sidecar for FE: $FE_PROV_SIDECAR"
+        rm -rf "$STAGE_TMP"; exit 78 ;;
+    unreadable)
+        _warn "stage: unreadable build-provenance sidecar for FE: $FE_PROV_SIDECAR"
+        rm -rf "$STAGE_TMP"; exit 78 ;;
+    malformed)
+        _warn "stage: malformed build-provenance sidecar for FE: $FE_PROV_SIDECAR ()"
+        rm -rf "$STAGE_TMP"; exit 78 ;;
+esac
+FE_GIT_HEAD="$(_json_field_quoted "$_fe_pr_json" '"git_head":' 2>/dev/null)" || FE_GIT_HEAD=""
+FE_GIT_DIRTY="$(_json_field_quoted "$_fe_pr_json" '"git_dirty":' 2>/dev/null)" || FE_GIT_DIRTY=""
+FE_ARTIFACT_SHA256="$(_json_field_quoted "$_fe_pr_json" '"artifact_sha256":' 2>/dev/null)" || FE_ARTIFACT_SHA256=""
+FE_BUILD_AT="$(_json_field_quoted "$_fe_pr_json" '"build_at":' 2>/dev/null)" || FE_BUILD_AT=""
+FE_BUILD_TOOL="$(_json_field_quoted "$_fe_pr_json" '"build_tool":' 2>/dev/null)" || FE_BUILD_TOOL=""
+FE_ARTIFACT_PATH="$(_json_field_quoted "$_fe_pr_json" '"artifact_path":' 2>/dev/null)" || FE_ARTIFACT_PATH=""
+if [ -z "$FE_GIT_HEAD" ] || [ -z "$FE_ARTIFACT_SHA256" ] || [ -z "$FE_BUILD_AT" ] || [ -z "$FE_BUILD_TOOL" ] || [ -z "$FE_ARTIFACT_PATH" ]; then
+    _warn "stage: malformed build-provenance sidecar for FE: $FE_PROV_SIDECAR (missing required key)"
+    rm -rf "$STAGE_TMP"; exit 78
+fi
+case "$FE_GIT_DIRTY" in true|false) ;; *)
+    _warn "stage: malformed build-provenance sidecar for FE: $FE_PROV_SIDECAR (git_dirty not a boolean)"
+    rm -rf "$STAGE_TMP"; exit 78 ;;
+esac
+
+# Build the durable receipt object (values copied verbatim, re-escaped for JSON).
+
+# JSON-escaped copies of the verbatim sidecar values (for safe heredoc interpolation).
+BE_GIT_HEAD_E="$(_json_escape "$BE_GIT_HEAD")"
+BE_ARTIFACT_SHA256_E="$(_json_escape "$BE_ARTIFACT_SHA256")"
+BE_BUILD_AT_E="$(_json_escape "$BE_BUILD_AT")"
+BE_BUILD_TOOL_E="$(_json_escape "$BE_BUILD_TOOL")"
+BE_ARTIFACT_PATH_E="$(_json_escape "$BE_ARTIFACT_PATH")"
+FE_GIT_HEAD_E="$(_json_escape "$FE_GIT_HEAD")"
+FE_ARTIFACT_SHA256_E="$(_json_escape "$FE_ARTIFACT_SHA256")"
+FE_BUILD_AT_E="$(_json_escape "$FE_BUILD_AT")"
+FE_BUILD_TOOL_E="$(_json_escape "$FE_BUILD_TOOL")"
+FE_ARTIFACT_PATH_E="$(_json_escape "$FE_ARTIFACT_PATH")"
+
 cat > "$STAGE_TMP/manifest.json" <<EOF
 {
   "version": "$VERSION",
@@ -1183,7 +1282,8 @@ cat > "$STAGE_TMP/manifest.json" <<EOF
   "guidelines_manifest": {$guidelines_map},
   "tool_usage_artifacts_manifest": {$tool_usage_artifacts_map},
   "scripts_manifest": {$scripts_map},
-  "daemon_slice_manifest": {$daemon_slice_map}
+  "daemon_slice_manifest": {$daemon_slice_map},
+  "stage_provenance": {"be": {"git_head": "$BE_GIT_HEAD_E", "git_dirty": $BE_GIT_DIRTY, "artifact_sha256": "$BE_ARTIFACT_SHA256_E", "build_at": "$BE_BUILD_AT_E", "build_tool": "$BE_BUILD_TOOL_E", "artifact_path": "$BE_ARTIFACT_PATH_E"}, "fe": {"git_head": "$FE_GIT_HEAD_E", "git_dirty": $FE_GIT_DIRTY, "artifact_sha256": "$FE_ARTIFACT_SHA256_E", "build_at": "$FE_BUILD_AT_E", "build_tool": "$FE_BUILD_TOOL_E", "artifact_path": "$FE_ARTIFACT_PATH_E"}}
 }
 EOF
 
