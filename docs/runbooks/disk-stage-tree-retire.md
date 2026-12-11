@@ -132,11 +132,38 @@ the rule NEVER refuses on "unmerged into latest" alone.  A local-only
 release tag outlives its branch.
 
 Candidacy: a registered worktree (EXACT porcelain path, never a name/prefix
-match) carrying the build-provenance sidecar
-`dist/ensemble-prod.build-provenance.json`.  The canonical checkout is
-never a candidate.  Detached and branch-checked-out members of the class
-alike qualify (the sidecar is the class marker).  Keep-role trees DISPLAY
-all axes (a keep-role line may read `held=unknown` or
+match) that satisfies the CONTENT PREDICATE — a release stage tree is
+(a) **DETACHED at a release tag** AND (b) carrying **BOTH build-provenance
+sidecars**: `dist/ensemble-prod.build-provenance.json` AND
+`frontend/dist/frontend/browser/index.html.build-provenance.json`.  The FE
+sidecar is FIVE levels deep — a shallow sweep misses it.  The canonical
+checkout is never a candidate.  The NAME is a HINT, never the definition: a
+tree that satisfies the predicate is IN the class whatever it is called, and a
+tree that does not is OUT of it whatever it is called.
+
+THE PREDICATE'S TWO LEGS ARE THE SIBLING RUNBOOK'S DECISION POINTS — the
+ruling is the Emperor's (the leader's), recorded in
+`docs/runbooks/stage-tree-lifecycle.md` §3 "RETIRE-RULE DECISION POINTS":
+
+- **DP-1 — criterion (b), the sidecar leg: BOTH sidecars.**  NOT APPLIED:
+  at-least-one.  The rejected alternative would admit the FE-only
+  `ensemble-src-wt-stage-v0.32.43` and `ensemble-src-wt-stage-v0.32.44` —
+  trees carrying NO backend provenance at all.
+- **DP-2 — criterion (a), the detachment leg: DETACHED at a release tag.**
+  NOT APPLIED: branch-attached-at-the-tag.  The rejected alternative would
+  admit `ensemble-src-wt-stage-v0.32.16` — the IN-FLIGHT release's own stage
+  tree (HEAD -> `refs/heads/release/v0.32.16`), which must NOT be closed
+  before its own promote.
+
+THE CODE WAS WIDER THAN THIS RUNBOOK, AND IS NOW NARROWED TO IT.  Before
+v0.32.57 `scripts/maintenance/retire_stage_trees.sh` accepted AT-LEAST-ONE
+sidecar and did not require detachment, so this text described a WIDER class
+than the shipped code applied and the two operator runbooks disagreed.  The
+shipped code now applies EXACTLY the predicate above — both sidecars at their
+exact depths, and the porcelain block's own `detached` flag.  Narrowing is the
+CONSERVATIVE direction: a narrower class means FEWER removals, never more.
+
+Keep-role trees DISPLAY all axes (a keep-role line may read `held=unknown` or
 `ownership=OWNERSHIP_UNKNOWN` — informational only: the role is
 dispositive, and a role is never retired).
 
