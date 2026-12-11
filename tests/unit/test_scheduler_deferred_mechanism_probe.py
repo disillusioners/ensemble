@@ -329,7 +329,7 @@ async def probe_manager(probe_engine: Engine):
         ("system_fifo_queue", "fifo", 1),
         ("system_parallel_queue", "parallel", 5),
         ("system_defer_queue", "defer", 1),
-        ("system_background_queue", "background", 1),
+        ("system_background_queue", "fifo", 1),
     ):
         if queue_repo.get_by_name(
             _daemon_constants.SYSTEM_DEFAULT_PROJECT_ID, _qname

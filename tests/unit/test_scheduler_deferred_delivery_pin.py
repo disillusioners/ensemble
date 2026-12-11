@@ -264,7 +264,7 @@ async def pin_manager(pin_engine: Engine):
         ("system_fifo_queue", "fifo", 1),
         ("system_parallel_queue", "parallel", 5),
         ("system_defer_queue", "defer", 1),
-        ("system_background_queue", "background", 1),
+        ("system_background_queue", "fifo", 1),
     ):
         if queue_repo.get_by_name(
             _constants.SYSTEM_DEFAULT_PROJECT_ID, _qname
