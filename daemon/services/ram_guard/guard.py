@@ -883,7 +883,28 @@ class RamGuard:
         # The TTL sweep + the hand-off reconciliation run BEFORE the
         # arithmetic so the view is fresh (a wedged tick thread cannot
         # strand paper under an admission).
-        self._reconcile_budget(time.time())
+        if self._reconcile_budget(time.time()) is None:
+            # Reconciliation failed — surface a TYPED refusal instead of
+            # crashing or admitting on a degraded view.
+            return AdmissionOutcome(
+                admitted=False,
+                ceiling_bytes=0,
+                ceiling_source=CEILING_SOURCE_FLEET_BUDGET,
+                budget=BudgetSnapshot(
+                    fleet_limit_bytes=0,
+                    fleet_reserved_bytes=0,
+                    fleet_remaining_bytes=0,
+                    lane_limit_bytes=0,
+                    lane_reserved_bytes=0,
+                    execution_ceiling_bytes=0,
+                    budget_kind="inconsistent",
+                ).as_dict(),
+                reason=REASON_BUDGET_INCONSISTENT,
+                lane_key=lane_key,
+                mem_available_bytes=available,
+                reserved_bytes=0,
+                reservation_id=reservation_id,
+            )
         result: AdmissionResult = self._budget.admit(
             lane_key=lane_key,
             requested_ceiling_bytes=requested_ceiling,
@@ -991,7 +1012,7 @@ class RamGuard:
                 self._counters.bump("ram_budget_inflight_reclaimed", pending)
         return pending
 
-    def _reconcile_budget(self, now: float) -> int:
+    def _reconcile_budget(self, now: float) -> Optional[int]:
         """The ledger's per-tick reconciliation — the ONE lane writer.
 
         Runs on the 1 Hz MEASUREMENT tick (``_tick_once``) and before
@@ -1011,16 +1032,25 @@ class RamGuard:
         adding ``reconcile``'s own return double-counted the same
         event in this method's return value.
         """
-        view = self._registry_view()
-        self._budget.reconcile(view, now=now)
-        total = self._flush_budget_reclaims()
-        papers = self._budget.reservation_papers(view)
-        with self._lock:
-            for record in view:
-                paper = papers.get(record.tracking_id)
-                if paper is not None:
-                    record.reservation_bytes = int(paper)
-        return total
+        try:
+            view = self._registry_view()
+            self._budget.reconcile(view, now=now)
+            total = self._flush_budget_reclaims()
+            papers = self._budget.reservation_papers(view)
+            with self._lock:
+                for record in view:
+                    paper = papers.get(record.tracking_id)
+                    if paper is not None:
+                        record.reservation_bytes = int(paper)
+            return total
+        except Exception as exc:  # noqa: BLE001 — single chokepoint: every caller inherits the fence
+            logger.warning(
+                "ram-guard: budget reconciliation failed "
+                "(%s: %s) — the ledger's read-side is degraded",
+                type(exc).__name__,
+                exc,
+            )
+            return None
 
     def health(self) -> dict[str, Any]:
         """The eleven-field heartbeat (§15 B23, ordered, exact).
@@ -1398,16 +1428,10 @@ class RamGuard:
         # skip the heartbeat stamp below, skip the snapshot publish, or
         # count a missed sample (a degraded OBSERVER read-side must
         # never masquerade as a failed MEASUREMENT tick).
-        try:
-            self._reconcile_budget(now)
-        except Exception as exc:  # noqa: BLE001 — the observer never breaks the tick
-            logger.warning(
-                "ram-guard: the tick's budget reconciliation failed "
-                "(%s: %s) — the ledger's read-side is degraded; the "
-                "heartbeat stamp and the measurement tick are unaffected",
-                type(exc).__name__,
-                exc,
-            )
+        # The chokepoint (``_reconcile_budget``) now owns the
+        # try/except, so every caller — including this tick — inherits
+        # the fence; the outer fence is redundant and was dropped.
+        self._reconcile_budget(now)
         # Heartbeat truthfulness (C6): stamp last_tick_at ONLY after a
         # completed scan (a failed tick leaves it stale).
         with self._lock:

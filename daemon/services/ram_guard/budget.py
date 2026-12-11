@@ -203,12 +203,15 @@ class _InflightEntry:
 
 @dataclass
 class _LaneState:
-    """One lane's reservation view — DERIVED, never accumulated.
+    """One lane's reservation view — derived, reconcile-authoritative.
 
-    ``reserved_bytes`` is written ONLY by :meth:`reconcile` (and the
-    admit/release paths' own re-derivation) as the Σ of the derived
-    papers of that lane's records and in-flight entries.  ``grants`` is
-    the number of live reservations (diagnostics only).
+    ``reconcile()`` is the authoritative writer of ``reserved_bytes``:
+    it re-derives the lane's value as the Σ of the derived papers of
+    that lane's records and in-flight entries every tick.  Between
+    ticks, ``release_grant`` applies a best-effort read-side decrement
+    (``reserved_bytes -= paper``) so the lane view stays roughly
+    accurate without waiting for the next tick.  ``grants`` is the
+    live-count decrement (diagnostics only).
     """
 
     reserved_bytes: int = 0

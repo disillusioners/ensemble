@@ -633,6 +633,60 @@ class TestTheReconciliationWritesLedgerOnly:
         assert as_dict["fleet_unmeasured_bytes"] == 0
 
 
+# ── H2 — the reconcile fence lives at the SINGLE chokepoint ────────────────
+
+
+class TestTheReconcileChokepointFence:
+    """H2 (ram-gate-reservation convergence) — the chokepoint fence.
+
+    ``_reconcile_budget`` owns the try/except, so EVERY caller inherits
+    it.  The admit leg surfaces a TYPED refusal (``budget-inconsistent``)
+    instead of an untyped crash; the tick leg completes without counting
+    a missed sample; the release legs swallow + WARNING.
+    """
+
+    def test_a_reconcile_exception_on_the_admit_leg_yields_a_typed_refusal(
+        self, installed_guard, monkeypatch
+    ):
+        """The admit leg surfaces ``budget-inconsistent``, never a crash."""
+        guard = installed_guard
+
+        def _explode(registry_view, now=None):
+            raise RuntimeError("the reconciliation exploded")
+
+        monkeypatch.setattr(guard._budget, "reconcile", _explode)
+        outcome = guard.admit(tracking_id="t-x", instance_id="i-x", lane="bash")
+        assert outcome.admitted is False, outcome
+        assert outcome.reason == "budget-inconsistent", outcome.reason
+        assert outcome.budget["budget_kind"] == "inconsistent", outcome.budget
+        # The refused admission reserved NOTHING.
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+
+    def test_a_reconcile_exception_on_the_release_grant_leg_swallows(
+        self, installed_guard, monkeypatch, caplog
+    ):
+        """The release_grant leg swallows the failure + logs the WARNING."""
+        import logging as _logging
+
+        guard = installed_guard
+        outcome = _admit(guard)
+        assert outcome.reservation_id
+
+        def _explode(registry_view, now=None):
+            raise RuntimeError("the reconciliation exploded")
+
+        monkeypatch.setattr(guard._budget, "reconcile", _explode)
+        with caplog.at_level(_logging.WARNING, logger="daemon.services.ram_guard.guard"):
+            released = guard.release_grant(outcome.reservation_id)
+        # The release SUCCEEDED (the entry is popped by id) and the
+        # reconcile failure did not escape the caller.
+        assert released is True
+        assert any(
+            "budget reconciliation failed" in record.getMessage()
+            for record in caplog.records
+        ), [record.getMessage() for record in caplog.records]
+
+
 # ── The admission OFF short-circuits (§6 leak table, last row) ─────────────
 
 
