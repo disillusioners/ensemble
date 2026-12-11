@@ -912,18 +912,28 @@ Args:
         negative value is clamped to 0 and the clamp is VISIBLE in
         `filters_applied.offset_clamped`.
     order: Ordering of the census rows. 'pinned' (historical pinned-first)
-        or 'activity' (default). 'activity' puts live (non-terminal) rows
-        first; within a tier, most-recently-active first, where a row's
-        activity is its EFFECTIVE recency = the freshest of its last
-        turn-boundary stamp (`last_activity_at`), its live-task heartbeat
-        (intra-turn, at most `task_heartbeat_interval_seconds` = 30 s
-        fresh while a turn runs) and — for `waiting_children` rows — the
-        R4 lineage MAX; then `updated_at`, then `created_at`, then
-        `instance_id`. `instances.last_activity_at` itself still freezes
-        (it is a turn-boundary stamp) and per-row ordering does NOT
-        aggregate a `waiting_children` row's lineage (its children are
-        their own rows in the flat census). Any other value is refused
-        with `reason=unknown-order-value`.
+        or 'activity' (DEFAULT for this tool). 'activity' puts live
+        (non-terminal) rows first; within a tier, most-recently-active
+        first, where a row's activity is its EFFECTIVE recency = the
+        freshest of its last turn-boundary stamp (`last_activity_at`), its
+        live-task heartbeat (intra-turn, at most
+        `task_heartbeat_interval_seconds` = 30 s fresh while a turn runs)
+        and — for `waiting_children` rows — the R4 lineage MAX; then
+        `updated_at`, then `created_at`, then `instance_id`.
+        `instances.last_activity_at` itself still freezes (it is a
+        turn-boundary stamp) and per-row ordering does NOT aggregate a
+        `waiting_children` row's lineage (its children are their own rows
+        in the flat census). Any other value is refused with
+        `reason=unknown-order-value`.
+
+        BEHAVIOUR CHANGE (stated, not silent): this tool's default order
+        is 'activity', so the ROWS `instance_list` RETURNS change — they
+        are now live-first / recency-ordered instead of pinned-first.
+        The REPOSITORY's default stays 'pinned' and its flat-path default
+        branch is byte-identical to the pre-change statement, so the
+        internal flat-pagination callers (maintenance, project delete,
+        fuzzy match, cache cleanup) and the API route's flat poll are
+        UNCHANGED.
 
 Returns:
     One JSON string: `rows` (the census), `count` (rows in THIS page),
