@@ -5923,6 +5923,10 @@ def _boot_ram_guard(app, manager, config):
                 fleet_reserve_bytes=config.ram_guard.fleet_reserve_bytes,
                 fleet_hard_cap_bytes=config.ram_guard.fleet_hard_cap_bytes,
                 lane_fraction=config.ram_guard.lane_fraction,
+                reserve_margin_bytes=config.ram_guard.reserve_margin_bytes,
+                reserve_cap_bytes=config.ram_guard.reserve_cap_bytes,
+                unmeasured_budget_bytes=config.ram_guard.unmeasured_budget_bytes,
+                admission_gate=config.ram_guard.admission_gate,
                 containment_mode=_containment_mode,
                 **_ram_guard_wiring_values(config),
                 publisher=_publisher,
@@ -5995,6 +5999,17 @@ def _boot_ram_guard(app, manager, config):
                     _containment_mode == "require" and not _enforcer_available
                 ) else "false",
                 "true" if _snapshot_published else "false",
+            )
+            # ── The measured-anchored admission gate (v0.32.49, §11) —
+            # the operator-visible boot line: the gate state + the
+            # ledger knobs the reservations are derived from. ──
+            logger.info(
+                "ram-guard: admission gate %s (mode=measured-anchored "
+                "margin=%d cap=%d unmeasured=%d)",
+                "on" if config.ram_guard.admission_gate else "off",
+                config.ram_guard.reserve_margin_bytes,
+                config.ram_guard.reserve_cap_bytes,
+                config.ram_guard.unmeasured_budget_bytes,
             )
         except Exception as ram_guard_boot_exc:
             try:

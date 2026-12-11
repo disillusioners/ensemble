@@ -295,10 +295,17 @@ def test_the_durable_kind_is_a_stable_string():
 
 
 def test_the_failure_counter_is_in_the_counter_set():
-    """The counter rides the guard's CANONICAL counter surface."""
+    """The counter rides the guard's CANONICAL counter surface.
+
+    **v0.32.49 (reason stated):** the measured-anchored ledger APPENDED
+    ``ram_budget_inflight_reclaimed`` (the TTL safety net's reclaim
+    counter) — the 20 pre-existing keys and their order are unchanged.
+    """
     from daemon.services.ram_guard.guard import COUNTER_KEYS
 
     assert "ram_containment_event_failures" in COUNTER_KEYS
-    # APPENDED — the 19 pre-existing keys and their order are unchanged.
-    assert COUNTER_KEYS[-1] == "ram_containment_event_failures"
-    assert len(COUNTER_KEYS) == 20
+    # APPENDED — the 19 pre-existing keys and their order are unchanged;
+    # the v0.32.49 reclaim counter rides AFTER them.
+    assert COUNTER_KEYS[-1] == "ram_budget_inflight_reclaimed"
+    assert COUNTER_KEYS[-2] == "ram_containment_event_failures"
+    assert len(COUNTER_KEYS) == 21

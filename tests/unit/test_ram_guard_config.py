@@ -59,6 +59,10 @@ _RAM_GUARD_ENV_VARS = (
     "RAM_GUARD_POLL_INTERVAL_MS",
     "RAM_GUARD_GRACE_MS",
     "RAM_GUARD_PSS_CONFIRM_DEADLINE_MS",
+    "RAM_GUARD_RESERVE_MARGIN_BYTES",
+    "RAM_GUARD_RESERVE_CAP_BYTES",
+    "RAM_GUARD_UNMEASURED_BUDGET_BYTES",
+    "RAM_GUARD_ADMISSION_GATE",
 )
 
 
@@ -340,6 +344,13 @@ class TestFieldSet:
             "fleet_reserve_bytes",
             "fleet_hard_cap_bytes",
             "lane_fraction",
+            # ── The measured-anchored ledger knobs (v0.32.49, inserted
+            # AFTER the D3 family they extend, BEFORE the containment
+            # family — the fields above and their order are unchanged) ──
+            "reserve_margin_bytes",
+            "reserve_cap_bytes",
+            "unmeasured_budget_bytes",
+            "admission_gate",
             "containment",
             "exec_swap_max_bytes",
             "exec_deny_unit_spawn",
@@ -505,3 +516,121 @@ class TestM1PollDefaultPins:
     def test_empty_string_env_is_default_1000(self, monkeypatch):
         monkeypatch.setenv("RAM_GUARD_POLL_INTERVAL_MS", "")
         assert RamGuardConfig().poll_interval_ms == 1000
+
+
+# ── The measured-anchored ledger knobs (v0.32.49, design §7) ────────────────
+
+
+class TestMeasuredAnchoredKnobs:
+    """The M/RC/U knobs + the admission gate: defaults, tiers, validator."""
+
+    def test_the_defaults_are_the_documented_ones(self):
+        config = RamGuardConfig()
+        assert config.reserve_margin_bytes == 268435456  # 256 MiB
+        assert config.reserve_cap_bytes == 2147483648  # 2 GiB
+        assert config.unmeasured_budget_bytes == 2147483648  # 2 GiB
+        assert config.admission_gate is True
+
+    def test_the_validator_defaults_are_self_consistent(self):
+        """The shipped defaults pass their own validator: 6 GiB >= 2 x 2 GiB."""
+        config = RamGuardConfig()
+        assert config.reserve_cap_bytes <= config.fleet_hard_cap_bytes // 2
+        assert (
+            config.ceiling_floor_bytes + config.reserve_margin_bytes
+            <= config.reserve_cap_bytes
+        )
+        assert (
+            config.ceiling_floor_bytes
+            <= config.unmeasured_budget_bytes
+            <= config.fleet_hard_cap_bytes
+        )
+
+    def test_the_env_tier_is_live(self, monkeypatch):
+        monkeypatch.setenv("RAM_GUARD_RESERVE_MARGIN_BYTES", "134217728")
+        monkeypatch.setenv("RAM_GUARD_RESERVE_CAP_BYTES", "1073741824")
+        monkeypatch.setenv("RAM_GUARD_UNMEASURED_BUDGET_BYTES", "1073741824")
+        monkeypatch.setenv("RAM_GUARD_ADMISSION_GATE", "0")
+        config = RamGuardConfig()
+        assert config.reserve_margin_bytes == 134217728
+        assert config.reserve_cap_bytes == 1073741824
+        assert config.unmeasured_budget_bytes == 1073741824
+        assert config.admission_gate is False
+
+    @pytest.mark.parametrize("value", ["0", "false", "no", "off", "OFF", "False"])
+    def test_the_admission_gate_off_vocabulary(self, monkeypatch, value):
+        monkeypatch.setenv("RAM_GUARD_ADMISSION_GATE", value)
+        assert RamGuardConfig().admission_gate is False
+
+    @pytest.mark.parametrize("value", ["1", "true", "yes", "on", "ON"])
+    def test_the_admission_gate_on_vocabulary(self, monkeypatch, value):
+        monkeypatch.setenv("RAM_GUARD_ADMISSION_GATE", value)
+        assert RamGuardConfig().admission_gate is True
+
+    def test_an_empty_admission_gate_binds_the_on_default(self, monkeypatch):
+        """``RAM_GUARD_ADMISSION_GATE=`` ⇒ the DEFAULT (ON) — never OFF."""
+        monkeypatch.setenv("RAM_GUARD_ADMISSION_GATE", "")
+        assert RamGuardConfig().admission_gate is True
+
+    def test_an_empty_int_binds_the_field_default(self, monkeypatch):
+        monkeypatch.setenv("RAM_GUARD_RESERVE_MARGIN_BYTES", "")
+        monkeypatch.setenv("RAM_GUARD_RESERVE_CAP_BYTES", "")
+        monkeypatch.setenv("RAM_GUARD_UNMEASURED_BUDGET_BYTES", "")
+        config = RamGuardConfig()
+        assert config.reserve_margin_bytes == 268435456
+        assert config.reserve_cap_bytes == 2147483648
+        assert config.unmeasured_budget_bytes == 2147483648
+
+    def test_a_margin_above_the_reserve_cap_aborts_boot(self):
+        """floor + margin > RC ⇒ ``ValueError`` — a margin never exceeds the cap."""
+        with pytest.raises(ValidationError):
+            RamGuardConfig(
+                reserve_margin_bytes=4 * 268435456,
+                reserve_cap_bytes=2 * 268435456,
+            )
+
+    def test_a_reserve_cap_above_half_the_fleet_hard_cap_aborts_boot(self):
+        """RC > fleet_hard_cap // 2 ⇒ abort (k = 2: two reservations fit)."""
+        with pytest.raises(ValidationError):
+            RamGuardConfig(reserve_cap_bytes=3 * 1073741824 + 1)
+
+    def test_the_boundary_reserve_cap_exactly_half_the_fleet_cap_binds(self):
+        """RC == fleet_hard_cap // 2 is the INCLUSIVE bound ⇒ no abort."""
+        config = RamGuardConfig(reserve_cap_bytes=6442450944 // 2)
+        assert config.reserve_cap_bytes == 6442450944 // 2
+
+    def test_an_unmeasured_budget_below_the_floor_aborts_boot(self):
+        with pytest.raises(ValidationError):
+            RamGuardConfig(unmeasured_budget_bytes=268435455)
+
+    def test_an_unmeasured_budget_above_the_fleet_hard_cap_aborts_boot(self):
+        with pytest.raises(ValidationError):
+            RamGuardConfig(unmeasured_budget_bytes=6442450944 + 1)
+
+    def test_off_still_beats_validation_for_the_new_knobs(
+        self, tmp_path, monkeypatch
+    ):
+        """The master switch OFF bypasses the new validator (§15 B26 parity).
+
+        An OUT-OF-RANGE reserve cap in the env while OFF ⇒ NO boot abort
+        (the env tier is bypassed entirely; the ``model_construct``
+        defaults apply) — the same C10 contract the original knobs pin.
+        """
+        monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+        monkeypatch.setenv(
+            "RAM_GUARD_RESERVE_CAP_BYTES", str(3 * 1073741824 + 1)
+        )
+        yaml_file = _write_yaml(tmp_path)
+        config = load_config(str(yaml_file))
+        assert config.ram_guard_derived_switch is False
+        assert config.ram_guard.reserve_cap_bytes == 2147483648
+
+    def test_an_out_of_range_reserve_cap_aborts_through_load_config(
+        self, tmp_path, monkeypatch
+    ):
+        """The abort is a ``ValidationError`` OUT OF ``load_config`` (C3)."""
+        monkeypatch.setenv(
+            "RAM_GUARD_RESERVE_CAP_BYTES", str(3 * 1073741824 + 1)
+        )
+        yaml_file = _write_yaml(tmp_path)
+        with pytest.raises(ValidationError):
+            load_config(str(yaml_file))

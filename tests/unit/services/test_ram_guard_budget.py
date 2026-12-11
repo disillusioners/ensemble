@@ -37,6 +37,7 @@ import pytest
 from daemon.services.ram_guard.budget import (
     DEFAULT_FLEET_RESERVE_BYTES,
     REASON_BUDGET_EXHAUSTED,
+    REASON_BUDGET_RESERVATION_SATURATED,
     BudgetLedger,
 )
 from daemon.services.ram_guard.publisher import (
@@ -175,9 +176,16 @@ class TestFleetBudgetAlgebra:
         assert result.budget.fleet_remaining_bytes == before - result.reserved_bytes
 
     def test_saturation_refuses_new_spawns_while_the_live_one_continues(self):
-        """(v) Σ reserved > fleet_budget ⇒ the NEW spawn is refused.
+        """(v) the fleet saturates ⇒ the NEW spawn is refused.
 
-        The live execution continues (each is kernel-capped by its own
+        **v0.32.49 adaptation (reason stated).**  The reservation is the
+        DERIVED paper — a fresh execution holds only the floor F — so
+        the bound that saturates a fleet of FRESH executions is the
+        UNMEASURED-EXPOSURE CAP U (2 GiB default), and the refusal it
+        produces is ``budget-reservation-saturated`` (PROJECTION): the
+        measured usage is ZERO, so the ``budget-exhausted`` code —
+        reserved for the genuine measured shortage — must NOT fire.
+        The live executions CONTINUE (each is kernel-capped by its own
         ``MemoryMax``); only the admission is refused.
         """
         ledger = _ledger()
@@ -201,16 +209,26 @@ class TestFleetBudgetAlgebra:
             refused = result
             break
         assert refused is not None, "the fleet budget must saturate"
-        assert refused.reason == REASON_BUDGET_EXHAUSTED
+        assert refused.reason == REASON_BUDGET_RESERVATION_SATURATED, refused.reason
         assert refused.budget.execution_ceiling_bytes == 0
-        # The floor is an ADMISSION floor — it is NEVER granted.
-        assert refused.budget.fleet_remaining_bytes < 256 * MIB
+        # THE UNMEASURED CAP is what saturated: 8 fresh executions hold
+        # 8 × 256 MiB = 2 GiB of provisional paper, and adding the
+        # 9th's floor exceeds min(U = 2 GiB, L − F).
+        assert granted == 8, (granted, refused.reason)
+        snapshot = refused.budget.as_dict()
+        assert snapshot["fleet_unmeasured_bytes"] == 8 * 256 * MIB, snapshot
+        # The CAP predicate that fired: provisional + F > min(U, L − F).
+        assert snapshot["fleet_unmeasured_bytes"] + 256 * MIB > min(
+            2 * GIB, snapshot["fleet_limit_bytes"] - 256 * MIB
+        ), snapshot
         # The live executions CONTINUE — their reservations stand.
         assert ledger.live_grants() == granted
         assert ledger.fleet_reserved_bytes() == reserved
         # SATURATION: the fleet consumes memory, so A falls and the fleet
         # budget falls BELOW the reservations already granted ⇒ the
-        # remaining is NEGATIVE and the new spawn is refused.
+        # remaining is NEGATIVE and the new spawn is refused (the
+        # projection paper — measured is still 0 — so the reason stays
+        # the SATURATED code, never the measured-shortage code).
         starved = ledger.admit(
             lane_key="i-starved",
             requested_ceiling_bytes=256 * MIB,
@@ -219,7 +237,7 @@ class TestFleetBudgetAlgebra:
             reserve_bytes=RESERVE,
         )
         assert starved.admitted is False
-        assert starved.reason == REASON_BUDGET_EXHAUSTED
+        assert starved.reason == REASON_BUDGET_RESERVATION_SATURATED
         assert starved.budget.fleet_remaining_bytes < 0, (
             "the fleet is OVER its own budget (the saturation signal)"
         )

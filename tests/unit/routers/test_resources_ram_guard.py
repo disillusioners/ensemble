@@ -192,6 +192,10 @@ class TestEndpointShape:
             "ram_containment_fallbacks",
             # ── item 4d — the durable containment-kill record (APPENDED) ──
             "ram_containment_event_failures",
+            # ── The measured-anchored ledger (v0.32.49, APPENDED) — the TTL
+            # safety net's reclaim counter (never-registered in-flight
+            # entries whose release never ran) ──
+            "ram_budget_inflight_reclaimed",
         ]
         assert "ram_kill_refusals_p8" not in COUNTER_KEYS
 

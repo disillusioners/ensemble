@@ -30,6 +30,8 @@ interpolation only.
 from __future__ import annotations
 
 import json
+import time
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from .verdict import LANE_BASH, LANE_PROC, SpawnRecord, STATE_KILLED
@@ -71,6 +73,16 @@ ENVELOPE_KEYS: tuple[str, ...] = (
     "unit",
     "ceiling_source",
     "budget",
+    # ── The measured-anchored ledger keys (v0.32.49, §5.1) — inserted
+    # AFTER ``budget`` and BEFORE ``capability`` (the 2026-12-08 D4
+    # group stays contiguous; the 3-key prefix and the message tail
+    # stay in place).  30 → 36 keys. ──
+    "ts",
+    "ts_iso",
+    "reservation_bytes",
+    "measured_bytes",
+    "admission_floor_bytes",
+    "budget_kind",
     # ── addendum 3 — the refusal's capability classification + platform ──
     "capability",
     "message",
@@ -126,6 +138,65 @@ MESSAGE_TEMPLATE = (
 #: Bytes per MiB.
 MIB = 1024 * 1024
 
+# ── The measured-anchored envelope vocabulary (v0.32.49, §5.1) ──────────────
+
+#: The ceiling_source a BUDGET refusal carries: it describes the
+#: REFUSAL (the fleet/lane budget refused the admission), not a
+#: ceiling derivation — admissions keep ``"mem-available"``/the
+#: explicit sources.
+CEILING_SOURCE_FLEET_BUDGET = "fleet-budget"
+
+#: The containment value a BUDGET refusal carries: NOTHING was armed.
+#: ``"unavailable"`` stays reserved for the enforcer-absent refusal —
+#: a different fact (a capability was required and is absent).
+CONTAINMENT_NONE = "none"
+
+#: Which term produced a budget refusal (§5.1 ``budget_kind``):
+#: the MEASURED usage alone exhausted the fleet, or the PROJECTION
+#: paper (margins + provisional) saturated it, or the ledger state was
+#: INCONSISTENT.
+BUDGET_KIND_MEASURED = "measured"
+BUDGET_KIND_PROJECTION = "projection"
+BUDGET_KIND_INCONSISTENT = "inconsistent"
+
+#: The closed ``budget_kind`` vocabulary — pinned with the envelope.
+BUDGET_KINDS: tuple[str, ...] = (
+    BUDGET_KIND_MEASURED,
+    BUDGET_KIND_PROJECTION,
+    BUDGET_KIND_INCONSISTENT,
+)
+
+
+def _epoch_to_iso(epoch_seconds: float) -> str:
+    """An epoch float → an ISO-8601 UTC string (the ``ts_iso`` shape)."""
+    return (
+        datetime.fromtimestamp(float(epoch_seconds), tz=timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def _budget_int(budget: Optional[dict], key: str, default: int = 0) -> int:
+    """An int out of the budget block (``None``/missing ⇒ the default)."""
+    try:
+        value = (budget or {}).get(key)
+    except AttributeError:
+        return int(default)
+    if value is None:
+        return int(default)
+    return int(value)
+
+
+def _budget_str(budget: Optional[dict], key: str, default: str = "") -> str:
+    """A str out of the budget block (``None``/missing ⇒ the default)."""
+    try:
+        value = (budget or {}).get(key)
+    except AttributeError:
+        return str(default)
+    if value is None:
+        return str(default)
+    return str(value)
+
 
 def surface_for_lane(lane: Optional[str]) -> str:
     """The surface string for a lane."""
@@ -163,6 +234,15 @@ def build_ram_envelope_payload(
     One producer, two surfaces: the bash lane returns this as the
     whole string; the proc lane renders lines from it.
     """
+    stamp = (
+        float(record.killed_at)
+        if getattr(record, "killed_at", None) is not None
+        else (
+            float(record.breach_at)
+            if getattr(record, "breach_at", None) is not None
+            else time.time()
+        )
+    )
     payload: dict[str, Any] = {
         "ok": False,
         "code": code,
@@ -193,6 +273,20 @@ def build_ram_envelope_payload(
         "unit": getattr(record, "unit", None),
         "ceiling_source": getattr(record, "ceiling_source", ""),
         "budget": dict(getattr(record, "budget", {}) or {}),
+        # ── The measured-anchored truth keys (v0.32.49, §5.1) ──
+        # ``ts``: the breach time when the record has one, else the
+        # build time — every payload is orderable.
+        "ts": stamp,
+        "ts_iso": _epoch_to_iso(stamp),
+        "reservation_bytes": int(
+            getattr(record, "reservation_bytes", 0) or 0
+        ),
+        # The record's OWN measured truth (the kill's observed peak).
+        "measured_bytes": int(getattr(record, "observed_peak_bytes", 0) or 0),
+        "admission_floor_bytes": _budget_int(
+            getattr(record, "budget", None), "admission_floor_bytes", 0
+        ),
+        "budget_kind": BUDGET_KIND_MEASURED,
         "capability": getattr(record, "capability", ""),
         "message": message if message is not None else build_message(record),
     }
@@ -237,10 +331,13 @@ CONTAINMENT_UNAVAILABLE = "unavailable"
 
 #: The pre-spawn refusal reasons (D1/D3) — the refusals that happen
 #: BEFORE the execution exists, so there is no record to project.
+#: The v0.32.49 measured-anchored ledger APPENDS the projection-bound
+#: refusal (order-preserving).
 PRE_SPAWN_REFUSAL_REASONS: frozenset = frozenset(
     {
         "unit-spawn-refused",
         "budget-exhausted",
+        "budget-reservation-saturated",
         "containment-unavailable",
     }
 )
@@ -268,21 +365,35 @@ def build_refusal_envelope(
     unit: Optional[str] = None,
     capability_reason: str = "",
     capability: str = "",
+    ts: Optional[float] = None,
 ) -> str:
-    """The typed envelope for a PRE-SPAWN refusal — the same 30-key shape.
+    """The typed envelope for a PRE-SPAWN refusal — the same 36-key shape.
 
     A refusal before the execution exists has no :class:`SpawnRecord` to
     project, but the agent's parser must not have to learn a second
     shape: the key set and its order are IDENTICAL to the kill
     envelope's, with the zero/unknown values filled in.
+
+    The budget-truth keys (§5.1) are filled from the ``budget`` block
+    the admission's snapshot carried — ``reservation_bytes`` (the Σ
+    ledger paper at decision time), ``measured_bytes`` (the Σ sampled
+    usage), ``admission_floor_bytes`` (``F``) and ``budget_kind`` (which
+    term produced the refusal).  ``rearm_threshold_bytes`` is **0** — a
+    refusal arms no watch (it stopped being a copy of the zero ceiling).
     """
+    import time as _time
+
+    stamp = float(ts) if ts is not None else _time.time()
+    budget_block = dict(budget or {})
+    budget_kind = _budget_str(budget_block, "budget_kind", "")
     payload: dict[str, Any] = {
         "ok": False,
         "code": RAM_LIMIT_EXCEEDED_CODE,
         "surface": surface,
         "reason": reason,
         "limit_bytes": int(ceiling_bytes),
-        "rearm_threshold_bytes": int(ceiling_bytes),
+        # A refusal ARMS NO WATCH — 0, never a copy of the ceiling.
+        "rearm_threshold_bytes": 0,
         "observed_peak_bytes": 0,
         "peak_is_lower_bound": True,
         "poll_interval_ms": 0,
@@ -304,7 +415,16 @@ def build_refusal_envelope(
         "containment": containment,
         "unit": unit,
         "ceiling_source": ceiling_source,
-        "budget": dict(budget or {}),
+        "budget": budget_block,
+        # ── The measured-anchored truth keys (§5.1) ──
+        "ts": stamp,
+        "ts_iso": _epoch_to_iso(stamp),
+        "reservation_bytes": _budget_int(budget_block, "fleet_reserved_bytes", 0),
+        "measured_bytes": _budget_int(budget_block, "fleet_measured_bytes", 0),
+        "admission_floor_bytes": _budget_int(
+            budget_block, "admission_floor_bytes", 0
+        ),
+        "budget_kind": budget_kind,
         "capability": capability or capability_reason,
         # The MESSAGE is LAST — the house shape (the 3-key prefix, then
         # the numerics, then the message tail).

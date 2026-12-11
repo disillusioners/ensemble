@@ -8,6 +8,7 @@ negative space is enforced AT THE PRODUCER (§4.3 / T17).
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 from daemon.services.ram_guard.errors import (
     ENVELOPE_KEYS,
@@ -15,6 +16,7 @@ from daemon.services.ram_guard.errors import (
     EVENT_PAYLOAD_KEYS,
     MESSAGE_TEMPLATE,
     RAM_LIMIT_EXCEEDED_CODE,
+    _epoch_to_iso,
     build_ram_envelope_payload,
     build_ram_event_payload,
     format_ram_envelope,
@@ -62,7 +64,14 @@ def make_record(**overrides) -> SpawnRecord:
 
 
 def test_envelope_key_set_is_the_exact_ordered_list():
-    """§15 B2 — the envelope key set, ordered, exact."""
+    """§15 B2 — the envelope key set, ordered, exact.
+
+    **v0.32.49 (the measured-anchored ledger, §5.1):** the 30-key set
+    grows to 36 — the six budget-truth keys are inserted AFTER
+    ``budget`` and BEFORE ``capability`` (the 2026-12-08 D4 group stays
+    contiguous; the 3-key prefix and the message tail stay in place).
+    Order-preserved append/insert; nothing was removed.
+    """
     assert ENVELOPE_KEYS == (
         "ok",
         "code",
@@ -94,9 +103,17 @@ def test_envelope_key_set_is_the_exact_ordered_list():
         "unit",
         "ceiling_source",
         "budget",
+        # ── The measured-anchored truth keys (v0.32.49) ──
+        "ts",
+        "ts_iso",
+        "reservation_bytes",
+        "measured_bytes",
+        "admission_floor_bytes",
+        "budget_kind",
         "capability",
         "message",
     )
+    assert len(ENVELOPE_KEYS) == 36
 
 
 def test_rearm_threshold_sits_immediately_after_limit_bytes():
@@ -269,7 +286,9 @@ def test_negative_space_is_enforced_at_the_producer():
     # ``capability``).  The allow-list is EXTENDED, and each new string
     # is pinned to its OWN closed vocabulary below — so the negative
     # space still holds (a path or a command can never appear in any of
-    # them).
+    # them).  THE MEASURED-ANCHORED LEDGER (v0.32.49) adds two more:
+    # ``budget_kind`` (a closed three-word vocabulary) and ``ts_iso``
+    # (an ISO-8601 UTC instant — pinned to its SHAPE below).
     assert set(strings) <= {
         "code",
         "surface",
@@ -283,6 +302,8 @@ def test_negative_space_is_enforced_at_the_producer():
         "containment",
         "ceiling_source",
         "capability",
+        "ts_iso",
+        "budget_kind",
     }
     assert payload["containment"] in (
         "",
@@ -296,7 +317,19 @@ def test_negative_space_is_enforced_at_the_producer():
         "mem-available",
         "floor-fallback",
         "explicit",
+        "fleet-budget",
     ), payload["ceiling_source"]
+    assert payload["budget_kind"] in (
+        "",
+        "measured",
+        "projection",
+        "inconsistent",
+    ), payload["budget_kind"]
+    # ``ts_iso`` is a closed SHAPE: an ISO-8601 UTC instant ending in Z.
+    ts_iso = payload["ts_iso"]
+    assert isinstance(ts_iso, str) and ts_iso.endswith("Z")
+    assert "T" in ts_iso and " " not in ts_iso, ts_iso
+    datetime.strptime(ts_iso, "%Y-%m-%dT%H:%M:%S.%fZ")
     assert payload["capability"] == "" or (
         "platform=" in payload["capability"]
         and "unavailable" in payload["capability"]
@@ -365,3 +398,127 @@ def test_killed_envelope_carries_ram_breach_observed_true():
     assert payload["ram_breach_observed"] is True
     default_payload = build_ram_envelope_payload(rec)
     assert default_payload["ram_breach_observed"] is False
+
+
+# ── The measured-anchored truth keys (v0.32.49, §5.1/§5.2) ─────────────────
+
+
+def test_kill_envelope_carries_the_measured_anchored_truth_keys():
+    """The kill envelope's ts / ts_iso / reservation / measured / floor / kind."""
+    record = make_record()
+    record.killed_at = 112.0
+    record.reservation_bytes = 556 * MIB  # the ledger's derived paper
+    payload = build_ram_envelope_payload(record)
+    assert payload["ts"] == 112.0  # the breach time, not the build time
+    assert payload["ts_iso"] == _epoch_to_iso(112.0)
+    assert payload["reservation_bytes"] == 556 * MIB
+    assert payload["measured_bytes"] == 4096 * MIB  # the observed peak
+    assert payload["budget_kind"] == "measured"
+
+
+def test_kill_envelope_ts_falls_back_to_breach_at_then_build_time():
+    record = make_record()
+    record.killed_at = None
+    record.breach_at = 111.0
+    payload = build_ram_envelope_payload(record)
+    assert payload["ts"] == 111.0
+    # Neither time on the record ⇒ the build time (a real float).
+    record.breach_at = None
+    payload2 = build_ram_envelope_payload(record)
+    assert isinstance(payload2["ts"], float) and payload2["ts"] > 0
+
+
+def test_refusal_envelope_tells_the_budget_truth():
+    """The §5.2 refusal shape: rearm 0, containment none, the four truth keys.
+
+    The truth keys fill from the admission's budget block — the shape
+    the bash/proc lanes already pass, with NO call-site change.
+    """
+    import json as _json
+
+    from daemon.services.ram_guard.errors import build_refusal_envelope
+
+    budget_block = {
+        "fleet_limit_bytes": 6313601925,
+        "fleet_reserved_bytes": 2147483648,
+        "fleet_remaining_bytes": 0,
+        "lane_limit_bytes": 4735201443,
+        "lane_reserved_bytes": 1073741824,
+        "execution_ceiling_bytes": 0,
+        "fleet_measured_bytes": 0,
+        "fleet_unmeasured_bytes": 2147483648,
+        "admission_floor_bytes": 268435456,
+        "budget_kind": "projection",
+    }
+    raw = build_refusal_envelope(
+        "budget-reservation-saturated",
+        surface="bash.exec",
+        ceiling_source="fleet-budget",
+        budget=budget_block,
+        containment="none",
+    )
+    payload = _json.loads(raw)
+    assert tuple(payload.keys()) == ENVELOPE_KEYS
+    assert len(ENVELOPE_KEYS) == 36
+    assert payload["reason"] == "budget-reservation-saturated"
+    # The refusal arms NO watch — 0, never a copy of the ceiling.
+    assert payload["rearm_threshold_bytes"] == 0
+    # NOTHING was armed — "unavailable" stays reserved for the
+    # enforcer-absent refusal (a different fact).
+    assert payload["containment"] == "none"
+    # The ceiling_source describes the REFUSAL.
+    assert payload["ceiling_source"] == "fleet-budget"
+    # The four truth keys, from the budget block.
+    assert payload["reservation_bytes"] == 2147483648
+    assert payload["measured_bytes"] == 0
+    assert payload["admission_floor_bytes"] == 268435456
+    assert payload["budget_kind"] == "projection"
+    # The timestamps are present and consistent.
+    assert isinstance(payload["ts"], float) and payload["ts"] > 0
+    assert payload["ts_iso"] == _epoch_to_iso(payload["ts"])
+    # The measured shortage shape fills its own kind.
+    measured_block = dict(budget_block, budget_kind="measured",
+                          fleet_measured_bytes=6 * 1024 * MIB)
+    payload_m = _json.loads(
+        build_refusal_envelope(
+            "budget-exhausted",
+            surface="proc.exec",
+            ceiling_source="fleet-budget",
+            budget=measured_block,
+            containment="none",
+        )
+    )
+    assert payload_m["budget_kind"] == "measured"
+    assert payload_m["measured_bytes"] == 6 * 1024 * MIB
+
+
+def test_pre_spawn_refusal_reasons_gains_the_saturated_reason():
+    from daemon.services.ram_guard.errors import (
+        PRE_SPAWN_REFUSAL_REASONS,
+        is_refusal_reason,
+    )
+
+    assert "budget-reservation-saturated" in PRE_SPAWN_REFUSAL_REASONS
+    assert is_refusal_reason("budget-reservation-saturated") is True
+    assert is_refusal_reason("budget-exhausted") is True
+
+
+def test_the_reason_vocabulary_gains_the_saturated_code():
+    from daemon.services.ram_guard.reasons import (
+        REASON_BUDGET_RESERVATION_SATURATED,
+        REASON_SET,
+        is_permanent_refusal,
+        is_transient_refusal,
+    )
+
+    assert REASON_BUDGET_RESERVATION_SATURATED == "budget-reservation-saturated"
+    assert REASON_SET[-1] == REASON_BUDGET_RESERVATION_SATURATED
+    # An ADMISSION refusal — never a kill-lattice state.
+    assert is_transient_refusal(REASON_BUDGET_RESERVATION_SATURATED) is False
+    assert is_permanent_refusal(REASON_BUDGET_RESERVATION_SATURATED) is False
+
+
+def test_the_ceiling_source_vocabulary_gains_the_fleet_budget_refusal():
+    from daemon.services.ram_guard.errors import CEILING_SOURCE_FLEET_BUDGET
+
+    assert CEILING_SOURCE_FLEET_BUDGET == "fleet-budget"

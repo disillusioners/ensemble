@@ -1,7 +1,10 @@
-"""``budget`` — the fleet / lane RESERVATION ledger (D3).
+"""``budget`` — the fleet / lane RESERVATION ledger (D3, measured-anchored).
 
 Contract: the 2026-12-08 tool-level fix, decision D3 (leader-ratified
-from the investigation + the Maintenancer's Dec-7 forensics).
+from the investigation + the Maintenancer's Dec-7 forensics), AMENDED by
+the ram-gate-reservation design (v0.32.49, architecture-recommendation.md
+§3 — the APPROVED "Option C corrected": measured-anchored,
+registry-derived reservations).
 
 **The defect this closes.**  The pre-fix guard had **no aggregate
 budget at all**: every execution got its own ceiling (8.171 GiB on the
@@ -12,7 +15,7 @@ later — legal under the per-record predicate — while ~7.2 GiB of
 orphans were still consuming the host.  A per-execution ceiling cannot
 see the fleet.
 
-**The ledger — the CORRECTED fleet algebra (2026-12-08, spec correction).**
+**The fleet limit — UNCHANGED (no re-base).**
 
     A = MemAvailable at spawn                   (the host's REAL headroom)
     D = the daemon's own ANONYMOUS footprint    (the seam's answer)
@@ -24,20 +27,13 @@ see the fleet.
 
     lane_budget      = RAM_GUARD_LANE_FRACTION × fleet_budget_now
 
-    admission (serialized):
-        per_exec_ceiling = clamp(RAM_GUARD_CEILING_FRACTION × A,
-                                  PER_EXEC_FLOOR, PER_EXEC_HARD_CAP)
-        ceiling_i = min(per_exec_ceiling, lane_remaining, fleet_remaining)
-        if ceiling_i < PER_EXEC_FLOOR:  REFUSE (reason "budget-exhausted")
-
 **Why the "+ Σ live fleet usage" term is GONE.**  The earlier formula
 added the fleet's OWN consumption back to the base, which treated the
 fleet's usage as SPENDABLE headroom.  Worked counter-example: at
 ``A = 2 GiB`` with a 2.8 GiB baseline it computed ~2.9 GiB — MORE
 memory than the host has free.  **A budget that hands out memory the
-host does not have is worse than no budget.**  The static reservation
-ledger already accounts for the fleet's own consumption (a reservation
-is held until the execution is confirmed gone), so adding usage back
+host does not have is worse than no budget.**  The reservation ledger
+already accounts for the fleet's own consumption, so adding usage back
 would DOUBLE-SPEND it.
 
 **D is ANONYMOUS-only.**  ``D`` is the daemon's own ``anon`` footprint
@@ -46,60 +42,41 @@ sum) — NEVER ``memory.current`` / ``MemoryCurrent``, which includes
 RECLAIMABLE page cache: a budget that grows as the daemon's cache grows
 is not a budget.
 
-**The algebra (D = 2.8 GiB, R = 0.5 GiB).**
+**THE RESERVATION IS NOT THE CEILING (v0.32.49 — the measured-anchored
+algebra).**  The static reservation EQUALLED the ceiling, so with a
+4 GiB ``MemoryMax`` two grants (8 GiB of paper) could never fit a 6 GiB
+fleet: the fleet was saturated BY CONSTRUCTION and the third execution
+was refused ``budget-exhausted`` on a healthy host, and the second
+same-lane execution was starved to the lane's 0.4 GiB remainder (the
+kernel then OOM-killed it).  The corrected rule:
 
-* ``A = 2 GiB`` → ``A − D − R = −1.3 GiB`` → fleet = 0 → EVERY spawn
-  refused (``budget-exhausted``).  The 6 GiB hard cap is NOT the binding
-  constraint — the HEADROOM term is.
-* ``A = 4 GiB`` → headroom = 0.7 GiB; ``0.6 × A`` = 2.4 GiB; hard cap
-  6 GiB → fleet = 0.7 GiB → exactly ONE concurrent execution (per-exec
-  = ``min(clamp(2 GiB), 0.7)`` = 0.7 GiB, above the floor ✔); a second
-  → remaining 0 → refused.
-* ``A = 10 GiB`` → headroom = 6.7 GiB; ``0.6 × A`` = 6.0 GiB; hard cap
-  6.0 GiB → fleet = 6.0 GiB (the HARD CAP binds) → per-exec =
-  ``min(clamp(5 GiB → 4 GiB cap), 6.0)`` = 4 GiB → exec A 4 GiB, exec B
-  2.0 GiB, exec C refused (0 < floor).
+    ceiling_i = min(requested, lane_remaining, fleet_remaining)   # FIXED at admission
+    reservation_i = clamp(measured_i + M, F, min(ceiling_i, RC))  # re-derived per tick
 
-⇒ In all three: ``fleet_budget ≤ A − D − R`` AND ``≤ 6 GiB``.
+* a FRESH execution (no sample yet) holds only ``F`` (the admission
+  floor, 256 MiB) until its first sample lands;
+* a SAMPLED execution holds its measured usage PLUS the growth margin
+  ``M``, clamped into ``[F, min(ceiling, RC)]``;
+* the ledger is DERIVED from the registry (records ∪ in-flight) every
+  tick — never accumulated, so no accounting drift survives a tick;
+* the per-execution ceiling never moves: nothing that feeds a kill
+  threshold changes (the ``budget.py`` no-moving-threshold ruling is
+  preserved — the ledger is an ADMISSION input only).
 
-**SATURATION.**  As the fleet consumes memory, ``A`` falls, so
-``fleet_budget_now`` falls and ``Σ reserved`` can EXCEED it ⇒
-``fleet_remaining < 0`` ⇒ new spawns are refused while the EXISTING
-executions continue (each is kernel-capped by its own ``MemoryMax``).
-The hard cap (6 GiB) is the absolute ceiling on the fleet's concurrent
-grant regardless of ``A``.
+The **unmeasured-exposure cap** ``U`` bounds the burst window: the sum
+of provisional paper (in-flight + registered-unsampled) may never
+exceed ``min(U, L − F)``.  A refusal it produces is typed
+``budget-reservation-saturated`` (PROJECTION), never
+``budget-exhausted`` — that code is reserved for the genuine measured
+shortage (``measured + F > L``).
 
-**The FLOOR is an ADMISSION floor, never a grant.**  If
-``fleet_remaining`` (or the headroom term) is below the floor the spawn
-is REFUSED — the floor is NEVER granted anyway.  On a starved host
-(``A − D − R < 256 MiB``) every guarded spawn is refused: that is the
-intended fail-closed behaviour, and it is what makes "a 6 GiB ceiling
-at 2 GiB available" not fiction.
-
-**Why the fleet base is ``MemAvailable`` ALONE — the "+ Σ live
-consumption" term is GONE.**  The base is the host's REAL headroom at
-spawn (``A``); it is deliberately NOT grown by the fleet's own
-consumption.  The earlier ``MemAvailable + Σ live consumption`` form
-treated the fleet's usage as SPENDABLE headroom and handed out memory
-the host does not have (see the counter-example above) — a budget that
-hands out memory the host does not have is worse than no budget.  A
-budget that shrinks as the fleet grows is the INTENDED behaviour, not a
-defect: the fleet's own consumption is already accounted for by the
-STATIC reservation ledger (a reservation is held until the execution is
-confirmed gone), so adding usage back would DOUBLE-SPEND it.  (``A`` is
-measured against AVAILABLE memory — never a fixed fraction of TOTAL
-RAM.)
-
-**Why STATIC reservations.**  A reservation is granted at admission and
-is **equal to the execution's ceiling** (which is also its
-``MemoryMax``): the fleet can therefore never grant more than
-``fleet_budget`` in total, *by construction* — no runtime re-check, no
-moving target, and the proof is arithmetic rather than a race.  A
-growable (runtime-throttled) budget was rejected: it would move the
+**Why STATIC reservations were replaced, and what ruling is honoured.**
+A growable (runtime-throttled) *budget* was rejected: it would move the
 kill threshold under a running command and would collide with the
 OVERCOUNTED re-arm's ratchet.  The *measured* consumption is still
-REPORTED (in the envelope's ``budget`` block) so an operator can see
-granted-vs-used; it is not a second gate.
+REPORTED (in the envelope's ``budget`` block); this design turns that
+report into a bounded ADMISSION input without touching any threshold —
+no kill-path code reads the ledger.
 
 **Fail-closed (D5).**  A ledger whose state is NULL/unknown — a lane
 entry with an unknown reservation, or a fleet total that disagrees with
@@ -110,10 +87,14 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional
+from uuid import uuid4
 
-from .reasons import REASON_BUDGET_EXHAUSTED
+from .reasons import (
+    REASON_BUDGET_EXHAUSTED,
+    REASON_BUDGET_RESERVATION_SATURATED,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +108,26 @@ DEFAULT_FLEET_RESERVE_BYTES = 536870912
 #: The lane key used when an execution carries no instance id.
 LANE_KEY_DAEMON = "daemon"
 
+# ── The measured-anchored constants (v0.32.49, §3.1) ────────────────────────
+
+#: ``M`` — the growth margin a SAMPLED execution carries (covers
+#: inter-sample growth paper).  Default 256 MiB.
+DEFAULT_RESERVE_MARGIN_BYTES = 268435456
+
+#: ``RC`` — the per-execution LEDGER cap (never ``MemoryMax``).
+#: Default 2 GiB.
+DEFAULT_RESERVE_CAP_BYTES = 2147483648
+
+#: ``U`` — the cap on the total PROVISIONAL paper (in-flight +
+#: registered-unsampled).  Default 2 GiB.
+DEFAULT_UNMEASURED_BUDGET_BYTES = 2147483648
+
+#: ``TTL`` — the safety net for an admitted entry that NEVER registers
+#: (leak shapes: register-returns-None / register-raises /
+#: register-never-called, when the lane's own release also never ran).
+#: A module constant, deliberately NOT a knob (DQ7 house rule).
+INFLIGHT_TTL_S = 5.0
+
 
 @dataclass(frozen=True)
 class BudgetSnapshot:
@@ -138,8 +139,19 @@ class BudgetSnapshot:
     lane_limit_bytes: int
     lane_reserved_bytes: int
     execution_ceiling_bytes: int
+    # ── The measured-anchored truth (v0.32.49, additive) ──
+    #: Σ ``last_total_bytes`` over SAMPLED live records.
+    fleet_measured_bytes: int = 0
+    #: Σ provisional paper (in-flight + registered-unsampled).
+    fleet_unmeasured_bytes: int = 0
+    #: The admission floor this decision used (``F``; 0 when the caller
+    #: exempted the ceiling from the floor).
+    admission_floor_bytes: int = 0
+    #: Which term produced a refusal: ``measured`` | ``projection`` |
+    #: ``inconsistent`` | ``""`` (admitted).
+    budget_kind: str = ""
 
-    def as_dict(self) -> Dict[str, int]:
+    def as_dict(self) -> Dict[str, Any]:
         return {
             "fleet_limit_bytes": int(self.fleet_limit_bytes),
             "fleet_reserved_bytes": int(self.fleet_reserved_bytes),
@@ -147,6 +159,10 @@ class BudgetSnapshot:
             "lane_limit_bytes": int(self.lane_limit_bytes),
             "lane_reserved_bytes": int(self.lane_reserved_bytes),
             "execution_ceiling_bytes": int(self.execution_ceiling_bytes),
+            "fleet_measured_bytes": int(self.fleet_measured_bytes),
+            "fleet_unmeasured_bytes": int(self.fleet_unmeasured_bytes),
+            "admission_floor_bytes": int(self.admission_floor_bytes),
+            "budget_kind": str(self.budget_kind),
         }
 
 
@@ -158,15 +174,45 @@ class AdmissionResult:
     ceiling_bytes: int
     reason: Optional[str]
     budget: BudgetSnapshot
-    #: The bytes this admission reserved (0 when refused).
+    #: The bytes this admission reserved (the PROVISIONAL paper —
+    #: ``min(F, ceiling)`` — 0 when refused).  The ceiling itself is the
+    #: kernel's ``MemoryMax``, never the ledger's paper.
     reserved_bytes: int = 0
     #: The lane key the reservation was taken against.
     lane_key: str = LANE_KEY_DAEMON
+    #: The id the in-flight entry is keyed by (the caller's
+    #: ``tracking_id`` when non-empty, else a minted uuid4) — the id the
+    #: lane's release and the registration hand-off both use.
+    reservation_id: str = ""
+
+
+@dataclass
+class _InflightEntry:
+    """ONE admitted execution that has not registered yet.
+
+    Its paper is PROVISIONAL: ``min(F, ceiling)`` — the execution has
+    nothing measured until its first sample (which lands on the
+    registry RECORD after the registration hand-off).
+    """
+
+    reservation_id: str
+    lane_key: str
+    ceiling_bytes: int
+    admitted_at: float
 
 
 @dataclass
 class _LaneState:
-    """One lane's reservations — a set of STATIC grants."""
+    """One lane's reservation view — derived, reconcile-authoritative.
+
+    ``reconcile()`` is the authoritative writer of ``reserved_bytes``:
+    it re-derives the lane's value as the Σ of the derived papers of
+    that lane's records and in-flight entries every tick.  Between
+    ticks, ``release_grant`` applies a best-effort read-side decrement
+    (``reserved_bytes -= paper``) so the lane view stays roughly
+    accurate without waiting for the next tick.  ``grants`` is the
+    live-count decrement (diagnostics only).
+    """
 
     reserved_bytes: int = 0
     #: The number of live reservations in the lane (diagnostics only).
@@ -175,8 +221,52 @@ class _LaneState:
     unknown: bool = False
 
 
+def _paper_of(
+    *,
+    ceiling_bytes: int,
+    last_total_bytes: int,
+    samples: int,
+    floor_bytes: int,
+    margin_bytes: int,
+    reserve_cap_bytes: int,
+) -> int:
+    """The derived reservation paper of ONE execution (§3.2, pure).
+
+    Fresh/unsampled ⇒ ``min(F, ceiling)``; sampled ⇒
+    ``clamp(measured + M, F, min(ceiling, RC))``.  This is the ONLY
+    place the per-execution paper arithmetic lives.
+    """
+    ceiling = max(0, int(ceiling_bytes))
+    if int(samples) <= 0:
+        return min(int(floor_bytes), ceiling)
+    measured = max(0, int(last_total_bytes))
+    low = int(floor_bytes)
+    high = min(ceiling, int(reserve_cap_bytes))
+    if high < low:
+        # The clamp's cap wins (the same direction as ``clamp``): the
+        # operator's absolute ledger cap is the failure mode that
+        # matters.
+        low = high
+    return min(high, max(low, measured + int(margin_bytes)))
+
+
+def _view_fields(item: Any) -> tuple[str, str, int, int, int]:
+    """The duck-typed view read: ``(id, lane_key, ceiling, measured, samples)``.
+
+    Works for registry records (``SpawnRecord``) and in-flight entries
+    alike — the entries project ``last_total_bytes = 0`` and
+    ``samples = 0`` by construction.
+    """
+    item_id = str(getattr(item, "tracking_id", "") or getattr(item, "reservation_id", "") or "")
+    lane_key = str(getattr(item, "lane_key", "") or LANE_KEY_DAEMON)
+    ceiling = int(getattr(item, "ceiling_bytes", 0) or 0)
+    measured = int(getattr(item, "last_total_bytes", 0) or 0)
+    samples = int(getattr(item, "samples", 0) or 0)
+    return item_id, lane_key, ceiling, measured, samples
+
+
 class BudgetLedger:
-    """The fleet / lane reservation ledger — lock-serialized.
+    """The fleet / lane reservation ledger — lock-serialized, DERIVED.
 
     The ledger is **in-memory**: it dies with the daemon, exactly like
     the guard's registry, so a fresh process ALWAYS starts empty — there
@@ -191,6 +281,15 @@ class BudgetLedger:
     the real defect: the ledger leaked monotonically because most exit
     paths popped the record WITHOUT returning the grant.  Every exit
     path now funnels through the guard's idempotent retire.
+
+    **v0.32.49 (measured-anchored):** the per-lane AMOUNT STACKS are
+    gone.  An admission mints an in-flight entry keyed by
+    ``reservation_id``; the registration hands it off to the registry
+    record; ``release_grant`` pops it by id (no amount matching); and
+    :meth:`reconcile` re-derives every lane's ``reserved_bytes`` from
+    the registry view — the leak shapes (register-None / register-
+    raises / register-never-called) can no longer strand a grant, and a
+    never-released entry is reclaimed by the TTL safety net.
     """
 
     def __init__(
@@ -201,24 +300,58 @@ class BudgetLedger:
         fleet_hard_cap_bytes: int = 6442450944,
         lane_fraction: float = 0.75,
         ceiling_floor_bytes: int = 268435456,
+        reserve_margin_bytes: int = DEFAULT_RESERVE_MARGIN_BYTES,
+        reserve_cap_bytes: int = DEFAULT_RESERVE_CAP_BYTES,
+        unmeasured_budget_bytes: int = DEFAULT_UNMEASURED_BUDGET_BYTES,
+        inflight_ttl_seconds: float = INFLIGHT_TTL_S,
+        clock: Optional[Callable[[], float]] = None,
     ) -> None:
         self._fleet_fraction = float(fleet_fraction)
         self._fleet_reserve_bytes = int(fleet_reserve_bytes)
         self._fleet_hard_cap_bytes = int(fleet_hard_cap_bytes)
         self._lane_fraction = float(lane_fraction)
         self._ceiling_floor_bytes = int(ceiling_floor_bytes)
+        self._reserve_margin_bytes = max(0, int(reserve_margin_bytes))
+        self._reserve_cap_bytes = max(0, int(reserve_cap_bytes))
+        self._unmeasured_budget_bytes = max(0, int(unmeasured_budget_bytes))
+        self._inflight_ttl_seconds = max(0.0, float(inflight_ttl_seconds))
+        self._clock = clock
         self._lock = threading.RLock()
         self._lanes: Dict[str, _LaneState] = {}
-        #: The reservations this ledger has granted and not yet released,
-        #: keyed by lane → the list of granted amounts (the release pops
-        #: the newest one).
-        self._grants: Dict[str, List[int]] = {}
+        #: The admitted-but-not-registered executions, keyed by
+        #: ``reservation_id``.  The registration hands each entry off to
+        #: its registry record; the lane release pops it; the TTL net
+        #: reclaims whatever neither touched.
+        self._inflight: Dict[str, _InflightEntry] = {}
+        #: The admissions this ledger has granted that were never
+        #: released NOR registered — reclaimed by the TTL net (the
+        #: leak-counter's source of truth).
+        self._reclaimed_total = 0
+        #: Reclaims not yet surfaced by the guard's counter (flushed by
+        #: ``take_pending_reclaims``).
+        self._pending_reclaims = 0
 
     # ── Read surfaces ──────────────────────────────────────────────────────
 
     @property
     def ceiling_floor_bytes(self) -> int:
         return self._ceiling_floor_bytes
+
+    @property
+    def reserve_margin_bytes(self) -> int:
+        return self._reserve_margin_bytes
+
+    @property
+    def reserve_cap_bytes(self) -> int:
+        return self._reserve_cap_bytes
+
+    @property
+    def unmeasured_budget_bytes(self) -> int:
+        return self._unmeasured_budget_bytes
+
+    @property
+    def inflight_ttl_seconds(self) -> float:
+        return self._inflight_ttl_seconds
 
     def fleet_reserved_bytes(self) -> int:
         with self._lock:
@@ -236,9 +369,34 @@ class BudgetLedger:
             return lane.reserved_bytes
 
     def live_grants(self) -> int:
-        """The number of live reservations (the grants not yet released)."""
+        """The number of live reservations the ledger's own view holds.
+
+        The per-lane ``grants`` counters are RE-DERIVED (records ∪
+        in-flight, per lane) by :meth:`reconcile` and the admit path, so
+        this is the records + in-flight total — each execution counted
+        exactly once.
+        """
         with self._lock:
-            return sum(len(amounts) for amounts in self._grants.values())
+            return sum(
+                lane.grants for lane in self._lanes.values() if not lane.unknown
+            )
+
+    def inflight_entries(self) -> List[_InflightEntry]:
+        """The in-flight entries (a COPY — the caller may not mutate)."""
+        with self._lock:
+            return list(self._inflight.values())
+
+    def take_pending_reclaims(self) -> int:
+        """The TTL net's reclaims since the last flush (the guard's counter)."""
+        with self._lock:
+            pending = int(self._pending_reclaims)
+            self._pending_reclaims = 0
+            return pending
+
+    @property
+    def reclaimed_total(self) -> int:
+        with self._lock:
+            return int(self._reclaimed_total)
 
     # ── The derivation ─────────────────────────────────────────────────────
 
@@ -287,7 +445,45 @@ class BudgetLedger:
         """``lane_fraction × fleet_budget``."""
         return max(0, int(self._lane_fraction * int(fleet_budget_bytes)))
 
+    def reservation_papers(self, registry_view) -> Dict[str, int]:
+        """The derived paper of every view item, keyed by its id.
+
+        PURE: no mutation, no clock.  The guard copies each record's
+        paper onto the record (the observer's ``reservation_bytes``) and
+        the tests read it directly.
+        """
+        with self._lock:
+            return {
+                item_id: _paper_of(
+                    ceiling_bytes=ceiling,
+                    last_total_bytes=measured,
+                    samples=samples,
+                    floor_bytes=self._ceiling_floor_bytes,
+                    margin_bytes=self._reserve_margin_bytes,
+                    reserve_cap_bytes=self._reserve_cap_bytes,
+                )
+                for item_id, lane_key, ceiling, measured, samples in (
+                    _view_fields(item) for item in registry_view
+                )
+                if item_id
+            }
+
     # ── The admission ──────────────────────────────────────────────────────
+
+    def _derived_ceiling(
+        self,
+        *,
+        requested: int,
+        lane_remaining: int,
+        fleet_remaining: int,
+    ) -> int:
+        """``min(requested, lane_remaining, fleet_remaining)`` — the D3 shape.
+
+        The ONE function the per-execution ceiling bound lives in: an
+        aggregate Σ-ceiling amendment (if the operator's pending
+        ruling adds one) is a change to THIS expression only.
+        """
+        return min(int(requested), int(lane_remaining), int(fleet_remaining))
 
     def admit(
         self,
@@ -298,29 +494,43 @@ class BudgetLedger:
         daemon_anon_bytes: Optional[int] = None,
         reserve_bytes: Optional[int] = None,
         floor_bytes: Optional[int] = None,
+        registry_view=None,
+        reservation_id: str = "",
+        now: Optional[float] = None,
     ) -> AdmissionResult:
-        """Admit ONE execution — the serialized admission of D3.
+        """Admit ONE execution — the serialized admission of D3, amended.
 
-        ``ceiling_i = min(per-exec ceiling, lane_remaining, fleet_remaining)``.
-        A ``ceiling_i`` below the floor ⇒ **REFUSED** (never a partial
-        grant, never a silent admission).
+        ``ceiling_i = min(per-exec ceiling, lane_remaining,
+        fleet_remaining)`` is computed ONCE and never moves (the
+        kernel's ``MemoryMax``); the LEDGER entry the admission mints
+        holds only the provisional paper ``min(F, ceiling_i)`` until the
+        execution's first sample lands.  The fleet/lane limits are
+        derived INSIDE the lock.  A ``ceiling_i`` below the floor ⇒
+        **REFUSED** (never a partial grant, never a silent admission) —
+        with the reason split: ``budget-exhausted`` only for the
+        genuine measured shortage, ``budget-reservation-saturated`` for
+        the projection-bound refusal.
         """
         key = lane_key or LANE_KEY_DAEMON
-        fleet_limit = self.fleet_budget_bytes(
-            mem_available_bytes=mem_available_bytes,
-            daemon_anon_bytes=daemon_anon_bytes,
-            reserve_bytes=reserve_bytes,
-        )
-        lane_limit = self.lane_budget_bytes(fleet_limit)
         requested = int(requested_ceiling_bytes)
+        view = list(registry_view) if registry_view is not None else []
+        stamp = self._clock() if now is None and self._clock is not None else now
+        if stamp is None:
+            import time
+
+            stamp = time.time()
 
         with self._lock:
-            lane = self._lanes.setdefault(key, _LaneState())
-            fleet_reserved = sum(
-                other.reserved_bytes
-                for other in self._lanes.values()
-                if not other.unknown
+            # ── The limits are derived INSIDE the lock (the limit-value
+            # TOCTOU is bounded to the value itself) ──
+            fleet_limit = self.fleet_budget_bytes(
+                mem_available_bytes=mem_available_bytes,
+                daemon_anon_bytes=daemon_anon_bytes,
+                reserve_bytes=reserve_bytes,
             )
+            lane_limit = self.lane_budget_bytes(fleet_limit)
+
+            lane = self._lanes.setdefault(key, _LaneState())
             inconsistent = lane.unknown or any(
                 other.unknown for other in self._lanes.values()
             )
@@ -334,6 +544,8 @@ class BudgetLedger:
                     "never guesses",
                     key,
                 )
+                self._rederive_lanes(view)
+                fleet_reserved = self.fleet_reserved_bytes()
                 snapshot = BudgetSnapshot(
                     fleet_limit_bytes=fleet_limit,
                     fleet_reserved_bytes=fleet_reserved,
@@ -341,6 +553,8 @@ class BudgetLedger:
                     lane_limit_bytes=lane_limit,
                     lane_reserved_bytes=0,
                     execution_ceiling_bytes=0,
+                    admission_floor_bytes=0,
+                    budget_kind="inconsistent",
                 )
                 return AdmissionResult(
                     admitted=False,
@@ -348,88 +562,357 @@ class BudgetLedger:
                     reason=REASON_BUDGET_INCONSISTENT,
                     budget=snapshot,
                     lane_key=key,
+                    reservation_id=str(reservation_id or ""),
                 )
 
-            # The remaining values are TRUE (a NEGATIVE remaining is the
-            # SATURATION signal: the fleet is over its own budget ⇒ the
-            # new spawn is refused while the live ones continue).
-            lane_remaining = lane_limit - lane.reserved_bytes
-            fleet_remaining = fleet_limit - fleet_reserved
-            ceiling_i = min(requested, lane_remaining, fleet_remaining)
+            # The TTL safety net: an entry that never registered AND was
+            # never released cannot hold paper forever.  The view's ids
+            # are HANDED OFF, never reclaimed (M4): an entry whose record
+            # already exists is a LIVE execution — popping it here is the
+            # hand-off the registration's own release already performed,
+            # not a reclaim.
+            self._expire_inflight(
+                stamp,
+                known_ids=frozenset(
+                    item_id
+                    for item_id, _lane, _ceiling, _measured, _samples in (
+                        _view_fields(item) for item in view
+                    )
+                    if item_id
+                ),
+            )
+
+            # ── The ledger's DERIVED view: records ∪ in-flight ──
+            inflight_items = list(self._inflight.values())
+            everything = view + inflight_items
+            r_lane = 0
+            r_fleet = 0
+            provisional = 0
+            measured = 0
+            for item_id, item_lane, ceiling, item_measured, samples in (
+                _view_fields(item) for item in everything
+            ):
+                paper = _paper_of(
+                    ceiling_bytes=ceiling,
+                    last_total_bytes=item_measured,
+                    samples=samples,
+                    floor_bytes=self._ceiling_floor_bytes,
+                    margin_bytes=self._reserve_margin_bytes,
+                    reserve_cap_bytes=self._reserve_cap_bytes,
+                )
+                r_fleet += paper
+                if item_lane == key:
+                    r_lane += paper
+                if samples <= 0:
+                    provisional += paper
+                else:
+                    measured += item_measured
 
             floor = (
                 self._ceiling_floor_bytes if floor_bytes is None else int(floor_bytes)
             )
-            if ceiling_i < floor:
+            lane_remaining = lane_limit - r_lane
+            fleet_remaining = fleet_limit - r_fleet
+            ceiling_i = self._derived_ceiling(
+                requested=requested,
+                lane_remaining=lane_remaining,
+                fleet_remaining=fleet_remaining,
+            )
+
+            def _refuse(reason: str, kind: str) -> AdmissionResult:
                 logger.warning(
-                    "ram-guard: budget EXHAUSTED (lane=%s requested=%d "
-                    "lane_remaining=%d fleet_remaining=%d floor=%d) — the "
-                    "execution is REFUSED before spawn",
+                    "ram-guard: budget REFUSED (lane=%s requested=%d "
+                    "lane_remaining=%d fleet_remaining=%d floor=%d "
+                    "reason=%s measured=%d unmeasured=%d) — the execution "
+                    "is REFUSED before spawn",
                     key,
                     requested,
                     lane_remaining,
                     fleet_remaining,
                     floor,
+                    reason,
+                    measured,
+                    provisional,
                 )
                 snapshot = BudgetSnapshot(
                     fleet_limit_bytes=fleet_limit,
-                    fleet_reserved_bytes=fleet_reserved,
+                    fleet_reserved_bytes=r_fleet,
                     fleet_remaining_bytes=fleet_remaining,
                     lane_limit_bytes=lane_limit,
-                    lane_reserved_bytes=lane.reserved_bytes,
+                    lane_reserved_bytes=r_lane,
                     execution_ceiling_bytes=0,
+                    fleet_measured_bytes=measured,
+                    fleet_unmeasured_bytes=provisional,
+                    admission_floor_bytes=floor,
+                    budget_kind=kind,
                 )
                 return AdmissionResult(
                     admitted=False,
                     ceiling_bytes=0,
-                    reason=REASON_BUDGET_EXHAUSTED,
+                    reason=reason,
                     budget=snapshot,
                     lane_key=key,
+                    reservation_id=str(reservation_id or ""),
                 )
 
-            # ── GRANT — the reservation is STATIC and equals the ceiling.
-            lane.reserved_bytes += ceiling_i
-            lane.grants += 1
-            self._grants.setdefault(key, []).append(ceiling_i)
-            fleet_reserved += ceiling_i
+            # The remaining values are TRUE (a NEGATIVE remaining is the
+            # SATURATION signal: the fleet is over its own budget ⇒ the
+            # new spawn is refused while the live ones continue).
+            # F10 (Phase 3): ``ceiling_i <= 0`` is a refusal TOO — the
+            # floor-EXEMPT path (an explicit per-call ceiling,
+            # ``floor_bytes = 0``) used to ADMIT a zero/negative ceiling
+            # on a starved host: ``0 < 0`` is false, so the floor
+            # refusal never fired and a ``MemoryMax = 0`` execution was
+            # granted.  A non-positive ceiling is never a grant; the
+            # reason split still applies (the production floor F is
+            # unchanged — this tightens ONLY the exempt path).
+            if ceiling_i < floor or ceiling_i <= 0:
+                # THE REASON SPLIT (§5.2): the MEASURED term alone
+                # refuses ⇒ the genuine shortage code; the PROJECTION
+                # paper (margins + provisional) ⇒ the saturated code.
+                genuinely_short = measured + floor > fleet_limit
+                if genuinely_short:
+                    return _refuse(REASON_BUDGET_EXHAUSTED, "measured")
+                return _refuse(REASON_BUDGET_RESERVATION_SATURATED, "projection")
+
+            # ── The unmeasured-exposure cap (§3.2) — a projection can
+            # never push the provisional paper past min(U, L − F) ──
+            unmeasured_cap = min(
+                self._unmeasured_budget_bytes, max(0, fleet_limit - floor)
+            )
+            if provisional + floor > unmeasured_cap:
+                return _refuse(REASON_BUDGET_RESERVATION_SATURATED, "projection")
+
+            # ── GRANT — the CEILING is fixed; the LEDGER entry is
+            # provisional (the record re-derives it per tick) ──
+            # The id: the caller's reservation_id when given (the
+            # guard's = the lane's tracking id), else a MINTED uuid4 —
+            # never a ``""`` key collision (each admission owns its own
+            # entry; the release and the hand-off both pop by id).
+            rid = str(reservation_id or "") or ("ram-res-%s" % uuid4().hex)
+            self._inflight[rid] = _InflightEntry(
+                reservation_id=rid,
+                lane_key=key,
+                ceiling_bytes=ceiling_i,
+                admitted_at=float(stamp),
+            )
+            self._rederive_lanes(view)
+            paper = _paper_of(
+                ceiling_bytes=ceiling_i,
+                last_total_bytes=0,
+                samples=0,
+                floor_bytes=self._ceiling_floor_bytes,
+                margin_bytes=self._reserve_margin_bytes,
+                reserve_cap_bytes=self._reserve_cap_bytes,
+            )
             snapshot = BudgetSnapshot(
                 fleet_limit_bytes=fleet_limit,
-                fleet_reserved_bytes=fleet_reserved,
-                fleet_remaining_bytes=fleet_limit - fleet_reserved,
+                fleet_reserved_bytes=r_fleet + paper,
+                fleet_remaining_bytes=fleet_limit - r_fleet - paper,
                 lane_limit_bytes=lane_limit,
-                lane_reserved_bytes=lane.reserved_bytes,
+                lane_reserved_bytes=r_lane + paper,
                 execution_ceiling_bytes=ceiling_i,
+                fleet_measured_bytes=measured,
+                fleet_unmeasured_bytes=provisional + paper,
+                admission_floor_bytes=floor,
+                budget_kind="",
             )
             return AdmissionResult(
                 admitted=True,
                 ceiling_bytes=ceiling_i,
                 reason=None,
                 budget=snapshot,
-                reserved_bytes=ceiling_i,
+                reserved_bytes=paper,
                 lane_key=key,
+                reservation_id=rid,
             )
 
-    def release(self, *, lane_key: Optional[str], reserved_bytes: int) -> bool:
-        """Release a reservation — on a confirmed exit/kill or the boot sweep."""
-        key = lane_key or LANE_KEY_DAEMON
+    def release_grant(self, reservation_id: str) -> bool:
+        """Release an admission's in-flight entry — by ID, idempotent.
+
+        The ledger-first release: the lane's finally, the registration
+        hand-off and the spawn-failure paths all call this.  Amounts
+        are NEVER matched (the amount-matching defect is structurally
+        gone — the entry is popped by its id).
+        """
+        rid = str(reservation_id or "")
+        if not rid:
+            return False
         with self._lock:
-            lane = self._lanes.get(key)
-            if lane is None:
+            entry = self._inflight.pop(rid, None)
+            if entry is None:
                 return False
-            amount = max(0, int(reserved_bytes))
-            lane.reserved_bytes = max(0, lane.reserved_bytes - amount)
-            lane.grants = max(0, lane.grants - 1)
-            granted = self._grants.get(key)
-            if granted:
-                # Release the NEWEST matching grant (the reservations are
-                # static and equal to their ceiling).
-                for index in range(len(granted) - 1, -1, -1):
-                    if granted[index] == amount:
-                        granted.pop(index)
-                        break
-                if not granted:
-                    self._grants.pop(key, None)
+            paper = _paper_of(
+                ceiling_bytes=entry.ceiling_bytes,
+                last_total_bytes=0,
+                samples=0,
+                floor_bytes=self._ceiling_floor_bytes,
+                margin_bytes=self._reserve_margin_bytes,
+                reserve_cap_bytes=self._reserve_cap_bytes,
+            )
+            lane = self._lanes.get(entry.lane_key)
+            if lane is not None and not lane.unknown:
+                lane.reserved_bytes = max(0, lane.reserved_bytes - paper)
+                lane.grants = max(0, lane.grants - 1)
             return True
+
+    def reconcile(self, registry_view, *, now: Optional[float] = None) -> int:
+        """The per-tick reconciliation (§3.2) — the ONE lane writer.
+
+        * in-flight entries whose id is now a registry RECORD are
+          handed off (the record owns the derived paper);
+        * in-flight entries older than the TTL with NO record are
+          RECLAIMED (the leak safety net) — counted, returned;
+        * every lane's ``reserved_bytes`` is RE-DERIVED from
+          (records ∪ in-flight) — never accumulated.
+
+        Returns the number of reclaimed entries.
+        """
+        stamp = self._clock() if now is None and self._clock is not None else now
+        if stamp is None:
+            import time
+
+            stamp = time.time()
+        view = list(registry_view) if registry_view is not None else []
+        with self._lock:
+            known_ids = {
+                item_id
+                for item_id, _lane, _ceiling, _measured, _samples in (
+                    _view_fields(item) for item in view
+                )
+                if item_id
+            }
+            reclaimed = 0
+            for rid, entry in list(self._inflight.items()):
+                if rid in known_ids:
+                    # The hand-off: the record owns the reservation now.
+                    self._inflight.pop(rid, None)
+                elif (float(stamp) - entry.admitted_at) > self._inflight_ttl_seconds:
+                    self._inflight.pop(rid, None)
+                    reclaimed += 1
+                    self._reclaimed_total += 1
+                    self._pending_reclaims += 1
+                    logger.error(
+                        "ram-guard: in-flight budget entry RECLAIMED "
+                        "(reservation_id=%s lane=%s age=%.1fs > TTL %.1fs) "
+                        "— the execution never registered and was never "
+                        "released; the paper is returned to the fleet",
+                        rid,
+                        entry.lane_key,
+                        float(stamp) - entry.admitted_at,
+                        self._inflight_ttl_seconds,
+                    )
+            self._rederive_lanes(view)
+            return reclaimed
+
+    def _expire_inflight(
+        self, now: float, known_ids: Optional[frozenset] = None
+    ) -> int:
+        """The admit-time TTL sweep — the same net, run at admission.
+
+        (The tick's :meth:`reconcile` is the owner; this is the second
+        sweep so a wedged tick thread cannot strand paper under an
+        admission.)  **M4 invariant: a live entry is never RECLAIMED
+        here.**  An id the registry view already owns is a REGISTERED,
+        LIVE execution — its entry is HANDED OFF (popped silently, the
+        record owns the derived paper), exactly like
+        :meth:`reconcile`'s hand-off leg; only an entry that is BOTH
+        unknown to the view AND older than the TTL is reclaimed (the
+        leak backstop, counted).  Returns the number reclaimed.
+        """
+        known = known_ids if known_ids is not None else frozenset()
+        reclaimed = 0
+        for rid, entry in list(self._inflight.items()):
+            if rid in known:
+                # The hand-off — NOT a reclaim: the record owns the
+                # reservation now (no leak counter, no error log for a
+                # live execution).
+                self._inflight.pop(rid, None)
+                continue
+            if (float(now) - entry.admitted_at) > self._inflight_ttl_seconds:
+                self._inflight.pop(rid, None)
+                reclaimed += 1
+                self._reclaimed_total += 1
+                self._pending_reclaims += 1
+                logger.error(
+                    "ram-guard: in-flight budget entry RECLAIMED at admit "
+                    "(reservation_id=%s lane=%s age=%.1fs > TTL %.1fs)",
+                    rid,
+                    entry.lane_key,
+                    float(now) - entry.admitted_at,
+                    self._inflight_ttl_seconds,
+                )
+        return reclaimed
+
+    def fleet_measured_unmeasured_bytes(self, registry_view) -> "tuple[int, int]":
+        """The measured / provisional split of the paper — PURE.
+
+        The same split the admission refuses on: Σ ``last_total_bytes``
+        over SAMPLED records (``fleet_measured_bytes``) and Σ derived
+        paper over UNsampled items — the view's records PLUS this
+        ledger's own in-flight entries (``fleet_unmeasured_bytes``).
+        No mutation, no clock; the observer's snapshot carries it
+        (M6, additive — the snapshot schema version stays 1).
+        """
+        with self._lock:
+            everything = list(registry_view) + list(self._inflight.values())
+            measured = 0
+            unmeasured = 0
+            for _item_id, _lane, ceiling, item_measured, samples in (
+                _view_fields(item) for item in everything
+            ):
+                paper = _paper_of(
+                    ceiling_bytes=ceiling,
+                    last_total_bytes=item_measured,
+                    samples=samples,
+                    floor_bytes=self._ceiling_floor_bytes,
+                    margin_bytes=self._reserve_margin_bytes,
+                    reserve_cap_bytes=self._reserve_cap_bytes,
+                )
+                if int(samples) <= 0:
+                    unmeasured += paper
+                else:
+                    measured += max(0, int(item_measured))
+            return measured, unmeasured
+
+    def _rederive_lanes(self, registry_view) -> None:
+        """Re-derive EVERY lane's ``reserved_bytes`` from the view.
+
+        CALLER HOLDS THE LOCK.  ``lane.reserved_bytes`` is a derived
+        field — the Σ of the derived papers of the lane's records and
+        in-flight entries — never an accumulated amount.
+        """
+        inflight_items = list(self._inflight.values())
+        per_lane: Dict[str, int] = {}
+        for item in list(registry_view) + inflight_items:
+            item_id, lane_key, ceiling, measured, samples = _view_fields(item)
+            paper = _paper_of(
+                ceiling_bytes=ceiling,
+                last_total_bytes=measured,
+                samples=samples,
+                floor_bytes=self._ceiling_floor_bytes,
+                margin_bytes=self._reserve_margin_bytes,
+                reserve_cap_bytes=self._reserve_cap_bytes,
+            )
+            per_lane[lane_key] = per_lane.get(lane_key, 0) + paper
+        for lane_key, lane in self._lanes.items():
+            if not lane.unknown:
+                lane.reserved_bytes = per_lane.pop(lane_key, 0)
+        # Lanes that exist only in the view (never admitted against) get
+        # a derived lane state too — the observer sees the whole fleet.
+        for lane_key, reserved in per_lane.items():
+            lane = self._lanes.setdefault(lane_key, _LaneState())
+            if not lane.unknown:
+                lane.reserved_bytes = reserved
+        # The per-lane grant counts: the in-flight entries + one per
+        # registered record (diagnostics only).
+        counts: Dict[str, int] = {}
+        for item in list(registry_view) + inflight_items:
+            _item_id, lane_key, _ceiling, _measured, _samples = _view_fields(item)
+            counts[lane_key] = counts.get(lane_key, 0) + 1
+        for lane_key, lane in self._lanes.items():
+            if not lane.unknown:
+                lane.grants = counts.get(lane_key, 0)
 
     def mark_inconsistent(self, lane_key: Optional[str]) -> None:
         """Mark a lane's state UNKNOWN — the next admission refuses."""
@@ -442,7 +925,8 @@ class BudgetLedger:
         """The ledger's state for the OBSERVER's snapshot.
 
         ``{"fleet_reserved_bytes", "lanes": {lane: {"reserved_bytes",
-        "unknown"}}}`` — numbers and booleans only.
+        "unknown"}}}`` — numbers and booleans only.  The values are the
+        RECONCILE-DERIVED ones (fresh at every mutation + tick).
         """
         with self._lock:
             fleet_reserved = sum(
@@ -466,15 +950,21 @@ class BudgetLedger:
         """Drop every reservation — the boot sweep's release."""
         with self._lock:
             self._lanes.clear()
-            self._grants.clear()
+            self._inflight.clear()
+            self._pending_reclaims = 0
 
 
 __all__ = [
+    "DEFAULT_FLEET_RESERVE_BYTES",
+    "DEFAULT_RESERVE_CAP_BYTES",
+    "DEFAULT_RESERVE_MARGIN_BYTES",
+    "DEFAULT_UNMEASURED_BUDGET_BYTES",
+    "INFLIGHT_TTL_S",
     "LANE_KEY_DAEMON",
     "REASON_BUDGET_EXHAUSTED",
     "REASON_BUDGET_INCONSISTENT",
+    "REASON_BUDGET_RESERVATION_SATURATED",
     "AdmissionResult",
     "BudgetLedger",
     "BudgetSnapshot",
-    "DEFAULT_FLEET_RESERVE_BYTES",
 ]
