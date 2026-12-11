@@ -300,12 +300,18 @@ def test_the_failure_counter_is_in_the_counter_set():
     **v0.32.49 (reason stated):** the measured-anchored ledger APPENDED
     ``ram_budget_inflight_reclaimed`` (the TTL safety net's reclaim
     counter) — the 20 pre-existing keys and their order are unchanged.
+
+    **v0.32.54 (B1-fc1):** the reconcile fence APPENDED
+    ``ram_budget_reconcile_failures`` (the ledger's read-side
+    reconciliation failures) — the 21 pre-existing keys and their order
+    are unchanged; the new counter rides AFTER them.
     """
     from daemon.services.ram_guard.guard import COUNTER_KEYS
 
     assert "ram_containment_event_failures" in COUNTER_KEYS
     # APPENDED — the 19 pre-existing keys and their order are unchanged;
     # the v0.32.49 reclaim counter rides AFTER them.
-    assert COUNTER_KEYS[-1] == "ram_budget_inflight_reclaimed"
-    assert COUNTER_KEYS[-2] == "ram_containment_event_failures"
-    assert len(COUNTER_KEYS) == 21
+    assert COUNTER_KEYS[-1] == "ram_budget_reconcile_failures"
+    assert COUNTER_KEYS[-2] == "ram_budget_inflight_reclaimed"
+    assert COUNTER_KEYS[-3] == "ram_containment_event_failures"
+    assert len(COUNTER_KEYS) == 22

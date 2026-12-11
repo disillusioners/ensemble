@@ -17774,10 +17774,16 @@ class InstanceManager:
             search: Optional case-insensitive substring filter against
                 ``instance_metadata.title``, ``agent_name``, and ``agent_id``
                 (default: None).
-            order: Root-page ordering, ``"pinned"`` (default, historical
-                pinned-first) or ``"activity"`` (live roots first, then
-                ``updated_at`` DESC). Applies to the root-based pagination
-                path only.
+            order: Ordering, ``"pinned"`` (the historical pinned-first
+                ordering — the DEFAULT at every layer) or ``"activity"``
+                (live rows first, then effective recency = COALESCE(live
+                task heartbeat MAX, ``last_activity_at``), then
+                ``updated_at``, ``created_at``, ``instance_id``).
+                ``"activity"`` is OPT-IN PER CALL and is honoured by BOTH
+                the flat and the root-based pagination paths; the DEFAULT
+                flat-path branch stays byte-identical to the pre-change
+                statement, so the internal flat-pagination callers keep
+                their historical row order.
             source: Optional source-type filter. Special value ``"chat"``
                 restricts to chat-source instances (telegram/slack/discord/
                 whatsapp — registry-backed set mirroring

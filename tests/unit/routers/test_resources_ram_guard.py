@@ -196,6 +196,11 @@ class TestEndpointShape:
             # safety net's reclaim counter (never-registered in-flight
             # entries whose release never ran) ──
             "ram_budget_inflight_reclaimed",
+            # ── The reconcile fence (v0.32.54, APPENDED) — the ledger's
+            # read-side reconciliation failures.  The counter is bumped on
+            # EVERY failure; the WARNING is latched (the 21 keys above
+            # and their order are unchanged) ──
+            "ram_budget_reconcile_failures",
         ]
         assert "ram_kill_refusals_p8" not in COUNTER_KEYS
 
