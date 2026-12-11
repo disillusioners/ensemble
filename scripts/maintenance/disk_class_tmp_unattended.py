@@ -21,16 +21,31 @@ top-level-only mtime LIES (on 2026-12-10 ``/tmp/v3236-fx-jb80wxm0`` had a
 is STRICTLY MORE CONSERVATIVE than the literal rule and is the correct
 reading of "not touched in 3 days".
 
+THE AGE PROBE IS LOCAL: ``max_descendant_mtime_including_dirs`` in THIS module
+computes it (descendant-INCLUSIVE — directory mtimes at every depth, not just
+regular files).  No sibling owns the probe.  Descendant-inclusive is STRICTER
+than the literal ruling (commission HANDOFF, Known risks #4): it makes the
+day-one count smaller, never larger.
+
 CONSUME, DO NOT RE-IMPLEMENT: ``_load_sibling`` searches HERE then the
 installed maintenance dir; a sibling that will not load is a HARD refusal.
-Loaded siblings:
+Loaded siblings — WHAT IS ACTUALLY USED (and what is NOT):
 
-  * ``disk_class_budget``     -> ``entry_for(CLASS_KEY)`` (defensive: may be
-    ``None`` pre-merge; fall back to module-local constants + record a note)
-  * ``disk_reclaim_eligibility`` -> ``max_descendant_mtime`` (age probe)
+  * ``disk_class_budget``     -> ``entry_for(CLASS_KEY)`` ONLY (defensive: may
+    be ``None`` pre-merge; fall back to module-local constants + record a note)
+  * ``disk_reclaim_eligibility`` -> LOADED BUT UNUSED.  No function of it is
+    called: the age probe is LOCAL to this module (see
+    ``max_descendant_mtime_including_dirs`` below).  The load is a FAIL-CLOSED
+    PRESENCE CHECK — an absent sibling raises ``SiblingUnavailable`` and the
+    module refuses to import.  DO NOT delete the load.
   * ``worktree_retire``       -> the occupancy legs ONLY:
-    ``capture_occupancy``, ``occupancy_complete``, ``occupancy_for``,
-    ``cwd_inside``
+    ``capture_occupancy``, ``occupancy_complete``, ``occupancy_for``.
+    ``cwd_inside`` is NEVER called.
+
+THE VERDICT VOCABULARY IS OWNED BY NO SIBLING: every token below — the
+STRUCTURAL token, the 16 FENCE tokens and the 2 ADDITIVE tokens — is declared
+HERE (the ``R_*`` / ``AGE_UNREADABLE`` / ``NOT_OLD_ENOUGH`` constants).  No
+sibling supplies, overrides or validates a token.
 
 FENCES (ordered; first match wins for the REPORTED reason; every match BLOCKS):
   1  dot-dir                     basename startswith "."
@@ -100,10 +115,11 @@ ESCAPE EVERY CELL and fsync before removal.  ``--archive-dir`` OPTIONAL, OFF by
 default (manifest-only is the ground: "temporary anyway, can recover").
 
 PER-REMOVAL RE-READ: liveness is read AT REMOVAL, not at enumeration.  Inside
-the removal loop, PER PATH, re-read: existence, type, bytes, owner, age/
-quiet-window, a FRESH occupancy read, and .git/registration — then decide
-again.  A candidate that became unsafe => SKIP + RECORD, CONTINUE the loop, and
-the pass exits 4.  A failed removal exits 5.
+the removal loop, PER PATH, re-read: existence, type, bytes, age/quiet-window,
+a FRESH occupancy read, .git/registration, and the hold markers — then decide
+again.  Those are the fields re-read; ``owner`` is NOT among them (no owner
+check is made at removal time).  A candidate that became unsafe => SKIP +
+RECORD, CONTINUE the loop, and the pass exits 4.  A failed removal exits 5.
 
 APPLY INTERLOCK / SCOPE:
   * Default DRY-RUN.  ``--apply`` requires ``--confirm-tmp-sweep``.
