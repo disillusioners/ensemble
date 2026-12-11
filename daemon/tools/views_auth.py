@@ -76,6 +76,14 @@ VIEW_WRITE_AGENTS: frozenset[str] = frozenset({"ari"})
 #: carries the same audience as :data:`VIEW_WRITE_AGENTS`.
 BOARD_LINK_AGENTS: frozenset[str] = frozenset({"ari"})
 
+#: The agents allowed to publish an interactive Q&A live view
+#: (``view_qa_publish``).
+#:
+#: ARI-ONLY — follows the standing ari-only ruling for the view tools.
+#: The set stays a SEPARATE named constant so widening it later is a
+#: one-line change.
+VIEW_QA_AGENTS: frozenset[str] = frozenset({"ari"})
+
 
 def _is_views_authorized(agent_id: str, allowed_agents: frozenset[str]) -> bool:
     """Layer-3 in-body privilege gate — the THIRD of three required layers.
@@ -99,6 +107,7 @@ def _is_views_authorized(agent_id: str, allowed_agents: frozenset[str]) -> bool:
 
 __all__ = [
     "BOARD_LINK_AGENTS",
+    "VIEW_QA_AGENTS",
     "VIEW_WRITE_AGENTS",
     "_is_views_authorized",
 ]

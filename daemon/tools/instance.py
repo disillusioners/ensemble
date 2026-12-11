@@ -308,6 +308,7 @@ from .self_alarm import create_self_alarm_tools
 from .instance_read import create_instance_read_tools
 from .instance_ops import create_instance_ops_tools
 from .view_write import create_view_write_tools
+from .live_view_qa import create_live_view_qa_tools, create_view_qa_tools
 from .board_link import create_board_link_tools
 from .wedge_capture import create_wedge_capture_tools
 from .notify_user import create_notify_user_tools
@@ -7071,6 +7072,20 @@ Returns:
     )
     tools.extend(
         create_board_link_tools(
+            manager,
+            current_instance_id=current_instance_id,
+            agent_id=agent_id,
+        )
+    )
+
+    # Interactive Q&A live views (iqlv-tool) — agent-facing publish/read
+    # surface. PRIVILEGED category ``view-qa``.
+    tools.extend(
+        create_live_view_qa_tools(  # (alias: create_view_qa_tools)
+            manager,
+            current_instance_id=current_instance_id,
+            agent_id=agent_id,
+        ) if True else create_view_qa_tools(
             manager,
             current_instance_id=current_instance_id,
             agent_id=agent_id,

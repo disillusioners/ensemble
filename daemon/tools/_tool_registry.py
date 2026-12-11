@@ -658,6 +658,7 @@ PRIVILEGED_TOOL_CATEGORIES: frozenset[str] = frozenset({
     # comment above are mandatory (this entry ships in the SAME commit as
     # those insertions — the set must never be red between two commits).
     "board-link",
+    "view-qa",
     # wedge-capture (2026-10-22, D-28): the READ-ONLY capture-evidence
     # surface — ``wedge_capture_list`` + ``wedge_capture_get``. Why it is
     # privileged: the capture payload is a privileged diagnostic artifact
@@ -1397,6 +1398,7 @@ CATEGORY_MODULES: dict[str, str | list[str]] = {
     # tools): audience separation (mint ≠ read) and zero coupling to the
     # phase-1 module (D13).
     "board-link": "daemon.tools.board_link",
+    "view-qa": "daemon.tools.live_view_qa",
     # remote-hands center gateway (2026-10-22) — the four agent-facing
     # tools of the remote-hands protocol (SPEC.md v0.1). PRIVILEGED
     # category (entry #15 of PRIVILEGED_TOOL_CATEGORIES): the
