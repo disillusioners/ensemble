@@ -113,6 +113,14 @@ add_wt() { # add_wt <path> <commitish> [dirty]
   git -C "$SRC" worktree add --detach "$SANDBOX/$1" "$2" >/dev/null 2>&1
   mkdir -p "$SANDBOX/$1/dist"
   printf '{"artifact_sha256":"probe"}\n' > "$SANDBOX/$1/dist/ensemble-prod.build-provenance.json"
+  # THE CLASS PREDICATE (docs/runbooks/stage-tree-lifecycle.md §3 (b)) needs
+  # BOTH build-provenance sidecars — the FE one at its EXACT five-level path.
+  # The FIXTURE must model a genuine class member; the PREDICATE is NOT
+  # widened (no at-least-one fallback).  The executor reads PRESENCE, not
+  # the field set, so the stub stays minimal — exactly like the BE one.
+  # (The root .gitignore's `dist/` rule already covers frontend/dist/.)
+  mkdir -p "$SANDBOX/$1/frontend/dist/frontend/browser"
+  printf '{"artifact_sha256":"probe"}\n' > "$SANDBOX/$1/frontend/dist/frontend/browser/index.html.build-provenance.json"
   [[ "${3:-}" == "dirty" ]] && printf 'uncommitted dirt\n' > "$SANDBOX/$1/scratch.txt"
 }
 add_wt wt-control "$CONTROL"
