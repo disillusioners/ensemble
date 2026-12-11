@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -71,6 +72,28 @@ from typing import Any
 from daemon.services.skill_search_service import _bm25_score, _tokenize
 # ^ Reuse the EXACT BM25 + tokenizer already proven in production.
 #   Do NOT reimplement them here.
+
+# Optional match cache (fail open).
+try:
+    from daemon.services.blueprint_match_cache import (
+        blueprint_doc_fingerprint,
+        trigger_vector_fingerprint,
+        trigger_norm_get,
+        trigger_norm_put,
+        doc_tokens_get,
+        doc_tokens_put,
+        vector_norm,
+    )
+    _MATCH_CACHE_AVAILABLE = True
+except Exception:  # noqa: BLE001 - fail open
+    blueprint_doc_fingerprint = None
+    trigger_vector_fingerprint = None
+    trigger_norm_get = None
+    trigger_norm_put = None
+    doc_tokens_get = None
+    doc_tokens_put = None
+    vector_norm = None
+    _MATCH_CACHE_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
@@ -303,8 +326,21 @@ class BlueprintMatcher:
                 str(t.get("value", "")) for t in tags if isinstance(t, dict)
             )
             doc_text = f"{content} {trigger_text} {name} {tags_text}"
-            tokens = _tokenize(doc_text)
-            tokenized_docs.append((bp, tokens))
+
+            # Cache the tokenized document per blueprint (fail open).
+            tokens = None
+            if _MATCH_CACHE_AVAILABLE:
+                try:
+                    fp = blueprint_doc_fingerprint(bp, triggers)
+                    tokens = doc_tokens_get(fp)
+                    if tokens is None:
+                        tokens = _tokenize(doc_text)
+                        doc_tokens_put(fp, tokens)
+                except Exception:  # noqa: BLE001 - fail open
+                    tokens = None
+            if tokens is None:
+                tokens = _tokenize(doc_text)
+            tokenized_docs.append((bp, list(tokens)))
 
         # --- Document frequency per query term across the corpus ---
         df: dict[str, int] = {}
@@ -339,6 +375,17 @@ class BlueprintMatcher:
             logger.warning("blueprint_embed_failed: %s", e)
             query_emb = None
 
+        # Query-side norm computed ONCE per match.
+        query_norm = 0.0
+        if query_emb is not None:
+            try:
+                if vector_norm is not None:
+                    query_norm = vector_norm(query_emb)
+                else:
+                    query_norm = math.sqrt(sum(float(x) * float(x) for x in query_emb))
+            except Exception:  # noqa: BLE001 - fail open
+                query_norm = math.sqrt(sum(float(x) * float(x) for x in query_emb))
+
         # --- Min-max normalize BM25 to [0,1] ----------------------
         raw_values = list(bm25_raw.values())
         bm25_min = min(raw_values) if raw_values else 0.0
@@ -370,9 +417,32 @@ class BlueprintMatcher:
                     if not t_emb:
                         continue
                     try:
-                        sim = self._embedding_service.cosine_similarity(
-                            query_emb, t_emb
-                        )
+                        dot = sum(x * y for x, y in zip(query_emb, t_emb))
+                        # Cached trigger norm (fail open).
+                        t_norm = None
+                        if _MATCH_CACHE_AVAILABLE:
+                            try:
+                                vh = trigger_vector_fingerprint(t_emb)
+                                t_norm = trigger_norm_get(vh)
+                                if t_norm is None:
+                                    t_norm = (
+                                        vector_norm(t_emb)
+                                        if vector_norm is not None
+                                        else math.sqrt(sum(float(y) * float(y) for y in t_emb))
+                                    )
+                                    trigger_norm_put(vh, t_norm)
+                            except Exception:  # noqa: BLE001 - fail open
+                                t_norm = None
+                        if t_norm is None:
+                            t_norm = (
+                                vector_norm(t_emb)
+                                if vector_norm is not None
+                                else math.sqrt(sum(float(y) * float(y) for y in t_emb))
+                            )
+                        if query_norm == 0 or t_norm == 0:
+                            sim = 0.0
+                        else:
+                            sim = dot / (query_norm * t_norm)
                     except Exception:  # noqa: BLE001 - per-trigger guard
                         continue
                     if sim > vec_score:
