@@ -91,6 +91,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 
+from .errors import BUDGET_KIND_PROJECTION
 from .reasons import (
     REASON_BUDGET_EXHAUSTED,
     REASON_BUDGET_RESERVATION_SATURATED,
@@ -147,8 +148,22 @@ class BudgetSnapshot:
     #: The admission floor this decision used (``F``; 0 when the caller
     #: exempted the ceiling from the floor).
     admission_floor_bytes: int = 0
-    #: Which term produced a refusal: ``measured`` | ``projection`` |
-    #: ``inconsistent`` | ``""`` (admitted).
+    #: Which term produced THIS decision: ``measured`` | ``projection``
+    #: | ``inconsistent`` | ``""``.
+    #:
+    #: **THE ``""`` SENTINEL HAS EXACTLY ONE MEANING (v0.32.50): NO
+    #: BUDGET TERM WAS INVOLVED IN THIS DECISION.**  It is NOT "admitted
+    #: and therefore unknown": an ADMITTED, gate-ON decision is a
+    #: PROJECTION (the paper behind the grant is ``min(F, ceiling)``
+    #: with ``samples == 0`` — the ledger's own definition of a
+    #: projection, ``_paper_of``), so it reads ``projection``.  ``""``
+    #: covers (a) the gate-OFF / disabled admission — NO ledger decision
+    #: was taken at all (the guard's OFF short-circuit) — and (b) a
+    #: refusal produced by a NON-BUDGET reason (the tripwire, the
+    #: enforcer-absent refusal): the budget was never the cause.
+    #:
+    #: The vocabulary is CLOSED (``BUDGET_KINDS`` — three values); a
+    #: kind outside it is never published (it is clamped to ``""``).
     budget_kind: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
@@ -715,7 +730,15 @@ class BudgetLedger:
                 fleet_measured_bytes=measured,
                 fleet_unmeasured_bytes=provisional + paper,
                 admission_floor_bytes=floor,
-                budget_kind="",
+                # ── v0.32.50 — the ADMITTED path is TRUTHFUL ──
+                # The grant's paper is ``min(F, ceiling)`` with
+                # ``samples == 0``: nothing is MEASURED yet, so the
+                # decision is a PROJECTION by the ledger's own
+                # definition (``_paper_of``).  ``measured`` would be a
+                # lie (nothing was measured), ``inconsistent`` would be
+                # a lie, and ``""`` said nothing at all.  The vocabulary
+                # stays CLOSED — no fourth value.
+                budget_kind=BUDGET_KIND_PROJECTION,
             )
             return AdmissionResult(
                 admitted=True,

@@ -360,7 +360,11 @@ reader caps `RAM_GUARD_MAX_TREE_DEPTH = 32` / `RAM_GUARD_MAX_TREE_NODES = 256` �
 `RAM_GUARD_SWEEP_EVERY_TICKS = 25` · `RAM_GUARD_RELEASED_CACHE_MAX = 256` ·
 the in-flight TTL net `INFLIGHT_TTL_S = 5.0` (v0.32.49 — the never-registered
 admission's paper is reclaimed by the tick's reconciliation, counted in
-`ram_budget_inflight_reclaimed`).
+`ram_budget_inflight_reclaimed`) ·
+the reconcile-fence latch `RAM_GUARD_RECONCILE_LATCH_REARM_SUCCESSES = 10` /
+`RAM_GUARD_RECONCILE_LATCH_REARM_SECONDS = 60.0` (v0.32.50 — the two re-arm legs
+of the latched WARNING; the failure counter is `ram_budget_reconcile_failures`,
+see C.3.c).
 
 **The yaml block is comment-only** — do not add `ram_guard:` keys to `config.yaml`; the env tier
 is the contract, and yaml-vs-env precedence has bitten this repo before.
@@ -411,12 +415,15 @@ an out-of-range `RAM_GUARD_CEILING_MIB` (env **or** yaml) **does not abort the b
 later with that bad value still aborts at *that* boot — a misconfigured guard cannot be silently
 enabled.
 
-### C.3 Counters — the exact ordered set, **20 keys**, **no `p6`, no `p8`**
+### C.3 Counters — the exact ordered set, **22 keys**, **no `p6`, no `p8`**
 
-> **STALE as written (16) — 3 keys were APPENDED on 2026-12-08** and the original 16 keys and their
-> order are unchanged: `ram_kill_failures`, `ram_budget_refusals`, `ram_containment_fallbacks`.
+> **THE HISTORY (append-only).** 16 original keys · **3 APPENDED on 2026-12-08**
+> (`ram_kill_failures`, `ram_budget_refusals`, `ram_containment_fallbacks`) · **1 APPENDED by item 4d**
+> (`ram_containment_event_failures`) · **1 APPENDED by v0.32.49** (`ram_budget_inflight_reclaimed`) ·
+> **1 APPENDED by v0.32.50** (`ram_budget_reconcile_failures`).  Every key keeps its position — the
+> set only ever grows at the tail.
 > The pin is `tests/unit/services/test_ram_guard_guard.py::test_counter_set_is_the_exact_ordered_set`
-> (`daemon/services/ram_guard/guard.py:145-171`; `len(COUNTER_KEYS) == 20`). The mutation leg that proves it is `M12`.
+> (`daemon/services/ram_guard/guard.py`; `len(COUNTER_KEYS) == 22`). The mutation leg that proves it is `M12`.
 
 ```
 ram_kills, ram_breaches_detected, ram_kill_refusals_p0, ram_kill_refusals_p1, ram_kill_refusals_p2, ram_kill_refusals_p3, ram_kill_refusals_p4, ram_kill_refusals_p5, ram_kill_refusals_p7, ram_overcounted, ram_rearms, ram_confirm_failures, ram_events_emitted, ram_events_dropped, ownership_unverified, tree_incomplete
@@ -424,11 +431,20 @@ ram_kills, ram_breaches_detected, ram_kill_refusals_p0, ram_kill_refusals_p1, ra
 ram_kill_failures, ram_budget_refusals, ram_containment_fallbacks
 # ── APPENDED by item 4d (order preserved above) ──────────────────────────
 ram_containment_event_failures
+# ── APPENDED by v0.32.49 (order preserved above) ─────────────────────────
+ram_budget_inflight_reclaimed
+# ── APPENDED by v0.32.50 (order preserved above) ─────────────────────────
+ram_budget_reconcile_failures
 ```
 
 `ram_kill_failures` a kill that could not be delivered · `ram_budget_refusals` an admission refused
 by the fleet/lane ledger · `ram_containment_fallbacks` an execution that fell back from the cgroup
 enforcer to the sampling lane (`containment=tracked`).
+
+**The two ledger counters, one line each.** `ram_budget_inflight_reclaimed` — the TTL safety net
+reclaimed an admitted execution's in-flight paper (it never registered and its release never ran) ·
+`ram_budget_reconcile_failures` — the ledger's read-side reconciliation failed (the fence at
+`_reconcile_budget`; the counter is bumped on EVERY failure, the WARNING is LATCHED — see C.3.c).
 
 There is **no `ram_kill_refusals_p8`**: the refusal ladder is `p0…p7`, and the pre-kill
 predicates map onto the buckets as `p0` = not-registered / guard-disabled (platform-unsupported is
@@ -459,10 +475,45 @@ unaffected). This is a **known growth vector, named rather than fixed**: the evi
 lanes, an LRU bound, or dropping zero-reservation lanes) is a follow-up, and the snapshot's refusal
 is VISIBLE (an ERROR + `snapshot_publish_failures`), never silent.
 
+### C.3.c The reconcile fence — the WARNING is LATCHED, the counter is NOT (v0.32.50)
+
+`_reconcile_budget` is the ledger's single reconciliation chokepoint: the 1 Hz measurement tick, the
+ADMIT leg and the RELEASE leg all call it. Its fence catches every failure and logs a WARNING. Before
+v0.32.50 that WARNING was emitted on EVERY failure — a persistent fault logged one line per second,
+unbounded — and NOTHING counted it, so `GET /api/resources/ram-guard` could not show that the
+ledger's read-side was degraded.
+
+**The counter is the SIGNAL.** `ram_budget_reconcile_failures` is bumped on EVERY failure: it is
+monotonic, so the fault's RATE stays visible even while the WARNING is latched. It rides the
+canonical counter surface (`counters_snapshot()` ⇒ the endpoint body).
+
+**The WARNING is LATCHED.** The latch is armed for a fault SIGNATURE (the exception type + its
+message):
+
+* the SAME signature ⇒ the latch is armed ⇒ **no** new WARNING (the persistent-fault case: one line,
+  not one line per second);
+* a CHANGED signature ⇒ a NEW fault ⇒ warn ONCE and re-arm for it (new information is new
+  information);
+* a success does **not** re-arm. The latch re-arms only after **BOTH** ≥ 10 consecutive successful
+  reconciliations **AND** ≥ 60 s since the last warning — then ONE INFO recovery line names the
+  episode's failure count and the latch clears (the NEXT failure warns again). A flapping fault
+  (fail/success alternating) therefore NEVER re-warns.
+
+The two re-arm legs are MODULE CONSTANTS (not knobs):
+`RAM_GUARD_RECONCILE_LATCH_REARM_SUCCESSES = 10` · `RAM_GUARD_RECONCILE_LATCH_REARM_SECONDS = 60.0`.
+
+**The three legs keep their OWN dispositions** — the latch changes the LOG VOLUME and the COUNTER,
+never a leg's behaviour: the ADMIT leg still returns the typed `budget-inconsistent` refusal, the TICK
+leg still completes without counting a missed sample, the RELEASE leg still swallows the `None`.
+
+The pins: `tests/unit/services/test_ram_guard_reconcile_fence.py` (F-1..F-6) and the three exact
+counter-set pins (`tests/unit/routers/test_resources_ram_guard.py`,
+`tests/unit/services/test_ram_guard_guard.py`, `tests/unit/services/test_ram_guard_kill_ordering.py`).
+
 ### C.4 Endpoint contract — `GET /api/resources/ram-guard`
 
 Additive, read-only. Response = the **eleven-field heartbeat** (verbatim, ordered — arch `§15`
-B23) followed by the 20 counters above:
+B23) followed by the 22 counters above:
 
 ```
 enabled, thread_alive, last_tick_at, missed_samples, ticks, registry_depth, lane_alive, lane_pending, last_lane_progress_at, resolved_ceiling_bytes, ceiling_source

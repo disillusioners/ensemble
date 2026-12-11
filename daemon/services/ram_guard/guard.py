@@ -75,7 +75,10 @@ from .platform import MODE_REQUIRE, resolve_enforcer
 from .platform.base import ArmedExecution, Capability, MemoryEnforcer
 from .errors import (
     CEILING_SOURCE_FLEET_BUDGET,
+    budget_int,
+    budget_kind_of,
     build_ram_event_payload,
+    epoch_to_iso,
     surface_for_lane,
 )
 from .snapshot import ExecutionEntry, LaneView, build_budget_snapshot
@@ -151,6 +154,20 @@ RAM_GUARD_TRANSIENT_BACKOFF_TICKS = 5
 #: guard's registry has no entry for a released pid).
 RAM_GUARD_RELEASED_CACHE_MAX = 256
 
+# ── The reconcile-fence LATCH (v0.32.50 — module constants, NOT knobs) ────
+
+#: How many CONSECUTIVE successful reconciliations are needed before the
+#: reconcile-fence WARNING latch may re-arm.  A success alone never
+#: re-arms: a flapping fault (fail/success alternating) must NEVER
+#: re-warn — the bounded-log proof.
+RAM_GUARD_RECONCILE_LATCH_REARM_SUCCESSES = 10
+
+#: How many seconds must pass since the last reconcile-fence WARNING
+#: before the latch may re-arm.  Together with the success count (BOTH
+#: legs must hold), this is what makes the latch's recovery a
+#: deliberate event rather than a flapping artefact.
+RAM_GUARD_RECONCILE_LATCH_REARM_SECONDS = 60.0
+
 #: The counter set (§15 B5 — ordered, exact).
 COUNTER_KEYS: tuple[str, ...] = (
     "ram_kills",
@@ -180,6 +197,12 @@ COUNTER_KEYS: tuple[str, ...] = (
     # above and their order are unchanged) — the TTL safety net's
     # reclaim counter (never-registered in-flight entries) ──
     "ram_budget_inflight_reclaimed",
+    # ── The reconcile fence (v0.32.50, APPENDED — the 21 keys above
+    # and their order are unchanged) — the ledger's read-side
+    # reconciliation failures (the fence is LATCHED, the counter is
+    # NOT: the counter is bumped on EVERY failure, so the fault's rate
+    # is always visible even while the WARNING is latched) ──
+    "ram_budget_reconcile_failures",
 )
 
 #: The ``kind`` of a durable containment-kill record (item 4d).  A STABLE
@@ -416,6 +439,24 @@ class RamGuard:
         self._released: "OrderedDict[str, SpawnRecord]" = OrderedDict()
         self._pending: list[tuple[str, int]] = []
         self._counters = GuardCounters()
+
+        # ── The reconcile-fence LATCH (v0.32.50) ──
+        #: The fault SIGNATURE the latch is armed for ("" ⇒ the latch is
+        #: CLEAR — the next failure warns).  The signature is the
+        #: exception type + its message: a CHANGED signature is a NEW
+        #: fault (new information) and re-warns once.
+        self._reconcile_latch_signature = ""
+        #: The failures counted since the latch armed — the episode's
+        #: failure count (the recovery line names it).
+        self._reconcile_episode_failures = 0
+        #: The CONSECUTIVE failure streak (diagnostic — the warning's
+        #: episode context).
+        self._reconcile_failure_streak = 0
+        #: The CONSECUTIVE success streak (the re-arm rule's first leg).
+        self._reconcile_success_streak = 0
+        #: When the last reconcile-fence WARNING was emitted (the
+        #: re-arm rule's second leg).
+        self._reconcile_last_warn_at = 0.0
 
         self._next_claim_token = 0
         self._ticks = 0
@@ -839,6 +880,15 @@ class RamGuard:
             # coherent admitted snapshot, not a keyless dict.  The
             # zero-snapshot: the gate-OFF admission reserves nothing and
             # derived no limits.
+            #
+            # v0.32.50 — WHY ``""`` HERE (and only here): the gate-OFF
+            # admission took NO LEDGER DECISION AT ALL (no ledger
+            # entry, no paper, no limits derived).  ``""`` means
+            # exactly ONE thing — "no budget term was involved in this
+            # decision" — and that is the truth here.  It is NOT the
+            # gate-ON admitted path: that one IS a projection (the
+            # paper behind the grant is ``min(F, ceiling)`` with
+            # ``samples == 0``) and reads ``projection``.
             return AdmissionOutcome(
                 admitted=True,
                 ceiling_bytes=requested_ceiling,
@@ -1031,6 +1081,15 @@ class RamGuard:
         ``_pending_reclaims``, so the flush alone carries the count —
         adding ``reconcile``'s own return double-counted the same
         event in this method's return value.
+
+        **THE FENCE IS LATCHED + COUNTED (v0.32.50).**  The failure leg
+        bumps ``ram_budget_reconcile_failures`` on EVERY failure (the
+        counter is the SIGNAL — it must stay monotonic) and the WARNING
+        is LATCHED (a persistent fault used to log one line per second,
+        unbounded).  The latch re-arms only after BOTH >= 10 consecutive
+        successes AND >= 60 s since the last warning.  The three legs
+        keep their OWN dispositions — the latch changes the LOG VOLUME
+        and the COUNTER, never a leg's behaviour.
         """
         try:
             view = self._registry_view()
@@ -1042,15 +1101,100 @@ class RamGuard:
                     paper = papers.get(record.tracking_id)
                     if paper is not None:
                         record.reservation_bytes = int(paper)
+            self._note_reconcile_success(now)
             return total
         except Exception as exc:  # noqa: BLE001 — single chokepoint: every caller inherits the fence
-            logger.warning(
-                "ram-guard: budget reconciliation failed "
-                "(%s: %s) — the ledger's read-side is degraded",
-                type(exc).__name__,
-                exc,
-            )
+            self._note_reconcile_failure(now, exc)
             return None
+
+    def _note_reconcile_failure(self, now: float, exc: BaseException) -> None:
+        """The reconcile fence's FAILURE leg — count it, latch the WARNING.
+
+        **The counter is the SIGNAL.**  It is bumped on EVERY failure:
+        a latched WARNING must never hide the fault's RATE (the counter
+        is monotonic — it only grows).
+
+        **The WARNING is LATCHED.**  The latch is armed for a fault
+        SIGNATURE (the exception type + its message):
+
+        * the SAME signature ⇒ the latch is armed ⇒ NO new WARNING (the
+          persistent-fault case: one line, not one line per second);
+        * a CHANGED signature ⇒ a NEW fault ⇒ warn ONCE and re-arm for
+          it (new information is new information);
+        * a success does NOT re-arm — see :meth:`_note_reconcile_success`.
+
+        The bump holds the guard lock (``GuardCounters.bump`` documents
+        "the caller holds the guard lock").
+        """
+        signature = "%s: %s" % (type(exc).__name__, exc)
+        with self._lock:
+            self._counters.bump("ram_budget_reconcile_failures")
+            self._reconcile_failure_streak += 1
+            self._reconcile_success_streak = 0
+            if self._reconcile_latch_signature == signature:
+                # LATCHED — the same fault, already warned about.  The
+                # counter still counts it (the rate stays visible).
+                self._reconcile_episode_failures += 1
+                return
+            # A NEW signature (or the first failure of an episode): warn
+            # ONCE and arm the latch for it.
+            self._reconcile_latch_signature = signature
+            self._reconcile_episode_failures = 1
+            self._reconcile_last_warn_at = float(now)
+            episode_failures = self._reconcile_episode_failures
+            consecutive = self._reconcile_failure_streak
+        logger.warning(
+            "ram-guard: budget reconciliation failed "
+            "(%s: %s) — the ledger's read-side is degraded "
+            "(episode failures=%d, consecutive=%d; latched until %d "
+            "clean reconciles and %ds)",
+            type(exc).__name__,
+            exc,
+            episode_failures,
+            consecutive,
+            RAM_GUARD_RECONCILE_LATCH_REARM_SUCCESSES,
+            int(RAM_GUARD_RECONCILE_LATCH_REARM_SECONDS),
+        )
+
+    def _note_reconcile_success(self, now: float) -> None:
+        """The reconcile fence's SUCCESS leg — the latch's re-arm rule.
+
+        A success does NOT immediately re-arm the latch: a flapping
+        fault (fail/success alternating) must NEVER re-warn.  The latch
+        re-arms ONLY after BOTH >= 10 consecutive successful
+        reconciliations AND >= 60 s since the last warning — then ONE
+        INFO recovery line names the episode's failure count and the
+        latch clears (the NEXT failure warns again).
+        """
+        episode_failures = 0
+        with self._lock:
+            self._reconcile_success_streak += 1
+            self._reconcile_failure_streak = 0
+            if not self._reconcile_latch_signature:
+                # No episode is open — nothing to re-arm.
+                return
+            if (
+                self._reconcile_success_streak
+                < RAM_GUARD_RECONCILE_LATCH_REARM_SUCCESSES
+            ):
+                return
+            if (
+                float(now) - self._reconcile_last_warn_at
+                < RAM_GUARD_RECONCILE_LATCH_REARM_SECONDS
+            ):
+                return
+            # RE-ARM: the episode is over — ONE INFO line, then the
+            # latch clears (the next failure warns again).
+            episode_failures = self._reconcile_episode_failures
+            self._reconcile_latch_signature = ""
+            self._reconcile_episode_failures = 0
+            self._reconcile_last_warn_at = 0.0
+            self._reconcile_success_streak = 0
+        logger.info(
+            "ram-guard: budget reconciliation RECOVERED after %d failure(s) "
+            "— the ledger's read-side is healthy again",
+            episode_failures,
+        )
 
     def health(self) -> dict[str, Any]:
         """The eleven-field heartbeat (§15 B23, ordered, exact).
@@ -1960,10 +2104,38 @@ class RamGuard:
         that gap: it names the instance, the lane, the tracking id, the
         containment, the unit and the budget state.  CONTENT-FREE — ids
         and numbers only (no argv, no env, no paths, no reprs).
+
+        **THE TRUTH KEYS (v0.32.50).**  The line carries the SAME
+        record-scoped facts the kill envelope carries — ``ts_iso`` (the
+        ISO form of the SAME ``ts`` value, never a second clock read),
+        ``reservation_bytes`` (the ledger's derived paper),
+        ``measured_bytes`` (the record's observed peak),
+        ``admission_floor_bytes`` (``F``) and ``budget_kind`` (WHICH
+        TERM this decision was) — at TOP LEVEL, so a reader never has
+        to dig into the nested block to learn whether the spawn was a
+        projection.  The ``budget_kind`` is CLAMPED to the closed
+        vocabulary: a kind outside it reads ``""``.
         """
+        stamp = time.time()
+        budget_block = getattr(record, "budget", None) or {}
         payload = {
             "event": "spawn",
-            "ts": time.time(),
+            "ts": stamp,
+            # ── The truth keys — the kill envelope's formulas, mirrored ──
+            "ts_iso": epoch_to_iso(stamp),
+            "reservation_bytes": int(
+                getattr(record, "reservation_bytes", 0) or 0
+            ),
+            "measured_bytes": int(getattr(record, "observed_peak_bytes", 0) or 0),
+            "admission_floor_bytes": budget_int(
+                budget_block, "admission_floor_bytes", 0
+            ),
+            # The CLAMPED kind — the top level and the nested block can
+            # never DISAGREE about the vocabulary: the nested block is
+            # the raw snapshot, the top level is the closed-vocabulary
+            # truth ("projection" on the gate-ON admitted path, "" on
+            # the gate-OFF path — no ledger decision at all).
+            "budget_kind": budget_kind_of(budget_block),
             "instance_id": record.instance_id,
             "job_ref": getattr(record, "job_ref", None),
             "lane": record.lane,
@@ -1975,7 +2147,7 @@ class RamGuard:
             "peak_bytes": int(record.observed_peak_bytes),
             "reason": record.reason or "",
             "ceiling_source": getattr(record, "ceiling_source", ""),
-            "budget": dict(getattr(record, "budget", {}) or {}),
+            "budget": dict(budget_block),
         }
         logger.info("ram-guard: %s", json.dumps(payload, default=str))
 
