@@ -6,7 +6,7 @@
 # Layer 1 (outer) is the dispatcher's `timeout 300` wrap.
 # Exit codes: 0=PASS, 1=FAIL, 124=TIMEOUT.
 #
-# The RAM guard's TRUTH surfaces (v0.32.50) — two files, two concerns:
+# The RAM guard's TRUTH surfaces (v0.32.54) — two files, two concerns:
 #
 #   tests/unit/services/test_ram_guard_spawn_truth.py — the SPAWN LOG
 #   LINE carries the truth keys (ts_iso, reservation_bytes,

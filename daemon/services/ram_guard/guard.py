@@ -154,7 +154,7 @@ RAM_GUARD_TRANSIENT_BACKOFF_TICKS = 5
 #: guard's registry has no entry for a released pid).
 RAM_GUARD_RELEASED_CACHE_MAX = 256
 
-# ── The reconcile-fence LATCH (v0.32.50 — module constants, NOT knobs) ────
+# ── The reconcile-fence LATCH (v0.32.54 — module constants, NOT knobs) ────
 
 #: How many CONSECUTIVE successful reconciliations are needed before the
 #: reconcile-fence WARNING latch may re-arm.  A success alone never
@@ -197,7 +197,7 @@ COUNTER_KEYS: tuple[str, ...] = (
     # above and their order are unchanged) — the TTL safety net's
     # reclaim counter (never-registered in-flight entries) ──
     "ram_budget_inflight_reclaimed",
-    # ── The reconcile fence (v0.32.50, APPENDED — the 21 keys above
+    # ── The reconcile fence (v0.32.54, APPENDED — the 21 keys above
     # and their order are unchanged) — the ledger's read-side
     # reconciliation failures (the fence is LATCHED, the counter is
     # NOT: the counter is bumped on EVERY failure, so the fault's rate
@@ -440,7 +440,7 @@ class RamGuard:
         self._pending: list[tuple[str, int]] = []
         self._counters = GuardCounters()
 
-        # ── The reconcile-fence LATCH (v0.32.50) ──
+        # ── The reconcile-fence LATCH (v0.32.54) ──
         #: The fault SIGNATURE the latch is armed for ("" ⇒ the latch is
         #: CLEAR — the next failure warns).  The signature is the
         #: exception type + its message: a CHANGED signature is a NEW
@@ -881,7 +881,7 @@ class RamGuard:
             # zero-snapshot: the gate-OFF admission reserves nothing and
             # derived no limits.
             #
-            # v0.32.50 — WHY ``""`` HERE (and only here): the gate-OFF
+            # v0.32.54 — WHY ``""`` HERE (and only here): the gate-OFF
             # admission took NO LEDGER DECISION AT ALL (no ledger
             # entry, no paper, no limits derived).  ``""`` means
             # exactly ONE thing — "no budget term was involved in this
@@ -1082,7 +1082,7 @@ class RamGuard:
         adding ``reconcile``'s own return double-counted the same
         event in this method's return value.
 
-        **THE FENCE IS LATCHED + COUNTED (v0.32.50).**  The failure leg
+        **THE FENCE IS LATCHED + COUNTED (v0.32.54).**  The failure leg
         bumps ``ram_budget_reconcile_failures`` on EVERY failure (the
         counter is the SIGNAL — it must stay monotonic) and the WARNING
         is LATCHED (a persistent fault used to log one line per second,
@@ -2105,7 +2105,7 @@ class RamGuard:
         containment, the unit and the budget state.  CONTENT-FREE — ids
         and numbers only (no argv, no env, no paths, no reprs).
 
-        **THE TRUTH KEYS (v0.32.50).**  The line carries the SAME
+        **THE TRUTH KEYS (v0.32.54).**  The line carries the SAME
         record-scoped facts the kill envelope carries — ``ts_iso`` (the
         ISO form of the SAME ``ts`` value, never a second clock read),
         ``reservation_bytes`` (the ledger's derived paper),

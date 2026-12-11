@@ -301,7 +301,7 @@ def test_the_failure_counter_is_in_the_counter_set():
     ``ram_budget_inflight_reclaimed`` (the TTL safety net's reclaim
     counter) — the 20 pre-existing keys and their order are unchanged.
 
-    **v0.32.50 (B1-fc1):** the reconcile fence APPENDED
+    **v0.32.54 (B1-fc1):** the reconcile fence APPENDED
     ``ram_budget_reconcile_failures`` (the ledger's read-side
     reconciliation failures) — the 21 pre-existing keys and their order
     are unchanged; the new counter rides AFTER them.

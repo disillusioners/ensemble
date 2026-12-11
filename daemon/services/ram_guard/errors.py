@@ -190,7 +190,7 @@ BUDGET_REFUSAL_REASONS: frozenset = frozenset(
 def epoch_to_iso(epoch_seconds: float) -> str:
     """An epoch float → an ISO-8601 UTC string (the ``ts_iso`` shape).
 
-    PUBLIC (v0.32.50): the guard's SPAWN log line publishes the SAME
+    PUBLIC (v0.32.54): the guard's SPAWN log line publishes the SAME
     ``ts_iso`` shape as the kill envelope, so the two surfaces can never
     drift — one formatter, two publishers.
     """
@@ -209,7 +209,7 @@ _epoch_to_iso = epoch_to_iso
 def budget_int(budget: Optional[dict], key: str, default: int = 0) -> int:
     """An int out of the budget block (``None``/missing ⇒ the default).
 
-    PUBLIC (v0.32.50): the spawn log line reads the budget block with
+    PUBLIC (v0.32.54): the spawn log line reads the budget block with
     the SAME reader the envelope uses.
     """
     try:
@@ -430,7 +430,7 @@ def build_refusal_envelope(
     term produced the refusal).  ``rearm_threshold_bytes`` is **0** — a
     refusal arms no watch (it stopped being a copy of the zero ceiling).
 
-    **``budget_kind`` NEVER MISATTRIBUTES (v0.32.50).**  The kind is
+    **``budget_kind`` NEVER MISATTRIBUTES (v0.32.54).**  The kind is
     published ONLY for a BUDGET refusal (``budget-exhausted`` /
     ``budget-reservation-saturated`` / ``budget-inconsistent``) whose
     block carries a kind INSIDE the closed vocabulary.  A refusal by any
@@ -443,7 +443,7 @@ def build_refusal_envelope(
 
     stamp = float(ts) if ts is not None else _time.time()
     budget_block = dict(budget or {})
-    # ── C3 (v0.32.50) — the refusal MUST NOT MISATTRIBUTE ──
+    # ── C3 (v0.32.54) — the refusal MUST NOT MISATTRIBUTE ──
     # The block handed to a NON-BUDGET refusal carries the ADMITTED
     # snapshot's kind (``projection`` since the admitted path is a
     # projection) — publishing it would read as "the projection term
