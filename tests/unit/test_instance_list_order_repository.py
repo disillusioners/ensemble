@@ -175,20 +175,18 @@ class TestPinnedDefaultByteCompat:
         ids = _root_ids(instances)
         assert ids.index("pin-old") < ids.index("free-new")
 
-    def test_flat_path_ignores_order_kwarg(self, seeded):
-        """The flat path (``include_descendants=False``) keeps the historical
-        pinned-first ordering regardless of ``order`` — internal callers
-        (cache cleanup, fuzzy match, tools) are untouched by this change."""
+    def test_flat_path_honours_order_kwarg(self, seeded):
+        """The flat path (``include_descendants=False``) now honours
+        ``order``: ``order="activity"`` reorders vs the default pinned-first."""
         flat_default, total_default, _ = seeded.list(include_descendants=False)
         flat_activity, total_activity, _ = seeded.list(
             include_descendants=False, order="activity"
         )
         assert total_default == total_activity
-        assert [i.instance_id for i in flat_activity] == [
-            i.instance_id for i in flat_default
-        ]
-        # And it is still the pinned-first order, NOT activity order.
-        assert [i.instance_id for i in flat_activity][0] == "pin-new"
+        # default is pinned-first
+        assert [i.instance_id for i in flat_default][0] == "pin-new"
+        # activity is NOT pinned-first (live rows first)
+        assert [i.instance_id for i in flat_activity][0] != "pin-new"
 
 
 # =============================================================================

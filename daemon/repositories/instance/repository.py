@@ -19,7 +19,7 @@ from sqlmodel import Session as SQLModelSession, select, col
 
 from daemon.chunking import chunked
 from .models import Instance, InstanceHierarchy, InstanceStatus
-from daemon.repositories.task.models import Task
+from daemon.repositories.task.models import Task, TaskStatus
 from daemon.repositories.event.models import Event
 from daemon.repositories.message_queue.models import MessageQueue
 from daemon.repositories.job_queue.models import JobItem, JobLock
@@ -422,6 +422,42 @@ def _require_written(result) -> object:
     if result is None:
         raise RuntimeError("instance row absent — metadata write wrote 0 rows")
     return result
+
+
+
+def _live_heartbeat_subquery():
+    """Grouped subquery: MAX(last_heartbeat_at) per instance over LIVE
+    (pending/running) tasks. Row-preserving LEFT JOIN target."""
+    return (
+        select(
+            Task.instance_id,
+            func.max(Task.last_heartbeat_at).label("max_hb"),
+        )
+        .where(Task.status.in_((TaskStatus.PENDING, TaskStatus.RUNNING)))
+        .group_by(Task.instance_id)
+        .subquery("live_hb")
+    )
+
+
+def _activity_order_by(live_hb, *, root: bool = False):
+    """ONE definition of the ``activity`` ordering (D3), used by BOTH the
+    flat and the root path. Returns the ORDER BY clause list."""
+    clauses = [
+        case(
+            (col(Instance.status).in_(TERMINAL_INSTANCE_STATUSES), literal(1)),
+            else_=literal(0),
+        ).asc(),
+        func.coalesce(live_hb.c.max_hb, Instance.last_activity_at)
+        .desc()
+        .nulls_last(),
+        col(Instance.updated_at).desc().nulls_last(),
+    ]
+    if root:
+        clauses.append(col(Instance.created_at).desc().nulls_last())
+    else:
+        clauses.append(col(Instance.created_at).desc())
+    clauses.append(col(Instance.instance_id).asc())  # stable final tiebreaker
+    return clauses
 
 
 class SQLModelInstanceRepository:
@@ -1398,9 +1434,11 @@ class SQLModelInstanceRepository:
         Two modes are supported:
 
         1. **Flat pagination (default)**: ``include_descendants=False``. Returns a
-           simple paginated list of all instances matching the filters, ordered
-           by ``created_at DESC``. Use this for callers that expect a flat
-           list (manager cache cleanup, fuzzy match, project deletion,
+           simple paginated list of all instances matching the filters,
+           ordered per ``order`` (``"pinned"`` historical pinned-first, or
+           ``"activity"`` effective recency). Use this for callers that
+           expect a flat list (manager cache cleanup, fuzzy match, project
+           deletion,
            maintenance, agent tools).
 
         2. **Root-based pagination with BFS descendant loading**: ``include_descendants=True``.
@@ -1465,18 +1503,22 @@ class SQLModelInstanceRepository:
                 ``instance_metadata.initiative_message``, ``agent_name``,
                 and ``agent_id``. ``%`` and ``_`` in the search term are treated
                 as literals.
-            order: Root-page ordering (root-based pagination ONLY — the flat
-                path and all descendant loading ignore it). ``"pinned"``
-                (default) preserves the historical pinned-first ordering
-                byte-for-byte: pinned tier DESC, ``pinned_at`` DESC
-                (NULLs last), ``created_at`` DESC, ``instance_id`` ASC.
-                ``"activity"`` floats live (non-terminal) roots above
-                terminal ones — pins can never push a live conversation off
-                the page — then recency: ``updated_at`` DESC (NULLs last),
+            order: Ordering. ``"pinned"`` (default) preserves the
+                historical pinned-first ordering byte-for-byte: pinned tier
+                DESC, ``pinned_at`` DESC (NULLs last), ``created_at`` DESC,
+                ``instance_id`` ASC. ``"activity"`` is now honoured by BOTH
+                the flat and the root-based pagination paths: it floats live
+                (non-terminal) rows above terminal ones, then EFFECTIVE
+                RECENCY = COALESCE(MAX(task.last_heartbeat_at) over the
+                instance's LIVE tasks, instances.last_activity_at) DESC
+                (NULLs last), then ``updated_at`` DESC (NULLs last),
                 ``created_at`` DESC (NULLs last), ``instance_id`` ASC.
-                Timestamps are ISO-8601 strings (lexicographic == chronological);
-                explicit ``NULLS LAST`` keeps SQLite and PostgreSQL (which
-                disagree on default DESC NULL placement) deterministic.
+                ``instances.last_activity_at`` stays a turn-boundary stamp
+                (frozen mid-turn by design); intra-turn progress rides
+                ``task.last_heartbeat_at``. Timestamps are ISO-8601 strings
+                (lexicographic == chronological); explicit ``NULLS LAST``
+                keeps SQLite and PostgreSQL deterministic.
+                An unknown value raises ``ValueError`` (fail closed).
             source: Optional source-type filter. Special value ``"chat"``
                 restricts to instances whose ``instance_metadata.source_type``
                 is in :data:`CHAT_SOURCE_TYPES` (telegram/slack/discord/whatsapp
@@ -1501,6 +1543,13 @@ class SQLModelInstanceRepository:
             response envelope; internal flat-pagination callers (maintenance,
             project delete, fuzzy match, cache cleanup) ignore it.
         """
+        # Validate ``order`` FIRST — fail closed. An unknown value is a
+        # programmer error (or a stale caller) and must NOT silently fall
+        # back to the historical pinned ordering.
+        if order not in ("pinned", "activity"):
+            raise ValueError(
+                f"order must be 'pinned' or 'activity', got {order!r}"
+            )
         if not include_descendants:
             # ────────────────────────────────────────────────────────────────
             # Flat pagination path: original behavior for all non-API callers.
@@ -1529,26 +1578,43 @@ class SQLModelInstanceRepository:
 
                 total = db_session.exec(count_stmt).one()
 
-                # NOTE: only pinned=True floats to the top. An explicit pinned=False and a
-                # never-pinned (NULL) row are treated equivalently as "unpinned" (both map to
-                # tier 0 via the CASE), then tiebreak on created_at DESC then instance_id.
-                stmt = (
-                    stmt.outerjoin(
-                        InstanceUiPrefs,
-                        col(Instance.instance_id) == col(InstanceUiPrefs.instance_id),
+                if order == "activity":
+                    # Effective recency: COALESCE(live heartbeat MAX over the
+                    # instance's LIVE tasks, instances.last_activity_at).
+                    # Flat path honours ``order`` (D1/D3) — previously a
+                    # silent no-op. ``last_activity_at`` itself stays a
+                    # turn-boundary stamp (frozen mid-turn by design).
+                    live_hb = _live_heartbeat_subquery()
+                    stmt = (
+                        stmt.outerjoin(
+                            live_hb,
+                            col(Instance.instance_id) == live_hb.c.instance_id,
+                        )
+                        .order_by(*_activity_order_by(live_hb, root=False))
+                        .offset(offset)
+                        .limit(limit)
                     )
-                    .order_by(
-                        case(
-                            (col(InstanceUiPrefs.pinned).is_(True), literal(1)),
-                            else_=literal(0),
-                        ).desc(),
-                        col(InstanceUiPrefs.pinned_at).desc().nulls_last(),
-                        col(Instance.created_at).desc(),
-                        col(Instance.instance_id).asc(),  # stable final tiebreaker
+                else:
+                    # NOTE: only pinned=True floats to the top. An explicit pinned=False and a
+                    # never-pinned (NULL) row are treated equivalently as "unpinned" (both map to
+                    # tier 0 via the CASE), then tiebreak on created_at DESC then instance_id.
+                    stmt = (
+                        stmt.outerjoin(
+                            InstanceUiPrefs,
+                            col(Instance.instance_id) == col(InstanceUiPrefs.instance_id),
+                        )
+                        .order_by(
+                            case(
+                                (col(InstanceUiPrefs.pinned).is_(True), literal(1)),
+                                else_=literal(0),
+                            ).desc(),
+                            col(InstanceUiPrefs.pinned_at).desc().nulls_last(),
+                            col(Instance.created_at).desc(),
+                            col(Instance.instance_id).asc(),  # stable final tiebreaker
+                        )
+                        .offset(offset)
+                        .limit(limit)
                     )
-                    .offset(offset)
-                    .limit(limit)
-                )
                 instances = list(db_session.exec(stmt))
                 # Flat pagination never truncates — no descendant loading.
                 return self._enrich_instances(db_session, instances), total, False
@@ -1615,19 +1681,18 @@ class SQLModelInstanceRepository:
             if order == "activity":
                 # Live-first: terminal roots sort to the back tier (CASE 1 ASC
                 # puts live=0 before terminal=1) so a pinned-but-dead root can
-                # never evict a live conversation from the page. Then recency:
-                # updated_at DESC aligns the panel with the jobs poll (roots
-                # whose receipts just settled are on-page and get their trees).
-                # NULL timestamps sink within each tier (see docstring).
-                root_stmt = root_stmt.order_by(
-                    case(
-                        (col(Instance.status).in_(TERMINAL_INSTANCE_STATUSES), literal(1)),
-                        else_=literal(0),
-                    ).asc(),
-                    col(Instance.updated_at).desc().nulls_last(),
-                    col(Instance.created_at).desc().nulls_last(),
-                    col(Instance.instance_id).asc(),  # stable final tiebreaker
+                # never evict a live conversation from the page. Then EFFECTIVE
+                # RECENCY = COALESCE(live heartbeat MAX over the instance's
+                # LIVE tasks, instances.last_activity_at), then updated_at,
+                # then created_at, then instance_id. ``last_activity_at`` itself
+                # stays a turn-boundary stamp (frozen mid-turn by design); the
+                # intra-turn witness is task.last_heartbeat_at.
+                live_hb = _live_heartbeat_subquery()
+                root_stmt = root_stmt.outerjoin(
+                    live_hb,
+                    col(Instance.instance_id) == live_hb.c.instance_id,
                 )
+                root_stmt = root_stmt.order_by(*_activity_order_by(live_hb, root=True))
             else:
                 root_stmt = root_stmt.order_by(
                     case(
@@ -1768,6 +1833,35 @@ class SQLModelInstanceRepository:
                 ]
 
             return self._enrich_instances(db_session, all_instances), total, truncated
+
+    def max_live_heartbeat_by_instance(
+        self, instance_ids: list[str]
+    ) -> dict[str, datetime]:
+        """Return ``{instance_id: MAX(last_heartbeat_at)}`` over LIVE tasks
+        (status IN pending/running) for the given instance ids. One grouped
+        query, chunked IN-lists. Empty input returns ``{}``.
+
+        Used by the instance census to compute effective recency per row.
+        """
+        if not instance_ids:
+            return {}
+        result: dict[str, datetime] = {}
+        with SQLModelSession(self.engine) as db_session:
+            for chunk in chunked(list(dict.fromkeys(instance_ids)), _METADATA_LOOKUP_CHUNK):
+                stmt = (
+                    select(
+                        Task.instance_id,
+                        func.max(Task.last_heartbeat_at).label("max_hb"),
+                    )
+                    .where(Task.instance_id.in_(chunk))
+                    .where(Task.status.in_((TaskStatus.PENDING, TaskStatus.RUNNING)))
+                    .group_by(Task.instance_id)
+                )
+                for row in db_session.exec(stmt).all():
+                    iid, hb = row[0], row[1]
+                    if hb is not None:
+                        result[iid] = hb
+        return result
 
     def count_fleet_by_status_and_agent(
         self, *, exclude_kb: bool = True
