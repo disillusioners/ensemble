@@ -79,6 +79,13 @@ class _LoopThread:
     def __enter__(self):
         self.thread.start()
         assert self.ready.wait(timeout=5)
+        # The loop must be RUNNING before the test submits (the bridge
+        # drops a bound-but-not-running loop): poke the loop and wait
+        # for the poke — call_soon_threadsafe callbacks execute only
+        # once run_forever() is live.
+        started = threading.Event()
+        self.loop.call_soon_threadsafe(started.set)
+        assert started.wait(timeout=5)
         return self.loop
 
     def __exit__(self, *exc):
@@ -245,3 +252,63 @@ def test_source_pin_api():
     src = Path("daemon/api.py").read_text()
     assert "[MetricAlerts] INACTIVE" in src
     assert "bind_loop(" in src
+
+
+# ── pin 5: a raising producer tick leaves the engine UNKNOWN ─────────────
+
+
+def test_a_raising_producer_tick_leaves_engine_unknown_not_stale(
+    monkeypatch,
+):
+    """The stale-readings pin (MINOR-4): w6's producer failure mid-body
+    must leave the readings map INVALIDATED (all None) — the alert
+    adapter (registered LAST in the same stage-A tick) then evaluates
+    UNKNOWN (honest), never the PREVIOUS tick's stale values."""
+    reset_bridge_for_tests()
+    reset_adapter_for_tests()
+    w6.reset_readings_for_tests()
+
+    # Seed the stale hazard: a healthy tick leaves REAL readings behind.
+    w6.adapt_f25(None)
+    real_ratio = w6.last_readings()["ensemble_disk_used_ratio"]
+    assert real_ratio is not None
+
+    # The producer failure: a reader NOT try-wrapped inside adapt_f25
+    # (read_loadavg — its call site is bare) raises mid-body.
+    def boom(*args, **kwargs):
+        raise RuntimeError("w6 reader exploded")
+
+    monkeypatch.setattr(w6, "read_loadavg", boom)
+    with pytest.raises(RuntimeError):
+        w6.adapt_f25(None)
+    # The map was invalidated at ENTRY — no stale values survive.
+    assert w6.last_readings() == {n: None for n in w6.HOST_METRIC_NAMES}
+
+    # Drive the alert adapter over the all-None map with a proof rule
+    # that WOULD fire on the stale value (for_s=0, clock past the
+    # debounce, threshold just under the stale reading).
+    rule = AlertRule(
+        rule_id="stale-proof",
+        metric="ensemble_disk_used_ratio",
+        op="gt",
+        threshold=real_ratio - 0.01,
+        for_s=0,
+        severity="major",
+        category="resource-exhaustion",
+        message="volume at {value:.2%} used",
+        cooldown_s=0,
+    )
+    assert rule.applies(real_ratio) is True  # the proof rule is live
+
+    eng = MetricAlertEngine(rules=(rule,), clock=lambda: 1000.0)
+    set_engine_for_tests(eng)
+
+    adapt_alert_evaluation(None)  # bridge unbound — any emission drops
+
+    assert eng.state_for("stale-proof") == "UNKNOWN"
+    kinds = [t.kind for t in eng.journal_snapshot()]
+    assert "unknown" in kinds
+    assert "firing" not in kinds
+
+    reset_adapter_for_tests()
+    w6.reset_readings_for_tests()

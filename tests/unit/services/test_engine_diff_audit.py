@@ -144,6 +144,9 @@ EXPECTED_DAEMON_PATHS: frozenset[str] = frozenset({
     "daemon/services/midflight_qa.py",
     "daemon/services/job_feedback_observer.py",
     "daemon/services/ram_guard_events.py",
+    # --- RAM-GATE-RESERVATION (v0.32.49, 831f746b6): the lane's package
+    # --- surface — the ledger-first release facade (release_grant) ---
+    "daemon/services/ram_guard/__init__.py",
     "daemon/services/stale_task_recovery.py",
     # --- P5: final bridge increment, L-10 (phase1 §0.3) -------------------
     # NOTE: the L-10 row writes these two as `daemon/services/room/...`, but
@@ -250,6 +253,10 @@ _SPECIAL_OWNERS: dict[str, str] = {
     "daemon/services/midflight_qa.py": "P5 (class-2 bridge, L-9)",
     "daemon/services/job_feedback_observer.py": "P5 (class-2 bridge, L-9)",
     "daemon/services/ram_guard_events.py": "P5 (class-2 bridge, L-9)",
+    "daemon/services/ram_guard/__init__.py": (
+        "ram-gate-reservation 831f746b6 (v0.32.49) — the ledger-first "
+        "release facade on the guard package"
+    ),
     "daemon/services/stale_task_recovery.py": "P5 (class-2 bridge, L-9)",
     "daemon/services/instance_messaging.py": "P5 (final bridge, L-10)",
     "daemon/services/message_processing_errors.py": "P5 (final bridge, L-10)",

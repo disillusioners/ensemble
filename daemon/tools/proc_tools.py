@@ -134,6 +134,7 @@ from daemon.services.ram_guard import (
     read_verdict as _read_ram_verdict,
     register as _ram_register,
     release as _ram_guard_release,
+    release_grant as _ram_guard_release_grant,
 )
 from daemon.services.ram_guard.errors import (
     build_refusal_envelope as _build_refusal_envelope,
@@ -159,6 +160,7 @@ from daemon.services.ram_guard.verdict import (
     STATE_OVERCOUNTED as _STATE_OVERCOUNTED,
     STATE_WATCHING as _STATE_WATCHING,
     TERMINAL_STATES as _TERMINAL_STATES,
+    SpawnRecord,
 )
 
 logger = logging.getLogger(__name__)
@@ -349,6 +351,24 @@ def _ram_guard_active() -> bool:
     return _get_ram_guard() is not None
 
 
+def _release_grant_best_effort(reservation_id: str) -> None:
+    """The LEDGER release, best-effort (never breaks the caller).
+
+    Mirrors the bash lane's helper: the release is bookkeeping — a
+    failure must never break the spawn path; the TTL safety net is the
+    backstop.
+    """
+    if not reservation_id:
+        return
+    try:
+        _ram_guard_release_grant(reservation_id)
+    except Exception as exc:  # noqa: BLE001 — the release never breaks the lane
+        logger.warning(
+            "proc: ram-guard ledger release failed (best-effort): %s: %s",
+            type(exc).__name__, exc,
+        )
+
+
 def _ram_register_spawn(
     *,
     tracking_id: str | None,
@@ -366,6 +386,7 @@ def _ram_register_spawn(
     reserved_bytes: int = 0,
     sid: int = -1,
     job_ref: str | None = None,
+    reservation_id: str = "",
 ) -> "Optional[SpawnRecord]":
     """S1 — register the spawn with the RAM guard (fail-open).
 
@@ -374,10 +395,19 @@ def _ram_register_spawn(
     ceiling is the guard's RESOLVED ceiling unless an INTERNAL override
     is passed (the per-call test seam — the LLM-facing schema has NO
     ceiling parameter).
+
+    **v0.32.49 — the ledger-first leak closure (§6).**  A registration
+    that returns ``None`` (guard inactive / missing ids / absent leader)
+    or RAISES releases the admission's in-flight ledger entry HERE — the
+    ``register-returns-None`` and ``register-raises`` shapes can no
+    longer strand a grant.  (A SUCCESSFUL registration hands the entry
+    off inside the guard; the lane's release repeats it idempotently.)
     """
     if not _ram_guard_active():
+        _release_grant_best_effort(reservation_id)
         return None
     if not tracking_id or not instance_id:
+        _release_grant_best_effort(reservation_id)
         return None
     try:
         return _ram_register(
@@ -403,6 +433,10 @@ def _ram_register_spawn(
             "proc: ram-guard registration failed (fail-open): %s: %s",
             type(exc).__name__, exc,
         )
+        # The admission's in-flight entry goes back — a failed
+        # registration never strands a grant (§6, the register-raises
+        # shape).
+        _release_grant_best_effort(reservation_id)
         return None
 
 
@@ -500,18 +534,33 @@ def _ram_wait_deadline_ms(guard) -> int:
     return max(RAM_GUARD_WAIT_DEADLINE_MS, adaptive)
 
 
-def _ram_lane_release(tracking_id: str | None) -> bool:
-    """The lane's (conditional) release — CONDITIONAL on the watch.
+def _ram_lane_release(
+    tracking_id: str | None, reservation_id: str | None = None
+) -> bool:
+    """The lane's release — LEDGER-FIRST (by id), then conditional.
 
     Mirrors the bash lane's ``_ram_lane_release`` (arch §15 B21): a lane
-    exit is a NOTIFICATION, not the end of the watch.  A record that was
-    NEVER sampled is left alone (its group membership is UNKNOWN, and
-    releasing it could drop a live watch — the ``cmd &`` shape).  The
+    exit is a NOTIFICATION, not the end of the watch.  The admission's
+    in-flight ledger entry is released FIRST and UNCONDITIONALLY (by
+    ``reservation_id``, v0.32.49) — the register-never-called shape (the
+    spawn failed before registration) can no longer strand a grant.  The
+    RECORD-side release stays CONDITIONAL: a record that was NEVER
+    sampled is left alone (its group membership is UNKNOWN, and
+    releasing it could drop a live watch — the ``cmd &`` shape); the
     guard's own release API refuses a CLAIMED record (deferred to the
     lane) and a record whose WATCH IS STILL LIVE.  Idempotent.
     """
+    grant_released = False
+    if reservation_id:
+        try:
+            grant_released = bool(_ram_guard_release_grant(reservation_id))
+        except Exception as exc:
+            logger.warning(
+                "proc: ram-guard ledger release failed (best-effort): %s: %s",
+                type(exc).__name__, exc,
+            )
     if not tracking_id:
-        return False
+        return grant_released
     try:
         record = _read_ram_verdict(tracking_id)
         if (
@@ -519,14 +568,15 @@ def _ram_lane_release(tracking_id: str | None) -> bool:
             and not record.is_terminal
             and getattr(record, "samples", 0) <= 0
         ):
-            return False
-        return _ram_guard_release(tracking_id)
+            return grant_released
+        released = bool(_ram_guard_release(tracking_id))
+        return released or grant_released
     except Exception as exc:
         logger.warning(
             "proc: ram-guard release failed (best-effort): %s: %s",
             type(exc).__name__, exc,
         )
-        return False
+        return grant_released
 
 
 def _reconcile_late_ram_verdict(info: "ProcessInfo") -> None:
@@ -665,6 +715,9 @@ class ProcessInfo:
     # the execution and the containment actually in force.
     ram_unit: str = ""
     ram_containment: str = "tracked"
+    #: The admission's in-flight LEDGER entry id (v0.32.49) — the lane's
+    #: releases pop it LEDGER-FIRST (by id, never an amount match).
+    ram_reservation_id: str = ""
     #: The platform enforcer's handle — the tool's route to the kill,
     #: the verdict and the release (never a raw mechanism).
     ram_armed: Any = None
@@ -1393,9 +1446,13 @@ class BackgroundProcessManager:
                         )
                     info.ram_killed = True
             _release_armed(info.ram_armed)
-        if info.ram_tracking_id:
+        # M1: the gate is the RESERVATION id, not the tracking id — the
+        # ledger release must run even when the registration never ran
+        # (``ram_tracking_id`` stays ""; the record-side release inside
+        # ``_ram_lane_release`` stays conditional on the tracking id).
+        if getattr(info, "ram_reservation_id", ""):
             try:
-                _ram_lane_release(info.ram_tracking_id)
+                _ram_lane_release(info.ram_tracking_id, info.ram_reservation_id)
             except Exception as exc:  # pragma: no cover — defensive
                 logger.warning(
                     "proc: ram-guard release (exit) failed: %s: %s",
@@ -1789,6 +1846,19 @@ class BackgroundProcessManager:
             stderr=asyncio.subprocess.STDOUT,
             ceiling_bytes=ram_ceiling_bytes,
         )
+        # v0.32.49 — the admission's in-flight LEDGER entry id.  The
+        # launch-failure arms below release it LEDGER-FIRST (a spawn
+        # that never registers can never strand the grant).
+        # M1 (Phase 3): the id lands on ``info`` IMMEDIATELY — before
+        # the launch and the registration — so the lane's exit / orphan
+        # / cleanup release sites (which now gate on
+        # ``ram_reservation_id``) can return the paper even when the
+        # registration never ran and ``ram_tracking_id`` stays ""
+        # (the register-never-called shape; the pre-fix release sites
+        # gated on the tracking id and stranded the grant until the
+        # TTL net).
+        reservation_id = str(getattr(prepared, "reservation_id", "") or "")
+        info.ram_reservation_id = reservation_id
         if not prepared.admitted:
             async with self._lock:
                 bucket.pop(process_id, None)
@@ -1835,11 +1905,15 @@ class BackgroundProcessManager:
         except FileNotFoundError as exc:
             # Clean up the bucket entry so we don't leak a phantom
             # process_id. Use a second lock acquisition since the
-            # first one has already been released.
+            # first one has already been released.  The admission's
+            # in-flight LEDGER entry goes back too (v0.32.49) — a
+            # launch that never registered never strands a grant.
+            _release_grant_best_effort(reservation_id)
             async with self._lock:
                 bucket.pop(process_id, None)
             return None, f"Error: command not found: {exc}"
         except Exception as exc:
+            _release_grant_best_effort(reservation_id)
             async with self._lock:
                 bucket.pop(process_id, None)
             return None, (
@@ -1886,6 +1960,8 @@ class BackgroundProcessManager:
         # present AND matching ⇒ ownership VERIFIED (never counted as
         # unverified).  The bash lane does the same with its own id.
         info.ram_tracking_id = ""
+        # (M1: ``ram_reservation_id`` was assigned right after the
+        # admission — this site no longer re-assigns it.)
         if _ram_guard_active():
             record = _ram_register_spawn(
                 tracking_id=process_id,
@@ -1909,6 +1985,7 @@ class BackgroundProcessManager:
                 lane_key=prepared.lane_key,
                 reserved_bytes=prepared.ceiling_bytes,
                 job_ref=None,
+                reservation_id=reservation_id,
             )
             if record is not None:
                 info.ram_tracking_id = process_id
@@ -1995,9 +2072,11 @@ class BackgroundProcessManager:
                         task.cancel()
                 # T8 — release the orphan's registration (best-effort,
                 # conditional, idempotent — never ends a live watch).
-                if info.ram_tracking_id:
+                # M1: gated on the RESERVATION id (the ledger release
+                # runs even when the registration never ran).
+                if getattr(info, "ram_reservation_id", ""):
                     try:
-                        _ram_lane_release(info.ram_tracking_id)
+                        _ram_lane_release(info.ram_tracking_id, info.ram_reservation_id)
                     except Exception as exc:  # pragma: no cover
                         logger.warning(
                             "proc: ram-guard release (orphan) failed: "
@@ -2392,9 +2471,11 @@ class BackgroundProcessManager:
             # T8 — release the guard registration on the cleanup path
             # (conditional, idempotent: a live watch / a claimed record
             # is never ended by a lane exit — the guard owns it).
-            if getattr(info, "ram_tracking_id", ""):
+            # M1: gated on the RESERVATION id (the ledger release runs
+            # even when the registration never ran).
+            if getattr(info, "ram_reservation_id", ""):
                 try:
-                    _ram_lane_release(info.ram_tracking_id)
+                    _ram_lane_release(info.ram_tracking_id, info.ram_reservation_id)
                 except Exception as exc:  # pragma: no cover — defensive
                     logger.warning(
                         "proc: ram-guard release (cleanup) failed: %s: %s",

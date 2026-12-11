@@ -169,6 +169,12 @@ def test_addendum_a_closed_vocabulary_membership():
         "queued", "deferred",
         "executed", "dispatched", "never-started",
         "failed-to-dispatch", "suppressed",
+        # Schedule-metric-conditions ledger statuses (commission
+        # schedule-metric-conditions, module sched-metric-gate): ratified
+        # vocabulary growth, NO migration (TEXT column). The FIRE outcome
+        # deliberately mints no new status — it reuses 'triggered' and
+        # carries decision="fired" on the row's error_message detail.
+        "skipped_by_condition", "condition_error",
     }
     # The Addendum-A receipt block is present in full...
     for value in (
@@ -516,3 +522,49 @@ async def test_rearm_semaphore_timeout_rearm_leaves_a_truthful_receipt(
     )
     assert rearm_rows[0].status == ExecutionStatus.DEFERRED.value
     assert adapter._fire_outcome == adapter.FIRE_OUTCOME_REARMED
+
+
+def test_terminal_by_job_preserves_condition_detail(receipt_repo):
+    """SCHEDULE METRIC CONDITIONS (fix round 1): the fire's condition detail
+    (``{"condition": …}`` on ``error_message``) SURVIVES the terminal
+    closure (``record_execution_terminal_by_job`` → ``executed``) on the
+    MANAGER-FUL path — "why did this fire?" stays answerable on the FINAL
+    row an operator reads. Bounded to the sentinel: a row without it still
+    gets ``error_message=None``.
+
+    Rule: preserve ONLY when the incoming ``error_message`` is None AND the
+    stored value starts with ``'{"condition":'``.
+    """
+    detail = '{"condition":{"metric":"task.queue.depth","op":"lt","threshold":10.0,"observed":5.0,"decision":"fired"}}'
+
+    # Row whose start carried a condition detail (manager-ful path).
+    receipt_repo.record_execution_start(
+        schedule_id="sched-cond", instance_id=None, execution_id="exec-cond", detail=detail
+    )
+    receipt_repo.upsert_execution_dispatched(
+        "sched-cond", "exec-cond", "inst-cond", "task-cond", "job-cond"
+    )
+    receipt_repo.record_execution_terminal_by_job("job-cond", "completed")
+
+    row = receipt_repo.get_latest_execution("sched-cond")
+    assert row.status == ExecutionStatus.EXECUTED.value
+    assert row.instance_id == "inst-cond"
+    assert row.error_message == detail, (
+        "the condition detail must survive the terminal closure (executed row)"
+    )
+
+    # Control: a row that never carried the condition sentinel still gets
+    # ``error_message=None`` (today's semantics, byte-for-byte).
+    receipt_repo.record_execution_start(
+        schedule_id="sched-cond-ctrl", instance_id=None, execution_id="exec-ctrl"
+    )
+    receipt_repo.upsert_execution_dispatched(
+        "sched-cond-ctrl", "exec-ctrl", "inst-ctrl", "task-ctrl", "job-ctrl"
+    )
+    receipt_repo.record_execution_terminal_by_job("job-ctrl", "completed")
+
+    ctrl = receipt_repo.get_latest_execution("sched-cond-ctrl")
+    assert ctrl.status == ExecutionStatus.EXECUTED.value
+    assert ctrl.error_message is None, (
+        "a row without the condition sentinel must still clear to None"
+    )

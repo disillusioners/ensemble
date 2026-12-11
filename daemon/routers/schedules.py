@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -50,6 +51,29 @@ def _get_manager(request: Request) -> "InstanceManager":
     return request.app.state.manager
 
 
+# The condition_* error-code family prefix (frozen schedule_condition
+# contract). A service ValueError whose message LEADS with one of these
+# codes is a condition shape failure → 400 with the code echoed verbatim.
+_CONDITION_CODE_PREFIX = "condition_"
+
+
+def _condition_error_code(message: str) -> str | None:
+    """Return the leading ``condition_*`` code of a service ValueError, or None.
+
+    The service re-raises condition failures as ``ValueError(f"{code}: {exc}")``
+    (``scheduling_service._validate_condition_shape``); the POST handler maps
+    that leading token to ``detail={"code": <code>, "message": str(e)}``. Any
+    ValueError without a ``condition_*`` leading token returns None and keeps
+    its existing mapping (duplicate label 409, generic 400) untouched.
+    """
+    head = message.split(":", 1)[0].strip()
+    if head.startswith(_CONDITION_CODE_PREFIX) and re.fullmatch(
+        r"condition_[a-z0-9_]+", head
+    ):
+        return head
+    return None
+
+
 def _schedule_create_to_payload(req: ScheduleCreate) -> ScheduleCreatePayload:
     """REST ScheduleCreate → canonical ScheduleCreatePayload (ADR-013 F1 rewrite).
 
@@ -91,6 +115,7 @@ def _schedule_create_to_payload(req: ScheduleCreate) -> ScheduleCreatePayload:
         project_id=req.project_id,
         priority=req.priority,
         instance_mode=req.instance_mode,
+        condition=req.condition,
     )
 
 
@@ -248,6 +273,20 @@ async def create_schedule(req: ScheduleCreate, request: Request):
             },
         )
     except ValueError as e:
+        # sched-metric-rest: a condition SHAPE failure leads its message
+        # with a condition_* code (service re-raise contract) — map to 400
+        # with the code echoed verbatim. This branch sits FIRST so the
+        # duplicate-label 409 and the generic 400 below keep their exact
+        # behaviour for every non-condition error.
+        condition_code = _condition_error_code(str(e))
+        if condition_code is not None:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": condition_code,
+                    "message": str(e),
+                },
+            )
         if "label" in str(e).lower() and "exists" in str(e).lower():
             raise HTTPException(
                 status_code=409,
@@ -351,6 +390,7 @@ async def get_schedule_by_id(schedule_id: str, request: Request):
         last_execution_status=detail.last_execution_status,
         enabled=detail.enabled,
         armed=detail.armed,
+        condition=detail.condition,
     )
 
 
@@ -469,6 +509,33 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
             },
         )
 
+    # sched-metric-rest — condition write-boundary validation. When the
+    # INCOMING config carries a `condition` key, validate its SHAPE with
+    # the frozen schedule_condition contract BEFORE any merge/persist:
+    # failure → 400 with detail={"code": <condition_ code>, "message": ...}
+    # (mirrors the POST mapping). Metric existence is NOT checked here —
+    # a typo'd metric name surfaces at fire time as condition_error in the
+    # execution ledger. "condition": null is the REMOVE sentinel and skips
+    # shape validation (null is not a shape).
+    if isinstance(schedule_update.config, dict) and "condition" in schedule_update.config:
+        incoming_condition = schedule_update.config["condition"]
+        if incoming_condition is not None:
+            from daemon.services.schedule_condition import (  # lazy: frozen dep (slot sched-metric-condition)
+                ConditionValidationError,
+                parse_condition,
+            )
+
+            try:
+                parse_condition(incoming_condition)
+            except ConditionValidationError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "code": exc.code,
+                        "message": f"{exc.code}: {exc}",
+                    },
+                )
+
     # Merge updates
     #
     # M-4 — the RENAME normalises the label exactly like CREATE does
@@ -497,6 +564,15 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
     if schedule_update.config is not None and existing.config:
         merged_config = {**existing.config, **schedule_update.config}
         updated_config = merged_config
+
+    # sched-metric-rest — condition normalization on the MERGED config:
+    # a PUT that OMITS the condition key preserves the stored one (the
+    # merge above already carries it through — pinned by test); a PUT
+    # that sets "condition": null REMOVES it. A stored null is never
+    # meaningful (create omits the key when None), so pop it on every
+    # write path.
+    if isinstance(updated_config, dict) and updated_config.get("condition") is None:
+        updated_config.pop("condition", None)
 
     # schedule-fire-notify (N6): creator_instance_id is captured at create
     # time and is IMMUTABLE via PUT — a client cannot inject, overwrite, or

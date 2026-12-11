@@ -561,6 +561,15 @@ read_psi = read_psi_some_avg10
 def adapt_f25(sampler: Any) -> None:
     """F25 — the host-resource family (16 unlabelled gauges)."""
     global _last_readings
+    # Invalidate the readings map at ENTRY: the alert adapter is
+    # registered LAST in the same stage-A tick and reads
+    # ``last_readings()``; if this adapter raises mid-body, an all-None
+    # map makes it evaluate UNKNOWN (honest) instead of the PREVIOUS
+    # tick's values (stale — freezes alerts).  Do NOT swallow: the
+    # exception propagates (the sampler already logs a broken adapter
+    # and continues the tick); the final assignment below still lands
+    # the real readings on a healthy tick.
+    _last_readings = {name: None for name in HOST_METRIC_NAMES}
     readings: dict[str, Optional[float]] = {name: None for name in HOST_METRIC_NAMES}
 
     # Disk — os.statvfs on the daemon data-dir volume.

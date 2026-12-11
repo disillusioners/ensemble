@@ -785,9 +785,13 @@ def test_s18_reason_set_is_the_exact_ordered_set():
         "unit-spawn-refused",
         "killed:sigkill-unattributed",
         "kill-failed",
+        # ── The measured-anchored ledger (v0.32.49, APPENDED — the
+        # projection-bound refusal; the measured-anchored design §5.2
+        # moves every projection refusal off ``budget-exhausted``) ──
+        "budget-reservation-saturated",
     )
-    assert len(REASON_SET) == 21
-    assert len(set(REASON_SET)) == 21
+    assert len(REASON_SET) == 22
+    assert len(set(REASON_SET)) == 22
 
 
 def test_s18_status_set_is_the_exact_ordered_set():

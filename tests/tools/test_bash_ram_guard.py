@@ -194,6 +194,7 @@ class _RecordingGuard:
         self.publish_after_reads = publish_after_reads
         self.publish_reason = publish_reason
         self.registered: list[dict] = []
+        self.released_grants: list[str] = []
         self.released: list[str] = []
         self.release_calls: list[str] = []
         self.release_refusals: list[str] = []
@@ -226,6 +227,17 @@ class _RecordingGuard:
                 kwargs.get("ceiling_bytes") or LANE_DOUBLE_CEILING_BYTES
             ),
         )
+
+    def release_grant(self, reservation_id: str) -> bool:
+        """The v0.32.49 LEDGER-FIRST release seam (by id, idempotent)."""
+        rid = str(reservation_id or "")
+        if not rid:
+            return False
+        if rid in self.released_grants:
+            return False
+        self.released_grants.append(rid)
+        self.events.append(("release_grant", rid))
+        return True
 
     def resolve_enforcer(self, mode=None):
         from tests.helpers.ram_guard_lane_doubles import guard_double_enforcer

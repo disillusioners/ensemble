@@ -86,6 +86,20 @@ def release(tracking_id: str, *, force: bool = False) -> bool:
     return guard.release(tracking_id, force=force)
 
 
+def release_grant(reservation_id: str) -> bool:
+    """Release an ADMISSION's in-flight ledger entry by ID (v0.32.49).
+
+    The LEDGER-FIRST release: the lane's finally, the registration
+    hand-off and the spawn-failure paths all pop the admission's
+    in-flight entry by its reservation id — idempotent, never an amount
+    match.  No-op when no guard is installed.
+    """
+    guard = get_ram_guard()
+    if guard is None:
+        return False
+    return guard.release_grant(str(reservation_id or ""))
+
+
 __all__ = [
     "GuardCounters",
     "RamBreachEmitter",
@@ -95,5 +109,6 @@ __all__ = [
     "read_verdict",
     "register",
     "release",
+    "release_grant",
     "set_ram_guard",
 ]

@@ -82,8 +82,16 @@ REASON_SIGKILL_UNATTRIBUTED = "killed:sigkill-unattributed"
 #: record STAYS in the ledger (the survivors are still ours).
 REASON_KILL_FAILED = "kill-failed"
 REASON_GROUP_UNKNOWN = "refused:group-unknown"
+#: The fleet/lane budget refused on PROJECTION paper alone (the
+#: measured usage fits): the measured-anchored reservation ledger
+#: (v0.32.49) reserves ``budget-exhausted`` for the genuine measured
+#: shortage (``measured + F > L``) and moves every projection-bound
+#: refusal here — transient, self-healing ≤ 1 tick.
+REASON_BUDGET_RESERVATION_SATURATED = "budget-reservation-saturated"
 
-#: The authoritative exact set — 15 codes (§15 B4; §18.2).
+#: The authoritative exact set — 22 codes: the 15 §15 B4 originals (below,
+#: order unchanged) + the six 2026-12-08 tool-level codes + the v0.32.49
+#: admission code (§15 B4; §18.2; the v0.32.49 measured-anchored ledger).
 REASON_SET: tuple[str, ...] = (
     REASON_TERM_ESRCH,
     REASON_GROUP_DEAD_AFTER_GRACE,
@@ -108,6 +116,11 @@ REASON_SET: tuple[str, ...] = (
     REASON_UNIT_SPAWN_REFUSED,
     REASON_SIGKILL_UNATTRIBUTED,
     REASON_KILL_FAILED,
+    # ── The measured-anchored reservation ledger (v0.32.49, APPENDED —
+    # the codes above and their order are unchanged; NOT in the
+    # TRANSIENT/PERMANENT kill-lattice sets — it is an ADMISSION
+    # refusal, never a kill-decision state) ──
+    REASON_BUDGET_RESERVATION_SATURATED,
 )
 
 #: The status set (§15 B4 — the three original statuses plus the
@@ -199,6 +212,7 @@ __all__ = [
     "PERMANENT_REFUSALS",
     "REASON_BUDGET_EXHAUSTED",
     "REASON_BUDGET_INCONSISTENT",
+    "REASON_BUDGET_RESERVATION_SATURATED",
     "REASON_CONTAINMENT_UNAVAILABLE",
     "REASON_GROUP_DEAD_AFTER_GRACE",
     "REASON_GROUP_EMPTY",

@@ -122,6 +122,13 @@ class BudgetSnapshotDocument:
     The freshness triple (``generated_at`` + ``boot_epoch`` +
     ``instance_id``) is what lets an EXTERNAL watchdog distinguish a
     live snapshot from a stale one, and decide "the daemon died at T".
+
+    **M6 (additive, schema stays 1).**  ``fleet_measured_bytes`` /
+    ``fleet_unmeasured_bytes`` are the admission's own two truth
+    numbers (Σ sampled ``last_total_bytes``; Σ provisional paper over
+    in-flight + registered-unsampled), projected for the observer —
+    additive fields with ZERO defaults, so a v1 reader written before
+    this addition parses every document unchanged.
     """
 
     fleet_limit_bytes: int
@@ -130,6 +137,11 @@ class BudgetSnapshotDocument:
     lane_limit_bytes: int
     lanes: Tuple[LaneView, ...] = ()
     executions: Tuple[ExecutionEntry, ...] = ()
+    #: Σ ``last_total_bytes`` over SAMPLED live records (M6, additive).
+    fleet_measured_bytes: int = 0
+    #: Σ derived paper over UNsampled items — in-flight +
+    #: registered-unsampled (M6, additive).
+    fleet_unmeasured_bytes: int = 0
     generated_at: float = 0.0
     boot_epoch: Optional[int] = None
     instance_id: str = ""
@@ -148,6 +160,8 @@ class BudgetSnapshotDocument:
             "fleet_reserved_bytes": int(self.fleet_reserved_bytes),
             "fleet_remaining_bytes": int(self.fleet_remaining_bytes),
             "lane_limit_bytes": int(self.lane_limit_bytes),
+            "fleet_measured_bytes": int(self.fleet_measured_bytes),
+            "fleet_unmeasured_bytes": int(self.fleet_unmeasured_bytes),
             "lanes": [lane.as_dict() for lane in self.lanes],
             "executions": [entry.as_dict() for entry in self.executions],
         }
@@ -161,6 +175,8 @@ def build_budget_snapshot(
     lane_limit_bytes: int,
     lanes: Iterable[LaneView] = (),
     executions: Iterable[ExecutionEntry] = (),
+    fleet_measured_bytes: int = 0,
+    fleet_unmeasured_bytes: int = 0,
     boot_epoch: Optional[int] = None,
     instance_id: str = "",
     generated_at: float = 0.0,
@@ -173,6 +189,8 @@ def build_budget_snapshot(
         lane_limit_bytes=int(lane_limit_bytes),
         lanes=tuple(lanes),
         executions=tuple(executions),
+        fleet_measured_bytes=int(fleet_measured_bytes),
+        fleet_unmeasured_bytes=int(fleet_unmeasured_bytes),
         generated_at=float(generated_at),
         boot_epoch=(None if boot_epoch is None else int(boot_epoch)),
         instance_id=str(instance_id),
