@@ -3,6 +3,9 @@
 Task: `prov-receipt-hygiene` · commission: STAGE ONLY (no live promote, no promote.sh, no
 nonce, no pointer flip) · base: `origin/latest` = `872cafc8cd3e3a9ec3a2fd98514fd28c94883365`
 · integration tip (pre-bump): `f84502d3d` · release slot: `v0.32.57`
+· REVISION 1 (review fixes F1-F4, leader ruling): merged and PUSHED to `origin/latest`,
+  NO new tag and NO re-stage — `v0.32.57` remains the staged release at `986dbd10b`
+  (see Known risks for the residual).
 
 WHY: v0.32.56 was promoted+committed 2026-12-11T11:10:33Z (run `r-20261211-105644-7f5a`)
 and its ceremony-lane close was REFUSED at S2 (`refuse-unverifiable`): no tree on the host
@@ -106,15 +109,23 @@ identical tokens: `scripts/maintenance/retire_stage_trees.sh` and
 
 ## What is UNTESTED
 
-- **The receipt's FUNCTIONAL content paths are not covered by an automated test.**
-  `tests/unit/test_stage_provenance_receipt.py` carries 2 passing source pins plus 3
-  functional cases that are `pytest.skip`ped with a stated reason: the sandboxed
-  `stage.sh` spawns background heartbeat/watcher subshells that hold the inherited pipes
-  open, so the case hangs in this pytest environment. The skipped cases are: receipt
-  byte-for-byte content for BE+FE; missing-sidecar refusal; malformed-sidecar refusal.
-  The receipt's content IS proven at release time by the staged v0.32.57 release itself
-  (the developer's release report carries the measurement) — but there is NO automated
-  regression test for it.
+- **The receipt's functional paths ARE covered by automated tests as of revision 1.**
+  `tests/unit/test_stage_provenance_receipt.py` now runs 5 cases — 2 source pins plus
+  receipt content byte-for-byte for BE+FE, missing-sidecar refusal, malformed-sidecar
+  refusal — and NONE is skipped. Two caveats, stated rather than hidden: (i) the
+  missing-sidecar case must pass `--allow-stale-stage`, because the PRE-EXISTING stage
+  freshness guard refuses a missing sidecar BEFORE the receipt capture, so without the
+  override the receipt's absent-sidecar branch is unreachable and the case would pass for
+  the WRONG reason (the freshness guard's own refusal stays covered by
+  tests/test_stage_freshness_guard.sh scenario (iv)). The case asserts on the receipt's own
+  refusal WORDING and on no `stage_provenance` being written — never on the exit code
+  alone, because a floor refusal exits 78 too. (ii) Each sandbox stage takes ~85 s (an
+  orphaned `sleep 15` inherits the command-substitution pipe inside lib.sh
+  `_stage_tree_walk`), so the file needs a per-test `@pytest.mark.timeout(300)`;
+  pyproject.toml's GLOBAL 30 s timeout otherwise kills the cases. The file takes ~4 min.
+  The scratch repo re-pins BOTH floor/stamp constants to its own HEAD with a regex (the
+  release-bumper simulation), so a future change to the constants' format makes the re-pin
+  a no-op and the cases fail VISIBLY with a floor refusal.
 - **No `--apply` run against a real void-staged tree on the live host** (dry-run only).
   The three previously pinned trees now depend on the ordinary ladder plus a complete
   ownership/proc census; nothing was removed by this change.
@@ -211,8 +222,10 @@ On the merged tree (integration tip `f84502d3d`, pre-bump):
     python3 scripts/protection/generate_prompt_artifact_baseline.py --check
     sha256sum -c agents/.prompt-artifacts.sha256 | grep -c ': OK'
 
-Expected on the merged tree: 120 passed + 1 skipped (the opt-in real canary) in the unit
-leg, `9 passed, 0 failed` for the pack, `PROMPT-BASELINE: OK — 217` and `217`.
+Expected on the merged tree (the revision-1 fix tip): 126 passed + 1 skipped (the opt-in
+read-only real canary) in the unit leg, `9 passed, 0 failed` for the pack,
+`PROMPT-BASELINE: OK — 217` and `217`, and `PASS=48 FAIL=0` from the floor/stamp gate
+(`bash tests/test_pipeline_scripts_floor_stamp.sh`).
 
 After the release vehicle (tag `v0.32.57`, staged only — no promote):
 
