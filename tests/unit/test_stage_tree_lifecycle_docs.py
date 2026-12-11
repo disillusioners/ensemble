@@ -22,10 +22,17 @@ What is pinned:
 4. The prompt-artifact baseline row that pins ``agents/ari/tools_note.md``
    matches the CURRENT bytes of that file — the fence for a prompt edit that
    does not re-pin the baseline.
+5. The SECOND operator runbook (``docs/runbooks/disk-stage-tree-retire.md``)
+   carries the SAME class predicate — the content predicate (BOTH sidecars AND
+   detached at a release tag), the name-is-a-hint clause, and the cross
+   reference to the first runbook's decision points.  This pin exists because
+   the first runbook was pinned while the second silently kept the OLD, WIDER
+   class: two operator runbooks disagreed with the shipped code (F1).
 
 The read-order pin is ORDER-SENSITIVE on purpose: the ORDER is the contract, so
 a mutation that swaps the two sources REDs rather than passing on a bag of
-strings.
+strings.  The candidacy pins FLATTEN whitespace first, so a re-wrapped
+runbook keeps its pins while the PHRASE (the contract) must not change.
 """
 
 from __future__ import annotations
@@ -41,6 +48,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNBOOK = REPO_ROOT / "docs" / "runbooks" / "stage-tree-lifecycle.md"
 ARI_TOOLS_NOTE = REPO_ROOT / "agents" / "ari" / "tools_note.md"
 PROMPT_BASELINE = REPO_ROOT / "agents" / ".prompt-artifacts.sha256"
+# The SECOND operator runbook (the retire side) and the executor it documents.
+RETIRE_RUNBOOK = REPO_ROOT / "docs" / "runbooks" / "disk-stage-tree-retire.md"
+RETIRE_EXECUTOR = REPO_ROOT / "scripts" / "maintenance" / "retire_stage_trees.sh"
 
 # The baseline row that pins the ari tools_note prompt artifact.
 BASELINE_ROW = 32
@@ -52,6 +62,8 @@ BASELINE_ENTRY = "agents/ari/tools_note.md"
 # split — and this file carries no literal token of its own.
 _LORE_EMPEROR = "emp" + "er" + "or"
 _RULING_PHRASE = f"THE RULING IS THE {_LORE_EMPEROR.upper()}'S"
+# The same token, in the sentence case the retire runbook uses.
+_RULER_PHRASE = f"the {_LORE_EMPEROR.capitalize()}'s (the leader's)"
 
 
 def _read(path: Path) -> str:
@@ -63,6 +75,11 @@ def _section(text: str, start_marker: str, end_marker: str) -> str:
     start = text.index(start_marker)
     end = text.index(end_marker, start + len(start_marker))
     return text[start:end]
+
+
+def _flat(text: str) -> str:
+    """Collapse whitespace, so a re-wrapped runbook keeps its phrase pins."""
+    return " ".join(text.split())
 
 
 @pytest.fixture(scope="module")
@@ -239,3 +256,64 @@ def test_prompt_artifact_baseline_row_pins_the_current_ari_tools_note_bytes() ->
     assert line_no == BASELINE_ROW, (
         f"{BASELINE_ENTRY} is baseline row {line_no}, expected row {BASELINE_ROW}"
     )
+
+
+# ---------------------------------------------------------------------------
+# 5 — the SECOND operator runbook (the retire side) carries the SAME class
+# ---------------------------------------------------------------------------
+
+
+def _candidacy_block() -> str:
+    """The Candidacy block of the retire runbook, whitespace-flattened."""
+    text = _read(RETIRE_RUNBOOK)
+    return _flat(_section(text, "Candidacy:", "## Mechanics"))
+
+
+def test_retire_runbook_candidacy_states_the_content_predicate() -> None:
+    """(a) DETACHED at a release tag AND (b) BOTH sidecars — the code's class."""
+    block = _candidacy_block()
+    # (b) the sidecar leg: BOTH, at their exact paths; the FE one is 5 deep.
+    assert "BOTH build-provenance sidecars" in block
+    assert "dist/ensemble-prod.build-provenance.json" in block
+    assert "frontend/dist/frontend/browser/index.html.build-provenance.json" in block
+    assert "FIVE levels deep" in block
+    # (a) the detachment leg.
+    assert "DETACHED at a release tag" in block
+    # The NAME is a hint, never the definition.
+    assert "NAME is a HINT, never the definition" in block
+    # The OLD, WIDER class is GONE — the F1 recurrence guard.
+    assert "alike qualify" not in block
+    assert "the sidecar is the class marker" not in block
+
+
+def test_retire_runbook_candidacy_cross_references_the_decision_points() -> None:
+    """The predicate's two legs are the sibling runbook's DP-1 / DP-2."""
+    block = _candidacy_block()
+    assert "docs/runbooks/stage-tree-lifecycle.md" in block
+    assert "RETIRE-RULE DECISION POINTS" in block
+    assert "DP-1" in block
+    assert "DP-2" in block
+    # The FROZEN defaults the sibling runbook records.
+    assert "BOTH sidecars" in block
+    assert "NOT APPLIED: at-least-one" in block
+    assert "NOT APPLIED: branch-attached-at-the-tag" in block
+    # The ruling is the leader's, and the narrowing's direction is stated.
+    assert _RULER_PHRASE in block
+    assert "FEWER removals, never more" in block
+
+
+def test_retire_runbook_candidacy_agrees_with_the_shipped_executor() -> None:
+    """The doc and the shipped executor must not drift apart again (F1).
+
+    The markers below are the executor's CLASS-PREDICATE SITE, not loose
+    tokens: the BOTH-sidecar loop, the two sidecar paths, and the
+    detachment refusal.  If a future refactor moves them, this REDs and the
+    doc<->code agreement is re-adjudicated — that is the tripwire's job.
+    """
+    script = _read(RETIRE_EXECUTOR)
+    # (b) the sidecar leg: the executor loops over BOTH sidecars.
+    assert 'SIDECAR_BE = ("dist", "ensemble-prod.build-provenance.json")' in script
+    assert '"index.html.build-provenance.json")' in script
+    assert "for _sidecar_rel in SIDECARS:" in script
+    # (a) the detachment leg: the porcelain block's own `detached` flag.
+    assert 'if not block.get("detached"):' in script
