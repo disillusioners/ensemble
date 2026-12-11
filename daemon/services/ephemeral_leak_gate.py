@@ -1240,8 +1240,8 @@ def check(
             cls="unknown",
             adoption=adoption,
             fix="restore the index (git reset --hard HEAD) before committing",
-            code="git_index_unverifiable",
-            hint="the index could not be verified for this command — re-run it in the project checkout (pass `workdir=<repo path>`)",
+            code="git_mass_deletion",
+            hint="the commit would delete the entire tracked .agents tree — restore the index (git reset --hard HEAD) and stage the intended paths instead",
             relocate_tail=False,
         )
 
@@ -1383,9 +1383,9 @@ def check(
             resolution=resolution,
             cls="unknown",
             adoption=adoption,
-            code="git_index_unverifiable",
+            code="git_operand_unreadable",
             detail=f"cwd: {intent.cwd or base}",
-            hint="the index could not be verified for this command — re-run it in the project checkout (pass `workdir=<repo path>`)",
+            hint="the pathspec/patch/mbox operand could not be read — name an explicit readable path (the guard reads the raw command string)",
             relocate_tail=False,
         )
 
@@ -1461,9 +1461,9 @@ def check(
                     resolution=resolution,
                     cls="unknown",
                     adoption=adoption,
-                    code="git_index_unverifiable",
+                    code="git_patch_uninspectable",
                     detail=f"cwd: {intent.cwd or base}",
-                    hint="the index could not be verified for this command — re-run it in the project checkout (pass `workdir=<repo path>`)",
+                    hint="the patch body comes from stdin and cannot be inspected — write the patch to a file outside .ephemeral/ and pass that path",
                     relocate_tail=False,
                 )
         if call.subcommand == "apply":
@@ -1481,9 +1481,9 @@ def check(
                     resolution=resolution,
                     cls="unknown",
                     adoption=adoption,
-                    code="git_index_unverifiable",
+                    code="git_patch_uninspectable",
                     detail=f"cwd: {intent.cwd or base}",
-                    hint="the index could not be verified for this command — re-run it in the project checkout (pass `workdir=<repo path>`)",
+                    hint="the patch body comes from stdin and cannot be inspected — write the patch to a file outside .ephemeral/ and pass that path",
                     relocate_tail=False,
                 )
 
@@ -1631,9 +1631,9 @@ def check(
             resolution=resolution,
             cls="unknown",
             adoption=adoption,
-            code="git_index_unverifiable",
+            code="git_commit_paired_index_mutation",
             detail=f"cwd: {intent.cwd or base}",
-            hint="the index could not be verified for this command — re-run it in the project checkout (pass `workdir=<repo path>`)",
+            hint="the command pairs a commit with an index-mutating verb — stage in a separate call, then commit",
             relocate_tail=False,
         )
 
@@ -1645,9 +1645,9 @@ def check(
             cls="unknown",
             fix=PULL_FIX_LINE,
             adoption=adoption,
-            code="git_index_unverifiable",
+            code="git_pull_refused",
             detail=f"cwd: {intent.cwd or base}",
-            hint="the index could not be verified for this command — re-run it in the project checkout (pass `workdir=<repo path>`)",
+            hint="git pull is refused in a project checkout — fetch and merge explicitly (git fetch origin latest && git merge --no-ff origin/latest)",
             relocate_tail=False,
         )
 
@@ -1658,9 +1658,9 @@ def check(
             resolution=resolution,
             cls="unknown",
             adoption=adoption,
-            code="git_index_unverifiable",
+            code="git_plumbing_refused",
             detail=f"cwd: {intent.cwd or base}",
-            hint="the index could not be verified for this command — re-run it in the project checkout (pass `workdir=<repo path>`)",
+            hint="the plumbing verbs are refused outright — use the porcelain commit path (git add <path> && git commit -m <message>)",
             relocate_tail=False,
         )
 
