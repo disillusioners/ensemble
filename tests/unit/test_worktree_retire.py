@@ -1183,6 +1183,155 @@ class TestRuleCStage:
 
 
 # ===========================================================================
+# 6b. THE STAGED-RELEASE CROSS-CHECK
+#
+#     A staged release whose RELEASE DIRECTORY no longer exists must not keep
+#     its stage tree forever: `scripts/upgrade/lib.sh`'s `retention_evict`
+#     removes the release directory and LEAVES the journal's `staged` row, so
+#     the keep rule used to read "staged, not promoted" and pin the tree
+#     forever.  The role is now VOIDED: the keep-role label
+#     `staged-release-void` and the reason token
+#     `staged-release-dir-absent` are recorded and the candidate falls
+#     through to the normal ladder.  An UNKNOWN install root NEVER drops a
+#     keep role.
+# ===========================================================================
+
+
+def _write_release_journal(
+    install_root: Path,
+    *,
+    current: str | None = None,
+    previous: str | None = None,
+    staged_tags: tuple[str, ...] = (),
+) -> Path:
+    """Write a synthetic release journal into ``<install_root>/releases``.
+
+    The row shape is the LIVE one — the anchor `_retention_staged_line`
+    greps for in ``scripts/upgrade/lib.sh``: ``"event": "staged"`` with a
+    detail beginning ``release <V> staged at ``.
+    """
+    releases = install_root / "releases"
+    releases.mkdir(parents=True, exist_ok=True)
+    history = [
+        {
+            "ts": "2026-12-11T07:05:46Z",
+            "event": "staged",
+            "detail": (
+                f"release {tag} staged at {releases / tag} "
+                "(rollback_safe=true source=explicit=true) — awaiting ceremony"
+            ),
+        }
+        for tag in staged_tags
+    ]
+    state = {"current": current, "previous": previous, "history": history}
+    path = releases / "state.json"
+    path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    return path
+
+
+class TestStagedReleaseCrossCheck:
+    """The journal/keep-rule cross-check, driven through the REAL CLI."""
+
+    VOID_LABEL = "staged-release-void"
+    VOID_REASON = "staged-release-dir-absent"
+
+    def _stage(self, rig, version):
+        return rig.worktree(rig.root / f"wt-stage-v{version}", detach=True)
+
+    def test_staged_row_with_release_dir_present_keeps_the_staged_role(self, rig):
+        """Case 1 — the release directory EXISTS: the role is still `staged`."""
+        wt = self._stage(rig, "0.32.36")
+        _write_release_journal(
+            rig.install_root,
+            current="v0.32.38",
+            previous="v0.32.35",
+            staged_tags=("v0.32.36",),
+        )
+        (rig.install_root / "releases" / "v0.32.36").mkdir(parents=True, exist_ok=True)
+        run = run_retire(rig, "--execute")
+        assert run.rc == 0
+        assert_not_retired(run, wt)
+        cand = candidate(run, wt)
+        assert cand.get("keep_role") == "staged", cand
+        assert self.VOID_REASON not in json.dumps(cand), cand
+
+    def test_staged_row_with_release_dir_absent_voids_the_staged_role(self, rig):
+        """Case 2 — the release directory is ABSENT: the role is VOID."""
+        wt = self._stage(rig, "0.32.36")
+        _write_release_journal(
+            rig.install_root,
+            current="v0.32.38",
+            previous="v0.32.35",
+            staged_tags=("v0.32.36",),
+        )
+        # retention_evict removed the release directory; the journal's staged
+        # row stayed.  The release AREA still exists — so the absence of the
+        # release directory is PROOF, not an unknown.
+        assert (rig.install_root / "releases").is_dir()
+        assert not (rig.install_root / "releases" / "v0.32.36").exists()
+        run = run_retire(rig)  # DRY-RUN: the cross-check removes nothing itself
+        assert run.rc == 0
+        cand = candidate(run, wt)
+        assert cand.get("keep_role") != "staged", cand
+        assert cand.get("keep_role") == self.VOID_LABEL, cand
+        reasons = [str(reason) for reason in cand.get("reasons", [])]
+        assert self.VOID_REASON in reasons, cand
+        assert any(self.VOID_LABEL in reason for reason in reasons), cand
+        # The voided role no longer PINS the tree: the candidate falls through
+        # to the normal ladder, which finds it superseded by the promoted
+        # current release.  (A dry run removes nothing.)
+        assert cand.get("verdict") == "RETIRE", cand
+        assert not retired_paths(run), "a dry run retires nothing"
+
+    def test_unknown_install_root_keeps_the_tree(self, rig):
+        """Case 3 — an UNKNOWN install root never drops a keep role."""
+        wt = self._stage(rig, "0.32.36")
+        missing = rig.root / "no-such-install-root"
+        assert not missing.exists()
+        # The later --install-root wins (argparse: the last occurrence), so
+        # the decision context's install root is UNKNOWN here.
+        run = run_retire(
+            rig, "--execute",
+            "--install-root", str(missing),
+            "--staged", "v0.32.36",
+            "--current", "v0.32.38",
+            "--rollback", "v0.32.35",
+        )
+        assert run.rc == 0
+        assert_not_retired(run, wt)
+        cand = candidate(run, wt)
+        assert cand.get("keep_role") == "staged", cand
+        assert self.VOID_REASON not in json.dumps(cand), cand
+
+    def test_current_role_is_unchanged(self, rig):
+        """Case 4 — the current role is untouched by the cross-check."""
+        wt = self._stage(rig, "0.32.38")
+        _write_release_journal(rig.install_root, current="v0.32.38", previous="v0.32.35")
+        run = run_retire(rig, "--execute")
+        assert run.rc == 0
+        assert_not_retired(run, wt)
+        assert candidate(run, wt).get("keep_role") == "current"
+
+    def test_rollback_role_is_unchanged(self, rig):
+        """Case 4 — the rollback role is untouched by the cross-check."""
+        wt = self._stage(rig, "0.32.35")
+        _write_release_journal(rig.install_root, current="v0.32.38", previous="v0.32.35")
+        run = run_retire(rig, "--execute")
+        assert run.rc == 0
+        assert_not_retired(run, wt)
+        assert candidate(run, wt).get("keep_role") == "rollback"
+
+    def test_in_pipeline_role_is_unchanged(self, rig):
+        """Case 4 — the in-pipeline role is untouched by the cross-check."""
+        wt = self._stage(rig, "0.32.40")
+        _write_release_journal(rig.install_root, current="v0.32.38", previous="v0.32.35")
+        run = run_retire(rig, "--execute")
+        assert run.rc == 0
+        assert_not_retired(run, wt)
+        assert candidate(run, wt).get("keep_role") == "in-pipeline"
+
+
+# ===========================================================================
 # 7. Report-only classes
 # ===========================================================================
 
