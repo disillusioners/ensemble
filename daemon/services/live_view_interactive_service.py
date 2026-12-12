@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
@@ -31,6 +32,8 @@ from daemon.repositories.live_view_interactive.models import (
 
 
 VALID_ANSWER_TYPES = {"single", "multi", "text"}
+
+logger = logging.getLogger(__name__)
 
 
 class LiveViewInteractiveError(Exception):
@@ -116,6 +119,46 @@ class LiveViewInteractiveService:
             # detach by re-reading attributes into a fresh instance? Return row (session closed) - attributes loaded.
             session.expunge(row)
             return row
+
+    def find_view_by_path(
+        self, root_name: str, rel_path: str
+    ) -> Optional[LiveViewInteractiveView]:
+        """Find the interactive view published at ``(root_name, rel_path)``.
+
+        READ-ONLY lookup — the serving lane asks "is THIS page an
+        interactive (Q&A) view?" so the page can be served under its
+        OWN per-page CSP. The interactive page must keep its normal
+        origin (the root-level ``sandbox allow-scripts`` CSP makes
+        the document opaque-origin, so the page's own state fetch
+        turns cross-origin and dies on the CORS preflight).
+
+        EXACT match on BOTH columns — a prefix / substring match
+        would let one interactive view's CSP posture leak onto a
+        sibling page. ``None`` on a miss. NEVER raises out: a
+        database failure degrades to "not an interactive view", so
+        the caller serves the page with the ordinary root CSP
+        (fail-closed — never a 500, never a stack trace).
+        """
+        try:
+            with Session(self._engine) as session:
+                stmt = select(LiveViewInteractiveView).where(
+                    LiveViewInteractiveView.root_name == root_name,
+                    LiveViewInteractiveView.rel_path == rel_path,
+                )
+                row = session.exec(stmt).first()
+                if row is None:
+                    return None
+                session.expunge(row)
+                return row
+        except Exception:  # noqa: BLE001 — a lookup failure IS a miss
+            logger.warning(
+                "[LiveViews] interactive view lookup failed for "
+                "(%s, %s); treating the path as a non-interactive view",
+                root_name,
+                rel_path,
+                exc_info=True,
+            )
+            return None
 
     def discard_view(self, view_id: str) -> bool:
         """Delete a view AND every row hanging off it.

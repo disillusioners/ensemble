@@ -1,0 +1,513 @@
+"""Unit tests — the interactive (Q&A) page's OWN per-page CSP.
+
+THE MECHANISM (measured, 2026-12-12): the interactive Q&A page is a
+FILE in the live-views ``reports`` root, so the root-level CSP
+(``sandbox allow-scripts``) applies to it. That directive makes the
+document OPAQUE-ORIGIN (no ``allow-same-origin``), so the page's own
+fetch of ``/views/public/interactive/<id>/state`` is CROSS-ORIGIN
+(``Origin: null``) ⇒ the browser preflights it ⇒ the app-wide
+CORSMiddleware answers 400 "Disallowed CORS origin" with no ACAO ⇒
+the browser blocks it ⇒ the page shows "Failed to load state".
+
+THE FIX (this lane): the interactive page is served as a SAME-ORIGIN
+document whose posture is CSP-ONLY — a per-page CSP with a nonce-gated
+``script-src`` / ``style-src``, a ``connect-src`` naming its own
+origin, and NO ``sandbox`` directive (the page keeps its normal origin
+— that IS the fix). No app-wide change: no middleware, no CORS, no
+config knob. The nonce is minted PER REQUEST and substituted into the
+SERVED COPY of the bytes; the file on disk is never rewritten.
+
+The tests drive the PUBLIC lane end-to-end (``/views/public/reports/
+<rel>`` — the URL the publish tool mints), with a real
+``LiveViewsService`` (a ``reports`` filesystem root), a real
+``ViewPasscodeCipher`` + a valid grant cookie, and a duck-typed
+interactive service double on ``app.state`` (the router never imports
+the service module).
+
+Test inventory:
+
+* Group A — the interactive page: the CSP names a nonce, carries NO
+  ``unsafe-inline`` and NO ``sandbox``, ``connect-src`` starts with
+  ``'self'``, the directive order is exact, the body carries NO
+  ``__CSP_NONCE__`` and the SAME nonce the CSP names, and the response
+  is ``Cache-Control: no-store``.
+* Group B — an ORDINARY reports page: the CSP equals
+  ``_raw_lane_csp_headers("reports")`` byte-for-byte and the body is
+  unmodified.
+* Group C — the service is MISSING / has no ``find_view_by_path`` /
+  the lookup RAISES: the ordinary CSP, byte-for-byte (fail closed).
+* Group D — two requests: two DIFFERENT nonces.
+* Group E — the file on disk still carries the placeholder (the
+  substitution happens on the served copy ONLY).
+* Group F — the REAL service's lookup contract: exact match returns
+  the view, a miss returns ``None``, and a broken engine NEVER
+  raises out.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from daemon.config import LiveViewsConfig, LiveViewsRootConfig
+from daemon.routers.live_views import _raw_lane_csp_headers, build_router
+from daemon.services.live_views import LiveViewsService
+from daemon.services.view_passcode_service import (
+    GRANT_COOKIE_NAME,
+    ViewPasscodeCipher,
+    ViewPasscodeService,
+    VerifyRateLimiter,
+    issue_grant_cookie,
+)
+
+
+# A deterministic Fernet key for the tests (the canonical Fernet
+# shape) — avoids the ``SYSTEM_ENCRYPTION_KEY`` env dance in every
+# fixture. The cookie issued here decrypts here.
+_TEST_FERNET_KEY: bytes = (
+    b"Z6gPqrtSzfIcd1aVvbiGoeY9N-99lxx7dx1lzh4fDoE="
+)
+
+#: The live-views root the daemon injects for agent-written pages.
+_ROOT = "reports"
+
+#: The interactive page's rel path (published by ``view_qa_publish``).
+_INTERACTIVE_REL = "qa/interactive.html"
+
+#: An ordinary (non-interactive) page in the same root.
+_ORDINARY_REL = "qa/ordinary.html"
+
+# The interactive page template's shape — the template module's
+# CONTRACT: the nonce placeholder rides the ``<style>`` and
+# ``<script>`` tags. The router substitutes the literal on the
+# served copy.
+_INTERACTIVE_BODY = (
+    "<!DOCTYPE html>\n"
+    "<html lang=\"en\">\n"
+    "<head>\n"
+    '<style nonce="__CSP_NONCE__">body { color: #111; }</style>\n'
+    "</head>\n"
+    "<body>\n"
+    '<script nonce="__CSP_NONCE__">const TOKEN = "t";</script>\n'
+    "</body>\n"
+    "</html>\n"
+)
+
+_ORDINARY_BODY = (
+    "<!DOCTYPE html>\n<html lang=\"en\">\n<body><h1>ordinary</h1></body>\n</html>\n"
+)
+
+
+# ─────────────────────────────────────────────────────────────────
+# Doubles
+# ─────────────────────────────────────────────────────────────────
+
+
+class _StubPasscodeService(ViewPasscodeService):
+    """A ``ViewPasscodeService`` whose ``get_row`` is a dict lookup.
+
+    The router resolves the passcode service with an
+    ``isinstance(..., ViewPasscodeService)`` check, so the double
+    MUST be a real subclass — but the public GET path only ever
+    calls ``get_row``.
+    """
+
+    def __init__(self, rows: dict[tuple[str, str], Any]) -> None:
+        self._rows = rows
+
+    def get_row(self, root: str, rel: str):
+        return self._rows.get((root, rel))
+
+
+class _FakeInteractiveService:
+    """Duck-typed stand-in for ``LiveViewInteractiveService``.
+
+    The router reads it from ``app.state`` and calls ONLY
+    ``find_view_by_path`` (it never imports the service module).
+    """
+
+    def __init__(self, views: dict[tuple[str, str], Any]) -> None:
+        self._views = views
+        self.calls: list[tuple[str, str]] = []
+
+    def find_view_by_path(self, root_name: str, rel_path: str):
+        self.calls.append((root_name, rel_path))
+        return self._views.get((root_name, rel_path))
+
+
+class _RaisingInteractiveService:
+    """An interactive service whose lookup blows up (fail-closed probe)."""
+
+    def find_view_by_path(self, root_name: str, rel_path: str):
+        raise RuntimeError("the lookup exploded")
+
+
+class _NoMethodInteractiveService:
+    """A service WITHOUT ``find_view_by_path`` (older sibling tree)."""
+
+
+# ─────────────────────────────────────────────────────────────────
+# Fixtures
+# ─────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def reports_dir(tmp_path: pathlib.Path) -> pathlib.Path:
+    """The daemon-managed ``reports`` root with two pages in it."""
+    root = tmp_path / "reports"
+    (root / "qa").mkdir(parents=True)
+    (root / "qa" / "interactive.html").write_text(
+        _INTERACTIVE_BODY, encoding="utf-8"
+    )
+    (root / "qa" / "ordinary.html").write_text(
+        _ORDINARY_BODY, encoding="utf-8"
+    )
+    return root
+
+
+@pytest.fixture
+def cipher() -> ViewPasscodeCipher:
+    """A real cipher with the fixed test key."""
+    return ViewPasscodeCipher(encryption_key=_TEST_FERNET_KEY)
+
+
+def _build_service(
+    reports_dir: pathlib.Path,
+    *,
+    external_base_url: str | None = None,
+) -> LiveViewsService:
+    """A ``LiveViewsService`` with the ``reports`` root registered."""
+    cfg = LiveViewsConfig(external_base_url=external_base_url)
+    cfg.roots[_ROOT] = LiveViewsRootConfig(
+        type="filesystem",
+        path=str(reports_dir),
+        allowed_extensions=["html"],
+    )
+    return LiveViewsService(config=cfg)
+
+
+@pytest.fixture
+def app(reports_dir: pathlib.Path, cipher: ViewPasscodeCipher) -> FastAPI:
+    """A fresh app with the live-views router + the ``reports`` root."""
+    application = FastAPI()
+    application.include_router(build_router())
+    application.state.live_views_service = _build_service(reports_dir)
+    application.state.view_passcode_service = _StubPasscodeService(
+        {
+            (_ROOT, _INTERACTIVE_REL): SimpleNamespace(
+                generation=1, locked=False, wrapped_passcode=b""
+            ),
+            (_ROOT, _ORDINARY_REL): SimpleNamespace(
+                generation=1, locked=False, wrapped_passcode=b""
+            ),
+        }
+    )
+    application.state.view_passcode_cipher = cipher
+    application.state.view_passcode_grant_ttl_seconds = 86400
+    application.state.verify_rate_limiter = VerifyRateLimiter(
+        capacity=5, refill_per_minute=5
+    )
+    return application
+
+
+def _grant(client: TestClient, cipher: ViewPasscodeCipher, rel: str) -> None:
+    """Give the client a valid grant cookie for ``rel``."""
+    token = issue_grant_cookie(
+        cipher=cipher,
+        root_name=_ROOT,
+        rel_path=rel,
+        generation=1,
+        ttl_seconds=86400,
+    )
+    client.cookies.set(GRANT_COOKIE_NAME, token.decode("ascii"))
+
+
+def _fetch(
+    app: FastAPI, cipher: ViewPasscodeCipher, rel: str
+) -> Any:
+    """GET the public lane for ``rel`` with a valid grant cookie."""
+    client = TestClient(app)
+    _grant(client, cipher, rel)
+    return client.get(f"/views/public/{_ROOT}/{rel}")
+
+
+def _nonce_of(csp: str) -> str:
+    """Extract the nonce the CSP names (the script-src one)."""
+    match = re.search(r"script-src 'nonce-([^']+)'", csp)
+    assert match is not None, f"no script-src nonce in {csp!r}"
+    return match.group(1)
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group A — the interactive page's own CSP
+# ─────────────────────────────────────────────────────────────────
+
+
+class TestInteractivePageCsp:
+    """The interactive page is served with its OWN per-page CSP."""
+
+    def test_interactive_page_carries_a_nonce_csp(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        app.state.live_view_interactive_service = _FakeInteractiveService(
+            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+        )
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        assert resp.status_code == 200
+        csp = resp.headers["content-security-policy"]
+        # The sandbox directive is GONE (that IS the fix — the page
+        # keeps its normal origin, so its state fetch is same-origin).
+        assert "sandbox" not in csp
+        # The nonce gates the script + the style; no unsafe-inline.
+        assert "unsafe-inline" not in csp
+        assert "unsafe-eval" not in csp
+        assert "script-src 'nonce-" in csp
+        assert "style-src 'nonce-" in csp
+        # The connect target is the page's own origin first.
+        assert "connect-src 'self'" in csp
+        # The body carries NO placeholder and the SAME nonce.
+        assert "__CSP_NONCE__" not in resp.text
+        nonce = _nonce_of(csp)
+        assert f'<script nonce="{nonce}">' in resp.text
+        assert f'<style nonce="{nonce}">' in resp.text
+        # The page embeds the write token — it must never be cached.
+        assert resp.headers["cache-control"] == "no-store"
+
+    def test_interactive_csp_directive_order_is_exact(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        app.state.live_view_interactive_service = _FakeInteractiveService(
+            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+        )
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        csp = resp.headers["content-security-policy"]
+        nonce = _nonce_of(csp)
+        assert csp == (
+            "default-src 'none'; "
+            f"script-src 'nonce-{nonce}'; "
+            f"style-src 'nonce-{nonce}'; "
+            "connect-src 'self'; "
+            "form-action 'none'; "
+            "base-uri 'none'; "
+            "frame-ancestors 'none'"
+        )
+
+    def test_declared_external_base_joins_connect_src(
+        self, app: FastAPI, cipher: ViewPasscodeCipher, reports_dir: pathlib.Path
+    ):
+        """A declared API origin is appended to ``connect-src``."""
+        app.state.live_views_service = _build_service(
+            reports_dir, external_base_url="https://www.ensem.dev"
+        )
+        app.state.live_view_interactive_service = _FakeInteractiveService(
+            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+        )
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        csp = resp.headers["content-security-policy"]
+        assert "connect-src 'self' https://www.ensem.dev" in csp
+        # The origin is REDUCED to scheme://host[:port] — no path.
+        assert "https://www.ensem.dev/" not in csp
+
+    def test_lookup_is_asked_for_root_and_rel(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        fake = _FakeInteractiveService(
+            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+        )
+        app.state.live_view_interactive_service = fake
+        _fetch(app, cipher, _INTERACTIVE_REL)
+        assert fake.calls == [(_ROOT, _INTERACTIVE_REL)]
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group B — an ordinary page keeps the root CSP
+# ─────────────────────────────────────────────────────────────────
+
+
+class TestOrdinaryPageUnchanged:
+    """A page that is NOT an interactive view is untouched."""
+
+    def test_ordinary_page_keeps_the_root_csp(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        app.state.live_view_interactive_service = _FakeInteractiveService(
+            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+        )
+        resp = _fetch(app, cipher, _ORDINARY_REL)
+        assert resp.status_code == 200
+        expected = _raw_lane_csp_headers(_ROOT)["Content-Security-Policy"]
+        assert resp.headers["content-security-policy"] == expected
+        assert resp.content.decode("utf-8") == _ORDINARY_BODY
+        assert resp.headers["cache-control"] == "private, max-age=60"
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group C — fail closed
+# ─────────────────────────────────────────────────────────────────
+
+
+class TestFailClosed:
+    """A MISS / a missing service / a raising lookup ⇒ ordinary CSP."""
+
+    def test_service_missing_keeps_the_ordinary_csp(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        # NOTE: no ``live_view_interactive_service`` on ``app.state``.
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        assert resp.status_code == 200
+        expected = _raw_lane_csp_headers(_ROOT)["Content-Security-Policy"]
+        assert resp.headers["content-security-policy"] == expected
+        assert "__CSP_NONCE__" in resp.text
+
+    def test_service_without_the_method_keeps_the_ordinary_csp(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        app.state.live_view_interactive_service = (
+            _NoMethodInteractiveService()
+        )
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        assert resp.status_code == 200
+        expected = _raw_lane_csp_headers(_ROOT)["Content-Security-Policy"]
+        assert resp.headers["content-security-policy"] == expected
+
+    def test_raising_lookup_keeps_the_ordinary_csp(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        app.state.live_view_interactive_service = (
+            _RaisingInteractiveService()
+        )
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        assert resp.status_code == 200
+        expected = _raw_lane_csp_headers(_ROOT)["Content-Security-Policy"]
+        assert resp.headers["content-security-policy"] == expected
+        assert "__CSP_NONCE__" in resp.text
+
+    def test_miss_keeps_the_ordinary_csp(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        app.state.live_view_interactive_service = _FakeInteractiveService({})
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        assert resp.status_code == 200
+        expected = _raw_lane_csp_headers(_ROOT)["Content-Security-Policy"]
+        assert resp.headers["content-security-policy"] == expected
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group D — one nonce per request
+# ─────────────────────────────────────────────────────────────────
+
+
+class TestPerRequestNonce:
+    """Every request gets its OWN nonce."""
+
+    def test_two_requests_get_different_nonces(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        app.state.live_view_interactive_service = _FakeInteractiveService(
+            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+        )
+        first = _fetch(app, cipher, _INTERACTIVE_REL)
+        second = _fetch(app, cipher, _INTERACTIVE_REL)
+        nonce_a = _nonce_of(first.headers["content-security-policy"])
+        nonce_b = _nonce_of(second.headers["content-security-policy"])
+        assert nonce_a != nonce_b
+        assert f'nonce="{nonce_a}"' in first.text
+        assert f'nonce="{nonce_b}"' in second.text
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group E — the file on disk is never rewritten
+# ─────────────────────────────────────────────────────────────────
+
+
+class TestFileOnDiskUntouched:
+    """The substitution happens on the SERVED COPY only."""
+
+    def test_the_page_file_keeps_the_placeholder(
+        self, app: FastAPI, cipher: ViewPasscodeCipher, reports_dir: pathlib.Path
+    ):
+        app.state.live_view_interactive_service = _FakeInteractiveService(
+            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+        )
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        assert resp.status_code == 200
+        on_disk = (reports_dir / "qa" / "interactive.html").read_text(
+            encoding="utf-8"
+        )
+        assert on_disk == _INTERACTIVE_BODY
+        assert "__CSP_NONCE__" in on_disk
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group F — the REAL service's lookup contract
+# ─────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def real_service(tmp_path: pathlib.Path):
+    """A real ``LiveViewInteractiveService`` on a file-backed SQLite."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+    from sqlmodel import SQLModel
+
+    from daemon.services.live_view_interactive_service import (
+        LiveViewInteractiveService,
+    )
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'svc.sqlite'}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+        poolclass=NullPool,
+    )
+    SQLModel.metadata.create_all(engine)
+    return LiveViewInteractiveService(engine=engine)
+
+
+class TestServiceLookup:
+    """``find_view_by_path`` — exact match, None on a miss, never raises."""
+
+    def test_exact_match_returns_the_view(self, real_service):
+        view_id, _token = real_service.create_view(
+            root_name=_ROOT,
+            rel_path=_INTERACTIVE_REL,
+            title="Q&A",
+            creator_agent_id="agent-1",
+            creator_instance_id="inst-1",
+        )
+        found = real_service.find_view_by_path(_ROOT, _INTERACTIVE_REL)
+        assert found is not None
+        assert found.id == view_id
+
+    def test_a_miss_returns_none(self, real_service):
+        real_service.create_view(
+            root_name=_ROOT,
+            rel_path=_INTERACTIVE_REL,
+            title="Q&A",
+            creator_agent_id="agent-1",
+            creator_instance_id="inst-1",
+        )
+        # A different rel in the same root.
+        assert real_service.find_view_by_path(_ROOT, "qa/other.html") is None
+        # The same rel in a different root.
+        assert (
+            real_service.find_view_by_path("other-root", _INTERACTIVE_REL)
+            is None
+        )
+
+    def test_a_broken_engine_never_raises(self):
+        from daemon.services.live_view_interactive_service import (
+            LiveViewInteractiveService,
+        )
+
+        class _Boom:
+            def connect(self, *args, **kwargs):
+                raise RuntimeError("no database here")
+
+        service = LiveViewInteractiveService(engine=_Boom())
+        assert service.find_view_by_path(_ROOT, _INTERACTIVE_REL) is None

@@ -204,6 +204,182 @@ def _raw_lane_csp_headers(root_name: str) -> dict[str, str]:
     return {"Content-Security-Policy": _SANDBOX_CSP}
 
 
+# ─────────────────────────────────────────────────────────────────
+# The interactive (Q&A) page — its OWN per-page CSP.
+#
+# MEASURED MECHANISM (the reason this lane exists): the Q&A page
+# is a FILE in the ``reports`` root, so the root-level CSP applies
+# to it — ``sandbox allow-scripts`` makes the document OPAQUE-ORIGIN
+# (no ``allow-same-origin``). Its own fetch of
+# ``/views/public/interactive/<id>/state`` is therefore CROSS-ORIGIN
+# with ``Origin: null`` ⇒ the browser preflights it ⇒ the app-wide
+# CORSMiddleware answers 400 "Disallowed CORS origin" (no ACAO) ⇒
+# the browser blocks it ⇒ the page shows "Failed to load state".
+#
+# THE FIX: the interactive page is served as a SAME-ORIGIN document
+# whose posture is CSP-ONLY — the per-page CSP below carries NO
+# ``sandbox`` directive (that IS the fix), so the document keeps its
+# normal origin and its state fetch is same-origin. NO app-wide
+# change (no middleware, no CORS, no config knob).
+#
+# The per-page CSP is nonce-gated: ONE fresh nonce per request,
+# substituted into the SERVED COPY of the bytes (the file on disk is
+# never rewritten). Every other page in the root keeps the ordinary
+# root CSP byte-for-byte.
+# ─────────────────────────────────────────────────────────────────
+
+#: The placeholder the interactive page template emits. The router
+#: substitutes it with the per-request nonce on the served copy
+#: ONLY — the file on disk keeps the placeholder.
+_CSP_NONCE_PLACEHOLDER = "__CSP_NONCE__"
+
+
+def _interactive_csp_value(request: Request, nonce: str) -> str:
+    """Build the interactive page's ``Content-Security-Policy`` value.
+
+    EXACT directive order (the unit tests pin it)::
+
+        default-src 'none'; script-src 'nonce-<n>'; style-src 'nonce-<n>';
+        connect-src 'self'<origins>; form-action 'none'; base-uri 'none';
+        frame-ancestors 'none'
+
+    ``<origins>`` = the operator-DECLARED API origins, each reduced to
+    ``scheme://host[:port]``, deduped, and SKIPPED when unset. The
+    declaration sources are the SAME ones the views origin gate
+    already reads (the live-views service's
+    ``declared_external_base_url`` and the auth config's
+    ``live_view_external_base_url_fallback`` — a one-shot copy of the
+    same value). Nothing here is request-derived, so a client-shaped
+    value can never widen the page's connect targets.
+
+    NO ``unsafe-inline`` anywhere (the nonce IS the authorisation) and
+    NO ``sandbox`` directive — the page MUST keep its normal origin;
+    that IS the fix.
+    """
+    raw_values: list[str] = []
+
+    auth_config = getattr(request.app.state, "auth_config", None)
+    if auth_config is not None:
+        fallback = getattr(
+            auth_config, "live_view_external_base_url_fallback", None
+        )
+        if fallback:
+            raw_values.append(str(fallback))
+
+    live_views_service = getattr(
+        request.app.state, "live_views_service", None
+    )
+    if live_views_service is not None:
+        declared = getattr(
+            live_views_service, "declared_external_base_url", None
+        )
+        if declared:
+            raw_values.append(str(declared))
+
+    origins: list[str] = []
+    for raw in raw_values:
+        try:
+            parts = urlsplit(raw.strip())
+        except ValueError:
+            continue
+        scheme = (parts.scheme or "").lower()
+        if scheme not in ("http", "https") or not parts.netloc:
+            continue
+        if "@" in parts.netloc:
+            continue
+        try:
+            host = parts.hostname
+            port = parts.port
+        except ValueError:
+            continue
+        if not host:
+            continue
+        origin = f"{scheme}://{host}"
+        if port:
+            origin = f"{origin}:{port}"
+        if origin not in origins:
+            origins.append(origin)
+
+    connect = "'self'" + "".join(f" {origin}" for origin in origins)
+    return (
+        "default-src 'none'; "
+        f"script-src 'nonce-{nonce}'; "
+        f"style-src 'nonce-{nonce}'; "
+        f"connect-src {connect}; "
+        "form-action 'none'; "
+        "base-uri 'none'; "
+        "frame-ancestors 'none'"
+    )
+
+
+def _interactive_page_response(
+    request: Request,
+    file_bytes: bytes,
+    content_type: str,
+    rel_path: str,
+    root_name: str,
+) -> Response | None:
+    """Serve an interactive (Q&A) page under its OWN per-page CSP.
+
+    ``None`` means "NOT an interactive page" — no service on
+    ``app.state``, no ``find_view_by_path`` method, a MISS, or a
+    RAISING lookup. The caller then serves today's behaviour
+    byte-for-byte (the ordinary root CSP, the unmodified body). Fail
+    closed: an unknown page keeps the ordinary posture.
+
+    The lookup is DUCK-TYPED — the interactive service is read from
+    ``app.state`` and only its ``find_view_by_path`` method is
+    called. The router NEVER imports the service module (the
+    sibling-module discipline of this file — the service may be
+    absent on a parallel-module tree).
+
+    On a HIT: ONE fresh per-request nonce is minted, EVERY literal
+    ``__CSP_NONCE__`` occurrence in the SERVED COPY is replaced by
+    it (the file on disk is never rewritten), and the response
+    carries the interactive CSP + ``Cache-Control: no-store`` (the
+    page embeds the write token — it must never be cached).
+    """
+    service = getattr(
+        request.app.state, "live_view_interactive_service", None
+    )
+    if service is None:
+        return None
+    finder = getattr(service, "find_view_by_path", None)
+    if finder is None:
+        return None
+    try:
+        view = finder(root_name, rel_path)
+    except Exception:  # noqa: BLE001 — a raising lookup IS a miss
+        logger.warning(
+            "[LiveViews] interactive view lookup raised; serving the "
+            "page with the ordinary root CSP (fail-closed)",
+            exc_info=True,
+        )
+        return None
+    if view is None:
+        return None
+
+    from daemon.services.live_views import new_csp_nonce
+
+    nonce = new_csp_nonce()
+    served = file_bytes.replace(
+        _CSP_NONCE_PLACEHOLDER.encode("utf-8"), nonce.encode("utf-8")
+    )
+    return Response(
+        content=served,
+        media_type=content_type,
+        status_code=200,
+        headers={
+            **_HARDENING_HEADERS,
+            "Content-Security-Policy": _interactive_csp_value(
+                request, nonce
+            ),
+            "Cache-Control": "no-store",
+            "Content-Length": str(len(served)),
+        },
+    )
+
+
 # Asset-endpoint response headers: the shared hardening set plus
 # a lock-down document CSP of ``default-src 'none'``. The bundle
 # is consumed via ``<script src=...>`` (fetch, not navigation) —
@@ -2123,6 +2299,21 @@ def _serve_resolved_target(
         return _render_markdown_response(
             file_bytes, rel_path, nonce=new_csp_nonce()
         )
+
+    # The interactive (Q&A) page carries its OWN per-page CSP (a
+    # nonce-gated, sandbox-FREE posture — see
+    # :func:`_interactive_page_response`). A MISS (or a missing
+    # service) falls through to the ordinary root CSP below,
+    # byte-for-byte as before.
+    interactive = _interactive_page_response(
+        request,
+        file_bytes,
+        resolved.content_type,
+        rel_path,
+        root_name,
+    )
+    if interactive is not None:
+        return interactive
 
     return Response(
         content=file_bytes,
