@@ -20,7 +20,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Session, SQLModel, delete, select
 
 from daemon.repositories.live_view_interactive.models import (
     LiveViewInteractiveAnswer,
@@ -44,6 +44,19 @@ class LiveViewInteractiveError(Exception):
 
 def _sha256_hex(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _can_commit(required_total: int, required_answered: int) -> bool:
+    """The commit gate: EVERY required question carries an answer.
+
+    Vacuously TRUE when the pack declares no required question.
+    ``commit()`` refuses only on a non-empty ``missing_ids`` list, so
+    an empty missing set must read as committable here too. (F11,
+    iqlv-fix60: the earlier ``required_total > 0 and ...`` made a
+    no-required pack permanently uncommittable through the UI while
+    the service itself accepted its commit.)
+    """
+    return required_answered == required_total
 
 
 class LiveViewInteractiveService:
@@ -103,6 +116,40 @@ class LiveViewInteractiveService:
             # detach by re-reading attributes into a fresh instance? Return row (session closed) - attributes loaded.
             session.expunge(row)
             return row
+
+    def discard_view(self, view_id: str) -> bool:
+        """Delete a view AND every row hanging off it.
+
+        The publish lane's COMPENSATION primitive (F9, iqlv-fix60):
+        ``view_qa_publish`` creates the view + question rows BEFORE the
+        page file is durable, so a later failure (render, size cap,
+        page write, passcode mint) must take those rows back — a failed
+        publish would otherwise leave a view row behind for a page that
+        was never published.
+
+        Deletes the view's answers, commits and questions, then the
+        view row, in ONE transaction. Returns ``True`` iff the view
+        existed; ``False`` means there was nothing to undo (unknown or
+        already-discarded id) — compensation is idempotent, never an
+        error.
+        """
+        with Session(self._engine) as session:
+            row = session.exec(
+                select(LiveViewInteractiveView).where(
+                    LiveViewInteractiveView.id == view_id
+                )
+            ).first()
+            if row is None:
+                return False
+            for model in (
+                LiveViewInteractiveAnswer,
+                LiveViewInteractiveCommit,
+                LiveViewInteractiveQuestion,
+            ):
+                session.exec(delete(model).where(model.view_id == view_id))
+            session.delete(row)
+            session.commit()
+        return True
 
     # ── questions ──────────────────────────────────────────────────
 
@@ -240,7 +287,7 @@ class LiveViewInteractiveService:
         # compute counters
         required_total, required_answered = self._required_counts(view_id)
         answer_count = self._answer_count(view_id)
-        can_commit = required_total > 0 and required_answered == required_total
+        can_commit = _can_commit(required_total, required_answered)
         return {
             "ok": True,
             "view_id": view_id,
@@ -479,7 +526,7 @@ class LiveViewInteractiveService:
                 answer_set_hash = row.answer_set_hash
                 session.expunge(row)
         required_total, required_answered = self._required_counts(view_id)
-        can_commit = required_total > 0 and required_answered == required_total
+        can_commit = _can_commit(required_total, required_answered)
         return {
             "view_id": view_id,
             "title": view.title,

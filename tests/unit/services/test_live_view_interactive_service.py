@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import create_engine, event as sa_event
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
-from sqlmodel import SQLModel
+from sqlmodel import Session, SQLModel, select
 
 from daemon.repositories.live_view_interactive.models import (
     LiveViewInteractiveAnswer,
@@ -311,3 +311,186 @@ def test_invalid_answer_type(svc):
     with pytest.raises(LiveViewInteractiveError) as ei:
         svc.define_questions(vid, [{"text": "q", "type": "bogus", "required": False}])
     assert ei.value.code == "invalid_answer"
+
+
+# ─────────────────────────────────────────────────────────────────
+# F11 (iqlv-fix60) — can_commit is vacuously TRUE for a no-required pack
+# ─────────────────────────────────────────────────────────────────
+
+
+def _no_required_pack(svc):
+    """A view whose EVERY question is optional (``required_total == 0``)."""
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids = svc.define_questions(
+        vid,
+        [
+            {"text": "opt-single", "type": "single", "required": False,
+             "options": ["a", "b"], "recommended": "a"},
+            {"text": "opt-text", "type": "text", "required": False,
+             "options": None, "recommended": None},
+        ],
+    )
+    return vid, token, ids
+
+
+def test_f11_can_commit_is_true_when_no_question_is_required(svc):
+    """F11: a pack with NO required question IS committable.
+
+    ``commit()`` refuses only on a missing REQUIRED answer, so it
+    accepts this pack. The UI gate (``can_commit``) must agree — the
+    old ``required_total > 0 and ...`` kept it ``False`` forever.
+    """
+    vid, token, ids = _no_required_pack(svc)
+    state = svc.read_state(vid)
+    assert state["required_total"] == 0
+    assert state["required_answered"] == 0
+    assert state["can_commit"] is True
+    # answering an OPTIONAL question keeps the gate open
+    saved = svc.save_answer(vid, ids[1], "because", write_token=token)
+    assert saved["required_total"] == 0
+    assert saved["can_commit"] is True
+    # the gate tells the truth: the service accepts the commit
+    vid2, token2, _ids2 = _no_required_pack(svc)
+    assert svc.read_state(vid2)["can_commit"] is True
+    res = svc.commit(vid2, write_token=token2)
+    assert res["ok"] is True
+    # … and stays committable afterwards (the gate is not "committed")
+    assert svc.read_state(vid2)["can_commit"] is True
+
+
+def test_f11_required_gate_still_closed_while_a_required_answer_is_missing(svc):
+    """NEGATIVE CONTROL for the F11 change: a missing REQUIRED answer
+    still closes the gate — only the ``required_total > 0`` conjunct
+    was removed, nothing else."""
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids = svc.define_questions(
+        vid,
+        [
+            {"text": "req", "type": "text", "required": True, "options": None, "recommended": None},
+            {"text": "opt", "type": "text", "required": False, "options": None, "recommended": None},
+        ],
+    )
+    saved = svc.save_answer(vid, ids[1], "optional only", write_token=token)
+    assert saved["required_total"] == 1
+    assert saved["required_answered"] == 0
+    assert saved["can_commit"] is False
+    assert svc.read_state(vid)["can_commit"] is False
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.commit(vid, write_token=token)
+    assert ei.value.code == "required_unanswered"
+    # answering the required question re-opens it
+    assert svc.save_answer(vid, ids[0], "now", write_token=token)["can_commit"] is True
+
+
+# ─────────────────────────────────────────────────────────────────
+# F9 (iqlv-fix60) — discard_view: the publish lane's row compensation
+# ─────────────────────────────────────────────────────────────────
+
+
+def _rows_for_view(engine, view_id):
+    """``{table: row count}`` for every interactive table, scoped to ``view_id``."""
+    out = {}
+    with Session(engine) as session:
+        out[LiveViewInteractiveView.__tablename__] = len(
+            session.exec(
+                select(LiveViewInteractiveView).where(
+                    LiveViewInteractiveView.id == view_id
+                )
+            ).all()
+        )
+        for model in (
+            LiveViewInteractiveAnswer,
+            LiveViewInteractiveCommit,
+            LiveViewInteractiveQuestion,
+        ):
+            out[model.__tablename__] = len(
+                session.exec(
+                    select(model).where(model.view_id == view_id)
+                ).all()
+            )
+    return out
+
+
+def _zero_rows():
+    return {
+        LiveViewInteractiveView.__tablename__: 0,
+        LiveViewInteractiveAnswer.__tablename__: 0,
+        LiveViewInteractiveCommit.__tablename__: 0,
+        LiveViewInteractiveQuestion.__tablename__: 0,
+    }
+
+
+def test_discard_view_removes_every_row_of_the_view(svc, engine):
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids = svc.define_questions(
+        vid,
+        [
+            {"text": "q1", "type": "text", "required": True, "options": None, "recommended": None},
+            {"text": "q2", "type": "text", "required": False, "options": None, "recommended": None},
+        ],
+    )
+    svc.save_answer(vid, ids[0], "hello", write_token=token)
+    svc.commit(vid, write_token=token)
+    svc.mark_notified(vid)
+    before = _rows_for_view(engine, vid)
+    assert before == {
+        LiveViewInteractiveView.__tablename__: 1,
+        LiveViewInteractiveAnswer.__tablename__: 1,
+        LiveViewInteractiveCommit.__tablename__: 1,
+        LiveViewInteractiveQuestion.__tablename__: 2,
+    }
+    assert svc.discard_view(vid) is True
+    assert _rows_for_view(engine, vid) == _zero_rows()
+    assert svc.get_view(vid) is None
+    assert svc.list_questions(vid) == []
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.read_state(vid)
+    assert ei.value.code == "view_not_found"
+
+
+def test_discard_view_is_idempotent_and_never_raises(svc):
+    vid, _token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    assert svc.discard_view(vid) is True
+    # nothing left to undo — False, NOT an error
+    assert svc.discard_view(vid) is False
+    assert svc.discard_view("deadbeef" * 4) is False
+
+
+def test_discard_view_leaves_other_views_untouched(svc, engine):
+    vid_a, _tok_a = svc.create_view(
+        root_name="r", rel_path="a", title="A",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    vid_b, tok_b = svc.create_view(
+        root_name="r", rel_path="b", title="B",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids_a = svc.define_questions(
+        vid_a, [{"text": "qa", "type": "text", "required": True, "options": None, "recommended": None}]
+    )
+    ids_b = svc.define_questions(
+        vid_b, [{"text": "qb", "type": "text", "required": True, "options": None, "recommended": None}]
+    )
+    svc.save_answer(vid_a, ids_a[0], "gone", write_token=_tok_a)
+    svc.save_answer(vid_b, ids_b[0], "kept", write_token=tok_b)
+    assert svc.discard_view(vid_a) is True
+    assert svc.get_view(vid_a) is None
+    assert _rows_for_view(engine, vid_a) == _zero_rows()
+    # view B is fully intact
+    assert svc.get_view(vid_b) is not None
+    assert [q.id for q in svc.list_questions(vid_b)] == ids_b
+    state = svc.read_state(vid_b)
+    assert state["questions"][0]["answer"] == "kept"
+    assert state["can_commit"] is True

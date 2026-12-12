@@ -1,5 +1,6 @@
 import asyncio
 import importlib
+import os
 import sys
 import types
 from pathlib import Path
@@ -24,23 +25,87 @@ class FakeInteractiveError(Exception):
         self.details = details or {}
 
 
+class _FakeQuestionRow:
+    """Stand-in for a real ``LiveViewInteractiveQuestion`` ORM row.
+
+    Uses the REAL row attribute names on purpose: the tool maps
+    ``question_text`` / ``answer_type`` / ``options_json`` /
+    ``recommended_option`` to the renderer's question-dict shape, and
+    the fake must exercise that mapping, not bypass it.
+    """
+
+    def __init__(self, qid, ordinal, spec):
+        self.id = qid
+        self.ordinal = ordinal
+        self.question_text = spec.get("text", "")
+        self.answer_type = spec.get("type", "text")
+        self.required = bool(spec.get("required", False))
+        self.recommended_option = spec.get("recommended")
+        self.options_json = spec.get("options")
+
+
+class _FakeView:
+    """Stand-in for a real ``LiveViewInteractiveView`` ORM row."""
+
+    def __init__(self, **kw):
+        self.title = kw.get("title", "")
+        self.rel_path = kw.get("rel_path", "")
+        self.creator_agent_id = kw.get("creator_agent_id", "")
+        self.creator_instance_id = kw.get("creator_instance_id", "")
+        self.project_id = kw.get("project_id")
+        self.notified_at = None
+        self.notify_count = 0
+
+
 class FakeService:
-    def __init__(self, engine=None):
+    def __init__(self, engine=None, *, events=None):
         self._views = {}
         self._counter = 0
+        self.discard_calls = []
+        self.rotate_calls = []
+        self.mark_notified_calls = []
+        self.events = events if events is not None else []
 
     def create_view(self, **kw):
         import secrets
         vid = secrets.token_hex(16)
-        tok = secrets.token_urlsafe(32)
-        self._views[vid] = {"title": kw.get("title"), "questions": [], "token": tok}
+        tok = "initial-token-" + "t" * 30
+        self._views[vid] = {
+            "title": kw.get("title"),
+            "rel_path": kw.get("rel_path", ""),
+            "creator_agent_id": kw.get("creator_agent_id", ""),
+            "creator_instance_id": kw.get("creator_instance_id", ""),
+            "project_id": kw.get("project_id"),
+            "questions": [],
+            "qids": [],
+            "token": tok,
+        }
         return vid, tok
 
     def define_questions(self, view_id, questions):
         import secrets
         ids = [secrets.token_hex(16) for _ in questions]
         self._views[view_id]["qids"] = ids
+        self._views[view_id]["questions"] = [
+            _FakeQuestionRow(qid, idx + 1, q)
+            for idx, (qid, q) in enumerate(zip(ids, questions))
+        ]
         return ids
+
+    def list_questions(self, view_id):
+        return list(self._views[view_id]["questions"])
+
+    def get_view(self, view_id):
+        v = self._views.get(view_id)
+        if v is None:
+            return None
+        return _FakeView(
+            title=v["title"],
+            rel_path=v["rel_path"],
+            creator_agent_id=v["creator_agent_id"],
+            creator_instance_id=v["creator_instance_id"],
+            project_id=v["project_id"],
+        )
 
     def read_state(self, view_id):
         v = self._views[view_id]
@@ -56,14 +121,43 @@ class FakeService:
         }
 
     def mark_notified(self, view_id):
-        pass
+        self.mark_notified_calls.append(view_id)
+        self.events.append("mark_notified")
 
     def rotate_token(self, view_id):
-        import secrets
-        return secrets.token_urlsafe(32)
+        self.rotate_calls.append(view_id)
+        self._counter += 1
+        return f"rotated-token-{self._counter:02d}-" + "x" * 30
+
+    def discard_view(self, view_id):
+        self.discard_calls.append(view_id)
+        return self._views.pop(view_id, None) is not None
 
     def verify_token(self, view_id, token):
         return True
+
+
+class _NoDiscardFakeService(FakeService):
+    """A service that predates ``discard_view`` (the honest-degradation path)."""
+
+    discard_view = None
+
+
+class FakeJobService:
+    """The job-queue double — records every ``enqueue`` kwargs dict."""
+
+    def __init__(self, job_id="job-0001", *, raises=None, events=None):
+        self.calls = []
+        self._job_id = job_id
+        self._raises = raises
+        self.events = events if events is not None else []
+
+    async def enqueue(self, **kwargs):
+        self.calls.append(kwargs)
+        self.events.append("enqueue")
+        if self._raises is not None:
+            raise self._raises
+        return types.SimpleNamespace(job_id=self._job_id)
 
 
 def _build_fake_service_module() -> types.ModuleType:
@@ -103,11 +197,18 @@ def fake_interactive_service_module(monkeypatch):
 
 
 class _ManagerDouble:
-    def __init__(self, live_views_service, passcode_service, interactive_service):
+    def __init__(
+        self,
+        live_views_service,
+        passcode_service,
+        interactive_service,
+        job_queue_service=None,
+    ):
         self.live_views_service = live_views_service
         self.view_passcode_service = passcode_service
         self._view_passcode_service = passcode_service
         self.live_view_interactive_service = interactive_service
+        self.job_queue_service = job_queue_service
         self.engine = None
 
 
@@ -258,3 +359,642 @@ def test_the_fake_install_is_restored_after_its_test(monkeypatch):
         assert sys.modules.get(_SERVICE_MODULE_NAME) is original
     else:
         assert _SERVICE_MODULE_NAME not in sys.modules
+
+
+# ─────────────────────────────────────────────────────────────────
+# Shared helpers for the iqlv-fix60 tests (F5 / F6 / F9)
+# ─────────────────────────────────────────────────────────────────
+
+_Q_REQUIRED = {
+    "text": "Which layout?",
+    "type": "single",
+    "required": True,
+    "options": ["A", "B"],
+    "recommended": "A",
+}
+_Q_OPTIONAL = {
+    "text": "Why?",
+    "type": "text",
+    "required": False,
+    "options": None,
+    "recommended": None,
+}
+
+
+def _field(text: str, label: str) -> str:
+    """Value of the ``"<label>: <value>"`` line in a tool output."""
+    prefix = f"{label}:"
+    for line in text.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):].strip()
+    raise AssertionError(f"no {label!r} line in tool output: {text!r}")
+
+
+def _temp_litter(root) -> list:
+    return sorted(str(p) for p in Path(root).glob(".view_qa-*"))
+
+
+class _ExplodingPasscodeService:
+    """A passcode service whose ``mint`` ALWAYS raises."""
+
+    def mint(self, root, rel, actor):
+        raise RuntimeError("passcode backend down")
+
+
+def _tools(manager, agent_id="ari"):
+    return create_live_view_qa_tools(
+        manager, current_instance_id="i", agent_id=agent_id
+    )
+
+
+# ─────────────────────────────────────────────────────────────────
+# F5 (iqlv-fix60) — rotate_token ALSO re-renders the published page
+# ─────────────────────────────────────────────────────────────────
+
+
+def test_f5_rotate_rewrites_the_published_page_with_the_new_token(
+    manager, live_views_service
+):
+    """The published page must carry the NEW token after a rotation.
+
+    The old body rotated the hash only: the served page kept the OLD
+    token, so every viewer write was refused until the creator
+    re-published — the channel broke on every rotation.
+    """
+    publish, _answers, _notify, rotate = _tools(manager)
+    out = _call(publish, path="rot.html", title="Rotate me", questions=[_Q_REQUIRED])
+    assert "Public URL:" in out
+    view_id = _field(out, "View ID")
+    root = live_views_service.root_path("reports")
+    page = Path(root) / "rot.html"
+    assert page.is_file()
+    old_token = manager.live_view_interactive_service._views[view_id]["token"]
+    old_bytes = page.read_bytes()
+    assert old_token.encode() in old_bytes
+
+    out2 = _call(rotate, view_id=view_id)
+    new_token = _field(out2, "New Token")
+    new_bytes = page.read_bytes()
+    assert new_token != old_token
+    assert new_token.encode() in new_bytes
+    assert old_token.encode() not in new_bytes
+    assert "Page: updated (rot.html)" in out2
+    assert manager.live_view_interactive_service.rotate_calls == [view_id]
+    # the question ids survived the re-render (no blank page)
+    qid = manager.live_view_interactive_service._views[view_id]["qids"][0]
+    assert qid.encode() in new_bytes
+    assert _temp_litter(root) == []
+
+
+def test_f5_rotate_refuses_when_the_published_page_is_absent(
+    manager, live_views_service
+):
+    """No page ⇒ refuse BEFORE rotating (the token must be unchanged)."""
+    publish, _answers, _notify, rotate = _tools(manager)
+    out = _call(publish, path="gone.html", title="t", questions=[_Q_REQUIRED])
+    view_id = _field(out, "View ID")
+    root = live_views_service.root_path("reports")
+    (Path(root) / "gone.html").unlink()
+
+    res = _call(rotate, view_id=view_id)
+    assert res.startswith("Error:")
+    assert "published page not found" in res
+    assert "token NOT rotated" in res
+    assert manager.live_view_interactive_service.rotate_calls == []
+
+
+def test_f5_rotate_never_rotates_for_an_outside_root_path(
+    manager, live_views_service, tmp_path
+):
+    """A ``rel_path`` resolving outside the reports root is refused, token unchanged."""
+    publish, _answers, _notify, rotate = _tools(manager)
+    out = _call(publish, path="ok.html", title="t", questions=[_Q_REQUIRED])
+    view_id = _field(out, "View ID")
+    root = Path(live_views_service.root_path("reports"))
+    # a WELL-FORMED rel that resolves OUTSIDE the root (symlink escape)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "escape").symlink_to(outside, target_is_directory=True)
+    manager.live_view_interactive_service._views[view_id]["rel_path"] = (
+        "escape/evil.html"
+    )
+
+    res = _call(rotate, view_id=view_id)
+    assert res.startswith("Error:")
+    assert "outside the reports root" in res
+    assert "token NOT rotated" in res
+    assert manager.live_view_interactive_service.rotate_calls == []
+
+    # … and a MALFORMED rel is refused before that (also no rotation)
+    manager.live_view_interactive_service._views[view_id]["rel_path"] = "../evil.html"
+    res = _call(rotate, view_id=view_id)
+    assert res.startswith("Error:")
+    assert "malformed path" in res
+    assert "token NOT rotated" in res
+    assert manager.live_view_interactive_service.rotate_calls == []
+
+
+def test_f5_rotate_reports_honestly_when_the_rewrite_fails(
+    manager, live_views_service, monkeypatch
+):
+    """A failed rewrite says so: the token DID rotate, the page did NOT update."""
+    publish, _answers, _notify, rotate = _tools(manager)
+    out = _call(publish, path="fail.html", title="t", questions=[_Q_REQUIRED])
+    view_id = _field(out, "View ID")
+    root = live_views_service.root_path("reports")
+    page = Path(root) / "fail.html"
+    before = page.read_bytes()
+
+    def _boom(*args, **kwargs):
+        raise PermissionError("read-only filesystem")
+
+    monkeypatch.setattr("daemon.tools.live_view_qa.tempfile.mkstemp", _boom)
+    res = _call(rotate, view_id=view_id)
+
+    assert "New Token:" in res
+    assert "Page: NOT updated" in res
+    assert "token DID rotate" in res
+    assert manager.live_view_interactive_service.rotate_calls == [view_id]
+    # the published page is untouched — it still carries the OLD token
+    assert page.read_bytes() == before
+
+
+def test_f5_rotate_unknown_view(fake_interactive_service_module, manager):
+    _publish, _answers, _notify, rotate = _tools(manager)
+    res = _call(rotate, view_id="deadbeef" * 4)
+    assert res.startswith("Error:")
+    assert "view_not_found" in res
+
+
+def test_f5_rotate_refuses_non_authorized_caller(manager):
+    _publish, _answers, _notify, rotate = _tools(manager, agent_id="worker")
+    res = _call(rotate, view_id="x" * 32)
+    assert res.startswith("Error:")
+    assert "not authorized" in res
+
+
+# ─────────────────────────────────────────────────────────────────
+# F6 (iqlv-fix60) — notify ENQUEUES a creator job (or says NO, honestly)
+# ─────────────────────────────────────────────────────────────────
+
+
+def test_f6_notify_enqueues_the_creator_job(
+    live_views_service, passcode_service, fake_interactive_service_module
+):
+    """A wired job service ⇒ a REAL enqueue, then ``mark_notified``."""
+    events: list = []
+    service = FakeService(events=events)
+    jobs = FakeJobService(job_id="job-42", events=events)
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, service, job_queue_service=jobs
+    )
+    publish, _answers, notify, _rotate = _tools(manager)
+    out = _call(publish, path="n.html", title="Notify me", questions=[_Q_REQUIRED])
+    view_id = _field(out, "View ID")
+    service._views[view_id]["creator_agent_id"] = "ari"
+    service._views[view_id]["creator_instance_id"] = "inst-creator"
+    service._views[view_id]["project_id"] = "proj-1"
+
+    res = _call(notify, view_id=view_id, message="  please look  ")
+    assert res.startswith("Notified: yes (job job-42)"), res
+    assert "View ID:" in res
+    assert len(jobs.calls) == 1
+    call = jobs.calls[0]
+    assert call["agent_id"] == "ari"
+    assert call["instance_id"] == "inst-creator"
+    assert call["project_id"] == "proj-1"
+    assert call["priority"] == 5
+    # the router lane's message shape
+    assert call["message"].startswith("[live-view interactive]")
+    assert view_id in call["message"]
+    assert "Notify me" in call["message"]
+    assert call["message"].endswith("Note: please look")
+    # ORDER: the job is enqueued BEFORE the counter is bumped
+    assert events == ["enqueue", "mark_notified"]
+    assert service.mark_notified_calls == [view_id]
+
+
+def test_f6_notify_without_a_job_service_never_claims_success(
+    live_views_service, passcode_service, fake_interactive_service_module
+):
+    service = FakeService()
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, service, job_queue_service=None
+    )
+    publish, _answers, notify, _rotate = _tools(manager)
+    view_id = _field(
+        _call(publish, path="n2.html", title="t", questions=[_Q_REQUIRED]), "View ID"
+    )
+    res = _call(notify, view_id=view_id)
+    assert res.startswith("Notified: NO")
+    assert "job queue service not wired" in res
+    assert service.mark_notified_calls == []
+
+
+def test_f6_notify_without_a_creator_agent_never_claims_success(
+    live_views_service, passcode_service, fake_interactive_service_module
+):
+    service = FakeService()
+    jobs = FakeJobService()
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, service, job_queue_service=jobs
+    )
+    publish, _answers, notify, _rotate = _tools(manager)
+    view_id = _field(
+        _call(publish, path="n3.html", title="t", questions=[_Q_REQUIRED]), "View ID"
+    )
+    service._views[view_id]["creator_agent_id"] = ""
+    res = _call(notify, view_id=view_id)
+    assert res.startswith("Notified: NO")
+    assert "view has no creator agent" in res
+    assert jobs.calls == []
+    assert service.mark_notified_calls == []
+
+
+def test_f6_notify_reports_an_enqueue_failure(
+    live_views_service, passcode_service, fake_interactive_service_module
+):
+    service = FakeService()
+    jobs = FakeJobService(raises=RuntimeError("queue down"))
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, service, job_queue_service=jobs
+    )
+    publish, _answers, notify, _rotate = _tools(manager)
+    view_id = _field(
+        _call(publish, path="n4.html", title="t", questions=[_Q_REQUIRED]), "View ID"
+    )
+    service._views[view_id]["creator_agent_id"] = "ari"
+    res = _call(notify, view_id=view_id)
+    assert res.startswith("Notified: NO")
+    assert "enqueue failed (RuntimeError)" in res
+    assert service.mark_notified_calls == []
+
+
+def test_f6_notify_unknown_view(
+    live_views_service, passcode_service, fake_interactive_service_module
+):
+    jobs = FakeJobService()
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, FakeService(), job_queue_service=jobs
+    )
+    _publish, _answers, notify, _rotate = _tools(manager)
+    res = _call(notify, view_id="deadbeef" * 4)
+    assert res.startswith("Error:")
+    assert "view_not_found" in res
+    assert jobs.calls == []
+
+
+# ─────────────────────────────────────────────────────────────────
+# REAL-service fixtures (F9 + the committed end-to-end test)
+# ─────────────────────────────────────────────────────────────────
+# FILE-BACKED, never ``:memory:``: an in-memory SQLite database is
+# CONNECTION-SCOPED and the service opens a fresh Session (⇒ a fresh
+# connection) per call — an in-memory engine would hand every call an
+# EMPTY database (the classic tables trap).
+
+
+@pytest.fixture
+def real_engine(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+    from sqlmodel import SQLModel
+
+    from daemon.repositories.live_view_interactive.models import (  # noqa: F401
+        LiveViewInteractiveAnswer,
+        LiveViewInteractiveCommit,
+        LiveViewInteractiveQuestion,
+        LiveViewInteractiveView,
+    )
+
+    db = tmp_path / "interactive.sqlite"
+    eng = create_engine(
+        f"sqlite:///{db}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+        poolclass=NullPool,
+    )
+    SQLModel.metadata.create_all(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture
+def real_interactive_service(real_engine):
+    """The REAL service on the file-backed engine — never the fake."""
+    module = pytest.importorskip("daemon.services.live_view_interactive_service")
+    assert module.LiveViewInteractiveService is not FakeService
+    return module.LiveViewInteractiveService(engine=real_engine)
+
+
+def _view_rows(engine) -> int:
+    from sqlmodel import Session, select
+
+    from daemon.repositories.live_view_interactive.models import (
+        LiveViewInteractiveView,
+    )
+
+    with Session(engine) as session:
+        return len(session.exec(select(LiveViewInteractiveView)).all())
+
+
+def _question_rows(engine) -> int:
+    from sqlmodel import Session, select
+
+    from daemon.repositories.live_view_interactive.models import (
+        LiveViewInteractiveQuestion,
+    )
+
+    with Session(engine) as session:
+        return len(session.exec(select(LiveViewInteractiveQuestion)).all())
+
+
+# ─────────────────────────────────────────────────────────────────
+# F9 (iqlv-fix60) — publish is failure-safe: no orphan rows, no
+#                  destroyed page
+# ─────────────────────────────────────────────────────────────────
+
+
+def test_f9_existing_path_without_overwrite_creates_no_rows(
+    live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """(a) Publish onto an existing path ⇒ error, and NO new view row.
+
+    The old order ran this refusal AFTER ``create_view`` +
+    ``define_questions`` — the commonest failure orphaned rows on every
+    call.
+    """
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _tools(manager)[0]
+    assert "Public URL:" in _call(
+        publish, path="dup.html", title="v1", questions=[_Q_REQUIRED]
+    )
+    assert _view_rows(real_engine) == 1
+    assert _question_rows(real_engine) == 1
+    page = Path(live_views_service.root_path("reports")) / "dup.html"
+    page_before = page.read_bytes()
+
+    second = _call(publish, path="dup.html", title="v2", questions=[_Q_REQUIRED])
+    assert second.startswith("Error:")
+    assert "already exists" in second
+    # count rows BEFORE/AFTER: nothing was created, nothing was touched
+    assert _view_rows(real_engine) == 1
+    assert _question_rows(real_engine) == 1
+    assert page.read_bytes() == page_before
+
+
+def test_f9_passcode_mint_failure_with_overwrite_keeps_the_page_and_discards_rows(
+    live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """(b) overwrite=True + a raising passcode mint ⇒ the pre-existing
+    page stays BYTE-IDENTICAL and the new view row is gone.
+
+    The old body replaced the page FIRST and then UNLINKED it when the
+    mint failed — with ``overwrite=True`` that DELETED the live page.
+    """
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _tools(manager)[0]
+    assert "Public URL:" in _call(
+        publish, path="keep.html", title="original", questions=[_Q_REQUIRED]
+    )
+    page = Path(live_views_service.root_path("reports")) / "keep.html"
+    page_before = page.read_bytes()
+    rows_before = _view_rows(real_engine)
+    assert rows_before == 1
+
+    broken = _ManagerDouble(
+        live_views_service, _ExplodingPasscodeService(), real_interactive_service
+    )
+    res = _call(
+        _tools(broken)[0],
+        path="keep.html",
+        title="replacement",
+        questions=[_Q_REQUIRED],
+        overwrite=True,
+    )
+    assert res.startswith("Error:")
+    assert "passcode service rejected: RuntimeError" in res
+    assert page.read_bytes() == page_before
+    assert _view_rows(real_engine) == rows_before
+    assert _question_rows(real_engine) == 1
+    assert _temp_litter(live_views_service.root_path("reports")) == []
+
+
+def test_f9_unwritable_target_directory_discards_the_rows(
+    live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """(c) An unwritable target directory ⇒ the view rows are discarded."""
+    if os.geteuid() == 0:
+        pytest.skip("chmod 0o500 does not block a root process")
+    root = Path(live_views_service.root_path("reports"))
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _tools(manager)[0]
+    root.chmod(0o500)
+    try:
+        res = _call(publish, path="locked.html", title="t", questions=[_Q_REQUIRED])
+    finally:
+        root.chmod(0o700)
+    assert res.startswith("Error:")
+    assert "could not write the page" in res
+    assert _view_rows(real_engine) == 0
+    assert _question_rows(real_engine) == 0
+
+
+def test_f9_unusable_target_directory_discards_the_rows(
+    live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """(c-bis) A FILE where the target directory must be ⇒ rows discarded.
+
+    Root-independent twin of the chmod case: ``mkdir`` fails with
+    ``FileExistsError`` (an ``OSError``) deterministically.
+    """
+    root = Path(live_views_service.root_path("reports"))
+    (root / "blocked").write_text("not a directory")
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, real_interactive_service
+    )
+    res = _call(
+        _tools(manager)[0], path="blocked/q.html", title="t", questions=[_Q_REQUIRED]
+    )
+    assert res.startswith("Error:")
+    assert "could not write the page" in res
+    assert _view_rows(real_engine) == 0
+    assert _question_rows(real_engine) == 0
+    assert _temp_litter(root) == []
+
+
+def test_f9_missing_passcode_service_refuses_before_any_row(
+    live_views_service, real_interactive_service, real_engine
+):
+    manager = _ManagerDouble(live_views_service, None, real_interactive_service)
+    res = _call(
+        _tools(manager)[0], path="np.html", title="t", questions=[_Q_REQUIRED]
+    )
+    assert res.startswith("Error:")
+    assert "view-passcode service not initialized" in res
+    assert _view_rows(real_engine) == 0
+    assert not (Path(live_views_service.root_path("reports")) / "np.html").exists()
+
+
+def test_f9_overwrite_promotes_the_new_page_and_keeps_the_passcode(
+    live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """Positive control for the staging path: overwrite REPLACES the page
+    only at ``os.replace`` time, and the idempotent mint re-displays the
+    SAME passcode."""
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _tools(manager)[0]
+    out1 = _call(publish, path="ow.html", title="v1", questions=[_Q_REQUIRED])
+    root = Path(live_views_service.root_path("reports"))
+    page = root / "ow.html"
+    page1 = page.read_bytes()
+
+    out2 = _call(
+        publish, path="ow.html", title="v2", questions=[_Q_REQUIRED], overwrite=True
+    )
+    assert "Public URL:" in out2
+    assert _field(out2, "Title") == "v2"
+    assert _field(out2, "Passcode") == _field(out1, "Passcode")
+    page2 = page.read_bytes()
+    assert page2 != page1
+    assert b"v2" in page2
+    assert _view_rows(real_engine) == 2
+    assert _temp_litter(root) == []
+
+
+def test_f9_reports_orphaned_rows_when_the_service_cannot_discard(
+    live_views_service,
+):
+    """No ``discard_view`` ⇒ the output SAYS the rows are orphaned."""
+    service = _NoDiscardFakeService()
+    manager = _ManagerDouble(live_views_service, _ExplodingPasscodeService(), service)
+    res = _call(
+        _tools(manager)[0], path="orphan.html", title="t", questions=[_Q_REQUIRED]
+    )
+    assert res.startswith("Error:")
+    assert "passcode service rejected: RuntimeError" in res
+    assert "view rows orphaned" in res
+    assert "service exposes no discard_view" in res
+    assert service.discard_calls == []
+
+
+# ─────────────────────────────────────────────────────────────────
+# REAL-SERVICE COMMITTED TEST (mandatory, iqlv-fix60):
+# publish → answer → commit driven THROUGH the tool surface, against
+# the REAL LiveViewInteractiveService on a FILE-BACKED SQLite engine.
+# No sys.modules fake is installed anywhere in these tests.
+# ─────────────────────────────────────────────────────────────────
+
+
+def test_real_service_publish_then_answers_end_to_end(
+    live_views_service, passcode_service, real_interactive_service, real_engine, monkeypatch
+):
+    """EDITORIAL: the full creator-side lifecycle on the REAL service."""
+    captured = {}
+    real_create_view = real_interactive_service.create_view
+
+    def _spy_create_view(**kwargs):
+        view_id, token = real_create_view(**kwargs)
+        captured["view_id"] = view_id
+        captured["write_token"] = token
+        return view_id, token
+
+    monkeypatch.setattr(real_interactive_service, "create_view", _spy_create_view)
+
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, real_interactive_service
+    )
+    publish, answers, _notify, _rotate = _tools(manager)
+    out = _call(publish, path="e2e.html", title="E2E", questions=[_Q_REQUIRED])
+    assert "Public URL:" in out
+    assert "Passcode:" in out
+    view_id = _field(out, "View ID")
+    assert view_id == captured["view_id"]
+
+    # the page is a REAL artifact under the reports root, embedding the
+    # real view id, the real write token and the real question id
+    root = Path(live_views_service.root_path("reports"))
+    page = root / "e2e.html"
+    assert page.is_file()
+    html = page.read_text(encoding="utf-8")
+    assert view_id in html
+    assert captured["write_token"] in html
+    view = real_interactive_service.get_view(view_id)
+    assert view is not None and view.rel_path == "e2e.html"
+    qids = [q.id for q in real_interactive_service.list_questions(view_id)]
+    assert len(qids) == 1
+    assert qids[0] in html
+    assert real_interactive_service.verify_token(view_id, captured["write_token"])
+
+    # save an answer through the REAL service, read it through the TOOL
+    saved = real_interactive_service.save_answer(
+        view_id, qids[0], "B", write_token=captured["write_token"]
+    )
+    assert saved["required_answered"] == 1
+    assert saved["can_commit"] is True
+    out2 = _call(answers, view_id=view_id)
+    assert f"View ID: {view_id}" in out2
+    assert "Q1: Which layout? [single] required=True" in out2
+    assert "answer='B'" in out2
+    assert "Required: 1/1 can_commit=True" in out2
+    assert "Commit: none" in out2
+
+    # commit through the REAL service, read the state through the TOOL
+    committed = real_interactive_service.commit(
+        view_id, write_token=captured["write_token"]
+    )
+    assert committed["ok"] is True
+    out3 = _call(answers, view_id=view_id)
+    assert "Commit: committed" in out3
+    assert "Required: 1/1 can_commit=True" in out3
+    assert "answer='B'" in out3
+
+
+def test_f5_real_service_rotate_rewrites_the_served_page(
+    live_views_service, passcode_service, real_interactive_service, real_engine, monkeypatch
+):
+    """F5 on the REAL service: the served page carries the NEW token."""
+    captured = {}
+    real_create_view = real_interactive_service.create_view
+
+    def _spy_create_view(**kwargs):
+        view_id, token = real_create_view(**kwargs)
+        captured["view_id"] = view_id
+        captured["write_token"] = token
+        return view_id, token
+
+    monkeypatch.setattr(real_interactive_service, "create_view", _spy_create_view)
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, real_interactive_service
+    )
+    publish, _answers, _notify, rotate = _tools(manager)
+    out = _call(
+        publish,
+        path="rot-real.html",
+        title="R",
+        questions=[_Q_REQUIRED, _Q_OPTIONAL],
+    )
+    view_id = _field(out, "View ID")
+    page = Path(live_views_service.root_path("reports")) / "rot-real.html"
+    old_token = captured["write_token"]
+    assert old_token in page.read_text(encoding="utf-8")
+
+    res = _call(rotate, view_id=view_id)
+    new_token = _field(res, "New Token")
+    html = page.read_text(encoding="utf-8")
+    assert new_token in html
+    assert old_token not in html
+    assert "Page: updated (rot-real.html)" in res
+    assert real_interactive_service.verify_token(view_id, new_token) is True
+    assert real_interactive_service.verify_token(view_id, old_token) is False
+    # both questions survived the re-render
+    qids = [q.id for q in real_interactive_service.list_questions(view_id)]
+    assert len(qids) == 2
+    for qid in qids:
+        assert qid in html
