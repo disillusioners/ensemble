@@ -99,6 +99,10 @@ INSTRUMENT NAMED (§4).
 | 9 | `ENSEMBLE_POSTGRES_ENV_OVERRIDE` | NO env override — explicit config wins | NEUTRAL (the opt-in is EXPLICIT, so absent is the no-op) | `daemon/ensemble_config.py` (token-pinned at the stable `get_postgres_url` anchor at :244, and at `resolve_postgres_settings` at :102 — both verified in the merged tree); the resolver `resolve_postgres_settings` is PRESENT in the merged tree (`daemon/ensemble_config.py:102`) and `EnsembleConfig.get_postgres_url` still resolves (`:244`) — the register pins the token `daemon/ensemble_config.py :: def get_postgres_url` | the resolver's own docstring (landing with the module) + this table |
 | 10 | `MEASUREMENT_SOURCE_NAMED` (document-standard row, not a measured knob) | "a configuration's ABSENCE resolves to NEUTRAL, and a MEASUREMENT's SOURCE is named — the tier, the sample time, and the instrument that read it." | n/a — the rule is stated here; it governs how claims about measurements are made (no code site; no pin) | this table (row 10) + the framing paragraph below |
 | 11 | `limits.metrics_enabled` (the metrics kill-switch) | the registry's ladder decides — BUT the gate consults a HIGHER, UNDOCUMENTED tier (`ENSEMBLE_METRICS_ENABLED`) that the registry's reported `source`/`env_value` CANNOT express; with BOTH names unset live there is no live mismatch today | CONFIRMED CAPABILITY GAP (a surface that CANNOT report the tier that wins) — NOT a present falsehood | `daemon/services/metrics_gate.py:104` (the consulted name; line-pinned) + `daemon/services/settings_service.py` (the registry's env-tier read and the published ladder; token-pinned) + `daemon/routers/schemas.py` (the fixed `source` vocabulary; token-pinned) | the HOUSE PRECEDENT the registry's own docstring already names for another key — "init kwargs beat env vars in pydantic-settings — so while a yaml literal exists, ``LIMITS_LLM_CONCURRENCY`` is silently dead today": a documented knob that is silently dead is a known class, not a one-off. SCOPE SPLIT: the IN-FENCE half is the DOCUMENTATION half ("DOCUMENT THE NAME THAT IS CONSULTED" — a sibling module lands that prose in this same merge); the BEHAVIOUR half ("MAKE THE DOCUMENTED NAME THE CONSULTED NAME") is a NAMED OPEN ITEM (§8) |
+| 12 | `ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE` | NEUTRAL — no standalone role ⇒ the app behaves exactly as today (no fence, no second process, no mount change) | NEUTRAL | `daemon/config.py` (token-pinned at the field anchor `standalone_role: str \| None = Field(`) | the Field description itself (it STATES the absent-config resolution and names the env var) + the new guideline §2 (`docs/guidelines/guideline-live-views-standalone.md`) + the resolver docstring |
+| 13 | `ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST` | NEUTRAL — the public role falls back to `config.daemon.host` | NEUTRAL | `daemon/config.py` (token-pinned at the field anchor `standalone_bind_host: str \| None = Field(`) | the Field description + the new guideline §4 (`docs/guidelines/guideline-live-views-standalone.md`) |
+| 14 | `ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT` | NEUTRAL — the public role falls back to `config.daemon.port` (the unit sets 9850 explicitly) | NEUTRAL | `daemon/config.py` (token-pinned at the field anchor `standalone_bind_port: int \| None = Field(`) | the Field description + the new guideline §4 (`docs/guidelines/guideline-live-views-standalone.md`) |
+| 15 | `ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT` | NEUTRAL — no front declared ⇒ the forwarded-scheme chain behaves exactly as today (the blind read) | NEUTRAL (the ANCHOR's absence is the no-op; the tightening is opt-in) | `daemon/config.py` (token-pinned at the field anchor `trusted_front: bool = Field(`) + `daemon/services/standalone_mode.py` (token-pinned at `STANDALONE_ROLE_ENV_VAR` and at `def evaluate_mint_base(`) | the Field description + the new guideline §4 (`docs/guidelines/guideline-live-views-standalone.md`) |
 
 Row 10 is a document-standard row, not a measured knob: it states the rule that a
 measurement's source must be named (tier, sample time, instrument), which is the lesson
@@ -236,7 +240,8 @@ Field(`, `daemon/config.py :: metrics_enabled: bool = Field(`,
 `daemon/tools/upgrade_journal.py :: Acquires the journal's per-env pipeline lock with`.
 Each anchor is UNIQUE in its file (1 occurrence each), so each token pin is exactly as
 precise as the line pin it replaces, and it is IMMUNE to the line shifts that keep
-arriving. The pin COUNT is unchanged (36): this is a FORM change, not an addition. The
+arriving. The pin COUNT is unchanged BY that re-anchoring (a FORM change, not an
+addition — the count moved later, when the rows 12-15 pins landed). The
 prose cites below name the CURRENT merged-tree line numbers AND say that the pins are
 token-anchored, so a reader can still find the site when the lines move again.
 
@@ -287,6 +292,14 @@ daemon/ensemble_config.py :: DB RESOLUTION REFUSED (rogue-containment)
 daemon/repositories/task/repository.py :: def clear_all
 daemon/repositories/message_queue/repository.py :: def clear_all
 daemon/ensemble_config.py :: def get_postgres_url
+# --- rows 12-15: the live-views STANDALONE role knobs (TOKEN-pinned — the standalone lane edits daemon/config.py, daemon/services/standalone_mode.py and daemon/standalone_public_app.py in this same merge, so line pins would rot) ---
+daemon/config.py :: standalone_role: str | None = Field(
+daemon/config.py :: standalone_bind_host: str | None = Field(
+daemon/config.py :: standalone_bind_port: int | None = Field(
+daemon/config.py :: trusted_front: bool = Field(
+daemon/services/standalone_mode.py :: STANDALONE_ROLE_ENV_VAR
+daemon/services/standalone_mode.py :: def evaluate_mint_base(
+daemon/standalone_public_app.py :: PUBLIC_ALLOWLIST
 # --- the criterion of record (§1), the carve-out sentence (§2), and the open-items contract (§8) ---
 docs/guidelines/guideline-absent-config-neutral.md :: EVERY ABSENT CONFIGURATION RESOLVES TO NEUTRAL, EXCEPT WHERE FAILING CLOSED PREVENTS DESTRUCTIVE ACTION — AND EACH SUCH EXCEPTION IS DOCUMENTED AND EXPOSED.
 docs/guidelines/guideline-absent-config-neutral.md :: the carve-out is documented here; the behaviour change awaits the
@@ -294,8 +307,8 @@ docs/guidelines/guideline-absent-config-neutral.md :: ruling on the admission ru
 docs/guidelines/guideline-absent-config-neutral.md :: Open items, known risks, and the re-stamp obligation
 <!-- pin-register: end -->
 
-The register ships EXACTLY 36 pins = 4 line/range pins + 32 token pins. `EXPECTED_PIN_COUNT`
-in the test is 36 and is asserted with `==`: deleting any pin REDs, adding any pin REDs.
+The register ships EXACTLY 43 pins = 4 line/range pins + 39 token pins. `EXPECTED_PIN_COUNT`
+in the test is 43 and is asserted with `==`: deleting any pin REDs, adding any pin REDs.
 If the count legitimately changes, the constant changes WITH the register — never
 silently loosened.
 

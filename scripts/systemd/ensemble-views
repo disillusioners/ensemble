@@ -1,0 +1,387 @@
+#!/bin/bash
+# ============================================================================
+# scripts/systemd/ensemble-views — the exec WRAPPER for the standalone public
+# live-views surface (ENSEMBLE-53, phase A step A12).
+# ============================================================================
+# ARTIFACT ONLY — NEVER APPLIED BY THIS LANE. The unit that invokes it is
+# scripts/systemd/ensemble-views.service (also an artifact).
+#
+# WHAT THIS IS: the small, single-purpose exec wrapper the systemd unit runs.
+# It resolves the install dir, loads the install's .env with the HOUSE
+# semantics, builds the CHILD's environment from an EXPLICIT PER-VARIABLE
+# ALLOW-LIST, and runs the frozen binary under the public-surface role.
+#
+# WHAT THIS IS NOT (plan §7.3 items 3-5 — each omission is load-bearing):
+#   * it does NOT run launcher.sh as a PROCESS. The launcher runs the boot
+#     sweep that reaped the live launcher+daemon pair in the 2026-10-31
+#     incident; this wrapper runs NO boot sweep, NO adoption logic and NO
+#     _journal_sweep.
+#   * it does NOT carry the LLM proxy key. The key is not needed at boot,
+#     and /proc/<pid>/environ is same-user readable — so the key never
+#     enters the child environment (see the allow-list below).
+#   * it does NOT run the RAM-guard sweep. That sweep runs inside the MAIN's
+#     lifespan and is host-wide/prefix-only; running it here would stop the
+#     MAIN's live tool lanes.
+#
+# THE HOUSE SHAPE IT FOLLOWS:
+#   * INSTALL_DIR resolution — launcher.sh's resolve_install_dir (the
+#     symlink-resolved, PHYSICAL directory of this script) plus the
+#     ENSEMBLE_INSTALL_DIR override.
+#   * the .env load — launcher.sh's load_env_file (KEY=VALUE lines, '#'
+#     comments, an optional `export` prefix, optional surrounding quotes,
+#     whitespace trimmed, keys matching ^[A-Za-z_][A-Za-z0-9_]*$, PATH= is
+#     REFUSED as supervisor-owned, quote-aware + inline-comment-aware value
+#     resolution, NO eval, last-wins, loaded ONCE per process).
+#   * the exit-code map — launcher.sh's classify_exit (0 clean / 75
+#     tempfail / 78 refuse / other crash).
+#   * the tempfail ladder — launcher.sh's next_backoff (5s, x2, cap 60s) and
+#     its signal-forwarding shape (TERM forwarded to the child, the child's
+#     exit code propagated).
+#
+# THE INSTALL ROOT, NOT current/ (plan deviation D-3): current/ is re-pointed
+# at every promote, so a wrapper placed there is lost at the flip. The
+# operator places this file at <INSTALL_DIR>/ensemble-views (the payload copy
+# lands at <INSTALL_DIR>/scripts/systemd/ensemble-views).
+#
+# THE ZERO-ENV CONTRACT: the unit carries NO .env-derived Environment= lines
+# (systemd exposes Environment= to ANY local uid via D-Bus). The secrets
+# (SYSTEM_ENCRYPTION_KEY, the POSTGRES_* family) reach the child through the
+# allow-list below; the five Environment= lines in the unit are the
+# NON-SECRET operational markers.
+# ============================================================================
+
+set -u
+
+# ── Constants (the house values) ───────────────────────────────────────────
+# The exit-75 ladder: first wait, multiplier, ceiling (launcher.sh:52-56).
+TEMPFAIL_BACKOFF_START_S=5
+TEMPFAIL_BACKOFF_FACTOR=2
+TEMPFAIL_BACKOFF_CAP_S=60
+# THE BOUND: the wrapper's own retry budget for a DB-unreachable boot. The
+# launcher retries 75 forever; the standalone's budget is BOUNDED (plan §7.3
+# item 4) because systemd must not add a second supervisor — the unit's
+# RestartPreventExitStatus=75 is what keeps systemd from restarting the
+# surface behind the wrapper's back. Arithmetic: attempts 1..6, waits after
+# attempts 1..5 = 5+10+20+40+60 = 135s of cumulative backoff; the sixth
+# attempt's 75 exhausts the budget and the wrapper exits 75 (the unit then
+# stays DOWN until it is restarted — the runbook carries the recovery step).
+TEMPFAIL_MAX_ATTEMPTS=6
+# SIGTERM -> child bound (launcher.sh:60) — the daemon's graceful default.
+CHILD_STOP_WAIT_S=70
+
+# ── The child's environment allow-list (EXPLICIT, PER-VARIABLE, BY NAME) ───
+# NEVER a glob: `env -u POSTGRES_*` is a SILENT NO-OP (bash does not glob
+# env names), so a globbed scrub leaves the ambient value visible.
+#
+#   SYSTEM_ENCRYPTION_KEY + the POSTGRES_* family — the DB/credential
+#     secrets (the POSTGRES_* names are MEASURED against
+#     daemon/ensemble_config.py:39-46 — POSTGRES_FIELD_ENV_NAMES maps
+#     host/port/db/user/password to exactly these five env names);
+#   PATH, HOME, LANG — the process basics;
+#   MALLOC_ARENA_MAX — the libc arena cap (the unit sets it; the .env may
+#     override it, the house "default-only" rule does not apply here);
+#   the three ENSEMBLE_LIVE_VIEWS_STANDALONE_* markers — the role and the
+#     bind, read POST-MERGE from the environment (phase A §6.2);
+#   ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES — the boot-sweep pin.
+#
+# EXCLUDED ON PURPOSE:
+#   * the LLM proxy key — not needed at boot, and /proc/<pid>/environ is
+#     same-user readable. Its variable names are deliberately NOT spelled out
+#     in this file: the allow-list below names no provider key at all, so
+#     there is nothing here for a grep (or a reader) to carry;
+#   * ENSEMBLE_RAM_GUARD — the guard's sweep is unreachable in the
+#     standalone's role lifespan and is host-wide/prefix-only anyway;
+#   * EVERYTHING ELSE — the child env is built from this list and nothing
+#     else, so an unlisted ambient variable cannot ride in.
+ALLOWED_ENV_NAMES=(
+    SYSTEM_ENCRYPTION_KEY
+    POSTGRES_DB
+    POSTGRES_USER
+    POSTGRES_PASSWORD
+    POSTGRES_HOST
+    POSTGRES_PORT
+    PATH
+    HOME
+    LANG
+    MALLOC_ARENA_MAX
+    ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE
+    ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST
+    ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
+    ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
+)
+
+# The UNIT-OWNED markers: the four operational markers the unit states
+# explicitly. The .env is a SHARED file (the main reads the same one), so it
+# must not be able to override the unit's explicit statement of intent —
+# a .env override of the role would silently boot the FULL main app on the
+# public port, and a .env override of the bind port would collide with the
+# main's 9797. These four keep the unit's value; everything else follows the
+# house rule (the .env wins, the inherited value is the fallback).
+UNIT_OWNED_ENV_NAMES=(
+    ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE
+    ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST
+    ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
+    ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
+)
+
+# ── 1. INSTALL_DIR — the house resolution ──────────────────────────────────
+# The house way: resolve THIS script's own (symlink-resolved, PHYSICAL)
+# location and take its directory (launcher.sh:166-193). The wrapper lives at
+# the INSTALL ROOT, so that directory IS the install dir. ENSEMBLE_INSTALL_DIR
+# overrides it (the house override, launcher.sh:182-185).
+_resolve_symlink() {
+    local target="$1" link
+    while [ -L "$target" ]; do
+        link="$(readlink "$target" 2>/dev/null)" || break
+        case "$link" in
+            /*) target="$link" ;;
+            *) target="$(dirname "$target")/$link" ;;
+        esac
+    done
+    printf '%s\n' "$target"
+}
+
+_self="$(_resolve_symlink "${BASH_SOURCE[0]}")"
+_self_dir="$(cd "$(dirname "$_self")" 2>/dev/null && pwd -P)" || _self_dir=""
+if [ -z "${ENSEMBLE_INSTALL_DIR:-}" ] && [ -z "$_self_dir" ]; then
+    printf 'ensemble-views[%s]: FATAL: cannot resolve the install directory from %s\n' \
+        "$$" "${BASH_SOURCE[0]}" >&2
+    exit 78
+fi
+
+# The launcher lives beside the wrapper at the install root (Makefile:368
+# copies it there; scripts/upgrade/adopt-unit.sh:299 resolves it there).
+# It is SOURCED for its pure helpers only — its source guard
+# (launcher.sh:6175-6177) means sourcing runs nothing: no main(), no boot
+# sweep, no adoption logic, no _journal_sweep.
+_launcher="${ENSEMBLE_INSTALL_DIR:-$_self_dir}/launcher.sh"
+if [ ! -r "$_launcher" ]; then
+    printf 'ensemble-views[%s]: FATAL: launcher not readable at %s — refusing (the unit'"'"'s main process depends on the same file; refusing is the house exit-78 class)\n' \
+        "$$" "$_launcher" >&2
+    exit 78
+fi
+# shellcheck source=/dev/null
+. "$_launcher"
+
+# ── Logging ────────────────────────────────────────────────────────────────
+# To stderr only (the unit sends stderr to the journal). The prefix names
+# THIS process — the launcher logs as "launcher[...]", which would make the
+# two processes indistinguishable in the journal.
+#
+# REDEFINED AFTER THE SOURCE, ON PURPOSE: the launcher defines its own _log,
+# and a definition later in the file wins — so this one must come after the
+# source, or every line here would be attributed to the launcher.
+_log() {
+    printf '%s ensemble-views[%s]: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$$" "$*" >&2
+}
+
+# The launcher's own resolution, applied to THIS script (the house function).
+INSTALL_DIR="$(resolve_install_dir "${BASH_SOURCE[0]}")" || exit 78
+if [ -z "$INSTALL_DIR" ]; then
+    _log "FATAL: could not resolve INSTALL_DIR"
+    exit 78
+fi
+export INSTALL_DIR
+
+if ! cd "$INSTALL_DIR" 2>/dev/null; then
+    _log "FATAL: cannot cd to INSTALL_DIR: $INSTALL_DIR"
+    exit 78
+fi
+
+# ── 2 + 3. The .env load and the child's environment ──────────────────────
+# The house load_env_file EXPORTS every key it finds. This wrapper runs the
+# load in a SUBSHELL and emits ONLY the allow-listed names, so the keys that
+# are NOT allow-listed (the LLM proxy key among them) never enter this
+# process's environment at all — the child env is built from the emitted list
+# and nothing else.
+#
+# A name whose value is EMPTY is treated as absent: that is exactly how
+# daemon/ensemble_config.py resolves the POSTGRES_* family (an empty env
+# value is not "present" — ensemble_config.py:126) and how the config layer
+# resolves an empty role.
+_allow_listed_env() {
+    local env_file="$1" name i
+    (
+        # (a) the unit's OWN marker values — captured BEFORE the .env load, so
+        #     the shared .env cannot override the unit's statement of intent.
+        unit_values=()
+        for name in "${UNIT_OWNED_ENV_NAMES[@]}"; do
+            if [ -n "${!name:-}" ]; then
+                unit_values+=("${!name}")
+            else
+                unit_values+=("")
+            fi
+        done
+
+        # (b) the house .env load — house semantics, exported into THIS
+        #     subshell only (no eval; PATH= refused as supervisor-owned).
+        load_env_file "$env_file"
+
+        # (c) the unit's own values WIN for the unit-owned markers.
+        i=0
+        for name in "${UNIT_OWNED_ENV_NAMES[@]}"; do
+            if [ -n "${unit_values[$i]}" ]; then
+                export "$name=${unit_values[$i]}"
+            fi
+            i=$((i + 1))
+        done
+
+        # (d) emit the allow-listed names — the .env value wins (house
+        #     last-wins), the inherited value is the fallback.
+        for name in "${ALLOWED_ENV_NAMES[@]}"; do
+            if [ -n "${!name:-}" ]; then
+                printf '%s=%s\n' "$name" "${!name}"
+            fi
+        done
+    )
+}
+
+CHILD_ENV=()
+while IFS= read -r _line; do
+    [ -n "$_line" ] || continue
+    CHILD_ENV+=("$_line")
+done < <(_allow_listed_env "$INSTALL_DIR/.env")
+
+# The libc arena cap — the house DEFAULT-ONLY rule (launcher.sh:6144-6145:
+# `: "${MALLOC_ARENA_MAX:=2}"`): a staged .env value wins, and the cap is
+# never absent. glibc never shrinks its arenas back, so an unset cap is the
+# 8-arena default on a multi-core host.
+_have_arena=0
+for _e in "${CHILD_ENV[@]}"; do
+    case "$_e" in
+        MALLOC_ARENA_MAX=*) _have_arena=1 ;;
+    esac
+done
+if [ "$_have_arena" -eq 0 ]; then
+    CHILD_ENV+=("MALLOC_ARENA_MAX=2")
+fi
+
+# The role guard — FAIL CLOSED. An absent role resolves to NEUTRAL, which
+# would boot the FULL main app (the private lane, the SPA catch-all) on the
+# public port. This wrapper is the PUBLIC surface's entry point, so a
+# missing or wrong role is a refusal, never a fallback to the main.
+_role=""
+for _e in "${CHILD_ENV[@]}"; do
+    case "$_e" in
+        ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE=*) _role="${_e#*=}" ;;
+    esac
+done
+if [ "$_role" != "public-surface" ]; then
+    _log "FATAL: ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE is '${_role:-<absent>}', not 'public-surface' — refusing (an absent role is NEUTRAL and would boot the full main app on the public port)"
+    exit 78
+fi
+
+# ── The binary — the SAME frozen artifact the main runs ───────────────────
+# The house resolve_binary: <INSTALL_DIR>/current/ensemble-prod (the
+# releases layout) then <INSTALL_DIR>/ensemble-prod (the flat layout). The
+# standalone runs the SAME binary under a different role — one artifact, one
+# version, one promote (phase A §7.5 option 1, REJECTED as a second binary).
+BIN="$(resolve_binary)" || {
+    _log "FATAL: no ensemble-prod binary found under $INSTALL_DIR (tried: $INSTALL_DIR/current/ensemble-prod, $INSTALL_DIR/ensemble-prod) — refusing (exit 78)"
+    exit 78
+}
+
+_log "starting the standalone public surface (INSTALL_DIR=$INSTALL_DIR, role=public-surface, binary=$BIN)"
+
+# ── Signal handling (the house shape) ──────────────────────────────────────
+# The trap only sets a flag and forwards the signal to the child; the loop
+# observes the flag after `wait` returns. It can never re-enter.
+SHUTDOWN_REQUESTED=0
+CHILD_PID=0
+
+_handle_signal() {
+    local sig="$1"
+    SHUTDOWN_REQUESTED=1
+    _log "received SIG$sig — forwarding to child (pid ${CHILD_PID:-none})"
+    if [ "${CHILD_PID:-0}" -gt 0 ]; then
+        kill -"$sig" "$CHILD_PID" 2>/dev/null
+    fi
+}
+
+# Wait (bounded) for a child we already signaled; SIGKILL as last resort.
+_reap_child_bounded() {
+    local pid="$1" timeout="$2" waited=0
+    REAPED_EXIT=0
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$waited" -ge "$timeout" ]; then
+            _log "child pid $pid still alive after ${timeout}s — SIGKILL last resort"
+            kill -9 "$pid" 2>/dev/null
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    wait "$pid"
+    REAPED_EXIT=$?
+    return 0
+}
+
+trap '_handle_signal TERM' TERM
+trap '_handle_signal INT' INT
+
+# ── The run: the bounded exit-75 retry, then the child's exit code ─────────
+# `env -i` builds the child's environment from the EXPLICIT allow-list and
+# nothing else (no glob, no inheritance). `env` execs the binary, so the
+# child's process image IS the binary.
+#
+# The exit-code map (the house classify_exit):
+#   0   clean stop    -> exit 0; the unit's Restart=on-failure does not
+#                        restart it (a clean stop is the operator's intent)
+#   75  boot tempfail -> RETRIED HERE, within the bounded budget; when the
+#                        budget is exhausted the wrapper exits 75 and the
+#                        unit's RestartPreventExitStatus=75 keeps systemd
+#                        from adding a second supervisor
+#   78  refuse        -> exit 78; RestartPreventExitStatus=78 never retries
+#   other             -> the child's code is propagated; systemd's
+#                        Restart=on-failure owns crash revival
+attempt=0
+backoff="$TEMPFAIL_BACKOFF_START_S"
+child_exit=0
+
+while :; do
+    attempt=$((attempt + 1))
+    env -i "${CHILD_ENV[@]}" "$BIN" &
+    CHILD_PID=$!
+    wait "$CHILD_PID"
+    child_exit=$?
+    CHILD_PID=0
+
+    if [ "$SHUTDOWN_REQUESTED" -eq 1 ]; then
+        # wait was interrupted by the trap; the child received the forwarded
+        # signal and is inside its graceful shutdown. Bound the wait, then
+        # exit with the child's real exit code (143 = SIGTERM).
+        reaped="$(jobs -p | head -1)"
+        if [ -n "$reaped" ] && kill -0 "$reaped" 2>/dev/null; then
+            CHILD_PID="$reaped"
+            _reap_child_bounded "$reaped" "$CHILD_STOP_WAIT_S"
+            child_exit="$REAPED_EXIT"
+        fi
+        CHILD_PID=0
+        _log "shutdown complete — exiting $child_exit (child's exit code)"
+        exit "$child_exit"
+    fi
+
+    if [ "$child_exit" -eq 75 ] && [ "$attempt" -lt "$TEMPFAIL_MAX_ATTEMPTS" ]; then
+        _log "child exited 75 (boot tempfail — DB unreachable?) — retrying in ${backoff}s (attempt ${attempt}/${TEMPFAIL_MAX_ATTEMPTS})"
+        sleep "$backoff" &
+        _sleeper=$!
+        wait "$_sleeper" 2>/dev/null
+        backoff=$((backoff * TEMPFAIL_BACKOFF_FACTOR))
+        if [ "$backoff" -gt "$TEMPFAIL_BACKOFF_CAP_S" ]; then
+            backoff="$TEMPFAIL_BACKOFF_CAP_S"
+        fi
+        if [ "$SHUTDOWN_REQUESTED" -eq 1 ]; then
+            _log "shutdown requested during the backoff — exiting 0"
+            exit 0
+        fi
+        continue
+    fi
+
+    if [ "$child_exit" -eq 75 ]; then
+        _log "child exited 75 (boot tempfail) — the retry budget is exhausted (${TEMPFAIL_MAX_ATTEMPTS} attempts); exiting 75 (the unit's RestartPreventExitStatus=75 keeps the surface down until it is restarted)"
+        exit 75
+    fi
+
+    _log "child exited $child_exit — exiting $child_exit"
+    exit "$child_exit"
+done

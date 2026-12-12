@@ -6379,6 +6379,70 @@ class LiveViewsConfig(BaseSettings):
             "URLs (recommended for behind-OAuth-proxy deployments)."
         ),
     )
+    # ── ENSEMBLE-53: the STANDALONE PUBLIC-SURFACE ROLE (phase A) ───────
+    # FOUR FLAT fields on LiveViewsConfig. FLAT, not a nested block:
+    # there is NO ``env_nested_delimiter`` anywhere in ``daemon/``
+    # (grep: zero hits), so a nested sub-model under this config reads
+    # NO env var here — a nested block would make the role
+    # un-settable per process, and the install ``config.yaml`` is SHARED
+    # by the main and the standalone (the role MUST be per-process).
+    # ⇒ the flat field is the only shape that gives the role an env var.
+    # The env var names fall out of ``env_prefix="ENSEMBLE_LIVE_VIEWS_"``.
+    #
+    # Every description below STATES the absent-config resolution
+    # (NEUTRAL) and names the env var — the absent-config ledger
+    # (docs/guidelines/guideline-absent-config-neutral.md) pins these
+    # tokens.
+    standalone_role: str | None = Field(
+        default=None,
+        description=(
+            "The STANDALONE ROLE MARKER for this process: "
+            "``main-fenced`` or ``public-surface``. Env: "
+            "ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE. ABSENT => NEUTRAL: no "
+            "standalone role, no fence, no second process — the app "
+            "behaves exactly as today (the resolver's "
+            "resolve_role(None, None) -> None). The install config.yaml "
+            "is SHARED by both processes, so the ENV tier is the role's "
+            "per-process channel; a yaml value only applies when it is "
+            "explicitly set (a non-None yaml value beats env for the "
+            "live_views block)."
+        ),
+    )
+    standalone_bind_host: str | None = Field(
+        default=None,
+        description=(
+            "Bind host for the standalone public-surface role (the "
+            "operator-declared LAN address, e.g. 192.168.1.151). Env: "
+            "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST. ABSENT => "
+            "NEUTRAL: the public role falls back to config.daemon.host "
+            "(the bind-evidence tier of the URL resolver). This is its "
+            "own key on purpose — DAEMON_PORT/daemon.host in the shared "
+            "yaml would drag the MAIN's bind along with it."
+        ),
+    )
+    standalone_bind_port: int | None = Field(
+        default=None,
+        description=(
+            "Bind port for the standalone public-surface role (the unit "
+            "sets 9850 explicitly). Env: "
+            "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT. ABSENT => "
+            "NEUTRAL: the public role falls back to config.daemon.port; "
+            "the fallback is the MAIN's port and two processes cannot "
+            "share a port, so the unit MUST set this key."
+        ),
+    )
+    trusted_front: bool = Field(
+        default=False,
+        description=(
+            "Anchor: an operator-declared trusted front (a TLS-terminating "
+            "proxy) sits in front of this process. Env: "
+            "ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT. ABSENT (False) => "
+            "NEUTRAL: no front is declared, so the forwarded-scheme "
+            "chain behaves EXACTLY as today (the blind read) — the "
+            "tightening is opt-in, and declaring it later is safe "
+            "(absent-config resolution: NEUTRAL, not stricter)."
+        ),
+    )
     # P2 of live-view-passcode (phase2-plan.md D14): per-IP
     # token-bucket knobs for the public-lane verify endpoint.
     # Env vars: ``ENSEMBLE_LIVE_VIEWS_VERIFY_RATE_LIMIT_CAPACITY`` /

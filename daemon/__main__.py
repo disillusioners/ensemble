@@ -661,6 +661,63 @@ def _start_schema_registry_warm() -> None:
         )
 
 
+def _serve_public_surface(config, mode, run_preflight: bool = True) -> None:
+    """The STANDALONE's boot path (ENSEMBLE-53).
+
+    A SEPARATE boot path, not a flag on the main's: the standalone runs
+    the SLIM FACTORY (``daemon/standalone_public_app.py`` — never
+    ``create_app()``), under the ROLE-SCOPED LIFESPAN
+    (``daemon/standalone_public_lifespan.py`` — never the main's
+    lifespan), on its OWN bind.
+
+    ITS OWN BIND: ``live_views.standalone_bind_host`` /
+    ``live_views.standalone_bind_port``, falling back to
+    ``config.daemon.host`` / ``config.daemon.port``. The bind port has
+    its OWN key on purpose — a ``DAEMON_PORT`` in the unit would be
+    SILENTLY SHADOWED by the install yaml's ``daemon.port`` (the yaml
+    beats env for the daemon block), and two processes cannot share a
+    port.
+
+    NEVER ``launcher.sh``: the launcher's boot sweep reaped the live
+    launcher+daemon pair in the 2026-10-31 incident.
+    """
+    from .standalone_public_app import create_public_surface_app
+
+    # The DB preflight (exit 75 on definite PG unreachability) — the
+    # standalone holds its OWN DB handle, so the probe is as load-bearing
+    # here as it is on the main. The frozen entry (run_app.py) runs it
+    # itself, exactly as on the main's path.
+    if run_preflight:
+        _boot_db_preflight()
+
+    app = create_public_surface_app(config)
+
+    host = config.live_views.standalone_bind_host or config.daemon.host
+    port = config.live_views.standalone_bind_port or config.daemon.port
+
+    logger.info(
+        "[Standalone] role=%s source=%s serving the public live-views "
+        "surface on %s:%s (the main-only boot steps are skipped)",
+        mode.role,
+        mode.source,
+        host,
+        port,
+    )
+
+    uvicorn_config = uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        reload=False,
+        access_log=False,
+        timeout_graceful_shutdown=config.daemon.graceful_shutdown_timeout_seconds,
+    )
+    _serve_with_bind_retry(
+        uvicorn_config,
+        max_wait_s=config.daemon.bind_retry_max_wait_seconds,
+    )
+
+
 def main(run_preflight: bool = True):
     """Main entry point.
 
@@ -705,20 +762,100 @@ def main(run_preflight: bool = True):
     # must never block boot. Full mechanism + census evidence: module
     # docstring and
     # docs/investigations/2026-10-18-o8-stale-subprocess-sweep-and-killmode-audit.md
-    try:
-        from .services.boot_subprocess_sweep import sweep_stale_subprocesses
+    # ─────────────────────────────────────────────────────────────
+    # ENSEMBLE-53: the ROLE MARKER (the standalone public surface).
+    #
+    # The role is read from the ENV *before* the config is loaded, for
+    # two reasons:
+    #
+    # 1. The install config.yaml is SHARED by the main and the
+    #    standalone ⇒ the ENV tier is the only PER-PROCESS channel for
+    #    the role (the yaml value can never tell the two apart).
+    # 2. The boot stale-subprocess sweep below is a MAIN-ONLY boot step
+    #    and it runs BEFORE the config load ⇒ the public role has to be
+    #    known before it, or the public process would run the main's
+    #    sweep.
+    #
+    # The AUTHORITATIVE resolution (env + the post-merge yaml tier)
+    # happens after ``load_config()`` — see the role dispatch below.
+    # ─────────────────────────────────────────────────────────────
+    from .services.standalone_mode import (
+        ROLE_MAIN_FENCED,
+        ROLE_PUBLIC_SURFACE,
+        STANDALONE_ROLE_ENV_VAR,
+        read_role_from_env,
+        resolve_standalone_mode,
+    )
 
-        sweep_stale_subprocesses()
-    except SystemExit:
-        raise
-    except Exception as exc:  # fail-open belt around the module's own fail-open
-        logger.warning(
-            "Boot stale-subprocess sweep: skipped (fail-open): %s: %s",
-            type(exc).__name__, exc,
+    _env_role = read_role_from_env()
+    _public_role = bool(
+        _env_role and _env_role.strip().lower() == ROLE_PUBLIC_SURFACE
+    )
+
+    if _public_role:
+        # The public role NEVER runs the boot stale-subprocess sweep:
+        # the sweep reaps processes in its OWN cgroup, and a
+        # hand-started standalone inherits the main's cgroup and becomes
+        # reapable. The guard is still pinned EXPLICITLY — never
+        # `env -u` on it (that strips the ambient guard and the sweep
+        # would then kill LIVE processes) — so a later edit that
+        # re-enables the sweep on this path cannot reap the main's tree.
+        os.environ["ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES"] = "0"
+        logger.info(
+            "[Standalone] role=public-surface — the boot stale-subprocess "
+            "sweep is SKIPPED (a main-only boot step); "
+            "ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES is pinned to 0"
         )
+    else:
+        try:
+            from .services.boot_subprocess_sweep import sweep_stale_subprocesses
+
+            sweep_stale_subprocesses()
+        except SystemExit:
+            raise
+        except Exception as exc:  # fail-open belt around the module's own fail-open
+            logger.warning(
+                "Boot stale-subprocess sweep: skipped (fail-open): %s: %s",
+                type(exc).__name__, exc,
+            )
 
     # Load config to get host/port
     config = load_config()
+
+    # ─────────────────────────────────────────────────────────────
+    # ENSEMBLE-53: the ROLE DISPATCH.
+    #
+    # The public role ⇒ the SLIM FACTORY, its OWN bind, and the
+    # main-only boot steps SKIPPED (the boot stale-subprocess sweep
+    # above, the release-pointer/journal boot check, the LLM config
+    # wiring, the schema-registry warm). The main role (or an absent
+    # role) ⇒ today's path, unchanged.
+    # ─────────────────────────────────────────────────────────────
+    _mode = resolve_standalone_mode(yaml_role=config.live_views.standalone_role)
+    if _mode.source == "invalid":
+        logger.error(
+            "[Standalone] the role marker %r is NOT a known role "
+            "(expected %r or %r) — resolving to NEUTRAL (today's "
+            "behaviour)",
+            _mode.raw_role,
+            ROLE_MAIN_FENCED,
+            ROLE_PUBLIC_SURFACE,
+        )
+    if _mode.role == ROLE_PUBLIC_SURFACE:
+        if not _public_role:
+            # The yaml tier selected the public role, but the ENV tier
+            # (the per-process channel) did not ⇒ the boot sweep has
+            # already run on this path. Say so LOUD: the install
+            # config.yaml is shared, so a yaml-only public role is a
+            # misconfiguration.
+            logger.warning(
+                "[Standalone] role=public-surface came from the YAML tier "
+                "only — the boot sweep already ran on this path (the role "
+                "must be set per process via %s)",
+                STANDALONE_ROLE_ENV_VAR,
+            )
+        _serve_public_surface(config, _mode, run_preflight)
+        return
 
     # Apply LLM-specific class-level config that must be set before any
     # ThinkingChatOpenAI instance is created.

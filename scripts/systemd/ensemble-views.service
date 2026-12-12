@@ -1,0 +1,60 @@
+# Ensemble public live-views surface (standalone role) — ARTIFACT, not applied.
+# The house shape is inherited from scripts/systemd/ensemble-daemon.service
+# (the ONLY .service in the repo, and a TEMPLATE that is never installed
+# as-is — scripts/upgrade/adopt-unit.sh:352-363 resolves it by a hard-coded
+# path, so a second template needs an explicit resolver arm: §7.5).
+[Unit]
+Description=Ensemble public live-views surface (standalone role)
+After=network-online.target ensemble-main.service
+Wants=network-online.target
+# PartOf propagates the promote's STOP and RESTART of ensemble-main to this
+# unit; it does NOT propagate FAILURE.
+# NO Requires=, NO BindsTo= — those would kill the public surface with the
+# main, which is the opposite of the goal.
+PartOf=ensemble-main.service
+
+[Service]
+Type=simple
+User=nea
+WorkingDirectory=/home/nea/agents-ensemble
+# The exec WRAPPER, NOT launcher.sh (launcher.sh runs the boot sweep that
+# reaped the live launcher+daemon pair in the 2026-10-31 incident) and NOT
+# EnvironmentFile= (D-Bus exposes every secret in it to any local uid).
+ExecStart=/home/nea/agents-ensemble/ensemble-views
+Restart=on-failure
+RestartSec=10
+# 75 = the boot DB preflight's tempfail (the wrapper retries it in-process
+# with a capped backoff; systemd must not add a second supervisor);
+# 78 = a configuration refusal (never retried).
+RestartPreventExitStatus=75 78
+SuccessExitStatus=143
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
+TimeoutStopSec=90
+# The unit carries NO .env-derived Environment= lines (the zero-env
+# contract: systemd exposes Environment= to ANY local uid via D-Bus, and
+# unit-file mode 0600 does not gate that read). The five lines below are
+# NON-SECRET operational markers; the secrets are supplied by the wrapper
+# from an explicit per-variable allow-list.
+Environment=MALLOC_ARENA_MAX=2
+Environment=ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE=public-surface
+Environment=ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=192.168.1.151
+Environment=ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT=9850
+# Pinned EXPLICITLY — never `env -u` on it (that strips the ambient guard
+# and the boot sweep then kills LIVE processes).
+Environment=ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
+# NO ENSEMBLE_RAM_GUARD line — the RAM-guard boot sweep runs inside the
+# MAIN's lifespan and is host-wide/prefix-only: run here it would stop
+# the MAIN's live tool lanes (§7.8).
+# A SINGLE uvicorn worker: N workers would multiply the passcode
+# rate-limit capacity (5 burst / 5 per minute per IP by default) by N.
+MemoryHigh=1G
+MemoryMax=1600M
+CPUQuota=200%
+# NO WatchdogSec — sd_notify is not wired (the house precedent).
+
+[Install]
+# The .wants symlink makes `systemctl start "$ENSEMBLE_RESTART_UNIT"`
+# bring BOTH units onto the new current/ — closing the skew window.
+WantedBy=ensemble-main.service
