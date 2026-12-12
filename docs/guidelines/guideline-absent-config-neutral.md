@@ -93,11 +93,11 @@ the independent gate read dcb20b54 (leader 3e8bb909); this lane did not measure 
 surface itself. The CODE side is this lane's static source read, with the file:line named
 in row 6. The REPORTING half is TAKEN — a default presented as a set value is a reporting
 lie; the g8-peak-reporting module makes the settings GET and the skip record carry the
-window's provenance. The BEHAVIOUR half is DECLINED — carried in the unified open-item
-block (§8, item (iii)): absent => the default window is ACTIVE for the scan service
-(predicate: `daemon/services/blueprint_scan_service.py:118-133`); proposed change: absent
-=> NO window for the scan service (neutral-by-absent). Declined because it changes WHEN a
-background scanner runs — an operator-facing behaviour decision, not a documentation fix.
+window's provenance. The BEHAVIOUR half is DECLINED — carried in Block 2 of the
+open-item block (§8, item (c)): absent => the default window is ACTIVE for the scan
+service (predicate: `daemon/services/blueprint_scan_service.py:118-133`); proposed change:
+absent => NO window for the scan service (neutral-by-absent). Declined because it changes
+WHEN a background scanner runs — an operator-facing behaviour decision, not a documentation fix.
 
 **(b) Schedule `on_no_data`.** The instrument is this lane's source read of
 `daemon/services/schedule_condition.py` (the dataclass default at :109, the parse default
@@ -106,7 +106,7 @@ at :169, the gate's open/closed branch at :339) and `daemon/models/schedule.py:2
 is FIXED IN THIS SAME MERGE by the sibling g8-on-no-data module to the non-authorising
 direction ("closed") — UNKNOWN may never authorise (the standing rule from the
 condition-gated schedules work, `9e3551f8`). The LIVE ROW is NOT edited and REMAINS open —
-carried in the unified open-item block (§8, items (i) and (ii)), with its identifiers
+carried in Block 1 of the open-item block (§8, items (a) and (b)), with its identifiers
 VERBATIM:
 
 - row: `disk-threshold-maintenance-90`
@@ -165,6 +165,8 @@ daemon/config.py:1826-1837 :: admission_gate: bool = Field(
 daemon/config.py :: an empty value binds the ON
 # --- row 1 (cont.): the IMMEDIATE BRAKE's short-circuit — the branch that ADMITS without the pre-spawn refusal when the gate is OFF (LINE-pinned — nobody edits this file in this merge) ---
 daemon/services/ram_guard/guard.py:866 :: if not self._enabled or not self._admission_gate:
+# --- Block 1's data-path measurement: the managed tier's metrics switch (LINE-pinned — no sibling edits this file) ---
+daemon/config.py:957-965 :: metrics_enabled: bool = Field(
 # --- row 2: ENSEMBLE_BOOT_AUTO_CONTINUED_PRESERVE (TOKEN-pinned — g8-discard edits this file) ---
 daemon/repositories/task/repository.py :: the F-1 wedge fix is the deliverable
 daemon/repositories/task/repository.py :: BOOT_AUTO_CONTINUED_PRESERVE_KILL_SWITCH_ENV
@@ -198,8 +200,8 @@ docs/guidelines/guideline-absent-config-neutral.md :: ruling on the admission ru
 docs/guidelines/guideline-absent-config-neutral.md :: Open items, known risks, and the re-stamp obligation
 <!-- pin-register: end -->
 
-The register ships EXACTLY 26 pins = 5 line/range pins + 21 token pins. `EXPECTED_PIN_COUNT`
-in the test is 26 and is asserted with `==`: deleting any pin REDs, adding any pin REDs.
+The register ships EXACTLY 27 pins = 6 line/range pins + 21 token pins. `EXPECTED_PIN_COUNT`
+in the test is 27 and is asserted with `==`: deleting any pin REDs, adding any pin REDs.
 If the count legitimately changes, the constant changes WITH the register — never
 silently loosened.
 
@@ -214,39 +216,81 @@ instances; make a negative fleet budget degrade to NEUTRAL; `RAM_GUARD_ADMISSION
 as the brake — is the commissioning authority's decision, relayed upward with this
 artifact. Nothing here softened, disabled, or neutralised the guard.
 
-**NAMED OPEN ITEMS — ONE BLOCK, THREE ITEMS (relayed upward).** All three are LIVE
-surfaces; the live change is commissioned SEPARATELY as ONE operation with ONE receipt —
-it is NOT folded into this standards lane. (The earlier single-item framing — G8-OPEN-1
-the peak-hours behaviour half, G8-OPEN-2 the live on_no_data row — is folded into this
-block: items (i) and (ii) were G8-OPEN-2; item (iii) was G8-OPEN-1.)
+**NAMED OPEN ITEMS — TWO BLOCKS, ONE RECEIPT PER SURFACE (relayed upward).** The front
+door's rule is ONE RECEIPT PER SURFACE: a receipt that carries two surfaces' changes
+cannot be read for either — if the receipt is green, which one was green? So the two live
+surfaces are NOT bundled. Each block's live change is commissioned SEPARATELY, with its
+own receipt, and is NOT folded into this standards lane. (The earlier single-item framing
+— G8-OPEN-1 the peak-hours behaviour half, G8-OPEN-2 the live on_no_data row — is folded
+into these blocks: (a) and (b) are Block 1; (c) is Block 2.)
 
-- **(i) THE on_no_data CONTRACT.** House rule, verbatim: "UNKNOWN may never authorise."
-  A destructive action must not fire because its metric was absent. INTENDED VALUE:
-  `on_no_data` must NEVER authorise — the non-authorising direction ("closed"). The tree
-  default is fixed in this same merge by the g8-on-no-data module; the LIVE row
-  `disk-threshold-maintenance-90` (condition `ensemble_disk_avail_bytes < 11958000000`,
-  `on_no_data: open`) is NOT edited and keeps its fail-open direction.
-- **(ii) THE THRESHOLD VALUE.** The row's value `11958000000` => the true caution line
-  `12839804731` B. Arithmetic, re-derived independently in this lane: 11.958 GiB =
-  11.958 x 1,073,741,824 = 12,839,804,731.392 B, i.e. 12,839,804,731 B (floor); the row's
-  11,958,000,000 B = 11.136755 GiB; the difference is 881,804,731 B = 0.8212 GiB. So the
-  row fires ~0.82 GiB EARLY: SAFE but MISLABELLED — GB and GiB were conflated at the
-  moment of the ruling. It is NOT dangerous: it keeps MORE headroom than intended. The
-  row's contents are attributed to the independent gate read dcb20b54 (leader 3e8bb909) —
-  this lane did not read the live row itself.
-- **(iii) THE NEIGHBOURING LIE.** The scanner's absent peak-window resolves to ACTIVE
-  while the Settings GET reports that default AS IF IT WERE SET (13 skips in 7 days,
-  every one stamped peak=12-20 tz=GMT+7, ZERO `blueprint_peak_hours_*` rows; measured by
-  the independent gate read dcb20b54 (leader 3e8bb909)). The REPORTING half IS fixed in
-  this same merge by the g8-peak-reporting module — the GET now carries the window's
-  provenance (`source="default"|"stored"`) and the skip log carries it too. What remains
-  live and unedited is the DEFAULT VALUE and the scanner's ACTIVE-by-default behaviour
-  (predicate: `daemon/services/blueprint_scan_service.py:118-133`); proposed change:
-  absent => NO window for the scan service (neutral-by-absent) — declined here because it
-  changes WHEN a background scanner runs.
+**BLOCK 1 — COMMISSION 1: ONE ROW, ONE RECEIPT, ONE RESTART.** Carries (a) and (b)
+TOGETHER because they are BOTH ON THE SAME ROW (`disk-threshold-maintenance-90`), read by
+the SAME evaluator, and one live-row edit with one restart covers both.
+
+Identifiers (verbatim):
+
+- row: `disk-threshold-maintenance-90`
+- condition: `ensemble_disk_avail_bytes < 11958000000`
+- `on_no_data: open`
+
+**(a) THE on_no_data CONTRACT.** House rule, verbatim: "UNKNOWN may never authorise." A
+destructive action must not fire because its metric was absent. INTENDED: `on_no_data`
+must NEVER authorise — the non-authorising direction ("closed"). The tree default is
+fixed in this same merge by the g8-on-no-data module; the LIVE row is NOT edited and
+keeps its fail-open direction.
+
+**(b) THE THRESHOLD VALUE.** `11958000000` => `12,839,804,731 B` (the 11.958 GiB caution
+line; the current value is 11.137 GiB, ~0.82 GiB early; SAFE but MISLABELLED — GB and
+GiB were conflated at the moment of the ruling, so the row keeps MORE headroom than
+intended; it is NOT dangerous). Arithmetic re-derived independently in this lane:
+11.958 GiB = 11.958 x 1,073,741,824 = 12,839,804,731.392 B, i.e. 12,839,804,731 B
+(floor); the row's 11,958,000,000 B = 11.136755 GiB; the difference is 881,804,731 B =
+0.8212 GiB. The row's contents are attributed to the independent gate read dcb20b54
+(leader 3e8bb909) — this lane did not read the live row itself.
+
+The receipt must state BOTH what changed AND the firing behaviour BEFORE and AFTER.
+
+>>> THE DATA-PATH QUESTION STAYS OPEN IN THIS OPEN ITEM — IT IS NOT RESOLVED BY
+OPTIMISM <<< `metrics_enabled` is FALSE while this condition gates on a METRIC.
+Correcting `on_no_data` on a condition whose DATA PATH IS UNVERIFIED could change the
+schedule's firing behaviour IN THE WRONG DIRECTION. Measured in this lane (re-verified
+here, count-only): `ENSEMBLE_METRICS_ENABLED` is UNSET in all three installs readable
+(`/home/nea/agents-ensemble/.env`, `/home/nea/agents-ensemble-dev/.env`,
+`/home/nea/ensemble-src/.env`) => the managed tier applies => `limits.metrics_enabled`
+is a Field with default False ("OFF ⇒ /metrics serves an empty 200 and the samplers stop
+ticking"; pinned) => `ensemble_disk_avail_bytes` is published by the metrics_query
+wiring's disk-availability gauge, so with the samplers stopped the condition's metric is
+NEVER published and the condition has NO DATA AT ALL => `on_no_data` decides on EVERY
+evaluation. The live MANAGED value is DB-backed and THIS LANE DID NOT READ IT: the data
+path is UNVERIFIED, therefore the live edit is commissioned WITH THAT QUESTION CARRIED,
+not assumed away — that is exactly the class of failure this commission is about, a gate
+resolved on a value nobody confirmed was flowing.
+
+**BLOCK 2 — COMMISSION 2: ITS OWN SURFACE, ITS OWN RECEIPT.** Carries (c) ALONE.
+
+**(c) THE OPERATOR-SURFACE LIE.** The scanner's absent peak-window resolves to ACTIVE
+while the Settings GET reports that default AS IF IT WERE SET (13 skips in 7 days, every
+one stamped peak=12-20 tz=GMT+7, ZERO `blueprint_peak_hours_*` rows; instrument: the
+independent gate read dcb20b54, leader 3e8bb909). NEITHER is the disk schedule's row;
+NEITHER affects when the disk schedule fires — bundling them would put a blueprint-scan
+default and a disk-schedule condition under ONE receipt.
+
+What it IS: an OPERATOR-SURFACE LIE — the surface that REPORTS the effective value is
+not the surface that COMPUTES it. It deserves its own receipt precisely because it is a
+lie about a setting, and a lie that PERSISTS AFTER ITS OWN FIX: this merge fixed the
+REPORTING half only (the GET and the skip log now carry the window's provenance,
+`source="default"|"stored"`); the DEFAULT VALUE and the scanner's ACTIVE-by-default
+behaviour remain live.
+
+absent => ACTIVE is the defect; the fix is the DEFAULT. The scanner's default must resolve
+to NEUTRAL (or the setting must exist and be set); the Settings GET must report a
+default AS A DEFAULT. a surface that reports a default as if it were set is a surface NO
+READER CAN TRUST — and every other gate in the house reads its values through it.
 
 **fixed in the tree = the DECLARATION / contract / default; still live and UNEDITED = the
-schedule row, the threshold value, and the settings default.**
+schedule row and its threshold value (Block 1's surface), and the settings default
+(Block 2's surface).**
 
 **Re-stamp obligation.** Sibling modules in this merge edit token-pinned files; a sibling
 edit that removes or rewords a pinned TOKEN must RE-STAMP the register in the same change
