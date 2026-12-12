@@ -45,11 +45,15 @@ check, BEFORE the atomic write and BEFORE the passcode mint: a hit
 writes NOTHING, mints NOTHING, and leaves the interactive page
 untouched.
 
-The fence SKIPS itself (and the write proceeds) when the interactive
-service is ABSENT or the lookup RAISES: a service that owns no rows
-cannot own the path, and the SERVING path is fail-closed on its own
-(the interactive lane answers a uniform 404 when its service is
-missing).
+The fence is FAIL-CLOSED on BOTH degraded arms: when the interactive
+service is ABSENT, or when the lookup RAISES, the write is REFUSED.
+A service that is absent at write time may be present at serve time,
+and a lookup that cannot be evaluated cannot rule out a registered
+interactive page — in either case a possibly-registered interactive
+page cannot be ruled out, so the generic writer refuses rather than
+risk landing agent bytes under that page's CSP. (The serving path is
+independently fail-closed, but independence is not a licence to
+skip the write-time check.)
 
 House rules honored here
 -------------------------
@@ -66,6 +70,7 @@ import asyncio
 import logging
 import os
 import tempfile
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Annotated
 
 from pydantic import BaseModel, Field
@@ -98,7 +103,8 @@ sees the page.
 Rules that matter:
 * ``path`` is RELATIVE to the ``reports`` root; ``.html`` is appended
   when the path carries no extension. Only ``.html`` pages are
-  accepted.
+  accepted. The path must be CANONICAL (no ``//``, no ``.`` segments,
+  no trailing slashes).
 * ``path`` must be PLAIN — a percent-encoded path (``%2e``, ``%20``)
   is REFUSED, because the write path stores the token literally while
   the serve path decodes it: an encoded path would land on disk under
@@ -111,6 +117,12 @@ Rules that matter:
 * A path owned by a REGISTERED interactive Q&A page is REFUSED — the
   generic writer never creates and never overwrites it (that page is
   served under its own CSP and could otherwise act as the operator).
+  The fence is FAIL-CLOSED: an absent interactive service, or a lookup
+  that raises, also REFUSES the write — a possibly-registered
+  interactive page can never be ruled out.
+* The path must be CANONICAL (no ``//``, no ``.`` segments, no
+  trailing slashes) — non-canonical forms are REFUSED so an alias
+  cannot bypass the interactive-page fence.
 * The page is written ATOMICALLY and durably (same-directory temp
   file + fsync + rename) — a reader never sees a torn page.
 * The tool NEVER mutates the HTML you pass it; the served bytes are
@@ -170,12 +182,12 @@ def _resolve_interactive_service(manager: "InstanceManager"):
     service lives (the ``live_view_interactive_service`` attribute, the
     ``_live_view_interactive_service`` attribute, then the lazy
     ``daemon.services.live_view_interactive_service`` import built on
-    ``manager.engine`` / ``manager._engine``).
+    ``manager.engine`` / ``manager._engine``.
 
     Returns the ``(service, error)`` pair of the sibling resolver. A
-    missing service is NOT an error for this tool: the fence skips
-    itself (see :func:`_lookup_interactive_view_id`) and the write
-    proceeds.
+    missing service IS an error for this tool: the fence is fail-closed
+    and the write is REFUSED (see the fence step), because a service
+    that is absent at write time may be present at serve time.
     """
     try:
         from daemon.tools.live_view_qa import (
@@ -194,11 +206,13 @@ def _lookup_interactive_view_id(
 ) -> str | None:
     """Return the id of the interactive view registered at ``(root, rel)``.
 
-    ``None`` means NO interactive view owns the path — and ALSO that the
-    lookup could not be performed (the service exposes no path lookup
-    and holds no engine, or the lookup raised). The caller then PROCEEDS
-    with the write: a lookup that cannot answer owns nothing, and the
-    serving path is fail-closed on its own.
+    ``None`` means NO interactive view owns the path — i.e. the lookup
+    ran and found no row (a MISS), including the case where the service
+    exposes no path lookup and holds no engine (nothing to look up).
+    It does NOT mean "the lookup could not be performed": a lookup that
+    RAISES propagates the exception instead of returning ``None``, so the
+    caller can distinguish a clean MISS from a degraded arm and fail
+    closed.
 
     TWO LEGS, in order:
 
@@ -211,21 +225,15 @@ def _lookup_interactive_view_id(
        shared engine — the fallback that keeps this fence LOAD-BEARING
        on a service that does not expose the lookup.
 
-    A lookup that RAISES is reported and swallowed (never propagated):
-    the fence skips itself rather than failing the write, and the write
-    path itself stays fail-closed on the serving side.
+    A lookup that RAISES propagates (never swallowed): the fence refuses
+    the write rather than skip itself, because a lookup that cannot be
+    evaluated cannot rule out a registered interactive page. The serving
+    path is independently fail-closed, but independence is not a licence
+    to skip the write-time check.
     """
     finder = getattr(service, "find_view_by_path", None)
     if callable(finder):
-        try:
-            view = finder(root_name, rel)
-        except Exception as exc:  # noqa: BLE001 — reported, never raised
-            logger.warning(
-                "[view_write] the interactive path lookup raised (%s) — "
-                "the interactive-page fence is skipped",
-                type(exc).__name__,
-            )
-            return None
+        view = finder(root_name, rel)
         if view is None:
             return None
         if isinstance(view, (tuple, list)) and view:
@@ -252,30 +260,22 @@ def _lookup_interactive_view_id(
         engine = getattr(manager, "_engine", None)
     if engine is None:
         return None
-    try:
-        from sqlmodel import Session, select
+    from sqlmodel import Session, select
 
-        from daemon.repositories.live_view_interactive.models import (
-            LiveViewInteractiveView,
-        )
+    from daemon.repositories.live_view_interactive.models import (
+        LiveViewInteractiveView,
+    )
 
-        with Session(engine) as session:
-            stmt = select(LiveViewInteractiveView).where(
-                LiveViewInteractiveView.root_name == root_name,
-                LiveViewInteractiveView.rel_path == rel,
-            )
-            row = session.exec(stmt).first()
-        if row is None:
-            return None
-        view_id = getattr(row, "id", None)
-        return view_id if isinstance(view_id, str) and view_id else None
-    except Exception as exc:  # noqa: BLE001 — reported, never raised
-        logger.warning(
-            "[view_write] the interactive path lookup failed (%s) — "
-            "the interactive-page fence is skipped",
-            type(exc).__name__,
+    with Session(engine) as session:
+        stmt = select(LiveViewInteractiveView).where(
+            LiveViewInteractiveView.root_name == root_name,
+            LiveViewInteractiveView.rel_path == rel,
         )
+        row = session.exec(stmt).first()
+    if row is None:
         return None
+    view_id = getattr(row, "id", None)
+    return view_id if isinstance(view_id, str) and view_id else None
 
 
 def _remove_unpublished_page(target, *, existed: bool) -> None:
@@ -331,7 +331,10 @@ class ViewWriteInput(BaseModel):
                 "Relative path under the reports root, e.g. "
                 "'2026-10-19/board.html'. '.html' is appended when the "
                 "path carries no extension. No leading '/', no '..' "
-                "segments, no backslashes, no control characters."
+                "segments, no backslashes, no control characters. The "
+                "path must be CANONICAL: no '//' separators, no '.' "
+                "segments, no trailing slashes — non-canonical forms "
+                "are REFUSED."
             )
         ),
     ]
@@ -409,7 +412,9 @@ def create_view_write_tools(
                 description=(
                     "Relative path under the reports root, e.g. "
                     "'2026-10-19/board.html'. '.html' is appended when the "
-                    "path carries no extension."
+                    "path carries no extension. The path must be CANONICAL "
+                    "(no '//' separators, no '.' segments, no trailing "
+                    "slashes) — non-canonical forms are REFUSED."
                 )
             ),
         ],
@@ -559,6 +564,26 @@ def create_view_write_tools(
                 f"malformed path {rel!r} (relative only — no leading '/', "
                 f"no '..' segments, no backslashes, no control chars)"
             )
+        # ── 3b. canonical form (REFUSE aliases) ──────────────────
+        # ``is_well_formed_rel_path`` ADMITS alias forms such as
+        # ``qa//page.html``, ``qa/./page.html`` and trailing-slash
+        # variants (only ``..`` is refused there). The interactive-page
+        # fence looks up the LITERAL string with exact equality, so an
+        # alias would MISS a row registered as ``qa/page.html`` and, with
+        # overwrite=True, agent HTML would land on that page and be served
+        # under its CSP. The strict invariant is "a write may only
+        # target the exact canonical string it tested": REFUSE (not
+        # canonicalise) any non-canonical form, so every later use of
+        # ``rel`` (fence lookup, target, passcode mint, URLs) sees only
+        # the canonical string. Run BEFORE extension handling so a
+        # trailing slash on the raw input is caught (extension handling
+        # would otherwise append ``.html`` and hide the alias).
+        canonical = PurePosixPath(rel).as_posix()
+        if canonical != rel:
+            return _error(
+                f"path must be canonical: non-canonical path "
+                f"(got {rel!r}, use {canonical!r})"
+            )
         ext = extension_for(rel)
         if ext == "":
             rel = f"{rel}.{REQUIRED_EXTENSION}"
@@ -599,15 +624,24 @@ def create_view_write_tools(
         # passcode mint (step 9). A hit therefore writes NOTHING, mints
         # NOTHING, and leaves the interactive page byte-identical.
         #
-        # SKIP: when the interactive service is absent, or the lookup
-        # raises, the check is SKIPPED and the write proceeds — a
-        # service that owns no rows cannot own this path, and the
-        # SERVING path is fail-closed on its own (the interactive lane
-        # answers a uniform 404 when its service is missing).
-        interactive_service, _interactive_err = _resolve_interactive_service(
+        # FAIL-CLOSED (both degraded arms): when the interactive service
+        # is absent, OR when the lookup raises, the write is REFUSED — a
+        # service absent at write time may be present at serve time, and
+        # a lookup that cannot be evaluated cannot rule out a registered
+        # interactive page. Only a clean MISS (lookup ran, found no row)
+        # lets the write proceed.
+        interactive_service, interactive_err = _resolve_interactive_service(
             manager
         )
-        if interactive_service is not None:
+        if interactive_service is None:
+            return _error(
+                "interactive live-view service is unavailable — the "
+                "interactive-page fence cannot be evaluated, so a "
+                "possibly-registered interactive page cannot be ruled "
+                "out. Nothing was written and no passcode was minted. "
+                f"({interactive_err})"
+            )
+        try:
             interactive_view_id = await asyncio.to_thread(
                 _lookup_interactive_view_id,
                 interactive_service,
@@ -615,15 +649,28 @@ def create_view_write_tools(
                 REPORTS_ROOT_NAME,
                 rel,
             )
-            if interactive_view_id:
-                return _error(
-                    f"{rel} is a registered interactive Q&A page "
-                    f"(view id {interactive_view_id}) — the generic HTML "
-                    f"writer may not create or overwrite it. Re-publish "
-                    f"the interactive page with view_qa_publish, or rotate "
-                    f"its write token with view_qa_rotate_token. Nothing "
-                    f"was written and no passcode was minted."
-                )
+        except Exception as exc:  # noqa: BLE001 — reported, never raised
+            logger.warning(
+                "[view_write] the interactive path lookup raised (%s) — "
+                "the interactive-page fence refuses the write",
+                type(exc).__name__,
+            )
+            return _error(
+                "the interactive-page fence could not be evaluated "
+                "because the path lookup raised "
+                f"({type(exc).__name__}) — a possibly-registered "
+                "interactive page cannot be ruled out. Nothing was "
+                "written and no passcode was minted."
+            )
+        if interactive_view_id:
+            return _error(
+                f"{rel} is a registered interactive Q&A page "
+                f"(view id {interactive_view_id}) — the generic HTML "
+                f"writer may not create or overwrite it. Re-publish "
+                f"the interactive page with view_qa_publish, or rotate "
+                f"its write token with view_qa_rotate_token. Nothing "
+                f"was written and no passcode was minted."
+            )
 
         # ── 6. size cap (write time) ─────────────────────────────
         # A page that cannot be served must NEVER be written.
@@ -804,7 +851,9 @@ Args:
         ``2026-10-19/board.html``. ``.html`` is appended when the path
         carries no extension; any other extension is refused. The path
         must be RELATIVE — no leading ``/``, no ``..`` segments, no
-        backslashes, no control characters.
+        backslashes, no control characters. The path must also be
+        CANONICAL — no ``//`` separators, no ``.`` segments, no
+        trailing slashes; non-canonical forms are REFUSED.
     html: The full HTML document (UTF-8). Served byte-for-byte.
     title: Human label (1-200 chars). Echoed in the result — NOT
         persisted and NOT injected into the HTML.
@@ -812,7 +861,9 @@ Args:
         an error and the original bytes stay intact. An overwrite does
         NOT bump the passcode generation: the URL stays stable. A path
         owned by a REGISTERED interactive Q&A page is REFUSED — the
-        generic writer never creates and never overwrites it.
+        generic writer never creates and never overwrites it. The fence
+        is FAIL-CLOSED: an absent interactive service, or a lookup that
+        raises, also REFUSES the write.
     refresh: Bump the passcode generation — a NEW passcode, and every
         outstanding grant cookie is revoked. This is the lockout-
         recovery path (10 wrong attempts lock the row).
@@ -836,9 +887,10 @@ Returns:
     Every rejection returns a typed ``"Error: ..."`` string — never a
     partial URL, never a crash. The typed envelopes are:
     service-not-wired · subsystem-disabled · reports-not-configured ·
-    bad-path · bad-extension · too-large · exists-without-overwrite ·
-    interactive-page-owned · write-IO-failure ·
-    passcode-service-missing · passcode-rejected.
+    bad-path · bad-extension · non-canonical-path · too-large ·
+    exists-without-overwrite · interactive-page-owned ·
+    interactive-service-unavailable · fence-evaluation-failed ·
+    write-IO-failure · passcode-service-missing · passcode-rejected.
 
 Notes:
     * A page larger than the 32 MiB served-page cap is REFUSED before

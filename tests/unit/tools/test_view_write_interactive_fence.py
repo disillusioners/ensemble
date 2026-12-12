@@ -402,13 +402,13 @@ def test_an_unrelated_interactive_page_does_not_block_its_neighbour(
     assert (reports_dir / "other.html").exists()
 
 
-def test_the_write_proceeds_when_the_interactive_service_is_absent(
+def test_the_write_is_refused_when_the_interactive_service_is_absent(
     live_views_service, passcode_service, reports_dir: Path
 ) -> None:
-    """SERVICE ABSENT ⇒ the fence skips itself and the write proceeds.
+    """SERVICE ABSENT ⇒ the fence is fail-closed and the write is REFUSED.
 
-    A service that owns no rows cannot own the path; the serving path
-    is fail-closed on its own.
+    A service that is absent at write time may be present at serve time,
+    so a possibly-registered interactive page cannot be ruled out.
     """
     manager = _ManagerDouble(live_views_service, passcode_service)
 
@@ -416,15 +416,16 @@ def test_the_write_proceeds_when_the_interactive_service_is_absent(
         _tool(manager), path="plain.html", html=_HTML, title="Plain page"
     )
 
-    assert not out.startswith("Error:"), out
-    assert (reports_dir / "plain.html").exists()
-    assert _passcode_row_count(passcode_service) == 1
+    assert out.startswith("Error:"), out
+    assert "interactive live-view service is unavailable" in out, out
+    assert not (reports_dir / "plain.html").exists()
+    assert _passcode_row_count(passcode_service) == 0
 
 
-def test_the_write_proceeds_when_the_lookup_raises(
+def test_the_write_is_refused_when_the_lookup_raises(
     live_views_service, passcode_service, reports_dir: Path
 ) -> None:
-    """A RAISED lookup ⇒ the fence skips itself and the write proceeds."""
+    """A RAISED lookup ⇒ the fence is fail-closed and the write is REFUSED."""
 
     class _ExplodingService:
         def find_view_by_path(self, root_name, rel):
@@ -440,8 +441,9 @@ def test_the_write_proceeds_when_the_lookup_raises(
         _tool(manager), path="plain.html", html=_HTML, title="Plain page"
     )
 
-    assert not out.startswith("Error:"), out
-    assert (reports_dir / "plain.html").exists()
+    assert out.startswith("Error:"), out
+    assert "fence could not be evaluated" in out, out
+    assert not (reports_dir / "plain.html").exists()
 
 
 def test_the_fence_never_raises(
@@ -466,3 +468,113 @@ def test_the_fence_never_raises(
 
     assert not out.startswith("Error:"), out
     assert (reports_dir / "plain.html").exists()
+
+
+# ─────────────────────────────────────────────────────────────────
+# NEW (review-defect fix): canonical alias refusal + fail-closed arms
+# ─────────────────────────────────────────────────────────────────
+
+
+def test_canonical_alias_double_slash_is_refused(
+    manager, reports_dir: Path, passcode_service, interactive_engine
+) -> None:
+    """(i) ``qa//page.html`` vs a registered ``qa/page.html`` ⇒ REFUSED."""
+    LiveViewInteractiveService(interactive_engine).create_view(
+        root_name=REPORTS_ROOT,
+        rel_path="qa/page.html",
+        title="Q&A",
+        creator_agent_id="ari",
+        creator_instance_id="inst-1",
+    )
+    page = reports_dir / "qa" / "page.html"
+    if not page.parent.exists():
+        page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_bytes(b"<html><title>Interactive</title></html>")
+    before = page.read_bytes()
+
+    out = _call(
+        _tool(manager),
+        path="qa//page.html",
+        html=_HTML,
+        title="Agent page",
+        overwrite=True,
+    )
+
+    assert out.startswith("Error:"), out
+    assert "canonical" in out.lower(), out
+    assert page.read_bytes() == before
+    assert _passcode_row_count(passcode_service) == 0
+
+
+def test_canonical_alias_dot_segment_is_refused(
+    manager, reports_dir: Path, passcode_service
+) -> None:
+    """(ii) ``qa/./page.html`` ⇒ REFUSED."""
+    out = _call(
+        _tool(manager),
+        path="qa/./page.html",
+        html=_HTML,
+        title="Agent page",
+        overwrite=True,
+    )
+
+    assert out.startswith("Error:"), out
+    assert "canonical" in out.lower(), out
+    assert not (reports_dir / "qa" / "page.html").exists()
+    assert _passcode_row_count(passcode_service) == 0
+
+
+def test_canonical_alias_trailing_slash_is_refused(
+    manager, reports_dir: Path, passcode_service
+) -> None:
+    """(iii) a trailing-slash form ⇒ REFUSED."""
+    out = _call(
+        _tool(manager),
+        path="qa/page.html/",
+        html=_HTML,
+        title="Agent page",
+        overwrite=True,
+    )
+
+    assert out.startswith("Error:"), out
+    assert "canonical" in out.lower(), out
+    assert _passcode_row_count(passcode_service) == 0
+
+
+def test_a_raising_lookup_is_refused_write_not_performed(
+    live_views_service, passcode_service, reports_dir: Path
+) -> None:
+    """(iv) a RAISING lookup ⇒ REFUSED (write not performed)."""
+
+    class _ExplodingService:
+        def find_view_by_path(self, root_name, rel):
+            raise RuntimeError("db is down")
+
+    manager = _ManagerDouble(
+        live_views_service,
+        passcode_service,
+        interactive_service=_ExplodingService(),
+    )
+
+    out = _call(
+        _tool(manager), path="plain.html", html=_HTML, title="Plain page"
+    )
+
+    assert out.startswith("Error:"), out
+    assert not (reports_dir / "plain.html").exists()
+    assert _passcode_row_count(passcode_service) == 0
+
+
+def test_an_absent_service_is_refused_write_not_performed(
+    live_views_service, passcode_service, reports_dir: Path
+) -> None:
+    """(v) an ABSENT service ⇒ REFUSED."""
+    manager = _ManagerDouble(live_views_service, passcode_service)
+
+    out = _call(
+        _tool(manager), path="plain.html", html=_HTML, title="Plain page"
+    )
+
+    assert out.startswith("Error:"), out
+    assert not (reports_dir / "plain.html").exists()
+    assert _passcode_row_count(passcode_service) == 0

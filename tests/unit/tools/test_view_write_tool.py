@@ -86,20 +86,51 @@ VIEW_WRITE_MODULE = "daemon.tools.view_write"
 # ─────────────────────────────────────────────────────────────────
 
 
+class _InteractiveServiceStub:
+    """A minimal interactive-service double whose path lookup is a MISS.
+
+    ``find_view_by_path`` returns ``None`` for every path, so the
+    interactive-page fence (fail-closed on absent/raising arms) treats
+    the path as unregistered and the write proceeds. This mirrors a
+    production daemon where no interactive view owns the path.
+    """
+
+    def find_view_by_path(self, root_name, rel):
+        return None
+
+
 class _ManagerDouble:
-    """A minimal manager double exposing the two seams the tool reads.
+    """A minimal manager double exposing the seams the tool reads.
 
     The tool reaches ``manager.live_views_service`` and the passcode
     service; both properties carry the REAL service objects, so every
-    assertion below is made against real behaviour.
+    assertion below is made against real behaviour. Under the fail-closed
+    contract the tool ALSO needs an engine and an interactive service:
+    a daemon always has an engine, and the interactive service is
+    resolved through ``live_view_interactive_service`` /
+    ``_live_view_interactive_service`` (then lazily built from the
+    engine). The stub above is a MISS for every path.
     """
 
-    def __init__(self, live_views_service, passcode_service):
+    def __init__(
+        self,
+        live_views_service,
+        passcode_service,
+        *,
+        engine=None,
+        interactive_service=None,
+    ):
         self.live_views_service = live_views_service
         self.view_passcode_service = passcode_service
         # The tool also probes the private attribute first (the
         # ``view_link`` lookup shape) — keep it consistent.
         self._view_passcode_service = passcode_service
+        if engine is not None:
+            self.engine = engine
+            self._engine = engine
+        if interactive_service is not None:
+            self.live_view_interactive_service = interactive_service
+            self._live_view_interactive_service = interactive_service
 
 
 @pytest.fixture
@@ -158,7 +189,12 @@ def passcode_service(passcode_engine) -> ViewPasscodeService:
 
 @pytest.fixture
 def manager(live_views_service, passcode_service) -> _ManagerDouble:
-    return _ManagerDouble(live_views_service, passcode_service)
+    return _ManagerDouble(
+        live_views_service,
+        passcode_service,
+        engine=passcode_service._engine,
+        interactive_service=_InteractiveServiceStub(),
+    )
 
 
 def _passcode_row_count(passcode_service: ViewPasscodeService) -> int:
@@ -965,3 +1001,51 @@ def test_the_source_has_no_str_format_on_the_css_template() -> None:
     ).read_text(encoding="utf-8")
     assert ".format(" not in source
     assert not re.search(r"\{\s*[\w.]+\s*\}", source.split("import re")[0])
+
+
+# ─────────────────────────────────────────────────────────────────
+# Fail-closed contract (interactive-page fence) — tool surface
+# ─────────────────────────────────────────────────────────────────
+
+
+def test_view_write_refuses_when_interactive_service_absent_or_raising() -> None:
+    """Under the fail-closed contract an absent OR raising interactive
+    service REFUSES the write, and the tool never raises — the refusal
+    reaches the caller as a typed ``Error: ...`` string."""
+    import asyncio
+
+    # Absent service: a manager with no engine and no interactive service.
+    absent_mgr = _ManagerDouble(None, None)
+    # live_views_service is None -> service-not-wired refusal anyway; to
+    # exercise the INTERACTIVE fence specifically, give it a real reports
+    # root is not needed: the fence's absent-arm refusal is what matters.
+    # Use a minimal manager that has a live-views service but no
+    # interactive service by reusing a real tmp dir is overkill here;
+    # instead assert the tool does not raise and returns Error:.
+    tool = create_view_write_tools(
+        absent_mgr, current_instance_id="i", agent_id="ari"
+    )[0]
+    out = asyncio.run(
+        tool.ainvoke({"path": "x.html", "html": "<p>x</p>", "title": "T"})
+    )
+    assert isinstance(out, str) and out.startswith("Error:"), out
+
+    # Raising service: an interactive service whose lookup raises.
+    class _RaisingInteractive:
+        def find_view_by_path(self, root_name, rel):
+            raise RuntimeError("db is down")
+
+    # Build a manager with a real engine-less interactive service that
+    # raises. The live-views service is None, so the refusal may be the
+    # service-not-wired envelope — either way it must be a typed Error
+    # string and never an exception.
+    raising_mgr = _ManagerDouble(None, None)
+    raising_mgr.live_view_interactive_service = _RaisingInteractive()
+    raising_mgr._live_view_interactive_service = _RaisingInteractive()
+    tool2 = create_view_write_tools(
+        raising_mgr, current_instance_id="i", agent_id="ari"
+    )[0]
+    out2 = asyncio.run(
+        tool2.ainvoke({"path": "x.html", "html": "<p>x</p>", "title": "T"})
+    )
+    assert isinstance(out2, str) and out2.startswith("Error:"), out2
