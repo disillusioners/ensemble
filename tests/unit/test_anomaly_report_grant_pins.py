@@ -114,6 +114,8 @@ GRANT_NOT_LAST_EXCEPTIONS: frozenset[str] = frozenset({"ari"})
 GRANT_POST_TAIL: frozenset[str] = frozenset({
     "guidelines",
     "room",
+    "project_future",
+    "dynamic-skill",
     "spawn_instance",
     "send_message",
     "subtree_messages",
@@ -381,7 +383,7 @@ class TestTheRepinnedAllowArrayConstants:
         assert (
             '"ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", '
             '"wedge-capture", "notify-user", "pok", "nest-report", '
-            '"memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room"],'
+            '"memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill"],'
             in source
         ), (
             "the ari trailing set must carry pok inserted BEFORE "
