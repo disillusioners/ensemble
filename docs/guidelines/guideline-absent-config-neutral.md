@@ -96,7 +96,7 @@ INSTRUMENT NAMED (§4).
 | 6 | `BLUEPRINT_PEAK_HOURS_WINDOW` | the DEFAULT window 12:00–20:00 GMT+7 is ACTIVE — the scan service skips itself inside it | PROTECTIVE (a quiet-hours suppression the operator never asked for, active by default) | `daemon/services/blueprint_scan_service.py` (the defaults + the absent-fallback + the skip branch, token-pinned), `daemon/routers/settings.py` (the duplicated defaults + the GET, token-pinned), `daemon/routers/schemas.py` (the response model, token-pinned); the OPPOSITE consumer `daemon/services/peak_hours.py` (token-pinned) | LIVE-SURFACE EVIDENCE, measured by the independent gate read dcb20b54 (leader 3e8bb909): 13 skips in 7 days, every skip stamped peak=12-20 tz=GMT+7, and ZERO `blueprint_peak_hours_*` rows stored. CODE SIDE, this lane's static source read: the scan service's default-window fallback at `daemon/services/blueprint_scan_service.py:118-133`, its skip branch + skip log at :162-169, the settings router's defaults at `daemon/routers/settings.py:84-88`, its GET at :643-673, and the OPPOSITE absent-rule of the other consumer at `daemon/services/peak_hours.py:11-17`. The two consumers of the SAME three keys DISAGREE — one ACTIVE-by-default, one neutral-by-absent; both declared here |
 | 7 | `POSTGRES_AMBIENT_TIER2_GUARD` | REFUSED (exit 78) — the tier-2 ambient first boot is refused unless `ENSEMBLE_DB_AMBIENT_ALLOW=1` | DESTRUCTIVE (the refusal prevents an accidental ambient-POSTGRES connection) | `daemon/ensemble_config.py:263` (`assert_db_resolution_sanctioned`; token-pinned — the g8-precedence module edits this file in this merge) | the guard's docstring + the refusal MARKER log line ("DB RESOLUTION REFUSED (rogue-containment)…" — token-pinned); this table |
 | 8 | `BOOT_DISCARD_EPOCH_REFUSAL` | REFUSED — the boot-recovery discard is refused when a live heartbeat is at/after the boot epoch or the boot epoch is unavailable (reasons `discard_refused:live_heartbeat_at_or_after_boot_epoch` / `discard_refused:boot_epoch_unavailable`) | DESTRUCTIVE (refuses a discard) | the gate LANDS with the g8-discard module (a merge slot ahead of this file) INSIDE `TaskRepository.clear_all` and the `MessageQueueRepository` mirror — both token-pinned at the stable method anchor (`def clear_all`) that survives the landing | the code's own journal line (landing with the module) + this table. The reason strings are declared here VERBATIM and are deliberately NOT pinned (they do not exist in this base) |
-| 9 | `ENSEMBLE_POSTGRES_ENV_OVERRIDE` | NO env override — explicit config wins | NEUTRAL (the opt-in is EXPLICIT, so absent is the no-op) | `daemon/ensemble_config.py` (token-pinned at the stable `get_postgres_url` anchor); the resolver `resolve_postgres_settings` LANDS with the g8-precedence module — in THIS base the same absent-wins rule lives inline in `EnsembleConfig.get_postgres_url` | the resolver's own docstring (landing with the module) + this table |
+| 9 | `ENSEMBLE_POSTGRES_ENV_OVERRIDE` | NO env override — explicit config wins | NEUTRAL (the opt-in is EXPLICIT, so absent is the no-op) | `daemon/ensemble_config.py` (token-pinned at the stable `get_postgres_url` anchor at :244, and at `resolve_postgres_settings` at :102 — both verified in the merged tree); the resolver `resolve_postgres_settings` is PRESENT in the merged tree (`daemon/ensemble_config.py:102`) and `EnsembleConfig.get_postgres_url` still resolves (`:244`) — the register pins the token `daemon/ensemble_config.py :: def get_postgres_url` | the resolver's own docstring (landing with the module) + this table |
 | 10 | `MEASUREMENT_SOURCE_NAMED` (document-standard row, not a measured knob) | "a configuration's ABSENCE resolves to NEUTRAL, and a MEASUREMENT's SOURCE is named — the tier, the sample time, and the instrument that read it." | n/a — the rule is stated here; it governs how claims about measurements are made (no code site; no pin) | this table (row 10) + the framing paragraph below |
 | 11 | `limits.metrics_enabled` (the metrics kill-switch) | the registry's ladder decides — BUT the gate consults a HIGHER, UNDOCUMENTED tier (`ENSEMBLE_METRICS_ENABLED`) that the registry's reported `source`/`env_value` CANNOT express; with BOTH names unset live there is no live mismatch today | CONFIRMED CAPABILITY GAP (a surface that CANNOT report the tier that wins) — NOT a present falsehood | `daemon/services/metrics_gate.py:104` (the consulted name; line-pinned) + `daemon/services/settings_service.py` (the registry's env-tier read and the published ladder; token-pinned) + `daemon/routers/schemas.py` (the fixed `source` vocabulary; token-pinned) | the HOUSE PRECEDENT the registry's own docstring already names for another key — "init kwargs beat env vars in pydantic-settings — so while a yaml literal exists, ``LIMITS_LLM_CONCURRENCY`` is silently dead today": a documented knob that is silently dead is a known class, not a one-off. SCOPE SPLIT: the IN-FENCE half is the DOCUMENTATION half ("DOCUMENT THE NAME THAT IS CONSULTED" — a sibling module lands that prose in this same merge); the BEHAVIOUR half ("MAKE THE DOCUMENTED NAME THE CONSULTED NAME") is a NAMED OPEN ITEM (§8) |
 
@@ -350,7 +350,15 @@ intended; it is NOT dangerous). Arithmetic re-derived independently in this lane
 
 The receipt must state BOTH what changed AND the firing behaviour BEFORE and AFTER.
 
-OPERATION A IS NO LONGER BLOCKED ON THE DATA PATH — THE MEASURED EVIDENCE UNBLOCKS IT.
+<!-- correction-record:operation-a:begin -->
+CORRECTION (2026-12-12): the earlier assertion recorded here was WRONG. The sentence
+that was asserted (and is quoted verbatim so it stays visible) was:
+"OPERATION A IS NO LONGER BLOCKED ON THE DATA PATH — THE MEASURED EVIDENCE UNBLOCKS IT."
+It was wrong. OPERATION A REMAINS BLOCKED. THE BLOCK NEVER LIFTED. The three
+measurements in Q1–Q4 are real work and stand as measurements; the CONCLUSION they
+were used to support does not. The unblock condition is explicit: the measurement path
+must produce a REAL, NON-DEGRADED measurement. UNKNOWN may never authorise.
+<!-- correction-record:operation-a:end -->
 The metrics surface's receipt, in FOUR QUESTIONS, each with its instrument and value. The
 derived finding (the threshold is volume-specific where the doctrine requires a ratio)
 rides with them.
@@ -407,11 +415,12 @@ router uses. That is a DIFFERENT and more valuable outcome than "the surface can
 report tiers at all" — the surface CAN report tiers; what it reports for THIS key is the
 wrong tier, because the published chain names the wrong variable (findings A, B, C below).
 
-=> The data path is VERIFIED and the three remaining unknowns are CLOSED — the block had
-shrunk from four unknowns to three, and the last one has landed — and Operation A IS
-UNBLOCKED. Operation A is commissioned WITH THAT QUESTION RESOLVED, not carried, and the
-edit's ONLY behavioural effect is the NO-DATA case (fire -> skip) — the direction "UNKNOWN
-may never authorise" mandates.
+=> The data path is VERIFIED, but the three measurements were NEVER the block —
+Operation A REMAINS BLOCKED. THE BLOCK NEVER LIFTED. The unblock condition is explicit:
+the measurement path must produce a REAL, NON-DEGRADED measurement, and UNKNOWN may never
+authorise. Operation A is NOT commissioned by this artifact; the question is carried, not
+resolved, and the edit's ONLY behavioural effect (if and when it is ever commissioned) is
+the NO-DATA case (fire -> skip) — the direction "UNKNOWN may never authorise" mandates.
 
 One caveat the measurement makes sharp (it belongs to the receipt, which must state the
 firing behaviour BEFORE and AFTER): the no-data branch is reached when the metric is
@@ -529,9 +538,44 @@ module (g8-metrics-tier-doc) lands that prose in daemon/services/settings_servic
 this same merge. The BEHAVIOUR half is NOT this lane's: it changes WHAT THE GATE
 CONSULTS.
 
+**NAMED OPEN ITEM — THE TRIGGER-MACHINERY DEFECT (OPEN ITEM 6; NO CLOSURE CLAIMED).** A DEFECT
+IN THE TRIGGER MACHINERY, not a documentation nicety, declared here and not closed by this
+lane. The only instrument that measures RATE rather than LEVEL is the velocity sampler
+(`scripts/maintenance/disk_velocity.py`, pure math; its I/O twin is
+`scripts/maintenance/disk_inflight_detector.py`); its cadence contract says it runs on "the
+house's hourly disk-threshold schedule". MEASURED LIVE (read-only `SELECT` on the live DB's
+`source_configs` where `source_type='scheduler'`, plus the live daemon log's own
+condition-gate receipts): the ONLY schedule row carrying a condition is
+`disk-threshold-maintenance-90` (`7 * * * *`, tz `Asia/Ho_Chi_Minh`,
+`{"op":"lt","metric":"ensemble_disk_avail_bytes","threshold":11958000000,"on_no_data":"open"}`,
+enabled=true); NO other row carries a condition; that row's message does NOT invoke the
+detector or the velocity sampler (0 occurrences of "detector", "velocity" or
+"disk_inflight" in its 5,774-byte body). The row is gated on
+`ensemble_disk_avail_bytes < 11958000000` (≈95.15 % used on this volume) with
+`on_no_data: open`, and its runs come back `skipped_by_condition` — so the instrument that
+measures the RATE is gated off across exactly the band the trigger exists to catch, and the
+85–95 % band is covered ONLY BY AGENT TICKS. THE SAME BLOCK APPLIES HERE, FOR CONSISTENCY
+WITH OPERATION A: while the sampler cannot run across that band, its only possible answer is
+UNKNOWN, and UNKNOWN MAY NEVER AUTHORISE — so the velocity trigger CANNOT AUTHORISE ANYTHING
+INSIDE THE BAND. This is NOT resolved, NOT proposed as an edit, and does NOT widen
+Operation A's scope; NO CLOSURE IS CLAIMED.
+
+**NAMED OPEN ITEM — THE MAIN-ENGINE / BOOT-PROBE DIVERGENCE (DECLARED, NOT CLOSED).**
+`daemon/repositories/factory.py:375-382` (`create_postgres_engine`, the main engine every
+repository uses) and `daemon/__main__.py:102` (`_preflight_pg_url`, the boot probe) read the
+RESOLVER ONLY and do not honour `POSTGRES_URL` at all ⇒ under a `POSTGRES_URL` the daemon
+has TWO connection targets, not one. The tier-1 prod-DSN fence now reads the CHECKPOINTER
+path's DSN through the connection parsers (commission prod-fence-libpq-fix, 2026-12-12 — the
+fence closes the F2 bypass in `daemon/ensemble_config.py`); that does NOT close the
+main-engine/boot-probe seam: their two views still diverge, so NO CLOSURE IS CLAIMED on any
+path whose two views still diverge. The seam is declared here, not resolved; closing it
+means teaching the factory the URL under the same gate — a behaviour change not taken in
+this amendment.
+
 **fixed in the tree = the DECLARATION / contract / default; still live and UNEDITED = the
-schedule row and its threshold value (Operation A's surface), and the settings default
-(Operation B's surface).**
+schedule row and its threshold value (Operation A's surface — OPERATION A REMAINS BLOCKED,
+THE BLOCK NEVER LIFTED; the unblock condition is a REAL, NON-DEGRADED measurement), and the
+settings default (Operation B's surface).**
 
 **Re-stamp obligation.** Sibling modules in this merge edit token-pinned files; a sibling
 edit that removes or rewords a pinned TOKEN must RE-STAMP the register in the same change
