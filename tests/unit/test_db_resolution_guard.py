@@ -503,6 +503,13 @@ def test_fence_view_postgres_url_no_explicit_is_url_db(monkeypatch):
 
 
 def test_fence_view_postgres_url_explicit_ignored(monkeypatch):
+    """CONTROL (g8final, release v0.32.65): this leg PASSES PRE-FIX — it
+    asserts a behaviour that was already true (the explicit-field gate is
+    honored for an UNENCODED POSTGRES_URL), so it pins nothing about the
+    percent-encoding bypass and carries no teeth. It is kept, not deleted,
+    as the gate-shape control; the TEETH live in the g8final section below
+    (test_b1_*, the end-to-end encoded-DSN refusal; test_b3_*, the
+    cross-path decoded-target comparison both directions)."""
     from daemon.ensemble_config import (
         EnsembleConfig,
         PostgresConfig,
@@ -516,3 +523,212 @@ def test_fence_view_postgres_url_explicit_ignored(monkeypatch):
                                 user="u", password="p"),
     )
     assert resolved_postgres_db_name(cfg) == "ensemble_dev"
+
+
+# ---------------------------------------------------------------------------
+# g8final (release v0.32.65) — the percent-encoding bypass of the prod-DSN
+# fence, and the AUTHORISING-PROPERTY test standard.
+#
+# THE STANDARD (front door, verbatim): "a mutant that percent-encodes the
+# DSN must go RED because the FENCE REFUSES A PROD DSN, not because a string
+# comparison differs. Same standard as the POSTGRES_URL leg." The teeth are
+# asserted END TO END (the fence's refusal, exit 78 + markers) and the
+# revert-teeth are DEMONSTRATED (B2), not merely asserted.
+#
+# Measured bypass at base ff618dd7e: POSTGRES_URL=...ensemble%5Fprod +
+# defaulted config -> fence view 'ensemble%5fprod' != 'ensemble_prod' =>
+# boot ALLOWED, while the pool (URL verbatim, libpq-decoded) targeted
+# ensemble_prod. Fix: unquote the URL path's db segment before the
+# lower()/compare in resolved_postgres_db_name.
+# ---------------------------------------------------------------------------
+
+_ENCODED_PROD_URL = "postgresql://u:p@h:5432/ensemble%5Fprod"
+
+
+def _scrub_postgres_ambient(monkeypatch):
+    """Per-variable ambient scrub (a POSTGRES_* glob is a silent NO-OP in
+    bash AND `env -u`; never trust a glob idiom as a fence)."""
+    for name in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER",
+                 "POSTGRES_PASSWORD", "POSTGRES_DB", "POSTGRES_URL",
+                 "DATABASE_URL", "ENSEMBLE_DB_AMBIENT_ALLOW"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_b1_encoded_prod_dsn_fence_refuses(monkeypatch, caplog):
+    """B1 — THE BYPASS LEG (end-to-end refusal; the AUTHORISING PROPERTY).
+
+    With ``POSTGRES_URL=postgresql://u:p@h:5432/ensemble%5Fprod`` and a
+    defaulted config (nothing explicit), the fence must REFUSE because
+    the resolved DSN IS a prod DSN once the URI path is percent-decoded —
+    libpq decodes ``%XX`` in the URI path, so the connection pool targets
+    ``ensemble_prod``. The refusal is asserted END TO END: SystemExit(78)
+    carrying the fence's prod-refusal markers — NOT merely that the
+    parsed name differs from the raw URL substring (that would be judged
+    NOT-PROVEN). Measured bypass at base ff618dd7e: the fence's view was
+    ``ensemble%5fprod`` and the boot was ALLOWED while the pool targeted
+    ``ensemble_prod``. Under the no-unquote revert this leg is RED —
+    demonstrated live (see test_b2_* and the module report).
+    """
+    import daemon.ensemble_config as ec
+
+    _scrub_postgres_ambient(monkeypatch)
+    monkeypatch.setenv("POSTGRES_URL", _ENCODED_PROD_URL)
+    _patch_b2_identity(monkeypatch, "sandbox", "auto")
+    cfg = ec.EnsembleConfig(database="postgres")  # all defaults => nothing explicit
+    with caplog.at_level("ERROR", logger="daemon.ensemble_config"):
+        with pytest.raises(SystemExit) as exc:
+            assert_prod_dsn_sanctioned(cfg)
+    assert exc.value.code == 78
+    assert "DB RESOLUTION REFUSED (rogue-containment)" in caplog.text
+    assert "tier=resolved-dsn-targets-prod" in caplog.text
+    assert "db=ensemble_prod" in caplog.text
+    assert "self_env=sandbox" in caplog.text
+    assert "resolution=derived" in caplog.text  # source="auto" ⇒ derived label
+
+
+def test_b2_revert_teeth_no_unquote_leg_goes_red(monkeypatch):
+    """B2 — REVERT-TEETH, PROVEN (in-memory, committed).
+
+    The bypass leg (test_b1_*) must go RED if the unquoting is reverted.
+    This leg reverts the fix IN MEMORY: it execs a scratch copy of the
+    PRE-FIX ``resolved_postgres_db_name`` (identical body MINUS the
+    ``unquote``) and installs it over the module attribute the fence
+    consults (``assert_prod_dsn_sanctioned`` resolves the name through the
+    module global at call time, so the patch is authoritative), then runs
+    the EXACT B1 assertion body — ``pytest.raises(SystemExit)`` around the
+    fence — and asserts it FAILS RED with pytest's ``DID NOT RAISE
+    SystemExit``. Same scenario, opposite outcomes, differing ONLY by the
+    unquote: that IS the teeth. (The live file-level revert demonstration
+    — B1 run RED against the reverted source, then GREEN after restore —
+    is pasted in the module report.)"""
+    import daemon.ensemble_config as ec
+
+    pre_fix_src = '''
+def _pre_fix_resolved_postgres_db_name(config):
+    """REVERTED resolver — the pre-fix body, identical MINUS the unquote."""
+    import os
+    from urllib.parse import urlparse
+
+    direct = os.environ.get("POSTGRES_URL")
+    explicit = explicit_postgres_fields(config)
+    if direct and not explicit:
+        try:
+            parsed = urlparse(direct)
+            name = (parsed.path or "").lstrip("/").split("?")[0]
+            name = name.split("/")[0]
+            if name.strip():
+                return name.strip().lower()
+        except Exception:  # noqa: BLE001
+            pass
+    return resolve_postgres_settings(config).db.strip().lower()
+'''
+    namespace = dict(ec.__dict__)
+    exec(compile(pre_fix_src, "<g8final-pre-fix-revert>", "exec"), namespace)
+    monkeypatch.setattr(
+        ec, "resolved_postgres_db_name",
+        namespace["_pre_fix_resolved_postgres_db_name"],
+    )
+
+    # The EXACT B1 scenario (same scrub, same URL, same identity, same cfg).
+    _scrub_postgres_ambient(monkeypatch)
+    monkeypatch.setenv("POSTGRES_URL", _ENCODED_PROD_URL)
+    _patch_b2_identity(monkeypatch, "sandbox", "auto")
+    cfg = ec.EnsembleConfig(database="postgres")  # all defaults => nothing explicit
+
+    b1_failures = []
+    try:
+        with pytest.raises(SystemExit):  # B1's assertion body, verbatim
+            assert_prod_dsn_sanctioned(cfg)
+    except BaseException as exc:  # noqa: BLE001 — the leg's RED, captured
+        b1_failures.append(exc)
+    assert b1_failures, (
+        "REVERT-TEETH BROKEN: under the no-unquote revert the fence still "
+        "refused the encoded prod DSN, so test_b1_* would NOT have gone "
+        "RED — the teeth would be vacuous (a string-comparison claim, not "
+        "a refusal assertion)."
+    )
+    assert isinstance(b1_failures[0], pytest.fail.Exception), (
+        f"unexpected failure class under the revert: {b1_failures[0]!r}"
+    )
+    assert "DID NOT RAISE" in str(b1_failures[0]) and "SystemExit" in str(
+        b1_failures[0]
+    ), (
+        "the B1 leg under the revert must fail because the fence DID NOT "
+        "RAISE (it ALLOWED the encoded prod DSN — the bypass), not for "
+        "any other reason"
+    )
+
+
+def test_b3_cross_path_fence_view_matches_libpq_decoded_target(monkeypatch):
+    """B3 — THE CROSS-PATH LEG (both directions).
+
+    The fence's view must equal THE DATABASE THE CONNECTION ACTUALLY
+    TARGETS: the percent-DECODED db of
+    ``persistence._build_pg_connection_string(config)``'s DSN. The
+    comparison is against the DECODED target because libpq decodes ``%XX``
+    in the URI path — NOT against the raw URL substring (a raw-substring
+    comparison is exactly the bypass). Both directions:
+
+      (i)  ``POSTGRES_URL`` set + nothing explicit — the pool uses the
+           URL verbatim, so its decoded path db is the target; the fence
+           view must equal it. Pre-fix RED (fence view was the raw
+           ``ensemble%5fprod``).
+      (ii) ``POSTGRES_URL`` set + config EXPLICIT — the URL is ignored by
+           BOTH the fence and the connection (the composed DSN's db is the
+           explicit config db); a mutant that drops the explicit-field
+           gate REDs here (the fence would follow the URL's decoded prod
+           name while the connection targets the explicit db).
+    """
+    from urllib.parse import unquote, urlparse
+
+    from daemon.ensemble_config import (
+        EnsembleConfig,
+        PostgresConfig,
+        resolve_postgres_settings,
+        resolved_postgres_db_name,
+    )
+    from daemon.persistence import _build_pg_connection_string
+
+    def decoded_target(dsn: str) -> str:
+        # The db the connection ACTUALLY targets: the DSN's path segment,
+        # percent-decoded (libpq decodes %XX in the URI path).
+        return unquote(urlparse(dsn).path.lstrip("/").split("?")[0])
+
+    # ── (i) POSTGRES_URL set + nothing explicit ──────────────────────────
+    _scrub_postgres_ambient(monkeypatch)
+    monkeypatch.setenv("POSTGRES_URL", _ENCODED_PROD_URL)
+    cfg = EnsembleConfig(database="postgres")  # all defaults => nothing explicit
+    dsn = _build_pg_connection_string(cfg)
+    assert dsn == _ENCODED_PROD_URL, (
+        "with nothing explicit the pool uses the POSTGRES_URL verbatim"
+    )
+    target_db = decoded_target(dsn)
+    assert target_db == "ensemble_prod", (
+        f"libpq decodes %XX: the pool targets {target_db!r}, not the raw path"
+    )
+    assert resolved_postgres_db_name(cfg) == target_db, (
+        "the fence's view must equal the DECODED db the connection targets "
+        f"(got {resolved_postgres_db_name(cfg)!r}, target {target_db!r})"
+    )
+
+    # ── (ii) POSTGRES_URL set + config EXPLICIT (URL ignored by BOTH) ────
+    cfg = EnsembleConfig(
+        database="postgres",
+        postgres=PostgresConfig(db="ensemble_dev", host="127.0.0.1",
+                                user="u", password="p"),
+    )
+    dsn = _build_pg_connection_string(cfg)
+    r = resolve_postgres_settings(cfg)
+    assert dsn == (
+        f"postgresql://u:p@{r.host}:{r.port}/ensemble_dev"
+    ), (
+        "with an EXPLICIT config the pool composes from the resolved "
+        "settings and ignores the POSTGRES_URL"
+    )
+    target_db = decoded_target(dsn)
+    assert target_db == "ensemble_dev"
+    assert resolved_postgres_db_name(cfg) == target_db, (
+        "the URL must be ignored by BOTH sides: the fence's view equals "
+        f"the explicit db the connection targets (got "
+        f"{resolved_postgres_db_name(cfg)!r}, target {target_db!r})"
+    )

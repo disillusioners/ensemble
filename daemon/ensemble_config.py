@@ -356,9 +356,18 @@ def resolved_postgres_db_name(config) -> str:
     cannot be overridden by the URL. This makes the fence's view match
     the connection's view by construction (the connection uses the URL
     verbatim in that case).
+
+    The URL's path segment is PERCENT-DECODED before comparison: libpq
+    (the URI parser) decodes ``%XX`` in every URI component, so the
+    database a ``POSTGRES_URL`` boot actually TARGETS is the decoded
+    name. Without the decode, an encoded prod DSN
+    (``postgresql://u:p@h:5432/ensemble%5Fprod``) resolved to the raw
+    ``ensemble%5fprod`` and BYPASSED this fence entirely while the
+    connection pool targeted ``ensemble_prod`` (g8final fix, release
+    v0.32.65 — measured bypass at base ff618dd7e).
     """
     import os
-    from urllib.parse import urlparse
+    from urllib.parse import unquote, urlparse
 
     direct = os.environ.get("POSTGRES_URL")
     explicit = explicit_postgres_fields(config)
@@ -367,6 +376,10 @@ def resolved_postgres_db_name(config) -> str:
             parsed = urlparse(direct)
             name = (parsed.path or "").lstrip("/").split("?")[0]
             name = name.split("/")[0]
+            # Decode AFTER stripping the path, BEFORE the lower()/compare:
+            # libpq decodes %XX in the URI path, so the fence must compare
+            # the DECODED db name or an encoded prod DSN bypasses it.
+            name = unquote(name)
             if name.strip():
                 return name.strip().lower()
         except Exception:  # noqa: BLE001
