@@ -34,6 +34,23 @@ entry bypasses the category gate outright (``daemon/tools/instance.py``
 layers 1 + 2 alone do NOT enforce "ari-only". The gate is fail-closed:
 a blank / non-``str`` ``agent_id`` is NEVER authorized.
 
+The interactive-page fence — the OTHER half of that boundary
+----------------------------------------------------------
+The generic HTML writer must NEVER create or overwrite a path that a
+REGISTERED interactive Q&A view owns. That page is served with its OWN
+CSP under a NORMAL (same-origin) origin, so agent-authored bytes
+occupying the same path would be served under that CSP and could act
+as the operator. The fence therefore runs BEFORE the exists/overwrite
+check, BEFORE the atomic write and BEFORE the passcode mint: a hit
+writes NOTHING, mints NOTHING, and leaves the interactive page
+untouched.
+
+The fence SKIPS itself (and the write proceeds) when the interactive
+service is ABSENT or the lookup RAISES: a service that owns no rows
+cannot own the path, and the SERVING path is fail-closed on its own
+(the interactive lane answers a uniform 404 when its service is
+missing).
+
 House rules honored here
 -------------------------
 * Tools NEVER raise — every failure returns a typed ``"Error: ..."``
@@ -91,6 +108,9 @@ Rules that matter:
 * An existing path is REFUSED unless ``overwrite=True``. An overwrite
   does NOT change the passcode or the URL (the link stays stable);
   ``refresh=True`` is the separate, explicit generation-bump path.
+* A path owned by a REGISTERED interactive Q&A page is REFUSED — the
+  generic writer never creates and never overwrites it (that page is
+  served under its own CSP and could otherwise act as the operator).
 * The page is written ATOMICALLY and durably (same-directory temp
   file + fsync + rename) — a reader never sees a torn page.
 * The tool NEVER mutates the HTML you pass it; the served bytes are
@@ -140,13 +160,131 @@ def _resolve_passcode_service(manager: "InstanceManager"):
     return service
 
 
+def _resolve_interactive_service(manager: "InstanceManager"):
+    """Resolve the interactive live-view service — the sibling lane's seam.
+
+    A THIN delegation to the sibling resolver
+    (``daemon.tools.live_view_qa._resolve_interactive_service``) —
+    the SAME function the ``view_qa_*`` tools resolve their service
+    through — so the two lanes can never drift apart on where the
+    service lives (the ``live_view_interactive_service`` attribute, the
+    ``_live_view_interactive_service`` attribute, then the lazy
+    ``daemon.services.live_view_interactive_service`` import built on
+    ``manager.engine`` / ``manager._engine``).
+
+    Returns the ``(service, error)`` pair of the sibling resolver. A
+    missing service is NOT an error for this tool: the fence skips
+    itself (see :func:`_lookup_interactive_view_id`) and the write
+    proceeds.
+    """
+    try:
+        from daemon.tools.live_view_qa import (
+            _resolve_interactive_service as _resolve_sibling,
+        )
+    except Exception:  # noqa: BLE001 — the sibling module is absent
+        return None, "interactive live-view service module unavailable"
+    return _resolve_sibling(manager)
+
+
+def _lookup_interactive_view_id(
+    service,
+    manager,
+    root_name: str,
+    rel: str,
+) -> str | None:
+    """Return the id of the interactive view registered at ``(root, rel)``.
+
+    ``None`` means NO interactive view owns the path — and ALSO that the
+    lookup could not be performed (the service exposes no path lookup
+    and holds no engine, or the lookup raised). The caller then PROCEEDS
+    with the write: a lookup that cannot answer owns nothing, and the
+    serving path is fail-closed on its own.
+
+    TWO LEGS, in order:
+
+    1. the service's own ``find_view_by_path`` — the lookup contract
+       the interactive service MAY publish. It is used whenever it is
+       present, so a service that grows the lookup is honoured with no
+       code change here.
+    2. a direct read of the interactive view TABLE through the engine
+       the service holds (the rows it owns), else through the manager's
+       shared engine — the fallback that keeps this fence LOAD-BEARING
+       on a service that does not expose the lookup.
+
+    A lookup that RAISES is reported and swallowed (never propagated):
+    the fence skips itself rather than failing the write, and the write
+    path itself stays fail-closed on the serving side.
+    """
+    finder = getattr(service, "find_view_by_path", None)
+    if callable(finder):
+        try:
+            view = finder(root_name, rel)
+        except Exception as exc:  # noqa: BLE001 — reported, never raised
+            logger.warning(
+                "[view_write] the interactive path lookup raised (%s) — "
+                "the interactive-page fence is skipped",
+                type(exc).__name__,
+            )
+            return None
+        if view is None:
+            return None
+        if isinstance(view, (tuple, list)) and view:
+            # A lookup may return a (row, extra) pair.
+            view = view[0]
+        view_id = getattr(view, "id", None)
+        if not isinstance(view_id, str) or not view_id:
+            if isinstance(view, dict):
+                candidate = view.get("id")
+                view_id = candidate if isinstance(candidate, str) else None
+        if not isinstance(view_id, str) or not view_id:
+            # A lookup may hand back the id itself rather than a row.
+            view_id = view if isinstance(view, str) else None
+        return view_id or None
+
+    # The service exposes no path lookup — read the interactive view
+    # TABLE directly. The engine the service holds is the one its rows
+    # live in; the manager's shared engine is the fallback (the same
+    # engine the service is built on in production).
+    engine = getattr(service, "_engine", None)
+    if engine is None:
+        engine = getattr(manager, "engine", None)
+    if engine is None:
+        engine = getattr(manager, "_engine", None)
+    if engine is None:
+        return None
+    try:
+        from sqlmodel import Session, select
+
+        from daemon.repositories.live_view_interactive.models import (
+            LiveViewInteractiveView,
+        )
+
+        with Session(engine) as session:
+            stmt = select(LiveViewInteractiveView).where(
+                LiveViewInteractiveView.root_name == root_name,
+                LiveViewInteractiveView.rel_path == rel,
+            )
+            row = session.exec(stmt).first()
+        if row is None:
+            return None
+        view_id = getattr(row, "id", None)
+        return view_id if isinstance(view_id, str) and view_id else None
+    except Exception as exc:  # noqa: BLE001 — reported, never raised
+        logger.warning(
+            "[view_write] the interactive path lookup failed (%s) — "
+            "the interactive-page fence is skipped",
+            type(exc).__name__,
+        )
+        return None
+
+
 def _remove_unpublished_page(target, *, existed: bool) -> None:
     """Best-effort removal of a page THIS call created but never published.
 
     The page and its passcode row are ONE pair: a page with no row can
     never be served, and a row with no page points at a 404. The mint
     runs AFTER the write (the tool's ORDERING INVARIANT — see the
-    step-7/step-8 comments), so a mint failure can leave a page
+    step-8/step-9 comments), so a mint failure can leave a page
     behind; that page was created by THIS call, so this call removes
     it and the pair stays atomic from the caller's point of view.
 
@@ -448,7 +586,46 @@ def create_view_write_tools(
                 f"path {rel!r} resolves outside the reports root — refused"
             )
 
-        # ── 5. size cap (write time) ─────────────────────────────
+        # ── 5. interactive-page fence (NEVER overwrite a Q&A page) ─
+        # The generic HTML writer must NEVER create or overwrite a path
+        # that a REGISTERED interactive Q&A view owns. That page is
+        # served with its OWN CSP under a NORMAL (same-origin) origin,
+        # so agent-authored bytes occupying the same path would be
+        # served under that CSP and could act as the operator — this
+        # fence is the other half of that boundary.
+        #
+        # ORDER: the lookup runs BEFORE the exists/overwrite check
+        # (step 7), BEFORE the atomic write (step 8) and BEFORE the
+        # passcode mint (step 9). A hit therefore writes NOTHING, mints
+        # NOTHING, and leaves the interactive page byte-identical.
+        #
+        # SKIP: when the interactive service is absent, or the lookup
+        # raises, the check is SKIPPED and the write proceeds — a
+        # service that owns no rows cannot own this path, and the
+        # SERVING path is fail-closed on its own (the interactive lane
+        # answers a uniform 404 when its service is missing).
+        interactive_service, _interactive_err = _resolve_interactive_service(
+            manager
+        )
+        if interactive_service is not None:
+            interactive_view_id = await asyncio.to_thread(
+                _lookup_interactive_view_id,
+                interactive_service,
+                manager,
+                REPORTS_ROOT_NAME,
+                rel,
+            )
+            if interactive_view_id:
+                return _error(
+                    f"{rel} is a registered interactive Q&A page "
+                    f"(view id {interactive_view_id}) — the generic HTML "
+                    f"writer may not create or overwrite it. Re-publish "
+                    f"the interactive page with view_qa_publish, or rotate "
+                    f"its write token with view_qa_rotate_token. Nothing "
+                    f"was written and no passcode was minted."
+                )
+
+        # ── 6. size cap (write time) ─────────────────────────────
         # A page that cannot be served must NEVER be written.
         payload = html.encode("utf-8")
         size = len(payload)
@@ -458,17 +635,17 @@ def create_view_write_tools(
                 f"({MAX_SERVED_BYTES} bytes); nothing was written"
             )
 
-        # ── 6. existing page ─────────────────────────────────────
+        # ── 7. existing page ─────────────────────────────────────
         existed = target.exists()
         if existed and not overwrite:
             return _error(
                 f"{rel} already exists — pass overwrite=True to replace it"
             )
 
-        # ── 7. atomic + durable write ────────────────────────────
+        # ── 8. atomic + durable write ────────────────────────────
         # ── THE ORDERING INVARIANT ──────────────────────────────
         # The write happens FIRST and the passcode mint happens
-        # SECOND (step 8). That order is the guarantee that a FAILED
+        # SECOND (step 9). That order is the guarantee that a FAILED
         # write can never orphan a passcode row: the mint is only
         # reachable once the write returned successfully, so a write
         # failure leaves NO row behind (pinned by the ordering test
@@ -509,14 +686,14 @@ def create_view_write_tools(
                 f"(filesystem error)"
             )
 
-        # ── 8. passcode mint / refresh ───────────────────────────
+        # ── 9. passcode mint / refresh ───────────────────────────
         # The passcode service is SYNCHRONOUS (DB-backed) ⇒ in this
         # async body the call MUST be wrapped in ``to_thread`` —
         # exactly ONE crossing around the single sync call, never one
         # per field.
         #
         # The mint runs AFTER the write (the ORDERING INVARIANT
-        # documented at step 7): a failed write never reaches this
+        # documented at step 8): a failed write never reaches this
         # point, so it can never orphan a row. Every failure HERE is
         # a mint failure on an ALREADY-written page — the residual
         # the invariant cannot cover on its own — so the page this
@@ -572,7 +749,7 @@ def create_view_write_tools(
                 f"{type(exc).__name__}"
             )
 
-        # ── 9. URLs ──────────────────────────────────────────────
+        # ── 10. URLs ─────────────────────────────────────────────
         public_url = service.build_public_url(REPORTS_ROOT_NAME, rel)
         if public_url is None:
             public_url = (
@@ -633,7 +810,9 @@ Args:
         persisted and NOT injected into the HTML.
     overwrite: Replace an existing page. Without it an existing path is
         an error and the original bytes stay intact. An overwrite does
-        NOT bump the passcode generation: the URL stays stable.
+        NOT bump the passcode generation: the URL stays stable. A path
+        owned by a REGISTERED interactive Q&A page is REFUSED — the
+        generic writer never creates and never overwrites it.
     refresh: Bump the passcode generation — a NEW passcode, and every
         outstanding grant cookie is revoked. This is the lockout-
         recovery path (10 wrong attempts lock the row).
@@ -658,7 +837,8 @@ Returns:
     partial URL, never a crash. The typed envelopes are:
     service-not-wired · subsystem-disabled · reports-not-configured ·
     bad-path · bad-extension · too-large · exists-without-overwrite ·
-    write-IO-failure · passcode-service-missing · passcode-rejected.
+    interactive-page-owned · write-IO-failure ·
+    passcode-service-missing · passcode-rejected.
 
 Notes:
     * A page larger than the 32 MiB served-page cap is REFUSED before
