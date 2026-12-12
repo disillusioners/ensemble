@@ -1,12 +1,20 @@
 import asyncio
+import importlib
 import sys
 import types
 from pathlib import Path
 
 import pytest
 
-# Install a fake interactive service module so the lazy import resolves.
-fake_mod = types.ModuleType("daemon.services.live_view_interactive_service")
+from daemon.config import LiveViewsConfig, LiveViewsRootConfig
+from daemon.services.live_views import LiveViewsService
+from daemon.services.view_passcode_service import ViewPasscodeCipher, ViewPasscodeService
+from daemon.tools.live_view_qa import create_live_view_qa_tools
+from daemon.tools.views_auth import VIEW_QA_AGENTS, _is_views_authorized
+
+#: The module the tool lazily imports (``daemon/tools/live_view_qa.py``
+#: refuses to run when that import fails).
+_SERVICE_MODULE_NAME = "daemon.services.live_view_interactive_service"
 
 
 class FakeInteractiveError(Exception):
@@ -58,15 +66,40 @@ class FakeService:
         return True
 
 
-fake_mod.LiveViewInteractiveService = FakeService
-fake_mod.LiveViewInteractiveError = FakeInteractiveError
-sys.modules["daemon.services.live_view_interactive_service"] = fake_mod
+def _build_fake_service_module() -> types.ModuleType:
+    """Build the fake interactive-service module.
 
-from daemon.config import LiveViewsConfig, LiveViewsRootConfig
-from daemon.services.live_views import LiveViewsService
-from daemon.services.view_passcode_service import ViewPasscodeCipher, ViewPasscodeService
-from daemon.tools.live_view_qa import create_live_view_qa_tools
-from daemon.tools.views_auth import VIEW_QA_AGENTS, _is_views_authorized
+    WHY A FAKE AT ALL: the tool lazily imports the interactive service
+    module and refuses to run when the import fails ("interactive
+    live-view service module unavailable"). On a tree where the service
+    module has not landed yet, the fake makes that lazy import resolve
+    so the tool's behaviour can be exercised.
+    """
+    fake_mod = types.ModuleType(_SERVICE_MODULE_NAME)
+    fake_mod.LiveViewInteractiveService = FakeService
+    fake_mod.LiveViewInteractiveError = FakeInteractiveError
+    return fake_mod
+
+
+@pytest.fixture
+def fake_interactive_service_module(monkeypatch):
+    """Install the fake module for ONE test — and restore the session.
+
+    ISOLATION REPAIR (2026-12-12): the fake used to be installed at
+    MODULE IMPORT time (``sys.modules[...] = fake_mod`` at the top of
+    this file) — i.e. at COLLECTION time — so it shadowed the REAL
+    ``daemon.services.live_view_interactive_service`` for the WHOLE
+    session. Every later importer then got the fake, and the suite's
+    verdict depended on the FILE ORDER (tools-first ⇒ the service
+    tests ran against the fake and went red).
+
+    ``monkeypatch.setitem`` restores the previous entry at teardown —
+    INCLUDING the ABSENT state when the key was absent before — so the
+    fake now lives exactly as long as the test that needs it.
+    """
+    fake_mod = _build_fake_service_module()
+    monkeypatch.setitem(sys.modules, _SERVICE_MODULE_NAME, fake_mod)
+    return fake_mod
 
 
 class _ManagerDouble:
@@ -113,7 +146,14 @@ def passcode_service(passcode_engine):
 
 
 @pytest.fixture
-def manager(live_views_service, passcode_service):
+def manager(live_views_service, passcode_service, fake_interactive_service_module):
+    """The manager double — WITH the fake module installed for this test.
+
+    The fake module is a DEPENDENCY of this fixture: every test that
+    drives the tool needs the tool's lazy import to resolve, and the
+    fixture's teardown restores the session (the fake never outlives
+    the test that needed it).
+    """
     return _ManagerDouble(live_views_service, passcode_service, FakeService())
 
 
@@ -170,3 +210,51 @@ def test_recommended_not_in_options_tool_refused(manager):
     qs = [{"text": "Pick one", "type": "single", "required": True, "options": ["a", "b"], "recommended": "z"}]
     res = _call(t, path="q3.html", title="t", questions=qs)
     assert res.startswith("Error:")
+
+
+# ─────────────────────────────────────────────────────────────────
+# ISOLATION PROOFS — the fake must never outlive its test
+# ─────────────────────────────────────────────────────────────────
+
+
+def test_the_session_carries_the_real_service_module():
+    """PROOF: the collection-time fake install is GONE.
+
+    Importing the interactive service module must yield the REAL
+    module — never the fake. This test runs OUTSIDE the fake
+    fixture's window (it does NOT request ``manager``), so it
+    observes the true session state; under the old module-level
+    install it failed, because the fake was still in ``sys.modules``.
+    """
+    try:
+        module = importlib.import_module(_SERVICE_MODULE_NAME)
+    except ImportError:
+        pytest.skip(
+            "the real interactive service module is absent on this tree"
+        )
+    assert getattr(module, "LiveViewInteractiveService", None) is not (
+        FakeService
+    )
+    assert sys.modules[_SERVICE_MODULE_NAME] is module
+
+
+def test_the_fake_install_is_restored_after_its_test(monkeypatch):
+    """PROOF (order-independent): the install mechanism restores the
+    previous ``sys.modules`` entry — INCLUDING the ABSENT state when
+    the key was absent before.
+
+    Drives the exact mechanism the fixture uses (a ``monkeypatch``
+    install) and proves the teardown restores the session, so the
+    fake cannot survive into the next test.
+    """
+    sentinel = object()
+    was_present = _SERVICE_MODULE_NAME in sys.modules
+    original = sys.modules.get(_SERVICE_MODULE_NAME)
+    monkeypatch.delitem(sys.modules, _SERVICE_MODULE_NAME, raising=False)
+    monkeypatch.setitem(sys.modules, _SERVICE_MODULE_NAME, sentinel)
+    assert sys.modules[_SERVICE_MODULE_NAME] is sentinel
+    monkeypatch.undo()
+    if was_present:
+        assert sys.modules.get(_SERVICE_MODULE_NAME) is original
+    else:
+        assert _SERVICE_MODULE_NAME not in sys.modules
