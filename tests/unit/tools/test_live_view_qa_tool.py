@@ -887,6 +887,102 @@ def test_f9_reports_orphaned_rows_when_the_service_cannot_discard(
 
 
 # ─────────────────────────────────────────────────────────────────
+# CANONICAL PATH (iqa2-publish, 2026-12-12) — the interactive-page
+# write fence looks the registered row up by LITERAL string equality,
+# so a row created through a path ALIAS (``qa//page.html``,
+# ``qa/./page.html``, a trailing slash) could never match the fence
+# and the alias would become the bypass. Publish REFUSES any
+# non-canonical path BEFORE any view row or page file exists, and a
+# CANONICAL path (subdirectories included) still publishes.
+# ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("alias", "canonical"),
+    [
+        ("qa//page.html", "qa/page.html"),
+        ("qa/./page.html", "qa/page.html"),
+        ("qa/page.html/", "qa/page.html"),
+        ("./page.html", "page.html"),
+    ],
+)
+def test_non_canonical_path_refused_before_any_row_or_file(
+    alias,
+    canonical,
+    live_views_service,
+    passcode_service,
+    real_interactive_service,
+    real_engine,
+):
+    """An aliased path is REFUSED and leaves NO row and NO file behind."""
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _tools(manager)[0]
+
+    res = _call(publish, path=alias, title="t", questions=[_Q_REQUIRED])
+
+    assert res.startswith("Error:")
+    assert "path must be canonical" in res
+    assert "non-canonical path" in res
+    # the refusal NAMES the canonical form the caller should use
+    assert canonical in res
+    assert repr(canonical) in res
+    # refused BEFORE any row (view + question) was created
+    assert _view_rows(real_engine) == 0
+    assert _question_rows(real_engine) == 0
+    # ... and before any file / directory was created under the root
+    root = Path(live_views_service.root_path("reports")).resolve()
+    assert not (root / canonical).exists()
+    assert not (root / "qa").exists()
+
+
+def test_canonical_path_with_subdirectories_still_publishes(
+    live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """The canonical form (a subdirectory path) publishes exactly as before."""
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _tools(manager)[0]
+
+    out = _call(publish, path="qa/page.html", title="t", questions=[_Q_REQUIRED])
+
+    assert "Public URL:" in out
+    assert "Passcode:" in out
+    assert _view_rows(real_engine) == 1
+    assert _question_rows(real_engine) == 1
+    root = Path(live_views_service.root_path("reports")).resolve()
+    assert (root / "qa" / "page.html").is_file()
+
+
+def test_publish_path_arg_schema_requires_a_canonical_path():
+    """The ``path`` ARG-SCHEMA description states the canonical rule."""
+    from daemon.tools.live_view_qa import ViewQaPublishInput
+
+    described = " ".join(
+        ViewQaPublishInput.model_fields["path"].description.lower().split()
+    )
+    assert "canonical" in described
+    assert "no '//' separators" in described
+    assert "no trailing slash" in described
+    assert "refused" in described
+
+
+def test_publish_tool_docstring_carries_the_canonical_path_rule(manager):
+    """The DESCRIPTION (IS the docstring) carries the canonical-path rule."""
+    publish = _tools(manager)[0]
+    description = publish.description or ""
+    lowered = " ".join(description.lower().split())
+    assert "canonical" in lowered
+    assert "no '//' separators" in lowered
+    assert "no trailing slash" in lowered
+    # the pinned guidance sentences survive untouched
+    for phrase in PUBLISH_GUIDANCE_PHRASES:
+        assert " ".join(phrase.lower().split()) in lowered, phrase
+
+
+# ─────────────────────────────────────────────────────────────────
 # REAL-SERVICE COMMITTED TEST (mandatory, iqlv-fix60):
 # publish → answer → commit driven THROUGH the tool surface, against
 # the REAL LiveViewInteractiveService on a FILE-BACKED SQLite engine.

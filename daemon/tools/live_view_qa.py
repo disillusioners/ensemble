@@ -11,7 +11,7 @@ import logging
 import os
 import secrets
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, Field
@@ -278,7 +278,18 @@ def _creator_field(value: Any) -> str | None:
 
 
 class ViewQaPublishInput(BaseModel):
-    path: Annotated[str, Field(description="Relative path under reports root.")]
+    path: Annotated[
+        str,
+        Field(
+            description=(
+                "Relative path under the reports root, e.g. "
+                "'2026-12-12/qa.html'. '.html' is appended when the path "
+                "carries no extension. The path must be CANONICAL: no '//' "
+                "separators, no '.' segments, no trailing slash — "
+                "non-canonical paths are REFUSED."
+            )
+        ),
+    ]
     title: Annotated[str, Field(description="Human label (1-200 chars).")]
     questions: Annotated[list, Field(description="List of question dicts.")]
     overwrite: Annotated[bool, Field(default=False)] = False
@@ -300,7 +311,15 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
     @register_tool_category("view-qa")
     @tool(args_schema=ViewQaPublishInput)
     async def view_qa_publish(
-        path: Annotated[str, Field(description="Relative path.")],
+        path: Annotated[
+            str,
+            Field(
+                description=(
+                    "Relative path under the reports root (CANONICAL: no "
+                    "'//' separators, no '.' segments, no trailing slash)."
+                )
+            ),
+        ],
         title: Annotated[str, Field(description="Title.")],
         questions: Annotated[list, Field(description="Questions.")],
         overwrite: Annotated[bool, Field(default=False)] = False,
@@ -310,6 +329,9 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         Use this tool to publish a Q&A view with view_qa_publish using typed
         questions — the template renders the page. Do NOT write HTML for a
         Q&A view: publish typed questions and let the template render it.
+
+        The path must be canonical (no '//' separators, no '.' segments,
+        no trailing slash) — non-canonical paths are refused.
 
         Each question is one dict: ``text`` (the question), ``type``
         ("text" | "single" | "multi"), ``required`` (bool), ``options``
@@ -366,6 +388,24 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             return _error(f"percent-encoded path {rel!r} is not writable")
         if not is_well_formed_rel_path(rel):
             return _error(f"malformed path {rel!r}")
+        # ── canonical form (REFUSE aliases) ──────────────────────
+        # ``is_well_formed_rel_path`` ADMITS alias forms such as
+        # ``qa//page.html``, ``qa/./page.html`` and trailing-slash
+        # variants (only ``..`` is refused there). The interactive-page
+        # write fence (``daemon/tools/view_write.py``) looks the
+        # registered row up by LITERAL string equality, so a row created
+        # through an alias would never be matched by the fence: that is
+        # the bypass this refusal closes. REFUSE (never canonicalise) so
+        # every later use of ``rel`` (view row, target, passcode mint,
+        # URL) sees only the canonical string. Runs BEFORE extension
+        # handling so a trailing slash on the raw input is caught
+        # (appending ``.html`` would otherwise hide the alias).
+        canonical = PurePosixPath(rel).as_posix()
+        if canonical != rel:
+            return _error(
+                f"path must be canonical: non-canonical path "
+                f"(got {rel!r}, use {canonical!r})"
+            )
         ext = extension_for(rel)
         if ext == "":
             rel = f"{rel}.{REQUIRED_EXTENSION}"
