@@ -166,7 +166,7 @@ The table is **PARTIAL BY CONSTRUCTION**: the front door's 16 documented excepti
 - **The front door's 16 documented exceptions were not re-derived** (no read of that artifact): the exception table is partial by construction.
 - **The RAM-guard carve-out has no behavioural change and therefore no behavioural test** — the guard is untouched; the brake's non-interaction with containment was verified by reading the code (`_admission_gate` read at exactly two sites; containment on a separate axis), not by running the guard.
 - The persona-neutrality guard remains RED for ~90 PRE-EXISTING files (base and merged are byte-identical in the violating-file set); this merge added **zero** new violating files.
-- `tests/unit/test_disk_sweep_fence.py` (22 failures) and `tests/unit/tools/test_guidelines_registration.py` (1 failure) are RED **at base** — not caused by this lane, not fixed by it.
+- `tests/unit/test_disk_sweep_fence.py` (22 failures), `tests/unit/tools/test_guidelines_registration.py` (3) and `tests/unit/test_persona_neutrality.py` (1) are RED — not caused by this lane, not fixed by it. The merged tree measures EXACTLY the same 26/104 as `origin/latest` 80aaf1337 (the true base after the FINALIZE merge), so this lane's net-new reds = 0; the +2 against this lane's original base `dbd16a9bd` came from the other lane's release (the interactive-qa-live-views merge), whose two extra registration failures are theirs.
 
 ## Known risks
 
@@ -211,10 +211,15 @@ bash test/packs/port_pkill_dns_pins_unit_test.sh      # RESULT: PASS 58/58
 bash test/packs/hrr_mq_boot_recovery_unit_test.sh      # RESULT: PASS 21/21
 bash test/packs/b4c_services_unit_core_pins_unit_test.sh  # RESULT: PASS (218 nodes + 30 standalone)
 
-# the pre-existing reds: base and merged MUST MATCH (net-new reds = 0)
+# the pre-existing reds: the merged tree MUST MATCH origin/latest (net-new reds = 0)
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
   tests/unit/test_disk_sweep_fence.py tests/unit/test_persona_neutrality.py \
-  tests/unit/tools/test_guidelines_registration.py -q     # 24 failed / 106 passed at BOTH base and merged
+  tests/unit/tools/test_guidelines_registration.py -q
+#   => 26 failed / 104 passed (22 fence + 3 guidelines-registration + 1 persona) on BOTH the
+#      merged tree and origin/latest 80aaf1337 (measured). The lane's ORIGINAL base dbd16a9bd
+#      measured 24/106: the +2 are the OTHER lane's (inherited through the FINALIZE merge of
+#      the interactive-qa-live-views release), NOT this lane's. Net-new reds vs the merged
+#      base = 0.
 
 # the persona-neutrality guard: no NEW violating path (file-level diff, not a count)
 /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/test_persona_neutrality.py -q 2>&1 \
