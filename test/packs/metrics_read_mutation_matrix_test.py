@@ -142,6 +142,20 @@ MUTATIONS: list[tuple[str, str, str, str, str, str]] = [
         "tests/unit/tools/test_room_registration.py",
         "test_the_count_is_twenty_three",
     ),
+    # ── MT-VQ01 (interactive-qa-live-views, 2026-12-12): the view-qa
+    #    category's MUTATION TARGET — same derived find/replace shape as
+    #    MT-01/MT-G01/MT-R01, aimed at the view-qa registration pin
+    #    file: planting the count minus one must redden the view-qa
+    #    registration pack via its count-pin leg, and the restore must
+    #    return it GREEN byte-identically.
+    (
+        "MT-VQ01-view-qa-count-pin",
+        "tests/unit/tools/test_live_view_qa_registration.py",
+        _COUNT_FIND,
+        _COUNT_REPLACE,
+        "tests/unit/tools/test_live_view_qa_registration.py",
+        "test_the_count_is_twenty_four",
+    ),
     (
         "MT-02-availability-re-derived",
         "daemon/tools/metrics_read.py",

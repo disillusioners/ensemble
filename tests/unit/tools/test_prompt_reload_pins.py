@@ -68,11 +68,11 @@ class TestTheCategory:
         assert CATEGORY in PRIVILEGED_TOOL_CATEGORIES
 
     def test_the_set_has_twenty_three_members(self) -> None:
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 23
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
 
     def test_the_derived_set_is_exactly_the_twenty_three_entries(self) -> None:
         derived = _registry_literal_members()
-        assert len(derived) == 23, sorted(derived)
+        assert len(derived) == 24, sorted(derived)
         assert CATEGORY in derived
         assert PRIVILEGED_TOOL_CATEGORIES == derived
 
@@ -208,17 +208,19 @@ class TestTheAriOnlyAllowList:
         # group-chat P5 (2026-11-16) appended "room" AFTER the
         # instance_read/instance_ops pair — prompt-reload is now
         # sixth-to-last; the array length grew 41 -> 42.
-        assert allow[-6] == CATEGORY, (
+        assert allow[-8] == CATEGORY, (
             "the prompt-reload entry must sit IMMEDIATELY BEFORE the "
             "prompt-assent entry in ari's allow array (the trailing-entry "
             "discipline — a later lane may append after it)"
         )
-        assert allow[-5] == "prompt-assent"
-        assert allow[-4] == "guidelines"
-        assert allow[-3] == "instance_read"
-        assert allow[-2] == "instance_ops"
-        assert allow[-1] == "room"
-        assert len(allow) == 42
+        assert allow[-7] == "prompt-assent"
+        assert allow[-6] == "guidelines"
+        assert allow[-5] == "instance_read"
+        assert allow[-4] == "instance_ops"
+        assert allow[-3] == "room"
+        assert allow[-2] == "view-qa"
+        assert allow[-1] == "dynamic-skill"
+        assert len(allow) == 44
 
     def test_no_other_agent_carries_the_category(self) -> None:
         offenders: list[str] = []

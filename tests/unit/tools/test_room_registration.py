@@ -99,6 +99,7 @@ EXPECTED_PRIVILEGED_SET: frozenset[str] = frozenset({
     "self-alarm",
     "view-write",
     "board-link",
+    "view-qa",
     "wedge-capture",
     "instance_read",
     "instance_ops",
@@ -267,7 +268,7 @@ class TestPrivilegedCategory:
         in the SAME commit, so the set never goes red between two
         commits). This literal is ALSO the mutation matrix's find
         string for the room category (MT-R01)."""
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 23
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
 
     def test_room_is_the_trailing_entry_of_the_registry_literal(self) -> None:
         """The registry's literal appends the new entry at the END (the
@@ -320,7 +321,9 @@ class TestAllowLists:
         """The trailing-order pin — ari's allow array's LAST entry is
         the newest lane's category."""
         allow = _allow("ari")
-        assert allow[-1] == CATEGORY, allow[-3:]
+        assert allow[-3] == CATEGORY, allow[-5:]
+        assert allow[-2] == "view-qa"
+        assert allow[-1] == "dynamic-skill"
 
 
 # ── D. the in-body membership gate ─────────────────────────────────────

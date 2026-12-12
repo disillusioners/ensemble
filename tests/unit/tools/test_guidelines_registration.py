@@ -102,6 +102,7 @@ EXPECTED_PRIVILEGED_SET: frozenset[str] = frozenset({
     "self-alarm",
     "view-write",
     "board-link",
+    "view-qa",
     "wedge-capture",
     "instance_read",
     "instance_ops",
@@ -288,7 +289,7 @@ class TestPrivilegedCategory:
         assert PRIVILEGED_TOOL_CATEGORIES == EXPECTED_PRIVILEGED_SET
 
     def test_the_set_has_twenty_three_members(self) -> None:
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 23
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
 
 
 class TestTheFourAgentAllowList:
@@ -326,13 +327,15 @@ class TestTheFourAgentAllowList:
         # instance_read/instance_ops pair — the guidelines entry is now
         # FOURTH-to-last; the relative trailing discipline is unchanged
         # (a later lane may append after it).
-        assert allow[-4] == CATEGORY, (
+        assert allow[-6] == CATEGORY, (
             f"ari: guidelines must sit immediately before the "
-            f"instance_read/instance_ops pair, got tail {allow[-4:]}"
+            f"instance_read/instance_ops pair, got tail {allow[-6:]}"
         )
-        assert allow[-3] == "instance_read"
-        assert allow[-2] == "instance_ops"
-        assert allow[-1] == "room"
+        assert allow[-5] == "instance_read"
+        assert allow[-4] == "instance_ops"
+        assert allow[-3] == "room"
+        assert allow[-2] == "view-qa"
+        assert allow[-1] == "dynamic-skill"
 
     def test_sonic_leader_deny_array_is_untouched(self) -> None:
         """The sonic-leader deny array carries exactly its three

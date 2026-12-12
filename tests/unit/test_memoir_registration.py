@@ -150,13 +150,13 @@ class TestTheCategory:
 
     def test_the_set_has_twenty_three_members(self) -> None:
         # guidelines (2026-11-13) entered as #22 after prompt-assent.
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 23
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
 
     def test_the_derived_set_is_exactly_the_twenty_three_entries(self) -> None:
         """The expected set is DERIVED (the registry's own literal), never
         hardcoded from a prose census."""
         derived = _registry_literal_members()
-        assert len(derived) == 23, sorted(derived)
+        assert len(derived) == 24, sorted(derived)
         assert CATEGORY in derived
         assert PRIVILEGED_TOOL_CATEGORIES == derived
 
@@ -342,18 +342,17 @@ class TestTheAriOnlyAllowList:
         # prompt-assent — the relative tail discipline is unchanged; the
         # 2026-11-14 ari nest-ops fleet grant then appended
         # "instance_read", "instance_ops" after "guidelines".
-        assert allow[-5] == "prompt-assent", (
+        assert allow[-7] == "prompt-assent", (
             "the prompt-assent entry must sit IMMEDIATELY BEFORE the "
             "guidelines entry in ari's allow array (the trailing-entry "
             "discipline)"
         )
-        assert allow[-4] == "guidelines"
-        assert allow[-3] == "instance_read"
-        assert allow[-2] == "instance_ops"
-        # group-chat P5 (2026-11-16): the room category was appended
-        # AFTER the instance_read/instance_ops pair — the relative tail
-        # discipline is unchanged (the room entry is the TRAILING one).
-        assert allow[-1] == "room"
+        assert allow[-6] == "guidelines"
+        assert allow[-5] == "instance_read"
+        assert allow[-4] == "instance_ops"
+        assert allow[-3] == "room"
+        assert allow[-2] == "view-qa"
+        assert allow[-1] == "dynamic-skill"
 
     def test_no_other_agent_carries_the_category(self) -> None:
         offenders: list[str] = []
@@ -379,7 +378,7 @@ class TestTheAriOnlyAllowList:
         source = (REPO_ROOT / "tests/unit/test_board_registration.py").read_text(
             encoding="utf-8"
         )
-        assert '"prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room"]' in source, (
+        assert '"prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill"]' in source, (
             "the board trailing pin must end with prompt-assent + "
             "guidelines + instance_read + instance_ops + room (the ari "
             "nest-ops fleet grant, 2026-11-14, appended after "
@@ -397,10 +396,10 @@ class TestTheCeremonySelfVerification:
     count, every exact-set literal agrees with the registry's own, and
     the standing mutation instrument is lockstepped."""
 
-    def test_every_count_pin_says_twenty_three(self) -> None:
+    def test_every_count_pin_says_twenty_four(self) -> None:
         for rel in COUNT_PIN_FILES:
             source = (REPO_ROOT / rel).read_text(encoding="utf-8")
-            assert "assert len(PRIVILEGED_TOOL_CATEGORIES) == 23" in source, rel
+            assert "assert len(PRIVILEGED_TOOL_CATEGORIES) == 24" in source, rel
             assert "assert len(PRIVILEGED_TOOL_CATEGORIES) == 20" not in source, (
                 f"{rel}: a stale 20-flavored count pin survived the "
                 f"prompt-assent ceremony"
@@ -412,6 +411,10 @@ class TestTheCeremonySelfVerification:
             assert "assert len(PRIVILEGED_TOOL_CATEGORIES) == 22" not in source, (
                 f"{rel}: a stale 22-flavored count pin survived the "
                 f"group-chat P5 category mint"
+            )
+            assert "assert len(PRIVILEGED_TOOL_CATEGORIES) == 23" not in source, (
+                f"{rel}: a stale 23-flavored count pin survived the "
+                f"interactive-qa-live-views ceremony"
             )
 
     def test_every_expected_set_definition_agrees_with_the_registry(self) -> None:
@@ -476,6 +479,6 @@ class TestTheCeremonySelfVerification:
         # at every ceremony and is never a frozen literal).
         assert "DERIVE THE PIN SET BY GREPPING THE TREE" in source
         # The derivation note is re-dated at every lane ceremony; the
-        # current stamp is the 2026-11-13 guidelines Phase-1/2
+        # current stamp is the 2026-12-12 interactive-qa-live-views
         # derivation.
-        assert "2026-11-13 guidelines Phase-1/2 derivation" in source
+        assert "2026-12-12 interactive-qa-live-views derivation" in source

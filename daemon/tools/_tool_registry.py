@@ -126,15 +126,19 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     # (ARI-ONLY pre-ruling); the tool body ALSO carries the runtime
     # agent_id gate.
     "view_write",
-    # ari-tools Phase 3 (the live board view) — the board_link tool is
-    # created by the create_board_link_tools() factory
-    # (daemon/tools/board_link.py). The ``board-link`` category is
-    # PRIVILEGED (entry #11 of PRIVILEGED_TOOL_CATEGORIES): minting the
-    # board's passcode authorises reading the user's whole work board.
-    # Explicit ``tools.allow: ["board-link"]`` on ari is the only
-    # access path (ARI-ONLY — user ruling 2026-10-20); the tool body
-    # ALSO carries the runtime agent_id gate.
     "board_link",
+    # interactive-qa-live-views (2026-12-12): the four Q&A live-view
+    # tools — created by the create_live_view_qa_tools() factory
+    # (daemon/tools/live_view_qa.py). Factory-built (not import-time
+    # registered), so they belong in DYNAMIC_TOOL_NAMES and
+    # KNOWN_TOOL_NAMES. The category is PRIVILEGED (entry #24 of
+    # PRIVILEGED_TOOL_CATEGORIES) — opt-in only, never default-granted;
+    # ari-only (VIEW_QA_AGENTS = {"ari"}, daemon/tools/views_auth.py);
+    # the runtime agent gate lives in the tool bodies.
+    "view_qa_publish",
+    "view_qa_answers",
+    "view_qa_notify",
+    "view_qa_rotate_token",
     # wedge-capture (2026-10-22): the two READ-ONLY capture-evidence
     # tools — created by the create_wedge_capture_tools() factory
     # (daemon/tools/wedge_capture.py). Factory-built (not import-time
@@ -457,7 +461,10 @@ DYNAMIC_TOOL_PREFIXES: frozenset[str] = frozenset({
 # to this prose by the same lane's Phase 4) and
 # ``tests/unit/tools/test_guidelines_registration.py`` (the
 # guidelines pin — added 2026-11-13; exact-set AND count; appended to
-# this prose by the guideline-read-tool lane).  That is SEVENTEEN pin
+# this prose by the guideline-read-tool lane) and
+# ``tests/unit/tools/test_live_view_qa_registration.py`` (the
+# interactive-qa-live-views pin — added 2026-12-12; exact-set AND
+# count; appended to this prose by the same lane).  That is EIGHTEEN pin
 # files, PLUS the mutation-pack find/replace STRING pairs
 # (``test/packs/metrics_read_mutation_matrix_test.py`` MT-01 — derived
 # from the live constant at pack-import time so a count bump cannot
@@ -465,12 +472,12 @@ DYNAMIC_TOOL_PREFIXES: frozenset[str] = frozenset({
 # derived shape aimed at the guidelines pin file; the pack also needs
 # every new category as a MUTATION TARGET — a category with no
 # mutation target is not covered by the matrix).  The exact-set pin
-# surface is now TWELVE comparison sites (SEVEN
+# surface is now THIRTEEN comparison sites (EIGHT
 # ``EXPECTED_PRIVILEGED_SET`` definitions + FIVE inline ``frozenset``
-# literals) and the count-pin surface is THIRTEEN assertion sites.
+# literals) and the count-pin surface is FOURTEEN assertion sites.
 # The site/file census is re-derived BY GREP at every lane ceremony
 # (the three greps at the end of this block) — the numbers below are
-# the 2026-11-13 guidelines Phase-1/2 derivation, never a frozen
+# the 2026-12-12 interactive-qa-live-views derivation, never a frozen
 # literal to copy forward.
 # SEPARATELY, ONE
 # allow-array TRAILING-ENTRY pin (the ari ``tools.allow``
@@ -658,6 +665,30 @@ PRIVILEGED_TOOL_CATEGORIES: frozenset[str] = frozenset({
     # comment above are mandatory (this entry ships in the SAME commit as
     # those insertions — the set must never be red between two commits).
     "board-link",
+    # interactive-qa-live-views (2026-12-12): ``view-qa`` is the
+    # live-views Q&A category (#24 in PRIVILEGED_TOOL_CATEGORIES —
+    # twenty-three → twenty-four; ``board-link`` joined 2026-10-20
+    # making the count 11 before this entry). The category owns FOUR
+    # factory-built tools (``view_qa_publish`` / ``view_qa_answers`` /
+    # ``view_qa_notify`` / ``view_qa_rotate_token``) created by the
+    # create_live_view_qa_tools() factory (daemon/tools/live_view_qa.py)
+    # that publish a Q&A live-view page, read its answers, notify the
+    # parent, and rotate its passcode. Why privileged: the Q&A surface
+    # is a SHARED, CUSTOMER-FACING live view — a default-granted writer
+    # would let the empty-allow inherit universe (the in-tree ``watcher``
+    # agent plus every tools-less custom agent) publish pages that reach
+    # customers under the daemon's own passcode lane. NEVER default-
+    # granted — opt-in-only; the ari meta.json ``tools.allow`` entry is
+    # the only access path (ARI-ONLY — user ruling 2026-12-12;
+    # VIEW_QA_AGENTS = {"ari"}). Defence in depth: a LITERAL TOOL NAME
+    # in an allow list bypasses the category gate entirely, so the tool
+    # bodies ALSO carry an ``agent_id in {"ari"}`` runtime gate (the
+    # shared ``daemon/tools/views_auth.py`` helper — the SAME helper
+    # ``view_write``/``board-link`` use). Both gates are required;
+    # neither substitutes for the other. SAME-PR pin updates at the
+    # THIRTEEN files listed in the SAME-PR RULE comment above are
+    # mandatory (this entry ships in the SAME commit as those
+    # insertions — the set must never be red between two commits).
     "view-qa",
     # wedge-capture (2026-10-22, D-28): the READ-ONLY capture-evidence
     # surface — ``wedge_capture_list`` + ``wedge_capture_get``. Why it is
@@ -2146,6 +2177,14 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     "unwatch_job",
     "upgrade_status",
     "view_link",
+    # interactive-qa-live-views (2026-12-12): the four Q&A live-view
+    # tools — created by the create_live_view_qa_tools() factory
+    # (daemon/tools/live_view_qa.py). Factory-built, so they belong in
+    # DYNAMIC_TOOL_NAMES and KNOWN_TOOL_NAMES. PRIVILEGED (entry #24).
+    "view_qa_answers",
+    "view_qa_notify",
+    "view_qa_publish",
+    "view_qa_rotate_token",
     "watch_job",
     "watch_jobs",
     "watch_mission",

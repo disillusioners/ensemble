@@ -198,6 +198,7 @@
         "system_restart",
         "system_upgrade",
         "time",
+        "view-qa",
         "view-views",
         "view-write",
         "wedge-capture"
@@ -806,6 +807,7 @@
         "plane_complete_cycle",
         "plane_count_work_items",
         "plane_create_cycle",
+        "plane_create_project",
         "plane_create_work_item",
         "plane_create_work_item_comment",
         "plane_delete_cycle",
@@ -1031,6 +1033,8 @@
         "help",
         "image",
         "instance",
+        "job_pause",
+        "job_resume",
         "knowledge",
         "midflight",
         "nest-report",
@@ -1757,6 +1761,12 @@
       "todo_list_update",
       "todo_view"
     ],
+    "view-qa": [
+      "view_qa_answers",
+      "view_qa_notify",
+      "view_qa_publish",
+      "view_qa_rotate_token"
+    ],
     "view-views": [
       "view_link"
     ],
@@ -2061,6 +2071,10 @@
     "unwatch_job",
     "upgrade_status",
     "view_link",
+    "view_qa_answers",
+    "view_qa_notify",
+    "view_qa_publish",
+    "view_qa_rotate_token",
     "view_write",
     "watch_job",
     "watch_jobs",
@@ -2090,6 +2104,7 @@
     "settings",
     "system-log",
     "system_upgrade",
+    "view-qa",
     "view-views",
     "view-write",
     "wedge-capture"
@@ -2099,15 +2114,15 @@
     "generator_version": 2,
     "inputs": {
       "agents": {
-        "content_sha256": "f75ea7c1d1f0d6f9c8074b597caa86a4bd6bea4d59f9abcd79e1c3e747d5228b",
-        "last_commit": "c3367a520ac04bf1b4e07ed07aa4787182d2da55"
+        "content_sha256": "575f95a2e3829794f19a6cfceaa817dc3eb61b60047be0afe0aacb148402f746",
+        "last_commit": "c095dd96abe0f5b3f6fd69adfdabc04037af272c"
       },
       "taxonomy": {
-        "content_sha256": "c8e23e516bb94f07a531dcb7835a606c4acb1c9a038ea57f6daf8ad4b9f71c6f",
-        "last_commit": "855d94cf75c7e21b8a8fac23e66e4d27f03ba09d"
+        "content_sha256": "cf1888cb27ce0d96789eb67c71956a1311a48a1c7d3804a752adcc16fe20885e",
+        "last_commit": "673e6a2729acb0940a708dbec5128701458a7c4a"
       }
     },
-    "tree_commit": "855d94cf75c7e21b8a8fac23e66e4d27f03ba09d"
+    "tree_commit": "7b1f08c91030f9b9d96f4bf8a9da80e403cc711e"
   },
   "runtime_only_categories": [
     "mcp",

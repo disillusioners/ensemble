@@ -97,6 +97,7 @@ EXPECTED_PRIVILEGED_SET: frozenset[str] = frozenset({
     "self-alarm",
     "view-write",
     "board-link",
+    "view-qa",
     # wedge-capture (2026-10-22): the READ-ONLY capture-evidence
     # surface — ``wedge_capture_list`` + ``wedge_capture_get``.
     # PRIVILEGED (entry #12): the capture payload is a privileged
@@ -227,7 +228,7 @@ class TestPrivilegedCategory:
         assert PRIVILEGED_TOOL_CATEGORIES == EXPECTED_PRIVILEGED_SET
 
     def test_the_set_has_twenty_members(self) -> None:
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 23
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
 
 
 class TestAllowLists:

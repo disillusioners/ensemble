@@ -900,6 +900,7 @@ def test_privileged_category_set_is_pinned() -> None:
             "instance_read",
             "instance_ops",
             "board-link",
+            "view-qa",
             # wedge-capture (2026-10-22): the READ-ONLY capture-evidence
             # surface — ``wedge_capture_list`` + ``wedge_capture_get``.
             # PRIVILEGED (entry #12): the capture payload is a privileged
