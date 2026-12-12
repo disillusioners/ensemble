@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.70] — 2026-12-12
+
+### Fixed — the interactive Q&A write fence is hardened against path aliases and fails closed
+
+- **PATH ALIASES REFUSED.** A non-canonical relative path such as `qa//page.html` or `qa/./page.html` is now REFUSED in both `view_write` and `view_qa_publish`, so a registered interactive Q&A page can only ever be addressed canonically. The fence no longer keys off a raw rel that a caller can alias past the registered entry.
+- **FAILS CLOSED.** A raising or absent interactive-service lookup now REFUSES the write instead of skipping the fence. Previously the fence was skipped (and the write proceeded) when the interactive service was absent or its lookup raised; the write path now fails closed to match the serving path.
+- **TESTS.** Three new fence tests cover the alias and raise-then-serve cases.
+
+- **NO NEW MIGRATION.** v0.32.70 adds no migration and no schema change relative to v0.32.69. STAGE ONLY — no promote is performed by this release.
+
 ## [v0.32.69] — 2026-12-12
 
 ### Fixed — the interactive Q&A live-view write path works in a REAL BROWSER (the Q&A page gets its OWN per-page CSP)
