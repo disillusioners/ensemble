@@ -87,7 +87,7 @@ async def test_the_history_count_failure_is_loud_and_conservative(
     monkeypatch.setattr(messaging_module, "estimate_messages_tokens", _boom)
 
     with caplog.at_level(logging.WARNING):
-        tokens = service._usage_history_tokens("inst-1", messages)
+        tokens = await service._usage_history_tokens("inst-1", messages)
 
     assert tokens is not None, "the swallow is closed: never a silent None"
     # CONSERVATIVE: an over-estimate, never an under-estimate.
@@ -197,7 +197,7 @@ async def test_the_happy_path_is_not_conservative() -> None:
     service = _make_service(system_tokens=0)
     messages = _messages()
 
-    tokens = service._usage_history_tokens("inst-1", messages)
+    tokens = await service._usage_history_tokens("inst-1", messages)
 
     assert tokens == estimate_messages_tokens(messages)
 
