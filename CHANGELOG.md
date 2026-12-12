@@ -5,7 +5,7 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v0.32.59] — 2026-12-12
+## [v0.32.60] — 2026-12-12
 
 ### Fixed — the event-loop peg is now MEASURED, CACHED and off the loop — and the release says plainly what it did NOT fix
 
@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **THE EVIDENCE.** The benchmark harness `tests/benchmarks/bench_event_loop_peg.py` measures the live shape on TWO legs — unloaded and loaded — with a time-to-first-turn metric and a host-load block, so BEFORE/AFTER is comparable both at rest and under load. The runtime-knob analysis (`.agents/shared/planning/sonic-team/kingdom-gate-g1-event-loop-peg/KNOB-ANALYSIS.md` and `docs/runbooks/event-loop-peg-runtime-knobs.md`) answers which knob reduces the cost NOW, without a release: the LIVE per-project DB opt-in, **NO MANAGED key exists**, and the threshold/weight knobs buy **NO CPU**.
 - **HONEST LIMITS, STATED RATHER THAN IMPLIED.** The blueprint off-load was MEASURED at ~1.96x the CPU of the same work in a worker thread (GIL contention), so it ships behind a per-consumer switch that is **OFF by default** while the cache fix is live; the harness is loop-GRANULAR and CANNOT reproduce the frozen-at-birth lane shape (it has no dispatch/queue layer) — that gap is RECORDED, not papered over; and the loaded leg's time-to-first-turn improvement is measured at the LOOP level, not as minutes-long queueing.
 - **NO MIGRATION, NO SCHEMA CHANGE, STAGE-ONLY.** This release adds no migration and no schema change. It is STAGED ONLY — no promote is performed by this release.
-- **Release-slot note.** The v0.32.58 slot was taken by a concurrent lane while this lane was in flight (its tag v0.32.58 is pushed at commit 80aaf1337, the live-view-interactive release); this lane's release is therefore v0.32.59, and v0.32.58's content is NOT this lane's module set — the tag-to-tag delta against v0.32.58 is this lane's work only.
+- **Release-slot note.** TWO slots were taken by concurrent lanes while this lane was in flight — v0.32.58 (tag pushed at commit 80aaf1337, the live-view-interactive release) and v0.32.59 (tag pushed at commit f1535449a); this lane's release is therefore v0.32.60, and the content of those two releases is NOT this lane's module set — the tag-to-tag delta against v0.32.59 is this lane's work only.
 
 ## [v0.32.57] — 2026-12-11
 
