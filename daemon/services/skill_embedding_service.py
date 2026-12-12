@@ -65,6 +65,21 @@ from .llm_failover import current_failover_url, invoke_raw_with_failover
 
 logger = logging.getLogger(__name__)
 
+# Optional norm cache (fail-open). Imported lazily so this module keeps
+# working even if the cache module is unavailable.
+try:
+    from .blueprint_match_cache import (
+        trigger_vector_fingerprint as _tvec_fp,
+        trigger_norm_get as _tnorm_get,
+        trigger_norm_put as _tnorm_put,
+    )
+    _NORM_CACHE_AVAILABLE = True
+except Exception:  # noqa: BLE001 - fail open
+    _tvec_fp = None
+    _tnorm_get = None
+    _tnorm_put = None
+    _NORM_CACHE_AVAILABLE = False
+
 
 def _normalize_endpoint_url(url: str | None) -> str:
     """Normalize an endpoint URL for equivalence comparison.
@@ -631,6 +646,15 @@ class SkillEmbeddingService:
     # --------------------------------------------------------
 
     @staticmethod
+    def vector_norm(v: list[float]) -> float:
+        """L2 norm of a vector (pure Python, no numpy).
+
+        Mirrors :func:`daemon.services.blueprint_match_cache.vector_norm`
+        so callers can compute a norm without touching the cache.
+        """
+        return math.sqrt(sum(float(x) * float(x) for x in (v or [])))
+
+    @staticmethod
     def cosine_similarity(a: list[float], b: list[float]) -> float:
         """Return the cosine similarity between two float vectors.
 
@@ -638,6 +662,10 @@ class SkillEmbeddingService:
         :func:`sum` so it runs without ``numpy`` (which the build
         excludes per ``ensemble.spec``). Returns ``0.0`` when
         either input is the zero vector (avoids a divide-by-zero).
+
+        Norms are cached via ``blueprint_match_cache`` when available so
+        the same vector's norm is computed once. Semantics (including
+        zip-to-shorter-side) are unchanged.
 
         Args:
             a: First vector. May be empty.
@@ -653,8 +681,33 @@ class SkillEmbeddingService:
             (``0.0`` for any zero-vector input).
         """
         dot = sum(x * y for x, y in zip(a, b))
-        norm_a = math.sqrt(sum(x * x for x in a))
-        norm_b = math.sqrt(sum(y * y for y in b))
+
+        # Norms: cached when available (fail open).
+        norm_a = None
+        norm_b = None
+        if _NORM_CACHE_AVAILABLE:
+            try:
+                ha = _tvec_fp(a)
+                hb = _tvec_fp(b)
+                na = _tnorm_get(ha)
+                if na is None:
+                    na = math.sqrt(sum(float(x) * float(x) for x in (a or [])))
+                    _tnorm_put(ha, na)
+                nb = _tnorm_get(hb)
+                if nb is None:
+                    nb = math.sqrt(sum(float(y) * float(y) for y in (b or [])))
+                    _tnorm_put(hb, nb)
+                norm_a = na
+                norm_b = nb
+            except Exception:  # noqa: BLE001 - fail open
+                norm_a = None
+                norm_b = None
+
+        if norm_a is None:
+            norm_a = math.sqrt(sum(float(x) * float(x) for x in (a or [])))
+        if norm_b is None:
+            norm_b = math.sqrt(sum(float(y) * float(y) for y in (b or [])))
+
         if norm_a == 0 or norm_b == 0:
             return 0.0
         return dot / (norm_a * norm_b)
