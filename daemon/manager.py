@@ -1795,8 +1795,10 @@ class InstanceManager:
             except Exception as _boot_epoch_err:
                 logger.warning(
                     f"discard_on_startup: capture_boot_epoch failed "
-                    f"({_boot_epoch_err!r}) — proceeding with the "
-                    f"wipe; consumers fall back to None boot_epoch.",
+                    f"({_boot_epoch_err!r}) — the boot-recovery discard will "
+                    f"REFUSE with reason discard_refused:boot_epoch_unavailable; "
+                    f"nothing is deleted and consumers fall back to None "
+                    f"boot_epoch.",
                     exc_info=True,
                 )
             # P3 / decision (f) / D-P3.9 — split the env-poison

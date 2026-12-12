@@ -197,7 +197,8 @@ def test_prod_dsn_predicate_strings_present():
     resolver):
 
       * the fence helper resolves through ``resolve_postgres_settings``
-        (the fence's view IS the connection's view — lockstep), and
+        (the fence's view IS the connection's view — lockstep now true
+        by construction, including the POSTGRES_URL gate), and
         keeps the ``.strip().lower()`` normalization;
       * BOTH DSN construction sites call ``resolve_postgres_settings``;
       * the resolver's explicit-wins expression is pinned verbatim, so a
@@ -486,3 +487,32 @@ def test_env_wins_positive_control_scratch_name(tmp_path, monkeypatch):
     assert_prod_dsn_sanctioned(config)  # must not raise
     assert resolved_postgres_db_name(config) == "ens_e2e_scrub_probe"
     assert "ens_e2e_scrub_probe" in config.get_postgres_url()
+
+# ---------------------------------------------------------------------------
+# g8-fix1 finding 6 — fence view honors POSTGRES_URL with the same gate as
+# the connection (resolved_postgres_db_name).
+# ---------------------------------------------------------------------------
+
+
+def test_fence_view_postgres_url_no_explicit_is_url_db(monkeypatch):
+    from daemon.ensemble_config import EnsembleConfig, resolved_postgres_db_name
+
+    monkeypatch.setenv("POSTGRES_URL", "postgresql://u:p@h:5432/ensemble_prod")
+    cfg = EnsembleConfig(database="postgres")  # all defaults => no explicit
+    assert resolved_postgres_db_name(cfg) == "ensemble_prod"
+
+
+def test_fence_view_postgres_url_explicit_ignored(monkeypatch):
+    from daemon.ensemble_config import (
+        EnsembleConfig,
+        PostgresConfig,
+        resolved_postgres_db_name,
+    )
+
+    monkeypatch.setenv("POSTGRES_URL", "postgresql://u:p@h:5432/ensemble_prod")
+    cfg = EnsembleConfig(
+        database="postgres",
+        postgres=PostgresConfig(db="ensemble_dev", host="127.0.0.1",
+                                user="u", password="p"),
+    )
+    assert resolved_postgres_db_name(cfg) == "ensemble_dev"
