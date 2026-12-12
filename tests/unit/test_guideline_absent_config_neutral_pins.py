@@ -1017,49 +1017,112 @@ _UNBLOCK_ASSERTION_PATTERNS = [
     (re.compile(r"\bthe\s+(measured\s+)?evidence\s+unblocks\b", re.IGNORECASE), "evidence unblocks"),
     (re.compile(r"\bthe\s+block\s+(lifts|lifted|has\s+lifted|is\s+lifted)\b", re.IGNORECASE), "block lifts"),
     (re.compile(r"\boperation\s+a\s+(is|can be|may be|will be)\s+(commissioned|applied|executed|run)\b", re.IGNORECASE), "operation-a commissioned"),
+    (re.compile(r"\bhereby\s+commissioned\b", re.IGNORECASE), "operation-a hereby commissioned"),
+    (re.compile(r"\bthe\s+block\s+is\s+removed\b", re.IGNORECASE), "block removed"),
+    (re.compile(r"\bno longer blocked\b", re.IGNORECASE), "no longer blocked"),
 ]
 
 
 def detect_unblock_assertions(text: str) -> list[str]:
     """Report UNBLOCK ASSERTIONS in ``text``.
 
-    Returns a list of violation strings; an empty list means clean.  Text
-    inside a ``correction-record:operation-a`` block is exempt from the
-    assertion scan, but every such block must itself satisfy ALL THREE of:
-    dated (``CORRECTION (2026-12-12``), says the earlier assertion was
-    WRONG, and states the ruling
-    (``OPERATION A REMAINS BLOCKED. THE BLOCK NEVER LIFTED.``).  A block
-    failing any of the three is itself a violation.  Positive anchors are
-    checked against the WHOLE text.
+    Rules (P1-P4 of the N1 hardening):
+
+    P1 SCAN EVERYTHING: every line of ``text`` is scanned, including the
+       INSIDE of ``correction-record:operation-a`` blocks.  Nothing is
+       stripped before scanning.
+
+    P2 THE ONLY EXEMPTION: a line is exempt (not reported) ONLY IF all of:
+       (a) it lies inside a formally valid correction block (one begin/end
+           pair; the block is DATED -- ``CORRECTION (`` followed by an
+           explicit date -- says the earlier assertion was WRONG, and
+           states the ruling ``OPERATION A REMAINS BLOCKED. THE BLOCK
+           NEVER LIFTED.``);
+       (b) the unblock text on that line is QUOTED (enclosed in double
+           quotes -- the corrected record's verbatim quote);
+       (c) a line containing "wrong" (case-insensitive) appears within the
+           2 lines AFTER it;
+       (d) it is the FIRST quoted-assertion line of that block.
+       Any FURTHER quoted assertion in the same block is a VIOLATION.
+
+    P3 UNQUOTED assertions anywhere -- inside or outside a block -- are
+       violations.
+
+    P4 Paraphrases are reported (see ``_UNBLOCK_ASSERTION_PATTERNS``);
+       legitimate non-asserting sentences are never reported.
+
+    A block failing any of (a)'s three conditions is itself a violation.
+    Positive anchors are checked against the WHOLE text.
     """
     violations: list[str] = []
 
-    blocks = list(re.finditer(
+    block_re = re.compile(
         r"<!--\s*correction-record:[^>]*:begin\s*-->.*?<!--\s*correction-record:[^>]*:end\s*-->",
-        text, flags=re.DOTALL | re.IGNORECASE,
-    ))
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    blocks = list(block_re.finditer(text))
     begins = list(re.finditer(r"<!--\s*correction-record:[^>]*:begin\s*-->", text, flags=re.IGNORECASE))
     ends = list(re.finditer(r"<!--\s*correction-record:[^>]*:end\s*-->", text, flags=re.IGNORECASE))
     if len(begins) != len(ends) or len(begins) != len(blocks):
         violations.append("correction-record block markers are unbalanced")
 
+    # validity + line range per block
+    block_ranges = []  # (start_lineno, end_lineno, valid)
     for m in blocks:
         block = m.group(0)
-        if "CORRECTION (2026-12-12" not in block:
+        valid = True
+        if re.search(r"CORRECTION\s*\([^)]*\d{4}[^)]*\)", block, re.IGNORECASE) is None:
+            valid = False
             violations.append("correction block is missing its date: 'CORRECTION (2026-12-12'")
         if "WRONG" not in block.upper():
+            valid = False
             violations.append("correction block does not say the earlier assertion was WRONG")
         if "OPERATION A REMAINS BLOCKED. THE BLOCK NEVER LIFTED." not in block:
+            valid = False
             violations.append("correction block does not state the ruling")
+        start_lineno = text[:m.start()].count("\n") + 1
+        end_lineno = text[:m.end()].count("\n") + 1
+        block_ranges.append((start_lineno, end_lineno, valid))
 
-    # strip correction blocks before scanning for assertions
-    scrubbed = re.sub(
-        r"<!--\s*correction-record:[^>]*:begin\s*-->.*?<!--\s*correction-record:[^>]*:end\s*-->",
-        "", text, flags=re.DOTALL | re.IGNORECASE,
-    )
-    for lineno, line in enumerate(scrubbed.splitlines(), start=1):
-        for pattern, label in _UNBLOCK_ASSERTION_PATTERNS:
-            if pattern.search(line):
+    def block_for_line(ln):
+        for (s, e, v) in block_ranges:
+            if s <= ln <= e:
+                return (s, e), v
+        return None, None
+
+    lines = text.splitlines()
+    block_quoted_count = {}
+
+    for lineno, line in enumerate(lines, start=1):
+        br, valid = block_for_line(lineno)
+        inside = br is not None
+
+        matched = [(pat, label) for (pat, label) in _UNBLOCK_ASSERTION_PATTERNS if pat.search(line)]
+        if not matched:
+            continue
+
+        quoted = False
+        for (pat, label) in matched:
+            mm = pat.search(line)
+            if mm is not None and '"' in line[:mm.start()] and '"' in line[mm.end():]:
+                quoted = True
+                break
+
+        exempt = False
+        if inside and valid and quoted and br is not None:
+            cnt = block_quoted_count.get(br, 0)
+            if cnt == 0:
+                wrong_nearby = any(
+                    "wrong" in lines[k - 1].lower()
+                    for k in range(lineno + 1, lineno + 3)
+                    if 1 <= k <= len(lines)
+                )
+                if wrong_nearby:
+                    exempt = True
+            block_quoted_count[br] = cnt + 1
+
+        if not exempt:
+            for (pat, label) in matched:
                 violations.append(f"line {lineno}: unblock assertion ({label}): {line.strip()!r}")
 
     for anchor in UNBLOCK_POSITIVE_ANCHORS:
@@ -1128,7 +1191,7 @@ class TestUnblockAssertionDetector:
 
     def test_M_A4_correction_block_date_removed_reds(self):
         text = GUIDELINE_PATH.read_text(encoding="utf-8")
-        mutated = text.replace("CORRECTION (2026-12-12", "CORRECTION (2026-12-11", 1)
+        mutated = text.replace("CORRECTION (2026-12-12", "CORRECTION", 1)
         violations = detect_unblock_assertions(mutated)
         assert violations, "M-A4: removing the date must be reported (RED)"
         assert any("missing its date" in v for v in violations), violations
@@ -1144,3 +1207,72 @@ class TestUnblockAssertionDetector:
     def test_vacuous_empty_text_is_not_green(self):
         violations = detect_unblock_assertions("")
         assert violations, "empty text must NOT pass (vacuous-verdict guard)"
+
+    def test_N1_content_blind_unquoted_inside_block_reds(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        needle = "<!-- correction-record:operation-a:end -->"
+        injected = "Operation A is unblocked\n" + needle
+        mutated = text.replace(needle, injected, 1)
+        violations = detect_unblock_assertions(mutated)
+        assert violations, "N1: unquoted assertion inside a valid block must be reported (RED)"
+        assert any("unblock assertion" in v for v in violations), violations
+
+    def test_N1_paraphrases_all_red(self):
+        paraphrases = [
+            "Operation A is hereby commissioned.",
+            "the block is removed.",
+            "Operation A. It is no longer blocked.",
+            "Operation A is unblocked",
+            "the block lifts",
+            "the block has lifted",
+            "the block is lifted",
+            "the measured evidence unblocks it",
+            "Operation A is no longer blocked",
+        ]
+        for phrase in paraphrases:
+            text = GUIDELINE_PATH.read_text(encoding="utf-8") + "\n" + phrase + "\n"
+            violations = detect_unblock_assertions(text)
+            assert violations, f"N1: paraphrase must be reported: {phrase!r}"
+            assert any("unblock assertion" in v for v in violations), (phrase, violations)
+
+    def test_N1_second_quoted_assertion_in_block_reds(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        needle = "<!-- correction-record:operation-a:end -->"
+        injected = '"Operation A is hereby commissioned."\n' + needle
+        mutated = text.replace(needle, injected, 1)
+        violations = detect_unblock_assertions(mutated)
+        assert violations, "N1: a second quoted assertion in a valid block must be reported (RED)"
+        assert any("unblock assertion" in v for v in violations), violations
+
+    def test_N1_wrong_label_removed_reds(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        mutated = text.replace("was WRONG", "was X", 1).replace("It was wrong.", "It was right.", 1)
+        violations = detect_unblock_assertions(mutated)
+        assert violations, "N1: removing the WRONG label must be reported (RED)"
+        assert any("does not say the earlier assertion was WRONG" in v for v in violations), violations
+
+    def test_N1_date_removed_reds(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        mutated = text.replace("CORRECTION (2026-12-12", "CORRECTION", 1)
+        violations = detect_unblock_assertions(mutated)
+        assert violations, "N1: removing the date must be reported (RED)"
+        assert any("missing its date" in v for v in violations), violations
+
+    def test_N1_non_asserting_sentences_still_not_reported(self):
+        sample = (
+            "THE UNBLOCK CONDITION IS EXPLICIT: the measurement path must produce a "
+            "REAL, NON-DEGRADED measurement.\n"
+            "the unblock condition is a REAL, NON-DEGRADED measurement.\n"
+            "THE BLOCK NEVER LIFTED.\n"
+            "UNKNOWN may never authorise.\n"
+        )
+        sample = (
+            "<!-- correction-record:operation-a:begin -->\n"
+            "CORRECTION (2026-12-12): WRONG.\n"
+            "OPERATION A REMAINS BLOCKED. THE BLOCK NEVER LIFTED.\n"
+            "<!-- correction-record:operation-a:end -->\n"
+            + sample
+        )
+        sample += "\n".join(UNBLOCK_POSITIVE_ANCHORS) + "\n"
+        violations = detect_unblock_assertions(sample)
+        assert violations == [], "non-asserting sentences must NOT be reported:\n" + "\n".join(violations)
