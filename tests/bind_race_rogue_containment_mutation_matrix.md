@@ -263,6 +263,25 @@ redden under its named counter-mutants (BF-M7 code-site drift, BF-M4 forbidden
 read-shape). Same weakness class as POK `mutation-01` (raw-text pins are
 prose-satisfiable); noted as residual, not a matrix failure.
 
+**BF-M1 predicate-literal correction (2026-12-12, commission prod-fence-libpq-fix):**
+the prod-DSN guard's predicate literal EVOLVED — it is now
+`if "ensemble_prod" in db_names:` over the MULTI-VIEW seam
+(`resolved_postgres_db_names`: the LIBPQ view AND the ASYNCPG view of the
+DSN the pools read), because two parsers read one DSN and DISAGREE (libpq
+honours a `dbname` query parameter over the URI path; asyncpg honours the
+URI path over the query parameter). The MUTANT to apply against the current
+source is therefore `if "ensemble_prod" in db_names:` → `if False:` — the
+branch-deletion MEANING is unchanged (the tier-1 prod-name branch is
+neutered); only the literal it deletes MOVED. The row's recorded RED set
+(14 nodes) was measured against the PRE-fix literal and is NOT re-measured
+by this note; the strings-pin assertion the row cites
+(`assert 'resolved_postgres_db_name(ensemble_config) == "ensemble_prod"' in
+...`) has been RE-STAMPED in the same commission to the new literal (with a
+dated re-derivation note in the pin's docstring), and the same in-memory
+mutant discipline (install the mutant where the guard READS, prove the leg
+REDs with "DID NOT RAISE", restore ⇒ GREEN) is re-proven in the module
+branch by the re-derived B2 leg and the C15/C16/C17 revert-mutant legs.
+
 **Pre-proof count deltas (independent re-derivation, per commission):** B2's
 pre-proof claimed BF-M1 = 4 red (P1×3 + BF-8) and BF-M2 = 3 red (P4×2 + P4b).
 This run confirms BF-M2 = 3 exactly; BF-M1's faithful branch-deletion reddens 14
