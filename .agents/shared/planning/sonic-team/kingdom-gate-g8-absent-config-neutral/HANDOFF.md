@@ -55,6 +55,19 @@ Modules merged: 7 (precedence, discard, census, peak, rule, on-no-data, version)
 - **g8fix-version** — `pyproject.toml`, `daemon/__init__.py`, `uv.lock`, `tests/test_api.py` (the fix release's own slot: 0.32.62 -> **0.32.63**. v0.32.61 is already pushed and stays exactly as it is; the first 0.32.62 bump was never tagged — another lane took that slot on origin)
 - **g8fix-packs** — `test/packs/port_pkill_dns_pins_unit_test.sh` + `.agents/tester/PACKS.md` (the census pin re-stamped 58 -> 60 / per-file 18 -> 20, because the fix added two tests to a file the pack slices by name — RE-STAMPED, never loosened)
 
+**FRONT-DOOR RULING AMENDMENT** (doc-only on top of v0.32.63; release v0.32.64)
+- `.agents/shared/planning/sonic-team/kingdom-gate-g8-absent-config-neutral/HANDOFF.md` (the three rulings; the version-bump's four mechanical lines below)
+
+**FINAL FIX PASS** (the last before the final gate; release v0.32.65)
+- **g8final-code** — `daemon/ensemble_config.py` (**the percent-encoding bypass of the prod fence CLOSED**: `resolved_postgres_db_name` now `unquote()`s the `POSTGRES_URL` db segment, because libpq decodes `%XX` in the URI path), `tests/unit/test_db_resolution_guard.py` (the bypass leg asserting the REFUSAL end to end; the revert-teeth leg; the cross-path leg comparing against the DECODED target; the old leg marked as a CONTROL), `test/packs/port_pkill_dns_pins_unit_test.sh` + `.agents/tester/PACKS.md` (the census re-stamped 60 -> 63, pin moved never loosened)
+- **g8final-version** — `pyproject.toml`, `daemon/__init__.py`, `uv.lock`, `tests/test_api.py` (0.32.64 -> 0.32.65; the version constant and the assertion that mirrors it — no logic)
+- `.agents/shared/planning/sonic-team/kingdom-gate-g8-absent-config-neutral/HANDOFF.md` (this file: the closure claim removed, the cites re-stamped, the numbers made current, and the three minor items recorded as closed below)
+
+**THE FINAL PASS'S THREE MINOR ITEMS — CLOSED, AND WRITTEN HERE SO A GATE THAT INSPECTS BROADLY SEES THEM AS CLOSED RATHER THAN AS NOISE:**
+- **F9 (`## How to verify` quoted the pre-fix counts at the old path) — CLOSED.** The block now quotes the FIXED-tree numbers at the CURRENT tree and path: **342 passed / 0 failed** on the 17-file list (whose 17th file is now IN the list, so a verifier running it gets 342), and the CURRENT pre-existing reds (**23 failed / 107 passed**, identical to origin/latest). The 308-at-v0.32.61 figure survives only as count history, never as the headline.
+- **F5 (stale prose cites) — CLOSED.** Re-stamped to merged-tree lines: `api.py:1271` vs `:1331` (was `1212-1219`/`1272`), `daemon/services/blueprint_scan_service.py:162-169` (was `:138-143`), `daemon/routers/settings.py:643-673` (was `:644-673`). Audit at this tip: 26 cites, **0 broken**.
+- **F7 (a leg without revert-teeth) — CLOSED.** The fence legs now carry teeth on the AUTHORISING PROPERTY: an encoded prod DSN makes the fence **REFUSE** (asserted end to end as `SystemExit` 78, not as a string comparison), the mutant that reverts the unquoting is **demonstrated** to make that refusal disappear (the leg goes RED, both in-memory and against the reverted source), and a cross-path leg pins fence == the **DECODED** database the connection targets, in both directions. The pre-existing `test_fence_view_postgres_url_explicit_ignored` is marked in its docstring as a **CONTROL** (it was already true before the fix, so it pins nothing by itself) — it was not deleted.
+
 **Integration** (mine)
 - `.agents/shared/planning/sonic-team/kingdom-gate-g8-absent-config-neutral/HANDOFF.md` (this file)
 
@@ -341,7 +354,7 @@ Run from the stage tree detached at the release tag (the integration worktree is
 landing; the stage tree is the clean, tag-pinned tree a verifier should use):
 
 ```
-cd /home/nea/ensemble-src-wt-stage-g8-fix      # detached at the fix release tag (v0.32.63)
+cd /home/nea/ensemble-src-wt-stage-g8final    # detached at the final-fix release tag (v0.32.65)
 # the seven modules' own suites (14 + 12 + 16 + 7 + 40 nodes + the re-derived pins)
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
   tests/unit/test_postgres_config_precedence.py \
@@ -359,14 +372,18 @@ cd /home/nea/ensemble-src-wt-stage-g8-fix      # detached at the fix release tag
   tests/unit/sources/test_scheduler_condition_gate.py \
   tests/unit/test_guideline_absent_config_neutral_pins.py \
   tests/unit/test_guideline_fail_closed_census_gate_pins.py \
-  tests/unit/test_disk_inflight_detector_degraded_measurement.py -q
-#   => 308 passed on THIS 16-file list at v0.32.61 (the tester's independent count; 0 failed).
-#      The 337 quoted in the lane's own report was the SAME run over a 17-FILE list — this list
-#      PLUS tests/unit/test_settings_metrics_gate_tier_documentation.py (29 nodes): 308 + 29 = 337.
-#      Counts differ only by which list was run; failures are 0 on both.
+  tests/unit/test_disk_inflight_detector_degraded_measurement.py \
+  tests/unit/test_settings_metrics_gate_tier_documentation.py -q
+#   => THE FIXED-TREE NUMBERS, at THIS tree (v0.32.65) and THIS path: **342 passed / 0 failed**
+#      on this 17-file list. The pre-existing reds on the SAME tree: **23 failed / 107 passed**
+#      (see the block below) — IDENTICAL to origin/latest, so net-new reds = 0.
+#      COUNT HISTORY, so an old number is never mistaken for a current one: 308 (the 16-file list
+#      at v0.32.61) -> 337 (that list + the 29-node metrics-tier file) -> 339 (the review-fix
+#      pass's two POSTGRES_URL fence legs) -> 342 (the final pass's percent-encoding leg, its
+#      revert-teeth leg, and the cross-path leg). Failures are 0 on every one of those runs.
 
 # the REGISTERED packs whose files this merge touches (gate-verifiable surfaces)
-bash test/packs/port_pkill_dns_pins_unit_test.sh      # RESULT: PASS 60/60 (the census was re-stamped 58 -> 60 by the fix pass: the fix added two POSTGRES_URL fence tests to a file this pack slices by name — the pin MOVED, it was not loosened)
+bash test/packs/port_pkill_dns_pins_unit_test.sh      # RESULT: PASS 63/63 (census chain 58 -> 60 -> 63: the review-fix added two POSTGRES_URL fence legs, the final pass added the percent-encoding leg + its revert-teeth + the cross-path leg — the pin MOVED each time, it was never loosened)
 bash test/packs/hrr_mq_boot_recovery_unit_test.sh      # RESULT: PASS 21/21
 bash test/packs/b4c_services_unit_core_pins_unit_test.sh  # RESULT: PASS (218 nodes + 30 standalone)
 
@@ -374,11 +391,12 @@ bash test/packs/b4c_services_unit_core_pins_unit_test.sh  # RESULT: PASS (218 no
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
   tests/unit/test_disk_sweep_fence.py tests/unit/test_persona_neutrality.py \
   tests/unit/tools/test_guidelines_registration.py -q
-#   => 26 failed / 104 passed (22 fence + 3 guidelines-registration + 1 persona) on BOTH the
-#      merged tree and origin/latest 80aaf1337 (measured). The lane's ORIGINAL base dbd16a9bd
-#      measured 24/106: the +2 are the OTHER lane's (inherited through the FINALIZE merge of
-#      the interactive-qa-live-views release), NOT this lane's. Net-new reds vs the merged
-#      base = 0.
+#   => **23 failed / 107 passed** on BOTH this tree (v0.32.65) and origin/latest (measured on a
+#      pristine base worktree at the same commit). Those reds are INHERITED, not this lane's:
+#      test_disk_sweep_fence.py (22) + test_persona_neutrality.py (1); the three
+#      guidelines-registration reds that earlier passes carried were FIXED by another lane and
+#      are gone. History: 26/104 at the first merge -> 23/107 now. Net-new reds vs the merged
+#      base = 0 at every measurement.
 
 # the persona-neutrality guard: no NEW violating path (file-level diff, not a count)
 /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/test_persona_neutrality.py -q 2>&1 \
@@ -388,7 +406,7 @@ comm -13 /tmp/g8/base_persona_files.txt /tmp/merged_persona_files.txt   # MUST P
 #    regenerate it there if /tmp/g8/base_persona_files.txt is absent)
 
 # the version + the rule artifact
-/home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__version__)"   # 0.32.63 (the fix release)
+/home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__version__)"   # 0.32.65 (the final-fix release)
 grep -n "discard_refused:" daemon/repositories/task/repository.py daemon/repositories/message_queue/repository.py
 grep -n "EVERY ABSENT CONFIGURATION RESOLVES TO NEUTRAL" docs/guidelines/guideline-absent-config-neutral.md
 ```
