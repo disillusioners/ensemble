@@ -47,6 +47,14 @@ def test_harness_runs_on_tiny_corpus_and_emits_receipt(tmp_path: Path) -> None:
         assert "event_loop_lag_p99_s" in m
         assert "process_cpu_percent_of_one_core" in m
         assert data[leg]["probe"]["samples"] >= 1
+        # Per-leg host block: before + after samples.
+        assert "host" in data[leg]
+        for sample in ("before", "after"):
+            assert sample in data[leg]["host"], f"missing {sample} host sample in {leg}"
+            hb = data[leg]["host"][sample]
+            assert "nproc" in hb
+            assert "loadavg" in hb
+            assert set(hb["loadavg"].keys()) == {"1m", "5m", "15m"}
     # The loaded leg states its parameters so BEFORE/AFTER are comparable.
     loaded_shape = data["loaded"]["shape"]
     assert loaded_shape["concurrency"] == 2
@@ -61,6 +69,44 @@ def test_harness_runs_on_tiny_corpus_and_emits_receipt(tmp_path: Path) -> None:
     assert "ready" in ttft["definition"] and "first slice" in ttft["definition"]
     # Host block: nproc + loadavg for cross-load comparability.
     assert "host" in data and "nproc" in data["host"] and "loadavg" in data["host"]
+
+
+def test_loadavg_tolerance_refuses_when_drift_exceeds(tmp_path: Path, monkeypatch) -> None:
+    vals = iter(
+        [
+            {"nproc": 1, "loadavg": {"1m": 1.0, "5m": 1.0, "15m": 1.0}},
+            {"nproc": 1, "loadavg": {"1m": 10.0, "5m": 10.0, "15m": 10.0}},
+            {"nproc": 1, "loadavg": {"1m": 1.0, "5m": 1.0, "15m": 1.0}},
+            {"nproc": 1, "loadavg": {"1m": 10.0, "5m": 10.0, "15m": 10.0}},
+            {"nproc": 1, "loadavg": {"1m": 1.0, "5m": 1.0, "15m": 1.0}},
+        ]
+    )
+    monkeypatch.setattr(h, "_host_block", lambda: next(vals))
+    out = tmp_path / "receipt.json"
+    rc = h.main(
+        [
+            "--num-blueprints",
+            "2",
+            "--triggers-per-bp",
+            "2",
+            "--embedding-dim",
+            "8",
+            "--num-messages",
+            "5",
+            "--concurrency",
+            "2",
+            "--messages-per-task",
+            "3",
+            "--probe-interval",
+            "0.001",
+            "--loadavg-tolerance",
+            "0.5",
+            "--output",
+            str(out),
+        ]
+    )
+    assert rc != 0, "tolerance refusal did not fire"
+    assert not out.exists(), "receipt written despite tolerance refusal"
 
 
 def test_import_guard_refuses_stale_derivation(monkeypatch, tmp_path: Path) -> None:

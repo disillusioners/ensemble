@@ -304,7 +304,7 @@ class TestF3FingerprintBeforeCount:
             messaging_module, "_usage_messages_fingerprint", tracked_fingerprint,
         )
 
-        service._usage_history_tokens(
+        await service._usage_history_tokens(
             "inst-1", [HumanMessage(content="hello", id="m1")],
         )
 
@@ -359,7 +359,7 @@ class TestF3FingerprintBeforeCount:
             messaging_module, "_usage_messages_fingerprint", tracked_fingerprint,
         )
 
-        service._usage_history_tokens(
+        await service._usage_history_tokens(
             "inst-1", [HumanMessage(content="hello", id="m1")],
         )
 
@@ -413,7 +413,7 @@ class TestF3FingerprintBeforeCount:
             messaging_module, "_usage_messages_fingerprint", tracked_fingerprint,
         )
 
-        service._usage_history_tokens("inst-1", msgs)
+        await service._usage_history_tokens("inst-1", msgs)
 
         fp_idx = next(
             i for i, (kind, _) in enumerate(order) if kind == "fingerprint"
@@ -456,16 +456,31 @@ class TestF3MirroredWindow:
     async def test_mutation_in_count_window_discards_cache_write(
         self, monkeypatch, mutation,
     ):
-        """A mutation inside the count window must not land a cache write.
+        """kg1-fix2 (reviewer finding #6): a torn count must not be emitted.
 
-        The mutation lands BETWEEN the pre-count fingerprint read and the
-        end of the count, so the pre-read fingerprint describes the OLD
-        history while the count describes the NEW one. Caching that pair
-        would let a later equal-fingerprint skip serve a count that does
-        not belong to that fingerprint.
+        The count now runs in a WORKER THREAD over a list the loop thread
+        may mutate. The post-count fingerprint re-check protects the
+        CACHE, not the COUNT: a count that belongs to no fingerprint
+        (a TORN count) could be emitted. The fix snapshots the list on
+        the loop thread, so the count is over the PRE-mutation content
+        (the untorn contract). The EMITTED value is therefore the count
+        of the PRE-mutation content — NOT the live list's post-mutation
+        count.
+
+        The mutation here targets the LIVE list (the caller's list) from
+        OUTSIDE the estimator's argument — the true race — so the
+        estimator counts the SNAPSHOT while the caller's list moves under
+        the count. Caching the pre-mutation fingerprint together with that
+        (post-mutation) count would let a later equal-fingerprint skip
+        serve a mismatched count, so the cache write is DISCARDED (the
+        F3 mirror is intact — unchanged by this repair).
         """
         service = _make_service()
         msgs = [HumanMessage(content="hello", id="m1")]
+        # The PRE-mutation content (the untorn contract): the emitted
+        # count must describe THIS content, not the live list's
+        # post-mutation count.
+        pre_mutation_msgs = [HumanMessage(content="hello", id="m1")]
         pre_fingerprint = messaging_module._usage_messages_fingerprint(msgs)
 
         real_estimate = messaging_module.estimate_messages_tokens
@@ -482,18 +497,25 @@ class TestF3MirroredWindow:
         def mutating_estimate(m):
             if not state["mutated"]:
                 state["mutated"] = True
-                _mutate(m)
+                # The mutation targets the LIVE list (the caller's list)
+                # from OUTSIDE the estimator's argument — the true race.
+                # The estimator counts the SNAPSHOT it was handed, while
+                # the caller's list moves under the count.
+                _mutate(msgs)
             return real_estimate(m)
 
         monkeypatch.setattr(
             messaging_module, "estimate_messages_tokens", mutating_estimate,
         )
 
-        tokens = service._usage_history_tokens("inst-1", msgs)
+        tokens = await service._usage_history_tokens("inst-1", msgs)
 
-        # The EMITTED value is unchanged by the mirror: it is the count
-        # of the list as it was at COUNT TIME (i.e. post-mutation here).
-        assert tokens == real_estimate(msgs)
+        # The EMITTED value is the count of the PRE-mutation content:
+        # the count runs over the snapshot taken on the loop thread, so
+        # a list that mutated inside the window can no longer yield a
+        # torn count (the live list's post-mutation count differs — that
+        # difference IS the torn count this repair forbids).
+        assert tokens == real_estimate(pre_mutation_msgs)
 
         cache = getattr(service, "_usage_history_cache", {})
         stale = [entry for entry in cache.values() if entry[1] == pre_fingerprint]
@@ -528,11 +550,11 @@ class TestF3MirroredWindow:
             messaging_module, "estimate_messages_tokens", mutating_estimate,
         )
 
-        stale_tokens = service._usage_history_tokens("inst-1", msgs)
+        stale_tokens = await service._usage_history_tokens("inst-1", msgs)
         pre_state_tokens = real_estimate([HumanMessage(content="hello", id="m1")])
 
         # A later call with an equal-fingerprint (pre-mutation) history.
-        later = service._usage_history_tokens(
+        later = await service._usage_history_tokens(
             "inst-1", [HumanMessage(content="hello", id="m1")],
         )
 
@@ -558,7 +580,7 @@ class TestF3MirroredWindow:
         service = _make_service()
         msgs = [HumanMessage(content="hello", id="m1")]
 
-        tokens = service._usage_history_tokens("inst-1", msgs)
+        tokens = await service._usage_history_tokens("inst-1", msgs)
         assert counted.calls == 1
         # The emitted value stays byte-identical to the direct estimate.
         assert tokens == estimate_messages_tokens(msgs)
@@ -574,7 +596,7 @@ class TestF3MirroredWindow:
         assert entry[2] == tokens
 
         # A later equal-fingerprint history is served from the cache.
-        later = service._usage_history_tokens(
+        later = await service._usage_history_tokens(
             "inst-1", [HumanMessage(content="hello", id="m1")],
         )
         assert counted.calls == 1, (
@@ -612,7 +634,7 @@ class TestF3MirroredWindow:
             messaging_module, "_usage_messages_fingerprint", tracked_fingerprint,
         )
 
-        service._usage_history_tokens("inst-1", [HumanMessage(content="hello", id="m1")])
+        await service._usage_history_tokens("inst-1", [HumanMessage(content="hello", id="m1")])
 
         kinds = [kind for kind, _ in order]
         assert kinds.count("fingerprint") >= 2, (

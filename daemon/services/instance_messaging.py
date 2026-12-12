@@ -1820,7 +1820,26 @@ class InstanceMessagingService:
             return None
         try:
             if history_tokens is None:
-                history_tokens = estimate_messages_tokens(messages or [])
+                from .loop_offload import offload_call, offload_enabled
+
+                if not offload_enabled():
+                    history_tokens = estimate_messages_tokens(messages or [])
+                else:
+                    outcome = await offload_call(
+                        lambda: estimate_messages_tokens(messages or [])
+                    )
+                    if not outcome.ok:
+                        logger.warning(
+                            "[context-usage] usage computation FAILED for %s...: %s — "
+                            "serving a CONSERVATIVE snapshot (an OVER-estimate) so "
+                            "the gate can act",
+                            instance_id[:8],
+                            outcome.reason,
+                        )
+                        return self._conservative_context_usage(
+                            messages, None, model_name, context_window
+                        )
+                    history_tokens = int(outcome.value)
             system_prompt_tokens = await self._get_system_prompt_tokens(instance_id)
             return history_tokens + system_prompt_tokens, context_window, model_name
         except Exception as e:
@@ -1877,7 +1896,9 @@ class InstanceMessagingService:
             history_tokens = _conservative_history_token_bound(messages or [])
         return history_tokens, context_window, model_name
 
-    def _usage_history_tokens(self, instance_id: str, messages: list) -> int | None:
+
+
+    async def _usage_history_tokens(self, instance_id: str, messages: list) -> int:
         """History token count, with a cheap "did anything change?" gate.
 
         TIER-A DE-DUP (row2-2a) — the whole-history count is the
@@ -1893,65 +1914,109 @@ class InstanceMessagingService:
            fingerprint proves the inputs are equal, hence the count is
            equal, hence the emitted value is unchanged.
 
-        Returns the CONSERVATIVE byte bound (an OVER-estimate) when the
-        count itself fails — kg1-estimate closed that swallow: it used to
-        return ``None``, which silently disabled the consumer's gate (no
-        snapshot reached the consumer at all) and logged only at DEBUG. The
-        failure is now a WARNING and the value served is conservative, so
-        the gate can act — early, never late, never not at all.
+        CLOSED SWALLOW (kg1-estimate) — a failed count is NOT silent. It
+        used to return ``None``, which meant ``usage=None``: no snapshot
+        reached the consumer at all, so the 80 % / 95 % gates could NEVER
+        fire (the failure was invisible exactly when the history was too
+        big). The failure is now LOUD (a WARNING) and the value served is
+        the CONSERVATIVE byte bound (an OVER-estimate, never an
+        under-estimate), so the gate can act — early, never late, never
+        not at all. This method therefore NEVER returns ``None``.
+
+        F3 FINGERPRINT RULE (row2-fix2a) — the fingerprint is taken
+        BEFORE the count on every path, and re-read AFTER the count. The
+        pre-count fingerprint and the count describe DIFFERENT states
+        when the history mutates inside the count window — pairing a NEW
+        fingerprint with an OLD count (or the reverse) would let a later
+        equal-fingerprint skip serve a count that does not belong to that
+        fingerprint. On a mismatch the cache WRITE is DISCARDED (the next
+        cycle recomputes); the EMITTED value is unchanged.
+
+        OFF-LOAD SNAPSHOT (kg1-fix2) — on the off-load path the count
+        runs in a WORKER THREAD, and the message list is one the
+        event-loop thread may mutate. The count therefore runs over a
+        SHALLOW SNAPSHOT of the list taken ON THE EVENT-LOOP THREAD, and
+        the pre-count fingerprint is computed over that SAME snapshot, so
+        the fingerprint and the count describe the SAME content. A list
+        mutated inside the count window can no longer yield a count that
+        belongs to no fingerprint — the TORN count is gone. The post-count
+        re-read still runs against the LIVE list (a history that moved
+        under the count discards the cache write) and against the snapshot
+        (counted content that moved under the counter discards it too).
+        The NON-off-load path counts the LIVE list: it is synchronous on
+        the loop thread, so it cannot be torn.
         """
-        # Normalize to a list WITHOUT copying a list (the hot path hands
-        # over the very same list object every time).
+        # Normalize to a list. The hot path hands over the very same list
+        # object every time, so NO copy is made HERE — the copy that
+        # matters is taken on the OFF-LOAD path below, where the count
+        # runs in a WORKER THREAD: the worker must not observe a list the
+        # event-loop thread may mutate, so there the list is copied. That
+        # copy is SHALLOW — the list MEMBERSHIP is frozen, the message
+        # objects themselves are shared.
         msgs = messages if isinstance(messages, list) else list(messages or [])
         count = len(msgs)
-        # Defensive: the cache lives on the service instance, but some
-        # callers (and the unit tests) build the service without running
-        # ``__init__`` — initialize it lazily instead of failing.
         cache = getattr(self, "_usage_history_cache", None)
         if cache is None:
             cache = {}
             self._usage_history_cache = cache
         cached = cache.get(instance_id)
-        # F3 FIX (row2-fix2a): take the fingerprint BEFORE the count on
-        # every path (including the cache-miss path). Previously the
-        # fingerprint was taken AFTER the count on the miss path — a
-        # mutation in that window paired a NEW fingerprint with an OLD
-        # count, and a later equal-fingerprint skip could serve the stale
-        # count. Hoisting the read closes the window: the returned count
-        # is always the count of the list as it was AT COUNT TIME, and a
-        # changed list can never be served from the cache.
         fingerprint = _usage_messages_fingerprint(msgs)
         if cached is not None and cached[0] == count:
             if fingerprint is not None and fingerprint == cached[1]:
                 return cached[2]
-        try:
-            tokens = estimate_messages_tokens(msgs)
-        except Exception as e:
-            # kg1-estimate — the SWALLOW is CLOSED (same defect as the
-            # ``_compute_context_usage`` site above): a failed count used
-            # to log at DEBUG and return ``None``, which SILENTLY DISABLED
-            # the consumer's gate — the emit path returned early, so NO
-            # usage snapshot reached the consumer at all. The failure is now
-            # LOUD (WARNING) and the value served is the CONSERVATIVE byte
-            # bound (an OVER-estimate, never an under-estimate), so the
-            # gate can act — early, never late, never not at all.
+        from .loop_offload import offload_call, offload_enabled
+        if not offload_enabled():
+            # NO off-load: the count runs SYNCHRONOUSLY on the loop
+            # thread, so it cannot be torn — it reads the LIVE list.
+            try:
+                tokens = estimate_messages_tokens(msgs)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(
+                    "[context-usage] history token count FAILED for %s...: %s — "
+                    "serving the conservative byte bound (an OVER-estimate)",
+                    instance_id[:8],
+                    type(e).__name__,
+                )
+                return _conservative_history_token_bound(msgs)
+            if fingerprint is not None:
+                if _usage_messages_fingerprint(msgs) == fingerprint:
+                    cache[instance_id] = (count, fingerprint, tokens)
+            return tokens
+        # OFF-LOAD PATH — the count runs in a WORKER THREAD, which must
+        # not read a list the event-loop thread may mutate. Take a
+        # SHALLOW SNAPSHOT of the list HERE (on the event-loop thread)
+        # and count the SNAPSHOT, so the count always describes ONE
+        # definite content — the snapshot's — and never a half-mutated
+        # list. The pre-count fingerprint is computed over that SAME
+        # snapshot, so the fingerprint and the count describe the SAME
+        # content.
+        snapshot = list(msgs)
+        snapshot_fingerprint = _usage_messages_fingerprint(snapshot)
+        outcome = await offload_call(lambda: estimate_messages_tokens(snapshot))
+        if not outcome.ok:
             logger.warning(
                 "[context-usage] history token count FAILED for %s...: %s — "
                 "serving the conservative byte bound (an OVER-estimate)",
                 instance_id[:8],
-                type(e).__name__,
+                outcome.reason,
             )
             return _conservative_history_token_bound(msgs)
-        if fingerprint is not None:
-            # F3 MIRROR (row2-fix2a residual): re-read the fingerprint
-            # AFTER the count. The pre-count fingerprint and the count
-            # describe DIFFERENT states when the history mutates inside
-            # the count window — caching that pair would let a later
-            # equal-fingerprint skip serve a count that does not belong
-            # to that fingerprint. On a mismatch the write is DISCARDED
-            # (the next cycle recomputes); the EMITTED value is unchanged.
-            if _usage_messages_fingerprint(msgs) == fingerprint:
-                cache[instance_id] = (count, fingerprint, tokens)
+        tokens = int(outcome.value)
+        # F3 MIRROR — re-read the fingerprint AFTER the count. The
+        # pre-count fingerprint and the count describe DIFFERENT states
+        # when the history mutates inside the count window — caching that
+        # pair would let a later equal-fingerprint skip serve a count that
+        # does not belong to that fingerprint. Two re-reads, because two
+        # things can move under the count: the LIVE list (the history
+        # changed) and the SNAPSHOT (the counted content changed). On any
+        # mismatch the write is DISCARDED (the next cycle recomputes); the
+        # EMITTED value is unchanged.
+        if snapshot_fingerprint is not None:
+            if (
+                _usage_messages_fingerprint(msgs) == snapshot_fingerprint
+                and _usage_messages_fingerprint(snapshot) == snapshot_fingerprint
+            ):
+                cache[instance_id] = (len(snapshot), snapshot_fingerprint, tokens)
         return tokens
 
     async def _emit_context_usage(
@@ -1984,7 +2049,7 @@ class InstanceMessagingService:
         # emit and the force=True SSE-connect path). The EMITTED value
         # is unchanged — only the recomputation of an unchanged value is
         # skipped.
-        history_tokens = self._usage_history_tokens(instance_id, messages)
+        history_tokens = await self._usage_history_tokens(instance_id, messages)
         if history_tokens is None:
             return
         snapshot = await self._compute_context_usage(

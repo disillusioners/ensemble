@@ -257,6 +257,7 @@ async def run_benchmark(
     """Run one UNLOADED benchmark pass and return the receipt payload (no I/O)."""
     from daemon.loader import estimate_messages_tokens
 
+    host_before = _host_block()
     matcher = _make_matcher(num_blueprints, triggers_per_bp, embedding_dim, seed)
     messages = build_messages(num_messages=num_messages, seed=seed)
 
@@ -285,6 +286,7 @@ async def run_benchmark(
         "query": query,
         "leg": "unloaded",
     }
+    result["host"] = {"before": host_before, "after": _host_block()}
     return result
 
 
@@ -316,6 +318,7 @@ async def run_loaded_benchmark(
     """
     from daemon.loader import estimate_messages_tokens
 
+    host_before = _host_block()
     matcher = _make_matcher(num_blueprints, triggers_per_bp, embedding_dim, seed)
     total_messages = concurrency * messages_per_task
     messages = build_messages(num_messages=total_messages, seed=seed)
@@ -395,6 +398,7 @@ async def run_loaded_benchmark(
         "query": query,
         "leg": "loaded",
     }
+    result["host"] = {"before": host_before, "after": _host_block()}
     return result
 
 
@@ -427,6 +431,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--query", default="database migration common task")
     parser.add_argument("--leg", choices=("both", "unloaded", "loaded"), default="both")
     parser.add_argument("--output", default=None, help="write receipt JSON to this path")
+    parser.add_argument(
+        "--loadavg-tolerance",
+        type=float,
+        default=None,
+        help="if set, refuse to write the receipt when a leg's before/after "
+        "loadavg (1m) differ by more than this value",
+    )
     parser.add_argument("--expect-prefix", default=None)
     parser.add_argument("--stale-prefix", action="append", default=None)
     args = parser.parse_args(argv)
@@ -494,7 +505,13 @@ def main(argv: list[str] | None = None) -> int:
             "seed": args.seed,
             "query": args.query,
         },
-        "host": _host_block(),
+        "host": (
+            (loaded.get("host", {}) or {}).get("after")
+            if loaded is not None
+            else (unloaded.get("host", {}) or {}).get("after")
+            if unloaded is not None
+            else _host_block()
+        ),
         "seams": [
             "daemon.services.blueprint_matcher.BlueprintMatcher",
             "daemon.loader.estimate_messages_tokens",
@@ -520,6 +537,26 @@ def main(argv: list[str] | None = None) -> int:
         receipt.pop("loaded", None)
     elif args.leg == "loaded":
         receipt.pop("unloaded", None)
+
+    if args.loadavg_tolerance is not None:
+        tol = args.loadavg_tolerance
+        for leg_name, leg in (("unloaded", unloaded), ("loaded", loaded)):
+            if leg is None:
+                continue
+            host = leg.get("host") or {}
+            before_la = (host.get("before") or {}).get("loadavg", {}).get("1m")
+            after_la = (host.get("after") or {}).get("loadavg", {}).get("1m")
+            if before_la is None or after_la is None:
+                continue
+            delta = abs(float(before_la) - float(after_la))
+            if delta > tol:
+                print(
+                    f"LOADAVG TOLERANCE EXCEEDED: leg={leg_name} "
+                    f"before_1m={before_la} after_1m={after_la} "
+                    f"delta={delta} tolerance={tol} — refusing to write receipt",
+                    file=sys.stderr,
+                )
+                return 5
 
     text = json.dumps(receipt, indent=2, sort_keys=True)
     print(text)
