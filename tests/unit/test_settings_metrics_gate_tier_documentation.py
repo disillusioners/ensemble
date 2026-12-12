@@ -38,6 +38,15 @@ THIS FILE IS A TEXT/BEHAVIOUR PIN, NOT A FIX (documentation-only lane):
   name, the reported ``source`` vocabulary is unchanged, and the gate
   still consults its own name FIRST.
 
+REVISION 2 (false surface claim corrected): the pre-revision
+description claimed "OFF ⇒ /metrics serves an empty 200 and the
+samplers stop ticking" — BOTH halves false for the surfaces they name.
+The switch gates exactly TWO applied sites (the metrics listener's
+response body and the metrics census sampler's DB work); the served
+metrics surface (``daemon/routers/metrics.py``) and the host-gauge
+collection are NOT gated by it. The description must state what the
+switch actually gates, and the false claim must not come back.
+
 No DB contact (the resolver is called with ``db_overrides=None``), no
 network, no live surface.
 """
@@ -256,3 +265,80 @@ def test_the_registry_bool_parser_and_the_gate_truthy_set_disagree(monkeypatch):
     monkeypatch.setenv(GATE_ENV_NAME, "1")
     assert resolve(KEY, SNAPSHOT)["source"] == "default"
     assert metrics_gate.env_explicit_enabled() is True
+
+
+# ─── the FALSE surface claim must NOT come back ────────────────────────────
+#
+# The pre-revision description said "OFF ⇒ /metrics serves an empty 200
+# and the samplers stop ticking." BOTH halves are false for the
+# surfaces they name: daemon/routers/metrics.py renders render_metrics()
+# and NEVER reads the switch (the served surface does not empty), and
+# the host-gauge samplers keep running with the switch OFF (only the
+# census sampler's DB work stops). These pins keep the correction in.
+
+
+def test_spec_description_does_not_claim_the_served_surface_empties():
+    """The exact false claim about the SERVED surface must stay out."""
+    lowered = SPEC.description.lower()
+    assert "/metrics serves an empty 200" not in lowered
+    assert "serves an empty 200" not in lowered
+
+
+def test_spec_description_does_not_claim_the_samplers_stop():
+    """The exact false claim about the SAMPLERS must stay out."""
+    lowered = SPEC.description.lower()
+    assert "samplers stop ticking" not in lowered
+    assert "the samplers stop" not in lowered
+
+
+def test_spec_description_states_what_the_switch_gates():
+    """The description MUST state what the switch actually gates: the
+    metrics listener's response body and the census sampler's DB work —
+    and that the served surface and the host-gauge collection are NOT
+    gated by it."""
+    lowered = SPEC.description.lower()
+    assert "listener" in lowered, (
+        "the description must name the metrics listener's response body "
+        "as a gated applied site"
+    )
+    assert "census" in lowered, (
+        "the description must name the census sampler's DB work as a "
+        "gated applied site"
+    )
+    assert "host-gauge" in lowered, (
+        "the description must say the host-gauge collection is NOT gated"
+    )
+    assert "not gated" in lowered
+    assert "daemon/routers/metrics.py" in SPEC.description, (
+        "the description must name the served surface that never reads "
+        "the switch"
+    )
+
+
+def test_module_prose_states_what_the_switch_gates():
+    """The module prose carries the same correction."""
+    doc = settings_service.__doc__ or ""
+    lowered = doc.lower()
+    assert "listener" in lowered
+    assert "census" in lowered
+    assert "host-gauge" in lowered
+    assert "daemon/routers/metrics.py" in doc
+
+
+def test_module_live_status_is_structural_not_a_stale_claim():
+    """The capability gap is stated STRUCTURALLY (true whatever the
+    live env holds); the live reading survives only as a DATED
+    PARENTHETICAL — update the date consciously, never silently."""
+    doc = settings_service.__doc__ or ""
+    lowered = doc.lower()
+    assert "whatever the live" in lowered, (
+        "the capability gap must be stated structurally, not tied to "
+        "one day's reading"
+    )
+    assert "2026-12-12" in doc, (
+        "the dated reading is kept as a parenthetical — update it "
+        "consciously if it is re-measured"
+    )
+    assert "there is no live mismatch today" not in lowered, (
+        "the stale absolute form of the live claim must stay out"
+    )

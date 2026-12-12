@@ -40,6 +40,17 @@ TWO DIFFERENT NAMES, TWO DIFFERENT OWNERS:
 * ``LIMITS_METRICS_ENABLED`` — the name the REGISTRY consults and
   reports (this registry's ``spec.env_var`` for the key).
 
+WHAT THE SWITCH GATES (applied sites — exactly TWO, both in
+``daemon/services/``): the metrics LISTENER's response body
+(``metrics_listener.py`` — OFF ⇒ HTTP 200 with a valid EMPTY body, no
+series at all; the socket still binds and the registry keeps
+accumulating) and the metrics CENSUS sampler's DB work
+(``metrics_census.py`` — OFF ⇒ the census tick performs NO database
+work; the census goes dark). NOT gated by it: the served metrics
+surface (``daemon/routers/metrics.py`` renders ``render_metrics()``
+and never reads the switch) and the host-gauge collection (no gate
+read in the samplers).
+
 THE TWO TIERS ALSO DISAGREE ON VALUE VOCABULARY: the gate's truthy set
 is {1, true, yes} (case-insensitive; every OTHER explicit value is
 OFF), while the registry's bool parser accepts only 'true'/'false'
@@ -47,21 +58,20 @@ OFF), while the registry's bool parser accepts only 'true'/'false'
 (an invalid tier never wins) yet is ON for the gate. Recorded so the
 two names are never read as interchangeable; behaviour unchanged.
 
-THE REPORTED SHAPE CANNOT EXPRESS THE GATE'S TIER: the reported
-``source`` vocabulary is fixed to {"db","env","yaml","default"} and the
-reported ``env_value`` is read from ``spec.env_var``
-(``LIMITS_METRICS_ENABLED``) — neither can name 'the per-request env
-tier won'. A reader of the settings response therefore CANNOT learn
-from it which tier actually won: the registry's report and the gate's
-behaviour may disagree. The ladder's SEMANTICS, the ``source``
-vocabulary, the resolver's behaviour and the reporting shape are all
-UNCHANGED by this note — the gap is DOCUMENTED, not rewired.
-
-LIVE STATUS (measured 2026-12-12, read-only): BOTH names are UNSET in
-the live daemon's environment (and in the live ``.env``), so BOTH
-tiers abstain and there is NO live mismatch today. This is a
-CONFIRMED CAPABILITY GAP — a reporting surface that CANNOT report the
-tier that wins — NOT a present falsehood.
+THE CAPABILITY GAP IS STRUCTURAL — the reported shape CANNOT EXPRESS
+THE GATE'S TIER: the reported ``source`` vocabulary is fixed to
+{"db","env","yaml","default"} and the reported ``env_value`` is read
+from ``spec.env_var`` (``LIMITS_METRICS_ENABLED``) — neither can name
+'the per-request env tier won'. WHATEVER the live environment holds, a
+reader of the settings response cannot learn from this surface which
+tier actually won: the registry's report and the gate's behaviour may
+disagree. The ladder's SEMANTICS, the ``source`` vocabulary, the
+resolver's behaviour and the reporting shape are all UNCHANGED by this
+note — the gap is DOCUMENTED, not rewired. (Dated reading 2026-12-12,
+read-only: BOTH names were UNSET in the live daemon's environment and
+in the live ``.env``, so both tiers abstained and there was NO live
+mismatch THAT DAY — a capability gap, not a falsehood at that
+reading.)
 
 HOUSE PRECEDENT (the same failure shape, another key — see the
 critical implementation note above): 'init kwargs beat env vars in
@@ -609,9 +619,17 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
         requires_restart=False,
         sensitive=False,
         description=(
-            "Metrics kill-switch (the managed tier). OFF ⇒ /metrics "
-            "serves an empty 200 and the samplers stop ticking. Takes "
-            "effect WITHOUT a restart. "
+            "Metrics kill-switch (the managed tier). Takes effect "
+            "WITHOUT a restart. The switch gates exactly TWO applied "
+            "sites: the metrics LISTENER's response body (OFF ⇒ HTTP "
+            "200 with a valid EMPTY body — no series at all; the socket "
+            "still binds and the registry keeps accumulating) and the "
+            "metrics CENSUS sampler's DB work (OFF ⇒ the census tick "
+            "performs no database work — the census goes dark). NOT "
+            "gated by this switch: the served metrics surface "
+            "(daemon/routers/metrics.py renders the registry regardless "
+            "of the switch) and the host-gauge collection (no gate read "
+            "in the samplers). "
             "OUTRANKED BY THE GATE: the metrics gate "
             "(daemon/services/metrics_gate.py) consults "
             "ENSEMBLE_METRICS_ENABLED FIRST, PER REQUEST — when that "
