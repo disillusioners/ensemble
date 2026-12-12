@@ -45,11 +45,21 @@ a DIAGNOSTIC escape hatch only — it lets a developer see what a
 passing run looks like (``--cors-allow-origin null``, the opaque
 origin a sandboxed page carries). The proof runs with the default.
 
+CSP POSTURE (OPT-IN OVERRIDE)
+-----------------------------
+By default the fixture serves WHATEVER THE REAL ROUTER SERVES — no
+override. The only deliberate deviation is ``--omit-connect-self``
+(the csp-block negative control), which rewrites ``connect-src 'self'``
+to ``connect-src 'none'`` in the page's CSP. When the knob is off the
+real router's CSP passes through untouched (on this pre-fix tree that
+is ``sandbox allow-scripts``; on the merged tree, where iqa-csp has
+landed, it is the nonce-gated CSP with ``connect-src 'self'``).
+
 USAGE
 -----
     python tests/browser/serve_qa_fixture.py --port 9899
 
-It prints the two values the harness consumes::
+It prints the values the harness consumes::
 
     QA_URL=http://127.0.0.1:9899/views/public/reports/qa-fixture.html
     QA_PASSCODE=<6 chars>
@@ -229,13 +239,8 @@ def build_fixture(
     )
 
     # ── app ───────────────────────────────────────────────────────
-    # The nonce is generated up-front so the CSP override middleware
-    # (registered below) and the page's inline <script>/<style> agree.
-    page_nonce = secrets.token_hex(16)
     app = FastAPI(title="iqa-harness fixture")
-    # The LIVE app-wide CORS posture — restrictive on purpose. The
-    # override exists ONLY so a developer can see what a passing run
-    # looks like; the PROOF runs with the default.
+    # The LIVE app-wide CORS posture — restrictive on purpose.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(
@@ -253,45 +258,48 @@ def build_fixture(
         capacity=10, refill_per_minute=10
     )
     app.state.live_view_interactive_service = interactive_service
+    app.state.omit_connect_self = bool(omit_connect_self)
+
+    # OPT-IN CSP override: only active when --omit-connect-self (or the
+    # QA_OMIT_CONNECT_SELF=1 env / ?omit_connect_self=1 query param).
+    # By default the real router's CSP passes through untouched.
+    class PageCSPMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            response = await call_next(request)
+            if request.url.path != f"/views/public/{ROOT_NAME}/{REL_PATH}":
+                return response
+            omit = getattr(request.app.state, "omit_connect_self", False)
+            if request.query_params.get("omit_connect_self") == "1":
+                omit = True
+            if not omit:
+                return response
+            # Override: block connections. Replace 'self' with 'none' in
+            # connect-src if present, otherwise append connect-src 'none'.
+            existing = response.headers.get("content-security-policy", "")
+            if "connect-src" in existing:
+                response.headers["content-security-policy"] = existing.replace(
+                    "connect-src 'self'", "connect-src 'none'"
+                )
+            else:
+                # No connect-src directive (e.g. the pre-fix sandbox CSP):
+                # append connect-src 'none' so connections are blocked.
+                response.headers["content-security-policy"] = (
+                    existing.rstrip() + "; connect-src 'none'"
+                )
+            return response
+
+    if omit_connect_self or os.environ.get("QA_OMIT_CONNECT_SELF", "").strip() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        app.add_middleware(PageCSPMiddleware)
 
     # ORDER IS LOAD-BEARING: interactive FIRST (its prefix would be
     # swallowed by the live-views catch-all otherwise).
     app.include_router(build_interactive_router())
     app.include_router(build_live_views_router())
-
-    # The EXPECTED (fixed) CSP — nonce-gated, connect-src 'self' (or
-    # 'none' when the omit-connect-self knob is on). Applied only to
-    # the page response (URL match + the real router's pre-fix CSP
-    # contains "sandbox", which is the signal that this is the page
-    # and not the interstitial).
-    app.state.page_nonce = page_nonce
-    app.state.omit_connect_self = bool(omit_connect_self)
-
-    class PageCSPMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request, call_next):
-            response = await call_next(request)
-            if request.url.path == f"/views/public/{ROOT_NAME}/{REL_PATH}":
-                existing = response.headers.get("content-security-policy", "")
-                if "sandbox" in existing:
-                    nonce = getattr(request.app.state, "page_nonce", None)
-                    omit = getattr(request.app.state, "omit_connect_self", False)
-                    if request.query_params.get("omit_connect_self") == "1":
-                        omit = True
-                    if nonce:
-                        connect = (
-                            "connect-src 'none'"
-                            if omit
-                            else "connect-src 'self'"
-                        )
-                        response.headers["content-security-policy"] = (
-                            f"default-src 'none'; script-src 'nonce-{nonce}'; "
-                            f"style-src 'nonce-{nonce}'; {connect}; "
-                            f"form-action 'none'; base-uri 'none'; "
-                            f"frame-ancestors 'none'"
-                        )
-            return response
-
-    app.add_middleware(PageCSPMiddleware)
 
     # ── seed one published view ───────────────────────────────────
     view_id, write_token = interactive_service.create_view(
@@ -322,14 +330,9 @@ def build_fixture(
         questions=specs,
         write_token=write_token,
     )
-    # The EXPECTED (fixed) daemon serves the interactive page with a
-    # nonce-gated CSP (connect-src 'self' is the unconditional floor).
-    # The page's inline <script>/<style> therefore carry a matching
-    # nonce — mirroring what the fix lane does to the renderer. The
-    # nonce is generated here; the CSP override middleware below uses
-    # the SAME nonce so the two agree.
-    html_doc = html_doc.replace("<script>", f'<script nonce="{page_nonce}">', 1)
-    html_doc = html_doc.replace("<style>", f'<style nonce="{page_nonce}">', 1)
+    # NO nonce injection: the fixture serves the REAL page bytes. The
+    # real router's CSP applies (sandbox allow-scripts pre-fix; the
+    # nonce-gated CSP post-fix, once iqa-csp lands).
 
     target = reports_dir / REL_PATH
     staged = _stage_page(target, html_doc.encode("utf-8"))
@@ -387,8 +390,6 @@ def build_fixture(
         "reports_dir": str(reports_dir),
         "db_path": str(db_path),
         "question_ids": list(question_ids),
-        "page_nonce": page_nonce,
-        "omit_connect_self": bool(omit_connect_self),
     }
     return app, info
 
@@ -451,8 +452,9 @@ def main(argv: list[str] | None = None) -> int:
         omit_connect_self=omit_connect_self,
     )
 
-    # The two values the harness consumes — printed BEFORE the server
-    # starts so a caller can read them straight from the log.
+    # ── app ───────────────────────────────────────────────────────
+    # (build_fixture already built the app; nothing to do here)
+
     print(f"QA_URL={info['url']}", flush=True)
     print(f"QA_PASSCODE={info['passcode']}", flush=True)
     print(f"QA_VIEW_ID={info['view_id']}", flush=True)
@@ -464,7 +466,6 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
     print(f"QA_FIXTURE_OMIT_CONNECT_SELF={1 if omit_connect_self else 0}", flush=True)
-    print(f"QA_FIXTURE_PAGE_NONCE={info.get('page_nonce', '')}", flush=True)
     for name, path in sorted(resolved.items()):
         print(f"QA_FIXTURE_MODULE {name}={path}", flush=True)
 

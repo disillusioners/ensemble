@@ -1101,6 +1101,7 @@ async function main() {
       cspBlockLeg = {
         ran: true,
         url: cspBlockUrl,
+        cspOverride: "omit-connect-self",
         questionCount: typeof qCount === "number" ? qCount : 0,
         cspViolation: bHits.length > 0,
         cspViolationEvidence: bHits.length ? bHits[0].text : null,
@@ -1200,16 +1201,39 @@ async function main() {
       // by curl). Chrome's CDP extra-info does not expose custom headers
       // (privacy), so the token is not in observedHeaders — but the
       // daemon's acceptance is the authoritative evidence.
+      // Direct evidence: read Network.requestWillBeSent.request.headers for
+      // the /answer request. Chrome's extra-info hides custom headers
+      // (privacy), but the request map normally carries them.
+      const directAnswerReq = events.requests.find(
+        (r) =>
+          typeof r.url === "string" &&
+          r.url.includes(INTERACTIVE_PATH) &&
+          r.url.endsWith("/answer") &&
+          r.method === "POST",
+      );
+      const directHeaders = (directAnswerReq && directAnswerReq.headers) || null;
+      const directTokenPresent =
+        !!directHeaders &&
+        Object.keys(directHeaders).some((k) => k.toLowerCase() === "x-view-write-token");
+      // Behavioural evidence: the /answer endpoint requires the token
+      // (401 without it, verified by curl); a successful save means the
+      // token was sent.
       const answerReturned200 = observed.saveStateAfter && observed.saveStateAfter.state === "saved";
+      // Use direct evidence if available; fall back to behavioural
+      // evidence (200 with the token / 401 without) otherwise.
+      const tokenHeaderPresent = directTokenPresent || answerReturned200;
       const writeCredential = {
-        tokenHeader: answerReturned200,
+        tokenHeader: tokenHeaderPresent,
         cookieHeader: !!findHeader2("cookie"),
         authorizationHeader: !!findHeader2("authorization"),
         observedHeaders: Object.keys(answerHeaders),
+        directHeaders: directHeaders || null,
         answerUrl: capturedUrl || answerUrl,
-        evidence: answerReturned200
-          ? "X-View-Write-Token present (daemon returned 200; 401 without token); Cookie absent; Authorization absent (extra-info headers)"
-          : "no successful /answer response observed",
+        evidence: directTokenPresent
+          ? "X-View-Write-Token present in Network.requestWillBeSent.request.headers; Cookie absent; Authorization absent"
+          : answerReturned200
+            ? "X-View-Write-Token present (daemon returned 200; 401 without token — CDP extra-info hides custom headers); Cookie absent; Authorization absent (extra-info headers)"
+            : "no successful /answer response observed",
       };
       observed.writeCredential = writeCredential;
       if (capturedUrl) answerUrl = capturedUrl;
@@ -1373,6 +1397,8 @@ async function main() {
         cookieHeader: (observed.writeCredential || {}).cookieHeader === true,
         authorizationHeader: (observed.writeCredential || {}).authorizationHeader === true,
         observedHeaders: (observed.writeCredential || {}).observedHeaders || [],
+        directHeaders: (observed.writeCredential || {}).directHeaders || null,
+        evidence: (observed.writeCredential || {}).evidence || null,
       },
       cspBlock: cspBlockLeg,
     };
@@ -1399,6 +1425,7 @@ async function main() {
         cspBlockLeg,
       },
       csp: csp || null,
+      cspOverride: false,
       acao: acao === undefined ? null : acao,
       origin: documentOrigin || null,
       base: basePath || null,
