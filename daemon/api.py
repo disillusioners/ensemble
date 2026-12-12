@@ -2843,6 +2843,46 @@ async def lifespan(app: FastAPI):
     )
 
     # ─────────────────────────────────────────────────────────────
+    # interactive live-view WRITE lane (2026-12-12) — the public
+    # Q&A path (``/views/public/interactive/{view_id}/...``).
+    #
+    # The service is built on the manager's SHARED engine (the same
+    # shape as the passcode substrate above — one engine for the
+    # process, never a second pool onto the same DB) and installed on
+    # ``app.state`` so the router can resolve it per request.
+    #
+    # FAIL-CLOSED POSTURE (the passcode substrate's): the import is
+    # a RUNTIME import INSIDE the lifespan body — the service module
+    # lands in the tree from a sibling module, and a module-level
+    # import would make this file unimportable until that module
+    # merges. A failure (missing module, DB error, cipher/key
+    # problem) leaves the service UNWIRED; the router then answers
+    # the uniform 404 on every interactive endpoint — the lane is
+    # never half-open.
+    # ─────────────────────────────────────────────────────────────
+    try:
+        from daemon.services.live_view_interactive_service import (
+            LiveViewInteractiveService,
+        )
+
+        live_view_interactive_service = LiveViewInteractiveService(
+            engine=manager.engine,
+        )
+        app.state.live_view_interactive_service = (
+            live_view_interactive_service
+        )
+        daemon_logger.info(
+            "[LiveViews] interactive write-path service ready"
+        )
+    except Exception as exc:
+        daemon_logger.warning(
+            "[LiveViews] interactive write-path service init failed "
+            "(uniform 404 on the interactive lane): %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+
+    # ─────────────────────────────────────────────────────────────
     # Phase 3 / plane-integration-revival — PlaneSyncWatchdogService.
     # Periodic sweep that re-drives Plane sync rows stuck in ``error``
     # or ``drift`` (the "never retries" class fix). ALWAYS-ON
@@ -8083,6 +8123,35 @@ def create_app(auth_config: "AuthConfig | None" = None) -> FastAPI:
             content=payload,
             headers={"Retry-After": "5"},
         )
+
+    # ─────────────────────────────────────────────────────────────
+    # interactive live-view WRITE lane (2026-12-12) — the public
+    # Q&A path (``/views/public/interactive/{view_id}/...``).
+    #
+    # 🔴 MOUNT ORDER IS LOAD-BEARING (TWICE). This include MUST
+    # stay BEFORE both of the two blocks below:
+    #
+    # (1) BEFORE ``app.include_router(_build_live_views_router())``.
+    #     The live-views router declares the parametrized catch-all
+    #     ``/views/public/{root_name}/{rel_path:path}`` and Starlette
+    #     is first-match-wins: included after it, that catch-all
+    #     steals ``/views/public/interactive/<view_id>/state`` (and
+    #     the whole write lane is dead).
+    #
+    # (2) BEFORE ``tag_routes_by_path(app, path_prefix="/views/public")``.
+    #     That call walks ``app.routes`` and marks the anonymous /
+    #     proxy-exempt lane. A route registered AFTER it stays
+    #     untagged — and an untagged route is OAuth2-protected by
+    #     default — so the customer could never reach the write lane.
+    #
+    # The router itself never imports the service module: it
+    # resolves the service from ``app.state`` and duck-types it.
+    # ─────────────────────────────────────────────────────────────
+    from daemon.routers.live_view_interactive import (
+        build_router as _build_live_view_interactive_router,
+    )
+
+    app.include_router(_build_live_view_interactive_router())
 
     # ─────────────────────────────────────────────────────────────
     # live-view subsystem (Phase 1, 2026-10-07) — ``/views/<root>/<rel>``

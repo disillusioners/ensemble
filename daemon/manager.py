@@ -1277,6 +1277,17 @@ class InstanceManager:
             HuskRecoveryLedger,
         )
 
+        # interactive-qa-live-views (iqlv-data module): register the 4
+        # core tables BEFORE create_all so the PG boot path lands them
+        # on existing PG databases (brand-new tables — NO
+        # _ensure_postgres_columns mirror; snapshot precedent).
+        from .repositories.live_view_interactive.models import (  # noqa: F401
+            LiveViewInteractiveAnswer,
+            LiveViewInteractiveCommit,
+            LiveViewInteractiveQuestion,
+            LiveViewInteractiveView,
+        )
+
         SQLModel.metadata.create_all(self._engine)
 
         # Run file-based migrations using MigrationRunner
