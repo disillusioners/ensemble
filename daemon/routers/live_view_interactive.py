@@ -76,6 +76,25 @@ Every response carries ``Cache-Control: no-store``. The read-only lane
 caches file bytes (``private, max-age=60``); the interactive lane
 serves MUTABLE, token-gated state — a cached ``/state`` would serve a
 stale question set to the page.
+
+RATE LIMIT (the two job-enqueuing endpoints — finding F7)
+----------------------------------------------------------
+Every accepted ``/notify`` and every commit that reaches the service
+enqueues a job on the CREATOR agent's queue, so a page holder could
+otherwise flood that queue at machine speed. Both endpoints therefore
+draw on ONE shared per-client token bucket
+(:class:`daemon.services.view_passcode_service.VerifyRateLimiter`,
+module knobs ``JOB_RATE_LIMIT_CAPACITY`` /
+``JOB_RATE_LIMIT_REFILL_PER_MINUTE``; ONE instance per
+``build_router()`` call — never a process-global). The bucket is
+checked AFTER ``_authorize`` and BEFORE the service call / enqueue:
+an unauthenticated or unknown-view flood keeps the unchanged 401 /
+uniform 404, so the limiter never becomes an existence oracle. A
+drained bucket answers 429 ``{"error": "rate_limited"}`` with
+``Retry-After`` — a DELIBERATE addition to the lane's closed error
+vocabulary (401 / 404 / 400 / 409 / 429 / 503). ``/answer`` and
+``/state`` enqueue nothing and are NOT limited. The limiter fails
+OPEN on internal error, the passcode limiter's posture.
 """
 
 from __future__ import annotations
@@ -87,6 +106,8 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
+
+from daemon.services.view_passcode_service import VerifyRateLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +126,23 @@ _API_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
 }
+
+#: Creator-job rate limit (reviewer finding F7). ``/notify`` and
+#: ``/commit`` BOTH spend the same resource — a job on the creator
+#: agent's queue — so they share ONE per-client token bucket keyed
+#: on the same client identity the passcode lane uses. The knobs are
+#: deliberately loose: a legitimate page flow commits a handful of
+#: times (the served page makes at most a few commit/notify calls per
+#: session), while a flood is machine-speed and re-arms on every
+#: page load. 10 tokens refilled at 10/minute bounds the flood to a
+#: trickle without ever throttling the human flow. ``/answer`` and
+#: ``/state`` enqueue nothing and are NOT limited.
+JOB_RATE_LIMIT_CAPACITY = 10
+JOB_RATE_LIMIT_REFILL_PER_MINUTE = 10
+
+#: The ``Retry-After`` advertised on a 429 (seconds). One refill
+#: token takes 60 s at 10/minute, so 60 is the honest floor.
+_JOB_RATE_LIMIT_RETRY_AFTER = "60"
 
 #: The question shape (C7). Every question — in the state listing and
 #: in the commit echo — carries exactly these keys.
@@ -220,6 +258,24 @@ def _job_service_unavailable() -> Response:
     )
 
 
+def _rate_limited() -> Response:
+    """429 — the client spent its creator-job budget (finding F7).
+
+    A DELIBERATE ADDITION to the lane's closed vocabulary: the two
+    job-enqueuing endpoints (``/notify`` and ``/commit``) are bounded
+    by a per-client token bucket, and a client that has drained it
+    gets this envelope until a token refills. ``Retry-After`` is the
+    refill floor (one token per 60 s at the default knobs). The
+    limited request enqueued NOTHING — the creator's queue is not
+    touched by a rejected call.
+    """
+    return JSONResponse(
+        status_code=429,
+        content={"error": "rate_limited"},
+        headers={**_API_HEADERS, "Retry-After": _JOB_RATE_LIMIT_RETRY_AFTER},
+    )
+
+
 # ─────────────────────────────────────────────────────────────────
 # Service / request helpers
 # ─────────────────────────────────────────────────────────────────
@@ -236,11 +292,41 @@ def _resolve_service(request: Request) -> Any | None:
     return getattr(request.app.state, "live_view_interactive_service", None)
 
 
+def _client_ip_for_job_bucket(request: Request) -> str:
+    """Return the client key for the creator-job rate limiter.
+
+    Rightmost ``X-Forwarded-For`` entry, else the socket peer
+    (the Starlette ``client`` scope entry), else ``"unknown"`` — the
+    SAME rule the passcode lane's public verify endpoint applies
+    (precedent: ``daemon/routers/live_views.py::_client_ip_for_bucket``,
+    architecture-recommendation.md D7). The rule is COPIED here, not
+    imported: this router must not depend on the live-views router
+    (include-order / parallel-module safety), and only the small
+    request-scope glue is duplicated — the XFF parse itself stays
+    single-homed in
+    ``daemon.services.view_passcode_service._rightmost_xff_ip``.
+    Under direct exposure (no fronting proxy) the key degrades to a
+    client-supplied value — the bucket is the soft front (fail-open),
+    never a security boundary, exactly as in the passcode lane.
+    """
+    from daemon.services.view_passcode_service import _rightmost_xff_ip
+
+    rightmost = _rightmost_xff_ip(request.headers)
+    if rightmost:
+        return rightmost
+    scope_client = request.scope.get("client")
+    if scope_client and isinstance(scope_client, tuple):
+        host = scope_client[0]
+        if host:
+            return host
+    return "unknown"
+
+
 async def _read_body(request: Request) -> dict[str, Any]:
     """Best-effort JSON body parse — never raises, never 422s.
 
     A malformed / absent body is an EMPTY body here: the error
-    vocabulary of this lane is closed (401 / 404 / 400 / 409 / 503),
+    vocabulary of this lane is closed (401 / 404 / 400 / 409 / 429 / 503),
     so a FastAPI request-validation 422 would be a wire-shape
     deviation.
     """
@@ -581,14 +667,76 @@ async def _enqueue_creator_job(
 # ─────────────────────────────────────────────────────────────────
 
 
-def build_router() -> APIRouter:
+def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter:
     """Build the interactive write-path router.
 
     The router does NOT capture the service at build time — it pulls
     it from ``app.state`` at request time, so the lifespan can wire
     the real service (built on the manager's shared engine) AFTER
     ``create_app()`` returns.
+
+    ``job_rate_limiter`` (finding F7): the per-client token bucket
+    that bounds the two job-enqueuing endpoints (``/notify`` and
+    ``/commit``). ``None`` (the default) builds a FRESH
+    :class:`VerifyRateLimiter` with the module knobs
+    (``JOB_RATE_LIMIT_CAPACITY`` / ``JOB_RATE_LIMIT_REFILL_PER_MINUTE``).
+    The instance is closure-captured HERE — ONE limiter per router
+    (per app), never a process-global: the test suite builds many
+    apps in one interpreter session, and a shared module-level bucket
+    would make later tests fail spuriously. Callers may inject a
+    limiter (tests use a tight capacity + an injected clock); the
+    injected object is duck-typed to the same ``check(key)`` surface.
+
+    Rate-limit posture (mirrors the passcode lane):
+
+    * The check runs AFTER ``_authorize`` and BEFORE the service
+      call / enqueue, so an unauthenticated or unknown-view flood
+      keeps getting the unchanged 401 / uniform 404 — the limiter is
+      never an existence oracle.
+    * ONE shared bucket per client key for BOTH job endpoints: they
+      spend the SAME resource (a creator job).
+    * ``/answer`` and ``/state`` enqueue nothing and are NOT limited.
+    * A token is consumed when the check passes, i.e. BEFORE the
+      service call — so a commit that the service later refuses with
+      409 ``required_unanswered`` HAS consumed its token. That is the
+      deliberate, simplest choice: the flood vector is machine-speed
+      request volume, and a rejected commit still costs the service a
+      full authorize+gate round trip.
+    * On limit: 429 ``{"error": "rate_limited"}`` + ``Retry-After`` —
+      a deliberate addition to the lane's closed vocabulary.
+    * The limiter fails OPEN on internal error (the same posture as
+      the passcode verify limiter): a limiter bug must never brick
+      the write lane.
     """
+    if job_rate_limiter is None:
+        job_rate_limiter = VerifyRateLimiter(
+            capacity=JOB_RATE_LIMIT_CAPACITY,
+            refill_per_minute=JOB_RATE_LIMIT_REFILL_PER_MINUTE,
+        )
+
+    def _job_budget_allows(request: Request) -> Response | None:
+        """Spend one creator-job token for this client, or 429.
+
+        Returns ``None`` when a token was spent (the caller proceeds)
+        or the 429 response when the client's bucket is empty. Fails
+        OPEN if the limiter itself raises — a limiter bug must not
+        brick the write lane (the passcode limiter's posture).
+        """
+        client_key = _client_ip_for_job_bucket(request)
+        try:
+            allowed = job_rate_limiter.check(client_key)
+        except Exception as exc:  # noqa: BLE001 — fail OPEN on limiter error
+            logger.warning(
+                "[LiveViewInteractive] job rate limiter raised; failing OPEN: "
+                "%s: %s",
+                type(exc).__name__,
+                exc,
+            )
+            return None
+        if allowed:
+            return None
+        return _rate_limited()
+
     router = APIRouter(
         prefix=INTERACTIVE_PREFIX,
         tags=["live_view_interactive"],
@@ -673,6 +821,18 @@ def build_router() -> APIRouter:
         SERVER-SIDE: the service decides, the router never trusts a
         client-side claim that everything is answered.
 
+        429 ``{"error": "rate_limited"}`` + ``Retry-After`` when the
+        client's creator-job bucket is empty (finding F7): the commit
+        spends the SAME resource as ``/notify`` (a job on the
+        creator's queue), so both draw on ONE shared per-client
+        bucket. The check runs AFTER authorization and BEFORE the
+        service call, so an unauthorized / unknown-view flood keeps
+        its 401 / 404 and the limiter is never an existence oracle. A
+        token is spent when the check passes — i.e. a commit the
+        service later refuses with 409 HAS consumed its token (the
+        deliberate simplest choice; the flood vector is request
+        volume, not commit success).
+
         A successful commit ALSO signals the creator agent (the same
         job shape as ``/notify``). The signal is best-effort: the
         commit is already durable, so a missing job service logs a
@@ -681,6 +841,9 @@ def build_router() -> APIRouter:
         guard = await _authorize(request, view_id)
         if isinstance(guard, Response):
             return guard
+        limited = _job_budget_allows(request)
+        if limited is not None:
+            return limited
         service, token, view = guard
         try:
             result = service.commit(view_id, write_token=token)
@@ -715,6 +878,14 @@ def build_router() -> APIRouter:
         200 with the C7 envelope (``ok`` / ``job_id`` /
         ``notified_agent_id``).
 
+        429 ``{"error": "rate_limited"}`` + ``Retry-After`` when the
+        client's creator-job bucket is empty (finding F7): ``/notify``
+        and ``/commit`` spend the SAME resource (a job on the
+        creator's queue) and draw on ONE shared per-client bucket.
+        The check runs AFTER authorization — an unauthorized /
+        unknown-view flood keeps its 401 / 404 — and BEFORE the
+        enqueue, so a limited call enqueues NOTHING.
+
         503 ``{"error": "job_service_unavailable"}`` when the job
         service is not wired — nothing was notified, so the client
         must know.
@@ -722,6 +893,9 @@ def build_router() -> APIRouter:
         guard = await _authorize(request, view_id)
         if isinstance(guard, Response):
             return guard
+        limited = _job_budget_allows(request)
+        if limited is not None:
+            return limited
         service, _token, view = guard
         body = await _read_body(request)
         note = body.get("message")
@@ -795,5 +969,7 @@ def _commit_message(view: Any, view_id: str, payload: dict[str, Any]) -> str:
 __all__ = [
     "INTERACTIVE_PREFIX",
     "WRITE_TOKEN_HEADER",
+    "JOB_RATE_LIMIT_CAPACITY",
+    "JOB_RATE_LIMIT_REFILL_PER_MINUTE",
     "build_router",
 ]

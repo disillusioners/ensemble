@@ -59,7 +59,10 @@ from daemon.routers.live_view_interactive import (
     INTERACTIVE_PREFIX,
     WRITE_TOKEN_HEADER,
     build_router,
+    JOB_RATE_LIMIT_CAPACITY,
+    JOB_RATE_LIMIT_REFILL_PER_MINUTE,
 )
+from daemon.services.view_passcode_service import VerifyRateLimiter
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -392,6 +395,7 @@ def _build_app(
     interactive_service: Any = None,
     jobs: Any = None,
     with_live_views: bool = True,
+    job_rate_limiter: Any = None,
 ) -> FastAPI:
     """Mount the interactive router (and, optionally, the live-views one).
 
@@ -401,7 +405,7 @@ def _build_app(
     interactive paths (Starlette is first-match-wins).
     """
     app = FastAPI()
-    app.include_router(build_router())
+    app.include_router(build_router(job_rate_limiter=job_rate_limiter))
     if with_live_views:
         from daemon.routers.live_views import build_router as _live_views_router
 
@@ -1250,3 +1254,161 @@ def test_the_production_call_site_sits_inside_the_enabled_block():
         "`if config.live_views.enabled:` block — the write lane would be "
         "built with the subsystem disabled"
     )
+
+# ─────────────────────────────────────────────────────────────────
+# Group I — the creator-job rate limit (reviewer finding F7)
+# ─────────────────────────────────────────────────────────────────
+
+
+def _notify_url() -> str:
+    return f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify"
+
+
+def _commit_url() -> str:
+    return f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/commit"
+
+
+def _answer_all(client: TestClient) -> None:
+    client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+        headers=_auth(),
+        json={"question_id": "q1", "value": "A"},
+    )
+
+
+class TestJobRateLimit:
+    def test_notify_capacity_two_limits_third(self, service, job_service):
+        limiter = VerifyRateLimiter(capacity=2, refill_per_minute=10)
+        app = _build_app(
+            interactive_service=service, jobs=job_service, job_rate_limiter=limiter
+        )
+        with TestClient(app) as client:
+            assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
+            assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
+            third = client.post(_notify_url(), headers=_auth(), json={})
+            assert third.status_code == 429
+            assert third.json() == {"error": "rate_limited"}
+            assert third.headers["Retry-After"] == "60"
+            assert third.headers["X-Content-Type-Options"] == "nosniff"
+            assert third.headers["Cache-Control"] == "no-store"
+        # Only the two admitted calls enqueued anything.
+        assert len(job_service.calls) == 2
+
+    def test_commit_capacity_two_limits_third(self, service, job_service):
+        limiter = VerifyRateLimiter(capacity=2, refill_per_minute=10)
+        app = _build_app(
+            interactive_service=service, jobs=job_service, job_rate_limiter=limiter
+        )
+        with TestClient(app) as client:
+            _answer_all(client)
+            assert client.post(_commit_url(), headers=_auth()).status_code == 200
+            assert client.post(_commit_url(), headers=_auth()).status_code == 200
+            third = client.post(_commit_url(), headers=_auth())
+            assert third.status_code == 429
+            assert third.json() == {"error": "rate_limited"}
+        assert len(job_service.calls) == 2
+
+    def test_shared_bucket_notify_notify_commit(self, service, job_service):
+        limiter = VerifyRateLimiter(capacity=2, refill_per_minute=10)
+        app = _build_app(
+            interactive_service=service, jobs=job_service, job_rate_limiter=limiter
+        )
+        with TestClient(app) as client:
+            _answer_all(client)
+            assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
+            assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
+            third = client.post(_commit_url(), headers=_auth())
+            assert third.status_code == 429
+            assert third.json() == {"error": "rate_limited"}
+        # Two admitted calls enqueued.
+        assert len(job_service.calls) == 2
+
+    def test_clock_refill_readmits(self, service, job_service):
+        import time as _time
+
+        base = _time.monotonic()
+        now = {"value": base}
+
+        def clock() -> float:
+            return now["value"]
+
+        limiter = VerifyRateLimiter(
+            capacity=1, refill_per_minute=60, clock=clock
+        )
+        app = _build_app(
+            interactive_service=service, jobs=job_service, job_rate_limiter=limiter
+        )
+        with TestClient(app) as client:
+            assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
+            assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 429
+            now["value"] = base + 61.0
+            assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
+        assert len(job_service.calls) == 2
+
+    def test_two_client_keys_independent(self, service, job_service):
+        limiter = VerifyRateLimiter(capacity=1, refill_per_minute=10)
+        app = _build_app(
+            interactive_service=service, jobs=job_service, job_rate_limiter=limiter
+        )
+        with TestClient(app) as client:
+            a = {"X-Forwarded-For": "10.0.0.1", **_auth()}
+            b = {"X-Forwarded-For": "10.0.0.2", **_auth()}
+            assert client.post(_notify_url(), headers=a, json={}).status_code == 200
+            assert client.post(_notify_url(), headers=a, json={}).status_code == 429
+            assert client.post(_notify_url(), headers=b, json={}).status_code == 200
+        assert len(job_service.calls) == 2
+
+    def test_unauthorized_flood_stays_401_unknown_stays_404(self, service, job_service):
+        limiter = VerifyRateLimiter(capacity=1, refill_per_minute=10)
+        app = _build_app(
+            interactive_service=service, jobs=job_service, job_rate_limiter=limiter
+        )
+        with TestClient(app) as client:
+            # Missing token → 401, never 429, and the bucket is untouched.
+            for _ in range(5):
+                r = client.post(_notify_url(), json={})
+                assert r.status_code == 401
+                assert r.json() == {"error": "write_token_invalid"}
+            # Unknown view → uniform 404, even with a valid token.
+            for _ in range(5):
+                r = client.post(
+                    f"{INTERACTIVE_PREFIX}/{_UNKNOWN_VIEW_ID}/notify",
+                    headers=_auth(),
+                    json={},
+                )
+                assert r.status_code == 404
+                assert r.json() == {"error": "view not found"}
+            # The bucket is still full — a valid flow succeeds.
+            r = client.post(_notify_url(), headers=_auth(), json={})
+            assert r.status_code == 200
+        assert len(job_service.calls) == 1
+
+    def test_default_flow_never_trips(self, service, job_service):
+        # build_router() with DEFAULT arguments — capacity 10.
+        app = _build_app(interactive_service=service, jobs=job_service)
+        with TestClient(app) as client:
+            for _ in range(JOB_RATE_LIMIT_CAPACITY):
+                r = client.post(_notify_url(), headers=_auth(), json={})
+                assert r.status_code == 200, r.status_code
+        assert len(job_service.calls) == JOB_RATE_LIMIT_CAPACITY
+        assert JOB_RATE_LIMIT_CAPACITY == 10
+        assert JOB_RATE_LIMIT_REFILL_PER_MINUTE == 10
+
+    def test_limiter_internal_error_fails_open(self, service, job_service):
+        class _ExplodingLimiter:
+            def check(self, _ip):
+                raise RuntimeError("limiter internal error")
+
+        app = _build_app(
+            interactive_service=service,
+            jobs=job_service,
+            job_rate_limiter=_ExplodingLimiter(),
+        )
+        with TestClient(app) as client:
+            _answer_all(client)
+            r_commit = client.post(_commit_url(), headers=_auth())
+            assert r_commit.status_code == 200
+            r_notify = client.post(_notify_url(), headers=_auth(), json={})
+            assert r_notify.status_code == 200
+        # Both calls enqueued despite the limiter raising.
+        assert len(job_service.calls) == 2
