@@ -14,6 +14,7 @@
 - rev4 now — §6 REWRITTEN (it was NOT rewritten in rev3 despite the log claim): §6 now has (A) must-not-serve table with only non-public MAIN families + real `(method,path)` probes, (B) DECISION-NEEDED block listing the 10 public-marked probes, (C) websocket line mirroring §12 row 20. §11.1 byte count corrected 15→14. §1 residual citation gained `:8311`. Appendix byte count is 15866 (was misstated as 15861 in the chat report).
 - rev4b — §11.3 board row corrected (the board IS the passcode entry point); interactive + mermaid rows gained the read-gating / no-origin-check / 500-asset-unavailable facts; §3 board entry corrected; edge-lane consequence line added to §11.3 and to the README.
 - rev5 2026-12-12T15:xxZ — caller rulings recorded (§15); `/views/livez` EXCLUDED final; .txt unchanged (sha256 f6bc7498…, 14 bytes).
+- rev6 2026-12-12T17:00Z — the plan lane's D-7 amendment: **§15b amended** to NAME the standalone's health-signal path (`/views/livez` — the MAIN'S path; the route is not new, the BODY is) and to carry the §15a reconciliation; **§15a NOT amended and NOT weakened** (its `EXCLUDED — FINAL` ruling still governs the edge scope and the main's public surface); a one-clause pointer added at the §10 decision-ledger row. `.txt` unchanged (sha256 f6bc7498…, 14 bytes) — no path artifact moved.
 
 ## Provenance
 
@@ -336,7 +337,7 @@ The table in §2/§9.1/§9.2 is the **construction-time table under the WORKTREE
 
 - **UNVERIFIED-BY-MEASUREMENT:** live process CWD/env (whether `ENSEMBLE_CONFIG` is set in the live daemon's environment). Owned by the parallel act; no host probing performed here. Code reading (§8e) gives the resolution logic and the startup call site.
 - **DECISION-NEEDED:** whether the standalone should serve the public-marked infrastructure probes (`/`, `/livez`, `/readyz`, `/api/health`, `/api/info`, `/api/maintenance/.../availability`, `/docs`, `/redoc`, `/openapi.json`). They carry the public marker but are not customer-facing content. Classified as PUBLIC-CANDIDATE by the marker rule; annotated as probes. Serve-or-not is a design decision for the parallel act. **`/views/livez` is no longer in this list — it is DECIDED (see the next line).**
-- **DECIDED — EXCLUDED (caller ruling, §15a):** `/views/livez` — EXCLUDED, FINAL. It stays OUT of `public-path-scope.txt`; the scope file gains no second line. Reason (as ruled): it is public-marked and discloses the subsystem's enabled state AND its roots — an enumeration oracle.
+- **DECIDED — EXCLUDED (caller ruling, §15a):** `/views/livez` — EXCLUDED, FINAL. It stays OUT of `public-path-scope.txt`; the scope file gains no second line. Reason (as ruled): it is public-marked and discloses the subsystem's enabled state AND its roots — an enumeration oracle. — **AMENDED (rev6, §15b): the STANDALONE serves its OWN `/views/livez` (the main's path) with the `roots` FIELD DROPPED and the body reduced to {status, role, enabled, stale, serving}; the EDGE SCOPE is UNCHANGED (the route stays out of `public-path-scope.txt` ⇒ the public hostname can never reach it) and the MAIN's own copy keeps its own body.**
 - **UNKNOWN:** whether a "serve-only" entrypoint exists or is planned; none found in this tree (§8b). A same-binary standalone process runs the full lifespan.
 - **NOTE:** `limits.metrics_listener_port` (default 9798) is retired from the managed registry; the env var `LIMITS_METRICS_LISTENER_PORT` is the live escape hatch. Operators relying on the config field alone will not get 9798 unless main port is 9797.
 
@@ -856,7 +857,7 @@ Families that must NOT be reachable through a public hostname, with concrete pre
 | 19 | SPA catch-all | `/{path:path}` (idx 275) | fallback that serves index.html / assets | `GET /some-unknown-path` |
 | 20 | WebSockets | (none in construction-time table) | realtime channels | **No WebSocketRoute exists** in this app's route table (classes: 270 APIRoute + 4 Route + 2 Mount, zero WebSocketRoute). `GET /ws` matches nothing and falls through to the SPA catch-all (idx 275) — must still be refused at the edge. No websocket registration exists in the factory (mcps_gateway is flag-gated and disabled in this run; no other `@app.websocket` / `add_api_websocket_route` found). CONFIG-DEPENDENT probe: the tree's only WS route is `/api/mcps-gateway/ws`, registered only when `MCPS_GATEWAY_ENABLED=1` (guard `daemon/api.py:7978`, include `daemon/api.py:7979`); where registered, probe with a real WebSocket upgrade handshake (not a plain GET). |
 | 21 | Health probes (main) | `/livez`, `/readyz` | daemon liveness/readiness | `GET /livez` (idx 257) and `GET /readyz` (idx 258) are PUBLIC-CANDIDATE probes → DECISION-NEEDED (§10): probe documents, does not assume refusal |
-| 22 | Subsystem probe | `/views/livez` (idx 274) | discloses subsystem state | `GET /views/livez` (idx 274) is PUBLIC-CANDIDATE → DECISION-NEEDED (§10): probe documents, does not assume refusal |
+| 22 | Subsystem probe | `/views/livez` (idx 274) | discloses subsystem state | `GET /views/livez` (idx 274) is PUBLIC-CANDIDATE → **DECIDED (§10 → §15b rev6): the STANDALONE serves its OWN `/views/livez` — the MAIN'S path — with the `roots` FIELD DROPPED and the body reduced to {status, role, enabled, stale, serving}; the EDGE SCOPE is UNCHANGED (the route stays out of `public-path-scope.txt` ⇒ the public hostname can never reach it), and the MAIN's own copy keeps its own body (phase B's).** The probe documents the MAIN's route; the standalone's route is a DIFFERENT handler |
 | 23 | Metrics listener | (separate listener, not an app route) | 127.0.0.1:9798 exposition | `GET /metrics` on main HTTP port (no route) |
 
 **Registered roots the direct lane exposes (if reachable):** `designer-artifact`, `planning`, `tmp-images`, `reports`, `maintenance-reports`. The three seeded roots (`designer-artifact`, `planning`, `tmp-images`) come from pydantic defaults (`daemon/config.py:6236-6300`), NOT from the worktree `config.yaml` (its `live_views:` block is commented out); `reports` and `maintenance-reports` are daemon-injected at lifespan (`inject_reports_live_view_root` / `inject_maintenance_results_live_view_root`, `daemon/api.py:2746`/`:2764`). The direct lane (`daemon/routers/live_views.py:3431`) is GET/HEAD only but serves file bytes for any of these roots — publishing it would expose planning/designer artifacts/tmp images/reports publicly.
@@ -909,15 +910,32 @@ Even with an allow-listed path scope, the public surface still rides the main da
 
 ## 15. CALLER RULINGS + STANDALONE SPEC (recorded 2026-12-12)
 
-Rulings recorded verbatim as issued by the caller on 2026-12-12. Documentation only — no new analysis, no re-derivation; the path artifact is unchanged.
+Rulings recorded verbatim as issued by the caller on 2026-12-12. Documentation only — no new analysis, no re-derivation; the path artifact is unchanged. **AMENDMENT NOTE (rev6): §15b carries the leader-ruled D-7 amendment (the PATH is named); §15a and every other section stand as issued — documentation only, no new analysis, no re-derivation; the path artifact is unchanged.**
 
 ### 15a. RULING ON `/views/livez`: EXCLUDED — FINAL
 
 `public-path-scope.txt` gains NO second line; it stays exactly one line `/views/public` (14 bytes, sha256 `f6bc749829a90e351a528a9da1d9a319ce1afae51a76880c21df5f40d492f04d`) and is final. Nobody may infer a second line. Reason (as ruled): `/views/livez` is public-marked and **discloses the subsystem's enabled state AND its roots — an enumeration oracle**; the standalone must not expose it.
 
-### 15b. The standalone's HEALTH SIGNAL is a different thing (specified)
+### 15b. The standalone's HEALTH SIGNAL is a different thing (specified) — **AMENDED (rev6): THE PATH IS NAMED — EVERY OTHER ELEMENT OF rev5 STANDS**
 
-ONE NEW, reduced, anonymous-safe health route carrying **{status, role, enabled, stale, serving}** — **NO version, NO base, NO root names** — placed **OUTSIDE the `/views/public` prefix**, so the public hostname cannot reach it and it is probeable only from the LAN/loopback where the operator lives. The main's own `/livez`, `/readyz`, `/docs`, `/redoc`, `/openapi.json` are **NOT served by the standalone** (they are in the deny-list; the standalone serves the public set and nothing else).
+**rev5 — THE RULING AS ISSUED (preserved verbatim):**
+
+> ONE NEW, reduced, anonymous-safe health route carrying **{status, role, enabled, stale, serving}** — **NO version, NO base, NO root names** — placed **OUTSIDE the `/views/public` prefix**, so the public hostname cannot reach it and it is probeable only from the LAN/loopback where the operator lives. The main's own `/livez`, `/readyz`, `/docs`, `/redoc`, `/openapi.json` are **NOT served by the standalone** (they are in the deny-list; the standalone serves the public set and nothing else).
+
+**rev6 — THE AMENDMENT** (the plan lane's `plan.md` §8 **D-7** row; the leader ruled the merits on 2026-12-12; **THE PATH ARTIFACT DOES NOT MOVE**): **rev5 left the PATH OPEN ("ONE NEW ... route") and the path is NOW NAMED. EVERYTHING ELSE rev5 specified STANDS.**
+
+| # | Item | The amendment (rev6) |
+|---|---|---|
+| 1 | **The path** | **`/views/livez` — THE MAIN'S OWN PATH** (`daemon/api.py:8253`). **THE ROUTE IS NOT NEW; THE BODY IS** — the standalone serves its OWN handler with rev5's reduced body and **NO `roots` FIELD**. The main's own `/views/livez` keeps its own body (phase B's); the standalone never mounts the main's route |
+| 2 | **Why that path** | **ONE probe path serves BOTH processes** ⇒ ceremony gate G3 (`GET /views/livez` → 200 `serving` **from the LAN address** `192.168.1.151:9850`), LEG 4's health probe and LEG 6's boot/restart leg keep working whether the main is up or stopped. A second, invented path would make every one of those probes ambiguous |
+| 3 | **Edge safety (UNCHANGED)** | `/views/livez` starts `/views/l` ⇒ it NEVER matches the edge's `PathPrefix /views/public` ⇒ the edge never forwards it ⇒ it is a DIRECT LAN probe ⇒ **NO `URLRewrite` filter is needed**, and **`public-path-scope.txt` DOES NOT MOVE** (one line `/views/public`; 14 bytes; sha256 `f6bc7498…f04d`; git blob `2a61d786…`) |
+| 4 | **§15a is NOT amended and NOT weakened** | its `EXCLUDED — FINAL` ruling continues to govern the **EDGE SCOPE** (the route never enters the public scope file ⇒ the public hostname can never reach it) and the **MAIN's** public surface. What the standalone serves is the MAIN'S PATH with the **`roots` FIELD dropped** — the enumeration oracle §15a names is **NOT present in the standalone's body** |
+| 5 | **The discriminator** | the body carries **`role`** (`public-surface` vs `main`) ⇒ the two processes are distinguishable at the same path |
+| 6 | **The two ACCEPTED COSTS** | the bodies **DIFFER** (the main keeps `roots` in its neutral shape; the public shape is the safe one) and the reduced body **must NOT grow a `roots` field back** |
+| 7 | **The keeping-check** | `test_health_drops_roots` + `test_health_anonymous_body_is_exactly_the_disclosure_set` (phase A §13.1) hold item 6 true; **LEG 8**'s census-vs-edge-scope gate holds item 3 true |
+| 8 | **The owner** | the **ENSEMBLE-53 plan lane** (the owner of this amendment and of `plan.md` §8's D-7 row; the leader ruled the merits, the plan lane carries the row) |
+
+**WHAT DID NOT MOVE:** the path artifact (`public-path-scope.txt` — one line, 14 bytes, sha256 `f6bc7498…f04d`), **§15a**, and every other section of this census.
 
 ### 15c. Answer (1) METRICS CONTENTION — carried into implementation
 
