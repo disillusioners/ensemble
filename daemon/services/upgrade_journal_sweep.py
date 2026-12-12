@@ -561,6 +561,18 @@ class UpgradeJournalSweepService:
     #   STRUCTURAL REMOVAL from the dict (the idempotency key).
     # * Unconditional pending → abandoned via ``mark_wake_abandoned`` —
     #   structural removal + ``wake_abandoned`` history event.
+    #
+    # OFF-EVENT-LOOP JOURNAL LOCKS (kg1-journallock, 2026-12-11 + amendment
+    # #2): every one of those four transitions takes the journal pipeline
+    # lock with a 30 s budget, and the synchronous helpers BLOCK their
+    # caller (``lock_acquire``'s ``time.sleep(1.0)`` retry loop) — on
+    # THIS loop that stalled every daemon task (measured 20.92 s, live
+    # capture 20261211T111104Z). The sweep therefore calls the OFF-LOOP
+    # twins (``mark_wake_delivering_async`` / ``mark_wake_pending_async``
+    # / ``mark_wake_delivered_async`` / ``mark_wake_abandoned_async``),
+    # which keep the SAME semantics (same lock, same deadline, same
+    # cadence, same journal content, same skip-and-retry outcomes) but
+    # YIELD while they wait.
 
     @dataclass(frozen=True)
     class WakeSweepResult:
@@ -1357,7 +1369,7 @@ class UpgradeJournalSweepService:
                     wake.run_id, hist_exc,
                 )
             try:
-                uj.mark_wake_abandoned(
+                await uj.mark_wake_abandoned_async(
                     install_dir, wake.run_id, "instance_missing"
                 )
             except Exception as ab_exc:  # noqa: BLE001
@@ -1428,14 +1440,14 @@ class UpgradeJournalSweepService:
                     f"{wake.arming_instance_id} ari_instance_id="
                     f"{ari_instance_id} ari_enqueue_failed={exc}",
                 )
-                uj.mark_wake_abandoned(
+                await uj.mark_wake_abandoned_async(
                     install_dir, wake.run_id, "instance_missing"
                 )
             except Exception:  # noqa: BLE001
                 pass
             return None, 1
 
-    def _grace_pass(
+    async def _grace_pass(
         self,
         install_dir: Path,
         result: "UpgradeJournalSweepService.WakeSweepResult",
@@ -1443,10 +1455,15 @@ class UpgradeJournalSweepService:
         """Phase 2 T14 grace-abandonment (D-FA1.2, ADR-042 — review MUST-FIX,
         F2 hardened).
 
+        ASYNC since kg1-journallock (amendment #2, 2026-12-11): the
+        abandon's journal-lock wait (30 s) now YIELDS instead of blocking
+        the event loop — the method is ``async`` and its only caller
+        (``sweep_wake_records``) awaits it.
+
         Iterates ``pending_wakes``; for any record whose ``abandon_after``
         is ``<= now`` AND for which ``wake_terminal_event_after(journal,
         armed_at)`` is ``None`` (no terminal event yet → NOT
-        deliverable), calls ``uj.mark_wake_abandoned(install_dir,
+        deliverable), awaits ``uj.mark_wake_abandoned_async(install_dir,
         run_id, "grace_expired")`` (structural removal + ONE
         ``wake_abandoned`` history event for forensics).
 
@@ -1609,7 +1626,7 @@ class UpgradeJournalSweepService:
                 # handles it. Skip the abandon (the F2 fix).
                 continue
             try:
-                uj.mark_wake_abandoned(
+                await uj.mark_wake_abandoned_async(
                     install_dir, wake.run_id, "grace_expired"
                 )
                 abandoned_count += 1
@@ -1660,10 +1677,13 @@ class UpgradeJournalSweepService:
           (g) ``coalesced = self._coalesce_wakes(terminal_wakes)``.
           (h) for each (wakes, outcomes) in coalesced.items():
               try-block per group:
-                - ``mark_wake_delivering(install_dir, wakes[0].run_id)``
-                  (CAS, one per group; the others in the group are
-                  marked delivered in the same call's structural sweep
-                  after delivery).
+                - ``await mark_wake_delivering_async(install_dir,
+                  wakes[0].run_id)`` (CAS, one per group; the others in
+                  the group are marked delivered in the same call's
+                  structural sweep after delivery). The ASYNC twin runs
+                  the journal-lock wait OFF the event loop (kg1-journallock
+                  2026-12-11 — the synchronous call stalled the loop for
+                  up to 30 s).
                 - re-stamp the user-origin window for any wake in the
                   group with a recorded ``source`` (defensive/redundant
                   per ADR-041 — the natural ``manager.py`` stamp is
@@ -1697,7 +1717,7 @@ class UpgradeJournalSweepService:
             # idempotent-on-missing, so no double-abandon is
             # possible across concurrent ticks).
             if self._install_dir is not None:
-                result = self._grace_pass(self._install_dir, result)
+                result = await self._grace_pass(self._install_dir, result)
             # (a) kill-switch gate.
             if not self._is_enabled():
                 # Phase 2 T14: abandon-on-switch-off one-time pass.
@@ -1710,7 +1730,7 @@ class UpgradeJournalSweepService:
                 abandoned_off = 0
                 for w in pending_off:
                     try:
-                        uj.mark_wake_abandoned(
+                        await uj.mark_wake_abandoned_async(
                             self._install_dir,  # type: ignore[arg-type]
                             w.run_id,
                             "kill_switch_off",
@@ -1857,7 +1877,21 @@ class UpgradeJournalSweepService:
                         continue
                     head = wakes[0]
                     # CAS pending → delivering (lock-acquired).
-                    cas = uj.mark_wake_delivering(install_dir, head.run_id)
+                    #
+                    # kg1-journallock (2026-12-11): the journal-lock wait
+                    # is OFF the event loop. The synchronous
+                    # ``uj.mark_wake_delivering`` blocks its caller for up
+                    # to 30 s (``lock_acquire``'s ``time.sleep(1.0)`` retry
+                    # loop) — on THIS loop that stalled every daemon task
+                    # (measured 20.92 s, live capture 20261211T111104Z).
+                    # The async twin keeps the SAME semantics (probe fast
+                    # path; own-open-txn retryable skip WITHOUT waiting;
+                    # the same 30 s deadline and 1 s probe cadence; the
+                    # busy-window skip-and-retry-next-tick) but YIELDS
+                    # between probes, so the loop keeps running.
+                    cas = await uj.mark_wake_delivering_async(
+                        install_dir, head.run_id
+                    )
                     if cas is None:
                         # CAS-loser / record gone — skip this group.
                         continue
@@ -1949,7 +1983,7 @@ class UpgradeJournalSweepService:
                         if message_id is not None:
                             for w in wakes:
                                 try:
-                                    uj.mark_wake_delivered(
+                                    await uj.mark_wake_delivered_async(
                                         install_dir, w.run_id, message_id
                                     )
                                 except Exception as del_exc:  # noqa: BLE001
@@ -1992,7 +2026,7 @@ class UpgradeJournalSweepService:
                             )
                             for w in wakes:
                                 try:
-                                    uj.mark_wake_pending(
+                                    await uj.mark_wake_pending_async(
                                         install_dir, w.run_id
                                     )
                                 except Exception as rb_exc:  # noqa: BLE001
@@ -2017,7 +2051,7 @@ class UpgradeJournalSweepService:
                             # abandoned (the structural sweep).
                             for w in wakes[1:]:
                                 try:
-                                    uj.mark_wake_abandoned(
+                                    await uj.mark_wake_abandoned_async(
                                         install_dir,
                                         w.run_id,
                                         "instance_missing",
@@ -2036,7 +2070,7 @@ class UpgradeJournalSweepService:
                         else:
                             for w in wakes:
                                 try:
-                                    uj.mark_wake_delivered(
+                                    await uj.mark_wake_delivered_async(
                                         install_dir, w.run_id, fb
                                     )
                                 except Exception:  # noqa: BLE001
@@ -2063,7 +2097,9 @@ class UpgradeJournalSweepService:
                         )
                         for w in wakes:
                             try:
-                                uj.mark_wake_pending(install_dir, w.run_id)
+                                await uj.mark_wake_pending_async(
+                                    install_dir, w.run_id
+                                )
                             except Exception as rb_exc:  # noqa: BLE001
                                 logger.warning(
                                     "UpgradeJournalSweepService: "
