@@ -67,6 +67,7 @@ from daemon.tools.upgrade_journal import (
 )
 
 RUN_ID = "r-kgl-0001"
+ARRIVING_RUN_ID = "r-kgl-0002-arriving"
 FOREIGN_RUN_ID = "r-foreign-holder"
 ARMED_AT = "2026-10-04T00:00:00Z"  # static past — the commit event is in scope
 
@@ -88,9 +89,15 @@ def _make_wake(
     install_dir: Path,
     run_id: str = RUN_ID,
     kind: str = "promote",
+    *,
+    expires_at: str | None = None,
+    abandon_after: str | None = None,
 ) -> PendingWake:
     """Arm a PENDING wake whose grace window is in the FUTURE (the grace
-    pass must HOLD it, never abandon it — the skip path under test)."""
+    pass must HOLD it, never abandon it — the skip path under test).
+
+    ``expires_at`` / ``abandon_after`` may be overridden to seed a
+    PAST-grace record (the grace-abandon path under test)."""
     wake = PendingWake(
         run_id=run_id,
         kind=kind,
@@ -103,12 +110,53 @@ def _make_wake(
         target_version="1.2.3",
         mode=None,
         armed_at=ARMED_AT,
-        expires_at=iso_plus(now_iso(), 3600),
-        abandon_after=iso_plus(now_iso(), 3600 + PENDING_WAKE_GRACE_S),
+        expires_at=expires_at or iso_plus(now_iso(), 3600),
+        abandon_after=abandon_after
+        or iso_plus(now_iso(), 3600 + PENDING_WAKE_GRACE_S),
         status="pending",
     )
     arm_pending_wake(install_dir, wake)
     return wake
+
+
+def _manager_recording_state(
+    install_dir: Path,
+    *,
+    enqueue_delay_s: float = 0.0,
+) -> tuple[MagicMock, dict[str, Any]]:
+    """A manager mock whose ``enqueue_message`` RECORDS the wake's journal
+    state at delivery time.
+
+    The sweep calls ``enqueue_message`` AFTER the CAS (the record is
+    ``delivering``) and BEFORE the structural removal — so the recorded
+    status is the DIRECT proof that the wake was MARKED (``pending →
+    delivering``) at the moment it was handed over.
+
+    ``enqueue_delay_s`` holds the enqueue open for a moment: the wake
+    then stays ``delivering`` WHILE a second pass probes the lock — the
+    window in which the CAS gate (not the structural removal) is the only
+    thing that can reject the second entry.
+    """
+    seen: dict[str, Any] = {}
+
+    async def _enqueue(**kwargs: Any) -> Any:
+        records = {r.run_id: r.status for r in uj.list_pending_wakes(install_dir)}
+        seen["status_at_enqueue"] = records.get(
+            kwargs.get("metadata", {})
+            .get("system_context", {})
+            .get("run_id")
+        )
+        seen["run_ids_enqueued"] = list(seen.get("run_ids_enqueued", [])) + [
+            kwargs.get("metadata", {}).get("system_context", {}).get("run_id")
+        ]
+        if enqueue_delay_s:
+            await asyncio.sleep(enqueue_delay_s)
+        return _msg_result("m-test-1")
+
+    manager = MagicMock()
+    manager.enqueue_message = AsyncMock(side_effect=_enqueue)
+    manager.stamp_user_origin_window = MagicMock()
+    return manager, seen
 
 
 def _append_history(
@@ -482,6 +530,358 @@ class TestAsyncFailureSemantics:
         assert records[0].status == "pending"
 
 
+# ── NO WAKE IS LOST — the contract the function NAME carries ─────────────────
+
+
+class _Ticker:
+    """A ticker task that records its own timestamps — the loop-liveness
+    probe. ``max_gap`` is the sharpest number: the longest the event loop
+    went without running a scheduled task (the blocking defect showed up
+    as a ~30 s gap)."""
+
+    def __init__(self) -> None:
+        self.stamps: list[float] = []
+        self._task: asyncio.Task[None] | None = None
+
+    async def start(self) -> None:
+        self._task = asyncio.create_task(self._run())
+
+    async def _run(self) -> None:
+        while True:
+            self.stamps.append(time.monotonic())
+            await asyncio.sleep(0.005)
+
+    @property
+    def count(self) -> int:
+        return len(self.stamps)
+
+    @property
+    def max_gap(self) -> float:
+        if len(self.stamps) < 2:
+            return 0.0
+        return max(b - a for a, b in zip(self.stamps, self.stamps[1:]))
+
+    async def stop(self) -> None:
+        if self._task is None:
+            return
+        self._task.cancel()
+        try:
+            await self._task
+        except asyncio.CancelledError:
+            pass
+
+
+class TestNoWakeLost:
+    """``mark_wake_delivering`` DELIVERS a wake — the name carries the
+    contract. The off-loop wait must not trade the stall for a deferral,
+    and the CAS must keep the delivery EXACTLY-ONCE across a re-entry."""
+
+    async def test_wake_is_marked_and_delivered_in_the_same_pass(
+        self, install: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """NOT a deferral: the wake the sweep picked up is MARKED (the CAS
+        ``pending → delivering``) and DELIVERED in the SAME pass — the
+        moment the journal lock frees. The journal state recorded at
+        enqueue time is the direct proof of the MARK (the sweep enqueues
+        AFTER the CAS and BEFORE the structural removal)."""
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_WAIT_S", 5.0)
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_POLL_S", 0.02)
+        _make_wake(install, run_id=RUN_ID)
+        _append_history(install, "commit", "promote to 1.2.3")
+        _hold_lock_as_foreign_run(install)
+        manager, seen = _manager_recording_state(install)
+        service = UpgradeJournalSweepService(install, manager=manager)
+        task = asyncio.create_task(service.sweep_wake_records())
+        try:
+            await asyncio.sleep(0.2)
+            # While the lock is contended: no partial CAS, no delivery.
+            assert not task.done()
+            assert uj.list_pending_wakes(install)[0].status == "pending"
+            assert manager.enqueue_message.await_count == 0
+            # The lock frees ⇒ the wake is marked AND delivered NOW (not
+            # handed to a later tick).
+            assert uj.lock_release(install) is True
+            result = await asyncio.wait_for(task, timeout=5)
+            assert result.delivered == 1
+            assert manager.enqueue_message.await_count == 1
+            assert seen["status_at_enqueue"] == "delivering"
+            # DELIVERED: the record was structurally removed.
+            assert uj.list_pending_wakes(install) == []
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    async def test_wake_arriving_during_the_wait_is_not_lost(
+        self, install: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A wake armed WHILE the sweep waits for the journal lock is not
+        lost: the next pass picks it up and MARKS + DELIVERS it — the
+        SAME next-tick mechanism today's other await points (the
+        ``enqueue_message`` await) already use. It is never stranded in
+        ``delivering`` and never dropped."""
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_WAIT_S", 5.0)
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_POLL_S", 0.02)
+        _make_wake(install, run_id=RUN_ID)
+        _append_history(install, "commit", "promote to 1.2.3")
+        _hold_lock_as_foreign_run(install)
+        manager, seen = _manager_recording_state(install)
+        service = UpgradeJournalSweepService(install, manager=manager)
+        task = asyncio.create_task(service.sweep_wake_records())
+        try:
+            await asyncio.sleep(0.15)
+            # A wake ARRIVES during the wait (the arming lane can run
+            # again — the loop is not blocked).
+            _make_wake(install, run_id=ARRIVING_RUN_ID)
+            # The in-flight wake is delivered in THIS pass.
+            assert uj.lock_release(install) is True
+            result = await asyncio.wait_for(task, timeout=5)
+            assert result.delivered == 1
+            assert seen["run_ids_enqueued"] == [RUN_ID]
+            # The arriving wake is NOT lost: the next pass marks and
+            # delivers it.
+            result2 = await service.sweep_wake_records()
+            assert result2.delivered == 1
+            assert seen["run_ids_enqueued"] == [RUN_ID, ARRIVING_RUN_ID]
+            assert seen["status_at_enqueue"] == "delivering"
+            assert uj.list_pending_wakes(install) == []
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    async def test_concurrent_reentry_delivers_exactly_once(
+        self, install: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The DUPLICATION race an off-loop wait opens: two sweep passes
+        over the SAME group (the second re-enters before the first wait
+        settles). The CAS ITSELF must reject the second entry — exactly
+        ONE delivery, no double-deliver.
+
+        The gate is proven directly by
+        ``TestCasExactlyOnce::test_cas_transition_happens_exactly_once``
+        (the CAS returns ``None`` unless the record is ``pending``); here
+        it is proven END-TO-END: the losing pass skips CLEANLY (no
+        delivery, no error) and the journal ends with the record removed
+        exactly once."""
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_WAIT_S", 5.0)
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_POLL_S", 0.02)
+        _make_wake(install, run_id=RUN_ID)
+        _append_history(install, "commit", "promote to 1.2.3")
+        _hold_lock_as_foreign_run(install)
+        # The enqueue is held open: the winner's record then stays
+        # ``delivering`` (NOT yet removed) while the loser probes the
+        # lock — so the CAS GATE, not the structural removal, is what
+        # rejects the second entry.
+        manager, seen = _manager_recording_state(
+            install, enqueue_delay_s=0.5
+        )
+        service_a = UpgradeJournalSweepService(install, manager=manager)
+        service_b = UpgradeJournalSweepService(install, manager=manager)
+        task_a = asyncio.create_task(service_a.sweep_wake_records())
+        task_b = asyncio.create_task(service_b.sweep_wake_records())
+        try:
+            await asyncio.sleep(0.2)
+            assert uj.lock_release(install) is True
+            res_a = await asyncio.wait_for(task_a, timeout=10)
+            res_b = await asyncio.wait_for(task_b, timeout=10)
+            # EXACTLY ONE delivery across the re-entry.
+            assert manager.enqueue_message.await_count == 1
+            assert res_a.delivered + res_b.delivered == 1
+            assert seen["run_ids_enqueued"] == [RUN_ID]
+            # The winner MARKED the wake (the record was ``delivering``
+            # when it was handed over).
+            assert seen["status_at_enqueue"] == "delivering"
+            # The losing pass skipped CLEANLY (a CAS-loser is not an
+            # error — the wake is delivered, not retried).
+            assert res_a.errors + res_b.errors == 0
+            # The record is removed exactly once.
+            assert uj.list_pending_wakes(install) == []
+        finally:
+            for t in (task_a, task_b):
+                if not t.done():
+                    t.cancel()
+                    try:
+                        await t
+                    except asyncio.CancelledError:
+                        pass
+
+
+# ── the CLASS is closed: the three sibling transitions too ─────────────────
+
+
+class TestSiblingPathsOffLoop:
+    """``mark_wake_pending`` / ``mark_wake_delivered`` / ``mark_wake_abandoned``
+    took the SAME 30 s lock wait on the SAME event loop — the class
+    closure. Each twin keeps the same deadline, cadence and journal
+    content; only the wait's location changes."""
+
+    async def test_delivered_twin_does_not_block_the_loop(
+        self, install: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``mark_wake_delivered`` — the structural removal the sweep runs
+        right after the enqueue."""
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_WAIT_S", 5.0)
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_POLL_S", 0.02)
+        _make_wake(install, run_id=RUN_ID)
+        _hold_lock_as_foreign_run(install)
+        ticker = _Ticker()
+        await ticker.start()
+        try:
+            task = asyncio.create_task(
+                uj.mark_wake_delivered_async(install, RUN_ID, "m-test-1")
+            )
+            await asyncio.sleep(0.4)
+            assert ticker.count >= 20, (
+                f"the loop was blocked by the delivered-twin wait "
+                f"(ticks={ticker.count})"
+            )
+            assert ticker.max_gap < 0.5, (
+                f"the loop gap was {ticker.max_gap:.3f}s"
+            )
+            assert not task.done()
+            # The removal was skipped — the record is untouched.
+            assert uj.list_pending_wakes(install)[0].status == "pending"
+            # The lock frees ⇒ the removal happens.
+            assert uj.lock_release(install) is True
+            await asyncio.wait_for(task, timeout=5)
+            assert uj.list_pending_wakes(install) == []
+        finally:
+            await ticker.stop()
+
+    async def test_pending_twin_does_not_block_the_loop(
+        self, install: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``mark_wake_pending`` — the ``delivering → pending`` rollback
+        the sweep runs when ``enqueue_message`` fails."""
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_WAIT_S", 5.0)
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_POLL_S", 0.02)
+        _make_wake(install, run_id=RUN_ID)
+        # The rollback only applies to a ``delivering`` record.
+        assert uj.mark_wake_delivering(install, RUN_ID) is not None
+        _hold_lock_as_foreign_run(install)
+        ticker = _Ticker()
+        await ticker.start()
+        try:
+            task = asyncio.create_task(
+                uj.mark_wake_pending_async(install, RUN_ID)
+            )
+            await asyncio.sleep(0.4)
+            assert ticker.count >= 20, (
+                f"the loop was blocked by the pending-twin wait "
+                f"(ticks={ticker.count})"
+            )
+            assert ticker.max_gap < 0.5
+            assert not task.done()
+            # The rollback was skipped — the record stays ``delivering``.
+            assert uj.list_pending_wakes(install)[0].status == "delivering"
+            assert uj.lock_release(install) is True
+            rolled = await asyncio.wait_for(task, timeout=5)
+            assert rolled is not None
+            assert rolled.status == "pending"
+            assert uj.list_pending_wakes(install)[0].status == "pending"
+        finally:
+            await ticker.stop()
+
+    async def test_abandoned_twin_does_not_block_the_loop(
+        self, install: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``mark_wake_abandoned`` — the terminal cleanup + history event
+        the grace pass / kill-switch pass / ari fall-back run."""
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_WAIT_S", 5.0)
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_POLL_S", 0.02)
+        _make_wake(install, run_id=RUN_ID)
+        _hold_lock_as_foreign_run(install)
+        ticker = _Ticker()
+        await ticker.start()
+        try:
+            task = asyncio.create_task(
+                uj.mark_wake_abandoned_async(install, RUN_ID, "grace_expired")
+            )
+            await asyncio.sleep(0.4)
+            assert ticker.count >= 20, (
+                f"the loop was blocked by the abandoned-twin wait "
+                f"(ticks={ticker.count})"
+            )
+            assert ticker.max_gap < 0.5
+            assert not task.done()
+            # The abandon was skipped — the record is untouched.
+            assert uj.list_pending_wakes(install)[0].status == "pending"
+            assert uj.lock_release(install) is True
+            await asyncio.wait_for(task, timeout=5)
+            # The abandon ran: the record is gone and the history event
+            # was written.
+            assert uj.list_pending_wakes(install) == []
+            events = [
+                (e["event"], e["detail"])
+                for e in (journal_read(install).get("history") or [])
+            ]
+            assert any(
+                ev == "wake_abandoned" and RUN_ID in detail
+                for ev, detail in events
+            )
+        finally:
+            await ticker.stop()
+
+    async def test_grace_pass_does_not_block_the_loop(
+        self, install: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The sweep's GRACE pass runs INSIDE the tick — with the journal
+        lock contended it must not stall the loop either (it used to
+        burn the same 30 s wait on the loop thread)."""
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_WAIT_S", 5.0)
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_POLL_S", 0.02)
+        monkeypatch.setattr(uj, "now_iso", lambda: "2026-10-04T00:30:00Z")
+        # A PAST-GRACE wake with NO terminal event (not deliverable) ⇒
+        # the grace pass abandons it.
+        _make_wake(
+            install,
+            run_id=RUN_ID,
+            expires_at="2026-10-04T00:10:00Z",
+            abandon_after="2026-10-04T00:20:00Z",
+        )
+        _hold_lock_as_foreign_run(install)
+        manager = _mock_manager()
+        service = UpgradeJournalSweepService(install, manager=manager)
+        ticker = _Ticker()
+        await ticker.start()
+        task = asyncio.create_task(service.sweep_wake_records())
+        try:
+            await asyncio.sleep(0.4)
+            assert ticker.count >= 20, (
+                f"the loop was blocked by the grace pass "
+                f"(ticks={ticker.count})"
+            )
+            assert ticker.max_gap < 0.5
+            assert not task.done()
+            assert uj.lock_release(install) is True
+            result = await asyncio.wait_for(task, timeout=5)
+            assert result.abandoned == 1
+            assert uj.list_pending_wakes(install) == []
+            events = [
+                (e["event"], e["detail"])
+                for e in (journal_read(install).get("history") or [])
+            ]
+            assert any(
+                ev == "wake_abandoned" and "grace_expired" in detail
+                for ev, detail in events
+            )
+        finally:
+            await ticker.stop()
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+
 # ── pins: the deadline, the shape and the call site ─────────────────────────
 
 
@@ -541,32 +941,75 @@ def _lock_acquire_wait_values(fn: ast.AST) -> list[float | None]:
 class TestPins:
     def test_default_wait_budget_and_cadence_are_unchanged(self) -> None:
         """The 30 s deadline + 1 s cadence are the PRE-EXISTING ones (the
-        off-loop twin changed WHERE the wait runs, never its budget)."""
+        off-loop twins changed WHERE the wait runs, never its budget)."""
         assert uj.WAKE_CAS_LOCK_WAIT_S == 30.0
         assert uj.WAKE_CAS_LOCK_POLL_S == 1.0
 
-    def test_async_twin_never_blocks(self) -> None:
-        """The async twin has no blocking sleep and no blocking acquire:
-        every lock probe is non-blocking (``wait_s=0.0``) and the wait is
-        an ``asyncio.sleep``."""
-        fn = _fn_ast(uj.mark_wake_delivering_async)
+    def test_offloop_wait_helper_never_blocks(self) -> None:
+        """The shared off-loop wait helper: ``asyncio.sleep`` between
+        NON-BLOCKING probes (``wait_s=0.0``) — never a blocking sleep and
+        never a blocking acquire."""
+        fn = _fn_ast(uj._wake_lock_acquire_async)
         names = _call_names(fn)
         assert "asyncio.sleep" in names
         assert "time.sleep" not in names
-        # Every lock_acquire call in the twin is NON-blocking.
         waits = _lock_acquire_wait_values(fn)
-        assert waits, "the twin never probes the lock"
+        assert waits, "the helper never probes the lock"
         assert all(w == 0.0 for w in waits), (
-            f"the twin has a blocking acquire (wait_s={waits})"
+            f"the helper has a blocking acquire (wait_s={waits})"
         )
-        # The blocking twin is NOT called from the async twin.
-        assert "mark_wake_delivering" not in _callee_names(fn)
 
-    def test_sweep_call_site_uses_the_async_twin(self) -> None:
-        """The sweep's wake delivery awaits the OFF-LOOP twin — a
-        regression to the synchronous call would re-introduce the
-        event-loop stall."""
-        fn = _fn_ast(UpgradeJournalSweepService.sweep_wake_records)
-        callees = _callee_names(fn)
-        assert "mark_wake_delivering_async" in callees
-        assert "mark_wake_delivering" not in callees
+    def test_async_twins_never_call_the_blocking_twins(self) -> None:
+        """NONE of the FOUR off-loop twins calls its synchronous twin (the
+        blocking 30 s acquire) — the whole class is closed."""
+        twins = (
+            uj.mark_wake_delivering_async,
+            uj.mark_wake_pending_async,
+            uj.mark_wake_delivered_async,
+            uj.mark_wake_abandoned_async,
+        )
+        blocking = (
+            "mark_wake_delivering",
+            "mark_wake_pending",
+            "mark_wake_delivered",
+            "mark_wake_abandoned",
+        )
+        for twin in twins:
+            callees = _callee_names(_fn_ast(twin))
+            for name in blocking:
+                assert name not in callees, (
+                    f"{twin.__name__} calls the blocking {name}"
+                )
+
+    def test_sweep_uses_only_the_offloop_twins(self) -> None:
+        """Every wake-marking call the sweep makes is an OFF-LOOP twin —
+        a regression to a synchronous call would re-introduce the
+        event-loop stall on that path."""
+        methods = (
+            UpgradeJournalSweepService.sweep_wake_records,
+            UpgradeJournalSweepService._grace_pass,
+            UpgradeJournalSweepService._deliver_wake_ari_fallback,
+        )
+        blocking = (
+            "mark_wake_delivering",
+            "mark_wake_pending",
+            "mark_wake_delivered",
+            "mark_wake_abandoned",
+        )
+        for method in methods:
+            callees = _callee_names(_fn_ast(method))
+            for name in blocking:
+                assert name not in callees, (
+                    f"{method.__qualname__} calls the blocking {name}"
+                )
+            assert any(
+                c.startswith("mark_wake_") and c.endswith("_async")
+                for c in callees
+            ), f"{method.__qualname__} calls no off-loop twin"
+
+    def test_grace_pass_is_async(self) -> None:
+        """The grace pass runs INSIDE the tick — it must be awaitable, or
+        its abandon would block the loop again."""
+        assert inspect.iscoroutinefunction(
+            UpgradeJournalSweepService._grace_pass
+        )
