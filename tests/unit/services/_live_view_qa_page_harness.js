@@ -246,7 +246,6 @@ const radioB = el("input", {
   value: "b",
   "data-recommended": "true",
 });
-radioB.checked = true;
 const labelB = el("label", { class: "option" });
 labelB.appendChild(radioB);
 const spanB = el("span", { class: "rec" });
@@ -344,6 +343,22 @@ const saved = {
 let forceCanCommitFalse = false;
 // A posted value of this sentinel makes /answer fail (400).
 const FAIL_VALUE = "BOOM";
+// One-shot gate: holds the NEXT /answer response so the harness can
+// observe the in-flight ("Saving…") state deterministically.
+let answerGate = null;
+function holdNextAnswer() {
+  let release = null;
+  const promise = new Promise(function (resolve) { release = resolve; });
+  const gate = { promise: promise, release: release };
+  answerGate = gate;
+  return {
+    release: function () {
+      // Resolve the gate captured at arm time (NOT the live answerGate,
+      // which global.fetch has already nulled by the time we release).
+      gate.release();
+    },
+  };
+}
 const fetchCalls = [];
 global.fetch = async function (url, opts) {
   opts = opts || {};
@@ -420,6 +435,13 @@ global.fetch = async function (url, opts) {
     };
   }
   if (method === "POST" && String(url).endsWith("/answer")) {
+    // The gate holds the response so the harness can observe the
+    // in-flight ("Saving…") state.
+    if (answerGate) {
+      const gate = answerGate;
+      answerGate = null;
+      await gate.promise;
+    }
     let body = {};
     try {
       body = JSON.parse(opts.body);
@@ -630,13 +652,36 @@ function check(name, cond, detail) {
   ).length;
   check("initial loadState fetched /state", initialStateCalls >= 1, "");
 
-  // ---------- the TEXT answer lane, end to end ----------
-  const answerCallsBefore = fetchCalls.filter(
-    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
-  ).length;
+  // ---------- the TEXT answer lane: TYPING (input) => DEBOUNCE ----------
+  // The visitor types; the save is debounced (~400 ms) so a burst of
+  // keystrokes is ONE request, and the request goes out WITHOUT the
+  // visitor having to blur the field.
+  const answerPosts = function () {
+    return fetchCalls.filter(
+      (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+    ).length;
+  };
+  const answerCallsBefore = answerPosts();
+  const gate = holdNextAnswer();
   textareaReq.value = "hello";
-  textareaReq.dispatchEvent(new Event("change"));
-  // The save is IN FLIGHT: the state must already read "saving".
+  textareaReq.dispatchEvent(new Event("input"));
+  // The debounce is PENDING: nothing is on the wire yet.
+  check(
+    "debounce: no /answer POST before the debounce settles",
+    answerPosts() === answerCallsBefore,
+    "posts=" + answerPosts()
+  );
+  // Let the debounce elapse: the request goes out and the response is
+  // HELD, so the in-flight state is observable.
+  await flush(550);
+  const answerCalls = fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+  );
+  check(
+    "positive: /answer POST occurred",
+    answerCalls.length === answerCallsBefore + 1,
+    "before=" + answerCallsBefore + " after=" + answerCalls.length
+  );
   check(
     "saving: in-flight save-state is saving",
     saveStateOf("q_req") === "saving",
@@ -647,15 +692,8 @@ function check(name, cond, detail) {
     saveStateTextOf("q_req") === "Saving…",
     "got " + saveStateTextOf("q_req")
   );
+  gate.release();
   await flush(80);
-  const answerCalls = fetchCalls.filter(
-    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
-  );
-  check(
-    "positive: /answer POST occurred",
-    answerCalls.length === answerCallsBefore + 1,
-    "before=" + answerCallsBefore + " after=" + answerCalls.length
-  );
   const lastAnswer = answerCalls[answerCalls.length - 1];
   check(
     "positive: token in header not url",
@@ -700,13 +738,46 @@ function check(name, cond, detail) {
     ""
   );
 
+  // ---------- a SECOND typing burst: the pending edit is honest ----------
+  const postsBeforeBurst = answerPosts();
+  textareaReq.value = "hello again";
+  textareaReq.dispatchEvent(new Event("input"));
+  // The edit is newer than the server's copy: the state says so at
+  // once, and NOTHING is on the wire yet (the debounce is pending).
+  check(
+    "debounce: a pending edit reads unsaved at once",
+    saveStateOf("q_req") === "unsaved",
+    "got " + saveStateOf("q_req")
+  );
+  check(
+    "debounce: a pending edit reads Not saved at once",
+    saveStateTextOf("q_req") === "Not saved",
+    "got " + saveStateTextOf("q_req")
+  );
+  check(
+    "debounce: no /answer POST for the pending burst yet",
+    answerPosts() === postsBeforeBurst,
+    "posts=" + answerPosts()
+  );
+  await flush(550);
+  check(
+    "debounce: the burst produced exactly ONE /answer POST",
+    answerPosts() === postsBeforeBurst + 1,
+    "posts=" + answerPosts()
+  );
+  check(
+    "saved: the burst's answer is saved",
+    saveStateOf("q_req") === "saved",
+    "got " + saveStateOf("q_req")
+  );
+
   // ---------- the FAILURE lane ----------
   const answerCallsBeforeFail = fetchCalls.filter(
     (c) => c.method === "POST" && String(c.url).endsWith("/answer")
   ).length;
   textareaReq.value = FAIL_VALUE;
-  textareaReq.dispatchEvent(new Event("change"));
-  await flush(80);
+  textareaReq.dispatchEvent(new Event("input"));
+  await flush(550);
   const answerCallsAfterFail = fetchCalls.filter(
     (c) => c.method === "POST" && String(c.url).endsWith("/answer")
   ).length;
@@ -726,6 +797,11 @@ function check(name, cond, detail) {
     "got " + saveStateTextOf("q_req")
   );
   check(
+    "failure: the textarea still holds the visitor's value",
+    textareaReq.value === FAIL_VALUE,
+    "got " + JSON.stringify(textareaReq.value)
+  );
+  check(
     "failure: commit stays disabled",
     commitBtn.disabled === true,
     ""
@@ -733,7 +809,7 @@ function check(name, cond, detail) {
 
   // ---------- the second required question (a RADIO) ----------
   radioB.checked = true;
-  radioB.dispatchEvent(new Event("click"));
+  radioB.dispatchEvent(new Event("change"));
   await flush(80);
   check(
     "radio: the radio answer was posted",
@@ -755,8 +831,8 @@ function check(name, cond, detail) {
 
   // ---------- the gate needs EVERY required answer SAVED ----------
   textareaReq.value = "hello again";
-  textareaReq.dispatchEvent(new Event("change"));
-  await flush(80);
+  textareaReq.dispatchEvent(new Event("input"));
+  await flush(550);
   check(
     "gate: required text answer saved again",
     saveStateOf("q_req") === "saved",
@@ -771,8 +847,8 @@ function check(name, cond, detail) {
   // ---------- the SERVER may disagree ----------
   forceCanCommitFalse = true;
   textareaReq.value = "hello once more";
-  textareaReq.dispatchEvent(new Event("change"));
-  await flush(80);
+  textareaReq.dispatchEvent(new Event("input"));
+  await flush(550);
   check(
     "gate: commit disabled when the server's can_commit disagrees",
     commitBtn.disabled === true,
@@ -780,12 +856,33 @@ function check(name, cond, detail) {
   );
   forceCanCommitFalse = false;
   textareaReq.value = "final";
-  textareaReq.dispatchEvent(new Event("change"));
-  await flush(80);
+  textareaReq.dispatchEvent(new Event("input"));
+  await flush(550);
   check(
     "gate: commit re-enabled when the server agrees again",
     commitBtn.disabled === false,
     ""
+  );
+
+  // ---------- the "change" (blur) flush path saves immediately ----------
+  const postsBeforeFlush = answerPosts();
+  textareaReq.value = "flushed";
+  textareaReq.dispatchEvent(new Event("change"));
+  await flush(80);
+  check(
+    "flush: change (blur) saves within 80ms (no debounce wait)",
+    answerPosts() === postsBeforeFlush + 1,
+    "posts=" + answerPosts()
+  );
+  check(
+    "flush: saved",
+    saveStateOf("q_req") === "saved",
+    "got " + saveStateOf("q_req")
+  );
+  check(
+    "flush: text says Saved",
+    saveStateTextOf("q_req") === "Saved",
+    "got " + saveStateTextOf("q_req")
   );
 
   // ---------- commit flow (the gate is OPEN here) ----------
@@ -814,8 +911,8 @@ function check(name, cond, detail) {
     (c) => c.method === "POST" && String(c.url).endsWith("/answer")
   ).length;
   textareaReq.value = "";
-  textareaReq.dispatchEvent(new Event("change"));
-  await flush(80);
+  textareaReq.dispatchEvent(new Event("input"));
+  await flush(550);
   const answerCallsAfterEmpty = fetchCalls.filter(
     (c) => c.method === "POST" && String(c.url).endsWith("/answer")
   ).length;

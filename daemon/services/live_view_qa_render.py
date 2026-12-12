@@ -26,8 +26,14 @@ The UX contract the page implements:
   recommended option is marked both visibly (the literal
   ``(recommended)`` text inside the label, so it is part of the
   control's accessible name) and programmatically
-  (``data-recommended="true"`` on the input).  It is pre-selected, and
-  the page saves it like any other selection.
+  (``data-recommended="true"`` on the input).  It is a MARKING, not a
+  selection — the option is not pre-checked.
+* a TEXT answer is saved on ``input`` with a SHORT debounce (~400 ms:
+  one request per burst of typing) and flushed IMMEDIATELY on
+  ``change`` (blur).  This is what keeps the visitor's LAST
+  interaction honest: a typed answer is already SAVED (and the Commit
+  button already enabled) by the time they reach for the button, so
+  the click is not swallowed by a disabled button.
 * the per-question save state is HONEST: ``Not saved`` -> ``Saving...``
   (in flight) -> ``Saved`` (server confirmed) or ``Failed to save --
   <reason>`` (the server's ``reason`` / ``error`` / HTTP status).  The
@@ -99,13 +105,29 @@ _PAGE_SCRIPT = r"""
 
   // Per-question client bookkeeping:
   //   INFLIGHT[qid] — a save is on the wire for that question.
-  //   EDITED[qid]   — the local control holds an edit the server has
-  //                   NOT confirmed (typed-in, in flight, or failed).
-  //                   Such a control is never overwritten by a
-  //                   re-hydration: the visitor's input is theirs.
+  //   EDITED[qid]   — the generation counter of the LOCAL edits to that
+  //                   question (0 = the local control matches the
+  //                   server's copy).  A control with EDITED[qid] > 0
+  //                   holds an edit the server has NOT confirmed, so
+  //                   it is never overwritten by a re-hydration: the
+  //                   visitor's input is theirs.
+  //   CONFIRMED[qid] — the value the server last CONFIRMED for that
+  //                   question (the "what the server holds" record).
+  //   PENDING[qid]   — the debounce timer awaiting the next save.
   const INFLIGHT = {};
   const EDITED = {};
+  const CONFIRMED = {};
+  const PENDING = {};
   let serverCanCommit = false;
+
+  // The text-answer save is DEBOUNCED: a burst of typing is ONE
+  // request, sent ~400 ms after the last keystroke.  A blur
+  // ("change") FLUSHES the pending save immediately.  This is what
+  // keeps the last interaction honest: the visitor who types and then
+  // reaches for Commit has already SAVED (the button is enabled and
+  // the click lands) instead of losing the click to a disabled
+  // button whose save had not started yet.
+  const DEBOUNCE_MS = 400;
 
   function all(sel) {
     return Array.prototype.slice.call(document.querySelectorAll(sel));
@@ -147,6 +169,21 @@ _PAGE_SCRIPT = r"""
     const value = readValue(container);
     if (atype === "multi") return Array.isArray(value) && value.length > 0;
     return typeof value === "string" && value.trim() !== "";
+  }
+
+  // Two values are "the same answer" when they carry the same choice
+  // set (order-insensitive for the multi/checkbox lane).
+  function sameAnswer(a, b) {
+    if (Array.isArray(a) && Array.isArray(b)) {
+      if (a.length !== b.length) return false;
+      const x = a.slice().sort();
+      const y = b.slice().sort();
+      for (let i = 0; i < x.length; i++) {
+        if (x[i] !== y[i]) return false;
+      }
+      return true;
+    }
+    return a === b;
   }
 
   // Client-side half of the commit gate: every REQUIRED question must
@@ -200,11 +237,13 @@ _PAGE_SCRIPT = r"""
         const ta = container.querySelector("textarea");
         if (ta) ta.value = String(answer);
       }
+      CONFIRMED[qid] = answer;
       setSaveState(container, "saved", "Saved");
       return;
     }
     // The server holds NO answer and the visitor has no local edit:
     // the question is simply unanswered.
+    CONFIRMED[qid] = undefined;
     setSaveState(container, "unsaved", "Not saved");
   }
 
@@ -238,13 +277,26 @@ _PAGE_SCRIPT = r"""
       // differs from the server's copy, so it stays EDITED (a later
       // re-hydration must not resurrect the old answer under the
       // visitor's cursor).
-      EDITED[qid] = true;
+      EDITED[qid] = (EDITED[qid] || 0) + 1;
       setSaveState(container, "unsaved", "Not saved");
       updateCommit();
       return;
     }
+    // The server already holds exactly this answer: there is nothing
+    // to save, and NO request is made.  (This is the path a debounced
+    // keystroke burst takes once its save has landed.)
+    if (CONFIRMED[qid] !== undefined && sameAnswer(CONFIRMED[qid], value)) {
+      EDITED[qid] = 0;
+      setSaveState(container, "saved", "Saved");
+      updateCommit();
+      return;
+    }
+    // The generation this save belongs to: a keystroke that lands
+    // WHILE this request is on the wire bumps the counter, and the
+    // stale response is then discarded (it no longer describes the
+    // visitor's current input).
+    const gen = EDITED[qid] || 0;
     INFLIGHT[qid] = true;
-    EDITED[qid] = true;
     setSaveState(container, "saving", "Saving\u2026");
     updateCommit();
     let ok = false;
@@ -258,18 +310,26 @@ _PAGE_SCRIPT = r"""
       let data = {};
       try { data = await r.json(); } catch (e) { data = {}; }
       if (r.ok) {
-        EDITED[qid] = false;
-        setSaveState(container, "saved", "Saved");
+        if ((EDITED[qid] || 0) === gen) {
+          // No newer edit landed while this request was on the wire.
+          EDITED[qid] = 0;
+          CONFIRMED[qid] = value;
+          setSaveState(container, "saved", "Saved");
+        }
         if (data && typeof data.can_commit !== "undefined") {
           serverCanCommit = !!data.can_commit;
         }
         ok = true;
       } else {
         const reason = (data && (data.reason || data.error)) || ("HTTP " + r.status);
-        setSaveState(container, "error", "Failed to save \u2014 " + reason);
+        if ((EDITED[qid] || 0) === gen) {
+          setSaveState(container, "error", "Failed to save \u2014 " + reason);
+        }
       }
     } catch (e) {
-      setSaveState(container, "error", "Failed to save \u2014 " + (e && e.message ? e.message : "network error"));
+      if ((EDITED[qid] || 0) === gen) {
+        setSaveState(container, "error", "Failed to save \u2014 " + (e && e.message ? e.message : "network error"));
+      }
     } finally {
       delete INFLIGHT[qid];
     }
@@ -280,22 +340,57 @@ _PAGE_SCRIPT = r"""
     }
   }
 
+  // Debounced save: ONE request per burst of typing, sent
+  // DEBOUNCE_MS after the last keystroke.
+  function scheduleSave(container) {
+    const qid = container.getAttribute("data-question-id");
+    // The visitor's text is now NEWER than the server's copy: mark it
+    // EDITED (a re-hydration must not overwrite it) and say so
+    // honestly — the typed value is NOT saved yet.
+    EDITED[qid] = (EDITED[qid] || 0) + 1;
+    setSaveState(container, "unsaved", "Not saved");
+    updateCommit();
+    if (PENDING[qid] !== undefined) clearTimeout(PENDING[qid]);
+    PENDING[qid] = setTimeout(function () {
+      delete PENDING[qid];
+      saveAnswer(container);
+    }, DEBOUNCE_MS);
+  }
+
+  // Blur / explicit change: flush the pending debounced save NOW.
+  function flushSave(container) {
+    const qid = container.getAttribute("data-question-id");
+    if (PENDING[qid] !== undefined) {
+      clearTimeout(PENDING[qid]);
+      delete PENDING[qid];
+    }
+    saveAnswer(container);
+  }
+
   function wireQuestion(container) {
     const atype = container.getAttribute("data-answer-type");
     if (atype === "single" || atype === "multi") {
-      // "click" (not "change"): a radio that is ALREADY checked (the
-      // pre-selected recommendation) fires no "change" event, so a
-      // "change"-only wiring would leave the recommended answer
-      // unsavable.  "click" fires on every activation (mouse AND
-      // keyboard) and the checked state is already updated when it
-      // runs.
+      // "change" (not "click"): a selection that does not CHANGE the
+      // value needs no save, and the recommended option is a MARKING
+      // rather than a pre-selection — so every real selection is a
+      // genuine change the visitor made.
       const inputs = container.querySelectorAll('input[type="radio"], input[type="checkbox"]');
       for (let i = 0; i < inputs.length; i++) {
-        inputs[i].addEventListener("click", function () { saveAnswer(container); });
+        inputs[i].addEventListener("change", function () { saveAnswer(container); });
       }
     } else {
       const ta = container.querySelector("textarea");
-      if (ta) ta.addEventListener("change", function () { saveAnswer(container); });
+      if (ta) {
+        // "input" => a DEBOUNCED save (one request per typing burst,
+        // ~400 ms after the last keystroke).  "change" (blur) =>
+        // FLUSH the pending save immediately.  The debounce is what
+        // makes the visitor's LAST interaction land: a typed answer
+        // is already SAVED (and the Commit button already enabled)
+        // by the time they reach for the button, so the click is not
+        // swallowed by a disabled button.
+        ta.addEventListener("input", function () { scheduleSave(container); });
+        ta.addEventListener("change", function () { flushSave(container); });
+      }
     }
   }
 
@@ -420,10 +515,14 @@ def _render_options(qid: str, qtype: str, options, recommended) -> str:
     The recommended option is marked twice: VISIBLY (the literal
     ``(recommended)`` text next to the option, inside the label, so it
     is also part of the control's accessible name) and PROGRAMMATICALLY
-    (``data-recommended="true"`` on the input).  It is also
-    pre-selected — the page's own save flow persists it like any other
-    selection (the radio's ``click`` handler fires even for an
-    already-checked radio, which a ``change`` handler would miss).
+    (``data-recommended="true"`` on the input).
+
+    The recommendation is a MARKING, NOT a selection: the option is NOT
+    pre-checked.  A pre-checked option would render as "chosen" while
+    its save state honestly reads "Not saved" — the page would show a
+    chosen-but-unsaved answer, and the commit gate (every required
+    question answered AND saved) would refuse to open until the
+    visitor acted on it.
     """
     input_type = "radio" if qtype == "single" else "checkbox"
     ctrl_name = f"q_{qid}"
@@ -431,12 +530,11 @@ def _render_options(qid: str, qtype: str, options, recommended) -> str:
     for opt in options or []:
         esc_opt = _html.escape(str(opt))
         is_rec = recommended is not None and opt == recommended
-        checked = " checked" if is_rec else ""
         data_rec = ' data-recommended="true"' if is_rec else ""
         rec_mark = ' <span class="rec">(recommended)</span>' if is_rec else ""
         rows.append(
             f'<label class="option"><input type="{input_type}" name="{ctrl_name}" '
-            f'value="{esc_opt}"{checked}{data_rec}> {esc_opt}{rec_mark}</label>'
+            f'value="{esc_opt}"{data_rec}> {esc_opt}{rec_mark}</label>'
         )
     return "\n".join(rows)
 
