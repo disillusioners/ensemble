@@ -115,6 +115,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -3574,6 +3575,20 @@ PENDING_WAKE_GRACE_S: int = 600
 # ~80 chars per entry ≈ 1.3KB body, well under the 64KB MessageQueue cap.
 PENDING_WAKE_COALESCE_MAX: int = 16
 
+# ── kg1-journallock (2026-12-11): the wake-CAS lock wait, OFF the event loop ──
+#
+# The journal pipeline-lock wait budget for the wake CAS (``pending →
+# delivering``). 30 s is the SAME budget the synchronous
+# :func:`mark_wake_delivering` has used since review round F3 (the CAS MUST
+# wait for a concurrent shell writer to release) — these constants are NOT a
+# new timeout, only the off-loop twin's budget, kept in ONE place so the two
+# twins cannot drift.
+WAKE_CAS_LOCK_WAIT_S: float = 30.0
+# Probe cadence between the non-blocking lock probes of the off-loop twin.
+# Mirrors ``lock_acquire``'s internal retry cadence (``time.sleep(1.0)``), so
+# the attempt timeline of the wait is unchanged.
+WAKE_CAS_LOCK_POLL_S: float = 1.0
+
 
 @dataclass
 class PendingWake:
@@ -3769,6 +3784,11 @@ def mark_wake_pending(
     hardening — same envelope as the other ``mark_wake_*`` helpers).
     Returns the new ``PendingWake`` on success, ``None`` on
     lock-not-acquired or absent/already-pending record.
+
+    The SWEEP calls the off-loop twin :func:`mark_wake_pending_async`
+    (identical semantics — the lock wait yields instead of blocking the
+    event loop); this synchronous twin stays the protocol's blocking
+    reference.
     """
     acquired, _busy = lock_acquire(install_dir, run_id, wait_s=30.0)
     if not acquired:
@@ -3778,6 +3798,19 @@ def mark_wake_pending(
             run_id,
         )
         return None
+    return _mark_wake_pending_locked(install_dir, run_id)
+
+
+def _mark_wake_pending_locked(
+    install_dir: Path, run_id: str
+) -> PendingWake | None:
+    """CAS body of ``mark_wake_pending`` — the caller HOLDS the journal
+    lock; released in ``finally``.
+
+    Shared by the synchronous twin (:func:`mark_wake_pending`) and the
+    off-loop twin (:func:`mark_wake_pending_async`) so the journal
+    CONTENT cannot drift between them.
+    """
     try:
         data = ensure_extensions(install_dir)
         pending = data.get("pending_wakes")
@@ -3821,8 +3854,11 @@ def mark_wake_delivering(
     the caller (Phase 2 T7) skips this tick (the next tick retries).
 
     The lock is the existing ``journal_lock_acquire`` (same primitive
-    ``pending_op`` uses); on contention the sweep blocks until the
+    ``pending_op`` uses); on contention the caller waits until the
     holder releases (mirroring the other journal-protocol CAS sites).
+    The SWEEP calls the off-loop twin :func:`mark_wake_delivering_async`
+    (identical semantics — the wait yields instead of blocking the event
+    loop); this synchronous twin stays the protocol's blocking reference.
 
     Incident 2026-10-31 (restart-arm livelock) hardening: BEFORE the
     30 s wait the lock is probed non-blocking (``wait_s=0.0``). When
@@ -3837,12 +3873,19 @@ def mark_wake_delivering(
     wait-then-skip semantics unchanged.
     """
     # Incident-2026-10-31 identity check BEFORE the 30 s wait: the
-    # own-open-txn class must NOT enter the wait loop (the wait runs
-    # synchronously on the sweep's event loop).
-    probe_acquired, busy = lock_acquire(install_dir, run_id, wait_s=0.0)
-    if probe_acquired:
+    # own-open-txn class must NOT enter the wait loop. The decision is
+    # shared with the off-loop twin (:func:`mark_wake_delivering_async`)
+    # via :func:`_wake_cas_prewait` — ONE source of truth for the probe +
+    # identity semantics, so the twins cannot drift.
+    #
+    # NOTE: the SWEEP does NOT call this synchronous twin (it would block
+    # the event loop for up to 30 s — the 2026-12-11 measured 20.92 s
+    # stall); it calls the off-loop twin. This function stays as the
+    # protocol's blocking reference + the sync call surface.
+    state, busy = _wake_cas_prewait(install_dir, run_id)
+    if state == "acquired":
         return _mark_wake_delivering_locked(install_dir, run_id)
-    if busy == run_id and _in_flight_is_own_open_txn(install_dir, run_id):
+    if state == "own_open":
         logger.warning(
             "upgrade_journal: mark_wake_delivering lock held by THIS "
             "run's own open in_flight txn (flipped=false — no mutation "
@@ -3860,6 +3903,342 @@ def mark_wake_delivering(
         )
         return None
     return _mark_wake_delivering_locked(install_dir, run_id)
+
+
+def _wake_cas_prewait(
+    install_dir: Path, run_id: str
+) -> tuple[str, str | None]:
+    """Shared PRE-WAIT decision for the wake CAS (``pending → delivering``).
+
+    ONE source of truth for BOTH CAS twins — the synchronous
+    :func:`mark_wake_delivering` and the off-loop
+    :func:`mark_wake_delivering_async` — so the two can never drift on the
+    probe / identity semantics.
+
+    Returns a ``(state, busy_run_id)`` pair:
+
+    * ``("acquired", None)`` — the NON-BLOCKING probe
+      (``lock_acquire(..., wait_s=0.0)``) took the lock ⇒ the caller runs
+      the CAS body (:func:`_mark_wake_delivering_locked`).
+    * ``("own_open", busy)`` — the lock is held by THIS run's own OPEN
+      (unflipped) ``in_flight`` txn ⇒ the retryable skip: NO wait at all
+      (the incident-2026-10-31 livelock class).
+    * ``("wait", busy)`` — a FOREIGN holder (or this run with
+      ``flipped=true`` — a mutation happened) ⇒ the caller waits (bounded)
+      and skips the group if the lock is still not acquired.
+    """
+    probe_acquired, busy = lock_acquire(install_dir, run_id, wait_s=0.0)
+    if probe_acquired:
+        return "acquired", None
+    if busy == run_id and _in_flight_is_own_open_txn(install_dir, run_id):
+        return "own_open", busy
+    return "wait", busy
+
+
+async def mark_wake_delivering_async(
+    install_dir: Path,
+    run_id: str,
+    *,
+    wait_s: float | None = None,
+    poll_s: float | None = None,
+) -> PendingWake | None:
+    """OFF-EVENT-LOOP twin of :func:`mark_wake_delivering` (kg1-journallock,
+    2026-12-11).
+
+    THE SAME SEMANTICS, THE SAME ORDER, THE SAME DEADLINE — the ONLY
+    difference is WHERE the wait happens. The synchronous twin blocks the
+    CALLING thread (``lock_acquire``'s ``time.sleep(1.0)`` retry loop);
+    on the sweep's event loop that stalled every task in the daemon for up
+    to 30 s (measured 20.92 s — live capture 20261211T111104Z). This twin
+    probes the SAME lock with the SAME non-blocking
+    ``lock_acquire(..., wait_s=0.0)`` call and YIELDS (``asyncio.sleep``)
+    between probes, so the event loop keeps running while the wake waits
+    for the journal lock.
+
+    Step-for-step twin of :func:`mark_wake_delivering`:
+
+    1. the non-blocking probe (:func:`_wake_cas_prewait`) — a taken lock
+       runs the CAS body immediately (the fast path);
+    2. THIS run's own open (unflipped) ``in_flight`` txn ⇒ the retryable
+       skip, WITHOUT any wait (the incident-2026-10-31 livelock class);
+    3. a foreign holder ⇒ the bounded wait (30 s by default — the SAME
+       budget the synchronous twin has used since review round F3),
+       probing every ``poll_s`` (1.0 s — the SAME cadence ``lock_acquire``
+       uses internally);
+    4. the lock is still busy when the deadline passes ⇒ ``None`` — the
+       caller skips the group and the NEXT tick retries (UNCHANGED).
+
+    The CAS body itself runs on the CALLING thread (the event loop): it
+    holds the journal lock for a few milliseconds and performs ONE atomic
+    journal write. Moving it off-loop would add a cross-thread
+    read-modify-write race against the loop's other (lock-free) journal
+    writers for no benefit — the BLOCKING part is the wait, and that is
+    what this twin moves.
+
+    The WARNING texts are byte-identical to the synchronous twin's on
+    purpose (the operator's log greps keep working).
+
+    ``wait_s`` / ``poll_s`` default to the module constants
+    (:data:`WAKE_CAS_LOCK_WAIT_S` / :data:`WAKE_CAS_LOCK_POLL_S`), resolved
+    AT CALL TIME so a test can shorten the window without touching the
+    protocol.
+
+    TWO bounds end the wait, whichever fires FIRST:
+
+    * the WALL-CLOCK deadline (``wait_s`` seconds from the first contended
+      probe) — the same bound the synchronous twin's
+      ``lock_acquire(wait_s=30.0)`` applies; and
+    * the POLL budget (``ceil(wait_s / poll_s) + 2`` probes) — a safety
+      valve for a FROZEN monotonic clock (the test suite's virtual-clock
+      shim advances ``time.monotonic`` only on ``time.sleep``, which this
+      twin never calls — without the valve such a test would spin
+      forever). The valve is deliberately LOOSER than the wall-clock
+      deadline under the real clock (32 probes vs. 30 s), so the
+      wall-clock bound stays the binding one in production.
+    """
+    try:
+        state, _busy = _wake_cas_prewait(install_dir, run_id)
+        if state == "acquired":
+            return _mark_wake_delivering_locked(install_dir, run_id)
+        if state == "own_open":
+            logger.warning(
+                "upgrade_journal: mark_wake_delivering lock held by THIS "
+                "run's own open in_flight txn (flipped=false — no mutation "
+                "happened) run_id=%s — retryable skip (no 30s wait; the "
+                "executor-exit closer releases the lock)",
+                run_id,
+            )
+            return None
+        # Foreign holder — the bounded wait, OFF the event loop. The
+        # deadline starts HERE (exactly where the synchronous twin's
+        # ``lock_acquire(wait_s=30.0)`` starts its own deadline) and the
+        # FIRST re-probe happens IMMEDIATELY (the synchronous twin's
+        # ``lock_acquire`` makes its first attempt immediately too), then
+        # one attempt per ``poll_s``.
+        acquired, busy = await _wake_lock_acquire_async(
+            install_dir, run_id, wait_s=wait_s, poll_s=poll_s
+        )
+        if not acquired:
+            logger.warning(
+                "upgrade_journal: mark_wake_delivering lock NOT "
+                "acquired run_id=%s busy=%s — skip",
+                run_id, busy,
+            )
+            return None
+        return _mark_wake_delivering_locked(install_dir, run_id)
+    except asyncio.CancelledError:
+        # The caller's cancellation — never swallowed (FM-11). WE NEVER
+        # HOLD THE LOCK at a cancellation point: the lock is taken and
+        # released inside ONE non-awaiting step (the probe + the CAS
+        # body's own ``finally``), so a cancellation can never strand it.
+        raise
+    except Exception as exc:  # noqa: BLE001
+        # LOUD failure: NO partial CAS is possible (the CAS body is ONE
+        # atomic journal write) and the caller treats the raised error as
+        # "skip this group this tick" (the per-group handler counts it as
+        # an error and moves on — the next tick retries).
+        logger.warning(
+            "upgrade_journal: mark_wake_delivering_async FAILED run_id=%s: "
+            "%s — no CAS performed (group skipped this tick; next tick "
+            "retries)",
+            run_id, exc,
+        )
+        raise
+
+
+async def _wake_lock_acquire_async(
+    install_dir: Path,
+    run_id: str,
+    *,
+    wait_s: float | None = None,
+    poll_s: float | None = None,
+) -> tuple[bool, str | None]:
+    """OFF-EVENT-LOOP twin of ``lock_acquire(..., wait_s=30.0)`` — the
+    journal pipeline-lock acquire every wake-marking helper uses.
+
+    Same lock, same protocol, same deadline, same retry cadence: the
+    FIRST attempt happens IMMEDIATELY (exactly where the synchronous
+    ``lock_acquire(wait_s=30.0)`` makes its first attempt), then one
+    attempt per ``poll_s`` (1.0 s — the SAME cadence ``lock_acquire``
+    sleeps with internally) until the ``wait_s`` deadline (30 s — the
+    SAME budget the synchronous helpers have used since review rounds
+    F3/F4). The ONLY difference is that the retry sleep is
+    ``asyncio.sleep`` instead of ``time.sleep``: the event loop keeps
+    running while the wake waits for the journal lock.
+
+    Every attempt is the REAL ``lock_acquire(..., wait_s=0.0)`` — the
+    mkdir acquire AND the stale-break legs (heartbeat age + dead owner)
+    are NOT re-implemented here.
+
+    TWO bounds end the wait, whichever fires FIRST:
+
+    * the WALL-CLOCK deadline (``wait_s`` seconds) — the same bound the
+      synchronous ``lock_acquire(wait_s=30.0)`` applies; and
+    * the POLL budget (``ceil(wait_s / poll_s) + 2`` probes) — a safety
+      valve for a FROZEN monotonic clock (the test suite's virtual-clock
+      shim advances ``time.monotonic`` only on ``time.sleep``, which this
+      twin never calls — without the valve such a test would spin
+      forever). The valve is deliberately LOOSER than the wall-clock
+      deadline under the real clock (32 probes vs. 30 s), so the
+      wall-clock bound stays the binding one in production.
+
+    Returns ``(acquired, busy_run_id)`` exactly like ``lock_acquire``.
+    """
+    wait_budget = WAKE_CAS_LOCK_WAIT_S if wait_s is None else float(wait_s)
+    poll = WAKE_CAS_LOCK_POLL_S if poll_s is None else float(poll_s)
+    # A zero/negative cadence would hot-spin the loop — floor it.
+    poll = max(0.001, poll)
+    # The poll budget is the frozen-clock safety valve (see the docstring).
+    max_polls = int(math.ceil(max(0.0, wait_budget) / poll)) + 2
+    deadline = time.monotonic() + max(0.0, wait_budget)
+    polls = 0
+    while True:
+        acquired, busy = lock_acquire(install_dir, run_id, wait_s=0.0)
+        if acquired:
+            return True, None
+        if time.monotonic() >= deadline or polls >= max_polls:
+            return False, busy
+        polls += 1
+        await asyncio.sleep(poll)
+
+
+async def mark_wake_pending_async(
+    install_dir: Path,
+    run_id: str,
+    *,
+    wait_s: float | None = None,
+    poll_s: float | None = None,
+) -> PendingWake | None:
+    """OFF-EVENT-LOOP twin of :func:`mark_wake_pending` (kg1-journallock
+    amendment #2, 2026-12-11) — the CLASS closure: the ``delivering →
+    pending`` rollback the sweep runs when ``enqueue_message`` fails.
+
+    Same lock, same deadline (30 s), same cadence (1 s), same journal
+    content (the SAME locked body — :func:`_mark_wake_pending_locked` —
+    so the two twins cannot drift) and the SAME outcomes: the new
+    ``PendingWake`` on success, ``None`` on lock-not-acquired (the
+    record stays ``delivering``; the next tick retries) or on an
+    absent / non-``delivering`` record.
+
+    The ONLY difference is that the lock wait YIELDS (the event loop
+    keeps running) instead of blocking it with ``time.sleep``.
+    """
+    try:
+        acquired, _busy = await _wake_lock_acquire_async(
+            install_dir, run_id, wait_s=wait_s, poll_s=poll_s
+        )
+        if not acquired:
+            logger.warning(
+                "upgrade_journal: mark_wake_pending lock NOT acquired "
+                "run_id=%s — skip (record stays delivering; next tick "
+                "retries)",
+                run_id,
+            )
+            return None
+        return _mark_wake_pending_locked(install_dir, run_id)
+    except asyncio.CancelledError:
+        # The caller's cancellation — never swallowed (FM-11). The lock
+        # is taken and released inside ONE non-awaiting step, so a
+        # cancellation can never strand it.
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "upgrade_journal: mark_wake_pending_async FAILED run_id=%s: %s "
+            "— no rollback performed (record stays delivering; next tick "
+            "retries)",
+            run_id, exc,
+        )
+        raise
+
+
+async def mark_wake_delivered_async(
+    install_dir: Path,
+    run_id: str,
+    message_id: str,
+    *,
+    wait_s: float | None = None,
+    poll_s: float | None = None,
+) -> None:
+    """OFF-EVENT-LOOP twin of :func:`mark_wake_delivered` (kg1-journallock
+    amendment #2, 2026-12-11) — the ``delivering → delivered`` structural
+    removal the sweep runs after a successful enqueue.
+
+    Same lock, same deadline (30 s), same cadence (1 s), same journal
+    content (the SAME locked body — :func:`_mark_wake_delivered_locked`)
+    and the SAME outcomes: the record is removed from ``pending_wakes``
+    on success; on lock-not-acquired the record stays pending and the
+    next tick retries (the identical WARNING as the synchronous twin).
+    """
+    try:
+        acquired, _busy = await _wake_lock_acquire_async(
+            install_dir, run_id, wait_s=wait_s, poll_s=poll_s
+        )
+        if not acquired:
+            logger.warning(
+                "upgrade_journal: mark_wake_delivered lock NOT acquired "
+                "run_id=%s — skip (record stays pending; next tick retries)",
+                run_id,
+            )
+            return
+        _mark_wake_delivered_locked(install_dir, run_id, message_id)
+    except asyncio.CancelledError:
+        # The caller's cancellation — never swallowed (FM-11). The lock
+        # is taken and released inside ONE non-awaiting step, so a
+        # cancellation can never strand it.
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "upgrade_journal: mark_wake_delivered_async FAILED run_id=%s: %s "
+            "— record stays delivering (next tick retries)",
+            run_id, exc,
+        )
+        raise
+
+
+async def mark_wake_abandoned_async(
+    install_dir: Path,
+    run_id: str,
+    reason: str,
+    *,
+    wait_s: float | None = None,
+    poll_s: float | None = None,
+) -> None:
+    """OFF-EVENT-LOOP twin of :func:`mark_wake_abandoned` (kg1-journallock
+    amendment #2, 2026-12-11) — the terminal cleanup + ``wake_abandoned``
+    history event the sweep runs on the grace pass, the kill-switch OFF
+    pass and the ari fall-back.
+
+    Same lock, same deadline (30 s), same cadence (1 s), same journal
+    content (the SAME locked body — :func:`_mark_wake_abandoned_locked`:
+    the dict-pop write AND the history append, both under the lock) and
+    the SAME outcomes: on lock-not-acquired nothing is written and the
+    next tick retries (the identical WARNING as the synchronous twin).
+    """
+    try:
+        acquired, _busy = await _wake_lock_acquire_async(
+            install_dir, run_id, wait_s=wait_s, poll_s=poll_s
+        )
+        if not acquired:
+            logger.warning(
+                "upgrade_journal: mark_wake_abandoned lock NOT acquired "
+                "run_id=%s — skip dict-pop (history-append also deferred; "
+                "next tick retries)",
+                run_id,
+            )
+            return
+        _mark_wake_abandoned_locked(install_dir, run_id, reason)
+    except asyncio.CancelledError:
+        # The caller's cancellation — never swallowed (FM-11). The lock
+        # is taken and released inside ONE non-awaiting step, so a
+        # cancellation can never strand it.
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "upgrade_journal: mark_wake_abandoned_async FAILED run_id=%s: %s "
+            "— record stays pending (next tick retries)",
+            run_id, exc,
+        )
+        raise
 
 
 def _in_flight_is_own_open_txn(install_dir: Path, run_id: str) -> bool:
@@ -3942,6 +4321,11 @@ def mark_wake_delivered(
     no-op silently — the structural removal makes this the common
     case (idempotency by construction). We do not log a WARNING —
     absence is normal.
+
+    The SWEEP calls the off-loop twin :func:`mark_wake_delivered_async`
+    (identical semantics — the lock wait yields instead of blocking the
+    event loop); this synchronous twin stays the protocol's blocking
+    reference.
     """
     acquired, _busy = lock_acquire(install_dir, run_id, wait_s=30.0)
     if not acquired:
@@ -3951,6 +4335,19 @@ def mark_wake_delivered(
             run_id,
         )
         return
+    _mark_wake_delivered_locked(install_dir, run_id, message_id)
+
+
+def _mark_wake_delivered_locked(
+    install_dir: Path, run_id: str, message_id: str
+) -> None:
+    """CAS body of ``mark_wake_delivered`` — the caller HOLDS the journal
+    lock; released in ``finally``.
+
+    Shared by the synchronous twin (:func:`mark_wake_delivered`) and the
+    off-loop twin (:func:`mark_wake_delivered_async`) so the journal
+    CONTENT cannot drift between them.
+    """
     try:
         data = ensure_extensions(install_dir)
         pending = data.get("pending_wakes")
@@ -3994,6 +4391,11 @@ def mark_wake_abandoned(
 
     UNCONDITIONAL on absence — the structural removal makes this the
     common case (idempotency by construction).
+
+    The SWEEP calls the off-loop twin :func:`mark_wake_abandoned_async`
+    (identical semantics — the lock wait yields instead of blocking the
+    event loop); this synchronous twin stays the protocol's blocking
+    reference.
     """
     acquired, _busy = lock_acquire(install_dir, run_id, wait_s=30.0)
     if not acquired:
@@ -4004,6 +4406,19 @@ def mark_wake_abandoned(
             run_id,
         )
         return
+    _mark_wake_abandoned_locked(install_dir, run_id, reason)
+
+
+def _mark_wake_abandoned_locked(
+    install_dir: Path, run_id: str, reason: str
+) -> None:
+    """CAS body of ``mark_wake_abandoned`` — the caller HOLDS the journal
+    lock; released in ``finally``.
+
+    Shared by the synchronous twin (:func:`mark_wake_abandoned`) and the
+    off-loop twin (:func:`mark_wake_abandoned_async`) so the journal
+    CONTENT cannot drift between them.
+    """
     try:
         data = ensure_extensions(install_dir)
         pending = data.get("pending_wakes")
