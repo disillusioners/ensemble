@@ -709,6 +709,20 @@ def _question_rows(engine) -> int:
         return len(session.exec(select(LiveViewInteractiveQuestion)).all())
 
 
+def _passcode_row_count(passcode_service) -> int:
+    """Count the REAL ``live_view_passcodes`` rows.
+
+    A refused publish must mint NOTHING: no view row, no question row
+    and no passcode row (the passcode is what makes a page reachable).
+    """
+    from sqlmodel import Session, select
+
+    from daemon.repositories.view_passcodes.models import LiveViewPasscode
+
+    with Session(passcode_service._engine) as session:
+        return len(session.exec(select(LiveViewPasscode)).all())
+
+
 # ─────────────────────────────────────────────────────────────────
 # F9 (iqlv-fix60) — publish is failure-safe: no orphan rows, no
 #                  destroyed page
@@ -931,6 +945,9 @@ def test_non_canonical_path_refused_before_any_row_or_file(
     # refused BEFORE any row (view + question) was created
     assert _view_rows(real_engine) == 0
     assert _question_rows(real_engine) == 0
+    # ... and before any PASSCODE row was minted (the passcode is what
+    # makes a page reachable — a refused publish mints nothing)
+    assert _passcode_row_count(passcode_service) == 0
     # ... and before any file / directory was created under the root
     root = Path(live_views_service.root_path("reports")).resolve()
     assert not (root / canonical).exists()

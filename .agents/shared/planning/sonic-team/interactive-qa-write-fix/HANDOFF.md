@@ -120,7 +120,8 @@ the deny posture becomes structural). NOT by this lane.
   The browser proof ran a REAL uvicorn server hosting the REAL live-views + interactive routers and the
   REAL services on file-backed SQLite (the fixture prints its module paths to prove which tree it
   loaded).
-- PostgreSQL parity of find_view_by_path: SQLite only.
+- PostgreSQL parity of find_view_by_path (and of its strict twin find_view_by_path_strict, which
+  is the fence's authority): SQLite only.
 - The operator DIRECT lane (/views/reports/<rel>) keeps the reports-root sandbox CSP; the per-page CSP
   is applied on the public lane only. No regression (that URL behaved identically before), but the
   page stays dead there. Deliberately scoped out.
@@ -137,12 +138,26 @@ the deny posture becomes structural). NOT by this lane.
 
 ## Known risks
 
-- THE FENCE IS LOAD-BEARING, not defence in depth, and it is now CLOSED ON THE SANCTIONED PATH AS
-  MEASURED AFTER THE FIX: a registered path is refused (14 fence tests), both degraded arms refuse
-  (absent service, raising lookup — the earlier fail-open arm is gone), and non-canonical rels are
-  refused in BOTH writers before the lookup and the target (so an alias cannot address a registered
-  page). What remains OUTSIDE the fence is the out-of-band filesystem write and legacy alias rows,
-  both named above.
+- THE FENCE IS LOAD-BEARING, not defence in depth. AS MEASURED NOW: a registered path is refused
+  (the fence module is green with 19 tests), non-canonical rels are refused in BOTH writers before
+  the lookup and the target (so an alias cannot address a registered page), and EVERY degraded arm
+  refuses — absent service, a raising authority, an unavailable authority, an ambiguous answer.
+  THE MEASURED CORRECTION (this line overstated closure in its previous revision): the v0.32.70
+  fence consulted the LENIENT lookup FIRST — the serve path's `find_view_by_path`, which swallows a
+  database failure and reports a clean miss — so its strict table-read leg sat BEHIND a lookup that
+  could never raise and was UNREACHABLE in production; the "raising lookup refuses" arm was DEAD
+  CODE as shipped, and a database failure at fence time became a clean miss and the write proceeded.
+  The fence's AUTHORITY is now the STRICT leg (the service's `find_view_by_path_strict`, else the
+  fence's own table read through the same engine), the invariant is "the write PROCEEDS iff the
+  authority SUCCESSFULLY and AFFIRMATIVELY reports that no interactive view is registered at this
+  path", and the lenient lookup is never consulted (the serve path's `find_view_by_path` is
+  byte-intact for its callers). RESIDUALS THAT REMAIN, AS MEASURED: the LOOKUP-FAILURE PATH is
+  fail-CLOSED but not free — a degraded interactive-view database at fence time REFUSES every
+  view_write publish (an availability cost, not a bypass); the out-of-band filesystem write
+  (bash / write_file) still bypasses the fence; LEGACY alias rows (created before the canonical
+  invariant) are still a blind spot; and the read-then-write window between the fence's read and the
+  atomic write is NOT closed by this lane (a row registered inside that window is not seen — a
+  structural residual, not a measured one).
 - The page is a real-origin document (see the honesty paragraph). Residual: the prior F8 (token
   embedded in the page under the shared reports root).
 - view_write now REFUSES when the interactive service is absent or its lookup raises — a deliberate

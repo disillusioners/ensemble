@@ -45,9 +45,15 @@ check, BEFORE the atomic write and BEFORE the passcode mint: a hit
 writes NOTHING, mints NOTHING, and leaves the interactive page
 untouched.
 
-The fence is FAIL-CLOSED on BOTH degraded arms: when the interactive
-service is ABSENT, or when the lookup RAISES, the write is REFUSED.
-A service that is absent at write time may be present at serve time,
+The fence is FAIL-CLOSED on EVERY degraded arm, and its AUTHORITY is
+STRICT: the write PROCEEDS iff the authority SUCCESSFULLY and
+AFFIRMATIVELY reports "no interactive view is registered at this path".
+The authority is the service's strict path lookup
+(``find_view_by_path_strict``) or the fence's OWN table read — NEVER the
+serve path's lenient ``find_view_by_path``, which swallows a database
+failure and reports a clean miss. An absent service, a raising lookup,
+an unavailable authority or an ambiguous answer ⇒ the write is REFUSED:
+a service that is absent at write time may be present at serve time,
 and a lookup that cannot be evaluated cannot rule out a registered
 interactive page — in either case a possibly-registered interactive
 page cannot be ruled out, so the generic writer refuses rather than
@@ -117,9 +123,10 @@ Rules that matter:
 * A path owned by a REGISTERED interactive Q&A page is REFUSED — the
   generic writer never creates and never overwrites it (that page is
   served under its own CSP and could otherwise act as the operator).
-  The fence is FAIL-CLOSED: an absent interactive service, or a lookup
-  that raises, also REFUSES the write — a possibly-registered
-  interactive page can never be ruled out.
+  The fence is FAIL-CLOSED: an absent interactive service, a lookup
+  that raises, an unavailable authority or an ambiguous answer also
+  REFUSES the write — a possibly-registered interactive page can never
+  be ruled out.
 * The path must be CANONICAL (no ``//``, no ``.`` segments, no
   trailing slashes) — non-canonical forms are REFUSED so an alias
   cannot bypass the interactive-page fence.
@@ -182,7 +189,16 @@ def _resolve_interactive_service(manager: "InstanceManager"):
     service lives (the ``live_view_interactive_service`` attribute, the
     ``_live_view_interactive_service`` attribute, then the lazy
     ``daemon.services.live_view_interactive_service`` import built on
-    ``manager.engine`` / ``manager._engine``.
+    ``manager.engine`` / ``manager._engine``).
+
+    THE PRODUCTION PATH IS THE LAZY LEG: the manager carries NO
+    ``live_view_interactive_service`` attribute (the lifespan wires the
+    interactive service on ``app.state``, not on the manager), so in
+    production the service is built from the manager's shared engine —
+    the SAME engine that holds the interactive view rows. That is why
+    the fence's authority (the service's strict lookup, else the
+    fence's own table read through that engine) is reachable in
+    production without touching ``daemon/api.py``.
 
     Returns the ``(service, error)`` pair of the sibling resolver. A
     missing service IS an error for this tool: the fence is fail-closed
@@ -198,68 +214,60 @@ def _resolve_interactive_service(manager: "InstanceManager"):
     return _resolve_sibling(manager)
 
 
-def _lookup_interactive_view_id(
-    service,
-    manager,
+class _FenceAuthorityError(RuntimeError):
+    """The interactive-page fence could not be evaluated — FAIL CLOSED.
+
+    Raised by the fence's authority when it cannot AFFIRMATIVELY report
+    "no interactive view is registered at this path": the authority is
+    unavailable, the lookup raised, or the result is ambiguous. The tool
+    turns it into a typed refusal — never into a skipped fence.
+    """
+
+
+def _interpret_interactive_view(view) -> str | None:
+    """Interpret a strict lookup result.
+
+    * ``None`` ⇒ a CLEAN MISS — the lookup ran and found no row.
+    * a row / a dict carrying an ``id`` / a bare id string ⇒ a HIT.
+    * anything else ⇒ AMBIGUOUS ⇒ raise. An uninterpretable answer is
+      not an answer: it can never license a write.
+    """
+    if view is None:
+        return None
+    if isinstance(view, (tuple, list)):
+        # A lookup may return a (row, extra) pair.
+        view = view[0] if view else None
+        if view is None:
+            return None
+    view_id = getattr(view, "id", None)
+    if not isinstance(view_id, str) or not view_id:
+        if isinstance(view, dict):
+            candidate = view.get("id")
+            view_id = candidate if isinstance(candidate, str) else None
+    if not isinstance(view_id, str) or not view_id:
+        # A lookup may hand back the id itself rather than a row.
+        view_id = view if isinstance(view, str) else None
+    if not isinstance(view_id, str) or not view_id:
+        raise _FenceAuthorityError(
+            "the interactive-view lookup returned a result that carries "
+            "no usable view id"
+        )
+    return view_id
+
+
+def _read_interactive_view_id_from_table(
+    engine,
     root_name: str,
     rel: str,
 ) -> str | None:
-    """Return the id of the interactive view registered at ``(root, rel)``.
+    """STRICT table read — a database failure PROPAGATES (never a miss).
 
-    ``None`` means NO interactive view owns the path — i.e. the lookup
-    ran and found no row (a MISS), including the case where the service
-    exposes no path lookup and holds no engine (nothing to look up).
-    It does NOT mean "the lookup could not be performed": a lookup that
-    RAISES propagates the exception instead of returning ``None``, so the
-    caller can distinguish a clean MISS from a degraded arm and fail
-    closed.
-
-    TWO LEGS, in order:
-
-    1. the service's own ``find_view_by_path`` — the lookup contract
-       the interactive service MAY publish. It is used whenever it is
-       present, so a service that grows the lookup is honoured with no
-       code change here.
-    2. a direct read of the interactive view TABLE through the engine
-       the service holds (the rows it owns), else through the manager's
-       shared engine — the fallback that keeps this fence LOAD-BEARING
-       on a service that does not expose the lookup.
-
-    A lookup that RAISES propagates (never swallowed): the fence refuses
-    the write rather than skip itself, because a lookup that cannot be
-    evaluated cannot rule out a registered interactive page. The serving
-    path is independently fail-closed, but independence is not a licence
-    to skip the write-time check.
+    This is the fence's OWN authority: the rows it reads are the rows the
+    serve path reads. Unlike the service's lenient ``find_view_by_path``
+    (which degrades a lookup failure to "not an interactive view" so the
+    serve path can answer with the ordinary CSP), this read RAISES — "I
+    could not look" must never become "there is nothing there".
     """
-    finder = getattr(service, "find_view_by_path", None)
-    if callable(finder):
-        view = finder(root_name, rel)
-        if view is None:
-            return None
-        if isinstance(view, (tuple, list)) and view:
-            # A lookup may return a (row, extra) pair.
-            view = view[0]
-        view_id = getattr(view, "id", None)
-        if not isinstance(view_id, str) or not view_id:
-            if isinstance(view, dict):
-                candidate = view.get("id")
-                view_id = candidate if isinstance(candidate, str) else None
-        if not isinstance(view_id, str) or not view_id:
-            # A lookup may hand back the id itself rather than a row.
-            view_id = view if isinstance(view, str) else None
-        return view_id or None
-
-    # The service exposes no path lookup — read the interactive view
-    # TABLE directly. The engine the service holds is the one its rows
-    # live in; the manager's shared engine is the fallback (the same
-    # engine the service is built on in production).
-    engine = getattr(service, "_engine", None)
-    if engine is None:
-        engine = getattr(manager, "engine", None)
-    if engine is None:
-        engine = getattr(manager, "_engine", None)
-    if engine is None:
-        return None
     from sqlmodel import Session, select
 
     from daemon.repositories.live_view_interactive.models import (
@@ -276,6 +284,61 @@ def _lookup_interactive_view_id(
         return None
     view_id = getattr(row, "id", None)
     return view_id if isinstance(view_id, str) and view_id else None
+
+
+def _lookup_interactive_view_id(
+    service,
+    manager,
+    root_name: str,
+    rel: str,
+) -> str | None:
+    """The fence's AUTHORITY — STRICT, and never lenient.
+
+    Returns the id of the interactive view registered at ``(root, rel)``,
+    or ``None`` for a CLEAN MISS. Raises ``_FenceAuthorityError`` (or
+    whatever the authority raised) when the answer cannot be established
+    — the caller then REFUSES the write.
+
+    THE INVARIANT: the write PROCEEDS iff the authority SUCCESSFULLY and
+    AFFIRMATIVELY reports "no interactive view is registered at this
+    path". A raise, an unavailable authority, an ambiguous result — any
+    of them REFUSES. There is no lenient fallback: a lookup that cannot
+    rule out a registered interactive page may never license a write.
+
+    THE AUTHORITY, in order (STRICT first, LENIENT never):
+
+    1. the service's own ``find_view_by_path_strict`` — the strict twin
+       of the serve path's lookup. It is used whenever it is present, so
+       a service that grows it is honoured with no code change here.
+    2. the fence's OWN table read through the engine the service holds
+       (the rows it owns), else through the manager's shared engine.
+
+    The service's LENIENT ``find_view_by_path`` is NEVER consulted: it
+    swallows a database failure and reports a clean miss, so it can
+    never be the authority. Consulting it first is exactly the fail-open
+    arm this fence used to ship — the strict table read sat behind a
+    lookup that could never raise, so it was unreachable in production.
+    """
+    strict = getattr(service, "find_view_by_path_strict", None)
+    if callable(strict):
+        return _interpret_interactive_view(strict(root_name, rel))
+
+    # The service exposes no strict lookup — read the interactive view
+    # TABLE directly. The engine the service holds is the one its rows
+    # live in; the manager's shared engine is the fallback (the same
+    # engine the service is built on in production).
+    engine = getattr(service, "_engine", None)
+    if engine is None:
+        engine = getattr(manager, "engine", None)
+    if engine is None:
+        engine = getattr(manager, "_engine", None)
+    if engine is None:
+        raise _FenceAuthorityError(
+            "no strict interactive-view authority is available (the "
+            "service exposes no strict path lookup and no engine is "
+            "reachable)"
+        )
+    return _read_interactive_view_id_from_table(engine, root_name, rel)
 
 
 def _remove_unpublished_page(target, *, existed: bool) -> None:
@@ -624,12 +687,13 @@ def create_view_write_tools(
         # passcode mint (step 9). A hit therefore writes NOTHING, mints
         # NOTHING, and leaves the interactive page byte-identical.
         #
-        # FAIL-CLOSED (both degraded arms): when the interactive service
-        # is absent, OR when the lookup raises, the write is REFUSED — a
-        # service absent at write time may be present at serve time, and
-        # a lookup that cannot be evaluated cannot rule out a registered
-        # interactive page. Only a clean MISS (lookup ran, found no row)
-        # lets the write proceed.
+        # FAIL-CLOSED (every degraded arm): when the interactive service
+        # is absent, OR when the AUTHORITY raises, OR when no strict
+        # authority is available, the write is REFUSED — a service absent
+        # at write time may be present at serve time, and a lookup that
+        # cannot be evaluated cannot rule out a registered interactive
+        # page. Only a clean MISS (the strict authority ran, found no
+        # row) lets the write proceed.
         interactive_service, interactive_err = _resolve_interactive_service(
             manager
         )
@@ -648,6 +712,20 @@ def create_view_write_tools(
                 manager,
                 REPORTS_ROOT_NAME,
                 rel,
+            )
+        except _FenceAuthorityError as exc:
+            # The authority is UNAVAILABLE or its answer is AMBIGUOUS —
+            # not a "no interactive page here". Refuse.
+            logger.warning(
+                "[view_write] the interactive-page fence has no usable "
+                "authority (%s) — the write is refused",
+                exc,
+            )
+            return _error(
+                "the interactive-page fence could not be evaluated "
+                f"({exc}) — a possibly-registered interactive page "
+                "cannot be ruled out. Nothing was written and no "
+                "passcode was minted."
             )
         except Exception as exc:  # noqa: BLE001 — reported, never raised
             logger.warning(
