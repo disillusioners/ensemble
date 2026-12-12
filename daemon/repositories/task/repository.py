@@ -71,6 +71,12 @@ from ..report_injection.models import ReportInjection, ReportInjectionState
 
 logger = logging.getLogger(__name__)
 
+# Sentinel for an *omitted* boot_epoch argument (legacy / sync /
+# test callers that are not the boot-recovery discard). Distinct
+# from an explicitly-passed None, which means "capture failed" and
+# triggers the fail-closed refusal. See g8-discard.
+_BOOT_EPOCH_UNSET = object()
+
 @dataclass
 class StrandedClassification:
     """Classification of a stranded RUNNING instance.
@@ -6918,7 +6924,7 @@ class TaskRepository:
         self,
         preserve_in_flight: bool = False,
         *,
-        boot_epoch: datetime | None = None,
+        boot_epoch: Any = _BOOT_EPOCH_UNSET,
     ) -> int:
         """Delete tasks, optionally preserving resumable / in-flight work.
 
@@ -6967,13 +6973,11 @@ class TaskRepository:
                 state.
 
             boot_epoch: Captured boot epoch (naive-UTC, ``None`` when
-                capture failed). The F-1 predicate does NOT consume it
-                (arm 3's ``EXISTS instances`` co-condition is on
-                ``instances.status`` only — the marker lifetime is
-                bounded by instance status, not by epoch). The
-                parameter is RETAINED for the auto-continue consumer
-                (api.py:1553) and for future consumers; passing
-                ``None`` is safe and equivalent to omitting it.
+                capture failed). Consumed by the g8-discard wipe-level
+                refusal (fail-closed on a live heartbeat at/after the
+                epoch, or on ``None``) and by the per-row second arm.
+                Passing ``None`` triggers the ``boot_epoch_unavailable``
+                refusal when ``preserve_in_flight=True``.
 
         Returns:
             Number of tasks deleted.
@@ -7007,6 +7011,58 @@ class TaskRepository:
             # operator flips the env var between the two reads).
             arm3_active = _boot_auto_continued_preserve_enabled()
             if preserve_in_flight:
+                # g8-discard (occ#8 root fix) — WIPE-LEVEL REFUSAL.
+                # Fail-closed: refuse the boot-recovery discard when
+                # the DB carries a heartbeat at/after this boot's epoch
+                # (a foreign/live writer owns the DB) OR when the boot
+                # epoch is unavailable (unverified destructive action).
+                # On refusal: delete NOTHING, return 0, journal the
+                # reason + boot epoch + freshest heartbeat.
+                if boot_epoch is not _BOOT_EPOCH_UNSET:
+                    _freshest_hb_row = db_session.exec(
+                        text("SELECT MAX(last_heartbeat_at) FROM task")
+                    ).first()
+                    _freshest_hb = _freshest_hb_row[0] if _freshest_hb_row else None
+                    if boot_epoch is None:
+                        logger.warning(
+                            "JOURNAL: TaskRepository.clear_all "
+                            "discard_refused:boot_epoch_unavailable "
+                            "(boot_epoch=None; freshest_heartbeat=%s) — "
+                            "refusing boot-recovery discard; deleting NOTHING.",
+                            _freshest_hb,
+                        )
+                        return 0
+                    _live_writer_row = db_session.exec(
+                        text(
+                            "SELECT 1 FROM task "
+                            "WHERE last_heartbeat_at IS NOT NULL "
+                            "AND last_heartbeat_at >= :boot_epoch "
+                            "LIMIT 1"
+                        ),
+                        params={"boot_epoch": boot_epoch},
+                    ).first()
+                    if _live_writer_row is not None:
+                        logger.warning(
+                            "JOURNAL: TaskRepository.clear_all "
+                            "discard_refused:live_heartbeat_at_or_after_boot_epoch "
+                            "(boot_epoch=%s; freshest_heartbeat=%s) — "
+                            "refusing boot-recovery discard; deleting NOTHING.",
+                            boot_epoch,
+                            _freshest_hb,
+                        )
+                        return 0
+                # g8-discard: per-row second arm availability.
+                if boot_epoch is not _BOOT_EPOCH_UNSET and boot_epoch is not None:
+                    _hb_arm_sql = (
+                        " AND NOT ("
+                        "task.last_heartbeat_at IS NOT NULL "
+                        "AND task.last_heartbeat_at >= :boot_epoch"
+                        ")"
+                    )
+                    _hb_params = {"boot_epoch": boot_epoch}
+                else:
+                    _hb_arm_sql = ""
+                    _hb_params = {}
                 # Capture doomed work_ids BEFORE the wipe. The
                 # doomed set is the preserve-complement: every
                 # task row that the preserve predicate would
@@ -7074,7 +7130,9 @@ class TaskRepository:
                         # trailing space into the audit SQL string
                         # (post-review green #4).
                         + (f" {_arm3_mirror_sql}" if _arm3_mirror_sql else "")
-                    )
+                        + _hb_arm_sql
+                    ),
+                    params=_hb_params,
                 ).all()
                 doomed_work_ids = [r[0] for r in doomed_rows if r[0] is not None]
                 logger.warning(
@@ -7176,6 +7234,15 @@ class TaskRepository:
                             ")"
                         )
                     )
+                if _hb_arm_sql:
+                    stmt = stmt.where(
+                        text(
+                            "NOT ("
+                            "task.last_heartbeat_at IS NOT NULL "
+                            "AND task.last_heartbeat_at >= :boot_epoch"
+                            ")"
+                        )
+                    )
             else:
                 doomed_rows = db_session.exec(
                     text("SELECT work_id FROM task")
@@ -7190,7 +7257,10 @@ class TaskRepository:
                     _capped_doomed_id_repr(doomed_work_ids),
                 )
                 stmt = sql_delete(Task)
-            result = db_session.exec(stmt)
+            if preserve_in_flight and _hb_params:
+                result = db_session.exec(stmt, params=_hb_params)
+            else:
+                result = db_session.exec(stmt)
             db_session.commit()
             return result.rowcount
 
