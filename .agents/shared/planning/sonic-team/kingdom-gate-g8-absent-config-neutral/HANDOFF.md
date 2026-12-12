@@ -349,7 +349,7 @@ cd /home/nea/ensemble-src-wt-stage-g8-fix      # detached at the fix release tag
 #      Counts differ only by which list was run; failures are 0 on both.
 
 # the REGISTERED packs whose files this merge touches (gate-verifiable surfaces)
-bash test/packs/port_pkill_dns_pins_unit_test.sh      # RESULT: PASS 58/58
+bash test/packs/port_pkill_dns_pins_unit_test.sh      # RESULT: PASS 60/60 (the census was re-stamped 58 -> 60 by the fix pass: the fix added two POSTGRES_URL fence tests to a file this pack slices by name — the pin MOVED, it was not loosened)
 bash test/packs/hrr_mq_boot_recovery_unit_test.sh      # RESULT: PASS 21/21
 bash test/packs/b4c_services_unit_core_pins_unit_test.sh  # RESULT: PASS (218 nodes + 30 standalone)
 
