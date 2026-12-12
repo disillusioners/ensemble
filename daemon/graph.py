@@ -8969,8 +8969,8 @@ async def _maybe_precall_compact_95(
     graph = graph_ref[0]
 
     # Lazy imports (module-level would create a graph ↔ services cycle —
-    # same pattern as the CLE handler below).
-    from .loader import estimate_messages_tokens, estimate_tokens
+    # same pattern as the CLE handler below). The token estimates now ride
+    # the off-loop seam (kg1-estimate), which carries its own local imports.
     from .compaction import (
         CompactionContext,
         _extract_msg_timestamps,
@@ -9013,7 +9013,7 @@ async def _maybe_precall_compact_95(
         # graph.py:8888 / compact_executor.py:812 — those sites
         # carry the real number; this hook counts the live
         # payload that the LLM will actually receive).
-        payload_tokens = estimate_messages_tokens(full_messages)
+        payload_tokens, _payload_degradation = await _estimate_payload_tokens_offloop(full_messages)
         compactor.precall_estimate_record(
             instance_id, payload_count, payload_tokens
         )
@@ -9160,7 +9160,7 @@ async def _maybe_precall_compact_95(
         hook_llm_config = compactor.llm_config or {}
         ctx = CompactionContext(
             messages=current_messages,
-            system_prompt_tokens=estimate_tokens(system_prompt),
+            system_prompt_tokens=(await _estimate_system_prompt_tokens_offloop(system_prompt))[0],
             model_name=model_name,
             config=compactor.config,
             llm_config=hook_llm_config,
@@ -11921,6 +11921,160 @@ def create_agent_node(
         return return_value
 
     return agent_node
+
+
+# ============================================================================
+# kg1-estimate — the compaction token estimate, OFF the event loop
+# ============================================================================
+#
+# PLACEMENT (deliberate): this block sits BELOW the CLE handler, not next
+# to its only caller, because the ns-trap tripwire
+# (``tests/unit/services/test_proactive_compaction_ns_trap_fix.py``) PINS
+# the line numbers of the CLE nodes — growing ``graph.py`` ABOVE them
+# drifts those anchors and turns a green tree red. The in-hook edits of
+# this lane are therefore LINE-NEUTRAL above the CLE nodes, and this
+# block (which is below them) absorbs the growth. The pinned anchors are
+# byte-identical base-vs-head — only the anchors' VALUES were already
+# stale in the base (see the module report).
+#
+# The pre-call hook (``_maybe_precall_compact_95``) measures the WHOLE
+# LLM-bound payload through the tiktoken encoder
+# (``daemon.loader.estimate_messages_tokens``): pure CPU that encodes EVERY
+# message's full content. It used to run INLINE inside the async hook — ON
+# the daemon's event loop — which is what pegged the loop (see
+# ``tests/benchmarks/bench_event_loop_peg.py``).
+#
+# The estimate now runs on the DEDICATED, BOUNDED off-loop pool
+# (:mod:`daemon.services.loop_offload` — the SHARED seam the blueprint
+# matcher uses; never the shared default executor).
+#
+# NAMED FAILURE SEMANTICS, RE-NAMED FOR THE ESTIMATE
+# -----------------------------------------------------
+# ``slow``       the worker did not answer within the named timeout
+#                (``LOOP_OFFLOAD_TIMEOUT_S``, default 2.0 s).
+# ``failed``     the worker raised.
+# ``queue_full`` the bounded submission queue had no room (non-blocking
+#                submit — the caller never waits for a slot).
+#
+# On ANY of them the compaction check is NEVER SKIPPED: skipping it risks an
+# unbounded context. The fallback is the CONSERVATIVE byte bound
+# (:func:`daemon.services.instance_messaging._conservative_history_token_bound`
+# — a PROVABLE over-estimate, never an under-estimate), so the 95 % gate
+# fires EARLY rather than never. The loop is never blocked waiting: the
+# caller waits at most the seam's named timeout and the CPU never runs on
+# the loop thread.
+#
+# The kill switch (``LOOP_OFFLOAD_ENABLED=0``) restores the pre-offload
+# shape: the estimate runs INLINE on the event loop.
+
+
+async def _estimate_payload_tokens_offloop(messages: list) -> tuple[int, str | None]:
+    """The payload token estimate, OFF the event loop.
+
+    Returns ``(tokens, degradation_reason)``:
+
+    * ``degradation_reason is None`` — the normal path. ``tokens`` is the
+      EXACT estimate, byte-identical to the pre-offload inline value.
+    * ``degradation_reason`` is one of the NAMED reasons (``slow`` /
+      ``failed`` / ``queue_full``). ``tokens`` is then the CONSERVATIVE
+      byte bound — an OVER-estimate, never an under-estimate — so the
+      95 % gate fires EARLY instead of the check being skipped.
+
+    Args:
+        messages: The LLM-bound payload (the message list to measure).
+
+    Returns:
+        ``(tokens, degradation_reason)`` — see above.
+    """
+    # Local imports (module-level would create a graph <-> services cycle —
+    # the same discipline the rest of this module uses). The loader import
+    # is LOCAL so a monkeypatched estimator is honoured.
+    from .loader import estimate_messages_tokens
+    from .services.loop_offload import offload_call, offload_enabled
+
+    if not offload_enabled():
+        # Kill switch: the pre-offload shape — the estimate runs INLINE.
+        return estimate_messages_tokens(messages), None
+
+    outcome = await offload_call(lambda: estimate_messages_tokens(messages))
+    if outcome.ok:
+        return int(outcome.value), None
+
+    # NAMED DEGRADATION — the check is NOT skipped; the CONSERVATIVE
+    # bound takes the place of the exact count.
+    from .services.instance_messaging import (
+        _conservative_history_token_bound,
+    )
+
+    conservative = _conservative_history_token_bound(messages)
+    logger.warning(
+        "[Compaction][precall-95] token estimate DEGRADED (reason=%s) — "
+        "using the conservative byte bound (%d tokens, an OVER-estimate): "
+        "the 95%% gate fires EARLY, the check is never skipped. "
+        "detail=%s counters=%s",
+        outcome.reason,
+        conservative,
+        outcome.detail,
+        _offload_counters(),
+    )
+    return conservative, outcome.reason
+
+
+async def _estimate_system_prompt_tokens_offloop(
+    system_prompt: str,
+) -> tuple[int, str | None]:
+    """The system-prompt token count, OFF the event loop.
+
+    The SECOND sync call of the pre-call hook: ``estimate_tokens(system_prompt)``
+    in the ``CompactionContext`` construction encodes the WHOLE system
+    prompt — the same shape of CPU as the payload estimate, so it rides the
+    SAME off-loop seam (and the same named degradations).
+
+    On a NAMED failure the CONSERVATIVE byte bound of the prompt takes its
+    place: ``estimate_tokens`` counts <= the prompt's byte length, so the
+    bound is an OVER-estimate — the engine's numerator grows, the gate
+    fires EARLY, never late.
+
+    Returns:
+        ``(tokens, degradation_reason)`` — see
+        :func:`_estimate_payload_tokens_offloop`.
+    """
+    from ._token_encoder import conservative_token_bound
+    from .loader import estimate_tokens
+    from .services.loop_offload import offload_call, offload_enabled
+
+    if not system_prompt:
+        return 0, None
+
+    if not offload_enabled():
+        # Kill switch: the pre-offload shape — the count runs INLINE.
+        return estimate_tokens(system_prompt), None
+
+    outcome = await offload_call(lambda: estimate_tokens(system_prompt))
+    if outcome.ok:
+        return int(outcome.value), None
+
+    conservative = conservative_token_bound(system_prompt)
+    logger.warning(
+        "[Compaction][precall-95] system-prompt token count DEGRADED "
+        "(reason=%s) — using the conservative byte bound (%d tokens, an "
+        "OVER-estimate). detail=%s counters=%s",
+        outcome.reason,
+        conservative,
+        outcome.detail,
+        _offload_counters(),
+    )
+    return conservative, outcome.reason
+
+
+def _offload_counters() -> dict:
+    """The off-loop seam's counter snapshot (never raises)."""
+    try:
+        from .services.loop_offload import counters
+
+        return counters()
+    except Exception:  # noqa: BLE001 - observability must never raise
+        return {}
 
 
 def _wire_retry_and_failover(

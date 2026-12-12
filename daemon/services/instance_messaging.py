@@ -82,6 +82,185 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+# ============================================================================
+# kg1-estimate — the CONSERVATIVE token bound (never an under-estimate)
+# ============================================================================
+#
+# WHY THIS EXISTS
+# ---------------
+# The context-usage path used to SWALLOW a failed token computation:
+# ``except Exception ... logger.debug(...)`` then ``return None``. A ``None``
+# usage snapshot DISABLED the consumer's gate — nothing downstream could act
+# on a snapshot that does not exist — and the failure was visible only at
+# DEBUG. A silent disable next to the peg is part of the peg.
+#
+# The replacement for a failed computation is a CONSERVATIVE value: an
+# OVER-estimate of the token count, so the gate acts in the SAFE direction
+# (fire early, never late).
+#
+# THE BOUND
+# ---------
+# ``daemon._token_encoder.conservative_token_bound`` is the UTF-8 BYTE
+# LENGTH of a text: a cl100k token covers at least ONE byte, so
+# ``tokens <= byte_length`` holds for EVERY input (ASCII, CJK, emoji). The
+# bound therefore never under-counts.
+#
+# A bare byte count would NOT be enough: the estimator charges FIXED
+# per-message costs on top of the text (role markers, tool-call formatting,
+# the message name, the multi-modal block weights). The helper below mirrors
+# the estimator's MODEL — ``daemon.loader.estimate_messages_tokens`` — with
+# every EXACT count replaced by the byte bound and every fixed term charged
+# at least what the estimator charges, so the result is >= the estimator's
+# value for EVERY payload shape: an OVER-estimate, NEVER an under-estimate.
+#
+# The drift pin is ``tests/unit/test_precall_estimate_offloop.py``: it
+# asserts the inequality against the REAL estimator, so a change in the
+# estimator's model fails the pin instead of silently inverting the
+# guarantee.
+
+#: Per-message fixed overhead charged by the conservative bound. The
+#: estimator charges 4 (the role markers / separators); the bound charges
+#: DOUBLE, so a small drift in the estimator's model can never flip the
+#: "never an under-estimate" inequality.
+CONSERVATIVE_PER_MESSAGE_OVERHEAD: int = 8
+
+#: Per-tool-call fixed overhead (the estimator charges 3 — the function-call
+#: formatting overhead). Doubled, same reason as above.
+CONSERVATIVE_PER_TOOL_CALL_OVERHEAD: int = 6
+
+#: Per-named-message fixed overhead (the estimator charges 2). Doubled.
+CONSERVATIVE_PER_NAME_OVERHEAD: int = 4
+
+#: The keys a PURE text block may carry. A block carrying any OTHER key —
+#: or a ``type`` that is not a text type — MAY be an image / file / audio
+#: block, so the conservative bound charges it the block weight instead of
+#: trusting the estimator's block classifier (which lives inside the
+#: estimator and cannot be reused from here).
+_PURE_TEXT_BLOCK_KEYS = frozenset({"text", "type"})
+_PURE_TEXT_BLOCK_TYPES = frozenset({"", "text", "input_text", "output_text"})
+
+
+def _conservative_block_charge() -> int:
+    """The per-block charge of the conservative bound.
+
+    The estimator charges a per-block-type weight for NON-TEXT blocks
+    (``CompactionConfig.image_block_tokens`` / ``file_block_tokens`` /
+    ``audio_block_tokens``). The conservative bound charges the MAXIMUM of
+    the three for every block that is not a PURE text block: never less than
+    the estimator's weight for that block type (so it can never
+    under-charge), and never dependent on the estimator's block classifier
+    (so it cannot drift with it). A PURE text block is charged nothing
+    extra — the estimator charges only its text there.
+    """
+    try:
+        from ..config import CompactionConfig
+
+        cfg = CompactionConfig()
+        weights = (
+            int(getattr(cfg, "image_block_tokens", 170)),
+            int(getattr(cfg, "file_block_tokens", 100)),
+            int(getattr(cfg, "audio_block_tokens", 100)),
+        )
+    except Exception:  # noqa: BLE001 - the defaults are the safe direction
+        weights = (170, 100, 100)
+    return max(weights)
+
+
+def _is_pure_text_block(block: dict) -> bool:
+    """True when a content block is CERTAINLY a plain text block.
+
+    "Certainly" is the operative word: a block carrying ANY key beyond
+    ``text`` / ``type`` — or a ``type`` that is not a text type — MAY be an
+    image / file / audio block, so the caller charges it the block weight.
+    Over-charging a text block is safe; under-charging a non-text block is
+    NOT.
+    """
+    if not set(block.keys()) <= _PURE_TEXT_BLOCK_KEYS:
+        return False
+    btype = block.get("type")
+    if btype is None:
+        return True
+    return str(btype).strip().lower() in _PURE_TEXT_BLOCK_TYPES
+
+
+def _conservative_history_token_bound(messages: list) -> int:
+    """A PROVABLE over-estimate of ``estimate_messages_tokens(messages)``.
+
+    Mirrors the estimator's model (``daemon.loader.estimate_messages_tokens``)
+    but replaces every EXACT count with the cheap BYTE bound
+    (:func:`daemon._token_encoder.conservative_token_bound` — at most one
+    token per byte, so it never under-counts):
+
+    * the content text (per block for a list-shaped content),
+    * the per-message overhead (the estimator's role markers) — charged at
+      DOUBLE the estimator's value here,
+    * the per-tool-call overhead (+ the args / name it carries),
+    * the named-message overhead (+ the name it carries),
+    * the multi-modal block weights (image / file / audio) — charged at the
+      MAXIMUM of the three for every non-pure-text block.
+
+    Because every text piece is counted by a bound that is >= the
+    estimator's exact count, and every fixed term is charged at least what
+    the estimator charges, the result is >= the estimator's value for EVERY
+    payload shape: an OVER-estimate, never an under-estimate.
+
+    Cost: O(payload) CHEAP work (no encoder) — this is the value that runs
+    when the exact count could not be produced.
+    """
+    from .._token_encoder import conservative_token_bound
+
+    if not messages:
+        return 0
+
+    block_charge = _conservative_block_charge()
+    total = 0
+
+    for msg in messages:
+        content = getattr(msg, "content", "") or ""
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict):
+                    text = block.get("text", "") or ""
+                    if text:
+                        total += conservative_token_bound(str(text))
+                    if not _is_pure_text_block(block):
+                        total += block_charge
+                else:
+                    total += conservative_token_bound(str(block))
+                    total += block_charge
+        else:
+            total += conservative_token_bound(str(content))
+        total += CONSERVATIVE_PER_MESSAGE_OVERHEAD
+
+        tool_calls = getattr(msg, "tool_calls", None)
+        if tool_calls:
+            for tc in tool_calls:
+                if isinstance(tc, dict):
+                    total += conservative_token_bound(str(tc.get("args", {})))
+                    total += conservative_token_bound(str(tc.get("name", "")))
+                else:
+                    total += conservative_token_bound(
+                        str(getattr(tc, "args", {}))
+                    )
+                    total += conservative_token_bound(
+                        str(getattr(tc, "name", ""))
+                    )
+                total += CONSERVATIVE_PER_TOOL_CALL_OVERHEAD
+
+        name = getattr(msg, "name", None)
+        if name:
+            total += conservative_token_bound(str(name))
+            total += CONSERVATIVE_PER_NAME_OVERHEAD
+
+        kwargs = getattr(msg, "additional_kwargs", None)
+        if kwargs:
+            for key, val in kwargs.items():
+                if key in ("reasoning_content", "thinking"):
+                    total += conservative_token_bound(str(val))
+
+    return total
+
+
 def _derive_task_flags_from_queue_type(
     queue_type: str | None,
     is_deferred: bool = False,
@@ -1533,6 +1712,21 @@ class InstanceMessagingService:
         SQLAlchemy call that, under SQLite WAL write contention, can block
         the event loop. We offload it to a worker thread via
         ``asyncio.to_thread`` (see deadlock analysis in experience docs).
+
+        kg1-estimate — the failure is no longer SILENT. It used to be a
+        bare ``except Exception: return 0`` with no log line at all; the
+        0 it returns under-counts the engine's threshold numerator (the
+        80 % gate), so a silent 0 could make that gate fire LATE. The
+        failure is now a WARNING (first detection per instance, so a
+        sustained DB hiccup cannot flood the log).
+
+        The VALUE stays 0 — a NAMED EXCLUSION: a conservative bound is NOT
+        derivable here. What the lookup resolves IS the prompt text; with
+        no text there is nothing to bound (and the system prompt is a
+        per-agent CONSTANT, not the unbounded growth term — the history is
+        what the conservative bound covers). The conservative fallback for
+        this site needs a last-known-value cache: NAMED for a follow-up
+        lane, not closed here.
         """
         try:
             meta = await asyncio.to_thread(
@@ -1553,7 +1747,22 @@ class InstanceMessagingService:
                 _, token_count = cached
                 return token_count
             return 0
-        except Exception:
+        except Exception as exc:
+            # LOUD (kg1-estimate): first detection per instance.
+            failures = getattr(self, "_prompt_token_lookup_failures", None)
+            if failures is None:
+                failures = set()
+                self._prompt_token_lookup_failures = failures
+            if instance_id not in failures:
+                failures.add(instance_id)
+                logger.warning(
+                    "[context-usage] system-prompt token lookup FAILED for "
+                    "%s...: %s — serving 0 system-prompt tokens (the prompt "
+                    "text is unavailable; the engine's threshold numerator "
+                    "under-counts on this path)",
+                    instance_id[:8],
+                    type(exc).__name__,
+                )
             return 0
 
     async def _compute_context_usage(
@@ -1564,10 +1773,19 @@ class InstanceMessagingService:
     ) -> tuple[int, int, str] | None:
         """Compute the current context usage snapshot for an instance.
 
-        Returns (tokens, context_window, model_name) or None if the model
-        cannot be resolved (e.g. instance missing). The token count is
+        Returns (tokens, context_window, model_name). The token count is
         history tokens + cached system prompt tokens so it matches what
         ``_maybe_compact_context`` measures internally.
+
+        A PAYLOAD-SIDE FAILURE NEVER returns ``None`` (kg1-estimate): it
+        returns a CONSERVATIVE snapshot (an OVER-estimate of the token
+        count) and logs a WARNING. ``None`` used to mean "no snapshot at
+        all" — which SILENTLY DISABLED the consumer's gate (nothing could
+        act on a snapshot that does not exist) while the failure was
+        visible only at DEBUG. The ``| None`` in the signature is kept so
+        the callers that check for it stay correct — it now means only
+        "the model/window could not be resolved", and that failure is
+        LOUD too (there is no denominator, so no snapshot can exist).
 
         Async because it calls the async ``_get_system_prompt_tokens`` which
         offloads the sync SQLAlchemy ``_instance_repository.get`` to a worker
@@ -1586,13 +1804,78 @@ class InstanceMessagingService:
         try:
             model_name = self._config.llm.model or ""
             context_window = get_model_context_limit(model_name, self._config.compaction)
+        except Exception as e:
+            # The MODEL/WINDOW could not be resolved. There is no
+            # denominator, so NO gate can act on a usage snapshot (a 0 %
+            # snapshot would be a lie) — the emit is skipped. The failure
+            # is still LOUD: kg1-estimate closed the DEBUG-only swallow
+            # (a silent skip of the whole usage path).
+            logger.warning(
+                "[context-usage] model/window resolution FAILED for %s...: %s "
+                "— no usage snapshot (there is no window to measure "
+                "against); the emit is skipped",
+                instance_id[:8],
+                type(e).__name__,
+            )
+            return None
+        try:
             if history_tokens is None:
                 history_tokens = estimate_messages_tokens(messages or [])
             system_prompt_tokens = await self._get_system_prompt_tokens(instance_id)
             return history_tokens + system_prompt_tokens, context_window, model_name
         except Exception as e:
-            logger.debug(f"Failed to compute context usage for {instance_id[:8]}...: {e}")
-            return None
+            # kg1-estimate — the SWALLOW is CLOSED. This used to log at
+            # DEBUG and return ``None``: a failed usage computation
+            # produced NO snapshot, so the consumer's gate had NOTHING to
+            # act on (a silently disabled gate), and the failure was
+            # visible only at DEBUG. The failure is now LOUD (WARNING) and
+            # the value served is CONSERVATIVE (an OVER-estimate), so the
+            # gate can act in the safe direction — fire early, never late.
+            logger.warning(
+                "[context-usage] usage computation FAILED for %s...: %s — "
+                "serving a CONSERVATIVE snapshot (an OVER-estimate) so the "
+                "gate can act",
+                instance_id[:8],
+                type(e).__name__,
+            )
+            return self._conservative_context_usage(
+                messages, history_tokens, model_name, context_window
+            )
+
+    def _conservative_context_usage(
+        self,
+        messages: list,
+        history_tokens: int | None = None,
+        model_name: str = "",
+        context_window: int = 0,
+    ) -> tuple[int, int, str]:
+        """A CONSERVATIVE context-usage snapshot (never a silent ``None``).
+
+        The fallback for a failed usage computation. The token count is an
+        OVER-estimate — never an under-estimate — so every consumer that
+        acts on the usage (the percent meter, the threshold gates) acts in
+        the SAFE direction: it fires EARLY, never late, and never
+        "not at all".
+
+        * ``history_tokens`` — when the caller already produced a history
+          count, that count is used as-is (it is the EXACT value). When it
+          is ``None`` (the count itself failed), the conservative byte
+          bound of the message list takes its place.
+        * ``model_name`` / ``context_window`` — the RESOLVED model window
+          (the window is a MODEL property: it does not depend on the
+          payload, so it survives a payload-side failure). The caller
+          resolves them first and passes them in — a window that could not
+          be resolved at all is handled by the caller (no denominator ⇒
+          no snapshot ⇒ the emit is skipped, loudly).
+
+        The SYSTEM-PROMPT contribution is deliberately NOT inflated here:
+        the system prompt is a per-agent CONSTANT (the same text every
+        turn), while the HISTORY is the unbounded term — so bounding the
+        history is what keeps the gate honest.
+        """
+        if history_tokens is None:
+            history_tokens = _conservative_history_token_bound(messages or [])
+        return history_tokens, context_window, model_name
 
     def _usage_history_tokens(self, instance_id: str, messages: list) -> int | None:
         """History token count, with a cheap "did anything change?" gate.
@@ -1610,8 +1893,12 @@ class InstanceMessagingService:
            fingerprint proves the inputs are equal, hence the count is
            equal, hence the emitted value is unchanged.
 
-        Returns ``None`` when the count itself fails (mirrors the
-        ``_compute_context_usage`` failure path: no snapshot, no emit).
+        Returns the CONSERVATIVE byte bound (an OVER-estimate) when the
+        count itself fails — kg1-estimate closed that swallow: it used to
+        return ``None``, which silently disabled the consumer's gate (no
+        snapshot reached the consumer at all) and logged only at DEBUG. The
+        failure is now a WARNING and the value served is conservative, so
+        the gate can act — early, never late, never not at all.
         """
         # Normalize to a list WITHOUT copying a list (the hot path hands
         # over the very same list object every time).
@@ -1640,10 +1927,21 @@ class InstanceMessagingService:
         try:
             tokens = estimate_messages_tokens(msgs)
         except Exception as e:
-            logger.debug(
-                f"Failed to compute context usage for {instance_id[:8]}...: {e}"
+            # kg1-estimate — the SWALLOW is CLOSED (same defect as the
+            # ``_compute_context_usage`` site above): a failed count used
+            # to log at DEBUG and return ``None``, which SILENTLY DISABLED
+            # the consumer's gate — the emit path returned early, so NO
+            # usage snapshot reached the consumer at all. The failure is now
+            # LOUD (WARNING) and the value served is the CONSERVATIVE byte
+            # bound (an OVER-estimate, never an under-estimate), so the
+            # gate can act — early, never late, never not at all.
+            logger.warning(
+                "[context-usage] history token count FAILED for %s...: %s — "
+                "serving the conservative byte bound (an OVER-estimate)",
+                instance_id[:8],
+                type(e).__name__,
             )
-            return None
+            return _conservative_history_token_bound(msgs)
         if fingerprint is not None:
             # F3 MIRROR (row2-fix2a residual): re-read the fingerprint
             # AFTER the count. The pre-count fingerprint and the count
