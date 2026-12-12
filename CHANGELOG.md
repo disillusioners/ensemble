@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.67] — 2026-12-12
+
+### Fixed — the prod-DSN fence bypass is closed (F2), the guideline's false unblock is corrected (F1), and the G8 handoff carries dated corrections
+
+- **THE PROD-FENCE BYPASS IS CLOSED (review finding F2).** The tier-1 prod-DSN fence read only the URI PATH of `POSTGRES_URL`, so a DSN that carries the database in a QUERY PARAMETER (`…/ensemble_dev?dbname=ensemble_prod`) or in a key=value CONNINFO string (`host=h dbname=ensemble_prod user=u`) evaded it while libpq — the parser the psycopg saver pool uses, and that pool opens FIRST and then runs `saver.setup()` — resolved the DSN to `ensemble_prod`. MEASURED ON THE WIRE (a scratch unix-socket listener reading only the startup packet; synthetic DSNs; no database, no network): the psycopg pool SENT `database=ensemble_prod` for both forms while the fence ALLOWED the boot. The fence now reads EVERY connection-parser view of the DSN THE POOLS READ (libpq through `psycopg.conninfo.conninfo_to_dict`, asyncpg through asyncpg's own DSN parser — the two parsers DISAGREE, so both are read) and FAILS CLOSED (exit 78, a marker naming the reason class only) when a DSN cannot be resolved.
+- **THE GUIDELINE NOW SAYS WHAT THE RULING SAYS (review finding F1).** The shipped guideline asserted an unblock for Operation A ("OPERATION A IS NO LONGER BLOCKED ON THE DATA PATH — THE MEASURED EVIDENCE UNBLOCKS IT."), which the front door ruled wrong; it now carries a dated correction record — "OPERATION A REMAINS BLOCKED. THE BLOCK NEVER LIFTED.", the unblock condition is a REAL, NON-DEGRADED measurement, and UNKNOWN may never authorise — plus a NEW PIN that goes RED if the guideline ever asserts an unblock again. §8 also gained the two DECLARED (NOT closed) homes it lacked: the trigger-machinery defect (the 90 -> 95.157 % coverage gap) and the main-engine / boot-probe divergence.
+- **THE G8 HANDOFF CARRIES DATED CORRECTION NOTES.** Its fence-family "the fence's view and the connection's view agree" claim was FALSE for the two DSN forms above, and its net-new-reds claim rested on an unnamed base (now named).
+- **WHAT THIS RELEASE DOES NOT FIX (plainly).** The MAIN-ENGINE / BOOT-PROBE DIVERGENCE is DECLARED, NOT CLOSED (`daemon/repositories/factory.py:375-382` and `daemon/__main__.py:102` read the resolver only, so under a `POSTGRES_URL` the daemon has two connection targets); the trigger-machinery defect (OPEN ITEM 6) is DECLARED, NOT CLOSED; the fence's asyncpg view depends on a private asyncpg API (pinned by a unit test, and it fails CLOSED if that surface ever changes); an unresolvable DSN now exits 78 at the fence instead of reaching the connectivity probe (both are boot failures, the marker differs).
+- **NO NEW MIGRATION.** v0.32.67 adds no migration and no schema change relative to v0.32.66. STAGE ONLY — no promote is performed by this release.
+
 ## [v0.32.66] — 2026-12-12
 
 ### Fixed — the kingdom-gate G1 cancel-path repair lands on the release line; the record says plainly what this release does NOT fix
