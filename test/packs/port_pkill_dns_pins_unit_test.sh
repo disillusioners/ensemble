@@ -12,7 +12,7 @@
 #   tests/unit/test_port_ownership_pins.py
 #   Total: 60 nodes (mechanical `--collect-only` census at this freeze:
 #   60 collected, RC=0, 0 collection errors; per-file 20 / 9 / 31).
-#   Re-stamped 58 -> 60 (2026-12-12, fix release v0.32.62): the two added nodes
+#   Re-stamped 58 -> 60 (2026-12-12, fix release v0.32.63): the two added nodes
 #   are the POSTGRES_URL fence legs in test_db_resolution_guard.py (review finding 6:
 #   the fence's view honors POSTGRES_URL under the same gate as the connection);
 #   per-file delta 18 -> 20. Census moved, never loosened.
