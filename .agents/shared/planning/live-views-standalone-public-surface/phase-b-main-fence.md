@@ -1,0 +1,80 @@
+# Phase B — the MAIN-PROCESS FENCE (DEFERRED)
+
+**Plan item:** ENSEMBLE-53 · **Job:** `ce89f06a-b321-44ff-8929-7114f0582d48` · **Board:** `wi-d4cd7ddc`
+**Branch:** `feature/live-views-standalone-public-surface` · **Base:** `origin/latest` @ `56de0a81` · **Worktree:** `/home/nea/ensemble-src-wt-live-views-standalone-public` · **Date:** 2026-12-12
+**Status:** PLAN (staged release, not promoted). Markdown only — no code, no commits, no installs, no binds.
+**Sibling artifacts (cite, do not duplicate):** `plan.md` (the master) · `phase-a-standalone-role.md` (the standalone role, its modules, the config surface, the unit artifact) · `proofs-and-release.md` (the D7 matrix — **another planner's**).
+
+> **D4 FENCE FILE: `daemon/api.py`.** The fence's mount-site edit is DEFERRED behind the fix lane's merge landing on `origin/latest`. That merge's sha is a PRECONDITION of this phase.
+
+---
+
+## 1. Objective
+
+Once standalone mode is configured, the MAIN must REFUSE the public live-views family (410 GONE + the stable token `LIVE_VIEWS_PUBLIC_SURFACE_FENCED` + `no-store` + a WARN log) while KEEPING its own private views lane and the minting tools. The refusal is a ROUTE-TABLE entry, not middleware and not a handler check: the public handlers do not exist in a fenced main, and the refusal router is mounted FIRST — before the live-views router and before the SPA catch-all. **THE ORDERING IS THE MECHANISM.**
+
+Phase B delivers exactly one production edit (the `daemon/api.py` mount site) plus the mount-level assertions in phase A's NEW fence test file.
+
+## 2. Files touched (ownership check applied)
+
+| File | Action | Ownership note |
+|---|---|---|
+| `daemon/api.py` | EDIT — the mount-site fence edit (the seam, the conditional includes, the ORDER, the fenced-main health, the main-side tripwire wiring, the main's role-aware boot log) | FIX-LANE-OWNED until the fix lane's merge lands on `origin/latest`; this phase is DEFERRED behind it. If anything needs this file sooner, the overlap is reported BY FILE PATH — never edited early. |
+| `tests/unit/test_standalone_mode_fence.py` | EDIT (the NEW file from phase A) — add the mount-level assertions | MINE (NEW file; no existing test file is touched) |
+| `daemon/services/standalone_mode.py` | USE (no edit) — the resolver + the tripwire function come from phase A | phase A's file |
+| `daemon/routers/live_views_fenced.py` | USE (no edit) — the refusal router comes from phase A | phase A's file |
+| `daemon/routers/live_views.py` | **NOT TOUCHED** — it is FIX-LANE-OWNED (tip `965187724`); "construct the router in halves" is DROPPED | FIX-LANE-OWNED |
+| `tests/unit/services/test_live_view_qa_render.py`, `tests/unit/routers/test_live_view_interactive_csp.py` | **NOT TOUCHED** | NO-TOUCH list |
+| `daemon/tools/live_views.py` | **NOT TOUCHED** — the truthful envelope is a separate, ownership-unconfirmed item (`plan.md` §10 Q3) | ownership UNCONFIRMED |
+
+## 3. Preconditions
+
+| # | Precondition | Status |
+|---|---|---|
+| P1 | The fix lane's merge lands on `origin/latest`; its sha is recorded in `plan.md` | **BLOCKING for §4 entirely** |
+| P2 | Phase A's resolver, refusal router, config keys and tripwire function exist (they are the inputs of the mount) | satisfied by phase A |
+| P3 | The fix lane's transport work (the opaque-origin CORS defect) lands before the cut | a `plan.md`/release gate, not a phase-B gate — recorded so phase B is not read as clearing it |
+
+## 4. Steps
+
+| # | Step | Done when |
+|---|---|---|
+| **B1** | **The seam** in `daemon/api.py`: extract `_mount_live_views_surface(app, config)`; the live-views include (`:8215`), the interactive include (`:8194`) and the refusal include become conditional on the resolved role and on `live_views.enabled`. | the main's route table is role-dependent and the seam is one call site |
+| **B2** | **The ORDER**: the refusal router is included FIRST — before the live-views router and before the SPA catch-all (`:8266`). It is a prefix-first match on `/views/public`, so it answers the WHOLE namespace (the passcode lane, the board page, the gate-free mermaid alias, the interactive endpoints) and the private catch-all can never match `root_name="public"` and serve public content. The ordering is pinned by a test (a route-table index assertion), not by a comment. | the refusal answers every path under the namespace; the private catch-all never answers it |
+| **B3** | **The fenced main KEEPS its private lane**: the direct `/views/{root}/{rel}` lane, the private mermaid alias and the minting tools (`view_link`, `board_link`, `view_qa_publish`, the passcode mint/refresh, `view_qa_rotate_token` — an agent-side tool, main-only, never an HTTP endpoint) stay mounted and keep working. | a real-root private read still answers on the fenced main; the minting tools still mint |
+| **B4** | **The fenced main's health is truthful**: `/views/livez` answers 200 `{status:"fenced", role:"main", enabled:true, serving:false}` (+ the token) — NEVER "ok"; and with `live_views.enabled=false` NO `/views` content route is mounted and the health route answers 503 `disabled` (verify — today's mount is unconditional and the routers collapse to a uniform 404; do not assume). | the health body matches the surface's behaviour; a disabled subsystem is never reported as "ok" |
+| **B5** | **The main-side tripwire wiring**: call phase A's tripwire function at the live-views wiring region of the lifespan, comparing the POST-RESTART RUNTIME value (`config.auth.live_view_external_base_url_fallback`, copied once at the lifespan — measured `daemon/api.py:4016`, logged `:4034`) against the expected public origin ⇒ LOUD, NON-BLOCKING `LIVE_VIEWS_MINT_BASE_MISMATCH` (or `..._UNSET`); never raises. | the main warns loudly when the running value is not the public origin, and reads the RUNTIME value, not the config file |
+| **B6** | **The main's role-aware boot log**, in the existing source-tier shape: `[LiveViews] role=main external_base_url=… source=yaml\|env\|default` (and the public role's counterpart line in phase A). | the effective value AND its tier are on the record; the file is never the evidence |
+| **B7** | **The mount-level assertions** in `tests/unit/test_standalone_mode_fence.py`: role absent ⇒ today's behaviour (the public paths exist and answer as they do now — NOT 410); role `main-fenced` ⇒ the refusal answers the namespace (a GET and an interactive POST), the private lane still answers, the ORDER pin holds, no page-shaped CSP rides on the 410, `/views/livez` says fenced, the WARN line carries the token; role `public-surface` ⇒ the main's route table carries NO `/views/public` handler. | all three directions asserted, in the NEW test file only |
+
+## 5. Acceptance criteria
+
+| # | Criterion |
+|---|---|
+| AC1 | Role absent ⇒ the main's behaviour is today's (both directions of the proof — one direction proves nothing). |
+| AC2 | Role `main-fenced` ⇒ every path under `/views/public` answers 410 + `{"error":"live_views_public_surface_fenced","reason_token":"LIVE_VIEWS_PUBLIC_SURFACE_FENCED","serving":false}` + `Cache-Control: no-store` + its OWN headers + **NO page-shaped CSP**, and the WARN log carries the token. |
+| AC3 | The refusal is in the ROUTE TABLE, before the live-views router and before the SPA catch-all (the order is asserted by route-table index). |
+| AC4 | The private lane keeps answering on the fenced main, and the minting tools keep working. |
+| AC5 | The main's role `public-surface` ⇒ its route table carries no `/views/public` handler (the main never serves the public surface in any role). |
+| AC6 | `/views/livez` on a fenced main ⇒ 200 `{status:"fenced", serving:false}` — never "ok"; with `live_views.enabled=false` ⇒ 503 `disabled` and no `/views` content route mounted. |
+| AC7 | The tripwire fires on a runtime mint base ≠ the public origin, is non-blocking, and never raises. |
+| AC8 | The main's boot log states the role, the effective base and its source tier. |
+
+## 6. The D7 leg this phase closes
+
+**LEG 1 — the main refuses when configured, and still serves when not.** Phase B supplies the refusal body, the refusal headers, the ordering invariant, the fenced-main health and the two-direction mount test. (LEG 8 compares the census's allow-list with the edge scope; LEG 4's harness is the fix lane's; LEG 2/3/5/6/7 are phase A's.)
+
+## 7. Risks and residuals
+
+- A later include inserted before the refusal router silently unfences ⇒ the ORDER is a pinned test assertion.
+- A merge collision on `daemon/api.py` ⇒ the phase waits for the fix lane's merge sha; any earlier need is reported by path.
+- The "private catch-all swallows `root_name=public`" hazard is closed by the ORDER (not by splitting the router, which is not ours to split). The content-leak half is already closed at the data layer.
+- The fenced main still holds the minting tools ⇒ the flip (a main restart) is a ceremony act, and the tripwire is what makes a missed flip loud.
+
+## 8. Out of scope for phase B
+
+The standalone process and its artifacts (phase A) · the base-URL flip act and the main restart it needs (the Emperor's ceremony) · the edge route / DNS / TLS / ufw (the data-center-scripts lane + operator acts) · the fix lane's files · the D7 matrix and the release mechanics (the other planner's) · splitting the live-views router into halves (dropped — the file is fix-lane-owned) · the truthful `view_link` envelope (`daemon/tools/live_views.py`, ownership unconfirmed — `plan.md` §10 Q3).
+
+## 9. What phase B waits for
+
+**The fix lane's merge on `origin/latest`** (its sha recorded at landing). Nothing else. Until it lands, this phase's only permitted activity is the report-by-path of any overlap.
