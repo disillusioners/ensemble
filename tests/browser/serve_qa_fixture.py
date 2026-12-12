@@ -288,13 +288,12 @@ def build_fixture(
                 )
             return response
 
-    if omit_connect_self or os.environ.get("QA_OMIT_CONNECT_SELF", "").strip() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    ):
-        app.add_middleware(PageCSPMiddleware)
+    # Always register the override middleware: it is a pure passthrough
+    # unless --omit-connect-self / QA_OMIT_CONNECT_SELF=1 /
+    # ?omit_connect_self=1 asks for the override. This keeps the opt-in
+    # semantics (default real CSP passes through untouched) while making
+    # the query-param branch reachable against the default fixture.
+    app.add_middleware(PageCSPMiddleware)
 
     # ORDER IS LOAD-BEARING: interactive FIRST (its prefix would be
     # swallowed by the live-views catch-all otherwise).
