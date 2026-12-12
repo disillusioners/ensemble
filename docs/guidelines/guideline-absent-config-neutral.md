@@ -62,7 +62,7 @@ short-circuit, the branch that admits without the pre-spawn refusal when the gat
 (measured in this tree: the admission-gate flag is read at exactly two places — its
 assignment and that decision — and the containment axis is governed separately by the
 containment mode and the master enable switch, so the brake provably does NOT disarm
-containment; `daemon/config.py:1840-1850` says the same in prose — "OFF disables ONLY the
+containment; `daemon/config.py:1840-1850` in the CURRENT merged tree says the same in prose — "OFF disables ONLY the
 pre-spawn refusal … measure + kill stay armed"). CLAUSE 2 travels with the carve-out: a
 configuration overridden by a higher precedence tier is REPORTED AS OVERRIDDEN — and this
 carve-out overrides nothing, so it is REPORTED AS A DOCUMENTATION EXCEPTION and never as a
@@ -88,10 +88,10 @@ INSTRUMENT NAMED (§4).
 
 | # | Knob | ABSENT => | Direction | Code site (pinned) | DOCUMENTED + EXPOSED by |
 |---|------|-----------|-----------|--------------------|-------------------------|
-| 1 | `RAM_GUARD_ADMISSION_GATE` | ON (True) — the pre-spawn refusal is ARMED | PROTECTIVE (the §2 carve-out family) | `daemon/config.py:1840-1850` (the `admission_gate` Field; measured here — the original cite said :1825-1837, :1825 is the previous field's closing paren) | the Field description itself ("an empty value binds the ON default; OFF values 0/false/no/off" — token-pinned); this table. DO NOT change anything in this family — no behaviour, no threshold, no floor |
+| 1 | `RAM_GUARD_ADMISSION_GATE` | ON (True) — the pre-spawn refusal is ARMED | PROTECTIVE (the §2 carve-out family) | `daemon/config.py:1840-1850` in the CURRENT merged tree (the pin is now TOKEN-anchored at `admission_gate: bool = Field(` — unique in the file — so a concurrent lane's line shift can no longer rot it; measured here — the original cite said :1825-1837, :1825 is the previous field's closing paren) | the Field description itself ("an empty value binds the ON default; OFF values 0/false/no/off" — token-pinned); this table. DO NOT change anything in this family — no behaviour, no threshold, no floor |
 | 2 | `ENSEMBLE_BOOT_AUTO_CONTINUED_PRESERVE` | "1" — the `clear_all` preserve arm (arm 3, the F-1 wedge fix) is ARMED | PROTECTIVE | `daemon/repositories/task/repository.py:184-197` (token-pinned — the g8-discard module edits this file in this merge) | the function docstring VERBATIM: "The default is ON — the F-1 wedge fix is the deliverable; the kill-switch exists for operator opt-out, NOT default-off." (token-pinned); the module comment block above it; this table. This is the exact gate on the preserve arm the g8-discard module sits inside — DO NOT change it |
 | 3 | `snapshot_create_enabled` | OFF (False) | NEUTRAL (an opt-in feature resolves to its no-op) | `daemon/services/snapshot_settings_utils.py:47-61` | the docstring ("``False`` otherwise (unset default, unknown value, missing system project, DB error)") |
-| 4 | the journal pipeline lock wait | `wait_s=30.0`; on lock-not-acquired the tick is SKIPPED (WARNING + `None`; the next tick retries) | PROTECTIVE (the wait shields the journal CAS from shell-writer clobber; the skip is retryable, so it does not starve the house) | `daemon/tools/upgrade_journal.py:3768-3773` and `daemon/tools/upgrade_journal.py:3811-3834` | docstrings at both sites ONLY — thin (in-code), which is exactly why it is declared HERE |
+| 4 | the journal pipeline lock wait | `wait_s=30.0`; on lock-not-acquired the tick is SKIPPED (WARNING + `None`; the next tick retries) | PROTECTIVE (the wait shields the journal CAS from shell-writer clobber; the skip is retryable, so it does not starve the house) | `daemon/tools/upgrade_journal.py:3783` and `daemon/tools/upgrade_journal.py:3844` in the CURRENT merged tree (both pins are now TOKEN-anchored — each anchor is unique in the file — so a concurrent lane's line shift can no longer rot them) | docstrings at both sites ONLY — thin (in-code), which is exactly why it is declared HERE |
 | 5 | `SCHEDULE_CONDITION_ON_NO_DATA` | BOTH STATES — the sibling g8-on-no-data module FLIPS the tree default in this same merge, so the literal default value is deliberately NOT pinned: the tree default BEFORE this merge resolved an absent `on_no_data` to "open" — fail-open on a destructive action; the declaration/default is FIXED IN THIS SAME MERGE to the non-authorising direction ("closed"), because UNKNOWN may never authorise (the standing rule from the condition-gated schedules work, `9e3551f8`) | DESTRUCTIVE-leaning (fail-open toward the action, pre-merge) | STABLE TOKENS ONLY (the literal default is never pinned): the condition key allowlist and the allowed-values set in `daemon/services/schedule_condition.py`, and the values enum of the operator-facing declaration in `daemon/models/schedule.py` | instrument (this lane's static source read): `daemon/services/schedule_condition.py` — the dataclass default at :109, the parse default at :169, the gate's open/closed branch at :339 — and `daemon/models/schedule.py:254-264` (the operator-facing declaration). The disk schedule's STORED condition carries an explicit `on_no_data: open` (live row, §4 (b)); both declared, NEITHER changed by this lane |
 | 6 | `BLUEPRINT_PEAK_HOURS_WINDOW` | the DEFAULT window 12:00–20:00 GMT+7 is ACTIVE — the scan service skips itself inside it | PROTECTIVE (a quiet-hours suppression the operator never asked for, active by default) | `daemon/services/blueprint_scan_service.py` (the defaults + the absent-fallback + the skip branch, token-pinned), `daemon/routers/settings.py` (the duplicated defaults + the GET, token-pinned), `daemon/routers/schemas.py` (the response model, token-pinned); the OPPOSITE consumer `daemon/services/peak_hours.py` (token-pinned) | LIVE-SURFACE EVIDENCE, measured by the independent gate read dcb20b54 (leader 3e8bb909): 13 skips in 7 days, every skip stamped peak=12-20 tz=GMT+7, and ZERO `blueprint_peak_hours_*` rows stored. CODE SIDE, this lane's static source read: the scan service's default-window fallback at `daemon/services/blueprint_scan_service.py:118-133`, its skip branch + skip log at :141-147, the settings router's defaults at `daemon/routers/settings.py:84-88`, its GET at :643-673, and the OPPOSITE absent-rule of the other consumer at `daemon/services/peak_hours.py:11-17`. The two consumers of the SAME three keys DISAGREE — one ACTIVE-by-default, one neutral-by-absent; both declared here |
 | 7 | `POSTGRES_AMBIENT_TIER2_GUARD` | REFUSED (exit 78) — the tier-2 ambient first boot is refused unless `ENSEMBLE_DB_AMBIENT_ALLOW=1` | DESTRUCTIVE (the refusal prevents an accidental ambient-POSTGRES connection) | `daemon/ensemble_config.py:138` (`assert_db_resolution_sanctioned`; token-pinned — the g8-precedence module edits this file in this merge) | the guard's docstring + the refusal MARKER log line ("DB RESOLUTION REFUSED (rogue-containment)…" — token-pinned); this table |
@@ -206,29 +206,48 @@ Format (the house shape — checked by
 - the separator is EXACTLY `" :: "` (one space, two colons, one space); lines whose first
   non-space character is `#` are comments, not pins; EXACTLY ONE register block.
 
-**Pin-form rule for THIS merge (the correction of record):** LINE/RANGE pins are used
-ONLY for files NO sibling module edits in this merge
-(`daemon/services/snapshot_settings_utils.py`, `daemon/tools/upgrade_journal.py`,
-`daemon/services/ram_guard/guard.py`); EVERY other cited file carries TOKEN pins, because
-sibling modules in this same merge edit those files and line numbers rot at merge time. A
-file:line instrument cite in the prose of a token-pinned file is therefore backed at FILE
-level: the token is an exact substring of the file and REDs if a sibling edit removes the
-cited content. No sibling module's NEW test file is cited anywhere in this artifact.
-**EXCEPTION, measured after the fact:** `daemon/config.py` IS edited in this merge (the
-g8-metrics-tier-doc sibling corrected the SAME false surface claim on the config surface —
-a description-only edit), so its LINE pins were RE-STAMPED to the post-edit lines
-(`admission_gate` 1826->1840, `metrics_enabled` 957->962). A re-stamp is not a new pin:
-the count is unchanged, and the register's discipline did exactly what it exists for —
-the moved anchor went RED on the merged tree and was re-pointed, not loosened.
+**Pin-form rule for THIS merge (the correction of record):** TOKEN pins are the DEFAULT —
+every cited file carries a TOKEN pin (an exact substring of the file), because sibling
+modules in this same merge edit the cited files and line numbers rot at merge time. LINE
+pins are used ONLY for files NO concurrent lane edits
+(`daemon/services/snapshot_settings_utils.py`, `daemon/services/ram_guard/guard.py`,
+`daemon/services/metrics_gate.py`). A file:line instrument cite in the prose of a
+token-pinned file is therefore backed at FILE level: the token is an exact substring of the
+file and REDs only if a sibling edit REMOVES the cited content — never because a sibling
+added lines above it. No sibling module's NEW test file is cited anywhere in this artifact.
+
+**TWO ROTS, DISCLOSED IN PLACE, AND WHY THE REGISTER IS NOW TOKEN-ANCHORED.** This
+register has been re-anchored TWICE tonight, and both times for exactly the same reason —
+THREE concurrent lanes are editing the same files, so a LINE pin on a concurrently-edited
+file is a promise nobody can keep:
+
+- ROT 1 (the config.py rot): the g8-metrics-tier-doc sibling corrected the SAME false
+  surface claim on the config surface (a description-only edit), which shifted
+  `admission_gate` 1826 -> 1840 (+14) and `metrics_enabled` 957 -> 962 (+5) — TWO anchors,
+  not one;
+- ROT 2 (the journal-lock rot): another lane's 27 commits touched
+  `daemon/tools/upgrade_journal.py`, shifting the two journal-lock anchors 3768 -> 3783
+  (+15) and 3811 -> 3844 (+33).
+
+The DURABLE FIX, not another line re-stamp: the four line pins on those two
+concurrently-edited files are now TOKEN pins — `daemon/config.py :: admission_gate: bool =
+Field(`, `daemon/config.py :: metrics_enabled: bool = Field(`,
+`daemon/tools/upgrade_journal.py :: Acquires the journal pipeline lock with`,
+`daemon/tools/upgrade_journal.py :: Acquires the journal's per-env pipeline lock with`.
+Each anchor is UNIQUE in its file (1 occurrence each), so each token pin is exactly as
+precise as the line pin it replaces, and it is IMMUNE to the line shifts that keep
+arriving. The pin COUNT is unchanged (36): this is a FORM change, not an addition. The
+prose cites below name the CURRENT merged-tree line numbers AND say that the pins are
+token-anchored, so a reader can still find the site when the lines move again.
 
 <!-- pin-register: begin -->
-# --- row 1: RAM_GUARD_ADMISSION_GATE (the §2 carve-out family; LINE-pinned — RE-STAMPED to the post-sibling-edit lines: the g8-metrics-tier-doc sibling shifted this file by +14) ---
-daemon/config.py:1840-1850 :: admission_gate: bool = Field(
+# --- row 1: RAM_GUARD_ADMISSION_GATE (the §2 carve-out family; TOKEN-anchored after the two rots — see the pin-form rule above) ---
+daemon/config.py :: admission_gate: bool = Field(
 daemon/config.py :: an empty value binds the ON
 # --- row 1 (cont.): the IMMEDIATE BRAKE's short-circuit — the branch that ADMITS without the pre-spawn refusal when the gate is OFF (LINE-pinned — nobody edits this file in this merge) ---
 daemon/services/ram_guard/guard.py:866 :: if not self._enabled or not self._admission_gate:
-# --- Block 1's data-path measurement: the managed tier's metrics switch (LINE-pinned — RE-STAMPED to the post-sibling-edit lines: the same sibling edit shifted this Field by +5) ---
-daemon/config.py:962-978 :: metrics_enabled: bool = Field(
+# --- Block 1's data-path measurement: the managed tier's metrics switch (TOKEN-anchored after the two rots) ---
+daemon/config.py :: metrics_enabled: bool = Field(
 # --- Block 1's metrics-surface citations: the gate's CONSULTED name + its one-shot receipt (LINE-pinned — no sibling edits this file) ---
 daemon/services/metrics_gate.py:104 :: ENV_VAR = "ENSEMBLE_METRICS_ENABLED"
 daemon/services/metrics_gate.py:124 :: "`ENSEMBLE_METRICS_ENABLED` unset; deferring to `limits.metrics_enabled`"
@@ -247,9 +266,9 @@ daemon/repositories/task/repository.py :: the F-1 wedge fix is the deliverable
 daemon/repositories/task/repository.py :: BOOT_AUTO_CONTINUED_PRESERVE_KILL_SWITCH_ENV
 # --- row 3: snapshot_create_enabled (LINE-pinned — no sibling edits this file) ---
 daemon/services/snapshot_settings_utils.py:47-61 :: async def get_snapshot_create_enabled(repo) -> bool:
-# --- row 4: the journal pipeline lock wait, 30 s wait-then-skip (LINE-pinned — no sibling edits this file) ---
-daemon/tools/upgrade_journal.py:3768-3773 :: Acquires the journal pipeline lock with
-daemon/tools/upgrade_journal.py:3811-3834 :: Acquires the journal's per-env pipeline lock with
+# --- row 4: the journal pipeline lock wait, 30 s wait-then-skip (TOKEN-anchored after the two rots) ---
+daemon/tools/upgrade_journal.py :: Acquires the journal pipeline lock with
+daemon/tools/upgrade_journal.py :: Acquires the journal's per-env pipeline lock with
 # --- row 5: SCHEDULE_CONDITION_ON_NO_DATA (TOKEN-pinned — the g8-on-no-data module flips the default in this merge; the literal default value is NEVER pinned) ---
 daemon/services/schedule_condition.py :: _ALLOWED_KEYS = {"type", "metric", "op", "threshold", "on_no_data"
 daemon/services/schedule_condition.py :: ON_NO_DATA_VALUES
