@@ -1,11 +1,13 @@
 import asyncio
 import importlib
+import inspect
 import os
 import sys
 import types
 from pathlib import Path
 
 import pytest
+import yaml
 
 from daemon.config import LiveViewsConfig, LiveViewsRootConfig
 from daemon.services.live_views import LiveViewsService
@@ -998,3 +1000,117 @@ def test_f5_real_service_rotate_rewrites_the_served_page(
     assert len(qids) == 2
     for qid in qids:
         assert qid in html
+
+
+# ─────────────────────────────────────────────────────────────────
+# GUIDANCE PINS (iqa-guidance, 2026-12-12):
+#   (a) the tool's DESCRIPTION — langchain derives it from the
+#       docstring, so the description IS the docstring — carries the
+#       publishing guidance, and the ORIGINAL one-liner survives
+#       byte-for-byte (the guidance is APPENDED, never a rewrite);
+#   (b) the shipped skill body carries the same rule and the four
+#       verbs, and the skill-set entry matches the body.
+# ─────────────────────────────────────────────────────────────────
+
+#: The ORIGINAL description of ``view_qa_publish`` — pinned
+#: byte-for-byte: the guidance is appended, the sentence is never
+#: rewritten.
+ORIGINAL_PUBLISH_DESCRIPTION = "Publish an interactive Q&A live view."
+
+#: The guidance the description must carry, in substance.
+PUBLISH_GUIDANCE_PHRASES = (
+    "typed questions",
+    "the template renders the page",
+    "Do NOT write HTML for a Q&A view",
+    "view_qa_answers",
+)
+
+#: Repo root — three parents up from ``tests/unit/tools/<this>.py``.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+ARI_SKILL_SET_PATH = REPO_ROOT / "agents" / "ari" / "skill-set.yaml"
+ARI_SKILL_TEMPLATE_DIR = REPO_ROOT / "agents" / "ari" / "skills-template"
+
+#: The shipped skill id (the skill-set entry name AND the body file
+#: stem — the seed service resolves the body by name).
+QA_LIVE_VIEW_SKILL = "qa-live-view-publishing"
+
+
+def _tool_function(tool_obj):
+    """Return the underlying function of a built tool (async or sync)."""
+    return getattr(tool_obj, "coroutine", None) or getattr(tool_obj, "func", None)
+
+
+def test_publish_description_carries_the_publishing_guidance(manager):
+    """The tool's DESCRIPTION carries the guidance; the original sentence
+    survives byte-for-byte and the description IS the docstring."""
+    tools = create_live_view_qa_tools(manager, current_instance_id="i", agent_id="ari")
+    publish = tools[0]
+    assert publish.name == "view_qa_publish"
+    description = publish.description or ""
+    # the ORIGINAL sentence survives — append-only, never a rewrite
+    assert description.startswith(ORIGINAL_PUBLISH_DESCRIPTION)
+    lowered = " ".join(description.lower().split())
+    for phrase in PUBLISH_GUIDANCE_PHRASES:
+        assert " ".join(phrase.lower().split()) in lowered, phrase
+    # the description IS the docstring — the two can never drift apart
+    fn = _tool_function(publish)
+    assert fn is not None
+    assert inspect.cleandoc(fn.__doc__ or "") == description
+
+
+def test_the_qa_live_view_skill_body_ships_with_the_rule():
+    """The shipped skill body carries the rule, the shape and the verbs."""
+    body_path = ARI_SKILL_TEMPLATE_DIR / f"{QA_LIVE_VIEW_SKILL}.md"
+    assert body_path.is_file(), body_path
+    body = body_path.read_text(encoding="utf-8")
+
+    # the frontmatter version matches the skill-set entry (house pattern)
+    assert "version: 1.0.0" in body
+
+    # THE RULE — never write HTML for a Q&A view
+    assert "Never write HTML for a Q&A view" in body
+    assert "the template renders it" in body
+
+    # the typed question shape
+    for token in (
+        "`text`",
+        "`single`",
+        "`multi`",
+        "`required`",
+        "`options`",
+        "`recommended`",
+    ):
+        assert token in body, token
+
+    # the four verbs
+    for verb in (
+        "view_qa_publish",
+        "view_qa_answers",
+        "view_qa_notify",
+        "view_qa_rotate_token",
+    ):
+        assert verb in body, verb
+
+    # the flow: the user saves per question, then commits; the write
+    # token gates the writes
+    assert "saved per question" in body
+    assert "commits the set" in body
+    assert "write token gates the writes" in body
+
+    # how the answers are consumed
+    assert "required_answered/required_total" in body
+
+
+def test_the_ari_skill_set_carries_the_qa_live_view_entry():
+    """The ari skill-set entry exists, is task-scoped, and every ari
+    skill-set entry has a body (the seed service's contract)."""
+    data = yaml.safe_load(ARI_SKILL_SET_PATH.read_text(encoding="utf-8"))
+    entries = {s["name"]: s for s in data["skills"]}
+    assert QA_LIVE_VIEW_SKILL in entries, sorted(entries)
+    entry = entries[QA_LIVE_VIEW_SKILL]
+    assert entry["version"] == "1.0.0"
+    assert entry["auto_load"] is False
+    assert entry["category"] == "execution"
+    assert entry["description"].strip()
+    for name in entries:
+        assert (ARI_SKILL_TEMPLATE_DIR / f"{name}.md").is_file(), name

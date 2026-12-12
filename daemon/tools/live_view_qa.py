@@ -305,7 +305,21 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         questions: Annotated[list, Field(description="Questions.")],
         overwrite: Annotated[bool, Field(default=False)] = False,
     ) -> str:
-        """Publish an interactive Q&A live view."""
+        """Publish an interactive Q&A live view.
+
+        Use this tool to publish a Q&A view with view_qa_publish using typed
+        questions — the template renders the page. Do NOT write HTML for a
+        Q&A view: publish typed questions and let the template render it.
+
+        Each question is one dict: ``text`` (the question), ``type``
+        ("text" | "single" | "multi"), ``required`` (bool), ``options``
+        (a non-empty list of strings for "single"/"multi", null for
+        "text") and ``recommended`` (one of the options, or null). The user
+        saves each answer on the page and then commits the set; the write
+        token carried by the page gates those writes. Read the answers back
+        with ``view_qa_answers``. The shipped skill qa-live-view-publishing
+        carries the full flow.
+        """
         if not _is_views_authorized(caller_agent_id, VIEW_QA_AGENTS):
             return _error(
                 "view_qa_publish is restricted to the 'ari' agent — "
