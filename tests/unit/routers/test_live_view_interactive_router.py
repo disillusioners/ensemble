@@ -3,15 +3,18 @@ interactive live-view WRITE path (2026-12-12).
 
 The router is the HTTP-shaped view on top of the interactive service
 (``daemon.services.live_view_interactive_service`` — a sibling
-module). The service module is NOT importable in this worktree (it
-lands from the parallel data module), so:
+module). The service module is resolved from ``app.state`` and
+DUCK-TYPED, never imported by the router, so:
 
 * the endpoint tests drive a TEST DOUBLE injected into
   ``app.state.live_view_interactive_service`` (the router duck-types
   it — it never imports it), and
 * the real-service integration test at the bottom is guarded by
-  ``pytest.importorskip`` — it SKIPS here and RUNS on the merged
-  tree.
+  ``pytest.importorskip`` so the file still degrades on a tree where
+  the service module is absent — on the MERGED tree it RUNS (never
+  skips) against a FILE-BACKED SQLite engine and asserts the full
+  commit-gate lifecycle, including the required-question negative
+  control.
 
 Test inventory:
 
@@ -31,16 +34,20 @@ Test inventory:
   the notify answers 503.
 * Group F — the method-surface contract survives: POST on any other
   ``/views`` path still answers 405/404.
-* Group G — the real service (importorskip-guarded).
+* Group G — the REAL service (importorskip-guarded, file-backed
+  SQLite) — the required gate is asserted, never skipped.
+* Group H — FAIL-CLOSED config gate: with ``live_views.enabled``
+  False the production boot seam wires NO interactive service and
+  every endpoint answers the uniform 404 (never 401/200).
 """
 
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 import pathlib
 import secrets
+import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -838,34 +845,71 @@ def test_the_interactive_endpoints_are_reached_before_the_catch_all():
 # ─────────────────────────────────────────────────────────────────
 
 
-def _real_service_modules() -> list[Any]:
-    """Import the service module + any model module it registers."""
-    modules = []
-    service_module = importlib.import_module(
-        "daemon.services.live_view_interactive_service"
+def _install_real_service_module(monkeypatch: Any) -> Any:
+    """Install the REAL service module under its canonical name.
+
+    ``tests/unit/tools/test_live_view_qa_tool.py`` installs a FAKE
+    module under ``sys.modules["daemon.services.live_view_interactive_service"]``
+    at IMPORT time — i.e. at COLLECTION time, so the fake shadows the
+    real implementation for the WHOLE session (every later import of
+    the service resolves to the fake). A test that claims to exercise
+    "the real service" would otherwise silently exercise the fake.
+
+    This helper loads the REAL source file from disk and installs it
+    under the canonical name for the duration of the test — the
+    ``monkeypatch`` fixture restores whatever was in ``sys.modules``
+    before, so the other file's own tests keep seeing their fake.
+    """
+    import importlib.util
+
+    source = (
+        pathlib.Path(__file__).resolve().parents[3]
+        / "daemon"
+        / "services"
+        / "live_view_interactive_service.py"
     )
-    modules.append(service_module)
-    for candidate in (
-        "daemon.repositories.live_view_interactive.models",
-        "daemon.repositories.live_view_interactive.models_",
-        "daemon.models.live_view_interactive",
-    ):
-        try:
-            modules.append(importlib.import_module(candidate))
-        except Exception:  # noqa: BLE001 — optional candidate
-            continue
-    return modules
+    if not source.exists():
+        pytest.skip(
+            "the real interactive service module is absent on this tree"
+        )
+    spec = importlib.util.spec_from_file_location(
+        "daemon.services.live_view_interactive_service", source
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setitem(
+        sys.modules,
+        "daemon.services.live_view_interactive_service",
+        module,
+    )
+    return module
 
 
 def _create_real_service(engine):
-    """Build the real service on a temp SQLite engine."""
+    """Build the REAL service on a FILE-BACKED temp SQLite engine.
+
+    The four interactive tables are registered on the shared SQLModel
+    metadata by importing the model module, then created explicitly.
+
+    FILE-BACKED, NOT ``":memory:"``: a ``:memory:`` SQLite engine's
+    database is CONNECTION-SCOPED — the service opens a new
+    ``Session`` (⇒ a new connection) per call, so an in-memory engine
+    hands every call an EMPTY database (the classic "connection-scoped
+    tables trap").
+    """
     from sqlmodel import SQLModel
 
-    _real_service_modules()
-    try:
-        SQLModel.metadata.create_all(engine)
-    except Exception:  # noqa: BLE001 — the service may create its own tables
-        pass
+    from daemon.repositories.live_view_interactive.models import (  # noqa: F401
+        LiveViewInteractiveAnswer,
+        LiveViewInteractiveCommit,
+        LiveViewInteractiveQuestion,
+        LiveViewInteractiveView,
+    )
+
+    # The import above registers the four tables on the shared
+    # metadata; ``create_all`` emits them onto the temp database.
+    SQLModel.metadata.create_all(engine)
     from daemon.services.live_view_interactive_service import (
         LiveViewInteractiveService,
     )
@@ -873,78 +917,57 @@ def _create_real_service(engine):
     return LiveViewInteractiveService(engine=engine)
 
 
-def _create_view(service, engine, **kwargs):
-    """``create_view`` with one retry when the tables are missing.
+#: The question dicts ``define_questions`` ACCEPTS — the C5 INPUT
+#: contract (``type`` / ``text`` / ``required`` / ``options`` /
+#: ``recommended``), NOT the C7 output shape (``answer_type`` /
+#: ``recommended_option``). The service raises ``invalid_answer`` for
+#: any other spelling, so there is exactly ONE shape here — no
+#: candidate list, no skip fallback.
+_REQUIRED_QUESTION: dict[str, Any] = {
+    "type": "single",
+    "text": "Which layout?",
+    "required": True,
+    "options": ["A", "B"],
+    "recommended": "A",
+}
+_OPTIONAL_QUESTION: dict[str, Any] = {
+    "type": "text",
+    "text": "Why?",
+    "required": False,
+    "options": None,
+    "recommended": None,
+}
 
-    The service's tables may be created by the migration (not by the
-    test), so a temp SQLite engine can start out empty — the retry
-    creates them from the registered metadata and calls again.
+
+def test_real_service_save_answer_then_commit(tmp_path, monkeypatch):
+    """REAL service, FILE-BACKED SQLite — the full commit-gate lifecycle.
+
+    ``pytest.importorskip`` keeps this file degrading on a tree where
+    the service module is absent; on the MERGED tree it RUNS (never
+    skips) and asserts the whole contract:
+
+    (a) ``GET /state`` → 200, the C7 shape, ``can_commit`` false;
+    (b) answering ONLY the optional question → 200, still not
+        committable;
+    (c) ``POST /commit`` → 409 ``required_unanswered`` with the
+        REQUIRED question's id in ``missing_question_ids`` — the
+        NEGATIVE CONTROL, asserted (never skipped);
+    (d) answering the required question → 200;
+    (e) ``POST /commit`` → 200 with an ``answer_set_hash``; a second
+        ``GET /state`` shows ``commit.state == "committed"``;
+    (f) ``POST /commit`` with a WRONG token → 401
+        ``write_token_invalid``.
     """
-    try:
-        return service.create_view(**kwargs)
-    except Exception as exc:  # noqa: BLE001 — only a missing table retries
-        if "no such table" not in str(exc).lower():
-            raise
-        from sqlmodel import SQLModel
-
-        SQLModel.metadata.create_all(engine)
-        return service.create_view(**kwargs)
-
-
-def _is_required(question: Any) -> bool:
-    """Is the question required? (object OR dict shape)."""
-    if isinstance(question, dict):
-        return bool(question.get("required"))
-    return bool(getattr(question, "required", False))
-
-
-def _required_honored(service: Any, view_id: str) -> bool:
-    """Did the service honour the ``required`` flag?
-
-    Unknown (the listing failed / the shape differs) ⇒ False ⇒ the
-    negative control is skipped rather than asserted on a guess.
-    """
-    try:
-        questions = service.list_questions(view_id)
-    except Exception:  # noqa: BLE001 — unknown ⇒ do not assert
-        return False
-    try:
-        return any(_is_required(q) for q in questions)
-    except Exception:  # noqa: BLE001 — unknown ⇒ do not assert
-        return False
-
-
-#: The question-dict candidates for ``define_questions`` — the brief
-#: freezes the OUTPUT shape (C7), not the input dict, so the test
-#: tries the natural spelling first and degrades to the minimal one.
-_QUESTION_CANDIDATES: tuple[dict[str, Any], ...] = (
-    {
-        "text": "Which layout?",
-        "answer_type": "text",
-        "required": True,
-        "options": [],
-        "recommended_option": None,
-    },
-    {
-        "text": "Which layout?",
-        "answer_type": "text",
-        "required": True,
-    },
-    {"text": "Which layout?"},
-)
-
-
-def test_real_service_save_answer_then_commit(tmp_path):
-    """REAL service, temp SQLite engine — SKIPS until the service
-    module lands (it is the parallel data module's file)."""
     pytest.importorskip("daemon.services.live_view_interactive_service")
+    real_module = _install_real_service_module(monkeypatch)
     from sqlalchemy import create_engine
 
     engine = create_engine(f"sqlite:///{tmp_path / 'interactive.db'}")
     service = _create_real_service(engine)
-    view_id, write_token = _create_view(
-        service,
-        engine,
+    # The REAL implementation — never the session-wide fake another
+    # test module installs under the same name.
+    assert type(service) is real_module.LiveViewInteractiveService
+    view_id, write_token = service.create_view(
         root_name="reports",
         rel_path="questions.html",
         title="Product questions",
@@ -953,52 +976,277 @@ def test_real_service_save_answer_then_commit(tmp_path):
         project_id=None,
     )
 
-    question_ids = None
-    for candidate in _QUESTION_CANDIDATES:
-        try:
-            question_ids = service.define_questions(view_id, [candidate])
-            break
-        except Exception:  # noqa: BLE001 — try the next spelling
-            continue
-    if not question_ids:
-        pytest.skip(
-            "the real service rejected every known question-dict shape — "
-            "the input contract is not the one this test assumes"
-        )
+    # ``define_questions`` APPENDS — only the ids returned by THIS
+    # call may be used.
+    question_ids = service.define_questions(
+        view_id, [_REQUIRED_QUESTION, _OPTIONAL_QUESTION]
+    )
+    assert len(question_ids) == 2
+    required_qid, optional_qid = question_ids
 
     app = _build_app(interactive_service=service, jobs=None)
     with TestClient(app) as client:
-        # The required gate is enforced by the REAL service: an
-        # unanswered required question refuses the commit.
-        if _required_honored(service, view_id):
-            refused = client.post(
-                f"{INTERACTIVE_PREFIX}/{view_id}/commit",
-                headers={WRITE_TOKEN_HEADER: write_token},
-            )
-            assert refused.status_code == 409
-            assert refused.json()["error"] == "required_unanswered"
+        auth = {WRITE_TOKEN_HEADER: write_token}
 
+        # (a) the initial state — the C7 envelope, nothing committable
+        state = client.get(
+            f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=auth
+        )
+        assert state.status_code == 200
+        payload = state.json()
+        assert payload["view_id"] == view_id
+        assert payload["title"] == "Product questions"
+        assert payload["creator_agent_id"] == "designer"
+        assert payload["required_total"] == 1
+        assert payload["required_answered"] == 0
+        assert payload["can_commit"] is False
+        assert payload["commit"]["state"] == "none"
+        assert [q["id"] for q in payload["questions"]] == question_ids
+        first = payload["questions"][0]
+        for key in (
+            "id",
+            "ordinal",
+            "text",
+            "answer_type",
+            "required",
+            "recommended_option",
+            "options",
+            "answer",
+            "saved_at",
+        ):
+            assert key in first, key
+        assert first["required"] is True
+        assert first["answer_type"] == "single"
+        assert first["options"] == ["A", "B"]
+
+        # (b) the OPTIONAL question only — the view stays UNCOMMITTABLE
         saved = client.post(
             f"{INTERACTIVE_PREFIX}/{view_id}/answer",
-            headers={WRITE_TOKEN_HEADER: write_token},
-            json={"question_id": question_ids[0], "value": "A"},
+            headers=auth,
+            json={"question_id": optional_qid, "value": "because it fits"},
         )
         assert saved.status_code == 200
         assert saved.json()["ok"] is True
+        assert saved.json()["question_id"] == optional_qid
+        assert saved.json()["required_answered"] == 0
+        assert saved.json()["can_commit"] is False
+        state = client.get(
+            f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=auth
+        )
+        assert state.status_code == 200
+        assert state.json()["can_commit"] is False
+        assert state.json()["required_answered"] == 0
 
+        # (c) NEGATIVE CONTROL — the required question is still
+        # unanswered, so the commit is refused (server-side gate).
+        refused = client.post(
+            f"{INTERACTIVE_PREFIX}/{view_id}/commit", headers=auth
+        )
+        assert refused.status_code == 409
+        refused_body = refused.json()
+        assert refused_body["error"] == "required_unanswered"
+        assert required_qid in refused_body["missing_question_ids"]
+
+        # (d) the REQUIRED question — now the gate opens
+        saved = client.post(
+            f"{INTERACTIVE_PREFIX}/{view_id}/answer",
+            headers=auth,
+            json={"question_id": required_qid, "value": "A"},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["ok"] is True
+        assert saved.json()["required_answered"] == 1
+        assert saved.json()["can_commit"] is True
+
+        # (e) the commit — durable, hashed, and visible in the state
         committed = client.post(
-            f"{INTERACTIVE_PREFIX}/{view_id}/commit",
-            headers={WRITE_TOKEN_HEADER: write_token},
+            f"{INTERACTIVE_PREFIX}/{view_id}/commit", headers=auth
         )
         assert committed.status_code == 200
-        payload = committed.json()
-        assert payload["ok"] is True
-        assert payload["answer_set_hash"]
-        assert payload["answers"]
-
+        commit_payload = committed.json()
+        assert commit_payload["ok"] is True
+        assert commit_payload["view_id"] == view_id
+        assert commit_payload["committed_at"]
+        assert commit_payload["answer_set_hash"]
+        assert {a["id"] for a in commit_payload["answers"]} == set(
+            question_ids
+        )
         state = client.get(
-            f"{INTERACTIVE_PREFIX}/{view_id}/state",
-            headers={WRITE_TOKEN_HEADER: write_token},
+            f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=auth
         )
         assert state.status_code == 200
         assert state.json()["commit"]["state"] == "committed"
+        assert (
+            state.json()["commit"]["answer_set_hash"]
+            == commit_payload["answer_set_hash"]
+        )
+
+        # (f) a WRONG token never opens the lane
+        wrong = client.post(
+            f"{INTERACTIVE_PREFIX}/{view_id}/commit",
+            headers={WRITE_TOKEN_HEADER: "not-the-write-token"},
+        )
+        assert wrong.status_code == 401
+        assert wrong.json() == {"error": "write_token_invalid"}
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group H — FAIL-CLOSED config gate (the production boot seam)
+# ─────────────────────────────────────────────────────────────────
+
+
+def _config_with_live_views(enabled: bool) -> Any:
+    """A minimal config double exposing ``live_views.enabled``."""
+    return SimpleNamespace(
+        live_views=SimpleNamespace(enabled=enabled),
+    )
+
+
+class _ManagerDouble:
+    """A manager double exposing only ``engine``."""
+
+    def __init__(self, engine: Any) -> None:
+        self.engine = engine
+
+
+def _interactive_only_app() -> FastAPI:
+    """A bare app carrying the interactive router (no service wired)."""
+    app = FastAPI()
+    app.include_router(build_router())
+    return app
+
+
+def test_the_interactive_lane_is_inert_when_live_views_are_disabled():
+    """FAIL-CLOSED: with live views DISABLED the lane is not wired.
+
+    The interactive service used to be built UNCONDITIONALLY in the
+    lifespan — the public WRITE lane stayed live (fail-open) against
+    the subsystem's own posture (the passcode substrate is wired only
+    inside the ``if config.live_views.enabled:`` block).
+
+    The REAL production seam is called here — not a test-side copy of
+    the wiring (``daemon.api._wire_live_view_interactive_service``).
+    """
+    from daemon.api import _wire_live_view_interactive_service
+
+    app = _interactive_only_app()
+
+    _wire_live_view_interactive_service(
+        app,
+        _config_with_live_views(False),
+        _ManagerDouble(engine=object()),
+    )
+
+    assert not hasattr(app.state, "live_view_interactive_service"), (
+        "the interactive service must NOT be wired when live views are "
+        "disabled — the public write lane would stay live (fail-open)"
+    )
+
+    with TestClient(app) as client:
+        responses = [
+            client.get(
+                f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/state", headers=_auth()
+            ),
+            client.post(
+                f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+                headers=_auth(),
+                json={"question_id": "q1", "value": "A"},
+            ),
+            client.post(
+                f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/commit", headers=_auth()
+            ),
+            client.post(
+                f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify",
+                headers=_auth(),
+                json={"message": "please have a look"},
+            ),
+        ]
+
+    for response in responses:
+        # The uniform 404 — NEVER 401 (the lane is not credentialed
+        # either) and NEVER 200/503.
+        assert response.status_code == 404, response.status_code
+        assert response.json() == {"error": "view not found"}
+
+
+def test_the_interactive_lane_is_wired_when_live_views_are_enabled(
+    tmp_path, monkeypatch
+):
+    """The positive control: the SAME seam wires the service when the
+    subsystem is ENABLED — the flag is the discriminator, the seam is
+    not a no-op."""
+    pytest.importorskip("daemon.services.live_view_interactive_service")
+    real_module = _install_real_service_module(monkeypatch)
+    from sqlalchemy import create_engine
+
+    from daemon.api import _wire_live_view_interactive_service
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'wired.db'}")
+    app = _interactive_only_app()
+
+    _wire_live_view_interactive_service(
+        app,
+        _config_with_live_views(True),
+        _ManagerDouble(engine=engine),
+    )
+
+    assert hasattr(app.state, "live_view_interactive_service")
+    service = app.state.live_view_interactive_service
+    assert service is not None
+    assert isinstance(service, real_module.LiveViewInteractiveService)
+    assert hasattr(service, "save_answer")
+
+
+def test_a_broken_engine_leaves_the_interactive_lane_unwired():
+    """FAIL-CLOSED ON FAILURE: a broken engine ⇒ warning + UNWIRED —
+    never a half-open lane, never a boot crash."""
+
+    class _BrokenManager:
+        @property
+        def engine(self):  # noqa: ANN202 — a raising property is the point
+            raise RuntimeError("no engine here")
+
+    from daemon.api import _wire_live_view_interactive_service
+
+    app = _interactive_only_app()
+    _wire_live_view_interactive_service(
+        app, _config_with_live_views(True), _BrokenManager()
+    )
+
+    assert not hasattr(app.state, "live_view_interactive_service")
+
+
+def test_the_production_call_site_sits_inside_the_enabled_block():
+    """The production CALL SITE must sit inside the SAME
+    ``if config.live_views.enabled:`` block as the passcode substrate
+    (the helper owns the guard as the second enforcement)."""
+    import ast
+
+    source = (
+        pathlib.Path(__file__).resolve().parents[3] / "daemon" / "api.py"
+    ).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    target = "_wire_live_view_interactive_service"
+
+    gated_call_sites = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.If):
+            continue
+        calls = [
+            child
+            for child in ast.walk(node)
+            if isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == target
+        ]
+        if not calls:
+            continue
+        test_src = ast.unparse(node.test)
+        if "live_views.enabled" in test_src:
+            gated_call_sites.append(test_src)
+
+    assert gated_call_sites, (
+        "the interactive wiring call site is not inside an "
+        "`if config.live_views.enabled:` block — the write lane would be "
+        "built with the subsystem disabled"
+    )

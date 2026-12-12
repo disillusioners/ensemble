@@ -905,6 +905,65 @@ def _wire_skills_router_services(manager: Any) -> None:
     )
 
 
+def _wire_live_view_interactive_service(
+    app: Any, config: Any, manager: Any
+) -> None:
+    """Wire the interactive live-view WRITE lane at BOOT — the production seam.
+
+    Extracted from the ``lifespan`` block (a PURE MOVE: same runtime
+    import, same shared engine, same log lines) so the production
+    wiring is CALLABLE — and therefore TESTABLE — as the real seam
+    instead of a test-side copy. A copy goes green when production
+    drops the wiring; the real seam goes RED.
+
+    GATED ON ``config.live_views.enabled`` (FAIL-CLOSED). The
+    interactive write lane is part of the live-views subsystem, whose
+    own posture is that the passcode substrate is wired ONLY inside
+    the ``if config.live_views.enabled:`` block. Building this service
+    unconditionally left the public write lane live with live views
+    DISABLED — fail-open. The guard lives HERE (not only at the call
+    site) so the seam stays inert no matter who calls it; the lifespan
+    also calls it from inside the same ``enabled`` block (one gate,
+    two enforcements).
+
+    The service is built on the manager's SHARED engine (the same
+    SQLAlchemy engine every repository consumes — one engine for the
+    process, never a second pool onto the same DB) and installed on
+    ``app.state`` so the router can resolve it per request.
+
+    FAIL-CLOSED ON FAILURE (the passcode substrate's posture): the
+    import is a RUNTIME import — the service module may be absent on a
+    sibling-module tree. A failure (missing module, DB/engine error)
+    leaves the service UNWIRED; the router then answers the uniform
+    404 on every interactive endpoint — the lane is never half-open.
+    """
+    if not bool(getattr(getattr(config, "live_views", None), "enabled", False)):
+        # Live views disabled ⇒ the interactive lane stays INERT: no
+        # service on ``app.state`` ⇒ the router's fail-closed 404.
+        return
+    try:
+        from daemon.services.live_view_interactive_service import (
+            LiveViewInteractiveService,
+        )
+
+        live_view_interactive_service = LiveViewInteractiveService(
+            engine=manager.engine,
+        )
+        app.state.live_view_interactive_service = (
+            live_view_interactive_service
+        )
+        daemon_logger.info(
+            "[LiveViews] interactive write-path service ready"
+        )
+    except Exception as exc:
+        daemon_logger.warning(
+            "[LiveViews] interactive write-path service init failed "
+            "(uniform 404 on the interactive lane): %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan context manager.
@@ -2828,6 +2887,23 @@ async def lifespan(app: FastAPI):
             # both the agent-callable tool surface and the
             # request-handling router share one instance).
             manager.set_view_passcode_service(passcode_service)
+
+        # ─────────────────────────────────────────────────────────
+        # interactive live-view WRITE lane (2026-12-12) — the public
+        # Q&A path (``/views/public/interactive/{view_id}/...``).
+        #
+        # GATED ON ``config.live_views.enabled`` (FAIL-CLOSED): the
+        # service is built ONLY when the live-views subsystem is
+        # enabled — the SAME gate as the passcode substrate above.
+        # It used to be built UNCONDITIONALLY, which left the public
+        # write lane live with live views disabled (fail-open against
+        # the subsystem's own posture). The helper owns the guard AND
+        # the fail-closed try/except (a failure ⇒ warning + service
+        # UNWIRED ⇒ the router answers the uniform 404); the call
+        # ALSO sits inside this ``enabled`` block (belt and braces —
+        # one gate, two enforcements).
+        # ─────────────────────────────────────────────────────────
+        _wire_live_view_interactive_service(app, config, manager)
     # Thread the service onto the manager so the ``view_link``
     # tool factory can read it via ``manager.live_views_service``
     # (mirrors the tmp_image_store injection shape; the manager
@@ -2842,45 +2918,9 @@ async def lifespan(app: FastAPI):
         f"roots={live_views_service.root_names() or '[]'}"
     )
 
-    # ─────────────────────────────────────────────────────────────
-    # interactive live-view WRITE lane (2026-12-12) — the public
-    # Q&A path (``/views/public/interactive/{view_id}/...``).
-    #
-    # The service is built on the manager's SHARED engine (the same
-    # shape as the passcode substrate above — one engine for the
-    # process, never a second pool onto the same DB) and installed on
-    # ``app.state`` so the router can resolve it per request.
-    #
-    # FAIL-CLOSED POSTURE (the passcode substrate's): the import is
-    # a RUNTIME import INSIDE the lifespan body — the service module
-    # lands in the tree from a sibling module, and a module-level
-    # import would make this file unimportable until that module
-    # merges. A failure (missing module, DB error, cipher/key
-    # problem) leaves the service UNWIRED; the router then answers
-    # the uniform 404 on every interactive endpoint — the lane is
-    # never half-open.
-    # ─────────────────────────────────────────────────────────────
-    try:
-        from daemon.services.live_view_interactive_service import (
-            LiveViewInteractiveService,
-        )
-
-        live_view_interactive_service = LiveViewInteractiveService(
-            engine=manager.engine,
-        )
-        app.state.live_view_interactive_service = (
-            live_view_interactive_service
-        )
-        daemon_logger.info(
-            "[LiveViews] interactive write-path service ready"
-        )
-    except Exception as exc:
-        daemon_logger.warning(
-            "[LiveViews] interactive write-path service init failed "
-            "(uniform 404 on the interactive lane): %s: %s",
-            type(exc).__name__,
-            exc,
-        )
+    # The interactive WRITE lane is wired above, inside the SAME
+    # ``config.live_views.enabled`` block as the passcode substrate —
+    # see ``_wire_live_view_interactive_service``.
 
     # ─────────────────────────────────────────────────────────────
     # Phase 3 / plane-integration-revival — PlaneSyncWatchdogService.
