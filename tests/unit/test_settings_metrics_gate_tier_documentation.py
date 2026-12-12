@@ -342,3 +342,86 @@ def test_module_live_status_is_structural_not_a_stale_claim():
     assert "there is no live mismatch today" not in lowered, (
         "the stale absolute form of the live claim must stay out"
     )
+
+
+# ─── the CONFIG surface (daemon/config.py LimitsConfig.metrics_enabled) ────
+#
+# The SAME false claim was published a second time on the config
+# surface (the Field description). The config Field must carry the SAME
+# correction: name the two gated applied sites, and say the served
+# surface and the host-gauge collection are NOT gated.
+
+
+def _config_field_description() -> str:
+    from daemon.config import LimitsConfig
+
+    return LimitsConfig.model_fields["metrics_enabled"].description or ""
+
+
+def _limits_config_class_source() -> str:
+    import inspect
+
+    from daemon.config import LimitsConfig
+
+    return inspect.getsource(LimitsConfig)
+
+
+def test_config_field_description_does_not_claim_the_served_surface_empties():
+    """The exact false claim about the SERVED surface must stay out of
+    the config Field description too."""
+    lowered = _config_field_description().lower()
+    assert "/metrics serves an empty 200" not in lowered
+    assert "serves an empty 200" not in lowered
+
+
+def test_config_field_description_does_not_claim_the_samplers_stop():
+    """The exact false claim about the SAMPLERS must stay out of the
+    config Field description too."""
+    lowered = _config_field_description().lower()
+    assert "samplers stop ticking" not in lowered
+    assert "the samplers stop" not in lowered
+
+
+def test_config_field_description_states_what_the_switch_gates():
+    """The config Field MUST name the two gated applied sites and say
+    the served surface + host-gauge collection are NOT gated."""
+    description = _config_field_description()
+    lowered = description.lower()
+    assert "listener" in lowered
+    assert "census" in lowered
+    assert "host-gauge" in lowered
+    assert "not gated" in lowered
+    assert "daemon/routers/metrics.py" in description
+
+
+def test_config_field_description_keeps_the_true_parts():
+    """Per-request (no restart); the registry's env var is named, and
+    the gate's consulted name outranks the chain."""
+    lowered = _config_field_description().lower()
+    assert "per request" in lowered
+    assert "no restart" in lowered
+    assert "limits_metrics_enabled" in lowered
+    assert "ensemble_metrics_enabled" in lowered
+    assert "outrank" in lowered
+
+
+def test_config_field_shape_is_unchanged():
+    """Description-only revision: the Field's default, type and env
+    name are untouched (no behaviour change slipped in)."""
+    from daemon.config import LimitsConfig
+
+    field = LimitsConfig.model_fields["metrics_enabled"]
+    assert field.default is False
+    assert field.annotation is bool
+    spec = MANAGED_KEYS[KEY]
+    assert spec.env_var == REGISTRY_ENV_NAME  # env_prefix="LIMITS_"
+
+
+def test_config_comment_block_is_consistent():
+    """The comment block above the Field carries the same applied-sites
+    statement (kept consistent with the corrected description)."""
+    source = _limits_config_class_source()
+    lowered = source.lower()
+    assert "not gated by it" in lowered
+    assert "host-gauge" in lowered
+    assert "daemon/routers/metrics.py" in source
