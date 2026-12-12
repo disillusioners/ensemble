@@ -28,6 +28,7 @@ from typing import Any
 import pytest
 
 from daemon.config import BlueprintConfig
+from daemon.services import blueprint_matcher as bm
 from daemon.services import loop_offload as offload
 from daemon.services.blueprint_matcher import (
     PATH_BM25_ONLY,
@@ -181,6 +182,74 @@ def _fingerprint(result: Any) -> list[tuple[Any, ...]]:
     ]
 
 
+def _enable_blueprint_offload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn the BLUEPRINT consumer's off-load switch ON.
+
+    The per-consumer switch is OFF by default (the off-load doubles this
+    path's CPU) — a test that exercises the off-loaded path must opt in
+    exactly as the front door would.
+    """
+    monkeypatch.setenv(bm.ENV_BLUEPRINT_OFFLOAD_ENABLED, "true")
+
+
+# ---------------------------------------------------------------------
+# The DEFAULT policy — pinned so it cannot drift silently
+# ---------------------------------------------------------------------
+
+
+def test_defaults_pin_the_policy(
+    matcher: BlueprintMatcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Global master ON (the seam is armed), BLUEPRINT consumer OFF.
+
+    The off-load DOUBLES this path's CPU (measured 1.96x for identical
+    work) and the live sustained-CPU captures attribute 18 of 22
+    captures to this path, so the blueprint consumer must stay OFF by
+    default. The global master stays ON: it only ARMS the seam for
+    consumers that opt in themselves.
+    """
+    for key in (
+        offload.ENV_ENABLED,
+        offload.ENV_MAX_WORKERS,
+        offload.ENV_QUEUE_MAX,
+        offload.ENV_TIMEOUT_S,
+        offload.ENV_CACHE_MAX_ENTRIES,
+        offload.ENV_CACHE_TTL_S,
+        offload.ENV_SHUTDOWN_JOIN_S,
+        bm.ENV_BLUEPRINT_OFFLOAD_ENABLED,
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    assert offload.offload_enabled() is True, "the global master must stay ON"
+    assert bm.blueprint_offload_enabled() is False, (
+        "the blueprint consumer must stay OFF by default"
+    )
+
+
+async def test_the_blueprint_consumer_does_not_offload_by_default(
+    matcher: BlueprintMatcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the consumer switch OFF the CPU stage stays ON the loop."""
+    monkeypatch.delenv(bm.ENV_BLUEPRINT_OFFLOAD_ENABLED, raising=False)
+    seen: list[str] = []
+    original = matcher._score_area
+
+    def _spy(**kwargs: Any):
+        seen.append(threading.current_thread().name)
+        return original(**kwargs)
+
+    monkeypatch.setattr(matcher, "_score_area", _spy)
+    result = await matcher.match("p", "database migration")
+
+    assert seen, "the scoring stage never ran"
+    assert all(not name.startswith(offload.THREAD_NAME_PREFIX) for name in seen), (
+        f"the consumer off-loaded while its switch was OFF: {seen}"
+    )
+    assert result.path == PATH_FULL
+    assert result.reason is None
+    assert offload.counters()["submitted"] == 0, "the seam was used while OFF"
+
+
 # ---------------------------------------------------------------------
 # (a) Success is identical to the inline path
 # ---------------------------------------------------------------------
@@ -189,10 +258,11 @@ def _fingerprint(result: Any) -> list[tuple[Any, ...]]:
 async def test_success_is_identical_to_the_inline_path(
     matcher: BlueprintMatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The offloaded result must equal the inline (kill-switch) result."""
+    """The offloaded result must equal the inline (switch-off) result."""
+    _enable_blueprint_offload(monkeypatch)
     offloaded = await matcher.match("p", "database migration")
 
-    monkeypatch.setenv(offload.ENV_ENABLED, "false")
+    monkeypatch.setenv(bm.ENV_BLUEPRINT_OFFLOAD_ENABLED, "false")
     inline = await matcher.match("p", "database migration")
 
     assert offloaded.path == PATH_FULL
@@ -204,10 +274,11 @@ async def test_success_is_identical_to_the_inline_path(
     assert offloaded[1].id == "area-a"
 
 
-async def test_success_runs_off_the_loop(
+async def test_the_blueprint_consumer_still_offloads_when_its_switch_is_on(
     matcher: BlueprintMatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The CPU stage must NOT run on the event-loop thread."""
+    """With the consumer switch ON the CPU stage runs OFF the loop."""
+    _enable_blueprint_offload(monkeypatch)
     seen: list[str] = []
     original = matcher._score_area
 
@@ -232,6 +303,7 @@ async def test_success_runs_off_the_loop(
 async def test_slow_degrades_within_the_timeout_and_the_loop_stays_responsive(
     matcher: BlueprintMatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _enable_blueprint_offload(monkeypatch)
     monkeypatch.setenv(offload.ENV_TIMEOUT_S, "0.05")
     original = matcher._score_area
 
@@ -275,6 +347,7 @@ async def test_slow_serves_the_cached_path_result_when_available(
     matcher: BlueprintMatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A fresh cached result is served instead of the BM25-only path."""
+    _enable_blueprint_offload(monkeypatch)
     first = await matcher.match("p", "database migration")
     assert first.path == PATH_FULL
 
@@ -311,6 +384,7 @@ async def test_worker_failure_degrades_and_logs(
             raise RuntimeError("worker exploded")
         return original(query_emb=query_emb, **kwargs)
 
+    _enable_blueprint_offload(monkeypatch)
     monkeypatch.setattr(matcher, "_score_area", _boom)
 
     with caplog.at_level(logging.WARNING):
@@ -338,6 +412,7 @@ async def test_worker_failure_degrades_and_logs(
 async def test_queue_full_degrades_immediately(
     matcher: BlueprintMatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _enable_blueprint_offload(monkeypatch)
     monkeypatch.setenv(offload.ENV_MAX_WORKERS, "1")
     monkeypatch.setenv(offload.ENV_QUEUE_MAX, "1")
     offload.shutdown_pool()

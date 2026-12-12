@@ -57,19 +57,54 @@ Design notes
   embedding API). The repository is sync, so each repo call is wrapped
   in :func:`asyncio.to_thread` individually — the whole ``match`` is
   never shoved into a thread.
-* **The CPU stage is OFF the loop.** The DB load is off-loop
+* **The CPU stage can be moved OFF the loop.** The DB load is off-loop
   (``asyncio.to_thread``); the remaining per-match CPU — tokenization,
   BM25 and the pure-Python cosine over ``candidates x triggers x dims``
-  — is handed to the DEDICATED, BOUNDED offload pool in
+  — CAN be handed to the DEDICATED, BOUNDED offload pool in
   :mod:`daemon.services.loop_offload` (never the shared default
   executor). The embedding call stays on the loop because it is async
-  I/O.
+  I/O. It is opt-in per consumer — see THE PER-CONSUMER SWITCH below.
 * **Named degradation.** A ``slow`` / ``failed`` / ``queue_full``
   outcome NEVER raises into context assembly and NEVER yields an empty
   list dressed as success: the matcher falls back to the cached-path
   result when one is fresh, otherwise to the BM25-only result (the
   vector stage skipped). The path that produced the result is carried on
   the returned :class:`BlueprintMatchResult`.
+
+THE PER-CONSUMER SWITCH — DEFAULT OFF
+--------------------------------------
+Moving the CPU stage off the loop is a CAPABILITY, not a free win. On
+the live shape (44 blueprints x 10 triggers x 1536 dims) the SAME
+``BlueprintMatcher._score_area`` call costs **96.7 ms of CPU on the loop
+thread and 189.2 ms of CPU in the off-load worker — 1.96x CPU and 1.96x
+wall for IDENTICAL work** (measured on the merged tree; the inline calls
+ran first, so their caches were cold and the penalty is if anything
+under-stated). The mechanism: with a live asyncio loop the worker and
+the loop contend for the GIL, so the same pure-Python work burns about
+twice the CPU when it runs in the worker.
+
+The consequence that buys is loop-granular **time-to-first-turn
+~84 ms -> ~0.1 ms** (event-loop lag p99 932 ms -> 8.6 ms on the loaded
+bench leg). The CPU is the proxy; time-to-first-turn is the consequence.
+
+Why this consumer's switch is **OFF by default**
+(``LOOP_OFFLOAD_BLUEPRINT_ENABLED``, default ``false``; the global
+master ``LOOP_OFFLOAD_ENABLED``, default ``true``, only arms the seam):
+
+* the live sustained-CPU captures attribute **18 of 22** captures to THIS
+  path and the wedge's CPU threshold (95% over 30 s) is armed — the
+  off-load DOUBLES this path's CPU, so shipping it on by default pushes
+  the daemon toward that threshold;
+* the multi-second live stalls are the **journal lock wait and the
+  compaction encoder** — NOT this path. The ~97 ms of loop blockage per
+  instance-start that this move relieves buys NO multi-second stall
+  class in the evidence;
+* the class-(ii) criterion is already closed by the step-1 CACHE
+  (measured -24% per-message CPU, live).
+
+The front door can enable the capability with ONE env var at the next
+restart; the shared measurement lives in
+``daemon/services/loop_offload.py``.
 """
 
 from __future__ import annotations
@@ -78,6 +113,7 @@ import asyncio
 import hashlib
 import logging
 import math
+import os
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -130,6 +166,42 @@ PATH_FULL = "full"
 PATH_CACHED = "cached"
 #: The BM25-only path produced it (the vector stage was skipped).
 PATH_BM25_ONLY = "bm25_only"
+
+
+# ============================================================
+# Per-consumer off-load switch
+# ============================================================
+
+#: This consumer's own switch. DEFAULT OFF — see the module docstring
+#: for the measurement (1.96x CPU) and the reasoning.
+ENV_BLUEPRINT_OFFLOAD_ENABLED = "LOOP_OFFLOAD_BLUEPRINT_ENABLED"
+DEFAULT_BLUEPRINT_OFFLOAD_ENABLED = False
+
+
+def blueprint_offload_enabled() -> bool:
+    """Is the blueprint area-match CPU stage off-loaded? DEFAULT OFF.
+
+    TWO switches, and BOTH must allow it:
+
+    * the GLOBAL master ``LOOP_OFFLOAD_ENABLED`` (default ``true``) —
+      the kill switch for the whole off-load seam;
+    * this PER-CONSUMER switch ``LOOP_OFFLOAD_BLUEPRINT_ENABLED``
+      (default **false**).
+
+    The per-consumer switch is OFF by default because the off-load
+    DOUBLES this path's CPU (measured 1.96x for identical work) on the
+    one path the live sustained-CPU captures attribute to, while the
+    multi-second live stalls live elsewhere. The module docstring
+    carries the full measurement and the reasoning; the front door can
+    flip this with one env var at the next restart.
+    """
+    if not offload_enabled():
+        # The global master kill switch wins over everything.
+        return False
+    raw = os.environ.get(ENV_BLUEPRINT_OFFLOAD_ENABLED)
+    if raw is None or str(raw).strip() == "":
+        return DEFAULT_BLUEPRINT_OFFLOAD_ENABLED
+    return str(raw).strip().lower() not in {"0", "false", "no", "off", ""}
 
 
 def _corpus_signature(candidates: Any) -> str:
@@ -464,8 +536,10 @@ class BlueprintMatcher:
         # degrades to BM25-only, exactly as before the offload.
         query_emb = await self._embed_query(query)
 
-        if not offload_enabled():
-            # Kill switch: the CPU stage runs inline (pre-offload shape).
+        if not blueprint_offload_enabled():
+            # The PER-CONSUMER switch (default OFF) or the global master
+            # kill switch: the CPU stage runs INLINE on the loop (the
+            # pre-offload shape — the default for this consumer).
             matched, top_scores = self._score_area(
                 query_tokens=query_tokens,
                 query_emb=query_emb,

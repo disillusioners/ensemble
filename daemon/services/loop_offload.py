@@ -64,6 +64,41 @@ decides what a degraded result looks like — for the blueprint matcher
 that is a REAL BM25-only result (the vector stage skipped), never an
 empty list dressed as success.
 
+COST OF THE OFF-LOAD (measured — READ BEFORE ENABLING A CONSUMER)
+------------------------------------------------------------------
+The off-load is a CAPABILITY, not a free win. Measured on the merged
+tree at the live shape (44 blueprints x 10 triggers x 1536 dims), the
+SAME scoring call costs:
+
+    on the loop thread     96.7 ms of CPU per call
+    in the off-load worker 189.2 ms of CPU per call
+
+— **1.96x CPU and 1.96x wall for IDENTICAL work** (the inline calls
+ran first, so their caches were cold for them and warm for the worker
+calls — the penalty is if anything under-stated).
+
+MECHANISM: with a live asyncio loop the worker and the loop contend for
+the GIL, so the same pure-Python work burns about twice the CPU when it
+runs in the worker. An earlier ISOLATED micro-benchmark of a single
+cosine over two shared vectors showed only +5-15% and CONTRADICTED
+this figure — that benchmark had a ~24 KB working set and no hashlib
+GIL release, so it never reproduced the real path's ~5.4 MB working set
+(440 trigger vectors x 1536 floats). The real-path figure is the one
+that counts.
+
+CONSEQUENCE: the loop-granular time-to-first-turn falls from ~84 ms to
+~0.1 ms (event-loop lag p99 932 ms -> 8.6 ms on the loaded bench leg).
+The CPU is the proxy; time-to-first-turn is the consequence.
+
+POLICY: this module only ARMS the seam (``LOOP_OFFLOAD_ENABLED``,
+default ``true``). EVERY CONSUMER MUST OPT IN EXPLICITLY through its
+own switch, default OFF — a consumer that moves CPU off the loop
+without measuring the CPU it gives back can push the daemon toward its
+sustained-CPU threshold. The blueprint matcher's switch is
+``LOOP_OFFLOAD_BLUEPRINT_ENABLED`` (default ``false``); its
+measurement and reasoning live in
+``daemon.services.blueprint_matcher``.
+
 ENVIRONMENT KEYS (blast radius: the off-loaded CPU stage only)
 -------------------------------------------------------------
 ================================= ========= ==================================
