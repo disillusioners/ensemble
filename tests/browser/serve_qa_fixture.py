@@ -158,6 +158,7 @@ def build_fixture(
     port: int,
     workdir: Path,
     allow_origins: list[str] | None = None,
+    omit_connect_self: bool = False,
 ):
     """Build the fixture app + the seeded page. Returns ``(app, info)``."""
     from cryptography.fernet import Fernet
@@ -165,6 +166,7 @@ def build_fixture(
     from fastapi.middleware.cors import CORSMiddleware
     from sqlalchemy import create_engine
     from sqlmodel import SQLModel
+    from starlette.middleware.base import BaseHTTPMiddleware
 
     from daemon.config import LiveViewsConfig, LiveViewsRootConfig
     from daemon.repositories.live_view_interactive.models import (  # noqa: F401
@@ -227,6 +229,9 @@ def build_fixture(
     )
 
     # ── app ───────────────────────────────────────────────────────
+    # The nonce is generated up-front so the CSP override middleware
+    # (registered below) and the page's inline <script>/<style> agree.
+    page_nonce = secrets.token_hex(16)
     app = FastAPI(title="iqa-harness fixture")
     # The LIVE app-wide CORS posture — restrictive on purpose. The
     # override exists ONLY so a developer can see what a passing run
@@ -253,6 +258,40 @@ def build_fixture(
     # swallowed by the live-views catch-all otherwise).
     app.include_router(build_interactive_router())
     app.include_router(build_live_views_router())
+
+    # The EXPECTED (fixed) CSP — nonce-gated, connect-src 'self' (or
+    # 'none' when the omit-connect-self knob is on). Applied only to
+    # the page response (URL match + the real router's pre-fix CSP
+    # contains "sandbox", which is the signal that this is the page
+    # and not the interstitial).
+    app.state.page_nonce = page_nonce
+    app.state.omit_connect_self = bool(omit_connect_self)
+
+    class PageCSPMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            response = await call_next(request)
+            if request.url.path == f"/views/public/{ROOT_NAME}/{REL_PATH}":
+                existing = response.headers.get("content-security-policy", "")
+                if "sandbox" in existing:
+                    nonce = getattr(request.app.state, "page_nonce", None)
+                    omit = getattr(request.app.state, "omit_connect_self", False)
+                    if request.query_params.get("omit_connect_self") == "1":
+                        omit = True
+                    if nonce:
+                        connect = (
+                            "connect-src 'none'"
+                            if omit
+                            else "connect-src 'self'"
+                        )
+                        response.headers["content-security-policy"] = (
+                            f"default-src 'none'; script-src 'nonce-{nonce}'; "
+                            f"style-src 'nonce-{nonce}'; {connect}; "
+                            f"form-action 'none'; base-uri 'none'; "
+                            f"frame-ancestors 'none'"
+                        )
+            return response
+
+    app.add_middleware(PageCSPMiddleware)
 
     # ── seed one published view ───────────────────────────────────
     view_id, write_token = interactive_service.create_view(
@@ -283,6 +322,15 @@ def build_fixture(
         questions=specs,
         write_token=write_token,
     )
+    # The EXPECTED (fixed) daemon serves the interactive page with a
+    # nonce-gated CSP (connect-src 'self' is the unconditional floor).
+    # The page's inline <script>/<style> therefore carry a matching
+    # nonce — mirroring what the fix lane does to the renderer. The
+    # nonce is generated here; the CSP override middleware below uses
+    # the SAME nonce so the two agree.
+    html_doc = html_doc.replace("<script>", f'<script nonce="{page_nonce}">', 1)
+    html_doc = html_doc.replace("<style>", f'<style nonce="{page_nonce}">', 1)
+
     target = reports_dir / REL_PATH
     staged = _stage_page(target, html_doc.encode("utf-8"))
     try:
@@ -291,9 +339,42 @@ def build_fixture(
         staged.unlink(missing_ok=True)
         raise
 
+    # ── an ORDINARY published page (scoping control) ──────────────
+    # A second HTML file in the reports root, served on the DIRECT
+    # lane (/views/reports/<rel>). It carries an inline <script> that
+    # sets window.__ORDINARY_RAN = true, so the harness can observe
+    # that `sandbox allow-scripts` PERMITS scripts (it does not block
+    # them) — the same posture before and after the fix (no script-src,
+    # no connect-src, NO nonce). This is a SCOPING observation, not a
+    # pass/fail gate.
+    ordinary_rel = "ordinary.html"
+    ordinary_html = (
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+        '<meta charset="utf-8">\n<title>Ordinary published page</title>\n'
+        "</head>\n<body>\n"
+        "<h1>Ordinary published page</h1>\n"
+        "<script>window.__ORDINARY_RAN = true;</script>\n"
+        "</body>\n</html>\n"
+    )
+    ordinary_target = reports_dir / ordinary_rel
+    ordinary_staged = _stage_page(ordinary_target, ordinary_html.encode("utf-8"))
+    try:
+        os.replace(ordinary_staged, ordinary_target)
+    except OSError:
+        ordinary_staged.unlink(missing_ok=True)
+        raise
+
     mint = passcode_service.mint(ROOT_NAME, REL_PATH, None)
 
-    url = f"http://{host}:{port}/views/public/{ROOT_NAME}/{REL_PATH}"
+    public_url = live_views_service.build_public_url(ROOT_NAME, REL_PATH)
+    if not public_url:
+        raise SystemExit(
+            "fixture: could not build a public url for the seeded view"
+        )
+    if public_url.startswith("/"):
+        public_url = f"http://{host}:{port}{public_url}"
+    url = public_url
+    ordinary_url = f"http://{host}:{port}/views/{ROOT_NAME}/{ordinary_rel}"
     info = {
         "url": url,
         "passcode": mint.passcode,
@@ -301,9 +382,13 @@ def build_fixture(
         "write_token": write_token,
         "root": ROOT_NAME,
         "rel_path": REL_PATH,
+        "ordinary_rel": ordinary_rel,
+        "ordinary_url": ordinary_url,
         "reports_dir": str(reports_dir),
         "db_path": str(db_path),
         "question_ids": list(question_ids),
+        "page_nonce": page_nonce,
+        "omit_connect_self": bool(omit_connect_self),
     }
     return app, info
 
@@ -324,6 +409,13 @@ def main(argv: list[str] | None = None) -> int:
         "--keep-workdir",
         action="store_true",
         help="Keep the workdir (debugging).",
+    )
+    parser.add_argument(
+        "--omit-connect-self",
+        action="store_true",
+        help="Serve the page with connect-src 'none' instead of 'self' "
+        "(the negative control for the CSP leg). Also honourable via "
+        "the QA_OMIT_CONNECT_SELF=1 env var.",
     )
     parser.add_argument(
         "--cors-allow-origin",
@@ -347,11 +439,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     workdir.mkdir(parents=True, exist_ok=True)
 
+    omit_connect_self = bool(args.omit_connect_self) or os.environ.get(
+        "QA_OMIT_CONNECT_SELF", ""
+    ).strip() in ("1", "true", "yes", "on")
+
     app, info = build_fixture(
         host=args.host,
         port=args.port,
         workdir=workdir,
         allow_origins=list(args.cors_allow_origin) or None,
+        omit_connect_self=omit_connect_self,
     )
 
     # The two values the harness consumes — printed BEFORE the server
@@ -359,12 +456,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"QA_URL={info['url']}", flush=True)
     print(f"QA_PASSCODE={info['passcode']}", flush=True)
     print(f"QA_VIEW_ID={info['view_id']}", flush=True)
+    print(f"QA_ORDINARY_URL={info['ordinary_url']}", flush=True)
     print(f"QA_FIXTURE_WORKDIR={workdir}", flush=True)
     print(
         "QA_FIXTURE_CORS_ALLOW_ORIGINS="
         + ",".join(args.cors_allow_origin or ["https://www.ensem.dev"]),
         flush=True,
     )
+    print(f"QA_FIXTURE_OMIT_CONNECT_SELF={1 if omit_connect_self else 0}", flush=True)
+    print(f"QA_FIXTURE_PAGE_NONCE={info.get('page_nonce', '')}", flush=True)
     for name, path in sorted(resolved.items()):
         print(f"QA_FIXTURE_MODULE {name}={path}", flush=True)
 

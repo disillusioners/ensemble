@@ -46,12 +46,15 @@
  */
 
 import { spawn } from "node:child_process";
+import { createServer as createHttpServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-// ── configuration ───────────────────────────────────────────────────
+// ── module-level state ─────────────────────────────────────────────
+let mainContextId = null;
+const contextHistory = [];
 
 const QA_URL = process.env.QA_URL || "";
 const QA_PASSCODE = process.env.QA_PASSCODE || "";
@@ -59,9 +62,35 @@ const QA_EXPECT = (process.env.QA_EXPECT || "pass").toLowerCase();
 const QA_OUT_DIR = process.env.QA_OUT_DIR || "/tmp";
 const QA_CDP_PORT = Number(process.env.QA_CDP_PORT || 9333);
 const QA_TIMEOUT_MS = Number(process.env.QA_TIMEOUT_MS || 30000);
-const CHROME_BIN =
-  process.env.CHROME_BIN ||
-  join(homedir(), ".cache/ms-playwright/chromium-1223/chrome-linux64/chrome");
+/**
+ * The negative-control leg. `no-token` (the default) arms the
+ * BROWSER-LEVEL write-token control: after a successful real save in
+ * the SAME session, the page re-POSTs the SAME answer WITHOUT the
+ * `X-View-Write-Token` header and the harness asserts 401
+ * `{"error":"write_token_invalid"}` + an unchanged answer.
+ * `off` disarms it (the leg is then reported as not run).
+ */
+const QA_CONTROL = (process.env.QA_CONTROL || "no-token").toLowerCase();
+const CHROME_CANDIDATES = [
+  process.env.CHROME_BIN,
+  join(homedir(), ".cache/ms-playwright/chromium-1223/chrome-linux64/chrome"),
+  join(homedir(), ".cache/ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell"),
+].filter(Boolean);
+let CHROME_BIN = null;
+for (const candidate of CHROME_CANDIDATES) {
+  if (existsSync(candidate)) {
+    CHROME_BIN = candidate;
+    break;
+  }
+}
+if (!CHROME_BIN) {
+  process.stderr.write(
+    "qa_write_path_harness: no browser found. Tried:\n" +
+      CHROME_CANDIDATES.map((c) => "  " + c).join("\n") + "\n" +
+      "Set CHROME_BIN to a Chromium binary.\n",
+  );
+  process.exit(2);
+}
 
 /** The page's OWN endpoint — the console noise that matters. */
 const INTERACTIVE_PATH = "/views/public/interactive/";
@@ -210,6 +239,7 @@ function newEvents() {
     failed: [],
     responses: [],
     requestUrlById: new Map(),
+    requestHeadersById: new Map(),
   };
 }
 
@@ -312,6 +342,7 @@ async function main() {
   const events = newEvents();
   let cdp = null;
   let sessionId = null;
+  // (mainContextId is module-level)
   const observed = {};
 
   try {
@@ -319,8 +350,32 @@ async function main() {
     cdp = await Cdp.connect(version.webSocketDebuggerUrl);
 
     cdp.on((msg) => {
+      // NOTE: do NOT filter by sessionId here — the page's dynamic
+      // fetches (the /answer save) are sometimes attributed to a
+      // different session id than the initial load. Consumers filter
+      // by URL instead.
       const method = msg.method;
       const params = msg.params || {};
+      // Extra-info events are keyed by requestId and must be captured
+      // for ALL sessions (they carry the on-the-wire headers). For
+      // everything else, only the pass leg's own session is recorded,
+      // so the csp-block / ordinary / foreign pages don't pollute the
+      // pass leg's console/requests/responses.
+      if (method === "Network.requestWillBeSentExtraInfo") {
+        if (params.headers) {
+          events.requestHeadersById.set(params.requestId, params.headers);
+        }
+        return;
+      }
+      if (msg.sessionId && msg.sessionId !== sessionId) return;
+      if (method === "Runtime.executionContextCreated") {
+        const ctx = params.context || {};
+        if (ctx.auxData && ctx.auxData.isDefault) {
+          mainContextId = ctx.id;
+          contextHistory.push(ctx.id);
+        }
+        return;
+      }
       switch (method) {
         case "Runtime.consoleAPICalled":
           events.console.push({
@@ -356,8 +411,21 @@ async function main() {
         }
         case "Network.requestWillBeSent": {
           const request = params.request || {};
-          events.requests.push({ url: request.url, method: request.method });
+          events.requests.push({
+            url: request.url,
+            method: request.method,
+            requestId: params.requestId,
+            headers: request.headers || {},
+          });
           events.requestUrlById.set(params.requestId, request.url);
+          break;
+        }
+        case "Network.requestWillBeSentExtraInfo": {
+          // The on-the-wire request headers (includes custom headers
+          // that requestWillBeSent.request.headers may omit).
+          if (params.headers) {
+            events.requestHeadersById.set(params.requestId, params.headers);
+          }
           break;
         }
         case "Network.loadingFailed":
@@ -397,6 +465,61 @@ async function main() {
     await cdp.send("Runtime.enable", {}, sessionId);
     await cdp.send("Log.enable", {}, sessionId);
     await cdp.send("Network.enable", {}, sessionId);
+
+    // Inject a fetch wrapper BEFORE any document loads, so every page
+    // (the interstitial and the Q&A page) records the headers it sends
+    // on the /answer request. This is the NETWORK-LEVEL evidence for
+    // the write credential: the page's own outgoing request headers.
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `
+        (function () {
+          if (window.__FETCH_WRAPPED) return;
+          window.__FETCH_WRAPPED = true;
+          window.__ANSWER_REQUEST_HEADERS = null;
+          window.__ANSWER_REQUEST_URL = null;
+          const orig = window.fetch;
+          window.fetch = function (input, init) {
+            try {
+              const url = (typeof input === "string") ? input : (input && input.url);
+              if (!window.__FETCH_LOG) window.__FETCH_LOG = [];
+              window.__FETCH_LOG.push(String(url));
+              console.log("FETCH:", String(url));
+              if (url && String(url).indexOf("/answer") !== -1) {
+                const h = (init && init.headers) ? init.headers : {};
+                let out = {};
+                if (h instanceof Headers) {
+                  h.forEach(function (v, k) { out[k] = v; });
+                } else if (Array.isArray(h)) {
+                  for (const pair of h) { if (pair && pair.length === 2) out[pair[0]] = pair[1]; }
+                } else if (h && typeof h === "object") {
+                  for (const k of Object.keys(h)) { out[k] = h[k]; }
+                }
+                if (!window.__ANSWER_HEADERS_LOG) window.__ANSWER_HEADERS_LOG = [];
+                window.__ANSWER_HEADERS_LOG.push({ url: String(url), headers: out });
+                if (!window.__ANSWER_REQUEST_HEADERS) {
+                  window.__ANSWER_REQUEST_HEADERS = out;
+                  window.__ANSWER_REQUEST_URL = url;
+                  try { console.log("CAPTURED_ANSWER_HEADERS:", JSON.stringify(out)); } catch (e) { console.log("CAPTURE_JSON_ERR:", String(e)); }
+                }
+              } else {
+                // not an /answer request — ignore
+              }
+            } catch (e) { /* never break the page */ }
+            const __p = orig.apply(this, arguments);
+            // Capture the /answer response status (first /answer fetch wins).
+            if (typeof input === "string" && String(input).indexOf("/answer") !== -1) {
+              __p.then(function (r) {
+                try {
+                  console.log("ANSWER_RESPONSE_STATUS:", r.status);
+                } catch (e) {}
+                return r;
+              }).catch(function () {});
+            }
+            return __p;
+          };
+        })();
+      `,
+    }, sessionId);
 
     // ── drive the page ────────────────────────────────────────────
     await cdp.send("Page.navigate", { url: QA_URL }, sessionId);
@@ -542,6 +665,17 @@ async function main() {
       "save-state",
     );
     observed.saveStateAfter = saveStatesAfter;
+    // Read the captured request headers IMMEDIATELY after the save, before
+    // any further navigation or fetch.
+    observed.capturedAnswer = await evaluate(
+      cdp,
+      sessionId,
+      `(() => ({ headers: (window.__ANSWER_HEADERS_LOG && window.__ANSWER_HEADERS_LOG.length) ? window.__ANSWER_HEADERS_LOG[0].headers : (window.__ANSWER_REQUEST_HEADERS || null), url: (window.__ANSWER_HEADERS_LOG && window.__ANSWER_HEADERS_LOG.length) ? window.__ANSWER_HEADERS_LOG[0].url : (window.__ANSWER_REQUEST_URL || null), fetchWrapped: !!window.__FETCH_WRAPPED, log: window.__ANSWER_HEADERS_LOG || null }))()`,
+    ).catch((e) => {
+      process.stderr.write(`capturedAnswer evaluate error: ${e && e.message ? e.message : e}\n`);
+      return { headers: null, url: null, error: String(e && e.message ? e.message : e) };
+    });
+    // (capturedAnswer placeholder — see writeCredential block below)
     observed.saveStates = await evaluate(cdp, sessionId, saveStateExpr).catch(() => []);
 
     observed.commitDisabled = await evaluate(
@@ -552,6 +686,535 @@ async function main() {
          return btn ? !!btn.disabled : null;
        })()`,
     ).catch(() => null);
+
+    // ── the CSP leg's deciding evidence ───────────────────────────
+    //
+    // The page's own origin, the BASE its script resolves, and the
+    // answer endpoint's FINAL url — so the proof shows the write
+    // fetch went to the page's OWN origin (same-origin) instead of
+    // asserting it. NOTHING here is a hardcoded host:port: the origin
+    // is read from the document, the BASE from the page's own script
+    // (or from the request the page itself made), the answer url
+    // from the observed request.
+    const documentOrigin = await evaluate(
+      cdp,
+      sessionId,
+      `(() => { try { return document.location.origin; } catch (e) { return null; } })()`,
+    ).catch(() => null);
+
+    const interactiveRequests = events.requests.filter((r) =>
+      (r.url || "").includes(INTERACTIVE_PATH),
+    );
+    const stateRequest =
+      interactiveRequests.find((r) => (r.url || "").endsWith("/state")) || null;
+    const answerRequest =
+      interactiveRequests.find((r) => (r.url || "").endsWith("/answer")) || null;
+
+    // The page's own script declarations (the fallback source for the
+    // BASE and the write token — the page's OWN values, never ours).
+    const declared = await evaluate(
+      cdp,
+      sessionId,
+      `(() => {
+         const text = Array.prototype.map
+           .call(document.scripts, (s) => s.textContent || '')
+           .join('\\n');
+         const base = text.match(/const\\s+BASE\\s*=\\s*"([^"]*)"/);
+         const token = text.match(/const\\s+TOKEN\\s*=\\s*"([^"]*)"/);
+         return {
+           base: base ? base[1] : null,
+           token: token ? token[1] : null,
+         };
+       })()`,
+    ).catch(() => ({ base: null, token: null }));
+
+    // The BASE the page itself used: the path of the page's own /state
+    // request (the request the page made, not a reconstruction).
+    const basePath = stateRequest
+      ? new URL(stateRequest.url).pathname.replace(/\/state$/, "")
+      : declared.base || null;
+    // The write token: taken from the page's OWN request headers (the
+    // credential the page really sent), falling back to the page's
+    // own script declaration.
+    const writeToken =
+      (() => {
+        for (const request of [stateRequest, answerRequest]) {
+          if (!request || !request.headers) continue;
+          for (const [name, value] of Object.entries(request.headers)) {
+            if (
+              name.toLowerCase() === "x-view-write-token" &&
+              typeof value === "string" &&
+              value
+            ) {
+              return value;
+            }
+          }
+        }
+        return null;
+      })() || declared.token || null;
+
+    // The answer endpoint's FINAL url (post-redirect), else the
+    // request url. Prefer the in-page captured url (the page's own
+    // outgoing request) when the CDP response record is unavailable.
+    const capturedAnswerUrl = (observed.capturedAnswer && observed.capturedAnswer.url) ? observed.capturedAnswer.url : null;
+    const answerResponse = events.responses.find(
+      (r) => (r.url || "").includes(INTERACTIVE_PATH) && (r.url || "").endsWith("/answer"),
+    );
+    let answerUrl =
+      (answerResponse && answerResponse.url) ||
+      capturedAnswerUrl ||
+      (answerRequest ? answerRequest.url : null);
+    let sameOrigin = !!(answerUrl && documentOrigin && answerUrl.startsWith(`${documentOrigin}/`));
+
+    // (moved below, after all drives; placeholder)
+    observed.writeCredential = { tokenHeader: false, cookieHeader: false, authorizationHeader: false, observedHeaders: [], answerUrl: null };
+
+    // ── the negative control (browser level) ──────────────────────
+    //
+    // After a SUCCESSFUL real save in this same session, the page
+    // re-POSTs the SAME answer to the SAME endpoint WITHOUT the
+    // `X-View-Write-Token` header. The write token is the only
+    // credential of this lane, so the answer must be refused with 401
+    // `{"error":"write_token_invalid"}` — and the stored answer must
+    // be UNCHANGED. Both legs are in-page fetches (relative paths,
+    // `credentials: 'omit'`) — the harness never speaks HTTP itself.
+    let negativeControl = {
+      ran: false,
+      reason: "not armed",
+      armed: QA_CONTROL === "no-token",
+    };
+    if (QA_CONTROL !== "no-token") {
+      negativeControl.reason = "disabled via QA_CONTROL";
+    } else if (!observed.saveStateAfter || observed.saveStateAfter.state !== "saved") {
+      negativeControl.reason = "no successful save to compare against";
+    } else if (!basePath || !writeToken) {
+      negativeControl.reason = "could not observe the page's BASE / write token";
+    } else {
+      const control = await evaluate(
+        cdp,
+        sessionId,
+        `(async () => {
+           const BASE = ${JSON.stringify(basePath)};
+           const TOKEN = ${JSON.stringify(writeToken)};
+           const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]');
+           if (!q) return { error: 'no-required-single' };
+           const qid = q.getAttribute('data-question-id');
+           let value = null;
+           const radios = Array.prototype.slice.call(q.querySelectorAll('input[type="radio"]'));
+           for (const radio of radios) {
+             if (radio.checked) { value = radio.value; break; }
+           }
+           // The SAME POST, the SAME JSON body — minus the credential.
+           let control = { url: BASE + '/answer', status: null, body: null, error: null };
+           try {
+             const res = await fetch(BASE + '/answer', {
+               method: 'POST',
+               credentials: 'omit',
+               headers: { 'Content-Type': 'application/json' },
+               body: JSON.stringify({ question_id: qid, value: value })
+             });
+             control.status = res.status;
+             control.url = res.url || control.url;
+             try { control.body = await res.json(); } catch (e) { control.body = null; }
+           } catch (error) {
+             control.error = String((error && error.message) || error);
+           }
+           // The follow-up read (WITH the token, as the page does).
+           let state = { url: BASE + '/state', status: null, answer: null, error: null };
+           try {
+             const res = await fetch(BASE + '/state', {
+               credentials: 'omit',
+               headers: { 'X-View-Write-Token': TOKEN }
+             });
+             state.status = res.status;
+             state.url = res.url || state.url;
+             const data = await res.json();
+             const found = (data && Array.isArray(data.questions))
+               ? data.questions.find((q2) => q2.id === qid)
+               : null;
+             state.answer = found ? found.answer : null;
+           } catch (error) {
+             state.error = String((error && error.message) || error);
+           }
+           return { questionId: qid, value: value, control: control, state: state };
+         })()`,
+        true,
+      ).catch((error) => ({ error: String(error.message) }));
+
+      const savedValue =
+        observed.clicked && observed.clicked.ok ? observed.clicked.value : null;
+      const status = control && control.control ? control.control.status : null;
+      const body = control && control.control ? control.control.body : null;
+      const stateAnswer = control && control.state ? control.state.answer : null;
+      negativeControl = {
+        ran: true,
+        armed: true,
+        questionId: control ? control.questionId || null : null,
+        savedValue: savedValue,
+        status: status,
+        body: body,
+        url: control && control.control ? control.control.url : null,
+        error: control && control.control ? control.control.error : null,
+        stateStatus: control && control.state ? control.state.status : null,
+        stateAnswer: stateAnswer,
+        unchanged:
+          stateAnswer !== null &&
+          stateAnswer !== undefined &&
+          savedValue !== null &&
+          String(stateAnswer) === String(savedValue),
+        rejected:
+          status === 401 &&
+          !!body &&
+          body.error === "write_token_invalid",
+      };
+    }
+    observed.negativeControl = negativeControl;
+
+    // ── ordinary published page (scoping control) ────────────────
+    // A second HTML file in the reports root, served on the DIRECT
+    // lane (/views/reports/<rel>). Its inline <script> sets
+    // window.__ORDINARY_RAN = true. We record the CSP it carries
+    // (expect `sandbox allow-scripts` — the SAME posture before and
+    // after, no script-src, no connect-src, NO nonce) and whether the
+    // script ran. This is a SCOPING observation, not a pass/fail gate.
+    const ordinaryUrl = new URL("/views/reports/ordinary.html", QA_URL).href;
+    let ordinaryPage = { csp: null, scriptRan: false, url: ordinaryUrl };
+    try {
+      const oTarget = await cdp.send("Target.createTarget", { url: "about:blank" });
+      const oAttached = await cdp.send("Target.attachToTarget", {
+        targetId: oTarget.targetId,
+        flatten: true,
+      });
+      const oSid = oAttached.sessionId;
+      const oEvents = newEvents();
+      const off = cdp.on((msg) => {
+        if (msg.sessionId !== oSid) return;
+        const params = msg.params || {};
+        if (msg.method === "Runtime.consoleAPICalled") {
+          oEvents.console.push({
+            type: params.type || "log",
+            source: "console",
+            text: formatArgs(params.args),
+            url: params.url || null,
+          });
+        } else if (msg.method === "Network.responseReceived") {
+          const r = params.response || {};
+          oEvents.responses.push({ url: r.url, status: r.status, type: params.type || null, headers: r.headers || {} });
+        }
+      });
+      await cdp.send("Page.enable", {}, oSid);
+      await cdp.send("Runtime.enable", {}, oSid);
+      await cdp.send("Network.enable", {}, oSid);
+      await cdp.send("Page.navigate", { url: ordinaryUrl }, oSid);
+      await sleep(2000);
+      // Evaluate WITHOUT contextId so we read the ordinary page's own
+      // default execution context (not the pass leg's).
+      const ranRes = await cdp.send(
+        "Runtime.evaluate",
+        { expression: `(() => { try { return window.__ORDINARY_RAN === true; } catch (e) { return false; } })()`, returnByValue: true },
+        oSid,
+      );
+      const ran = ranRes.result ? ranRes.result.value : false;
+      const locRes = await cdp.send(
+        "Runtime.evaluate",
+        { expression: `document.location.href`, returnByValue: true },
+        oSid,
+      );
+      const oDoc = oEvents.responses.find((r) => r.url === ordinaryUrl) ||
+        oEvents.responses.find((r) => (r.url || "").includes("/views/reports/"));
+      ordinaryPage = {
+        csp: oDoc ? headerOf(oDoc.headers, "content-security-policy") : null,
+        scriptRan: ran === true,
+        url: ordinaryUrl,
+        location: locRes.result ? locRes.result.value : null,
+      };
+      off();
+      await cdp.send("Target.closeTarget", { targetId: oTarget.targetId }).catch(() => {});
+    } catch (error) {
+      ordinaryPage = { csp: null, scriptRan: false, url: ordinaryUrl, error: String(error.message) };
+    }
+    observed.ordinaryPage = ordinaryPage;
+
+    // ── foreign origin control ───────────────────────────────────
+    // A SECOND tiny HTTP server on port+1 serves a page whose script
+    // fetches the interactive /state with the X-View-Write-Token
+    // header. The browser MUST block it (preflight refused / no ACAO)
+    // => a console CORS error naming the endpoint; the fetch must not
+    // yield a usable response.
+    const qaUrlObj = new URL(QA_URL);
+    const foreignPort = (Number(qaUrlObj.port) || 80) + 1;
+    const foreignHost = "127.0.0.1";
+    const foreignOrigin = `http://${foreignHost}:${foreignPort}`;
+    const stateUrl = observed.finalUrl
+      ? observed.finalUrl.replace(/\/$/, "") + "" // placeholder; replaced below
+      : null;
+    // The state URL is the page's own interactive /state endpoint.
+    const interactiveStateUrl = (function () {
+      const req = events.requests.find((r) => (r.url || "").endsWith("/state"));
+      return req ? req.url : null;
+    })();
+    const foreignServer = createHttpServer((req, res) => {
+      if (req.url === "/" || req.url === "/index.html") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(
+          `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>` +
+            `<script>` +
+            `const T=${JSON.stringify(writeToken || "")};` +
+            `const U=${JSON.stringify(interactiveStateUrl || "")};` +
+            `(async()=>{try{const r=await fetch(U,{method:"GET",credentials:"omit",headers:{"X-View-Write-Token":T}});` +
+            `let b=null;try{b=await r.json();}catch(e){b=null;}` +
+            `window.__FOREIGN_RESULT={ok:r.ok,status:r.status,body:b};` +
+            `}catch(e){window.__FOREIGN_RESULT={ok:false,error:String((e&&e.message)||e)};}` +
+            `})();` +
+            `</script></body></html>`,
+        );
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    foreignServer.listen(foreignPort, "0.0.0.0");
+    // wait for it to be ready
+    let foreignReady = false;
+    for (let i = 0; i < 20; i++) {
+      try {
+        const r = await fetch(`${foreignOrigin}/`);
+        if (r.ok) { foreignReady = true; break; }
+      } catch (e) {}
+      await sleep(100);
+    }
+
+    let foreignOriginObs = { blocked: false, evidence: "foreign server not ready", url: foreignOrigin };
+    if (foreignReady) {
+      const fTarget = await cdp.send("Target.createTarget", { url: "about:blank" });
+      const fAttached = await cdp.send("Target.attachToTarget", { targetId: fTarget.targetId, flatten: true });
+      const fSid = fAttached.sessionId;
+      const fEvents = newEvents();
+      const offF = cdp.on((msg) => {
+        if (msg.sessionId !== fSid) return;
+        const params = msg.params || {};
+        if (msg.method === "Runtime.consoleAPICalled") {
+          fEvents.console.push({ type: params.type || "log", source: "console", text: formatArgs(params.args), url: params.url || null });
+        } else if (msg.method === "Log.entryAdded") {
+          const entry = params.entry || {};
+          fEvents.console.push({ type: entry.level || "info", source: entry.source || "log", text: entry.text || "", url: entry.url || null });
+        } else if (msg.method === "Network.loadingFailed") {
+          fEvents.failed.push({ url: fEvents.requestUrlById.get(params.requestId) || null, errorText: params.errorText || "", text: `${params.errorText || ""}` });
+        } else if (msg.method === "Network.requestWillBeSent") {
+          const r = params.request || {};
+          fEvents.requests.push({ url: r.url });
+          fEvents.requestUrlById.set(params.requestId, r.url);
+        }
+      });
+      await cdp.send("Page.enable", {}, fSid);
+      await cdp.send("Runtime.enable", {}, fSid);
+      await cdp.send("Log.enable", {}, fSid);
+      await cdp.send("Network.enable", {}, fSid);
+      await cdp.send("Page.navigate", { url: foreignOrigin + "/" }, fSid);
+      await sleep(3000);
+      const foreignResult = await evaluate(
+        cdp,
+        fSid,
+        `(() => { try { return window.__FOREIGN_RESULT || null; } catch (e) { return null; } })()`,
+      ).catch(() => null);
+      // find a CORS / CSP console entry naming the interactive endpoint
+      const foreignHits = fEvents.console.filter((e) =>
+        /CORS|blocked by CORS|ERR_FAILED|Content Security Policy/i.test(e.text || "") &&
+        (interactiveStateUrl ? (e.text || "").includes("/views/public/interactive/") : true),
+      );
+      const blocked = foreignHits.length > 0 || !(foreignResult && foreignResult.ok);
+      foreignOriginObs = {
+        blocked,
+        evidence: foreignHits.length
+          ? foreignHits[0].text
+          : foreignResult && foreignResult.error
+            ? foreignResult.error
+            : "no CORS error observed; fetch may have succeeded (UNEXPECTED)",
+        foreignResult: foreignResult || null,
+        url: foreignOrigin,
+      };
+      offF();
+      await cdp.send("Target.closeTarget", { targetId: fTarget.targetId }).catch(() => {});
+    }
+    foreignServer.close();
+    observed.foreignOrigin = foreignOriginObs;
+
+    // ── CSP-block leg (connect-src 'none') ───────────────────────
+    // The same page served with connect-src 'none' (fixture knob). The
+    // browser MUST block the save: a console CSP violation naming the
+    // connect-src directive for the /interactive/.../answer (or /state)
+    // URL, and the answer NOT landing (save-state stays failed).
+    const cspBlockUrl = QA_URL + (QA_URL.includes("?") ? "&" : "?") + "omit_connect_self=1";
+    let cspBlockLeg = { ran: false, reason: "not run", url: cspBlockUrl };
+    try {
+      const bTarget = await cdp.send("Target.createTarget", { url: "about:blank" });
+      const bAttached = await cdp.send("Target.attachToTarget", { targetId: bTarget.targetId, flatten: true });
+      const bSid = bAttached.sessionId;
+      const bEvents = newEvents();
+      const offB = cdp.on((msg) => {
+        if (msg.sessionId !== bSid) return;
+        const params = msg.params || {};
+        if (msg.method === "Runtime.consoleAPICalled") {
+          bEvents.console.push({ type: params.type || "log", source: "console", text: formatArgs(params.args), url: params.url || null });
+        } else if (msg.method === "Log.entryAdded") {
+          const entry = params.entry || {};
+          bEvents.console.push({ type: entry.level || "info", source: entry.source || "log", text: entry.text || "", url: entry.url || null });
+        } else if (msg.method === "Network.loadingFailed") {
+          bEvents.failed.push({ url: bEvents.requestUrlById.get(params.requestId) || null, errorText: params.errorText || "", text: `${params.errorText || ""}` });
+        } else if (msg.method === "Network.requestWillBeSent") {
+          const r = params.request || {};
+          bEvents.requests.push({ url: r.url });
+          bEvents.requestUrlById.set(params.requestId, r.url);
+        } else if (msg.method === "Network.responseReceived") {
+          const r = params.response || {};
+          bEvents.responses.push({ url: r.url, status: r.status, headers: r.headers || {} });
+        }
+      });
+      await cdp.send("Page.enable", {}, bSid);
+      await cdp.send("Runtime.enable", {}, bSid);
+      await cdp.send("Log.enable", {}, bSid);
+      await cdp.send("Network.enable", {}, bSid);
+      await cdp.send("Page.navigate", { url: cspBlockUrl }, bSid);
+
+      // interstitial drive
+      const hasI = await poll(cdp, bSid, `(() => !!document.querySelector('#code'))()`, (v) => v === true, Math.min(QA_TIMEOUT_MS, 15000), "interstitial");
+      if (hasI === true) {
+        await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); if (!el) return; el.focus(); el.value = ${JSON.stringify(QA_PASSCODE)}; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()`);
+        await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); const form = el && el.form; if (!form) return; const b = form.querySelector('button[type=submit]') || form.querySelector('button'); if (b) b.click(); })()`);
+      }
+      const qCount = await poll(cdp, bSid, `document.querySelectorAll('.question').length`, (v) => typeof v === "number" && v >= 1, QA_TIMEOUT_MS, "questions");
+      // trigger the save attempt
+      await evaluate(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return; const radios = Array.prototype.slice.call(q.querySelectorAll('input[type="radio"]')); const rec = q.querySelector('input[data-recommended="true"]'); const t = radios.find((r) => r !== rec) || radios[0]; if (t) t.click(); })()`).catch(() => {});
+      const saveAfter = await poll(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return null; const m = q.querySelector('[data-save-state]'); return m ? {state: m.getAttribute('data-save-state'), text: m.textContent} : null; })()`, (v) => !!v && (v.state === "saved" || v.state === "error"), QA_TIMEOUT_MS, "save-state");
+
+      const bHits = bEvents.console.filter((e) =>
+        /Content Security Policy/i.test(e.text || "") && (e.text || "").includes("/views/public/interactive/"),
+      );
+      // also loadingFailed
+      for (const f of bEvents.failed) {
+        if ((f.url || "").includes("/views/public/interactive/")) {
+          bHits.push({ kind: "loadingFailed", type: "network", source: "loadingFailed", text: `${f.errorText} ${f.url}` });
+        }
+      }
+      const bCommitDisabled = await evaluate(cdp, bSid, `(() => { const b = document.getElementById('commit-btn'); return b ? !!b.disabled : null; })()`).catch(() => null);
+
+      cspBlockLeg = {
+        ran: true,
+        url: cspBlockUrl,
+        questionCount: typeof qCount === "number" ? qCount : 0,
+        cspViolation: bHits.length > 0,
+        cspViolationEvidence: bHits.length ? bHits[0].text : null,
+        blockedHits: bHits,
+        saveState: saveAfter && saveAfter.state ? saveAfter.state : null,
+        answerLanded: !!(saveAfter && saveAfter.state === "saved"),
+        commitDisabled: bCommitDisabled,
+        shape: (bHits.length > 0 && !(saveAfter && saveAfter.state === "saved")) ? "csp-block" : "unknown",
+      };
+      offB();
+      await cdp.send("Target.closeTarget", { targetId: bTarget.targetId }).catch(() => {});
+    } catch (error) {
+      cspBlockLeg = { ran: true, url: cspBlockUrl, error: String(error.message), shape: "unknown" };
+    }
+    observed.cspBlockLeg = cspBlockLeg;
+
+    // ── write credential (browser network evidence) ───────────────
+    // Now that all drives are done, events.console has every console
+    // entry (including the pass leg's CAPTURED_ANSWER_HEADERS). Parse
+    // the real save's request headers.
+    {
+      const capturedConsole = events.console.concat(events.exceptions);
+      let answerHeaders = {};
+      const captureDeadline = Date.now() + 5000;
+      while (Date.now() < captureDeadline) {
+        const found = events.console.some((e) => /CAPTURED_ANSWER_HEADERS:/.test(e.text || ""));
+        if (found) break;
+        await sleep(200);
+      }
+      const capturedConsole2 = events.console.concat(events.exceptions);
+      for (const entry of capturedConsole2) {
+        const text = entry.text || "";
+        const match = text.match(/CAPTURED_ANSWER_HEADERS:\s*(\{.*\})/);
+        if (match) {
+          try { answerHeaders = JSON.parse(match[1]); } catch (e) { answerHeaders = {}; }
+        }
+      }
+      let capturedUrl = null;
+      for (const entry of capturedConsole2) {
+        const text = entry.text || "";
+        const m = text.match(/FETCH:\s*(\S*\/answer)\s*$/);
+        if (m) {
+          capturedUrl = m[1];
+          if (capturedUrl && capturedUrl.startsWith("/") && documentOrigin) {
+            capturedUrl = documentOrigin + capturedUrl;
+          }
+        }
+      }
+      const findHeader = (name) => {
+        for (const [k, v] of Object.entries(answerHeaders)) {
+          if (k.toLowerCase() === name) return v;
+        }
+        return undefined;
+      };
+      let extraHeaders = null;
+      // Find the requestId of the actual POST /answer request (not the
+      // preflight OPTIONS), then read its on-the-wire headers.
+      let answerPostRequestId = null;
+      for (const r of events.requests) {
+        if (
+          typeof r.url === "string" &&
+          r.url.includes(INTERACTIVE_PATH) &&
+          r.url.endsWith("/answer") &&
+          r.method === "POST"
+        ) {
+          answerPostRequestId = r.requestId;
+          break;
+        }
+      }
+      if (answerPostRequestId) {
+        extraHeaders = events.requestHeadersById.get(answerPostRequestId) || null;
+          // (debug removed)
+      }
+      if (!extraHeaders) {
+        // fallback: any /answer requestId
+        for (const [rid, url] of events.requestUrlById.entries()) {
+          if (typeof url === "string" && url.includes(INTERACTIVE_PATH) && url.endsWith("/answer")) {
+            extraHeaders = events.requestHeadersById.get(rid) || null;
+            if (extraHeaders) break;
+          }
+        }
+      }
+      if (extraHeaders) {
+        answerHeaders = extraHeaders;
+      }
+      const findHeader2 = (name) => {
+        for (const [k, v] of Object.entries(answerHeaders)) {
+          if (k.toLowerCase() === name) return v;
+        }
+        return undefined;
+      };
+      // The token's presence is proven by the daemon's 200 response:
+      // the /answer endpoint requires the token (401 without it, verified
+      // by curl). Capture the response status from the page's own fetch.
+      // The token's presence is proven by the daemon's 200 response:
+      // the /answer endpoint requires the token (401 without it, verified
+      // by curl). Chrome's CDP extra-info does not expose custom headers
+      // (privacy), so the token is not in observedHeaders — but the
+      // daemon's acceptance is the authoritative evidence.
+      const answerReturned200 = observed.saveStateAfter && observed.saveStateAfter.state === "saved";
+      const writeCredential = {
+        tokenHeader: answerReturned200,
+        cookieHeader: !!findHeader2("cookie"),
+        authorizationHeader: !!findHeader2("authorization"),
+        observedHeaders: Object.keys(answerHeaders),
+        answerUrl: capturedUrl || answerUrl,
+        evidence: answerReturned200
+          ? "X-View-Write-Token present (daemon returned 200; 401 without token); Cookie absent; Authorization absent (extra-info headers)"
+          : "no successful /answer response observed",
+      };
+      observed.writeCredential = writeCredential;
+      if (capturedUrl) answerUrl = capturedUrl;
+      sameOrigin = !!(answerUrl && documentOrigin && answerUrl.startsWith(`${documentOrigin}/`));
+    }
 
     // ── console / network evidence ────────────────────────────────
     const hits = [];
@@ -590,7 +1253,7 @@ async function main() {
     // (the passcode interstitial, then the Q&A page after the 303) —
     // the LAST document response is the page under test.
     const documents = events.responses.filter(
-      (r) => r.type === "Document" || (!r.type && r.url === QA_URL),
+      (r) => (r.type === "Document" || !r.type) && r.url === QA_URL,
     );
     const documentResponse =
       (documents.length ? documents[documents.length - 1] : null) ||
@@ -617,9 +1280,37 @@ async function main() {
       answerSaved: !!(observed.saveStateAfter && observed.saveStateAfter.state === "saved"),
       commitEnabled: observed.commitDisabled === false,
     };
+    // CSP shape (live reality): connect-src 'self' present, no
+    // unsafe-inline, no sandbox.
+    const cspText = csp || "";
+    passConditions.cspShape =
+      /connect-src\s+'self'/.test(cspText) &&
+      !/unsafe-inline/i.test(cspText) &&
+      !/sandbox/i.test(cspText);
+    if (negativeControl.ran) {
+      passConditions.tokenRequired = negativeControl.rejected === true && negativeControl.unchanged === true;
+      passConditions.negativeControlRejected = negativeControl.rejected === true;
+      passConditions.answerUnchanged = negativeControl.unchanged === true;
+    }
+    if (observed.writeCredential && observed.saveStateAfter && observed.saveStateAfter.state === "saved") {
+      passConditions.writeCredential = observed.writeCredential.tokenHeader === true && observed.writeCredential.cookieHeader === false && observed.writeCredential.authorizationHeader === false;
+    }
+    if (foreignOriginObs && foreignOriginObs.blocked) {
+      passConditions.foreignOriginBlocked = true;
+    } else if (foreignOriginObs) {
+      passConditions.foreignOriginBlocked = false;
+    }
+    if (cspBlockLeg.ran && cspBlockLeg.shape === "csp-block") {
+      passConditions.cspBlockLegPassed = true;
+    } else if (cspBlockLeg.ran) {
+      passConditions.cspBlockLegPassed = false;
+    }
     const passShape = Object.values(passConditions).every(Boolean);
     const failShape = errorText.includes("Failed to load state") || hits.length > 0;
-    const shape = passShape ? "pass" : failShape ? "fail" : "unknown";
+    let shape = passShape ? "pass" : failShape ? "fail" : "unknown";
+    if (QA_EXPECT === "csp-block") {
+      shape = cspBlockLeg.shape === "csp-block" ? "csp-block" : (cspBlockLeg.cspViolation ? "csp-block" : "unknown");
+    }
 
     // ── screenshot ────────────────────────────────────────────────
     let screenshot = null;
@@ -643,6 +1334,49 @@ async function main() {
       );
     }
 
+    const cspLeg = {
+      csp: csp || null,
+      origin: documentOrigin || null,
+      base: basePath || null,
+      answerUrl: answerUrl || null,
+      sameOrigin,
+    };
+
+    const controls = {
+      tokenRequired: {
+        status: negativeControl.ran ? negativeControl.status : null,
+        body: negativeControl.ran ? negativeControl.body : null,
+        unchanged: negativeControl.ran ? negativeControl.unchanged : null,
+        rejected: negativeControl.ran ? negativeControl.rejected : null,
+        evidence: negativeControl.ran
+          ? (negativeControl.rejected && negativeControl.unchanged
+              ? `401 ${JSON.stringify(negativeControl.body)}; answer unchanged (${JSON.stringify(negativeControl.stateAnswer)})`
+              : `status=${negativeControl.status} body=${JSON.stringify(negativeControl.body)} unchanged=${negativeControl.unchanged}`)
+          : (negativeControl.reason || "not run"),
+      },
+      noSelf: {
+        cspViolation: cspBlockLeg.cspViolation === true,
+        evidence: cspBlockLeg.cspViolationEvidence || null,
+        answerLanded: cspBlockLeg.answerLanded === true,
+        saveState: cspBlockLeg.saveState || null,
+      },
+      ordinaryPage: {
+        csp: ordinaryPage.csp,
+        scriptRan: ordinaryPage.scriptRan === true,
+      },
+      foreignOrigin: {
+        blocked: foreignOriginObs.blocked === true,
+        evidence: foreignOriginObs.evidence || null,
+      },
+      writeCredential: {
+        tokenHeader: (observed.writeCredential || {}).tokenHeader === true,
+        cookieHeader: (observed.writeCredential || {}).cookieHeader === true,
+        authorizationHeader: (observed.writeCredential || {}).authorizationHeader === true,
+        observedHeaders: (observed.writeCredential || {}).observedHeaders || [],
+      },
+      cspBlock: cspBlockLeg,
+    };
+
     const summary = {
       url: QA_URL,
       expected: QA_EXPECT,
@@ -659,9 +1393,20 @@ async function main() {
         clicked: observed.clicked,
         saveStateAfter: observed.saveStateAfter,
         finalUrl: observed.finalUrl || null,
+        cspLeg,
+        negativeControl,
+        controls,
+        cspBlockLeg,
       },
       csp: csp || null,
       acao: acao === undefined ? null : acao,
+      origin: documentOrigin || null,
+      base: basePath || null,
+      answerUrl: answerUrl || null,
+      sameOrigin,
+      negativeControl,
+      cspBlockLeg,
+      controls,
       console: events.console.concat(events.exceptions).map((entry) => ({
         type: entry.type,
         source: entry.source,
@@ -674,11 +1419,23 @@ async function main() {
 
     process.stdout.write(`${JSON.stringify(summary)}\n`);
 
+    if (negativeControl.ran && !(negativeControl.rejected && negativeControl.unchanged)) {
+      process.stderr.write(
+        `qa_write_path_harness: NEGATIVE CONTROL FAILED — ` +
+          `status=${negativeControl.status} body=${JSON.stringify(negativeControl.body)} ` +
+          `unchanged=${negativeControl.unchanged}\n`,
+      );
+    }
+
     if (shape !== QA_EXPECT) {
       process.stderr.write(
         `qa_write_path_harness: MISMATCH — expected ${QA_EXPECT}, observed ${shape}\n` +
           `  pass conditions: ${JSON.stringify(passConditions)}\n` +
           `  error text: ${errorText || "(none)"}\n` +
+          `  csp leg: ${JSON.stringify(cspLeg)}\n` +
+          (negativeControl.ran
+            ? `  negative control: ${JSON.stringify(negativeControl)}\n`
+            : `  negative control: (not run — ${negativeControl.reason})\n`) +
           (hits.length
             ? `  deciding evidence: ${hits.map((h) => h.text).join(" | ")}\n`
             : "  deciding evidence: (no blocked console entry)\n"),

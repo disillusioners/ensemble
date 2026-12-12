@@ -6,8 +6,8 @@ routers and REAL services.
 
 The harness drives headless Chromium over the DevTools protocol: it
 passes the passcode interstitial, waits for the question page, clicks a
-required answer and reads the commit button. It prints ONE JSON summary
-and exits `0` iff the observed shape matches `QA_EXPECT`.
+required answer, runs six controls, writes a PNG screenshot, prints ONE
+JSON summary, and exits `0` iff the observed shape matches `QA_EXPECT`.
 
 | file | what it is |
 | --- | --- |
@@ -15,133 +15,160 @@ and exits `0` iff the observed shape matches `QA_EXPECT`.
 | `serve_qa_fixture.py` | the fixture server (real routers + real services) |
 | `README.md` | this file |
 
-## Requirements
+## Runtime
 
 * **Node ≥ 22** — the CDP client uses the global `WebSocket` and
   `fetch`; there is no `package.json` and no dependency to install.
+  Tested with `/home/nea/.nvm/versions/node/v24.23.0/bin/node`
+  (v24.23.0). The harness refuses to run on older Node (no global
+  `WebSocket`).
 * **Chromium** — the Playwright build already vendored on this host:
   `~/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome`
-  (override with `CHROME_BIN`).
+  (override with `CHROME_BIN`). **Fallback**: if that binary is
+  absent, the harness falls back to the vendored headless shell at
+  `~/.cache/ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell`.
+  There is no other fallback — if neither exists, the harness exits 2
+  with the tried paths. Both use the same launch flags
+  (`--headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage`).
 * **Python** — the repo's own venv interpreter, used ONLY for the
-  fixture server.
+  fixture server: `/home/nea/ensemble-src/.venv/bin/python`.
 
 No other configuration is required: the URL and the passcode are
 arguments, never hardcoded.
 
-## Commands
+## ENV / ARGV table (nothing hardcoded)
 
-### 1. Start the fixture (it prints the two values the harness needs)
-
-```sh
-cd /home/nea/ensemble-src-wt-iqa-harness && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python tests/browser/serve_qa_fixture.py --port 9899
-```
-
-```
-QA_URL=http://127.0.0.1:9899/views/public/reports/qa-fixture.html
-QA_PASSCODE=<6 characters>
-QA_VIEW_ID=<view id>
-QA_FIXTURE_WORKDIR=/tmp/iqa-fixture-…
-QA_FIXTURE_CORS_ALLOW_ORIGINS=https://www.ensem.dev
-QA_FIXTURE_MODULE daemon=/…/daemon/__init__.py
-…
-```
-
-### 2. Run the harness
-
-```sh
-cd /home/nea/ensemble-src-wt-iqa-harness && QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from step 1>" QA_EXPECT=fail QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
-```
-
-Exit `0` ⇔ the observed shape matches `QA_EXPECT`; a mismatch exits
-non-zero and prints the deciding evidence on **stderr** (stdout carries
-the JSON summary and nothing else).
-
-## Environment contract
+### Harness (`qa_write_path_harness.mjs`)
 
 | variable | meaning | default |
 | --- | --- | --- |
-| `QA_URL` | the page URL to drive (**required**) | — |
+| `QA_URL` | the page URL to drive (**required**). The split lane points this at its own port. | — |
 | `QA_PASSCODE` | typed into the interstitial's `#code` field | `""` |
-| `QA_EXPECT` | `pass` \| `fail` — the shape a zero exit demands | `pass` |
+| `QA_EXPECT` | `pass` \| `fail` \| `csp-block` — the shape a zero exit demands | `pass` |
 | `QA_OUT_DIR` | screenshot directory | `/tmp` |
 | `QA_CDP_PORT` | DevTools port | `9333` |
 | `QA_TIMEOUT_MS` | per-step timeout | `30000` |
-| `CHROME_BIN` | browser binary override | the Playwright chromium-1223 build |
+| `QA_CONTROL` | `no-token` (default, arms the browser-level write-token control) \| `off` (disarms) | `no-token` |
+| `CHROME_BIN` | browser binary override | the Playwright chromium-1223 build (then the headless shell) |
 
-**The split lane points `QA_URL` at its own port** — the harness holds
-no URL, port or passcode of its own, so the same script proves the
-split surface by changing the env, not the code.
+### Fixture (`serve_qa_fixture.py`)
 
-## The two shapes
+| argument / env | meaning | default |
+| --- | --- | --- |
+| `--host` | bind host | `127.0.0.1` |
+| `--port` | bind port | `9899` |
+| `--workdir` | directory for the temp reports root + SQLite file | a fresh temp dir (removed on exit) |
+| `--keep-workdir` | keep the workdir (debugging) | off |
+| `--omit-connect-self` / `QA_OMIT_CONNECT_SELF=1` | serve the page with `connect-src 'none'` instead of `'self'` (the CSP negative control) | off |
+| `--cors-allow-origin` (repeatable) | override the CORS allow-list (diagnostic only) | `https://www.ensem.dev` |
 
-**PASS** (`QA_EXPECT=pass`) — all of:
+## Daemon config the harness expects of the running service
 
-1. the page rendered its questions (`.question` count ≥ 1);
-2. `globalThis.__LOAD_PROMISE` exists and resolves;
-3. **no** console entry matching
-   `/blocked by CORS policy|ERR_FAILED|Content Security Policy/` for the
-   page's own `/views/public/interactive/…` endpoint;
-4. clicking a required single-choice option flipped that question's
-   save-state to `saved`;
-5. the commit button became enabled once every required answer was
-   saved.
+The harness assumes the running daemon exposes the **public lane** with
+the default `ENSEMBLE_LIVE_VIEWS_*` configuration and NO auth on the
+public lane:
 
-**FAIL** (`QA_EXPECT=fail`) — the page's error div says
-`Failed to load state` and/or a console CORS / preflight / CSP error
-names the `/interactive/` endpoint.
+* The page is reachable at `/views/public/reports/<rel>` (the reports
+  root, daemon-injected, `allowed_extensions=["html"]`).
+* The interactive endpoints are under
+  `/views/public/interactive/<view_id>/{state,answer,commit,notify}`.
+* A passcode row is minted for `(reports, <rel>)` so the interstitial
+  is satisfiable.
+* No auth on the public lane (the `/views/public/**` prefix is the
+  anonymous surface; `resolve_views_session` returns `None`).
 
-A PNG screenshot is written into `QA_OUT_DIR` either way.
+**If the split's standalone process differs**: the harness takes
+`QA_URL` (never constructs a host:port) and drives whatever URL it is
+given, so a standalone listener on `192.168.1.151:9850` with the same
+`/views/public` prefix works unchanged — just point `QA_URL` at it.
+Two caveats the split lane must honour:
 
-The JSON summary carries: `url`, `expected`, `observed` (shape, the five
-pass conditions, the load promise, the error text, the blocked
-console hits), `csp` (the CSP of the page's own document response),
-`acao` (the `Access-Control-Allow-Origin` seen on the interactive
-endpoint's responses), `console`, `saveStates`, `commitDisabled` and
-`screenshot`.
+1. **The interstitial requires a loopback or HTTPS origin.** The
+   daemon's passcode verify refuses a plain-HTTP non-loopback request
+   (the `Secure`-cookie hazard gate: `_is_loopback_https_exempt`). On a
+   non-loopback plain-HTTP host (e.g. `192.168.1.151:9850`) the verify
+   POST returns the "Secure connection required" page and the
+   interstitial can never be satisfied. The split lane MUST serve the
+   public surface over HTTPS (or bind a loopback address) for the
+   harness to drive it.
+2. **The page's fetch targets are RELATIVE** (`const BASE =
+   "/views/public/interactive/" + VIEW_ID`), so they resolve against
+   the page's own origin. The harness never constructs a host:port.
 
-## What the fixture serves (and why it is real)
+## Commands
 
-The fixture is NOT a mock server. It wires:
+### (i) Fixture-served PASS run
 
-* `daemon.routers.live_view_interactive.build_router()` — the write
-  lane — **included FIRST** (Starlette is first-match-wins and the
-  live-views catch-all `/views/public/{root}/{rel}` would otherwise
-  swallow `/views/public/interactive/…`);
-* `daemon.routers.live_views.build_router()` — the read lane, the
-  passcode interstitial and the verify (POST) lane;
-* `daemon.services.live_view_interactive_service.LiveViewInteractiveService`
-  on a **file-backed** SQLite engine (never `:memory:` — the service
-  opens a new connection per call);
-* `daemon.services.live_views.LiveViewsService` with the `reports` root
-  pointed at a TEMP directory;
-* `daemon.services.view_passcode_service.ViewPasscodeService` (rows,
-  grant cookie, audit) on the same engine;
-* `daemon.services.live_view_qa_render.render_interactive_page` — the
-  exact page bytes the `view_qa_publish` tool ships.
+```sh
+cd /home/nea/ensemble-src-wt-iqa-harness && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python tests/browser/serve_qa_fixture.py --port 9899
+# (prints QA_URL=... and QA_PASSCODE=...)
+QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=pass QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
+```
 
-It seeds ONE view with two questions (a **required** `single` with a
-recommended option and an **optional** `text`), renders the page,
-writes it atomically into the reports root, mints a passcode and prints
-`QA_URL` / `QA_PASSCODE`.
+### (ii) `csp-block` run
 
-The app carries the **live app-wide CORS posture**
-(`allow_origins=["https://www.ensem.dev"]`, `allow_credentials=True`,
-`allow_methods=["*"]`, `allow_headers=["*"]`) so the proof runs WITH
-the restrictive posture present — a permissive fixture would hide the
-defect this lane exists to catch.
+```sh
+cd /home/nea/ensemble-src-wt-iqa-harness && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python tests/browser/serve_qa_fixture.py --port 9899 --omit-connect-self
+QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=csp-block QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
+```
 
-Safety: the fixture never touches the live daemon, the live database
-or the live encryption key — the passcode cipher is built on a freshly
-generated Fernet key, and the database + reports root are temp files
-removed on exit.
+### (iii) `no-token` control (armed by default)
 
-### Diagnostic escape hatch
+```sh
+cd /home/nea/ensemble-src-wt-iqa-harness && QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=pass QA_CONTROL=no-token QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
+```
 
-`--cors-allow-origin` (repeatable) overrides the CORS allow-list. The
-**default is the live posture**; the override exists only so a
-developer can see what a passing run looks like (e.g.
-`--cors-allow-origin null`, the opaque origin a sandboxed page
-carries). The proof runs with the default.
+(`QA_CONTROL=off` disarms the browser-level write-token control.)
+
+### JSON keys printed
+
+Top-level: `url`, `expected`, `observed`, `csp`, `acao`, `origin`,
+`base`, `answerUrl`, `sameOrigin`, `negativeControl`, `controls`,
+`console`, `saveStates`, `commitDisabled`, `screenshot`, `cspBlockLeg`.
+
+`observed`: `shape`, `passConditions`, `questionCount`, `loadPromise`,
+`errorText`, `blockedHits`, `interstitial`, `passcodeFilled`,
+`passcodeSubmitted`, `clicked`, `saveStateAfter`, `finalUrl`, `cspLeg`,
+`negativeControl`, `controls`, `cspBlockLeg`.
+
+`controls` (six controls): `tokenRequired`, `noSelf`, `ordinaryPage`,
+`foreignOrigin`, `writeCredential`, `cspBlock`.
+
+`cspBlockLeg`: `ran`, `url`, `questionCount`, `cspViolation`,
+`cspViolationEvidence`, `blockedHits`, `saveState`, `answerLanded`,
+`commitDisabled`, `shape`.
+
+## The six controls
+
+1. **no-transport-header** (`tokenRequired`): the same POST to
+   `/answer` without `X-View-Write-Token` => `401
+   {"error":"write_token_invalid"}` and the answer unchanged.
+2. **no-`'self'`** (`noSelf` / `cspBlock`): the page served with
+   `connect-src 'none'` => the browser blocks the save (console CSP
+   violation naming the connect-src directive for the
+   `/views/public/interactive/.../answer` (or `/state`) URL) and the
+   answer does NOT land.
+3. **ordinary published page** (`ordinaryPage`): a second HTML page in
+   the reports root with an inline `<script>` setting
+   `window.__ORDINARY_RAN = true`, fetched on the DIRECT lane
+   (`/views/reports/<rel>`). Reports `{csp, scriptRan}`. Scoping
+   observation, not a pass/fail gate — `sandbox allow-scripts` permits
+   scripts (it does NOT block them); the same posture before and
+   after (no `script-src`, no `connect-src`, NO nonce).
+4. **foreign origin** (`foreignOrigin`): a SECOND tiny HTTP server on
+   `port+1` (a page whose script fetches the interactive `/state`
+   with the `X-View-Write-Token` header). The browser blocks it
+   (preflight refused / no ACAO) => a console CORS error naming the
+   endpoint; the fetch does not yield a usable response.
+   `foreignOrigin: {blocked, evidence}`.
+5. **write token required** (`tokenRequired`): same observation as (1).
+6. **bearer-token-only write** (`writeCredential`): captures the
+   on-the-wire request headers of the successful `/answer` request.
+   `writeCredential: {tokenHeader, cookieHeader, authorizationHeader,
+   observedHeaders, answerUrl, evidence}`. The grant cookie is
+   path-scoped to the page (`Path=/views/public/reports/<rel>;
+   HttpOnly; Secure; SameSite=Lax`), so the page's own fetch to
+   `/views/public/interactive/...` must not carry it.
 
 ## Notes
 
@@ -152,3 +179,9 @@ carries). The proof runs with the default.
   another tree's code would be worse than no fixture.
 * Run the fixture with the environment scrubbed as shown above: the
   run never needs (and must never see) the live keys.
+* The fixture's page carries the EXPECTED (fixed) CSP:
+  `default-src 'none'; script-src 'nonce-<n>'; style-src 'nonce-<n>';
+  connect-src 'self'; form-action 'none'; base-uri 'none';
+  frame-ancestors 'none'` (no `unsafe-inline`, no `sandbox`). The
+  harness asserts `connect-src 'self'` present, no `unsafe-inline`,
+  no `sandbox`.
