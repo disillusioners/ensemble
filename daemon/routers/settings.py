@@ -648,6 +648,12 @@ async def get_blueprint_peak_hours():
     the system default project metadata. Missing keys fall back to the
     defaults (12:00 - 20:00 GMT+7) so the scan service always sees a
     valid window even on first boot.
+
+    The response also carries the window's PROVENANCE (``source``):
+    ``"stored"`` when at least one of the three metadata rows exists,
+    ``"default"`` when none does. The values themselves are unchanged —
+    a default is still served as a default, it is only no longer
+    presented as a value somebody set.
     """
     repo = get_project_repository()  # raises 503 if not initialized
     project_id = constants.SYSTEM_DEFAULT_PROJECT_ID
@@ -664,10 +670,21 @@ async def get_blueprint_peak_hours():
     tz_offset = await asyncio.to_thread(
         repo.get_metadata, project_id, _PEAK_HOURS_TZ_KEY
     )
+    # PROVENANCE — a default must never be presented as a stored value.
+    # "stored" ⇔ at least one of the three metadata rows exists (a
+    # partial store still counts: the fields without a row fall back to
+    # the default and say so through their value); "default" ⇔ nothing
+    # is stored and every value below is the built-in default.
+    source = (
+        "stored"
+        if any(value is not None for value in (start, end, tz_offset))
+        else "default"
+    )
     return BlueprintPeakHoursResponse(
         start=int(start) if start is not None else _DEFAULT_PEAK_START,
         end=int(end) if end is not None else _DEFAULT_PEAK_END,
         tz_offset=int(tz_offset) if tz_offset is not None else _DEFAULT_TZ_OFFSET,
+        source=source,
     )
 
 
@@ -696,8 +713,11 @@ async def set_blueprint_peak_hours(body: BlueprintPeakHoursUpdate):
     await asyncio.to_thread(
         repo.set_metadata, project_id, _PEAK_HOURS_TZ_KEY, body.tz_offset
     )
+    # The three rows now exist — the window this response carries is a
+    # STORED one, not a default.
     return BlueprintPeakHoursResponse(
         start=body.start, end=body.end, tz_offset=body.tz_offset,
+        source="stored",
     )
 
 

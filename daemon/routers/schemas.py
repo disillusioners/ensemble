@@ -1412,11 +1412,38 @@ class BlueprintPeakHoursResponse(BaseModel):
     time falls inside the [start, end) hour window. The window is
     expressed in ``tz_offset`` (UTC offset in whole hours, e.g. 7 for
     GMT+7) so the operator can match their working-day timeline.
+
+    PROVENANCE (``source``). The three window values are served from
+    the operator's saved configuration when it exists and from the
+    built-in defaults (12:00 - 20:00 GMT+7) when it does not. Without
+    a provenance field the reader cannot tell the two apart, so a
+    default is presented as if somebody had set it. ``source`` says
+    WHICH of the two is on the wire:
+
+    * ``"stored"`` — at least one ``blueprint_peak_hours_*`` metadata
+      row exists. (A PARTIAL store is still ``"stored"``: the fields
+      that have no row fall back to the default and say so through
+      their value.)
+    * ``"default"`` — no such row exists; every value below is the
+      built-in default.
+
+    The field is ADDITIVE — ``start`` / ``end`` / ``tz_offset`` keep
+    their names, types and values, so an existing client keeps
+    working unchanged.
     """
 
     start: int = Field(..., description="Inclusive start hour 0-23 (local time)")
     end: int = Field(..., description="Exclusive end hour 0-23 (local time)")
     tz_offset: int = Field(..., description="UTC offset in whole hours (e.g. 7 for GMT+7)")
+    source: Literal["default", "stored"] = Field(
+        ...,
+        description=(
+            "Provenance of the window: 'stored' = the operator saved "
+            "peak-hours metadata (at least one of the three keys exists); "
+            "'default' = nothing stored, so the values above are the "
+            "built-in defaults (12:00 - 20:00 GMT+7)."
+        ),
+    )
 
 
 class BlueprintPeakHoursUpdate(BaseModel):

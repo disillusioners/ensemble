@@ -118,19 +118,40 @@ class BlueprintScanService:
         peak_start = _DEFAULT_PEAK_START
         peak_end = _DEFAULT_PEAK_END
         tz_offset = _DEFAULT_TZ_OFFSET
+        # PROVENANCE of the window below — "stored" when at least one of
+        # the three metadata rows exists, "default" when none does. The
+        # skip record must say WHICH window it applied: an operator
+        # reading "peak=12-20" must be able to tell "I configured
+        # 12:00-20:00" from "nobody configured anything and 12:00-20:00
+        # is the built-in default". Tracked SEPARATELY from the
+        # effective values so the fallback arithmetic itself stays
+        # untouched (this module reports provenance only — the absent ⇒
+        # default-window behaviour is unchanged).
+        stored = False
         try:
-            peak_start = int(await asyncio.to_thread(
+            raw_start = await asyncio.to_thread(
                 self._project_repository.get_metadata,
                 _SYSTEM_DEFAULT_PID, _PEAK_HOURS_START_KEY,
-            ) or _DEFAULT_PEAK_START)
-            peak_end = int(await asyncio.to_thread(
+            )
+            stored = raw_start is not None
+            # NOTE: the ``or`` fallback below is deliberate and
+            # UNCHANGED — a STORED 0 is falsy and silently falls back to
+            # the default here. That is a known defect on a live
+            # scanner (reported as a named open item); fixing it would
+            # change WHEN this scanner runs.
+            peak_start = int(raw_start or _DEFAULT_PEAK_START)
+            raw_end = await asyncio.to_thread(
                 self._project_repository.get_metadata,
                 _SYSTEM_DEFAULT_PID, _PEAK_HOURS_END_KEY,
-            ) or _DEFAULT_PEAK_END)
-            tz_offset = int(await asyncio.to_thread(
+            )
+            stored = stored or raw_end is not None
+            peak_end = int(raw_end or _DEFAULT_PEAK_END)
+            raw_tz = await asyncio.to_thread(
                 self._project_repository.get_metadata,
                 _SYSTEM_DEFAULT_PID, _PEAK_HOURS_TZ_KEY,
-            ) or _DEFAULT_TZ_OFFSET)
+            )
+            stored = stored or raw_tz is not None
+            tz_offset = int(raw_tz or _DEFAULT_TZ_OFFSET)
         except Exception:
             # Metadata read failed (repo down, project row missing, etc.) —
             # fall back to defaults rather than aborting the whole scan.
@@ -141,8 +162,9 @@ class BlueprintScanService:
         if peak_start <= now.hour < peak_end:
             logger.info(
                 "BlueprintScanService: skipping scan during peak hours "
-                "(hour=%d, peak=%d-%d, tz=GMT%+d)",
+                "(hour=%d, peak=%d-%d, tz=GMT%+d, source=%s)",
                 now.hour, peak_start, peak_end, tz_offset,
+                "stored" if stored else "default",
             )
             return
 
