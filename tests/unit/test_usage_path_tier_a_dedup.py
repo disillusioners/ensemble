@@ -18,8 +18,14 @@ reads). This module pins:
 * a CHANGED history (same message COUNT, different content — the
   operator-note replacement path) ⇒ re-counted, new emitted value. A
   message-count-only proxy would silently emit a stale value here,
-* ``force=True`` ⇒ still broadcasts, same emitted value.
+* ``force=True`` ⇒ still broadcasts, same emitted value,
+* a FAILED count ⇒ LOUD (a WARNING) + the CONSERVATIVE over-estimate —
+  never a silent skip (re-pinned by the kingdom-gate G1 event-loop-peg
+  amendment: the swallow SILENTLY DISABLED the 80 % gate, so a fix that
+  left it in place would cure the trigger and leave the blind spot).
 """
+
+import logging
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock
@@ -201,16 +207,64 @@ class TestUsagePathDedup:
         assert kwargs["tokens"] == estimate_messages_tokens(messages)
 
     @pytest.mark.asyncio
-    async def test_count_failure_stays_silent(self, monkeypatch):
-        """A failing count must not raise — the emit is skipped."""
+    async def test_count_failure_is_loud_and_serves_the_conservative_value(
+        self, monkeypatch, caplog
+    ):
+        """A failed count must be LOUD and CONSERVATIVE — never a silent skip.
+
+        RE-PINNED by the kingdom-gate G1 event-loop-peg amendment (the
+        kg1-estimate lane, 2026-12-12). The contract this test used to
+        pin — "a failing count must not raise; the emit is skipped" — IS
+        the defect the front door's amendment names: the usage failure
+        was swallowed at DEBUG and returned ``None``, so the 80 % gate
+        SILENTLY DISABLED ITSELF. A fix that left the swallow in place
+        would cure the trigger and leave the blind spot.
+
+        The NEW contract (``daemon/services/instance_messaging.py``):
+        the failure is a WARNING and the CONSERVATIVE over-estimate
+        (``_conservative_history_token_bound``) is served, so the
+        consumer's gate can ACT — early, never late, never not at all.
+
+        The TIER-A de-dup intent is NOT what changed here: an unchanged
+        history still emits ONCE (the second emit is suppressed by the
+        de-dup), because the conservative value is stable across the
+        two emits. Only the PINNED BEHAVIOUR on the failure path moved.
+        """
         service = _make_service()
+        messages = [HumanMessage(content="hi", id="m1")]
 
         def boom(_msgs):
             raise RuntimeError("boom")
 
         monkeypatch.setattr(messaging_module, "estimate_messages_tokens", boom)
-        await service._emit_context_usage("inst-1", [HumanMessage(content="hi")])
-        service._manager._live_hub.stream_context_usage.assert_not_awaited()
+
+        with caplog.at_level(logging.WARNING):
+            await service._emit_context_usage("inst-1", messages)
+
+        # (1) LOUD — the failure is a WARNING, not a DEBUG line.
+        logged = [record.getMessage() for record in caplog.records]
+        assert any(
+            "history token count FAILED" in message for message in logged
+        ), logged
+        assert not any(
+            record.levelno == logging.DEBUG
+            and "Failed to compute context usage" in record.getMessage()
+            for record in caplog.records
+        ), "the old DEBUG-only swallow must be gone"
+
+        # (2) THE GATE CAN ACT — the emit happened (it is NOT a silent skip).
+        assert service._manager._live_hub.stream_context_usage.await_count == 1
+
+        # (3) CONSERVATIVE — the served value is the over-estimate: never
+        # smaller than the real count, and exactly the named bound.
+        kwargs = service._manager._live_hub.stream_context_usage.await_args.kwargs
+        conservative = messaging_module._conservative_history_token_bound(messages)
+        assert kwargs["tokens"] == conservative
+        assert kwargs["tokens"] >= estimate_messages_tokens(messages)
+
+        # (4) TIER-A de-dup still holds — an unchanged history emits ONCE.
+        await service._emit_context_usage("inst-1", messages)
+        assert service._manager._live_hub.stream_context_usage.await_count == 1
 
 
 class TestF3FingerprintBeforeCount:
