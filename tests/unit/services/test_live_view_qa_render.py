@@ -154,17 +154,105 @@ def test_rendering_contains_required_elements():
     assert html.count('type="radio"') >= 2
     # checkbox per multi option
     assert html.count('type="checkbox"') >= 2
-    # text input
-    assert 'type="text"' in html
-    # recommended marked pre-selected + label + data attr
-    assert "checked" in html
+    # text questions use a TEXTAREA (full width), not a text input
+    assert "<textarea" in html
+    assert 'type="text"' not in html.replace('data-answer-type="text"', "")
+    # recommended marked: visible text + stable data attribute
     assert "(recommended)" in html
     assert 'data-recommended="true"' in html
-    # save-state element
+    # save-state element, initial state "Not saved"
     assert "save-state" in html
+    assert 'data-save-state="unsaved"' in html
+    assert "Not saved" in html
     # buttons
     assert "Commit answers" in html
     assert "Notify the creator" in html
+
+
+def test_rendered_text_question_is_a_full_width_textarea():
+    """The text answer lane is a textarea, full width, resizable."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token="tok",
+    )
+    assert '<textarea' in html
+    # the CSS contract: full width + border-box + vertical resize
+    assert "width: 100%" in html
+    assert "box-sizing: border-box" in html
+    assert "resize: vertical" in html
+    # a responsive (max-width) container + the viewport meta
+    assert "max-width" in html
+    assert 'name="viewport"' in html
+
+
+def test_nonce_placeholder_contract():
+    """EXACTLY two nonce attributes — the ``<style>`` and the ``<script>``.
+
+    The serving path (the live-views router) substitutes EVERY literal
+    ``__CSP_NONCE__`` in the SERVED COPY with the per-request nonce; the
+    literal on disk is never rewritten.  A missing / renamed / extra
+    placeholder breaks the page under the per-page CSP (the script never
+    executes), so the count is pinned here.
+    """
+    from daemon.services.live_view_qa_render import (
+        CSP_NONCE_PLACEHOLDER,
+        render_interactive_page,
+    )
+
+    assert CSP_NONCE_PLACEHOLDER == "__CSP_NONCE__"
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token="tok",
+    )
+    assert html.count(CSP_NONCE_PLACEHOLDER) == 2
+    assert '<style nonce="__CSP_NONCE__">' in html
+    assert '<script nonce="__CSP_NONCE__">' in html
+    # NO other element carries a nonce attribute
+    assert html.count("nonce=") == 2
+
+
+def test_rendered_page_has_no_inline_style_attributes():
+    """The per-page CSP is ``style-src 'nonce-<n>'`` — no ``unsafe-inline``.
+
+    An inline ``style=`` ATTRIBUTE is blocked by that directive (the
+    nonce applies to ``<style>`` elements, not to style attributes), so
+    the page drives visibility with the ``hidden`` CONTENT attribute
+    instead.
+    """
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token="tok",
+    )
+    assert "style=" not in html
+    assert "<form" not in html.lower()
+
+
+def test_typed_fields_are_escaped():
+    """Every agent-typed field is escaped — no markup injection."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    hostile = '<script>alert("x")</script>'
+    html = render_interactive_page(
+        view_id="v", title=hostile,
+        questions=[{"id": "q1", "text": hostile, "type": "single", "required": True,
+                    "options": [hostile, "safe"], "recommended": "safe"}],
+        write_token="tok",
+    )
+    assert "<script>alert" not in html
+    assert hostile not in html
+    assert "&lt;script&gt;" in html
+    # the title is escaped in BOTH the <title> and the <h1>
+    assert html.count("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;") >= 2
 
 
 def test_recommended_not_in_options_rejected():
@@ -214,7 +302,7 @@ def test_page_script_behavioural(tmp_path):
         ],
         write_token="tok",
     )
-    m = re.search(r"<script>\s*(.*?)\s*</script>", html, re.S)
+    m = re.search(r'<script nonce="[^"]*">\s*(.*?)\s*</script>', html, re.S)
     assert m, "inline script not found"
     script_file = tmp_path / "script.js"
     script_file.write_text(m.group(1))
@@ -287,10 +375,35 @@ def test_real_lane_end_to_end(manager, app, job_service):
     rpage = client.get(page_path)
     assert rpage.status_code == 200
     assert rpage.headers.get("content-type", "").startswith("text/html")
-    assert rpage.headers.get("content-security-policy") == "sandbox allow-scripts"
     csp = rpage.headers.get("content-security-policy", "")
-    assert "script-src" not in csp
-    assert "default-src" not in csp
+    assert csp, "no Content-Security-Policy on the served page"
+    if "script-src 'nonce-" in csp:
+        # The interactive (Q&A) page carries its OWN per-page CSP: it is
+        # nonce-gated, carries NO ``sandbox`` directive (the page must
+        # keep its normal origin so its own /state fetch is same-origin)
+        # and carries NO ``unsafe-inline`` (the nonce IS the
+        # authorisation).
+        assert "sandbox" not in csp
+        assert "unsafe-inline" not in csp
+        assert "default-src 'none'" in csp
+        assert "style-src 'nonce-" in csp
+        assert "connect-src 'self'" in csp
+        assert "form-action 'none'" in csp
+        assert "base-uri 'none'" in csp
+        assert "frame-ancestors 'none'" in csp
+        # the SERVED body's nonce attribute is the nonce the CSP names
+        nonce_match = re.search(r"script-src 'nonce-([^']+)'", csp)
+        assert nonce_match, f"no script-src nonce in {csp!r}"
+        nonce = nonce_match.group(1)
+        assert f'<script nonce="{nonce}">' in rpage.text
+        assert f'<style nonce="{nonce}">' in rpage.text
+        assert "__CSP_NONCE__" not in rpage.text
+    else:
+        # No per-page CSP lane on this tree: the ordinary root CSP
+        # applies and the placeholder rides the served bytes verbatim.
+        assert csp == "sandbox allow-scripts"
+        assert "__CSP_NONCE__" in rpage.text
+        nonce = None
 
     # 4. extract token from page body
     token_match = re.search(r'const TOKEN = "([^"]+)";', rpage.text)
@@ -321,10 +434,22 @@ def test_real_lane_end_to_end(manager, app, job_service):
     assert saved_opt["answer"] == "a"
     assert st1.json()["can_commit"] is False
 
-    # 7. RELOAD: byte-identical body; value still there
+    # 7. RELOAD: the same page again — identical apart from the
+    #    per-request CSP nonce (the served copy is re-nonced; the file
+    #    on disk is never rewritten). The answer is still there.
     rpage2 = client.get(page_path)
     assert rpage2.status_code == 200
-    assert rpage2.content == rpage.content
+    csp2 = rpage2.headers.get("content-security-policy", "")
+    if nonce is not None:
+        nonce2_match = re.search(r"script-src 'nonce-([^']+)'", csp2)
+        assert nonce2_match, f"no script-src nonce in {csp2!r}"
+        nonce2 = nonce2_match.group(1)
+        assert nonce2 != nonce, "the per-request nonce must be fresh"
+        assert rpage2.text.replace(nonce2, "<NONCE>") == rpage.text.replace(
+            nonce, "<NONCE>"
+        )
+    else:
+        assert rpage2.content == rpage.content
     st2 = client.get(base + "/state", headers=headers)
     assert st2.status_code == 200
     idx = [i for i, q in enumerate(st2.json()["questions"]) if q["id"] == opt_q["id"]][0]
