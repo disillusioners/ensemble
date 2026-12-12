@@ -86,7 +86,7 @@ An earlier, separate step-1 window measured the cache alone at −24 % per-messa
 - **The second trap:** a YAML literal shadows the env var (init kwargs beat env) — on the stock `config.yaml`, `COMPACTION_ENABLED=false` in `.env` changes nothing.
 - **What does NOT exist:** `daemon/services/settings_service.py::MANAGED_KEYS` carries 27 entries and **not one** of them covers blueprint matching, skill search or the compaction estimate. A MANAGED knob would have to be a new registry key + a default + a read site; the blast radius is the matching semantics.
 
-**The release.** `v0.32.59` (bump + CHANGELOG section). STAGE ONLY — no promote.
+**The release.** `v0.32.60` (bump + CHANGELOG section). STAGE ONLY — no promote. (TWO slots — v0.32.58 and v0.32.59 — were taken by concurrent lanes mid-flight; a pushed tag is never re-cut.)
 
 ### THE RELEASE (STAGE ONLY — NO PROMOTE)
 
@@ -96,6 +96,26 @@ An earlier, separate step-1 window measured the cache alone at −24 % per-messa
 - **`rollback_safe` was an EXPLICIT operator choice, not a derived one.** The stage refused (exit 78) to derive it: it detected `DROP TABLE|DROP COLUMN` in the migration history and required the release author's explicit choice. The basis, measured: `git diff --name-only v0.32.59 v0.32.60 -- daemon/migrations/versions/` is **EMPTY (0 files)** — no schema drift is introduced by v0.32.60, and every `DROP` match lives in migration files that PREDATE this release (already applied before v0.32.60), which is exactly the case the guard names for `ENSEMBLE_ROLLBACK_SAFE=1`. The choice is recorded in the manifest and in the journal row (`source=explicit=true`).
 - **The live release tree was not mutated.** `current` still points at `releases/v0.32.57`; `in_flight` and `pending_op` are null; no daemon was restarted, signalled or reconfigured; no setting, managed key or DB row was written.
 - **What the promote needs (the Emperor's ceremony):** `VERSION=v0.32.60 bash scripts/upgrade/promote.sh live` — the staged dir, its manifest, its checksums and the `staged` journal row are already in place and verified; the promote owns the flip. The live daemon's CPU at promote time is the Emperor's decision point: the release ships the blueprint off-load **default OFF** precisely so the promote does not inherit a 1.96x CPU amplification on the path the live sustained-CPU captures attribute to.
+
+## What the review found, and what this round fixed
+
+**1 [BLOCKING — "no wake lost"] The cancellation hole — CLOSED.** The four async wake twins caught `asyncio.CancelledError` and re-raised without running the CAS body, and the sweep awaited them inside `except Exception` arms that cannot catch a cancellation — so a cancel during the rollback's lock wait stranded a wake in `delivering`, with no re-delivery path (the CAS gate requires `pending`; `list_pending_wakes` never re-delivers). Fix, shape (b) chosen and why: each twin now COMPLETES its transition on `CancelledError` (the locked body runs synchronously) before re-raising, with an owned-lock seam release for the delivering-CAS twin and a bounded async wait for a foreign holder; the sweep's group-level `CancelledError` arm rolls wakes back to pending when no message_id was produced; and a NEW recovery leg `daemon/services/upgrade_journal_sweep.py::_recover_stranded_delivering` (wired at `~:1791`) converts any surviving `delivering` record to `pending` — or marks it delivered when a MessageQueue row already exists — so no `delivering` state is left without a re-delivery path. Shape (b) was chosen over a pure `asyncio.shield` because the required foreign-holder case must complete AFTER the holder releases while the loop stays alive. Proof: `tests/unit/test_journal_lock_offloop.py::TestCancelMidRollbackLockWait::test_cancel_mid_rollback_lock_wait_leaves_pending_and_delivers_once` — holds the lock as a foreign run, cancels mid-wait, releases, then asserts the record is `pending` (not `delivering`) and the next pass delivers EXACTLY ONCE (22 passed).
+
+**2 [Default policy — the load confound] CLOSED BY MEASUREMENT, and the correction is plainly stated.** The harness now records `host.before`/`host.after` per leg (loadavg 1m/5m/15m + nproc) and can refuse a receipt whose within-leg drift exceeds `--loadavg-tolerance`. The matched-load pair was re-run back-to-back (loaded-leg 1m loadavg 4.00->4.10 BEFORE, 4.06->4.40 AFTER, 4.19->4.14 with the knob; nproc 16 on every leg):
+
+| loaded leg (matched load) | cpu/msg | lag p50 | lag p99 | TTFT p50 | TTFT max |
+|---|---|---|---|---|---|
+| BEFORE (base) | 0.1052 | 0.00030 | 0.8246 | 0.21 ms | 0.3269 s |
+| AFTER default | 0.0984 (-6.5 pct) | 0.00032 | 0.7752 (-6 pct) | 0.33 ms | **0.4080 s (+25 pct)** |
+| AFTER + `LOOP_OFFLOAD_BLUEPRINT_ENABLED=true` | 0.2606 | 0.00102 | **0.0077 (-107x)** | 0.11 ms | **0.0049 s (-67x)** |
+
+**THE CORRECTION, PLAINLY: at matched load the default AFTER's TTFT tail REGRESSED (max 0.327 -> 0.408 s, p50 0.21 -> 0.33 ms) even though per-message CPU and lag p99 improved.** The plausible mechanism is this round's own estimate fix: the per-emit estimate now flows through the SAME bounded pool (2 workers, queue 8), so a newly-ready turn task's worst-case wait grows. The loop-lag/TTFT microsecond win remains knowingly gated behind the knob, and the CPU cost of enabling it is +148 pct cpu/msg on the loaded leg — a front-door decision, recorded here with both numbers.
+
+**3 [Residual] The per-emit usage estimate — MOVED, not excluded.** `daemon/services/instance_messaging.py::_usage_history_tokens` is now async and runs `estimate_messages_tokens` through `daemon/services/loop_offload.offload_call` (kill-switch inline fallback); the tier-A dedup gate (count + fingerprint) still short-circuits BEFORE any offload, so an unchanged history never recounts. Failure semantics named: slow / failed / queue_full each serve the conservative byte bound (an over-estimate) with a WARNING and the emit still fires. One production caller (`instance_messaging.py:1974`, awaited) — verified by grep.
+
+**4 [Doc staleness] FIXED.** "How to verify" now points at a clean worktree at the release tip with real instructions, and the two `v0.32.59`-as-release body lines are corrected (the surviving mentions name the CONCURRENT lane's tag).
+
+**5 [Release] HELD.** `v0.32.60`'s tag is pushed and is never re-cut; the fix will take **v0.32.62** (v0.32.61 taken by a fourth concurrent lane). Nothing is pushed, tagged or staged in this round until the front door's "go"/PART 2. **The superseded stage dir `/home/nea/agents-ensemble/releases/v0.32.60` was NEVER PROMOTED** (`current` still points at `releases/v0.32.57`) and can be retired by the ceremony lane.
 
 ## What is UNTESTED
 
@@ -108,7 +128,7 @@ An earlier, separate step-1 window measured the cache alone at −24 % per-messa
 - **Not exercised at all:** the live daemon, a live Postgres corpus (SQLite + fakes only), the real embedding service, the real promote ceremony, the live install dir and the live journal, fork/multi-process behaviour, the CPU delta on a quiet host (this host is shared, load ~5), atexit at real interpreter exit, the real 30 s wall-clock lock window (the budget is shortened in tests; a pin asserts 30.0/1.0), and the frontend/PyInstaller stage build against this tree.
 - **The estimate module's own broad sweep** (`tests/unit/services tests/services`) was still running when its commit was merged; the merged-tree check here is **294 passed** over the module set + the loader/compaction/API pins.
 - **Pre-existing reds, proven base-attributable** (identical at the base): `test_post_restart_arm_notify_journal.py::TestLatestMatchingEvent::test_returns_none_on_garbage_history`, `test_upgrade_tools.py::TestArmPreflightStopScriptSibling::test_passes_present_executable_sibling_arms`, `::TestScriptsPinSelfAdvance::test_ac_d4_3_non_git_pin_is_never_eligible`, `test_post_restart_arm_notify_no_parallel.py::TestNoNewHttpEndpoint::test_no_new_http_endpoint_in_api_router`, `test_upgrade_refusal_vocabulary_census.py::test_census_provenance_shape` + `::test_shape_scanner_clean`. `tests/test_api.py` has 11 pre-existing mock-shape mismatches (net-new reds 0).
-- **The release-slot race:** v0.32.58 was taken by a concurrent lane mid-flight; this release is v0.32.59 and the tag-to-tag delta against v0.32.58 is this lane's work only.
+- **The release-slot race:** TWO slots were taken by concurrent lanes mid-flight (v0.32.58 at `80aaf1337`, v0.32.59 at `f1535449a`); this release is v0.32.60 and the tag-to-tag delta against v0.32.59 is this lane's work only.
 
 ## Known risks
 
@@ -128,10 +148,16 @@ An earlier, separate step-1 window measured the cache alone at −24 % per-messa
 
 ## How to verify
 
-On the merged tree (tip `858fea3fc`):
+On any CLEAN worktree at the release tip (`v0.32.60` = `12b7fb7247ca203a5cbdd77860fc77474b4661fc`). The lane's integration worktrees are CLOSED by the Close Gate — do not look for them; create your own:
 
 ```
-cd /home/nea/ensemble-src-wt-kg1-int
+git -C /home/nea/ensemble-src worktree add --detach <your-path> v0.32.60
+cd <your-path>
+```
+
+
+```
+cd <your-path>   # a clean worktree at v0.32.60
 env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_PORT \
   -u DATABASE_URL -u DATABASE_URL_POSTGRES -u ENSEMBLE_CONFIG -u PGHOST -u PGPORT -u PGUSER \
   -u PGPASSWORD -u PGDATABASE -u PLANE_MCP_URL -u PLANE_MCP_API_KEY -u PORT \
@@ -150,15 +176,15 @@ env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POS
 The benchmark (the same harness on both sides; write the receipts outside the repo):
 
 ```
-# BEFORE: a base tree carrying the same harness
-cd /home/nea/ensemble-src-wt-kg1-base && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
+# BEFORE: a base tree carrying the same harness (copy bench_event_loop_peg.py + _peg_corpus.py into it first)
+cd <your-base-path>   # a worktree at dbd16a9bd + the two harness files copied in && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
   /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
   --ttft-samples 32 --output /tmp/kg1F-before.json
 # AFTER (default policy) and AFTER (knob on)
-cd /home/nea/ensemble-src-wt-kg1-int && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
+cd <your-path> && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
   /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
   --ttft-samples 32 --output /tmp/kg1F-after-default.json
-cd /home/nea/ensemble-src-wt-kg1-int && LOOP_OFFLOAD_BLUEPRINT_ENABLED=true \
+cd <your-path> && LOOP_OFFLOAD_BLUEPRINT_ENABLED=true \
   PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
   /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
   --ttft-samples 32 --output /tmp/kg1F-after-knob.json
