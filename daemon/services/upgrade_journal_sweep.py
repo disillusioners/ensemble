@@ -1648,6 +1648,68 @@ class UpgradeJournalSweepService:
             )
         return result
 
+    async def _recover_stranded_delivering(
+        self, install_dir: "Path"
+    ) -> None:
+        """Recovery leg (kg1-journallock-r1): convert any ``delivering`` record
+        that survived the grace pass back to ``pending`` so the deliver pass
+        can re-claim it (the CAS gate requires ``status == "pending"``).
+
+        Without this, a ``delivering`` record is stranded forever — the grace
+        pass either abandons past-grace or holds deliverable, never
+        re-delivers. Runs AFTER the grace pass (which has already abandoned
+        non-deliverable past-grace records) and BEFORE the deliver pass reads
+        ``pending_wakes``, so the recovered records flow through the normal
+        terminal-gating + CAS path.
+
+        DB-evidence guard: when the manager + queue repository are available,
+        a record whose run_id already has a delivered ``MessageQueue`` row is
+        marked ``delivered`` (structural removal) instead of rolled back, so a
+        SIGKILL in the post-commit window does not produce a duplicate wake.
+        The check is best-effort: on any failure (no manager/repo/exception)
+        we fall back to rollback (the cancellation-safe default).
+
+        Per-wake isolation: a single failure logs + continues. Never raises.
+        Uses ONLY the off-loop twins (class closure).
+        """
+        try:
+            pending = uj.list_pending_wakes(install_dir)
+        except Exception:  # noqa: BLE001
+            return
+        for rec in pending:
+            if getattr(rec, "status", None) != "delivering":
+                continue
+            already_delivered = False
+            repo = None
+            if self._manager is not None:
+                repo = getattr(self._manager, "_queue_repository", None)
+            if repo is not None:
+                try:
+                    rows = repo.get_by_instance(rec.arming_instance_id)
+                    for row in (rows or []):
+                        md = getattr(row, "message_metadata", None)
+                        if not isinstance(md, dict):
+                            continue
+                        sc = md.get("system_context")
+                        if isinstance(sc, dict) and sc.get("run_id") == rec.run_id:
+                            already_delivered = True
+                            break
+                except Exception:  # noqa: BLE001
+                    already_delivered = False
+            try:
+                if already_delivered:
+                    await uj.mark_wake_delivered_async(
+                        install_dir, rec.run_id, "recovered"
+                    )
+                else:
+                    await uj.mark_wake_pending_async(install_dir, rec.run_id)
+            except Exception as rec_exc:  # noqa: BLE001
+                logger.warning(
+                    "UpgradeJournalSweepService: stranded-delivering recovery "
+                    "FAILED run_id=%s: %s — record stays delivering",
+                    rec.run_id, rec_exc,
+                )
+
     async def sweep_wake_records(self) -> "UpgradeJournalSweepService.WakeSweepResult":
         """Phase 2 T7 — the boot + periodic entry point.
 
@@ -1718,6 +1780,20 @@ class UpgradeJournalSweepService:
             # possible across concurrent ticks).
             if self._install_dir is not None:
                 result = await self._grace_pass(self._install_dir, result)
+                # Recovery leg (kg1-journallock-r1): convert any ``delivering``
+                # record that survived the grace pass back to ``pending`` so the
+                # deliver pass can re-claim it (the CAS gate requires
+                # ``status == "pending"``). Without this, a ``delivering``
+                # record is stranded forever — the grace pass either abandons
+                # past-grace or holds deliverable, never re-delivers. Wrapped
+                # so it can never wedge the tick.
+                try:
+                    await self._recover_stranded_delivering(self._install_dir)
+                except Exception as rec_exc:  # noqa: BLE001
+                    logger.warning(
+                        "UpgradeJournalSweepService: stranded-delivering "
+                        "recovery FAILED: %s — continuing", rec_exc,
+                    )
             # (a) kill-switch gate.
             if not self._is_enabled():
                 # Phase 2 T14: abandon-on-switch-off one-time pass.
@@ -1910,6 +1986,7 @@ class UpgradeJournalSweepService:
                     # formatter and the group-level structural removal
                     # are this helper's responsibility.
                     try:
+                        message_id: str | None = None
                         if self._manager is None:
                             logger.warning(
                                 "UpgradeJournalSweepService: coalesced "
@@ -2038,6 +2115,25 @@ class UpgradeJournalSweepService:
                                         "tick will retry via re-claim)",
                                         w.run_id, rb_exc,
                                     )
+                    except asyncio.CancelledError:
+                        # Cancellation passing through the group (FM-11 —
+                        # never swallowed). If the enqueue never produced a
+                        # message_id, roll the wakes back to ``pending`` so
+                        # they are re-deliverable (the atomicity contract:
+                        # a raised exception = no row written). If a
+                        # message_id WAS produced, the delivered-marking twin
+                        # (now cancellation-safe) has already removed the
+                        # record — do NOT roll back (that would re-deliver
+                        # a message that was enqueued).
+                        if message_id is None:
+                            for w in wakes:
+                                try:
+                                    await uj.mark_wake_pending_async(
+                                        install_dir, w.run_id
+                                    )
+                                except Exception:  # noqa: BLE001
+                                    pass
+                        raise
                     except KeyError:
                         # Instance gone mid-tick — single-wake fall-back
                         # path: T19 ari fall-back for the head wake.

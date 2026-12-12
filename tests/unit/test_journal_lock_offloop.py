@@ -1013,3 +1013,78 @@ class TestPins:
         assert inspect.iscoroutinefunction(
             UpgradeJournalSweepService._grace_pass
         )
+
+
+# ── (e) cancellation during the rollback lock-wait (kg1-journallock-r1) ─────
+
+
+class TestCancelMidRollbackLockWait:
+    """REQUIRED (kg1-journallock-r1): cancel mid-rollback-lock-wait.
+
+    Hold the journal lock with another run, start the rollback
+    (``mark_wake_pending_async`` on a ``delivering`` record), CANCEL the
+    task while it waits, then assert the record is NOT stuck ``delivering``
+    AND the wake is deliverable EXACTLY ONCE (the next pass delivers it
+    once, no duplicate).
+    """
+
+    async def test_cancel_mid_rollback_lock_wait_leaves_pending_and_delivers_once(
+        self,
+        install: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_WAIT_S", 5.0)
+        monkeypatch.setattr(uj, "WAKE_CAS_LOCK_POLL_S", 0.02)
+
+        _make_wake(install)
+        # Flip the record into ``delivering`` (the pre-condition for a
+        # rollback) via the synchronous CAS twin.
+        cas = uj.mark_wake_delivering(install, RUN_ID)
+        assert cas is not None and cas.status == "delivering"
+        # A terminal event so the wake is deliverable on the next pass.
+        _append_history(install, "commit", "promote to 1.2.3")
+
+        # Hold the lock in ANOTHER run's name (foreign holder, alive pid).
+        _hold_lock_as_foreign_run(install)
+
+        # Start the rollback; it must wait for the foreign holder.
+        task = asyncio.create_task(
+            uj.mark_wake_pending_async(install, RUN_ID)
+        )
+        try:
+            await asyncio.sleep(0.2)
+            assert not task.done(), "rollback finished before the cancel landed"
+
+            # Cancel mid-wait.
+            task.cancel()
+            # Release the foreign holder from the main coroutine so the
+            # cancellation-time completion can acquire the lock.
+            assert uj.lock_release(install) is True
+
+            try:
+                await asyncio.wait_for(task, timeout=5)
+            except asyncio.CancelledError:
+                pass
+
+            # The record must NOT be stuck ``delivering``.
+            recs = uj.list_pending_wakes(install)
+            assert len(recs) == 1, f"expected 1 record, got {len(recs)}"
+            assert recs[0].status == "pending", (
+                f"record stuck in {recs[0].status!r}, expected 'pending'"
+            )
+
+            # The wake must be deliverable EXACTLY ONCE on the next pass.
+            manager = _mock_manager()
+            service = UpgradeJournalSweepService(install, manager=manager)
+            result = await asyncio.wait_for(service.sweep_wake_records(), timeout=10)
+            assert result.delivered == 1, f"expected delivered=1, got {result.delivered}"
+            assert result.errors == 0
+            assert manager.enqueue_message.await_count == 1
+            assert uj.list_pending_wakes(install) == []
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
