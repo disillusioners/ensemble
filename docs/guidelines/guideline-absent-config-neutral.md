@@ -62,7 +62,7 @@ short-circuit, the branch that admits without the pre-spawn refusal when the gat
 (measured in this tree: the admission-gate flag is read at exactly two places — its
 assignment and that decision — and the containment axis is governed separately by the
 containment mode and the master enable switch, so the brake provably does NOT disarm
-containment; `daemon/config.py:1826-1837` says the same in prose — "OFF disables ONLY the
+containment; `daemon/config.py:1840-1850` says the same in prose — "OFF disables ONLY the
 pre-spawn refusal … measure + kill stay armed"). CLAUSE 2 travels with the carve-out: a
 configuration overridden by a higher precedence tier is REPORTED AS OVERRIDDEN — and this
 carve-out overrides nothing, so it is REPORTED AS A DOCUMENTATION EXCEPTION and never as a
@@ -88,7 +88,7 @@ INSTRUMENT NAMED (§4).
 
 | # | Knob | ABSENT => | Direction | Code site (pinned) | DOCUMENTED + EXPOSED by |
 |---|------|-----------|-----------|--------------------|-------------------------|
-| 1 | `RAM_GUARD_ADMISSION_GATE` | ON (True) — the pre-spawn refusal is ARMED | PROTECTIVE (the §2 carve-out family) | `daemon/config.py:1826-1837` (the `admission_gate` Field; measured here — the original cite said :1825-1837, :1825 is the previous field's closing paren) | the Field description itself ("an empty value binds the ON default; OFF values 0/false/no/off" — token-pinned); this table. DO NOT change anything in this family — no behaviour, no threshold, no floor |
+| 1 | `RAM_GUARD_ADMISSION_GATE` | ON (True) — the pre-spawn refusal is ARMED | PROTECTIVE (the §2 carve-out family) | `daemon/config.py:1840-1850` (the `admission_gate` Field; measured here — the original cite said :1825-1837, :1825 is the previous field's closing paren) | the Field description itself ("an empty value binds the ON default; OFF values 0/false/no/off" — token-pinned); this table. DO NOT change anything in this family — no behaviour, no threshold, no floor |
 | 2 | `ENSEMBLE_BOOT_AUTO_CONTINUED_PRESERVE` | "1" — the `clear_all` preserve arm (arm 3, the F-1 wedge fix) is ARMED | PROTECTIVE | `daemon/repositories/task/repository.py:184-197` (token-pinned — the g8-discard module edits this file in this merge) | the function docstring VERBATIM: "The default is ON — the F-1 wedge fix is the deliverable; the kill-switch exists for operator opt-out, NOT default-off." (token-pinned); the module comment block above it; this table. This is the exact gate on the preserve arm the g8-discard module sits inside — DO NOT change it |
 | 3 | `snapshot_create_enabled` | OFF (False) | NEUTRAL (an opt-in feature resolves to its no-op) | `daemon/services/snapshot_settings_utils.py:47-61` | the docstring ("``False`` otherwise (unset default, unknown value, missing system project, DB error)") |
 | 4 | the journal pipeline lock wait | `wait_s=30.0`; on lock-not-acquired the tick is SKIPPED (WARNING + `None`; the next tick retries) | PROTECTIVE (the wait shields the journal CAS from shell-writer clobber; the skip is retryable, so it does not starve the house) | `daemon/tools/upgrade_journal.py:3768-3773` and `daemon/tools/upgrade_journal.py:3811-3834` | docstrings at both sites ONLY — thin (in-code), which is exactly why it is declared HERE |
@@ -207,22 +207,28 @@ Format (the house shape — checked by
   non-space character is `#` are comments, not pins; EXACTLY ONE register block.
 
 **Pin-form rule for THIS merge (the correction of record):** LINE/RANGE pins are used
-ONLY for files NO sibling module edits in this merge (`daemon/config.py`,
-`daemon/services/snapshot_settings_utils.py`, `daemon/tools/upgrade_journal.py`); EVERY
-other cited file carries TOKEN pins, because sibling modules in this same merge edit
-those files and line numbers rot at merge time. A file:line instrument cite in the prose
-of a token-pinned file is therefore backed at FILE level: the token is an exact substring
-of the file and REDs if a sibling edit removes the cited content. No sibling module's NEW
-test file is cited anywhere in this artifact.
+ONLY for files NO sibling module edits in this merge
+(`daemon/services/snapshot_settings_utils.py`, `daemon/tools/upgrade_journal.py`,
+`daemon/services/ram_guard/guard.py`); EVERY other cited file carries TOKEN pins, because
+sibling modules in this same merge edit those files and line numbers rot at merge time. A
+file:line instrument cite in the prose of a token-pinned file is therefore backed at FILE
+level: the token is an exact substring of the file and REDs if a sibling edit removes the
+cited content. No sibling module's NEW test file is cited anywhere in this artifact.
+**EXCEPTION, measured after the fact:** `daemon/config.py` IS edited in this merge (the
+g8-metrics-tier-doc sibling corrected the SAME false surface claim on the config surface —
+a description-only edit), so its LINE pins were RE-STAMPED to the post-edit lines
+(`admission_gate` 1826->1840, `metrics_enabled` 957->962). A re-stamp is not a new pin:
+the count is unchanged, and the register's discipline did exactly what it exists for —
+the moved anchor went RED on the merged tree and was re-pointed, not loosened.
 
 <!-- pin-register: begin -->
-# --- row 1: RAM_GUARD_ADMISSION_GATE (the §2 carve-out family; LINE-pinned — no sibling edits this file) ---
-daemon/config.py:1826-1837 :: admission_gate: bool = Field(
+# --- row 1: RAM_GUARD_ADMISSION_GATE (the §2 carve-out family; LINE-pinned — RE-STAMPED to the post-sibling-edit lines: the g8-metrics-tier-doc sibling shifted this file by +14) ---
+daemon/config.py:1840-1850 :: admission_gate: bool = Field(
 daemon/config.py :: an empty value binds the ON
 # --- row 1 (cont.): the IMMEDIATE BRAKE's short-circuit — the branch that ADMITS without the pre-spawn refusal when the gate is OFF (LINE-pinned — nobody edits this file in this merge) ---
 daemon/services/ram_guard/guard.py:866 :: if not self._enabled or not self._admission_gate:
-# --- Block 1's data-path measurement: the managed tier's metrics switch (LINE-pinned — no sibling edits this file) ---
-daemon/config.py:957-965 :: metrics_enabled: bool = Field(
+# --- Block 1's data-path measurement: the managed tier's metrics switch (LINE-pinned — RE-STAMPED to the post-sibling-edit lines: the same sibling edit shifted this Field by +5) ---
+daemon/config.py:962-978 :: metrics_enabled: bool = Field(
 # --- Block 1's metrics-surface citations: the gate's CONSULTED name + its one-shot receipt (LINE-pinned — no sibling edits this file) ---
 daemon/services/metrics_gate.py:104 :: ENV_VAR = "ENSEMBLE_METRICS_ENABLED"
 daemon/services/metrics_gate.py:124 :: "`ENSEMBLE_METRICS_ENABLED` unset; deferring to `limits.metrics_enabled`"
