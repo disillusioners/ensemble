@@ -1,0 +1,72 @@
+---
+version: 1.0.0
+category: execution
+auto_load: false
+---
+
+# Q&A live-view publishing
+
+Publish an interactive Q&A view with the `view_qa_*` tools. The daemon renders
+the page from the typed questions you publish.
+
+## THE RULE
+
+**Never write HTML for a Q&A view — the template renders it.** Do not author a
+page, do not paste markup, do not write a page into the reports root yourself.
+Publish typed questions and the template does the rendering.
+
+## When to use a Q&A view
+
+Use a Q&A view when the user must ANSWER something before the work can go on:
+a choice between options, a missing requirement, a plan confirmation, a
+priority pick. One question set, one page, one URL, one passcode.
+
+Do NOT use a Q&A view for a static report (write the report), for a status
+update (report it), or for anything the user is not expected to answer.
+
+## The typed question shape
+
+Every question is one dict:
+
+| key | value |
+| --- | --- |
+| `text` | the question itself — non-empty |
+| `type` | `text`, `single` or `multi` |
+| `required` | bool — a required question must be answered before the set can be committed |
+| `options` | a non-empty list of strings for `single`/`multi`; null for `text` |
+| `recommended` | one of the options (the suggested pick), or null |
+
+`single` renders radio buttons, `multi` renders checkboxes, `text` renders a
+free-text box. A `recommended` value outside the option set is refused.
+
+## The verbs
+
+- `view_qa_publish` — publish the view: path, title and the typed questions.
+  Returns the public URL, the passcode, the view id and the question count.
+- `view_qa_answers` — read the saved answers back: every question with its
+  answer, the commit state and the required-answered counter.
+- `view_qa_notify` — notify the creator that the view is ready or has changed.
+- `view_qa_rotate_token` — rotate the write token; the page is re-rendered
+  with the new token and the old token stops working.
+
+## The flow
+
+1. Publish the view with the typed questions (`view_qa_publish`).
+2. Hand the user the public URL and the passcode — the public lane is
+   passcode-gated.
+3. The user answers ON THE PAGE: each answer is saved per question as it is
+   changed, one answer at a time.
+4. The user then commits the set — the commit button stays disabled until
+   every required question is answered.
+5. The write token gates the writes: the page carries the token and every save
+   and the commit are refused without a valid token. If the token leaks,
+   rotate it (`view_qa_rotate_token`) — the old token dies with the re-render.
+6. Read the answers back with `view_qa_answers` and act on them.
+
+## Consuming the answers
+
+`view_qa_answers` returns one line per question — the ordinal, the question
+text, the answer type, whether it was required, the answer value and when it
+was saved — plus the commit state and the `required_answered/required_total`
+counter. Act on what the page captured; do not ask the user again for what it
+already answered.
