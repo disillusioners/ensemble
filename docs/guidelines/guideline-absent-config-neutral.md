@@ -93,7 +93,7 @@ the independent gate read dcb20b54 (leader 3e8bb909); this lane did not measure 
 surface itself. The CODE side is this lane's static source read, with the file:line named
 in row 6. The REPORTING half is TAKEN — a default presented as a set value is a reporting
 lie; the g8-peak-reporting module makes the settings GET and the skip record carry the
-window's provenance. The BEHAVIOUR half is DECLINED — carried in Block 2 of the
+window's provenance. The BEHAVIOUR half is DECLINED — carried in Operation B of the
 open-item block (§8, item (c)): absent => the default window is ACTIVE for the scan
 service (predicate: `daemon/services/blueprint_scan_service.py:118-133`); proposed change:
 absent => NO window for the scan service (neutral-by-absent). Declined because it changes
@@ -106,7 +106,7 @@ at :169, the gate's open/closed branch at :339) and `daemon/models/schedule.py:2
 is FIXED IN THIS SAME MERGE by the sibling g8-on-no-data module to the non-authorising
 direction ("closed") — UNKNOWN may never authorise (the standing rule from the
 condition-gated schedules work, `9e3551f8`). The LIVE ROW is NOT edited and REMAINS open —
-carried in Block 1 of the open-item block (§8, items (a) and (b)), with its identifiers
+carried in Operation A of the open-item block (§8, items (a) and (b)), with its identifiers
 VERBATIM:
 
 - row: `disk-threshold-maintenance-90`
@@ -216,17 +216,22 @@ instances; make a negative fleet budget degrade to NEUTRAL; `RAM_GUARD_ADMISSION
 as the brake — is the commissioning authority's decision, relayed upward with this
 artifact. Nothing here softened, disabled, or neutralised the guard.
 
-**NAMED OPEN ITEMS — TWO BLOCKS, ONE RECEIPT PER SURFACE (relayed upward).** The front
-door's rule is ONE RECEIPT PER SURFACE: a receipt that carries two surfaces' changes
-cannot be read for either — if the receipt is green, which one was green? So the two live
-surfaces are NOT bundled. Each block's live change is commissioned SEPARATELY, with its
-own receipt, and is NOT folded into this standards lane. (The earlier single-item framing
-— G8-OPEN-1 the peak-hours behaviour half, G8-OPEN-2 the live on_no_data row — is folded
-into these blocks: (a) and (b) are Block 1; (c) is Block 2.)
+**NAMED OPEN ITEMS — ONE BLOCK, TWO OPERATIONS.** All three findings live here; the live
+surfaces stay UNEDITED. The refined rule (it replaces the earlier "one receipt per
+surface" framing, which was too strong): a receipt that spans surfaces must state each
+surface's state SEPARATELY, so a PARTIAL application is visible in the receipt rather
+than hidden behind one "ok." A receipt MAY legitimately name several surfaces — the
+defect is NOT multiplicity, it is a receipt whose SINGLE VERDICT conceals which surfaces
+actually changed. So: do not refuse to put two surfaces in one document; do refuse to let
+one "ok" stand for two surfaces. (The earlier single-item framing — G8-OPEN-1 the
+peak-hours behaviour half, G8-OPEN-2 the live on_no_data row — is folded into these
+operations: (a) and (b) are Operation A; (c) is Operation B.) Each operation's live
+change is commissioned SEPARATELY, with its own receipt, and is NOT folded into this
+standards lane.
 
-**BLOCK 1 — COMMISSION 1: ONE ROW, ONE RECEIPT, ONE RESTART.** Carries (a) and (b)
-TOGETHER because they are BOTH ON THE SAME ROW (`disk-threshold-maintenance-90`), read by
-the SAME evaluator, and one live-row edit with one restart covers both.
+**OPERATION A — THE DESTRUCTIVE SURFACE.** Carries (a) and (b) TOGETHER — same row, same
+evaluator, one live-row edit + ONE RESTART + a receipt stating the FIRING BEHAVIOUR
+BEFORE AND AFTER.
 
 Identifiers (verbatim):
 
@@ -251,8 +256,8 @@ intended; it is NOT dangerous). Arithmetic re-derived independently in this lane
 
 The receipt must state BOTH what changed AND the firing behaviour BEFORE and AFTER.
 
->>> THE DATA-PATH QUESTION STAYS OPEN IN THIS OPEN ITEM — IT IS NOT RESOLVED BY
-OPTIMISM <<< `metrics_enabled` is FALSE while this condition gates on a METRIC.
+>>> OPERATION A IS BLOCKED ON THE DATA-PATH ANSWER — THE COMMISSION MAY NOT PROCEED
+AROUND IT. <<< `metrics_enabled` is FALSE while this condition gates on a METRIC.
 Correcting `on_no_data` on a condition whose DATA PATH IS UNVERIFIED could change the
 schedule's firing behaviour IN THE WRONG DIRECTION. Measured in this lane (re-verified
 here, count-only): `ENSEMBLE_METRICS_ENABLED` is UNSET in all three installs readable
@@ -267,7 +272,11 @@ path is UNVERIFIED, therefore the live edit is commissioned WITH THAT QUESTION C
 not assumed away — that is exactly the class of failure this commission is about, a gate
 resolved on a value nobody confirmed was flowing.
 
-**BLOCK 2 — COMMISSION 2: ITS OWN SURFACE, ITS OWN RECEIPT.** Carries (c) ALONE.
+**OPERATION B — THE OBSERVABILITY SURFACE.** Carries (c) ALONE — NO restart semantics,
+NO destructive surface, ITS OWN RECEIPT, and that receipt MUST STATE EACH OF THE TWO
+SURFACES SEPARATELY: a fix to the DEFAULT with the GET still lying is a PARTIAL
+APPLICATION and must be VISIBLE as partial in the receipt. Two surfaces, two states, never
+one "ok."
 
 **(c) THE OPERATOR-SURFACE LIE.** The scanner's absent peak-window resolves to ACTIVE
 while the Settings GET reports that default AS IF IT WERE SET (13 skips in 7 days, every
@@ -289,8 +298,8 @@ default AS A DEFAULT. a surface that reports a default as if it were set is a su
 READER CAN TRUST — and every other gate in the house reads its values through it.
 
 **fixed in the tree = the DECLARATION / contract / default; still live and UNEDITED = the
-schedule row and its threshold value (Block 1's surface), and the settings default
-(Block 2's surface).**
+schedule row and its threshold value (Operation A's surface), and the settings default
+(Operation B's surface).**
 
 **Re-stamp obligation.** Sibling modules in this merge edit token-pinned files; a sibling
 edit that removes or rewords a pinned TOKEN must RE-STAMP the register in the same change
