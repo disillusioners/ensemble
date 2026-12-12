@@ -3935,6 +3935,117 @@ def _wake_cas_prewait(
     return "wait", busy
 
 
+async def _wake_cancel_complete(
+    install_dir: Path,
+    run_id: str,
+    complete_locked: Callable[[], Any],
+    *,
+    wait_s: float | None = None,
+    poll_s: float | None = None,
+) -> None:
+    """Cancellation-time completion for an off-loop wake twin (kg1-journallock-r1).
+
+    Ensures the transition's locked body runs even when the caller is
+    cancelled, so a cancellation during the lock wait cannot strand the
+    record in ``delivering`` (the "no wake lost" contract).
+
+    Three branches:
+
+    * lock held by OUR pid (the acquire-return seam, or a benign
+      dead-executor own-open lock) — complete the locked body DIRECTLY.
+      The body releases the lock in its ``finally``; no wait.
+    * lock free — non-blocking acquire, then the locked body.
+    * lock held by a FOREIGN process — bounded ASYNC wait (yields) for
+      it to release, then the locked body. Gives up loudly on timeout
+      (the record stays in its current state; the recovery leg at the next
+      tick re-pends it).
+
+    A second cancellation during the foreign-holder wait is caught
+    internally: the shielded acquire keeps running in the background and
+    this helper returns; the caller re-raises the original
+    ``CancelledError``.
+
+    Never raises — logs instead. The caller re-raises the original
+    ``CancelledError`` (FM-11 — cancellation is never swallowed).
+    """
+    lock = lock_dir(install_dir)
+    try:
+        owner = _lock_read_file(lock, "owner") if lock.is_dir() else None
+    except Exception:  # noqa: BLE001
+        owner = None
+    our_pid = str(os.getpid())
+
+    # Branch 1: lock held by us (seam strand or dead-executor own-open).
+    if owner == our_pid:
+        try:
+            complete_locked()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "upgrade_journal: cancel-completion (owned lock) FAILED "
+                "run_id=%s: %s", run_id, exc,
+            )
+        return
+
+    # Branches 2 + 3: foreign holder or free lock — bounded acquire.
+    wait_budget = WAKE_CAS_LOCK_WAIT_S if wait_s is None else float(wait_s)
+    poll = WAKE_CAS_LOCK_POLL_S if poll_s is None else float(poll_s)
+    poll = max(0.001, poll)
+    try:
+        acquired, _busy = await asyncio.shield(
+            _wake_lock_acquire_async(
+                install_dir, run_id, wait_s=wait_budget, poll_s=poll,
+            )
+        )
+    except asyncio.CancelledError:
+        # A second cancellation: the shielded acquire keeps running in
+        # the background; give up on this attempt. The recovery leg at
+        # the next tick re-pends the record.
+        logger.warning(
+            "upgrade_journal: cancel-completion interrupted by a second "
+            "cancellation run_id=%s — recovery leg re-pends next tick",
+            run_id,
+        )
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "upgrade_journal: cancel-completion acquire FAILED run_id=%s: %s",
+            run_id, exc,
+        )
+        return
+    if not acquired:
+        logger.warning(
+            "upgrade_journal: cancel-completion lock NOT acquired within "
+            "%ss run_id=%s — record stays in current state; recovery leg "
+            "re-pends next tick", wait_budget, run_id,
+        )
+        return
+    try:
+        complete_locked()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "upgrade_journal: cancel-completion body FAILED run_id=%s: %s",
+            run_id, exc,
+        )
+
+
+def _wake_cancel_release_owned(install_dir: Path, run_id: str) -> None:
+    """Cancellation-time handling for the delivering CAS twin.
+
+    The CAS never ran (the record stays ``pending`` — retryable next tick),
+    so the only thing a cancellation can strand is the lock itself
+    (acquire-return seam). Release it if it is held by THIS process so
+    subsequent wakes are not wedged. Never runs the CAS body.
+    """
+    lock = lock_dir(install_dir)
+    try:
+        if not lock.is_dir():
+            return
+        if _lock_read_file(lock, "owner") != str(os.getpid()):
+            return
+        lock_release(install_dir)
+    except Exception:  # noqa: BLE001
+        pass
+
 async def mark_wake_delivering_async(
     install_dir: Path,
     run_id: str,
@@ -4027,10 +4138,12 @@ async def mark_wake_delivering_async(
             return None
         return _mark_wake_delivering_locked(install_dir, run_id)
     except asyncio.CancelledError:
-        # The caller's cancellation — never swallowed (FM-11). WE NEVER
-        # HOLD THE LOCK at a cancellation point: the lock is taken and
-        # released inside ONE non-awaiting step (the probe + the CAS
-        # body's own ``finally``), so a cancellation can never strand it.
+        # Cancellation during the lock wait (FM-11 — never swallowed).
+        # The CAS never ran: the record stays ``pending`` and is retryable
+        # on the next tick. The only thing we may have stranded is the lock
+        # itself (acquire-return seam) — release it if it is held by THIS
+        # process so subsequent wakes are not wedged.
+        _wake_cancel_release_owned(install_dir, run_id)
         raise
     except Exception as exc:  # noqa: BLE001
         # LOUD failure: NO partial CAS is possible (the CAS body is ONE
@@ -4137,9 +4250,15 @@ async def mark_wake_pending_async(
             return None
         return _mark_wake_pending_locked(install_dir, run_id)
     except asyncio.CancelledError:
-        # The caller's cancellation — never swallowed (FM-11). The lock
-        # is taken and released inside ONE non-awaiting step, so a
-        # cancellation can never strand it.
+        # Cancellation during the lock wait (FM-11 — never swallowed).
+        # Complete the rollback SYNCHRONOUSLY (via the locked body) so the
+        # record does not strand in ``delivering`` — the "no wake lost"
+        # contract. The locked body releases the lock in its ``finally``.
+        await _wake_cancel_complete(
+            install_dir, run_id,
+            lambda: _mark_wake_pending_locked(install_dir, run_id),
+            wait_s=wait_s, poll_s=poll_s,
+        )
         raise
     except Exception as exc:  # noqa: BLE001
         logger.warning(
@@ -4182,9 +4301,17 @@ async def mark_wake_delivered_async(
             return
         _mark_wake_delivered_locked(install_dir, run_id, message_id)
     except asyncio.CancelledError:
-        # The caller's cancellation — never swallowed (FM-11). The lock
-        # is taken and released inside ONE non-awaiting step, so a
-        # cancellation can never strand it.
+        # Cancellation during the lock wait (FM-11 — never swallowed).
+        # Complete the structural removal SYNCHRONOUSLY (via the locked
+        # body) so the record does not strand in ``delivering`` — the
+        # message was already enqueued, so removing the record prevents a
+        # duplicate delivery. The locked body releases the lock in its
+        # ``finally``.
+        await _wake_cancel_complete(
+            install_dir, run_id,
+            lambda: _mark_wake_delivered_locked(install_dir, run_id, message_id),
+            wait_s=wait_s, poll_s=poll_s,
+        )
         raise
     except Exception as exc:  # noqa: BLE001
         logger.warning(
@@ -4228,9 +4355,15 @@ async def mark_wake_abandoned_async(
             return
         _mark_wake_abandoned_locked(install_dir, run_id, reason)
     except asyncio.CancelledError:
-        # The caller's cancellation — never swallowed (FM-11). The lock
-        # is taken and released inside ONE non-awaiting step, so a
-        # cancellation can never strand it.
+        # Cancellation during the lock wait (FM-11 — never swallowed).
+        # Complete the terminal cleanup SYNCHRONOUSLY (via the locked
+        # body) so the record does not strand in ``delivering``. The
+        # locked body releases the lock in its ``finally``.
+        await _wake_cancel_complete(
+            install_dir, run_id,
+            lambda: _mark_wake_abandoned_locked(install_dir, run_id, reason),
+            wait_s=wait_s, poll_s=poll_s,
+        )
         raise
     except Exception as exc:  # noqa: BLE001
         logger.warning(
