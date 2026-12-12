@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.60] — 2026-12-12
+
+### Fixed — the interactive Q&A live view can actually be created, saved and committed; two defective releases are quarantined
+
+- **THE AGENT SURFACE WAS INERT IN PRODUCTION.** `view-qa` was a privileged category but was never granted (ari's `tools.allow` had no entry), the four `view_qa_*` tools were missing from `DYNAMIC_TOOL_NAMES` and `KNOWN_TOOL_NAMES` (the frozen-binary name universe), and the SAME-PR pin ceremony had not been done: 50 reds in the existing suite at the defective tip. The grant, the four registry entries, the metrics vocabulary bump, the regenerated tool-categories / allow-lists artifacts and every set/count pin landed in ONE commit.
+- **THE PAGE NEVER SAVED AN ANSWER.** The daemon-generated page had no `/answer` caller and no input handler, so no answer row was ever written and the commit button could never enable. It now saves each answer through `fetch` with the body-embedded write token sent in a HEADER (never a URL), hydrates from `/state` on reload, and enables commit from the server's `can_commit`. Proven by a real-lane end-to-end test through the public passcode lane (CSP `sandbox allow-scripts`, token extracted from the page body, save -> state -> reload -> 409 -> commit) and by a node-executed page-script test.
+- **CREATOR-SIDE HARDENING.** `view_qa_rotate_token` re-renders the served page; `view_qa_notify` really enqueues a creator job and reports the truth; `view_qa_publish` no longer orphans view/question rows on failure and never destroys a pre-existing page; a pack with no required question is committable; the job-enqueuing `/notify` and `/commit` carry a per-client rate limit.
+- **Release-slot note.** v0.32.58 and v0.32.59 are QUARANTINED in the stage journal as DEFECTIVE (they carry the two blocking defects above) and MUST NOT be promoted. v0.32.60 also carries the kingdom-gate G1 event-loop work that landed on latest after the v0.32.59 tip.
+- **NO NEW MIGRATION.** v0.32.60 adds no migration and no schema change relative to v0.32.59; the four additive interactive live-view tables introduced by that line are unchanged. STAGE ONLY — no promote is performed by this release.
+
 ## [v0.32.59] — 2026-12-12
 
 ### Fixed — the event-loop peg is now MEASURED, CACHED and off the loop — and the release says plainly what it did NOT fix
