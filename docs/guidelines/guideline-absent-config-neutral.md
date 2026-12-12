@@ -27,9 +27,20 @@ DESTRUCTIVE action. It does NOT cover the protective-guard family whose fail-clo
 direction STARVES the system it guards (the RAM-guard admission-gate family: with the
 knob absent, the guard refuses pre-spawn execution — nothing is destroyed, but the house
 cannot work). This implementation therefore assumes the REWORDED standard below, which
-carries BOTH exception clauses:
+now reads in THREE CLAUSES.
+
+**Clause 1 — absence resolves to NEUTRAL** (with its two documented exception families):
 
 > EVERY ABSENT CONFIGURATION RESOLVES TO NEUTRAL, EXCEPT WHERE FAILING CLOSED PREVENTS DESTRUCTIVE ACTION, AND EXCEPT WHERE A PROTECTIVE GUARD'S FAIL-CLOSED DIRECTION REFUSES TO LET THE HOUSE WORK — AND EACH SUCH EXCEPTION IS DOCUMENTED AND EXPOSED.
+
+**Clause 2 — a configuration overridden by a higher precedence tier is REPORTED AS
+OVERRIDDEN.** A knob that a higher tier beats must say so in the surface that reports it:
+a report that names the losing tier's value describes a system that is not running.
+
+**Clause 3 — A REPORTED VALUE MUST DESCRIBE THE SYSTEM'S BEHAVIOUR.** If the flag reads
+`false` while the gauge is served anyway, the surface reporting the flag reports a value
+that does NOT describe the system's behaviour — an operator reading it concludes the gate
+is off and is wrong.
 
 **Branch taken: CARVE-OUT-IN-PROSE.** The standard is reworded and the protective-guard
 family is DECLARED (table row 1) — it is NOT made neutral-by-absent-with-opt-in.
@@ -52,11 +63,18 @@ short-circuit, the branch that admits without the pre-spawn refusal when the gat
 assignment and that decision — and the containment axis is governed separately by the
 containment mode and the master enable switch, so the brake provably does NOT disarm
 containment; `daemon/config.py:1826-1837` says the same in prose — "OFF disables ONLY the
-pre-spawn refusal … measure + kill stay armed"). The behaviour half is the commissioning
-authority's decision, not this lane's. The rationale stays visible here and in §8: a
-document that documents an exception WITHOUT claiming to have fixed it is the only honest
-shape — and it prevents this artifact being mistaken later for the behavioural change that
-never happened (the same trap as "the fix is in v0.32.57").
+pre-spawn refusal … measure + kill stay armed"). CLAUSE 2 travels with the carve-out: a
+configuration overridden by a higher precedence tier is REPORTED AS OVERRIDDEN — and this
+carve-out overrides nothing, so it is REPORTED AS A DOCUMENTATION EXCEPTION and never as a
+behavioural change. CLAUSE 3 travels with it too: A REPORTED VALUE MUST DESCRIBE THE
+SYSTEM'S BEHAVIOUR — the guard's behaviour is UNCHANGED and this document says so, so the
+report describes the system as it IS rather than as the carve-out might have made it. All
+of it in ONE breath, because a carve-out that reads as a partial fix is worse than no
+carve-out. The behaviour half is the commissioning authority's decision, not this lane's.
+The rationale stays visible here and in §8: a document that documents an exception WITHOUT
+claiming to have fixed it is the only honest shape — and it prevents this artifact being
+mistaken later for the behavioural change that never happened (the same trap as "the fix
+is in v0.32.57").
 
 ## 3. The absent-resolution (exception) table
 
@@ -80,6 +98,7 @@ INSTRUMENT NAMED (§4).
 | 8 | `BOOT_DISCARD_EPOCH_REFUSAL` | REFUSED — the boot-recovery discard is refused when a live heartbeat is at/after the boot epoch or the boot epoch is unavailable (reasons `discard_refused:live_heartbeat_at_or_after_boot_epoch` / `discard_refused:boot_epoch_unavailable`) | DESTRUCTIVE (refuses a discard) | the gate LANDS with the g8-discard module (a merge slot ahead of this file) INSIDE `TaskRepository.clear_all` and the `MessageQueueRepository` mirror — both token-pinned at the stable method anchor (`def clear_all`) that survives the landing | the code's own journal line (landing with the module) + this table. The reason strings are declared here VERBATIM and are deliberately NOT pinned (they do not exist in this base) |
 | 9 | `ENSEMBLE_POSTGRES_ENV_OVERRIDE` | NO env override — explicit config wins | NEUTRAL (the opt-in is EXPLICIT, so absent is the no-op) | `daemon/ensemble_config.py` (token-pinned at the stable `get_postgres_url` anchor); the resolver `resolve_postgres_settings` LANDS with the g8-precedence module — in THIS base the same absent-wins rule lives inline in `EnsembleConfig.get_postgres_url` | the resolver's own docstring (landing with the module) + this table |
 | 10 | `MEASUREMENT_SOURCE_NAMED` (document-standard row, not a measured knob) | "a configuration's ABSENCE resolves to NEUTRAL, and a MEASUREMENT's SOURCE is named — the tier, the sample time, and the instrument that read it." | n/a — the rule is stated here; it governs how claims about measurements are made (no code site; no pin) | this table (row 10) + the framing paragraph below |
+| 11 | `limits.metrics_enabled` (the metrics kill-switch) | the registry's ladder decides — BUT the gate consults a HIGHER, UNDOCUMENTED tier (`ENSEMBLE_METRICS_ENABLED`) that the registry's reported `source`/`env_value` CANNOT express; with BOTH names unset live there is no live mismatch today | CONFIRMED CAPABILITY GAP (a surface that CANNOT report the tier that wins) — NOT a present falsehood | `daemon/services/metrics_gate.py:104` (the consulted name; line-pinned) + `daemon/services/settings_service.py` (the registry's env-tier read and the published ladder; token-pinned) + `daemon/routers/schemas.py` (the fixed `source` vocabulary; token-pinned) | the HOUSE PRECEDENT the registry's own docstring already names for another key — "init kwargs beat env vars in pydantic-settings — so while a yaml literal exists, ``LIMITS_LLM_CONCURRENCY`` is silently dead today": a documented knob that is silently dead is a known class, not a one-off. SCOPE SPLIT: the IN-FENCE half is the DOCUMENTATION half ("DOCUMENT THE NAME THAT IS CONSULTED" — a sibling module lands that prose in this same merge); the BEHAVIOUR half ("MAKE THE DOCUMENTED NAME THE CONSULTED NAME") is a NAMED OPEN ITEM (§8) |
 
 Row 10 is a document-standard row, not a measured knob: it states the rule that a
 measurement's source must be named (tier, sample time, instrument), which is the lesson
@@ -90,7 +109,32 @@ Settings GET reports it as set; a metric served but scoped to another tier, or s
 from a stale sample, is the SAME SHAPE — a number in a place where a reader expects the
 truth. (Note the row above says "the tier" — and this commission's measurement found the
 disk gauge is DEVICE-scoped rather than tier-scoped, which is exactly why the row says
-the source must be NAMED: tier, sample time, instrument.)
+the source must be NAMED: tier, sample time, instrument.) WORKED EXAMPLE (beside this
+row, verbatim): a threshold named '90' that fires at 95.2 % used is a measurement claim
+that lies about its own source.
+
+Row 11 is the metrics kill-switch's key. The mismatch: the PUBLISHED chain
+(daemon/services/settings_service.py) reads and REPORTS one name — the ladder is "DB
+override > os.environ[env_var] > yaml literal > registry default", the resolver's env tier
+reads `os.environ[spec.env_var]` DIRECTLY, the REPORTED `env_value` comes from the SAME
+name, the `source` vocabulary is fixed to {db, env, yaml, default}, and the
+`limits.metrics_enabled` spec declares `env_var="LIMITS_METRICS_ENABLED"`. The GATE
+(daemon/services/metrics_gate.py) consults a DIFFERENT name: `metrics_enabled()` reads
+`env_explicit_enabled()` FIRST and returns it; that reads `ENSEMBLE_METRICS_ENABLED`; and
+its own docstring says "The env tier wins — NO DB touch at all. When
+ENSEMBLE_METRICS_ENABLED is EXPLICITLY set the managed chain is irrelevant". So a HIGHER,
+UNDOCUMENTED, UNREPORTABLE TIER EXISTS ABOVE THE DOCUMENTED LADDER: the registry's
+`source`/`env_value` can NEVER surface the tier that actually won. LIVE: BOTH names are
+UNSET in the live daemon's environment, so both tiers abstain and there is NO live
+mismatch today — a CONFIRMED CAPABILITY GAP, not a present falsehood. But the tier
+machinery EXISTS: `get_last_applied_resolution()` returns `{key: {value, source, default,
+env_value, yaml_value, db_override}}` and the pristine pre-override snapshot is what the
+settings router uses — so the reporting surface CAN name tiers; what is wrong is the
+PUBLISHED CHAIN for this key (finding A), the spec's surface claim (finding B), and the
+fact that the gate's tier is not the one the chain publishes. The scope split and the
+clause-2 proposal (the reporting surface must be able to NAME THE TIER IT READ, and a
+configuration overridden by a higher precedence tier is REPORTED AS OVERRIDDEN) are
+carried as a NAMED OPEN ITEM in §8.
 
 ## 4. Scope decisions on the two operator-surface lies
 
@@ -179,6 +223,19 @@ daemon/config.py :: an empty value binds the ON
 daemon/services/ram_guard/guard.py:866 :: if not self._enabled or not self._admission_gate:
 # --- Block 1's data-path measurement: the managed tier's metrics switch (LINE-pinned — no sibling edits this file) ---
 daemon/config.py:957-965 :: metrics_enabled: bool = Field(
+# --- Block 1's metrics-surface citations: the gate's CONSULTED name + its one-shot receipt (LINE-pinned — no sibling edits this file) ---
+daemon/services/metrics_gate.py:104 :: ENV_VAR = "ENSEMBLE_METRICS_ENABLED"
+daemon/services/metrics_gate.py:124 :: "`ENSEMBLE_METRICS_ENABLED` unset; deferring to `limits.metrics_enabled`"
+# --- row 11: the metrics kill-switch's tier-name mismatch (TOKEN-pinned — the g8-metrics-tier-doc sibling edits settings_service.py's prose, so the file's own TEXT is the anchor) ---
+daemon/services/settings_service.py :: os.environ.get(spec.env_var)
+daemon/services/settings_service.py :: is silently dead today
+daemon/routers/schemas.py :: source: Literal["db", "env", "yaml", "default"]
+# --- row 11's citations for findings A/B/C (TOKEN-pinned — the g8-metrics-tier-doc sibling edits settings_service.py's prose, so the files' own TEXT is the anchor) ---
+daemon/services/metrics_gate.py :: the authoritative per-request off-switch
+daemon/routers/metrics.py :: no filtering, no reshaping
+daemon/services/settings_service.py :: get_last_applied_resolution
+# --- the three-clause standard's Clause 3, kept byte-exact (TOKEN pin on this document) ---
+docs/guidelines/guideline-absent-config-neutral.md :: A REPORTED VALUE MUST DESCRIBE THE SYSTEM'S BEHAVIOUR
 # --- row 2: ENSEMBLE_BOOT_AUTO_CONTINUED_PRESERVE (TOKEN-pinned — g8-discard edits this file) ---
 daemon/repositories/task/repository.py :: the F-1 wedge fix is the deliverable
 daemon/repositories/task/repository.py :: BOOT_AUTO_CONTINUED_PRESERVE_KILL_SWITCH_ENV
@@ -212,8 +269,8 @@ docs/guidelines/guideline-absent-config-neutral.md :: ruling on the admission ru
 docs/guidelines/guideline-absent-config-neutral.md :: Open items, known risks, and the re-stamp obligation
 <!-- pin-register: end -->
 
-The register ships EXACTLY 27 pins = 6 line/range pins + 21 token pins. `EXPECTED_PIN_COUNT`
-in the test is 27 and is asserted with `==`: deleting any pin REDs, adding any pin REDs.
+The register ships EXACTLY 36 pins = 8 line/range pins + 28 token pins. `EXPECTED_PIN_COUNT`
+in the test is 36 and is asserted with `==`: deleting any pin REDs, adding any pin REDs.
 If the count legitimately changes, the constant changes WITH the register — never
 silently loosened.
 
@@ -228,7 +285,7 @@ instances; make a negative fleet budget degrade to NEUTRAL; `RAM_GUARD_ADMISSION
 as the brake — is the commissioning authority's decision, relayed upward with this
 artifact. Nothing here softened, disabled, or neutralised the guard.
 
-**NAMED OPEN ITEMS — ONE BLOCK, TWO OPERATIONS.** All three findings live here; the live
+**NAMED OPEN ITEMS — ONE BLOCK, TWO OPERATIONS (and one further NAMED OPEN ITEM — the metrics-surface tier name).** All three findings live here; the live
 surfaces stay UNEDITED. The refined rule (it replaces the earlier "one receipt per
 surface" framing, which was too strong): a receipt that spans surfaces must state each
 surface's state SEPARATELY, so a PARTIAL application is visible in the receipt rather
@@ -269,64 +326,67 @@ intended; it is NOT dangerous). Arithmetic re-derived independently in this lane
 The receipt must state BOTH what changed AND the firing behaviour BEFORE and AFTER.
 
 OPERATION A IS NO LONGER BLOCKED ON THE DATA PATH — THE MEASURED EVIDENCE UNBLOCKS IT.
-The data path IS VERIFIED, with its instrument named. Three answers:
+The metrics surface's receipt, in FOUR QUESTIONS, each with its instrument and value. The
+derived finding (the threshold is volume-specific where the doctrine requires a ratio)
+rides with them.
 
-(1) IS THE GAUGE PRODUCED BY A PATH THAT IGNORES `limits.metrics_enabled`? YES. Instrument:
-the live daemon's own condition-gate receipts (two fires an hour apart), for condition
-{"metric":"ensemble_disk_avail_bytes","op":"lt","threshold":11958000000.0}:
+Q1 — THE DEVICE: settled as a FACT. Instrument: `stat -f` + `findmnt` on BOTH paths (/
+and the install's data dir) — same device (/dev/sda1), same fsid `cc60a3140bdd768`,
+IDENTICAL stat -f fields (blocks=60,282,730 · bfree=11,183,391 · bavail=11,179,295 ·
+bsize=4096), one ext4 device. Independently measured here for the LIVE CONFIGURED data
+dir (ENSEMBLE_DATA_DIR/DATA_DIR unset live => `_data_dir()` evaluates inside the daemon
+process to its cwd = the install dir): `stat -f -c %i` gives fsid cc60a3140bdd768 and
+`stat -c %d` gives 2049 for that path AND for / => the gauge and the `df -B1 /` watch
+read ONE VOLUME, and the "different volume" branch is closed BY MEASUREMENT. THE TAP IS
+WORKING RIGHT NOW: at 01:08:33Z the volume read avail 45,087,645,696 B; at 01:22:19Z it
+read 45,790,392,320 B — UP +702,746,624 B (+670 MiB) in fourteen minutes (a lane retired
+trees; the burn REVERSED). A disagreement between the served gauge and `df` AT THE SAME
+INSTANT would be the finding; a second-resolution `df` sampling is being taken around the
+next hourly evaluation to pair them exactly (the live scheduler's condition-gate receipt
+IS the gauge's value at its own instant). Values: `df -B1 /` at 2026-12-12T01:21:07Z =
+total 246,918,062,080 B, used 201,108,533,248 B, avail 45,792,751,616 B (82%); the
+gauge's own two receipts differ by 11,999,974,688 B over exactly one hour = 11.18 GiB/h.
 
-  observed 62543024128.0  age_s 3.213205672102049   reason "comparison_false"  decision "skipped"
-  observed 50548285440.0  age_s 19.59524175315164   reason "comparison_false"  decision "skipped"
+Q2 — THE FLAG'S EFFECTIVE VALUE AND WHICH TIER WON: the env tier ABSTAINS: zero METRICS
+vars in the live process environment — BOTH `ENSEMBLE_METRICS_ENABLED` and
+`LIMITS_METRICS_ENABLED` are absent (instrument: a presence-only read of
+/proc/<pid>/environ, names only, no values) — so the MANAGED tier won. And the effective
+value is OFF, established WITHOUT reading the prod DB and WITHOUT a credential, from the
+gate's own one-shot receipt (emitted iff the env is unset AND the managed key is ON) which
+is ABSENT from EVERY retained live log INCLUDING the rotations (ensemble.log.1…5, spanning
+multiple boots and days) while other INFO lines from the same subsystem ARE present.
 
-The reason token is "comparison_false" — NOT "no_data_open", and both ages sit inside the
-freshness window (default 60s), so the row's `on_no_data: open` HAS BEEN INERT: the
-condition has been deciding on REAL free-bytes values all along, and the cross-check
-agrees with the Dec-10 receipt ("fires ONLY when free bytes drop below 11.137 GiB").
-Code: the disk readers carry no gate check (the metrics_query wiring's disk-availability
-gauge); the sampler that drives the pull adapters starts UNCONDITIONALLY (the metrics
-sampler starts at boot); the gate's applied sites in daemon/ are exactly TWO — the census
-sampler's DB work and the metrics listener — neither is the host-gauge collection. The
-metrics DOOR never reads the switch (it is NEVER switch-gated; its lever is token
-revocation) and that file contains NO `metrics_enabled`/`metrics_gate` reference at all.
-Also: the flag's nominal lever, the TEXTFILE EXPORTER, does not exist as a component in
-this tree — `limits.metrics_textfile_dir` is declared (and registered as a managed key),
-but NO module writes it.
+Q3 — IS THE GAUGE SERVED WITH THE FLAG FALSE: YES. Instrument, pattern, scope, tree:
+`git grep -n "metrics_enabled()" v0.32.57 -- daemon/` (SCOPE: the live release's build
+tree; the live release is v0.32.57 = c715d1a7d and the payload ships the BINARY) returns
+exactly TWO application sites — daemon/services/metrics_census.py:363 (the census sampler's
+DB work) and daemon/services/metrics_listener.py:497 (the metrics listener) — neither is
+the host-gauge collection, so the gate is applied NOWHERE on the path that produces the
+disk gauge. And `git show v0.32.57:daemon/routers/metrics.py | grep -n
+"metrics_enabled\|metrics_gate"` (SCOPE: ONE file, the LIVE BUILD tree) returns EMPTY —
+the live build's router never reads the switch either. The live daemon's own
+condition-gate receipts corroborate that the gauge was served with the flag FALSE: two
+fires an hour apart, `observed 62543024128.0, age_s 3.213205672102049, reason
+"comparison_false", decision "skipped"` and `observed 50548285440.0, age_s
+19.59524175315164, reason "comparison_false", decision "skipped"` — the reason is
+"comparison_false", NOT "no_data_open", and both ages sit inside the freshness window
+(default 60s), so the row's `on_no_data: open` HAS BEEN INERT: the condition has been
+deciding on REAL free-bytes values all along (the cross-check agrees with the Dec-10
+receipt: "fires ONLY when free bytes drop below 11.137 GiB").
 
-(2) IS THE GAUGE TIER-SCOPED, AND WHICH TIER DOES THE CONDITION READ? It is
-DEVICE-scoped, not tier-scoped: the gauge reads `os.statvfs(_data_dir())`, and the live
-daemon has ENSEMBLE_DATA_DIR and DATA_DIR UNSET, so `_data_dir()` resolves "." against the
-daemon cwd = the install dir. DEVICE: `stat -c %d` gives 2049 for the install dir AND 2049
-for "/" — the SAME device (/dev/sda1 ext4), so the gauge and the house's `df -B1 /` watch
-read ONE volume and the comparison between them is meaningful (no two-volume artefact). The
-alerting seam the condition consumes (the condition's reader -> the checkpoint_metrics
-registry) reads THAT gauge — the same volume the watch reads — so there is NO tier
-mismatch for this metric. Values: `df -B1 /` at 2026-12-12T01:21:07Z = total
-246,918,062,080 B, used 201,108,533,248 B, avail 45,792,751,616 B (82%); the gauge's
-own two receipts differ by 11,999,974,688 B over exactly one hour = 11.18 GiB/h.
+Q4 — DOES THE SURFACE THAT REPORTS THE FLAG NAME THE TIER IT READ: YES for the MECHANISM,
+but the PUBLISHED CHAIN for this key is WRONG. The tier machinery EXISTS:
+`get_last_applied_resolution()` returns `{key: {value, source, default, env_value,
+yaml_value, db_override}}` and the pristine pre-override snapshot is what the settings
+router uses. That is a DIFFERENT and more valuable outcome than "the surface cannot
+report tiers at all" — the surface CAN report tiers; what it reports for THIS key is the
+wrong tier, because the published chain names the wrong variable (findings A, B, C below).
 
-(3) DOES THE SETTINGS GET REPORT THE EFFECTIVE VALUE OF THE METRIC, OR A CONFIGURED
-DEFAULT? There is NO Settings surface reporting that metric at all; the metric's EFFECTIVE
-value is served on the metrics door (`GET /api/metrics/snapshot` = "the current published
-values", via the provider = the registry's published readings), which is the effective
-value, not a configured default. The same lie CLASS on the Settings surface is the
-peak-window GET — a configured default reported as if set — which this merge fixes (the
-`source` field).
-
-=> Operation A's data-path block is ANSWERED. Operation A is commissioned WITH THAT
-QUESTION RESOLVED, not carried, and the edit's ONLY behavioural effect is the NO-DATA case
-(fire -> skip) — the direction "UNKNOWN may never authorise" mandates.
-
-What REMAINS UNREAD (and is IMMATERIAL to this data path): the managed tier's live value.
-The env tier abstains — the live daemon's process environment (pid 3187682, the
-ensemble-prod on :9797) contains ZERO variables matching "METRICS", so
-`ENSEMBLE_METRICS_ENABLED` is UNSET for the live daemon and cannot override anything
-(instrument: a presence-only read of /proc/<pid>/environ, names only, no values). The
-gate's one-shot boot receipt ("[Metrics] `ENSEMBLE_METRICS_ENABLED` unset; deferring to
-`limits.metrics_enabled`") is absent from every retained live log (the daemon booted
-18:19; the retained daemon log starts 22:54; launcher.log starts 2026-11-01), and the
-metrics route answers 302 (auth). I did NOT read the prod DB and did NOT use a
-credential; the managed tier's live value was NOT read. It is immaterial because that
-value gates the census DB work and the tool-usage family, not the host gauges.
+=> The data path is VERIFIED and the three remaining unknowns are CLOSED — the block had
+shrunk from four unknowns to three, and the last one has landed — and Operation A IS
+UNBLOCKED. Operation A is commissioned WITH THAT QUESTION RESOLVED, not carried, and the
+edit's ONLY behavioural effect is the NO-DATA case (fire -> skip) — the direction "UNKNOWN
+may never authorise" mandates.
 
 One caveat the measurement makes sharp (it belongs to the receipt, which must state the
 firing behaviour BEFORE and AFTER): the no-data branch is reached when the metric is
@@ -337,37 +397,64 @@ too: with `on_no_data: closed` a restart-window evaluation REFUSES to fire (safe
 the row's current `open` it would fire on a never-published metric. That is the
 concrete reason the edit is protective rather than merely tidy.
 
-**(B) THE THRESHOLD-SEMANTICS QUESTION — a NAMED OPEN QUESTION INSIDE OPERATION A,
-REPORTED AS A HYPOTHESIS WITH THE ARITHMETIC SHOWN (NOT AS A FACT), and NOT widening
-Operation A's scope on its strength — it is an INPUT to the commissioned edit, not the
-edit:** On the live volume (`df -B1 /` @ 2026-12-12T01:21:07Z, total 246,918,062,080 B):
-the row's CURRENT threshold 11,958,000,000 B = 4.843% free = 95.157% used; the INTENDED
-byte value 12,839,804,731 B = 5.200% free = 94.800% used; the watch's 90% line (10% free)
-= 24,691,806,208 B = 23.00 GiB; the gap 90%-line -> intended threshold =
-11,852,001,477 B = 11.04 GiB, which at the gauge's own measured 11.18 GiB/h is ~59
-MINUTES — i.e. the schedule would fire ~59 min later than the watch's 90% caution line.
-=> THE HYPOTHESIS: the row named `disk-threshold-maintenance-90` does NOT sit on the 90%
-line, and the GB/GiB correction ALONE MAY NOT RESTORE THE INTENDED SEMANTICS — a
-PERCENTAGE expressed as a FIXED ABSOLUTE byte value DRIFTS as the volume fills (the same
-number sits at ~95% used on a fuller volume than when it was ruled). Two readings remain
-OPEN: (i) the intended condition was the 90% line (10% free = 24,691,806,208 B on THIS
-volume — and that too would drift, so it should be a RATIO), or (ii) the "90" in the
-row's name is not a percentage at all (a cadence or an id). This lane cannot settle which
-from the tree (the original ruling's text is not in the repo). Say plainly: the data path
-is VERIFIED; the threshold's intended SEMANTICS remain an open input to the commissioned
-edit, and Operation A's scope is unchanged.
+**THE SETTINGS-SURFACE FINDINGS — A, B and C, MEASURED:**
+
+A. THE PUBLISHED CHAIN NAMES THE LOSING TIER. The published chain for
+`limits.metrics_enabled` names `LIMITS_METRICS_ENABLED` (the registry's tier) while the
+gate consults `ENSEMBLE_METRICS_ENABLED` FIRST — the SAME string calls the latter
+"authoritative" and publishes a chain that OMITS it. A reader following the published
+chain can be wrong.
+
+B. THE SPEC CLAIMS A SURFACE MECHANISM THE CODE DOES NOT HAVE. The same spec claims
+("OFF => /metrics serves an empty 200 and the samplers stop ticking"): the served door
+renders the registry with "no filtering, no reshaping" and never reads the switch (empty
+grep in the LIVE BUILD tree too), and the samplers demonstrably did NOT stop — the host
+gauge was published with ages 3.21 s / 19.60 s while the flag was OFF.
+
+C. THE TIER MACHINERY EXISTS. `get_last_applied_resolution()` returns `{key: {value,
+source, default, env_value, yaml_value, db_override}}` and the pristine pre-override
+snapshot is what the settings router uses => question Q4's answer is "YES for the
+mechanism, but the PUBLISHED CHAIN for this key is wrong" — a DIFFERENT and valuable
+outcome than "the surface cannot report tiers at all".
+
+**(B) THE THRESHOLD IS VOLUME-SPECIFIC WHERE THE DOCTRINE REQUIRES A RATIO — a PROVEN
+FINDING, not a hypothesis, and NOT widening Operation A's scope on its strength — it is
+STILL AN INPUT TO THE COMMISSIONED EDIT, NOT THE EDIT:** The proof is arithmetic. Measured
+total = 60,282,730 blocks x 4096 = 246,918,062,080 B. Against that total: the emergency
+band (< 0.9 %) = 2,222,262,559 B; the caution/normal boundary (5.2 %) = 12,839,739,228 B.
+The STORED threshold 11,958,000,000 B = 4.8429 % of total (it fires 881,804,731 B =
+0.821 GiB EARLY — it sits INSIDE the caution band, 0.35 points of total below where the
+boundary actually is). The INTENDED threshold 12,839,804,731 B = 5.2000 % of total — it
+differs from the exact 5.2 % band by 65,503 BYTES (0.0005 %). THE PROOF: the intended
+value IS 5.2 % of TODAY'S volume, to within 65 KB. The ruling computed a RATIO and wrote
+it down as an ABSOLUTE BYTE VALUE — so the byte value is correct ONLY for a volume of
+exactly this size, and on a resized or replaced volume it silently expresses a different
+ratio with NOTHING changing in the code. Same defect class as the GB/GiB mislabel: a
+number that is correct for one volume and silently wrong for the next. a byte threshold
+is volume-specific; a ratio is portable; the schedule carries a byte value that is
+mislabelled today and unportable tomorrow. THE BANDS, as the doctrine requires, against a
+measured total of 246,918,062,080 B: emergency < 2,222,262,559 B (0.9 %); caution
+2,222,262,559 - 12,839,739,228 B (0.9-5.2 %); normal > 12,839,739,228 B (5.2 %).
+CHARACTERISE IT AS A ROBUSTNESS ISSUE rather than a current defect: the device is the
+same today, so today it is merely mislabelled; tomorrow it is wrong with no code change.
+The proof also retires the earlier "90 % line" reading — the intended ratio is 5.2 %, not
+10 % free — so what remains open is what the "90" in the row's name denotes at all (the
+original ruling's text is not in the repo). Say plainly: the data path is VERIFIED; the
+threshold's portability remains an open input to the commissioned edit, and Operation A's
+scope is NOT widened on the strength of a derivation.
 
 **(C) THE NEW DOCUMENT-STANDARD ROW — added to the SAME TABLE where the RAM-guard family
-is named, VERBATIM:** "a configuration's ABSENCE resolves to NEUTRAL, and a
-MEASUREMENT's SOURCE is named — the tier, the sample time, and the instrument that read
-it." The framing that belongs beside it: a METRIC is a number someone asserts about the
-world, and an ASSERTION ABOUT A MEASUREMENT CAN LIE EXACTLY LIKE A DEFAULT CAN — the
-scanner's absent peak-window resolving ACTIVE while the Settings GET reports it as set; a
-metric served but scoped to another tier, or served from a stale sample, is the SAME
-SHAPE — a number in a place where a reader expects the truth. (Note the row above says
-"the tier" — and this commission's measurement found the disk gauge is DEVICE-scoped
-rather than tier-scoped, which is exactly why the row says the source must be NAMED:
-tier, sample time, instrument.)
+is named, VERBATIM:** "a configuration's ABSENCE resolves to NEUTRAL, and a MEASUREMENT's
+SOURCE is named — the tier, the sample time, and the instrument that read it." The framing
+that belongs beside it: a METRIC is a number someone asserts about the world, and an
+ASSERTION ABOUT A MEASUREMENT CAN LIE EXACTLY LIKE A DEFAULT CAN — the scanner's absent
+peak-window resolving ACTIVE while the Settings GET reports it as set; a metric served but
+scoped to another tier, or served from a stale sample, is the SAME SHAPE — a number in a
+place where a reader expects the truth. (Note the row above says "the tier" — and this
+commission's measurement found the disk gauge is DEVICE-scoped rather than tier-scoped,
+which is exactly why the row says the source must be NAMED: tier, sample time,
+instrument.) WORKED EXAMPLE (beside this row, verbatim): a threshold named '90' that fires
+at 95.2 % used is a measurement claim that lies about its own source.
 
 **OPERATION B — THE OBSERVABILITY SURFACE.** Carries (c) ALONE — NO restart semantics,
 NO destructive surface, ITS OWN RECEIPT, and that receipt MUST STATE EACH OF THE TWO
@@ -393,6 +480,29 @@ absent => ACTIVE is the defect; the fix is the DEFAULT. The scanner's default mu
 to NEUTRAL (or the setting must exist and be set); the Settings GET must report a
 default AS A DEFAULT. a surface that reports a default as if it were set is a surface NO
 READER CAN TRUST — and every other gate in the house reads its values through it.
+
+**NAMED OPEN ITEM — THE METRICS-SURFACE TIER NAME (the BEHAVIOUR half of row 11's scope
+split; its own surface, its own receipt).** Predicate: `daemon/services/metrics_gate.py` —
+the gate's env tier reads `ENSEMBLE_METRICS_ENABLED` while the registry's tier reads
+`LIMITS_METRICS_ENABLED`. PROPOSED CHANGE (the BEHAVIOUR half — "MAKE THE DOCUMENTED NAME
+THE CONSULTED NAME", changing the gate's env tier): the gate consults the name the
+registry's published ladder documents, so ONE name governs ONE knob. CLAUSE-2 PROPOSAL (the PROPOSAL side of this item — PROPOSE it; do NOT silently
+rewire the ladder): a configuration overridden by a higher precedence tier is REPORTED AS
+OVERRIDDEN, so the reporting surface must be able to NAME THE TIER IT READ — and the
+machinery for that EXISTS (finding C: `get_last_applied_resolution()` returns the tier
+fields and the settings router uses the pristine pre-override snapshot). What is missing
+is not the mechanism but the CORRECTNESS of the published chain for THIS key (finding A:
+it names the losing tier) and the truth of the surface claim (finding B: it claims a
+mechanism the code does not have). The proposal is therefore: the published chain names
+the CONSULTED name and says it outranks the registry's ladder; the false surface claim is
+corrected; the reporting limitation is documented — and the report marks the
+configuration OVERRIDDEN by the higher tier rather than reporting the losing tier's
+value. The IN-FENCE half is the DOCUMENTATION half — "DOCUMENT THE NAME THAT IS
+CONSULTED": the published chain for `limits.metrics_enabled` must name
+`ENSEMBLE_METRICS_ENABLED` and say it outranks the registry's ladder — and a sibling
+module (g8-metrics-tier-doc) lands that prose in daemon/services/settings_service.py in
+this same merge. The BEHAVIOUR half is NOT this lane's: it changes WHAT THE GATE
+CONSULTS.
 
 **fixed in the tree = the DECLARATION / contract / default; still live and UNEDITED = the
 schedule row and its threshold value (Operation A's surface), and the settings default
