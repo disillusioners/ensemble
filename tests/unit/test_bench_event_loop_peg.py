@@ -53,6 +53,14 @@ def test_harness_runs_on_tiny_corpus_and_emits_receipt(tmp_path: Path) -> None:
     assert loaded_shape["messages_per_task"] == 3
     assert loaded_shape["messages_total"] == 6
     assert loaded_shape["leg"] == "loaded"
+    # Time-to-first-turn block: definition, marks, sample count.
+    ttft = data["loaded"]["ttft"]
+    assert ttft["samples_taken"] >= 1
+    assert ttft["samples_requested"] == data["shape"]["ttft_samples"]
+    assert "p50_s" in ttft and "p99_s" in ttft and "max_s" in ttft and "mean_s" in ttft
+    assert "ready" in ttft["definition"] and "first slice" in ttft["definition"]
+    # Host block: nproc + loadavg for cross-load comparability.
+    assert "host" in data and "nproc" in data["host"] and "loadavg" in data["host"]
 
 
 def test_import_guard_refuses_stale_derivation(monkeypatch, tmp_path: Path) -> None:
