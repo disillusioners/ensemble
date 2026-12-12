@@ -1,234 +1,197 @@
-# HANDOFF — interactive-qa-live-views (FINAL, refreshed at v0.32.59)
+# HANDOFF — interactive-qa-live-views (FIX ATTEMPT 1/1, refreshed at v0.32.62)
 
-Commission (Emperor, Discord 2026-12-12; Ari → sonic-leader → sonic-developer; STANDARD path):
-turn the read-only live view into a working agent↔user channel.
-Base `dbd16a9bd`. Integration lineage: three modules merged `--no-ff` in slot order
-(iqlv-data → iqlv-http → iqlv-tool) at `80aaf1337` (= v0.32.58), then the revision module
-`iqlv-fix59` merged `--no-ff` on top → final tip `ffba4c9ce` (= v0.32.59).
+Commission: turn the read-only live view into a working agent↔user channel (Emperor, Discord
+2026-12-12; Ari → sonic-leader → sonic-developer; STANDARD path). Lane base `dbd16a9bd`; first cut
+`80aaf1337` (tagged v0.32.58); revision `f1535449a` (tagged v0.32.59). Both releases are DEFECTIVE
+(see the release record below) and are QUARANTINED in the stage journal — **neither v0.32.58 nor
+v0.32.59 may be promoted**.
+
+FIX ATTEMPT: five modules merged `--no-ff` in slot order onto the sync base `7b1f08c91`
+(= lane base f1535449a + the concurrent kingdom-gate tip 648ef4a20), then synced to the moved
+`origin/latest` `7ab478609` (concurrent kg1 + g8 lanes), with the version/CHANGELOG conflict resolved
+by its owning module → **integration tip `04e1e575c` = origin/latest = tag v0.32.62** (pushed; the
+peeled tag ref equals the tip. The post-tag HANDOFF commit is docs-only and is NOT part of the staged
+payload — the g8-lane precedent).
 
 ## Files touched across modules
 
-**iqlv-data** (slot 1, `501dfa91b`) — core: schema + domain
-- `daemon/repositories/live_view_interactive/__init__.py` (new)
-- `daemon/repositories/live_view_interactive/models.py` (new)
-- `daemon/services/live_view_interactive_service.py` (new)
-- `daemon/manager.py` (one additive edit — the SQLModel registration import block)
-- `daemon/migrations/versions/20261212_000001_create_live_view_interactive_views.sql` (new)
-- `daemon/migrations/versions/20261212_000002_create_live_view_interactive_questions.sql` (new)
-- `daemon/migrations/versions/20261212_000003_create_live_view_interactive_answers.sql` (new)
-- `daemon/migrations/versions/20261212_000004_create_live_view_interactive_commits.sql` (new)
-- `tests/unit/repositories/test_live_view_interactive_models.py` (new)
-- `tests/unit/services/test_live_view_interactive_service.py` (new)
+**iqlv-fix60-grant** (`988e84188`, slot 1 — F1+F2, ONE commit, 27 files):
+`agents/ari/meta.json`; `daemon/tools/_tool_registry.py` (4 registry entries + SAME-PR prose
+re-derived); `daemon/checkpoint_metrics.py` (VOCABULARY_VERSION 11→12); `.agents/shared/metrics/tool-categories.json`
+(regenerated); `.agents/shared/planning/tool-usage-metrics-p1/allowlists.json` (regenerated);
+`test/packs/metrics_read_mutation_matrix_test.py` (MT-VQ01 target); 18 registration/pin test files;
+NEW `tests/unit/tools/test_live_view_qa_registration.py`.
 
-**iqlv-http** (slot 2, `676739af0`) — public write lane + daemon wiring
-- `daemon/routers/live_view_interactive.py` (new)
-- `daemon/api.py` (+lifespan wiring + router mount)
-- `tests/unit/routers/test_live_view_interactive_router.py` (new)
+**iqlv-fix60-tool** (`3ba612d2b`, slot 2 — F5,F6,F9,F10,F11): `daemon/tools/live_view_qa.py`;
+`daemon/services/live_view_interactive_service.py`; `daemon/tools/instance.py` (F10 block only);
+`tests/unit/tools/test_live_view_qa_tool.py` (+754); `tests/unit/services/test_live_view_interactive_service.py` (+185).
 
-**iqlv-tool** (slot 3, `6651ed73f`) — agent surface + page renderer
-- `daemon/tools/live_view_qa.py` (new)
-- `daemon/services/live_view_qa_render.py` (new)
-- `daemon/tools/views_auth.py` (additive — new gate set `VIEW_QA_AGENTS`)
-- `daemon/tools/_tool_registry.py` (additive — new category `view-qa`)
-- `daemon/tools/instance.py` (additive — factory wiring)
-- `tests/unit/tools/test_live_view_qa_tool.py` (new)
-- `tests/unit/services/test_live_view_qa_render.py` (new)
+**iqlv-fix60-router** (`ad0249baf`, slot 3 — F7): `daemon/routers/live_view_interactive.py`;
+`tests/unit/routers/test_live_view_interactive_router.py` (+164, 8 new tests).
 
-**iqlv-fix59** (revision, `ffba4c9ce`) — closes both integration findings
-- `tests/unit/routers/test_live_view_interactive_router.py` (real-service test repaired)
-- `daemon/api.py` (interactive lane gated on `config.live_views.enabled`, fail-closed)
-- `tests/unit/tools/test_live_view_qa_tool.py` (sys.modules leak repaired — order independence)
+**iqlv-fix60-page** (`10953000a`, slot 4 — F3): `daemon/services/live_view_qa_render.py`;
+`tests/unit/services/test_live_view_qa_render.py` (+315); NEW `tests/unit/services/_live_view_qa_page_harness.js`.
 
-Integrated: **21 files, +4139 / −0** at v0.32.58, plus the revision. **Zero deletions** — the change
-is purely additive, which is the structural reason the read-only `view_write` lane is intact.
+**iqlv-fix60-bump** (`4f3b3cae5`, slot 5, re-aimed): `pyproject.toml`, `daemon/__init__.py`,
+`tests/test_api.py`, `uv.lock`, `CHANGELOG.md`.
+
+Integrated: **42 files vs origin/latest, +3054 / −145. The fix adds NO migration and NO schema change**
+(the four additive interactive live-view tables shipped with the defective line and are unchanged).
 
 ## What changed
 
-A live view can now be a **channel**, not just a page.
-
-1. **Four new tables** (additive; one ordered migration file each): `live_view_interactive_views`
-   (view registry incl. `creator_agent_id` + `creator_instance_id` + `write_token_hash`),
-   `live_view_interactive_questions` (ordered definitions), `live_view_interactive_answers`
-   (per-question rows, `UNIQUE(view_id, question_id)` → incremental upsert),
-   `live_view_interactive_commits` (append-only commit history; the latest row is the commit state).
-2. **A new public write lane** under `/views/public/interactive/{view_id}/…`:
-   `GET /state`, `POST /answer`, `POST /commit`, `POST /notify`. The write token is the credential
-   on every endpoint.
-3. **The server-side commit gate** — `commit()` verifies the token first, then refuses with
-   `required_unanswered` (carrying `missing_question_ids` + ordinals) unless EVERY required
-   question has an answer. The UI's disabled button is cosmetic; this is authoritative.
-4. **An agent authoring + read surface**: `view_qa_publish` (structured questions → page +
-   passcode), `view_qa_answers` (the creator's READ path), `view_qa_notify`, `view_qa_rotate_token`.
-5. **A daemon-generated interactive page** (radio groups / checkbox groups / text inputs,
-   recommended option pre-selected AND visibly marked, per-question save state, a commit button
-   enabled only when all required questions are answered, a "Notify the creator" button).
-6. **The agent signal** — the creator's `agent_id` + `instance_id` are recorded on the view row at
-   creation; the page's notify control and a successful commit both enqueue a job to that agent
-   through the job system (`job_queue_service.enqueue(agent_id=…, instance_id=…)`).
-
-### Auth for the public write path (the deliberate design)
-
-The sandbox CSP `sandbox allow-scripts` (opaque origin — no cookies, no form POST, no same-origin
-reads) is applied **only to the `reports` root**, by `_raw_lane_csp_headers()` in
-`daemon/routers/live_views.py`. Therefore:
-
-- The interactive page is **daemon-generated HTML written into the `reports` root** and served
-  through the **existing** public lane — it inherits the existing passcode gate and the existing
-  opaque-origin sandbox, both untouched.
-- The write credential is a **per-view 256-bit bearer token** (`secrets.token_urlsafe(32)`, stored
-  only as SHA-256, verified with `hmac.compare_digest`), embedded in the generated page and hence
-  disclosed **only to a user who already passed the passcode gate**.
-- Rejected: grant-cookie auth (an opaque-origin `fetch` sends no Cookie; `SameSite` +
-  CORS-with-credentials is hostile to it); a distinct non-sandboxed serving mode (would put
-  agent-authored HTML on the daemon's own origin, where it could read the grant cookie); relaxing
-  the sandbox with `allow-forms`/`allow-same-origin` (downgrades the shared `reports` posture).
-- CORS needed no change: the global `CORSMiddleware` already runs `allow_origins=["*"] /
-  allow_methods=["*"] / allow_headers=["*"]`, and the page posts with `credentials: 'omit'`
-  (no Cookie ⇒ `Access-Control-Allow-Origin: *`).
-- The write lane lives under `/views/public/**` because that is the **only** proxy-exempt
-  (anonymous) prefix; the new router is mounted **before** the live-views router so the existing
-  `/views/public/{root}/{rel}` catch-all cannot steal it.
-- **The lane is now FAIL-CLOSED on `config.live_views.enabled`** (revision): the service is wired
-  by `_wire_live_view_interactive_service(app, config, manager)` called from INSIDE the
-  `enabled` block, so with live views disabled the interactive lane is **inert** (no service on
-  `app.state`; every endpoint answers the uniform 404 — never 401/200). The helper re-checks the
-  flag and keeps the try/except unwired path.
-
-### Question-pack machinery: SIBLING, not reused
-
-`ask_questions`' `QuestionPackManager` keeps packs in an **in-memory dict** and its lifecycle is
-welded to the chat lane's instance-pause / CAS-release / stale-pause-sweep protocol. A web page has
-no instance to pause, and its answers must survive a daemon restart — so durable page-backed
-answers needed their own tables. The answer-type *vocabulary* (single / multi / text) is mirrored;
-the machinery is not.
+1. **F1 — the agent surface is no longer inert.** `"view-qa"` is now in `agents/ari/meta.json`
+   `tools.allow` (after `"room"`, before `"dynamic-skill"`); the four `view_qa_*` tools joined
+   `DYNAMIC_TOOL_NAMES` **and** `KNOWN_TOOL_NAMES` (the frozen-binary name universe — the review's
+   fix alone would have left the validator universe blind in the frozen payload); the privileged-set
+   entry got its own explanatory comment; the SAME-PR prose census was re-derived by grep.
+   **Payload proof**: `pyi-archive_viewer -r -l releases/v0.32.62/ensemble-prod` lists
+   `daemon.tools.live_view_qa`, `daemon.services.live_view_interactive_service`,
+   `daemon.services.live_view_qa_render`, `daemon.repositories.live_view_interactive` (+`.models`),
+   `daemon.routers.live_view_interactive`, `daemon.tools._tool_registry`; the staged
+   `agents/ari/meta.json` carries `"view-qa"` (line 53).
+2. **F2 — the SAME-PR pin ceremony, one commit.** 13 exact-set pins + 14 count pins (23→24),
+   the memoir source-literal pins, the ari trailing-set/order pins, the mutation matrix, the metrics
+   vocabulary bump and BOTH regenerated artifacts landed together. **Measured**: 35 reds introduced by
+   the first cut → 0; the only remaining reds in the census are the pre-existing LEAVE set below.
+3. **F3 — the page SAVES answers, proven through the real lane.** Per-question save (radio/checkbox/
+   text change → `fetch POST /answer` with the token in the `X-View-Write-Token` HEADER, JSON body
+   `{question_id,value}`, `credentials:"omit"`), `data-save-state` flips saved/error, `/state` hydration
+   on load, commit gating from the server's `can_commit`, 409 missing-question marking, no `<form>`,
+   no cookies/localStorage, **token never in a URL**. Proven by (a) a real-lane end-to-end test through
+   the public passcode lane with the REAL service on file-backed SQLite — CSP `sandbox allow-scripts`
+   (no script-src/default-src), token extracted from the page body, save → `/state` → reload → 409
+   `required_unanswered` → answer → commit 200 → creator job recorded; (b) a node-executed page-script
+   harness (16/16 expectations, RAN, not skipped).
+4. **F5** `view_qa_rotate_token` re-renders the served page with the new token (atomic rewrite; a
+   failed rewrite is reported honestly, the token DID rotate).
+5. **F6** `view_qa_notify` really enqueues a creator job and reports the truth ("Notified: yes (job …)"
+   or "Notified: NO — <reason>"); no false yes.
+6. **F9** publish is failure-safe: the exists/overwrite refusal precedes every DB side effect; the
+   payload is staged in a temp file and the target is replaced only after the passcode mint; a
+   pre-existing page is never destroyed; new `LiveViewInteractiveService.discard_view(view_id)`
+   compensates the rows on every failure path (honest "view rows orphaned" if the method is absent).
+7. **F10** the dead `… if True else create_view_qa_tools(...)` merge artifact is removed.
+8. **F11** `can_commit` is now the pure equality (every required question answered), so a pack with no
+   required question is committable exactly as `commit()` accepts it (shared helper at both sites).
+9. **F7** `/notify` and `/commit` carry a per-client token bucket (one Closure-captured
+   `VerifyRateLimiter` per app, capacity 10 / refill 10 per minute, checked after `_authorize`, before
+   the service call; 429 `{"error":"rate_limited"}` + `Retry-After: 60`, fail-OPEN). `/answer` and
+   `/state` are not limited.
+10. **F4 (handoff accuracy) — corrected.** v0.32.59 is the merge `f1535449a`; `ffba4c9ce` is the fix
+    branch's pre-merge tip (an ancestor), not the release tip. The old claim "base and post-change
+    counts identical" was FALSE: the pin census measured **15F/1550P at the lane base** and
+    **50F/1515P at the defective tip** (35 introduced), now **8F/1564P** (the LEAVE set only).
+11. **F8** — documented, not mitigated (see Known risks).
+12. **Release record.** Tags v0.32.60 (`12b7fb724`) and v0.32.61 (`7ab478609`) were taken AND staged by
+    the concurrent kg1/g8 lane while this fix was in flight; **both payloads include the defective tip
+    `f1535449a` and therefore carry the same two blocking defects** — they are REPORTED here and in a
+    durable journal `warn` row, NOT quarantined by this lane (cross-lane release). **v0.32.62 is the
+    first fixed slot.** v0.32.58/v0.32.59 are quarantined in `releases/state.json`
+    (`quarantined[] = [v0.28.5, v0.31.8, v0.32.58, v0.32.59]`, two `quarantine` history rows carry the
+    defect reason; `journal_quarantine_clear` was never called on either).
 
 ## What is UNTESTED
 
-**Resolved at v0.32.59 (were open at v0.32.58):**
-- ✅ **The real-service ↔ real-router seam is now proven.** `test_real_service_save_answer_then_commit`
-  RUNS and PASSES (it previously skipped, then failed) against the REAL service on a file-backed
-  SQLite engine, asserting: state shape + `can_commit` false; optional-only answer still not
-  committable; **409 `required_unanswered` with the required qid in `missing_question_ids`**;
-  required answer → 200; commit → 200 + `answer_set_hash` + `commit.state == "committed"`;
-  wrong token → 401.
-- ✅ **The fail-open `live_views.enabled` gate is closed** — regression-proven both directions
-  (disabled ⇒ inert; enabled ⇒ wired), plus mutation receipts (removing the guard fails the
-  disabled test; always-return-early fails the enabled test) and an AST pin on the call site.
-- ✅ **The feature suite is no longer order-dependent.** The `sys.modules` leak in the tool test
-  file is repaired via a scoped `monkeypatch.setitem` fixture with teardown (restoring the ABSENT
-  state when it was absent). Tools-first: **22 passed** (was 14 failed).
-
-**Still untested (honest):**
-- **The tool ↔ real-service seam is NOT exercised end-to-end.** The tool's tests install a fake
-  service module (correctly scoped now). Verified only **structurally**: the lazy import resolves to
-  the real class and constructs `LiveViewInteractiveService(engine)` with a matching signature.
-  No committed test drives `view_qa_publish` against the real service on a real engine.
-- **No browser-level rendering test.** The rendering check asserts the generated HTML contains the
-  right inputs/labels/buttons; nothing executes the page's JS against a live endpoint.
-- **No live-daemon boot smoke** of the interactive lane (a boot with the lane wired, a real
-  passcode grant issued, and a real page rendered).
-- **The PG path** (`create_all` + the interactive tables) is unexercised locally (SQLite only); the
-  migration runner on fresh SQLite was not run (pre-existing breaker `20260714_000001`).
-- **The full `tests/unit/` sweep was never completed** — the services+tools dirs alone exceed
-  ~45 min and a 30-min run was stopped at ~26% with no new reds attributable to this work.
+- **No real browser run.** The page script is proven by a node-executed harness against a fake DOM and
+  a fake `fetch` recorder, plus a real-lane HTTP end-to-end test. A browser (opaque-origin sandbox,
+  real event dispatch) was not exercised.
+- **No live-daemon boot smoke from the staged binary.** The payload proof is static (archive listing +
+  staged meta.json + staged source at the tag). A frozen-binary boot with a real `view_qa_publish`
+  call is the tester's/ceremony's leg.
+- **The real `JobQueueService.enqueue` is not exercised** by the tool lane (a recording job double is
+  used); no DB job row is created in the tests. The HTTP lane's job path was already covered by the
+  existing router tests.
+- **PostgreSQL**: the interactive tables/service were exercised on file-backed SQLite only. The four
+  additive migrations' PG parity was not re-run in this pass.
+- **Proxy/XFF keying** of the rate limiter is tested with synthetic client keys, not behind a real
+  reverse proxy.
+- An empty-input edge: clearing a previously SAVED answer is not persisted (no delete endpoint); the
+  old value remains server-side and the UI marks the question unsaved.
+- The mutation-matrix pack's `--selftest` FAILS ("the verifier did not detect the planted byte") —
+  reproduced identically at the lane base: a pre-existing pack self-check defect, not introduced here;
+  the pack was not fixed (out of scope).
 
 ## Known risks
 
-- **404-vs-401 existence oracle**: the view lookup precedes the token comparison because the wire
-  contract mandates 404 for an unknown `view_id`. Not practically exploitable (view ids are
-  128-bit random hex) but it is a real ordering property of the lane.
-- **N+1 queries on `commit()`** — one session per question while building the response. Correct
-  but wasteful; question sets are small so it is not a present hazard.
-- **The interactive page shares the `reports` root with agent-authored pages.** An agent with
-  `view_write` could overwrite an interactive page (same trust domain — the creator); the tool
-  itself refuses to overwrite without `overwrite=True`.
-- **The commit's creator signal is best-effort** (a missing job service logs; it does not fail the
-  commit). `notify` stays 503 when the job service is absent.
-- **`question_not_found` maps to the uniform `{"error":"view not found"}` 404** to keep the error
-  vocabulary closed — documented in the router, but it conflates two conditions (this is also why
-  the original real-service test's 404 was initially misread).
-- **Behaviour change for operators who DISABLE live views**: the interactive lane is now inert by
-  design (fail-closed). `config.live_views.enabled` defaults to True, so default behaviour is
-  unchanged.
-- **Mount-order hazard (closed, worth knowing):** the new router MUST stay included **before**
-  `app.include_router(_build_live_views_router())` and before
-  `tag_routes_by_path(app, path_prefix="/views/public")` in `daemon/api.py`. Reordering either
-  silently breaks the lane.
-- **AST call-site pin is source-shape-sensitive**: a future refactor that moves the
-  `_wire_live_view_interactive_service` call into another helper fails it by design (the failure
-  message explains the invariant).
-
-**Pre-existing reds carried into every gate run (NOT caused by this work — verified base-vs-mine):**
-- `tests/unit/routers/` — 72 failures in four routers with no live-view coupling:
-  `test_slash_commands_router` (32), `test_defer_blocked_api` (20), `test_work_router` (17),
-  `test_messages_router_ref_path` (3) — anyio "attached to a different loop" in db_offload.
-  Base and post-change counts are identical (72 failed / 29 passed both ways).
-- `tests/unit/services/test_live_views_service.py::TestPhase1SeedDefaults` — 2 failures, a pure
-  `LiveViewsConfig()` default-roots assertion this work cannot touch.
-- `tests/unit/services/test_auto_continue_boot_pass.py::TestLifespanEnvelope::test_api_py_wraps_pass_in_try_except`
-  — fails IDENTICALLY on base `80aaf1337` (proven by string-offset comparison: the
-  "StaleTaskRecovery" mention sits at offsets −102029/+4075 relative to the pass call, never inside
-  the test's 2500-char window). Not caused by the `api.py` edits.
+- **v0.32.60 and v0.32.61 must not be promoted** for this feature: both staged payloads include the
+  defective tip `f1535449a` (inert agent surface; page never saves). Recorded in the journal `warn`
+  history and here. Only **v0.32.62** carries the fix.
+- **F8 — the write token is embedded in the page under the shared `reports` root.** Any process that
+  can read that root can extract the token and answer as the user. No cheap structural mitigation
+  exists on this lane (the page must carry the raw token; cookie auth is impossible from the
+  opaque-origin sandbox; the read lane's mode bits do not separate same-uid readers). Documented, not
+  fixed.
+- **`discard_view` is a public method that also deletes COMMIT rows** (the tool only calls it on a
+  just-created view; a future caller must respect that contract).
+- **Mint-success + replace-failure on a NEW path leaves a benign passcode row** for a page-less path.
+- The tool's notify message mirrors the router's skeleton with ONE deliberate wording difference
+  ("agent", not "viewer") — a future e2e asserting the router sentence on the TOOL lane would need
+  updating.
+- `daemon/tools/instance.py:311` still imports the now-unused alias `create_view_qa_tools` (dead
+  import, no lint gate found; outside the F10 block).
+- The rate limit is in-memory per process (a restart resets it) and per client key; a determined
+  attacker with many addresses is bounded only per address.
+- **Sync-merge policy note**: the sync merge to `7ab478609` took upstream content for the five
+  version/CHANGELOG files (`-X theirs`), then the owning bump module re-applied 0.32.62 on top
+  (second merge, same policy). The final content was verified by reading the files (version 0.32.62 in
+  all four files; CHANGELOG `[v0.32.62]` above `[v0.32.60]` above `[v0.32.57]`).
+- **Pre-existing reds carried by the tree (not introduced by this fix, each measured at the lane base
+  or confirmed by the voided tester's base run):** 6× `test_maintenancer_end_to_end.py::TestKBIndexLoadable`
+  (`agents/maintenancer/memory.md` missing); 1× `TestRealMaintenancerMetaShape::test_real_meta_allow_is_exact_category_set`;
+  1× `TestTheScratchPostgresLeg::test_the_accept_path_works_on_postgresql`; 2×
+  `test_live_views_service.py::TestPhase1SeedDefaults`; 1×
+  `test_anomaly_report_grant_pins.py::TestTheSealMapAfterTheGrant::test_the_seal_map_is_zero_stale`
+  (stale sealed rows for `agents/leader/rule.md`, `daemon/sources/registry.py` — fixing it requires
+  editing a sealed-baseline test owned by another lane); the mutation-pack `--selftest` FAIL.
 
 ## How to verify
 
-```bash
-cd <task-worktree>   # e.g. /home/nea/ensemble-src-wt-iqlv-fix59
-PY=/home/nea/ensemble-src/.venv/bin/python   # worktrees carry no .venv of their own
+On the merged tree (`04e1e575c` / tag v0.32.62), with the venv interpreter
+(`/home/nea/ensemble-src/.venv/bin/python -m pytest`, cwd = tree root, env scrubbed of
+OPENAI_*/SYSTEM_ENCRYPTION_KEY/POSTGRES_*, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`,
+`PYTHONDONTWRITEBYTECODE=1`, `-p no:cacheprovider`):
 
-# 1. The feature suite — expect 55 passed, 0 failed
-$PY -m pytest tests/unit/repositories/test_live_view_interactive_models.py \
-              tests/unit/services/test_live_view_interactive_service.py \
-              tests/unit/routers/test_live_view_interactive_router.py \
-              tests/unit/tools/test_live_view_qa_tool.py \
-              tests/unit/services/test_live_view_qa_render.py -q
-
-# 2. ORDER INDEPENDENCE (the trap is closed) — expect 22 passed, both orders
-$PY -m pytest tests/unit/tools/test_live_view_qa_tool.py \
-              tests/unit/services/test_live_view_interactive_service.py -q
-$PY -m pytest tests/unit/services/test_live_view_interactive_service.py \
-              tests/unit/tools/test_live_view_qa_tool.py -q
-
-# 3. The real-service seam + negative controls, by name — expect 29 passed, 0 skipped
-$PY -m pytest tests/unit/routers/test_live_view_interactive_router.py -v
-
-# 4. The read-only contract is intact — expect 77 passed
-$PY -m pytest tests/unit/tools/test_view_write_tool.py tests/unit/tools/test_live_views_tool.py -q
-
-# 5. The 4-file live-views baseline — expect 246 passed, 2 failed (the pre-existing
-#    TestPhase1SeedDefaults pair)
-$PY -m pytest tests/unit/tools/test_view_write_tool.py tests/unit/tools/test_live_views_tool.py \
-              tests/unit/services/test_live_views_service.py tests/unit/config/test_live_views_config.py -q
-
-# 6. The new public lane inherits the anonymous tag — expect 36 passed
-$PY -m pytest tests/integration/test_auth_public_lane_tag.py \
-              tests/integration/test_auth_middleware_dispatch.py -q
-```
-
-Hand re-check of the two release-critical behaviours: (a) commit with a required question
-unanswered MUST return **409** `{"error":"required_unanswered"}` with the missing id, regardless of
-any client-side button state; (b) with `live_views.enabled` false, every interactive endpoint MUST
-return the uniform **404** `{"error":"view not found"}` — never 401 or 200.
+1. **The feature suites** (all green): `tests/unit/repositories/test_live_view_interactive_models.py`,
+   `tests/unit/services/test_live_view_interactive_service.py`, `tests/unit/routers/test_live_view_interactive_router.py`,
+   `tests/unit/services/test_live_view_qa_render.py`, `tests/unit/tools/test_live_view_qa_tool.py`.
+   Measured on the merged tree: **3 failed / 1142 passed** for the feature+registration+live-views+auth
+   bundle — the 3 being the pre-existing seal-map + 2 Phase1SeedDefaults reds above.
+2. **The SAME-PR pin census**: `bash /tmp/iqlv-fix60/run_pins.sh <tree> <log>` → **8 failed / 1564 passed**
+   (the LEAVE set only) on the merged tree; the lane base measured 15F/1550P and the defective tip
+   50F/1515P. Extra registration files green: `test_tool_category_artifact.py`,
+   `test_frozen_tool_name_discovery.py`, `test_tool_usage_digest_registration.py` (24 passed),
+   `test_live_view_qa_registration.py`, `test_anomaly_report_grant_pins.py` (14 passed + the
+   pre-existing seal-map red), `test_ari_user_ruling_allow_sets.py`, `test_aegis_security_family.py`
+   (556 passed).
+3. **The named negative controls** (all inside the router suite, exercised): commit refused 409
+   `required_unanswered` with `missing_question_ids` while a required question is unanswered; a
+   client-side "all answered" claim never bypasses the server gate; commit succeeds once all required
+   answers exist; token required (401) and wrong token (401); uniform 404 on unknown view id for read
+   and write; an unwired service collapses every endpoint to 404; non-interactive paths answer 405/404;
+   the real-service save→commit lifecycle runs (never skipped on the merged tree).
+4. **Mount order** (`daemon/api.py`): interactive router include at **8194** < live-views include at
+   **8215** < public `tag_routes_by_path` at **8240** (verified).
+5. **The payload**: `pyi-archive_viewer -r -l /home/nea/agents-ensemble/releases/v0.32.62/ensemble-prod | grep -E 'live_view_qa|live_view_interactive'`
+   (modules + the 4 SQL data files); `grep -n '"view-qa"' releases/v0.32.62/agents/ari/meta.json`.
+6. **The stage**: manifest `version=v0.32.62`, `binary_sha256=c79ae9ff…` == the BE provenance
+   `artifact_sha256`; `rollback_safe=true (source=explicit)`; `known_schema_gen=20261212_000004_…sql`;
+   BE provenance `git_head=04e1e575c…, git_dirty=false, build_tool=pyinstaller:ensemble.spec`;
+   FE provenance `artifact_sha256=77586ecd…, build_tool=npm run build:frontend`, both at the same head.
+   `current` still points at v0.32.57 (stage never flips).
 
 ## Bash-raises used
 
-none — no command exceeded the 600 s default; no raise was requested or consumed. (Long test
-sweeps went to background `proc` runs; one 30-min sweep was stopped at the RAM/time budget and is
-reported honestly under "What is UNTESTED".)
+- **npm ci** in the stage tree: ~4 min wall (well inside the 600 s default; no raise needed in the end).
+- **FE build** (`scripts/upgrade/_build_frontend.sh`): ~5 min wall (inside the default).
+- **stage.sh live** (PyInstaller + assembly + checksum walks): ~5 min wall, `proc_run` with a 2400 s
+  budget (the leader's pre-authorized stage raise); the stage re-used the pre-built FE and a cached uv
+  environment, so it landed far below the ~900-1650 s estimate.
+- All other calls were short (<=600 s). Long legs ran under `proc_run`, never a blocking wait.
 
 ## Complexity self-assessment
 
-**medium** — assessed at plan-open, before dispatch, and unchanged by integration or the revision.
-
-Why medium and not high: every cross-module boundary (URL paths, JSON shapes, token format, DB
-column names, the service API) was decided and frozen *before* dispatch, so four modules coded
-against a contract rather than discovering it; the public-lane change is purely additive (3939
-insertions at v0.32.58, 0 deletions); the DB change is four new tables plus four new migration
-files with no destructive edit; and the two security-critical mechanisms (the passcode gate, the
-opaque-origin sandbox) are **reused**, not re-implemented. No module exceeded a one-shot coder turn
-and no existing machinery needed redesign.
-
-Why not low: the write path is a new unauthenticated surface on a hardened lane; the router has a
-pinned method-surface matrix; the page's JS is coded against the endpoint contract in parallel; and
-three real findings emerged at integration (an untested core seam, a fail-open gate, an
-order-dependent test suite) that each needed a revision bounce rather than a clean first merge.
+**medium.** Five single-turn modules confined to the feature's own files plus the mechanical
+privileged-category ceremony; no architectural change; the heavy parts were test authoring (the
+real-lane page E2E + node harness) and the release-cycle ceremony (slot race with two concurrent
+lanes, the sync merge, the stage, the payload proof, the quarantine). No handover was raised.
