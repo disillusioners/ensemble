@@ -1,9 +1,10 @@
-# HANDOFF — interactive-qa-live-views
+# HANDOFF — interactive-qa-live-views (FINAL, refreshed at v0.32.59)
 
 Commission (Emperor, Discord 2026-12-12; Ari → sonic-leader → sonic-developer; STANDARD path):
-turn the read-only live view into a working agent↔user channel. Base `dbd16a9bd`, integration
-branch `feature/interactive-qa-live-views`. Three modules, disjoint file sets, merged `--no-ff`
-in slot order: iqlv-data → iqlv-http → iqlv-tool.
+turn the read-only live view into a working agent↔user channel.
+Base `dbd16a9bd`. Integration lineage: three modules merged `--no-ff` in slot order
+(iqlv-data → iqlv-http → iqlv-tool) at `80aaf1337` (= v0.32.58), then the revision module
+`iqlv-fix59` merged `--no-ff` on top → final tip `ffba4c9ce` (= v0.32.59).
 
 ## Files touched across modules
 
@@ -20,9 +21,9 @@ in slot order: iqlv-data → iqlv-http → iqlv-tool.
 - `tests/unit/services/test_live_view_interactive_service.py` (new)
 
 **iqlv-http** (slot 2, `676739af0`) — public write lane + daemon wiring
-- `daemon/routers/live_view_interactive.py` (new, 799 L)
-- `daemon/api.py` (+69 — lifespan wiring + router mount)
-- `tests/unit/routers/test_live_view_interactive_router.py` (new, 1004 L)
+- `daemon/routers/live_view_interactive.py` (new)
+- `daemon/api.py` (+lifespan wiring + router mount)
+- `tests/unit/routers/test_live_view_interactive_router.py` (new)
 
 **iqlv-tool** (slot 3, `6651ed73f`) — agent surface + page renderer
 - `daemon/tools/live_view_qa.py` (new)
@@ -33,8 +34,13 @@ in slot order: iqlv-data → iqlv-http → iqlv-tool.
 - `tests/unit/tools/test_live_view_qa_tool.py` (new)
 - `tests/unit/services/test_live_view_qa_render.py` (new)
 
-Integrated: 20 files, +3939 / −0. **Zero deletions** — the change is purely additive, which is
-the structural reason the read-only `view_write` lane is intact.
+**iqlv-fix59** (revision, `ffba4c9ce`) — closes both integration findings
+- `tests/unit/routers/test_live_view_interactive_router.py` (real-service test repaired)
+- `daemon/api.py` (interactive lane gated on `config.live_views.enabled`, fail-closed)
+- `tests/unit/tools/test_live_view_qa_tool.py` (sys.modules leak repaired — order independence)
+
+Integrated: **21 files, +4139 / −0** at v0.32.58, plus the revision. **Zero deletions** — the change
+is purely additive, which is the structural reason the read-only `view_write` lane is intact.
 
 ## What changed
 
@@ -82,6 +88,11 @@ reads) is applied **only to the `reports` root**, by `_raw_lane_csp_headers()` i
 - The write lane lives under `/views/public/**` because that is the **only** proxy-exempt
   (anonymous) prefix; the new router is mounted **before** the live-views router so the existing
   `/views/public/{root}/{rel}` catch-all cannot steal it.
+- **The lane is now FAIL-CLOSED on `config.live_views.enabled`** (revision): the service is wired
+  by `_wire_live_view_interactive_service(app, config, manager)` called from INSIDE the
+  `enabled` block, so with live views disabled the interactive lane is **inert** (no service on
+  `app.state`; every endpoint answers the uniform 404 — never 401/200). The helper re-checks the
+  flag and keeps the try/except unwired path.
 
 ### Question-pack machinery: SIBLING, not reused
 
@@ -93,36 +104,36 @@ the machinery is not.
 
 ## What is UNTESTED
 
-**Integration seams (the honest list):**
-- **The real-service ↔ real-router seam was SKIPPED at merge time and is being closed by a
-  revision.** `test_real_service_save_answer_then_commit` is `importorskip`-guarded; it skipped in
-  the http worktree (service absent) and, once the service landed, it **failed** (a POST
-  `/answer` returned 404 where 200 was expected) rather than running clean. A revision bounce is in
-  flight to rewrite it against the real service with six assertions incl. the 409 negative control.
-  Until that revision lands and passes, **the single most important seam in the feature is not
-  proven by a committed test.**
-- **The tool ↔ real-service seam is NOT exercised end-to-end.** `iqlv-tool`'s tests install a
-  *fake* `daemon.services.live_view_interactive_service` into `sys.modules` (correct
-  parallel-module technique). Verified only **structurally**: the tool's lazy import resolves to the
-  real class and constructs `LiveViewInteractiveService(engine)` with a matching signature.
+**Resolved at v0.32.59 (were open at v0.32.58):**
+- ✅ **The real-service ↔ real-router seam is now proven.** `test_real_service_save_answer_then_commit`
+  RUNS and PASSES (it previously skipped, then failed) against the REAL service on a file-backed
+  SQLite engine, asserting: state shape + `can_commit` false; optional-only answer still not
+  committable; **409 `required_unanswered` with the required qid in `missing_question_ids`**;
+  required answer → 200; commit → 200 + `answer_set_hash` + `commit.state == "committed"`;
+  wrong token → 401.
+- ✅ **The fail-open `live_views.enabled` gate is closed** — regression-proven both directions
+  (disabled ⇒ inert; enabled ⇒ wired), plus mutation receipts (removing the guard fails the
+  disabled test; always-return-early fails the enabled test) and an AST pin on the call site.
+- ✅ **The feature suite is no longer order-dependent.** The `sys.modules` leak in the tool test
+  file is repaired via a scoped `monkeypatch.setitem` fixture with teardown (restoring the ABSENT
+  state when it was absent). Tools-first: **22 passed** (was 14 failed).
+
+**Still untested (honest):**
+- **The tool ↔ real-service seam is NOT exercised end-to-end.** The tool's tests install a fake
+  service module (correctly scoped now). Verified only **structurally**: the lazy import resolves to
+  the real class and constructs `LiveViewInteractiveService(engine)` with a matching signature.
   No committed test drives `view_qa_publish` against the real service on a real engine.
 - **No browser-level rendering test.** The rendering check asserts the generated HTML contains the
   right inputs/labels/buttons; nothing executes the page's JS against a live endpoint.
-- **No live-daemon boot smoke** of the interactive lane (a boot with the lane wired and a real
-  passcode grant issued).
-
-**Module-reported gaps:**
-- PG `create_all` path not exercised locally (SQLite only); migration runner on fresh SQLite not
-  run (pre-existing breaker `20260714_000001`).
-- Hidden tester suites may expect different primary symbol names for the category key
-  (`view-qa`) / factory / renderer.
+- **No live-daemon boot smoke** of the interactive lane (a boot with the lane wired, a real
+  passcode grant issued, and a real page rendered).
+- **The PG path** (`create_all` + the interactive tables) is unexercised locally (SQLite only); the
+  migration runner on fresh SQLite was not run (pre-existing breaker `20260714_000001`).
+- **The full `tests/unit/` sweep was never completed** — the services+tools dirs alone exceed
+  ~45 min and a 30-min run was stopped at ~26% with no new reds attributable to this work.
 
 ## Known risks
 
-- **`config.live_views.enabled` gating (being fixed by the same revision).** As first merged, the
-  lifespan built the interactive service **unconditionally**, so with live views disabled the
-  interactive write lane stayed live — fail-open against the subsystem's own posture. The revision
-  moves it inside the `enabled` block; **until it lands this is a live finding, not a closed one.**
 - **404-vs-401 existence oracle**: the view lookup precedes the token comparison because the wire
   contract mandates 404 for an unknown `view_id`. Not practically exploitable (view ids are
   128-bit random hex) but it is a real ordering property of the lane.
@@ -133,68 +144,91 @@ the machinery is not.
   itself refuses to overwrite without `overwrite=True`.
 - **The commit's creator signal is best-effort** (a missing job service logs; it does not fail the
   commit). `notify` stays 503 when the job service is absent.
-- **`question_not_found` maps to the uniform `{"error":"view not found"}` 404** to keep the C7
-  error vocabulary closed — documented in the router, but it does conflate two conditions.
-- **Merge/integration ordering hazard (closed, worth knowing):** the new router MUST stay included
-  **before** `app.include_router(_build_live_views_router())` and before
+- **`question_not_found` maps to the uniform `{"error":"view not found"}` 404** to keep the error
+  vocabulary closed — documented in the router, but it conflates two conditions (this is also why
+  the original real-service test's 404 was initially misread).
+- **Behaviour change for operators who DISABLE live views**: the interactive lane is now inert by
+  design (fail-closed). `config.live_views.enabled` defaults to True, so default behaviour is
+  unchanged.
+- **Mount-order hazard (closed, worth knowing):** the new router MUST stay included **before**
+  `app.include_router(_build_live_views_router())` and before
   `tag_routes_by_path(app, path_prefix="/views/public")` in `daemon/api.py`. Reordering either
-  silently breaks the lane (the catch-all steals it, or the routes lose the anonymous exemption).
+  silently breaks the lane.
+- **AST call-site pin is source-shape-sensitive**: a future refactor that moves the
+  `_wire_live_view_interactive_service` call into another helper fails it by design (the failure
+  message explains the invariant).
 
-**Pre-existing reds carried into every gate run (NOT caused by this work, verified):**
-`tests/unit/routers/` has 72 failures in four routers with no live-view coupling —
-`test_slash_commands_router` (32), `test_defer_blocked_api` (20), `test_work_router` (17),
-`test_messages_router_ref_path` (3). Reproduced on the merged tree (72 failed / 29 passed).
-Also pre-existing: `tests/unit/services/test_live_views_service.py::TestPhase1SeedDefaults` (2
-failures) — a pure `LiveViewsConfig()` default-roots assertion that this work cannot touch.
+**Pre-existing reds carried into every gate run (NOT caused by this work — verified base-vs-mine):**
+- `tests/unit/routers/` — 72 failures in four routers with no live-view coupling:
+  `test_slash_commands_router` (32), `test_defer_blocked_api` (20), `test_work_router` (17),
+  `test_messages_router_ref_path` (3) — anyio "attached to a different loop" in db_offload.
+  Base and post-change counts are identical (72 failed / 29 passed both ways).
+- `tests/unit/services/test_live_views_service.py::TestPhase1SeedDefaults` — 2 failures, a pure
+  `LiveViewsConfig()` default-roots assertion this work cannot touch.
+- `tests/unit/services/test_auto_continue_boot_pass.py::TestLifespanEnvelope::test_api_py_wraps_pass_in_try_except`
+  — fails IDENTICALLY on base `80aaf1337` (proven by string-offset comparison: the
+  "StaleTaskRecovery" mention sits at offsets −102029/+4075 relative to the pass call, never inside
+  the test's 2500-char window). Not caused by the `api.py` edits.
 
 ## How to verify
 
 ```bash
-cd <task-worktree>   # e.g. /home/nea/ensemble-src-wt-interactive-qa-live-views
+cd <task-worktree>   # e.g. /home/nea/ensemble-src-wt-iqlv-fix59
 PY=/home/nea/ensemble-src/.venv/bin/python   # worktrees carry no .venv of their own
 
-# 1. The feature's own tests (models, service, router, tool, renderer)
+# 1. The feature suite — expect 55 passed, 0 failed
 $PY -m pytest tests/unit/repositories/test_live_view_interactive_models.py \
               tests/unit/services/test_live_view_interactive_service.py \
               tests/unit/routers/test_live_view_interactive_router.py \
               tests/unit/tools/test_live_view_qa_tool.py \
               tests/unit/services/test_live_view_qa_render.py -q
 
-# 2. The read-only contract is intact (view_write / view_link unchanged)
+# 2. ORDER INDEPENDENCE (the trap is closed) — expect 22 passed, both orders
+$PY -m pytest tests/unit/tools/test_live_view_qa_tool.py \
+              tests/unit/services/test_live_view_interactive_service.py -q
+$PY -m pytest tests/unit/services/test_live_view_interactive_service.py \
+              tests/unit/tools/test_live_view_qa_tool.py -q
+
+# 3. The real-service seam + negative controls, by name — expect 29 passed, 0 skipped
+$PY -m pytest tests/unit/routers/test_live_view_interactive_router.py -v
+
+# 4. The read-only contract is intact — expect 77 passed
 $PY -m pytest tests/unit/tools/test_view_write_tool.py tests/unit/tools/test_live_views_tool.py -q
 
-# 3. The method-surface matrix still holds (POST only under /views/public)
-$PY -m pytest tests/unit/routers/test_live_views_public_lane.py -q
+# 5. The 4-file live-views baseline — expect 246 passed, 2 failed (the pre-existing
+#    TestPhase1SeedDefaults pair)
+$PY -m pytest tests/unit/tools/test_view_write_tool.py tests/unit/tools/test_live_views_tool.py \
+              tests/unit/services/test_live_views_service.py tests/unit/config/test_live_views_config.py -q
 
-# 4. The new public lane inherits the anonymous tag (auth middleware dispatch)
+# 6. The new public lane inherits the anonymous tag — expect 36 passed
 $PY -m pytest tests/integration/test_auth_public_lane_tag.py \
               tests/integration/test_auth_middleware_dispatch.py -q
 ```
 
-Expected: (1) all green **once the revision lands** — `test_real_service_save_answer_then_commit`
-must RUN and PASS, not skip; (2) 246 passed; (3) green; (4) 36 passed.
-
-Negative control to re-run by hand: commit with a required question unanswered must return
-**409** `{"error":"required_unanswered"}` with the missing id — from the SERVER, regardless of any
-client-side button state.
+Hand re-check of the two release-critical behaviours: (a) commit with a required question
+unanswered MUST return **409** `{"error":"required_unanswered"}` with the missing id, regardless of
+any client-side button state; (b) with `live_views.enabled` false, every interactive endpoint MUST
+return the uniform **404** `{"error":"view not found"}` — never 401 or 200.
 
 ## Bash-raises used
 
-none — no command exceeded the 600 s default; no raise was requested or consumed.
+none — no command exceeded the 600 s default; no raise was requested or consumed. (Long test
+sweeps went to background `proc` runs; one 30-min sweep was stopped at the RAM/time budget and is
+reported honestly under "What is UNTESTED".)
 
 ## Complexity self-assessment
 
-**medium** — assessed at plan-open, before dispatch, and unchanged by integration.
+**medium** — assessed at plan-open, before dispatch, and unchanged by integration or the revision.
 
 Why medium and not high: every cross-module boundary (URL paths, JSON shapes, token format, DB
-column names, the service API) was decided and frozen *before* dispatch, so three modules coded
-against a contract rather than discovering it; the public-lane change is purely additive (new URL
-paths only — 3939 insertions, 0 deletions); the DB change is four new tables plus four new
-migration files with no destructive edit; and the two security-critical mechanisms (the passcode
-gate, the opaque-origin sandbox) are **reused**, not re-implemented. No module exceeded a one-shot
-coder turn and no existing machinery needed redesign.
+column names, the service API) was decided and frozen *before* dispatch, so four modules coded
+against a contract rather than discovering it; the public-lane change is purely additive (3939
+insertions at v0.32.58, 0 deletions); the DB change is four new tables plus four new migration
+files with no destructive edit; and the two security-critical mechanisms (the passcode gate, the
+opaque-origin sandbox) are **reused**, not re-implemented. No module exceeded a one-shot coder turn
+and no existing machinery needed redesign.
 
 Why not low: the write path is a new unauthenticated surface on a hardened lane; the router has a
 pinned method-surface matrix; the page's JS is coded against the endpoint contract in parallel; and
-two real findings emerged at integration (an untested core seam, a fail-open gate) that needed a
-revision bounce rather than a clean first merge.
+three real findings emerged at integration (an untested core seam, a fail-open gate, an
+order-dependent test suite) that each needed a revision bounce rather than a clean first merge.
