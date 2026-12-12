@@ -235,6 +235,9 @@ def test_prod_dsn_predicate_strings_present():
         resolved_postgres_db_name as _helper,
     )
     from daemon.ensemble_config import (
+        _libpq_resolved_db_name as _libpq_view,
+    )
+    from daemon.ensemble_config import (
         resolve_postgres_settings as _resolver,
     )
     from daemon.ensemble_config import (
@@ -244,10 +247,19 @@ def test_prod_dsn_predicate_strings_present():
     from daemon import persistence as _persistence
 
     helper_src = inspect.getsource(_helper)
-    # The fence's view is the RESOLVED name — routed through the one
-    # provenance-aware resolver (lockstep with the connection).
-    assert "resolve_postgres_settings(config)" in helper_src
-    assert ".strip().lower()" in helper_src
+    # RE-STAMPED 2026-12-12 (revision bounce, prod-fence-libpq-fix): the
+    # legacy accessor no longer routes through the resolver ITSELF — it
+    # reads the MULTI-VIEW seam (``resolved_postgres_db_names``) and
+    # PROPAGATES that seam's verdict (an unresolvable DSN is no longer
+    # papered over with the resolver's db name). The resolver is reached
+    # THROUGH the builder, which the by-construction pin below proves, so
+    # the lockstep this pin asserted is preserved — one hop deeper.
+    assert "resolved_postgres_db_names(config)" in helper_src
+    # The normalization this pin asserted (``.strip().lower()``) now lives
+    # in the VIEW functions (the accessor returns an already-normalized
+    # name) — pinned THERE instead, so the mutant direction (a view that
+    # stops normalizing) still REDs.
+    assert ".strip().lower()" in inspect.getsource(_libpq_view)
     # The obsolete env-wins expression must not creep back into the
     # fence's view (counter-mutant: helper reads the ambient env again).
     assert 'os.environ.get("POSTGRES_DB"' not in helper_src
@@ -1326,4 +1338,79 @@ def test_c17_revert_teeth_silent_fallback_removes_the_fail_closed_refusal(
         _assert_body_goes_red_under(
             monkeypatch, caplog, _silent_fallback_views, setup, label,
             body=_assert_fence_refuses_at_all,
+        )
+
+
+# ---------------------------------------------------------------------------
+# revision bounce (2026-12-12, commission prod-fence-libpq-fix) — the legacy
+# accessor must not silently fall back, and asyncpg's PRIVATE surface must
+# be pinned at release time.
+# ---------------------------------------------------------------------------
+
+
+def test_c18_legacy_accessor_propagates_unresolvable(monkeypatch, caplog):
+    """C18 — the legacy accessor PROPAGATES the unresolvable verdict.
+
+    ``resolved_postgres_db_name`` was the fence's own view for two
+    releases; it silently fell back to the resolver's db name when the
+    DSN could not be resolved ("the pre-fix behaviour"). That fallback is
+    a trap for the next caller and contradicts the standard ("a DSN the
+    fence cannot resolve must never fall through to an ALLOW silently").
+
+    The accessor now propagates ``DbResolutionUnresolvable`` exactly like
+    ``resolved_postgres_db_names`` — and the GUARD still exits 78 on the
+    very same input (the guard is the fail-closed owner; the accessor is
+    a plain view).
+
+    RE-DERIVATION NOTE (2026-12-12): no existing leg relied on the
+    removed fallback — every caller of the accessor (this file, plus
+    tests/unit/test_prod_dsn_fence.py and
+    tests/unit/test_postgres_config_precedence.py, both outside this
+    module's file set) exercises a RESOLVABLE DSN, so no legacy leg had
+    to be re-derived; this leg pins the NEW polarity instead."""
+    import daemon.ensemble_config as ec
+
+    cfg = _url_scenario(_NO_DATABASE_URL)(monkeypatch)
+
+    # The accessor refuses to invent a name.
+    with pytest.raises(ec.DbResolutionUnresolvable) as exc:
+        ec.resolved_postgres_db_name(cfg)
+    assert exc.value.reason == "no-database"
+
+    # The GUARD on the SAME input still fails closed (exit 78).
+    _assert_fence_fails_closed(cfg, caplog, "no-database")
+
+
+def test_c19_asyncpg_parser_surface_pin(monkeypatch):
+    """C19 — SURFACE PIN: asyncpg's DSN parser exists and accepts every
+    keyword the fence passes.
+
+    The asyncpg view depends on a PRIVATE asyncpg API. An asyncpg upgrade
+    that renames or re-signs it would otherwise surprise the operator at
+    BOOT (the fence fails closed ⇒ exit 78 on a live install). This pin
+    surfaces the drift in the UNIT SUITE at release time instead.
+
+    The pin reads the parser's SIGNATURE and checks the fence's OWN
+    keyword set (``_ASYNCPG_DSN_PARSER_KWARGS`` — the one named source of
+    truth the fence builds its call from) against it. The parser's
+    parameter list is NOT hard-coded: a parser that GAINS a parameter is
+    fine; only a fence keyword the parser no longer accepts REDs."""
+    import inspect
+
+    import daemon.ensemble_config as ec
+    from asyncpg.connect_utils import _parse_connect_dsn_and_args
+
+    assert callable(_parse_connect_dsn_and_args), (
+        "asyncpg.connect_utils._parse_connect_dsn_and_args is gone or is "
+        "not callable — the asyncpg view of the prod-DSN fence would be "
+        "unreadable and the fence would fail closed at BOOT"
+    )
+    accepted = inspect.signature(_parse_connect_dsn_and_args).parameters
+    fence_kwargs = ec._ASYNCPG_DSN_PARSER_KWARGS
+    assert fence_kwargs, "the fence must name the keywords it sends"
+    for name in fence_kwargs:
+        assert name in accepted, (
+            f"the fence passes {name!r} to asyncpg's DSN parser, but the "
+            f"parser no longer accepts it (accepted: "
+            f"{sorted(accepted)}) — asyncpg's private surface drifted"
         )

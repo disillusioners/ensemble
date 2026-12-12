@@ -416,6 +416,30 @@ def _libpq_resolved_db_name(dsn: str) -> str:
     return str(name).strip().lower()
 
 
+# The keyword arguments the fence passes to asyncpg's DSN parser — the
+# SAME set asyncpg's own connect path passes (every other argument
+# None). Kept as ONE named constant so the SURFACE PIN (a unit test)
+# checks the fence's own keys against the parser's signature without
+# duplicating them, and without hard-coding the parser's parameter list.
+_ASYNCPG_DSN_PARSER_KWARGS = (
+    "dsn",
+    "host",
+    "port",
+    "user",
+    "password",
+    "passfile",
+    "database",
+    "ssl",
+    "service",
+    "servicefile",
+    "direct_tls",
+    "server_settings",
+    "target_session_attrs",
+    "krbsrvname",
+    "gsslib",
+)
+
+
 def _asyncpg_resolved_db_name(dsn: str):
     """The database name ASYNCPG resolves in ``dsn`` — or ``None`` when
     asyncpg REJECTS the DSN.
@@ -426,7 +450,9 @@ def _asyncpg_resolved_db_name(dsn: str):
     Read THROUGH asyncpg's own DSN parser
     (``asyncpg.connect_utils._parse_connect_dsn_and_args``) called with
     the SAME keyword arguments asyncpg's own connect path passes (every
-    other argument None), so the fence sees what the asyncpg pool sees.
+    other argument None — the set is ``_ASYNCPG_DSN_PARSER_KWARGS``, the
+    ONE named source of truth the SURFACE PIN checks against the parser's
+    signature), so the fence sees what the asyncpg pool sees.
     asyncpg honours the URI PATH over a ``dbname`` query parameter — the
     mirror image of libpq.
 
@@ -444,23 +470,8 @@ def _asyncpg_resolved_db_name(dsn: str):
         raise DbResolutionUnresolvable(
             _DB_RESOLUTION_REASON_ASYNCPG_UNAVAILABLE
         )
-    kwargs = {
-        "dsn": dsn,
-        "host": None,
-        "port": None,
-        "user": None,
-        "password": None,
-        "passfile": None,
-        "database": None,
-        "ssl": None,
-        "service": None,
-        "servicefile": None,
-        "direct_tls": None,
-        "server_settings": None,
-        "target_session_attrs": None,
-        "krbsrvname": None,
-        "gsslib": None,
-    }
+    kwargs = dict.fromkeys(_ASYNCPG_DSN_PARSER_KWARGS)
+    kwargs["dsn"] = dsn
     try:
         import inspect
 
@@ -577,15 +588,19 @@ def resolved_postgres_db_name(config) -> str:
     FULL view set (``resolved_postgres_db_names``), because the two
     parsers can disagree.
 
-    When the DSN cannot be resolved this accessor falls back to the
-    resolver's db name (the pre-fix behaviour). The fence NEVER uses this
-    fallback — it fails closed on an unresolvable DSN.
+    RE-DERIVATION (2026-12-12, commission prod-fence-libpq-fix — review
+    finding F2, revision bounce): this accessor used to SILENTLY FALL
+    BACK to the resolver's db name when the DSN could not be resolved
+    ("the pre-fix behaviour"). That fallback is REMOVED: a DSN the fence
+    cannot resolve must never fall through to an ALLOW silently, and a
+    silently-falling-back function under THIS name is a trap for the next
+    caller (this name was the fence's own view for two releases). The
+    accessor now PROPAGATES ``DbResolutionUnresolvable`` exactly like
+    ``resolved_postgres_db_names`` — the caller decides what an
+    unresolvable DSN means (the fence fails closed; a test asserts the
+    refusal).
     """
-    try:
-        names = resolved_postgres_db_names(config)
-    except DbResolutionUnresolvable:
-        return resolve_postgres_settings(config).db.strip().lower()
-    return names[0]
+    return resolved_postgres_db_names(config)[0]
 
 
 def assert_prod_dsn_sanctioned(ensemble_config) -> None:
