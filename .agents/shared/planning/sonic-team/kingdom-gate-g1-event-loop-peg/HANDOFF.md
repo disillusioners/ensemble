@@ -1,0 +1,171 @@
+# HANDOFF — kingdom gate G1: "THE EMPIRE PEGS ITSELF" (the daemon's event-loop peg)
+
+- **Commission:** kingdom-gate G1, front door job `dcb20b54` (amendments #1–#4 folded in).
+- **Lane base:** `dbd16a9bd9b0e339a2c04964b13ab39f5d57c5f7` (origin/latest at lane open).
+- **Integration tip:** `858fea3fc539463ef0c2c4f075a7f64997d0bed1` on `sonic/kingdom-gate-g1-event-loop-peg`.
+- **Release:** `v0.32.59` — STAGE ONLY, NO PROMOTE. (v0.32.58 was taken by a concurrent lane; a pushed tag is never re-cut.)
+- **Promote remains the Emperor's ceremony.** Nothing in this lane touched the live daemon, the live release tree, the live journal, any setting, or any managed key.
+
+## Files touched across modules
+
+Disjoint by construction (each module owned its own file set); the only shared file across two modules is `daemon/services/blueprint_matcher.py` (kg1-embcache, then kg1-offloop — sequential slots, no conflict).
+
+**kg1-embcache — blueprint-match CPU cache**
+- `daemon/services/blueprint_matcher.py` (`BlueprintMatcher._match_area`)
+- `daemon/services/skill_embedding_service.py` (`SkillEmbeddingService.cosine_similarity`)
+- `daemon/services/blueprint_match_cache.py` (NEW — `doc_tokens_get`/`trigger_norm_get`/`blueprint_doc_fingerprint`)
+- `tests/unit/test_blueprint_match_cache.py` (NEW)
+
+**kg1-tokencap — aggregate payload token-estimate cap**
+- `daemon/loader.py` (`estimate_messages_tokens`, `estimate_tokens`, `_token_estimate_payload_cap`)
+- `daemon/_token_encoder.py` (`conservative_token_bound`)
+- `tests/unit/test_token_estimate_cap.py` (NEW)
+
+**kg1-bench — the benchmark harness**
+- `tests/benchmarks/bench_event_loop_peg.py` (NEW), `tests/benchmarks/_peg_corpus.py` (NEW)
+- `tests/unit/test_bench_event_loop_peg.py` (NEW)
+
+**kg1-knobs — read-only runtime-knob analysis**
+- `.agents/shared/planning/sonic-team/kingdom-gate-g1-event-loop-peg/KNOB-ANALYSIS.md` (NEW)
+- `docs/runbooks/event-loop-peg-runtime-knobs.md` (NEW)
+
+**kg1-offloop — bounded off-load infrastructure**
+- `daemon/services/loop_offload.py` (NEW — `LoopOffloadPool`, `offload_call`, `OffloadOutcome`, `counters`)
+- `daemon/services/blueprint_matcher.py` (`blueprint_offload_enabled`, `_score_area`)
+- `tests/unit/test_loop_offload.py` (NEW)
+
+**kg1-estimate — class (i) off-loop + the closed swallow**
+- `daemon/graph.py` (`_maybe_precall_compact_95`, `_estimate_payload_tokens_offloop`)
+- `daemon/services/instance_messaging.py` (`_compute_context_usage`, `_conservative_history_token_bound`)
+- `tests/unit/test_precall_estimate_offloop.py` (NEW), `tests/unit/test_context_usage_gate_swallow.py` (NEW)
+
+**kg1-journallock — class (iii) the journal lock wait**
+- `daemon/tools/upgrade_journal.py` (`mark_wake_delivering_async` + the three sibling twins, `_wake_lock_acquire_async`)
+- `daemon/services/upgrade_journal_sweep.py` (`sweep_wake_records`, `_grace_pass`)
+- `tests/unit/test_journal_lock_offloop.py` (NEW)
+
+**kg1-bump — release version + changelog**
+- `pyproject.toml`, `daemon/__init__.py`, `tests/test_api.py`, `uv.lock`, `CHANGELOG.md`
+
+**The developer (this lane)** — `.agents/shared/planning/sonic-team/kingdom-gate-g1-event-loop-peg/HANDOFF.md` (this file).
+
+**NOT this lane's work, carried by the `merge(origin/latest)` sync (concurrent lane, commit `80aaf1337`, released as v0.32.58):** `daemon/api.py`, `daemon/manager.py`, `daemon/tools/_tool_registry.py`, `daemon/tools/instance.py`, `daemon/tools/live_view_qa.py`, `daemon/tools/views_auth.py`, `daemon/routers/live_view_interactive.py`, `daemon/services/live_view_interactive_service.py`, `daemon/services/live_view_qa_render.py`, `daemon/repositories/live_view_interactive/*`, four `daemon/migrations/versions/2026...create_live_view_interactive_*.sql`, and the `test_live_view_*` tests. Zero file overlap with this lane's modules (verified by diff).
+
+## What changed
+
+**The three peg classes, each closed with its own seam.**
+
+1. **Class (ii) — the blueprint cosine.** The per-match corpus work no longer scales with the corpus: tokenized BM25 document tokens and per-trigger embedding norms are cached behind content fingerprints, and the query-side norm is computed **once per match** instead of once per candidate. `SkillEmbeddingService.cosine_similarity` reuses the cached norms (fail-open). Semantics are unchanged: same matched ids, same order, same scores (the module's cold-vs-warm equality test pins this).
+2. **Class (i) — the compaction token estimate.** Two changes, both required by the amendment. (a) The estimator's input is bounded at the **PAYLOAD** level (`ENSEMBLE_TOKEN_ESTIMATE_PAYLOAD_CAP`, default 4 MiB): below the budget the estimate is byte-identical; above it the total is a conservative **over**-estimate (a provable UTF-8 byte bound, `daemon/_token_encoder.py::conservative_token_bound`), so the 95 % gate fires **early, never late**. The pre-existing per-text chunking could never engage for a many-message history (the threshold is applied per call, and every call sees one message's text) — the aggregate budget is the fix that the per-text cap would have repeated. (b) The estimate moved off the event loop behind the shared bounded executor, and the **80 % gate's silent disable was closed in the same change**: a failed usage computation used to `logger.debug(...)` + `return None`, which meant usage=None and the gate could never fire; it now returns a **conservative snapshot with a WARNING**, so the gate can act.
+3. **Class (iii) — the upgrade-journal lock wait.** The sweep's per-group delivery called `mark_wake_delivering` → `lock_acquire(..., wait_s=30.0)` → a synchronous `time.sleep(1.0)` busy-wait **on the sweep's event loop**. All four wake transitions (pending / delivering / delivered / abandoned) now have async twins whose wait yields (`asyncio.sleep`) instead of blocking; the CAS stays on the loop thread, so the journal content cannot drift from the sync twins (shared private locked bodies). Measured max event-loop gap under a contended lock: **30 028 ms → 5.8 ms**.
+
+**The off-load's failure semantics (named, warned, counted — never a silent drop).** `daemon/services/loop_offload.py::offload_call` returns an `OffloadOutcome`; the three degradation reasons are `slow` (timeout, default 2.0 s → the loop does not wait longer; the fresh cached-path result is served, else a real BM25-only result), `failed` (the worker exception is contained and never reaches context assembly) and `queue_full` (non-blocking submit into a bounded queue; the degradation is immediate). Each carries a WARNING and a counter, and the outcome names which path produced it.
+
+**The measured before/after** — one window, comparable load (16 cores, loadavg 4.6→6.4), identical harness on both sides (sha256 `5da67fd5…`), live shape (44 area blueprints × 10 triggers × 1536-dim, 200 messages, loaded leg concurrency 8):
+
+| metric | BEFORE (base `dbd16a9b`) | AFTER (default policy) | AFTER + `LOOP_OFFLOAD_BLUEPRINT_ENABLED=true` |
+|---|---|---|---|
+| per-message CPU — unloaded | 0.10899 s | **0.09080 s** (−16.7 %) | 0.19323 s (+77 %) |
+| per-message CPU — loaded | 0.10490 s | 0.11390 s | 0.26000 s (+148 %) |
+| loop lag p50 — unloaded | 0.09652 s | 0.07830 s | **0.00046 s** (−210×) |
+| loop lag p99 — unloaded | 0.22249 s | 0.20820 s | **0.00347 s** (−64×) |
+| loop lag p99 — loaded | 1.07886 s | 1.03273 s | **0.00817 s** (−132×) |
+| time-to-first-turn max — loaded | 0.20777 s | 0.34003 s | **0.00409 s** (−51×) |
+| process CPU % of one core — loaded | 98.87 % | 97.78 % | 116.07 % |
+
+An earlier, separate step-1 window measured the cache alone at −24 % per-message CPU (unloaded) and −13 % (loaded), lag p50 −31 %, loaded lag p99 −28 %.
+
+**Why the blueprint off-load ships DEFAULT OFF.** The identical scoring call costs **96.7 ms on the loop thread and 189.2 ms in the worker** — a measured **1.96× CPU amplification** for the same work (counters clean: `submitted: 200, completed: 200, slow: 0, failed: 0, queue_full: 0`; no degradation, no duplicated work; the offload's loaded leg burns >1 core). That path is the one the live sustained-CPU captures attribute to (18 of 22 captures; the wedge's CPU threshold 95 %/30 s is armed), while the multi-second live stalls are the journal lock wait (closed here at **zero** CPU cost) and the compaction encoder. So the class-(ii) criterion is closed by the **cache** (live, default on) and the off-load ships as an opt-in capability behind `LOOP_OFFLOAD_BLUEPRINT_ENABLED` (default **false**), with the measurement and the reasoning recorded in both docstrings and pinned by a defaults test. The global master `LOOP_OFFLOAD_ENABLED` (default true) only arms the seam.
+
+**The runtime-knob answer (read-only analysis, no setting was changed).** A knob that reduces the cost NOW without a release **does** exist, but none is MANAGED and none is semantics-neutral:
+- **LIVE, no restart, no release:** the per-project DB metadata flag `blueprint_active` (false ⇒ the matcher is never called ⇒ the whole corpus cost vanishes; the project then receives **no** blueprint block, core included). It covers the once-per-instance injection path, **not** the `blueprint_search` tool path.
+- **ENV/YAML, restart required:** `BLUEPRINT_MAX_RESULTS=1` (zeroes the area pass **only when the project has a core blueprint**; `=0` is a silent no-op because of the `or 5` fallback), or unsetting `BLUEPRINT_EMBEDDING_MODEL` (the matcher is never constructed ⇒ blueprint injection and `blueprint_search` are both dead). `COMPACTION_ENABLED=false` / `ENSEMBLE_PROACTIVE_COMPACTION=false` stop the pre-call estimator — at the cost of **all** compaction, which is the dangerous lever.
+- **The trap:** `BLUEPRINT_MATCH_THRESHOLD`, `BLUEPRINT_BM25_WEIGHT` and `BLUEPRINT_VECTOR_WEIGHT` are **not** cost knobs — every candidate is scored before the threshold cut, and the cosine loop runs regardless of the vector weight.
+- **The second trap:** a YAML literal shadows the env var (init kwargs beat env) — on the stock `config.yaml`, `COMPACTION_ENABLED=false` in `.env` changes nothing.
+- **What does NOT exist:** `daemon/services/settings_service.py::MANAGED_KEYS` carries 27 entries and **not one** of them covers blueprint matching, skill search or the compaction estimate. A MANAGED knob would have to be a new registry key + a default + a read site; the blast radius is the matching semantics.
+
+**The release.** `v0.32.59` (bump + CHANGELOG section). STAGE ONLY — no promote.
+
+## What is UNTESTED
+
+- **The frozen-at-birth symptom is NOT reproduced.** The harness is loop-granular (shape (b)): it measures a delay-to-first-slice for a newly-ready turn task, and it CANNOT reproduce the house's frozen shape (`queued 1, running 0`, zero messages) — that needs a dispatch/queue layer the harness does not have. The measured BEFORE delay-to-first-slice is **~0.2 s at the loop level**; the house's observed envelope is **9–14 MINUTES** of queueing. **That gap is three orders of magnitude and it is NOT closed by this release.** A harness that cannot reach the house's order of magnitude is a blind harness, not a green. Reaching minutes-scale queueing would need the end-to-end shape (sandbox boot + concurrent spawns) or a daemon-side probe — neither is in this release.
+- **The consequence metric is a loop-level proxy.** The time-to-first-turn improvement (max 0.208 s → 0.00409 s with the knob) is measured on the loop, not as lane-level queueing.
+- **The off-load's CPU amplification has no settled mechanism.** The 1.96× is measured and reproducible, but a 500 ms `sys.setswitchinterval` did **not** reduce it, so it is not simply proportional to GIL-handoff frequency; the residual is named, not explained.
+- **The harness receipt does not surface the matcher's path or the off-load counters** — a degradation that had fired would have been **invisible** in the receipt. (The counters were read directly from the module to rule that out.)
+- **Not exercised at all:** the live daemon, a live Postgres corpus (SQLite + fakes only), the real embedding service, the real promote ceremony, the live install dir and the live journal, fork/multi-process behaviour, the CPU delta on a quiet host (this host is shared, load ~5), atexit at real interpreter exit, the real 30 s wall-clock lock window (the budget is shortened in tests; a pin asserts 30.0/1.0), and the frontend/PyInstaller stage build against this tree.
+- **The estimate module's own broad sweep** (`tests/unit/services tests/services`) was still running when its commit was merged; the merged-tree check here is **294 passed** over the module set + the loader/compaction/API pins.
+- **Pre-existing reds, proven base-attributable** (identical at the base): `test_post_restart_arm_notify_journal.py::TestLatestMatchingEvent::test_returns_none_on_garbage_history`, `test_upgrade_tools.py::TestArmPreflightStopScriptSibling::test_passes_present_executable_sibling_arms`, `::TestScriptsPinSelfAdvance::test_ac_d4_3_non_git_pin_is_never_eligible`, `test_post_restart_arm_notify_no_parallel.py::TestNoNewHttpEndpoint::test_no_new_http_endpoint_in_api_router`, `test_upgrade_refusal_vocabulary_census.py::test_census_provenance_shape` + `::test_shape_scanner_clean`. `tests/test_api.py` has 11 pre-existing mock-shape mismatches (net-new reds 0).
+- **The release-slot race:** v0.32.58 was taken by a concurrent lane mid-flight; this release is v0.32.59 and the tag-to-tag delta against v0.32.58 is this lane's work only.
+
+## Known risks
+
+1. **The blueprint off-load's CPU amplification (1.96×) is real and is why it is default-off.** Enabling `LOOP_OFFLOAD_BLUEPRINT_ENABLED=true` roughly doubles the CPU of the path the live sustained-CPU captures attribute to. It must be a measured decision at a restart, not a default.
+2. **The result cache is keyed by `(project_id, query, corpus_signature)` and does not hash the embeddings** — an in-place trigger re-embed would not invalidate it. The write path replaces trigger rows (new ids), so it is covered today; a future in-place embedding update would not be.
+3. **The cached-path result shares `MatchedBlueprint` objects across calls** (no caller mutates them today) and the result cache is in-process only (not shared across daemon workers).
+4. **The journal twins yield, so a lock-free journal writer can interleave with a locked read-modify-write.** The journal's own predicate refuses the locked write when the live history grew ⇒ the CAS fails **loudly**, the wake stays `pending`, the next tick retries (no loss, no duplicate).
+5. **The async wait can win the lock up to ~1 s later than the sync twin would have** (the sync twin's own retry cadence is also 1 s). The journal content is unchanged.
+6. **`_grace_pass` became `async def`** — a private method whose only caller is `sweep_wake_records` (repo-wide grep: none).
+7. **The 80 % gate now CAN fire where it previously never could** (the swallow is closed). That is the point — but it means compaction may now trigger on a path that was silently inert.
+8. **The loaded leg's lag p50 is sampler-sensitive** (the TTFT sampler's duty cycle changes it); the robust figures are the unloaded p50/p99 and the loaded p99.
+9. **The class-(ii) criterion is closed by the cache, not by the off-load** — the off-load's loop relief (~97 ms of loop blockage per instance-start) targets **no** multi-second stall class in the live evidence.
+10. **The release carries the concurrent lane's live-view-interactive work and its four migrations** (picked up by the `merge(origin/latest)` sync). The stage's schema-delta check will therefore see a real delta; that is honest, not a defect.
+11. **This release does NOT fix the live daemon's peg by itself.** It removes the multi-second journal-lock stall (30 s → 5.8 ms) and cuts the per-match CPU, but the frozen-at-birth symptom (9–14 min queues) is untested here and the front door's own read — three lanes frozen at birth — is the ground truth this release does not yet close.
+
+## How to verify
+
+On the merged tree (tip `858fea3fc`):
+
+```
+cd /home/nea/ensemble-src-wt-kg1-int
+env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_PORT \
+  -u DATABASE_URL -u DATABASE_URL_POSTGRES -u ENSEMBLE_CONFIG -u PGHOST -u PGPORT -u PGUSER \
+  -u PGPASSWORD -u PGDATABASE -u PLANE_MCP_URL -u PLANE_MCP_API_KEY -u PORT \
+  ENSEMBLE_SELF_ENV=dev ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 \
+  ENSEMBLE_PYTEST_SCRATCH_ROOT="$(mktemp -d)" PYTHONPATH="$PWD" \
+  /home/nea/ensemble-src/.venv/bin/python -m pytest \
+  tests/unit/test_blueprint_match_cache.py tests/unit/test_blueprint_matcher.py \
+  tests/unit/test_token_estimate_cap.py tests/unit/test_bench_event_loop_peg.py \
+  tests/unit/test_loop_offload.py tests/unit/test_journal_lock_offloop.py \
+  tests/unit/test_precall_estimate_offloop.py tests/unit/test_context_usage_gate_swallow.py \
+  tests/unit/test_loader_chunked_counting.py tests/unit/test_compaction.py \
+  tests/test_api.py::test_health_check --tb=short -q -rfE -p no:cacheprovider --timeout=300
+# -> 294 passed (measured on this tip)
+```
+
+The benchmark (the same harness on both sides; write the receipts outside the repo):
+
+```
+# BEFORE: a base tree carrying the same harness
+cd /home/nea/ensemble-src-wt-kg1-base && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
+  /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
+  --ttft-samples 32 --output /tmp/kg1F-before.json
+# AFTER (default policy) and AFTER (knob on)
+cd /home/nea/ensemble-src-wt-kg1-int && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
+  /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
+  --ttft-samples 32 --output /tmp/kg1F-after-default.json
+cd /home/nea/ensemble-src-wt-kg1-int && LOOP_OFFLOAD_BLUEPRINT_ENABLED=true \
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
+  /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
+  --ttft-samples 32 --output /tmp/kg1F-after-knob.json
+```
+
+The off-load's own counters (the receipt does not carry them):
+
+```
+python -c "from daemon.services.loop_offload import counters; print(counters())"
+# -> {'submitted': N, 'completed': N, 'closed_rejected': 0, 'slow': 0, 'failed': 0, 'queue_full': 0}
+```
+
+The knob analysis and the runtime-knob answer: `.agents/shared/planning/sonic-team/kingdom-gate-g1-event-loop-peg/KNOB-ANALYSIS.md` and `docs/runbooks/event-loop-peg-runtime-knobs.md`.
+
+## Bash-raises used
+
+**None.** No bash command in this lane exceeded the 600 s default, so no raise was consumed from sonic-leader. The long operations were run outside the blocking-bash budget: the benchmark legs and the test suites were bounded with `timeout` inside the command, and the release stage (the PyInstaller + frontend build) is run as a background process (`proc`), never as a blocking bash call. The fleet RAM guard refused a number of commands during the night with `budget-reservation-saturated`; **every refusal was treated as UNKNOWN, never as a result** — each was re-shaped and re-run, and the refusals are named in the module reports.
+
+## Complexity self-assessment
+
+**`medium`** — the verdict assessed after the explore + plan and before the first dispatch; it was not softened at any point.
+
+Reasons from the plan: the work partitioned into eight modules with **disjoint file sets** (the only shared file, `daemon/services/blueprint_matcher.py`, was sequential across two slots, and no merge conflicted); there was **no schema change and no migration** in this lane; the risk concentrated in exactly one module (the off-load), which is why the blueprint consumer ships behind a per-consumer switch rather than as a default. What pushed it above `low`: the commission was a two-ORDERED-STEP sequence with a proof gate between the steps, it touched the event loop and the upgrade/ceremony path, and it required a benchmark harness that reproduces the live shape. What kept it below `high`: every module was a contained edit with an existing seam to hook into, the failure semantics were specifiable in advance, and the leader had already decomposed the commission with the step-1/step-2 gate in place.
+
+**What would have made this `high`:** a change to the compaction DECISION semantics (the 95 % gate's threshold or its inputs), a change to the journal's on-disk format, or a change to the promote path. None of those was made: the 80 % gate's *swallow* was closed (it now fires where it was silently inert — named above), the gate's *thresholds* are untouched, the journal format is untouched, and the promote path was not touched at all.
