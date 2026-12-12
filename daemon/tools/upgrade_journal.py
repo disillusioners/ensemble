@@ -3589,6 +3589,28 @@ WAKE_CAS_LOCK_WAIT_S: float = 30.0
 # the attempt timeline of the wait is unchanged.
 WAKE_CAS_LOCK_POLL_S: float = 1.0
 
+# ── kg1-fix2-lease-orphan (2026-12-12): the wake-delivery LEASE ────────────
+#
+# The LEASE stamp (``delivering_at``) on a ``delivering`` wake record: how
+# long a record that is ``delivering`` may STAY ``delivering`` before the
+# sweep's recovery leg may treat it as STRANDED and re-pend it (the
+# re-delivery path).  The stamp is written by the SAME journal write that
+# sets ``status = "delivering"`` and CLEARED by the same write that
+# returns the record to ``pending`` — the lease is therefore never stale
+# by construction.
+#
+# WHY 120 s: the lease MUST EXCEED the longest legitimate in-flight
+# delivery window — the enqueue's DB commit PLUS the
+# ``mark_wake_delivered_async`` lock wait (up to ``WAKE_CAS_LOCK_WAIT_S``
+# = 30 s) — otherwise a LIVE delivery's lease could expire and the
+# record would be re-pended UNDER it ⇒ a DUPLICATE wake.  120 s leaves
+# ~4× the longest legitimate window as head-room for a slow DB commit.
+#
+# The value is PINNED (exactly 120.0): the consumer module reads it via
+# ``getattr(uj, "WAKE_DELIVERING_LEASE_S", 120.0)``, so the two halves of
+# the contract must agree on the number.
+WAKE_DELIVERING_LEASE_S: float = 120.0
+
 
 @dataclass
 class PendingWake:
@@ -3628,6 +3650,14 @@ class PendingWake:
     expires_at: str = field(default_factory=now_iso)
     abandon_after: str = ""
     status: str = _WAKE_STATUS_PENDING
+    # kg1-fix2-lease-orphan (2026-12-12): the LEASE stamp — WHEN this
+    # record entered ``delivering``.  The sweep's recovery leg compares
+    # it against ``WAKE_DELIVERING_LEASE_S`` to tell a LIVE in-flight
+    # delivery from a STRANDED one (a stranded record is re-pended; a
+    # live one must NOT be, or the wake would be delivered twice).
+    # Stamped by the SAME journal write that sets ``status`` and CLEARED
+    # by the same write that returns the record to ``pending``.
+    delivering_at: str | None = None
     delivered_at: str | None = None
     delivered_message_id: str | None = None
 
@@ -3827,6 +3857,10 @@ def _mark_wake_pending_locked(
             # — leave it alone (the record is on a terminal path).
             return None
         raw["status"] = _WAKE_STATUS_PENDING
+        # kg1-fix2-lease-orphan: the lease is RELEASED by the SAME write
+        # that returns the record to ``pending`` (the delivery attempt is
+        # over — the record is retryable again).
+        raw["delivering_at"] = None
         pending[run_id] = raw
         data["pending_wakes"] = pending
         journal_write(install_dir, data)
@@ -3935,48 +3969,150 @@ def _wake_cas_prewait(
     return "wait", busy
 
 
+@dataclass
+class _WakeLockHandle:
+    """THE OWNERSHIP PROOF for ONE journal-lock operation (kg1-fix2,
+    2026-12-12).
+
+    The journal lock's owner file carries the owner PID — and a PID is
+    NOT an ownership proof INSIDE ONE PROCESS: a DIFFERENT in-process
+    operation holds the lock with OUR pid.  The old cancel-completion
+    inferred "we acquired it" from that pid match and then ran the CAS
+    body, whose ``finally`` RELEASED ANOTHER OPERATION'S LOCK.
+
+    This handle is PER-OPERATION: it is set by the acquire itself
+    (:func:`_wake_lock_acquire_async`, immediately after the
+    non-blocking ``lock_acquire`` returned True — BEFORE any await, so
+    it survives the acquire-return seam) and read by the cancellation
+    paths.  It is never shared between two operations of one process.
+    """
+
+    acquired: bool = False
+
+
+@dataclass
+class _WakeOrphanAcquire:
+    """An ORPHANED shielded acquire — a journal-lock acquire that
+    OUTLIVED the cancellation that abandoned it (kg1-fix2, 2026-12-12).
+
+    A SECOND cancellation inside :func:`_wake_cancel_complete` leaves
+    the shielded acquire running in the background.  If it later
+    ACQUIRES the lock, nobody releases it (only the CAS body's
+    ``finally`` releases) — the lock then sits owned by a LIVE pid
+    (ours), ``lock_acquire``'s stale-break can NEVER fire (it needs a
+    DEAD owner) and the journal lock is WEDGED for the daemon's
+    lifetime: every wake marking pays the 30 s wait per tick and the
+    upgrade/pending_op path is blocked.
+
+    This object is the done-callback that CLOSES that hole: when the
+    orphan acquired the lock and no CAS body ran, it releases the lock
+    (ownership-guarded) and logs the release.
+    """
+
+    install_dir: Path
+    run_id: str
+    handle: _WakeLockHandle
+    body_ran: bool = False
+
+    def release_if_orphaned(self, task: "asyncio.Future[Any]") -> None:
+        """Release the journal lock iff the orphan ACQUIRED it and no CAS
+        body ran.  Never raises (a done-callback must not break the
+        loop)."""
+        if self.body_ran:
+            return
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except Exception:  # noqa: BLE001 — a callback never raises out
+            return
+        if exc is not None:
+            return
+        try:
+            result = task.result()
+        except Exception:  # noqa: BLE001
+            return
+        acquired = bool(result[0]) if isinstance(result, tuple) else False
+        if not acquired or not self.handle.acquired:
+            return
+        if not _wake_release_if_owned(self.install_dir, self.run_id):
+            return
+        logger.warning(
+            "upgrade_journal: ORPHANED wake lock acquire RELEASED the "
+            "journal lock run_id=%s — the acquire outlived the "
+            "cancellation and no CAS body ran (an unreleased lock would "
+            "stay owned by a LIVE pid and could never break: the "
+            "stale-break needs a DEAD owner)",
+            self.run_id,
+        )
+
+
+def _wake_release_if_owned(install_dir: Path, run_id: str) -> bool:
+    """Release the journal lock ONLY when the lock is OURS: the owner
+    file carries our pid AND the run_id file carries OUR run_id (the
+    acquire's identity).
+
+    The pid alone is not enough INSIDE one process (a different
+    in-process operation holds the lock with our pid — kg1-fix2); the
+    run_id makes the check OPERATION-specific.
+    """
+    lock = lock_dir(install_dir)
+    try:
+        if not lock.is_dir():
+            return False
+        if _lock_read_file(lock, "run_id") != run_id:
+            return False
+        return bool(lock_release(install_dir))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def _wake_cancel_complete(
     install_dir: Path,
     run_id: str,
     complete_locked: Callable[[], Any],
     *,
+    handle: _WakeLockHandle | None = None,
     wait_s: float | None = None,
     poll_s: float | None = None,
 ) -> None:
-    """Cancellation-time completion for an off-loop wake twin (kg1-journallock-r1).
+    """Cancellation-time completion for an off-loop wake twin.
 
     Ensures the transition's locked body runs even when the caller is
     cancelled, so a cancellation during the lock wait cannot strand the
     record in ``delivering`` (the "no wake lost" contract).
 
-    Three branches:
+    TWO branches — decided by the OWNERSHIP HANDLE, never by the lock's
+    owner pid:
 
-    * lock held by OUR pid (the acquire-return seam, or a benign
-      dead-executor own-open lock) — complete the locked body DIRECTLY.
-      The body releases the lock in its ``finally``; no wait.
-    * lock free — non-blocking acquire, then the locked body.
-    * lock held by a FOREIGN process — bounded ASYNC wait (yields) for
-      it to release, then the locked body. Gives up loudly on timeout
-      (the record stays in its current state; the recovery leg at the next
-      tick re-pends it).
+    * WE hold the lock (``handle.acquired``) ⇒ complete the locked body
+      DIRECTLY — its ``finally`` releases the lock we hold; no wait.
+    * we hold NOTHING (the twin's own acquire never completed) ⇒
+      ACQUIRE the lock ourselves (the SAME bounded async wait) and then
+      complete the locked body.  On timeout we log LOUDLY and leave the
+      record as-is: the sweep's recovery leg re-pends it on a later
+      tick.
 
-    A second cancellation during the foreign-holder wait is caught
-    internally: the shielded acquire keeps running in the background and
-    this helper returns; the caller re-raises the original
-    ``CancelledError``.
+    WHY NOT THE OWNER PID (kg1-fix2, 2026-12-12): the lock's owner file
+    carries the owner PID, and a PID is not an ownership proof INSIDE
+    ONE PROCESS — a DIFFERENT in-process operation holds the lock with
+    OUR pid.  The old branch ("owner == our_pid ⇒ run the body") ran the
+    CAS body, whose ``finally`` RELEASED ANOTHER OPERATION'S LOCK.  The
+    handle is the per-operation proof.
+
+    ORPHAN SAFETY (kg1-fix2, 2026-12-12): the acquire we start
+    ourselves runs as an EXPLICIT task.  A SECOND cancellation does NOT
+    drop it: a done-callback releases the journal lock when the orphan
+    acquired it and no body ran — otherwise the lock would stay owned by
+    a LIVE pid (ours), the stale-break could never fire (it needs a
+    DEAD owner) and the journal lock would be WEDGED for the daemon's
+    lifetime.
 
     Never raises — logs instead. The caller re-raises the original
     ``CancelledError`` (FM-11 — cancellation is never swallowed).
     """
-    lock = lock_dir(install_dir)
-    try:
-        owner = _lock_read_file(lock, "owner") if lock.is_dir() else None
-    except Exception:  # noqa: BLE001
-        owner = None
-    our_pid = str(os.getpid())
-
-    # Branch 1: lock held by us (seam strand or dead-executor own-open).
-    if owner == our_pid:
+    if handle is not None and handle.acquired:
+        # Branch 1: WE hold the lock → the body's ``finally`` releases it.
         try:
             complete_locked()
         except Exception as exc:  # noqa: BLE001
@@ -3986,20 +4122,28 @@ async def _wake_cancel_complete(
             )
         return
 
-    # Branches 2 + 3: foreign holder or free lock — bounded acquire.
+    # Branch 2: we hold NOTHING → acquire the lock ourselves (bounded
+    # async wait) and then run the body.
     wait_budget = WAKE_CAS_LOCK_WAIT_S if wait_s is None else float(wait_s)
     poll = WAKE_CAS_LOCK_POLL_S if poll_s is None else float(poll_s)
     poll = max(0.001, poll)
-    try:
-        acquired, _busy = await asyncio.shield(
-            _wake_lock_acquire_async(
-                install_dir, run_id, wait_s=wait_budget, poll_s=poll,
-            )
+    orphan = _WakeOrphanAcquire(
+        install_dir=install_dir, run_id=run_id, handle=_WakeLockHandle(),
+    )
+    task = asyncio.ensure_future(
+        _wake_lock_acquire_async(
+            install_dir, run_id, wait_s=wait_budget, poll_s=poll,
+            handle=orphan.handle,
         )
+    )
+    try:
+        acquired, _busy = await asyncio.shield(task)
     except asyncio.CancelledError:
         # A second cancellation: the shielded acquire keeps running in
-        # the background; give up on this attempt. The recovery leg at
-        # the next tick re-pends the record.
+        # the background — ORPHANED.  The release callback is NOT
+        # dropped: an orphan that acquires the lock must release it (see
+        # :class:`_WakeOrphanAcquire`).
+        task.add_done_callback(orphan.release_if_orphaned)
         logger.warning(
             "upgrade_journal: cancel-completion interrupted by a second "
             "cancellation run_id=%s — recovery leg re-pends next tick",
@@ -4007,6 +4151,7 @@ async def _wake_cancel_complete(
         )
         return
     except Exception as exc:  # noqa: BLE001
+        task.add_done_callback(orphan.release_if_orphaned)
         logger.warning(
             "upgrade_journal: cancel-completion acquire FAILED run_id=%s: %s",
             run_id, exc,
@@ -4019,6 +4164,7 @@ async def _wake_cancel_complete(
             "re-pends next tick", wait_budget, run_id,
         )
         return
+    orphan.body_ran = True
     try:
         complete_locked()
     except Exception as exc:  # noqa: BLE001
@@ -4028,23 +4174,26 @@ async def _wake_cancel_complete(
         )
 
 
-def _wake_cancel_release_owned(install_dir: Path, run_id: str) -> None:
+def _wake_cancel_release_owned(
+    install_dir: Path,
+    run_id: str,
+    handle: _WakeLockHandle | None = None,
+) -> None:
     """Cancellation-time handling for the delivering CAS twin.
 
-    The CAS never ran (the record stays ``pending`` — retryable next tick),
-    so the only thing a cancellation can strand is the lock itself
-    (acquire-return seam). Release it if it is held by THIS process so
-    subsequent wakes are not wedged. Never runs the CAS body.
+    The CAS never ran (the record stays ``pending`` — retryable next
+    tick), so the only thing a cancellation can strand is the lock itself
+    (the acquire-return seam).  Release it ONLY when THIS operation
+    acquired it — the OWNERSHIP HANDLE says so.
+
+    NEVER inferred from the lock's owner pid (kg1-fix2, 2026-12-12): a
+    pid is not an ownership proof inside one process — a DIFFERENT
+    in-process operation holds the lock with OUR pid, and releasing on
+    that inference RELEASED ANOTHER OPERATION'S LOCK.
     """
-    lock = lock_dir(install_dir)
-    try:
-        if not lock.is_dir():
-            return
-        if _lock_read_file(lock, "owner") != str(os.getpid()):
-            return
-        lock_release(install_dir)
-    except Exception:  # noqa: BLE001
-        pass
+    if handle is None or not handle.acquired:
+        return
+    _wake_release_if_owned(install_dir, run_id)
 
 async def mark_wake_delivering_async(
     install_dir: Path,
@@ -4094,6 +4243,11 @@ async def mark_wake_delivering_async(
     AT CALL TIME so a test can shorten the window without touching the
     protocol.
 
+    kg1-fix2 (2026-12-12): the OWNERSHIP HANDLE (:data:`_WakeLockHandle`)
+    is THIS operation's proof that it holds the journal lock — it is
+    what the cancellation paths consult (never the lock's owner pid,
+    which is not an ownership proof inside one process).
+
     TWO bounds end the wait, whichever fires FIRST:
 
     * the WALL-CLOCK deadline (``wait_s`` seconds from the first contended
@@ -4107,9 +4261,11 @@ async def mark_wake_delivering_async(
       deadline under the real clock (32 probes vs. 30 s), so the
       wall-clock bound stays the binding one in production.
     """
+    handle = _WakeLockHandle()
     try:
         state, _busy = _wake_cas_prewait(install_dir, run_id)
         if state == "acquired":
+            handle.acquired = True
             return _mark_wake_delivering_locked(install_dir, run_id)
         if state == "own_open":
             logger.warning(
@@ -4127,7 +4283,8 @@ async def mark_wake_delivering_async(
         # ``lock_acquire`` makes its first attempt immediately too), then
         # one attempt per ``poll_s``.
         acquired, busy = await _wake_lock_acquire_async(
-            install_dir, run_id, wait_s=wait_s, poll_s=poll_s
+            install_dir, run_id, wait_s=wait_s, poll_s=poll_s,
+            handle=handle,
         )
         if not acquired:
             logger.warning(
@@ -4136,14 +4293,16 @@ async def mark_wake_delivering_async(
                 run_id, busy,
             )
             return None
+        handle.acquired = True
         return _mark_wake_delivering_locked(install_dir, run_id)
     except asyncio.CancelledError:
         # Cancellation during the lock wait (FM-11 — never swallowed).
         # The CAS never ran: the record stays ``pending`` and is retryable
         # on the next tick. The only thing we may have stranded is the lock
-        # itself (acquire-return seam) — release it if it is held by THIS
-        # process so subsequent wakes are not wedged.
-        _wake_cancel_release_owned(install_dir, run_id)
+        # itself (acquire-return seam) — release it ONLY when THIS
+        # operation acquired it (the ownership handle — kg1-fix2; the
+        # lock's owner pid is NOT an ownership proof inside one process).
+        _wake_cancel_release_owned(install_dir, run_id, handle)
         raise
     except Exception as exc:  # noqa: BLE001
         # LOUD failure: NO partial CAS is possible (the CAS body is ONE
@@ -4165,6 +4324,7 @@ async def _wake_lock_acquire_async(
     *,
     wait_s: float | None = None,
     poll_s: float | None = None,
+    handle: _WakeLockHandle | None = None,
 ) -> tuple[bool, str | None]:
     """OFF-EVENT-LOOP twin of ``lock_acquire(..., wait_s=30.0)`` — the
     journal pipeline-lock acquire every wake-marking helper uses.
@@ -4196,6 +4356,13 @@ async def _wake_lock_acquire_async(
       wall-clock bound stays the binding one in production.
 
     Returns ``(acquired, busy_run_id)`` exactly like ``lock_acquire``.
+
+    ``handle`` (kg1-fix2, 2026-12-12): the PER-OPERATION ownership
+    proof.  It is set HERE — inside the acquire, immediately after the
+    non-blocking ``lock_acquire`` returned True and BEFORE any await —
+    so it stays accurate even across the acquire-return seam (a
+    cancellation delivered between the acquire and the caller's resume
+    would otherwise hide the fact that THIS operation holds the lock).
     """
     wait_budget = WAKE_CAS_LOCK_WAIT_S if wait_s is None else float(wait_s)
     poll = WAKE_CAS_LOCK_POLL_S if poll_s is None else float(poll_s)
@@ -4208,6 +4375,9 @@ async def _wake_lock_acquire_async(
     while True:
         acquired, busy = lock_acquire(install_dir, run_id, wait_s=0.0)
         if acquired:
+            if handle is not None:
+                # THE OWNERSHIP PROOF — set before the first await.
+                handle.acquired = True
             return True, None
         if time.monotonic() >= deadline or polls >= max_polls:
             return False, busy
@@ -4236,9 +4406,11 @@ async def mark_wake_pending_async(
     The ONLY difference is that the lock wait YIELDS (the event loop
     keeps running) instead of blocking it with ``time.sleep``.
     """
+    handle = _WakeLockHandle()
     try:
         acquired, _busy = await _wake_lock_acquire_async(
-            install_dir, run_id, wait_s=wait_s, poll_s=poll_s
+            install_dir, run_id, wait_s=wait_s, poll_s=poll_s,
+            handle=handle,
         )
         if not acquired:
             logger.warning(
@@ -4248,16 +4420,21 @@ async def mark_wake_pending_async(
                 run_id,
             )
             return None
+        handle.acquired = True
         return _mark_wake_pending_locked(install_dir, run_id)
     except asyncio.CancelledError:
         # Cancellation during the lock wait (FM-11 — never swallowed).
         # Complete the rollback SYNCHRONOUSLY (via the locked body) so the
         # record does not strand in ``delivering`` — the "no wake lost"
         # contract. The locked body releases the lock in its ``finally``.
+        # The completion runs the body ONLY when THIS operation holds the
+        # lock (the ownership handle); otherwise it ACQUIRES the lock
+        # itself first (kg1-fix2 — the owner pid is not an ownership
+        # proof inside one process).
         await _wake_cancel_complete(
             install_dir, run_id,
             lambda: _mark_wake_pending_locked(install_dir, run_id),
-            wait_s=wait_s, poll_s=poll_s,
+            handle=handle, wait_s=wait_s, poll_s=poll_s,
         )
         raise
     except Exception as exc:  # noqa: BLE001
@@ -4288,9 +4465,11 @@ async def mark_wake_delivered_async(
     on success; on lock-not-acquired the record stays pending and the
     next tick retries (the identical WARNING as the synchronous twin).
     """
+    handle = _WakeLockHandle()
     try:
         acquired, _busy = await _wake_lock_acquire_async(
-            install_dir, run_id, wait_s=wait_s, poll_s=poll_s
+            install_dir, run_id, wait_s=wait_s, poll_s=poll_s,
+            handle=handle,
         )
         if not acquired:
             logger.warning(
@@ -4299,6 +4478,7 @@ async def mark_wake_delivered_async(
                 run_id,
             )
             return
+        handle.acquired = True
         _mark_wake_delivered_locked(install_dir, run_id, message_id)
     except asyncio.CancelledError:
         # Cancellation during the lock wait (FM-11 — never swallowed).
@@ -4306,11 +4486,13 @@ async def mark_wake_delivered_async(
         # body) so the record does not strand in ``delivering`` — the
         # message was already enqueued, so removing the record prevents a
         # duplicate delivery. The locked body releases the lock in its
-        # ``finally``.
+        # ``finally``. The completion runs the body ONLY when THIS
+        # operation holds the lock (the ownership handle); otherwise it
+        # ACQUIRES the lock itself first (kg1-fix2).
         await _wake_cancel_complete(
             install_dir, run_id,
             lambda: _mark_wake_delivered_locked(install_dir, run_id, message_id),
-            wait_s=wait_s, poll_s=poll_s,
+            handle=handle, wait_s=wait_s, poll_s=poll_s,
         )
         raise
     except Exception as exc:  # noqa: BLE001
@@ -4341,9 +4523,11 @@ async def mark_wake_abandoned_async(
     the SAME outcomes: on lock-not-acquired nothing is written and the
     next tick retries (the identical WARNING as the synchronous twin).
     """
+    handle = _WakeLockHandle()
     try:
         acquired, _busy = await _wake_lock_acquire_async(
-            install_dir, run_id, wait_s=wait_s, poll_s=poll_s
+            install_dir, run_id, wait_s=wait_s, poll_s=poll_s,
+            handle=handle,
         )
         if not acquired:
             logger.warning(
@@ -4353,16 +4537,20 @@ async def mark_wake_abandoned_async(
                 run_id,
             )
             return
+        handle.acquired = True
         _mark_wake_abandoned_locked(install_dir, run_id, reason)
     except asyncio.CancelledError:
         # Cancellation during the lock wait (FM-11 — never swallowed).
         # Complete the terminal cleanup SYNCHRONOUSLY (via the locked
         # body) so the record does not strand in ``delivering``. The
-        # locked body releases the lock in its ``finally``.
+        # locked body releases the lock in its ``finally``. The completion
+        # runs the body ONLY when THIS operation holds the lock (the
+        # ownership handle); otherwise it ACQUIRES the lock itself first
+        # (kg1-fix2).
         await _wake_cancel_complete(
             install_dir, run_id,
             lambda: _mark_wake_abandoned_locked(install_dir, run_id, reason),
-            wait_s=wait_s, poll_s=poll_s,
+            handle=handle, wait_s=wait_s, poll_s=poll_s,
         )
         raise
     except Exception as exc:  # noqa: BLE001
@@ -4422,6 +4610,10 @@ def _mark_wake_delivering_locked(
         if raw.get("status") != _WAKE_STATUS_PENDING:
             return None  # not in pending state — CAS-loser or already done
         raw["status"] = _WAKE_STATUS_DELIVERING
+        # kg1-fix2-lease-orphan: the LEASE stamp is written by the SAME
+        # journal write that sets ``status = "delivering"`` — the lease
+        # can never describe a state the record is not in.
+        raw["delivering_at"] = now_iso()
         pending[run_id] = raw
         data["pending_wakes"] = pending
         journal_write(install_dir, data)
