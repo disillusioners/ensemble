@@ -311,9 +311,9 @@ async function main() {
     );
     return 2;
   }
-  if (!["pass", "fail"].includes(QA_EXPECT)) {
+  if (!["pass", "fail", "csp-block"].includes(QA_EXPECT)) {
     process.stderr.write(
-      `qa_write_path_harness: QA_EXPECT must be pass|fail (got ${QA_EXPECT})\n`,
+      `qa_write_path_harness: QA_EXPECT must be pass|fail|csp-block (got ${QA_EXPECT})\n`,
     );
     return 2;
   }
@@ -1425,7 +1425,7 @@ async function main() {
         cspBlockLeg,
       },
       csp: csp || null,
-      cspOverride: false,
+      cspOverride: /connect-src\s+'none'/.test(csp || "") ? "omit-connect-self" : false,
       acao: acao === undefined ? null : acao,
       origin: documentOrigin || null,
       base: basePath || null,
