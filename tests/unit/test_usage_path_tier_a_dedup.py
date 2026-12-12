@@ -304,7 +304,7 @@ class TestF3FingerprintBeforeCount:
             messaging_module, "_usage_messages_fingerprint", tracked_fingerprint,
         )
 
-        service._usage_history_tokens(
+        await service._usage_history_tokens(
             "inst-1", [HumanMessage(content="hello", id="m1")],
         )
 
@@ -359,7 +359,7 @@ class TestF3FingerprintBeforeCount:
             messaging_module, "_usage_messages_fingerprint", tracked_fingerprint,
         )
 
-        service._usage_history_tokens(
+        await service._usage_history_tokens(
             "inst-1", [HumanMessage(content="hello", id="m1")],
         )
 
@@ -413,7 +413,7 @@ class TestF3FingerprintBeforeCount:
             messaging_module, "_usage_messages_fingerprint", tracked_fingerprint,
         )
 
-        service._usage_history_tokens("inst-1", msgs)
+        await service._usage_history_tokens("inst-1", msgs)
 
         fp_idx = next(
             i for i, (kind, _) in enumerate(order) if kind == "fingerprint"
@@ -489,7 +489,7 @@ class TestF3MirroredWindow:
             messaging_module, "estimate_messages_tokens", mutating_estimate,
         )
 
-        tokens = service._usage_history_tokens("inst-1", msgs)
+        tokens = await service._usage_history_tokens("inst-1", msgs)
 
         # The EMITTED value is unchanged by the mirror: it is the count
         # of the list as it was at COUNT TIME (i.e. post-mutation here).
@@ -528,11 +528,11 @@ class TestF3MirroredWindow:
             messaging_module, "estimate_messages_tokens", mutating_estimate,
         )
 
-        stale_tokens = service._usage_history_tokens("inst-1", msgs)
+        stale_tokens = await service._usage_history_tokens("inst-1", msgs)
         pre_state_tokens = real_estimate([HumanMessage(content="hello", id="m1")])
 
         # A later call with an equal-fingerprint (pre-mutation) history.
-        later = service._usage_history_tokens(
+        later = await service._usage_history_tokens(
             "inst-1", [HumanMessage(content="hello", id="m1")],
         )
 
@@ -558,7 +558,7 @@ class TestF3MirroredWindow:
         service = _make_service()
         msgs = [HumanMessage(content="hello", id="m1")]
 
-        tokens = service._usage_history_tokens("inst-1", msgs)
+        tokens = await service._usage_history_tokens("inst-1", msgs)
         assert counted.calls == 1
         # The emitted value stays byte-identical to the direct estimate.
         assert tokens == estimate_messages_tokens(msgs)
@@ -574,7 +574,7 @@ class TestF3MirroredWindow:
         assert entry[2] == tokens
 
         # A later equal-fingerprint history is served from the cache.
-        later = service._usage_history_tokens(
+        later = await service._usage_history_tokens(
             "inst-1", [HumanMessage(content="hello", id="m1")],
         )
         assert counted.calls == 1, (
@@ -612,7 +612,7 @@ class TestF3MirroredWindow:
             messaging_module, "_usage_messages_fingerprint", tracked_fingerprint,
         )
 
-        service._usage_history_tokens("inst-1", [HumanMessage(content="hello", id="m1")])
+        await service._usage_history_tokens("inst-1", [HumanMessage(content="hello", id="m1")])
 
         kinds = [kind for kind, _ in order]
         assert kinds.count("fingerprint") >= 2, (

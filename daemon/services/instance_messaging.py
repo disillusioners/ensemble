@@ -1820,7 +1820,26 @@ class InstanceMessagingService:
             return None
         try:
             if history_tokens is None:
-                history_tokens = estimate_messages_tokens(messages or [])
+                from .loop_offload import offload_call, offload_enabled
+
+                if not offload_enabled():
+                    history_tokens = estimate_messages_tokens(messages or [])
+                else:
+                    outcome = await offload_call(
+                        lambda: estimate_messages_tokens(messages or [])
+                    )
+                    if not outcome.ok:
+                        logger.warning(
+                            "[context-usage] usage computation FAILED for %s...: %s — "
+                            "serving a CONSERVATIVE snapshot (an OVER-estimate) so "
+                            "the gate can act",
+                            instance_id[:8],
+                            outcome.reason,
+                        )
+                        return self._conservative_context_usage(
+                            messages, None, model_name, context_window
+                        )
+                    history_tokens = int(outcome.value)
             system_prompt_tokens = await self._get_system_prompt_tokens(instance_id)
             return history_tokens + system_prompt_tokens, context_window, model_name
         except Exception as e:
@@ -1877,79 +1896,47 @@ class InstanceMessagingService:
             history_tokens = _conservative_history_token_bound(messages or [])
         return history_tokens, context_window, model_name
 
-    def _usage_history_tokens(self, instance_id: str, messages: list) -> int | None:
-        """History token count, with a cheap "did anything change?" gate.
 
-        TIER-A DE-DUP (row2-2a) — the whole-history count is the
-        expensive part of the usage path, and it is recomputed on EVERY
-        emit (every node update of a turn, and every SSE connect). It may
-        only be skipped when it is PROVABLY unchanged, so the skip
-        decision uses a cheap comparison of the estimator's inputs:
 
-        1. the MESSAGE COUNT (the same cheap proxy the pre-call
-           estimator-refresh gate uses) — a differing count means the
-           history changed, so the count is taken;
-        2. the FINGERPRINT of every field the estimator reads — an equal
-           fingerprint proves the inputs are equal, hence the count is
-           equal, hence the emitted value is unchanged.
-
-        Returns the CONSERVATIVE byte bound (an OVER-estimate) when the
-        count itself fails — kg1-estimate closed that swallow: it used to
-        return ``None``, which silently disabled the consumer's gate (no
-        snapshot reached the consumer at all) and logged only at DEBUG. The
-        failure is now a WARNING and the value served is conservative, so
-        the gate can act — early, never late, never not at all.
-        """
-        # Normalize to a list WITHOUT copying a list (the hot path hands
-        # over the very same list object every time).
+    async def _usage_history_tokens(self, instance_id: str, messages: list) -> int:
         msgs = messages if isinstance(messages, list) else list(messages or [])
         count = len(msgs)
-        # Defensive: the cache lives on the service instance, but some
-        # callers (and the unit tests) build the service without running
-        # ``__init__`` — initialize it lazily instead of failing.
         cache = getattr(self, "_usage_history_cache", None)
         if cache is None:
             cache = {}
             self._usage_history_cache = cache
         cached = cache.get(instance_id)
-        # F3 FIX (row2-fix2a): take the fingerprint BEFORE the count on
-        # every path (including the cache-miss path). Previously the
-        # fingerprint was taken AFTER the count on the miss path — a
-        # mutation in that window paired a NEW fingerprint with an OLD
-        # count, and a later equal-fingerprint skip could serve the stale
-        # count. Hoisting the read closes the window: the returned count
-        # is always the count of the list as it was AT COUNT TIME, and a
-        # changed list can never be served from the cache.
         fingerprint = _usage_messages_fingerprint(msgs)
         if cached is not None and cached[0] == count:
             if fingerprint is not None and fingerprint == cached[1]:
                 return cached[2]
-        try:
-            tokens = estimate_messages_tokens(msgs)
-        except Exception as e:
-            # kg1-estimate — the SWALLOW is CLOSED (same defect as the
-            # ``_compute_context_usage`` site above): a failed count used
-            # to log at DEBUG and return ``None``, which SILENTLY DISABLED
-            # the consumer's gate — the emit path returned early, so NO
-            # usage snapshot reached the consumer at all. The failure is now
-            # LOUD (WARNING) and the value served is the CONSERVATIVE byte
-            # bound (an OVER-estimate, never an under-estimate), so the
-            # gate can act — early, never late, never not at all.
+        from .loop_offload import offload_call, offload_enabled
+        if not offload_enabled():
+            try:
+                tokens = estimate_messages_tokens(msgs)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(
+                    "[context-usage] history token count FAILED for %s...: %s — "
+                    "serving the conservative byte bound (an OVER-estimate)",
+                    instance_id[:8],
+                    type(e).__name__,
+                )
+                return _conservative_history_token_bound(msgs)
+            if fingerprint is not None:
+                if _usage_messages_fingerprint(msgs) == fingerprint:
+                    cache[instance_id] = (count, fingerprint, tokens)
+            return tokens
+        outcome = await offload_call(lambda: estimate_messages_tokens(msgs))
+        if not outcome.ok:
             logger.warning(
                 "[context-usage] history token count FAILED for %s...: %s — "
                 "serving the conservative byte bound (an OVER-estimate)",
                 instance_id[:8],
-                type(e).__name__,
+                outcome.reason,
             )
             return _conservative_history_token_bound(msgs)
+        tokens = int(outcome.value)
         if fingerprint is not None:
-            # F3 MIRROR (row2-fix2a residual): re-read the fingerprint
-            # AFTER the count. The pre-count fingerprint and the count
-            # describe DIFFERENT states when the history mutates inside
-            # the count window — caching that pair would let a later
-            # equal-fingerprint skip serve a count that does not belong
-            # to that fingerprint. On a mismatch the write is DISCARDED
-            # (the next cycle recomputes); the EMITTED value is unchanged.
             if _usage_messages_fingerprint(msgs) == fingerprint:
                 cache[instance_id] = (count, fingerprint, tokens)
         return tokens
@@ -1984,7 +1971,7 @@ class InstanceMessagingService:
         # emit and the force=True SSE-connect path). The EMITTED value
         # is unchanged — only the recomputation of an unchanged value is
         # skipped.
-        history_tokens = self._usage_history_tokens(instance_id, messages)
+        history_tokens = await self._usage_history_tokens(instance_id, messages)
         if history_tokens is None:
             return
         snapshot = await self._compute_context_usage(
