@@ -30,7 +30,10 @@ Test inventory:
   ``unsafe-inline`` and NO ``sandbox``, ``connect-src`` starts with
   ``'self'``, the directive order is exact, the body carries NO
   ``__CSP_NONCE__`` and the SAME nonce the CSP names, and the response
-  is ``Cache-Control: no-store``.
+  is ``Cache-Control: no-store``. The ROOT GUARD is pinned here too:
+  a NON-reports root performs ZERO lookups (the service is never
+  consulted — no per-request DB round-trip for a hit that cannot
+  exist).
 * Group B — an ORDINARY reports page: the CSP equals
   ``_raw_lane_csp_headers("reports")`` byte-for-byte and the body is
   unmodified.
@@ -82,6 +85,12 @@ _INTERACTIVE_REL = "qa/interactive.html"
 
 #: An ordinary (non-interactive) page in the same root.
 _ORDINARY_REL = "qa/ordinary.html"
+
+#: A SECOND root — the counter-case for the root guard: the
+#: interactive lookup must never run for it (no per-request DB
+#: round-trip for a hit that cannot exist).
+_OTHER_ROOT = "other"
+_OTHER_REL = "page.html"
 
 # The interactive page template's shape — the template module's
 # CONTRACT: the nonce placeholder rides the ``<style>`` and
@@ -172,6 +181,15 @@ def reports_dir(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 @pytest.fixture
+def _other_root_dir(tmp_path: pathlib.Path) -> pathlib.Path:
+    """A SECOND (non-reports) root with one page in it."""
+    root = tmp_path / "other"
+    root.mkdir(parents=True)
+    (root / _OTHER_REL).write_text(_ORDINARY_BODY, encoding="utf-8")
+    return root
+
+
+@pytest.fixture
 def cipher() -> ViewPasscodeCipher:
     """A real cipher with the fixed test key."""
     return ViewPasscodeCipher(encryption_key=_TEST_FERNET_KEY)
@@ -181,29 +199,49 @@ def _build_service(
     reports_dir: pathlib.Path,
     *,
     external_base_url: str | None = None,
+    other_dir: pathlib.Path | None = None,
 ) -> LiveViewsService:
-    """A ``LiveViewsService`` with the ``reports`` root registered."""
+    """A ``LiveViewsService`` with the ``reports`` root registered.
+
+    ``other_dir`` (when given) registers a SECOND, non-reports
+    filesystem root — the counter-case for the root guard.
+    """
     cfg = LiveViewsConfig(external_base_url=external_base_url)
     cfg.roots[_ROOT] = LiveViewsRootConfig(
         type="filesystem",
         path=str(reports_dir),
         allowed_extensions=["html"],
     )
+    if other_dir is not None:
+        cfg.roots[_OTHER_ROOT] = LiveViewsRootConfig(
+            type="filesystem",
+            path=str(other_dir),
+            allowed_extensions=["html"],
+        )
     return LiveViewsService(config=cfg)
 
 
 @pytest.fixture
-def app(reports_dir: pathlib.Path, cipher: ViewPasscodeCipher) -> FastAPI:
+def app(
+    reports_dir: pathlib.Path,
+    _other_root_dir: pathlib.Path,
+    cipher: ViewPasscodeCipher,
+) -> FastAPI:
     """A fresh app with the live-views router + the ``reports`` root."""
     application = FastAPI()
     application.include_router(build_router())
-    application.state.live_views_service = _build_service(reports_dir)
+    application.state.live_views_service = _build_service(
+        reports_dir, other_dir=_other_root_dir
+    )
     application.state.view_passcode_service = _StubPasscodeService(
         {
             (_ROOT, _INTERACTIVE_REL): SimpleNamespace(
                 generation=1, locked=False, wrapped_passcode=b""
             ),
             (_ROOT, _ORDINARY_REL): SimpleNamespace(
+                generation=1, locked=False, wrapped_passcode=b""
+            ),
+            (_OTHER_ROOT, _OTHER_REL): SimpleNamespace(
                 generation=1, locked=False, wrapped_passcode=b""
             ),
         }
@@ -216,11 +254,16 @@ def app(reports_dir: pathlib.Path, cipher: ViewPasscodeCipher) -> FastAPI:
     return application
 
 
-def _grant(client: TestClient, cipher: ViewPasscodeCipher, rel: str) -> None:
+def _grant(
+    client: TestClient,
+    cipher: ViewPasscodeCipher,
+    rel: str,
+    root: str = _ROOT,
+) -> None:
     """Give the client a valid grant cookie for ``rel``."""
     token = issue_grant_cookie(
         cipher=cipher,
-        root_name=_ROOT,
+        root_name=root,
         rel_path=rel,
         generation=1,
         ttl_seconds=86400,
@@ -229,12 +272,15 @@ def _grant(client: TestClient, cipher: ViewPasscodeCipher, rel: str) -> None:
 
 
 def _fetch(
-    app: FastAPI, cipher: ViewPasscodeCipher, rel: str
+    app: FastAPI,
+    cipher: ViewPasscodeCipher,
+    rel: str,
+    root: str = _ROOT,
 ) -> Any:
     """GET the public lane for ``rel`` with a valid grant cookie."""
     client = TestClient(app)
-    _grant(client, cipher, rel)
-    return client.get(f"/views/public/{_ROOT}/{rel}")
+    _grant(client, cipher, rel, root)
+    return client.get(f"/views/public/{root}/{rel}")
 
 
 def _nonce_of(csp: str) -> str:
@@ -323,6 +369,27 @@ class TestInteractivePageCsp:
         app.state.live_view_interactive_service = fake
         _fetch(app, cipher, _INTERACTIVE_REL)
         assert fake.calls == [(_ROOT, _INTERACTIVE_REL)]
+
+    def test_non_reports_root_performs_no_lookup(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        """The ROOT GUARD: a non-reports root never consults the service.
+
+        ``view_qa_publish`` writes interactive pages into the
+        ``reports`` root ONLY, so a hit can never exist elsewhere —
+        and every other root's HTML must not pay a per-request DB
+        round-trip for it.
+        """
+        fake = _FakeInteractiveService({})
+        app.state.live_view_interactive_service = fake
+        resp = _fetch(app, cipher, _OTHER_REL, root=_OTHER_ROOT)
+        assert resp.status_code == 200
+        # ZERO lookups for a non-reports root.
+        assert fake.calls == []
+        assert len(fake.calls) == 0
+        # And the ordinary (root-less) CSP posture is unchanged: a
+        # non-reports root carries no Content-Security-Policy at all.
+        assert "content-security-policy" not in resp.headers
 
 
 # ─────────────────────────────────────────────────────────────────

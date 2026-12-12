@@ -333,12 +333,21 @@ def _interactive_page_response(
     sibling-module discipline of this file — the service may be
     absent on a parallel-module tree).
 
+    ROOT GUARD: the lookup runs ONLY for the ``reports`` root —
+    ``view_qa_publish`` writes interactive pages into that root and
+    nowhere else (``daemon/tools/live_view_qa.py``:
+    ``REPORTS_ROOT_NAME = "reports"``). Every other root therefore
+    pays nothing: no per-request DB round-trip for a hit that
+    cannot exist.
+
     On a HIT: ONE fresh per-request nonce is minted, EVERY literal
     ``__CSP_NONCE__`` occurrence in the SERVED COPY is replaced by
     it (the file on disk is never rewritten), and the response
     carries the interactive CSP + ``Cache-Control: no-store`` (the
     page embeds the write token — it must never be cached).
     """
+    if root_name != _REPORTS_ROOT:
+        return None
     service = getattr(
         request.app.state, "live_view_interactive_service", None
     )
@@ -2302,9 +2311,10 @@ def _serve_resolved_target(
 
     # The interactive (Q&A) page carries its OWN per-page CSP (a
     # nonce-gated, sandbox-FREE posture — see
-    # :func:`_interactive_page_response`). A MISS (or a missing
-    # service) falls through to the ordinary root CSP below,
-    # byte-for-byte as before.
+    # :func:`_interactive_page_response`). The lookup runs for the
+    # ``reports`` root ONLY; a MISS (or a missing service) falls
+    # through to the ordinary root CSP below, byte-for-byte as
+    # before.
     interactive = _interactive_page_response(
         request,
         file_bytes,
