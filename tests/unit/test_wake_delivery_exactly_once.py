@@ -275,18 +275,75 @@ class TestCancelArm:
             "rollback would let the next tick deliver the wake a SECOND time"
         )
 
-    async def test_cancelled_delivery_is_not_redelivered_on_the_next_tick(
+    async def test_cancelled_delivery_with_fresh_lease_is_left_alone(
         self, install: Path
     ) -> None:
-        """THE EXACTLY-ONCE PROOF.
+        """THE EXACTLY-ONCE PROOF (half (a)): FRESH lease.
+
+        Tick 1: the group delivery is cancelled inside the enqueue (no
+        ``message_id``). The record is left in ``delivering`` with whatever
+        lease the CAS stamped (on the merged tree a FRESH ``delivering_at``).
+
+        We then seed a FRESH lease explicitly (merge-state-independent: on
+        the pre-merge branch the CAS does not stamp one, so we stamp it
+        ourselves in the raw record) and use a repository that returns NO
+        evidence. The next tick's recovery leg must LEAVE the record
+        ``delivering`` (the lease gate protects the re-pend branch) and
+        deliver NOTHING a second time (the deliver pass skips a
+        ``delivering`` record — CAS requires ``pending``)."""
+        _arm_wake(install)
+        _append_history(install, "commit", "promote to 1.2.3")
+        entered = asyncio.Event()
+        calls: list[dict[str, Any]] = []
+
+        async def _enqueue(**kwargs: Any) -> Any:
+            calls.append(kwargs)
+            if len(calls) == 1:
+                entered.set()
+                await asyncio.sleep(3600)  # cancelled inside the enqueue
+            return _msg_result("m-test-1")
+
+        repo = _FakeQueueRepo(rows=[])  # no committed-enqueue evidence
+        manager = _manager(enqueue_side_effect=_enqueue, repo=repo)
+        service = UpgradeJournalSweepService(install, manager=manager)
+
+        task = asyncio.create_task(service.sweep_wake_records())
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert len(calls) == 1
+
+        # Seed a FRESH lease (merge-state-independent).
+        _patch_raw(install, RUN_ID, delivering_at=now_iso())
+
+        # The next tick — the lease gate must leave it alone.
+        await service.sweep_wake_records()
+
+        assert len(calls) == 1, (
+            "the wake was delivered TWICE — the next tick re-claimed the "
+            "cancelled delivery (the rollback-to-pending defect)"
+        )
+        assert manager.enqueue_message.await_count == 1
+        assert _status(install, RUN_ID) == "delivering", (
+            "a delivering record with a FRESH lease and no evidence must be "
+            "LEFT ALONE (the lease gate protects the re-pend branch); "
+            "re-pending it would hand a SECOND delivery to the other sweep"
+        )
+
+    async def test_cancelled_delivery_with_expired_lease_is_arbitrated(
+        self, install: Path
+    ) -> None:
+        """THE EXACTLY-ONCE PROOF (half (b)): EXPIRED lease + evidence.
 
         Tick 1: the group delivery is cancelled inside the enqueue (no
         ``message_id``) — the enqueue's worker thread still committed the
         MessageQueue row (that is the evidence the repo hands back).
 
-        Tick 2: the stranded-delivering recovery leg finds the evidence and
-        removes the record (structural removal) — NOTHING is delivered a
-        second time."""
+        We then seed an EXPIRED lease explicitly (merge-state-independent)
+        so the re-pend branch is eligible, but the evidence branch fires
+        FIRST (lease-independent) and structurally removes the record —
+        NOTHING is delivered a second time."""
         _arm_wake(install)
         _append_history(install, "commit", "promote to 1.2.3")
         entered = asyncio.Event()
@@ -310,7 +367,10 @@ class TestCancelArm:
             await task
         assert len(calls) == 1
 
-        # The next tick — the recovery leg arbitrates on the evidence.
+        # Seed an EXPIRED lease (merge-state-independent).
+        _patch_raw(install, RUN_ID, delivering_at=iso_plus(now_iso(), -200))
+
+        # The next tick — the evidence branch arbitrates on the evidence.
         await service.sweep_wake_records()
 
         assert len(calls) == 1, (
