@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.68] — 2026-12-12
+
+### Fixed — the v0.32.67 handoff's measured table is restated as MEASURED, and the unblock-assertion detector is hardened (reviewer N1)
+
+- **AN EVIDENCE RE-LANDING — NO DAEMON SOURCE CHANGE.** v0.32.68 changes NOTHING under `daemon/` relative to v0.32.67 EXCEPT the version carrier itself (verified: the diff over `daemon/` is ONE line — `daemon/__init__.py`'s `__version__` — and no daemon SOURCE moved, so the fence code is byte-identical). The fence code of v0.32.67 was judged SOUND by the gate's fresh reviewer; what was wrong was its HANDOFF.
+- **THE HANDOFF'S MEASURED TABLE HAD ONE FALSE ROW (the reviewer's blocking finding).** The v0.32.67 handoff claimed the fence refuses `…/ensemble_dev?service=…` as unresolvable. MEASURED: it does NOT — libpq's EXPLICIT connection parameter beats the service file, the fence's view is `ensemble_dev`, and the boot is ALLOWED (a dev target, not prod). The row is restated as measured here, and the dependency it rests on is now DECLARED, NOT CLOSED: the service family is safe because (a) a DSN that names NO database is refused (measured on the wire: libpq then sends the service-file default), and (b) libpq's explicit-over-service-file precedence — an UNPINNED libpq rule.
+- **THE UNBLOCK-ASSERTION DETECTOR IS HARDENED (reviewer N1).** It now scans INSIDE correction-record blocks, exempts only the first quoted-and-labelled-wrong line of a formally valid block, and catches the paraphrases it used to miss ("hereby commissioned", "the block is removed", "no longer blocked").
+- **DECLARED, NOT CLOSED (unchanged).** The MAIN-ENGINE / BOOT-PROBE DIVERGENCE; the trigger-machinery defect (the 90 -> 95.157 % coverage gap); the new refusal class (an unresolvable DSN exits 78 at the fence instead of reaching the connectivity probe) — a behaviour change unverified against a real live DSN; the G8 handoff's 23/107 red figure stays unreconciled.
+- **NO NEW MIGRATION.** v0.32.68 adds no migration and no schema change relative to v0.32.67. STAGE ONLY — no promote is performed by this release.
+
 ## [v0.32.67] — 2026-12-12
 
 ### Fixed — the prod-DSN fence bypass is closed (F2), the guideline's false unblock is corrected (F1), and the G8 handoff carries dated corrections
