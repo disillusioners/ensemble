@@ -349,7 +349,28 @@ def resolved_postgres_db_name(config) -> str:
     explicitly-provided config db is never overridden by an ambient
     POSTGRES_DB (g8-precedence); a defaulted/absent db falls back to
     the ambient env.
+
+    POSTGRES_URL is honored with the SAME gate as
+    ``persistence._build_pg_connection_string``: only when NO postgres
+    field is explicit. Otherwise it is ignored, so an explicit config
+    cannot be overridden by the URL. This makes the fence's view match
+    the connection's view by construction (the connection uses the URL
+    verbatim in that case).
     """
+    import os
+    from urllib.parse import urlparse
+
+    direct = os.environ.get("POSTGRES_URL")
+    explicit = explicit_postgres_fields(config)
+    if direct and not explicit:
+        try:
+            parsed = urlparse(direct)
+            name = (parsed.path or "").lstrip("/").split("?")[0]
+            name = name.split("/")[0]
+            if name.strip():
+                return name.strip().lower()
+        except Exception:  # noqa: BLE001
+            pass
     return resolve_postgres_settings(config).db.strip().lower()
 
 
