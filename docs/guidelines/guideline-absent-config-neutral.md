@@ -69,7 +69,7 @@ INSTRUMENT NAMED (§4).
 | 6 | `BLUEPRINT_PEAK_HOURS_WINDOW` | the DEFAULT window 12:00–20:00 GMT+7 is ACTIVE — the scan service skips itself inside it | PROTECTIVE (a quiet-hours suppression the operator never asked for, active by default) | `daemon/services/blueprint_scan_service.py` (the defaults + the absent-fallback + the skip branch, token-pinned), `daemon/routers/settings.py` (the duplicated defaults + the GET, token-pinned), `daemon/routers/schemas.py` (the response model, token-pinned); the OPPOSITE consumer `daemon/services/peak_hours.py` (token-pinned) | LIVE-SURFACE EVIDENCE, measured by the independent gate read dcb20b54 (leader 3e8bb909): 13 skips in 7 days, every skip stamped peak=12-20 tz=GMT+7, and ZERO `blueprint_peak_hours_*` rows stored. CODE SIDE, this lane's static source read: the scan service's default-window fallback at `daemon/services/blueprint_scan_service.py:118-133`, its skip branch + skip log at :141-147, the settings router's defaults at `daemon/routers/settings.py:84-88`, its GET at :643-673, and the OPPOSITE absent-rule of the other consumer at `daemon/services/peak_hours.py:11-17`. The two consumers of the SAME three keys DISAGREE — one ACTIVE-by-default, one neutral-by-absent; both declared here |
 | 7 | `POSTGRES_AMBIENT_TIER2_GUARD` | REFUSED (exit 78) — the tier-2 ambient first boot is refused unless `ENSEMBLE_DB_AMBIENT_ALLOW=1` | DESTRUCTIVE (the refusal prevents an accidental ambient-POSTGRES connection) | `daemon/ensemble_config.py:138` (`assert_db_resolution_sanctioned`; token-pinned — the g8-precedence module edits this file in this merge) | the guard's docstring + the refusal MARKER log line ("DB RESOLUTION REFUSED (rogue-containment)…" — token-pinned); this table |
 | 8 | `BOOT_DISCARD_EPOCH_REFUSAL` | REFUSED — the boot-recovery discard is refused when a live heartbeat is at/after the boot epoch or the boot epoch is unavailable (reasons `discard_refused:live_heartbeat_at_or_after_boot_epoch` / `discard_refused:boot_epoch_unavailable`) | DESTRUCTIVE (refuses a discard) | the gate LANDS with the g8-discard module (a merge slot ahead of this file) INSIDE `TaskRepository.clear_all` and the `MessageQueueRepository` mirror — both token-pinned at the stable method anchor (`def clear_all`) that survives the landing | the code's own journal line (landing with the module) + this table. The reason strings are declared here VERBATIM and are deliberately NOT pinned (they do not exist in this base) |
-| 9 | `ENSEMBLE_POSTGRES_ENV_OVERRIDE` | NO env override — explicit config wins | NEUTRAL (the opt-in is EXPLICIT, so absent is the no-op) | `daemon/ensemble_config.py` (token-pinned at the resolution expression itself); the resolver `resolve_postgres_settings` LANDS with the g8-precedence module — in THIS base the same absent-wins rule lives inline in `EnsembleConfig.get_postgres_url` | the resolver's own docstring (landing with the module) + this table |
+| 9 | `ENSEMBLE_POSTGRES_ENV_OVERRIDE` | NO env override — explicit config wins | NEUTRAL (the opt-in is EXPLICIT, so absent is the no-op) | `daemon/ensemble_config.py` (token-pinned at the stable `get_postgres_url` anchor); the resolver `resolve_postgres_settings` LANDS with the g8-precedence module — in THIS base the same absent-wins rule lives inline in `EnsembleConfig.get_postgres_url` | the resolver's own docstring (landing with the module) + this table |
 
 ## 4. Scope decisions on the two operator-surface lies
 
@@ -178,7 +178,7 @@ daemon/ensemble_config.py :: DB RESOLUTION REFUSED (rogue-containment)
 # --- rows 8 + 9: the gates that LAND with sibling modules (TOKEN-pinned at stable anchors) ---
 daemon/repositories/task/repository.py :: def clear_all
 daemon/repositories/message_queue/repository.py :: def clear_all
-daemon/ensemble_config.py :: os.environ.get("POSTGRES_HOST", pg.host)
+daemon/ensemble_config.py :: def get_postgres_url
 # --- the criterion of record (§1), the carve-out sentence (§2), and the open-items contract (§8) ---
 docs/guidelines/guideline-absent-config-neutral.md :: EVERY ABSENT CONFIGURATION RESOLVES TO NEUTRAL, EXCEPT WHERE FAILING CLOSED PREVENTS DESTRUCTIVE ACTION — AND EACH SUCH EXCEPTION IS DOCUMENTED AND EXPOSED.
 docs/guidelines/guideline-absent-config-neutral.md :: the carve-out is documented here; the behaviour change awaits the
@@ -218,6 +218,6 @@ artifact. Nothing here softened, disabled, or neutralised the guard.
 **Re-stamp obligation.** Sibling modules in this merge edit token-pinned files; a sibling
 edit that removes or rewords a pinned TOKEN must RE-STAMP the register in the same change
 (the same obligation the census-gate register carries). The two `def clear_all` anchors
-and the `os.environ.get("POSTGRES_HOST", pg.host)` expression are chosen to survive their
-modules' edits; if an extraction changes the expression's text, the pin REDs by design —
+and the `def get_postgres_url` anchor are chosen to survive their
+modules' edits; if an extraction changes the anchored text, the pin REDs by design —
 re-stamp it, do not loosen it.
