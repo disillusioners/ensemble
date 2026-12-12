@@ -12,6 +12,8 @@
 - rev2 ~13:37Z — addendum §§11-14 (allow-list, deny-list, verdict input, safe-by-construction); relay files created.
 - rev3 now — review fixes (D1-D14): §5 tally corrected to 255 with arithmetic identity; §6 probes made exact/config-labelled (but §6 left byte-identical to rev2 in the file — the corrections landed in §12 only; see rev4); §1 provenance corrected (create_app runs twice); metrics citations corrected; §8(d) None-yaml nuance; misc anchors; §9 config-gated table + superset statement; §11.1 fence reduced to one prose-free line + README split; Appendix A re-embedded byte-verbatim; dump regenerated with resolved response_class (no memory addresses, fully reproducible).
 - rev4 now — §6 REWRITTEN (it was NOT rewritten in rev3 despite the log claim): §6 now has (A) must-not-serve table with only non-public MAIN families + real `(method,path)` probes, (B) DECISION-NEEDED block listing the 10 public-marked probes, (C) websocket line mirroring §12 row 20. §11.1 byte count corrected 15→14. §1 residual citation gained `:8311`. Appendix byte count is 15866 (was misstated as 15861 in the chat report).
+- rev4b — §11.3 board row corrected (the board IS the passcode entry point); interactive + mermaid rows gained the read-gating / no-origin-check / 500-asset-unavailable facts; §3 board entry corrected; edge-lane consequence line added to §11.3 and to the README.
+- rev5 2026-12-12T15:xxZ — caller rulings recorded (§15); `/views/livez` EXCLUDED final; .txt unchanged (sha256 f6bc7498…, 14 bytes).
 
 ## Provenance
 
@@ -262,6 +264,8 @@ The following 10 routes carry `auth_public_probe=True`. A probe DOCUMENTS the de
 - If it runs on a different main port (worktree default 8079 → 8080), it binds a different port and there is **no contention**.
 - The default constant 9798 is NOT unconditionally bound; it is only hit via the `main_port + 1` derivation on the live port or via the env override.
 
+**Implementation ruling (§15c): the standalone MUST NOT start this listener; the started-set allowlist test asserts its ABSENCE, not port freedom.**
+
 **All other listeners opened by normal startup:**
 - Main HTTP API: `0.0.0.0` (or `config.daemon.host`) on `config.daemon.port` (default 8079 in code, `${PORT:-8088}` in config.yaml) — uvicorn, `daemon/__main__.py:721`+.
 - Metrics exposition: `127.0.0.1` on derived port (above) — only if enabled.
@@ -283,6 +287,8 @@ The following 10 routes carry `auth_public_probe=True`. A probe DOCUMENTS the de
 - Router collapse to uniform 404: `daemon/routers/live_views.py:2371, 2553, 3168`.
 - `enabled` is NOT a route-registration gate: the `/views` router is always included; handlers check `service.enabled()`.
 
+**This release CHANGES the semantics: "disabled mounts nothing" becomes true (§15e).**
+
 **(d) `external_base_url` capture + precedence:**
 - Capture: `BaseURLResolver` constructed at `daemon/services/live_views.py:962` inside `LiveViewsService.__init__`, reading `config.external_base_url` where `config = config.live_views` (passed at `daemon/api.py:2766`, `config=config.live_views`). The resolver validates structurally (`_validate_external_base_url`, `daemon/services/live_views.py:684`) and exposes `declared_external_base_url`.
 - Precedence (resolver chain, top wins): (1) operator override `external_base_url`; (2) host-capture auto-detect; (3) bind evidence; (4) None → path-relative URL.
@@ -295,6 +301,8 @@ The following 10 routes carry `auth_public_probe=True`. A probe DOCUMENTS the de
 - `load_config(config_path=None)` (`daemon/config.py:10194`): if `config_path is None`, `config_path = os.environ.get("ENSEMBLE_CONFIG", "./config.yaml")`; then `config_file = Path(config_path)` — relative paths resolve against CWD.
 - Startup call site: `daemon/__main__.py:721` calls `load_config()` with no arg (after `sweep_stale_subprocesses()`). `create_app()` calls `load_config().auth` at `daemon/api.py:7544` (no arg) for auth config.
 - A second process with a different CWD reads a different file unless `ENSEMBLE_CONFIG` is set explicitly. The live process's actual CWD/env is **UNVERIFIED-BY-MEASUREMENT** (owned by the parallel act; no host probing performed).
+
+**Operational consequence (§15d): the standalone unit must set `WorkingDirectory=/home/nea/agents-ensemble`.**
 
 ---
 
@@ -327,8 +335,8 @@ The table in §2/§9.1/§9.2 is the **construction-time table under the WORKTREE
 ## 10. UNVERIFIED / UNKNOWN / DECISION-NEEDED (unchanged)
 
 - **UNVERIFIED-BY-MEASUREMENT:** live process CWD/env (whether `ENSEMBLE_CONFIG` is set in the live daemon's environment). Owned by the parallel act; no host probing performed here. Code reading (§8e) gives the resolution logic and the startup call site.
-- **DECISION-NEEDED:** whether the standalone should serve the public-marked infrastructure probes (`/`, `/livez`, `/readyz`, `/api/health`, `/api/info`, `/api/maintenance/.../availability`, `/views/livez`, `/docs`, `/redoc`, `/openapi.json`). They carry the public marker but are not customer-facing content. Classified as PUBLIC-CANDIDATE by the marker rule; annotated as probes. Serve-or-not is a design decision for the parallel act.
-- **DECISION-NEEDED:** `/views/livez` discloses subsystem enabled/roots state — probe value vs information leak.
+- **DECISION-NEEDED:** whether the standalone should serve the public-marked infrastructure probes (`/`, `/livez`, `/readyz`, `/api/health`, `/api/info`, `/api/maintenance/.../availability`, `/docs`, `/redoc`, `/openapi.json`). They carry the public marker but are not customer-facing content. Classified as PUBLIC-CANDIDATE by the marker rule; annotated as probes. Serve-or-not is a design decision for the parallel act. **`/views/livez` is no longer in this list — it is DECIDED (see the next line).**
+- **DECIDED — EXCLUDED (caller ruling, §15a):** `/views/livez` — EXCLUDED, FINAL. It stays OUT of `public-path-scope.txt`; the scope file gains no second line. Reason (as ruled): it is public-marked and discloses the subsystem's enabled state AND its roots — an enumeration oracle.
 - **UNKNOWN:** whether a "serve-only" entrypoint exists or is planned; none found in this tree (§8b). A same-binary standalone process runs the full lifespan.
 - **NOTE:** `limits.metrics_listener_port` (default 9798) is retired from the managed registry; the env var `LIMITS_METRICS_LISTENER_PORT` is the live escape hatch. Operators relying on the config field alone will not get 9798 unless main port is 9797.
 
@@ -896,6 +904,32 @@ Even with an allow-listed path scope, the public surface still rides the main da
 **Marker-vs-customer-set (precision pass):** the public MARKER is broader than the customer-facing set — `/` (admin SPA shell, idx 256) and 9 infrastructure probes carry `auth_public_probe=True` (idx 0 `/openapi.json`, 1 `/docs`, 3 `/redoc`, 4 `/api/health`, 5 `/api/info`, 202 `/api/maintenance/checkpoint-cleanup/availability`, 257 `/livez`, 258 `/readyz`, 274 `/views/livez`). Therefore the allow-list is the CUSTOMER-FACING subset `/views/public`, NOT "everything the app marks public". A route scoped from the marker would publish the admin SPA shell and schema docs; scoping from `/views/public` publishes only the passcode lane + interactive endpoints + board + mermaid asset.
 
 **Caveat (D14):** no serve-only/standalone entrypoint exists in this tree TODAY (§8(b)). §14 states the property of the TARGET construction — the standalone listener, once built, serves only the public surface and is therefore safe by construction; a public hostname pointed at the main port is not.
+
+---
+
+## 15. CALLER RULINGS + STANDALONE SPEC (recorded 2026-12-12)
+
+Rulings recorded verbatim as issued by the caller on 2026-12-12. Documentation only — no new analysis, no re-derivation; the path artifact is unchanged.
+
+### 15a. RULING ON `/views/livez`: EXCLUDED — FINAL
+
+`public-path-scope.txt` gains NO second line; it stays exactly one line `/views/public` (14 bytes, sha256 `f6bc749829a90e351a528a9da1d9a319ce1afae51a76880c21df5f40d492f04d`) and is final. Nobody may infer a second line. Reason (as ruled): `/views/livez` is public-marked and **discloses the subsystem's enabled state AND its roots — an enumeration oracle**; the standalone must not expose it.
+
+### 15b. The standalone's HEALTH SIGNAL is a different thing (specified)
+
+ONE NEW, reduced, anonymous-safe health route carrying **{status, role, enabled, stale, serving}** — **NO version, NO base, NO root names** — placed **OUTSIDE the `/views/public` prefix**, so the public hostname cannot reach it and it is probeable only from the LAN/loopback where the operator lives. The main's own `/livez`, `/readyz`, `/docs`, `/redoc`, `/openapi.json` are **NOT served by the standalone** (they are in the deny-list; the standalone serves the public set and nothing else).
+
+### 15c. Answer (1) METRICS CONTENTION — carried into implementation
+
+**The standalone MUST NOT START the metrics listener.** Derive rule = main port + 1 (`metrics_listener.py:149/:152`, `api.py:3259-3336`, `derive_metrics_port` `:3313-3317`); a standalone whose main port resolved to 9797 would try 9798, and on its own port it would try **9851**; if it ever did contend, the loser **SILENTLY loses its metrics listener and keeps running** (`start()` catches at `metrics_listener.py:578-602`; `api.py:3324-3330`) — which is why **the started-set allowlist test must assert the metrics listener is ABSENT, not merely that the port is free**.
+
+### 15d. Answer (2) CONFIG PATH — carried into implementation
+
+The standalone's unit must set **`WorkingDirectory=/home/nea/agents-ensemble`** so it reads the SAME install-root `config.yaml` as the main (`ENSEMBLE_CONFIG` unset; `load_config` is CWD-relative — `daemon/config.py:10194/:10214`, startup `daemon/__main__.py:721`, `daemon/api.py:7544`); a second process with a different CWD reads a different file.
+
+### 15e. Answer (3) ENABLE SEMANTICS — carried into implementation
+
+`live_views.enabled` does **not** un-mount the router today (include at `daemon/api.py:8215` is unconditional; disabled collapses handlers to uniform 404 at `daemon/routers/live_views.py:2371/2553/3168` and refuses `view_link` minting), so **"disabled mounts nothing" is a CHANGE this release makes** and is specified as such in the plan.
 
 ---
 

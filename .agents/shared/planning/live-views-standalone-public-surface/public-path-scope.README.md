@@ -41,8 +41,7 @@ content and are deliberately excluded from public-path-scope.txt:
 ## Point-of-use flags (keyed to the single scope line /views/public)
 (a) UNVERIFIED: live process CWD / ENSEMBLE_CONFIG. This affects config precedence
     (external_base_url resolution), not the path scope itself. Owned by the parallel act.
-(b) DECISION-NEEDED: /views/livez is public-marked but deliberately NOT in scope.
-    Including it requires adding a line to public-path-scope.txt. Do not infer it.
+(b) DECIDED (caller ruling 2026-12-12): EXCLUDED — `/views/livez` stays OUT of the scope (it discloses subsystem enabled state and roots). Do not add a second line.
 (c) The scope is correct for the construction-time table at HEAD 56de0a81 under the
     worktree config (auth.enabled=false; live_views enabled by default).
 
