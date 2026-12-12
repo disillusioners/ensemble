@@ -5,6 +5,35 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.69] — 2026-12-12
+
+### Fixed — the interactive Q&A live-view write path works in a REAL BROWSER (the Q&A page gets its OWN per-page CSP)
+
+- **THE DEFECT (measured before).** The agent-published Q&A page was served under the reports-root CSP `sandbox allow-scripts`, which makes the document OPAQUE: its relative fetch under `/views/public` therefore went out CROSS-ORIGIN with `Origin: null`, so the app-wide CORS middleware refused the preflight with `400 Disallowed CORS origin` (no `Access-Control-Allow-Origin`) and the page showed `Failed to load state`. Protection rested ENTIRELY on the bearer token; the page itself could never talk to its own origin.
+- **THE FIX — A REAL ORIGIN, NOT A WIDER GRANT.** The interactive Q&A page is now served under its OWN per-page CSP at the live-views serving surface: `default-src 'none'; script-src 'nonce-<per-request>'; style-src 'nonce-<per-request>'; connect-src 'self'` (plus the operator-declared API origins), `form-action 'none'; base-uri 'none'; frame-ancestors 'none'`. There is NO opaque sandbox, so the relative fetch is SAME-ORIGIN: no preflight, no CORS. The nonce is fresh per request and is substituted into the SERVED COPY only (the file on disk is never rewritten); every other page in the root keeps the ordinary root CSP byte-for-byte.
+
+### Changed — the Q&A page template
+
+- Full-width responsive textarea for text answers; radio/checkbox groups; the recommended option visibly marked; honest save-state labels (`Saving…` / `Saved` / `Failed to save — <reason>`); the Commit button enabled only when every required answer is answered AND saved; typed fields escaped; NO agent-supplied HTML; one static template with a nonce-gated inline `<style>` and `<script>`.
+
+### Added — a write fence
+
+- `view_write` refuses to write or overwrite a path registered as an interactive Q&A page, so agent-authored HTML can never be served under that page's same-origin CSP.
+
+### Added — guidance
+
+- `view_qa_publish`'s description now states the typed-question contract and "do not write HTML for a Q&A view"; a new shipped ari skill `qa-live-view-publishing` (1.0.0).
+
+### Added — a committed browser harness
+
+- `tests/browser/qa_write_path_harness.mjs` + `tests/browser/serve_qa_fixture.py` (a real Chromium CDP proof against a real server).
+
+### Unchanged by design
+
+- The main app's app-wide CORS/auth posture is byte-for-byte unchanged; no app-wide CSP middleware exists or was added.
+
+- **NO NEW MIGRATION.** v0.32.69 adds no migration and no schema change relative to v0.32.68. STAGE ONLY — no promote is performed by this release.
+
 ## [v0.32.68] — 2026-12-12
 
 ### Fixed — the v0.32.67 handoff's measured table is restated as MEASURED, and the unblock-assertion detector is hardened (reviewer N1)
