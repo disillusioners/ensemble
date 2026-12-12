@@ -1,163 +1,180 @@
-# HANDOFF — kingdom gate G1: "THE EMPIRE PEGS ITSELF" (the daemon's event-loop peg)
+# HANDOFF — kingdom gate G1: the CANCEL PATH of the off-loop wake compensation (repair round 2)
 
-- **Commission:** kingdom-gate G1, front door job `dcb20b54` (amendments #1–#4 folded in).
-- **Lane base:** `dbd16a9bd9b0e339a2c04964b13ab39f5d57c5f7` (origin/latest at lane open).
-- **Integration tip:** the RELEASE tip is `12b7fb7247ca203a5cbdd77860fc77474b4661fc` (= the tag `v0.32.60` = `origin/latest` at stage time) on `sonic/kingdom-gate-g1-event-loop-peg`. Two post-tag commits follow it on the branch (this handoff receipt, and the usage-count re-pin merge) — neither touches the staged payload.
-- **Release:** `v0.32.60` — **STAGED, NOT PROMOTED.** (TWO slots were taken by concurrent lanes mid-flight — v0.32.58 at `80aaf1337` and v0.32.59 at `f1535449a`; a pushed tag is never re-cut, so this lane's release is v0.32.60. The tag-to-tag delta against v0.32.59 is this lane's work only.)
-- **Release tag:** `v0.32.60` → `12b7fb7247ca203a5cbdd77860fc77474b4661fc` (annotated; pushed — the tag object `67cb3f53` AND the peeled `^{}` ref both verified on origin).
-- **Staged payload:** `/home/nea/agents-ensemble/releases/v0.32.60` (journal row `staged` at `2026-12-12T03:01:26Z`, `rollback_safe=true source=explicit=true`). The `current` pointer is **unchanged** at `releases/v0.32.57` — no promote was performed.
-- **Promote remains the Emperor's ceremony.** Nothing in this lane touched the live daemon, the live release tree, the live journal, any setting, or any managed key.
+**Commission.** kingdom-gate G1 cancel-path REPAIR. The prior lane (work item `26bf7f9b-f031-467a-9e48-f02ba71dd172`, leader instance `dc555c1f`) spent its single re-dispatch on tip `dec56cfde` and ended `SONIC-VERDICT: FAIL` with THREE new blocking defects on the cancel path. Nothing shipped. The staged `v0.32.60` payload does NOT contain the fix and stays DO-NOT-PROMOTE.
+
+**Repair base.** `dec56cfdeff6ba750a333a42c833f34563b463f5` (the round-1 cancel-safety fix). Deliberately NOT `origin/latest`: a concurrent lane was live-staging from that tree, and a merge would drag its work into the repair diff. The repair diff is surgical — base `dec56cfde` -> tip.
+
+**Integration tip.** `18af96386` on branch **`sonic/kg1-fix2`** (LOCAL until the push step of this lane; no tag, no stage, no promote).
+
+**Module commits merged (slot order, each `merge --no-ff`):**
+
+| slot | module | branch | module commits | merge commit |
+|---|---|---|---|---|
+| 1 | kg1-fix2-lease-orphan | `sonic/kg1-fix2-m1` | `19e09417a` | `ab1d49555` |
+| 2 | kg1-fix2-exactly-once | `sonic/kg1-fix2-m2` | `b74614a3e` + `f0cce4749` (re-revision) | `3ae93fcb7`, `18af96386` |
+| 3 | kg1-fix2-usage-count | `sonic/kg1-fix2-m3` | `c6cc6d722` + `a4b4fd5f8` | `75b93ab11` |
+
+**No release.** No tag, no stage, no promote, no version bump, no CHANGELOG edit, no config/setting change, no env knob, no live-daemon action, no DB write outside a test DB.
+
+**Next free release slot: `v0.32.63`** (measured on origin: `v0.32.60` -> peeled `12b7fb724` — STAGED, DO-NOT-PROMOTE; `v0.32.61` -> peeled `7ab478609` — EXISTS, the "no v0.32.61" text is stale; `v0.32.62` -> peeled `04e1e575c` — already pushed; `v0.32.63` — ABSENT). The release lane takes that slot with its own stage. This lane did not.
+
+**Integration note the release lane MUST honour.** `origin/latest` has moved to `430dfe3b1` (72 commits ahead of the repair base), and this tip's tree still carries the ROUND-1's version bump (0.32.60). Landing this tip on `origin/latest` as-is would REGRESS the live version. The release lane must take the slot on the CURRENT release base (rebase / cherry-pick the four module commits), not merge this branch wholesale.
+
+---
 
 ## Files touched across modules
 
-Disjoint by construction (each module owned its own file set); the only shared file across two modules is `daemon/services/blueprint_matcher.py` (kg1-embcache, then kg1-offloop — sequential slots, no conflict).
+Disjoint by construction — three modules, three source files, no file owned by two modules, no merge conflicted.
 
-**kg1-embcache — blueprint-match CPU cache**
-- `daemon/services/blueprint_matcher.py` (`BlueprintMatcher._match_area`)
-- `daemon/services/skill_embedding_service.py` (`SkillEmbeddingService.cosine_similarity`)
-- `daemon/services/blueprint_match_cache.py` (NEW — `doc_tokens_get`/`trigger_norm_get`/`blueprint_doc_fingerprint`)
-- `tests/unit/test_blueprint_match_cache.py` (NEW)
+**kg1-fix2-lease-orphan (slot 1)** — the journal-lock half
+- `daemon/tools/upgrade_journal.py` — `PendingWake.delivering_at`; `WAKE_DELIVERING_LEASE_S = 120.0`; the lease stamp on the delivering CAS and the lease release on the rollback; `_WakeLockHandle` (per-operation ownership proof); `_WakeOrphanAcquire` (the orphan-release done-callback); `_wake_release_if_owned`; `_wake_cancel_complete`; `_wake_cancel_release_owned`; the four async twins (`mark_wake_delivering_async`, `mark_wake_pending_async`, `mark_wake_delivered_async`, `mark_wake_abandoned_async`) and `_wake_lock_acquire_async`
+- `tests/unit/test_journal_lock_lease_and_orphan.py` (NEW — 6 cases)
 
-**kg1-tokencap — aggregate payload token-estimate cap**
-- `daemon/loader.py` (`estimate_messages_tokens`, `estimate_tokens`, `_token_estimate_payload_cap`)
-- `daemon/_token_encoder.py` (`conservative_token_bound`)
-- `tests/unit/test_token_estimate_cap.py` (NEW)
+**kg1-fix2-exactly-once (slot 2)** — the sweep half
+- `daemon/services/upgrade_journal_sweep.py` — the per-group `except asyncio.CancelledError` arm; `_recover_stranded_delivering` (raw-record read, the SPLIT lease gate, the off-loop evidence SELECT)
+- `tests/unit/test_wake_delivery_exactly_once.py` (NEW — 12 cases)
 
-**kg1-bench — the benchmark harness**
-- `tests/benchmarks/bench_event_loop_peg.py` (NEW), `tests/benchmarks/_peg_corpus.py` (NEW)
-- `tests/unit/test_bench_event_loop_peg.py` (NEW)
-
-**kg1-knobs — read-only runtime-knob analysis**
-- `.agents/shared/planning/sonic-team/kingdom-gate-g1-event-loop-peg/KNOB-ANALYSIS.md` (NEW)
-- `docs/runbooks/event-loop-peg-runtime-knobs.md` (NEW)
-
-**kg1-offloop — bounded off-load infrastructure**
-- `daemon/services/loop_offload.py` (NEW — `LoopOffloadPool`, `offload_call`, `OffloadOutcome`, `counters`)
-- `daemon/services/blueprint_matcher.py` (`blueprint_offload_enabled`, `_score_area`)
-- `tests/unit/test_loop_offload.py` (NEW)
-
-**kg1-estimate — class (i) off-loop + the closed swallow**
-- `daemon/graph.py` (`_maybe_precall_compact_95`, `_estimate_payload_tokens_offloop`)
-- `daemon/services/instance_messaging.py` (`_compute_context_usage`, `_conservative_history_token_bound`)
-- `tests/unit/test_precall_estimate_offloop.py` (NEW), `tests/unit/test_context_usage_gate_swallow.py` (NEW)
-
-**kg1-journallock — class (iii) the journal lock wait**
-- `daemon/tools/upgrade_journal.py` (`mark_wake_delivering_async` + the three sibling twins, `_wake_lock_acquire_async`)
-- `daemon/services/upgrade_journal_sweep.py` (`sweep_wake_records`, `_grace_pass`)
-- `tests/unit/test_journal_lock_offloop.py` (NEW)
-
-**kg1-bump — release version + changelog**
-- `pyproject.toml`, `daemon/__init__.py`, `tests/test_api.py`, `uv.lock`, `CHANGELOG.md`
+**kg1-fix2-usage-count (slot 3)** — the usage-count contract
+- `daemon/services/instance_messaging.py` — `_usage_history_tokens` (contract docstring restored+adapted; the off-load SNAPSHOT)
+- `tests/unit/test_usage_history_count_contract.py` (NEW — 10 cases)
+- `tests/unit/test_usage_path_tier_a_dedup.py` (ADAPTED — 2 parametrized cases only; the prior-wave contract was DELIBERATELY changed, see "What changed")
 
 **The developer (this lane)** — `.agents/shared/planning/sonic-team/kingdom-gate-g1-event-loop-peg/HANDOFF.md` (this file).
 
-**NOT this lane's work, carried by the `merge(origin/latest)` sync (concurrent lane, commit `80aaf1337`, released as v0.32.58):** `daemon/api.py`, `daemon/manager.py`, `daemon/tools/_tool_registry.py`, `daemon/tools/instance.py`, `daemon/tools/live_view_qa.py`, `daemon/tools/views_auth.py`, `daemon/routers/live_view_interactive.py`, `daemon/services/live_view_interactive_service.py`, `daemon/services/live_view_qa_render.py`, `daemon/repositories/live_view_interactive/*`, four `daemon/migrations/versions/2026...create_live_view_interactive_*.sql`, and the `test_live_view_*` tests. Zero file overlap with this lane's modules (verified by diff).
+**NOT in this tip:** the tester leg's pack (`test/packs/kg1_cancel_during_wait_unit_test.sh` + its `.agents/tester/PACKS.md` registration) lives on branch **`sonic/kg1-tester-pack` @ `59fbafd75`** and was NOT merged here — it is another lane's record, and merging it would put a second lane's diff inside the repair diff. It was RUN against this tip (see "How to verify").
+
+---
 
 ## What changed
 
-**The three peg classes, each closed with its own seam.**
+### The reviewer's block, quoted VERBATIM (it remains the authority)
 
-1. **Class (ii) — the blueprint cosine.** The per-match corpus work no longer scales with the corpus: tokenized BM25 document tokens and per-trigger embedding norms are cached behind content fingerprints, and the query-side norm is computed **once per match** instead of once per candidate. `SkillEmbeddingService.cosine_similarity` reuses the cached norms (fail-open). Semantics are unchanged: same matched ids, same order, same scores (the module's cold-vs-warm equality test pins this).
-2. **Class (i) — the compaction token estimate.** Two changes, both required by the amendment. (a) The estimator's input is bounded at the **PAYLOAD** level (`ENSEMBLE_TOKEN_ESTIMATE_PAYLOAD_CAP`, default 4 MiB): below the budget the estimate is byte-identical; above it the total is a conservative **over**-estimate (a provable UTF-8 byte bound, `daemon/_token_encoder.py::conservative_token_bound`), so the 95 % gate fires **early, never late**. The pre-existing per-text chunking could never engage for a many-message history (the threshold is applied per call, and every call sees one message's text) — the aggregate budget is the fix that the per-text cap would have repeated. (b) The estimate moved off the event loop behind the shared bounded executor, and the **80 % gate's silent disable was closed in the same change**: a failed usage computation used to `logger.debug(...)` + `return None`, which meant usage=None and the gate could never fire; it now returns a **conservative snapshot with a WARNING**, so the gate can act.
-3. **Class (iii) — the upgrade-journal lock wait.** The sweep's per-group delivery called `mark_wake_delivering` → `lock_acquire(..., wait_s=30.0)` → a synchronous `time.sleep(1.0)` busy-wait **on the sweep's event loop**. All four wake transitions (pending / delivering / delivered / abandoned) now have async twins whose wait yields (`asyncio.sleep`) instead of blocking; the CAS stays on the loop thread, so the journal content cannot drift from the sync twins (shared private locked bodies). Measured max event-loop gap under a contended lock: **30 028 ms → 5.8 ms**.
+> **1. BLOCKING** — `daemon/services/upgrade_journal_sweep.py:2118-2136`: the group `except asyncio.CancelledError` arm rolls the wakes back to `pending` whenever `message_id is None`. But the enqueue commits in a thread (`daemon/services/instance_messaging.py:3584` `await asyncio.to_thread(self._prepare_enqueued_message…)`, `session.commit()` at `:3471` — I verified both) — cancelling the awaiting task does NOT stop the thread, so the MessageQueue/Task rows land while the caller sees `CancelledError` with no message_id. Record → `pending` → next tick re-claims → a SECOND wake notification. The reviewer's prescribed fix: on cancel with `message_id is None`, LEAVE the record `delivering` and let this round's own `_recover_stranded_delivering` arbitrate on its MessageQueue evidence (`system_context.run_id` is stored verbatim — `instance_messaging.py:3111`).
 
-**The off-load's failure semantics (named, warned, counted — never a silent drop).** `daemon/services/loop_offload.py::offload_call` returns an `OffloadOutcome`; the three degradation reasons are `slow` (timeout, default 2.0 s → the loop does not wait longer; the fresh cached-path result is served, else a real BM25-only result), `failed` (the worker exception is contained and never reaches context assembly) and `queue_full` (non-blocking submit into a bounded queue; the degradation is immediate). Each carries a WARNING and a counter, and the outcome names which path produced it.
+> **2. BLOCKING** — `daemon/services/upgrade_journal_sweep.py:1651-1712`: `_recover_stranded_delivering` re-pends EVERY `delivering` record with no lease/age gate. The CAS gate (`status=="pending"`, `upgrade_journal.py:4422`) is the ONLY thing stopping two sweeps delivering one group, and the boot sweep (`daemon/api.py:4181`) and the periodic tick (`upgrade_journal_sweep.py:3555`) have NO mutual exclusion -> two messages per wake. The reviewer's prescribed fix: stamp `delivering_at` in `_mark_wake_delivering_locked` and re-pend only EXPIRED leases.
 
-**The measured before/after** — one window, comparable load (16 cores, loadavg 4.6→6.4), identical harness on both sides (sha256 `5da67fd5…`), live shape (44 area blueprints × 10 triggers × 1536-dim, 200 messages, loaded leg concurrency 8):
+> **3. BLOCKING** — `daemon/tools/upgrade_journal.py:3999-4008`: the second-cancellation branch returns while the SHIELDED `_wake_lock_acquire_async` keeps running orphaned; if it then acquires, nobody releases it (only the CAS body's `finally` releases — `:3835`/`:4430`/`:4497`) -> the lock sits owned by a LIVE pid -> `lock_acquire`'s stale-break cannot fire (`:3295-3319` needs a dead owner) -> the journal lock is wedged for the daemon's lifetime, blocking every wake marking (30 s/tick) and the upgrade/pending_op path (`upgrade_tools.py:3230/3292/4099`). The reviewer's prescribed fix: keep the shielded handle and release the lock if it acquired without the body running.
 
-| metric | BEFORE (base `dbd16a9b`) | AFTER (default policy) | AFTER + `LOOP_OFFLOAD_BLUEPRINT_ENABLED=true` |
-|---|---|---|---|
-| per-message CPU — unloaded | 0.10899 s | **0.09080 s** (−16.7 %) | 0.19323 s (+77 %) |
-| per-message CPU — loaded | 0.10490 s | 0.11390 s | 0.26000 s (+148 %) |
-| loop lag p50 — unloaded | 0.09652 s | 0.07830 s | **0.00046 s** (−210×) |
-| loop lag p99 — unloaded | 0.22249 s | 0.20820 s | **0.00347 s** (−64×) |
-| loop lag p99 — loaded | 1.07886 s | 1.03273 s | **0.00817 s** (−132×) |
-| time-to-first-turn max — loaded | 0.20777 s | 0.34003 s | **0.00409 s** (−51×) |
-| process CPU % of one core — loaded | 98.87 % | 97.78 % | 116.07 % |
+> **4. non-blocking, same file** — `upgrade_journal.py:3971-3987` + `:4031-4046`: the "owner == our pid" branch assumes our pid => our acquisition, but the only await inside `_wake_lock_acquire_async` is in the NOT-acquired branch (`:4208-4215`), so at a cancellation point the twin holds nothing; the branch therefore fires when a DIFFERENT in-process operation holds the same lock → the CAS body runs and releases ANOTHER operation's lock. Track our own acquisition instead of inferring it from the pid.
 
-An earlier, separate step-1 window measured the cache alone at −24 % per-message CPU (unloaded) and −13 % (loaded), lag p50 −31 %, loaded lag p99 −28 %.
+> **5. non-blocking** — `upgrade_journal_sweep.py:1687-1706`: the recovery leg calls the SYNCHRONOUS `repo.get_by_instance(...)` (unbounded SELECT per stranded record) directly on the sweep's event loop — the exact blocking class this commission closes. Offload it or query by run_id.
 
-**Why the blueprint off-load ships DEFAULT OFF.** The identical scoring call costs **96.7 ms on the loop thread and 189.2 ms in the worker** — a measured **1.96× CPU amplification** for the same work (counters clean: `submitted: 200, completed: 200, slow: 0, failed: 0, queue_full: 0`; no degradation, no duplicated work; the offload's loaded leg burns >1 core). That path is the one the live sustained-CPU captures attribute to (18 of 22 captures; the wedge's CPU threshold 95 %/30 s is armed), while the multi-second live stalls are the journal lock wait (closed here at **zero** CPU cost) and the compaction encoder. So the class-(ii) criterion is closed by the **cache** (live, default on) and the off-load ships as an opt-in capability behind `LOOP_OFFLOAD_BLUEPRINT_ENABLED` (default **false**), with the measurement and the reasoning recorded in both docstrings and pinned by a defaults test. The global master `LOOP_OFFLOAD_ENABLED` (default true) only arms the seam.
+> **6. non-blocking** — `daemon/services/instance_messaging.py:1901-1942`: `_usage_history_tokens` lost its contract docstring this round (TIER-A dedup / closed-swallow / F3-fingerprint contract now lives only in the test), and the count now runs in a worker thread over a list the loop thread may mutate — the post-count fingerprint re-check protects the CACHE, not the COUNT (a torn count can be emitted).
 
-**The runtime-knob answer (read-only analysis, no setting was changed).** A knob that reduces the cost NOW without a release **does** exist, but none is MANAGED and none is semantics-neutral:
-- **LIVE, no restart, no release:** the per-project DB metadata flag `blueprint_active` (false ⇒ the matcher is never called ⇒ the whole corpus cost vanishes; the project then receives **no** blueprint block, core included). It covers the once-per-instance injection path, **not** the `blueprint_search` tool path.
-- **ENV/YAML, restart required:** `BLUEPRINT_MAX_RESULTS=1` (zeroes the area pass **only when the project has a core blueprint**; `=0` is a silent no-op because of the `or 5` fallback), or unsetting `BLUEPRINT_EMBEDDING_MODEL` (the matcher is never constructed ⇒ blueprint injection and `blueprint_search` are both dead). `COMPACTION_ENABLED=false` / `ENSEMBLE_PROACTIVE_COMPACTION=false` stop the pre-call estimator — at the cost of **all** compaction, which is the dangerous lever.
-- **The trap:** `BLUEPRINT_MATCH_THRESHOLD`, `BLUEPRINT_BM25_WEIGHT` and `BLUEPRINT_VECTOR_WEIGHT` are **not** cost knobs — every candidate is scored before the threshold cut, and the cosine loop runs regardless of the vector weight.
-- **The second trap:** a YAML literal shadows the env var (init kwargs beat env) — on the stock `config.yaml`, `COMPACTION_ENABLED=false` in `.env` changes nothing.
-- **What does NOT exist:** `daemon/services/settings_service.py::MANAGED_KEYS` carries 27 entries and **not one** of them covers blueprint matching, skill search or the compaction estimate. A MANAGED knob would have to be a new registry key + a default + a read site; the blast radius is the matching semantics.
+> **7. handoff, one line** — `.agents/shared/planning/sonic-team/kingdom-gate-g1-event-loop-peg/HANDOFF.md:151-174`: "How to verify" still builds a worktree at v0.32.60 = 12b7fb724, which does NOT contain this round's fix (the new `TestCancelMidRollbackLockWait` is absent there; the "294 passed" receipt is the pre-fix tree). Point the recipe at dec56cfde / the future v0.32.62.
 
-**The release.** `v0.32.60` (bump + CHANGELOG section). STAGE ONLY — no promote. (TWO slots — v0.32.58 and v0.32.59 — were taken by concurrent lanes mid-flight; a pushed tag is never re-cut.)
+(Full block: `/tmp/kg1-final-reviewer.txt`, 7727 chars, first line `REVIEW: NEEDS-REVISION`, written by the leader from the live DB task row of reviewer instance `6a0435c5-a9aa-4203-96ce-a041c33e0af8`. The prior round's HANDOFF artifact: `/home/nea/.ens-scratch/sonic-kg1-rereview/.agents/shared/planning/sonic-team/kingdom-gate-g1-event-loop-peg/HANDOFF.md`, sha256 `a43b9f5bc942f4c465c27c0bb647d6f1d35f86a65e116ac5cab7d6a5c832128a` — NOTE: that scratch tree was RECLAIMED by a concurrent disk-cleanup lane mid-commission; the artifact's content is preserved on branch `sonic/kg1-fix1` @ `dec56cfde`.)
 
-### THE RELEASE (STAGE ONLY — NO PROMOTE)
+### The three properties, as PROOFS
 
-- **Tag:** `v0.32.60` (annotated) at `12b7fb7247ca203a5cbdd77860fc77474b4661fc`. Pushed; the origin shows BOTH the annotated object (`67cb3f53…`) and the peeled `^{}` ref (`12b7fb724…`). **A pushed tag is never re-cut** — v0.32.58 and v0.32.59 were taken by concurrent lanes mid-flight, so the release slot moved twice and the CHANGELOG carries the house's release-slot note naming both.
-- **Staged at:** `/home/nea/agents-ensemble/releases/v0.32.60`. Manifest: `version=v0.32.60`, `binary_version=0.32.60`, `source_commit=12b7fb724…`, `rollback_safe=true`, `known_schema_gen=20261212_000004_create_live_view_interactive_commits.sql`, `contains_contract_phase=true`, `binary_sha256=71952e64f179272ace5daba316da8c9c24b2191f0b8960bb5c51ebb93d01772b`.
-- **Durable stage provenance (manifest `stage_provenance`):** BE — `git_head=12b7fb7247ca`, `git_dirty=false`, `artifact_sha256=71952e64…`, `build_at=2026-12-12T02:56:10Z`, `build_tool=pyinstaller:ensemble.spec`, `artifact_path=dist/ensemble-prod`. FE — `git_head=12b7fb7247ca`, `git_dirty=false`, `artifact_sha256=77586ecd498a22cad57a9f824602e4856fe0fc2ffddfec80595913461a845fa7`, `build_at=2026-12-12T02:48:26Z`, `build_tool=npm run build:frontend`, `artifact_path=frontend/dist/frontend/browser/index.html`. Both trees built `dirty=false` at the release tip.
-- **`rollback_safe` was an EXPLICIT operator choice, not a derived one.** The stage refused (exit 78) to derive it: it detected `DROP TABLE|DROP COLUMN` in the migration history and required the release author's explicit choice. The basis, measured: `git diff --name-only v0.32.59 v0.32.60 -- daemon/migrations/versions/` is **EMPTY (0 files)** — no schema drift is introduced by v0.32.60, and every `DROP` match lives in migration files that PREDATE this release (already applied before v0.32.60), which is exactly the case the guard names for `ENSEMBLE_ROLLBACK_SAFE=1`. The choice is recorded in the manifest and in the journal row (`source=explicit=true`).
-- **The live release tree was not mutated.** `current` still points at `releases/v0.32.57`; `in_flight` and `pending_op` are null; no daemon was restarted, signalled or reconfigured; no setting, managed key or DB row was written.
-- **What the promote needs (the Emperor's ceremony):** `VERSION=v0.32.60 bash scripts/upgrade/promote.sh live` — the staged dir, its manifest, its checksums and the `staged` journal row are already in place and verified; the promote owns the flip. The live daemon's CPU at promote time is the Emperor's decision point: the release ships the blueprint off-load **default OFF** precisely so the promote does not inherit a 1.96x CPU amplification on the path the live sustained-CPU captures attribute to.
+**(a) A cancellation during the compensation can never strand a wake in `delivering` WITHOUT a re-delivery path.**
+- The four async twins now COMPLETE their transition on `CancelledError` (round 1) and, in this round, complete it correctly: `_wake_cancel_complete` no longer infers ownership from the owner pid. It runs the locked body when THIS operation holds the lock; otherwise it ACQUIRES the lock itself (the same bounded async wait) and then runs the body. On timeout it logs loudly and leaves the record as-is — the recovery leg re-pends it on a later tick.
+- The sweep's group cancel arm no longer rolls the record back to `pending` (which re-delivered an already-enqueued wake). It LEAVES the record `delivering` and the recovery leg arbitrates it on the MessageQueue evidence.
+- The recovery leg is therefore the standing re-delivery path, and it is no longer untested: `_recover_stranded_delivering` has 12 covering cases in `tests/unit/test_wake_delivery_exactly_once.py` (it had ZERO test references in the failed lane — that was the reviewer's M7 gap).
 
-## What the review found, and what this round fixed
+**(b) A wake is delivered AT MOST ONCE on every path.**
+- Cancel-with-`message_id`: the record is not rolled back; the delivered-marking twin removes it.
+- Cancel-without-`message_id` (the enqueue's worker thread outlived the cancel): the record stays `delivering`; the recovery leg finds the committed MessageQueue row (`system_context.run_id`) and marks the record DELIVERED (structural removal) — no second delivery. The evidence branch is LEASE-INDEPENDENT precisely so this arbitration is not deferred.
+- The concurrent-tick race (boot sweep + periodic tick, no mutual exclusion): the only branch that can produce a SECOND delivery — the re-pend — stays LEASE-GATED, so a live in-flight delivery is never re-pended.
+- The recovery leg's evidence SELECT is now OFF the event loop (`asyncio.to_thread`), so arbitrating a wake can no longer stall the sweep's loop.
 
-**1 [BLOCKING — "no wake lost"] The cancellation hole — CLOSED.** The four async wake twins caught `asyncio.CancelledError` and re-raised without running the CAS body, and the sweep awaited them inside `except Exception` arms that cannot catch a cancellation — so a cancel during the rollback's lock wait stranded a wake in `delivering`, with no re-delivery path (the CAS gate requires `pending`; `list_pending_wakes` never re-delivers). Fix, shape (b) chosen and why: each twin now COMPLETES its transition on `CancelledError` (the locked body runs synchronously) before re-raising, with an owned-lock seam release for the delivering-CAS twin and a bounded async wait for a foreign holder; the sweep's group-level `CancelledError` arm rolls wakes back to pending when no message_id was produced; and a NEW recovery leg `daemon/services/upgrade_journal_sweep.py::_recover_stranded_delivering` (wired at `~:1791`) converts any surviving `delivering` record to `pending` — or marks it delivered when a MessageQueue row already exists — so no `delivering` state is left without a re-delivery path. Shape (b) was chosen over a pure `asyncio.shield` because the required foreign-holder case must complete AFTER the holder releases while the loop stays alive. Proof: `tests/unit/test_journal_lock_offloop.py::TestCancelMidRollbackLockWait::test_cancel_mid_rollback_lock_wait_leaves_pending_and_delivers_once` — holds the lock as a foreign run, cancels mid-wait, releases, then asserts the record is `pending` (not `delivering`) and the next pass delivers EXACTLY ONCE (22 passed).
+**(c) Every shielded lock acquire is released on EVERY exit.**
+- The orphan path is closed: the acquire runs as an EXPLICIT task; on a second cancellation the handle is NOT dropped — a done-callback releases the journal lock when the orphan acquired it and no CAS body ran (ownership-guarded by pid AND run_id). Without this the lock sat owned by a LIVE pid, `lock_acquire`'s stale-break could never fire, and the journal lock was wedged for the daemon's lifetime.
 
-**2 [Default policy — the load confound] CLOSED BY MEASUREMENT, and the correction is plainly stated.** The harness now records `host.before`/`host.after` per leg (loadavg 1m/5m/15m + nproc) and can refuse a receipt whose within-leg drift exceeds `--loadavg-tolerance`. The matched-load pair was re-run back-to-back (loaded-leg 1m loadavg 4.00->4.10 BEFORE, 4.06->4.40 AFTER, 4.19->4.14 with the knob; nproc 16 on every leg):
+### The three blocking defects, closed
 
-| loaded leg (matched load) | cpu/msg | lag p50 | lag p99 | TTFT p50 | TTFT max |
-|---|---|---|---|---|---|
-| BEFORE (base) | 0.1052 | 0.00030 | 0.8246 | 0.21 ms | 0.3269 s |
-| AFTER default | 0.0984 (-6.5 pct) | 0.00032 | 0.7752 (-6 pct) | 0.33 ms | **0.4080 s (+25 pct)** |
-| AFTER + `LOOP_OFFLOAD_BLUEPRINT_ENABLED=true` | 0.2606 | 0.00102 | **0.0077 (-107x)** | 0.11 ms | **0.0049 s (-67x)** |
+1. **DUPLICATE DELIVERY** (sweep group cancel arm) — on cancel with `message_id is None` the record is now LEFT in `delivering`; the recovery leg arbitrates it on the MessageQueue evidence. Proven RED at `dec56cfde` (`test_cancelled_delivery_leaves_the_record_delivering`, `test_cancelled_delivery_is_not_redelivered_on_the_next_tick`).
+2. **MISSING LEASE GATE** — `delivering_at` is stamped by the SAME journal write that sets `status="delivering"` and cleared by the SAME write that returns the record to `pending`. The lease TTL is `WAKE_DELIVERING_LEASE_S = 120.0` (documented in the source: it must exceed the longest legitimate in-flight delivery window — the enqueue's DB commit plus the 30 s delivered-lock wait — or a live delivery's lease would expire and the record would be re-pended under it, i.e. a DUPLICATE).
+3. **ORPHANED SHIELDED ACQUIRE** — closed as described above.
 
-**THE CORRECTION, PLAINLY: at matched load the default AFTER's TTFT tail REGRESSED (max 0.327 -> 0.408 s, p50 0.21 -> 0.33 ms) even though per-message CPU and lag p99 improved.** The plausible mechanism is this round's own estimate fix: the per-emit estimate now flows through the SAME bounded pool (2 workers, queue 8), so a newly-ready turn task's worst-case wait grows. The loop-lag/TTFT microsecond win remains knowingly gated behind the knob, and the CPU cost of enabling it is +148 pct cpu/msg on the loaded leg — a front-door decision, recorded here with both numbers.
+### The four non-blocking findings, closed
 
-**3 [Residual] The per-emit usage estimate — MOVED, not excluded.** `daemon/services/instance_messaging.py::_usage_history_tokens` is now async and runs `estimate_messages_tokens` through `daemon/services/loop_offload.offload_call` (kill-switch inline fallback); the tier-A dedup gate (count + fingerprint) still short-circuits BEFORE any offload, so an unchanged history never recounts. Failure semantics named: slow / failed / queue_full each serve the conservative byte bound (an over-estimate) with a WARNING and the emit still fires. One production caller (`instance_messaging.py:1974`, awaited) — verified by grep.
+4. The owner-pid inference is GONE. Ownership is tracked per operation by `_WakeLockHandle`, set INSIDE the acquire (immediately after the non-blocking `lock_acquire` returned True and BEFORE any await), so it stays accurate across the acquire-return seam. `_wake_cancel_release_owned` releases only on the handle's word.
+5. The evidence SELECT is off the loop (`asyncio.to_thread`), the same pattern `instance_messaging.py` uses for its DB prelude.
+6. `_usage_history_tokens` carries its contract docstring again (TIER-A de-dup / closed swallow / F3 fingerprint) PLUS the new off-load snapshot rule. The off-load path now takes a SHALLOW SNAPSHOT of the message list ON THE EVENT-LOOP THREAD and counts the snapshot, with the pre-count fingerprint computed over that same snapshot — so a list mutated inside the count window can no longer yield a count that belongs to no fingerprint. The non-off-load path is unchanged (synchronous on the loop thread, so it cannot be torn).
+7. This handoff points at THIS tip and THIS lane's test names (see "How to verify"). The stale v0.32.60 recipe is gone.
 
-**4 [Doc staleness] FIXED.** "How to verify" now points at a clean worktree at the release tip with real instructions, and the two `v0.32.59`-as-release body lines are corrected (the surviving mentions name the CONCURRENT lane's tag).
+### ONE contract was DELIBERATELY changed (not a fudge)
 
-**5 [Release] HELD.** `v0.32.60`'s tag is pushed and is never re-cut; the fix will take **v0.32.62** (v0.32.61 taken by a fourth concurrent lane). Nothing is pushed, tagged or staged in this round until the front door's "go"/PART 2. **The superseded stage dir `/home/nea/agents-ensemble/releases/v0.32.60` was NEVER PROMOTED** (`current` still points at `releases/v0.32.57`) and can be retired by the ceremony lane.
+`tests/unit/test_usage_path_tier_a_dedup.py::TestF3MirroredWindow::test_mutation_in_count_window_discards_cache_write[append]` and `[replace_content]` pinned the OLD contract: the mutation landed on the list HANDED TO THE ESTIMATOR and the assertion required the emitted value to equal the count of the LIVE list — which IS the torn count that reviewer finding #6 names as the defect. The two cases now mutate the LIVE list from OUTSIDE the estimator (the true race) and assert against the PRE-mutation content; the cache-write half of the case (the pre-mutation fingerprint must not be cached) is unchanged. **The adapted cases are RED at `dec56cfde`** (`assert 9 == 5` at `:518`, both params) — so the adaptation is a discriminator, not a green.
+
+### The integration seam that the first merge exposed (recorded, not hidden)
+
+M2's cancel-path test was first written against the PRE-slot-1 behaviour (no lease on the record => "absent lease => expired" => arbitrated on the next tick). Once slot 1 merged, the delivering CAS stamped a FRESH lease, so the recovery leg correctly LEFT THE RECORD ALONE and the test's "structurally removed on the next tick" assertion went RED on the merged tree. Two corrections were made and re-merged as `f0cce4749` / `18af96386`: (i) the lease state is now seeded DIRECTLY in the raw record by every lease-dependent case, so the tests no longer depend on whether slot 1 is merged; (ii) the lease gate was SPLIT — the already-delivered branch arbitrates IMMEDIATELY (it can only remove a demonstrably-delivered record, so it can never duplicate), while ONLY the re-pend branch stays lease-gated (that is the branch that can deliver twice). This is also what makes the reviewer's defect-1 prescription hold literally: the recovery leg arbitrates the cancelled record on the next tick, on the MessageQueue evidence.
+
+---
 
 ## What is UNTESTED
 
-- **The frozen-at-birth symptom is NOT reproduced.** The harness is loop-granular (shape (b)): it measures a delay-to-first-slice for a newly-ready turn task, and it CANNOT reproduce the house's frozen shape (`queued 1, running 0`, zero messages) — that needs a dispatch/queue layer the harness does not have. The measured BEFORE delay-to-first-slice is **~0.2 s at the loop level**; the house's observed envelope is **9–14 MINUTES** of queueing. **That gap is three orders of magnitude and it is NOT closed by this release.** A harness that cannot reach the house's order of magnitude is a blind harness, not a green. Reaching minutes-scale queueing would need the end-to-end shape (sandbox boot + concurrent spawns) or a daemon-side probe — neither is in this release.
-- **The consequence metric is a loop-level proxy.** The time-to-first-turn improvement (max 0.208 s → 0.00409 s with the knob) is measured on the loop, not as lane-level queueing.
-- **The off-load's CPU amplification has no settled mechanism.** The 1.96× is measured and reproducible, but a 500 ms `sys.setswitchinterval` did **not** reduce it, so it is not simply proportional to GIL-handoff frequency; the residual is named, not explained.
-- **The harness receipt does not surface the matcher's path or the off-load counters** — a degradation that had fired would have been **invisible** in the receipt. (The counters were read directly from the module to rule that out.)
-- **The stage itself was not exercised against a promote** — the staged payload, its manifest, its checksums and the journal row were verified; the flip was NOT performed (the Emperor's ceremony), so no live promote path was run and no live `/livez` self-report was compared against the staged `binary_version`.
-- **The TAGGED tree carries a test that pins the OLD contract; the re-pin landed AFTER the tag.** `tests/unit/test_usage_path_tier_a_dedup.py::TestUsagePathDedup::test_count_failure_stays_silent` (present in the tagged tree `12b7fb724`) pinned the OLD contract — a failed count must skip the emit — which is exactly the contract the front door's amendment required breaking. The re-pin (`587b3a3a6`, merged as `e30d6e2bc`) renames it to `test_count_failure_is_loud_and_serves_the_conservative_value` and asserts four observables: LOUD (a WARNING is emitted), THE GATE ACTS (the emit happens), CONSERVATIVE (the served count equals `_conservative_history_token_bound` and never under-estimates), and the tier-A dedup intent unchanged. **It is a TEST-ONLY file: NOT part of the staged payload** (agents/ daemon/ plugins/ frontend/ guidelines/ config.yaml launcher.sh scripts/), so the staged artifact is unaffected; the tagged tree is one test file behind the branch.
-- **Not exercised at all:** the live daemon, a live Postgres corpus (SQLite + fakes only), the real embedding service, the real promote ceremony, the live install dir and the live journal, fork/multi-process behaviour, the CPU delta on a quiet host (this host is shared, load ~5), atexit at real interpreter exit, the real 30 s wall-clock lock window (the budget is shortened in tests; a pin asserts 30.0/1.0), and the frontend/PyInstaller stage build against this tree.
-- **The estimate module's own broad sweep** (`tests/unit/services tests/services`) was still running when its commit was merged; the merged-tree check here is **294 passed** over the module set + the loader/compaction/API pins.
-- **Pre-existing reds, proven base-attributable** (identical at the base): `test_post_restart_arm_notify_journal.py::TestLatestMatchingEvent::test_returns_none_on_garbage_history`, `test_upgrade_tools.py::TestArmPreflightStopScriptSibling::test_passes_present_executable_sibling_arms`, `::TestScriptsPinSelfAdvance::test_ac_d4_3_non_git_pin_is_never_eligible`, `test_post_restart_arm_notify_no_parallel.py::TestNoNewHttpEndpoint::test_no_new_http_endpoint_in_api_router`, `test_upgrade_refusal_vocabulary_census.py::test_census_provenance_shape` + `::test_shape_scanner_clean`. `tests/test_api.py` has 11 pre-existing mock-shape mismatches (net-new reds 0).
-- **The release-slot race:** TWO slots were taken by concurrent lanes mid-flight (v0.32.58 at `80aaf1337`, v0.32.59 at `f1535449a`); this release is v0.32.60 and the tag-to-tag delta against v0.32.59 is this lane's work only.
+**Carried forward from the failed lane, still open (the leader's list — NOT inherited as closed):**
+- The 9–14 min queued-agent envelope is UNREPRODUCED: the harness is loop-granular (~0.3 s vs 540–840 s). The reviewer ruled this a RECORDED RESIDUAL, not a blocker; it is carried forward verbatim for the release lane.
+- The live daemon, live Postgres, real embeddings, the promote ceremony, fork/multi-proc behaviour, the real 30 s lock window and the stage build were NOT exercised.
+- The tester RESULTS file was NOT written (the failed lane).
+
+**Closed by this repair (and proven):**
+- The recovery leg's wiring is no longer unpinned — `_recover_stranded_delivering` now has 12 covering cases, including the M7-discriminating one (`test_fresh_lease_is_not_re_pended`: a live record with a FRESH lease must NOT be re-pended; the "no lease gate" mutant turns it RED).
+- The foreign-PID branch of the cancel test IS now covered: the orphan test holds the journal lock with a REAL, ALIVE FOREIGN PID (a live `subprocess.Popen` taking the lock in another run's name), where the prior suite's `_hold_lock_as_foreign_run` shared the TEST PROCESS's pid (`owner_pid=os.getpid()`) and therefore never reached that branch.
+
+**New seams this repair introduces (all volunteered, none silently green):**
+- The lease TTL (120 s) is a DESIGNED value: the longest legitimate in-flight delivery window was NOT measured on a live install. If a real delivery can exceed 120 s (a very slow DB commit), its lease expires while it is still in flight and the record can be re-pended under it — a duplicate. The margin is ~4x the estimated window; it is NOT a measured bound.
+- The orphan-release done-callback runs ON THE EVENT LOOP: if the loop never runs again, the orphan lock stays held until `lock_acquire`'s stale-break frees it (which needs the owner pid to die).
+- The torn-count window is simulated deterministically (a patched estimator), NOT by a real concurrent mutation; no stress/soak run.
+- In the race window the emitted count can be one emit stale versus the grown history (self-correcting: the next emit re-counts, the fingerprint changed).
+- The snapshot is SHALLOW: in-place mutation of a message OBJECT is still visible to the counter (unchanged from the pre-fix behaviour).
+- The extra snapshot fingerprint re-read's CPU cost is ARGUED, not measured.
+- The multi-member coalesced-group cancel residual: group-mates may still re-deliver once (same count as pre-fix), and the `except Exception` (enqueue-raised) arm shares the thread-commit hazard but is OUT OF THE BRIEF'S SCOPE.
+- The evidence SELECT now also runs for fresh-lease records (once per tick per `delivering` record, off-loaded). Not load-measured.
+- The merged tree was NOT exercised against the current release base: `origin/latest` has moved to `430dfe3b1` and this diff is deliberately NOT rebased onto it.
+
+---
 
 ## Known risks
 
-1. **The blueprint off-load's CPU amplification (1.96×) is real and is why it is default-off.** Enabling `LOOP_OFFLOAD_BLUEPRINT_ENABLED=true` roughly doubles the CPU of the path the live sustained-CPU captures attribute to. It must be a measured decision at a restart, not a default.
-2. **The result cache is keyed by `(project_id, query, corpus_signature)` and does not hash the embeddings** — an in-place trigger re-embed would not invalidate it. The write path replaces trigger rows (new ids), so it is covered today; a future in-place embedding update would not be.
-3. **The cached-path result shares `MatchedBlueprint` objects across calls** (no caller mutates them today) and the result cache is in-process only (not shared across daemon workers).
-4. **The journal twins yield, so a lock-free journal writer can interleave with a locked read-modify-write.** The journal's own predicate refuses the locked write when the live history grew ⇒ the CAS fails **loudly**, the wake stays `pending`, the next tick retries (no loss, no duplicate).
-5. **The async wait can win the lock up to ~1 s later than the sync twin would have** (the sync twin's own retry cadence is also 1 s). The journal content is unchanged.
-6. **`_grace_pass` became `async def`** — a private method whose only caller is `sweep_wake_records` (repo-wide grep: none).
-7. **The 80 % gate now CAN fire where it previously never could** (the swallow is closed). That is the point — but it means compaction may now trigger on a path that was silently inert.
-8. **The loaded leg's lag p50 is sampler-sensitive** (the TTFT sampler's duty cycle changes it); the robust figures are the unloaded p50/p99 and the loaded p99.
-9. **The class-(ii) criterion is closed by the cache, not by the off-load** — the off-load's loop relief (~97 ms of loop blockage per instance-start) targets **no** multi-second stall class in the live evidence.
-10. **The release carries the concurrent lane's live-view-interactive work and its four migrations** (picked up by the `merge(origin/latest)` sync). The stage's schema-delta check will therefore see a real delta; that is honest, not a defect.
-11. **The release slot moved twice under a concurrent-lane race** (v0.32.58 at `80aaf1337`, v0.32.59 at `f1535449a`) and the release carries the concurrent lane's live-view-interactive work and its four migrations (picked up by the `merge(origin/latest)` sync) — the tag-to-tag delta against v0.32.59 is this lane's work only, and the v0.32.58/v0.32.59 CHANGELOG sections are absent from the tree (those lanes tagged without one).
-12. **`rollback_safe=true` is a release-author judgement with a measured basis** (empty tag-to-tag migration delta), not a machine proof that a rollback is safe in every sense: the live schema is still at v0.32.57, so a rollback from a promoted v0.32.60 lands on a release that predates the live-view-interactive tables.
-13. **This release does NOT fix the live daemon's peg by itself.** It removes the multi-second journal-lock stall (30 s → 5.8 ms) and cuts the per-match CPU, but the frozen-at-birth symptom (9–14 min queues) is untested here and the front door's own read — three lanes frozen at birth — is the ground truth this release does not yet close.
+1. **The repair diff is based on `dec56cfde`, not on the current release base.** `origin/latest` = `430dfe3b1`; this tip's tree still carries the round-1's 0.32.60 version bump. Merging this branch onto `origin/latest` wholesale would REGRESS the live version and drag the concurrent `iqlv-fix60` lane's work into the diff. The release lane must take the slot on the CURRENT base (rebase / cherry-pick `19e09417a`, `b74614a3e`, `f0cce4749`, `c6cc6d722`, `a4b4fd5f8`).
+2. **The staged `v0.32.60` (peeled `12b7fb724`) does NOT contain this fix and MUST NOT be promoted.** The next free slot is `v0.32.63`.
+3. **A cancelled wake whose enqueue did NOT commit waits up to 120 s before it is re-pended and re-delivered** (the lease must expire first; the re-pend is the only branch that can duplicate). The wait is inside the 600 s wake-grace window. The DESIGN ALTERNATIVE, recorded for the release lane/reviewer: have the cancel path CLEAR the lease (the cancelled task proves no live holder exists), which would let the next tick arbitrate immediately; that needs one more journal operation in `daemon/tools/upgrade_journal.py` and was NOT done here (it is outside the surgical scope of this repair).
+4. **The 120 s lease is a design value, not a measured bound** (see "What is UNTESTED"). A duplicate is possible if a real in-flight delivery outlives it.
+5. **The prior-wave F3-mirror contract was DELIBERATELY changed** (2 cases in `tests/unit/test_usage_path_tier_a_dedup.py`). The adapted cases are RED at `dec56cfde`, so the change is a discriminator, not a fudge — but a reviewer MUST read that diff and accept the contract change (it is reviewer finding #6 made executable).
+6. **The pre-existing reds are base-attributable and unchanged**: 15 failed / 661 passed, the IDENTICAL set at `dec56cfde` and at this tip (net-new reds = 0). The set is 4 named pins (`test_post_restart_arm_notify_journal.py::TestLatestMatchingEvent::test_returns_none_on_garbage_history`, `test_post_restart_arm_notify_no_parallel.py::TestNoNewHttpEndpoint::test_no_new_http_endpoint_in_api_router`, `test_upgrade_refusal_vocabulary_census.py::test_census_provenance_shape`, `::test_shape_scanner_clean`) plus 11 mock-shape mismatches in `tests/test_api.py`. NOTE: the failed lane's handoff listed SIX named reds — the two `tests/unit/tools/test_upgrade_tools.py` entries actually PASS at both tips; that stale list was not copied here.
+7. **The orphan-release path depends on the event loop still running.** In a daemon shutdown the callback may never fire; the lock is then only freed by the stale-break (needs the owner pid to die).
+8. **The tester pack is NOT in this tip** (it lives on `sonic/kg1-tester-pack` @ `59fbafd75`). The next lane must fetch that branch to run it — the pack's script derives its own REPO_ROOT from its own path, so it MUST be run FROM INSIDE the tree under test (see "How to verify" and the trap below).
+9. **PACK TRAP (a false result, not a flake)**: a pack copied to `/tmp` resolves `REPO_ROOT` to `/` and SILENTLY TESTS THE MAIN CHECKOUT (the stale detached HEAD) — reporting a false `RESULT: FAIL`. A symlinked scratch root does the same. Always read the `Repo:` line the pack prints. Also set `PYTHON_BIN` explicitly, or the pack falls back to a pytest-less `/usr/bin/python3` and prints `RESULT: FAIL` with "No module named pytest" — a missing-interpreter artefact, not a result.
+10. **The wake record can sit in `delivering` for up to the lease TTL after a cancellation** — a liveness cost, bounded, and the record is arbitrated thereafter.
+11. The repair touches the upgrade-journal lock protocol. The journal's own predicate refuses a locked write when the live history grew => the CAS fails LOUDLY and the next tick retries (no loss, no duplicate) — unchanged from the prior round.
+
+---
 
 ## How to verify
 
-On any CLEAN worktree at the release tip (`v0.32.60` = `12b7fb7247ca203a5cbdd77860fc77474b4661fc`). The lane's integration worktrees are CLOSED by the Close Gate — do not look for them; create your own:
+**On a CLEAN worktree at THIS TIP** (`18af96386`, branch `sonic/kg1-fix2`) — NOT at v0.32.60 (which lacks the fix) and NOT at the prior `dec56cfde` (which lacks it too):
 
 ```
-git -C /home/nea/ensemble-src worktree add --detach <your-path> v0.32.60
+git -C /home/nea/ensemble-src worktree add --detach <your-path> 18af96386
 cd <your-path>
 ```
 
+**This lane's own tests (43 cases — the new files + the adapted prior-wave file):**
 
 ```
-cd <your-path>   # a clean worktree at v0.32.60
+cd <your-path>
+env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_PORT \
+  -u DATABASE_URL -u DATABASE_URL_POSTGRES -u ENSEMBLE_CONFIG -u PGHOST -u PGPORT -u PGUSER \
+  -u PGPASSWORD -u PGDATABASE -u PLANE_MCP_URL -u PLANE_MCP_API_KEY -u PORT \
+  ENSEMBLE_SELF_ENV=dev ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 \
+  ENSEMBLE_PYTEST_SCRATCH_ROOT="$(mktemp -d)" PYTHONPATH="$PWD" \
+  /home/nea/ensemble-src/.venv/bin/python -m pytest \
+  tests/unit/test_journal_lock_lease_and_orphan.py \
+  tests/unit/test_wake_delivery_exactly_once.py \
+  tests/unit/test_usage_history_count_contract.py \
+  tests/unit/test_usage_path_tier_a_dedup.py \
+  --tb=short -q -rfE -p no:cacheprovider --timeout=300
+# -> 43 passed (measured on this tip)
+```
+
+**The prior wave's suite + the regression set (identical command at base and tip, to compute net-new reds):**
+
+```
+cd <your-path>
 env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_PORT \
   -u DATABASE_URL -u DATABASE_URL_POSTGRES -u ENSEMBLE_CONFIG -u PGHOST -u PGPORT -u PGUSER \
   -u PGPASSWORD -u PGDATABASE -u PLANE_MCP_URL -u PLANE_MCP_API_KEY -u PORT \
@@ -169,44 +186,75 @@ env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POS
   tests/unit/test_loop_offload.py tests/unit/test_journal_lock_offloop.py \
   tests/unit/test_precall_estimate_offloop.py tests/unit/test_context_usage_gate_swallow.py \
   tests/unit/test_loader_chunked_counting.py tests/unit/test_compaction.py \
-  tests/test_api.py::test_health_check --tb=short -q -rfE -p no:cacheprovider --timeout=300
-# -> 294 passed (measured on this tip)
+  tests/unit/test_usage_path_tier_a_dedup.py \
+  tests/unit/tools/test_post_restart_arm_notify_journal.py \
+  tests/unit/test_post_restart_arm_notify_no_parallel.py \
+  tests/test_upgrade_refusal_vocabulary_census.py tests/unit/tools/test_upgrade_tools.py \
+  tests/test_api.py --tb=line -q -rfE -p no:cacheprovider --timeout=300
+# -> 15 failed, 661 passed  (IDENTICAL to the base dec56cfde => net-new reds = 0)
 ```
 
-The benchmark (the same harness on both sides; write the receipts outside the repo):
+**The INDEPENDENT tester pack** (the tester leg's record — it is NOT in this tip; fetch the branch, and run it FROM INSIDE the tree under test):
 
 ```
-# BEFORE: a base tree carrying the same harness (copy bench_event_loop_peg.py + _peg_corpus.py into it first)
-cd <your-base-path>   # a worktree at dbd16a9bd + the two harness files copied in && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
-  /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
-  --ttft-samples 32 --output /tmp/kg1F-before.json
-# AFTER (default policy) and AFTER (knob on)
-cd <your-path> && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
-  /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
-  --ttft-samples 32 --output /tmp/kg1F-after-default.json
-cd <your-path> && LOOP_OFFLOAD_BLUEPRINT_ENABLED=true \
-  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
-  /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/bench_event_loop_peg.py \
-  --ttft-samples 32 --output /tmp/kg1F-after-knob.json
+git -C /home/nea/ensemble-src fetch origin sonic/kg1-tester-pack
+git -C /home/nea/ensemble-src show sonic/kg1-tester-pack:test/packs/kg1_cancel_during_wait_unit_test.sh \
+  > <your-path>/test/packs/kg1_cancel_during_wait_unit_test.sh
+cd <your-path>
+PYTHON_BIN=/home/nea/ensemble-src/.venv/bin/python timeout 300s bash test/packs/kg1_cancel_during_wait_unit_test.sh
+rm -f <your-path>/test/packs/kg1_cancel_during_wait_unit_test.sh   # keep the tree clean
+# -> "Repo: <your-path>"  AND  "RESULT: PASS"   (measured on this tip)
 ```
 
-The off-load's own counters (the receipt does not carry them):
+**The RED proofs (each new test file is RED at the pre-fix tree `dec56cfde`):**
 
 ```
-python -c "from daemon.services.loop_offload import counters; print(counters())"
-# -> {'submitted': N, 'completed': N, 'closed_rejected': 0, 'slow': 0, 'failed': 0, 'queue_full': 0}
+git -C /home/nea/ensemble-src worktree add --detach <scratch> dec56cfde
+cp <your-path>/tests/unit/test_journal_lock_lease_and_orphan.py <scratch>/tests/unit/
+cp <your-path>/tests/unit/test_wake_delivery_exactly_once.py    <scratch>/tests/unit/
+cp <your-path>/tests/unit/test_usage_history_count_contract.py  <scratch>/tests/unit/
+cp <your-path>/tests/unit/test_usage_path_tier_a_dedup.py       <scratch>/tests/unit/
+cd <scratch> && env -u POSTGRES_DB ... PYTHONPATH="$PWD" /home/nea/ensemble-src/.venv/bin/python \
+  -m pytest tests/unit/test_journal_lock_lease_and_orphan.py tests/unit/test_wake_delivery_exactly_once.py \
+  tests/unit/test_usage_history_count_contract.py tests/unit/test_usage_path_tier_a_dedup.py \
+  --tb=short -q -rfE -p no:cacheprovider --timeout=300
+# -> the three new files + the 2 adapted cases FAIL at dec56cfde (see the receipts below)
+git -C /home/nea/ensemble-src worktree remove <scratch>
 ```
 
-The knob analysis and the runtime-knob answer: `.agents/shared/planning/sonic-team/kingdom-gate-g1-event-loop-peg/KNOB-ANALYSIS.md` and `docs/runbooks/event-loop-peg-runtime-knobs.md`.
+**Measured receipts on THIS tip (`18af96386`):**
+
+| receipt | value |
+|---|---|
+| this lane's new + adapted tests | **43 passed** (6 + 12 + 10 + 15) |
+| regression set @ tip | **15 failed, 661 passed** |
+| regression set @ base `dec56cfde` (identical command) | **15 failed, 661 passed** |
+| **net-new reds** | **0** (identical failure sets) |
+| independent tester pack | **RESULT: PASS** (1 passed), `Repo:` = the tree under test |
+| RED @ `dec56cfde` — `test_journal_lock_lease_and_orphan.py` | 5 failed, 1 passed |
+| RED @ `dec56cfde` — `test_wake_delivery_exactly_once.py` | 5 failed, 7 passed |
+| RED @ `dec56cfde` — `test_usage_history_count_contract.py` | 3 failed, 7 passed |
+| RED @ `dec56cfde` — adapted `test_usage_path_tier_a_dedup.py` cases | 2 failed (`assert 9 == 5` @ :518, both params) |
+| mutants, each RED then reverted to GREEN | M1 lease stamp removed; M2 owner-pid branch restored; M3 orphan callback dropped; M4 cancel-arm rollback restored; M5 the M7 "no lease gate"; M6 blocking DB read restored; M7 docstring dropped; M8 count reads the LIVE list again |
+
+**The house's fence, carried:** `env -u POSTGRES_*` is a silent NO-OP (bash does not glob env names) — scrub PER VARIABLE, as above. `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` must be pinned EXPLICITLY (a `-u` on it strips the ambient guard and the boot sweep then kills LIVE processes). Scratch install dirs under a `mktemp` OUTSIDE the repo; never a live install dir, never the live journal. `PYTHONDONTWRITEBYTECODE=1`; `PYTHONPATH="$PWD"` so `daemon` resolves to the tree under test — the main checkout's `.venv` has an EDITABLE install pinning the main checkout, so `PYTHONPATH="$PWD"` is what makes the run test the right tree (verified: imports resolve to the worktree). Use the `tmp_path` fixture; never resolve a live-shaped path.
+
+---
 
 ## Bash-raises used
 
-**None.** No bash command in this lane exceeded the 600 s default, so no raise was consumed from sonic-leader. The long operations were run outside the blocking-bash budget: the benchmark legs and the test suites were bounded with `timeout` inside the command, and the release stage (the PyInstaller + frontend build) is run as a background process (`proc`), never as a blocking bash call. The fleet RAM guard refused a number of commands during the night with `budget-reservation-saturated`; **every refusal was treated as UNKNOWN, never as a result** — each was re-shaped and re-run, and the refusals are named in the module reports.
+**None.** No bash command in this lane exceeded the 600 s default, so no raise was consumed from sonic-leader. Every long operation ran OUTSIDE the blocking-bash budget as a background process (`proc`), never as a blocking call: the regression suites at base and at tip (~170 s and ~148 s), the tester-pack runs, and the RED runs.
+
+**Refusals are UNKNOWN, not results.** The fleet RAM guard refused a number of commands during this commission (including two of this lane's own `git worktree add` invocations and several of the module coders' commands). Every refusal was re-shaped and re-run; **no result in this handoff is derived from a refused command.** Two refusals are named here because they changed how a command was run: the `git worktree add` refusal (re-shaped, then succeeded) and the tester pack's missing-interpreter fallback (`PYTHON_BIN` now pinned explicitly).
+
+---
 
 ## Complexity self-assessment
 
-**`medium`** — the verdict assessed after the explore + plan and before the first dispatch; it was not softened at any point.
+**`medium`** — the verdict assessed after the explore + plan and BEFORE the first dispatch; it was not softened at any point, and it was not raised as a handover (no `handover suggestion` was issued).
 
-Reasons from the plan: the work partitioned into eight modules with **disjoint file sets** (the only shared file, `daemon/services/blueprint_matcher.py`, was sequential across two slots, and no merge conflicted); there was **no schema change and no migration** in this lane; the risk concentrated in exactly one module (the off-load), which is why the blueprint consumer ships behind a per-consumer switch rather than as a default. What pushed it above `low`: the commission was a two-ORDERED-STEP sequence with a proof gate between the steps, it touched the event loop and the upgrade/ceremony path, and it required a benchmark harness that reproduces the live shape. What kept it below `high`: every module was a contained edit with an existing seam to hook into, the failure semantics were specifiable in advance, and the leader had already decomposed the commission with the step-1/step-2 gate in place.
+Reasons from the plan: the commission partitioned into **three modules with DISJOINT file sets** (three source files, four test files, no file owned by two modules, and **no merge conflicted** — all three merges were clean `merge --no-ff`); there was **no schema change and no migration**; the risk concentrated in **two** modules (the journal-lock ownership/orphan semantics and the exactly-once arbitration), while the third (the usage-count contract) was contained. What pushed it above `low`: the repair touched a daemon-lifetime-wedging path (an orphaned acquire on the journal lock), the three properties had to be PROVEN rather than asserted (RED evidence on the pre-fix tree, mutants red in BOTH directions, a REAL foreign-PID subprocess holder — the gap the reviewer named), and the repair was ordered in slots with a real cross-module contract (`delivering_at` + the lease constant) and ONE genuine integration seam that the first merge exposed and the re-revision closed. What kept it below `high`: the reviewer's block PRESCRIBED the fix for all three blocking defects (the design was not mine to invent), every module had an existing seam to hook into, the failure semantics were specifiable in advance, and the fences ruled out the release/ceremony surface entirely.
 
-**What would have made this `high`:** a change to the compaction DECISION semantics (the 95 % gate's threshold or its inputs), a change to the journal's on-disk format, or a change to the promote path. None of those was made: the 80 % gate's *swallow* was closed (it now fires where it was silently inert — named above), the gate's *thresholds* are untouched, the journal format is untouched, and the promote path was not touched at all.
+**What would have made this `high`:** changing the journal's on-disk format, changing the upgrade/pending_op path's semantics, a schema migration, or touching the release/promote path. NONE of those was made.
+
+**What this lane did NOT do, deliberately:** the reviewer's JUDGMENT ITEM (the default-policy TTFT measurement — >=3 repetitions per leg, the enforced loadavg gate with a stated tolerance, the off-load counters in the receipt) is a RECORDED RESIDUAL and was carried forward verbatim, NOT attempted. No re-measurement of the peg itself was performed — this commission was the cancel path only.
