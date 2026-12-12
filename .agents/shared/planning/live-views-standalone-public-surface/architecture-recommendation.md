@@ -147,7 +147,7 @@
   WorkingDirectory=/home/nea/agents-ensemble
   ExecStart=/home/nea/agents-ensemble/current/ensemble-views   # wrapper -> exec current/ensemble-prod
   Environment=MALLOC_ARENA_MAX=2
-  Environment=ENSEMBLE_PUBLIC_SURFACE_ROLE=public
+  Environment=ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE=public
   Environment=ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
   Restart=on-failure
   RestartSec=10
@@ -164,7 +164,7 @@
 
 **WHY THESE DEPENDENCY SEMANTICS.** `PartOf=` propagates the promote's **stop and restart** of `ensemble-main` (`scripts/stop-ensemble.sh:794` stop; `scripts/upgrade/lib.sh:9464` start) to the views unit, and `[Install] WantedBy=ensemble-main.service` writes `ensemble-main.service.wants/ensemble-views.service`, so `systemctl start "$ENSEMBLE_RESTART_UNIT"` **also starts the views unit** — both come up on the new `current/`, closing the skew window. `Requires=`/`BindsTo=` are **rejected**: they propagate main *failure*, so the public surface would die with the main (the opposite of the goal). The pair gives restart-together **without** failure-coupling: a main crash leaves the public surface serving.
 
-**Two pipeline additions this requires (both in `scripts/upgrade/lib.sh`).**
+**THREE pipeline additions this requires — items 1 and 2 below, both in `scripts/upgrade/lib.sh`; ITEM 3, THE THIRD ARM, is in `scripts/upgrade/promote.sh`: stop the views unit BEFORE the promote's PID sweep** (the promote's `2. STOP` region `promote.sh:822-854`; the unit-stop machinery `scripts/stop-ensemble.sh:745-835` via `SU_UNIT`) — because the sweep TERMs the **same** `<INSTALL_DIR>/current/ensemble-prod` path and **`PartOf=` alone does NOT protect it**. **The arm is defined in `plan.md:66` (D9) and `proofs-and-release.md` §A.7 (LEG 7).**
 1. A **preflight** that the `.wants` symlink exists — a missing `enable` silently skips the views unit on every promote.
 2. A **second hand-back verification leg** on the views port. The existing primitive `_handback_serving_probe` (`lib.sh:8428-8476`) already compares `/livez`'s `version` against `PROMOTE_EXPECTED_VERSION` (`:8463-8474`) and fail-fasts on `livez-version-mismatch` — but it probes `http://localhost:$port` (`lib.sh:6343`, `:6508`, `:6623`), so **a LAN-IP-bound standalone is invisible to it**. The new leg must probe `http://192.168.1.151:9850`.
 
@@ -369,7 +369,7 @@ Not (a) a code-default change: making the default `https://view.ensem.dev` makes
 3. the `www` vhost question (UNVERIFIED 2) is answered — it changes the Emperor's edge list, not this design;
 4. a **privileged ufw allow-rule** for `192.168.1.151:9850` scoped to the Envoy/cluster source range (operator act, UNVERIFIED);
 5. the views unit is **pre-registered** in the fleet RAM reservation ledger (the fleet budget is currently saturated);
-6. the promote pipeline gains the preflight (`.wants` symlink) and the second hand-back leg (LAN-IP probe);
+6. the promote pipeline gains **THREE legs** — the preflight (`.wants` symlink), the second hand-back leg (LAN-IP probe), **and THE THIRD ARM: stop the views unit BEFORE the promote's PID sweep** (`PartOf=` alone does NOT protect it — `plan.md:66`, proofs §A.7);
 7. the guard tables list `ensemble-views.service` and `9850`;
 8. the edge route commit is prepared but **not pushed** until the release is promoted and 9850 answers.
 
@@ -382,7 +382,7 @@ Not (a) a code-default change: making the default `https://view.ensem.dev` makes
 3. **The public-DNS / public-audience act** — separate from the release; until it lands, "public" means "reachable by the edge" (a private-LAN/VPN audience today).
 4. **The XFF topology pin at the edge** (UNVERIFIED 1) — Envoy must present the client IP as the rightmost entry, or the per-IP bucket stays degenerate.
 5. **The fleet RAM reservation** for the second long-lived process.
-6. **The promote-pipeline additions** (preflight + second hand-back leg) and the decision on the second process's binary path / argv[0].
+6. **The promote-pipeline additions — THREE legs** (preflight + second hand-back leg + **THE THIRD ARM: stop the views unit BEFORE the promote's PID sweep** — `PartOf=` alone does NOT protect it; `plan.md:66`, proofs §A.7) and the decision on the second process's binary path / argv[0].
 
 ---
 
@@ -395,7 +395,7 @@ The recommendation is complete and decided. Two things are outstanding and neith
 
 ## 18. THE THREE-SHAPE EXPOSURE-CLOSURE DECISION RECORD — the main app's public exposure after the split
 
-**WHAT THIS SECTION IS.** The decision record for `private_shape_decision` — the exposure choice for the **MAIN** app once the split lands. It was carried by **NO artifact**: proofs-and-release.md §3.1 records it as "**NOT CARRIED, AND NOT IN THE PLAN, THE CENSUS OR THE ARCHITECTURE FILE EITHER — MISSING FROM ALL FOUR**", with only fragments surviving (§13 item 2 and §16 act 2 of this file, plus `phase-a-standalone-role.md:923` — "closing it on the main is the privatisation's job, not this release's"). **This section PRESENTS the choice; it does not make it** (§18.5). It does not change the mechanism: **§1–§17 stand as written.** It is ADDITIVE to §17's list of outstanding items — the shape choice is a **third** outstanding item, and it is a **reserved decision**, not an unverified fact.
+**WHAT THIS SECTION IS.** The decision record for `private_shape_decision` — the exposure choice for the **MAIN** app once the split lands. It was carried by **NO artifact**: proofs-and-release.md §3.1 records it as "**NOT CARRIED, AND NOT IN THE PLAN, THE CENSUS OR THE ARCHITECTURE FILE EITHER — MISSING FROM ALL FOUR**", with only fragments surviving (§13 item 2 and §16 act 2 of this file, plus `phase-a-standalone-role.md:925` — "closing it on the main is the privatisation's job, not this release's"). **This section PRESENTS the choice; it does not make it** (§18.5). It does not change the mechanism: **§1–§17 stand as written.** It is ADDITIVE to §17's list of outstanding items — the shape choice is a **third** outstanding item, and it is a **reserved decision**, not an unverified fact.
 
 **CONSOLIDATION BY REFERENCE — NOTHING IS DELETED.** The two fragments stay in place and are carried here, not replaced: **§13 item 2** (the `www` vhost visibility question — now **ANSWERED**, §18.4) and **§16 act 2** (the same question as a named act for the Emperor — now carried as §18.5 items (e)/(f)). This section adds what they never carried: the three **exposure-closure** shapes, the ordering, the current-state statement, and the verification legs.
 
