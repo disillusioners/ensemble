@@ -15,6 +15,37 @@ from daemon.services.ram_guard import get_ram_guard, set_ram_guard
 from daemon.services.ram_guard.guard import RamGuard
 from daemon.services.ram_guard.verdict import STATE_REFUSED
 from daemon.services.ram_guard.platform.ladder import platform_supported
+from tests.unit.services.ram_guard_boot_sweep_overlay import isolate_boot_sweep
+
+
+#: The boot-sweep overlay's interception record for THIS process.
+#: HOST STATE, never a measurement constant — no assertion depends on it.
+BOOT_SWEEP_INTERCEPTED: list = []
+
+
+@pytest.fixture(autouse=True)
+def _isolate_the_boot_sweep(monkeypatch):
+    """TEST-ONLY: isolate the boot path's HOST interaction.
+
+    The instrument is the SHARED, canonical-shaped helper
+    (``tests/unit/services/ram_guard_boot_sweep_overlay.py``): it patches
+    ``linux_cgroup.run`` and intercepts ONLY
+    ``["systemctl", "stop", <ensemble-exec-*>]``; ``list-units`` and
+    ``reset-failed`` pass through; nothing else is touched.  See the helper's
+    module docstring for the full shape and the no-assertion-disabled proof.
+
+    Teardown: ``monkeypatch`` restores the original ``run``; the interception
+    record is appended to the module list and printed (evidence only).
+    """
+    intercepted = isolate_boot_sweep(monkeypatch)
+    print("BOOT_SWEEP_OVERLAY: active", flush=True)
+    yield intercepted
+    BOOT_SWEEP_INTERCEPTED.extend(intercepted)
+    print(
+        "BOOT_SWEEP_OVERLAY: intercepted %d systemctl stop call(s): %s"
+        % (len(intercepted), intercepted),
+        flush=True,
+    )
 
 
 @pytest.fixture
@@ -692,3 +723,53 @@ def test_the_guard_never_echoes_a_forwarded_variable_value(caplog):
     assert caplog.records, "the spawn line must be published"
     assert sentinel not in caplog.text
     assert sentinel not in format_ram_envelope(record)
+
+
+def test_the_state_read_then_the_path_read_resolves_the_same_cgroup(
+    tmp_path, monkeypatch
+):
+    """T-B1 REGRESSION — the ONE read serves BOTH consumers.
+
+    RED against the partial-cache defect: a unit read through
+    ``unit_state()`` and then read again through ``_cgroup_dir_for``
+    within the TTL must NOT report "not alive" spuriously — the cgroup
+    path must still resolve — and it must cost ONE fork.
+    """
+    from daemon.services.ram_guard.platform import linux_cgroup
+    from daemon.services.ram_guard.platform.base import ArmedExecution
+
+    cgroup_root = tmp_path / "cgroup"
+    unit_dir = cgroup_root / "system.slice" / "ensemble-exec-t-1.service"
+    unit_dir.mkdir(parents=True)
+    calls = []
+
+    class _Completed:
+        stdout = "ControlGroup=/system.slice/ensemble-exec-t-1.service\n"
+        stderr = ""
+        returncode = 0
+
+    def fake_run(argv, timeout=None):
+        calls.append(list(argv))
+        return _Completed()
+
+    monkeypatch.setattr(linux_cgroup, "run", fake_run)
+    enforcer = linux_cgroup.LinuxCgroupEnforcer(
+        cgroup_root=cgroup_root, cgroup_cache_ttl_seconds=60.0
+    )
+    handle = ArmedExecution(
+        kind="linux-cgroup",
+        pid=4242,
+        pgid=4242,
+        unit="ensemble-exec-t-1.service",
+        tracking_id="t-1",
+        process=None,
+        metadata={},
+    )
+    state = enforcer.unit_state(handle)
+    assert state is not None, state
+    assert state.control_group == "/system.slice/ensemble-exec-t-1.service"
+    # the SECOND consumer — the path — must STILL resolve (the defect made
+    # it answer "the cgroup path is UNKNOWN" ⇒ "not alive")
+    assert enforcer.unit_alive(handle) is True
+    # ONE fork for both consumers (the read is shared through the cache)
+    assert len(calls) == 1, calls

@@ -16,6 +16,7 @@ import threading
 import pytest
 
 from daemon.services.ram_guard.budget import BudgetLedger
+from daemon.services.ram_guard.verdict import STATE_KILL_FAILED
 from tests.unit.services.ram_guard_fixtures import FakeProc, write_proc_tree
 from tests.unit.services.test_ram_guard_guard import (
     CEILING_BYTES,
@@ -29,6 +30,33 @@ from tests.unit.services.test_ram_guard_guard import (
 
 MIB = 1024 * 1024
 GIB = 1024 * MIB
+
+#: The admission floor F (256 MiB) — the ADMISSION gate (unchanged).
+FLOOR = 256 * MIB
+
+#: The unmeasured-exposure cap U (2 GiB) — the burst window's bound.
+UNMEASURED_BUDGET = 2 * GIB
+
+#: The PAPER floor — the paper a fresh execution holds (the
+#: fleet-reservation lane's split).  The import is GUARDED so this file
+#: still runs against the PRE-FIX tree (where the paper floor IS F).
+try:
+    from daemon.services.ram_guard.budget import PAPER_FLOOR_CAP_BYTES
+except ImportError:  # pragma: no cover — the pre-fix tree
+    PAPER_FLOOR_CAP_BYTES = FLOOR
+
+#: The paper floor the LEDGER uses — DERIVED from the code, never a literal.
+PAPER_FLOOR = min(FLOOR, PAPER_FLOOR_CAP_BYTES)
+
+
+def burst_window() -> int:
+    """How many fresh executions the unmeasured cap admits.
+
+    The window is U of PROVISIONAL paper ⇒ the count scales with the
+    PAPER floor (the algebra is unchanged).  At the PRE-FIX tree the
+    paper floor IS F ⇒ the count is 8.
+    """
+    return int((UNMEASURED_BUDGET - FLOOR) // PAPER_FLOOR) + 1
 
 
 # ── D1 — the admission race ───────────────────────────────────────────────
@@ -75,7 +103,12 @@ def test_concurrent_admissions_cannot_exceed_the_fleet_budget():
             else:
                 refused.append(str(result.reason))
 
-    threads = [threading.Thread(target=admit, args=(index,)) for index in range(12)]
+    # the fan-out that saturates under concurrency scales with the PAPER
+    # floor (the cap is U of provisional paper; the algebra is unchanged)
+    fan_out = burst_window() + 4
+    threads = [
+        threading.Thread(target=admit, args=(index,)) for index in range(fan_out)
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -85,10 +118,10 @@ def test_concurrent_admissions_cannot_exceed_the_fleet_budget():
     assert total <= limit, (total, limit)
     assert granted, "every admission was refused"
     assert refused, "the race let every admission through"
-    # The unmeasured cap is EXACT under the serialized lock: 8 fresh
-    # executions fill U = 2 GiB, the rest are refused.
-    assert len(granted) == 8, (len(granted), refused)
-    assert total == 8 * 256 * MIB, total
+    # The unmeasured cap is EXACT under the serialized lock: the fresh
+    # executions that fill U = 2 GiB are admitted, the rest are refused.
+    assert len(granted) == burst_window(), (len(granted), refused)
+    assert total == burst_window() * PAPER_FLOOR, total
     # And the ledger agrees with what was granted.
     assert ledger.fleet_reserved_bytes() == total, (
         ledger.fleet_reserved_bytes(),
@@ -202,11 +235,25 @@ def test_a_failed_kill_keeps_the_reservation(tmp_path, kill_census_recording):
     # ``kill_census_recording`` double — so the survivor really survives
     # and the post-kill probe cannot confirm the death.)
     assert record.reason == "kill-failed", record.reason
-    assert record.reservation_returned is False
-    assert guard.budget_snapshot().as_dict()["fleet_reserved_bytes"] == reserved, (
+    # THE SUBJECT (the safety pin), stated as a SAFETY INVARIANT — never an
+    # amount: the failed kill must NOT return the reservation, the record
+    # must stay KILL_FAILED and still be in the registry, and the fleet
+    # must still hold SOMETHING for the survivors.
+    # (RE-CUT: the pre-redesign pin compared the ledger to the ADMISSION's
+    # provisional paper; after the v0.32.49 hand-off the ledger holds the
+    # record's DERIVED paper — ``min(paper floor, record.ceiling_bytes)``.
+    # The stale amount assertion failed first, so this subject was never
+    # reached.)
+    assert record.reservation_returned is False, (
         "a FAILED kill returned the reservation — the survivors still hold "
         "their memory"
     )
+    assert record.state == STATE_KILL_FAILED, record.state
+    assert guard.read_verdict(TRACKING_ID) is record, "the record left the registry"
+    fleet = guard.budget_snapshot().as_dict()["fleet_reserved_bytes"]
+    assert fleet != 0, "a FAILED kill returned the reservation"
+    # the DERIVED paper is the semantic — computed, never a literal
+    assert fleet == min(PAPER_FLOOR, CEILING_BYTES), (fleet, PAPER_FLOOR, CEILING_BYTES)
 
     # A CONFIRMED release returns it.
     guard.release(TRACKING_ID, force=True)

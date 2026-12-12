@@ -235,6 +235,23 @@ class SpawnRecord:
     ever_members: tuple[int, ...] = ()
     #: The bounded sample series the under-report bound is derived from.
     sample_totals: list[int] = field(default_factory=list)
+    #: The LEDGER's measurement anchor — the TRI-STATE
+    #: (fleet-reservation lane): ``""`` (NO cgroup basis ⇒ the ledger
+    #: reads the ``/proc`` basis, byte-identical to the pre-fix view),
+    #: ``"measured"`` (the unit's cgroup was read ⇒ the ledger's measured
+    #: value is ``ledger_measured_bytes``), ``"vanished"`` (the unit's
+    #: cgroup is GONE ⇒ the ledger holds the SMALL paper floor).
+    #: Never published (an operational field).
+    ledger_anchor_state: str = ""
+    #: The anchor's value — the unit's cgroup ``memory.current``.  Never
+    #: published (an operational field).
+    ledger_measured_bytes: int = 0
+    #: The LAST OBSERVED cgroup path of this record's unit — the "the unit
+    #: was observed ALIVE" gate.  A unit that reports an EMPTY
+    #: ``ControlGroup`` (the shape every vanished unit reports) can only
+    #: be read as GONE when this field is non-empty: "not started" is not
+    #: "gone" — that conflation is the cluster-E defect.  Never published.
+    unit_cgroup_path: str = ""
 
     # ── Derived helpers ────────────────────────────────────────────────────
 

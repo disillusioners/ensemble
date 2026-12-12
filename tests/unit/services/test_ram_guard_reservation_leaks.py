@@ -31,6 +31,7 @@ runs over a synthetic procfs tree (the house ``make_guard`` fixture).
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
@@ -53,6 +54,17 @@ from tests.unit.services.test_ram_guard_guard import (
 MIB = 1024 * 1024
 #: The admission floor F (256 MiB) — also a fresh execution's paper.
 FLOOR = 256 * MIB
+
+#: The PAPER floor — the paper an UNMEASURED execution holds (the
+#: fleet-reservation lane's split).  The import is GUARDED so this file
+#: still runs against the PRE-FIX tree (where the paper floor IS F).
+try:
+    from daemon.services.ram_guard.budget import PAPER_FLOOR_CAP_BYTES
+except ImportError:  # pragma: no cover — the pre-fix tree
+    PAPER_FLOOR_CAP_BYTES = FLOOR
+
+#: The paper floor the LEDGER uses — DERIVED from the code, never a literal.
+PAPER_FLOOR = min(FLOOR, PAPER_FLOOR_CAP_BYTES)
 
 
 #: The SYNTHETIC MemAvailable the guard-level fixtures answer.  (The
@@ -347,7 +359,7 @@ class TestTheTtlSafetyNet:
         }
         assert remaining_ids == {second.reservation_id}, remaining_ids
         assert ledger.fleet_reserved_bytes() == (
-            min(FLOOR, 512 * MIB) + second.reserved_bytes
+            min(PAPER_FLOOR, 512 * MIB) + second.reserved_bytes
         ), ledger.fleet_reserved_bytes()
 
     def test_the_admit_time_sweep_still_reclaims_a_true_leak(self):
@@ -1058,3 +1070,601 @@ class TestTheProcLaneOrphanPathReleasesTheGrant:
             "ram_tracking_id"
         )
         assert guard._budget.live_grants() == 0
+
+
+# ── The unit-vanish retirement (the fleet-reservation lane) ─────────────────
+
+
+class _ScriptedUnitState:
+    """A scripted unit-state reader (NO host interaction).
+
+    The reader answers the guard's ONE unit read with a FIXED shape ⇒ the
+    tests are deterministic and never touch systemd.
+    """
+
+    def __init__(self, state, usage_result=None):
+        self.name = "linux-cgroup"
+        self.state = state
+        self.usage_result = usage_result
+        self.unit_state_calls = 0
+        self.usage_calls = 0
+
+    def unit_state(self, handle):
+        self.unit_state_calls += 1
+        if getattr(self.state, "read_failed", False):
+            # the REAL enforcer's shape: a failed read ⇒ None (UNKNOWN)
+            return None
+        return self.state
+
+    def usage(self, handle):
+        self.usage_calls += 1
+        return self.usage_result
+
+
+def _unit_state(**kwargs):
+    """The unit-state shape (the platform's own dataclass)."""
+    from daemon.services.ram_guard.platform.linux_cgroup import UnitState
+
+    return UnitState(**kwargs)
+
+
+def _usage(*, rss_bytes=0, complete=True, metric="cgroup:memory.current"):
+    from daemon.services.ram_guard.platform.base import UsageBytes
+
+    return UsageBytes(
+        rss_bytes=int(rss_bytes),
+        deciding_bytes=int(rss_bytes),
+        member_count=0,
+        complete=bool(complete),
+        metric=metric,
+    )
+
+
+#: The N-01 shape — MEASURED on this host through the production arm
+#: path (the R7 leg): a vanished unit reports rc == 0, an EMPTY
+#: ``ControlGroup``, ``LoadState=not-found``, ``ActiveState=inactive``,
+#: ``SubState=dead``.
+N01_VANISHED = dict(
+    control_group="",
+    active_state="inactive",
+    sub_state="dead",
+    load_state="not-found",
+    result="success",
+)
+
+#: The ALIVE shape — the unit's cgroup exists.
+ALIVE = dict(
+    control_group="/system.slice/ensemble-exec-t-1.service",
+    active_state="active",
+    sub_state="running",
+    load_state="loaded",
+    result="success",
+)
+
+UNIT_NAME = "ensemble-exec-t-1.service"
+
+
+def _service_guard(
+    tmp_path, monkeypatch, *, fence=True, state=None, usage_result=None, samples=True
+):
+    """A guard with a SERVICE-CONTAINED record and a scripted reader."""
+    from daemon.services.ram_guard.guard import RamGuard
+
+    guard, _root = make_guard(
+        tmp_path,
+        platform="linux",
+        daemon_footprint=_FixedFootprint(256 * MIB),
+        exec_deny_unit_spawn=bool(fence),
+    )
+    monkeypatch.setattr(guard, "_available_bytes", lambda: AVAILABLE)
+    reader = _ScriptedUnitState(
+        state if state is not None else _unit_state(**N01_VANISHED), usage_result
+    )
+    monkeypatch.setattr(guard, "_enforcer", reader)
+    # The payload's LIVENESS is the ENV-STAMP index's business (R6's free
+    # positive-liveness term): by default NO live process carries the
+    # stamp (the payload is gone) ⇒ the unit-state read decides.
+    monkeypatch.setattr(guard, "_scan_env_stamp_index", lambda records: {})
+    outcome = _admit(guard, tracking_id="t-1", instance_id="i-1")
+    record = guard.register(
+        tracking_id="t-1",
+        instance_id="i-1",
+        lane="bash",
+        pid=4242,
+        pgid=4242,
+        start_time_jiffies=1,
+        ceiling_bytes=512 * MIB,
+        unit=UNIT_NAME,
+        containment="service",
+        reserved_bytes=outcome.reserved_bytes,
+    )
+    assert record is not None
+    if not samples:
+        # the STRANDED shape: never sampled, and the scan was incomplete
+        record.samples = 0
+        record.group_scan_complete = False
+        monkeypatch.setattr(guard, "_sample_record", lambda *a, **k: None)
+    # the unit's cgroup directory (the ALIVE shape needs it to exist)
+    from pathlib import Path as _Path
+
+    cgroup_dir = _Path(guard._cgroup_root) / "system.slice" / UNIT_NAME
+    cgroup_dir.mkdir(parents=True, exist_ok=True)
+    return guard, reader, record
+
+
+def _vanish(guard, reader) -> None:
+    """The unit VANISHES — the N-01 shape, and its cgroup is GONE.
+
+    The kernel removes the cgroup when the unit's tree is gone ⇒ the
+    directory goes with it (the guard's ALIVE branch tests the
+    directory's existence).
+    """
+    reader.state = _unit_state(**N01_VANISHED)
+    cgroup_dir = Path(guard._cgroup_root) / "system.slice" / UNIT_NAME
+    if cgroup_dir.exists():
+        for child in cgroup_dir.iterdir():
+            child.unlink()
+        cgroup_dir.rmdir()
+
+
+class TestTheUnitVanishRetirement:
+    """T1/T2 + the R-GO tri-state + the fence gate (the fleet-reservation lane)."""
+
+    def test_a_cleanly_finished_vanished_unit_returns_its_paper_on_the_next_tick(
+        self, tmp_path, monkeypatch
+    ):
+        """T1 — the CLEANLY-FINISHED shape: the paper returns on the tick.
+
+        The fixture is the N-01 shape EXACTLY (rc == 0, an EMPTY
+        ``ControlGroup``, ``LoadState=not-found``, ``ActiveState=inactive``,
+        ``SubState=dead``) — measured on this host through the production
+        arm path — and the record was observed ALIVE first, so "not
+        started" can never read as "gone".
+        """
+        guard, reader, record = _service_guard(tmp_path, monkeypatch)
+        # the first tick OBSERVES the unit alive ⇒ the remembered path
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        assert record.unit_cgroup_path == ALIVE["control_group"]
+        before = _fleet_reserved(guard)
+        assert before > 0
+        # the unit vanishes (the N-01 shape) and its cgroup is GONE
+        _vanish(guard, reader)
+        guard._tick_once()
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+        assert record.tracking_id not in guard._registry
+        assert guard.read_verdict("t-1") is record
+
+    def test_a_stranded_vanished_unit_returns_its_paper_on_the_next_tick(
+        self, tmp_path, monkeypatch
+    ):
+        """T1 — the STRANDED shape (samples == 0, an incomplete scan).
+
+        The sweep never judges this shape (``samples <= 0`` and
+        ``group_scan_complete`` gate it) ⇒ this is the population that
+        holds paper INDEFINITELY (anomaly e6b48d9f).
+        """
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, samples=False
+        )
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        assert record.unit_cgroup_path == ALIVE["control_group"]
+        assert record.samples == 0
+        assert record.group_scan_complete is False
+        before = _fleet_reserved(guard)
+        assert before > 0
+        _vanish(guard, reader)
+        guard._tick_once()
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+        assert record.tracking_id not in guard._registry
+
+    def test_a_live_unit_keeps_its_paper_after_the_same_tick(
+        self, tmp_path, monkeypatch
+    ):
+        """Direction B — a LIVE unit's paper is STILL HELD (no live watch dropped)."""
+        guard, reader, record = _service_guard(tmp_path, monkeypatch)
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        before = _fleet_reserved(guard)
+        assert before > 0
+        guard._tick_once()
+        assert _fleet_reserved(guard) == before, _fleet_reserved(guard)
+        assert record.tracking_id in guard._registry
+
+    def test_the_retire_goes_through_the_single_factored_path(
+        self, tmp_path, monkeypatch
+    ):
+        """R1 — the retire is the ONE factored 4-step block."""
+        from daemon.services.ram_guard.verdict import STATE_RELEASED
+
+        guard, reader, record = _service_guard(tmp_path, monkeypatch)
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        _vanish(guard, reader)
+        guard._tick_once()
+        # 1. the record left the registry
+        assert record.tracking_id not in guard._registry
+        # 2. the terminal state
+        assert record.state == STATE_RELEASED
+        # 3. the verdict is still READABLE (the released cache)
+        assert guard.read_verdict("t-1") is record
+        # 4. the paper came back exactly once
+        assert record.reservation_returned is True
+        assert _fleet_reserved(guard) == 0
+
+    def test_a_failed_unit_read_keeps_the_paper_and_latches_the_warning(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """T2 — a READ FAILURE keeps the paper and warns ONCE (the latch)."""
+        import logging
+
+        guard, reader, record = _service_guard(tmp_path, monkeypatch)
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        before = _fleet_reserved(guard)
+        # the read FAILS (rc != 0) ⇒ the state is UNKNOWN
+        reader.state = _unit_state(read_failed=True, returncode=1)
+        with caplog.at_level(logging.WARNING):
+            for _ in range(5):
+                guard._tick_once()
+        # the paper is KEPT (fail-safe)
+        assert _fleet_reserved(guard) == before, _fleet_reserved(guard)
+        assert record.tracking_id in guard._registry
+        # the counter is the SIGNAL (a NUMBER)
+        stats = guard.unit_state_probe_stats()
+        assert stats["failures"] >= 1, stats
+        # the WARNING is LATCHED: ONE warning line for the fault signature
+        warnings = [
+            record_ for record_ in caplog.records
+            if "unit-state read FAILED" in record_.getMessage()
+        ]
+        assert len(warnings) == 1, [r.getMessage() for r in warnings]
+        assert stats["warnings"] == 1, stats
+
+    def test_a_kill_failed_record_keeps_its_paper_when_its_unit_reads_gone(
+        self, tmp_path, monkeypatch
+    ):
+        """T-B3 (Leader's rule) — the GONE leg must NOT retire a KILL-FAILED record.
+
+        A record whose kill FAILED keeps its survivors' memory counted (the
+        union is NOT confirmed empty) ⇒ the GONE leg must leave its paper
+        alone even when its unit independently reads GONE.
+        """
+        from daemon.services.ram_guard.reasons import REASON_KILL_FAILED
+        from daemon.services.ram_guard.verdict import STATE_KILL_FAILED
+
+        guard, reader, record = _service_guard(tmp_path, monkeypatch)
+        # the unit was ALIVE ⇒ its cgroup path is remembered
+        reader.state = _unit_state(**ALIVE)
+        assert guard._unit_state(record) == guard.UNIT_STATE_ALIVE
+        # the kill FAILED (the ladder could not stop the union)
+        record.state = STATE_KILL_FAILED
+        record.reason = REASON_KILL_FAILED
+        # the unit then VANISHES ⇒ the unit-state read says GONE
+        _vanish(guard, reader)
+        assert guard._unit_state(record) == guard.UNIT_STATE_GONE
+        before = _fleet_reserved(guard)
+        papers_before = dict(guard._budget.reservation_papers(guard._registry_view()))
+        retired = guard._retire_vanished_units()
+        assert retired == 0, retired
+        assert record.tracking_id in guard._registry, (
+            "the GONE leg retired a KILL-FAILED record"
+        )
+        assert getattr(record, "reservation_returned", False) is False
+        assert _fleet_reserved(guard) == before
+        assert dict(
+            guard._budget.reservation_papers(guard._registry_view())
+        ) == papers_before
+
+    def test_the_fence_off_gate_keeps_the_paper_and_the_record(
+        self, tmp_path, monkeypatch
+    ):
+        """R-GO-6 — with the fence OFF the fast path NEVER fires.
+
+        The production default: the deny fence is OFF ⇒ the escape cannot
+        be excluded ⇒ the GONE predicate is UNKNOWN ⇒ the paper is KEPT and
+        the record STAYS in the registry (both shapes).
+        """
+        for samples in (True, False):
+            guard, reader, record = _service_guard(
+                tmp_path / ("stranded" if not samples else "clean"),
+                monkeypatch,
+                fence=False,
+                samples=samples,
+            )
+            reader.state = _unit_state(**ALIVE)
+            guard._tick_once()
+            before = _fleet_reserved(guard)
+            _vanish(guard, reader)
+            for _ in range(3):
+                guard._tick_once()
+            # the paper is NOT RETURNED (the record is still watched) — it
+            # may be REDUCED to the small floor (leg B's accounting cure),
+            # but the fleet still holds paper for a vanished execution.
+            assert _fleet_reserved(guard) > 0, _fleet_reserved(guard)
+            assert _fleet_reserved(guard) <= before, _fleet_reserved(guard)
+            assert record.tracking_id in guard._registry
+            # the retire leg NEVER fired (the fence is OFF ⇒ the GONE
+            # predicate is UNKNOWN ⇒ the reservation is KEPT)
+            assert guard._retire_vanished_units() == 0
+
+    def test_the_ledger_anchor_is_measured_when_the_cgroup_is_readable(
+        self, tmp_path, monkeypatch
+    ):
+        """R-GO-3 (1) — MEASURED ⇒ the anchor is the unit's memory.current."""
+        # the fence is OFF here: the ANCHOR (leg B) is always on, and the
+        # record must STAY so the ledger's paper can be read (the fence
+        # only gates leg A's retire).
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, fence=False, usage_result=_usage(rss_bytes=7 * MIB)
+        )
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        assert record.ledger_anchor_state == "measured", record.ledger_anchor_state
+        assert record.ledger_measured_bytes == 7 * MIB
+
+    def test_the_ledger_anchor_is_vanished_when_the_cgroup_is_gone(
+        self, tmp_path, monkeypatch
+    ):
+        """R-GO-3 (2) — VANISHED ⇒ the ledger holds the SMALL floor.
+
+        The fence is OFF here: the ANCHOR (leg B) is always on, and the
+        record must STAY so the ledger's paper can be read (the fence only
+        gates leg A's retire).
+        """
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, fence=False, usage_result=_usage(rss_bytes=7 * MIB)
+        )
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        assert record.ledger_anchor_state == "measured"
+        # the unit reports NO cgroup ⇒ it is gone
+        _vanish(guard, reader)
+        guard._tick_once()
+        assert record.ledger_anchor_state == "vanished", record.ledger_anchor_state
+        papers = guard._budget.reservation_papers(guard._registry_view())
+        assert papers[record.tracking_id] == PAPER_FLOOR, papers
+
+    def test_the_ledger_anchor_keeps_the_proc_view_without_a_cgroup_basis(
+        self, tmp_path, monkeypatch
+    ):
+        """R-GO-3 (3) — NO cgroup basis ⇒ the EXISTING /proc view, unchanged."""
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, usage_result=_usage(rss_bytes=7 * MIB)
+        )
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        # the anchor is cleared ⇒ the ledger reads the /proc view: the
+        # record's OWN /proc measurement (0 here) + the margin, clamped
+        # into [the small floor, min(ceiling, RC)]
+        record.ledger_anchor_state = ""
+        record.ledger_measured_bytes = 0
+        papers = guard._budget.reservation_papers(guard._registry_view())
+        assert papers[record.tracking_id] == min(
+            max(PAPER_FLOOR, 0 + 256 * MIB), min(512 * MIB, 2 * 1024 * MIB)
+        ), papers
+
+    def test_the_ledger_anchor_is_sticky_when_the_cgroup_is_unreadable(
+        self, tmp_path, monkeypatch
+    ):
+        """R-GO-3 (4) — UNREADABLE-BUT-ALIVE ⇒ the PREVIOUS anchor is kept.
+
+        The execution may be GROWING ⇒ freeing its paper would break the
+        "a growing execution never frees paper" invariant.
+        """
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, usage_result=_usage(rss_bytes=7 * MIB)
+        )
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        assert record.ledger_anchor_state == "measured"
+        assert record.ledger_measured_bytes == 7 * MIB
+        # the cgroup exists but memory.current could not be read
+        reader.usage_result = _usage(rss_bytes=0, complete=False, metric="cgroup:memory.current")
+        guard._tick_once()
+        assert record.ledger_anchor_state == "measured", record.ledger_anchor_state
+        assert record.ledger_measured_bytes == 7 * MIB
+
+    def test_the_measured_paper_tracks_the_measurement(self, tmp_path):
+        """T9 — the paper TRACKS the measurement (formula + sensitivity)."""
+        from daemon.services.ram_guard.budget import BudgetLedger
+
+        ledger = BudgetLedger(
+            fleet_fraction=0.60,
+            fleet_reserve_bytes=512 * MIB,
+            fleet_hard_cap_bytes=6 * 1024 * MIB,
+            lane_fraction=0.75,
+            ceiling_floor_bytes=FLOOR,
+            reserve_margin_bytes=0,
+        )
+        from tests.unit.services.test_ram_guard_reservation_ledger import _ViewRecord
+
+        # the measurement is ABOVE the small floor ⇒ the paper IS the
+        # measurement (the margin is 0 here, so the sensitivity is visible)
+        record = _ViewRecord(
+            "t-1", "i-1", ceiling_bytes=512 * MIB, last_total_bytes=128 * MIB, samples=1
+        )
+        papers = ledger.reservation_papers([record])
+        assert papers["t-1"] == 128 * MIB, papers
+        record.last_total_bytes = 256 * MIB
+        papers = ledger.reservation_papers([record])
+        assert papers["t-1"] == 256 * MIB, papers
+
+    def test_the_release_and_the_tick_race_returns_the_paper_exactly_once(
+        self, tmp_path, monkeypatch
+    ):
+        """R-GO-7 — the race is BOUNDED: the paper comes back EXACTLY ONCE."""
+        import threading
+
+        guard, reader, record = _service_guard(tmp_path, monkeypatch)
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        reader.state = _unit_state(**N01_VANISHED)
+        before = _fleet_reserved(guard)
+        assert before > 0
+        errors: list = []
+
+        def release() -> None:
+            try:
+                guard.release("t-1", force=True)
+            except Exception as exc:  # noqa: BLE001 — the race must not raise
+                errors.append(exc)
+
+        def tick() -> None:
+            try:
+                guard._tick_once()
+            except Exception as exc:  # noqa: BLE001 — the race must not raise
+                errors.append(exc)
+
+        for _ in range(200):
+            release()
+            tick()
+        assert not errors, errors
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+        assert record.reservation_returned is True
+
+
+class TestTheRetireLockInterleaving:
+    """R-GO-7 — the THREADED race smoke: ``release()`` vs ``_tick_once()``.
+
+    The sequential 200-iteration leg above proves the *at-most-once* bookkeeping under a
+    single thread.  THIS leg proves it under REAL CONTENTION: two threads, a barrier so
+    both contend on the SAME record in every iteration, a FRESH record per iteration, and
+    a spy on the ledger's ``release_grant`` — the grant must be returned EXACTLY ONCE per
+    tracking id.  No real units, no ``systemctl``, no host path: the enforcer is the
+    scripted reader and the cgroup root is a tmp tree.
+    """
+
+    ITERATIONS = 200
+    #: The in-test cap.  The PACK command runs the file under `timeout 300`, so a deadlock
+    #: inside a thread surfaces as a FAIL (the join timeout) before the shell cap fires.
+    HARD_CAP_SECONDS = 60.0
+
+    def test_release_racing_the_tick_returns_the_paper_exactly_once(
+        self, tmp_path, monkeypatch
+    ):
+        import threading
+        import time
+
+        calls: dict[str, int] = {}
+        errors: list = []
+        started = time.monotonic()
+
+        for i in range(self.ITERATIONS):
+            iteration_dir = tmp_path / f"race-{i:03d}"
+            iteration_dir.mkdir()
+            # A FRESH guard + a FRESH record: the fence is ARMED, the reader is scripted.
+            guard, reader, record = _service_guard(iteration_dir, monkeypatch, fence=True)
+            tid = record.tracking_id
+
+            # 1. Observe the unit ALIVE first — "not started" must never read as GONE.
+            reader.state = _unit_state(**ALIVE)
+            guard._tick_once()
+            assert record.tracking_id in guard._registry
+            before = _fleet_reserved(guard)
+            assert before > 0, (i, before)
+
+            # 2. The unit VANISHES (the N-01 shape; the fence is ARMED ⇒ GONE is provable).
+            _vanish(guard, reader)
+
+            # 3. Spy on the LEDGER's release — count CALLS per tracking id.
+            #    NOTE: every _service_guard record is ``t-1``, so the counter is
+            #    PER-ITERATION (a shared dict would accumulate across fresh guards).
+            budget = guard._budget
+            original_release = budget.release_grant
+            iteration_calls = {"count": 0, "keys": set()}
+
+            def counting_release(reservation_id, _orig=original_release):
+                key = str(reservation_id or "")
+                iteration_calls["count"] += 1
+                iteration_calls["keys"].add(key)
+                calls[key] = calls.get(key, 0) + 1
+                return _orig(reservation_id)
+
+            monkeypatch.setattr(budget, "release_grant", counting_release)
+
+            # 4. Both threads contend on the SAME record.
+            barrier = threading.Barrier(2, timeout=10)
+
+            def release_path() -> None:
+                try:
+                    barrier.wait()
+                    guard.release(tid)
+                except BaseException as exc:  # noqa: BLE001 — the race must not raise
+                    errors.append(("release", i, repr(exc)))
+
+            def tick_path() -> None:
+                try:
+                    barrier.wait()
+                    guard._tick_once()
+                except BaseException as exc:  # noqa: BLE001 — the race must not raise
+                    errors.append(("tick", i, repr(exc)))
+
+            thread_a = threading.Thread(target=release_path, name=f"release-{i}")
+            thread_b = threading.Thread(target=tick_path, name=f"tick-{i}")
+            thread_a.start()
+            thread_b.start()
+            thread_a.join(timeout=20)
+            thread_b.join(timeout=20)
+            assert not thread_a.is_alive(), f"iteration {i}: release() did not finish (deadlock?)"
+            assert not thread_b.is_alive(), f"iteration {i}: the tick did not finish (deadlock?)"
+
+            # 5. The invariants — numeric and structural, never textual.
+            # EXACTLY ONE grant return for THIS iteration's record, and the spy
+            # never saw a call for any OTHER id (a cross-record leak would show here).
+            assert iteration_calls["count"] == 1, (i, tid, iteration_calls)
+            assert iteration_calls["keys"] == {tid}, (i, iteration_calls["keys"])
+            assert record.reservation_returned is True, i
+            assert record.tracking_id not in guard._registry, i
+            # the fleet's paper is back to the pre-spawn value (a fresh guard's is 0)
+            assert _fleet_reserved(guard) == 0, (i, _fleet_reserved(guard))
+
+        elapsed = time.monotonic() - started
+        # cross-iteration total: one grant return per iteration, never two.
+        assert sum(calls.values()) == self.ITERATIONS, calls
+        assert not errors, errors
+        assert elapsed < self.HARD_CAP_SECONDS, f"{self.ITERATIONS} iterations took {elapsed:.1f}s"
+
+
+class TestTheLedgerAnchorObservedAliveGate:
+    """Review MINOR-3 — the anchor's "vanished" leg requires OBSERVED ALIVE.
+
+    The retire leg treats ``unit_cgroup_path`` as load-bearing ("not started ≠ gone",
+    the lane's divergence #1); the anchor must use the SAME gate.  Without it, a record
+    in the ``arm()``→``register()``→first-tick window — and a unit that NEVER starts —
+    is priced at the small floor instead of the full one.
+    """
+
+    def test_a_never_observed_unit_keeps_the_anchor_unchanged(
+        self, tmp_path, monkeypatch
+    ):
+        """NEVER observed alive + an empty ``ControlGroup`` ⇒ the anchor STAYS ""."""
+        guard, reader, record = _service_guard(tmp_path, monkeypatch, fence=False)
+        assert record.unit_cgroup_path == ""
+        assert record.ledger_anchor_state == ""
+        # the reader already reports the N-01 shape (an EMPTY ControlGroup)
+        guard._tick_once()
+        assert record.ledger_anchor_state == "", record.ledger_anchor_state
+        assert record.unit_cgroup_path == ""
+        # the ledger keeps its /proc view ⇒ the FULL floor, never the small one
+        papers = guard._budget.reservation_papers(guard._registry_view())
+        assert papers[record.tracking_id] == FLOOR, papers
+
+    def test_an_observed_alive_unit_that_vanishes_goes_to_the_small_floor(
+        self, tmp_path, monkeypatch
+    ):
+        """OBSERVED ALIVE ⇒ "measured"; then GONE ⇒ "vanished" + the small floor."""
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, fence=False, usage_result=_usage(rss_bytes=7 * MIB)
+        )
+        reader.state = _unit_state(**ALIVE)
+        guard._tick_once()
+        assert record.unit_cgroup_path == ALIVE["control_group"]
+        assert record.ledger_anchor_state == "measured"
+        # the unit VANISHES — and only NOW may the anchor read "vanished"
+        _vanish(guard, reader)
+        guard._tick_once()
+        assert record.ledger_anchor_state == "vanished", record.ledger_anchor_state
+        papers = guard._budget.reservation_papers(guard._registry_view())
+        assert papers[record.tracking_id] == PAPER_FLOOR, papers
