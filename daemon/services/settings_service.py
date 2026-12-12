@@ -22,6 +22,58 @@ beat env vars in pydantic-settings — so while a yaml literal exists,
 below is what makes the env tier (and the DB tier) effective for
 managed keys.
 
+ONE TIER ABOVE THIS LADDER — the metrics kill-switch (DOCUMENTED, NOT REWIRED)
+------------------------------------------------------------------------------
+
+``limits.metrics_enabled`` has ONE consumer tier that is NOT part of
+the ladder above and sits ABOVE it: the metrics gate
+(``daemon/services/metrics_gate.py``) consults ``ENSEMBLE_METRICS_ENABLED``
+FIRST, PER REQUEST, and when that variable is EXPLICITLY set the
+managed chain is irrelevant ('the env tier wins — NO DB touch at
+all'). That name therefore OUTRANKS DB override > env var
+LIMITS_METRICS_ENABLED > config.yaml literal > default.
+
+TWO DIFFERENT NAMES, TWO DIFFERENT OWNERS:
+
+* ``ENSEMBLE_METRICS_ENABLED`` — the name the GATE consults, per
+  request (the gate's own module constant ``metrics_gate.ENV_VAR``).
+* ``LIMITS_METRICS_ENABLED`` — the name the REGISTRY consults and
+  reports (this registry's ``spec.env_var`` for the key).
+
+THE TWO TIERS ALSO DISAGREE ON VALUE VOCABULARY: the gate's truthy set
+is {1, true, yes} (case-insensitive; every OTHER explicit value is
+OFF), while the registry's bool parser accepts only 'true'/'false'
+(and int 0/1) — so a raw '1' is SKIPPED by the registry's env tier
+(an invalid tier never wins) yet is ON for the gate. Recorded so the
+two names are never read as interchangeable; behaviour unchanged.
+
+THE REPORTED SHAPE CANNOT EXPRESS THE GATE'S TIER: the reported
+``source`` vocabulary is fixed to {"db","env","yaml","default"} and the
+reported ``env_value`` is read from ``spec.env_var``
+(``LIMITS_METRICS_ENABLED``) — neither can name 'the per-request env
+tier won'. A reader of the settings response therefore CANNOT learn
+from it which tier actually won: the registry's report and the gate's
+behaviour may disagree. The ladder's SEMANTICS, the ``source``
+vocabulary, the resolver's behaviour and the reporting shape are all
+UNCHANGED by this note — the gap is DOCUMENTED, not rewired.
+
+LIVE STATUS (measured 2026-12-12, read-only): BOTH names are UNSET in
+the live daemon's environment (and in the live ``.env``), so BOTH
+tiers abstain and there is NO live mismatch today. This is a
+CONFIRMED CAPABILITY GAP — a reporting surface that CANNOT report the
+tier that wins — NOT a present falsehood.
+
+HOUSE PRECEDENT (the same failure shape, another key — see the
+critical implementation note above): 'init kwargs beat env vars in
+pydantic-settings — so while a yaml literal exists,
+``LIMITS_LLM_CONCURRENCY`` is silently dead today'. A documented knob
+that is silently dead is a known class here, not a one-off.
+
+NAMED OPEN ITEM (NOT this lane's): making the DOCUMENTED name the
+CONSULTED name — i.e. changing the gate's env tier to
+``LIMITS_METRICS_ENABLED`` — is a BEHAVIOUR change; it is deliberately
+OUT of scope here and is carried by the integrator.
+
 MANAGED-KEY REGISTRY CAVEATS (binding registry docstring, decisions.md
 ruling (c)):
 
@@ -557,12 +609,22 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
         requires_restart=False,
         sensitive=False,
         description=(
-            "Metrics kill-switch (the managed tier; mirrors the "
-            "authoritative per-request env var ENSEMBLE_METRICS_ENABLED). "
-            "OFF ⇒ /metrics serves an empty 200 and the samplers stop "
-            "ticking. Effective precedence: DB override > env var "
+            "Metrics kill-switch (the managed tier). OFF ⇒ /metrics "
+            "serves an empty 200 and the samplers stop ticking. Takes "
+            "effect WITHOUT a restart. "
+            "OUTRANKED BY THE GATE: the metrics gate "
+            "(daemon/services/metrics_gate.py) consults "
+            "ENSEMBLE_METRICS_ENABLED FIRST, PER REQUEST — when that "
+            "variable is explicitly set the managed chain is irrelevant "
+            "(no DB touch at all), so ENSEMBLE_METRICS_ENABLED "
+            "OUTRANKS the whole registry ladder below (a DIFFERENT name "
+            "from the registry's own env var). "
+            "Effective precedence: DB override > env var "
             "LIMITS_METRICS_ENABLED > config.yaml literal > default. "
-            "Takes effect WITHOUT a restart."
+            "The reported source/env_value CANNOT express the gate's "
+            "tier (source is fixed to db|env|yaml|default; env_value is "
+            "read from LIMITS_METRICS_ENABLED), so this entry cannot "
+            "show which tier actually won."
         ),
     ),
     # ── tool-usage P1 (D17 + review fix U3): THREE managed keys ──────────
@@ -1138,6 +1200,22 @@ def resolve(
     Ladder (highest wins; invalid tiers are SKIPPED and do not win)::
 
         live DB row  >  os.environ[env_var]  >  snapshot yaml  >  registry default
+
+    ONE TIER SITS ABOVE THIS LADDER (NOT PART OF IT) — the metrics
+    kill-switch. The gate (``daemon/services/metrics_gate.py``)
+    consults ``ENSEMBLE_METRICS_ENABLED`` FIRST, PER REQUEST, and when
+    that variable is EXPLICITLY set the managed chain is irrelevant (no
+    DB touch at all) — so that name OUTRANKS the whole ladder above
+    for ``limits.metrics_enabled``. The registry's env tier for that
+    key is a DIFFERENT name (``LIMITS_METRICS_ENABLED``).
+
+    This resolver does NOT consult the gate's variable, and MUST NOT:
+    the reported ``source`` vocabulary is fixed to
+    {"db","env","yaml","default"} and the reported ``env_value`` is
+    read from ``spec.env_var`` — so NEITHER can express the gate's
+    per-request tier, and a reader of the settings response cannot
+    learn from it which tier actually won. (Documented capability gap;
+    the gate's behaviour is unchanged by this note.)
 
     * ``snapshot`` — the PRISTINE pre-override tier snapshot (from
       :func:`apply_db_settings_overrides`); its ``yaml_value`` is the
