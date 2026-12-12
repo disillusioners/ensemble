@@ -79,6 +79,18 @@ INSTRUMENT NAMED (§4).
 | 7 | `POSTGRES_AMBIENT_TIER2_GUARD` | REFUSED (exit 78) — the tier-2 ambient first boot is refused unless `ENSEMBLE_DB_AMBIENT_ALLOW=1` | DESTRUCTIVE (the refusal prevents an accidental ambient-POSTGRES connection) | `daemon/ensemble_config.py:138` (`assert_db_resolution_sanctioned`; token-pinned — the g8-precedence module edits this file in this merge) | the guard's docstring + the refusal MARKER log line ("DB RESOLUTION REFUSED (rogue-containment)…" — token-pinned); this table |
 | 8 | `BOOT_DISCARD_EPOCH_REFUSAL` | REFUSED — the boot-recovery discard is refused when a live heartbeat is at/after the boot epoch or the boot epoch is unavailable (reasons `discard_refused:live_heartbeat_at_or_after_boot_epoch` / `discard_refused:boot_epoch_unavailable`) | DESTRUCTIVE (refuses a discard) | the gate LANDS with the g8-discard module (a merge slot ahead of this file) INSIDE `TaskRepository.clear_all` and the `MessageQueueRepository` mirror — both token-pinned at the stable method anchor (`def clear_all`) that survives the landing | the code's own journal line (landing with the module) + this table. The reason strings are declared here VERBATIM and are deliberately NOT pinned (they do not exist in this base) |
 | 9 | `ENSEMBLE_POSTGRES_ENV_OVERRIDE` | NO env override — explicit config wins | NEUTRAL (the opt-in is EXPLICIT, so absent is the no-op) | `daemon/ensemble_config.py` (token-pinned at the stable `get_postgres_url` anchor); the resolver `resolve_postgres_settings` LANDS with the g8-precedence module — in THIS base the same absent-wins rule lives inline in `EnsembleConfig.get_postgres_url` | the resolver's own docstring (landing with the module) + this table |
+| 10 | `MEASUREMENT_SOURCE_NAMED` (document-standard row, not a measured knob) | "a configuration's ABSENCE resolves to NEUTRAL, and a MEASUREMENT's SOURCE is named — the tier, the sample time, and the instrument that read it." | n/a — the rule is stated here; it governs how claims about measurements are made (no code site; no pin) | this table (row 10) + the framing paragraph below |
+
+Row 10 is a document-standard row, not a measured knob: it states the rule that a
+measurement's source must be named (tier, sample time, instrument), which is the lesson
+this commission's data-path measurement makes sharp. Framing for row 10 — a METRIC is a
+number someone asserts about the world, and an ASSERTION ABOUT A MEASUREMENT CAN LIE
+EXACTLY LIKE A DEFAULT CAN — the scanner's absent peak-window resolving ACTIVE while the
+Settings GET reports it as set; a metric served but scoped to another tier, or served
+from a stale sample, is the SAME SHAPE — a number in a place where a reader expects the
+truth. (Note the row above says "the tier" — and this commission's measurement found the
+disk gauge is DEVICE-scoped rather than tier-scoped, which is exactly why the row says
+the source must be NAMED: tier, sample time, instrument.)
 
 ## 4. Scope decisions on the two operator-surface lies
 
@@ -257,34 +269,52 @@ intended; it is NOT dangerous). Arithmetic re-derived independently in this lane
 The receipt must state BOTH what changed AND the firing behaviour BEFORE and AFTER.
 
 OPERATION A IS NO LONGER BLOCKED ON THE DATA PATH — THE MEASURED EVIDENCE UNBLOCKS IT.
-The data path IS VERIFIED, with its instrument named: the live scheduler's own
-condition-gate receipts, plus the code chain. Two independent fires in the live daemon's
-log, an hour apart, for condition {"metric":"ensemble_disk_avail_bytes","op":"lt",
-"threshold":11958000000.0}:
+The data path IS VERIFIED, with its instrument named. Three answers:
+
+(1) IS THE GAUGE PRODUCED BY A PATH THAT IGNORES `limits.metrics_enabled`? YES. Instrument:
+the live daemon's own condition-gate receipts (two fires an hour apart), for condition
+{"metric":"ensemble_disk_avail_bytes","op":"lt","threshold":11958000000.0}:
 
   observed 62543024128.0  age_s 3.213205672102049   reason "comparison_false"  decision "skipped"
   observed 50548285440.0  age_s 19.59524175315164   reason "comparison_false"  decision "skipped"
 
-The reason token is "comparison_false" — NOT "no_data_open". Both ages are inside the
-freshness window (default 60s). So `on_no_data: open` HAS BEEN INERT for this row: the
+The reason token is "comparison_false" — NOT "no_data_open", and both ages sit inside the
+freshness window (default 60s), so the row's `on_no_data: open` HAS BEEN INERT: the
 condition has been deciding on REAL free-bytes values all along, and the cross-check
 agrees with the Dec-10 receipt ("fires ONLY when free bytes drop below 11.137 GiB").
+Code: the disk readers carry no gate check (the metrics_query wiring's disk-availability
+gauge); the sampler that drives the pull adapters starts UNCONDITIONALLY (the metrics
+sampler starts at boot); the gate's applied sites in daemon/ are exactly TWO — the census
+sampler's DB work and the metrics listener — neither is the host-gauge collection. The
+metrics DOOR never reads the switch (it is NEVER switch-gated; its lever is token
+revocation) and that file contains NO `metrics_enabled`/`metrics_gate` reference at all.
+Also: the flag's nominal lever, the TEXTFILE EXPORTER, does not exist as a component in
+this tree — `limits.metrics_textfile_dir` is declared (and registered as a managed key),
+but NO module writes it.
 
-The code chain says the host gauges are NOT downstream of the gate:
+(2) IS THE GAUGE TIER-SCOPED, AND WHICH TIER DOES THE CONDITION READ? It is
+DEVICE-scoped, not tier-scoped: the gauge reads `os.statvfs(_data_dir())`, and the live
+daemon has ENSEMBLE_DATA_DIR and DATA_DIR UNSET, so `_data_dir()` resolves "." against the
+daemon cwd = the install dir. DEVICE: `stat -c %d` gives 2049 for the install dir AND 2049
+for "/" — the SAME device (/dev/sda1 ext4), so the gauge and the house's `df -B1 /` watch
+read ONE volume and the comparison between them is meaningful (no two-volume artefact). The
+alerting seam the condition consumes (the condition's reader -> the checkpoint_metrics
+registry) reads THAT gauge — the same volume the watch reads — so there is NO tier
+mismatch for this metric. Values: `df -B1 /` at 2026-12-12T01:21:07Z = total
+246,918,062,080 B, used 201,108,533,248 B, avail 45,792,751,616 B (82%); the gauge's
+own two receipts differ by 11,999,974,688 B over exactly one hour = 11.18 GiB/h.
 
-  - the readers carry no gate check (`read_disk_avail_bytes` and the host-metrics tick in
-    the metrics_query wiring's disk-availability gauge);
-  - the gauges register into `checkpoint_metrics` (the wiring registrar imports it as
-    `cm`), which IS the registry the condition's reader consults (the condition's
-    `default_reader` -> `checkpoint_metrics.registered_metrics()`);
-  - the sampler that drives the pull adapters starts UNCONDITIONALLY (the metrics
-    sampler starts at boot);
-  - the gate's own sites are the census sampler's DB work and the refresher, and the
-    metrics DOOR is never switch-gated (its lever is token revocation).
+(3) DOES THE SETTINGS GET REPORT THE EFFECTIVE VALUE OF THE METRIC, OR A CONFIGURED
+DEFAULT? There is NO Settings surface reporting that metric at all; the metric's EFFECTIVE
+value is served on the metrics door (`GET /api/metrics/snapshot` = "the current published
+values", via the provider = the registry's published readings), which is the effective
+value, not a configured default. The same lie CLASS on the Settings surface is the
+peak-window GET — a configured default reported as if set — which this merge fixes (the
+`source` field).
 
-=> The premise's inference ("flag false ⇒ no data ⇒ the row lives on its open branch") is
-WRONG FOR THIS METRIC: the flag governs the census DB work and the tool-usage family, not
-the host gauges. That is why the managed tier's unread value does not change the answer.
+=> Operation A's data-path block is ANSWERED. Operation A is commissioned WITH THAT
+QUESTION RESOLVED, not carried, and the edit's ONLY behavioural effect is the NO-DATA case
+(fire -> skip) — the direction "UNKNOWN may never authorise" mandates.
 
 What REMAINS UNREAD (and is IMMATERIAL to this data path): the managed tier's live value.
 The env tier abstains — the live daemon's process environment (pid 3187682, the
@@ -298,19 +328,46 @@ metrics route answers 302 (auth). I did NOT read the prod DB and did NOT use a
 credential; the managed tier's live value was NOT read. It is immaterial because that
 value gates the census DB work and the tool-usage family, not the host gauges.
 
-So Operation A is no longer BLOCKED on the data path: the measured evidence unblocks it,
-and the edit's ONLY behavioural effect is the NO-DATA case (fire -> skip) — the direction
-"UNKNOWN may never authorise" mandates. Operation A is commissioned WITH THAT QUESTION
-RESOLVED, not carried.
-
 One caveat the measurement makes sharp (it belongs to the receipt, which must state the
 firing behaviour BEFORE and AFTER): the no-data branch is reached when the metric is
 NEVER PUBLISHED or when its age exceeds the freshness window (default 60s). A daemon
 RESTART is exactly a never-published window until the sampler's first tick — and
 Operation A involves ONE RESTART. So the receipt must state the behaviour in that window
 too: with `on_no_data: closed` a restart-window evaluation REFUSES to fire (safe); with
-the row's current `open` it would fire on a never-published metric. That is the concrete
-reason the edit is protective rather than merely tidy.
+the row's current `open` it would fire on a never-published metric. That is the
+concrete reason the edit is protective rather than merely tidy.
+
+**(B) THE THRESHOLD-SEMANTICS QUESTION — a NAMED OPEN QUESTION INSIDE OPERATION A,
+REPORTED AS A HYPOTHESIS WITH THE ARITHMETIC SHOWN (NOT AS A FACT), and NOT widening
+Operation A's scope on its strength — it is an INPUT to the commissioned edit, not the
+edit:** On the live volume (`df -B1 /` @ 2026-12-12T01:21:07Z, total 246,918,062,080 B):
+the row's CURRENT threshold 11,958,000,000 B = 4.843% free = 95.157% used; the INTENDED
+byte value 12,839,804,731 B = 5.200% free = 94.800% used; the watch's 90% line (10% free)
+= 24,691,806,208 B = 23.00 GiB; the gap 90%-line -> intended threshold =
+11,852,001,477 B = 11.04 GiB, which at the gauge's own measured 11.18 GiB/h is ~59
+MINUTES — i.e. the schedule would fire ~59 min later than the watch's 90% caution line.
+=> THE HYPOTHESIS: the row named `disk-threshold-maintenance-90` does NOT sit on the 90%
+line, and the GB/GiB correction ALONE MAY NOT RESTORE THE INTENDED SEMANTICS — a
+PERCENTAGE expressed as a FIXED ABSOLUTE byte value DRIFTS as the volume fills (the same
+number sits at ~95% used on a fuller volume than when it was ruled). Two readings remain
+OPEN: (i) the intended condition was the 90% line (10% free = 24,691,806,208 B on THIS
+volume — and that too would drift, so it should be a RATIO), or (ii) the "90" in the
+row's name is not a percentage at all (a cadence or an id). This lane cannot settle which
+from the tree (the original ruling's text is not in the repo). Say plainly: the data path
+is VERIFIED; the threshold's intended SEMANTICS remain an open input to the commissioned
+edit, and Operation A's scope is unchanged.
+
+**(C) THE NEW DOCUMENT-STANDARD ROW — added to the SAME TABLE where the RAM-guard family
+is named, VERBATIM:** "a configuration's ABSENCE resolves to NEUTRAL, and a
+MEASUREMENT's SOURCE is named — the tier, the sample time, and the instrument that read
+it." The framing that belongs beside it: a METRIC is a number someone asserts about the
+world, and an ASSERTION ABOUT A MEASUREMENT CAN LIE EXACTLY LIKE A DEFAULT CAN — the
+scanner's absent peak-window resolving ACTIVE while the Settings GET reports it as set; a
+metric served but scoped to another tier, or served from a stale sample, is the SAME
+SHAPE — a number in a place where a reader expects the truth. (Note the row above says
+"the tier" — and this commission's measurement found the disk gauge is DEVICE-scoped
+rather than tier-scoped, which is exactly why the row says the source must be NAMED:
+tier, sample time, instrument.)
 
 **OPERATION B — THE OBSERVABILITY SURFACE.** Carries (c) ALONE — NO restart semantics,
 NO destructive surface, ITS OWN RECEIPT, and that receipt MUST STATE EACH OF THE TWO
