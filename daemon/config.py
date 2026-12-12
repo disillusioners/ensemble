@@ -953,14 +953,28 @@ class LimitsConfig(BaseSettings):
     # The KILL-SWITCH env var ``ENSEMBLE_METRICS_ENABLED`` is a DIFFERENT
     # variable (the authoritative per-request off-switch, read by
     # ``daemon/services/metrics_gate.py``); ``limits.metrics_enabled``
-    # is the DB-backed tier of the same switch.
+    # is the DB-backed tier of the same switch — and the gate's name
+    # OUTRANKS this whole chain. The switch's applied sites are exactly
+    # TWO (the metrics listener's response body and the metrics census
+    # sampler's DB work); the served metrics surface
+    # (``daemon/routers/metrics.py``) and the host-gauge collection are
+    # NOT gated by it.
     metrics_enabled: bool = Field(
         default=False,
         description=(
-            "Metrics kill-switch (managed tier; mirrors "
-            "ENSEMBLE_METRICS_ENABLED). OFF ⇒ /metrics serves an empty "
-            "200 and the samplers stop ticking. Read per request — no "
-            "restart needed. Env LIMITS_METRICS_ENABLED."
+            "Metrics kill-switch (managed tier). Read per request — no "
+            "restart needed. The switch gates exactly TWO applied "
+            "sites: the metrics LISTENER's response body (OFF ⇒ HTTP "
+            "200 with a valid EMPTY body; the socket still binds and "
+            "the registry keeps accumulating) and the metrics CENSUS "
+            "sampler's DB work (OFF ⇒ the census tick performs no "
+            "database work — the census goes dark). NOT gated by it: "
+            "the served metrics surface (daemon/routers/metrics.py "
+            "renders the registry regardless of the switch) and the "
+            "host-gauge collection (reads no gate). Env "
+            "LIMITS_METRICS_ENABLED (the registry's tier); the gate "
+            "consults ENSEMBLE_METRICS_ENABLED FIRST, PER REQUEST, and "
+            "that name outranks this whole chain."
         ),
     )
     # tool-usage P1 (A-7 option (a)): backing field for the collection

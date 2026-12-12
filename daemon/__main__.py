@@ -102,49 +102,25 @@ _AUTH_FAILURE_SQLSTATES = frozenset({"28P01", "28000", "28P02"})
 def _preflight_pg_url(ensemble_config) -> str:
     """Build the boot-preflight engine URL.
 
-    Mirrors the URL construction inside
-    ``daemon/repositories/factory.py::create_postgres_engine``
-    (``POSTGRES_*`` env overrides over ``ensemble.json`` values) so
-    the probe targets EXACTLY the database the daemon would use.
-    Duplicated here because the preflight builds its OWN probe engine.
-    Both engines now carry the SAME ``BOOT_DB_TIMEOUT_S`` bound, but
-    by DIFFERENT mechanisms: the shared factory rides it on the URL
-    query (``?connect_timeout=…``), while the preflight passes it via
-    ``connect_args`` on its locally-built engine — the factory's
-    ``connect_args`` slot is reserved for the B2/B3 UTC-session
-    contract and must not change. Keep this URL construction in sync
-    with the factory's if the factory's URL construction changes.
-
-    The CONSTRUCTION is now the same ``URL.create(...)`` the factory
-    uses (S1 close, 2026-10-21): the f-string form put the RAW
-    password into the URL, so a password containing ``@`` re-parsed
-    into a DIFFERENT (unresolvable) host and boot-blocked the daemon
-    with exit 75. The BOUND still rides ``connect_args`` here (not on
-    the URL query) — that mechanism difference is deliberate and
-    unchanged, so the rendered URL stays byte-for-byte identical to the
-    pre-change string form in the normal case.
+    Uses the provenance-aware resolver (g8-precedence) so the probe
+    targets EXACTLY the database the daemon would use: explicitly-provided
+    config values are never overridden by ambient env vars; absent/
+    defaulted fields fall back to the ambient env.
     """
-    import os
-
     from sqlalchemy.engine import URL
 
-    pg = ensemble_config.postgres
-    host = os.environ.get("POSTGRES_HOST", pg.host)
-    port = os.environ.get("POSTGRES_PORT", str(pg.port))
-    db = os.environ.get("POSTGRES_DB", pg.db)
-    user = os.environ.get("POSTGRES_USER", pg.user)
-    password = os.environ.get("POSTGRES_PASSWORD", pg.password)
-    # URL.create(...) — NOT an f-string (same construction as
-    # daemon/repositories/factory.py::create_postgres_engine). The
-    # string form put the RAW password into the URL: a password
-    # containing '@' re-parsed into a DIFFERENT host (unresolvable ->
-    # exit 75, fail-closed) and the DATABASE name was never the
-    # corrupted part. URL.create escapes the password, so the host,
-    # port and database stay the intended ones. The libpq
-    # connect_timeout is deliberately NOT repeated on the URL query:
-    # the preflight engine carries it via connect_args (the mechanism
-    # the factory does not use), and the factory's connect_args slot
-    # is reserved for the B2/B3 UTC-session contract.
+    from daemon.ensemble_config import resolve_postgres_settings
+
+    r = resolve_postgres_settings(ensemble_config)
+    host = r.host
+    port = r.port
+    db = r.db
+    user = r.user
+    password = r.password
+    # URL.create(...) — NOT an f-string. The string form put the RAW
+    # password into the URL: a password containing '@' re-parsed into a
+    # DIFFERENT host (unresolvable -> exit 75, fail-closed). URL.create
+    # escapes the password, so host/port/database stay intended.
     return URL.create(
         drivername="postgresql+psycopg",
         username=user,
@@ -260,7 +236,9 @@ def _boot_db_preflight() -> None:
 
         # rogue-containment p2 (component B2): the tier-1 prod-DSN fence.
         # The ambient tier-2 guard above short-circuits on json-present;
-        # this post-load gate refuses a boot whose RESOLVED DSN (env-wins)
+        # this post-load gate refuses a boot whose RESOLVED DSN (the
+        # provenance-aware resolution: an explicit config value wins over
+        # the ambient env, an absent/defaulted field falls back to it)
         # targets ensemble_prod unless identity is live — BEFORE the
         # connectivity probe constructs any engine (pre-TCP; this
         # preflight is the exit-78 owner on both entry paths).
