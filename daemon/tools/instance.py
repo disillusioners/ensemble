@@ -7081,11 +7081,7 @@ Returns:
     # Interactive Q&A live views (iqlv-tool) — agent-facing publish/read
     # surface. PRIVILEGED category ``view-qa``.
     tools.extend(
-        create_live_view_qa_tools(  # (alias: create_view_qa_tools)
-            manager,
-            current_instance_id=current_instance_id,
-            agent_id=agent_id,
-        ) if True else create_view_qa_tools(
+        create_live_view_qa_tools(
             manager,
             current_instance_id=current_instance_id,
             agent_id=agent_id,
