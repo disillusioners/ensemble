@@ -153,7 +153,7 @@ CARVE_OUT_SENTENCE = (
 )
 
 #: The register's EXACT shipped pin count at the g8-rule revision of the
-#: guideline: 8 line/range pins + 28 token pins.  Asserted with ``==``
+#: guideline: 4 line/range pins + 32 token pins.  Asserted with ``==``
 #: (not ``>=``): DELETING any pin REDs the suite, and ADDING any pin
 #: REDs it too.  If the count ever legitimately changes, this constant
 #: changes WITH the register — never silently loosened.
@@ -742,8 +742,8 @@ class TestRealRegister:
         )
         assert len(pins) >= MIN_PINS
         kinds = sorted(p.kind for p in pins)
-        assert kinds.count("line") == 8, kinds
-        assert kinds.count("token") == 28, kinds
+        assert kinds.count("line") == 4, kinds
+        assert kinds.count("token") == 32, kinds
         assert kinds.count("exists") == 0, kinds
 
     def test_all_pins_resolve_green_against_the_real_tree(self):
