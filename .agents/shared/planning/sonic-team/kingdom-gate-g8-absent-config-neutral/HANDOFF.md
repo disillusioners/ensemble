@@ -238,6 +238,27 @@ MEASURED: the registry PUBLISHES the ladder "DB override > os.environ[env_var] >
 
 **THE RECEIPT SHAPE IS FOUR QUESTIONS**, each with its instrument and its value: (1) the DEVICE — settled by measurement; (2) the flag's EFFECTIVE value AND WHICH TIER WON (the env tier abstains — zero METRICS vars live; the managed tier won; its effective value is OFF, established without a DB read from the gate's own one-shot receipt being absent from every retained log including the rotations); (3) whether the gauge is SERVED with the flag false (YES — the live receipts show real values and fresh ages, and the gate's only two application sites are the census DB work and the metrics listener); (4) whether the surface that reports the flag NAMES THE TIER it read (YES for the registry's ladder — but NOT for the gate's per-request tier: the vocabulary is db|env|yaml|default and the gate's tier is not among them ⇒ the capability gap).
 
+### The register's durable re-anchoring (module E, final revision)
+
+The guideline's pin register rotted TWICE during integration, both times because concurrent
+lanes edited the files it pins by LINE: (1) the g8-metrics-tier-doc sibling's description-only
+`daemon/config.py` edit moved TWO anchors (`admission_gate` 1826->1840, `metrics_enabled`
+957->962), and (2) another lane's 27 commits moved the two journal-lock anchors in
+`daemon/tools/upgrade_journal.py` (3768->3783, 3811->3844). A third line re-stamp would have
+rotted again with the next release, so the fix is STRUCTURAL: the four concurrently-edited
+LINE pins became TOKEN pins (each anchor verified unique in its file - 1 occurrence each),
+which are line-move-immune by construction. Pin count unchanged at 36; kind mix line=4 /
+token=32 (was 8/28). Both rots are disclosed in the guideline's S7 with counts and causes, and
+the pin-form rule is now explicit: TOKEN pins are the DEFAULT for every cited file, LINE pins
+reserved for files no concurrent lane edits. The suite is 40/40 green in the register's OWN
+branch tree AND in the merged tree - the previously red-by-design state is gone.
+
+### The release
+
+The release is **v0.32.61** - the FOURTH free-slot re-resolve. `pyproject.toml`,
+`daemon/__init__.py`, `uv.lock` (the `ensemble` package entry only) and the `/health` version
+assertion in `tests/test_api.py` carry it, one line each.
+
 ## What is UNTESTED
 
 - **No live exercise of any kind.** No database write, no live daemon, no live schedule row, no live settings row was touched or read from the live DB. The live row `disk-threshold-maintenance-90` was NOT read by this lane (attributed to the independent gate read `dcb20b54`).
@@ -262,6 +283,22 @@ MEASURED: the registry PUBLISHES the ladder "DB override > os.environ[env_var] >
 - **The prior plan `rogue-containment-p2` still describes the OLD env-wins contract in its body** (component-B `:26`, `:57`, `:82`, `:108`; architecture-addendum `:35`, `:45`) — e.g. "the same env-wins rule `get_postgres_url` applies" and "non-prod env-wins (credential rotation) is explicitly preserved". This merge NARROWS that: env-wins now survives for absent/defaulted fields and for explicitly opt-in fields only. The plan body was NOT edited here (it belongs to that lane); the leader should reconcile it.
 - **The RAM-guard admission refusals hit this lane repeatedly** (see `## Bash-raises used`) — they are the house's own instrument reporting the house's own condition: the peg-bound cost case.
 - **The exception table is partial** (the front door's 16 rows are not merged in) — a reader must not treat it as the house-wide census.
+
+- **The release slot hazard is now a FOUR-FOLD RECURRENCE and CROSS-LANE.** This commission
+  burned v0.32.58, v0.32.59 and v0.32.60 and landed on v0.32.61; the base moved FOUR times
+  under it (dbd16a9bd -> 80aaf1337 -> f1535449a -> 12b7fb724 -> 8fdbaa1ad) and the takers were
+  TWO DIFFERENT lanes (interactive-qa-live-views, then kg1). The slot check therefore lives at
+  TAG TIME, not branch time: the version module verified v0.32.61 free on origin at commit
+  time and the integrator re-verified it immediately before tagging. An atomic slot claim would
+  end the re-dos (anomaly 4c0c6aa3, cluster 020e75a1). THREE SUPERSEDED bump branches are on
+  disk and must NOT be merged: `feature/g8-release-version-bump` @ c50e62974,
+  `feature/g8-release-version-bump-59` @ 8f64d6886, `feature/g8-release-version-bump-60` @
+  6e8a865d6 - each would apply a stale bump onto a tree already past it.
+- **The token pins' remaining failure mode is REWORDING, not shifting.** The four converted
+  pins track CONTENT: a sibling that rewrites the anchor text still REDs the register (the
+  intended failure mode); a sibling that merely adds lines above it no longer does. The PROSE
+  cites still name line numbers and will drift again as lanes land - the guideline says so in
+  place, and the pins no longer depend on them.
 
 ## How to verify
 
