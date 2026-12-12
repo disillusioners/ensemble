@@ -256,7 +256,7 @@ class ScheduleCreate(BaseModel):
         description=(
             "Optional fire condition: {'type': 'metric', 'metric': <registered "
             "metric name>, 'op': 'lt|lte|gt|gte|eq', 'threshold': <number>, "
-            "'on_no_data': 'open|closed' (default open)}. SHAPE is validated "
+            "'on_no_data': 'open|closed' (default closed)}. SHAPE is validated "
             "at write time (400 + a condition_ code on failure); metric "
             "EXISTENCE is NOT validated at write time — a typo surfaces "
             "later as condition_error in the execution ledger."

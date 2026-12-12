@@ -182,7 +182,7 @@ def _double_parse_condition(raw: object) -> None:
             "condition_threshold_not_numeric",
             f"condition.threshold {threshold!r} must be a finite number",
         )
-    on_no_data = raw.get("on_no_data", "open")
+    on_no_data = raw.get("on_no_data", "closed")
     if on_no_data not in ("open", "closed"):
         raise _ContractValidationError(
             "condition_on_no_data_invalid",
@@ -500,7 +500,7 @@ class TestCreateEcho:
 
     def test_post_condition_without_on_no_data_is_stored_verbatim(self, client):
         """The write boundary validates SHAPE and stores VERBATIM; the
-        ``on_no_data`` default (open) is a fire-time concern of the
+        ``on_no_data`` default (closed) is a fire-time concern of the
         condition evaluator, not a write-time injection."""
         minimal = {"type": "metric", "metric": "cpu_utilization", "op": "gte", "threshold": 1}
         resp, _ = _create(client, source_id="cond-verbatim", condition=minimal)

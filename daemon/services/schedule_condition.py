@@ -106,7 +106,7 @@ class ScheduleCondition:
     metric: str
     op: str
     threshold: float
-    on_no_data: str = "open"
+    on_no_data: str = "closed"
     raw: dict = field(default_factory=dict)
 
 
@@ -166,7 +166,7 @@ def parse_condition(raw: object) -> ScheduleCondition:
     ):
         raise ConditionValidationError("condition_threshold_not_numeric")
 
-    on_no_data = raw.get("on_no_data", "open")
+    on_no_data = raw.get("on_no_data", "closed")
     if on_no_data not in ON_NO_DATA_VALUES:
         raise ConditionValidationError("condition_on_no_data_invalid")
 
