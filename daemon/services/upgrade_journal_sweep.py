@@ -1648,6 +1648,148 @@ class UpgradeJournalSweepService:
             )
         return result
 
+    async def _recover_stranded_delivering(
+        self, install_dir: "Path"
+    ) -> None:
+        """Recovery leg (kg1-journallock-r1): arbitrate any ``delivering``
+        record that survived the grace pass so the deliver pass can
+        re-claim it (the CAS gate requires ``status == "pending"``).
+
+        Without this, a ``delivering`` record is stranded forever — the grace
+        pass either abandons past-grace or holds deliverable, never
+        re-delivers. Runs AFTER the grace pass (which has already abandoned
+        non-deliverable past-grace records) and BEFORE the deliver pass reads
+        ``pending_wakes``, so the recovered records flow through the normal
+        terminal-gating + CAS path.
+
+        LEASE GATE (kg1-fix2-m2, 2026-12-12): the leg arbitrates ONLY the
+        records whose delivery lease is EXPIRED (or ABSENT). A
+        ``delivering`` record whose ``delivering_at`` lease is still FRESH
+        belongs to a LIVE holder — the boot sweep (``daemon/api.py``) and
+        the periodic tick (``upgrade_journal_sweep.py``) have NO mutual
+        exclusion, so two sweeps can be inside the same journal at once —
+        and re-pending it would hand a SECOND delivery to the other sweep.
+        The lease stamp + the canonical TTL live in
+        ``daemon/tools/upgrade_journal.py`` (the PARALLEL lease module);
+        this leg reads the RAW journal record (NOT the ``PendingWake``
+        dataclass) so it does not depend on that dataclass field and stays
+        green on its own branch, and the TTL falls back to 120.0 through
+        ``getattr`` (the merge-order bridge). An ABSENT or unparseable
+        lease counts as EXPIRED — no lease evidence means no live holder.
+
+        DB-evidence guard: when the manager + queue repository are available,
+        a record whose run_id already has a delivered ``MessageQueue`` row is
+        marked ``delivered`` (structural removal) instead of rolled back, so a
+        SIGKILL in the post-commit window does not produce a duplicate wake.
+        The check is best-effort: on any failure (no manager/repo/exception)
+        we fall back to rollback (the cancellation-safe default).
+
+        OFF-LOOP DB read (kg1-fix2-m2): the evidence lookup is an unbounded
+        SELECT per stranded record. It runs in a worker thread
+        (``asyncio.to_thread`` — the established pattern, cf.
+        ``instance_messaging.py``'s enqueue prelude) so the sweep's event
+        loop never blocks on it. The message-queue repository opens its own
+        ``Session`` per call, so the call is thread-safe.
+
+        Per-wake isolation: a single failure logs + continues. Never raises.
+        Uses ONLY the off-loop twins (class closure).
+        """
+        try:
+            data = uj.journal_read(install_dir)
+        except uj.JournalTorn:
+            return
+        except Exception:  # noqa: BLE001
+            return
+        if not isinstance(data, dict):
+            return
+        pending = data.get("pending_wakes")
+        if not isinstance(pending, dict):
+            return
+        lease_ttl_s = float(getattr(uj, "WAKE_DELIVERING_LEASE_S", 120.0))
+        now = datetime.now(tz=timezone.utc)
+        for key, raw in pending.items():
+            if not isinstance(raw, dict):
+                continue
+            if raw.get("status") != "delivering":
+                continue
+            run_id = raw.get("run_id") or key
+            if not isinstance(run_id, str) or not run_id:
+                continue
+            arming_instance_id = raw.get("arming_instance_id")
+            if not isinstance(arming_instance_id, str):
+                arming_instance_id = ""
+            # ── evidence check (LEASE-INDEPENDENT) ────────────────────────
+            # The "already delivered" branch (structural removal) can NEVER
+            # cause a duplicate: it removes a record whose delivery is
+            # demonstrably done (a MessageQueue row carrying
+            # system_context.run_id == run_id exists). It is therefore safe
+            # to arbitrate it IMMEDIATELY, whatever the lease says — this
+            # is the reviewer's defect-1 prescription ("let
+            # _recover_stranded_delivering arbitrate on the MessageQueue
+            # evidence"), so the arbitration must NOT be deferred by the
+            # lease. Only the re-pend branch below stays lease-gated.
+            already_delivered = False
+            repo = None
+            if self._manager is not None:
+                repo = getattr(self._manager, "_queue_repository", None)
+            if repo is not None:
+                try:
+                    rows = await asyncio.to_thread(
+                        repo.get_by_instance, arming_instance_id
+                    )
+                    for row in (rows or []):
+                        md = getattr(row, "message_metadata", None)
+                        if not isinstance(md, dict):
+                            continue
+                        sc = md.get("system_context")
+                        if isinstance(sc, dict) and sc.get("run_id") == run_id:
+                            already_delivered = True
+                            break
+                except Exception:  # noqa: BLE001
+                    already_delivered = False
+
+            if already_delivered:
+                try:
+                    await uj.mark_wake_delivered_async(
+                        install_dir, run_id, "recovered"
+                    )
+                except Exception as rec_exc:  # noqa: BLE001
+                    logger.warning(
+                        "UpgradeJournalSweepService: stranded-delivering "
+                        "recovery FAILED run_id=%s: %s — record stays "
+                        "delivering",
+                        run_id, rec_exc,
+                    )
+                continue
+
+            # ── lease gate (re-pend branch ONLY) ──────────────────────────
+            # The re-pend branch IS the branch that can produce a second
+            # delivery, so it MUST wait for an EXPIRED (or absent) lease.
+            # Under a fresh lease the record is LEFT ALONE (a live holder
+            # may still be delivering) — this is the concurrent-tick
+            # protection and the M7 discriminating case.
+            lease_dt = uj.parse_iso_utc(raw.get("delivering_at"))
+            if lease_dt is not None:
+                lease_age_s = (now - lease_dt).total_seconds()
+                if lease_age_s < lease_ttl_s:
+                    logger.debug(
+                        "UpgradeJournalSweepService: stranded-delivering "
+                        "lease FRESH run_id=%s age=%.1fs ttl=%.1fs — "
+                        "record left alone (a delivery may be in flight)",
+                        run_id, lease_age_s, lease_ttl_s,
+                    )
+                    continue
+
+            # ── re-pend branch (lease expired or absent, no evidence) ─────
+            try:
+                await uj.mark_wake_pending_async(install_dir, run_id)
+            except Exception as rec_exc:  # noqa: BLE001
+                logger.warning(
+                    "UpgradeJournalSweepService: stranded-delivering recovery "
+                    "FAILED run_id=%s: %s — record stays delivering",
+                    run_id, rec_exc,
+                )
+
     async def sweep_wake_records(self) -> "UpgradeJournalSweepService.WakeSweepResult":
         """Phase 2 T7 — the boot + periodic entry point.
 
@@ -1718,6 +1860,20 @@ class UpgradeJournalSweepService:
             # possible across concurrent ticks).
             if self._install_dir is not None:
                 result = await self._grace_pass(self._install_dir, result)
+                # Recovery leg (kg1-journallock-r1): convert any ``delivering``
+                # record that survived the grace pass back to ``pending`` so the
+                # deliver pass can re-claim it (the CAS gate requires
+                # ``status == "pending"``). Without this, a ``delivering``
+                # record is stranded forever — the grace pass either abandons
+                # past-grace or holds deliverable, never re-delivers. Wrapped
+                # so it can never wedge the tick.
+                try:
+                    await self._recover_stranded_delivering(self._install_dir)
+                except Exception as rec_exc:  # noqa: BLE001
+                    logger.warning(
+                        "UpgradeJournalSweepService: stranded-delivering "
+                        "recovery FAILED: %s — continuing", rec_exc,
+                    )
             # (a) kill-switch gate.
             if not self._is_enabled():
                 # Phase 2 T14: abandon-on-switch-off one-time pass.
@@ -1910,6 +2066,7 @@ class UpgradeJournalSweepService:
                     # formatter and the group-level structural removal
                     # are this helper's responsibility.
                     try:
+                        message_id: str | None = None
                         if self._manager is None:
                             logger.warning(
                                 "UpgradeJournalSweepService: coalesced "
@@ -2038,6 +2195,50 @@ class UpgradeJournalSweepService:
                                         "tick will retry via re-claim)",
                                         w.run_id, rb_exc,
                                     )
+                    except asyncio.CancelledError:
+                        # Cancellation passing through the group (FM-11 —
+                        # never swallowed). THE ENQUEUE COMMITS IN A
+                        # THREAD (``instance_messaging.py`` awaits
+                        # ``asyncio.to_thread(self._prepare_enqueued_message,
+                        # ...)`` and the ``session.commit()`` happens
+                        # INSIDE that thread), so cancelling THIS task does
+                        # NOT stop the commit: the MessageQueue/Task rows
+                        # LAND while the caller sees ``CancelledError`` with
+                        # no ``message_id``.
+                        #
+                        # kg1-fix2-m2 (2026-12-12): rolling the record back
+                        # to ``pending`` here is therefore UNSAFE — the next
+                        # tick re-claims it and delivers a SECOND wake
+                        # notification for a message that was already
+                        # enqueued. So on ``message_id is None`` we LEAVE
+                        # the record in ``delivering`` and let the
+                        # stranded-delivering recovery leg
+                        # (``_recover_stranded_delivering``) arbitrate it on
+                        # the MessageQueue evidence (``system_context.run_id``
+                        # is stored verbatim in the row's
+                        # ``message_metadata``) on the next tick. The
+                        # recovery leg's lease gate keeps the record alone
+                        # while a live holder may still be delivering.
+                        #
+                        # When a ``message_id`` WAS produced, the
+                        # delivered-marking twin (cancellation-safe) has
+                        # already removed the record — do NOT roll back
+                        # (that would re-deliver a message that was
+                        # enqueued). Cancellation is NEVER swallowed: the
+                        # ``raise`` below is unconditional.
+                        if message_id is None:
+                            logger.warning(
+                                "UpgradeJournalSweepService: group delivery "
+                                "CANCELLED for run_id=%s with no message_id "
+                                "— leaving the record(s) in 'delivering'; the "
+                                "stranded-delivering recovery leg "
+                                "(_recover_stranded_delivering) arbitrates "
+                                "on the MessageQueue evidence on the next "
+                                "tick (an enqueue that committed in its "
+                                "worker thread must NOT be re-delivered)",
+                                head.run_id,
+                            )
+                        raise
                     except KeyError:
                         # Instance gone mid-tick — single-wake fall-back
                         # path: T19 ari fall-back for the head wake.
