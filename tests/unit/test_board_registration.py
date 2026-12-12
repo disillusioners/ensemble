@@ -83,6 +83,7 @@ EXPECTED_PRIVILEGED_SET: frozenset[str] = frozenset({
     "instance_read",
     "instance_ops",
     "board-link",
+    "view-qa",
     # wedge-capture (2026-10-22): the READ-ONLY capture-evidence
     # surface — ``wedge_capture_list`` + ``wedge_capture_get``.
     # PRIVILEGED (entry #12): the capture payload is a privileged
@@ -240,7 +241,7 @@ class TestPrivilegedCategory:
         "ninth entry" is a property of the SET SIZE at the time of the
         phase-1 commit and of the registry's literal order afterwards;
         the comment block in the registry records the ordinal."""
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 23
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
         source = (
             REPO_ROOT / "daemon" / "tools" / "_tool_registry.py"
         ).read_text(encoding="utf-8")
@@ -324,7 +325,7 @@ class TestAllowLists:
             # instance_read/instance_ops pair — the SAME-PR trailing
             # discipline holds (the pin's INTENT is unchanged: only the
             # categories appended AFTER the board may follow it).
-            "ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", "wedge-capture", "notify-user", "pok", "nest-report", "memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room"],
+            "ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", "wedge-capture", "notify-user", "pok", "nest-report", "memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill"],
         }
         for agent_id in BOARD_ALLOW_AGENTS:
             allow = self._allow(agent_id)

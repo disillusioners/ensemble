@@ -65,6 +65,7 @@ EXPECTED_PRIVILEGED_SET: frozenset[str] = frozenset({
     "self-alarm",
     "view-write",
     "board-link",
+    "view-qa",
     "wedge-capture",
     "instance_read",
     "instance_ops",
@@ -201,7 +202,7 @@ class TestPrivilegedCategory:
         assert PRIVILEGED_TOOL_CATEGORIES == EXPECTED_PRIVILEGED_SET
 
     def test_the_set_has_twenty_members(self) -> None:
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 23
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
 
 
 class TestAriOnlyAllowList:

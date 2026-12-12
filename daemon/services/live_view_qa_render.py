@@ -176,12 +176,91 @@ def render_interactive_page(*args: Any, **kwargs: Any) -> str:
 </div>
 <button id="commit-btn" disabled>Commit answers</button>
 <button id="notify-btn">Notify the creator</button>
+<div id="committed-state" style="display:none"></div>
 <div id="error" class="error" style="display:none"></div>
 <script>
 (function() {{
   const VIEW_ID = {json.dumps(str(view_id))};
   const TOKEN = {json.dumps(str(write_token))};
   const BASE = "/views/public/interactive/" + VIEW_ID;
+
+  function findQuestion(qid) {{
+    const containers = document.querySelectorAll(".question");
+    for (let i = 0; i < containers.length; i++) {{
+      if (containers[i].getAttribute("data-question-id") === qid) return containers[i];
+    }}
+    return null;
+  }}
+
+  function setSaveState(container, state, text) {{
+    const ss = container.querySelector("[data-save-state]");
+    if (ss) {{
+      ss.setAttribute("data-save-state", state);
+      ss.textContent = text;
+    }}
+  }}
+
+  function collectValue(container) {{
+    const atype = container.getAttribute("data-answer-type");
+    if (atype === "single") {{
+      const inputs = container.querySelectorAll('input[type="radio"]');
+      for (let i = 0; i < inputs.length; i++) {{
+        if (inputs[i].checked) return inputs[i].value;
+      }}
+      return null;
+    }}
+    if (atype === "multi") {{
+      const inputs = container.querySelectorAll('input[type="checkbox"]');
+      const vals = [];
+      for (let i = 0; i < inputs.length; i++) {{
+        if (inputs[i].checked) vals.push(inputs[i].value);
+      }}
+      return vals;
+    }}
+    const inp = container.querySelector('input[type="text"]');
+    return inp ? inp.value : "";
+  }}
+
+  function isEmpty(atype, value) {{
+    if (atype === "text") {{
+      return typeof value !== "string" || value.trim() === "";
+    }}
+    if (atype === "multi") {{
+      return !Array.isArray(value) || value.length === 0;
+    }}
+    return false;
+  }}
+
+  function hydrateOne(q) {{
+    const container = findQuestion(q.id);
+    if (!container) return;
+    const atype = q.answer_type || container.getAttribute("data-answer-type");
+    const answer = (q && Object.prototype.hasOwnProperty.call(q, "answer")) ? q.answer : null;
+    // pre-check radios/checkboxes, fill text inputs
+    if (atype === "single" || atype === "multi") {{
+      const inputs = container.querySelectorAll('input[type="radio"], input[type="checkbox"]');
+      for (let i = 0; i < inputs.length; i++) {{
+        const inp = inputs[i];
+        if (Array.isArray(answer)) {{
+          inp.checked = answer.indexOf(inp.value) !== -1;
+        }} else {{
+          inp.checked = (inp.value === answer);
+        }}
+      }}
+    }} else {{
+      const inp = container.querySelector('input[type="text"]');
+      if (inp) inp.value = (answer == null ? "" : String(answer));
+    }}
+    const hasAnswer = !(answer === null || answer === undefined ||
+      (Array.isArray(answer) && answer.length === 0) ||
+      (typeof answer === "string" && answer === ""));
+    if (hasAnswer) {{
+      setSaveState(container, "saved", "Saved");
+    }} else {{
+      setSaveState(container, "unsaved", "Not saved");
+    }}
+  }}
+
   async function loadState() {{
     try {{
       const r = await fetch(BASE + "/state", {{
@@ -190,7 +269,10 @@ def render_interactive_page(*args: Any, **kwargs: Any) -> str:
       }});
       if (!r.ok) throw new Error("state failed");
       const data = await r.json();
-      // update save states / can_commit
+      const questions = (data && Array.isArray(data.questions)) ? data.questions : [];
+      for (let i = 0; i < questions.length; i++) {{
+        hydrateOne(questions[i]);
+      }}
       const btn = document.getElementById("commit-btn");
       if (btn) btn.disabled = !data.can_commit;
     }} catch (e) {{
@@ -198,6 +280,58 @@ def render_interactive_page(*args: Any, **kwargs: Any) -> str:
       if (err) {{ err.style.display = "block"; err.textContent = "Failed to load state"; }}
     }}
   }}
+
+  async function saveAnswer(container) {{
+    const qid = container.getAttribute("data-question-id");
+    const atype = container.getAttribute("data-answer-type");
+    const value = collectValue(container);
+    if (isEmpty(atype, value)) {{
+      setSaveState(container, "unsaved", "Not saved");
+      return;
+    }}
+    try {{
+      const r = await fetch(BASE + "/answer", {{
+        method: "POST",
+        credentials: "omit",
+        headers: {{ "X-View-Write-Token": TOKEN, "Content-Type": "application/json" }},
+        body: JSON.stringify({{ question_id: qid, value: value }})
+      }});
+      let data = {{}};
+      try {{ data = await r.json(); }} catch (e) {{ data = {{}}; }}
+      if (r.ok) {{
+        setSaveState(container, "saved", "Saved");
+        const btn = document.getElementById("commit-btn");
+        if (btn && typeof data.can_commit !== "undefined") btn.disabled = !data.can_commit;
+        await loadState();
+        const btn2 = document.getElementById("commit-btn");
+        if (btn2 && typeof data.can_commit !== "undefined") btn2.disabled = !data.can_commit;
+      }} else {{
+        let reason = (data && (data.reason || data.error)) || ("HTTP " + r.status);
+        setSaveState(container, "error", "Not saved \u2014 " + reason);
+      }}
+    }} catch (e) {{
+      setSaveState(container, "error", "Not saved \u2014 " + (e && e.message ? e.message : "error"));
+    }}
+  }}
+
+  function wireQuestion(container) {{
+    const atype = container.getAttribute("data-answer-type");
+    if (atype === "single" || atype === "multi") {{
+      const inputs = container.querySelectorAll('input[type="radio"], input[type="checkbox"]');
+      for (let i = 0; i < inputs.length; i++) {{
+        inputs[i].addEventListener("change", function() {{ saveAnswer(container); }});
+      }}
+    }} else {{
+      const inp = container.querySelector('input[type="text"]');
+      if (inp) inp.addEventListener("change", function() {{ saveAnswer(container); }});
+    }}
+  }}
+
+  const containers = document.querySelectorAll(".question");
+  for (let i = 0; i < containers.length; i++) {{
+    wireQuestion(containers[i]);
+  }}
+
   const commitBtn = document.getElementById("commit-btn");
   if (commitBtn) {{
     commitBtn.addEventListener("click", async function() {{
@@ -207,13 +341,30 @@ def render_interactive_page(*args: Any, **kwargs: Any) -> str:
           credentials: "omit",
           headers: {{ "X-View-Write-Token": TOKEN }}
         }});
-        if (!r.ok) throw new Error("commit failed");
+        let data = {{}};
+        try {{ data = await r.json(); }} catch (e) {{ data = {{}}; }}
+        const committed = document.getElementById("committed-state");
+        const err = document.getElementById("error");
+        if (r.ok) {{
+          if (committed) {{ committed.style.display = "block"; committed.textContent = "Committed"; }}
+          if (err) err.style.display = "none";
+        }} else if (r.status === 409) {{
+          const missing = (data && Array.isArray(data.missing_question_ids)) ? data.missing_question_ids : [];
+          for (let i = 0; i < missing.length; i++) {{
+            const c = findQuestion(missing[i]);
+            if (c) setSaveState(c, "missing", "Missing");
+          }}
+          if (err) {{ err.style.display = "block"; err.textContent = "Missing required answers"; }}
+        }} else {{
+          if (err) {{ err.style.display = "block"; err.textContent = "Commit failed"; }}
+        }}
       }} catch (e) {{
         const err = document.getElementById("error");
         if (err) {{ err.style.display = "block"; err.textContent = "Commit failed"; }}
       }}
     }});
   }}
+
   const notifyBtn = document.getElementById("notify-btn");
   if (notifyBtn) {{
     notifyBtn.addEventListener("click", async function() {{
@@ -231,7 +382,9 @@ def render_interactive_page(*args: Any, **kwargs: Any) -> str:
       }}
     }});
   }}
-  loadState();
+
+  const __loadPromise = loadState();
+  if (typeof globalThis !== "undefined") globalThis.__LOAD_PROMISE = __loadPromise;
 }})();
 </script>
 </body>
@@ -256,3 +409,4 @@ __all__ = [
     "render_interactive_view",
     "render_view",
 ]
+

@@ -11,6 +11,7 @@ import logging
 import os
 import secrets
 import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, Field
@@ -108,6 +109,174 @@ def _validate_questions(questions: Any) -> str | None:
     return None
 
 
+def _unlink_quietly(name: str | None) -> None:
+    """Best-effort removal of a STAGING file — never raises."""
+    if not name:
+        return
+    try:
+        os.unlink(name)
+    except OSError:
+        pass
+
+
+def _stage_page(target: Path, payload: bytes) -> str:
+    """Write ``payload`` to a temp file NEXT TO ``target``; return its name.
+
+    The TARGET itself is never touched: the caller promotes the
+    staging file with ``os.replace`` only after every fallible step
+    succeeded, so a failure leaves a pre-existing page BYTE-IDENTICAL.
+    Raises ``OSError`` (and leaves no staging file behind).
+    """
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(parent), prefix=".view_qa-", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        _unlink_quietly(tmp_name)
+        raise
+    return tmp_name
+
+
+def _discard_view_rows(service, view_id: str) -> str | None:
+    """Compensate a FAILED publish by deleting the just-created rows (F9).
+
+    Returns ``None`` when the rows are gone; otherwise the reason they
+    were NOT (the caller MUST surface it — an orphaned view row is
+    operator-visible debt, never swallowed into a generic error).
+    ``discard_view`` is resolved dynamically so a service that predates
+    it degrades to an HONEST report instead of a crash.
+    """
+    discard = getattr(service, "discard_view", None)
+    if not callable(discard):
+        logger.error(
+            "[view_qa_publish] view %s rows ORPHANED: the interactive "
+            "service exposes no discard_view",
+            view_id,
+        )
+        return "view rows orphaned (service exposes no discard_view)"
+    try:
+        discard(view_id)
+    except Exception as exc:  # noqa: BLE001 — reported, never raised
+        logger.error(
+            "[view_qa_publish] view %s rows ORPHANED: discard_view raised "
+            "%s: %s",
+            view_id,
+            type(exc).__name__,
+            exc,
+        )
+        return f"view rows orphaned (discard_view raised {type(exc).__name__})"
+    return None
+
+
+def _renderer_question_specs(questions) -> list[dict]:
+    """Map service question rows to the RENDERER's question-dict shape.
+
+    ``list_questions`` returns the real row spelling (``question_text``
+    / ``answer_type`` / ``options_json`` / ``recommended_option``);
+    the renderer's canonical input is ``text`` / ``type`` / ``options``
+    / ``recommended``. Both spellings are accepted so the mapping also
+    works for dict-shaped questions. Order is ``list_questions``' own
+    (ordered by ``ordinal`` in SQL) — never re-sorted here.
+    """
+    specs: list[dict] = []
+    for q in questions or []:
+        if isinstance(q, dict):
+            get = q.get
+        else:
+            get = lambda name, default=None: getattr(q, name, default)  # noqa: E731
+        specs.append(
+            {
+                "id": get("id"),
+                "text": get("text", get("question_text", "")),
+                "type": get("type", get("answer_type", "text")),
+                "required": bool(get("required", False)),
+                "options": get("options", get("options_json")),
+                "recommended": get("recommended", get("recommended_option")),
+            }
+        )
+    return specs
+
+
+def _rewrite_published_page(
+    target: Path,
+    *,
+    view_id: str,
+    title: str,
+    questions,
+    write_token: str,
+) -> str | None:
+    """Re-render ``target`` with ``write_token`` and replace it in place.
+
+    Same discipline as publish: render → stage a temp file in the
+    target's directory → ``os.replace``. Returns ``None`` on success,
+    else the reason the page was NOT updated (the CALLER decides what
+    that means for the token it just minted).
+    """
+    from daemon.services.live_view_qa_render import render_interactive_page
+    from daemon.services.live_views import MAX_SERVED_BYTES
+
+    try:
+        html_doc = render_interactive_page(
+            view_id=view_id,
+            title=title,
+            questions=_renderer_question_specs(questions),
+            write_token=write_token,
+        )
+    except ValueError as exc:
+        return str(exc)
+    except Exception as exc:  # noqa: BLE001 — reported, never raised
+        return f"render failed ({type(exc).__name__})"
+    payload = html_doc.encode("utf-8")
+    size = len(payload)
+    if size > MAX_SERVED_BYTES:
+        return f"page is {size} bytes — cap {MAX_SERVED_BYTES}"
+    try:
+        tmp_name = _stage_page(target, payload)
+    except OSError:
+        return "could not write the page"
+    try:
+        os.replace(tmp_name, target)
+    except OSError:
+        _unlink_quietly(tmp_name)
+        return "could not write the page"
+    return None
+
+
+def _notify_job_message(view: Any, view_id: str, note: str) -> str:
+    """The creator-job message — the router lane's ``_notify_message`` shape.
+
+    Same ``[live-view interactive]`` prefix and the same view-id /
+    title / note skeleton as the HTTP lane's ``_notify_message``
+    (``daemon/routers/live_view_interactive.py``), which is the sibling
+    precedent. It is NOT imported from the router (a tool module must
+    not depend on the HTTP layer), and ONE clause differs because the
+    caller here is the AGENT, not a viewer — the message must not claim
+    that a viewer asked when none did.
+    """
+    title = getattr(view, "title", None)
+    message = (
+        f"[live-view interactive] The agent requested a notification "
+        f"for the interactive view {view_id}"
+    )
+    if isinstance(title, str) and title:
+        message += f" ({title})"
+    message += "."
+    if note:
+        message += f" Note: {note}"
+    return message
+
+
+def _creator_field(value: Any) -> str | None:
+    """A creator column value, ``None`` when absent/empty (router parity)."""
+    return value if isinstance(value, str) and value else None
+
+
 class ViewQaPublishInput(BaseModel):
     path: Annotated[str, Field(description="Relative path under reports root.")]
     title: Annotated[str, Field(description="Human label (1-200 chars).")]
@@ -199,6 +368,21 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         except ValueError:
             return _error(f"path {rel!r} resolves outside the reports root")
 
+        # ── F9 (1) iqlv-fix60 — refusals that need NO row come FIRST ──
+        # The old order ran the "already exists" refusal AFTER
+        # ``create_view`` + ``define_questions``: the most common
+        # failure orphaned a view row + its question rows on every
+        # call. The passcode service is resolved here for the same
+        # reason (the old code found it missing only after writing the
+        # page, then UNLINKED the target — which, with overwrite=True,
+        # deleted the previously published page).
+        existed = target.exists()
+        if existed and not overwrite:
+            return _error(f"{rel} already exists — pass overwrite=True")
+        passcode_service = _resolve_passcode_service(manager)
+        if passcode_service is None:
+            return _error("view-passcode service not initialized")
+
         # create view
         try:
             view_id, write_token = service_interactive.create_view(
@@ -211,6 +395,13 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         except Exception as exc:
             return _error(f"failed to create view: {type(exc).__name__}")
 
+        def _fail(msg: str) -> str:
+            """Compensate the just-created rows, then report honestly (F9)."""
+            orphan = _discard_view_rows(service_interactive, view_id)
+            if orphan:
+                return _error(f"{msg} — {orphan} (view id {view_id})")
+            return _error(msg)
+
         # define questions
         try:
             qids = service_interactive.define_questions(view_id, questions)
@@ -218,8 +409,8 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             # service error
             code = getattr(exc, "code", None)
             if code:
-                return _error(f"{code}")
-            return _error(f"failed to define questions: {type(exc).__name__}")
+                return _fail(f"{code}")
+            return _fail(f"failed to define questions: {type(exc).__name__}")
 
         # render
         from daemon.services.live_view_qa_render import render_interactive_page
@@ -235,55 +426,44 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
                 view_id=view_id, title=title, questions=qspecs, write_token=write_token
             )
         except ValueError as exc:
-            return _error(str(exc))
+            return _fail(str(exc))
 
         payload = html_doc.encode("utf-8")
         size = len(payload)
         if size > MAX_SERVED_BYTES:
-            return _error(f"page is {size} bytes — cap {MAX_SERVED_BYTES}")
+            return _fail(f"page is {size} bytes — cap {MAX_SERVED_BYTES}")
 
-        existed = target.exists()
-        if existed and not overwrite:
-            return _error(f"{rel} already exists — pass overwrite=True")
-
-        # atomic write
+        # ── F9 (2) — a pre-existing page is NEVER destroyed on failure ──
+        # Stage the payload in a temp file NEXT TO the target, mint the
+        # passcode, and ONLY THEN promote the temp file with
+        # ``os.replace``. Every earlier failure unlinks the temp file
+        # alone; the published page stays byte-identical.
         try:
-            parent = target.parent
-            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            fd, tmp_name = tempfile.mkstemp(dir=str(parent), prefix=".view_qa-", suffix=".tmp")
-            try:
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(payload)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(tmp_name, target)
-            finally:
-                try:
-                    os.unlink(tmp_name)
-                except FileNotFoundError:
-                    pass
+            tmp_name = _stage_page(target, payload)
         except OSError:
-            return _error("could not write the page")
+            return _fail("could not write the page")
 
-        # mint passcode
-        passcode_service = _resolve_passcode_service(manager)
-        if passcode_service is None:
-            try:
-                target.unlink()
-            except OSError:
-                pass
-            return _error("view-passcode service not initialized")
-        actor = caller_instance_id or None
+        promoted = False
         try:
-            result = await asyncio.to_thread(
-                passcode_service.mint, REPORTS_ROOT_NAME, rel, actor
-            )
-        except Exception as exc:
+            actor = caller_instance_id or None
             try:
-                target.unlink()
+                result = await asyncio.to_thread(
+                    passcode_service.mint, REPORTS_ROOT_NAME, rel, actor
+                )
+            except Exception as exc:
+                return _fail(f"passcode service rejected: {type(exc).__name__}")
+            if not overwrite and target.exists():
+                # Lost the create race to another writer — never clobber
+                # a page this call was not allowed to replace.
+                return _fail(f"{rel} already exists — pass overwrite=True")
+            try:
+                os.replace(tmp_name, target)
             except OSError:
-                pass
-            return _error(f"passcode service rejected: {type(exc).__name__}")
+                return _fail("could not write the page")
+            promoted = True
+        finally:
+            if not promoted:
+                _unlink_quietly(tmp_name)
 
         public_url = live_views_service.build_public_url(REPORTS_ROOT_NAME, rel)
         if public_url is None:
@@ -344,13 +524,70 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         if err:
             return _error(err)
         try:
-            service.mark_notified(view_id)
+            view = service.get_view(view_id)
         except Exception as exc:
             code = getattr(exc, "code", None)
             if code:
                 return _error(code)
             return _error(f"failed: {type(exc).__name__}")
-        return f"Notified: yes\nView ID: {view_id}"
+        if view is None:
+            return _error("view_not_found")
+
+        # ── F6 (iqlv-fix60) — "Notified: yes" means a job was ENQUEUED ──
+        # The old body only bumped the ``notify_count`` counter
+        # (``mark_notified``) and still answered "Notified: yes" — a
+        # false claim to the agent: nobody was ever told. Now a creator
+        # job is enqueued first (the same job shape the HTTP lane's
+        # ``_enqueue_creator_job`` uses), ``mark_notified`` records it,
+        # and the answer states exactly what happened.
+        reason: str | None = None
+        job_id: str | None = None
+        job_service = getattr(manager, "job_queue_service", None)
+        creator_agent_id = _creator_field(getattr(view, "creator_agent_id", None))
+        if job_service is None:
+            reason = "job queue service not wired"
+        elif not creator_agent_id:
+            reason = "view has no creator agent"
+        else:
+            note = message.strip() if isinstance(message, str) else ""
+            try:
+                job = await job_service.enqueue(
+                    agent_id=creator_agent_id,
+                    message=_notify_job_message(view, view_id, note),
+                    project_id=_creator_field(getattr(view, "project_id", None)),
+                    priority=5,
+                    instance_id=_creator_field(
+                        getattr(view, "creator_instance_id", None)
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 — reported to the caller
+                logger.warning(
+                    "[view_qa_notify] creator job enqueue failed for view "
+                    "%s: %s: %s",
+                    view_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                reason = f"enqueue failed ({type(exc).__name__})"
+            else:
+                job_id = getattr(job, "job_id", None)
+                if not job_id:
+                    job_id = getattr(job, "id", None)
+                if not isinstance(job_id, str):
+                    job_id = None
+        if reason is not None:
+            return f"Notified: NO — {reason}\nView ID: {view_id}"
+        try:
+            service.mark_notified(view_id)
+        except Exception as exc:  # noqa: BLE001 — the job IS enqueued
+            logger.warning(
+                "[view_qa_notify] mark_notified failed for %s: %s: %s — the "
+                "creator job IS enqueued",
+                view_id,
+                type(exc).__name__,
+                exc,
+            )
+        return f"Notified: yes (job {job_id or 'id unavailable'})\nView ID: {view_id}"
 
     @register_tool_category("view-qa")
     @tool(args_schema=ViewQaViewIdInput)
@@ -366,13 +603,93 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         if err:
             return _error(err)
         try:
+            view = service.get_view(view_id)
+        except Exception as exc:
+            code = getattr(exc, "code", None)
+            if code:
+                return _error(code)
+            return _error(f"failed: {type(exc).__name__}")
+        if view is None:
+            return _error("view_not_found")
+
+        # ── F5 (iqlv-fix60) — rotate AND re-render the served page ──
+        # A rotation that only re-hashes leaves the PUBLISHED page
+        # carrying the OLD token: every viewer write is refused until
+        # the creator re-publishes (which mints a NEW view id). So the
+        # page is re-rendered with the new token and atomically
+        # rewritten at the view's ``rel_path``.
+        #
+        # ORDER: every check that needs NO rotation runs FIRST (path
+        # shape, containment, the page's presence, the question read),
+        # so a refusal there leaves the token UNCHANGED. Only after
+        # ``rotate_token`` succeeds does a failure leave the honest
+        # "token DID rotate, page NOT updated" report.
+        try:
+            from daemon.services.live_views import is_well_formed_rel_path
+        except Exception:
+            return _error("live-views service module unavailable — token NOT rotated")
+        rel = getattr(view, "rel_path", None)
+        if not isinstance(rel, str) or not rel:
+            return _error("view has no published path — token NOT rotated")
+        if not is_well_formed_rel_path(rel):
+            return _error(f"malformed path {rel!r} — token NOT rotated")
+        live_views_service = _resolve_live_views_service(manager)
+        if live_views_service is None:
+            return _error("live-views service not initialized — token NOT rotated")
+        reports_root = live_views_service.root_path(REPORTS_ROOT_NAME)
+        if reports_root is None:
+            return _error("reports storage is not configured — token NOT rotated")
+        try:
+            root_resolved = reports_root.resolve()
+            target = (root_resolved / rel).resolve()
+        except OSError:
+            return _error("could not resolve the reports storage path — token NOT rotated")
+        try:
+            target.relative_to(root_resolved)
+        except ValueError:
+            return _error(f"path {rel!r} resolves outside the reports root — token NOT rotated")
+        if not target.is_file():
+            return _error(
+                f"published page not found at {rel!r} — token NOT rotated"
+            )
+        try:
+            questions = service.list_questions(view_id)
+        except Exception as exc:
+            code = getattr(exc, "code", None)
+            if code:
+                return _error(f"{code} — token NOT rotated")
+            return _error(f"failed: {type(exc).__name__} — token NOT rotated")
+
+        try:
             new_token = service.rotate_token(view_id)
         except Exception as exc:
             code = getattr(exc, "code", None)
             if code:
                 return _error(code)
             return _error(f"failed: {type(exc).__name__}")
-        return f"View ID: {view_id}\nNew Token: {new_token}"
+
+        # From here the token HAS rotated — report page state truthfully.
+        title = getattr(view, "title", "")
+        problem = _rewrite_published_page(
+            target,
+            view_id=view_id,
+            title=title if isinstance(title, str) else "",
+            questions=questions,
+            write_token=new_token,
+        )
+        if problem:
+            return (
+                f"View ID: {view_id}\n"
+                f"New Token: {new_token}\n"
+                f"Page: NOT updated — {problem}. The token DID rotate but "
+                f"the published page still carries the OLD token: rotate "
+                f"again or re-publish."
+            )
+        return (
+            f"View ID: {view_id}\n"
+            f"New Token: {new_token}\n"
+            f"Page: updated ({rel})"
+        )
 
     return [view_qa_publish, view_qa_answers, view_qa_notify, view_qa_rotate_token]
 

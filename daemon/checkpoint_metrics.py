@@ -287,7 +287,18 @@ def _cardinality_cap() -> int:
 #: WITH the regeneration (F-1 trap class: the artifact and this
 #: constant move in the SAME change). The F7 checkpoint ``op`` enum is
 #: UNCHANGED by this bump.
-VOCABULARY_VERSION: int = 11
+#: **12** (interactive-qa-live-views, 2026-12-12) — the
+#: TOOL-CATEGORY vocabulary gained the ``view-qa`` PRIVILEGED category
+#: (entry #24, ari-only; four factory-built tools
+#: view_qa_publish / view_qa_answers / view_qa_notify /
+#: view_qa_rotate_token), so the frozen label set changed and the bump
+#: contract requires the marker to move (11 -> 12). The derived artifact
+#: ``.agents/shared/metrics/tool-categories.json`` is REGENERATED from the
+#: registry by the artifact pack's own generator mode
+#: (``ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<path>``) — never
+#: hand-edited. The F7 checkpoint ``op`` enum is UNCHANGED by this bump
+#: (its own vocabulary still reads ``{aget, other}``).
+VOCABULARY_VERSION: int = 12
 
 
 # ─── Registration-time family metadata (AM-3) ───────────────────────────────

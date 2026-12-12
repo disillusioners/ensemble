@@ -304,4 +304,4 @@ class TestSystemLogSearchRegistrationUnchanged:
 
     def test_privileged_category_set_is_unchanged(self):
         assert "system-log" in _tool_registry.PRIVILEGED_TOOL_CATEGORIES
-        assert len(_tool_registry.PRIVILEGED_TOOL_CATEGORIES) == 23
+        assert len(_tool_registry.PRIVILEGED_TOOL_CATEGORIES) == 24

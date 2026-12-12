@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.62] — 2026-12-12
+
+### Fixed — the interactive Q&A live view can actually be created, saved and committed; two defective releases are quarantined
+
+- **THE AGENT SURFACE WAS INERT IN PRODUCTION.** `view-qa` was a privileged category but was never granted (ari's `tools.allow` had no entry), the four `view_qa_*` tools were missing from `DYNAMIC_TOOL_NAMES` and `KNOWN_TOOL_NAMES` (the frozen-binary name universe), and the SAME-PR pin ceremony had not been done: 50 reds in the existing suite at the defective tip. The grant, the four registry entries, the metrics vocabulary bump, the regenerated tool-categories / allow-lists artifacts and every set/count pin landed in ONE commit.
+- **THE PAGE NEVER SAVED AN ANSWER.** The daemon-generated page had no `/answer` caller and no input handler, so no answer row was ever written and the commit button could never enable. It now saves each answer through `fetch` with the body-embedded write token sent in a HEADER (never a URL), hydrates from `/state` on reload, and enables commit from the server's `can_commit`. Proven by a real-lane end-to-end test through the public passcode lane (CSP `sandbox allow-scripts`, token extracted from the page body, save -> state -> reload -> 409 -> commit) and by a node-executed page-script test.
+- **CREATOR-SIDE HARDENING.** `view_qa_rotate_token` re-renders the served page; `view_qa_notify` really enqueues a creator job and reports the truth; `view_qa_publish` no longer orphans view/question rows on failure and never destroys a pre-existing page; a pack with no required question is committable; the job-enqueuing `/notify` and `/commit` carry a per-client rate limit.
+- **Release-slot note.** v0.32.58 and v0.32.59 are QUARANTINED in the stage journal as DEFECTIVE and MUST NOT be promoted. v0.32.60 and v0.32.61 were taken and staged by a concurrent lane while this fix was in flight; both payloads include the defective tip f1535449a, so they carry the two blocking defects above as well — they are REPORTED here, not quarantined by this lane. v0.32.62 is the first slot that carries the fix, and it also carries the kingdom-gate G1/G8 work that landed on latest after the v0.32.59 tip.
+- **NO NEW MIGRATION.** v0.32.62 adds no migration and no schema change relative to v0.32.61; the four additive interactive live-view tables introduced by that line are unchanged. STAGE ONLY — no promote is performed by this release.
+
 ## [v0.32.60] — 2026-12-12
 
 ### Fixed — the event-loop peg is now MEASURED, CACHED and off the loop — and the release says plainly what it did NOT fix
@@ -91,8 +101,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v0.32.28] — 2026-12-05
 > **SUPERSEDED — NOT the promotion candidate.** This tag was cut and pushed before the re-pin was sequenced; it carries the sonic-tester re-pin (`coding` -> `agentic`) that was later held as PLANNED/SEQUENCED, it was NEVER staged and NEVER promoted, and the shipped release is **v0.32.30** (see the section above). **`v0.32.29` (-> `2d3474541`) carries the SAME re-pin and must never be promoted either.** Like the v0.32.26 -> v0.32.27 correction, the correction lands in the document and in the v0.32.30 section — not in the tag.
-
-
 
 ### Fixed — the sonic tester is re-pinned off the group that carries the 2026-12-03 training gate, and a member-level provider-permission gate now refuses a bad spawn BEFORE the instance row is written (commission `sonic-model-pin-preflight`)
 
@@ -909,7 +917,6 @@ D6 hand-back verdict machine (PENDING → ACTIVE → SUCCESS; FAILED only on aff
 
 ## [0.31.0] — 2026-11-17
 
-
 ### Added — Agent group chat (this lane; three additive migrations)
 
 - **Team chat rooms.** A parent agent opens a chat room; children may join it at spawn time, and every member is NAMED — the parent's purpose-name, or one generated on demand and de-duplicated per room — so peers can address each other with an `@`-tag. Untagged posts reach members at their natural step boundaries as a lightweight "N unread" nudge that never interrupts work in flight, plus one last-chance unread check before an agent declares its turn done; that check is loop-guarded, so a busy room can never hold a member from finishing. A TAGGED post is delivered immediately, mid-turn. A post aimed at an agent that has already finished becomes a TASK PROPOSAL routed to the PARENT to decide (revive, reroute, or answer) and is never auto-executed. The parent and every member can always read the room.
@@ -923,7 +930,6 @@ Gates (FINAL) (2026-11-17 @ `7e0cd2db0`): room family 24 files / 420 nodes / 0 r
 Disclosures: (i) NO agent prompt artifact changed — the working guidelines ship as a constant beside the code that renders them rather than as an `agents/*.md` file, so the prompt-artifact seal is byte-identical and needs no baseline bump, no re-pin and no re-approval; the only agent-file change is the opt-in tool grant in eight `meta.json` files; (ii) the exact placement of the chatrooms affordance is still under adjudication — this entry describes what it shows, not where it sits; (iii) the release ceremony remains operator-gated: this entry records the merged feature, not a staged, tagged or promoted release; (iv) the room-family node count differs by one between the merged-tree measurement (421) and the registered pack row (420) — re-measure at the release commit; (v) the three room migrations carry matching drops in their ROLLBACK sections, so the release's rollback-safety declaration is an explicit operator adjudication rather than an automatic derivation.
 
 ## [0.30.13] — 2026-11-15
-
 
 ### Fixed — ENSEMBLE-32 repair lane (macOS launchd hand-back halt)
 
@@ -1082,7 +1088,6 @@ Disclosures: (i) PC-1/PC-2 premise corrections honored (resolver print is dead p
 ### Note — version slot
 
 `v0.29.19` is consumed by this release. The prompt-assent Phase 1.5 lane (`feature/assent-designated-channels`) had `v0.29.19` written into its planning set (decisions D-10, ceremony notes, architecture-recommendation §9); that slot is now consumed here, and **that lane must re-derive UP to `v0.29.20` at its bump time** — taking a lower slot after this one would be a version regression on the live install and would break the promote machinery's monotonic `previous`/rollback bookkeeping.
-
 
 ## [0.29.18] — 2026-11-11
 
