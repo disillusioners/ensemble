@@ -57,11 +57,25 @@ Design notes
   embedding API). The repository is sync, so each repo call is wrapped
   in :func:`asyncio.to_thread` individually — the whole ``match`` is
   never shoved into a thread.
+* **The CPU stage is OFF the loop.** The DB load is off-loop
+  (``asyncio.to_thread``); the remaining per-match CPU — tokenization,
+  BM25 and the pure-Python cosine over ``candidates x triggers x dims``
+  — is handed to the DEDICATED, BOUNDED offload pool in
+  :mod:`daemon.services.loop_offload` (never the shared default
+  executor). The embedding call stays on the loop because it is async
+  I/O.
+* **Named degradation.** A ``slow`` / ``failed`` / ``queue_full``
+  outcome NEVER raises into context assembly and NEVER yields an empty
+  list dressed as success: the matcher falls back to the cached-path
+  result when one is fresh, otherwise to the BM25-only result (the
+  vector stage skipped). The path that produced the result is carried on
+  the returned :class:`BlueprintMatchResult`.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import math
 import time
@@ -72,6 +86,14 @@ from typing import Any
 from daemon.services.skill_search_service import _bm25_score, _tokenize
 # ^ Reuse the EXACT BM25 + tokenizer already proven in production.
 #   Do NOT reimplement them here.
+
+from daemon.services.loop_offload import (
+    cache_lookup,
+    cache_store,
+    counters,
+    offload_call,
+    offload_enabled,
+)
 
 # Optional match cache (fail open).
 try:
@@ -96,6 +118,57 @@ except Exception:  # noqa: BLE001 - fail open
     _MATCH_CACHE_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
+
+
+# ============================================================
+# Named outcome paths — WHICH PATH produced the result
+# ============================================================
+
+#: The full (vector + BM25) path produced the result.
+PATH_FULL = "full"
+#: A cached result (same corpus signature, inside the TTL) produced it.
+PATH_CACHED = "cached"
+#: The BM25-only path produced it (the vector stage was skipped).
+PATH_BM25_ONLY = "bm25_only"
+
+
+def _corpus_signature(candidates: Any) -> str:
+    """A cheap, deterministic fingerprint of the matchable corpus.
+
+    Covers, per candidate: the blueprint id, its version (bumped by the
+    repository on every content / file_refs / tags / trigger_queries
+    edit) and every trigger's id + query text. A trigger replacement
+    deletes and re-inserts the rows, so the trigger ids change too.
+
+    The EMBEDDINGS are deliberately NOT hashed: hashing 1536 floats per
+    trigger would put the very CPU we are removing back on the loop.
+
+    The same function is used by the worker (success path) and by the
+    loop (degraded path), so both agree on the signature.
+    """
+    digest = hashlib.sha256()
+    for candidate in candidates or []:
+        try:
+            blueprint, triggers = candidate
+        except (TypeError, ValueError):
+            continue
+        digest.update(str(getattr(blueprint, "id", "") or "").encode("utf-8"))
+        digest.update(b"\x1f")
+        digest.update(
+            str(getattr(blueprint, "version", "") or "").encode("utf-8")
+        )
+        digest.update(b"\x1e")
+        for trigger in triggers or []:
+            digest.update(
+                str(getattr(trigger, "id", "") or "").encode("utf-8")
+            )
+            digest.update(b"\x1f")
+            digest.update(
+                (getattr(trigger, "query_text", "") or "").encode("utf-8")
+            )
+            digest.update(b"\x1e")
+        digest.update(b"\x1d")
+    return digest.hexdigest()
 
 
 # ============================================================
@@ -131,6 +204,55 @@ class MatchedBlueprint:
     content: str
     file_refs: list[str] = field(default_factory=list)
     score: float = 0.0
+
+
+class BlueprintMatchResult(list):
+    """The ordered match set PLUS the marker of the path that produced it.
+
+    It IS a :class:`list` — every existing caller keeps working
+    (``len()``, indexing, iteration, truthiness, ``for bp in matched``)
+    — and it additionally carries:
+
+    Attributes:
+        path: WHICH path produced the result —
+            ``"full"`` (the normal vector + BM25 path), ``"cached"``
+            (a fresh cached-path result served after a degradation) or
+            ``"bm25_only"`` (the vector stage was skipped).
+        reason: The NAMED failure that forced the degradation —
+            ``"slow"`` / ``"failed"`` / ``"queue_full"`` — or ``None``
+            when the result came from the normal path.
+        detail: Human-readable detail of that failure (empty when there
+            was no degradation).
+    """
+
+    def __init__(
+        self,
+        items: Any = (),
+        *,
+        path: str = PATH_FULL,
+        reason: str | None = None,
+        detail: str = "",
+    ) -> None:
+        super().__init__(items)
+        self.path = path
+        self.reason = reason
+        self.detail = detail
+
+    @property
+    def degraded(self) -> bool:
+        """True when the result came from a degraded path."""
+        return self.reason is not None
+
+
+@dataclass
+class _AreaOutcome:
+    """The outcome of the area stage: the matches, the path, the reason."""
+
+    matched: list[MatchedBlueprint] = field(default_factory=list)
+    top_scores: list[float] = field(default_factory=list)
+    path: str = PATH_FULL
+    reason: str | None = None
+    detail: str = ""
 
 
 # ============================================================
@@ -200,8 +322,9 @@ class BlueprintMatcher:
                 ``5``). ``core`` always counts as one slot.
 
         Returns:
-            Ordered list of :class:`MatchedBlueprint` (core first),
-            length ``<= max_results``.
+            Ordered :class:`BlueprintMatchResult` (core first), length
+            ``<= max_results``. The result carries the marker of the
+            path that produced it (``path`` / ``reason``).
         """
         t0 = time.perf_counter()
 
@@ -238,6 +361,11 @@ class BlueprintMatcher:
             self._repo.search_candidates, project_id
         )
 
+        # Which path produced the result (the marker on the outcome).
+        path = PATH_FULL
+        reason: str | None = None
+        detail = ""
+
         if candidates:
             # Deduplicate against core up front so the reserved slot
             # can't also appear as an area match.
@@ -250,7 +378,8 @@ class BlueprintMatcher:
 
             max_area = effective_max - len(matched)
             if max_area > 0 and query and query.strip():
-                area_matched, _top_scores = await self._match_area(
+                area = await self._match_area(
+                    project_id=project_id,
                     query=query,
                     candidates=candidates,
                     alpha=alpha,
@@ -258,7 +387,10 @@ class BlueprintMatcher:
                     threshold=threshold,
                     max_area=max_area,
                 )
-                matched.extend(area_matched)
+                matched.extend(area.matched)
+                path = area.path
+                reason = area.reason
+                detail = area.detail
 
         latency_ms = (time.perf_counter() - t0) * 1000.0
 
@@ -272,10 +404,14 @@ class BlueprintMatcher:
                 "matched_ids": [b.id for b in matched[:5]],
                 "top_score": matched[0].score if matched else 0.0,
                 "latency_ms": round(latency_ms, 2),
+                "path": path,
+                "degradation_reason": reason,
             },
         )
 
-        return matched
+        return BlueprintMatchResult(
+            matched, path=path, reason=reason, detail=detail
+        )
 
     # --------------------------------------------------------
     # Stage — BM25 + vector fusion for area candidates
@@ -283,16 +419,31 @@ class BlueprintMatcher:
 
     async def _match_area(
         self,
+        *,
+        project_id: str,
         query: str,
         candidates: list[tuple[Any, list[Any]]],
         alpha: float,
         beta: float,
         threshold: float,
         max_area: int,
-    ) -> tuple[list[MatchedBlueprint], list[float]]:
-        """Score area candidates by BM25 + vector fusion.
+    ) -> _AreaOutcome:
+        """Score the area candidates with the CPU stage OFF the event loop.
+
+        The EMBEDDING call is async I/O and therefore stays on the loop.
+        The pure-CPU stage (tokenization + BM25 + the cosine fusion) is
+        handed to the DEDICATED, BOUNDED offload pool in
+        :mod:`daemon.services.loop_offload` — never the shared
+        default executor.
+
+        On a NAMED failure (``slow`` / ``failed`` / ``queue_full``) the
+        stage NEVER raises into context assembly and NEVER returns an
+        empty list dressed as success: it degrades to the CACHED-PATH
+        result when a fresh one exists, otherwise to the BM25-ONLY
+        result (the vector stage skipped).
 
         Args:
+            project_id: Project id (part of the result-cache key).
             query: The task query text.
             candidates: ``[(Blueprint, [BlueprintTrigger, ...]), ...]``
                 from ``search_candidates``.
@@ -302,15 +453,162 @@ class BlueprintMatcher:
             max_area: Max area matches to return.
 
         Returns:
-            ``(matched, top_scores)`` where ``matched`` is the list
-            of surviving :class:`MatchedBlueprint` (length
-            ``<= max_area``) and ``top_scores`` is the list of all
-            fused scores *before* the threshold cut (for logging).
+            An :class:`_AreaOutcome` carrying the matches, the path that
+            produced them and (on a degradation) the named reason.
         """
         query_tokens = _tokenize(query)
         if not query_tokens:
-            return ([], [])
+            return _AreaOutcome(matched=[], top_scores=[], path=PATH_FULL)
 
+        # The embedding is ASYNC I/O — it stays on the loop. A failure
+        # degrades to BM25-only, exactly as before the offload.
+        query_emb = await self._embed_query(query)
+
+        if not offload_enabled():
+            # Kill switch: the CPU stage runs inline (pre-offload shape).
+            matched, top_scores = self._score_area(
+                query_tokens=query_tokens,
+                query_emb=query_emb,
+                candidates=candidates,
+                alpha=alpha,
+                beta=beta,
+                threshold=threshold,
+                max_area=max_area,
+            )
+            return _AreaOutcome(
+                matched=matched, top_scores=top_scores, path=PATH_FULL
+            )
+
+        def _work() -> tuple[str, list[MatchedBlueprint], list[float]]:
+            """The OFF-LOOP unit of work (pure CPU, no loop affinity)."""
+            signature = _corpus_signature(candidates)
+            matched, top_scores = self._score_area(
+                query_tokens=query_tokens,
+                query_emb=query_emb,
+                candidates=candidates,
+                alpha=alpha,
+                beta=beta,
+                threshold=threshold,
+                max_area=max_area,
+            )
+            return (signature, matched, top_scores)
+
+        outcome = await offload_call(_work)
+        if outcome.ok:
+            signature, matched, top_scores = outcome.value
+            # Remember the fresh result so a later degradation can serve
+            # the CACHED-PATH result for this exact corpus.
+            cache_store(
+                (project_id, query, signature), (matched, top_scores)
+            )
+            return _AreaOutcome(
+                matched=matched, top_scores=top_scores, path=PATH_FULL
+            )
+
+        # --- NAMED DEGRADATION -------------------------------------
+        reason = outcome.reason
+        detail = outcome.detail
+
+        # (1) The CACHED-PATH result — a FRESH result for THIS corpus.
+        signature = _corpus_signature(candidates)
+        cached = cache_lookup((project_id, query, signature))
+        if cached is not None:
+            matched, top_scores = cached
+            self._log_degradation(reason, PATH_CACHED, detail, project_id)
+            return _AreaOutcome(
+                matched=matched,
+                top_scores=top_scores,
+                path=PATH_CACHED,
+                reason=reason,
+                detail=detail,
+            )
+
+        # (2) The BM25-ONLY result — the vector stage is skipped. This
+        # is a REAL result (the same shape the matcher produces today
+        # when the embedding is unavailable), never an empty list.
+        matched, top_scores = self._score_area(
+            query_tokens=query_tokens,
+            query_emb=None,
+            candidates=candidates,
+            alpha=alpha,
+            beta=beta,
+            threshold=threshold,
+            max_area=max_area,
+        )
+        self._log_degradation(reason, PATH_BM25_ONLY, detail, project_id)
+        return _AreaOutcome(
+            matched=matched,
+            top_scores=top_scores,
+            path=PATH_BM25_ONLY,
+            reason=reason,
+            detail=detail,
+        )
+
+    async def _embed_query(self, query: str) -> list[float] | None:
+        """Embed the query text; ``None`` on failure (graceful degrade).
+
+        Identical semantics to the pre-offload inline path: any failure
+        (including a missing embedding service) degrades the vector
+        stage to ``0.0`` rather than raising.
+        """
+        try:
+            return await self._embedding_service.embed_text(query)
+        except Exception as e:  # noqa: BLE001 - intentional broad guard
+            logger.warning("blueprint_embed_failed: %s", e)
+            return None
+
+    def _log_degradation(
+        self,
+        reason: str | None,
+        path: str,
+        detail: str,
+        project_id: str,
+    ) -> None:
+        """ONE warning line naming the reason, the path and the counters."""
+        logger.warning(
+            "blueprint_match_degraded: reason=%s path=%s project_id=%s "
+            "detail=%s counters=%s",
+            reason,
+            path,
+            project_id,
+            detail,
+            counters(),
+        )
+
+    def _score_area(
+        self,
+        *,
+        query_tokens: list[str],
+        query_emb: list[float] | None,
+        candidates: list[tuple[Any, list[Any]]],
+        alpha: float,
+        beta: float,
+        threshold: float,
+        max_area: int,
+    ) -> tuple[list[MatchedBlueprint], list[float]]:
+        """The pure-CPU scoring stage — NO awaits, no loop affinity.
+
+        This is the exact math of the pre-offload inline path, so a
+        successful offloaded match is SEMANTICALLY IDENTICAL to the old
+        inline result (same ids, same order, same scores).
+
+        ``query_emb=None`` reproduces today's graceful degradation (the
+        embedding is unavailable -> every vector contribution is ``0.0``)
+        and is what the NAMED degradation paths fall back to.
+
+        Args:
+            query_tokens: The tokenized query (already computed).
+            query_emb: The query embedding, or ``None``.
+            candidates: ``[(Blueprint, [BlueprintTrigger, ...]), ...]``.
+            alpha: BM25 fusion weight.
+            beta: Vector fusion weight.
+            threshold: Minimum fused score to keep a candidate.
+            max_area: Max area matches to return.
+
+        Returns:
+            ``(matched, top_scores)`` — the surviving matches and the
+            fused scores BEFORE the threshold cut (for logging).
+        """
         # --- Build the per-blueprint document for BM25 -------------
         # doc = content + trigger queries + name + tags(flattened)
         tokenized_docs: list[tuple[Any, list[str]]] = []
@@ -367,14 +665,8 @@ class BlueprintMatcher:
             bm25_raw[idx] = score
 
         # --- Vector stage -----------------------------------------
-        # query embedding (graceful degradation on failure)
-        query_emb: list[float] | None = None
-        try:
-            query_emb = await self._embedding_service.embed_text(query)
-        except Exception as e:  # noqa: BLE001 - intentional broad guard
-            logger.warning("blueprint_embed_failed: %s", e)
-            query_emb = None
-
+        # The query embedding was computed on the loop; ``None`` means
+        # the embedding was unavailable (graceful degradation).
         # Query-side norm computed ONCE per match.
         query_norm = 0.0
         if query_emb is not None:
