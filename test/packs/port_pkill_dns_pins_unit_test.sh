@@ -10,8 +10,8 @@
 #   tests/unit/test_db_resolution_guard.py
 #   tests/unit/test_metrics_port_derive.py
 #   tests/unit/test_port_ownership_pins.py
-#   Total: 63 nodes (mechanical `--collect-only` census at this freeze:
-#   63 collected, RC=0, 0 collection errors; per-file 23 / 9 / 31).
+#   Total: 80 nodes (mechanical `--collect-only` census at this freeze:
+#   80 collected, RC=0, 0 collection errors; per-file 40 / 9 / 31).
 #   Re-stamped 58 -> 60 (2026-12-12, fix release v0.32.63): the two added nodes
 #   are the POSTGRES_URL fence legs in test_db_resolution_guard.py (review finding 6:
 #   the fence's view honors POSTGRES_URL under the same gate as the connection);
@@ -21,6 +21,21 @@
 #   (the AUTHORISING-PROPERTY legs: B1 the end-to-end encoded-DSN refusal, B2 the
 #   revert-teeth demonstration, B3 the cross-path leg vs the libpq-decoded target,
 #   both directions); per-file delta 20 -> 23. Census moved, never loosened.
+#   Re-stamped 63 -> 80 (2026-12-12, commission prod-fence-libpq-fix — review
+#   finding F2): the 17 added nodes are the MULTI-VIEW fence family in
+#   test_db_resolution_guard.py — the DSN forms the base fence could not see,
+#   each asserted END TO END as a REFUSAL (exit 78 + markers): C1 the
+#   query-parameter form, C2 the key=value conninfo form, C3 the
+#   duplicated-query (last-wins) form, C4 the asyncpg-view form, C5/C6 the
+#   composed channel (query db + percent-encoded db); the FAIL-CLOSED legs C7
+#   (a DSN that names no database), C8 (the same with ambient PGDATABASE), C9
+#   (service= indirection) and C10 (a libpq-rejected DSN); the POSITIVE
+#   CONTROLS C11 (dev URL allowed), C12 (dev composed DSN allowed) and C13
+#   (live identity + prod ⇒ SANCTIONED); the PARSER-ORACLE leg C14 (the
+#   fence's views ARE the parsers' answers); and the REVERT-MUTANT teeth C15
+#   (the base resolver body), C16 (a libpq-ONLY view) and C17 (a silent
+#   fallback on an unresolvable DSN); per-file delta 23 -> 40. Census moved,
+#   never loosened.
 #
 #   - DB-resolution guard (component B, pin (iii)): the DECIDED polarity is
 #     pinned — a guard-internal error is FAIL-CLOSED (exit 78, loud), BOTH
@@ -54,7 +69,7 @@
 #     census that produced the node count was measured under the SAME filter,
 #     so the pack's node count and the census are comparable.
 #   - SLICING PROOF: the pack re-derives its own node count with
-#     `--collect-only` and FAILS if it drifts from the declared 63 — a pack
+#     `--collect-only` and FAILS if it drifts from the declared 80 — a pack
 #     that silently runs a different node set is inadmissible.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL
 #     (a pack that can PASS from an empty run is worthless).
@@ -76,7 +91,7 @@
 set -u
 
 PACK_NAME="port_pkill_dns_pins_unit_test"
-EXPECTED_NODES=63
+EXPECTED_NODES=80
 
 DEFAULT_FILES="tests/unit/test_db_resolution_guard.py tests/unit/test_metrics_port_derive.py tests/unit/test_port_ownership_pins.py"
 

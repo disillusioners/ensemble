@@ -208,6 +208,23 @@ def test_prod_dsn_predicate_strings_present():
 
     A counter-mutant that stops either site from calling the resolver,
     or that rewrites the resolver's explicit-wins rule, REDs this test.
+
+    RE-DERIVATION (2026-12-12, commission prod-fence-libpq-fix — review
+    finding F2): the fence now reads EVERY connection-parser view of the
+    DSN the pools read (``resolved_postgres_db_names``), not the single
+    ``resolved_postgres_db_name`` — two parsers read one string and
+    DISAGREE, and a single-name predicate cannot see the form libpq
+    resolves to prod behind a ``dbname`` query parameter (or the form
+    asyncpg resolves to prod behind the URI path). ONLY the guard's
+    predicate literal is re-stamped (the old literal named a function the
+    guard no longer consults); the HELPER pins below are UNCHANGED — the
+    legacy accessor still routes through the one provenance-aware
+    resolver, still normalizes with ``.strip().lower()``, and still does
+    not read the ambient env on its own. NEW by-construction pins (the
+    same commission): the names function's source carries the builder
+    call ``_build_pg_connection_string(config)`` and does NOT read the
+    ambient full-DSN variable itself — the fence reads THE STRING THE
+    POOLS READ and never re-implements the builder's gate.
     """
     import inspect
 
@@ -219,6 +236,9 @@ def test_prod_dsn_predicate_strings_present():
     )
     from daemon.ensemble_config import (
         resolve_postgres_settings as _resolver,
+    )
+    from daemon.ensemble_config import (
+        resolved_postgres_db_names as _names,
     )
     from daemon.repositories import factory as _factory
     from daemon import persistence as _persistence
@@ -233,10 +253,9 @@ def test_prod_dsn_predicate_strings_present():
     assert 'os.environ.get("POSTGRES_DB"' not in helper_src
 
     guard_src = inspect.getsource(_guard)
-    assert (
-        'resolved_postgres_db_name(ensemble_config) == "ensemble_prod"'
-        in guard_src
-    )
+    # RE-STAMPED 2026-12-12 (prod-fence-libpq-fix): the predicate is now
+    # "ANY view == ensemble_prod" over the multi-view seam.
+    assert 'if "ensemble_prod" in db_names:' in guard_src
     assert "tier=resolved-dsn-targets-prod" in guard_src
     assert "DB RESOLUTION REFUSED (rogue-containment)" in guard_src
     assert "self_env_source=" in guard_src
@@ -245,6 +264,14 @@ def test_prod_dsn_predicate_strings_present():
     # statement; a code read-shape here would be the bypass). Behavioral
     # face: P7 in test_prod_dsn_fence.py.
     assert 'os.environ.get("ENSEMBLE_DB_AMBIENT_ALLOW"' not in guard_src
+
+    # BY-CONSTRUCTION pins (2026-12-12, prod-fence-libpq-fix): the
+    # multi-view seam reads THE STRING THE POOLS READ (the builder call,
+    # not a re-implementation of the builder's gate) and never reads the
+    # ambient full-DSN variable itself.
+    names_src = inspect.getsource(_names)
+    assert "_build_pg_connection_string(config)" in names_src
+    assert 'os.environ.get("POSTGRES_URL"' not in names_src
 
     # The resolver's RULE is pinned character-for-character: an explicit
     # config value (not the pydantic default AND not empty) wins over the
@@ -547,10 +574,15 @@ _ENCODED_PROD_URL = "postgresql://u:p@h:5432/ensemble%5Fprod"
 
 def _scrub_postgres_ambient(monkeypatch):
     """Per-variable ambient scrub (a POSTGRES_* glob is a silent NO-OP in
-    bash AND `env -u`; never trust a glob idiom as a fence)."""
+    bash AND `env -u`; never trust a glob idiom as a fence).
+
+    ``PGDATABASE`` is scrubbed too (commission prod-fence-libpq-fix): it is
+    libpq's connect-time default database, so a leg that leaves it set
+    would resolve a no-database DSN to whatever it names. The leg that
+    NEEDS it sets it explicitly."""
     for name in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER",
                  "POSTGRES_PASSWORD", "POSTGRES_DB", "POSTGRES_URL",
-                 "DATABASE_URL", "ENSEMBLE_DB_AMBIENT_ALLOW"):
+                 "PGDATABASE", "DATABASE_URL", "ENSEMBLE_DB_AMBIENT_ALLOW"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -586,26 +618,39 @@ def test_b1_encoded_prod_dsn_fence_refuses(monkeypatch, caplog):
     assert "resolution=derived" in caplog.text  # source="auto" ⇒ derived label
 
 
-def test_b2_revert_teeth_no_unquote_leg_goes_red(monkeypatch):
+def test_b2_revert_teeth_no_unquote_leg_goes_red(monkeypatch, caplog):
     """B2 — REVERT-TEETH, PROVEN (in-memory, committed).
 
-    The bypass leg (test_b1_*) must go RED if the unquoting is reverted.
-    This leg reverts the fix IN MEMORY: it execs a scratch copy of the
-    PRE-FIX ``resolved_postgres_db_name`` (identical body MINUS the
-    ``unquote``) and installs it over the module attribute the fence
-    consults (``assert_prod_dsn_sanctioned`` resolves the name through the
-    module global at call time, so the patch is authoritative), then runs
-    the EXACT B1 assertion body — ``pytest.raises(SystemExit)`` around the
-    fence — and asserts it FAILS RED with pytest's ``DID NOT RAISE
-    SystemExit``. Same scenario, opposite outcomes, differing ONLY by the
-    unquote: that IS the teeth. (The live file-level revert demonstration
-    — B1 run RED against the reverted source, then GREEN after restore —
-    is pasted in the module report.)"""
+    RE-DERIVATION (2026-12-12, commission prod-fence-libpq-fix — review
+    finding F2): the guard no longer reads ``resolved_postgres_db_name``
+    — it reads the MULTI-VIEW seam ``resolved_postgres_db_names`` (two
+    parsers read one string and disagree, so one name cannot see every
+    form the pools resolve to prod). The mutant is therefore installed
+    WHERE THE GUARD ACTUALLY READS: over
+    ``daemon.ensemble_config.resolved_postgres_db_names``.
+
+    Its MEANING is UNCHANGED — teeth against the NO-UNQUOTE revert: the
+    faithful pre-fix body MINUS the ``unquote`` (both views blind to
+    ``%XX`` encoding), transplanted to the multi-view seam. It reads ONLY
+    the URL path, RAW: for ``postgresql://u:p@h:5432/ensemble%5Fprod`` it
+    yields ``ensemble%5fprod``, which is NOT the prod name, so the fence
+    ALLOWS the encoded prod DSN — the bypass the g8final fix closed.
+
+    The leg reverts the fix IN MEMORY, runs the EXACT B1 assertion body
+    — ``pytest.raises(SystemExit)`` around the fence — and asserts it
+    FAILS RED with pytest's ``DID NOT RAISE SystemExit``. Same scenario,
+    opposite outcomes, differing ONLY by the unquote: that IS the teeth.
+    The leg then RESTORES the real seam and re-runs the same body ⇒ GREEN
+    (the restore proof is part of the leg, not a claim).
+    """
     import daemon.ensemble_config as ec
 
-    pre_fix_src = '''
-def _pre_fix_resolved_postgres_db_name(config):
-    """REVERTED resolver — the pre-fix body, identical MINUS the unquote."""
+    real_views = ec.resolved_postgres_db_names
+
+    no_unquote_src = '''
+def _no_unquote_views(config):
+    """REVERTED multi-view seam — the pre-fix body MINUS the unquote:
+    the RAW URL path only, so BOTH views are blind to %XX encoding."""
     import os
     from urllib.parse import urlparse
 
@@ -617,16 +662,16 @@ def _pre_fix_resolved_postgres_db_name(config):
             name = (parsed.path or "").lstrip("/").split("?")[0]
             name = name.split("/")[0]
             if name.strip():
-                return name.strip().lower()
+                return (name.strip().lower(),)
         except Exception:  # noqa: BLE001
             pass
-    return resolve_postgres_settings(config).db.strip().lower()
+    return (resolve_postgres_settings(config).db.strip().lower(),)
 '''
     namespace = dict(ec.__dict__)
-    exec(compile(pre_fix_src, "<g8final-pre-fix-revert>", "exec"), namespace)
+    exec(compile(no_unquote_src, "<pfl-no-unquote-revert>", "exec"), namespace)
     monkeypatch.setattr(
-        ec, "resolved_postgres_db_name",
-        namespace["_pre_fix_resolved_postgres_db_name"],
+        ec, "resolved_postgres_db_names",
+        namespace["_no_unquote_views"],
     )
 
     # The EXACT B1 scenario (same scrub, same URL, same identity, same cfg).
@@ -657,6 +702,12 @@ def _pre_fix_resolved_postgres_db_name(config):
         "RAISE (it ALLOWED the encoded prod DSN — the bypass), not for "
         "any other reason"
     )
+
+    # RESTORE ⇒ GREEN: the same body passes again with the real seam.
+    monkeypatch.setattr(ec, "resolved_postgres_db_names", real_views)
+    with pytest.raises(SystemExit) as exc:
+        assert_prod_dsn_sanctioned(cfg)
+    assert exc.value.code == 78
 
 
 def test_b3_cross_path_fence_view_matches_libpq_decoded_target(monkeypatch):
@@ -732,3 +783,547 @@ def test_b3_cross_path_fence_view_matches_libpq_decoded_target(monkeypatch):
         f"the explicit db the connection targets (got "
         f"{resolved_postgres_db_name(cfg)!r}, target {target_db!r})"
     )
+
+
+# ---------------------------------------------------------------------------
+# commission prod-fence-libpq-fix (review finding F2) — the MULTI-VIEW fence.
+#
+# THE STANDARD (front door, verbatim): "A fence is only honest if it reads
+# the same source the connection reads. The fence must REFUSE every DSN
+# form that libpq resolves to the database ensemble_prod — the path form,
+# the query-parameter form, the percent-encoded form (regression: keep
+# closed), and any key=value conninfo form the boot path can actually
+# receive. Prove it by refusal, not by string comparison."
+#
+# MEASURED at the base (synthetic DSNs only — no connection is ever
+# attempted; the parsers are asked what they WOULD resolve):
+#
+#   form                                   | libpq view    | asyncpg view | base fence view
+#   ---------------------------------------+---------------+--------------+-----------------
+#   …/ensemble_prod                        | ensemble_prod | ensemble_prod| ensemble_prod (refused)
+#   …/ensemble_dev?dbname=ensemble_prod    | ensemble_prod | ensemble_dev | ensemble_dev  BYPASS
+#   …/ensemble_dev?dbname=dev&dbname=prod  | ensemble_prod | ensemble_dev | ensemble_dev  BYPASS
+#   …/ensemble_dev?dbname=ensemble%5Fprod  | ensemble_prod | ensemble_dev | ensemble_dev  BYPASS
+#   …/ensemble_dev?%64bname=ensemble_prod  | ensemble_prod | ensemble_dev | ensemble_dev  BYPASS
+#   host=h dbname=ensemble_prod user=u     | ensemble_prod | REJECTS      | 'host=h …'    BYPASS
+#   …/ensemble_prod?dbname=ensemble_dev    | ensemble_dev  | ensemble_prod| ensemble_prod (refused only
+#                                          |               |              | by accident of the path)
+#   …/ensemble%5Fprod                      | ensemble_prod | ensemble_prod| ensemble_prod (v0.32.65)
+#
+# TWO PARSERS READ ONE STRING AND DISAGREE — libpq honours a ``dbname``
+# QUERY PARAMETER over the URI path, asyncpg honours the URI PATH over
+# the query parameter. A single-name predicate cannot see both; the fence
+# now reads EVERY view, THROUGH its own parser.
+# ---------------------------------------------------------------------------
+
+_QUERY_FORM_URL = "postgresql://u:p@h:5432/ensemble_dev?dbname=ensemble_prod"
+_CONNINFO_FORM_URL = "host=h dbname=ensemble_prod user=u"
+_DUPLICATED_QUERY_URL = (
+    "postgresql://u:p@h:5432/ensemble_dev"
+    "?dbname=ensemble_dev&dbname=ensemble_prod"
+)
+_ASYNCPG_VIEW_URL = "postgresql://u:p@h:5432/ensemble_prod?dbname=ensemble_dev"
+_NO_DATABASE_URL = "postgresql://u:p@h:5432"
+_SERVICE_URL = "postgresql://u:p@h:5432/?service=foo"
+_LIBPQ_REJECTED_URL = "postgresql://u:p@h:5432/ensemble_prod?%zz"
+_COMPOSED_QUERY_DB = "ensemble_dev?dbname=ensemble_prod"
+_COMPOSED_ENCODED_DB = "ensemble%5Fprod"
+
+
+def _assert_fence_refuses_prod(cfg, caplog):
+    """THE refusal body — used by the end-to-end legs AND the revert-mutant
+    legs (the SAME body ⇒ a mutant that neuters the refusal REDs it)."""
+    with caplog.at_level("ERROR", logger="daemon.ensemble_config"):
+        with pytest.raises(SystemExit) as exc:
+            assert_prod_dsn_sanctioned(cfg)
+    assert exc.value.code == 78
+    assert "DB RESOLUTION REFUSED (rogue-containment)" in caplog.text
+    assert "tier=resolved-dsn-targets-prod" in caplog.text
+    assert "db=ensemble_prod" in caplog.text
+    assert "self_env=sandbox" in caplog.text
+    assert "resolution=derived" in caplog.text  # source="auto" ⇒ derived label
+
+
+def _assert_fence_fails_closed(cfg, caplog, reason):
+    """THE fail-closed body — an UNRESOLVABLE DSN refuses with the reason
+    CLASS (never the DSN)."""
+    with caplog.at_level("ERROR", logger="daemon.ensemble_config"):
+        with pytest.raises(SystemExit) as exc:
+            assert_prod_dsn_sanctioned(cfg)
+    assert exc.value.code == 78
+    assert "DB RESOLUTION REFUSED (rogue-containment)" in caplog.text
+    assert "tier=resolved-dsn-unresolvable" in caplog.text
+    assert f"reason={reason}" in caplog.text
+    # F7 discipline: the marker names the REASON CLASS only — no part of
+    # the DSN (it can carry a password) is echoed.
+    for line in caplog.text.splitlines():
+        if "DB RESOLUTION REFUSED" in line:
+            assert "postgresql://" not in line
+            assert "dbname=" not in line
+            assert "host=" not in line
+
+
+def _url_scenario(url):
+    """A scenario: the full-DSN variable carries ``url``, nothing else is
+    explicit (the builder's own gate ⇒ the pools read the URL verbatim)."""
+
+    def _setup(monkeypatch):
+        _scrub_postgres_ambient(monkeypatch)
+        monkeypatch.setenv("POSTGRES_URL", url)
+        _patch_b2_identity(monkeypatch, "sandbox", "auto")
+        import daemon.ensemble_config as ec
+
+        return ec.EnsembleConfig(database="postgres")
+
+    return _setup
+
+
+def _composed_scenario(db, pgdatabase=None):
+    """A scenario: NO full-DSN variable; the ambient db composes the DSN
+    the pools read."""
+
+    def _setup(monkeypatch):
+        _scrub_postgres_ambient(monkeypatch)
+        monkeypatch.setenv("POSTGRES_HOST", "127.0.0.1")
+        monkeypatch.setenv("POSTGRES_DB", db)
+        if pgdatabase is not None:
+            monkeypatch.setenv("PGDATABASE", pgdatabase)
+        _patch_b2_identity(monkeypatch, "sandbox", "auto")
+        import daemon.ensemble_config as ec
+
+        return ec.EnsembleConfig(database="postgres")
+
+    return _setup
+
+
+def _assert_fence_refuses_at_all(cfg, caplog):
+    """THE refusal body for the FAIL-CLOSED legs — the fence must REFUSE
+    (exit 78); which marker it carries (prod vs unresolvable) is the
+    subject of the leg, not of the mutant-teeth body."""
+    with caplog.at_level("ERROR", logger="daemon.ensemble_config"):
+        with pytest.raises(SystemExit) as exc:
+            assert_prod_dsn_sanctioned(cfg)
+    assert exc.value.code == 78
+    assert "DB RESOLUTION REFUSED (rogue-containment)" in caplog.text
+
+
+def _assert_body_goes_red_under(
+    monkeypatch, caplog, mutant, setup, label, body=None
+):
+    """Install ``mutant`` over the seam the guard ACTUALLY READS, run the
+    SAME refusal body, and prove it went RED with ``DID NOT RAISE`` — then
+    RESTORE the real seam and re-run the body ⇒ GREEN.
+
+    The restore proof is part of the leg: a mutant-teeth leg that only
+    shows RED is half a claim."""
+    import daemon.ensemble_config as ec
+
+    if body is None:
+        body = _assert_fence_refuses_prod
+    real_views = ec.resolved_postgres_db_names
+    monkeypatch.setattr(ec, "resolved_postgres_db_names", mutant)
+    cfg = setup(monkeypatch)
+
+    failures = []
+    try:
+        body(cfg, caplog)
+    except BaseException as exc:  # noqa: BLE001 — the leg's RED, captured
+        failures.append(exc)
+    assert failures, (
+        f"REVERT-TEETH BROKEN ({label}): under this mutant the fence still "
+        f"refused, so the leg would NOT have gone RED — the teeth would be "
+        f"vacuous (a string-comparison claim, not a refusal assertion)."
+    )
+    assert isinstance(failures[0], pytest.fail.Exception), (
+        f"unexpected failure class under the revert ({label}): "
+        f"{failures[0]!r}"
+    )
+    assert "DID NOT RAISE" in str(failures[0]) and "SystemExit" in str(
+        failures[0]
+    ), (
+        f"the leg under the revert ({label}) must fail because the fence DID "
+        f"NOT RAISE (it ALLOWED the prod DSN — the bypass), not for any "
+        f"other reason"
+    )
+
+    # RESTORE ⇒ GREEN.
+    monkeypatch.setattr(ec, "resolved_postgres_db_names", real_views)
+    body(cfg, caplog)
+
+
+def test_c1_query_parameter_form_prod_dsn_refused(monkeypatch, caplog):
+    """C1 — THE QUERY-PARAMETER BYPASS, closed END TO END.
+
+    ``…/ensemble_dev?dbname=ensemble_prod``: libpq resolves the
+    ``dbname`` QUERY PARAMETER over the URI path, so the psycopg saver
+    pool (which opens FIRST and runs ``saver.setup()``) targets
+    ``ensemble_prod`` while the base fence read the PATH (``ensemble_dev``)
+    and ALLOWED the boot. The fence must REFUSE (exit 78 + the prod
+    markers) — proved by refusal, not by string comparison."""
+    _assert_fence_refuses_prod(
+        _url_scenario(_QUERY_FORM_URL)(monkeypatch), caplog
+    )
+
+
+def test_c2_conninfo_form_prod_dsn_refused(monkeypatch, caplog):
+    """C2 — THE key=value CONNINFO BYPASS, closed END TO END.
+
+    ``host=h dbname=ensemble_prod user=u``: libpq resolves the conninfo
+    form to ``ensemble_prod`` (the base fence read the string as a path
+    and ALLOWED the boot). asyncpg REJECTS this DSN — a real outcome, not
+    a fence failure — so the LIBPQ view is the one that refuses."""
+    _assert_fence_refuses_prod(
+        _url_scenario(_CONNINFO_FORM_URL)(monkeypatch), caplog
+    )
+
+
+def test_c3_duplicated_query_parameter_last_wins_refused(monkeypatch, caplog):
+    """C3 — THE DUPLICATED-QUERY FORM (last one wins), closed END TO END.
+
+    ``…/ensemble_dev?dbname=ensemble_dev&dbname=ensemble_prod``: libpq
+    takes the LAST ``dbname`` ⇒ ``ensemble_prod``. The base fence read the
+    path ⇒ ALLOWED. The fence must REFUSE."""
+    _assert_fence_refuses_prod(
+        _url_scenario(_DUPLICATED_QUERY_URL)(monkeypatch), caplog
+    )
+
+
+def test_c4_asyncpg_view_form_prod_dsn_refused(monkeypatch, caplog):
+    """C4 — THE ASYNCPG-VIEW FORM, closed END TO END (a libpq-ONLY fix
+    would REGRESS this form).
+
+    ``…/ensemble_prod?dbname=ensemble_dev``: asyncpg resolves the URI
+    PATH over the query parameter ⇒ the asyncpg adapter pool targets
+    ``ensemble_prod`` while libpq targets ``ensemble_dev``. The base
+    fence refused this form only BY ACCIDENT (it read the path). The
+    fence must refuse it because the ASYNCPG VIEW says prod — which is
+    why the fence reads BOTH views."""
+    _assert_fence_refuses_prod(
+        _url_scenario(_ASYNCPG_VIEW_URL)(monkeypatch), caplog
+    )
+
+
+def test_c5_composed_channel_query_db_refused(monkeypatch, caplog):
+    """C5 — THE COMPOSED CHANNEL (no full-DSN variable), closed END TO END.
+
+    An ambient ``POSTGRES_DB`` of ``ensemble_dev?dbname=ensemble_prod``
+    composes the DSN the pools read
+    (``postgresql://…@host:5432/ensemble_dev?dbname=ensemble_prod``);
+    libpq resolves it to ``ensemble_prod``. The base fence compared the
+    resolver's RAW db string (``ensemble_dev?dbname=ensemble_prod``) and
+    ALLOWED the boot. The fence must REFUSE."""
+    _assert_fence_refuses_prod(
+        _composed_scenario(_COMPOSED_QUERY_DB)(monkeypatch), caplog
+    )
+
+
+def test_c6_composed_channel_percent_encoded_db_refused(monkeypatch, caplog):
+    """C6 — THE COMPOSED CHANNEL, PERCENT-ENCODED (regression: keep closed).
+
+    An ambient ``POSTGRES_DB`` of ``ensemble%5Fprod`` composes a DSN the
+    pools read; libpq percent-decodes it ⇒ ``ensemble_prod``. The base
+    fence compared the RAW resolver string (``ensemble%5fprod``) and
+    ALLOWED the boot. The fence must REFUSE."""
+    _assert_fence_refuses_prod(
+        _composed_scenario(_COMPOSED_ENCODED_DB)(monkeypatch), caplog
+    )
+
+
+def test_c7_no_database_dsn_fails_closed(monkeypatch, caplog):
+    """C7 — FAIL CLOSED: a DSN that NAMES NO DATABASE.
+
+    ``postgresql://u:p@h:5432`` carries no database: libpq then targets a
+    CONNECT-TIME DEFAULT (``PGDATABASE`` env, else the user name). The
+    fence cannot say which database the boot would target ⇒ it must NOT
+    fall through to an ALLOW. It refuses with exit 78 and the
+    UNRESOLVABLE marker naming the reason class."""
+    _assert_fence_fails_closed(
+        _url_scenario(_NO_DATABASE_URL)(monkeypatch), caplog, "no-database"
+    )
+
+
+def test_c8_no_database_dsn_with_ambient_pgdatabase_fails_closed(
+    monkeypatch, caplog
+):
+    """C8 — FAIL CLOSED even when the connect-time default says PROD.
+
+    Same DSN, but the ambient ``PGDATABASE`` names the prod database —
+    libpq WOULD target it. The fence does not read the connect-time
+    default (the DSN does not say which database); it fails CLOSED.
+    (The base fence fell back to the resolver's db name and ALLOWED.)"""
+    setup = _url_scenario(_NO_DATABASE_URL)
+
+    def _setup(monkeypatch):
+        cfg = setup(monkeypatch)
+        monkeypatch.setenv("PGDATABASE", "ensemble_prod")
+        return cfg
+
+    _assert_fence_fails_closed(
+        _setup(monkeypatch), caplog, "no-database"
+    )
+
+
+def test_c9_service_indirection_fails_closed(monkeypatch, caplog):
+    """C9 — FAIL CLOSED: ``service=`` indirection with no database.
+
+    ``postgresql://u:p@h:5432/?service=foo`` names no database — the
+    database may come from a pg_service file the fence cannot read ⇒
+    fail closed (reason class ``no-database``), never an ALLOW."""
+    _assert_fence_fails_closed(
+        _url_scenario(_SERVICE_URL)(monkeypatch), caplog, "no-database"
+    )
+
+
+def test_c10_libpq_rejected_dsn_fails_closed(monkeypatch, caplog):
+    """C10 — FAIL CLOSED: a DSN libpq REJECTS.
+
+    ``postgresql://u:p@h:5432/ensemble_prod?%zz`` is rejected by libpq's
+    own parser (no connection is attempted). The fence cannot read a
+    database name from it ⇒ it must NOT fall through to an ALLOW: exit 78
+    + the UNRESOLVABLE marker naming the reason class."""
+    _assert_fence_fails_closed(
+        _url_scenario(_LIBPQ_REJECTED_URL)(monkeypatch), caplog,
+        "libpq-rejected",
+    )
+
+
+def test_c11_positive_control_dev_url_allowed(monkeypatch):
+    """C11 — POSITIVE CONTROL: a dev DSN is ALLOWED (no false refusal).
+
+    The multi-view fence must not refuse a sanctioned dev boot: a dev URL
+    resolves to ``ensemble_dev`` in every view ⇒ no refusal."""
+    import daemon.ensemble_config as ec
+
+    cfg = _url_scenario("postgresql://u:p@h:5432/ensemble_dev")(monkeypatch)
+    assert_prod_dsn_sanctioned(cfg)  # must not raise
+    assert ec.resolved_postgres_db_names(cfg) == ("ensemble_dev",)
+
+
+def test_c12_positive_control_dev_composed_dsn_allowed(monkeypatch):
+    """C12 — POSITIVE CONTROL: a dev COMPOSED DSN is ALLOWED.
+
+    The composed channel (no full-DSN variable, ambient dev db) resolves
+    to ``ensemble_dev`` in every view ⇒ no refusal."""
+    import daemon.ensemble_config as ec
+
+    cfg = _composed_scenario("ensemble_dev")(monkeypatch)
+    assert_prod_dsn_sanctioned(cfg)  # must not raise
+    assert ec.resolved_postgres_db_names(cfg) == ("ensemble_dev",)
+
+
+def test_c13_live_identity_prod_dsn_sanctioned(monkeypatch, caplog):
+    """C13 — POSITIVE CONTROL: the live carve-out still works.
+
+    A prod DSN with the ``live`` boot identity is SANCTIONED (no raise,
+    one INFO line naming the resolution source) — the multi-view fence
+    must not turn the live boot into a false refusal (BF-2)."""
+    import daemon.ensemble_config as ec
+
+    _scrub_postgres_ambient(monkeypatch)
+    monkeypatch.setenv("POSTGRES_URL", "postgresql://u:p@h:5432/ensemble_prod")
+    _patch_b2_identity(monkeypatch, "live", "auto")
+    cfg = ec.EnsembleConfig(database="postgres")
+    with caplog.at_level("INFO", logger="daemon.ensemble_config"):
+        assert_prod_dsn_sanctioned(cfg)  # must not raise
+    assert "DB RESOLUTION SANCTIONED (rogue-containment)" in caplog.text
+    assert "resolution=derived" in caplog.text
+
+
+def test_c14_parser_oracle_views_equal_the_parsers(monkeypatch):
+    """C14 — PARSER-ORACLE: the fence's views ARE the parsers' answers.
+
+    For a corpus of DSN forms the fence's view set must equal what
+    ``psycopg.conninfo.conninfo_to_dict`` (libpq) and asyncpg's own DSN
+    parser resolve — read through the parsers, never re-parsed in Python.
+    A fence that re-implements a parser is exactly the defect class this
+    commission closes, so the oracle is asserted in BOTH directions."""
+    import daemon.ensemble_config as ec
+    from asyncpg.connect_utils import _parse_connect_dsn_and_args
+    from psycopg.conninfo import conninfo_to_dict
+
+    corpus = [
+        "postgresql://u:p@h:5432/ensemble_prod",
+        "postgresql://u:p@h:5432/ensemble_dev",
+        _QUERY_FORM_URL,
+        _DUPLICATED_QUERY_URL,
+        "postgresql://u:p@h:5432/ensemble_dev?dbname=ensemble%5Fprod",
+        "postgresql://u:p@h:5432/ensemble_dev?%64bname=ensemble_prod",
+        _CONNINFO_FORM_URL,
+        "postgresql://u:p@h:5432/ensemble%5Fprod",
+        _ASYNCPG_VIEW_URL,
+        "postgresql://u:p@h:5432/ensemble_dev?dbname=",
+        "postgresql://u:p@h:5432/ensemble_prod?service=foo",
+    ]
+    for dsn in corpus:
+        _scrub_postgres_ambient(monkeypatch)
+        monkeypatch.setenv("POSTGRES_URL", dsn)
+        cfg = ec.EnsembleConfig(database="postgres")
+
+        # The ORACLE — each parser's own answer for this DSN.
+        try:
+            info = conninfo_to_dict(dsn)
+        except Exception:  # noqa: BLE001 — libpq REJECTS the DSN
+            libpq = None
+        else:
+            raw = info.get("dbname")
+            libpq = raw.strip().lower() if raw and raw.strip() else None
+        try:
+            _addrs, params = _parse_connect_dsn_and_args(
+                dsn=dsn, host=None, port=None, user=None, password=None,
+                passfile=None, database=None, ssl=None, service=None,
+                servicefile=None, direct_tls=None, server_settings=None,
+                target_session_attrs=None, krbsrvname=None, gsslib=None,
+            )
+        except Exception:  # noqa: BLE001 — asyncpg REJECTS the DSN
+            ap = None
+        else:
+            raw = params.database
+            ap = raw.strip().lower() if raw and raw.strip() else None
+
+        try:
+            views = ec.resolved_postgres_db_names(cfg)
+        except ec.DbResolutionUnresolvable as exc:
+            assert libpq is None, (
+                f"{dsn}: the fence failed closed ({exc.reason}) but libpq DID "
+                f"resolve a database name ({libpq!r})"
+            )
+            assert exc.reason in ("libpq-rejected", "no-database")
+            continue
+
+        assert views[0] == libpq, (
+            f"{dsn}: the fence's libpq view {views[0]!r} != the parser's "
+            f"{libpq!r}"
+        )
+        if ap is not None:
+            assert ap in views, (
+                f"{dsn}: the asyncpg view {ap!r} is missing from {views!r}"
+            )
+        else:
+            assert len(views) == 1, (
+                f"{dsn}: asyncpg rejects the DSN, so only the libpq view is "
+                f"readable — got {views!r}"
+            )
+
+
+def test_c15_revert_teeth_base_body_removes_the_bypass_refusals(
+    monkeypatch, caplog
+):
+    """C15 — REVERT-MUTANT (a): the BASE resolver body.
+
+    The base body (URL path + ``unquote`` + SILENT fallback to the
+    resolver's db) is transplanted to the multi-view seam and installed
+    where the guard ACTUALLY READS. Under it the fence ALLOWS every
+    bypass form ⇒ each corresponding end-to-end leg goes RED with
+    ``DID NOT RAISE``:
+      * the QUERY-PARAMETER form (the path says dev, the query says prod);
+      * the CONNINFO form (the string is not a path at all);
+      * the COMPOSED channel (the resolver's raw db string is not the
+        database libpq resolves).
+    Each scenario is restored ⇒ GREEN."""
+    import daemon.ensemble_config as ec
+
+    def _base_body_views(config):
+        """The BASE (pre-fix) resolver, transplanted to the multi-view
+        seam: the URL path (+unquote) or a SILENT fallback to the
+        resolver's db — one name, one parser, no query/conninfo view."""
+        import os
+        from urllib.parse import unquote, urlparse
+
+        direct = os.environ.get("POSTGRES_URL")
+        explicit = ec.explicit_postgres_fields(config)
+        if direct and not explicit:
+            try:
+                parsed = urlparse(direct)
+                name = (parsed.path or "").lstrip("/").split("?")[0]
+                name = name.split("/")[0]
+                name = unquote(name)
+                if name.strip():
+                    return (name.strip().lower(),)
+            except Exception:  # noqa: BLE001
+                pass
+        return (ec.resolve_postgres_settings(config).db.strip().lower(),)
+
+    for label, setup in (
+        ("query-parameter form", _url_scenario(_QUERY_FORM_URL)),
+        ("conninfo form", _url_scenario(_CONNINFO_FORM_URL)),
+        ("composed channel", _composed_scenario(_COMPOSED_QUERY_DB)),
+    ):
+        _assert_body_goes_red_under(
+            monkeypatch, caplog, _base_body_views, setup, label
+        )
+
+
+def test_c16_revert_teeth_libpq_only_removes_the_asyncpg_view_refusal(
+    monkeypatch, caplog
+):
+    """C16 — REVERT-MUTANT (b): a LIBPQ-ONLY fix.
+
+    A fence that reads only the libpq view refuses the query-parameter
+    form but ALLOWS ``…/ensemble_prod?dbname=ensemble_dev`` — the form
+    asyncpg resolves to prod. The mutant is transplanted to the multi-view
+    seam (it returns the libpq view alone) and installed where the guard
+    ACTUALLY READS ⇒ the C4 leg goes RED with ``DID NOT RAISE``, then
+    restores ⇒ GREEN."""
+    import daemon.ensemble_config as ec
+
+    def _libpq_only_views(config):
+        module = ec._pg_connection_string_module()
+        dsn = module._build_pg_connection_string(config)
+        return (ec._libpq_resolved_db_name(dsn),)
+
+    _assert_body_goes_red_under(
+        monkeypatch, caplog, _libpq_only_views,
+        _url_scenario(_ASYNCPG_VIEW_URL), "libpq-only view",
+    )
+
+
+def _no_database_with_pgdatabase():
+    """Scenario: the full-DSN variable names no database AND the ambient
+    connect-time default names the prod database."""
+
+    def _setup(monkeypatch):
+        _scrub_postgres_ambient(monkeypatch)
+        monkeypatch.setenv("POSTGRES_URL", _NO_DATABASE_URL)
+        monkeypatch.setenv("PGDATABASE", "ensemble_prod")
+        _patch_b2_identity(monkeypatch, "sandbox", "auto")
+        import daemon.ensemble_config as ec
+
+        return ec.EnsembleConfig(database="postgres")
+
+    return _setup
+
+
+def test_c17_revert_teeth_silent_fallback_removes_the_fail_closed_refusal(
+    monkeypatch, caplog
+):
+    """C17 — REVERT-MUTANT (c): a SILENT FALLBACK on an unresolvable DSN.
+
+    A fence that falls back to the resolver's db name when the DSN cannot
+    be resolved ALLOWS a DSN that names no database — and with the ambient
+    ``PGDATABASE`` naming the prod database it ALLOWS THE BOOT. The
+    mutant is transplanted to the multi-view seam and installed where the
+    guard ACTUALLY READS ⇒ the fail-closed legs go RED with
+    ``DID NOT RAISE``, then restore ⇒ GREEN."""
+    import daemon.ensemble_config as ec
+
+    real_views = ec.resolved_postgres_db_names
+
+    def _silent_fallback_views(config):
+        try:
+            return real_views(config)
+        except ec.DbResolutionUnresolvable:
+            # The defect: an unresolvable DSN silently becomes the
+            # resolver's db name instead of failing closed.
+            return (ec.resolve_postgres_settings(config).db.strip().lower(),)
+
+    for label, setup in (
+        ("no-database DSN", _url_scenario(_NO_DATABASE_URL)),
+        (
+            "no-database DSN with ambient PGDATABASE=ensemble_prod",
+            _no_database_with_pgdatabase(),
+        ),
+    ):
+        _assert_body_goes_red_under(
+            monkeypatch, caplog, _silent_fallback_views, setup, label,
+            body=_assert_fence_refuses_at_all,
+        )
