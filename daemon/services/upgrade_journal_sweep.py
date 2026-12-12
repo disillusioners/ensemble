@@ -1715,24 +1715,19 @@ class UpgradeJournalSweepService:
             run_id = raw.get("run_id") or key
             if not isinstance(run_id, str) or not run_id:
                 continue
-            # ── lease gate ────────────────────────────────────────────────
-            # A FRESH lease means a delivery may still be in flight ⇒ leave
-            # the record ALONE (this is the concurrent-tick race fix).
-            lease_dt = uj.parse_iso_utc(raw.get("delivering_at"))
-            if lease_dt is not None:
-                lease_age_s = (now - lease_dt).total_seconds()
-                if lease_age_s < lease_ttl_s:
-                    logger.debug(
-                        "UpgradeJournalSweepService: stranded-delivering "
-                        "lease FRESH run_id=%s age=%.1fs ttl=%.1fs — "
-                        "record left alone (a delivery may be in flight)",
-                        run_id, lease_age_s, lease_ttl_s,
-                    )
-                    continue
-            # ── arbitration (lease expired or absent) ─────────────────────
             arming_instance_id = raw.get("arming_instance_id")
             if not isinstance(arming_instance_id, str):
                 arming_instance_id = ""
+            # ── evidence check (LEASE-INDEPENDENT) ────────────────────────
+            # The "already delivered" branch (structural removal) can NEVER
+            # cause a duplicate: it removes a record whose delivery is
+            # demonstrably done (a MessageQueue row carrying
+            # system_context.run_id == run_id exists). It is therefore safe
+            # to arbitrate it IMMEDIATELY, whatever the lease says — this
+            # is the reviewer's defect-1 prescription ("let
+            # _recover_stranded_delivering arbitrate on the MessageQueue
+            # evidence"), so the arbitration must NOT be deferred by the
+            # lease. Only the re-pend branch below stays lease-gated.
             already_delivered = False
             repo = None
             if self._manager is not None:
@@ -1752,13 +1747,42 @@ class UpgradeJournalSweepService:
                             break
                 except Exception:  # noqa: BLE001
                     already_delivered = False
-            try:
-                if already_delivered:
+
+            if already_delivered:
+                try:
                     await uj.mark_wake_delivered_async(
                         install_dir, run_id, "recovered"
                     )
-                else:
-                    await uj.mark_wake_pending_async(install_dir, run_id)
+                except Exception as rec_exc:  # noqa: BLE001
+                    logger.warning(
+                        "UpgradeJournalSweepService: stranded-delivering "
+                        "recovery FAILED run_id=%s: %s — record stays "
+                        "delivering",
+                        run_id, rec_exc,
+                    )
+                continue
+
+            # ── lease gate (re-pend branch ONLY) ──────────────────────────
+            # The re-pend branch IS the branch that can produce a second
+            # delivery, so it MUST wait for an EXPIRED (or absent) lease.
+            # Under a fresh lease the record is LEFT ALONE (a live holder
+            # may still be delivering) — this is the concurrent-tick
+            # protection and the M7 discriminating case.
+            lease_dt = uj.parse_iso_utc(raw.get("delivering_at"))
+            if lease_dt is not None:
+                lease_age_s = (now - lease_dt).total_seconds()
+                if lease_age_s < lease_ttl_s:
+                    logger.debug(
+                        "UpgradeJournalSweepService: stranded-delivering "
+                        "lease FRESH run_id=%s age=%.1fs ttl=%.1fs — "
+                        "record left alone (a delivery may be in flight)",
+                        run_id, lease_age_s, lease_ttl_s,
+                    )
+                    continue
+
+            # ── re-pend branch (lease expired or absent, no evidence) ─────
+            try:
+                await uj.mark_wake_pending_async(install_dir, run_id)
             except Exception as rec_exc:  # noqa: BLE001
                 logger.warning(
                     "UpgradeJournalSweepService: stranded-delivering recovery "
