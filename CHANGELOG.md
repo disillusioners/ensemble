@@ -5,6 +5,15 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.66] — 2026-12-12
+
+### Fixed — the kingdom-gate G1 cancel-path repair lands on the release line; the record says plainly what this release does NOT fix
+
+- **THE CANCEL PATH OF THE OFF-LOOP WAKE COMPENSATION IS REPAIRED.** Landed by merge (`ba9a73497`: `sonic/kg1-fix2` @ `9c31a55f0` onto `a2347b4e9`, the v0.32.65 release; gated before landing — reviewer `998c09b5` REVIEW: PASS, tester `7cce3288` TEST: PASS). Three blocking defects are closed: a cancelled wake whose enqueue had ALREADY committed was re-pended and delivered a SECOND time (the sweep's group cancel arm now LEAVES the record `delivering` and the recovery leg arbitrates it on the MessageQueue evidence); the stranded-`delivering` recovery re-pended EVERY record with no lease gate (a `delivering_at` lease — `WAKE_DELIVERING_LEASE_S = 120.0` — now gates the only branch that can deliver twice, the re-pend); and a second cancellation could orphan a shielded journal-lock acquire owned by a LIVE pid, wedging the journal lock for the daemon's lifetime (the orphan acquire is now released). Four non-blocking findings close with them.
+- **EXACTLY-ONCE IS NOT CLAIMED.** Two at-least-once seams are DECLARED, PRE-EXISTING and OWED — not introduced and not fixed here: an evidence-read failure in the recovery leg falls back to re-pend; a cancel inside the ari-fallback enqueue leaves the head `delivering` with its evidence row under the ari instance, which the lookup never finds. A cancelled wake whose enqueue did NOT commit waits the 120 s lease PLUS up to a 90 s tick before it is re-pended.
+- **INHERITED DEFECT — READ BEFORE PROMOTING.** This release is cut from `origin/latest` at `a2347b4e9` (the v0.32.65 release). That base closes only the PERCENT-ENCODING arm of the prod-DSN fence bypass (`0099592ba` / `d78d8a743`: `resolved_postgres_db_name` percent-decodes the POSTGRES_URL path segment). The QUERY-STRING arm is still OPEN: `daemon/ensemble_config.py::resolved_postgres_db_name` reads `urlparse(url).path` and never reads `.query`, while libpq honours a `dbname` in the URI query and gives it precedence over the path — so `POSTGRES_URL=postgresql://u:p@h:5432/safe?dbname=ensemble_prod` fences as `safe` and connects to `ensemble_prod`. **This staged release is therefore NOT promote-ready** until the F2 query-arm repair (job `d63d0b9f`) lands on top of it and passes its own gate.
+- **NO NEW MIGRATION.** v0.32.66 adds no migration and no schema change relative to v0.32.65. STAGE ONLY — no promote is performed by this release.
+
 ## [v0.32.62] — 2026-12-12
 
 ### Fixed — the interactive Q&A live view can actually be created, saved and committed; two defective releases are quarantined
