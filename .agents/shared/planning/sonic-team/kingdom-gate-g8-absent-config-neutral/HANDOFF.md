@@ -52,7 +52,7 @@ Modules merged: 7 (precedence, discard, census, peak, rule, on-no-data, version)
 **REVIEW-FIX PASS** (max-1 fix wave — the review's blocking findings)
 - **g8fix-docs** — `docs/guidelines/guideline-absent-config-neutral.md` (mix corrected to 4 line/32 token; rows 2, 6, 7 re-stamped to the CURRENT lines 195-201, 162-169, 263), `.agents/tester/PACKS.md` (the table's row count 9 -> 11; guideline digest re-stamped to `01d5dd4b…`)
 - **g8fix-code** — `daemon/manager.py` (the `capture_boot_epoch` failure log now states the REFUSAL it produces: `discard_refused:boot_epoch_unavailable`, nothing deleted), `daemon/ensemble_config.py` (`resolved_postgres_db_name` honors `POSTGRES_URL` under the connection's own gate — finding 6), `tests/unit/test_db_resolution_guard.py` (the overclaiming assertion corrected to the construction that now holds + the two POSTGRES_URL directions)
-- **g8fix-version** — `pyproject.toml`, `daemon/__init__.py`, `uv.lock`, `tests/test_api.py` (0.32.61 -> 0.32.62)
+- **g8fix-version** — `pyproject.toml`, `daemon/__init__.py`, `uv.lock`, `tests/test_api.py` (the fix release's own slot: 0.32.62 -> **0.32.63**. v0.32.61 is already pushed and stays exactly as it is; the first 0.32.62 bump was never tagged — another lane took that slot on origin)
 - **g8fix-packs** — `test/packs/port_pkill_dns_pins_unit_test.sh` + `.agents/tester/PACKS.md` (the census pin re-stamped 58 -> 60 / per-file 18 -> 20, because the fix added two tests to a file the pack slices by name — RE-STAMPED, never loosened)
 
 **Integration** (mine)
@@ -179,6 +179,8 @@ The table is **PARTIAL BY CONSTRUCTION**: the front door's 16 documented excepti
 
 
 ### 7. The release slot and the moved base (measured, not assumed)
+
+**THE FIX PASS SAW TWO MORE MOVES.** `origin/latest` moved again while the review-fix was in flight — `7ab478609` -> `04e1e575c` (14 commits) — and that lane **took `v0.32.62`**, so the fix release's slot was re-resolved to **`v0.32.63`** (verified free on origin by the version module before its commit). The 14 incoming commits touched 42 files; the ONLY overlap with this lane's changes was the four version files (both lanes bumped the version), and after the merge the module suite measured 339 passed / 0 failed with the pack census intact (20 collected on `test_db_resolution_guard.py`, slicing proof OK). The fix release is therefore **`v0.32.63`**; `v0.32.61` is untouched on origin and `v0.32.62` belongs to another lane.
 
 `origin/latest` MOVED TWICE during this lane: `dbd16a9bd` -> `80aaf1337` -> `f1535449a` (both
 moves from the `interactive-qa-live-views` lane). That lane also **took the `v0.32.58` AND
@@ -322,7 +324,7 @@ Run from the stage tree detached at the release tag (the integration worktree is
 landing; the stage tree is the clean, tag-pinned tree a verifier should use):
 
 ```
-cd /home/nea/ensemble-src-wt-stage-g8-fix      # detached at the fix release tag (v0.32.62)
+cd /home/nea/ensemble-src-wt-stage-g8-fix      # detached at the fix release tag (v0.32.63)
 # the seven modules' own suites (14 + 12 + 16 + 7 + 40 nodes + the re-derived pins)
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
   tests/unit/test_postgres_config_precedence.py \
@@ -369,7 +371,7 @@ comm -13 /tmp/g8/base_persona_files.txt /tmp/merged_persona_files.txt   # MUST P
 #    regenerate it there if /tmp/g8/base_persona_files.txt is absent)
 
 # the version + the rule artifact
-/home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__version__)"   # 0.32.62 (the fix release)
+/home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__version__)"   # 0.32.63 (the fix release)
 grep -n "discard_refused:" daemon/repositories/task/repository.py daemon/repositories/message_queue/repository.py
 grep -n "EVERY ABSENT CONFIGURATION RESOLVES TO NEUTRAL" docs/guidelines/guideline-absent-config-neutral.md
 ```
