@@ -15,7 +15,7 @@ A read-only forensic query against the daemon's tool-call record. The **receipt 
 |---|---|---|
 | `plan.md` | **THREE** | `1408f3c5` — three whole-file writes, **two rounds each** at 14:59:13.555 and 15:04:49.345 · `f9335c36` — five targeted edits, 15:16:13.218 → 15:28:44.578 · `fdd8a7ed` — 27 edits, 16:07:45.607 → 16:13:35.975 |
 | `phase-a-standalone-role.md` | **THREE** | `1408f3c5` — two whole-file writes · `efe64e49` (a worker) — one `write_file` at 15:13:04.882, then eight edits 15:18:14.824 → 15:22:18.603 · `fdd8a7ed` — seven edits, 16:14:31.416 → 16:15:25.759 |
-| `phase-b-main-fence.md` | **TWO** | `c75de32e` (a worker) — **CREATED** the file at 14:30:05.535 · then `1408f3c5` — two whole-file writes |
+| `phase-b-main-fence.md` | **TWO** | `c75de32e-5298-45b5-9b8c-555e0ce7a3b9` (a worker) — **CREATED** the file at 14:30:05.535Z · then `1408f3c5-bcd1-45ad-b153-9d6eaf8b17ef` — two whole-file writes at 14:59:13.555Z and 15:04:49.345Z |
 | `route-surface-census.md` | **ONE writer, TWO mechanisms** | `976ac34d` (a coder) — one `write_file` at 13:29:13.011, then a **BASH PYTHON-HEREDOC SPLICE** at 15:05:40 — a **SHELL WRITE: no tool receipt and no hash pair**; the only anchor is the journal argv, tracking_id `39d5e04fc7404d3db62c4915bec73751`, splice at `*End of census. Raw dumps:` inserting `## 15.` |
 | `proofs-and-release.md` | **TWO** | `59b29773` — 60 `edit_file` + 1 `write_file` · `04a7b933` — 21 `edit_file` + 2 `write_file` · **no third** |
 
@@ -25,7 +25,7 @@ A read-only forensic query against the daemon's tool-call record. The **receipt 
 
 **(b) `1408f3c5` WROTE EACH OF THE THREE FILES TWICE; THE FIRST ROUND WAS OVERWRITTEN, AND `write_file` RECEIPTS CARRY NO HASH PAIR — SO THE SUPERSEDED ROUND HAS NO HASH ANCHOR.** Only each file's **FINAL bytes** can be pinned, which is exactly the commit gate's design.
 
-**(c) `phase-b-main-fence.md` WAS CREATED BY ONE LEG'S WORKER (`c75de32e`) AND THEN REWRITTEN BY ANOTHER LEG (`1408f3c5`)** — created by one, content from another.
+**(c) `phase-b-main-fence.md` WAS CREATED BY ONE LEG'S WORKER (`c75de32e-5298-45b5-9b8c-555e0ce7a3b9`, 14:30:05.535Z) AND THEN REWRITTEN BY ANOTHER LEG (`1408f3c5-bcd1-45ad-b153-9d6eaf8b17ef`, two whole-file writes at 14:59:13.555Z and 15:04:49.345Z)** — created by one, content from another. **The writer set is settled ON THE INSTRUMENT (receipt side authoritative, swept across all 42 threads), not on a text comparison.**
 
 ## 4. THE INSTRUMENT'S LIMITATIONS (stated, not trimmed)
 
