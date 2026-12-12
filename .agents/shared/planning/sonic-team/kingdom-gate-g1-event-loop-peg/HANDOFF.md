@@ -4,7 +4,9 @@
 
 **Repair base.** `dec56cfdeff6ba750a333a42c833f34563b463f5` (the round-1 cancel-safety fix). Deliberately NOT `origin/latest`: a concurrent lane was live-staging from that tree, and a merge would drag its work into the repair diff. The repair diff is surgical — base `dec56cfde` -> tip.
 
-**Integration tip.** `18af96386` on branch **`sonic/kg1-fix2`** (LOCAL until the push step of this lane; no tag, no stage, no promote).
+**Integration tip.** `84c0b890b` on branch **`sonic/kg1-fix2`** — PUSHED to origin (`refs/heads/sonic/kg1-fix2` = `84c0b890bcb00d90ddcae5871b10569461386c36`). No tag, no stage, no promote, and `origin/latest` was NOT touched by this lane.
+
+(The code tip is `18af96386`; `84c0b890b` is that tip plus this handoff commit.)
 
 **Module commits merged (slot order, each `merge --no-ff`):**
 
@@ -16,9 +18,9 @@
 
 **No release.** No tag, no stage, no promote, no version bump, no CHANGELOG edit, no config/setting change, no env knob, no live-daemon action, no DB write outside a test DB.
 
-**Next free release slot: `v0.32.63`** (measured on origin: `v0.32.60` -> peeled `12b7fb724` — STAGED, DO-NOT-PROMOTE; `v0.32.61` -> peeled `7ab478609` — EXISTS, the "no v0.32.61" text is stale; `v0.32.62` -> peeled `04e1e575c` — already pushed; `v0.32.63` — ABSENT). The release lane takes that slot with its own stage. This lane did not.
+**Next free release slot: `v0.32.65`** (measured on origin at the end of this lane: `v0.32.60` -> peeled `12b7fb724` — STAGED, DO-NOT-PROMOTE; `v0.32.61` -> peeled `7ab478609` — EXISTS, the "no v0.32.61" text is stale; `v0.32.62` -> peeled `04e1e575c`; `v0.32.63` -> peeled `7af7ddfe6` — TAKEN while this lane worked; `v0.32.64` -> peeled `ff618dd7e` — TAKEN while this lane worked; `v0.32.65` — ABSENT). **SLOTS ARE MOVING UNDER US** — the release lane must re-derive the slot at its own landing time, not trust this number. The release lane takes that slot with its own stage. This lane did not.
 
-**Integration note the release lane MUST honour.** `origin/latest` has moved to `430dfe3b1` (72 commits ahead of the repair base), and this tip's tree still carries the ROUND-1's version bump (0.32.60). Landing this tip on `origin/latest` as-is would REGRESS the live version. The release lane must take the slot on the CURRENT release base (rebase / cherry-pick the four module commits), not merge this branch wholesale.
+**Integration note the release lane MUST honour.** `origin/latest` has moved TWICE under this lane: `430dfe3b1` when the plan was written, `ff618dd7e` (= the v0.32.64 release) at the end (it is 72+ commits ahead of the repair base), and this tip's tree still carries the ROUND-1's version bump (0.32.60). Landing this tip on `origin/latest` as-is would REGRESS the live version. The release lane must take the slot on the CURRENT release base (rebase / cherry-pick the four module commits), not merge this branch wholesale.
 
 ---
 
@@ -130,7 +132,7 @@ M2's cancel-path test was first written against the PRE-slot-1 behaviour (no lea
 
 ## Known risks
 
-1. **The repair diff is based on `dec56cfde`, not on the current release base.** `origin/latest` = `430dfe3b1`; this tip's tree still carries the round-1's 0.32.60 version bump. Merging this branch onto `origin/latest` wholesale would REGRESS the live version and drag the concurrent `iqlv-fix60` lane's work into the diff. The release lane must take the slot on the CURRENT base (rebase / cherry-pick `19e09417a`, `b74614a3e`, `f0cce4749`, `c6cc6d722`, `a4b4fd5f8`).
+1. **The repair diff is based on `dec56cfde`, not on the current release base.** `origin/latest` = `ff618dd7e` (the v0.32.64 release) at the end of this lane; this tip's tree still carries the round-1's 0.32.60 version bump. Merging this branch onto `origin/latest` wholesale would REGRESS the live version and drag the concurrent `iqlv-fix60` lane's work into the diff. The release lane must take the slot on the CURRENT base (rebase / cherry-pick `19e09417a`, `b74614a3e`, `f0cce4749`, `c6cc6d722`, `a4b4fd5f8`).
 2. **The staged `v0.32.60` (peeled `12b7fb724`) does NOT contain this fix and MUST NOT be promoted.** The next free slot is `v0.32.63`.
 3. **A cancelled wake whose enqueue did NOT commit waits up to 120 s before it is re-pended and re-delivered** (the lease must expire first; the re-pend is the only branch that can duplicate). The wait is inside the 600 s wake-grace window. The DESIGN ALTERNATIVE, recorded for the release lane/reviewer: have the cancel path CLEAR the lease (the cancelled task proves no live holder exists), which would let the next tick arbitrate immediately; that needs one more journal operation in `daemon/tools/upgrade_journal.py` and was NOT done here (it is outside the surgical scope of this repair).
 4. **The 120 s lease is a design value, not a measured bound** (see "What is UNTESTED"). A duplicate is possible if a real in-flight delivery outlives it.
