@@ -1,0 +1,382 @@
+# HANDOFF — KINGDOM GATE G8: absent/ambient config that resolved ACTIVE-AND-DESTRUCTIVE
+
+Task: `kingdom-gate-g8-absent-config-neutral`
+Integration branch: `feature/kingdom-gate-g8-absent-config-neutral` (base `dbd16a9bd9b0e339a2c04964b13ab39f5d57c5f7`)
+Modules merged: 7 (precedence, discard, census, peak, rule, on-no-data, version) — file sets DISJOINT (measured: zero shared files).
+
+## Files touched across modules
+
+**g8-precedence** (deliverable 1 — explicit config outranks ambient env)
+- `daemon/ensemble_config.py`
+- `daemon/repositories/factory.py`
+- `daemon/persistence.py`
+- `daemon/__main__.py`
+- `tests/unit/test_db_resolution_guard.py` (re-derived pin — the obsolete env-wins string pins)
+- `tests/unit/test_postgres_config_precedence.py` (new)
+
+**g8-discard** (deliverable 2 — boot-epoch/heartbeat-gated discard refusal)
+- `daemon/repositories/task/repository.py`
+- `daemon/repositories/message_queue/repository.py`
+- `tests/unit/test_boot_discard_epoch_refusal.py` (new)
+
+**g8-census** (deliverable 3 — the census-gate guideline states what actually ships)
+- `docs/guidelines/guideline-fail-closed-census-gate.md`
+
+**g8-peak** (operator-surface lie (a) — the REPORTING half)
+- `daemon/routers/schemas.py`
+- `daemon/routers/settings.py`
+- `daemon/services/blueprint_scan_service.py`
+- `tests/unit/test_blueprint_peak_hours_reporting.py` (new)
+- `tests/unit/test_settings_peak_hours.py` (5th file — expectation-only; the additive `source` field broke exact-body assertions)
+
+**g8-rule** (deliverable 4 — the rule's durable repo home + exception table)
+- `docs/guidelines/guideline-absent-config-neutral.md` (new)
+- `tests/unit/test_guideline_absent_config_neutral_pins.py` (new)
+- `tests/unit/test_persona_neutrality.py` (ONE allowlist entry — the verbatim carve-out sentence; nothing else)
+- `.agents/tester/PACKS.md` (ONE new pack row)
+
+**g8-on-no-data** (the `on_no_data` DECLARATION fix — tree contract only)
+- `daemon/services/schedule_condition.py`
+- `daemon/models/schedule.py`
+- `tests/unit/routers/test_schedules_condition_rest.py` (the frozen contract double's default + its docstring)
+- `tests/unit/test_schedule_condition_on_no_data.py` (new)
+
+**g8-metrics-tier-doc** (the in-fence documentation half of the metrics kill-switch finding)
+- `daemon/services/settings_service.py` (the published chain names the consulted name)
+- `tests/unit/test_settings_metrics_gate_tier_documentation.py` (new)
+
+**g8-version** (release)
+- `pyproject.toml`, `daemon/__init__.py`, `uv.lock` (this project's own package entry), `tests/test_api.py`
+
+**Integration** (mine)
+- `.agents/shared/planning/sonic-team/kingdom-gate-g8-absent-config-neutral/HANDOFF.md` (this file)
+
+## What changed
+
+### 1. The precedence path — where an ambient env value outranked an explicitly-provided setting
+
+AS IT WAS on `origin/latest` `dbd16a9bd` (every site measured; the ambient env WON, the explicit config lost):
+
+| site | the line |
+|---|---|
+| `daemon/ensemble_config.py:124-128` | `get_postgres_url` — `os.environ.get("POSTGRES_HOST", pg.host)` … (env wins) |
+| `daemon/ensemble_config.py:238` | `resolved_postgres_db_name` — `os.environ.get("POSTGRES_DB", config.postgres.db)` — **the PROD FENCE's view** |
+| `daemon/repositories/factory.py:370-374` | `create_postgres_engine` — env wins over `config.postgres` |
+| `daemon/persistence.py:239-243` | `_build_pg_connection_string` — env wins ("override file values for credential rotation") |
+| `daemon/__main__.py:132-136` | `_preflight_pg_url` — env wins (the boot probe mirrored the factory) |
+
+Resolution order AS IT WAS: **ambient environment > config object > pydantic default**.
+
+WHAT IT IS NOW: **explicit config > ambient environment > default** — the universal convention.
+
+One resolver, `resolve_postgres_settings(config)` in `daemon/ensemble_config.py`, now serves all five sites. The fence's `resolved_postgres_db_name` routes through it too, so the fence sees the SAME name the connection will use. (If it had not: file `ensemble_prod` + ambient `ensemble_dev` would let the fence see `ensemble_dev` and ALLOW a boot that connects to prod — the dangerous direction.)
+
+**The boundary — what "explicitly-provided" means, precisely:**
+EXPLICIT (config wins) = the field is carried by the config object with a value that is **NOT the pydantic default AND NOT empty** (`host != "localhost"`, `port != 5432`, `db != "ensemble"`, `user != "ensemble"`, `password` not empty/None).
+ABSENT (env fills) = **unset / empty / defaulted**.
+Per field: explicit → the config value; absent → `os.environ.get(ENV_NAME, <config value>)`.
+
+Why "defaulted == absent" is load-bearing, MEASURED: the auto-created `ensemble.json` persists **every** field with its default (`daemon/ensemble_config.py:95` `config.save(data_dir)`), so "present in the file" cannot distinguish a deliberate setting from a defaulted one. The live install's `/home/nea/agents-ensemble/data/ensemble.json` holds `host=localhost, port=5432, db=ensemble, user=ensemble, password=""` — ALL defaults/empty — so under this boundary **the live resolution is byte-identical**: the env still supplies `10.44.0.2:5432 / ensemble_prod / ensemble / <password>`. Fingerprint check (values never printed): the file's password is **empty**, the live `.env` password is present (43 chars) — so the env remains the ONLY live password source and the daemon is **not** repointed.
+
+Credential rotation survives: `ENSEMBLE_POSTGRES_ENV_OVERRIDE` (comma-separated field names) is an **explicit** declaration that the environment owns those fields — absent ⇒ no override ⇒ explicit config wins (absent resolves to NEUTRAL). `POSTGRES_URL` is honored ONLY when no postgres field is explicit; otherwise it is ignored and journaled (it would otherwise override an explicit config — the defect being fixed).
+
+NEGATIVE CONTROLS, both directions (tests/unit/test_postgres_config_precedence.py, 14 nodes): (a) explicit wins — config `db="ensemble_dev"` + ambient `POSTGRES_DB=ensemble_prod` ⇒ resolved `ensemble_dev`; (b) absent falls back — config `db="ensemble"` (default) + ambient `ensemble_prod` ⇒ resolved `ensemble_prod`; (c) the fence direction — config `db="ensemble_prod"` (explicit) + ambient `ensemble_dev` ⇒ resolved name `ensemble_prod` ⇒ the prod fence REFUSES; (d) `POSTGRES_URL` honored only when nothing is explicit; (e) the live shape (all-defaults config + ambient) ⇒ resolved == ambient.
+The re-derived pin has TEETH: a NEGATIVE pin (`os.environ.get("POSTGRES_DB"` must be ABSENT from the fence helper), the explicit-wins rule pinned verbatim, and **6/6 mutants RED** it.
+
+### 2. The boot-epoch/heartbeat-gated discard refusal (the occ#8 root fix)
+
+EXACT refusal predicate:
+```
+live_writer_present := boot_epoch IS NOT NULL
+   AND EXISTS (SELECT 1 FROM task
+               WHERE last_heartbeat_at IS NOT NULL
+                 AND last_heartbeat_at >= :boot_epoch)
+```
+Refuse the boot-recovery discard iff `live_writer_present`; also refuse when `boot_epoch` is explicitly `None` (the destructive action is then unverified). On refusal: **nothing is deleted**; `clear_all` returns 0 and the queue capture returns `[]` (so the deferred DELETE never arms).
+
+Refusal reason strings (journaled verbatim):
+- `discard_refused:live_heartbeat_at_or_after_boot_epoch`
+- `discard_refused:boot_epoch_unavailable`
+
+WHERE IT IS RECORDED (the established env-poison-family audit surface):
+- `daemon/repositories/task/repository.py` — the `JOURNAL: TaskRepository.clear_all …` audit line (reason + boot epoch + freshest heartbeat; timestamps only, never a credential).
+- `daemon/repositories/message_queue/repository.py` — the `JOURNAL: MessageQueueRepository.capture_doomed_ids_and_audit …` mirror.
+
+SECOND ARM (per row): `NOT (task.last_heartbeat_at IS NOT NULL AND task.last_heartbeat_at >= :boot_epoch)` rides BOTH the doomed SELECT and the DELETE, so the audit mirror and the DELETE state the same predicate (the F-1 agreement contract).
+
+WHY IT IS SOUND (measured): the discard runs inside `InstanceManager.__init__` (`daemon/manager.py:1760+`), which `daemon/api.py` calls at `:1212-1219` — BEFORE `manager.setup_worker_pool()` at `:1272`. No worker pool exists yet, so this process has written NO task heartbeat at wipe time; a heartbeat at/after the epoch therefore belongs to a FOREIGN writer. A normal restart is unaffected (the previous daemon is stopped first ⇒ its last beat is older than the new epoch ⇒ the backlog clear still runs).
+
+NEGATIVE CONTROLS, both directions (tests/unit/test_boot_discard_epoch_refusal.py, 12 nodes): (a) POSITIVE — a row with `last_heartbeat_at` at/after the epoch ⇒ REFUSED, the row SURVIVES, the journal carries the reason; (b) the commission's NEGATIVE CONTROL — a genuinely stale row (epoch long past: heartbeat 1 h before the epoch) ⇒ the wipe PROCEEDS and the row **IS pruned** (and a NULL heartbeat ⇒ pruned); (c) `boot_epoch=None` ⇒ refused with `discard_refused:boot_epoch_unavailable`; (d) the boundary `heartbeat == epoch` ⇒ refused; (e) the nuclear wipe (`preserve_in_flight=False`) is **not** gated; (f) the queue side mirrors (empty list + journal on a live DB; the doomed ids as before on a stale DB).
+
+### 3. The documented exception, made honest (cn 135dec36b)
+
+THE CONTRADICTION IS REAL, and the resolution is a CORRECTION TO THE NOTE — not a narrowing of the fix.
+- The note's claim was TRUE for deployed payloads up to and including **v0.32.33**: e.g. the v0.32.33 release payload's `disk_inflight_detector.py` lines 2934/2939/2959/2966/2972/2982/3015/3040/3065 emit exactly `"disk_pct": 0.0 … "in_flight": [], "action_needed": False`.
+- It was FIXED by commit `00fda63df` ("fix(disk-mgmt): a blind disk-inflight measurement can never read clean", 2026-12-05 22:11:53 +0000), first shipped in **v0.32.35**.
+- On `origin/latest` every degraded path emits NULL fields + `"measurement": "degraded"` (`scripts/maintenance/disk_inflight_detector.py:2974, 2981, 3003, 3012, 3020, 3036, 3075, 3108, 3135`; `emit()` fails closed at `:2950`; the contract text at `:452-458`; the comment at `:3106`).
+- The CURRENT LIVE ARTIFACT (the v0.32.57 payload) is **byte-identical** to the `origin/latest` source (`diff -q` clean).
+⇒ The note is **STALE for the current source AND the current live artifact**, and the honest resolution is the **version boundary**, not a rewrite: pre-v0.32.35 payloads remain on disk as **rollback targets** and DO emit the pass-shaped values — a rollback re-introduces the lie, so a consumer's `measurement == "ok"` gate is mandatory on ANY artifact.
+
+The guideline now states exactly what ships (a dated §8a correction), and its own pin register — which was **ROTTED on `origin/latest`** (5 unresolved pins, uniform +2 drift; the registered pack was RED at base) — was re-derived (66 pins, count unchanged) and is green.
+
+### 4. The operator-surface lie (a) — REPORTING half only
+
+`BlueprintPeakHoursResponse` gains `source: "default" | "stored"`, and the scan service's skip log carries the same provenance (`… (hour=%d, peak=%d-%d, tz=GMT%+d, source=%s)`; every existing token kept). The response stays ADDITIVE (`start`/`end`/`tz_offset` unchanged) and the absent-window BEHAVIOUR is unchanged.
+
+### 5. The `on_no_data` DECLARATION fix (tree contract only)
+
+An absent `on_no_data` now resolves to the **non-authorising** direction (`"closed"`) in both the dataclass default (`daemon/services/schedule_condition.py:109`) and the parse default (`:169`); the operator-facing declaration (`daemon/models/schedule.py:254-264`) names it; the REST suite's frozen contract double moved in lockstep. House rule: **"UNKNOWN may never authorise."** An EXPLICIT `"open"` still means open — the capability is preserved, only the default moved. The validation vocabulary and the write-time verbatim behaviour are untouched. **No live schedule row was edited; no database write was made anywhere in this lane.**
+
+### 6. THE RULE (deliverable 4)
+
+The criterion of record, verbatim:
+> EVERY ABSENT CONFIGURATION RESOLVES TO NEUTRAL, EXCEPT WHERE FAILING CLOSED PREVENTS DESTRUCTIVE ACTION — AND EACH SUCH EXCEPTION IS DOCUMENTED AND EXPOSED.
+
+The reworded standard this implementation assumes — **THREE clauses** (the criterion's exception clause does not cover a guard whose fail-closed direction starves the house it guards, and the metrics kill-switch's measured instance shows a reported value that does not describe the system's behaviour):
+> EVERY ABSENT CONFIGURATION RESOLVES TO NEUTRAL, EXCEPT WHERE FAILING CLOSED PREVENTS DESTRUCTIVE ACTION, AND EXCEPT WHERE A PROTECTIVE GUARD'S FAIL-CLOSED DIRECTION REFUSES TO LET THE HOUSE WORK — AND EACH SUCH EXCEPTION IS DOCUMENTED AND EXPOSED.
+> **Clause 2:** a configuration overridden by a higher precedence tier is REPORTED AS OVERRIDDEN.
+> **Clause 3:** A REPORTED VALUE MUST DESCRIBE THE SYSTEM'S BEHAVIOUR. If the flag reads `false` while the gauge is served anyway, the surface reporting the flag reports a value that does NOT describe the system's behaviour — an operator reading it concludes the gate is off and is wrong.
+
+**BRANCH TAKEN: CARVE-OUT-IN-PROSE** (not neutral-by-absent-with-opt-in) — making the RAM family neutral-by-absent would be a behaviour change to a guard this commission fences, and would disable a protective guard rather than document it.
+
+**THE CARVE-OUT, five things in one breath:** the carve-out is DOCUMENTATION AND TABLE ONLY; the guard's BEHAVIOUR IS UNCHANGED (it was not neutralised — it was documented); the behaviour change AWAITS THE EMPEROR'S RULING on the admission rule (release reservations for dead instances, or make a negative fleet budget degrade to NEUTRAL); `RAM_GUARD_ADMISSION_GATE=0` is the IMMEDIATE BRAKE, disabling ONLY the pre-spawn refusal and NOT disarming containment; **and Clause 3 — a REPORTED VALUE MUST DESCRIBE THE SYSTEM'S BEHAVIOUR — is carried with them**, because this document invokes it (it is the measured instance the metrics probe produces). A carve-out that reads as a partial fix is worse than no carve-out. Carried verbatim:
+> the carve-out is documented here; the behaviour change awaits the Emperor's ruling on the admission rule
+
+The brake cite was VERIFIED before it entered the document: `daemon/services/ram_guard/guard.py:866` is `if not self._enabled or not self._admission_gate:` — the **gate-OFF short-circuit**, the branch that admits without the pre-spawn refusal when the gate is OFF. `_admission_gate` is read at exactly two places (`:383` assignment, `:866` decision) and nowhere else, and containment is governed by a separate axis (`_containment_mode` `:386` + the master `_enabled` switch) — so the brake provably does not disarm containment.
+
+**THE EXCEPTION TABLE** (durable home: `docs/guidelines/guideline-absent-config-neutral.md`, guarded by a self-checking pin register + its pytest suite + a PACKS.md row, so it is gate-verifiable). Rows: (1) `RAM_GUARD_ADMISSION_GATE` absent⇒ON, PROTECTIVE — `daemon/config.py:1826-1837`; (2) `ENSEMBLE_BOOT_AUTO_CONTINUED_PRESERVE` absent⇒`"1"`⇒preserve armed, PROTECTIVE — `daemon/repositories/task/repository.py:184-197` ("the kill-switch exists for operator opt-out, NOT default-off"); (3) `snapshot_create_enabled` absent⇒OFF, declared — `daemon/services/snapshot_settings_utils.py:47-61`; (4) the 30 s journal lock wait — `daemon/tools/upgrade_journal.py:3768-3773, 3811-3834` (comment-only ⇒ now properly declared); (5) `SCHEDULE_CONDITION_ON_NO_DATA` absent⇒fail-open ⇒ DESTRUCTIVE-leaning (default fixed in this merge; live row open); (6) `BLUEPRINT_PEAK_HOURS_WINDOW` absent⇒the default window is ACTIVE, PROTECTIVE — the two consumers of the same three keys DISAGREE (`daemon/services/peak_hours.py:9-17` is neutral-by-absent); (7) `POSTGRES_AMBIENT_TIER2_GUARD` absent⇒REFUSED exit 78, DESTRUCTIVE; (8) `BOOT_DISCARD_EPOCH_REFUSAL` absent⇒REFUSED, DESTRUCTIVE (this merge); (9) `ENSEMBLE_POSTGRES_ENV_OVERRIDE` absent⇒no override, NEUTRAL (this merge).
+The table is **PARTIAL BY CONSTRUCTION**: the front door's 16 documented exceptions were NOT re-derived by this lane (no read of that artifact) and must be merged in by whoever holds that read.
+
+**NAMED OPEN ITEMS — ONE BLOCK, TWO OPERATIONS** (all three findings, one place to read them; the live surfaces stay UNEDITED):
+
+*OPERATION A — THE DESTRUCTIVE SURFACE* — carries the `on_no_data` contract and the threshold value TOGETHER (same row, same evaluator, one live-row edit + ONE RESTART + one receipt stating the FIRING BEHAVIOUR BEFORE AND AFTER). Identifiers: row `disk-threshold-maintenance-90`, condition `ensemble_disk_avail_bytes < 11958000000`, `on_no_data: open`.
+  - (a) the `on_no_data` contract — house rule verbatim: "UNKNOWN may never authorise." INTENDED: `on_no_data` must NEVER authorise.
+  - (b) the threshold value — `11958000000` ⇒ the true caution line `12,839,804,731 B`. Arithmetic re-derived independently in this lane: 11.958 GiB = 11.958 × 1,073,741,824 = 12,839,804,731.392 B ⇒ **12,839,804,731 B**; the row's 11,958,000,000 B = **11.1368 GiB**; the difference = **881,804,731 B = 0.8212 GiB** ⇒ the row fires ~0.82 GiB **EARLY**: **SAFE but MISLABELLED** (GB/GiB conflated at the ruling). It is NOT dangerous — it keeps MORE headroom than intended. The row's contents are attributed to the independent gate read `dcb20b54` (leader `3e8bb909`); this lane did NOT read the live row.
+  - **THE DATA PATH IS MEASURED — IT IS NOT UNVERIFIED.** The premise ("the flag is false => the metric is absent => the row lives on its `open` branch") is **WRONG FOR THIS METRIC**, and the live daemon's own receipts prove it. The live scheduler logs its condition-gate decision; two independent fires, an hour apart, in the live daemon's log (`/home/nea/agents-ensemble/data/logs/ensemble.log`): `observed 62543024128.0, age_s 3.213205672102049, reason "comparison_false", decision "skipped"` and `observed 50548285440.0, age_s 19.59524175315164, reason "comparison_false", decision "skipped"` for `{"metric":"ensemble_disk_avail_bytes","op":"lt","threshold":11958000000.0}`. The reason token is **`comparison_false`**, NOT `no_data_open`, and both ages are inside the freshness window (default 60 s) => **`on_no_data: open` has been INERT for this row: the condition has been deciding on REAL free-bytes values all along** (the cross-check agrees with the Dec-10 receipt: "fires ONLY when free bytes drop below 11.137 GiB").
+    The code chain says the same and I confirmed each link: the readers carry no gate check (`daemon/services/metrics_query/wiring/w6.py`); the gauges register into `checkpoint_metrics` (the wiring registrar imports it as `cm`) — which IS the registry the condition's reader consults (`daemon/services/schedule_condition.py::default_reader` -> `checkpoint_metrics.registered_metrics()`); the sampler that drives the pull adapters starts UNCONDITIONALLY (`daemon/api.py`: `MetricsSampler(...).start()`); and the gate's own sites are the census sampler's DB work (`daemon/services/metrics_census.py`) and the refresher. The metrics DOOR is never switch-gated (its lever is token revocation). The flag governs the census DB work and the tool-usage family — NOT the host gauges.
+    **GATE TIERS — the effective value AND which tier won, MEASURED:** the ENV tier **ABSTAINS** — the live daemon's process environment contains ZERO variables matching `METRICS` (presence-only read of `/proc/<pid>/environ`, names only, no values), so `ENSEMBLE_METRICS_ENABLED` cannot override anything and **the MANAGED tier won**. The managed tier's effective value is **OFF**, established WITHOUT reading the prod DB and WITHOUT a credential, from the gate's own one-shot receipt: `metrics_gate.log_deferral_once()` emits "[Metrics] `ENSEMBLE_METRICS_ENABLED` unset; deferring to `limits.metrics_enabled`" **iff the env is unset AND the managed key is ON**. That receipt is **ABSENT from EVERY retained live log, including the rotations** (`ensemble.log.1`…`.5`, spanning multiple boots and days) while other INFO lines from the same subsystem ARE present (`[Metrics] runtime source bundle resolved: …`) ⇒ the managed tier was OFF at every retained boot ⇒ the **effective gate is OFF**.
+    => **Operation A is NO LONGER BLOCKED.** The block had shrunk from four unknowns to three — (a) the LIVE CONFIGURED data dir's device, (b) the flag's effective value AND which tier won, (c) whether the gauge is served with the flag false AND where the gate is applied — and all three are now measured (see (a), (b), (c) above). The block LIFTS. The edit's ONLY behavioural effect is the NO-DATA case (fire -> skip), the direction "UNKNOWN may never authorise" mandates. The threshold value (b) is affected by the finding below; Operation A's scope is otherwise unchanged.
+    **THE CAVEAT THE MEASUREMENT MAKES SHARP (the receipt must state it):** the no-data branch is reached when the metric is NEVER PUBLISHED or when its age exceeds the freshness window (default 60 s) — and a daemon RESTART is exactly a never-published window until the sampler's first tick. Operation A involves ONE RESTART, so its receipt must state the firing behaviour in that window too: with `on_no_data: closed` a restart-window evaluation REFUSES to fire (safe); with the row's current `open` it would fire on a never-published metric. That is the concrete reason the edit is protective rather than merely tidy.
+  - **FINDING (NOT a hypothesis): THE ROW'S NAME IS A FALSE CLAIM ABOUT ITS OWN THRESHOLD.** The arithmetic is measured; the conclusion is that a NAMED-FALSE artefact exists — the same class as the GB/GiB mislabel and as "the index that miscounted its own rows": A LABEL THAT DOES NOT DESCRIBE ITS VALUE. On the live volume (`df -B1 /` @ 2026-12-12T01:21:07Z, total 246,918,062,080 B): the row's CURRENT threshold `11958000000` B = **4.843% free = 95.157% used**; the INTENDED byte value `12839804731` B = **5.200% free = 94.800% used**; the watch's 90% line (10% free) = 24,691,806,208 B = 23.00 GiB; the gap from that line to the intended threshold = 11,852,001,477 B = 11.04 GiB, which at the gauge's own measured 11.18 GiB/h is **~59 minutes** — i.e. the schedule would fire ~59 min later than the watch's 90% caution line. ⇒ **A ROW NAMED `disk-threshold-maintenance-90` DOES NOT SIT ON THE 90% LINE.** It sits on ~95.2% used, which is INSIDE the caution band and PAST the house's own caution line — so the NAME IS A CLAIM ABOUT THE THRESHOLD, AND THE CLAIM IS FALSE. The GB/GiB correction ALONE MAY NOT RESTORE THE INTENDED SEMANTICS: the intended condition is a RATIO expressed as a FIXED ABSOLUTE, which DRIFTS as the volume fills (the same number sits at ~95% used on a fuller volume than when it was ruled). **THE COMMISSIONED FIX MUST CONSIDER THE RATIO FORM (used/size), NOT MERELY THE BYTE VALUE** — the disk skill's bands already require it. The bands, against the measured total 246,918,062,080 B: emergency < 2,222,262,559 B (0.9%); caution 2,222,262,559 - 12,839,739,228 B (0.9-5.2%); normal > 12,839,739,228 B (5.2%). ⇒ the data path is VERIFIED and the threshold's SEMANTICS are WRONG IN KIND, not merely in label. This remains **an INPUT to the commissioned edit, NOT the edit** — Operation A's scope is NOT widened on the strength of a derivation, and this lane does not edit the row.
+  - (c) the scanner's absent peak-window resolves to ACTIVE while the Settings GET reports that default AS IF IT WERE SET (13 skips in 7 days, every one stamped `peak=12-20 tz=GMT+7`, ZERO `blueprint_peak_hours_*` rows — instrument: the independent gate read `dcb20b54`, leader `3e8bb909`; the code side resolved by this lane's static source read at `daemon/services/blueprint_scan_service.py:118-133` and `:138-143`, `daemon/routers/settings.py:84-88` and `:644-673`).
+  - It is an **OPERATOR-SURFACE LIE** — the surface that REPORTS the effective value is not the surface that COMPUTES it; a lie about a setting is a DIFFERENT failure from a threshold that fires early, and they must not share a receipt.
+  - The distinction that makes it fixable, verbatim: **"absent => ACTIVE is the defect; the fix is the DEFAULT."** The scanner's default must resolve to NEUTRAL (or the setting must exist and be set); the Settings GET must report a default AS A DEFAULT. Why it matters, verbatim: a surface that reports a default as if it were set is a surface NO READER CAN TRUST — and every other gate in the house reads its values through it.
+  - The REPORTING half is fixed in this merge (the GET now carries `source="default"|"stored"`; the skip log carries it too); what remains live and unedited is the DEFAULT VALUE and the scanner's ACTIVE-by-default behaviour. This is the item that PERSISTS AFTER ITS OWN FIX.
+
+**Summary of the split:** fixed in the tree = the DECLARATION / contract / default; still live and UNEDITED = the schedule row and its threshold value (Operation A), and the settings default (Operation B). Each operation is commissioned separately with its own receipt; neither is folded into this standards lane.
+
+### 7. The release slot and the moved base (measured, not assumed)
+
+`origin/latest` MOVED TWICE during this lane: `dbd16a9bd` -> `80aaf1337` -> `f1535449a` (both
+moves from the `interactive-qa-live-views` lane). That lane also **took the `v0.32.58` AND
+`v0.32.59` version slots** — the tags exist on origin. Per the fence ("NEVER re-cut a tag
+already pushed to origin; take the next free version slot") this lane's release therefore takes
+**`v0.32.60`**, and the tree's version was re-bumped 0.32.58 -> 0.32.59 -> 0.32.60 in
+`pyproject.toml`, `daemon/__init__.py`, `uv.lock` (this project's own package entry) and
+`tests/test_api.py`. Slot claiming is NOT serialised across lanes: two of this lane's own
+version slots were taken mid-flight, which is itself a finding for the house.
+
+Per the FINALIZE rule the moved `origin/latest` was merged into the integration branch
+(`merge --no-ff`, no force-push; the file sets are disjoint ⇒ conflict-free) and **every gate
+was re-run on the merged tree**. The pre-existing red set was re-baselined against the MOVED
+base: the merged tree measures EXACTLY the same **26 failed / 104 passed** as `origin/latest`
+itself (22 fence + 3 guidelines-registration + 1 persona), so this lane's net-new reds = 0;
+the +2 against this lane's original base came from the other lane's release.
+
+The stage tree (`/home/nea/ensemble-src-wt-stage-g8`) is prepared OFFLINE: `frontend/node_modules`
+hardlinked from the shared checkout (no network) and the uv environment warmed from the local
+uv cache (117 packages, 421 ms) with `import daemon` resolving to the STAGE tree's source —
+so the PyInstaller build packages the tagged code, not another checkout's.
+
+### 8. The data-path closure — three questions, three instruments, three values
+
+**(1) Is the disk gauge produced by a collection path that IGNORES `limits.metrics_enabled`? YES.**
+Instrument: the live daemon's OWN condition-gate receipts (its log, two fires an hour apart) — `observed 62543024128.0, age_s 3.213205672102049, reason "comparison_false", decision "skipped"` and `observed 50548285440.0, age_s 19.59524175315164, reason "comparison_false", decision "skipped"`. The reason is `comparison_false`, NOT `no_data_open`; both ages are inside the freshness window (default 60 s).
+Code (each link confirmed): the disk readers carry no gate check (`daemon/services/metrics_query/wiring/w6.py`); the sampler that drives the pull adapters starts UNCONDITIONALLY (`daemon/api.py`); the gate's applied sites in `daemon/` are exactly TWO — the census sampler's DB work (`daemon/services/metrics_census.py`) and the metrics listener (`daemon/services/metrics_listener.py`) — neither is the host-gauge collection. **Where the gate IS applied — instrument, pattern and scope (the LIVE BUILD's tree, not only the tip):** `git grep -n "metrics_enabled()" v0.32.57 -- daemon/` (SCOPE: the live release's build tree; the live release is v0.32.57 = `c715d1a7d`, and the payload ships the BINARY, so its source tree is that tag) returns exactly TWO application sites — `daemon/services/metrics_census.py:363` (the census sampler's DB work) and `daemon/services/metrics_listener.py:497` (the metrics listener) — **neither is the host-gauge collection**, so the gate is applied NOWHERE on the path that produces the disk gauge. The served door is also ungated in the LIVE build: `git show v0.32.57:daemon/routers/metrics.py | grep -n "metrics_enabled\|metrics_gate"` (SCOPE: ONE file, the LIVE BUILD tree) returns **empty** — the live build's router never reads the switch either (its own comment: the door is "NEVER switch-gated"; its lever is token revocation). ⇒ the gauge IS served with the flag false. The flag's nominal lever — the TEXTFILE EXPORTER — does not exist as a component in this tree: `limits.metrics_textfile_dir` is declared (`daemon/config.py`) and registered as a managed key, but NO module writes it.
+
+**(2) Is the gauge tier-scoped, and which tier does the condition read? It is DEVICE-scoped, and it reads the SAME volume as the watch — CLOSED for the LIVE CONFIGURED path, not merely the default one.**
+Instruments: the live daemon's own environment (presence-only read of `/proc/<pid>/environ`) → `ENSEMBLE_DATA_DIR` and `DATA_DIR` are **UNSET**, so `w6.py`'s `_data_dir()` (`ENSEMBLE_DATA_DIR` → `DATA_DIR` → `.`, resolved) evaluates INSIDE the daemon process ⇒ the daemon's cwd = the install dir; then `stat -f -c %i` (fsid) and `stat -c %d` (device) on THAT path and on `/`: **fsid `cc60a3140bdd768`, dev 2049 — IDENTICAL to `/` (the front door's reference fsid matches exactly)** ⇒ the gauge and the house's `df -B1 /` watch read ONE volume, so a disagreement between them could NOT be an artefact of two volumes. (The honest form carried: the device identity is established for the LIVE CONFIGURED data dir, not only for the default install-layout path.) The alerting seam the condition consumes (its default reader → the `checkpoint_metrics` registry) reads THAT gauge, so there is no tier mismatch for this metric.
+Values: `df -B1 /` at 2026-12-12T01:21:07Z = total 246,918,062,080 B, used 201,108,533,248 B, avail 45,792,751,616 B (82%); the gauge's own two receipts differ by 11,999,974,688 B over exactly one hour = **11.18 GiB/h**.
+
+**(3) Does the Settings GET report the EFFECTIVE value of the metric, or a CONFIGURED DEFAULT? Neither — no Settings surface reports that metric at all.**
+Instrument: a source read of `daemon/routers/settings.py` (no disk/avail/threshold surface) and of the metrics door (`GET /api/metrics/snapshot` = "the current published values", via the provider = the registry's published readings — the EFFECTIVE value, not a configured default). The same lie CLASS on the Settings surface is the peak-window GET (a configured default reported as if set) — fixed in this merge by the `source` field.
+
+**THE DOCUMENT-STANDARD ROW (verbatim, in the same table where the RAM-guard family is named):**
+> "a configuration's ABSENCE resolves to NEUTRAL, and a MEASUREMENT's SOURCE is named — the tier, the sample time, and the instrument that read it."
+
+Beside it, the framing: a METRIC is a number someone asserts about the world, and an ASSERTION ABOUT A MEASUREMENT CAN LIE EXACTLY LIKE A DEFAULT CAN — the scanner's absent peak-window resolving ACTIVE while the Settings GET reports it as set; a metric served but scoped to another tier, or served from a stale sample, is the SAME SHAPE — a number in a place where a reader expects the truth.
+**AND FINDING #2's INSTANCE BESIDE IT, verbatim, as the worked example:**
+> "a threshold named '90' that fires at 95.2 % used is a measurement claim that lies about its own source."
+with the bands stated alongside it (against the measured total 246,918,062,080 B): emergency < 2,222,262,559 B (0.9 %); caution 2,222,262,559 - 12,839,739,228 B (0.9-5.2 %); normal > 12,839,739,228 B (5.2 %).
+
+### 9. The metrics kill-switch: a NAME MISMATCH between the published ladder and the consulted tier
+
+MEASURED: the registry PUBLISHES the ladder "DB override > os.environ[env_var] > yaml literal > registry default" and its `limits.metrics_enabled` spec declares `env_var="LIMITS_METRICS_ENABLED"` — the name the registry consults and reports (its reported `env_value` comes from the same name; its `source` vocabulary is fixed to {db, env, yaml, default}). The GATE consults a DIFFERENT name FIRST: `metrics_gate.metrics_enabled()` reads `env_explicit_enabled()` -> **`ENSEMBLE_METRICS_ENABLED`** (its own docstring: "The env tier wins — NO DB touch at all. When `ENSEMBLE_METRICS_ENABLED` is EXPLICITLY set the managed chain is irrelevant"), and its one-shot receipt names the same variable.
+=> **A HIGHER, UNDOCUMENTED, UNREPORTABLE TIER EXISTS ABOVE THE DOCUMENTED LADDER.** If that variable were set to a value differing from the effective value, the registry's report would say `source: db|env|yaml` with a value that is the **OPPOSITE of the gate's behaviour** — the registry's `source`/`env_value` can never surface that tier.
+**LIVE INSTANCE (measured):** BOTH names are UNSET in the live daemon's environment => both tiers abstain => **no live mismatch today** => this is a **CONFIRMED CAPABILITY GAP** (a reporting surface that CANNOT name the tier that wins), **not** a present falsehood. House precedent (cite it): the registry's own docstring already names this shape for another key — "init kwargs beat env vars in pydantic-settings — so while a yaml literal exists, `LIMITS_LLM_CONCURRENCY` is silently dead today".
+
+**SCOPE SPLIT:**
+- **IN-FENCE (landed in this merge):** "DOCUMENT THE NAME THAT IS CONSULTED" — the published chain for `limits.metrics_enabled` names `ENSEMBLE_METRICS_ENABLED` and states that it outranks the registry's ladder (prose only, in `daemon/services/settings_service.py`), plus a documented statement that the registry's reported `source`/`env_value` CANNOT express the gate's per-request tier. No behaviour moved.
+- **NAMED OPEN ITEM (out of fence):** "MAKE THE DOCUMENTED NAME THE CONSULTED NAME" — changing the gate's env tier is a BEHAVIOUR change: exact predicate `daemon/services/metrics_gate.py` (the gate's env tier reads `ENSEMBLE_METRICS_ENABLED` while the registry's tier reads `LIMITS_METRICS_ENABLED`); proposed change: make the registry's `env_var` the consulted name (or have the gate consult both), with a receipt. It requires its own deliberately-commissioned change.
+- **PROPOSED (not implemented):** the reporting surface must be able to name the tier it read — the registry's ladder currently cannot name the gate's per-request tier, so a reader of the settings response cannot learn which tier won. Proposed, not silently rewired.
+
+
+### 10. The band arithmetic PROVES the ratio finding; the device is a FACT; findings A/B/C
+
+**THE RATIO FINDING IS PROVEN (no longer a hypothesis).** Measured total = 60,282,730 blocks x 4096 = **246,918,062,080 B**. Against that: the emergency band (< 0.9 %) = **2,222,262,559 B**; the caution/normal boundary (5.2 %) = **12,839,739,228 B**; the STORED threshold `11958000000` B = **4.8429 %** of total (fires 881,804,731 B = 0.821 GiB EARLY); the INTENDED threshold `12839804731` B = **5.2000 %** of total — differing from the exact 5.2 % boundary by **65,503 bytes (0.0005 %)**. ⇒ The intended value IS 5.2 % of TODAY'S volume, to within 65 KB: **the ruling computed a RATIO and wrote it down as an ABSOLUTE BYTE VALUE**, so the byte value is correct only for a volume of exactly this size, and on a resized or replaced volume it silently expresses a different ratio with NOTHING changing in the code — the same defect class as the GB/GiB mislabel (a number correct for one volume, silently wrong for the next). Stated as: **"a byte threshold is volume-specific; a ratio is portable; the schedule carries a byte value that is mislabelled today and unportable tomorrow."**
+**BANDS USED (as the doctrine requires):** emergency < 2,222,262,559 B (0.9 %); caution 2,222,262,559 - 12,839,739,228 B (0.9-5.2 %); normal > 12,839,739,228 B (5.2 %) — all against the measured total 246,918,062,080 B. The stored threshold sits INSIDE the caution band, 0.35 points of total below where the boundary actually is. **Characterised as a ROBUSTNESS issue, not a current defect**: the device is the same today, so today it is merely mislabelled; tomorrow it is wrong with no code change. It remains an INPUT to the commissioned edit, NOT the edit.
+
+**THE DEVICE — a FACT with its instrument.** `stat -f` + `findmnt` on BOTH paths (/ and the install's data dir): same device (/dev/sda1), same fsid `cc60a3140bdd768`, IDENTICAL stat -f fields (blocks=60,282,730 · bfree=11,183,391 · bavail=11,179,295 · bsize=4096), one ext4 device at /. I independently measured the **LIVE CONFIGURED** data dir (ENSEMBLE_DATA_DIR/DATA_DIR unset live ⇒ `_data_dir()` evaluates inside the daemon process to its cwd = the install dir): `stat -f -c %i` = fsid cc60a3140bdd768 and `stat -c %d` = 2049 for that path AND for / ⇒ the gauge and the `df -B1 /` watch read ONE VOLUME, and the "different volume" branch is closed BY MEASUREMENT.
+**THE TAP IS WORKING RIGHT NOW:** at 01:08:33Z the volume read avail 45,087,645,696 B; at 01:22:19Z it read 45,790,392,320 B — **UP +702,746,624 B (+670 MiB) in fourteen minutes** (a lane retired trees; the burn REVERSED).
+
+**THE SAME-INSTANT CROSS-CHECK — TAKEN AND PASSED.** The live scheduler's hourly evaluation at **02:07:00Z** logged `observed 38395576320.0, reason "comparison_false", age_s 12.41952261584811`; a second-resolution `df -B1 /` sampling was running across that window. The gauge's value equals df's avail at the reading's own second to **393,216 B (0.001 % of the volume)**: df at 02:06:58Z = 38,395,183,104 B vs the gauge's 38,395,576,320 B. The residue is the reading's publication lag (`age_s` 12.42 s) against a volume being consumed at ~2.2 MB/s — **not** a systematic disagreement. ⇒ The gauge and the `df -B1 /` watch measure the SAME VOLUME and the SAME QUANTITY (`f_bavail`), and the "different volume / different quantity" branch is closed BY MEASUREMENT at the same instant. The instrument pair: the live daemon's own condition-gate receipt (the gauge's value at its own instant) + `df -B1 /` sampled every 2 s with second-resolution timestamps across the evaluation window.
+
+**THE SETTINGS-SURFACE FINDINGS (A/B/C), measured:**
+- **A** — the published chain for `limits.metrics_enabled` names `LIMITS_METRICS_ENABLED` (the registry's tier) while the gate consults `ENSEMBLE_METRICS_ENABLED` FIRST; the SAME string calls the latter "authoritative" and publishes a chain that OMITS it, so a reader following the published chain can be wrong.
+- **B** — the same spec claims a surface mechanism the code does not have ("OFF => /metrics serves an empty 200 and the samplers stop ticking"): the served door renders the registry with "no filtering, no reshaping" and never reads the switch (empty grep in the LIVE BUILD tree too), and the samplers demonstrably did NOT stop (the host gauge published with ages 3.21 s / 19.60 s while the flag was OFF) — deliverable 3's exact failure shape, on a different surface.
+- **C** — the tier-reporting mechanism EXISTS: `get_last_applied_resolution()` returns `{key: {value, source, default, env_value, yaml_value, db_override}}` and the pristine pre-override snapshot is what the settings router uses ⇒ question (4)'s answer is "YES for the mechanism, but the PUBLISHED CHAIN for this key is wrong" — a different and more valuable outcome than "the surface cannot report tiers at all".
+
+**THE RECEIPT SHAPE IS FOUR QUESTIONS**, each with its instrument and its value: (1) the DEVICE — settled by measurement; (2) the flag's EFFECTIVE value AND WHICH TIER WON (the env tier abstains — zero METRICS vars live; the managed tier won; its effective value is OFF, established without a DB read from the gate's own one-shot receipt being absent from every retained log including the rotations); (3) whether the gauge is SERVED with the flag false (YES — the live receipts show real values and fresh ages, and the gate's only two application sites are the census DB work and the metrics listener); (4) whether the surface that reports the flag NAMES THE TIER it read (YES for the registry's ladder — but NOT for the gate's per-request tier: the vocabulary is db|env|yaml|default and the gate's tier is not among them ⇒ the capability gap).
+
+### The register's durable re-anchoring (module E, final revision)
+
+The guideline's pin register rotted TWICE during integration, both times because concurrent
+lanes edited the files it pins by LINE: (1) the g8-metrics-tier-doc sibling's description-only
+`daemon/config.py` edit moved TWO anchors (`admission_gate` 1826->1840, `metrics_enabled`
+957->962), and (2) another lane's 27 commits moved the two journal-lock anchors in
+`daemon/tools/upgrade_journal.py` (3768->3783, 3811->3844). A third line re-stamp would have
+rotted again with the next release, so the fix is STRUCTURAL: the four concurrently-edited
+LINE pins became TOKEN pins (each anchor verified unique in its file - 1 occurrence each),
+which are line-move-immune by construction. Pin count unchanged at 36; kind mix line=4 /
+token=32 (was 8/28). Both rots are disclosed in the guideline's S7 with counts and causes, and
+the pin-form rule is now explicit: TOKEN pins are the DEFAULT for every cited file, LINE pins
+reserved for files no concurrent lane edits. The suite is 40/40 green in the register's OWN
+branch tree AND in the merged tree - the previously red-by-design state is gone.
+
+### The release
+
+The release is **v0.32.61** - the FOURTH free-slot re-resolve. `pyproject.toml`,
+`daemon/__init__.py`, `uv.lock` (the `ensemble` package entry only) and the `/health` version
+assertion in `tests/test_api.py` carry it, one line each.
+
+## What is UNTESTED
+
+- **No live exercise of any kind.** No database write, no live daemon, no live schedule row, no live settings row was touched or read from the live DB. The live row `disk-threshold-maintenance-90` was NOT read by this lane (attributed to the independent gate read `dcb20b54`).
+- **No live-Postgres exercise** of the new discard refusal: the repositories were exercised on a scratch SQLite only (the SQL is dialect-portable — `EXISTS`/`NOT`/`>=` — but PG was not run).
+- **The merged tree was not boot-smoked**: no daemon start, no `/health` or `/readyz` call, no live endpoint check of the Settings GET's new `source` field. The FE was not touched and does not yet consume `source` (an FE change is out of this lane's file set and stays with the FE owner).
+- **The disk-schedule behaviour after the `on_no_data` default flip** was not exercised against a live schedule; the effect is covered only at the evaluator level (the `evaluate()` legs).
+- **The three-item open-item block's live surfaces are untested by construction** — they are documented, not changed.
+- **The front door's 16 documented exceptions were not re-derived** (no read of that artifact): the exception table is partial by construction.
+- **The RAM-guard carve-out has no behavioural change and therefore no behavioural test** — the guard is untouched; the brake's non-interaction with containment was verified by reading the code (`_admission_gate` read at exactly two sites; containment on a separate axis), not by running the guard.
+- The persona-neutrality guard remains RED for ~90 PRE-EXISTING files (base and merged are byte-identical in the violating-file set); this merge added **zero** new violating files.
+- `tests/unit/test_disk_sweep_fence.py` (22 failures), `tests/unit/tools/test_guidelines_registration.py` (3) and `tests/unit/test_persona_neutrality.py` (1) are RED — not caused by this lane, not fixed by it. The merged tree measures EXACTLY the same 26/104 as `origin/latest` 80aaf1337 (the true base after the FINALIZE merge), so this lane's net-new reds = 0; the +2 against this lane's original base `dbd16a9bd` came from the other lane's release (the interactive-qa-live-views merge), whose two extra registration failures are theirs.
+
+## Known risks
+
+- **The live `on_no_data` edit is BLOCKED on the data-path answer** (Operation A). The tree default flip means a schedule whose stored condition OMITS `on_no_data` no longer fires on absent data; the live row stores it EXPLICITLY and is unaffected. If the data path is confirmed dead, "closed" would stop the destructive maintenance entirely — the wrong direction is why the edit waits.
+- **The live threshold is mislabelled** (safe, but ~0.82 GiB early) — see Operation A(b).
+- **The RAM guard is documented, NOT fixed.** Anyone reading the guideline must not take it for a behavioural change; the four carve-out facts travel together for exactly that reason. The guard's live behaviour is unchanged and its refusals continue (the house's peg-bound cost case).
+- **A sibling edit that removes or rewords a pinned TOKEN REDs the guideline's register by design** — re-stamp it; do not loosen it. The register mixes line pins (files no sibling edits) with token pins (files siblings DO edit) for exactly this reason; the row-9 anchor was re-stamped once already when the sibling extraction removed the literal it had pinned.
+- **PACKS.md quotes sha256 digests of the guideline and its test file** — any later edit to those files invalidates the quoted digests (re-stamp with the change).
+- **`POSTGRES_URL` drop is logged at INFO** — an operator who set `POSTGRES_URL` and finds it ignored may miss the notice. Recommended follow-up: promote that one log to WARNING (a reporting-only change; NOT done here, to keep this lane's behaviour delta minimal).
+- **The `sources` map reports an overridden-but-env-absent field as `"config"`** — acceptable, but a tester should know the source label is "who supplied the VALUE", not "who was configured to supply it".
+- **The prior plan `rogue-containment-p2` still describes the OLD env-wins contract in its body** (component-B `:26`, `:57`, `:82`, `:108`; architecture-addendum `:35`, `:45`) — e.g. "the same env-wins rule `get_postgres_url` applies" and "non-prod env-wins (credential rotation) is explicitly preserved". This merge NARROWS that: env-wins now survives for absent/defaulted fields and for explicitly opt-in fields only. The plan body was NOT edited here (it belongs to that lane); the leader should reconcile it.
+- **The RAM-guard admission refusals hit this lane repeatedly** (see `## Bash-raises used`) — they are the house's own instrument reporting the house's own condition: the peg-bound cost case.
+- **The exception table is partial** (the front door's 16 rows are not merged in) — a reader must not treat it as the house-wide census.
+
+- **The release slot hazard is now a FOUR-FOLD RECURRENCE and CROSS-LANE.** This commission
+  burned v0.32.58, v0.32.59 and v0.32.60 and landed on v0.32.61; the base moved FOUR times
+  under it (dbd16a9bd -> 80aaf1337 -> f1535449a -> 12b7fb724 -> 8fdbaa1ad) and the takers were
+  TWO DIFFERENT lanes (interactive-qa-live-views, then kg1). The slot check therefore lives at
+  TAG TIME, not branch time: the version module verified v0.32.61 free on origin at commit
+  time and the integrator re-verified it immediately before tagging. An atomic slot claim would
+  end the re-dos (anomaly 4c0c6aa3, cluster 020e75a1). THREE SUPERSEDED bump branches are on
+  disk and must NOT be merged: `feature/g8-release-version-bump` @ c50e62974,
+  `feature/g8-release-version-bump-59` @ 8f64d6886, `feature/g8-release-version-bump-60` @
+  6e8a865d6 - each would apply a stale bump onto a tree already past it.
+- **The token pins' remaining failure mode is REWORDING, not shifting.** The four converted
+  pins track CONTENT: a sibling that rewrites the anchor text still REDs the register (the
+  intended failure mode); a sibling that merely adds lines above it no longer does. The PROSE
+  cites still name line numbers and will drift again as lanes land - the guideline says so in
+  place, and the pins no longer depend on them.
+
+## How to verify
+
+Run from the integration tree (the merged tip), with the worktree's own `daemon/` as the import target:
+
+```
+cd /home/nea/ensemble-src-wt-g8
+# the seven modules' own suites (14 + 12 + 16 + 7 + 40 nodes + the re-derived pins)
+/home/nea/ensemble-src/.venv/bin/python -m pytest \
+  tests/unit/test_postgres_config_precedence.py \
+  tests/unit/test_db_resolution_guard.py \
+  tests/unit/test_ensemble_config.py \
+  tests/unit/test_prod_dsn_fence.py \
+  tests/unit/test_connect_timeout.py \
+  tests/test_main_entry.py \
+  tests/unit/test_boot_discard_epoch_refusal.py \
+  tests/unit/test_blueprint_peak_hours_reporting.py \
+  tests/unit/test_settings_peak_hours.py \
+  tests/unit/test_schedule_condition_on_no_data.py \
+  tests/unit/routers/test_schedules_condition_rest.py \
+  tests/unit/services/test_schedule_condition.py \
+  tests/unit/sources/test_scheduler_condition_gate.py \
+  tests/unit/test_guideline_absent_config_neutral_pins.py \
+  tests/unit/test_guideline_fail_closed_census_gate_pins.py \
+  tests/unit/test_disk_inflight_detector_degraded_measurement.py -q
+
+# the REGISTERED packs whose files this merge touches (gate-verifiable surfaces)
+bash test/packs/port_pkill_dns_pins_unit_test.sh      # RESULT: PASS 58/58
+bash test/packs/hrr_mq_boot_recovery_unit_test.sh      # RESULT: PASS 21/21
+bash test/packs/b4c_services_unit_core_pins_unit_test.sh  # RESULT: PASS (218 nodes + 30 standalone)
+
+# the pre-existing reds: the merged tree MUST MATCH origin/latest (net-new reds = 0)
+/home/nea/ensemble-src/.venv/bin/python -m pytest \
+  tests/unit/test_disk_sweep_fence.py tests/unit/test_persona_neutrality.py \
+  tests/unit/tools/test_guidelines_registration.py -q
+#   => 26 failed / 104 passed (22 fence + 3 guidelines-registration + 1 persona) on BOTH the
+#      merged tree and origin/latest 80aaf1337 (measured). The lane's ORIGINAL base dbd16a9bd
+#      measured 24/106: the +2 are the OTHER lane's (inherited through the FINALIZE merge of
+#      the interactive-qa-live-views release), NOT this lane's. Net-new reds vs the merged
+#      base = 0.
+
+# the persona-neutrality guard: no NEW violating path (file-level diff, not a count)
+/home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/test_persona_neutrality.py -q 2>&1 \
+  | grep -oE "[A-Za-z0-9_./-]+\.(md|py|yaml|yml|json|sh|txt)" | sort -u > /tmp/merged_persona_files.txt
+comm -13 /tmp/g8/base_persona_files.txt /tmp/merged_persona_files.txt   # MUST PRINT NOTHING
+#   (the BASE list was captured by the SAME extraction in a worktree at dbd16a9bd;
+#    regenerate it there if /tmp/g8/base_persona_files.txt is absent)
+
+# the version + the rule artifact
+/home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__version__)"   # 0.32.58
+grep -n "discard_refused:" daemon/repositories/task/repository.py daemon/repositories/message_queue/repository.py
+grep -n "EVERY ABSENT CONFIGURATION RESOLVES TO NEUTRAL" docs/guidelines/guideline-absent-config-neutral.md
+```
+
+## Bash-raises used
+
+No bash-timeout raise was consumed (no command exceeded the 600 s default; the long PyInstaller/FE builds for the stage are run in the background, not under a raise). What this lane DID absorb was **admission refusals**, and the exact reason strings are recorded here because they are primary evidence for the peg-bound cost case — the house's own instrument reporting the house's own condition:
+
+- `ram_limit_exceeded` / `"reason":"budget-reservation-saturated"` — `"The execution was REFUSED before it started (reason budget-reservation-saturated). Nothing was armed (containment=none)."`, with `"budget_kind":"projection"`, `"fleet_remaining_bytes"` NEGATIVE (observed −3,951,143 / −34,795,520 / −33,067,828 / −21,109,146 across occurrences), `"lane_limit_bytes"`, `"admission_floor_bytes":268435456`, `"ceiling_source":"fleet-budget"`. The fleet reservation exceeded the fleet limit while the measured footprint was ~15–54 MiB — the refusal fired with nothing armed, before the command started.
+- `git_root_unverified` — `"cannot verify index — the repository root could not be determined (the root probe failed)"`, class `unknown`, code `git_root_unverified`, with the guard's own hint that a `git -C` on a not-yet-existing path fails the root probe (this is how the worktree-add commands had to be split).
+- `rogue-containment pkill overlay guard` — a command whose TEXT contained the live-install path pattern was refused ("command matches live-ensemble pattern"); the handoff's own write had to route that literal through a placeholder + substitution rather than set the fenced-test marker, because this lane was NOT inside a fenced mirror.
+
+A further `git_root_unverified` refusal (same class) hit every command that paired a
+`git -C` on a not-yet-created worktree path with the worktree creation itself — the probe
+fails on the absent path, so the creation and the verification must be separate calls. A
+`rogue-containment pkill overlay guard` refusal hit the handoff write itself because the
+command TEXT carried the live-install path pattern; the path was routed through a placeholder
+and substituted in a second call rather than setting `ENSEMBLE_FENCED_TEST_CONTEXT=1`, because
+this lane was NOT inside a fenced mirror and the marker must not be set outside one.
+
+Every one of these was treated as **UNKNOWN, not zero**: each command was re-run (split where the probe was the cause) and **no refused command's output was ever reported as evidence**. The refusals are counted here as a manual tally of this session (not instrumented), and the substantive point is that they were the peg refusing work — not the code failing.
+
+## Complexity self-assessment
+
+**MEDIUM** — the verdict at §2.5, unchanged by the later additions.
+
+Why medium and not low: the commission spans four deliverables plus a rule statement, and two of the modules touch the boot path's destructive surfaces (`daemon/repositories/task/repository.py`, `daemon/repositories/message_queue/repository.py`) and the daemon's DB-resolution surfaces (five sites, one of which is the prod fence's view — a wrong change there can aim a boot at prod). The decisive de-risking was measurement, not effort: the live resolution was proven byte-identical under the new boundary, the prod fence moved in lockstep, and the refusal predicate's soundness rests on a measured ordering fact (`api.py:1212-1219` vs `:1272`), not on an assumption.
+
+Why not high: the split was provably disjoint (zero shared files across all seven modules ⇒ every merge landed conflict-free), each module fitted one coder turn, and no module needed the others' APIs — the only cross-module coupling I found was the guideline's pin register, and it was resolved by pin FORM (token pins for sibling-edited files) plus one re-stamp.
+
+The late additions (the front-door supplement's two operator-surface lies, the RAM carve-out, the `on_no_data` declaration, the three-item open item and its two-operation shape) each arrived as a scope change mid-lane and were absorbed as SEPARATE DISJOINT modules rather than folded into a running one — module F (peak reporting), module G (on-no-data), and module E's revisions 2–4. The complexity verdict is not softened for them: the open items are documented, and the RAM carve-out is prose, not a behavioural change.

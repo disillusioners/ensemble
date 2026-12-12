@@ -338,12 +338,20 @@ def create_postgres_engine(
 
     Connection URL is constructed inline (rather than calling
     ``config.get_postgres_url()``) because the latter returns the
-    ``postgresql+asyncpg://`` URL used by the future async path.
+    ``postgresql+asyncpg://`` URL used by the future async path. Both DSN
+    construction sites route through the SAME provenance-aware resolver
+    (``daemon.ensemble_config.resolve_postgres_settings``) so the
+    resolved db name is identical to the prod-fence's view.
 
     Args:
         config: EnsembleConfig containing PostgreSQL connection details.
-                ``POSTGRES_*`` environment variables override file values
-                for credential rotation without rewriting ``ensemble.json``.
+                Precedence (g8-precedence): an EXPLICIT config value (not
+                the pydantic default AND not empty) is never overridden by
+                an ambient ``POSTGRES_*`` env var; an absent/defaulted/empty
+                field falls back to the ambient env. Credential rotation
+                without rewriting ensemble.json is done via
+                ``ENSEMBLE_POSTGRES_ENV_OVERRIDE`` (comma-separated field
+                names the environment owns).
                 NOTE: ``EnsembleConfig`` is the ensemble.json DB-backend
                 config and carries NO ``.limits`` — the managed-key ladder
                 lives on the YAML app ``Config``, so the resolved pool size
@@ -364,14 +372,14 @@ def create_postgres_engine(
         SQLAlchemy Engine instance ready for ``with engine.connect()`` /
         ``Session(engine)``.
     """
-    import os
+    from daemon.ensemble_config import resolve_postgres_settings
 
-    pg = config.postgres
-    host = os.environ.get("POSTGRES_HOST", pg.host)
-    port = os.environ.get("POSTGRES_PORT", str(pg.port))
-    db = os.environ.get("POSTGRES_DB", pg.db)
-    user = os.environ.get("POSTGRES_USER", pg.user)
-    password = os.environ.get("POSTGRES_PASSWORD", pg.password)
+    r = resolve_postgres_settings(config)
+    host = r.host
+    port = r.port
+    db = r.db
+    user = r.user
+    password = r.password
 
     # G6: bound the libpq connect phase so a firewall-DROP host fails
     # inside BOOT_DB_TIMEOUT_S instead of hanging on the OS TCP timeout

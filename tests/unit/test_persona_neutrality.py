@@ -115,6 +115,13 @@ ALLOWED: dict[str, dict[str, str]] = {
         _LORE_EMPRESS: "actor-claim help / refusal text shown to the caller",
         _LORE_EMPEROR: "actor-claim help / refusal text shown to the caller",
     },
+    "docs/guidelines/guideline-absent-config-neutral.md": {
+        _LORE_EMPEROR: (
+            "the front-door-ratified carve-out sentence quoted verbatim; "
+            "the rule's own artifact states the carve-out is documented, "
+            "not implemented"
+        ),
+    },
     "tests/postgres/test_memoir_pg_corpus.py": {
         _LORE_EMPEROR: "fixture boundary value for the pinned_by CHECK (an actor)",
     },

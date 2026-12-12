@@ -150,14 +150,21 @@ class TestGetBlueprintPeakHours:
 
     def test_returns_defaults_when_no_metadata(self, client):
         """Without any stored metadata, the response carries the
-        canonical defaults (12:00 - 20:00 GMT+7)."""
+        canonical defaults (12:00 - 20:00 GMT+7) AND says so — the
+        ``source`` field is ``"default"`` (nobody configured a window)."""
         response = client.get("/api/settings/blueprint-peak-hours")
 
         assert response.status_code == 200
-        assert response.json() == {"start": 12, "end": 20, "tz_offset": 7}
+        assert response.json() == {
+            "start": 12,
+            "end": 20,
+            "tz_offset": 7,
+            "source": "default",
+        }
 
     def test_returns_stored_values_after_put(self, client):
-        """Round-trip: PUT then GET returns the same values."""
+        """Round-trip: PUT then GET returns the same values — and the
+        provenance flips to ``"stored"`` (the rows now exist)."""
         put_resp = client.put(
             "/api/settings/blueprint-peak-hours",
             json={"start": 9, "end": 17, "tz_offset": 3},
@@ -166,19 +173,31 @@ class TestGetBlueprintPeakHours:
 
         get_resp = client.get("/api/settings/blueprint-peak-hours")
         assert get_resp.status_code == 200
-        assert get_resp.json() == {"start": 9, "end": 17, "tz_offset": 3}
+        assert get_resp.json() == {
+            "start": 9,
+            "end": 17,
+            "tz_offset": 3,
+            "source": "stored",
+        }
 
     def test_handles_partial_metadata(self, client, project_repo, system_default_project):
         """When only some keys are stored, the missing ones fall back
         to the defaults. This mirrors the scan service's own fallback
-        behaviour so the two layers stay in lockstep."""
+        behaviour so the two layers stay in lockstep. The provenance is
+        ``"stored"`` — somebody configured SOMETHING (the fields with
+        no row still show the default)."""
         project_repo.set_metadata(system_default_project, "blueprint_peak_hours_start", 8)
 
         response = client.get("/api/settings/blueprint-peak-hours")
 
         assert response.status_code == 200
         # start overridden, end + tz_offset fall back to defaults.
-        assert response.json() == {"start": 8, "end": 20, "tz_offset": 7}
+        assert response.json() == {
+            "start": 8,
+            "end": 20,
+            "tz_offset": 7,
+            "source": "stored",
+        }
 
 
 class TestPutBlueprintPeakHours:
@@ -193,7 +212,12 @@ class TestPutBlueprintPeakHours:
         )
 
         assert response.status_code == 200
-        assert response.json() == {"start": 6, "end": 22, "tz_offset": -5}
+        assert response.json() == {
+            "start": 6,
+            "end": 22,
+            "tz_offset": -5,
+            "source": "stored",
+        }
 
         # Each key must be independently retrievable via the repo.
         assert (
@@ -219,7 +243,12 @@ class TestPutBlueprintPeakHours:
         )
 
         assert second.status_code == 200
-        assert second.json() == {"start": 10, "end": 18, "tz_offset": 4}
+        assert second.json() == {
+            "start": 10,
+            "end": 18,
+            "tz_offset": 4,
+            "source": "stored",
+        }
         assert (
             project_repo.get_metadata(system_default_project, "blueprint_peak_hours_start") == 10
         )
