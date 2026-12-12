@@ -1660,10 +1660,13 @@ class UpgradeJournalSweepService:
           (g) ``coalesced = self._coalesce_wakes(terminal_wakes)``.
           (h) for each (wakes, outcomes) in coalesced.items():
               try-block per group:
-                - ``mark_wake_delivering(install_dir, wakes[0].run_id)``
-                  (CAS, one per group; the others in the group are
-                  marked delivered in the same call's structural sweep
-                  after delivery).
+                - ``await mark_wake_delivering_async(install_dir,
+                  wakes[0].run_id)`` (CAS, one per group; the others in
+                  the group are marked delivered in the same call's
+                  structural sweep after delivery). The ASYNC twin runs
+                  the journal-lock wait OFF the event loop (kg1-journallock
+                  2026-12-11 — the synchronous call stalled the loop for
+                  up to 30 s).
                 - re-stamp the user-origin window for any wake in the
                   group with a recorded ``source`` (defensive/redundant
                   per ADR-041 — the natural ``manager.py`` stamp is
@@ -1857,7 +1860,21 @@ class UpgradeJournalSweepService:
                         continue
                     head = wakes[0]
                     # CAS pending → delivering (lock-acquired).
-                    cas = uj.mark_wake_delivering(install_dir, head.run_id)
+                    #
+                    # kg1-journallock (2026-12-11): the journal-lock wait
+                    # is OFF the event loop. The synchronous
+                    # ``uj.mark_wake_delivering`` blocks its caller for up
+                    # to 30 s (``lock_acquire``'s ``time.sleep(1.0)`` retry
+                    # loop) — on THIS loop that stalled every daemon task
+                    # (measured 20.92 s, live capture 20261211T111104Z).
+                    # The async twin keeps the SAME semantics (probe fast
+                    # path; own-open-txn retryable skip WITHOUT waiting;
+                    # the same 30 s deadline and 1 s probe cadence; the
+                    # busy-window skip-and-retry-next-tick) but YIELDS
+                    # between probes, so the loop keeps running.
+                    cas = await uj.mark_wake_delivering_async(
+                        install_dir, head.run_id
+                    )
                     if cas is None:
                         # CAS-loser / record gone — skip this group.
                         continue
