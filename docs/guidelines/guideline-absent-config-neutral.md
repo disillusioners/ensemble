@@ -41,13 +41,22 @@ EXCEPTION-TABLE act only; zero code changes ride it. Stated verbatim, byte for b
 
 > the carve-out is documented here; the behaviour change awaits the Emperor's ruling on the admission rule
 
-The guard was not neutralised. It was documented. The behaviour half — release
-reservations for dead instances; make a negative fleet budget degrade to NEUTRAL;
-`RAM_GUARD_ADMISSION_GATE=0` as the brake — is the commissioning authority's decision,
-not this lane's. No prose in this artifact may be read as claiming the guard was
-softened, disabled, or made neutral-by-absent; §8 carries the rationale for why a
-document that documents an exception WITHOUT claiming to have fixed it is the only
-honest shape.
+The carve-out is DOCUMENTATION AND TABLE ONLY, and the guard's BEHAVIOUR IS UNCHANGED —
+the guard was not neutralised, it was documented. The behaviour change AWAITS THE
+EMPEROR'S RULING on the admission rule — the options being release reservations for dead
+instances, or make a negative fleet budget degrade to NEUTRAL. The IMMEDIATE BRAKE in the
+meantime is `RAM_GUARD_ADMISSION_GATE=0`: it disables ONLY the pre-spawn refusal and does
+NOT disarm containment — `daemon/services/ram_guard/guard.py:866` is the gate-OFF
+short-circuit, the branch that admits without the pre-spawn refusal when the gate is OFF
+(measured in this tree: the admission-gate flag is read at exactly two places — its
+assignment and that decision — and the containment axis is governed separately by the
+containment mode and the master enable switch, so the brake provably does NOT disarm
+containment; `daemon/config.py:1826-1837` says the same in prose — "OFF disables ONLY the
+pre-spawn refusal … measure + kill stay armed"). The behaviour half is the commissioning
+authority's decision, not this lane's. The rationale stays visible here and in §8: a
+document that documents an exception WITHOUT claiming to have fixed it is the only honest
+shape — and it prevents this artifact being mistaken later for the behavioural change that
+never happened (the same trap as "the fix is in v0.32.57").
 
 ## 3. The absent-resolution (exception) table
 
@@ -84,10 +93,10 @@ the independent gate read dcb20b54 (leader 3e8bb909); this lane did not measure 
 surface itself. The CODE side is this lane's static source read, with the file:line named
 in row 6. The REPORTING half is TAKEN — a default presented as a set value is a reporting
 lie; the g8-peak-reporting module makes the settings GET and the skip record carry the
-window's provenance. The BEHAVIOUR half is DECLINED — **NAMED OPEN ITEM G8-OPEN-1**:
-absent => the default window is ACTIVE for the scan service (predicate:
-`daemon/services/blueprint_scan_service.py:118-133`); proposed change: absent => NO
-window for the scan service (neutral-by-absent). Declined because it changes WHEN a
+window's provenance. The BEHAVIOUR half is DECLINED — carried in the unified open-item
+block (§8, item (iii)): absent => the default window is ACTIVE for the scan service
+(predicate: `daemon/services/blueprint_scan_service.py:118-133`); proposed change: absent
+=> NO window for the scan service (neutral-by-absent). Declined because it changes WHEN a
 background scanner runs — an operator-facing behaviour decision, not a documentation fix.
 
 **(b) Schedule `on_no_data`.** The instrument is this lane's source read of
@@ -96,8 +105,9 @@ at :169, the gate's open/closed branch at :339) and `daemon/models/schedule.py:2
 (the operator-facing declaration). The DECLARATION is TAKEN (row 5), and the tree default
 is FIXED IN THIS SAME MERGE by the sibling g8-on-no-data module to the non-authorising
 direction ("closed") — UNKNOWN may never authorise (the standing rule from the
-condition-gated schedules work, `9e3551f8`). The LIVE ROW is NOT edited and REMAINS the
-open item — **NAMED OPEN ITEM G8-OPEN-2**, with its identifiers VERBATIM:
+condition-gated schedules work, `9e3551f8`). The LIVE ROW is NOT edited and REMAINS open —
+carried in the unified open-item block (§8, items (i) and (ii)), with its identifiers
+VERBATIM:
 
 - row: `disk-threshold-maintenance-90`
 - condition: `ensemble_disk_avail_bytes < 11958000000`
@@ -153,6 +163,8 @@ test file is cited anywhere in this artifact.
 # --- row 1: RAM_GUARD_ADMISSION_GATE (the §2 carve-out family; LINE-pinned — no sibling edits this file) ---
 daemon/config.py:1826-1837 :: admission_gate: bool = Field(
 daemon/config.py :: an empty value binds the ON
+# --- row 1 (cont.): the IMMEDIATE BRAKE's short-circuit — the branch that ADMITS without the pre-spawn refusal when the gate is OFF (LINE-pinned — nobody edits this file in this merge) ---
+daemon/services/ram_guard/guard.py:866 :: if not self._enabled or not self._admission_gate:
 # --- row 2: ENSEMBLE_BOOT_AUTO_CONTINUED_PRESERVE (TOKEN-pinned — g8-discard edits this file) ---
 daemon/repositories/task/repository.py :: the F-1 wedge fix is the deliverable
 daemon/repositories/task/repository.py :: BOOT_AUTO_CONTINUED_PRESERVE_KILL_SWITCH_ENV
@@ -186,8 +198,8 @@ docs/guidelines/guideline-absent-config-neutral.md :: ruling on the admission ru
 docs/guidelines/guideline-absent-config-neutral.md :: Open items, known risks, and the re-stamp obligation
 <!-- pin-register: end -->
 
-The register ships EXACTLY 25 pins = 4 line/range pins + 21 token pins. `EXPECTED_PIN_COUNT`
-in the test is 25 and is asserted with `==`: deleting any pin REDs, adding any pin REDs.
+The register ships EXACTLY 26 pins = 5 line/range pins + 21 token pins. `EXPECTED_PIN_COUNT`
+in the test is 26 and is asserted with `==`: deleting any pin REDs, adding any pin REDs.
 If the count legitimately changes, the constant changes WITH the register — never
 silently loosened.
 
@@ -202,18 +214,39 @@ instances; make a negative fleet budget degrade to NEUTRAL; `RAM_GUARD_ADMISSION
 as the brake — is the commissioning authority's decision, relayed upward with this
 artifact. Nothing here softened, disabled, or neutralised the guard.
 
-**NAMED OPEN ITEMS (relayed upward).**
+**NAMED OPEN ITEMS — ONE BLOCK, THREE ITEMS (relayed upward).** All three are LIVE
+surfaces; the live change is commissioned SEPARATELY as ONE operation with ONE receipt —
+it is NOT folded into this standards lane. (The earlier single-item framing — G8-OPEN-1
+the peak-hours behaviour half, G8-OPEN-2 the live on_no_data row — is folded into this
+block: items (i) and (ii) were G8-OPEN-2; item (iii) was G8-OPEN-1.)
 
-- **G8-OPEN-1** — blueprint peak hours, behaviour half: absent => the default window is
-  ACTIVE for the scan service (predicate: `daemon/services/blueprint_scan_service.py:118-133`);
-  proposed change: absent => NO window for the scan service. Declined because it changes
-  WHEN a background scanner runs.
-- **G8-OPEN-2** — the LIVE schedule row `disk-threshold-maintenance-90` (condition
-  `ensemble_disk_avail_bytes < 11958000000`, `on_no_data: open`) keeps its fail-open
-  direction. The tree default is fixed in this same merge by the g8-on-no-data module;
-  the live row is NOT. Changing it is a live-system change outside this lane's fence, to
-  be commissioned deliberately later with a receipt. The live row's contents are
-  attributed to the independent gate read dcb20b54 (leader 3e8bb909).
+- **(i) THE on_no_data CONTRACT.** House rule, verbatim: "UNKNOWN may never authorise."
+  A destructive action must not fire because its metric was absent. INTENDED VALUE:
+  `on_no_data` must NEVER authorise — the non-authorising direction ("closed"). The tree
+  default is fixed in this same merge by the g8-on-no-data module; the LIVE row
+  `disk-threshold-maintenance-90` (condition `ensemble_disk_avail_bytes < 11958000000`,
+  `on_no_data: open`) is NOT edited and keeps its fail-open direction.
+- **(ii) THE THRESHOLD VALUE.** The row's value `11958000000` => the true caution line
+  `12839804731` B. Arithmetic, re-derived independently in this lane: 11.958 GiB =
+  11.958 x 1,073,741,824 = 12,839,804,731.392 B, i.e. 12,839,804,731 B (floor); the row's
+  11,958,000,000 B = 11.136755 GiB; the difference is 881,804,731 B = 0.8212 GiB. So the
+  row fires ~0.82 GiB EARLY: SAFE but MISLABELLED — GB and GiB were conflated at the
+  moment of the ruling. It is NOT dangerous: it keeps MORE headroom than intended. The
+  row's contents are attributed to the independent gate read dcb20b54 (leader 3e8bb909) —
+  this lane did not read the live row itself.
+- **(iii) THE NEIGHBOURING LIE.** The scanner's absent peak-window resolves to ACTIVE
+  while the Settings GET reports that default AS IF IT WERE SET (13 skips in 7 days,
+  every one stamped peak=12-20 tz=GMT+7, ZERO `blueprint_peak_hours_*` rows; measured by
+  the independent gate read dcb20b54 (leader 3e8bb909)). The REPORTING half IS fixed in
+  this same merge by the g8-peak-reporting module — the GET now carries the window's
+  provenance (`source="default"|"stored"`) and the skip log carries it too. What remains
+  live and unedited is the DEFAULT VALUE and the scanner's ACTIVE-by-default behaviour
+  (predicate: `daemon/services/blueprint_scan_service.py:118-133`); proposed change:
+  absent => NO window for the scan service (neutral-by-absent) — declined here because it
+  changes WHEN a background scanner runs.
+
+**fixed in the tree = the DECLARATION / contract / default; still live and UNEDITED = the
+schedule row, the threshold value, and the settings default.**
 
 **Re-stamp obligation.** Sibling modules in this merge edit token-pinned files; a sibling
 edit that removes or rewords a pinned TOKEN must RE-STAMP the register in the same change
