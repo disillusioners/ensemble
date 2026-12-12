@@ -183,10 +183,31 @@ def test_prod_dsn_predicate_strings_present():
     """BF-7 | mutant BF-M7: the B2 predicate + marker literals are pinned
     CHARACTER-FOR-CHARACTER (POK plan-body-ledger-agreement — these
     mirror component-B-tier1-prod-dsn-fence.md §4.2/§4.8 verbatim; any
-    drift REDs). Also pins the env-wins expression at BOTH DSN
+    drift REDs). Also pins the RESOLUTION contract at BOTH DSN
     construction sites (EnsembleConfig.get_postgres_url AND
     repositories.factory.create_postgres_engine — B2 §4.2 second-site
-    cross-reference)."""
+    cross-reference).
+
+    g8-precedence re-derivation: the OBSOLETE env-wins expression
+    (``os.environ.get("POSTGRES_DB", …)``) is gone BY DESIGN — an
+    explicit config value is no longer overridden by the ambient env.
+    The pins below therefore assert the NEW contract, keeping the
+    test's intent (a character-for-character drift tripwire + a
+    cross-reference guard that BOTH DSN sites route through the one
+    resolver):
+
+      * the fence helper resolves through ``resolve_postgres_settings``
+        (the fence's view IS the connection's view — lockstep), and
+        keeps the ``.strip().lower()`` normalization;
+      * BOTH DSN construction sites call ``resolve_postgres_settings``;
+      * the resolver's explicit-wins expression is pinned verbatim, so a
+        drift in the RULE (not merely the plumbing) REDs here;
+      * the ambient-env expression must NOT reappear at either site or
+        in the helper (the counter-mutant direction).
+
+    A counter-mutant that stops either site from calling the resolver,
+    or that rewrites the resolver's explicit-wins rule, REDs this test.
+    """
     import inspect
 
     from daemon.ensemble_config import (
@@ -195,11 +216,20 @@ def test_prod_dsn_predicate_strings_present():
     from daemon.ensemble_config import (
         resolved_postgres_db_name as _helper,
     )
+    from daemon.ensemble_config import (
+        resolve_postgres_settings as _resolver,
+    )
     from daemon.repositories import factory as _factory
+    from daemon import persistence as _persistence
 
     helper_src = inspect.getsource(_helper)
-    assert 'os.environ.get("POSTGRES_DB", config.postgres.db)' in helper_src
+    # The fence's view is the RESOLVED name — routed through the one
+    # provenance-aware resolver (lockstep with the connection).
+    assert "resolve_postgres_settings(config)" in helper_src
     assert ".strip().lower()" in helper_src
+    # The obsolete env-wins expression must not creep back into the
+    # fence's view (counter-mutant: helper reads the ambient env again).
+    assert 'os.environ.get("POSTGRES_DB"' not in helper_src
 
     guard_src = inspect.getsource(_guard)
     assert (
@@ -215,14 +245,40 @@ def test_prod_dsn_predicate_strings_present():
     # face: P7 in test_prod_dsn_fence.py.
     assert 'os.environ.get("ENSEMBLE_DB_AMBIENT_ALLOW"' not in guard_src
 
-    # env-wins expression present at BOTH DSN sites (a drift in either
-    # is caught — counter-mutant: factory rewrites the line to pg.db only)
-    assert 'db = os.environ.get("POSTGRES_DB", pg.db)' in inspect.getsource(
-        EnsembleConfig.get_postgres_url
+    # The resolver's RULE is pinned character-for-character: an explicit
+    # config value (not the pydantic default AND not empty) wins over the
+    # ambient env; absent/defaulted falls back to the env; the
+    # ENSEMBLE_POSTGRES_ENV_OVERRIDE opt-in is the only escape hatch.
+    resolver_src = inspect.getsource(_resolver)
+    assert (
+        "explicit = (not _is_empty_value(fname, config_val)) "
+        "and (config_val != default_val)" in resolver_src
     )
-    assert 'db = os.environ.get("POSTGRES_DB", pg.db)' in inspect.getsource(
-        _factory.create_postgres_engine
-    )
+    assert "if explicit and fname not in overrides:" in resolver_src
+    assert "values[fname] = config_val" in resolver_src
+    assert "values[fname] = env_raw" in resolver_src
+
+    # BOTH DSN construction sites route through the SAME resolver (a drift
+    # in either is caught — counter-mutant: one site stops calling the
+    # resolver and reads the ambient env on its own). The checkpointer
+    # site (persistence._build_pg_connection_string) is pinned too — it
+    # is a THIRD per-field DSN construction site; its legitimate
+    # POSTGRES_URL shortcut is a full-DSN carrier, not a per-field env
+    # read, so the per-field ambient expression must not appear there.
+    for site_name, site_src in (
+        ("get_postgres_url",
+         inspect.getsource(EnsembleConfig.get_postgres_url)),
+        ("create_postgres_engine",
+         inspect.getsource(_factory.create_postgres_engine)),
+        ("_build_pg_connection_string",
+         inspect.getsource(_persistence._build_pg_connection_string)),
+    ):
+        assert (
+            "resolve_postgres_settings(" in site_src
+        ), f"{site_name} must route through the provenance-aware resolver"
+        assert (
+            'os.environ.get("POSTGRES_DB"' not in site_src
+        ), f"{site_name} must not read the ambient env on its own"
 
 
 def test_tier1_flip_side_by_side(tmp_path, monkeypatch):

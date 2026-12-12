@@ -285,13 +285,20 @@ async def create_postgres_checkpointer(
       This pool is a SEPARATE driver from the saver pool — independent
       lifecycle, independent failure domain.
 
-    The connection string is built from environment variables (with
-    ``POSTGRES_URL`` as a shortcut) falling back to ``config.postgres`` from
-    ``ensemble.json``.
+    The connection string is built by the shared provenance-aware resolver
+    (``daemon.ensemble_config.resolve_postgres_settings``), with
+    ``POSTGRES_URL`` as a shortcut honored only when no postgres field is
+    explicit.
 
     Args:
         config: Ensemble configuration containing ``postgres`` connection
-                details. Env vars override file values for credential rotation.
+                details. Precedence (g8-precedence): an EXPLICIT config value
+                (not the pydantic default AND not empty) wins over the
+                ambient env; an absent/defaulted/empty field falls back to
+                the ambient ``POSTGRES_*`` env var. Credential rotation
+                without rewriting ensemble.json is done via
+                ``ENSEMBLE_POSTGRES_ENV_OVERRIDE`` (comma-separated field
+                names the environment owns).
         checkpoint_pool_max_size: The psycopg saver-pool ``max_size`` (and
                 the adapter asyncpg pool's ``max_size``). Keyword-only,
                 default = ``CHECKPOINT_POOL_MAX_SIZE_DEFAULT``. Resolved by

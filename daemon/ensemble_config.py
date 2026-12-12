@@ -1,5 +1,3 @@
-
-
 """Ensemble configuration — database selection and connection settings.
 
 The `EnsembleConfig` model is loaded from (or auto-created at) `<data_dir>/ensemble.json`.
@@ -370,9 +368,22 @@ def assert_prod_dsn_sanctioned(ensemble_config) -> None:
 
     Predicate (exact, normalized):
     ``resolved_postgres_db_name(config) == "ensemble_prod"`` — the
-    POST-resolution name (the same env-wins rule ``get_postgres_url``
-    applies), so an ambient ``POSTGRES_DB=ensemble_prod`` override of a
-    tier-1 file boot is INSIDE the predicate's view (B2 §4.5).
+    RESOLVED name, i.e. the SAME value the connection will use. The
+    resolver (``resolve_postgres_settings``) applies the g8-precedence
+    rule: an EXPLICIT config value (not the pydantic default AND not
+    empty) is never overridden by the ambient env, while a
+    defaulted/empty/absent field falls back to the ambient
+    ``POSTGRES_DB``. Consequently an ambient ``POSTGRES_DB`` override
+    of a tier-1 file boot is INSIDE the predicate's view ONLY when the
+    file's db is defaulted/absent (the live shape: file ``ensemble`` +
+    ambient ``ensemble_prod`` ⇒ resolved ``ensemble_prod`` ⇒ fenced).
+    When the file's db IS explicit, the ambient override is OUTSIDE
+    the view BY DESIGN — the explicit config is what the connection
+    targets, so the fence sees (and refuses) that same explicit name.
+    ``ENSEMBLE_POSTGRES_ENV_OVERRIDE`` is the sanctioned opt-in for
+    giving the environment ownership of an explicit field (rotation
+    without rewriting ensemble.json); the fence reads the resolved
+    name, so an override still lands inside its view.
     ``ensemble_prod`` is the ONLY refused name: ``ensemble_dev`` is the
     sanctioned dev DB and ``ensemble_prod_test``/scratch names are
     harness territory (B2 §4.4 — exact-match design, never a prefix or

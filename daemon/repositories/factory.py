@@ -338,20 +338,25 @@ def create_postgres_engine(
 
     Connection URL is constructed inline (rather than calling
     ``config.get_postgres_url()``) because the latter returns the
-    ``postgresql+asyncpg://`` URL used by the future async path.
+    ``postgresql+asyncpg://`` URL used by the future async path. Both DSN
+    construction sites route through the SAME provenance-aware resolver
+    (``daemon.ensemble_config.resolve_postgres_settings``) so the
+    resolved db name is identical to the prod-fence's view.
 
     Args:
         config: EnsembleConfig containing PostgreSQL connection details.
-                Explicitly-provided config values are never overridden by
-                ambient POSTGRES_* env vars (g8-precedence); absent/
-                defaulted fields fall back to the ambient env for credential
-                rotation without rewriting ensemble.json.
+                Precedence (g8-precedence): an EXPLICIT config value (not
+                the pydantic default AND not empty) is never overridden by
+                an ambient ``POSTGRES_*`` env var; an absent/defaulted/empty
+                field falls back to the ambient env. Credential rotation
+                without rewriting ensemble.json is done via
+                ``ENSEMBLE_POSTGRES_ENV_OVERRIDE`` (comma-separated field
+                names the environment owns).
                 NOTE: ``EnsembleConfig`` is the ensemble.json DB-backend
                 config and carries NO ``.limits`` — the managed-key ladder
                 lives on the YAML app ``Config``, so the resolved pool size
                 CANNOT be read off ``config`` here (that defensive read was
                 the severed-knob defect this kwarg fixes).
-        manager_pool_size: The ladder-resolved ``limits.manager_pool_size``
         manager_pool_size: The ladder-resolved ``limits.manager_pool_size``
                 value, threaded EXPLICITLY by callers that hold the
                 boot-applied YAML Config (the manager engine path:
@@ -367,8 +372,6 @@ def create_postgres_engine(
         SQLAlchemy Engine instance ready for ``with engine.connect()`` /
         ``Session(engine)``.
     """
-    import os
-
     from daemon.ensemble_config import resolve_postgres_settings
 
     r = resolve_postgres_settings(config)

@@ -107,8 +107,6 @@ def _preflight_pg_url(ensemble_config) -> str:
     config values are never overridden by ambient env vars; absent/
     defaulted fields fall back to the ambient env.
     """
-    import os
-
     from sqlalchemy.engine import URL
 
     from daemon.ensemble_config import resolve_postgres_settings
@@ -238,7 +236,9 @@ def _boot_db_preflight() -> None:
 
         # rogue-containment p2 (component B2): the tier-1 prod-DSN fence.
         # The ambient tier-2 guard above short-circuits on json-present;
-        # this post-load gate refuses a boot whose RESOLVED DSN (env-wins)
+        # this post-load gate refuses a boot whose RESOLVED DSN (the
+        # provenance-aware resolution: an explicit config value wins over
+        # the ambient env, an absent/defaulted field falls back to it)
         # targets ensemble_prod unless identity is live — BEFORE the
         # connectivity probe constructs any engine (pre-TCP; this
         # preflight is the exit-78 owner on both entry paths).
