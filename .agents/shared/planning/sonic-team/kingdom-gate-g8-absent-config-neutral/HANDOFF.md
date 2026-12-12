@@ -41,6 +41,10 @@ Modules merged: 7 (precedence, discard, census, peak, rule, on-no-data, version)
 - `tests/unit/routers/test_schedules_condition_rest.py` (the frozen contract double's default + its docstring)
 - `tests/unit/test_schedule_condition_on_no_data.py` (new)
 
+**g8-metrics-tier-doc** (the in-fence documentation half of the metrics kill-switch finding)
+- `daemon/services/settings_service.py` (the published chain names the consulted name)
+- `tests/unit/test_settings_metrics_gate_tier_documentation.py` (new)
+
 **g8-version** (release)
 - `pyproject.toml`, `daemon/__init__.py`, `uv.lock` (this project's own package entry), `tests/test_api.py`
 
@@ -161,12 +165,14 @@ The table is **PARTIAL BY CONSTRUCTION**: the front door's 16 documented excepti
 
 ### 7. The release slot and the moved base (measured, not assumed)
 
-`origin/latest` MOVED during this lane: `dbd16a9bd` -> `80aaf1337` (the `interactive-qa-live-views`
-release, 7 commits). That lane also **took the `v0.32.58` version slot** — its tag points at
-`80aaf1337`. Per the fence ("NEVER re-cut a tag already pushed to origin; take the next free
-version slot") this lane's release therefore takes **`v0.32.59`**, and the tree's version was
-re-bumped 0.32.58 -> 0.32.59 in `pyproject.toml`, `daemon/__init__.py`, `uv.lock` (this
-project's own package entry) and `tests/test_api.py`.
+`origin/latest` MOVED TWICE during this lane: `dbd16a9bd` -> `80aaf1337` -> `f1535449a` (both
+moves from the `interactive-qa-live-views` lane). That lane also **took the `v0.32.58` AND
+`v0.32.59` version slots** — the tags exist on origin. Per the fence ("NEVER re-cut a tag
+already pushed to origin; take the next free version slot") this lane's release therefore takes
+**`v0.32.60`**, and the tree's version was re-bumped 0.32.58 -> 0.32.59 -> 0.32.60 in
+`pyproject.toml`, `daemon/__init__.py`, `uv.lock` (this project's own package entry) and
+`tests/test_api.py`. Slot claiming is NOT serialised across lanes: two of this lane's own
+version slots were taken mid-flight, which is itself a finding for the house.
 
 Per the FINALIZE rule the moved `origin/latest` was merged into the integration branch
 (`merge --no-ff`, no force-push; the file sets are disjoint ⇒ conflict-free) and **every gate
@@ -200,6 +206,17 @@ Beside it, the framing: a METRIC is a number someone asserts about the world, an
 **AND FINDING #2's INSTANCE BESIDE IT, verbatim, as the worked example:**
 > "a threshold named '90' that fires at 95.2 % used is a measurement claim that lies about its own source."
 with the bands stated alongside it (against the measured total 246,918,062,080 B): emergency < 2,222,262,559 B (0.9 %); caution 2,222,262,559 - 12,839,739,228 B (0.9-5.2 %); normal > 12,839,739,228 B (5.2 %).
+
+### 9. The metrics kill-switch: a NAME MISMATCH between the published ladder and the consulted tier
+
+MEASURED: the registry PUBLISHES the ladder "DB override > os.environ[env_var] > yaml literal > registry default" and its `limits.metrics_enabled` spec declares `env_var="LIMITS_METRICS_ENABLED"` — the name the registry consults and reports (its reported `env_value` comes from the same name; its `source` vocabulary is fixed to {db, env, yaml, default}). The GATE consults a DIFFERENT name FIRST: `metrics_gate.metrics_enabled()` reads `env_explicit_enabled()` -> **`ENSEMBLE_METRICS_ENABLED`** (its own docstring: "The env tier wins — NO DB touch at all. When `ENSEMBLE_METRICS_ENABLED` is EXPLICITLY set the managed chain is irrelevant"), and its one-shot receipt names the same variable.
+=> **A HIGHER, UNDOCUMENTED, UNREPORTABLE TIER EXISTS ABOVE THE DOCUMENTED LADDER.** If that variable were set to a value differing from the effective value, the registry's report would say `source: db|env|yaml` with a value that is the **OPPOSITE of the gate's behaviour** — the registry's `source`/`env_value` can never surface that tier.
+**LIVE INSTANCE (measured):** BOTH names are UNSET in the live daemon's environment => both tiers abstain => **no live mismatch today** => this is a **CONFIRMED CAPABILITY GAP** (a reporting surface that CANNOT name the tier that wins), **not** a present falsehood. House precedent (cite it): the registry's own docstring already names this shape for another key — "init kwargs beat env vars in pydantic-settings — so while a yaml literal exists, `LIMITS_LLM_CONCURRENCY` is silently dead today".
+
+**SCOPE SPLIT:**
+- **IN-FENCE (landed in this merge):** "DOCUMENT THE NAME THAT IS CONSULTED" — the published chain for `limits.metrics_enabled` names `ENSEMBLE_METRICS_ENABLED` and states that it outranks the registry's ladder (prose only, in `daemon/services/settings_service.py`), plus a documented statement that the registry's reported `source`/`env_value` CANNOT express the gate's per-request tier. No behaviour moved.
+- **NAMED OPEN ITEM (out of fence):** "MAKE THE DOCUMENTED NAME THE CONSULTED NAME" — changing the gate's env tier is a BEHAVIOUR change: exact predicate `daemon/services/metrics_gate.py` (the gate's env tier reads `ENSEMBLE_METRICS_ENABLED` while the registry's tier reads `LIMITS_METRICS_ENABLED`); proposed change: make the registry's `env_var` the consulted name (or have the gate consult both), with a receipt. It requires its own deliberately-commissioned change.
+- **PROPOSED (not implemented):** the reporting surface must be able to name the tier it read — the registry's ladder currently cannot name the gate's per-request tier, so a reader of the settings response cannot learn which tier won. Proposed, not silently rewired.
 
 ## What is UNTESTED
 
