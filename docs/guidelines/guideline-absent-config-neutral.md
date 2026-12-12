@@ -256,21 +256,61 @@ intended; it is NOT dangerous). Arithmetic re-derived independently in this lane
 
 The receipt must state BOTH what changed AND the firing behaviour BEFORE and AFTER.
 
->>> OPERATION A IS BLOCKED ON THE DATA-PATH ANSWER — THE COMMISSION MAY NOT PROCEED
-AROUND IT. <<< `metrics_enabled` is FALSE while this condition gates on a METRIC.
-Correcting `on_no_data` on a condition whose DATA PATH IS UNVERIFIED could change the
-schedule's firing behaviour IN THE WRONG DIRECTION. Measured in this lane (re-verified
-here, count-only): `ENSEMBLE_METRICS_ENABLED` is UNSET in all three installs readable
-(`/home/nea/agents-ensemble/.env`, `/home/nea/agents-ensemble-dev/.env`,
-`/home/nea/ensemble-src/.env`) => the managed tier applies => `limits.metrics_enabled`
-is a Field with default False ("OFF ⇒ /metrics serves an empty 200 and the samplers stop
-ticking"; pinned) => `ensemble_disk_avail_bytes` is published by the metrics_query
-wiring's disk-availability gauge, so with the samplers stopped the condition's metric is
-NEVER published and the condition has NO DATA AT ALL => `on_no_data` decides on EVERY
-evaluation. The live MANAGED value is DB-backed and THIS LANE DID NOT READ IT: the data
-path is UNVERIFIED, therefore the live edit is commissioned WITH THAT QUESTION CARRIED,
-not assumed away — that is exactly the class of failure this commission is about, a gate
-resolved on a value nobody confirmed was flowing.
+OPERATION A IS NO LONGER BLOCKED ON THE DATA PATH — THE MEASURED EVIDENCE UNBLOCKS IT.
+The data path IS VERIFIED, with its instrument named: the live scheduler's own
+condition-gate receipts, plus the code chain. Two independent fires in the live daemon's
+log, an hour apart, for condition {"metric":"ensemble_disk_avail_bytes","op":"lt",
+"threshold":11958000000.0}:
+
+  observed 62543024128.0  age_s 3.213205672102049   reason "comparison_false"  decision "skipped"
+  observed 50548285440.0  age_s 19.59524175315164   reason "comparison_false"  decision "skipped"
+
+The reason token is "comparison_false" — NOT "no_data_open". Both ages are inside the
+freshness window (default 60s). So `on_no_data: open` HAS BEEN INERT for this row: the
+condition has been deciding on REAL free-bytes values all along, and the cross-check
+agrees with the Dec-10 receipt ("fires ONLY when free bytes drop below 11.137 GiB").
+
+The code chain says the host gauges are NOT downstream of the gate:
+
+  - the readers carry no gate check (`read_disk_avail_bytes` and the host-metrics tick in
+    the metrics_query wiring's disk-availability gauge);
+  - the gauges register into `checkpoint_metrics` (the wiring registrar imports it as
+    `cm`), which IS the registry the condition's reader consults (the condition's
+    `default_reader` -> `checkpoint_metrics.registered_metrics()`);
+  - the sampler that drives the pull adapters starts UNCONDITIONALLY (the metrics
+    sampler starts at boot);
+  - the gate's own sites are the census sampler's DB work and the refresher, and the
+    metrics DOOR is never switch-gated (its lever is token revocation).
+
+=> The premise's inference ("flag false ⇒ no data ⇒ the row lives on its open branch") is
+WRONG FOR THIS METRIC: the flag governs the census DB work and the tool-usage family, not
+the host gauges. That is why the managed tier's unread value does not change the answer.
+
+What REMAINS UNREAD (and is IMMATERIAL to this data path): the managed tier's live value.
+The env tier abstains — the live daemon's process environment (pid 3187682, the
+ensemble-prod on :9797) contains ZERO variables matching "METRICS", so
+`ENSEMBLE_METRICS_ENABLED` is UNSET for the live daemon and cannot override anything
+(instrument: a presence-only read of /proc/<pid>/environ, names only, no values). The
+gate's one-shot boot receipt ("[Metrics] `ENSEMBLE_METRICS_ENABLED` unset; deferring to
+`limits.metrics_enabled`") is absent from every retained live log (the daemon booted
+18:19; the retained daemon log starts 22:54; launcher.log starts 2026-11-01), and the
+metrics route answers 302 (auth). I did NOT read the prod DB and did NOT use a
+credential; the managed tier's live value was NOT read. It is immaterial because that
+value gates the census DB work and the tool-usage family, not the host gauges.
+
+So Operation A is no longer BLOCKED on the data path: the measured evidence unblocks it,
+and the edit's ONLY behavioural effect is the NO-DATA case (fire -> skip) — the direction
+"UNKNOWN may never authorise" mandates. Operation A is commissioned WITH THAT QUESTION
+RESOLVED, not carried.
+
+One caveat the measurement makes sharp (it belongs to the receipt, which must state the
+firing behaviour BEFORE and AFTER): the no-data branch is reached when the metric is
+NEVER PUBLISHED or when its age exceeds the freshness window (default 60s). A daemon
+RESTART is exactly a never-published window until the sampler's first tick — and
+Operation A involves ONE RESTART. So the receipt must state the behaviour in that window
+too: with `on_no_data: closed` a restart-window evaluation REFUSES to fire (safe); with
+the row's current `open` it would fire on a never-published metric. That is the concrete
+reason the edit is protective rather than merely tidy.
 
 **OPERATION B — THE OBSERVABILITY SURFACE.** Carries (c) ALONE — NO restart semantics,
 NO destructive surface, ITS OWN RECEIPT, and that receipt MUST STATE EACH OF THE TWO
