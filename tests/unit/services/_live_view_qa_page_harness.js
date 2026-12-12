@@ -1,6 +1,20 @@
 // Dependency-free deterministic behavioural harness for the interactive Q&A page.
 // Usage: node _live_view_qa_page_harness.js <extracted-script.js>
 // Exits 0 on all expectations pass, 1 otherwise; prints JSON results.
+//
+// The DOM below MIRRORS the served page (daemon/services/live_view_qa_render.py):
+//   <fieldset class="question" data-question-id data-required data-answer-type>
+//     <legend class="q-text">…</legend>
+//     <div class="opts">… radio / checkbox / textarea …</div>
+//     <div class="save-state" data-save-state>Not saved</div>
+//   </fieldset>
+// plus #commit-btn / #notify-btn / #committed-state / #error.
+//
+// The harness exercises the page's HONEST save-state machine
+// (unsaved -> saving -> saved | error), the RECOMMENDED marking, the
+// textarea answer lane, and the commit gate (enabled only when EVERY
+// required question is answered AND saved in the client state AND the
+// server's can_commit agrees).
 
 const fs = require("fs");
 
@@ -24,6 +38,7 @@ function el(tag, attrs) {
     checked: false,
     value: "",
     textContent: "",
+    hidden: false,
   };
   e.getAttribute = function (n) {
     return Object.prototype.hasOwnProperty.call(this.attributes, n)
@@ -189,49 +204,89 @@ function querySelectorAllScoped(root, selector) {
 // Build DOM mirroring the rendered page.
 const questionsContainer = el("div", { id: "questions" });
 
-// required text question (unanswered)
-const q1 = el("div", {
+// q_req — REQUIRED text question: the answer lane is a TEXTAREA.
+const q_req = el("fieldset", {
   class: "question",
   "data-question-id": "q_req",
   "data-required": "true",
   "data-answer-type": "text",
 });
-const opts1 = el("div", { class: "options" });
-const input1 = el("input", {
-  type: "text",
-  name: "q_q_req",
+const legendReq = el("legend", { class: "question-text" });
+legendReq.textContent = "Required Q";
+q_req.appendChild(legendReq);
+const optsReq = el("div", { class: "options" });
+const textareaReq = el("textarea", {
   id: "q_q_req",
+  name: "q_q_req",
   class: "text-input",
+  rows: "4",
 });
-opts1.appendChild(input1);
-const ss1 = el("div", { class: "save-state", "data-save-state": "unsaved" });
-ss1.textContent = "Not saved";
-q1.appendChild(opts1);
-q1.appendChild(ss1);
-questionsContainer.appendChild(q1);
+optsReq.appendChild(textareaReq);
+const ssReq = el("div", { class: "save-state", "data-save-state": "unsaved" });
+ssReq.textContent = "Not saved";
+q_req.appendChild(optsReq);
+q_req.appendChild(ssReq);
+questionsContainer.appendChild(q_req);
 
-// optional single question (answered 'a' in /state)
-const q2 = el("div", {
+// q_req2 — REQUIRED single question whose RECOMMENDED option is marked
+// AND pre-selected (as the rendered page ships it).
+const q_req2 = el("fieldset", {
+  class: "question",
+  "data-question-id": "q_req2",
+  "data-required": "true",
+  "data-answer-type": "single",
+});
+const legendReq2 = el("legend", { class: "question-text" });
+legendReq2.textContent = "Second required Q";
+q_req2.appendChild(legendReq2);
+const optsReq2 = el("div", { class: "options" });
+const radioB = el("input", {
+  type: "radio",
+  name: "q_q_req2",
+  value: "b",
+  "data-recommended": "true",
+});
+radioB.checked = true;
+const labelB = el("label", { class: "option" });
+labelB.appendChild(radioB);
+const spanB = el("span", { class: "rec" });
+spanB.textContent = " (recommended)";
+labelB.appendChild(spanB);
+optsReq2.appendChild(labelB);
+const radioC = el("input", { type: "radio", name: "q_q_req2", value: "c" });
+const labelC = el("label", { class: "option" });
+labelC.appendChild(radioC);
+optsReq2.appendChild(labelC);
+const ssReq2 = el("div", { class: "save-state", "data-save-state": "unsaved" });
+ssReq2.textContent = "Not saved";
+q_req2.appendChild(optsReq2);
+q_req2.appendChild(ssReq2);
+questionsContainer.appendChild(q_req2);
+
+// q_opt — OPTIONAL single question (already answered "a" on the server).
+const q_opt = el("fieldset", {
   class: "question",
   "data-question-id": "q_opt",
   "data-required": "false",
   "data-answer-type": "single",
 });
-const opts2 = el("div", { class: "options" });
-for (const v of ["a", "b"]) {
-  const label = el("label", { class: "option" });
-  const inp = el("input", { type: "radio", name: "q_q_opt", value: v });
-  label.appendChild(inp);
-  const t = el("span", {});
-  t.textContent = " " + v;
-  label.appendChild(t);
-  opts2.appendChild(label);
-}
-const ss2 = el("div", { class: "save-state", "data-save-state": "unsaved" });
-ss2.textContent = "Not saved";
-q2.appendChild(opts2);
-q2.appendChild(ss2);
-questionsContainer.appendChild(q2);
+const legendOpt = el("legend", { class: "question-text" });
+legendOpt.textContent = "Optional Q";
+q_opt.appendChild(legendOpt);
+const optsOpt = el("div", { class: "options" });
+const radioA = el("input", { type: "radio", name: "q_q_opt", value: "a" });
+const labelA = el("label", { class: "option" });
+labelA.appendChild(radioA);
+optsOpt.appendChild(labelA);
+const radioB2 = el("input", { type: "radio", name: "q_q_opt", value: "b" });
+const labelB2 = el("label", { class: "option" });
+labelB2.appendChild(radioB2);
+optsOpt.appendChild(labelB2);
+const ssOpt = el("div", { class: "save-state", "data-save-state": "unsaved" });
+ssOpt.textContent = "Not saved";
+q_opt.appendChild(optsOpt);
+q_opt.appendChild(ssOpt);
+questionsContainer.appendChild(q_opt);
 
 const commitBtn = el("button", { id: "commit-btn" });
 commitBtn.disabled = true;
@@ -241,10 +296,10 @@ const notifyBtn = el("button", { id: "notify-btn" });
 notifyBtn.textContent = "Notify the creator";
 
 const committedState = el("div", { id: "committed-state" });
-committedState.style.display = "none";
+committedState.hidden = true;
 
 const errorDiv = el("div", { id: "error", class: "error" });
-errorDiv.style.display = "none";
+errorDiv.hidden = true;
 
 const rootContainer = el("div", {});
 rootContainer.appendChild(questionsContainer);
@@ -278,7 +333,17 @@ global.Event = function Event(type) {
 };
 
 // ---------- fake fetch ----------
-let answeredValue = null;
+// The server's stored answers (what /state reports).
+const saved = {
+  q_req: null,
+  q_req2: null,
+  q_opt: "a",
+};
+// When true, /state reports can_commit=false even though every
+// required question is answered — the SERVER-DISAGREES probe.
+let forceCanCommitFalse = false;
+// A posted value of this sentinel makes /answer fail (400).
+const FAIL_VALUE = "BOOM";
 const fetchCalls = [];
 global.fetch = async function (url, opts) {
   opts = opts || {};
@@ -290,7 +355,12 @@ global.fetch = async function (url, opts) {
     body: opts.body || null,
   });
   if (method === "GET" && String(url).endsWith("/state")) {
-    const canCommit = answeredValue !== null && answeredValue !== "";
+    const requiredIds = ["q_req", "q_req2"];
+    const allRequiredAnswered = requiredIds.every((id) => {
+      const v = saved[id];
+      return v !== null && v !== undefined && v !== "";
+    });
+    const canCommit = forceCanCommitFalse ? false : allRequiredAnswered;
     const questions = [
       {
         id: "q_req",
@@ -300,19 +370,30 @@ global.fetch = async function (url, opts) {
         required: true,
         recommended_option: null,
         options: null,
-        answer: answeredValue,
-        saved_at: answeredValue ? "2026-01-01T00:00:00Z" : null,
+        answer: saved.q_req,
+        saved_at: saved.q_req ? "2026-01-01T00:00:00Z" : null,
+      },
+      {
+        id: "q_req2",
+        ordinal: 2,
+        text: "Second required Q",
+        answer_type: "single",
+        required: true,
+        recommended_option: "b",
+        options: ["b", "c"],
+        answer: saved.q_req2,
+        saved_at: saved.q_req2 ? "2026-01-01T00:00:00Z" : null,
       },
       {
         id: "q_opt",
-        ordinal: 2,
+        ordinal: 3,
         text: "Optional Q",
         answer_type: "single",
         required: false,
         recommended_option: null,
         options: ["a", "b"],
-        answer: "a",
-        saved_at: "2026-01-01T00:00:00Z",
+        answer: saved.q_opt,
+        saved_at: saved.q_opt ? "2026-01-01T00:00:00Z" : null,
       },
     ];
     return {
@@ -323,8 +404,11 @@ global.fetch = async function (url, opts) {
           view_id: "v1",
           title: "T",
           questions: questions,
-          required_total: 1,
-          required_answered: canCommit ? 1 : 0,
+          required_total: 2,
+          required_answered: requiredIds.filter(
+            (id) =>
+              saved[id] !== null && saved[id] !== undefined && saved[id] !== ""
+          ).length,
           can_commit: canCommit,
           commit: {
             state: "none",
@@ -340,8 +424,19 @@ global.fetch = async function (url, opts) {
     try {
       body = JSON.parse(opts.body);
     } catch (e) {}
+    if (body.value === FAIL_VALUE) {
+      return {
+        ok: false,
+        status: 400,
+        json: async function () {
+          return { error: "invalid_answer", reason: "not an option" };
+        },
+      };
+    }
     if (
       body.value === "" ||
+      body.value === undefined ||
+      body.value === null ||
       (Array.isArray(body.value) && body.value.length === 0)
     ) {
       return {
@@ -352,7 +447,12 @@ global.fetch = async function (url, opts) {
         },
       };
     }
-    answeredValue = body.value;
+    saved[body.question_id] = body.value;
+    const requiredIds = ["q_req", "q_req2"];
+    const canCommit = requiredIds.every((id) => {
+      const v = saved[id];
+      return v !== null && v !== undefined && v !== "";
+    });
     return {
       ok: true,
       status: 200,
@@ -362,10 +462,13 @@ global.fetch = async function (url, opts) {
           view_id: "v1",
           question_id: body.question_id,
           saved_at: "2026-01-01T00:00:00Z",
-          answer_count: 1,
-          required_total: 1,
-          required_answered: 1,
-          can_commit: true,
+          answer_count: 3,
+          required_total: 2,
+          required_answered: requiredIds.filter(
+            (id) =>
+              saved[id] !== null && saved[id] !== undefined && saved[id] !== ""
+          ).length,
+          can_commit: canCommit,
         };
       },
     };
@@ -434,6 +537,13 @@ function saveStateOf(qid) {
   return ss ? ss.getAttribute("data-save-state") : null;
 }
 
+function saveStateTextOf(qid) {
+  const c = findQuestion(qid);
+  if (!c) return null;
+  const ss = c.querySelector("[data-save-state]");
+  return ss ? ss.textContent : null;
+}
+
 const results = [];
 function check(name, cond, detail) {
   results.push({ name: name, pass: !!cond, detail: detail || "" });
@@ -449,11 +559,43 @@ function check(name, cond, detail) {
   }
   await flush(50);
 
-  // --- hydration assertions ---
+  // ---------- the TEXT answer lane ----------
+  check(
+    "textarea: a textarea exists for the text question",
+    !!q_req.querySelector("textarea"),
+    ""
+  );
+  check(
+    "textarea: no text input for the text question",
+    q_req.querySelectorAll('input[type="text"]').length === 0,
+    ""
+  );
+
+  // ---------- the RECOMMENDED marking ----------
+  const recInput = q_req2.querySelector('input[data-recommended="true"]');
+  check(
+    "recommended: the recommended option carries data-recommended",
+    !!recInput,
+    ""
+  );
+  check(
+    "recommended: the marking survives hydration",
+    !!recInput &&
+      recInput.getAttribute("data-recommended") === "true" &&
+      !!q_req2.querySelector("span.rec"),
+    ""
+  );
+
+  // ---------- hydration ----------
   check(
     "hydrate: optional question save-state saved",
     saveStateOf("q_opt") === "saved",
     "got " + saveStateOf("q_opt")
+  );
+  check(
+    "hydrate: optional question text says Saved",
+    saveStateTextOf("q_opt") === "Saved",
+    "got " + saveStateTextOf("q_opt")
   );
   const qopt = findQuestion("q_opt");
   let radioA = null;
@@ -474,6 +616,11 @@ function check(name, cond, detail) {
     "got " + saveStateOf("q_req")
   );
   check(
+    "hydrate: required question text says Not saved",
+    saveStateTextOf("q_req") === "Not saved",
+    "got " + saveStateTextOf("q_req")
+  );
+  check(
     "hydrate: commit button disabled (can_commit false)",
     commitBtn.disabled === true,
     ""
@@ -483,14 +630,23 @@ function check(name, cond, detail) {
   ).length;
   check("initial loadState fetched /state", initialStateCalls >= 1, "");
 
-  // --- positive: change on required text input ---
-  const qreq = findQuestion("q_req");
-  const textInput = qreq.querySelector('input[type="text"]');
-  textInput.value = "hello";
+  // ---------- the TEXT answer lane, end to end ----------
   const answerCallsBefore = fetchCalls.filter(
     (c) => c.method === "POST" && String(c.url).endsWith("/answer")
   ).length;
-  textInput.dispatchEvent(new Event("change"));
+  textareaReq.value = "hello";
+  textareaReq.dispatchEvent(new Event("change"));
+  // The save is IN FLIGHT: the state must already read "saving".
+  check(
+    "saving: in-flight save-state is saving",
+    saveStateOf("q_req") === "saving",
+    "got " + saveStateOf("q_req")
+  );
+  check(
+    "saving: in-flight text says Saving…",
+    saveStateTextOf("q_req") === "Saving…",
+    "got " + saveStateTextOf("q_req")
+  );
   await flush(80);
   const answerCalls = fetchCalls.filter(
     (c) => c.method === "POST" && String(c.url).endsWith("/answer")
@@ -513,16 +669,21 @@ function check(name, cond, detail) {
     parsedBody = JSON.parse(lastAnswer.body);
   } catch (e) {}
   check(
-    "positive: body {question_id, value}",
+    "positive: body {question_id, value} carries the TEXTAREA value",
     parsedBody &&
       parsedBody.question_id === "q_req" &&
       parsedBody.value === "hello",
     JSON.stringify(parsedBody)
   );
   check(
-    "positive: save-state flipped to saved",
+    "saved: save-state flipped to saved",
     saveStateOf("q_req") === "saved",
     "got " + saveStateOf("q_req")
+  );
+  check(
+    "saved: text says Saved",
+    saveStateTextOf("q_req") === "Saved",
+    "got " + saveStateTextOf("q_req")
   );
   const stateCallsAfter = fetchCalls.filter(
     (c) => c.method === "GET" && String(c.url).endsWith("/state")
@@ -532,34 +693,102 @@ function check(name, cond, detail) {
     stateCallsAfter > initialStateCalls,
     ""
   );
+  // The SECOND required question is still unsaved -> commit stays off.
   check(
-    "positive: commit button enabled (can_commit true)",
+    "gate: commit still disabled (one required answer outstanding)",
+    commitBtn.disabled === true,
+    ""
+  );
+
+  // ---------- the FAILURE lane ----------
+  const answerCallsBeforeFail = fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+  ).length;
+  textareaReq.value = FAIL_VALUE;
+  textareaReq.dispatchEvent(new Event("change"));
+  await flush(80);
+  const answerCallsAfterFail = fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+  ).length;
+  check(
+    "failure: /answer POST attempted",
+    answerCallsAfterFail === answerCallsBeforeFail + 1,
+    "before=" + answerCallsBeforeFail + " after=" + answerCallsAfterFail
+  );
+  check(
+    "failure: save-state is error",
+    saveStateOf("q_req") === "error",
+    "got " + saveStateOf("q_req")
+  );
+  check(
+    "failure: text says Failed to save — <reason>",
+    saveStateTextOf("q_req") === "Failed to save — not an option",
+    "got " + saveStateTextOf("q_req")
+  );
+  check(
+    "failure: commit stays disabled",
+    commitBtn.disabled === true,
+    ""
+  );
+
+  // ---------- the second required question (a RADIO) ----------
+  radioB.checked = true;
+  radioB.dispatchEvent(new Event("click"));
+  await flush(80);
+  check(
+    "radio: the radio answer was posted",
+    saved.q_req2 === "b",
+    "got " + saved.q_req2
+  );
+  check(
+    "radio: second required answer saved",
+    saveStateOf("q_req2") === "saved",
+    "got " + saveStateOf("q_req2")
+  );
+  // The failed text answer left the required text question in the
+  // error state -> the gate must still be closed.
+  check(
+    "gate: commit disabled while a required answer failed",
+    commitBtn.disabled === true,
+    ""
+  );
+
+  // ---------- the gate needs EVERY required answer SAVED ----------
+  textareaReq.value = "hello again";
+  textareaReq.dispatchEvent(new Event("change"));
+  await flush(80);
+  check(
+    "gate: required text answer saved again",
+    saveStateOf("q_req") === "saved",
+    "got " + saveStateOf("q_req")
+  );
+  check(
+    "gate: commit ENABLED once every required answer is saved",
     commitBtn.disabled === false,
     ""
   );
 
-  // --- negative: empty text change sends NO /answer ---
-  const answerCallsBeforeEmpty = fetchCalls.filter(
-    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
-  ).length;
-  textInput.value = "";
-  textInput.dispatchEvent(new Event("change"));
+  // ---------- the SERVER may disagree ----------
+  forceCanCommitFalse = true;
+  textareaReq.value = "hello once more";
+  textareaReq.dispatchEvent(new Event("change"));
   await flush(80);
-  const answerCallsAfterEmpty = fetchCalls.filter(
-    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
-  ).length;
   check(
-    "negative: empty text sends no /answer",
-    answerCallsAfterEmpty === answerCallsBeforeEmpty,
-    "before=" + answerCallsBeforeEmpty + " after=" + answerCallsAfterEmpty
+    "gate: commit disabled when the server's can_commit disagrees",
+    commitBtn.disabled === true,
+    ""
   );
+  forceCanCommitFalse = false;
+  textareaReq.value = "final";
+  textareaReq.dispatchEvent(new Event("change"));
+  await flush(80);
   check(
-    "negative: empty text marks unsaved",
-    saveStateOf("q_req") === "unsaved",
-    "got " + saveStateOf("q_req")
+    "gate: commit re-enabled when the server agrees again",
+    commitBtn.disabled === false,
+    ""
   );
 
-  // --- commit flow ---
+  // ---------- commit flow (the gate is OPEN here) ----------
   const commitCallsBefore = fetchCalls.filter(
     (c) => c.method === "POST" && String(c.url).endsWith("/commit")
   ).length;
@@ -575,9 +804,40 @@ function check(name, cond, detail) {
   );
   check(
     "commit: committed-state visible",
-    committedState.style.display === "block" &&
+    committedState.hidden === false &&
       committedState.textContent === "Committed",
-    "display=" + committedState.style.display + " text=" + committedState.textContent
+    "hidden=" + committedState.hidden + " text=" + committedState.textContent
+  );
+
+  // ---------- negative: empty text change sends NO /answer ----------
+  const answerCallsBeforeEmpty = fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+  ).length;
+  textareaReq.value = "";
+  textareaReq.dispatchEvent(new Event("change"));
+  await flush(80);
+  const answerCallsAfterEmpty = fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+  ).length;
+  check(
+    "negative: empty text sends no /answer",
+    answerCallsAfterEmpty === answerCallsBeforeEmpty,
+    "before=" + answerCallsBeforeEmpty + " after=" + answerCallsAfterEmpty
+  );
+  check(
+    "negative: empty text marks unsaved",
+    saveStateOf("q_req") === "unsaved",
+    "got " + saveStateOf("q_req")
+  );
+  check(
+    "negative: empty text says Not saved",
+    saveStateTextOf("q_req") === "Not saved",
+    "got " + saveStateTextOf("q_req")
+  );
+  check(
+    "negative: commit disabled again",
+    commitBtn.disabled === true,
+    ""
   );
 
   // token-never-in-url: no fetch url contains the token
