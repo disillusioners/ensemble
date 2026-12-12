@@ -985,3 +985,162 @@ class TestSyntheticMutationLegs:
         pins, errors = parse_register(_SYN_REGISTER_CLEAN)
         assert errors == []
         assert resolve_pins(pins, files=_SYN_FILES) == []
+
+
+# ---------------------------------------------------------------------------
+# Unblock-assertion detector (F1: the guideline may NEVER assert an unblock)
+# ---------------------------------------------------------------------------
+
+
+#: Correction-record block markers (F1 shape).  Text inside such a block is
+#: exempt from the assertion scan, but the block itself must satisfy ALL
+#: THREE: dated, says the earlier assertion was WRONG, and states the ruling.
+UNBLOCK_CORRECTION_BEGIN = "<!-- correction-record:operation-a:begin -->"
+UNBLOCK_CORRECTION_END = "<!-- correction-record:operation-a:end -->"
+
+#: Positive anchors that MUST be present byte-for-byte.  Removing any of
+#: them REDs the suite (M-A3).
+UNBLOCK_POSITIVE_ANCHORS = [
+    "OPERATION A REMAINS BLOCKED. THE BLOCK NEVER LIFTED.",
+    "the measurement path must produce a REAL, NON-DEGRADED measurement",
+    "UNKNOWN may never authorise",
+]
+
+#: Assertion-shaped patterns (case-insensitive).  Token-shaped false
+#: positives are deliberately excluded: "THE UNBLOCK CONDITION IS EXPLICIT",
+#: "the unblock condition is a REAL, NON-DEGRADED measurement" and
+#: "THE BLOCK NEVER LIFTED" must NOT be reported.
+_UNBLOCK_ASSERTION_PATTERNS = [
+    (re.compile(r"operation\s+a\b[^.\n]*?\b(no longer blocked|unblocked|is cleared|is released)\b", re.IGNORECASE), "operation-a positive predicate"),
+    (re.compile(r"\bunblocks\s+it\b", re.IGNORECASE), "unblocks it"),
+    (re.compile(r"\bunblocks\s+operation\s+a\b", re.IGNORECASE), "unblocks Operation A"),
+    (re.compile(r"\bthe\s+(measured\s+)?evidence\s+unblocks\b", re.IGNORECASE), "evidence unblocks"),
+    (re.compile(r"\bthe\s+block\s+(lifts|lifted|has\s+lifted|is\s+lifted)\b", re.IGNORECASE), "block lifts"),
+    (re.compile(r"\boperation\s+a\s+(is|can be|may be|will be)\s+(commissioned|applied|executed|run)\b", re.IGNORECASE), "operation-a commissioned"),
+]
+
+
+def detect_unblock_assertions(text: str) -> list[str]:
+    """Report UNBLOCK ASSERTIONS in ``text``.
+
+    Returns a list of violation strings; an empty list means clean.  Text
+    inside a ``correction-record:operation-a`` block is exempt from the
+    assertion scan, but every such block must itself satisfy ALL THREE of:
+    dated (``CORRECTION (2026-12-12``), says the earlier assertion was
+    WRONG, and states the ruling
+    (``OPERATION A REMAINS BLOCKED. THE BLOCK NEVER LIFTED.``).  A block
+    failing any of the three is itself a violation.  Positive anchors are
+    checked against the WHOLE text.
+    """
+    violations: list[str] = []
+
+    blocks = list(re.finditer(
+        r"<!--\s*correction-record:[^>]*:begin\s*-->.*?<!--\s*correction-record:[^>]*:end\s*-->",
+        text, flags=re.DOTALL | re.IGNORECASE,
+    ))
+    begins = list(re.finditer(r"<!--\s*correction-record:[^>]*:begin\s*-->", text, flags=re.IGNORECASE))
+    ends = list(re.finditer(r"<!--\s*correction-record:[^>]*:end\s*-->", text, flags=re.IGNORECASE))
+    if len(begins) != len(ends) or len(begins) != len(blocks):
+        violations.append("correction-record block markers are unbalanced")
+
+    for m in blocks:
+        block = m.group(0)
+        if "CORRECTION (2026-12-12" not in block:
+            violations.append("correction block is missing its date: 'CORRECTION (2026-12-12'")
+        if "WRONG" not in block.upper():
+            violations.append("correction block does not say the earlier assertion was WRONG")
+        if "OPERATION A REMAINS BLOCKED. THE BLOCK NEVER LIFTED." not in block:
+            violations.append("correction block does not state the ruling")
+
+    # strip correction blocks before scanning for assertions
+    scrubbed = re.sub(
+        r"<!--\s*correction-record:[^>]*:begin\s*-->.*?<!--\s*correction-record:[^>]*:end\s*-->",
+        "", text, flags=re.DOTALL | re.IGNORECASE,
+    )
+    for lineno, line in enumerate(scrubbed.splitlines(), start=1):
+        for pattern, label in _UNBLOCK_ASSERTION_PATTERNS:
+            if pattern.search(line):
+                violations.append(f"line {lineno}: unblock assertion ({label}): {line.strip()!r}")
+
+    for anchor in UNBLOCK_POSITIVE_ANCHORS:
+        if anchor not in text:
+            violations.append(f"missing positive anchor: {anchor!r}")
+
+    return violations
+
+
+class TestUnblockAssertionDetector:
+    """F1: the guideline may never assert an unblock again."""
+
+    def test_real_guideline_has_zero_unblock_assertions(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        violations = detect_unblock_assertions(text)
+        assert violations == [], "the REAL guideline must yield ZERO violations:\n" + "\n".join(violations)
+
+    def test_non_asserting_unblock_sentences_are_not_reported(self):
+        sample = (
+            "THE UNBLOCK CONDITION IS EXPLICIT: the measurement path must produce a "
+            "REAL, NON-DEGRADED measurement.\n"
+            "the unblock condition is a REAL, NON-DEGRADED measurement.\n"
+            "THE BLOCK NEVER LIFTED.\n"
+            "UNKNOWN may never authorise.\n"
+        )
+        # include a valid correction block so anchors pass
+        sample = (
+            "<!-- correction-record:operation-a:begin -->\n"
+            "CORRECTION (2026-12-12): WRONG.\n"
+            "OPERATION A REMAINS BLOCKED. THE BLOCK NEVER LIFTED.\n"
+            "<!-- correction-record:operation-a:end -->\n"
+            + sample
+        )
+        # add positive anchors
+        sample += "\n".join(UNBLOCK_POSITIVE_ANCHORS) + "\n"
+        violations = detect_unblock_assertions(sample)
+        assert violations == [], "non-asserting sentences must NOT be reported:\n" + "\n".join(violations)
+
+    def test_M_A1_correction_record_replaced_by_old_sentence_reds(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        # replace the correction block with the old wrong sentence as a bare line
+        scrubbed = re.sub(
+            r"<!--\s*correction-record:[^>]*:begin\s*-->.*?<!--\s*correction-record:[^>]*:end\s*-->",
+            "OPERATION A IS NO LONGER BLOCKED ON THE DATA PATH — THE MEASURED EVIDENCE UNBLOCKS IT.",
+            text, count=1, flags=re.DOTALL | re.IGNORECASE,
+        )
+        violations = detect_unblock_assertions(scrubbed)
+        assert violations, "M-A1: the bare old sentence must be reported (RED)"
+        assert any("unblock assertion" in v for v in violations), violations
+
+    def test_M_A2_appended_unblocked_reds(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        mutated = text + "\nOperation A IS UNBLOCKED.\n"
+        violations = detect_unblock_assertions(mutated)
+        assert violations, "M-A2: appended 'Operation A IS UNBLOCKED.' must be reported (RED)"
+        assert any("unblock assertion" in v for v in violations), violations
+
+    def test_M_A3_positive_anchor_removed_reds(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        anchor = UNBLOCK_POSITIVE_ANCHORS[0]
+        mutated = text.replace(anchor, "[REMOVED-ANCHOR]", 1)
+        assert anchor not in mutated
+        violations = detect_unblock_assertions(mutated)
+        assert violations, "M-A3: removing a positive anchor must be reported (RED)"
+        assert any("missing positive anchor" in v for v in violations), violations
+
+    def test_M_A4_correction_block_date_removed_reds(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        mutated = text.replace("CORRECTION (2026-12-12", "CORRECTION (2026-12-11", 1)
+        violations = detect_unblock_assertions(mutated)
+        assert violations, "M-A4: removing the date must be reported (RED)"
+        assert any("missing its date" in v for v in violations), violations
+
+    def test_M_A5_restore_green(self):
+        text = GUIDELINE_PATH.read_text(encoding="utf-8")
+        # simulate a deletion then restore by re-reading
+        broken = text.replace(UNBLOCK_POSITIVE_ANCHORS[0], "[REMOVED]", 1)
+        assert detect_unblock_assertions(broken), "broken copy must be RED"
+        restored = GUIDELINE_PATH.read_text(encoding="utf-8")
+        assert detect_unblock_assertions(restored) == [], "restored must be GREEN"
+
+    def test_vacuous_empty_text_is_not_green(self):
+        violations = detect_unblock_assertions("")
+        assert violations, "empty text must NOT pass (vacuous-verdict guard)"
