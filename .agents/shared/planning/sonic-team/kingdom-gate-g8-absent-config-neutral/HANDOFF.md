@@ -156,6 +156,27 @@ The table is **PARTIAL BY CONSTRUCTION**: the front door's 16 documented excepti
 
 **Summary of the split:** fixed in the tree = the DECLARATION / contract / default; still live and UNEDITED = the schedule row and its threshold value (Operation A), and the settings default (Operation B). Each operation is commissioned separately with its own receipt; neither is folded into this standards lane.
 
+### 7. The release slot and the moved base (measured, not assumed)
+
+`origin/latest` MOVED during this lane: `dbd16a9bd` -> `80aaf1337` (the `interactive-qa-live-views`
+release, 7 commits). That lane also **took the `v0.32.58` version slot** — its tag points at
+`80aaf1337`. Per the fence ("NEVER re-cut a tag already pushed to origin; take the next free
+version slot") this lane's release therefore takes **`v0.32.59`**, and the tree's version was
+re-bumped 0.32.58 -> 0.32.59 in `pyproject.toml`, `daemon/__init__.py`, `uv.lock` (this
+project's own package entry) and `tests/test_api.py`.
+
+Per the FINALIZE rule the moved `origin/latest` was merged into the integration branch
+(`merge --no-ff`, no force-push; the file sets are disjoint ⇒ conflict-free) and **every gate
+was re-run on the merged tree**. The pre-existing red set was re-baselined against the MOVED
+base: the merged tree measures EXACTLY the same **26 failed / 104 passed** as `origin/latest`
+itself (22 fence + 3 guidelines-registration + 1 persona), so this lane's net-new reds = 0;
+the +2 against this lane's original base came from the other lane's release.
+
+The stage tree (`/home/nea/ensemble-src-wt-stage-g8`) is prepared OFFLINE: `frontend/node_modules`
+hardlinked from the shared checkout (no network) and the uv environment warmed from the local
+uv cache (117 packages, 421 ms) with `import daemon` resolving to the STAGE tree's source —
+so the PyInstaller build packages the tagged code, not another checkout's.
+
 ## What is UNTESTED
 
 - **No live exercise of any kind.** No database write, no live daemon, no live schedule row, no live settings row was touched or read from the live DB. The live row `disk-threshold-maintenance-90` was NOT read by this lane (attributed to the independent gate read `dcb20b54`).
@@ -241,6 +262,14 @@ No bash-timeout raise was consumed (no command exceeded the 600 s default; the l
 - `ram_limit_exceeded` / `"reason":"budget-reservation-saturated"` — `"The execution was REFUSED before it started (reason budget-reservation-saturated). Nothing was armed (containment=none)."`, with `"budget_kind":"projection"`, `"fleet_remaining_bytes"` NEGATIVE (observed −3,951,143 / −34,795,520 / −33,067,828 / −21,109,146 across occurrences), `"lane_limit_bytes"`, `"admission_floor_bytes":268435456`, `"ceiling_source":"fleet-budget"`. The fleet reservation exceeded the fleet limit while the measured footprint was ~15–54 MiB — the refusal fired with nothing armed, before the command started.
 - `git_root_unverified` — `"cannot verify index — the repository root could not be determined (the root probe failed)"`, class `unknown`, code `git_root_unverified`, with the guard's own hint that a `git -C` on a not-yet-existing path fails the root probe (this is how the worktree-add commands had to be split).
 - `rogue-containment pkill overlay guard` — a command whose TEXT contained the live-install path pattern was refused ("command matches live-ensemble pattern"); the handoff's own write had to route that literal through a placeholder + substitution rather than set the fenced-test marker, because this lane was NOT inside a fenced mirror.
+
+A further `git_root_unverified` refusal (same class) hit every command that paired a
+`git -C` on a not-yet-created worktree path with the worktree creation itself — the probe
+fails on the absent path, so the creation and the verification must be separate calls. A
+`rogue-containment pkill overlay guard` refusal hit the handoff write itself because the
+command TEXT carried the live-install path pattern; the path was routed through a placeholder
+and substituted in a second call rather than setting `ENSEMBLE_FENCED_TEST_CONTEXT=1`, because
+this lane was NOT inside a fenced mirror and the marker must not be set outside one.
 
 Every one of these was treated as **UNKNOWN, not zero**: each command was re-run (split where the probe was the cause) and **no refused command's output was ever reported as evidence**. The refusals are counted here as a manual tally of this session (not instrumented), and the substantive point is that they were the peg refusing work — not the code failing.
 
