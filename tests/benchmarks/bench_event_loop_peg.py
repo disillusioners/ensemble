@@ -13,11 +13,16 @@ TWO legs, both reported in one receipt:
   * LOADED   — ``--concurrency`` concurrent tasks in the SAME event loop,
     each driving a representative message assembly (blueprint area-match
     + the payload estimate) for ``--messages-per-task`` messages; the
-    total message count is ``concurrency * messages_per_task``.
+    total message count is ``concurrency * messages_per_task``. The
+    loaded leg ALSO measures TIME-TO-FIRST-TURN: a minimal "new turn"
+    task is scheduled alongside the churning assemblies
+    (``--ttft-samples`` times) and its delay-to-first-slice is reported
+    (see the receipt's ``ttft`` block for the precise definition).
 
 The live peg varies with load, so the loaded leg is REQUIRED to reproduce
 the production shape; the unloaded leg is kept so BEFORE/AFTER can be
-compared at BOTH.
+compared at BOTH. The receipt also carries a ``host`` block (nproc +
+loadavg) so AFTER can be run at a comparable host load.
 
 The harness exercises the REAL production seams:
 
@@ -292,6 +297,7 @@ async def run_loaded_benchmark(
     probe_interval: float,
     seed: int,
     query: str,
+    ttft_samples: int = 8,
 ) -> dict[str, Any]:
     """Run one LOADED benchmark pass: N concurrent tasks in the SAME loop.
 
@@ -299,6 +305,14 @@ async def run_loaded_benchmark(
     area-match via ``BlueprintMatcher.match`` + the payload estimate via
     ``estimate_messages_tokens``) for ``messages_per_task`` messages, so
     the total message count is ``concurrency * messages_per_task``.
+
+    TIME-TO-FIRST-TURN (loop-granular shape (b)): while the assemblies
+    churn, a minimal "new turn" task is scheduled alongside
+    (``asyncio.ensure_future``) ``ttft_samples`` times, spaced by
+    ``asyncio.sleep(0.05)``. READY = loop.time() captured immediately
+    BEFORE the schedule call; FIRST SLICE = loop.time() at the first
+    statement of the new-turn coroutine body; delay = FIRST − READY.
+    The new-turn body records the time and returns — it adds no load.
     """
     from daemon.loader import estimate_messages_tokens
 
@@ -320,11 +334,54 @@ async def run_loaded_benchmark(
             await matcher.match("p", query)
             estimate_messages_tokens([messages[msg_idx]])
 
-    await asyncio.gather(*[worker(i) for i in range(concurrency)])
+    async def ttft_sampler() -> list[float | None]:
+        loop = asyncio.get_event_loop()
+        delays: list[float | None] = []
+        for _ in range(ttft_samples):
+            # Space the samples so each one lands mid-load.
+            await asyncio.sleep(0.05)
+            ready = loop.time()
+            first_slice: list[float] = []
+
+            async def new_turn() -> None:
+                first_slice.append(loop.time())
+
+            task = asyncio.ensure_future(new_turn())
+            await task
+            delays.append((first_slice[0] - ready) if first_slice else None)
+        return delays
+
+    workers = [worker(i) for i in range(concurrency)]
+    _, ttft_delays = await asyncio.gather(asyncio.gather(*workers), ttft_sampler())
 
     result = await _finish_measurement(
         wall0, proc0, ru0, lag_samples, probe_task, stop, total_messages, probe_interval
     )
+    ttft_valid = [d for d in ttft_delays if d is not None]
+    ttft_sorted = sorted(ttft_valid)
+    result["ttft"] = {
+        "definition": (
+            "time-to-first-turn = delay from 'the new turn is ready' to 'that task "
+            "gets its first slice of the event loop'. READY mark = loop.time() "
+            "captured immediately BEFORE asyncio.ensure_future() schedules the "
+            "new-turn task while the concurrent assemblies churn; FIRST-SLICE mark "
+            "= loop.time() at the FIRST statement of the new-turn coroutine body; "
+            "delay = FIRST-SLICE - READY. The new-turn body is minimal (records the "
+            "time, returns) so it adds no load."
+        ),
+        "scheduling": (
+            "one new-turn task scheduled alongside the running assemblies, "
+            "asyncio.ensure_future during the load, spaced by asyncio.sleep(0.05); "
+            "actual spacing stretches under load"
+        ),
+        "samples_requested": ttft_samples,
+        "samples_taken": len(ttft_valid),
+        "p50_s": _percentile(ttft_sorted, 50.0),
+        "p99_s": _percentile(ttft_sorted, 99.0),
+        "max_s": ttft_sorted[-1] if ttft_sorted else None,
+        "mean_s": (sum(ttft_valid) / len(ttft_valid)) if ttft_valid else None,
+        "raw_s": ttft_delays,
+    }
     result["shape"] = {
         "blueprints": num_blueprints,
         "triggers_per_blueprint": triggers_per_bp,
@@ -332,12 +389,28 @@ async def run_loaded_benchmark(
         "concurrency": concurrency,
         "messages_per_task": messages_per_task,
         "messages_total": total_messages,
+        "ttft_samples": ttft_samples,
         "probe_interval_s": probe_interval,
         "seed": seed,
         "query": query,
         "leg": "loaded",
     }
     return result
+
+
+def _host_block() -> dict[str, Any]:
+    """Host load context so BEFORE/AFTER runs are comparable across loads."""
+    nproc = os.cpu_count()
+    try:
+        la1, la5, la15 = os.getloadavg()
+        loadavg: dict[str, Any] = {"1m": la1, "5m": la5, "15m": la15}
+    except (OSError, AttributeError):
+        loadavg = {"1m": None, "5m": None, "15m": None}
+    return {
+        "nproc": nproc,
+        "loadavg": loadavg,
+        "note": "os.cpu_count()/os.getloadavg() at receipt build; the peg varies with load — compare AFTER under a similar loadavg/nproc",
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -348,6 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--num-messages", type=int, default=200)
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--messages-per-task", type=int, default=25)
+    parser.add_argument("--ttft-samples", type=int, default=8)
     parser.add_argument("--probe-interval", type=float, default=0.005)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--query", default="database migration common task")
@@ -396,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
                     embedding_dim=args.embedding_dim,
                     concurrency=args.concurrency,
                     messages_per_task=args.messages_per_task,
+                    ttft_samples=args.ttft_samples,
                     probe_interval=args.probe_interval,
                     seed=args.seed,
                     query=args.query,
@@ -414,10 +489,12 @@ def main(argv: list[str] | None = None) -> int:
             "loaded_concurrency": args.concurrency,
             "loaded_messages_per_task": args.messages_per_task,
             "loaded_messages_total": args.concurrency * args.messages_per_task,
+            "ttft_samples": args.ttft_samples,
             "probe_interval_s": args.probe_interval,
             "seed": args.seed,
             "query": args.query,
         },
+        "host": _host_block(),
         "seams": [
             "daemon.services.blueprint_matcher.BlueprintMatcher",
             "daemon.loader.estimate_messages_tokens",
@@ -427,6 +504,14 @@ def main(argv: list[str] | None = None) -> int:
             "event_loop_lag": "measured via in-loop probe task; None if no samples",
             "process_cpu_percent_of_one_core": "utime+stime delta / wall * 100; None if wall<=0",
             "loaded_leg": "N concurrent tasks in the SAME event loop; metrics identical in meaning to the unloaded leg",
+            "time_to_first_turn": (
+                "loop-granular shape (b): measures delay-to-first-slice for a newly-ready "
+                "turn task scheduled alongside churning assemblies. It does NOT reproduce "
+                "indefinite turn-start starvation (the frozen-at-birth shape): the fake repo "
+                "yields via asyncio.to_thread and this shape has no dispatch/queue layer, so "
+                "a new turn here always eventually runs. Read ttft as the starvation the LOOP "
+                "alone can produce, not as evidence about the frozen shape."
+            ),
         },
         "unloaded": unloaded,
         "loaded": loaded,
