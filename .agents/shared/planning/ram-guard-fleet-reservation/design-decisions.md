@@ -1601,7 +1601,7 @@ The callers are exactly three, all in `daemon/services/ram_guard/platform/linux_
 | site | consumer | how the result is used | type-safe? |
 |---|---|---|---|
 | `linux_cgroup.py:718` | `read_unit_outcome()` | `if cgroup is not None:` (`:719`) — **no cache, no runner** ⇒ an uncached fork per call (same as base) | **YES** (`Optional[Path]`) |
-| `linux_cgroup.py:1084-1086` | `LinuxCgroupEnforcer.usage()` | `if cgroup is None: return UsageBytes(complete=False, metric="cgroup")` | **YES**. **A-02 IS STALE AT TIP:** the "no daemon caller" claim was TRUE AT BASE (`grep '\.usage('` over `daemon/` ⇒ 0 hits) but **this lane created the FIRST production caller** — the `getattr(enforcer, "usage", None)` seam: `guard.py:2167` → `usage = usage_reader(handle)` at `guard.py:2210`, inside `_update_ledger_anchor` (`guard.py:2144`) ← `_sample_record` (`guard.py:1695`, the 1 Hz tick). **A grep cannot see a `getattr` seam** — that is why the base claim held and is now false. The chain is MEASURED at `99ac48780` (the N1 rework moved guard.py's lines; the reviewer's citation `2167 → 2210 ← 2144 ← 1695` matches this measurement EXACTLY)ts only |
+| `linux_cgroup.py:1084-1086` | `LinuxCgroupEnforcer.usage()` | `if cgroup is None: return UsageBytes(complete=False, metric="cgroup")` | **YES**. **A-02 IS STALE AT TIP:** the "no daemon caller" claim was TRUE AT BASE (`grep '\.usage('` over `daemon/` ⇒ 0 hits) but **this lane created the FIRST production caller** — the `getattr(enforcer, "usage", None)` seam: `guard.py:2167` → `usage = usage_reader(handle)` at `guard.py:2210`, inside `_update_ledger_anchor` (`guard.py:2144`) ← `_sample_record` (`guard.py:1695`, the 1 Hz tick). **A grep cannot see a `getattr` seam** — that is why the base claim held and is now false. The chain is MEASURED at `99ac48780` (the N1 rework moved guard.py's lines; the reviewer's citation `2167 → 2210 ← 2144 ← 1695` matches this measurement EXACTLY). **The base's "tests only" note is SUPERSEDED at the tip — `usage()` now has a production caller as well as its test call site.** |
 | `linux_cgroup.py:1108-1110` | `LinuxCgroupEnforcer.unit_alive()` | `... is not None` | **YES**. Reached from `guard.py:1791-1800` (`_unit_alive`) ← `guard.py:1828-1832` (`_resolve_members`) |
 
 ⇒ There is **no caller named `linux_tracked`**; the three above are the whole set.
@@ -2133,6 +2133,25 @@ OFF (no read) and one cached read per unit per TTL with it armed.
    `daemon/tools/bash.py:1321` calls `_ram_guard_release(tracking_id)` **without** that guard. The
    `:1321` site is the **post-kill** path (it runs AFTER the verdict publication), so the exposure
    is **low-risk** — but the asymmetry is real and is **disclosed, not fixed here**.
+11. **The `register()` OVERWRITE is the FIFTH paper-return site — NO liveness check at all
+    (P3, 2026-12-13).** `guard.py:1357`: when a tracking id is re-registered while an earlier
+    watch is still live, the overwrite logs a warning and calls
+    `self._release_reservation_once(existing)` **unconditionally** — no tri-state, no
+    `group_member_count` read, **no liveness check of any kind**. Every other site at least
+    consults emptiness; this one returns the PRIOR grant because the overwrite drops the only
+    reference to it. **The follow-up list is therefore FIVE sites plus the root cause:**
+    (1) `release()` (no tri-state, no `samples` gate — items 9/10); (2) the liveness sweep's
+    `rc != 0` exposure (§13.6); (3) the sweep's missing kill-FAILED gate (item 6); (4) the
+    `bash.py:1321` `samples`-guard asymmetry (item 10); (5) **this `register()` overwrite**
+    (`guard.py:1357`).
+12. **THE ROOT CAUSE — `unit_alive` collapses three outcomes into one bool (P3, 2026-12-13).**
+    `LinuxCgroupEnforcer.unit_alive()` returns `_cgroup_dir_for(...) is not None` ⇒ `False` for
+    read-failed / empty-ControlGroup / not-a-directory alike. **The information ALREADY EXISTS in
+    the cache**: `_CachedRead(state=None)` (read failed) vs `state=state` (a completed read),
+    plus `UnitState.read_failed` — the reader could report WHICH branch it took. The tri-state
+    fixes exactly ONE consumer (`_retire_vanished_units()`); every other consumer inherits the
+    collapsed bool. Widening the tri-state / instrumenting the true cause is the FOLLOW-UP lane's
+    first job (scope: the five sites above; §13.6 carries the same statement cross-lane).
 
 ### 12. The exact COMMIT PATH LIST (18 paths) and the final porcelain
 
@@ -2266,10 +2285,12 @@ three corrections:
   (`bb1061da…`, 2261 B) — the committed in-tree file is a **DIFFERENT artifact** (the relocated
   helper + its own docstring). The in-tree file's own digest is on its `IN-TREE-HASH` line:
   **`a431a9c4aec239f2360af0973c579f38155ba519b5315257b9124cd623cd53b9`** for that file **with that
-  one line removed** (verifiable: delete the line, then `sha256sum`); the WHOLE-FILE digest as
-  committed at `99ac48780` is
-  **`994f26bad788ff07dfe7d0feb1cedb7d2eaf909b9748816a9242cccf0b1159b7`**. **Both were re-measured
-  from the COMMITTED file, not quoted.** (`bb1061da…` stays as it is — the EXTERNAL plugin, canonical
+  one line removed** (verifiable: delete the line, then `sha256sum`); the WHOLE-FILE digest as committed
+  at **`bdde8a481`** is
+  **`994f26bad788ff07dfe7d0feb1cedb7d2eaf909b9748816a9242cccf0b1159b7`**. **Both were re-measured from the COMMITTED file AT THE FINAL
+  TIP, not quoted** (the pair was committed in `bdde8a481`, the P2 correction commit; at
+  `99ac48780` the helper carried the EARLIER pair `4e312803…` / `e19e62e5…` — different bytes,
+  verified with `git show <sha>:tests/helpers/ram_guard_boot_sweep_overlay.py | sha256sum`). (`bb1061da…` stays as it is — the EXTERNAL plugin, canonical
   for the base leg only, a legitimately different artifact.)
 * **(b) "the three stale reservation-lifecycle pins".** The count was PINS, not FILES: the re-cut
   spans **FIVE** files — `tests/unit/services/test_ram_guard_fix_cycle_a.py` (2 re-cuts),
@@ -2335,6 +2356,23 @@ asserts, so a stale number cannot silently change the claim. Where a fact rests 
   ⇒ **prefix-only: NO ownership filter, NO aliveness check.**
 * **The action:** `boot_sweep()` calls `cleanup_unit(unit)` **per selected unit** (bounded by
   `BOOT_SWEEP_MAX_UNITS = 32`; the remainder is reported as an error, never silently kept).
+* **THE 32 CAP'S OBJECT CLASS — what a boot sweep can and cannot do to the LEDGER (P3,
+  2026-12-13).** `BOOT_SWEEP_MAX_UNITS = 32` caps **systemd UNITS stopped per boot pass** — a
+  DIFFERENT OBJECT CLASS from ledger records. **`boot_sweep()` CANNOT drain the ledger:** its
+  body (`linux_cgroup.py:865-896` at the tip) contains **zero** calls to `_retire_record` /
+  `release` / `release_grant`; the ledger is **in-memory and EMPTY at boot** (`budget.py:319-326`);
+  and `budget.py:328-333` explicitly corrects this exact false claim, verbatim: *"An earlier
+  revision of this docstring claimed 'the boot sweep releases whatever the ledger still holds'.
+  That was FALSE — nothing called `reset()` — and it masked the real defect."* The ordering
+  confirms it: the sweep block is `api.py:5753-5778`; `RamGuard(...)` is constructed at
+  `api.py:5993` — **the sweep runs before the guard exists.** **The bulk drain is the daemon's OWN
+  `_liveness_sweep()`** (`guard.py:2223`): every 25 ticks, retiring at `_retire_record`
+  (`guard.py:2241`), **emptiness-only** and **UNBOUNDED per pass**. The 32 cap is a **cross-daemon
+  TRIGGER bound only** — a foreign boot sweep can stop up to 32 of another daemon's live exec
+  units (≤32 records ⇒ ≤8 GiB of paper at the 256 MiB floor, ≤2 GiB at leg B's 64 MiB floor), and
+  that daemon's own 25-tick sweep then retires those records. **The shape of the error, in one
+  line: the codebase had already corrected this claim ONCE, in a docstring, and the lane's report
+  repeated it anyway.**
 * **THE FRAMES — TIP-VERIFIED at `99ac48780`** (each frame's CONTENT checked, not just its number):
   `boot_sweep()` = `daemon/services/ram_guard/platform/linux_cgroup.py:865` · `cleanup_unit()` =
   `:831` · `stop_unit()` = `:824` · `run()` (the bounded `subprocess.run` wrapper) = `:911`.
@@ -2397,10 +2435,32 @@ asserts, so a stale number cannot silently change the claim. Where a fact rests 
   `996-1012` / `995-1012` / `996-1013` / `996-1014`, with and without the trailing newline).
   **Both digests agree on the substantive claim: the method is UNCHANGED between base and tip.**
 * **So, tree-wide:** *"only a provable `GONE` retires"* is **FALSE**; *"UNKNOWN ⇒ keep the
-  reservation"* is true **of leg A only** — and **`release()` is not tri-state-gated at all**
-  (§12.11 item 9: the tri-state gates exactly ONE site, `_retire_vanished_units()`; the 25-tick
-  sweep and `RamGuard.release()` decide on emptiness alone, and `release()` carries no `samples`
-  gate).
+  reservation"* is true **of leg A only** — the tri-state gates exactly ONE site,
+  `_retire_vanished_units()` (`guard.py:2027`). **The other FOUR paper-return sites are NOT
+  tri-state-gated** (§12.11 items 9/10/11, measured at the tip): (1) `release()`
+  (`guard.py:1503` — claim / `group_member_count` / `group_scan_complete`, **no `samples` gate**);
+  (2) the 25-tick `_liveness_sweep()` (`guard.py:2223` — retire at `:2241`, emptiness only,
+  **unbounded per pass**); (3) the lane terminal block (`guard.py:2454`, gated by
+  `if group_empty:` at `:2449`); (4) **the `register()` OVERWRITE (`guard.py:1357`) — no
+  liveness check AT ALL**: it releases the prior grant unconditionally because the overwrite
+  drops the only reference to it. **The ROOT CAUSE is §12.11 item 12: `unit_alive` collapses
+  three outcomes (ALIVE / GONE / read-failed) into one bool.**
+* **B6 — THE BURST'S RETIRES: PROVABILITY IS OPEN (P3, 2026-12-13).** The provability of the
+  records the burst retired **cannot be settled from the code or the ledger**, on two measured
+  grounds:
+  * **On the tree that produced the burst the distinction was NOT EVEN COMPUTED.** At base
+    `56de0a81`: `_retire_vanished_units` occurs **0** times, `UnitState` **0**, and
+    `PAPER_FLOOR_CAP_BYTES` **0** across `guard.py` + `platform/linux_cgroup.py` + `budget.py`
+    (measured; the tip has 2 / 8 / 2) ⇒ the live daemon ran a tree with **no tri-state
+    retirement at all** — every retire it performed was on a COLLAPSED bool.
+  * **No instrument exists to settle it post-hoc.** `COUNTER_KEYS` carries **22 keys** (16
+    original + 6 appended — counted at the tip, not quoted; the Leader's "23" is one high) and
+    **NO retirement counter**; `_retire_record` bumps nothing; `_liveness_sweep()` returns
+    `None`; `_retire_vanished_units()` returns a count **its caller DISCARDS** (a bare call at
+    `guard.py:1626`); and the durable journal is **kill-only**.
+  ⇒ **The receipt must say "records being retired", with the provability question OPEN — never
+  "the sweep retired provably-gone records".** Restraint is the honest position: the record
+  cannot name what it cannot know.
 * **The fence is treated as PROOF OF CONTAINMENT — stronger than the fence's documented scope
   (review N6).** `_escape_excluded()` answers *"could the payload have escaped its unit's cgroup?"*
   by consulting the deny fence **ALONE**. The fence's documented scope is a **PATH/denial**
