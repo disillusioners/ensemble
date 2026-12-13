@@ -122,11 +122,13 @@ fallback tools    : grep_files
 Rendered output (excerpt):
 
 ```
-### Tools (sorted by schema weight × calls 7d, descending)
+### Tools (sorted by prompt-schema tokens × calls 7d, descending — the weight is the PROMPT-SCHEMA SIZE in tokens, NOT execution cost)
 > **Weight disclosure:** the per-tool schema-weight artifact (`tool-weights.json`) carries measured weights for 2 of 3 rendered rows in this project section; 1 row uses the 230-token average fallback (deterministic; `phase3-plan.md` §3.3).
 > weights loaded: 2 tools (the artifact's measured per-tool weights).
 > Fallback tools (no measured weight — they inherit the 230-token average): grep_files.
 > Rows on the fallback carry a constant Weight (230); their ranking contribution is frequency-only.
+> **What the Weight column IS:** the tool's PROMPT-SCHEMA SIZE in tokens — the size of the JSON schema bytes the provider receives — NOT execution cost.
+> Score = schema weight × calls is a schema-exposure ranking, not a runtime cost ranking: spawn_instance (1365) outranks read_file (88) regardless of what either tool costs to run.
 
 | Tool | Weight | Calls 24h | Calls 7d | Score | Allow-listed |
 |---|---:|---:|---:|---:|---|
@@ -145,7 +147,7 @@ fallback leg ranks `bash` first only because it also has the most calls.
 
 | | NEGATIVE CONTROL (artifact absent) | POSITIVE LEG (artifact populated) |
 |---|---|---|
-| heading | `sorted by calls 7d, descending — no per-tool schema weights are available …` | `sorted by schema weight × calls 7d, descending` |
+| heading | `sorted by calls 7d, descending — no per-tool schema weights are available …` | `sorted by prompt-schema tokens × calls 7d, descending — the weight is the PROMPT-SCHEMA SIZE in tokens, NOT execution cost` |
 | state line | `⚠️ Weight artifact state: ABSENT — the file \`tool-weights.json\` was not found …` | (none — the artifact is loaded) |
 | loaded count | (not emitted — the artifact carries none) | `weights loaded: 2 tools (the artifact's measured per-tool weights).` |
 | measured / fallback counts | (the whole section is on the fallback) | `measured weights for 2 of 3 rendered rows … 1 row uses the 230-token average fallback` |

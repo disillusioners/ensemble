@@ -56,11 +56,11 @@ NOT touched (deliberately): `scripts/upgrade/stage.sh` (payload seam unchanged),
   `skill_resolve_ab` measures **exactly 230** (see Known risks #8).
 - Reproducible: with pinned `--generated-at` and the full `--tree-commit`, regeneration is **byte-identical**
   (`cmp` rc=0). `--verify` compares the SEMANTIC payload only and reports `OK — the committed artifact matches
-  the fresh derivation`; DRIFT warns (exit 0); a structural fault exits 2.
+  the fresh derivation`; on DRIFT `--verify` exits NON-ZERO (per its contract); a structural fault exits 2.
 - `unweighable` carries **2 family markers**, not tool names, because their members are not statically
   enumerable: `mcp_<server>_<tool>` (the MCP server list is call-time DB/config state) and `plane_*` (the
   `DYNAMIC_TOOL_PREFIXES` sweep). Both entries state explicitly that static registry tools sharing the
-  prefix — `mcp_rpc_*` (108/109/49/49/237) and `plane_sync_project` (65) — carry measured weights.
+  prefix — `mcp_rpc_command` (108), `mcp_rpc_connect` (109), `mcp_rpc_disconnect` (49), `mcp_rpc_list_machine` (49), `mcp_set_env` (237) — and `plane_sync_project` (65) — carry measured weights.
 
 **The disclosure now tells the truth.** `daemon/services/tool_usage_digest.py`:
 - Reader accepts **schema-2 AND the legacy flat map**, with DISTINCT states `absent / unreadable / malformed /
@@ -74,6 +74,12 @@ NOT touched (deliberately): `scripts/upgrade/stage.sh` (payload seam unchanged),
   section, so nothing silently inherits 230. DEGRADED variants (EMPTY/ABSENT/UNREADABLE/MALFORMED) keep the old
   three lines byte-identical for EMPTY and add a loud `⚠️ Weight artifact state: … — the ranking below is
   frequency-only, NOT a cost ranking.`
+- R8 — the digest's own disclosure now carries the truth about what the weight IS (CORE + EXAMPLE), so a
+  reader cannot mistake the Score column for a runtime cost: CORE: "The weight is the tool's PROMPT-SCHEMA
+  SIZE in tokens — the size of the JSON schema bytes the provider receives — NOT execution cost. Score = schema
+  weight × calls is a schema-exposure ranking, not a runtime cost ranking." EXAMPLE: "spawn_instance (1365)
+  outranks read_file (88) regardless of what either tool costs to run." The same two sentences now live in the
+  LOADED disclosure (appended at its end), the new WEIGHT_HEADING, the derivation doc, and this handoff.
 
 **Proof, on the real ledger (project `d571bf94-fa7c-428e-bc4c-823e339ea018`, 210 fixture rows, 67 tools, 6021 calls).**
 BEFORE (artifact removed; `allowlists.json` retained so the allow-list column stays intact):
@@ -103,8 +109,12 @@ cost ranking.` The fallback path is live code, not dead code.
 3. **No frozen-mode run.** The digest was never executed as the frozen binary, so
    `_artifact_dir()`'s frozen branch (`Path(sys.executable).parent/tool-usage-artifacts`) and the staged payload
    were never read by a real daemon. Zero daemons were booted, zero restarts.
-4. **`write_digest()` was never executed** by either module; every rendering used `rollup()` + `render_markdown()`.
-   `ENSEMBLE_TOOL_USAGE_DIGEST_ROOT` was never set because the write path was never entered.
+4. **`write_digest()` coverage is split.** The modules' own proof run never called `write_digest()` — it used
+   `rollup()` + `render_markdown()` only. The committed suite DOES exercise the write path
+   (`tests/unit/tools/test_tool_usage_digest_registration.py` — the write lands under the digest root;
+   `tests/unit/services/test_tool_usage_digest_determinism.py::test_file_write_is_byte_identical_modulo_generated_at`).
+   What remains uncovered is `write_digest()` against the REAL committed artifact (the suite uses hermetic
+   fixtures); `ENSEMBLE_TOOL_USAGE_DIGEST_ROOT` was never set to the real planning dir in any run.
 5. **The payload pack cannot go green on this host.** `test/packs/tool_usage_artifacts_payload_unit_test.sh` is
    **ENVIRONMENTALLY RED on macOS, base-identical**: 66 passed / 21 failed at BOTH the merged tip and base
    `8990fffde`, with a byte-identical failure set apart from mktemp directory names. All 21 are path/manifest
@@ -134,10 +144,14 @@ cost ranking.` The fallback path is live code, not dead code.
    tree: **198 passed, 51 skipped, RESULT: PASS**.
 5. **`unweighable` holds family markers, not tool names.** A reviewer expecting per-tool names must read
    `weight-derivation.md` §5 / the 16 observed call-time names in the proof.
-6. **The weight is a PROMPT-SCHEMA size, not an execution cost.** It measures how many tokens a tool's schema
-   occupies in every request — so `spawn_instance` (1365) outranks `read_file` (88) regardless of what they cost
-   to run. A reader could over-interpret the Score column as dollar cost. The method doc states the definition;
-   the disclosure says `schema weight × calls`.
+6. **The weight is a PROMPT-SCHEMA size, not an execution cost — now carried, not residual.** It measures how
+   many tokens a tool's schema occupies in every request — so `spawn_instance` (1365) outranks `read_file` (88)
+   regardless of what they cost to run. The definition is no longer a residual risk: it is carried by the weight
+   artifact (method/formula), the new WEIGHT_HEADING, the LOADED disclosure (appended CORE + EXAMPLE lines),
+   the derivation doc, and this handoff. CORE: "The weight is the tool's PROMPT-SCHEMA SIZE in tokens — the size
+   of the JSON schema bytes the provider receives — NOT execution cost. Score = schema weight × calls is a
+   schema-exposure ranking, not a runtime cost ranking." EXAMPLE: "spawn_instance (1365) outranks read_file (88)
+   regardless of what either tool costs to run." 
 7. **Derivation is best-effort over the tool surface.** It depends on `create_instance_tools` building against an
    inert manager with `_apply_tool_filter` patched. If a future factory needs real DB/config state at build time,
    that tool silently drops out of `weights` — the completeness gate catches names present in
@@ -168,6 +182,7 @@ PYTHONPATH=$PWD $PY -c "import daemon; print(daemon.__file__)"     # must print 
    PYTHONPATH=$PWD $PY scripts/gen_tool_usage_weights.py \
      --out .agents/shared/planning/tool-usage-metrics-p1/tool-weights.json --verify
    # expect: "verify: OK — the committed artifact matches the fresh derivation (283 weights, 2 unweighable families)"
+   # CONTRACT: `--verify` exits NON-ZERO on DRIFT (do not quote a measured exit number you have not run).
    # regenerate with the committed generated_at + full source_tree → cmp must return 0 (byte-identical)
    ```
 2. **Digest unit + regression surface**

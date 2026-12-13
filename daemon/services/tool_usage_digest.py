@@ -35,7 +35,7 @@ FALLBACK_WEIGHT = 230
 
 #: §6.1 — the two verbatim heading variants.  The renderer NEVER hard-codes
 #: the choice: `rollup()` computes it from the rendered rows' weights.
-WEIGHT_HEADING = "### Tools (sorted by schema weight × calls 7d, descending)"
+WEIGHT_HEADING = "### Tools (sorted by prompt-schema tokens × calls 7d, descending — the weight is the PROMPT-SCHEMA SIZE in tokens, NOT execution cost)"
 FALLBACK_WEIGHT_HEADING = (
     "### Tools (sorted by calls 7d, descending — no per-tool schema weights are available; "
     "every tool uses the 230-token average fallback, so the weight does not discriminate)"
@@ -783,6 +783,8 @@ def _weight_section(
             f"> weights loaded: {loaded} {tool_word} (the artifact's measured per-tool weights).",
             f"> Fallback tools (no measured weight — they inherit the 230-token average): {names}.",
             "> Rows on the fallback carry a constant Weight (230); their ranking contribution is frequency-only.",
+            "> **What the Weight column IS:** the tool's PROMPT-SCHEMA SIZE in tokens — the size of the JSON schema bytes the provider receives — NOT execution cost.",
+            "> Score = schema weight × calls is a schema-exposure ranking, not a runtime cost ranking: spawn_instance (1365) outranks read_file (88) regardless of what either tool costs to run.",
         ]
     elif state == WEIGHT_STATE_EMPTY:
         disclosure = [
@@ -1180,13 +1182,7 @@ def render_markdown(rollup_data: dict[str, Any], generated_at: str | None = None
             # the value heuristic is the last resort for a hand-built row
             # that carries no membership information at all.
             flags = [t.get("weight_measured") for t in p["tools"]]
-            if all(f is not None for f in flags):
-                heading = (
-                    WEIGHT_HEADING if any(flags) else FALLBACK_WEIGHT_HEADING
-                )
-            else:
-                weights = [t["weight"] for t in p["tools"]]
-                heading = WEIGHT_HEADING if any(w != FALLBACK_WEIGHT for w in weights) else FALLBACK_WEIGHT_HEADING
+            heading = WEIGHT_HEADING if any(f is True for f in flags) else FALLBACK_WEIGHT_HEADING
         lines.append(heading)
         # The disclosure is per section too: its counts describe THIS
         # section's rows and the disclosure says so.
