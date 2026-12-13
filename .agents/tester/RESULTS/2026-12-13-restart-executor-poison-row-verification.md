@@ -178,3 +178,26 @@ v1 measured `441P/1F/1S` with a different failing node (`test_real_spawn_env_and
 
 ### Carried forward
 `journal_defer_kind_nonterminal` and `upgrade_alerting` still need one valid final-tree measurement each (venv-first PATH). v1 numbers on `07da07c52` were 3P/0F and 72P/0F.
+
+## ADDENDUM 3 — FINAL STATE OF THE COLLATERAL GATE (2026-12-13 21:0xZ)
+
+The authorized 2-leg fix run (`journal_defer_kind_nonterminal` + `upgrade_alerting`, venv-first PATH, lane + base) could **not** be executed: two consecutive child executions — spawn `4692824e-bcad-45da-a76d-4718ef4af841` and its single revive — both died with the same provider error **before running any command** (`/tmp/f-*.log` absent, `/tmp/rr2-fix.tsv` empty). No duplicate anomaly filed (`bb46ddbe` carries the signature). Retrying was stopped per the standing instruction.
+
+### Final net-new-reds table — all 9 packs at `d7e482d8a`
+
+| # | Pack | LANE | BASE | FAIL-id identity | Net-new |
+|---|---|---|---|---|---|
+| 1 | `preflight_census` | 11P/1F rc=1 | 11P/1F rc=1 | IDENTICAL (SC3 walk) | **0** |
+| 2 | `preflight_watchdog` | 67P/1F rc=1 | 67P/1F rc=1 | IDENTICAL (D13a wording) | **0** |
+| 3 | `test_supervision_stop_handback` | 232P/33F/1S rc=1 | 232P/33F/1S rc=1 | IDENTICAL (33 ids, diff empty) | **0** |
+| 4 | `upgrade_tool_interlock` | 440P/2F/1S rc=1 | 440P/2F/1S rc=1 | IDENTICAL (2 ids) | **0** |
+| 5 | `release_journal_unit_test` §1–§5 | TIMEOUT rc=124, prefix green, 0 FAIL | TIMEOUT rc=124, same | both prefix-green | **0** |
+| 6 | `journal_tear_class_verdict` | 54P/0F rc=0 | — (green; skipped) | n/a | **0** |
+| 7 | `executor_reaper_systemd_live` | 2P/0F rc=0 | — (green; skipped) | n/a | **0** |
+| 8 | `journal_defer_kind_nonterminal` | **NOT MEASURED on final tree** (attempt INVALID: system python3, no pytest; re-run blocked) | same | — | **unverified** (v1 @ `07da07c52`: 3P/0F) |
+| 9 | `upgrade_alerting` | **NOT MEASURED on final tree** (INVALID: same cause; re-run blocked) | not run | — | **unverified** (v1 @ `07da07c52`: 72P/0F) |
+
+**Net-new reds on the 7 measured packs: 0. Two packs remain unmeasured on the final tree** (provider blocker, not product evidence).
+
+### Flag for the record — `upgrade_tool_interlock` is run-unstable
+Its failure set differs between runs (v1 `441P/1F/1S` failing `test_real_spawn_env_and_process_group_independence`; final-tree `440P/2F/1S` failing `TestArmPreflightStopScriptSibling::test_passes_present_executable_sibling_arms` + `TestScriptsPinSelfAdvance::test_ac_d4_3_non_git_pin_is_never_eligible`). Base↔lane identical **within each run** (net-new 0 both times), but the red set is not reproducible run-to-run. **Treat its reds as flaky signal only: apply the 3× retry budget (no code change) before anyone reads them as a regression.**
