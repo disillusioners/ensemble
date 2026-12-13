@@ -228,3 +228,51 @@ Fences held: `/tmp/rr2-base` exactly 5 overlays after the run; lane worktree cle
 | `upgrade_alerting` | **72P/0F** | **72P/0F** | both green | 0 |
 
 **Net-new reds across all 9 collateral packs: 0. Gate CLOSED.**
+
+## ADDENDUM 5 — STEP B: COMPOSITION RE-PROOF ON THE MERGED TREE (2026-12-13, pre-push)
+
+Merged head **`db227c9f2`** = `ae2b5cf38` (reviewed lane tip) + `3be491bd2` (origin/latest), parents `ae2b5cf38 3be491bd2`, **zero conflicts**; worktree clean before and after. Executed in the tester's own turn (no child dispatch, per instruction).
+
+### 1. Five changed suites at MERGED (`db227c9f2`) — exact-match check
+
+| Suite | Expected | Measured | Match |
+|---|---|---|---|
+| `RJ_ONLY=restart-executor` (`tests/test_release_journal.sh`) | 77P/0F | **77 passed, 0 failed** (rc=0) | ✅ exact |
+| `preflight_journal_parity` | 95P/0F | **95 passed, 0 failed** (rc=0) | ✅ exact |
+| `executor_reaper_classifier` | 28P/0F | **28 passed** (rc=0, 2.61 s) | ✅ exact |
+| `test_upgrade_journal_write_hardening` | 20P/0F | **20 passed** (rc=0, 2.37 s) | ✅ exact |
+| `test_upgrade_preflight_daemon_side` | 54P/0F | **54 passed** (rc=0, 3.55 s) | ✅ exact |
+
+**Zero deviation — no STOP condition triggered.**
+
+### 2. Auto-merged `.agents/tester/PACKS.md` — coherent
+- **No conflict markers** (`<<<<<<<`/`=======`/`>>>>>>>` = 0).
+- Our block `restart-executor-poison-row-verification-20261213-start/end` appears **exactly once each**; the section heading once; **17 table rows intact**; the file still ends on our `end` marker.
+- Incoming side preserved: `ram_guard` entries present (20 mentions), including the new rows `ram_guard_mutation_matrix`, `ram_guard_scope_real_test`, `ram_guard_reservation_unit_test`, `ram_guard_fleet_harness_unit_test`.
+- Incoming PACKS.md delta is small and additive: **+4 / −3 lines** (`ae2b5cf38..db227c9f2`).
+- The only duplicated `## ` heading in the file (`Lane plane-pm-issue-tools — Phase-4 static packs REGISTERED`) **pre-exists at BOTH parents** (2 occurrences at `ae2b5cf38` and at `3be491bd2`) — not introduced by the merge.
+
+### 3. Composition-risk triage
+**(a) Our delta onto the merged tree:** `git diff --name-only 3be491bd2..db227c9f2` = **exactly our 13-file change set**:
+`.agents/tester/LESSONS/2026-12-13-restart-executor-verification-method.md` · `.agents/tester/PACKS.md` · `.agents/tester/RESULTS/2026-12-13-restart-executor-poison-row-verification.md` · `daemon/services/upgrade_journal_sweep.py` · `daemon/tools/upgrade_journal.py` · `scripts/upgrade/journal_read.py` · `scripts/upgrade/lib.sh` · `scripts/upgrade/restart.sh` · `tests/packs/preflight_census_test.sh` · `tests/packs/preflight_journal_parity_test.sh` · `tests/test_release_journal.sh` · `tests/unit/services/test_executor_reaper_classifier.py` · `tests/unit/tools/test_upgrade_journal_write_hardening.py`
+
+**(b) Incoming shared test infrastructure — PRESENT** (`d9f740f1d..3be491bd2`, 37 files total):
+`tests/conftest.py` · `tests/helpers/ram_guard_boot_sweep_overlay.py` · `tests/helpers/ram_guard_fleet_harness.py` · `test/packs/ram_guard_fleet_harness_unit_test.sh` · `test/packs/ram_guard_reservation_unit_test.sh` · `tests/packs/ram_guard_phase6_mutation_matrix.py`
+(`tests/conftest.py` is session-wide — it is the reason the collateral re-run below was required.)
+
+**(c) Affected collateral packs — MERGED vs origin/latest (`3be491bd2` as the base side):**
+the conftest consumers are the three pytest suites; the bash packs do not load `tests/conftest.py`.
+
+| Pack | MERGED `db227c9f2` | BASE `3be491bd2` | FAIL sets | Net-new |
+|---|---|---|---|---|
+| `executor_reaper_classifier` | **28P/0F rc=0** | **17P/0F rc=0** | 0 vs 0 | **0** |
+| `test_upgrade_journal_write_hardening` | **20P/0F rc=0** | **18P/0F rc=0** | 0 vs 0 | **0** |
+| `test_upgrade_preflight_daemon_side` | **54P/0F rc=0** | **54P/0F rc=0** | 0 vs 0 | **0** |
+
+Node growth 17→28 (+11) and 18→20 (+2) is our lane's own added tests, not a composition effect. The ram-guard helper/pack files are the incoming lane's own test material and are not imported by any of our suites.
+
+### Verdict: **COMPOSITION PASS**
+- 5/5 changed suites exact at merged (77/0 · 95/0 · 28/0 · 20/0 · 54/0).
+- PACKS.md auto-merge coherent; both sides preserved; nothing scrambled/duplicated/truncated.
+- Our delta onto the merged tree is exactly the 13 files; incoming shared-infra present (`tests/conftest.py` + 5 ram-guard files) and **net-new reds = 0** on the conftest consumers.
+- Fences held throughout: lane worktree clean, `/tmp/rr2-base` untouched (5 overlays), no live daemon/release-state/promote/stage/push/merge, per-variable scrubs, scratch only under `/tmp`.
