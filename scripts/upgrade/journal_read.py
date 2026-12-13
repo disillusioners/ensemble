@@ -25,12 +25,25 @@ and must not be unified (plan phase1 D1-12 / A16 / R-N3):
 
 ``verify``  string-AWARE brace/bracket/quote balance scan (``journal_read``)
 ``sub``     string-NAIVE first-occurrence bracket counter (``_json_sub``)
+``subq``    string/depth-AWARE anchored bracket counter (``_json_sub_quoted``)
 ``update``  string-NAIVE first-match value consumer + 2-byte escape skip
             (``journal_update``)
 
 Sharing the string-aware machine across them CHANGES the extraction set
 (e.g. ``_json_sub`` today *is* redirected by a bracket that sits inside a
 string value -- that is BASE behaviour).
+
+``subq`` is the ANCHORED SIBLING of ``sub`` (the ``_json_field_quoted``
+precedent in lib.sh): the key matches ONLY as a direct member key of the
+ROOT object -- depth 1, outside any string literal -- so a key token
+embedded in a history detail string is NEVER a match.  The VALUE
+extraction is ``sub``'s bracket counter term for term (string-naive,
+BASE-pinned): the two verbs differ ONLY in where they anchor.  The live
+2026-12-13 incident (r-20261213-080911-41ac) is the why: the first
+``pending_op`` token in the journal sat inside a history detail string
+ahead of the real top-level key, the naive anchor landed there, the
+executor read "nothing armed" and refused (exit 78) with a valid restart
+armed.
 
 ``verdict`` is NEW (plan §3.1, the shared cross-family verdict vocabulary).
 It is not a fourth algorithm: it runs the REAL JSON parse of the longest
@@ -109,6 +122,7 @@ CH_LBRACK = 0x5B
 CH_RBRACK = 0x5D
 CH_QUOTE = 0x22
 CH_BACKSLASH = 0x5C
+CH_COLON = 0x3A
 
 
 def _warn_prefix() -> str:
@@ -482,6 +496,135 @@ def cmd_sub(key: str) -> int:
     return 0
 
 
+# ── verb 2b: subq — string/depth-AWARE ANCHORED bracket counter ─────────────
+#
+# The anchored sibling of ``sub`` (lib.sh ``_json_sub_quoted``; the
+# ``_json_field_quoted`` precedent).  Two differences from ``sub``, and
+# ONLY two:
+#
+#   ANCHOR   the key matches ONLY as a direct member key of the ROOT
+#            object: the candidate must start at a quote that sits OUTSIDE
+#            any string literal at depth 1.  A key token inside a string
+#            value (a history detail) or nested at depth > 1 is NEVER a
+#            match -- that is the whole point of the verb (the 2026-12-13
+#            poison-row incident).
+#   ARGV     the caller passes the FULL quoted key form INCLUDING the
+#            colon (e.g. ``"pending_op":``), so the token is matched
+#            literally and the value starts right after it.
+#
+# The VALUE extraction is ``sub``'s bracket counter term for term
+# (string-naive: a brace inside a string value still moves the depth) --
+# deliberately duplicated rather than shared, because ``_json_sub``'s body
+# is a pinned BASE construct (A2: naive ``sub`` stays byte-identical).
+# Absent at the top level => ``None`` (the shell sees rc 1, the SAME
+# absent/null answer ``sub`` yields for a missing key).  A top-level key
+# whose value is not a container (``null`` / a scalar) => ``None`` as well
+# (again ``sub``'s answer).
+
+
+def _split_qkey(qkey: str) -> bytes | None:
+    """The quoted key NAME of the caller's ``"key":`` form (bytes), or None.
+
+    The qkey is normalized the way JSON whitespace allows: trailing
+    whitespace after the colon and whitespace between the closing quote and
+    the colon are both tolerated, so ``"key":``, ``"key" :`` and
+    ``"key"  :`` all yield the same key name.  The naive ``sub`` verb is NOT
+    affected (it takes the bare key, unchanged).
+    """
+    qk = qkey.rstrip(" \t\n\r")
+    if not qk.endswith(":"):
+        return None
+    qk = qk[:-1].rstrip(" \t\n\r")
+    if len(qk) < 2 or not qk.startswith('"') or not qk.endswith('"'):
+        return None
+    return qk.encode("utf-8", "surrogateescape")
+
+
+def _json_sub_quoted(data: bytes, qkey: str) -> bytes | None:
+    """Anchored ``sub``: direct member key of the ROOT object only.
+
+    ``qkey`` is the full quoted key form with its colon (``"key":``; a
+    ``"key" :`` spelling is tolerated — JSON whitespace before the colon).
+    The anchor scan tracks in-string state (backslash escapes) and ``{``/``[``
+    nesting depth; the key is only considered at depth 1 outside a string.
+    Returns the raw ``{...}`` / ``[...]`` slice or ``None``.
+    """
+    qname = _split_qkey(qkey)
+    if not qname:
+        return None
+    in_str = 0
+    esc = 0
+    depth = 0
+    i = 0
+    n = len(data)
+    while i < n:
+        c = data[i]
+        if esc:
+            esc = 0
+            i += 1
+            continue
+        if c == CH_BACKSLASH:
+            if in_str:
+                esc = 1
+            i += 1
+            continue
+        if c == CH_QUOTE:
+            if not in_str and depth == 1 and data.startswith(qname, i):
+                j = i + len(qname)
+                while j < n and data[j] in WHITESPACE:
+                    j += 1
+                if j < n and data[j] == CH_COLON:
+                    rest = _strip_leading_ws(data[j + 1:])
+                    if not rest or rest[0] not in (CH_LBRACE, CH_LBRACK):
+                        return None
+                    # the VALUE extraction: _json_sub's bracket counter, verbatim
+                    out = bytearray()
+                    sub_depth = 0
+                    for vc in rest:
+                        if vc == CH_LBRACE or vc == CH_LBRACK:
+                            sub_depth += 1
+                        elif vc == CH_RBRACE or vc == CH_RBRACK:
+                            sub_depth -= 1
+                            out.append(vc)
+                            if sub_depth == 0:
+                                return bytes(out)
+                            continue
+                        out.append(vc)
+                    return None
+            in_str = 1 - in_str
+            i += 1
+            continue
+        if in_str:
+            i += 1
+            continue
+        if c == CH_LBRACE or c == CH_LBRACK:
+            depth += 1
+        elif c == CH_RBRACE or c == CH_RBRACK:
+            depth -= 1
+        i += 1
+    return None
+
+
+def cmd_subq(qkey: str) -> int:
+    # ARGV SHAPE: the full quoted key form including the trailing colon.
+    # A malformed qkey is an argv bug, not a content answer -> rc 2 (the
+    # shell's helper-unusable lane; its own legacy fallback validates the
+    # same shape and refuses too).
+    if _split_qkey(qkey) is None:
+        sys.stderr.write(
+            "journal_read.py: subq: qkey must be the full quoted key form "
+            "with its colon (e.g. '\"pending_op\":'); got %r\n" % (qkey,)
+        )
+        return 2
+    data = sys.stdin.buffer.read()
+    got = _json_sub_quoted(data, qkey)
+    if got is None:
+        return 1
+    sys.stdout.buffer.write(got)
+    sys.stdout.buffer.flush()
+    return 0
+
+
 # ── verb 3: update — string-NAIVE value consumer (journal_update) ────────────
 
 
@@ -567,6 +710,7 @@ _USAGE = (
     "usage: journal_read.py verify <journal_path>\n"
     "       journal_read.py verdict <journal_path>\n"
     "       journal_read.py sub <key>            < json\n"
+    "       journal_read.py subq <\"key\":>       < json\n"
     "       journal_read.py update <field> <raw> < json\n"
     "       journal_read.py --probe\n"
 )
@@ -595,6 +739,11 @@ def main(argv: list[str]) -> int:
             sys.stderr.write(_USAGE)
             return 2
         return cmd_sub(argv[1])
+    if op == "subq":
+        if len(argv) != 2:
+            sys.stderr.write(_USAGE)
+            return 2
+        return cmd_subq(argv[1])
     if op == "update":
         if len(argv) != 3:
             sys.stderr.write(_USAGE)

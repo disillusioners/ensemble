@@ -1201,6 +1201,221 @@ _json_sub_legacy() {
     return 1
 }
 
+# _json_sub_quoted <json> <qkey> — the ANCHORED sibling of _json_sub (same
+# contract decision as _json_field_quoted beside _json_field): extract a
+# nested object/array value whose key is a DIRECT MEMBER of the ROOT object.
+#
+# WHY (the 2026-12-13 poison-row incident, r-20261213-080911-41ac): the
+# restart executor's pending_op read went through _json_sub's string-NAIVE
+# first-occurrence anchor. The journal serializes `history` BEFORE
+# `pending_op`, and the live doc carried the literal word `pending_op`
+# inside a sweep detail STRING at byte 3395 — long before the real
+# top-level `"pending_op":{…}` at byte 56354. The anchor landed inside the
+# string, the extractor read "absent", the executor warned "no pending_op
+# in the journal — nothing armed" and exited 78 while a restart WAS armed.
+#
+# SEMANTICS (both paths, byte-identical — pinned by
+# tests/packs/preflight_journal_parity_test.sh):
+#   * callers pass the FULL quoted key form WITH its colon, e.g.
+#     '"pending_op":' (the token is matched literally). JSON permits
+#     whitespace between the closing quote and the colon, so the scanner
+#     tolerates `"key" :` / `"key"  :` in the DOCUMENT (a hand-edited
+#     journal must not read absent);
+#   * a string-aware, depth-aware scan finds the key: in-string state is
+#     tracked with backslash escapes and {/[ nesting is counted, and the
+#     key matches ONLY at depth 1 (direct member of the root object),
+#     OUTSIDE any string. A key token inside a string value (a history
+#     detail) or at depth > 1 is NEVER a match;
+#   * the VALUE extraction is _json_sub's bracket counter term for term
+#     (string-naive, BASE-pinned): the two verbs differ ONLY in where
+#     they anchor;
+#   * absent at top level (or a non-container value: null / scalar) =>
+#     the SAME absent/null answer _json_sub yields for a missing key
+#     (rc 1, no output) so callers' retry logic sees "absent".
+#
+# Fast path = the read helper's NEW `subq` verb; fallback =
+# _json_sub_legacy_quoted (pure bash, no interpreter). An OLD helper (one
+# that predates the verb) answers rc 2 -> the fallback runs, so a
+# lib.sh/journal_read.py version skew degrades to slow, never to wrong.
+_json_sub_quoted() {
+    local json="$1" qkey="$2" qname out rc
+    # Normalize the qkey to the canonical compact form: tolerate trailing ws
+    # after the colon and ws between the closing quote and the colon (JSON
+    # permits `"key" :`), then require the quoted key name.
+    qname="${qkey%"${qkey##*[![:space:]]}"}"
+    case "$qname" in
+        *:) qname="${qname%:}" ;;
+        *)
+            _warn "_json_sub_quoted: qkey must be the full quoted key form WITH its colon (e.g. '\"pending_op\":') — got '$qkey'"
+            return 1
+            ;;
+    esac
+    qname="${qname%"${qname##*[![:space:]]}"}"
+    case "$qname" in
+        \"*\") ;;
+        *)
+            _warn "_json_sub_quoted: qkey must be the full quoted key form WITH its colon (e.g. '\"pending_op\":') — got '$qkey'"
+            return 1
+            ;;
+    esac
+    # Fast path: the O(N) helper's anchored verb (journal_read.py `subq`).
+    if _journal_read_probe; then
+        out="$(printf '%s' "$json" | "$_JR_PY" "$_JR_HELPER" subq "$qname:")"
+        rc=$?
+        case "$rc" in
+            0) printf '%s' "$out"; return 0 ;;
+            1) return 1 ;;
+            *) _warn "_json_sub_quoted: read helper UNUSABLE (exit $rc) — falling back to the legacy anchored scanner" ;;
+        esac
+    else
+        # T1.5: the same fallback discipline as _json_sub — the slow path
+        # is ALWAYS visible, never a silent legacy walk.
+        _warn "_json_sub_quoted: O(N) read helper unavailable — using the legacy anchored scanner (correct but slow; install python3 >= 3.7 for the fast path)"
+    fi
+    _json_sub_legacy_quoted "$json" "$qname:"
+}
+
+# _json_sub_legacy_quoted <json> <qkey> — the no-interpreter fallback for
+# _json_sub_quoted: pure bash, one pass, O(N) in native builtin work.
+#
+# PER-BYTE READ IDIOM (deliberate): the scan consumes the document with
+# `read -r -N1` from a process substitution. It does NOT use the
+# `${json:i:1}` offset idiom of _journal_read_legacy — that access is
+# O(i) per call (bash skips i characters) => O(N^2) overall; measured
+# 14.2 s on a 59 KB journal vs 1.6 s for this loop (and _json_sub_legacy
+# is quadratic TWICE: measured 51.6 s at 55 KB). Linear, and the executor
+# that consumes it refuses to run at all without python3 >= 3.7
+# (_splice_python_floor_probe), so this path is defense-in-depth for the
+# interpreter-less callers.
+#
+# WHY -N (not -n): `read -n1` returns EMPTY for a newline (measured:
+# `a\nb` reads as [a][][b] — the newline is consumed as a delimiter), so a
+# PRETTY-PRINTED journal lost every newline inside the extracted value and
+# python-vs-bash byte parity broke on that shape (review iter 2, item 2).
+# `read -r -N1` reads exactly one character, newline included (rc 0 on a
+# final single byte, rc 1 at EOF).
+#
+# The value-collection phase appends per byte (like _json_sub_legacy):
+# the values this verb is used for are small objects (pending_op /
+# in_flight), not history-sized arrays.
+_json_sub_legacy_quoted() {
+    local json="$1" qkey="$2" name c k nxt v
+    # Normalize like _json_sub_quoted: trailing ws / ws before the colon.
+    qkey="${qkey%"${qkey##*[![:space:]]}"}"
+    case "$qkey" in
+        *:) qkey="${qkey%:}" ;;
+        *)
+            _warn "_json_sub_legacy_quoted: qkey must be the full quoted key form WITH its colon (e.g. '\"pending_op\":') — got '$qkey'"
+            return 1
+            ;;
+    esac
+    qkey="${qkey%"${qkey##*[![:space:]]}"}"
+    case "$qkey" in
+        \"*\") ;;
+        *)
+            _warn "_json_sub_legacy_quoted: qkey must be the full quoted key form WITH its colon (e.g. '\"pending_op\":') — got '$qkey'"
+            return 1
+            ;;
+    esac
+    name="${qkey#\"}"
+    name="${name%\"}"
+    # byte semantics for read -n1 (a multibyte byte must count as one step)
+    local LC_ALL=C
+    local depth=0 in_str=0 esc=0 keybuf="" depth2=0 out=""
+    while IFS= read -r -N1 c; do
+        if [ "$esc" = 1 ]; then esc=0; continue; fi
+        if [ "$c" = "\\" ]; then
+            [ "$in_str" = 1 ] && esc=1
+            continue
+        fi
+        if [ "$c" = '"' ]; then
+            if [ "$in_str" = 1 ]; then
+                in_str=0
+                continue
+            fi
+            # a string OPENS here, outside any string.
+            if [ "$depth" -ne 1 ]; then
+                # depth > 1 (nested) or a top-level array element: never a
+                # direct member key of the ROOT object -> not a match.
+                in_str=1
+                continue
+            fi
+            # depth 1, outside: consume the candidate string content.
+            keybuf=""
+            while IFS= read -r -N1 k; do
+                if [ "$k" = "\\" ]; then
+                    IFS= read -r -N1 nxt || break
+                    keybuf="$keybuf\\$nxt"
+                    continue
+                fi
+                [ "$k" = '"' ] && break
+                keybuf="$keybuf$k"
+            done
+            if [ "$keybuf" != "$name" ]; then
+                # a complete string that is not our key: resume the scan
+                # from OUTSIDE it (depth unchanged, string closed).
+                continue
+            fi
+            # the key name matched — skip JSON whitespace, then require the
+            # colon (`"key" :` is legal JSON; D5 review minor).
+            nxt=""
+            while IFS= read -r -N1 nxt; do
+                case "$nxt" in
+                    [[:space:]]) continue ;;
+                    *) break ;;
+                esac
+            done
+            if [ "$nxt" != ":" ]; then
+                # not the token: apply the consumed byte to the state machine.
+                case "$nxt" in
+                    '"') in_str=1 ;;
+                    '{'|'[') depth=$((depth + 1)) ;;
+                    '}'|']') depth=$((depth - 1)) ;;
+                esac
+                continue
+            fi
+            # ANCHOR FOUND: skip whitespace; the value must open a container
+            # (anything else = the absent/null answer, exactly as _json_sub).
+            v=""
+            while IFS= read -r -N1 v; do
+                case "$v" in
+                    [[:space:]]) continue ;;
+                    *) break ;;
+                esac
+            done
+            case "$v" in
+                '{'|'[') ;;
+                *) return 1 ;;
+            esac
+            # VALUE EXTRACTION: _json_sub_legacy's bracket counter, verbatim.
+            depth2=1
+            out="$v"
+            while IFS= read -r -N1 v; do
+                case "$v" in
+                    '{'|'[') depth2=$((depth2 + 1)) ;;
+                    '}'|']')
+                        depth2=$((depth2 - 1))
+                        out="$out$v"
+                        if [ "$depth2" -eq 0 ]; then
+                            printf '%s' "$out"
+                            return 0
+                        fi
+                        continue
+                        ;;
+                esac
+                out="$out$v"
+            done
+            return 1
+        fi
+        if [ "$in_str" = 1 ]; then continue; fi
+        case "$c" in
+            '{'|'[') depth=$((depth + 1)) ;;
+            '}'|']') depth=$((depth - 1)) ;;
+        esac
+    done < <(printf '%s' "$json")
+    return 1
+}
+
 # ── A1/A2 readiness-class parser (soak-gate-mcp-warmup) ─────────────────
 #
 # The daemon computes the failure CLASS of every readiness component and

@@ -345,6 +345,162 @@ sub_case "$PF_SB/naive.json" a
 printf '%s' '{"a":1}' > "$PF_SB/noquote.json"
 sub_case "$PF_SB/noquote.json" a
 
+# ── phase B2: `subq` parity (ANCHORED extractor: python vs bash fallback) ──
+#
+# The anchored verb exists because the string-NAIVE `sub` anchor landed
+# inside a history detail STRING on the live journal (2026-12-13 incident
+# r-20261213-080911-41ac) and read "absent" on a VALID armed pending_op.
+# `subq` matches the key ONLY as a direct member of the ROOT object (depth
+# 1, outside any string); the VALUE extraction is `sub`'s bracket counter
+# term for term. Parity here is python-vs-BASH-FALLBACK byte identity on
+# the same input (the BASE differential does not apply: BASE has no
+# anchored verb).
+
+printf '\n-- B2. `subq` parity (journal_read.py `subq` vs lib.sh `_json_sub_legacy_quoted`) --\n'
+
+# subq_bash <file> <qkey> — the BASH FALLBACK lane: source the worktree
+# lib.sh in a subshell with the read helper forced unavailable, call the
+# anchored extractor, print its stdout (the rc is the function's).
+subq_bash() {
+    local f="$1" qkey="$2" json
+    json="$(cat "$f")"
+    (
+        # shellcheck disable=SC1090
+        . "$PF_REPO_ROOT/scripts/upgrade/lib.sh"
+        JOURNAL_READ_HELPER=/nonexistent/journal_read.py
+        _json_sub_quoted "$json" "$qkey" 2>/dev/null
+    )
+}
+
+subq_case() { # <file> <qkey> <label> [want_substring]
+    local f="$1" qkey="$2" label="$3" want="${4:-}" pyout pyrc bashout bashrc
+    pyout="$("$PY" "$HELPER" subq "$qkey" < "$f" 2>/dev/null)"; pyrc=$?
+    bashout="$(subq_bash "$f" "$qkey")"; bashrc=$?
+    if [ "$pyrc" != "$bashrc" ] || [ "$pyout" != "$bashout" ]; then
+        pf_bad "subq parity: $label PY(rc=$pyrc out=[$pyout]) BASH(rc=$bashrc out=[$bashout])"
+        return 0
+    fi
+    # D6: parity alone would pass two identically-WRONG implementations —
+    # where a correct answer is known, assert it explicitly.
+    if [ -n "$want" ] && ! printf '%s' "$pyout" | grep -qF -- "$want"; then
+        pf_bad "subq parity: $label — the CORRECT answer is missing (want '$want', got [$pyout])"
+        return 0
+    fi
+    pf_ok "subq parity: $label (rc=$pyrc bytes=$(printf '%s' "$pyout" | wc -c | tr -d ' '))${want:+ [correct answer asserted]}"
+}
+
+# (a) plain doc — the anchored verb answers exactly like `sub` would.
+printf '%s' '{"current":"v1","in_flight":{"kind":"restart","run_id":"r-1"},"history":[]}' > "$PF_SB/subq-plain.json"
+subq_case "$PF_SB/subq-plain.json" '"in_flight":' "plain doc (in_flight)" '"run_id":"r-1"'
+subq_case "$PF_SB/subq-plain.json" '"history":' "plain doc (history array)"
+subq_case "$PF_SB/subq-plain.json" '"current":' "plain doc (non-container value -> absent)"
+subq_case "$PF_SB/subq-plain.json" '"pending_op":' "plain doc (key absent)"
+
+# (b) POISON doc — the decoy key token inside a history detail string sits
+# BEFORE the real top-level key; three decoy forms, one fixture each. The
+# CORRECT answer (`"run_id":"r-real"`, i.e. the real op — never the decoy's
+# `r-decoy*`) is asserted on every leg (D6).
+printf '%s' '{"history":[{"detail":"pending_op run_id=r-old cleared by reconcile: no in_flight, no terminal event"}],"pending_op":{"kind":"restart","run_id":"r-real"}}' \
+    > "$PF_SB/subq-poison-bare.json"
+subq_case "$PF_SB/subq-poison-bare.json" '"pending_op":' "poison: bare token decoy before the real key" '"run_id":"r-real"'
+printf '%s' '{"history":[{"detail":"decoy \"pending_op\": {\"kind\":\"restart\",\"run_id\":\"r-decoy\"} in a string"}],"pending_op":{"kind":"restart","run_id":"r-real"}}' \
+    > "$PF_SB/subq-poison-quoted.json"
+subq_case "$PF_SB/subq-poison-quoted.json" '"pending_op":' "poison: quoted-form decoy before the real key" '"run_id":"r-real"'
+printf '%s' '{"history":[{"detail":"decoy {\"pending_op\":{\"kind\":\"restart\"}} brace-embedded in a string"}],"pending_op":{"kind":"restart","run_id":"r-real"}}' \
+    > "$PF_SB/subq-poison-brace.json"
+subq_case "$PF_SB/subq-poison-brace.json" '"pending_op":' "poison: brace-embedded decoy before the real key" '"run_id":"r-real"'
+
+# (b2) D5 — JSON permits whitespace before the colon (`"key" :`); the
+# anchored scanner tolerates it on both paths (document AND qkey spelling).
+printf '%s' '{"history":[],"pending_op" : {"kind":"restart","run_id":"r-real"}}' > "$PF_SB/subq-ws.json"
+subq_case "$PF_SB/subq-ws.json" '"pending_op":' "whitespace before the colon (D5)" '"run_id":"r-real"'
+subq_case "$PF_SB/subq-ws.json" '"pending_op" :' "qkey carrying the whitespace spelling (D5)" '"run_id":"r-real"'
+printf '%s' '{"history":[{"detail":"pending_op run_id=r-old cleared: gone"}],"pending_op"  :  {"kind":"restart","run_id":"r-real"}}' \
+    > "$PF_SB/subq-ws-poison.json"
+subq_case "$PF_SB/subq-ws-poison.json" '"pending_op":' "whitespace before the colon + poison decoy (D5)" '"run_id":"r-real"'
+
+# (b3) PRETTY-PRINTED doc (review iter 2, item 2): the extracted
+# sub-document SPANS LINES. `read -n1` returned EMPTY for a newline (measured
+# `a\nb` -> [a][][b]), so the bash fallback used to drop every newline inside
+# the value and the "python == bash byte-identical" claim was false for this
+# shape. `read -r -N1` fixes it: parity must be BYTE-identical here.
+cat > "$PF_SB/subq-pretty.json" <<'PJ'
+{
+  "current": "v1",
+  "history": [
+    {"ts": "2026-12-13T00:00:00Z", "event": "sweep", "detail": "pending_op run_id=r-old cleared: gone"}
+  ],
+  "pending_op": {
+    "kind": "restart",
+    "run_id": "r-real",
+    "nested": {"a": [1, 2]}
+  }
+}
+PJ
+subq_case "$PF_SB/subq-pretty.json" '"pending_op":' "PRETTY-PRINTED multi-line value (newline-preserving parity)" '"run_id": "r-real"'
+# the newline preservation is asserted EXPLICITLY (parity alone would also
+# pass if BOTH sides dropped them — the decorator asks for the property).
+PRETTY_BASH="$(subq_bash "$PF_SB/subq-pretty.json" '"pending_op":')"
+case "$PRETTY_BASH" in
+    *$'\n'*) pf_ok "pretty-doc: the bash fallback PRESERVES the newlines inside the extracted value (read -N1)" ;;
+    *) pf_bad "pretty-doc: the bash fallback LOST the newlines inside the extracted value (read -n1 defect back?)" ;;
+esac
+# and a pretty doc whose value is a SINGLE line still parses (mixed shape).
+printf '%s\n' '{' '  "pending_op": {"kind": "restart", "run_id": "r-real"},' '  "x": 1' '}' > "$PF_SB/subq-pretty-inline.json"
+subq_case "$PF_SB/subq-pretty-inline.json" '"pending_op":' "PRETTY-PRINTED doc, single-line value" '"run_id": "r-real"'
+
+# (c) real key ABSENT, decoy only -> the SAME absent answer `sub` yields.
+printf '%s' '{"history":[{"detail":"pending_op run_id=r-old cleared by reconcile: gone"}],"pending_op":null}' \
+    > "$PF_SB/subq-decoy-only.json"
+subq_case "$PF_SB/subq-decoy-only.json" '"pending_op":' "decoy only + top-level null -> absent"
+printf '%s' '{"history":[{"detail":"pending_op run_id=r-old cleared by reconcile: gone"}],"other":1}' \
+    > "$PF_SB/subq-absent.json"
+subq_case "$PF_SB/subq-absent.json" '"pending_op":' "decoy only, key absent -> absent"
+
+# (d) escaped quotes inside PRECEDING strings (the escape-aware anchor).
+printf '%s' '{"history":[{"detail":"a \\\"quoted\\\" word and pending_op run_id=x: gone"}],"pending_op":{"kind":"restart","run_id":"r-real"}}' \
+    > "$PF_SB/subq-escaped.json"
+subq_case "$PF_SB/subq-escaped.json" '"pending_op":' "escaped quotes before the real key"
+
+# (e) key value null -> the absent/null answer (sub's missing-key shape).
+printf '%s' '{"history":[],"pending_op":null}' > "$PF_SB/subq-null.json"
+subq_case "$PF_SB/subq-null.json" '"pending_op":' "top-level key with a null value -> absent"
+
+# (f) key present ONLY as a nested non-root member -> never a match.
+printf '%s' '{"a":{"pending_op":{"kind":"restart"}},"b":2}' > "$PF_SB/subq-nested.json"
+subq_case "$PF_SB/subq-nested.json" '"pending_op":' "nested (depth > 1) key only -> absent"
+
+# (g) WHY THE VERB EXISTS — the naive `sub` mis-reads the poison doc. The
+# BASE oracle AND the port must BOTH answer "absent" (rc 1, no output) on
+# the doc where `subq` answers the armed object: that mis-read IS the
+# incident.
+"$ORACLE" sub pending_op < "$PF_SB/subq-poison-bare.json" > "$PF_SB/naive-base.out" 2>/dev/null
+NAIVE_BASE_RC=$?
+"$PY" "$HELPER" sub pending_op < "$PF_SB/subq-poison-bare.json" > "$PF_SB/naive-port.out" 2>/dev/null
+NAIVE_PORT_RC=$?
+"$PY" "$HELPER" subq '"pending_op":' < "$PF_SB/subq-poison-bare.json" > "$PF_SB/subq-armed.out" 2>/dev/null
+SUBQ_RC=$?
+if [ "$NAIVE_BASE_RC" = "1" ] && [ ! -s "$PF_SB/naive-base.out" ] \
+   && [ "$NAIVE_PORT_RC" = "1" ] && [ ! -s "$PF_SB/naive-port.out" ] \
+   && [ "$SUBQ_RC" = "0" ] && grep -q '"run_id":"r-real"' "$PF_SB/subq-armed.out"; then
+    pf_ok "the naive sub mis-reads the poison doc as ABSENT (BASE rc=1 + port rc=1) while subq reads the armed op — the incident's exact read, and why the anchored verb exists"
+else
+    pf_bad "naive-vs-anchored demonstration drifted (BASE rc=$NAIVE_BASE_RC port rc=$NAIVE_PORT_RC subq rc=$SUBQ_RC subq-out=[$(cat "$PF_SB/subq-armed.out" 2>/dev/null)])"
+fi
+
+# (h) INVARIANT: where the first occurrence IS the real top-level key, the
+# anchored verb is BYTE-IDENTICAL to the naive one (they differ ONLY in
+# where they anchor).
+"$PY" "$HELPER" sub in_flight < "$PF_SB/subq-plain.json" > "$PF_SB/inv-sub.out" 2>/dev/null
+INV_SUB_RC=$?
+"$PY" "$HELPER" subq '"in_flight":' < "$PF_SB/subq-plain.json" > "$PF_SB/inv-subq.out" 2>/dev/null
+INV_SUBQ_RC=$?
+if [ "$INV_SUB_RC" = "$INV_SUBQ_RC" ] && [ "$(pf_sha256 "$PF_SB/inv-sub.out")" = "$(pf_sha256 "$PF_SB/inv-subq.out")" ]; then
+    pf_ok "anchor-only invariant: on a plain doc sub and subq are byte-identical (rc=$INV_SUB_RC)"
+else
+    pf_bad "anchor-only invariant broken: sub(rc=$INV_SUB_RC) vs subq(rc=$INV_SUBQ_RC)"
+fi
+
 # ── phase C: `update` parity (journal_update bytes) -------------------------
 
 printf '\n-- C. `update` parity (journal_update: byte-identical journal) --\n'
