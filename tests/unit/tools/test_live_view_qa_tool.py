@@ -9,8 +9,8 @@ row-level invariants for the interactive Q&A publishing lane.
 # contract (publish, alias, fence, rows) in one place for locality.
 # Splitting it would scatter the fence invariants across files.
 
-import importlib
 import asyncio
+import importlib
 import inspect
 import os
 import sys

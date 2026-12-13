@@ -755,10 +755,11 @@ def create_view_write_tools(
             # not a "no interactive page here". Refuse.
             logger.warning(
                 "[view_write] the interactive-page fence has no usable "
-                "authority for (%s, %s): %s",
+                "authority for (%s, %s): %s: %s",
                 REPORTS_ROOT_NAME,
                 rel,
-                exc,
+                type(exc).__name__,
+                str(exc),
                 exc_info=True,
             )
             return _error(

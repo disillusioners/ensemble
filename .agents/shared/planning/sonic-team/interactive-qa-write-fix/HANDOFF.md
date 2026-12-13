@@ -73,8 +73,8 @@ enabled only when every required answer is answered AND saved AND the server's c
 typed fields escaped, NO agent-supplied HTML, no form, relative fetch URLs, token in the
 X-View-Write-Token header, credentials omit.
 3. Write fence + canonical invariant (slots 2 and r1/r2): view_write refuses a path registered as an
-interactive Q&A page; AND, under the fence's STRICT authority, EVERY degraded arm REFUSES (absent
-service, raising/unavailable authority, ambiguous answer) — the lenient lookup is never consulted;
+interactive Q&A page; AND, under the fence's STRICT authority, EVERY degraded arm REFUSES — the
+lenient lookup is never consulted;
 AND a non-canonical rel (any '//' , '.' segment or trailing slash; '..' was already refused
 upstream) is REFUSED in BOTH writers (view_write and view_qa_publish) before the fence lookup and
 before the target computation — so a write can only ever target the exact canonical string it
@@ -163,7 +163,7 @@ the deny posture becomes structural). NOT by this lane.
   embedded in the page under the shared reports root).
 - Deployment availability (fail closed): a deployment whose interactive subsystem failed to
   wire can no longer publish pages through view_write. The four degraded arms this fence refuses
-  are enumerated once above (lines 144-145); this bullet keeps only the availability fact.
+  are enumerated once above, in the "THE FENCE IS LOAD-BEARING" bullet; this bullet keeps only the availability fact.
 - One DB SELECT per served HTML file, reports root only (guarded; non-reports roots do ZERO lookups,
   pinned by a counting fake).
 - v0.32.69 MUST NOT be promoted: its fence is bypassable. v0.32.70 carries ONLY the
@@ -183,7 +183,7 @@ the deny posture becomes structural). NOT by this lane.
 
 ## How to verify
 
-Suites on the FINAL tip 86edafb17 (venv interpreter; env scrubbed):
+Suites measured on 86edafb17 (venv interpreter; env scrubbed; not re-run at this tip):
   tests/unit/tools/test_view_write_interactive_fence.py, tests/unit/tools/test_view_write_tool.py,
   tests/unit/tools/test_live_view_qa_tool.py, tests/unit/tools/test_live_view_qa_registration.py,
   tests/unit/routers/test_live_view_interactive_csp.py, tests/unit/routers/test_live_view_interactive_router.py,
