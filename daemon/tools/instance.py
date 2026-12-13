@@ -6599,13 +6599,15 @@ Returns:
         except Exception:  # noqa: BLE001 — audit is best-effort here
             audit = None
 
+        # GAP-2: gate the audit write on a NON-EMPTY reason. With reason
+        # absent the behaviour must be byte-identical to today (no audit row).
         row_id = None
-        if audit is not None:
+        if audit is not None and reason:
             try:
                 row_id = audit.write_audit_ahead(
                     action="pause_instance",
                     target=instance_id,
-                    reason=reason or "",
+                    reason=reason,
                     actor_instance_id=current_instance_id,
                     actor_agent_id=agent_id,
                 )

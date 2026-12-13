@@ -9,7 +9,7 @@ are THIN WRAPPERS over the same service layer the HTTP endpoints use
   * Result passthrough of the service's structured shapes
     (``paused_ids`` / ``resumed_ids`` / ``skipped_ids`` + statuses).
   * Default-kwargs parity with the HTTP handlers (no invented flags;
-    ``suspension_reason`` threaded on pause).
+    ``suspension_reason`` always None (paused_external default); free text goes to the audit ledger).
   * Resume call-shape parity with POST /resume: target continuation job
     (silent=False) → cascade flip → silent child resumes (silent=True).
   * Project-scoped access control (mismatch denies; unscoped allows;
@@ -39,7 +39,7 @@ no DB is ever touched, so no ambient ``POSTGRES_*`` can leak anywhere.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -779,3 +779,61 @@ class TestRegistration:
                 f"pause_instance._full_doc_ must document {phrase!r}; "
                 f"got: {pause_full_doc[:300]!r}"
             )
+
+
+class TestPauseInstanceAuditChannel:
+    """GAP-1/GAP-2: free-text reason lands in the audit channel; no-reason
+    path stays byte-identical (no audit row)."""
+
+    @pytest.mark.asyncio
+    async def test_free_text_reason_accepted_and_audited(self, manager, pause_tool):
+        """(audit) pause_instance accepts a free-text reason and persists it
+        verbatim in the instance-ops audit ledger."""
+        audit_repo = MagicMock()
+        audit_repo.write_audit_ahead = MagicMock(return_value="row-1")
+        audit_repo.settle_audit = MagicMock()
+
+        with patch("daemon.tools.instance._audit_repo_for", return_value=audit_repo):
+            result = await pause_tool.coroutine(TARGET_ID, reason="free text")
+
+        assert result == {"paused": True, "paused_ids": [TARGET_ID], "skipped_ids": []}
+
+        # write_audit_ahead called with the right shape + reason verbatim.
+        assert audit_repo.write_audit_ahead.called
+        kwargs = audit_repo.write_audit_ahead.call_args.kwargs
+        assert kwargs["action"] == "pause_instance"
+        assert kwargs["target"] == TARGET_ID
+        assert kwargs["reason"] == "free text"
+        assert kwargs["actor_instance_id"] == CALLER_ID
+        assert kwargs["actor_agent_id"] == "developer"
+
+        # settle_audit settles the row as committed.
+        assert audit_repo.settle_audit.called
+        settle_args = audit_repo.settle_audit.call_args
+        assert settle_args.args[0] == "row-1" or settle_args.kwargs.get("row_id") == "row-1" or settle_args.args and settle_args.args[0] == "row-1"
+        # status committed
+        assert "committed" in (settle_args.args + tuple(settle_args.kwargs.values()))
+
+        # suspension is never the free text.
+        manager.pause_instance_cascade.assert_awaited_once_with(
+            TARGET_ID, suspension_reason=None
+        )
+
+    @pytest.mark.asyncio
+    async def test_no_reason_path_no_audit_row(self, manager, pause_tool):
+        """(regression) With reason absent, no audit row is written and the
+        suspension stays suspension_reason=None (paused_external default)."""
+        audit_repo = MagicMock()
+        audit_repo.write_audit_ahead = MagicMock(return_value="row-1")
+        audit_repo.settle_audit = MagicMock()
+
+        with patch("daemon.tools.instance._audit_repo_for", return_value=audit_repo):
+            result = await pause_tool.coroutine(TARGET_ID)
+
+        assert result == {"paused": True, "paused_ids": [TARGET_ID], "skipped_ids": []}
+        assert not audit_repo.write_audit_ahead.called
+        assert not audit_repo.settle_audit.called
+
+        manager.pause_instance_cascade.assert_awaited_once_with(
+            TARGET_ID, suspension_reason=None
+        )
