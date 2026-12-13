@@ -655,6 +655,44 @@ class TestScheduleFailureClosesCoro:
 
 import pytest
 
+from tests.helpers.ram_guard_boot_sweep_overlay import isolate_boot_sweep
+
+#: The boot-sweep overlay's interception record for THIS process (evidence
+#: only — HOST STATE, never asserted).
+BOOT_SWEEP_INTERCEPTED: list = []
+
+
+@pytest.fixture(autouse=True)
+def _isolate_the_boot_sweep(monkeypatch):
+    """TEST-ONLY: isolate the boot path's HOST interaction.
+
+    ``TestLifespanWiring::test_driven_the_on_boot_starts_both_threads_and_wires_the_facade``
+    drives the REAL ``_boot_ram_guard(on=True)``, whose ``boot_sweep()``
+    issues a host-wide ``systemctl stop`` against every lingering
+    ``ensemble-exec-*.service`` unit.  Without this overlay the leg stops the
+    CALLER'S OWN unit (it killed this lane's shell twice on 2026-12-12).
+
+    The instrument is the SHARED, canonical-shaped helper
+    (``tests/helpers/ram_guard_boot_sweep_overlay.py``): it patches
+    ``linux_cgroup.run`` and intercepts ONLY
+    ``["systemctl", "stop", <ensemble-exec-*>]``; ``list-units`` and
+    ``reset-failed`` pass through; no assertion is disabled (the sweep's
+    returned ``(stopped_count, errors)`` is unchanged — see the helper).
+
+    Teardown: ``monkeypatch`` restores the original ``run``; the record is
+    appended to the module list and printed (evidence only).
+    """
+    intercepted = isolate_boot_sweep(monkeypatch)
+    print("BOOT_SWEEP_OVERLAY: active", flush=True)
+    yield intercepted
+    BOOT_SWEEP_INTERCEPTED.extend(intercepted)
+    print(
+        "BOOT_SWEEP_OVERLAY: intercepted %d systemctl stop call(s): %s"
+        % (len(intercepted), intercepted),
+        flush=True,
+    )
+
+
 @pytest.fixture(autouse=True)
 def _ensemble32_linux_platform(monkeypatch):
     monkeypatch.setattr("sys.platform", "linux")

@@ -59,6 +59,21 @@ MIB = 1024 * 1024
 EXIT_OK = "ok"
 EXIT_ENFORCER_OOM = "enforcer-oom"
 
+#: The ADMISSION floor F (256 MiB) — the admission gate, UNCHANGED by the
+#: paper-floor split (the v0.32.49 ledger redesign).
+FLOOR = 256 * MIB
+
+#: The PAPER floor's cap — the paper a FRESH (unsampled) execution holds.
+#: The import is GUARDED so this file also runs against the PRE-FIX tree
+#: (where the paper floor IS F).
+try:
+    from daemon.services.ram_guard.budget import PAPER_FLOOR_CAP_BYTES
+except ImportError:  # pragma: no cover — the pre-fix tree
+    PAPER_FLOOR_CAP_BYTES = FLOOR
+
+#: The paper floor the LEDGER uses — DERIVED from the code, never a literal.
+PAPER_FLOOR = min(FLOOR, PAPER_FLOOR_CAP_BYTES)
+
 
 # ── C1 — the REAL enforcers carry themselves on the handle ─────────────────
 
@@ -351,35 +366,72 @@ def test_release_is_idempotent_no_double_return(tmp_path, kill_census, monkeypat
     assert _ledger_state(guard)["fleet_reserved_bytes"] == 0
 
 
-def test_the_lane_pop_returns_the_grant(tmp_path, kill_census):
-    """The kill path's terminal pop returns the grant too."""
+def test_the_lane_pop_returns_the_grant(tmp_path, kill_census, monkeypatch):
+    """The kill path's terminal pop returns the grant — through the ONE retire.
+
+    **RE-CUT (v0.32.49 ledger redesign).**  The pre-redesign assertion
+    compared the ledger to the ADMISSION's provisional paper.  After the
+    hand-off the ledger holds the RECORD's DERIVED paper — ``min(paper
+    floor, record.ceiling_bytes)`` — so that comparison was stale.  The
+    SUBSTANCE (what this pin exists for) is now reached: the pop must
+    return the old grant AND must funnel through
+    ``_release_reservation_once`` (the ONE retire path).
+    """
     from tests.unit.services.test_ram_guard_guard import CEILING_BYTES
 
     root = build_tree(tmp_path / "proc")
     guard, _root = make_guard(tmp_path, root=root, daemon_footprint=_FixedFootprint(256 * MIB))
     record, outcome = _admitted_record(guard, ceiling_bytes=CEILING_BYTES)
-    assert _ledger_state(guard)["fleet_reserved_bytes"] == outcome.reserved_bytes
+    # the DERIVED paper of the REGISTERED record — never the admission's
+    # provisional amount (the record's own ceiling is CEILING_BYTES)
+    assert _ledger_state(guard)["fleet_reserved_bytes"] == min(
+        PAPER_FLOOR, CEILING_BYTES
+    ), _ledger_state(guard)
+
+    # the SUBJECT: the pop must funnel through the ONE idempotent retire
+    seen: list[str] = []
+    real = guard._release_reservation_once
+
+    def _spy(rec):
+        seen.append(rec.tracking_id)
+        return real(rec)
+
+    monkeypatch.setattr(guard, "_release_reservation_once", _spy)
 
     guard._tick_once()
     guard._lane_once()
 
     assert record.reservation_returned is True
+    assert seen == [TRACKING_ID], (
+        "the lane pop did NOT funnel through _release_reservation_once: %r" % (seen,)
+    )
     assert _ledger_state(guard)["fleet_reserved_bytes"] == 0, _ledger_state(guard)
 
 
 def test_a_register_overwrite_returns_the_overwritten_grant(tmp_path, kill_census):
-    """An overwrite drops the ONLY reference to the earlier watch."""
+    """An overwrite drops the ONLY reference to the earlier watch.
+
+    **RE-CUT (v0.32.49 ledger redesign).**  The old assertion repriced the
+    ledger as ``admission + replacement − admission`` — accumulated-amount
+    semantics the redesign REPLACED.  The pin's subject is the overwrite:
+    the old watch's grant comes back, and the REPLACEMENT is the one
+    registered.  The MID-SWAP ledger value is deliberately NOT pinned here
+    (the ``register()`` overwrite window is a REPORTED finding — base and
+    tree behave identically; it is not this lane's to change).
+    """
     root = build_tree(tmp_path / "proc")
     guard, _root = make_guard(tmp_path, root=root, daemon_footprint=_FixedFootprint(256 * MIB))
     first, outcome = _admitted_record(guard)
-    assert _ledger_state(guard)["fleet_reserved_bytes"] == outcome.reserved_bytes
+    assert _ledger_state(guard)["fleet_reserved_bytes"] == min(
+        PAPER_FLOOR, first.ceiling_bytes
+    ), _ledger_state(guard)
 
     # A SECOND admission + register on the SAME tracking id overwrites the
     # first watch — which drops the only reference to its grant.
     second_outcome = guard.admit(
         tracking_id=TRACKING_ID, instance_id="i-1", lane="bash"
     )
-    register(
+    replacement = register(
         guard,
         tracking_id=TRACKING_ID,
         instance_id="i-1",
@@ -387,10 +439,18 @@ def test_a_register_overwrite_returns_the_overwritten_grant(tmp_path, kill_censu
         lane_key=second_outcome.lane_key,
     )
 
+    # THE SUBJECT (i): the OLD watch's grant went back.
     assert first.reservation_returned is True
-    # Exactly ONE grant survives — the replacement's.
-    assert _ledger_state(guard)["fleet_reserved_bytes"] == (
-        outcome.reserved_bytes + second_outcome.reserved_bytes - outcome.reserved_bytes
+    # THE SUBJECT (ii): the REPLACEMENT is the registered watch.
+    assert replacement is not first
+    assert guard.read_verdict(TRACKING_ID) is replacement
+
+    # The ledger RECOVERS on the next reconcile to exactly the
+    # replacement's DERIVED paper (its own registered ceiling) — never the
+    # old accumulated amount, and never the mid-swap 0.
+    guard._tick_once()
+    assert _ledger_state(guard)["fleet_reserved_bytes"] == min(
+        PAPER_FLOOR, replacement.ceiling_bytes
     ), _ledger_state(guard)
 
 

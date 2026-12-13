@@ -10,7 +10,9 @@
 # (v0.32.49, the ram-gate-reservation fix): the reservation is NOT the
 # ceiling — it is re-derived per tick from what the execution actually
 # measures, clamp(measured + M, F, min(ceiling, RC)), with a fresh
-# execution holding only F (256 MiB) until its first sample.  Two files:
+# execution holding only min(F, PAPER_FLOOR_CAP_BYTES) — 64 MiB at this
+# tip, the admission floor F (256 MiB) being the floor it is derived from
+# — until its first sample.  Two files:
 #
 #   tests/unit/services/test_ram_guard_reservation_ledger.py — the
 #   RED→GREEN regression shapes (two 4 GiB grants saturating a 6 GiB

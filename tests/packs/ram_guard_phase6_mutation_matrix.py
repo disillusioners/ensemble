@@ -171,8 +171,14 @@ LEGS: list[Leg] = [
     Leg(
         id="M12-add-p8-counter",
         path="daemon/services/ram_guard/guard.py",
-        old='    "ram_containment_event_failures",\n)',
-        new='    "ram_containment_event_failures",\n    "ram_kill_refusals_p8",\n)',
+        # RE-CUT 2026-12-12 (TURN-G): two keys were APPENDED to the counter
+        # tuple after this leg was written (the v0.32.49 reclaim counter and
+        # the v0.32.54 reconcile-failure counter) ⇒ the quoted tail no longer
+        # existed (count 0).  PRE-EXISTING PACK STALENESS, repaired in-lane;
+        # the INTENT is unchanged: a forbidden p8 counter appended to the
+        # exact ordered set.
+        old='    "ram_budget_reconcile_failures",\n)',
+        new='    "ram_budget_reconcile_failures",\n    "ram_kill_refusals_p8",\n)',
         node="tests/unit/services/test_ram_guard_guard.py::test_counter_set_is_the_exact_ordered_set",
         note="a forbidden p8 counter is added (O12)",
     ),
@@ -216,8 +222,14 @@ LEGS: list[Leg] = [
     Leg(
         id="M16-emit-after-release",
         path="daemon/services/ram_guard/guard.py",
-        old="        if publish:\n            self._emit(record)\n\n        with self._lock:\n            record.claim_token = None\n            if group_empty:\n                # The terminal resolution with an empty group — the\n                # lane releases (B21 trigger (ii)/(iii)).\n                if tracking_id in self._registry:\n                    self._registry.pop(tracking_id, None)\n                    record.mark_released()\n                    self._remember_released(record)\n                    # C2: the pop returns the grant.\n                    self._release_reservation_once(record)",
-        new="        with self._lock:\n            record.claim_token = None\n            if group_empty:\n                # The terminal resolution with an empty group — the\n                # lane releases (B21 trigger (ii)/(iii)).\n                if tracking_id in self._registry:\n                    self._registry.pop(tracking_id, None)\n                    record.mark_released()\n                    self._remember_released(record)\n                    # C2: the pop returns the grant.\n                    self._release_reservation_once(record)\n\n        if publish:\n            self._emit(record)",
+        # RE-CUT 2026-12-12 (TURN-G) — FORCED by the R1 factoring: the inlined
+        # 4-step release block now lives in _retire_record(), so the quoted
+        # text no longer existed (count 0).  BEHAVIOUR PINNED: the terminal
+        # verdict is PUBLISHED (state=KILLED) BEFORE the release/retire — the
+        # event payload and the transition line must never carry the
+        # post-release RELEASED state.  The mutant swaps the two steps.
+        old="        if publish:\n            self._emit(record)\n\n        with self._lock:\n            record.claim_token = None\n            if group_empty:\n                # The terminal resolution with an empty group — the\n                # lane releases (B21 trigger (ii)/(iii)).\n                if tracking_id in self._registry:\n                    # THE ONE retire path (the ladder's share of it).\n                    self._retire_record(tracking_id, record)",
+        new="        with self._lock:\n            record.claim_token = None\n            if group_empty:\n                # The terminal resolution with an empty group — the\n                # lane releases (B21 trigger (ii)/(iii)).\n                if tracking_id in self._registry:\n                    # THE ONE retire path (the ladder's share of it).\n                    self._retire_record(tracking_id, record)\n\n        if publish:\n            self._emit(record)",
         node=(
             "tests/unit/services/test_ram_guard_guard.py::"
             "test_the_event_payload_carries_killed_on_a_release_path_kill"
@@ -270,6 +282,82 @@ LEGS: list[Leg] = [
     return _get_ram_guard() is not None""",
         node="tests/unit/services/test_ram_guard_phase6.py::test_k5_off_touches_no_guard_registry_or_repository",
         note="the OFF path still registers (K1/K5)",
+    ),
+    # ══ GROUP D (TURN-G, 2026-12-12) — the fleet-reservation BEHAVIOURAL legs.
+    #    Each plant changes CONTROL FLOW, never a string ⇒ a source-grep check
+    #    cannot catch any of them; only the behavioural pin can.
+    Leg(
+        id="D1a-gone-retire-disabled-clean",
+        path="daemon/services/ram_guard/guard.py",
+        old="""            if self._unit_state(record) != self.UNIT_STATE_GONE:
+                continue""",
+        new="""            if self._unit_state(record) != self.UNIT_STATE_GONE:
+                continue
+            continue""",
+        node=(
+            "tests/unit/services/test_ram_guard_reservation_leaks.py::"
+            "TestTheUnitVanishRetirement::"
+            "test_a_cleanly_finished_vanished_unit_returns_its_paper_on_the_next_tick"
+        ),
+        note=(
+            "GONE ⇒ retire DISABLED: the retire becomes unreachable ⇒ a cleanly "
+            "finished vanished unit keeps its paper (T1 clean shape must RED)."
+        ),
+    ),
+    Leg(
+        id="D1b-gone-retire-disabled-stranded",
+        path="daemon/services/ram_guard/guard.py",
+        old="""            if self._unit_state(record) != self.UNIT_STATE_GONE:
+                continue""",
+        new="""            if self._unit_state(record) != self.UNIT_STATE_GONE:
+                continue
+            continue""",
+        node=(
+            "tests/unit/services/test_ram_guard_reservation_leaks.py::"
+            "TestTheUnitVanishRetirement::"
+            "test_a_stranded_vanished_unit_returns_its_paper_on_the_next_tick"
+        ),
+        note=(
+            "GONE ⇒ retire DISABLED: the STRANDED shape (samples == 0, incomplete "
+            "scan — the population that holds paper indefinitely) keeps its paper "
+            "(the stranded pin must RED).  Same plant as D1a, different shape."
+        ),
+    ),
+    Leg(
+        id="D2-unknown-retires",
+        path="daemon/services/ram_guard/guard.py",
+        old="""        if state is None:
+            # the read FAILED ⇒ UNKNOWN (never ALIVE, never GONE)
+            return self.UNIT_STATE_UNKNOWN""",
+        new="""        if state is None:
+            # the read FAILED ⇒ UNKNOWN (never ALIVE, never GONE)
+            return self.UNIT_STATE_GONE""",
+        node=(
+            "tests/unit/services/test_ram_guard_reservation_leaks.py::"
+            "TestTheUnitVanishRetirement::"
+            "test_a_failed_unit_read_keeps_the_paper_and_latches_the_warning"
+        ),
+        note=(
+            "UNKNOWN ⇒ keep DISABLED: a FAILED unit read is reported as GONE ⇒ "
+            "the record retires on an unreadable-but-alive unit (T2 must RED)."
+        ),
+    ),
+    Leg(
+        id="D3-fence-off-still-retires",
+        path="daemon/services/ram_guard/guard.py",
+        old="        self._exec_deny_unit_spawn = bool(exec_deny_unit_spawn)",
+        new="        self._exec_deny_unit_spawn = True",
+        node=(
+            "tests/unit/services/test_ram_guard_reservation_leaks.py::"
+            "TestTheUnitVanishRetirement::"
+            "test_the_fence_off_gate_keeps_the_paper_and_the_record"
+        ),
+        note=(
+            "the fence gate DROPPED at the CONFIG SOURCE: the guard ignores the "
+            "operator's OFF and arms itself ⇒ with the fence OFF (the production "
+            "default) the GONE leg RETIRES ⇒ the fence-OFF safety pin must RED "
+            "(the record must KEEP its paper)."
+        ),
     ),
 ]
 
