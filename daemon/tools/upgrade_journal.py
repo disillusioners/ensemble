@@ -6133,6 +6133,8 @@ EXECUTOR_FAMILY_PATHS: tuple[str, ...] = (
     "scripts/upgrade/status.sh",
     "scripts/stop-ensemble.sh",
     "scripts/install-dir-guard.sh",
+    "scripts/systemd/ensemble-views",
+    "scripts/systemd/ensemble-views.service",
     "scripts/maintenance/disk_sweep_fence.sh",
     "scripts/maintenance/disk_inflight_detector.py",
     "scripts/maintenance/disk_class_budget.py",

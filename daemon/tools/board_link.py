@@ -56,6 +56,10 @@ from pydantic import BaseModel, Field
 
 from ._schema_registry import tool
 from ._tool_registry import register_tool_category
+from .live_views import (
+    _passcode_absence_envelope,
+    _passcode_absence_reason,
+)
 from .views_auth import BOARD_LINK_AGENTS, _is_views_authorized
 
 if TYPE_CHECKING:
@@ -234,11 +238,12 @@ def create_board_link_tools(
         if passcode_service is None:
             passcode_service = getattr(manager, "view_passcode_service", None)
         if passcode_service is None:
-            return _error(
-                "view-passcode service not initialized "
-                "(missing SYSTEM_ENCRYPTION_KEY or lifespan did not wire "
-                "it; check daemon logs)."
-            )
+            # A14 — the TWIN of the ``view_link`` envelope: the cause
+            # is NAMED, never guessed. Same helper, same three causes
+            # (the shared helper lives in ``daemon/tools/live_views.py``
+            # so the two envelopes cannot drift apart).
+            reason = _passcode_absence_reason(manager, service)
+            return _error(_passcode_absence_envelope(reason))
 
         # ── mint / refresh ───────────────────────────────────────
         # The passcode service is SYNCHRONOUS (DB-backed) ⇒ in this
