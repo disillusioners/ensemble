@@ -554,6 +554,10 @@ _stage_tool_usage_artifacts_generate() {
         return 78
     fi
     mkdir -p "$payload_dir" || { _warn "tool-usage-artifacts: cannot create $payload_dir"; return 1; }
+    # NOTE: tool-weights.json is copied VERBATIM here; the stage-time drift
+    # report (_stage_tool_usage_artifacts_drift_report) covers allowlists.json
+    # ONLY. The weight artifact is never re-derived or verified at stage
+    # time; its freshness is enforced by the committed pytest freshness gate.
     cp "$weights" "$payload_dir/tool-weights.json" || { _warn "tool-usage-artifacts: cannot copy the weight artifact into $payload_dir"; return 1; }
     if ! "$py" "$generator" --agents-dir "$repo_root/agents" --out "$payload_dir/allowlists.json"; then
         _warn "tool-usage-artifacts: allow-list GENERATION FAILED — refusing to stage (the shipped artifact is derived from the tree being staged; shipping a stale copy is not an option)"
@@ -563,6 +567,9 @@ _stage_tool_usage_artifacts_generate() {
     return 0
 }
 
+# NOTE: this drift report covers allowlists.json ONLY; tool-weights.json is
+# copied verbatim at stage time (see the cp above) and is never re-derived
+# or verified here.
 # _stage_tool_usage_artifacts_drift_report <repo_root> <python>
 #   F3 — the stage-time regeneration is compared against the COMMITTED
 #   dev-mode artifact. A mismatch is REPORTED (warn + journaled event),

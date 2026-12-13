@@ -4,7 +4,7 @@
 #
 # Lane: feature/pack-coverage-registration (base `40301a5e3`) (re-verified at this base) — the
 #       PACKS.md + pack-scripts coverage registration wave, FAMILY A2
-#       "TOOL-USAGE" (11 files, one pack script + one PACKS.md block).
+#       "TOOL-USAGE" (12 files, one pack script + one PACKS.md block).
 #
 # WHAT IT PINS
 #   tests/unit/repositories/test_tool_usage_repository.py          (15 nodes)
@@ -121,7 +121,7 @@
 #     `--collect-only` and FAILS if it drifts from the declared 249 — a
 #     pack that silently runs a different node set is inadmissible. The
 #     SAME collect leg yields the per-file census for free (the node-id
-#     prefix), so each of the 11 files is counted individually and every
+#     prefix), so each of the 12 files is counted individually and every
 #     per-file count is checked against its declared value; the slice
 #     count must equal the sum of the per-file counts.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL
@@ -152,7 +152,7 @@
 set -u
 
 PACK_NAME="tool_usage_pins_unit_test"
-EXPECTED_NODES=249
+EXPECTED_NODES=260
 
 # ── the declared family slice + its frozen per-file census ────────────────
 UNIT_FILES=(
@@ -167,6 +167,7 @@ UNIT_FILES=(
   tests/unit/services/test_tool_usage_digest_allow_semantics.py
   tests/unit/services/test_tool_usage_digest_artifact_schema.py
   tests/unit/services/test_tool_usage_digest_weights.py
+  tests/unit/scripts/test_gen_tool_usage_weights.py
 )
 UNIT_EXPECTED=(
   15
@@ -180,6 +181,7 @@ UNIT_EXPECTED=(
   14
   10
   14
+  11
 )
 
 echo "=== Test Pack: ${PACK_NAME} ==="
@@ -344,7 +346,7 @@ if [ "$FILES_REPLACED" -eq 0 ]; then
     echo "RESULT: FAIL (slicing proof)"
     exit 1
   fi
-  echo "CENSUS: OK (11 files, per-file sum=$CENSUS_SUM == slice count=$EXPECTED_NODES)"
+  echo "CENSUS: OK (12 files, per-file sum=$CENSUS_SUM == slice count=$EXPECTED_NODES)"
 fi
 rm -f "$COLLECT_OUT"
 

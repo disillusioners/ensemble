@@ -45,6 +45,13 @@ weight(t) = estimate_tokens(json.dumps(convert_to_openai_tool(t),
   which reproduces the fc9 single-tool baseline exactly. It is the only tool
   in the artifact whose weight the house baseline had already measured.
 
+## 1.1 What the weight is (and is not)
+
+The weight is the tool's PROMPT-SCHEMA SIZE in tokens — the size of the JSON
+schema bytes the provider receives — NOT execution cost. Score = schema weight ×
+calls is a schema-exposure ranking, not a runtime cost ranking. spawn_instance
+(1365) outranks read_file (88) regardless of what either tool costs to run.
+
 ## 2. How 230 is derived, and why it is the fallback
 
 `fc9_baselines.json` carries NO per-tool weight table — only aggregates. The
@@ -73,7 +80,7 @@ that HAS a static schema.
   "schema_version": 2,
   "method": "<one paragraph>",
   "tokenizer": "tiktoken cl100k_base via daemon/loader.py::estimate_tokens",
-  "formula": "estimate_tokens(json.dumps(convert_to_openai_tool(t), sort_keys=True, separators=(',',':')))",
+  "formula": "estimate_tokens(json.dumps(convert_to_openai_tool(t), sort_keys=True, separators=(',',':'))) — the tool's PROMPT-SCHEMA SIZE in tokens (the JSON schema bytes sent to the provider); NOT execution cost.",
   "fallback_weight": 230,
   "fallback_derivation": "51218/223 = 230 tok/tool — the fc9 PRE-narrowing average ...",
   "generated_at": "<ISO>",
@@ -197,13 +204,15 @@ the tree — they are observations, and they belong to the proof
       --out .agents/shared/planning/tool-usage-metrics-p1/tool-weights.json
   ```
 
-  `--verify` compares the SEMANTIC payload (`weights` + `unweighable`) only:
-  a DRIFT warns and exits **0** (the artifact is regenerated at build time,
-  so a stale artifact is a warning, not a crash), while a STRUCTURAL problem
-  — an unreadable file, a `schema_version` other than 2, a non-object
-  `weights`/`unweighable`, a non-positive weight — exits **2**. (This differs
-  from the allow-list generator's `--verify`, which exits 1 on drift; the
-  divergence is deliberate and is the contract this module was given.)
+  `--verify` compares the SEMANTIC payload (`weights` + `unweighable`) only.
+  A DRIFT now exits **1** — the artifact is NOT regenerated at build time:
+  `stage.sh` copies it VERBATIM (`stage.sh:557`) and the stage-time drift
+  report covers the allow-lists ONLY, so a stale weights artifact ships with
+  NO stage-time signal and its freshness is enforced by the committed pytest
+  freshness gate, not by the stage. A STRUCTURAL problem — an unreadable
+  file, a `schema_version` other than 2, a non-object
+  `weights`/`unweighable`, a non-positive weight — exits **2**. (This now
+  matches the allow-list generator's `--verify`, which exits 1 on drift.)
 * The derivation itself is deterministic: the same tree produces the same
   283 weights byte for byte (the only volatile fields are `generated_at` and
   `source_tree`, both overridable with `--generated-at` / `--tree-commit` for
@@ -232,7 +241,7 @@ under the install root's `.agents/`, a different subtree.)
 
 ### 7.2 How the digest reads it
 
-`daemon/services/tool_usage_digest.py::_artifact_dir()` (line 107):
+`daemon/services/tool_usage_digest.py::_artifact_dir()` (line 128):
 
 1. `ENSEMBLE_TOOL_USAGE_ARTIFACT_DIR` if set (the documented test seam);
 2. otherwise, in a FROZEN build: `Path(sys.executable).parent / "tool-usage-artifacts"`;
