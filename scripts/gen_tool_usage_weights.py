@@ -24,7 +24,7 @@ HOW THE SURFACE IS ENUMERATED
     ``create_instance_tools()`` builds EVERY category's tools and applies
     ``_apply_tool_filter`` as a module global (``daemon/tools/instance.py``),
     so patching that global to the identity yields the FULL UNFILTERED surface
-    in one build.  Three tools the registry surface does not reach are added
+    in one build.  Six tools the registry surface does not reach are added
     from their own factories (``create_mother_tools`` → the five ``agent_*``
     tools, ``create_question_tools`` → ``ask_questions``); ``ask_questions``
     is otherwise gated behind ``_is_user_facing_root(parent_id, source_type)``.
