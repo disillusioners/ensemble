@@ -152,3 +152,29 @@ Net-new reds on everything actually measured at `704ec29d0`: **0** (lane green o
 
 ## Docs
 Final-tree numbers are in this addendum; the diagnosis/records above remain valid for `07da07c52`. PACKS.md rows added earlier describe the `07da07c52` measurements and are unchanged by this addendum (final-tree counts for the five changed suites: 77/0, 95/0, 28/0, 20/0, 54/0).
+
+
+## ADDENDUM 2 — COLLATERAL GATE ON THE FINAL TREE (retry, 2026-12-13 20:30–20:56Z)
+
+Head run against: **`d7e482d8a`** (lane; product identical to `704ec29d0`). Base: `/tmp/rr2-base` @ `d9f740f1d` + 5 overlays.
+The provider killed the worker's final reporting turn, but the per-pack checkpoint `/tmp/rr2-gate.tsv` plus every log survived — **all 9 packs executed**. Instance that died: `6d637d7e-4506-44ef-b39e-c13042a543dc` (same `validation_error` signature; no duplicate anomaly filed).
+
+| Pack | LANE | BASE | FAIL-id identity | Classification |
+|---|---|---|---|---|
+| `preflight_census` | **11P/1F rc=1** | 11P/1F rc=1 | **IDENTICAL** (single id `a per-character walk exists outside the legacy fallbacks (SC3)`) | pre-existing |
+| `preflight_watchdog` | **67P/1F rc=1** | 67P/1F rc=1 | **IDENTICAL** (`D13a the row does not name the real reason …`) | pre-existing |
+| `test_supervision_stop_handback` | **232P/33F/1S rc=1** | 232P/33F/1S rc=1 | **IDENTICAL** (33 ids, `diff` empty) | pre-existing |
+| `upgrade_tool_interlock` | **440P/2F/1S rc=1** | 440P/2F/1S rc=1 | **IDENTICAL** (`TestArmPreflightStopScriptSibling::test_passes_present_executable_sibling_arms`; `TestScriptsPinSelfAdvance::test_ac_d4_3_non_git_pin_is_never_eligible`) | pre-existing |
+| `release_journal_unit_test` | **TIMEOUT rc=124**, reached `== integrity verify ==` (§1–§5), 0 FAIL lines | TIMEOUT rc=124, same section | both prefix-green | limitation (§6+ unclassified per Q1 ruling) |
+| `journal_tear_class_verdict` | **54P/0F rc=0** | — (green; base skipped) | n/a | PASS |
+| `executor_reaper_systemd_live` | **2P/0F rc=0** (1.72 s, live substrate, no skip) | — (green) | n/a | PASS |
+| `journal_defer_kind_nonterminal` | **INVALID** (rc=1, 1P/2F) | INVALID (same) | n/a | **harness defect** — `No module named pytest`: the pack's inner `python3` resolved to `/usr/bin/python3` because the dispatch omitted the venv PATH prefix |
+| `upgrade_alerting` | **INVALID** (rc=1, 37P/35F) | not run | n/a | **harness defect** — same cause (driver emitted empty scenario output; the pack's `PY=.venv/bin/python || python3` fell back to system python3) |
+
+**Net-new reds on the 7 measured packs: 0.** The two INVALID legs are not product evidence and are not counted as reds.
+
+### Note on `upgrade_tool_interlock` instability
+v1 measured `441P/1F/1S` with a different failing node (`test_real_spawn_env_and_process_group_independence`, `INSTALL_DIR` KeyError); the final-tree run measures `440P/2F/1S` with two different failing nodes. Both runs are base↔lane identical, so net-new = 0 either way — but the failure set is NOT stable across runs for this pack. Flaky/environment-sensitive; flagged for the retry-budget rule rather than treated as a lane signal.
+
+### Carried forward
+`journal_defer_kind_nonterminal` and `upgrade_alerting` still need one valid final-tree measurement each (venv-first PATH). v1 numbers on `07da07c52` were 3P/0F and 72P/0F.
