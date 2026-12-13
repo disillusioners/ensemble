@@ -768,11 +768,11 @@ def create_view_write_tools(
                 str(exc),
                 exc_info=True,
             )
-            # POLICY (R2): the agent-facing envelope is TYPE-ONLY — the
-            # full cause lives in the WARNING log above. The typed arm may
-            # echo its message ONLY because every _FenceAuthorityError
-            # message is a fence-authored literal; never interpolate an
-            # exception into it.
+            # POLICY (R2): the GENERIC arm's envelope is TYPE-ONLY;
+            # the TYPED arm echoes its fence-authored literal, ONLY
+            # because every _FenceAuthorityError message is a static
+            # literal: KEEP EVERY RAISE-SITE MESSAGE A STATIC LITERAL;
+            # never interpolate an exception into the RAISE-SITE MESSAGE.
             return _error(
                 "the interactive-page fence could not be evaluated "
                 f"({exc}) — a possibly-registered interactive page "

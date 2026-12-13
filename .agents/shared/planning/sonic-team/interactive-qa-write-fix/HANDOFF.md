@@ -182,6 +182,8 @@ the deny posture becomes structural). NOT by this lane.
   re-baseline it here.
 - The fixture's foreign-origin leg and csp-block leg are fixture-scoped proofs: they demonstrate the
   SHAPE of the mechanism, not the live infrastructure.
+- The AST meta-test (every `raise _FenceAuthorityError(...)` message must be an `ast.Constant` str) is a NEXT-EDIT
+  REQUIREMENT: enforcement is per raise site, so a 5th interpolated raise site that KEEPS the pinned phrase stayed GREEN.
 
 ## How to verify
 
