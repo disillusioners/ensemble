@@ -217,10 +217,14 @@ def _resolve_interactive_service(manager: "InstanceManager"):
 class _FenceAuthorityError(RuntimeError):
     """The interactive-page fence could not be evaluated — FAIL CLOSED.
 
-    Raised by the fence's authority when it cannot AFFIRMATIVELY report
-    "no interactive view is registered at this path": the authority is
-    unavailable, the lookup raised, or the result is ambiguous. The tool
-    turns it into a typed refusal — never into a skipped fence.
+    Models an UNAVAILABLE or AMBIGUOUS authority answer: the authority
+    is unavailable, or its result cannot be interpreted as an
+    affirmative "no interactive view is registered at this path". The
+    tool turns it into a typed refusal — never into a skipped fence.
+
+    A LOOKUP THAT RAISES propagates its own exception to the generic
+    handler instead; it is NOT wrapped in this class. Only the
+    authority's *answer* (unavailable / ambiguous) is modelled here.
     """
 
 
@@ -229,16 +233,27 @@ def _interpret_interactive_view(view) -> str | None:
 
     * ``None`` ⇒ a CLEAN MISS — the lookup ran and found no row.
     * a row / a dict carrying an ``id`` / a bare id string ⇒ a HIT.
+    * an empty container (``()``, ``[]``, ``(None,)``, ``[None]``,
+      ``(None, "x")``) ⇒ AMBIGUOUS ⇒ raise — an empty wrapper is not
+      an affirmative report of "no interactive view registered here".
     * anything else ⇒ AMBIGUOUS ⇒ raise. An uninterpretable answer is
       not an answer: it can never license a write.
     """
     if view is None:
         return None
     if isinstance(view, (tuple, list)):
-        # A lookup may return a (row, extra) pair.
-        view = view[0] if view else None
-        if view is None:
-            return None
+        # A lookup may return a (row, extra) pair. An EMPTY container
+        # is not a clean miss — it carries no affirmative answer — so
+        # it raises rather than licensing a write. A container whose
+        # first element is ``None`` falls through to the extraction
+        # below and raises there (only a bare ``None`` is a clean
+        # miss).
+        if not view:
+            raise _FenceAuthorityError(
+                "the interactive-view lookup returned an empty container "
+                "carrying no usable view id"
+            )
+        view = view[0]
     view_id = getattr(view, "id", None)
     if not isinstance(view_id, str) or not view_id:
         if isinstance(view, dict):
@@ -283,7 +298,11 @@ def _read_interactive_view_id_from_table(
     if row is None:
         return None
     view_id = getattr(row, "id", None)
-    return view_id if isinstance(view_id, str) and view_id else None
+    if not (isinstance(view_id, str) and view_id):
+        raise _FenceAuthorityError(
+            "the interactive-view table row carries no usable view id"
+        )
+    return view_id
 
 
 def _lookup_interactive_view_id(
@@ -694,9 +713,27 @@ def create_view_write_tools(
         # cannot be evaluated cannot rule out a registered interactive
         # page. Only a clean MISS (the strict authority ran, found no
         # row) lets the write proceed.
-        interactive_service, interactive_err = _resolve_interactive_service(
-            manager
-        )
+        try:
+            interactive_service, interactive_err = _resolve_interactive_service(
+                manager
+            )
+        except Exception as exc:  # noqa: BLE001 — fail closed
+            logger.warning(
+                "[view_write] the interactive-page fence resolver raised "
+                "(%s, %r) for (%s, %s) — the write is refused",
+                type(exc).__name__,
+                str(exc),
+                REPORTS_ROOT_NAME,
+                rel,
+                exc_info=True,
+            )
+            return _error(
+                "interactive live-view service is unavailable — the "
+                "interactive-page fence cannot be evaluated, so a "
+                "possibly-registered interactive page cannot be ruled "
+                "out. Nothing was written and no passcode was minted. "
+                f"(resolver raised {type(exc).__name__})"
+            )
         if interactive_service is None:
             return _error(
                 "interactive live-view service is unavailable — the "
@@ -729,9 +766,13 @@ def create_view_write_tools(
             )
         except Exception as exc:  # noqa: BLE001 — reported, never raised
             logger.warning(
-                "[view_write] the interactive path lookup raised (%s) — "
-                "the interactive-page fence refuses the write",
+                "[view_write] the interactive path lookup raised for "
+                "(%s, %s): %s: %s",
+                REPORTS_ROOT_NAME,
+                rel,
                 type(exc).__name__,
+                str(exc),
+                exc_info=True,
             )
             return _error(
                 "the interactive-page fence could not be evaluated "

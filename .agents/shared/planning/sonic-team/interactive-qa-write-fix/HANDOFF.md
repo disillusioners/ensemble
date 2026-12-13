@@ -73,12 +73,13 @@ enabled only when every required answer is answered AND saved AND the server's c
 typed fields escaped, NO agent-supplied HTML, no form, relative fetch URLs, token in the
 X-View-Write-Token header, credentials omit.
 3. Write fence + canonical invariant (slots 2 and r1/r2): view_write refuses a path registered as an
-interactive Q&A page; AND, after the review fix, BOTH degraded arms REFUSE (a missing interactive
-service or a raising lookup => the write is refused, never skipped), AND a non-canonical rel (any
-'//', '.' segment or trailing slash; '..' was already refused upstream) is REFUSED in BOTH writers
-(view_write and view_qa_publish) before the fence lookup and before the target computation — so a
-write can only ever target the exact canonical string it tested, and a registered row can only ever
-carry a canonical rel.
+interactive Q&A page; AND, under the fence's STRICT authority, EVERY degraded arm REFUSES (absent
+service, raising/unavailable authority, ambiguous answer) — the lenient lookup is never consulted;
+AND a non-canonical rel (any '//' , '.' segment or trailing slash; '..' was already refused
+upstream) is REFUSED in BOTH writers (view_write and view_qa_publish) before the fence lookup and
+before the target computation — so a write can only ever target the exact canonical string it
+tested, and a registered row can only ever carry a canonical rel. (The four-arm enumeration lives
+in Known risks below; it is stated once there.)
 4. Guidance (slot 4): view_qa_publish's description carries "publish a Q&A view with view_qa_publish
 using typed questions; the template renders the page; do not write HTML for a Q&A view"; a new shipped
 ari skill qa-live-view-publishing 1.0.0 rides the payload (verified present in both staged trees).
@@ -165,12 +166,18 @@ the deny posture becomes structural). NOT by this lane.
   wire can no longer publish pages through view_write.
 - One DB SELECT per served HTML file, reports root only (guarded; non-reports roots do ZERO lookups,
   pinned by a counting fake).
-- v0.32.69 MUST NOT be promoted: its fence is bypassable; v0.32.70 carries the fix.
+- v0.32.69 MUST NOT be promoted: its fence is bypassable. v0.32.70 carries ONLY the
+  canonical-path / alias refusal; the fail-closed authority (this commit, on latest, unreleased,
+  parent b54e7dbcb) lands AFTER v0.32.70. v0.32.70 is therefore NOT promote-safe on its own.
 - Pre-existing reds carried by the tree, measured identically at base: 2 x test_live_views_service.py
   TestPhase1SeedDefaults (the seed also registers video-artifact; the test asserts three roots); 11 x
   tests/test_api.py (asyncio event-loop pollution plus a fixture TypeError); the metrics mutation-pack
   marker defect MT-VQ01 names a test that does not exist (anomaly filed by the guidance lane); the
-  persona-neutrality red in CHANGELOG.md / the ari skill-set entry.
+  persona-neutrality red in CHANGELOG.md / the ari skill-set entry; and the warm-payload red
+  `tests/unit/tools/test_module_level_inputs_a.py::test_warm_payloads_are_byte_identical_to_the_base_fixture[create_view_write_tools]`
+  (base-proven: identical failure on 8990fffde and on b54e7dbcb; the moved leaf is `path.description`,
+  which exists at base). The fixture's owner is not identified in this lane — no owner named; do not
+  re-baseline it here.
 - The fixture's foreign-origin leg and csp-block leg are fixture-scoped proofs: they demonstrate the
   SHAPE of the mechanism, not the live infrastructure.
 
@@ -181,8 +188,10 @@ Suites on the FINAL tip 86edafb17 (venv interpreter; env scrubbed):
   tests/unit/tools/test_live_view_qa_tool.py, tests/unit/tools/test_live_view_qa_registration.py,
   tests/unit/routers/test_live_view_interactive_csp.py, tests/unit/routers/test_live_view_interactive_router.py,
   tests/unit/services/test_live_view_qa_render.py, tests/unit/services/test_live_view_interactive_service.py
-  MEASURED: 193 passed, 0 failed (242 s). The five tester-target suites are a subset and are green.
-  Also: tests/test_api.py 36 passed / 11 failed (the 11 pre-existing; base-comparison established).
+  MEASURED on 86edafb17: 193 passed, 0 failed (242 s). The five tester-target suites are a subset
+  and are green. Also: tests/test_api.py 36 passed / 11 failed (the 11 pre-existing; base-comparison
+  established). The fence-module test count for THIS cycle is measured on this commit (parent
+  b54e7dbcb, on latest, unreleased) — recorded by the cycle's own run; no sha is fabricated here.
 
 Browser proof (the harness IS the committed artifact, unchanged by the fix):
   PATHS: tests/browser/qa_write_path_harness.mjs, tests/browser/serve_qa_fixture.py,

@@ -70,6 +70,7 @@ from pathlib import Path
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, event
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool
 from sqlmodel import SQLModel, Session
 
@@ -237,6 +238,16 @@ def _tool(manager):
 
 
 _HTML = "<html><title>Agent</title><body>agent bytes</body></html>"
+
+
+class _ExplodingService:
+    """A strict authority that raises — shared by the raising-arm tests."""
+
+    def find_view_by_path_strict(self, root_name, rel):
+        raise RuntimeError("db is down")
+
+    def find_view_by_path(self, root_name, rel):
+        return None
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -460,13 +471,6 @@ def test_the_write_is_refused_when_the_lookup_raises(
     the exception — the arm is provably exercised, not incidental.
     """
 
-    class _ExplodingService:
-        def find_view_by_path_strict(self, root_name, rel):
-            raise RuntimeError("db is down")
-
-        def find_view_by_path(self, root_name, rel):
-            return None
-
     manager = _ManagerDouble(
         live_views_service,
         passcode_service,
@@ -514,6 +518,7 @@ def test_the_fence_never_raises(
 
     assert out.startswith("Error:"), out
     assert "fence could not be evaluated" in out, out
+    assert "no strict interactive-view authority" in out, out
     assert not (reports_dir / "plain.html").exists()
     assert _passcode_row_count(passcode_service) == 0
 
@@ -618,13 +623,6 @@ def test_a_raising_lookup_is_refused_write_not_performed(
     live_views_service, passcode_service, reports_dir: Path
 ) -> None:
     """(iv) a RAISING STRICT authority ⇒ REFUSED (write not performed)."""
-
-    class _ExplodingService:
-        def find_view_by_path_strict(self, root_name, rel):
-            raise RuntimeError("db is down")
-
-        def find_view_by_path(self, root_name, rel):
-            return None
 
     manager = _ManagerDouble(
         live_views_service,
@@ -752,7 +750,7 @@ def test_a_lenient_miss_plus_a_raising_authority_refuses_the_write(
 
 
 def test_a_real_database_failure_at_fence_time_refuses_the_write(
-    live_views_service, passcode_service, reports_dir: Path, tmp_path: Path
+    live_views_service, passcode_service, reports_dir: Path, tmp_path: Path, caplog
 ) -> None:
     """A REAL database failure at fence time ⇒ the write is REFUSED.
 
@@ -766,6 +764,9 @@ def test_a_real_database_failure_at_fence_time_refuses_the_write(
     a clean miss, so the write proceeded onto a possibly registered
     page.
     """
+    import logging
+
+    caplog.set_level(logging.WARNING)
     broken_engine = create_engine(
         f"sqlite:///{tmp_path / 'interactive-broken.sqlite'}",
         connect_args={"check_same_thread": False, "timeout": 30},
@@ -789,8 +790,12 @@ def test_a_real_database_failure_at_fence_time_refuses_the_write(
 
     assert out.startswith("Error:"), out
     assert "fence could not be evaluated" in out, out
+    assert "OperationalError" in out, out
     assert not (reports_dir / "plain.html").exists()
     assert _passcode_row_count(passcode_service) == 0
+    # the daemon log records the cause
+    assert any("interactive path lookup raised" in r.message for r in caplog.records)
+    assert any("OperationalError" in r.message for r in caplog.records)
 
 
 def test_the_shipped_service_publishes_both_lookup_contracts(
@@ -821,8 +826,10 @@ def test_the_shipped_service_publishes_both_lookup_contracts(
         creator_agent_id="ari",
         creator_instance_id="inst-1",
     )
-    assert service.find_view_by_path(REPORTS_ROOT, QA_REL).id == view_id
-    assert service.find_view_by_path_strict(REPORTS_ROOT, QA_REL).id == view_id
+    _lenient_row = service.find_view_by_path(REPORTS_ROOT, QA_REL)
+    assert _lenient_row is not None and _lenient_row.id == view_id
+    _strict_row = service.find_view_by_path_strict(REPORTS_ROOT, QA_REL)
+    assert _strict_row is not None and _strict_row.id == view_id
 
     # The LENIENT contract still degrades a database failure to a miss…
     broken_engine = create_engine(
@@ -835,7 +842,121 @@ def test_the_shipped_service_publishes_both_lookup_contracts(
         broken_engine.dispose()
 
     # … while the STRICT contract PROPAGATES it.
-    from sqlalchemy.exc import OperationalError
 
     with pytest.raises(OperationalError):
         broken.find_view_by_path_strict(REPORTS_ROOT, QA_REL)
+
+
+class _UninterpretableRow:
+    def __init__(self, view_id):
+        self.id = view_id
+
+
+@pytest.mark.parametrize(
+    "value",
+    [object(), 42, {}],
+)
+def test_a_strict_double_returning_an_uninterpretable_result_is_refused(
+    live_views_service, passcode_service, reports_dir: Path, value
+) -> None:
+    """C8: a strict lookup returning an uninterpretable result (object(),
+    42, {}) is a TYPED refusal (``_FenceAuthorityError`` arm), not a
+    generic one — the fence-authored wording is present so the generic
+    handler cannot satisfy it by accident.
+    """
+
+    class _UninterpretableService:
+        def find_view_by_path_strict(self, root_name, rel):
+            return value
+
+        def find_view_by_path(self, root_name, rel):
+            return None
+
+    manager = _ManagerDouble(
+        live_views_service,
+        passcode_service,
+        interactive_service=_UninterpretableService(),
+    )
+
+    out = _call(
+        _tool(manager), path="plain.html", html=_HTML, title="Plain page"
+    )
+
+    assert out.startswith("Error:"), out
+    assert "fence could not be evaluated" in out, out
+    assert "carries no usable view id" in out, out
+    assert not (reports_dir / "plain.html").exists()
+    assert _passcode_row_count(passcode_service) == 0
+
+
+def test_strict_and_lenient_lookups_agree_on_row_and_miss(
+    interactive_engine,
+) -> None:
+    """C14: pin the docstring claim — with a row present the strict twin
+    and the lenient lookup agree on the same row/id; on a missing path
+    both miss.
+    """
+    service = LiveViewInteractiveService(interactive_engine)
+
+    # missing path: both miss
+    assert service.find_view_by_path(REPORTS_ROOT, "nothing.html") is None
+    assert service.find_view_by_path_strict(REPORTS_ROOT, "nothing.html") is None
+
+    # row present: both agree on the same row/id
+    view_id, _token = service.create_view(
+        root_name=REPORTS_ROOT,
+        rel_path=QA_REL,
+        title="Q&A",
+        creator_agent_id="ari",
+        creator_instance_id="inst-1",
+    )
+    lenient = service.find_view_by_path(REPORTS_ROOT, QA_REL)
+    strict = service.find_view_by_path_strict(REPORTS_ROOT, QA_REL)
+    assert lenient is not None and strict is not None
+    assert lenient.id == view_id
+    assert strict.id == view_id
+    assert lenient.id == strict.id
+
+
+class _ShapeRow:
+    def __init__(self, view_id):
+        self.id = view_id
+
+
+@pytest.mark.parametrize(
+    "value,should_raise,expected",
+    [
+        (None, False, None),
+        ("view-xyz", False, "view-xyz"),
+        (_ShapeRow("row-id"), False, "row-id"),
+        ({"id": "dict-id"}, False, "dict-id"),
+        ("", True, None),
+        (0, True, None),
+        (7, True, None),
+        (False, True, None),
+        (True, True, None),
+        (set(), True, None),
+        ({}, True, None),
+        ({"id": ""}, True, None),
+        ({"id": 5}, True, None),
+        (_ShapeRow(5), True, None),
+        (_ShapeRow(None), True, None),
+        ((), True, None),
+        ([], True, None),
+        ((None,), True, None),
+        ([None], True, None),
+        ((None, "x"), True, None),
+    ],
+)
+def test_interpreter_shape_matrix(value, should_raise, expected) -> None:
+    """C6: table-driven truth table for ``_interpret_interactive_view``."""
+    from daemon.tools.view_write import (
+        _FenceAuthorityError,
+        _interpret_interactive_view,
+    )
+
+    if should_raise:
+        with pytest.raises(_FenceAuthorityError):
+            _interpret_interactive_view(value)
+    else:
+        assert _interpret_interactive_view(value) == expected

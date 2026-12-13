@@ -1,3 +1,8 @@
+# Module-band rationale:
+# This module is intentionally large: it pins the full view_write contract
+# (path, size, overwrite, fence, passcode) in one place for locality.
+# Splitting it would scatter the fence invariants across files.
+
 """Unit tests for the ``view_write`` tool (ari-tools Phase 3 — deliverable A).
 
 Covers the phase3-plan §7 suite A matrix:
@@ -202,7 +207,7 @@ def passcode_service(passcode_engine) -> ViewPasscodeService:
 
 @pytest.fixture
 def manager(live_views_service, passcode_service) -> _ManagerDouble:
-    return _ManagerDouble(
+    yield _ManagerDouble(
         live_views_service,
         passcode_service,
         engine=passcode_service._engine,
@@ -336,6 +341,10 @@ class TestWriteAndShape:
         assert "Overwrote: no" in out
         # A passcode row was REALLY minted.
         assert _passcode_row_count(passcode_service) == 1
+        # The fence never consulted the lenient lookup.
+        assert manager.live_view_interactive_service.lenient_calls == [], (
+            manager.live_view_interactive_service.lenient_calls
+        )
         row = passcode_service.get_row("reports", "2026-10-19/board.html")
         assert row is not None
         assert row.generation == 1
@@ -1071,6 +1080,7 @@ def test_view_write_refuses_when_interactive_service_absent_or_raising(
     assert isinstance(out, str) and out.startswith("Error:"), out
     assert "interactive live-view service is unavailable" in out, out
     assert "live-views service not initialized" not in out, out
+    assert "interactive live-view service not initialized" in out, out
     assert not (reports_dir / "x.html").exists()
     assert _passcode_row_count(passcode_service) == 0
 
@@ -1093,6 +1103,7 @@ def test_view_write_refuses_when_interactive_service_absent_or_raising(
     assert "fence could not be evaluated" in out2, out2
     assert "RuntimeError" in out2, out2
     assert "live-views service not initialized" not in out2, out2
+    assert "interactive live-view service not initialized" not in out2, out2
     assert not (reports_dir / "x.html").exists()
     assert _passcode_row_count(passcode_service) == 0
 
