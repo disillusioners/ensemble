@@ -80,7 +80,7 @@ that HAS a static schema.
   "schema_version": 2,
   "method": "<one paragraph>",
   "tokenizer": "tiktoken cl100k_base via daemon/loader.py::estimate_tokens",
-  "formula": "estimate_tokens(json.dumps(convert_to_openai_tool(t), sort_keys=True, separators=(',':'))) — the tool's PROMPT-SCHEMA SIZE in tokens (the JSON schema bytes sent to the provider); NOT execution cost.",
+  "formula": "estimate_tokens(json.dumps(convert_to_openai_tool(t), sort_keys=True, separators=(',',':'))) — the tool's PROMPT-SCHEMA SIZE in tokens (the JSON schema bytes sent to the provider); NOT execution cost.",
   "fallback_weight": 230,
   "fallback_derivation": "51218/223 = 230 tok/tool — the fc9 PRE-narrowing average ...",
   "generated_at": "<ISO>",
@@ -241,7 +241,7 @@ under the install root's `.agents/`, a different subtree.)
 
 ### 7.2 How the digest reads it
 
-`daemon/services/tool_usage_digest.py::_artifact_dir()` (line 107):
+`daemon/services/tool_usage_digest.py::_artifact_dir()` (line 128):
 
 1. `ENSEMBLE_TOOL_USAGE_ARTIFACT_DIR` if set (the documented test seam);
 2. otherwise, in a FROZEN build: `Path(sys.executable).parent / "tool-usage-artifacts"`;

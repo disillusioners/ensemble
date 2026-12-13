@@ -558,7 +558,7 @@ _stage_tool_usage_artifacts_generate() {
     # report (_stage_tool_usage_artifacts_drift_report) covers allowlists.json
     # ONLY. The weight artifact is never re-derived or verified at stage
     # time; its freshness is enforced by the committed pytest freshness gate.
-        cp "$weights" "$payload_dir/tool-weights.json" || { _warn "tool-usage-artifacts: cannot copy the weight artifact into $payload_dir"; return 1; }
+    cp "$weights" "$payload_dir/tool-weights.json" || { _warn "tool-usage-artifacts: cannot copy the weight artifact into $payload_dir"; return 1; }
     if ! "$py" "$generator" --agents-dir "$repo_root/agents" --out "$payload_dir/allowlists.json"; then
         _warn "tool-usage-artifacts: allow-list GENERATION FAILED — refusing to stage (the shipped artifact is derived from the tree being staged; shipping a stale copy is not an option)"
         return 78
