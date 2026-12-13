@@ -1,0 +1,1492 @@
+{
+  "call_count_total": 6021,
+  "last24_day": "2026-12-12",
+  "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+  "row_count": 210,
+  "row_format": "objects with day, project_id, tool_name, agent_id, call_count (the frozen capture stores rows as arrays in that order)",
+  "rows": [
+    {
+      "agent_id": "devops",
+      "call_count": 85,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1074,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 442,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 215,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-reviewer",
+      "call_count": 341,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 691,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "blueprint_list"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "blueprint_search"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 410,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "edit_file"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 35,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "edit_file"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 4,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "experience"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 5,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "experience"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "explore"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 6,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "explore"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "explore"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "get_instance_info"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "get_instance_info"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 10,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "glob_files"
+    },
+    {
+      "agent_id": "sonic-reviewer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "glob_files"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 17,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "grep_files"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "grep_files"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 18,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "grep_files"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "grep_files"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "guidelines_list"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "inner_soul"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 6,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_context"
+    },
+    {
+      "agent_id": "kb-importer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_context"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 94,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_directory"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_directory"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 4,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_directory"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_instances"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_instances"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_instances"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "mcp_context7_query-docs"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "mcp_context7_resolve-library-id"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 8,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "mid_flight_report"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "plane_create_work_item"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "plane_list_projects"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "plane_list_states"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "plane_list_work_item_types"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "plane_list_work_items"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "plane_retrieve_work_item"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "plane_retrieve_work_item_by_identifier"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "plane_update_work_item"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 12,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "kb-importer",
+      "call_count": 7,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 9,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 10,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "sonic-reviewer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 6,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 35,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 17,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "kb-importer",
+      "call_count": 12,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 29,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 6,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 11,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "sonic-reviewer",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 11,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_list"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_list"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_list"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_logs"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 17,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_logs"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 28,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_logs"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 28,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_logs"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_run"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 26,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_run"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 15,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_run"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 34,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_run"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 15,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_status"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_status"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 30,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_status"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_stop"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 10,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_stop"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_stop"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "project_cn_list"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "project_get"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "project_get_by_directory"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 4,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "project_history_add"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "project_history_list"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "project_link"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "project_search"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "project_set_metadata"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 9,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_create_entity"
+    },
+    {
+      "agent_id": "kb-importer",
+      "call_count": 15,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_insert_text"
+    },
+    {
+      "agent_id": "kb-writer",
+      "call_count": 32,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_insert_text"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_list_docs"
+    },
+    {
+      "agent_id": "kb-importer",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_list_docs"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 13,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_query_data"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_search_labels"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_context"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_context"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 6,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 50,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 160,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 26,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 18,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-reviewer",
+      "call_count": 63,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 99,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 4,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 5,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "kb-importer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 7,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 5,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-reviewer",
+      "call_count": 7,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 12,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 90,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "send_message"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 57,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "send_message"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "shared_meta_kv"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "shared_meta_kv"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 20,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "shared_meta_kv"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 8,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "shared_meta_kv"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 38,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "spawn_instance"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 19,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "spawn_instance"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "subtree_messages"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 12,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "subtree_status"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 9,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "subtree_status"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "terminate_instance"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "time"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "time"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_clear"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_add_edge"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 3,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_add_subtask"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 22,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_add_subtask"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 14,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_create"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 10,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_create"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 72,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_update"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 32,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_update"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 15,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_update_subtask"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 5,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_create"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 14,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_create"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_create"
+    },
+    {
+      "agent_id": "devops",
+      "call_count": 60,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_update"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 90,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_update"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 13,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_update"
+    },
+    {
+      "agent_id": "project-manager",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_view"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_view"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "tool_help"
+    },
+    {
+      "agent_id": "kb-writer",
+      "call_count": 2,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "tool_help"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "tool_help"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "tool_help"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 1,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "tool_help"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 111,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "write_file"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 78,
+      "day": "2026-12-06",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "write_file"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 104,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 78,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 98,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-reviewer",
+      "call_count": 125,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 58,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "bash"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 41,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "edit_file"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 3,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "edit_file"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 2,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "experience"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 2,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "explore"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "get_instance_info"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "grep_files"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 7,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "grep_files"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "guidelines_list"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_context"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "list_context"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_census"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 3,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_query"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "pok_upsert"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_logs"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_logs"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_run"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_run"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 9,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_run"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_status"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 7,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "proc_status"
+    },
+    {
+      "agent_id": "kb-importer",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_insert_text"
+    },
+    {
+      "agent_id": "kb-writer",
+      "call_count": 3,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_insert_text"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "rag_query_data"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 2,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_context"
+    },
+    {
+      "agent_id": "explorer",
+      "call_count": 2,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 36,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 8,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 10,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-reviewer",
+      "call_count": 19,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 19,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "read_file"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 3,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "report_anomaly"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 2,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "send_message"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "send_message"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "shared_meta_kv"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 12,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "shared_meta_kv"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "shared_meta_kv"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 4,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "spawn_instance"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 7,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "spawn_instance"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 6,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_add_edge"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 3,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_create"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 20,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_graph_update"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_create"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 2,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_create"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 5,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_update"
+    },
+    {
+      "agent_id": "sonic-leader",
+      "call_count": 9,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "todo_list_update"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 1,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "tool_help"
+    },
+    {
+      "agent_id": "sonic-developer",
+      "call_count": 2,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "tool_help"
+    },
+    {
+      "agent_id": "sonic-coder",
+      "call_count": 2,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "write_file"
+    },
+    {
+      "agent_id": "sonic-tester",
+      "call_count": 2,
+      "day": "2026-12-07",
+      "project_id": "d571bf94-fa7c-428e-bc4c-823e339ea018",
+      "tool_name": "write_file"
+    }
+  ],
+  "run_date": "2026-12-13",
+  "selection_note": "One project of the nine in the frozen window, chosen because its weighted ranking provably differs from its call-count ranking AND it carries members of BOTH unweighable families (MCP-provided + plane_ sweep), so one section exercises the measured-weight ranking AND the 230 fallback path. See proof/weights-table.md and proof/before-after.md.",
+  "source": "read-only SELECT on the live tool_usage_daily ledger (ensemble_prod), captured 2026-12-13T01:15Z; PGOPTIONS default_transaction_read_only=on",
+  "tool_count": 67,
+  "window_days": [
+    "2026-12-06",
+    "2026-12-07",
+    "2026-12-08",
+    "2026-12-09",
+    "2026-12-10",
+    "2026-12-11",
+    "2026-12-12"
+  ]
+}
