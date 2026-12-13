@@ -16,9 +16,15 @@ def _pkg() -> pathlib.Path:
     return pathlib.Path(__file__).parents[4] / "daemon/services/disk_watchdog"
 
 
-def _code_only(path: pathlib.Path) -> str:
+def _code_only(path: pathlib.Path, *, strip_doc_constants: bool = False) -> str:
     """The file's CODE with every docstring stripped (module, class and
-    function — docstrings are ALLOWED to name the detector; code is not)."""
+    function — docstrings are ALLOWED to name the detector; code is not).
+
+    ``strip_doc_constants`` additionally drops module-level STRING
+    CONSTANT assignments (``CATEGORY_DOC = \"\"\"...\"\"\"``, the tool
+    schema prose): those are documentation carried in a constant, not a
+    code path — the tools module documents the K4(a) ruling that way.
+    """
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source)
 
@@ -38,7 +44,25 @@ def _code_only(path: pathlib.Path) -> str:
         visit_FunctionDef = _strip
         visit_AsyncFunctionDef = _strip
 
-    return ast.unparse(_StripDocstrings().visit(tree))
+    transformer = _StripDocstrings()
+    if strip_doc_constants:
+        class _StripDocConstants(_StripDocstrings):
+            def visit_Module(self, node):
+                node = self._strip(node)
+                node.body = [
+                    stmt
+                    for stmt in node.body
+                    if not (
+                        isinstance(stmt, ast.Assign)
+                        and isinstance(stmt.value, ast.Constant)
+                        and isinstance(stmt.value.value, str)
+                    )
+                ]
+                return node
+
+        transformer = _StripDocConstants()
+
+    return ast.unparse(transformer.visit(tree))
 
 
 def test_static_no_subprocess_or_detector_or_dsn_under_package():
@@ -67,6 +91,37 @@ def test_static_no_subprocess_or_detector_or_dsn_under_package():
             if token in code_text:
                 offenders.append(f"{path.name}: {token}")
     assert not offenders, "forbidden K4(a) code paths: " + ", ".join(offenders)
+
+
+def test_static_no_subprocess_or_detector_or_dsn_in_tools_module():
+    """S2 (fix-round 2): the SAME K4(a) code fence on the agent-facing
+    tools module ``daemon/tools/disk_watchdog.py``.
+
+    The tools surface is where a future shortcut ("shell out to the
+    detector / pass the DSN") would most plausibly appear — the package
+    pin alone left it unguarded. Docstrings may name the ruling; CODE
+    may not carry the forbidden paths.
+    """
+    path = pathlib.Path(__file__).parents[4] / "daemon/tools/disk_watchdog.py"
+    assert path.is_file(), path
+    code_text = _code_only(path, strip_doc_constants=True)
+    forbidden_tokens = (
+        "subprocess",
+        "disk_inflight_detector",
+        "--allow-db",
+        "PGPASSWORD",
+        "DATABASE_URL",
+        "POSTGRES_DSN",
+        "psql",
+        "os.system",
+        "os.spawn",
+        "os.posix_spawn",
+    )
+    offenders = [token for token in forbidden_tokens if token in code_text]
+    assert not offenders, (
+        "forbidden K4(a) code paths in daemon/tools/disk_watchdog.py: "
+        + ", ".join(offenders)
+    )
 
 
 def test_static_dispatch_entry_only_in_actuation():

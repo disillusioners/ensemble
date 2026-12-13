@@ -123,6 +123,75 @@ _RECURRENCES = (_RECURRENCE_ONCE, _RECURRENCE_DAILY, _RECURRENCE_WEEKLY, _RECURR
 
 _VALID_INSTANCE_MODES = ("new_instance", "reuse_instance")
 
+# ---------------------------------------------------------------------------
+# SYSTEM-OWNED SCHEDULE PROTECTION (fix-round 2, C2)
+# ---------------------------------------------------------------------------
+# A daemon service mints "system-owned" schedule rows (``system_owned``
+# TRUE on the source_configs row; the disk-watchdog hourly backstop is
+# the motivating row). The Emperor's ruling: such a row is NOT
+# agent-mutable — no tool and no ordinary REST call may pause, re-message,
+# rename, cancel, stop, or purge it.
+#
+# The guard lives HERE, in the SERVICE layer, so EVERY caller inherits it
+# (agent tools, REST routers, internal service paths). Default = REFUSE.
+# The single explicit operator override is the daemon env
+# ``ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE`` (set at daemon start by the
+# host operator; not reachable from any agent tool). It is deliberately
+# NOT a request parameter — a request-shaped flag would be reachable by
+# any caller with bash access to the API.
+SYSTEM_OWNED_WRITE_OVERRIDE_ENV = "ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE"
+
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def system_owned_write_override_enabled() -> bool:
+    """True only when the operator armed the override at daemon start."""
+    import os
+
+    raw = os.environ.get(SYSTEM_OWNED_WRITE_OVERRIDE_ENV)
+    if raw is None:
+        return False
+    return raw.strip().lower() in _TRUTHY
+
+
+class SystemOwnedScheduleError(ValueError):
+    """Raised when a write targets a system-owned schedule (default)."""
+
+
+def _is_system_owned(row: object) -> bool:
+    """Strict ``is True`` — a test-double's truthy attribute is not the flag."""
+    return getattr(row, "system_owned", None) is True
+
+
+def assert_system_owned_writable(row: object, *, operation: str) -> None:
+    """REFUSE a write to a system-owned schedule (the C2 guard).
+
+    Called by EVERY mutating service entry (update / cancel) and by the
+    REST routes that write a schedule row directly (PUT config-merge,
+    POST /stop). Raises ``SystemOwnedScheduleError`` (a ``ValueError``)
+    so the tool layer's house ``except Exception -> error string`` and
+    the routers' ValueError mapping both inherit the refusal.
+    """
+    if row is None or not _is_system_owned(row):
+        return
+    if system_owned_write_override_enabled():
+        logger.warning(
+            "SYSTEM-OWNED schedule write ALLOWED by operator override "
+            "(%s): operation=%s source_id=%s",
+            SYSTEM_OWNED_WRITE_OVERRIDE_ENV,
+            operation,
+            getattr(row, "source_id", "?"),
+        )
+        return
+    raise SystemOwnedScheduleError(
+        f"REFUSED — schedule {getattr(row, 'name', None)!r} "
+        f"(source_id={getattr(row, 'source_id', '?')}) is SYSTEM-OWNED "
+        f"(protected); operation={operation} is not permitted for "
+        "system-owned schedules (Emperor's ruling, system-disk-metric-alert "
+        "commission 2026-12-13). Operator override: start the daemon with "
+        f"{SYSTEM_OWNED_WRITE_OVERRIDE_ENV}=1."
+    )
+
 
 # ---------------------------------------------------------------------------
 # Payload / response models (canonical home — phase-3 imports these)
@@ -1259,6 +1328,9 @@ async def cancel_schedule(schedule_id: str) -> ScheduleCancelResponse:
         )
         if row is None:
             raise ValueError(f"Schedule not found: {schedule_id}")
+        # C2: SYSTEM-OWNED PROTECTION lives in the SERVICE so every caller
+        # (agent tool, REST DELETE, internal) inherits it. Default-REFUSE.
+        assert_system_owned_writable(row, operation="cancel")
         if row.status == "cancelled":
             raise ValueError(f"Schedule already cancelled: {row.source_id}")
 
@@ -1560,6 +1632,10 @@ async def update_schedule(
         )
         if row is None:
             raise ValueError(f"Schedule not found: {schedule_id}")
+        # C2: SYSTEM-OWNED PROTECTION — the update surface (pause, resume,
+        # rename, re-message, reschedule) is equally a mutation. Default-
+        # REFUSE; every caller (tool + REST) inherits this.
+        assert_system_owned_writable(row, operation="update")
         if row.status == "cancelled":
             raise ValueError(
                 f"Schedule is cancelled and cannot be updated: {row.source_id}"

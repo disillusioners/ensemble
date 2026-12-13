@@ -26,6 +26,38 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
 
 
+def iso_days_ago(days: int) -> str:
+    """Naive-UTC ISO-8601 stamp ``days`` in the past (a prune cutoff)."""
+    from datetime import timedelta
+
+    return (
+        datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    ).isoformat()
+
+
+def prune_samples(engine: Any, *, older_than_iso: str) -> int:
+    """S1 — delete sample rows older than ``older_than_iso``.
+
+    The sample table is append-only by design; retention is the
+    service's concern. Text ISO-8601 sorts lexicographically, which IS
+    chronological, so the cutoff comparison is portable across SQLite
+    and PostgreSQL. Returns the number of rows deleted (best-effort —
+    callers contain their own failures).
+    """
+    from sqlmodel import Session, delete
+
+    from daemon.models.disk_watchdog import DiskWatchdogSample
+
+    with Session(engine) as session:
+        result = session.exec(
+            delete(DiskWatchdogSample).where(
+                DiskWatchdogSample.ts < older_than_iso
+            )
+        )
+        session.commit()
+        return int(getattr(result, "rowcount", 0) or 0)
+
+
 def insert_sample(engine: Any, row: Any) -> int | None:
     """Persist one ``DiskWatchdogSample``; return the row id (or None)."""
     from sqlmodel import Session
@@ -62,6 +94,27 @@ def insert_anchor(engine: Any, row: Any) -> int | None:
         session.commit()
         session.refresh(row)
         return row.id
+
+
+def update_anchor_lane_ref(engine: Any, anchor_id: int, lane_ref: str) -> None:
+    """Stamp the REAL lane reference onto a RESERVED anchor (C1).
+
+    The reservation (``insert_anchor`` with an empty ``lane_ref``) claims
+    the rule-6 window BEFORE the enqueue await; this write records the
+    lane that the enqueue actually produced. A missing row is a no-op —
+    the never-mask-the-failure house rule: the caller's dispatch already
+    succeeded and the stamp is the record, not the gate.
+    """
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
+
+    with Session(engine) as session:
+        found = session.get(DiskWatchdogLaneAnchor, anchor_id)
+        if found is not None:
+            found.lane_ref = str(lane_ref)
+            session.add(found)
+            session.commit()
 
 
 def void_anchor(engine: Any, anchor_id: int) -> None:

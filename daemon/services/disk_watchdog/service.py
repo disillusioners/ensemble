@@ -48,6 +48,11 @@ ARM_ENV = "ENSEMBLE_DISK_WATCHDOG_ENABLED"
 #: The backstop schedule label (idempotent upsert key).
 BACKSTOP_LABEL = "disk-watchdog-backstop"
 
+#: The backstop's SYSTEM IDENTITY (C2 fix-round 2). Stored in the row's
+#: config as ``system_key``; the idempotent upsert matches THIS, never the
+#: human label — a rename cannot shadow or duplicate the protected row.
+BACKSTOP_SYSTEM_KEY = "disk_watchdog_backstop_v1"
+
 #: Refusal-report dedupe window (seconds) — a REPEATED identical
 #: refusal (rule 6 / census-UNKNOWN) alerts at most once per window
 #: (rule 5 says REPORT, never silence — not "spam every tick").
@@ -56,6 +61,19 @@ REFUSAL_DEDUPE_S = 1800.0
 #: The dedupe map bound (per-KEY last-alert timestamps; the oldest
 #: entries drop first — bounded memory, fix-round 1).
 ALERT_DEDUPE_CAP = 32
+
+#: C1 — bounded wait when the follow-through is handed to the daemon
+#: loop. The sampler thread WAITS so a dispatch failure cannot vanish.
+FOLLOW_THROUGH_TIMEOUT_S = 60.0
+
+#: W7 — a tick gap above this multiple of the interval is a STALL (the
+#: watchdog was blind; say so rather than silently resume).
+STALE_GAP_FACTOR = 3.0
+
+#: S1 — sample retention (days) and the prune cadence (ticks). At the
+#: default 60 s interval 1440 ticks ≈ one prune per day.
+SAMPLE_RETENTION_DAYS = 7
+SAMPLE_PRUNE_EVERY_TICKS = 1440
 
 _SERVICE: "DiskWatchdogService | None" = None
 _SERVICE_LOCK = threading.Lock()
@@ -130,6 +148,9 @@ class DiskWatchdogService:
         # the cap is reached.
         self._alert_last_at: dict[tuple, float] = {}
         self._armed_at: str | None = None
+        # W1: a MANUAL tick must not ALSO be followed through by the
+        # sampler's own consumer (run_now does the follow-through once).
+        self._manual_tick = False
 
     # ── lifecycle ───────────────────────────────────────────────────────
 
@@ -208,6 +229,11 @@ class DiskWatchdogService:
         the bound loop; without a bound loop it runs on THIS thread in
         a fresh loop (our own daemon thread — never the main loop).
         """
+        if self._manual_tick:
+            # W1: run_now drives its own follow-through for this sample —
+            # the consumer must not double it (double alerts, double
+            # fence reads, a second dispatch attempt).
+            return
         try:
             samples = self.sampler.ring_snapshot()
             verdict = self.evaluator.evaluate(samples)
@@ -224,33 +250,155 @@ class DiskWatchdogService:
             )
         except Exception:  # noqa: BLE001 — liveness is advisory
             pass
-        if verdict.sustained:
+        # W7: a long gap since the PREVIOUS tick means the sampler stalled
+        # (thread starvation, DB lock) — the watchdog must SAY so.
+        self._maybe_alert_stale_sample()
+        if verdict.sustained or not verdict.config_valid:
+            # C3: the DEGRADED alert is emitted through the SAME follow-
+            # through (its first branch), independent of ``sustained`` —
+            # a degraded config is not a breach, but it must still be
+            # SAID (rule 5). Before this fix the degraded emitter was
+            # unreachable dead code.
             self._schedule_follow_through(verdict, reason="scheduled tick")
+        self._maybe_prune_samples()
+
+    @staticmethod
+    def _log_handed_failure(task: Any) -> None:
+        """Done-callback for a SCHEDULED hand-off (the loop-thread path).
+
+        C1's contract is "a failure cannot vanish". On the loop thread
+        the caller cannot block-wait without stalling the very loop the
+        coroutine needs (the fix-round-3 self-deadlock guard in
+        ``_hand_off``); this callback carries the reporting instead of
+        ``.result()``.
+        """
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.warning(
+                "[disk-watchdog] handed coroutine failed (loop thread, "
+                "scheduled)",
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+
+    def _hand_off(self, coro: Any) -> None:
+        """Hand ONE coroutine to the daemon loop (or run it on THIS
+        thread in a fresh loop). The sampler thread WAITS (bounded) so
+        a failure cannot vanish (C1).
+
+        SELF-DEADLOCK GUARD (fix-round 3): when the caller IS the bound
+        loop's own thread, ``future.result()`` would block that loop
+        for ``FOLLOW_THROUGH_TIMEOUT_S`` — the coroutine cannot run on
+        a blocked loop, so the hand-off stalls (bounded deadlock) and
+        the follow-through is lost. Detect that case and SCHEDULE the
+        coroutine instead of blocking; the done-callback keeps the
+        never-silent contract.
+        """
+        loop = self.loop
+        if loop is not None and loop.is_running():
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:  # no running loop on THIS thread
+                running = None
+            if running is loop:
+                # ON the loop thread — never block it on .result().
+                task = loop.create_task(coro)
+                task.add_done_callback(self._log_handed_failure)
+                return
+            future = asyncio.run_coroutine_threadsafe(coro, loop)
+            try:
+                future.result(timeout=FOLLOW_THROUGH_TIMEOUT_S)
+            except Exception:  # noqa: BLE001 — never kill the sampler
+                logger.warning(
+                    "[disk-watchdog] handed coroutine failed (bound loop)",
+                    exc_info=True,
+                )
+        else:
+            try:
+                asyncio.run(coro)
+            except Exception:  # noqa: BLE001 — contained, logged
+                logger.warning(
+                    "[disk-watchdog] handed coroutine failed (thread loop)",
+                    exc_info=True,
+                )
 
     def _schedule_follow_through(
         self, verdict: ReclaimVerdict, *, reason: str
     ) -> None:
         """Hand the async follow-through to the daemon loop (or run it
         on our own thread in a fresh loop)."""
-        coro = self.follow_through(verdict, reason=reason)
-        loop = self.loop
-        if loop is not None and loop.is_running():
-            asyncio.run_coroutine_threadsafe(coro, loop)
-        else:
-            try:
-                asyncio.run(coro)
-            except Exception:  # noqa: BLE001 — contained, logged
-                logger.warning(
-                    "[disk-watchdog] follow-through failed (thread loop)",
-                    exc_info=True,
+        self._hand_off(self.follow_through(verdict, reason=reason))
+
+    # ── W7: stall detection ─────────────────────────────────────────────
+
+    def _maybe_alert_stale_sample(self) -> None:
+        """Alert when the sampler stalled between ticks (W7).
+
+        ``last_tick_gap_s`` is the gap that just ENDED; a gap above
+        ``STALE_GAP_FACTOR × interval`` means the watchdog was blind for
+        that span. Deduped per key so a flapping thread does not spam.
+        """
+        gap = getattr(self.sampler, "last_tick_gap_s", None)
+        if gap is None:
+            return
+        threshold = STALE_GAP_FACTOR * float(self.sampler.interval_s)
+        if gap <= threshold:
+            return
+        self._hand_off(self._emit_stale_sample_alert(gap, threshold))
+
+    async def _emit_stale_sample_alert(
+        self, gap_s: float, threshold_s: float
+    ) -> None:
+        await self._alert_once(
+            key=("sample_stale",),
+            severity="caution",
+            state="firing",
+            text=(
+                f"disk watchdog sampler STALLED — {gap_s:.0f}s since the "
+                f"previous sample (interval {self.sampler.interval_s:.0f}s, "
+                f"threshold {threshold_s:.0f}s). The watchdog was blind "
+                "for that span; samples have resumed."
+            ),
+            used_ratio=0.0,
+            avail_bytes=0,
+            payload={"gap_s": gap_s, "threshold_s": threshold_s},
+            cfg=self.config,
+        )
+
+    # ── S1: sample retention ────────────────────────────────────────────
+
+    def _maybe_prune_samples(self) -> None:
+        """Prune samples past the retention window (S1), each N ticks."""
+        every = SAMPLE_PRUNE_EVERY_TICKS
+        if every <= 0:
+            return
+        count = int(getattr(self.sampler, "tick_count", 0) or 0)
+        if count == 0 or count % every != 0:
+            return
+        try:
+            pruned = storage.prune_samples(
+                self.engine,
+                older_than_iso=storage.iso_days_ago(SAMPLE_RETENTION_DAYS),
+            )
+            if pruned:
+                logger.info(
+                    "[disk-watchdog] pruned %d sample(s) older than %d days",
+                    pruned,
+                    SAMPLE_RETENTION_DAYS,
                 )
+        except Exception:  # noqa: BLE001 — retention is best-effort
+            logger.warning(
+                "[disk-watchdog] sample prune failed (retention continues)",
+                exc_info=True,
+            )
 
     async def follow_through(
         self, verdict: ReclaimVerdict, *, reason: str = ""
     ) -> dict:
         """The async half of a sustained verdict: fences → dispatch →
         alerts (rule 5: report, never silence)."""
-        outcome: dict = {"sustained": True, "reason": reason}
+        outcome: dict = {"sustained": bool(verdict.sustained), "reason": reason}
         severity = "critical" if verdict.relay else "caution"
 
         # Config-degraded: the NEUTRAL posture — dispatch fail-closed,
@@ -298,8 +446,12 @@ class DiskWatchdogService:
             return outcome
 
         # The authorised dispatch (verdict-gated; the evaluator's token
-        # is burned inside).
-        result = self.actuator.dispatch_reclaim_lane(verdict, reason=reason)
+        # is burned inside). C1: the dispatcher is a COROUTINE — it must
+        # be awaited, or the enqueue never happens and the receipt names
+        # a phantom lane.
+        result = await self.actuator.dispatch_reclaim_lane(
+            verdict, reason=reason
+        )
         outcome["dispatched"] = result.dispatched
         if result.dispatched:
             await self.alerter.emit(
@@ -354,8 +506,14 @@ class DiskWatchdogService:
         sustained one is bound by rule 6 / rule 3 identically.
         """
         # Fresh sample (sync, cheap — on the CALLER's thread via to_thread
-        # is unnecessary: statvfs is microseconds).
-        sample = self.sampler.tick()
+        # is unnecessary: statvfs is microseconds). W1: the sampler's own
+        # consumer is muted for this tick — run_now is the SINGLE
+        # follow-through for the sample it just took.
+        self._manual_tick = True
+        try:
+            sample = self.sampler.tick()
+        finally:
+            self._manual_tick = False
         samples = self.sampler.ring_snapshot()
         verdict = self.evaluator.evaluate(samples)
         liveness.publish(
@@ -373,6 +531,22 @@ class DiskWatchdogService:
             "verdict": self._verdict_view(verdict),
             "sample": self._sample_view(sample),
         }
+        if not verdict.config_valid:
+            # C3: a DEGRADED config is not a breach but it MUST be said
+            # (rule 5) — the manual path emits through the same follow-
+            # through, whose first branch is the degraded alert. Nothing
+            # is dispatched (fail-closed).
+            follow = await self.follow_through(
+                verdict,
+                reason=f"manual run by {requester_agent_id or 'unknown'}: {reason}",
+            )
+            base.update(follow)
+            base["dispatched"] = False
+            base["result"] = (
+                "config degraded (NEUTRAL): destructive trigger "
+                f"fail-closed; alert fail-open — {verdict.reason}"
+            )
+            return base
         if not verdict.sustained:
             base["dispatched"] = False
             base["result"] = (
@@ -406,14 +580,21 @@ class DiskWatchdogService:
         anchors = []
         for kind in ("disk-cleanup", "worktree-reclaim"):
             ok, next_allowed, view = self.fences.check_lane_window(kind)
-            anchors.append(
-                {
-                    "kind": kind,
-                    "admissible": ok,
-                    "next_allowed_at": next_allowed,
-                    **view,
-                }
-            )
+            # W2: the anchor VIEW carries the ANCHOR's kind — letting it
+            # inline after the requested key silently rewrote ``kind`` on
+            # a cross-kind anchor (the 24 h window is population-only, so
+            # a disk-cleanup anchor is read while asking about
+            # worktree-reclaim). The requested kind WINS; the anchor's own
+            # kind is reported separately.
+            entry: dict = {
+                key: value for key, value in view.items() if key != "kind"
+            }
+            if "kind" in view:
+                entry["anchor_kind"] = view["kind"]
+            entry["admissible"] = ok
+            entry["next_allowed_at"] = next_allowed
+            entry["kind"] = kind
+            anchors.append(entry)
         return {
             "armed": True,
             "config": self.config.as_dict(),
@@ -498,19 +679,39 @@ class DiskWatchdogService:
             "instance_mode": "new_instance",
             "schedule": "0 * * * *",
             "condition": condition,
+            # The SYSTEM IDENTITY — the upsert key (never the label).
+            "system_key": BACKSTOP_SYSTEM_KEY,
         }
-        # Idempotent by label: adopt the live row, never duplicate.
-        existing = await asyncio.to_thread(
-            self._find_live_row, repo, BACKSTOP_LABEL
-        )
+        # Idempotent by SYSTEM IDENTITY (C2 fix-round 2): the row's config
+        # carries ``system_key`` and the upsert matches THAT — never the
+        # human label. A rename (or a foreign row squatting the label)
+        # can no longer shadow, duplicate, or hijack the backstop.
+        existing = await asyncio.to_thread(self._find_system_row, repo)
         if existing is not None:
             self._backstop_source_id = getattr(existing, "source_id", None)
             return self._backstop_source_id
 
+        label = BACKSTOP_LABEL
+        squatter = await asyncio.to_thread(self._find_live_row, repo, label)
+        if squatter is not None:
+            # A live row owns our label but is NOT the backstop (no
+            # system_key): mint under a distinct, deterministic label so
+            # the two rows never share a name the operator cannot tell
+            # apart. The squatter is reported, never adopted.
+            logger.warning(
+                "[disk-watchdog] label %r is held by a NON-backstop row "
+                "(source_id=%s) — minting the backstop as %r (system "
+                "identity is the config key, not the name)",
+                label,
+                getattr(squatter, "source_id", "?"),
+                f"{label}-system",
+            )
+            label = f"{label}-system"
+
         row = await asyncio.to_thread(
             repo.create_source_config,
             SCHEDULER_SOURCE_TYPE,
-            BACKSTOP_LABEL,
+            label,
             config_json,
             None,
             True,   # enabled
@@ -547,8 +748,47 @@ class DiskWatchdogService:
         )
         return self._backstop_source_id
 
+    def _find_system_row(self, repo: Any) -> Any | None:
+        """The LIVE backstop row by SYSTEM IDENTITY (config ``system_key``).
+
+        C2: identity is the config key, NEVER the human label — a rename
+        (or a foreign row squatting the label) must not be able to
+        shadow, duplicate, or hijack the protected backstop.
+        """
+        try:
+            page_size = 200
+            offset = 0
+            while True:
+                page = list(
+                    repo.list_source_configs(None, None, page_size, offset)
+                    or []
+                )
+                for row in page:
+                    config = getattr(row, "config", None) or {}
+                    if not isinstance(config, dict):
+                        continue
+                    if config.get("system_key") != BACKSTOP_SYSTEM_KEY:
+                        continue
+                    if getattr(row, "status", None) in (None, "cancelled"):
+                        continue
+                    return row
+                if len(page) != page_size:
+                    return None
+                offset += page_size
+        except Exception as exc:  # noqa: BLE001 — unreadable ⇒ absent
+            logger.warning(
+                "[disk-watchdog] backstop system-key scan failed (%s) — "
+                "treating as absent",
+                exc,
+            )
+            return None
+
     def _find_live_row(self, repo: Any, label: str) -> Any | None:
-        """The live row owning ``label`` (the namespace scan, paged)."""
+        """The live row owning ``label`` (the namespace scan, paged).
+
+        USED ONLY to detect a LABEL SQUATTER before minting (C2) — the
+        backstop identity itself is ``_find_system_row``.
+        """
         try:
             page_size = 200
             offset = 0

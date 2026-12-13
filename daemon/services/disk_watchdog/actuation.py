@@ -39,6 +39,7 @@ token as the final non-empty line — ``kind=disk-cleanup`` or
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -109,6 +110,15 @@ class Actuator:
         self._fences = fences
         self._job_queue_service_provider = job_queue_service_provider
         self._agent_exists = agent_exists
+        # C1 (fix-round 2): the IN-PROCESS reservation lock. The rule-6
+        # read (``pre_dispatch``) and the anchor RESERVATION must be one
+        # atomic step, otherwise two concurrent ticks can both read
+        # "window clear" and both dispatch. K4(a) makes this daemon the
+        # ONLY authoriser, so the process is the uniqueness domain — the
+        # reservation row (written with an empty lane_ref BEFORE the
+        # enqueue await) then carries the window for every later reader.
+        # Non-blocking: a second concurrent dispatch refuses outright.
+        self._dispatch_lock = threading.Lock()
 
     # ── the commission text ─────────────────────────────────────────────
 
@@ -166,7 +176,7 @@ class Actuator:
 
     # ── THE AUTHORISED DISPATCH ENTRY (rule 5) ──────────────────────────
 
-    def dispatch_reclaim_lane(
+    async def dispatch_reclaim_lane(
         self,
         verdict: ReclaimVerdict | None,
         *,
@@ -174,6 +184,17 @@ class Actuator:
         requester: str = "",
     ) -> DispatchResult:
         """Dispatch ONE reclaim lane for an EVALUATOR-MINTED verdict.
+
+        ASYNC (fix-round 2, C1): the job queue's entry point
+        ``JobQueueService.enqueue`` is ``async def`` — a synchronous
+        caller would enqueue NOTHING (the coroutine is dropped), which
+        is the phantom-dispatch defect this signature closes. Callers
+        MUST await this coroutine:
+
+        * the tick path awaits it inside ``follow_through`` (the daemon
+          loop, or a fresh loop on the sampler thread);
+        * the manual path (``run_now``) awaits it inside the same
+          ``follow_through``.
 
         THE ONLY authorisation path. Refuses (never dispatches) when:
 
@@ -186,8 +207,13 @@ class Actuator:
         * the config is degraded (NEUTRAL — fail-closed);
         * the job service is unavailable.
 
-        On SUCCESS the rule-6 anchor is written AT the dispatch moment
-        with ``lane_ref = job.job_id``. On FAILURE the anchor (if
+        THE ANCHOR PROTOCOL (fix-round 2): the rule-6 anchor is
+        RESERVED (empty ``lane_ref``) inside the same critical step as
+        the fence read, BEFORE the enqueue await, so a concurrent tick
+        can never see a clear window while this dispatch is suspended.
+        After the awaited enqueue the reservation is stamped with the
+        REAL ``lane_ref = job.job_id``; a failed enqueue VOIDS the
+        reservation — no live anchor survives a failed dispatch.
         already minted) is voided — no live anchor survives a failed
         dispatch.
         """
@@ -236,64 +262,116 @@ class Actuator:
                 ),
             )
 
-        # ── 2. the fences (rule 6 then rule 3) ─────────────────────────────
-        decision = self._fences.pre_dispatch(kind)
-        if not decision.admissible:
+        # ── 2. the ATOMIC critical section (fix-round 2, C1) ──────────────
+        # fence read → token burn → anchor RESERVATION, under the
+        # in-process dispatch lock. The lock is RELEASED the moment the
+        # reservation row exists: from that point the row ITSELF bars a
+        # concurrent tick (rule 6 reads it), so the enqueue await never
+        # holds the lock.
+        if not self._dispatch_lock.acquire(blocking=False):
             return DispatchResult(
                 dispatched=False,
                 refused_reason=(
-                    "refused by fences: " + decision.reason_text
-                ),
-                detail={"census": decision.census},
-            )
-
-        # ── 3. the target agent ────────────────────────────────────────────
-        agent_id = self.resolve_agent(kind)
-        if not agent_id:
-            return DispatchResult(
-                dispatched=False,
-                refused_reason=(
-                    f"refused: no target agent resolvable for kind={kind}"
+                    "refused: another dispatch is already in flight "
+                    "(in-process dispatch lock) — a racing tick cannot "
+                    "open a second lane"
                 ),
             )
+        reserved_anchor_id: int | None = None
+        agent_id = ""
+        try:
+            # ── 2a. the fences (rule 6 then rule 3) ───────────────────────
+            decision = self._fences.pre_dispatch(kind)
+            if not decision.admissible:
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        "refused by fences: " + decision.reason_text
+                    ),
+                    detail={"census": decision.census},
+                )
 
-        # ── 3b. burn the capability token (ONE-SHOT, after the fences) ─────
-        # The consume re-verifies atomically: a raced/forged/stale token
-        # fails HERE, before any enqueue. After this point the verdict
-        # cannot dispatch again (replay-proof).
-        if not getattr(self._evaluator, "consume_token", _no_authorisation)(
-            verdict.token,
-            kind=verdict.kind,
-            population=verdict.population,
-        ):
-            return DispatchResult(
-                dispatched=False,
-                refused_reason=(
-                    "refused: capability token could not be burned "
-                    "(not a live evaluator mint) — THE DAEMON EVALUATOR "
-                    "IS THE ONLY AUTHORISER of a reclaim dispatch"
-                ),
-            )
+            # ── 2b. the target agent ──────────────────────────────────────
+            agent_id = self.resolve_agent(kind)
+            if not agent_id:
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        f"refused: no target agent resolvable for kind={kind}"
+                    ),
+                )
 
-        # ── 4. the commission ──────────────────────────────────────────────
+            # ── 2c. burn the capability token (ONE-SHOT, after the fences) ──
+            # The consume re-verifies atomically: a raced/forged/stale token
+            # fails HERE, before any enqueue. After this point the verdict
+            # cannot dispatch again (replay-proof).
+            if not getattr(self._evaluator, "consume_token", _no_authorisation)(
+                verdict.token,
+                kind=verdict.kind,
+                population=verdict.population,
+            ):
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        "refused: capability token could not be burned "
+                        "(not a live evaluator mint) — THE DAEMON EVALUATOR "
+                        "IS THE ONLY AUTHORISER of a reclaim dispatch"
+                    ),
+                )
+
+            # ── 2d. RESERVE the rule-6 anchor (BEFORE the await) ──────────
+            # The reservation carries an EMPTY lane_ref on purpose: the
+            # window is claimed at the same instant the decision is made,
+            # so the coroutine suspension below can never expose a clear
+            # window to a racing tick. The real lane_ref is stamped after
+            # the awaited enqueue. A reservation that cannot be written is
+            # FAIL-CLOSED (an unanchored dispatch would let the NEXT tick
+            # open a second lane on the same population).
+            try:
+                reserved_anchor_id = self._fences.record_anchor(kind, "")
+            except Exception as exc:  # noqa: BLE001 — fail-closed
+                logger.warning(
+                    "[disk-watchdog] rule-6 anchor RESERVATION failed "
+                    "(%s: %s) — refusing the dispatch (fail-closed: an "
+                    "unanchored lane would let a second lane through)",
+                    type(exc).__name__,
+                    exc,
+                )
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        "refused: the rule-6 anchor could not be reserved "
+                        f"({type(exc).__name__}: {exc}) — fail-closed, no "
+                        "lane without a durable window claim"
+                    ),
+                )
+        finally:
+            self._dispatch_lock.release()
+
+        # ── 3. the commission ──────────────────────────────────────────────
         message = self.build_commission(verdict, kind, reason=reason)
 
-        # ── 5. the INTERNAL DISPATCH API ───────────────────────────────────
+        # ── 4. the INTERNAL DISPATCH API ───────────────────────────────────
         job_queue_service = (
             self._job_queue_service_provider()
             if self._job_queue_service_provider is not None
             else self._resolve_job_service()
         )
         if job_queue_service is None:
+            if reserved_anchor_id is not None:
+                self._fences.void_anchor(reserved_anchor_id)
             return DispatchResult(
                 dispatched=False,
                 refused_reason=(
                     "refused: job queue service unavailable — dispatch "
-                    "not possible (fail-closed; the anchor stays open)"
+                    "not possible (fail-closed; the reservation was voided)"
                 ),
             )
         try:
-            job = job_queue_service.enqueue(
+            # C1: enqueue is ``async def`` on the real JobQueueService —
+            # it MUST be awaited, otherwise the coroutine is dropped, no
+            # job exists, and the receipt would name a phantom lane.
+            job = await job_queue_service.enqueue(
                 agent_id=agent_id,
                 message=message,
                 source="disk_watchdog",
@@ -311,9 +389,14 @@ class Actuator:
                 job_type="task",
             )
         except Exception as exc:  # noqa: BLE001 — fail-closed, said via alert
+            # W3 + C1: VOID the reservation — no live anchor survives a
+            # failed dispatch (rule 6 would otherwise bar the population
+            # for 24 h on a lane that never existed).
+            if reserved_anchor_id is not None:
+                self._fences.void_anchor(reserved_anchor_id)
             logger.warning(
-                "[disk-watchdog] dispatch failed (%s: %s) — no anchor "
-                "written (fail-closed)",
+                "[disk-watchdog] dispatch failed (%s: %s) — reservation "
+                "voided (fail-closed)",
                 type(exc).__name__,
                 exc,
             )
@@ -321,25 +404,38 @@ class Actuator:
                 dispatched=False,
                 refused_reason=(
                     f"refused: dispatch failed ({type(exc).__name__}: {exc}) "
-                    "— no live anchor was left"
+                    "— the reservation was voided, no live anchor was left"
                 ),
             )
 
         lane_ref = str(getattr(job, "job_id", "") or "")
-        anchor_id = None
-        try:
-            anchor_id = self._fences.record_anchor(kind, lane_ref)
-        except Exception:  # noqa: BLE001 — an anchor failure voids the lane?
-            # The lane IS dispatched; a missing anchor would let a
-            # second lane through — the safer side is to NOT record
-            # success and let the caller alert loudly. The anchor
-            # failure is logged; the anchor-less state fail-OPENS the
-            # next rule-6 read (admissible), which the alert reports.
-            logger.exception(
-                "[disk-watchdog] anchor write failed AFTER dispatch — "
-                "rule-6 window will read admissible; LOUD alert required"
+        if not lane_ref:
+            # A job object with no id cannot be referenced: the lane would
+            # be a PHANTOM (dispatched=True, lane_ref="") — exactly the C1
+            # defect. Void and refuse instead.
+            if reserved_anchor_id is not None:
+                self._fences.void_anchor(reserved_anchor_id)
+            return DispatchResult(
+                dispatched=False,
+                refused_reason=(
+                    "refused: the enqueued job carried no id — a lane with "
+                    "an empty reference is a phantom (fail-closed; the "
+                    "reservation was voided)"
+                ),
             )
 
+        anchor_id = reserved_anchor_id
+        if anchor_id is not None:
+            # Stamp the REAL reference onto the reservation. The row is
+            # the window claim; the stamp is the record.
+            try:
+                self._fences.update_anchor(anchor_id, lane_ref)
+            except Exception:  # noqa: BLE001 — the lane IS dispatched
+                logger.exception(
+                    "[disk-watchdog] anchor STAMP failed AFTER dispatch — "
+                    "the reservation stands (window claimed) but its "
+                    "lane_ref is empty; inspect disk_watchdog_lane_anchor"
+                )
         return DispatchResult(
             dispatched=True,
             lane_ref=lane_ref,

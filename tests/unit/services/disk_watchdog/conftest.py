@@ -78,7 +78,14 @@ class FakeJobQueueService:
         self.calls: list[dict] = []
         self._counter = 0
 
-    def enqueue(self, **kwargs):
+    async def enqueue(self, **kwargs):
+        """ASYNC on purpose: ``JobQueueService.enqueue`` is ``async def``.
+
+        A sync fake (fix-round 1) HID the C1 phantom-dispatch defect — the
+        production call site awaited nothing. The fake must have the real
+        shape so a sync caller fails loudly here instead of silently
+        enqueueing nothing.
+        """
         self._counter += 1
         job_id = f"job-{self._counter:04d}"
         self.calls.append({"job_id": job_id, **kwargs})

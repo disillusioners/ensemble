@@ -171,4 +171,8 @@ async def test_comment_justification_carried(engine):
     assert "NOT the mechanism" in svc_text
     assert "improves the system" in svc_text
     assert "schedule_condition" in svc_text
-    assert "Do NOT resume central-maintenance-weekly-v2" not in svc_text or True
+    # W5 (fix-round 2): the old line read
+    #   assert "Do NOT resume central-maintenance-weekly-v2" not in svc_text or True
+    # which can NEVER fail. D3 ruled central-maintenance-weekly-v2 dead and
+    # NOT a dependency of this service — assert the NAME is absent outright.
+    assert "central-maintenance-weekly-v2" not in svc_text

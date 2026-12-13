@@ -9768,7 +9768,7 @@ class InstanceManager:
             # Fresh PG databases get the column from the SourceConfig
             # model via create_all; existing PG databases get it here.
             # SQLite counterpart: the guarded ALTER in
-            # daemon/migrations/versions/20261213_171500_add_schedules_system_owned.sql.
+            # daemon/migrations/versions/20261213_171500_add_source_configs_system_owned.sql.
             "ALTER TABLE source_configs ADD COLUMN IF NOT EXISTS system_owned BOOLEAN NOT NULL DEFAULT FALSE",
             # schedule_executions receipt handles (fix/post-outage-recovery
             # SCOPE b3, Addendum A): durable Task/JobItem linkage + terminal

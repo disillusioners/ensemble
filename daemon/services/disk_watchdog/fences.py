@@ -243,8 +243,14 @@ class Fences:
     ) -> int | None:
         """Insert the rule-6 anchor BOUND TO THE DISPATCH MOMENT.
 
-        Called by actuation AFTER the dispatch succeeds, with the
-        lane's reference. Returns the anchor row id (or None).
+        Fix-round 2 (C1): actuation calls this BEFORE the enqueue await
+        with an EMPTY ``lane_ref`` — the row is the window RESERVATION,
+        so no concurrent tick can see a clear window while the dispatch
+        coroutine is suspended. After the awaited enqueue the same row
+        is stamped with the real reference via ``update_anchor``; a
+        failed enqueue voids it.
+
+        Returns the anchor row id (or None).
         """
         from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
 
@@ -256,6 +262,10 @@ class Fences:
             lane_ref=str(lane_ref),
         )
         return storage.insert_anchor(self._engine, row)
+
+    def update_anchor(self, anchor_id: int, lane_ref: str) -> None:
+        """Stamp the REAL lane reference onto a reserved anchor (C1)."""
+        storage.update_anchor_lane_ref(self._engine, anchor_id, lane_ref)
 
     def void_anchor(self, anchor_id: int) -> None:
         """Delete a just-minted anchor after a FAILED dispatch — no

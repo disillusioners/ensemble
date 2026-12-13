@@ -32,6 +32,8 @@ from daemon.services.scheduling_service import (
     REST_CALLER_ID,
     ScheduleCreatePayload,
     LabelNamespaceUnavailable,
+    SystemOwnedScheduleError,
+    assert_system_owned_writable,
     is_armed,
     live_label_conflict,
     listing_view,
@@ -416,6 +418,14 @@ async def cancel_schedule(schedule_id: str, request: Request):
     # already-cancelled → 409 (cancel is terminal).
     try:
         cancelled = await manager.scheduling_service.cancel_schedule(schedule_id)
+    except SystemOwnedScheduleError as e:
+        # C2: the SERVICE guard refuses a system-owned row; REST inherits
+        # it. Map it to 403 (not the generic 404) so the caller can tell
+        # "protected" from "missing".
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "SCHEDULE_SYSTEM_OWNED", "message": str(e)},
+        )
     except LabelNamespaceUnavailable as e:
         raise HTTPException(
             status_code=503,
@@ -508,6 +518,19 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
                 "code": "SCHEDULE_ALREADY_CANCELLED",
                 "message": f"Schedule {schedule_id} is cancelled and cannot be updated (cancel is terminal)",
             },
+        )
+
+    # C2: SYSTEM-OWNED PROTECTION. The PUT route merges a FREE-FORM config
+    # (condition / agent / message / paused) and writes the row directly —
+    # it does not pass through ``scheduling_service.update_schedule``, so
+    # the service guard cannot be inherited implicitly. Read it explicitly
+    # here (default-REFUSE; the single operator override is the daemon env).
+    try:
+        assert_system_owned_writable(existing, operation="rest-put-config-merge")
+    except SystemOwnedScheduleError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "SCHEDULE_SYSTEM_OWNED", "message": str(exc)},
         )
 
     # sched-metric-rest — condition write-boundary validation. When the
@@ -964,6 +987,17 @@ async def stop_schedule(schedule_id: str, request: Request):
                 "code": "SCHEDULE_ALREADY_CANCELLED",
                 "message": f"Schedule {schedule_id} is cancelled and cannot be stopped (cancel is terminal)",
             },
+        )
+
+    # C2: a SYSTEM-OWNED schedule cannot be stopped by an ordinary caller —
+    # stopping the disk-watchdog backstop silences the protected hourly
+    # lane. Default-REFUSE (the operator override is the daemon env).
+    try:
+        assert_system_owned_writable(source, operation="rest-stop")
+    except SystemOwnedScheduleError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "SCHEDULE_SYSTEM_OWNED", "message": str(exc)},
         )
 
     # Stop the scheduler adapter

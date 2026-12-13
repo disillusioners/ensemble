@@ -341,8 +341,9 @@ def create_scheduling_tools(
                     "NOT agent-cancellable; the disk-watchdog hourly "
                     "backstop is the motivating protected row and an agent "
                     "cancelling the critical disk lane must be impossible. "
-                    "Operator cancellation goes through the REST surface "
-                    "(DELETE /api/schedules/{id}) only."
+                    "REST DELETE also refuses by default; the ONLY override "
+                    "is the operator daemon env "
+                    "ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE=1."
                 )
             result = await scheduling_service.cancel_schedule(resolved_id)
             echo: dict[str, Any] = result.model_dump()

@@ -47,6 +47,13 @@ def _sustained_verdict(ev: Evaluator):
     )
 
 
+def _dispatch(act, verdict, **kwargs):
+    """Run the (async) authorised dispatch entry to completion."""
+    import asyncio
+
+    return asyncio.run(act.dispatch_reclaim_lane(verdict, **kwargs))
+
+
 def _actuator(engine, job_service, *, evaluator=None, fences=None):
     ev = evaluator or Evaluator(_cfg())
     return Actuator(
@@ -62,7 +69,7 @@ def _actuator(engine, job_service, *, evaluator=None, fences=None):
 def test_dispatch_refuses_absent_verdict(engine):
     jobs = FakeJobQueueService()
     act = _actuator(engine, jobs)
-    result = act.dispatch_reclaim_lane(None)
+    result = _dispatch(act, None)
     assert result.dispatched is False
     assert "ONLY AUTHORISER" in result.refused_reason
     assert jobs.calls == []
@@ -74,7 +81,7 @@ def test_dispatch_refuses_forged_verdict(engine):
     verdict = _sustained_verdict(ev)
     forged = replace(verdict, token="fabricated-token")
     act = _actuator(engine, jobs, evaluator=ev)
-    result = act.dispatch_reclaim_lane(forged)
+    result = _dispatch(act, forged)
     assert result.dispatched is False
     assert "not a live evaluator mint" in result.refused_reason
     assert jobs.calls == []
@@ -85,7 +92,7 @@ def test_dispatch_refuses_not_sustained(engine):
     ev = Evaluator(_cfg())
     spike = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0)])
     act = _actuator(engine, jobs, evaluator=ev)
-    result = act.dispatch_reclaim_lane(spike)
+    result = _dispatch(act, spike)
     assert result.dispatched is False
     assert jobs.calls == []
 
@@ -96,7 +103,7 @@ def test_dispatch_refuses_stale_verdict(engine):
     verdict = _sustained_verdict(ev)
     ev._clock = lambda: verdict.issued_at_epoch + 10_000.0
     act = _actuator(engine, jobs, evaluator=ev)
-    result = act.dispatch_reclaim_lane(verdict)
+    result = _dispatch(act, verdict)
     assert result.dispatched is False
     assert jobs.calls == []
 
@@ -108,7 +115,7 @@ def test_dispatch_refuses_when_fences_refuse(engine):
     fences = Fences(engine, _cfg())
     fences.record_anchor(KIND_DISK_CLEANUP, "job-existing")  # rule 6 bars it
     act = _actuator(engine, jobs, evaluator=ev, fences=fences)
-    result = act.dispatch_reclaim_lane(verdict)
+    result = _dispatch(act, verdict)
     assert result.dispatched is False
     assert "rule 6" in result.refused_reason
     assert jobs.calls == []
@@ -119,14 +126,14 @@ def test_valid_verdict_dispatches_and_anchors(engine):
     ev = Evaluator(_cfg())
     verdict = _sustained_verdict(ev)
     act = _actuator(engine, jobs, evaluator=ev)
-    result = act.dispatch_reclaim_lane(verdict)
+    result = _dispatch(act, verdict)
     assert result.dispatched is True
     assert result.agent_id == "maintenancer"
     assert jobs.calls[0]["source"] == "disk_watchdog"
     assert jobs.calls[0]["job_type"] == "task"
     assert result.anchor_id is not None
     # One-shot: the token is burned — a replay is refused.
-    assert act.dispatch_reclaim_lane(verdict).dispatched is False
+    assert _dispatch(act, verdict).dispatched is False
 
 
 def test_commission_ends_with_bare_kind_token(engine):
@@ -157,7 +164,7 @@ def test_worktree_reclaim_targets_giter(engine):
 
     # 1. Re-targeting the disk-cleanup token at worktree-reclaim ⇒
     #    REFUSED (binding mismatch, before any fence/agent work).
-    refused = act.dispatch_reclaim_lane(
+    refused = _dispatch(act, 
         replace(verdict, kind=KIND_WORKTREE_RECLAIM)
     )
     assert refused.dispatched is False
@@ -174,7 +181,7 @@ def test_worktree_reclaim_targets_giter(engine):
         issued_at=verdict.issued_at_epoch,
     )
     wt_verdict = replace(verdict, kind=KIND_WORKTREE_RECLAIM, token=bound)
-    result = act.dispatch_reclaim_lane(wt_verdict)
+    result = _dispatch(act, wt_verdict)
     assert result.dispatched is True
     assert result.agent_id == "giter"
     assert jobs.calls[0]["message"].rstrip().endswith("kind=worktree-reclaim")
@@ -185,14 +192,14 @@ def test_dispatch_failure_leaves_no_live_anchor(engine):
     from daemon.services.disk_watchdog.fences import Fences
 
     class _BoomQueue:
-        def enqueue(self, **_k):
+        async def enqueue(self, **_k):
             raise RuntimeError("queue down")
 
     ev = Evaluator(_cfg())
     verdict = _sustained_verdict(ev)
     fences = Fences(engine, _cfg())
     act = _actuator(engine, _BoomQueue(), evaluator=ev, fences=fences)
-    result = act.dispatch_reclaim_lane(verdict)
+    result = _dispatch(act, verdict)
     assert result.dispatched is False
     # The rule-6 window is still open (no live anchor survived).
     ok, _, _ = fences.check_lane_window(KIND_DISK_CLEANUP)

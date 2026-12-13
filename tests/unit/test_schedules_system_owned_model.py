@@ -5,7 +5,7 @@ Pins:
 (a) the MODEL — ``SourceConfig.system_owned`` exists, nullable=False,
     server-defaulted FALSE, default False (every pre-existing row reads
     as unprotected), and ``to_dict()`` echoes it;
-(b) the MIGRATION — the additive ``*_add_schedules_system_owned.sql``
+(b) the MIGRATION — the additive ``*_add_source_configs_system_owned.sql``
     file exists, its UP section is ADDITIVE-ONLY (one ADD COLUMN with
     the NOT NULL DEFAULT false, NO DROP), the house idempotent-skip
     contract holds (plain ADD COLUMN on SQLite — ``IF NOT EXISTS`` is a
@@ -29,7 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 MIGRATION_PATH = (
     REPO_ROOT
-    / "daemon/migrations/versions/20261213_171500_add_schedules_system_owned.sql"
+    / "daemon/migrations/versions/20261213_171500_add_source_configs_system_owned.sql"
 )
 
 
@@ -145,7 +145,7 @@ class TestAdditiveMigration:
         snake_case tail."""
         name = MIGRATION_PATH.name
         assert name.startswith("2026"), f"bad timestamp prefix: {name}"
-        assert name.endswith("_add_schedules_system_owned.sql"), (
+        assert name.endswith("_add_source_configs_system_owned.sql"), (
             f"bad migration name: {name}"
         )
 

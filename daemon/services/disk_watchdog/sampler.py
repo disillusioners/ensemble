@@ -130,6 +130,9 @@ class DiskSampler:
         self._last_cost_s: float = 0.0
         self._recent_costs: deque[float] = deque(maxlen=COST_WINDOW)
         self._persist_errors = 0
+        #: W7 — the gap (clock seconds) between the PREVIOUS sample and
+        #: the one just taken. None until a second tick exists.
+        self._last_tick_gap_s: float | None = None
 
     # ── introspection ───────────────────────────────────────────────────
 
@@ -196,6 +199,16 @@ class DiskSampler:
         if self._last_sample_epoch <= 0.0:
             return None
         return max(0.0, self._clock() - self._last_sample_epoch)
+
+    @property
+    def last_tick_gap_s(self) -> float | None:
+        """W7 — clock gap between the previous and the newest sample.
+
+        ``None`` until a second tick exists. A gap far above the
+        interval means the sampler STALLED (the watchdog was blind for
+        that span); the consumer alerts on it.
+        """
+        return self._last_tick_gap_s
 
     def avg_sample_cost_ms(self) -> float | None:
         """The rolling recent-window per-sample cost, in MILLISECONDS.
@@ -271,7 +284,14 @@ class DiskSampler:
             with self._lock:
                 self._ring.append(sample)
                 self._last_sample = sample
-            self._last_sample_epoch = self._clock()
+            now_epoch = self._clock()
+            if self._last_sample_epoch > 0.0:
+                # W7: the gap SINCE the previous sample — a value far
+                # above the interval is a stall the consumer must report.
+                self._last_tick_gap_s = max(
+                    0.0, now_epoch - self._last_sample_epoch
+                )
+            self._last_sample_epoch = now_epoch
             self._persist(sample)
         except Exception as exc:  # noqa: BLE001 — the tick must survive
             error = f"{type(exc).__name__}: {exc}"
