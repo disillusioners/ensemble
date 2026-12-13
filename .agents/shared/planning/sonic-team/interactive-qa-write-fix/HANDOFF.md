@@ -190,8 +190,7 @@ Suites measured on 86edafb17 (venv interpreter; env scrubbed; not re-run at this
   tests/unit/services/test_live_view_qa_render.py, tests/unit/services/test_live_view_interactive_service.py
   MEASURED on 86edafb17: 193 passed, 0 failed (242 s). The five tester-target suites are a subset
   and are green. Also: tests/test_api.py 36 passed / 11 failed (the 11 pre-existing; base-comparison
-  established). The fence-module test count for THIS cycle is 43, measured on f7cc9b4a1 (the
-  parent of this commit).
+  established). The fence-module test count for THIS cycle is 43 (43 collected, 43 passed). It was first measured on f7cc9b4a1 and re-confirmed on the current tip — the fence module is unchanged since f7cc9b4a1.
 
 Browser proof (the harness IS the committed artifact, unchanged by the fix):
   PATHS: tests/browser/qa_write_path_harness.mjs, tests/browser/serve_qa_fixture.py,
