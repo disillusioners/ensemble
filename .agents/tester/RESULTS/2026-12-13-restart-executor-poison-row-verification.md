@@ -121,3 +121,34 @@ Entrypoints: `upgrade_journal.py:5727 classify_executor_exit` (`client_exit_code
 - Dual-side gate: `/tmp/rr-nc-base` (base scratch, local git), `/tmp/rr-nc-{BASE,LANE}.log`, `/tmp/rr-nc2-*`, `/tmp/rr-nc3-*`.
 - Sweep logs: `/tmp/rr-sw{1..12}-*`.
 - Frozen base: `/home/nea/rr-poison-base-d9f740f1d` + `.tar` (sha256 above).
+
+
+---
+
+# ADDENDUM — FINAL TREE RE-RUN (2026-12-13, later)
+
+Lane tip moved to **`704ec29d0`** (5 commits: `03b547514`, `07da07c52`, docs `4825ac32c`, `51dcd5553` DUAL_FIGHT ordering, `704ec29d0` observed-rc preference).
+Delta vs base = **13 files, +2684/−46** (verified exact). Frozen base `/home/nea/rr-poison-base-d9f740f1d` unchanged.
+Scratch trees: `/tmp/rr2-base` (HEAD `d9f740f1d` + the 5 final lane test files overlaid, `status` = exactly 5 paths) and
+`/tmp/rr2-prefix-4825ac32c` (real commit `4825ac32c`, product pre-T8-fix; final tests overlaid for the T8 probe — 3 visible modified paths because 2 of the 5 were already final at that commit).
+
+## Final-tree verdicts
+
+| Item | Verdict | Evidence |
+|---|---|---|
+| 1. T8 DUAL_FIGHT three-tree | **PASS** | **Lane `704ec29d0`: 77P/0F rc=0 76 s.** Base `d9f740f1d` (+final tests): **22P/55F rc=1 23 s** — JX absent family-wide (`T1 exactly ONE executor_exit row expected 1 actual 0`; `T4a JX=-1 TERM=-1`; `T5 signal JX row actual: <empty>`; `T7 expected 1 actual 0`). Prefix `4825ac32c` (+final tests): **72P/5F rc=1 77 s** — **the inversion**: `T8 JX row OLDER than halt expected JX_IDX<TERM_IDX actual JX=1 TERM=0`; `wake … expected halt actual executor_exit`; `label expected halted-for-human actual "executor exited (pre-mutation)"`; plus `T8 wrapper branch=0 emitters=3` and `T6c pre-clamp absent (999999)`. Lane T8 assertions: exit 78, fault journaled, 0|1 JX rows, **JX older than halt**, halt newest, **wake=halt**, **halted-for-human**, recovery composition line, **lock released**, 3-emitter wrapper. |
+| 2. Changed-unit suites | **PASS** | `RJ_ONLY=restart-executor` **77P/0F** rc=0 76 s (lane) · `preflight_journal_parity` **95P/0F** rc=0 (`/tmp/rr2-pack1.log`) · `executor_reaper_classifier` **28P/0F** rc=0 10 s · `test_upgrade_journal_write_hardening` **20P/0F** rc=0 10 s · `test_upgrade_preflight_daemon_side` **54P/0F** rc=0 12 s. **All five match the developer's claims exactly.** |
+| 3. Collateral net-new-reds re-check (9 packs) | **NOT RE-VERIFIED on the final tree — BLOCKED** | Five consecutive child executions (4 distinct instances, including a previously healthy one) died with the same upstream error before completing a single command: `openai: Upstream request failed: [validation_error] Validation failed: input/N/output: must be string; must be array; must match a schema in anyOf`. No log artifact was produced (`/tmp/rr2c-*.log` absent); `/tmp/rr2-base` untouched (5 overlays). The last measurement of these 9 packs remains the **v1 sweep on `07da07c52`** (census 11P/1F=base, watchdog 67P/1F=base byte-identical, supervision 232P/33F/1S=base byte-identical, tool_interlock 441P/1F/1S=base identical, release_journal §1–§5 prefix green both, tear_class 54P/0F, defer_kind 3P/0F, systemd_live 2P/0F, alerting 72P/0F). Residual risk: `51dcd5553` adds lib.sh (+40) and restart.sh (+77), and `704ec29d0` adds upgrade_journal.py (+51) / sweep (+22) — so collateral re-verification on the final tree is a genuine, unclosed gap. |
+| 4. M3 observed-rc fallback | **PASS (lane) / partial (base)** | Lane: classifier **28P/0F** includes `test_m3_dead_row_rc_fallback_chain` (`:300`, chain cited → observed 1/78/−1/None) and `test_m3_halt_row_without_rc_falls_back_to_observed_client_rc` (`:683`) — green. Source: `upgrade_journal.py:5810-5836` (cited rc → `client_exit_code` → None, with `rc_src` provenance) and `upgrade_journal_sweep.py:4016-4037` (`cited_rc = cls.exit_code or 0` + `rc_frag`). Base-side reproduction of the fallback RED was blocked with item 3; the v1 base-vs-lane classifier diff (18P/8F → 26P/0F) remains the base-side evidence for the observed-exit family. |
+| 5. JX-ordering invariant | **PASS (exercisable subset)** | Lane 77P/0F covers the script paths: T3 success (`JX before restart_gate before restart, before the lock release`) + T3 gate-fail (`JX before restart_gate before halt`) + T3a + T4a (`JX older than restart`) + T4b (`JX older than restart_gate/halt`) + T4c (`JX before halt`) + T5 (`JX older than the signal halt`) + T7 (`JX older than the refusal terminal`) + T8 (DUAL_FIGHT). Enumeration lives at `restart.sh:115-131` (grep tokens `JX_ORDER`/`12/12` do not exist — the 12-path list is prose). **Launchd twins `_df_launchd_check_a/_b` are static-only** (Darwin-unreachable); the T8 wrapper assert is a static grep (`branch=1` + `emitters=3` at lane) and covers them — not counted as a failure. `_refuse` shadow = T7, green. |
+| 6. No spurious JX rows on NORMAL restart paths | **PASS** | Lane T4a `REAL green restart exits 0` + `exactly ONE executor_exit row` + T3 success path, all green in the 77P/0F run; T8's oracle accepts `0|1` rows only for the fence-refused DUAL_FIGHT case. The unconditional-shadow hazard is pinned by the `exactly ONE` assertions. |
+
+**Overall final-tree verdict: PASS on items 1, 2, 4(lane), 5, 6; item 3 NOT RE-VERIFIED (systemic child-LLM blocker).**
+Net-new reds on everything actually measured at `704ec29d0`: **0** (lane green on all five suites; T8 base/prefix reds are the intended negative-control reds, all absent at the lane).
+
+## Blocker (reported upward)
+
+`report_anomaly` filed — category `llm-provider`, severity `major`: every child instance spawned/revived for the collateral leg failed with the same `validation_error` on the tool-call output schema (`input/N/output: must be string|array|anyOf`) before executing a command; 5 failures / 4 instances / 0 artifacts. Retrying was stopped per the watchdog recovery guidance (2 replacements already failed).
+
+## Docs
+Final-tree numbers are in this addendum; the diagnosis/records above remain valid for `07da07c52`. PACKS.md rows added earlier describe the `07da07c52` measurements and are unchanged by this addendum (final-tree counts for the five changed suites: 77/0, 95/0, 28/0, 20/0, 54/0).
