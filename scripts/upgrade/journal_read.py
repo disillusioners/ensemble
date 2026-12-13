@@ -37,8 +37,9 @@ string value -- that is BASE behaviour).
 precedent in lib.sh): the key matches ONLY as a direct member key of the
 ROOT object -- depth 1, outside any string literal -- so a key token
 embedded in a history detail string is NEVER a match.  The VALUE
-extraction is ``sub``'s bracket counter term for term (string-naive,
-BASE-pinned): the two verbs differ ONLY in where they anchor.  The live
+extraction is string-AWARE (a brace/bracket inside a string value does
+not move the depth; ``sub``'s naive walk truncates/over-extracts there and
+stays byte-identical -- ``subq`` has no BASE contract).  The live
 2026-12-13 incident (r-20261213-080911-41ac) is the why: the first
 ``pending_op`` token in the journal sat inside a history detail string
 ahead of the real top-level key, the naive anchor landed there, the
@@ -512,14 +513,17 @@ def cmd_sub(key: str) -> int:
 #            colon (e.g. ``"pending_op":``), so the token is matched
 #            literally and the value starts right after it.
 #
-# The VALUE extraction is ``sub``'s bracket counter term for term
-# (string-naive: a brace inside a string value still moves the depth) --
-# deliberately duplicated rather than shared, because ``_json_sub``'s body
-# is a pinned BASE construct (A2: naive ``sub`` stays byte-identical).
-# Absent at the top level => ``None`` (the shell sees rc 1, the SAME
-# absent/null answer ``sub`` yields for a missing key).  A top-level key
+# The VALUE extraction is string-AWARE (house gate M4): a brace/bracket
+# INSIDE a string value does not move the depth and a backslash inside a
+# string escapes the next byte, so the value is extracted BALANCED with no
+# dependency on the writer's field order.  (``sub``'s naive walk truncates
+# at an in-string ``}``/``]`` and over-extracts at an in-string ``{``/``[``;
+# that BASE behaviour is untouched -- ``_json_sub``'s body is a pinned BASE
+# construct.)  Absent at the top level => ``None`` (the shell sees rc 1, the
+# SAME absent/null answer ``sub`` yields for a missing key).  A top-level key
 # whose value is not a container (``null`` / a scalar) => ``None`` as well
-# (again ``sub``'s answer).
+# (again ``sub``'s answer).  DUPLICATE top-level keys: the FIRST depth-1
+# occurrence decides (M5).
 
 
 def _split_qkey(qkey: str) -> bytes | None:
@@ -577,19 +581,37 @@ def _json_sub_quoted(data: bytes, qkey: str) -> bytes | None:
                     rest = _strip_leading_ws(data[j + 1:])
                     if not rest or rest[0] not in (CH_LBRACE, CH_LBRACK):
                         return None
-                    # the VALUE extraction: _json_sub's bracket counter, verbatim
+                    # the VALUE extraction — string-AWARE (house gate M4):
+                    # a brace/bracket INSIDE a string value must not move the
+                    # depth. The naive `sub` walk truncates at an in-string
+                    # `}`/`]` and over-extracts (=> absent) at an in-string
+                    # `{`/`[`; that BASE behaviour stays byte-identical in
+                    # `sub` / `_json_sub_legacy`. This NEW verb has no BASE
+                    # contract, so it extracts the BALANCED value honestly —
+                    # no dependency on PendingOp.to_json() field order.
                     out = bytearray()
                     sub_depth = 0
+                    in_val_str = 0
+                    val_esc = 0
                     for vc in rest:
+                        out.append(vc)
+                        if val_esc:
+                            val_esc = 0
+                            continue
+                        if in_val_str and vc == CH_BACKSLASH:
+                            val_esc = 1
+                            continue
+                        if vc == CH_QUOTE:
+                            in_val_str = 1 - in_val_str
+                            continue
+                        if in_val_str:
+                            continue
                         if vc == CH_LBRACE or vc == CH_LBRACK:
                             sub_depth += 1
                         elif vc == CH_RBRACE or vc == CH_RBRACK:
                             sub_depth -= 1
-                            out.append(vc)
                             if sub_depth == 0:
                                 return bytes(out)
-                            continue
-                        out.append(vc)
                     return None
             in_str = 1 - in_str
             i += 1

@@ -102,11 +102,15 @@ done
 # history row — it never mutates pending_op / in_flight and never takes or
 # releases the arm. The helper's OWN live-install fence is the lock protocol:
 # on a live install the write is granted only while rollback.lock.d is held
-# by a live owner (the arming daemon, or this executor after adoption) —
-# never an unlocked read-modify-write. BEST-EFFORT: a journal that cannot be
-# written (torn, missing, fence-refused, no interpreter) never masks the
-# original rc, never hangs and never loops — it warns and the original exit
-# code stands.
+# by a live owner (the arming daemon, or this executor after adoption) — so
+# the append never happens OUTSIDE a held lock. What that does NOT prove
+# (M1, house gate): the fence only asserts that a holder EXISTS; the
+# helper's own read-modify-write still races that holder's writes (no
+# mutual exclusion between two writers that both see a live owner). The
+# ordering invariants below are what keep the rows meaningful, not the
+# fence. BEST-EFFORT: a journal that cannot be written (torn, missing,
+# fence-refused, no interpreter) never masks the original rc, never hangs
+# and never loops — it warns and the original exit code stands.
 #
 # ORDERING — THE JX ROW IS ALWAYS OLDER THAN THE AUTHORITATIVE TERMINAL
 # (MAJOR review D1): `executor_exit` is a member of the daemon's
@@ -187,6 +191,16 @@ _executor_fail_loud() {
 # promote/rollback keep the plain lib.sh `_refuse`.
 if declare -f _refuse >/dev/null 2>&1; then
     eval "$(declare -f _refuse | sed '1s/^_refuse /_executor_refuse_lib /')"
+    # CAPTURE ASSERTION (house-gate suggestion): the shadow's whole purpose is
+    # "JX row, then the refusal row". If a future rename/refactor ever drops
+    # the refusal append from the captured body, delegating would exit 78
+    # WITHOUT the refusal terminal — so fail CLOSED and LOUDLY instead: the
+    # delegate becomes a bare exit 78 (the JX row is already written by the
+    # wrapper; no row is lost silently, no path falls through).
+    if ! declare -f _executor_refuse_lib | grep -q 'journal_history_append'; then
+        _warn "restart: the captured _refuse body no longer appends a journal row (lib.sh refactor?) — the refusal shadow FAILS CLOSED (JX row first, then exit 78; no refusal row)"
+        _executor_refuse_lib() { exit 78; }
+    fi
 else
     # FAIL-CLOSED (final review): a refusal path must never fall through.
     # The fallback delegate EXITS 78 (the same rc `_refuse` uses on both arms)
@@ -202,6 +216,47 @@ _executor_refuse() {
 }
 _refuse() {
     _executor_refuse "$@"
+}
+
+# ── journal_history_append SHADOW — the DUAL_FIGHT halt emitters ───────────
+# (house-gate MAJOR, round 4: the LAST D1 inversion). lib.sh's
+# supervision_dualfight_check appends `halt` and then a BARE `exit 78`
+# DIRECTLY from lib.sh (lib.sh:10887 systemd arm; the launchd twins
+# lib.sh:10740 and lib.sh:10753 in _df_launchd_check_b) — it does not go
+# through `_refuse`, so the refusal shadow above cannot see it, and the EXIT
+# trap would append the JX row AFTER the halt (wake => "executor exited
+# (pre-mutation)", recovery line lost).
+#
+# The interception point is the APPEND itself. `supervision_dualfight_check`
+# RETURNS 0 on the normal path, so the pre-write MUST be conditional on the
+# fault: the wrapper writes the JX row (rc 78 — the bare exit's rc, the same
+# on all three emitters) ONLY when the appended event is the DUAL_FIGHT halt
+# (event == halt AND the detail starts with `supervision DUAL_FIGHT (`),
+# then delegates. Every other append — including the JX writer's own
+# `executor_exit` row — is delegated untouched, so a NORMAL restart emits no
+# spurious JX row and the true exit rc is never suppressed. The pre-write
+# fires while the pipeline lock is held (the check runs after adoption).
+#
+# Capture: `declare -f` + line-1 rename (byte-identical body, no recursion —
+# the wrapper never calls itself for `executor_exit`). Absent symbol at
+# capture time => the delegate exits 78 (fail-closed doctrine: a journal
+# append we cannot perform must not let a refusal path continue).
+if declare -f journal_history_append >/dev/null 2>&1; then
+    eval "$(declare -f journal_history_append | sed '1s/^journal_history_append /_executor_journal_history_append_lib /')"
+else
+    _warn "restart: lib.sh journal_history_append not defined at source time — the JX/history writes are UNAVAILABLE; the shadow FAILS CLOSED (exit 78 on the first append)"
+    _executor_journal_history_append_lib() { exit 78; }
+fi
+journal_history_append() {
+    if [ "${1:-}" = "halt" ]; then
+        case "${2:-}" in
+            'supervision DUAL_FIGHT ('*)
+                _EXECUTOR_EXIT_REASON="supervision DUAL_FIGHT (two masters) — pre-txn refusal"
+                _executor_exit_journal 78
+                ;;
+        esac
+    fi
+    _executor_journal_history_append_lib "$@"
 }
 
 # The pre-adoption trap: nothing is held yet (no lock adoption before the
@@ -235,6 +290,11 @@ fi
 resolve_env "$UP_TARGET_SEL"
 require_live_guard_restart "$UP_TARGET"
 echo_env_triple
+# M2 (house gate): stage marker EARLY — the env is resolved from here on, so
+# the refusal/exits between this line and the journal preflight (the python
+# floor probe, the stop-sibling probe) journal as `stage=preflight`, not as
+# the argparse stage they do not belong to.
+_EXECUTOR_STAGE="preflight"
 
 if [ -z "$RUN_ID" ]; then
     _warn "explicit --run-id required (the armed pending_op's run id)"
@@ -338,6 +398,13 @@ _zpad="${POP_RETRY_DELAY_S%%[!0]*}"
 [ -n "$_zpad" ] && POP_RETRY_DELAY_S="${POP_RETRY_DELAY_S#$_zpad}"
 [ -z "$POP_RETRY_DELAY_S" ] && POP_RETRY_DELAY_S=0
 [ "${#POP_RETRY_DELAY_S}" -gt 6 ] && POP_RETRY_DELAY_S=30
+# M8 (house gate): the awk compare below FAILS OPEN when awk is absent (a
+# missing tool makes the `if` false => no clamp => a 6-digit delay sleeps for
+# days). Close the unbounded case with an awk-FREE pre-clamp on the INTEGER
+# part (digits-only, length <= 6, so `[ -gt ]` is int64-safe); the awk leg
+# then only refines the fractional edge (e.g. 30.5).
+_dint="${POP_RETRY_DELAY_S%%.*}"
+[ -n "$_dint" ] && [ "$_dint" -gt 30 ] && POP_RETRY_DELAY_S=30
 if awk -v d="$POP_RETRY_DELAY_S" 'BEGIN{exit !(d > 30)}' 2>/dev/null; then
     POP_RETRY_DELAY_S=30
 fi

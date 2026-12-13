@@ -1269,6 +1269,32 @@ PSRV
         _pass
     fi
 
+    # T6c (M8): the awk compare FAILS OPEN when awk is absent (a missing
+    # tool makes the `if` false => no clamp). The awk-FREE pre-clamp on the
+    # INTEGER part must still bound a 6-digit delay (stubbed awk -> rc 127,
+    # stubbed sleep recording its argument).
+    home="$RJ_ROOT/home-t6c-noawk"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    _rj_journal "$inst/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    mkdir -p "$RJ_ROOT/noawk-bin"
+    { printf '#!/bin/bash\n'; printf 'exit 127\n'; } > "$RJ_ROOT/noawk-bin/awk"
+    chmod +x "$RJ_ROOT/noawk-bin/awk"
+    rm -f "$RJ_ROOT/sleep-args.log" "$RJ_ROOT/stub-verify-count"
+    rc=0
+    RJ_EXTRA_PATH="$RJ_ROOT/noawk-bin:$RJ_ROOT/sleep-bin" _rj_run "$home" "$RJ_ROOT/t6c.log" \
+        JOURNAL_READ_HELPER="$RJ_ROOT/stub-helper.py" RJ_STUB_UNARMED_READS=999 \
+        RESTART_POP_RETRY_ATTEMPTS=2 RESTART_POP_RETRY_DELAY_S=999999 || rc=$?
+    assert_eq "T6c a 6-digit delay with awk UNAVAILABLE still terminates (exit 78)" "78" "$rc"
+    if [ "$(grep -c '^30$' "$RJ_ROOT/sleep-args.log" 2>/dev/null)" = "1" ] \
+       && ! grep -qx '999999' "$RJ_ROOT/sleep-args.log" 2>/dev/null; then _pass; else
+        _fail "T6c the awk-FREE pre-clamp bounded the delay to 30 (no 999999 sleep)" \
+            "one '30' sleep, no 999999" "$(tr '\n' ' ' < "$RJ_ROOT/sleep-args.log" 2>/dev/null)"
+    fi
+
     # ── T7. refusal paths: the JX row precedes the `refusal` terminal ──────
     # lib.sh's `_refuse` appends a WAKE-terminal `refusal` row and exits 78.
     # The restart-local `_refuse` shadow writes the JX row first, so the wake
@@ -1297,6 +1323,124 @@ PSRV
     if [ "$(_rj_probe_get "$probe" JX_IDX)" -lt "$(_rj_probe_get "$probe" TERM_IDX)" ]; then _pass; else
         _fail "T7 the JX row is OLDER than the refusal terminal" \
             "JX_IDX < TERM_IDX" "JX=$(_rj_probe_get "$probe" JX_IDX) TERM=$(_rj_probe_get "$probe" TERM_IDX)"
+    fi
+
+    # ── T8. DUAL_FIGHT arm (house gate MAJOR, round 4) ─────────────────────
+    # THE LAST ordering inversion: lib.sh's supervision_dualfight_check
+    # appends `halt` and then a BARE `exit 78` DIRECTLY from lib.sh
+    # (lib.sh:10887 systemd arm; the launchd twins lib.sh:10740 / :10753 in
+    # _df_launchd_check_b), so the `_refuse` shadow cannot see it and the
+    # adopted EXIT trap used to append the JX row AFTER the halt
+    # (wake => executor_exit, recovery line lost). The restart-local
+    # journal_history_append shadow pre-writes the JX row on that ONE
+    # conditional append (event=halt AND detail prefix `supervision
+    # DUAL_FIGHT (`), delegating every other append untouched.
+    #
+    # Fixture = the house-gate reproduction: a UNIT_MANAGED classification
+    # whose port holder sits OUTSIDE the unit lineage (a decoy listener on
+    # the leg port) with a stubbed systemctl answering active/MainPID/
+    # ControlGroup. THE LAUNCHD TWINS are not exercisable on this Linux
+    # host — they share the SAME detail-prefix wrapper code path (pinned
+    # structurally below), which is the honest coverage statement.
+    RJ_DF_PORT=39434
+    home="$RJ_ROOT/home-t8-dualfight"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    printf 'PORT=%s\nPOSTGRES_DB=ensemble_prod\n' "$RJ_DF_PORT" > "$inst/.env"
+    # a PLAIN journal here (no history decoys): the DUAL_FIGHT leg must be
+    # reachable on the PRE-FIX base too (the base's naive reader cannot get
+    # past a poisoned journal — that is the OTHER defect), so this leg's
+    # oracle stays the DUAL_FIGHT ordering itself.
+    printf '{"current":null,"previous":null,"in_flight":{"kind":"restart","target":null,"started_at":"2026-12-13T08:09:12Z","flipped":false,"owner_pid":1,"run_id":"%s"},"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"quarantined":[],"history":[],"pending_op":{"kind":"restart","run_id":"%s","target":null},"pending_restart":null,"pending_actions":{}}\n' \
+        "$RJ_RUN_ID" "$RJ_RUN_ID" > "$inst/releases/state.json"
+    mkdir -p "$RJ_ROOT/df-bin"
+    {
+        printf '#!/bin/bash\n'
+        printf 'case "$1" in\n'
+        printf '  is-active) printf "active\\n" ;;\n'
+        printf '  show)\n'
+        printf '    case "$*" in\n'
+        printf '      *Restart*) printf "\\n" ;;\n'
+        printf '      *MainPID*) printf "999999\\n" ;;\n'
+        printf '      *ControlGroup*) printf "/machine.slice/ensemble-dfdecoy.service\\n" ;;\n'
+        printf '    esac ;;\n'
+        printf 'esac\n'
+        printf 'exit 0\n'
+    } > "$RJ_ROOT/df-bin/systemctl"
+    chmod +x "$RJ_ROOT/df-bin/systemctl"
+    # the decoy port holder (LISTEN socket outside the unit lineage)
+    {
+        printf 'import socket, sys, time\n'
+        printf 's = socket.socket()\n'
+        printf 's.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n'
+        printf 's.bind(("127.0.0.1", int(sys.argv[1])))\n'
+        printf 's.listen(1)\n'
+        printf 'time.sleep(60)\n'
+    } > "$RJ_ROOT/df-holder.py"
+    /usr/bin/python3 "$RJ_ROOT/df-holder.py" "$RJ_DF_PORT" >/dev/null 2>&1 &
+    df_holder=$!
+    sleep 0.5
+    rc=0
+    RJ_EXTRA_PATH="$RJ_ROOT/df-bin" _rj_run "$home" "$RJ_ROOT/t8.log" \
+        ENSEMBLE_SUPERVISION=unit ENSEMBLE_RESTART_UNIT=ensemble-dfdecoy.service || rc=$?
+    kill "$df_holder" 2>/dev/null || true
+    wait "$df_holder" 2>/dev/null || true
+    log="$(cat "$RJ_ROOT/t8.log" 2>/dev/null)"
+    probe="$(_rj_wake_probe "$inst/releases/state.json" 2>/dev/null)"
+    assert_eq "T8 DUAL_FIGHT refuses with exit 78" "78" "$rc"
+    assert_contains "T8 the DUAL_FIGHT fault was detected and journaled" \
+        'supervision DUAL_FIGHT (port-holder-outside-unit-lineage)' \
+        "$(cat "$inst/releases/state.json" 2>/dev/null)"
+    jx_n="$(_rj_probe_get "$probe" JX_COUNT)"
+    case "$jx_n" in
+        0|1) _pass ;;
+        *) _fail "T8 ZERO or ONE executor_exit row (a fence-refused write is legal)" "0|1" "$jx_n" ;;
+    esac
+    # the ordering assert matches that contract EXACTLY: 0 rows => nothing to
+    # order (pass); 1 row => it must be OLDER than the halt; anything else
+    # fails, naming WHICH case broke (the count, or the index pair).
+    if [ "$jx_n" = "0" ]; then
+        _pass
+    elif [ "$jx_n" = "1" ] && [ "$(_rj_probe_get "$probe" JX_IDX)" -lt "$(_rj_probe_get "$probe" TERM_IDX)" ]; then
+        _pass
+    else
+        _fail "T8 the JX row is OLDER than the halt terminal (jx_count=$jx_n)" \
+            "jx_count=0 (nothing to order) OR jx_count=1 with JX_IDX < TERM_IDX" \
+            "jx_count=$jx_n JX=$(_rj_probe_get "$probe" JX_IDX) TERM=$(_rj_probe_get "$probe" TERM_IDX)"
+    fi
+    assert_eq "T8 halt is the NEWEST authoritative terminal" "halt" "$(_rj_probe_get "$probe" TERM_EVENT)"
+    assert_eq "T8 wake_terminal_event_after(kind=restart) resolves halt" "halt" "$(_rj_probe_get "$probe" WAKE)"
+    assert_eq "T8 the failure outcome renders the halted label (recovery-class)" \
+        "halted-for-human" "$(_rj_probe_get "$probe" LABEL)"
+    # the recovery-line composition: the sweep renders the escape hatch exactly
+    # for halt|restart_gate|stop_forced_kill (a pure membership test on the
+    # RESOLVED event — upstream_journal_sweep.py:924) and that line carries
+    # `recovery = … ARM-INTACT-ONLY`. WAKE == halt above satisfies the gate,
+    # so the line IS rendered for this journal (source-pinned here because
+    # instantiating the sweep service needs the full daemon stack).
+    sweep="$REPO_ROOT/daemon/services/upgrade_journal_sweep.py"
+    if grep -q 'terminal_outcome in ("halt", "restart_gate", "stop_forced_kill")' "$sweep" \
+       && grep -q 'recovery = ' "$sweep" && grep -q 'ARM-INTACT-ONLY' "$sweep"; then
+        _pass
+    else
+        _fail "T8 the sweep's recovery-line gate/literals are present (halt => recovery line rendered)" \
+            "gate + 'recovery = ' + ARM-INTACT-ONLY" "missing in $sweep"
+    fi
+    if [ ! -d "$inst/releases/rollback.lock.d" ]; then _pass; else
+        _fail "T8 the pipeline lock was released on the fault exit"
+    fi
+    # structural: the wrapper covers ALL THREE emitters by the same prefix
+    # (systemd + both launchd twins), so the untestable-here launchd arms are
+    # covered by the identical code path.
+    if grep -q "'supervision DUAL_FIGHT ('\*" "$UPGRADE_DIR/restart.sh" \
+       && [ "$(grep -c 'journal_history_append halt "supervision DUAL_FIGHT (' "$UPGRADE_DIR/lib.sh")" = "3" ]; then
+        _pass
+    else
+        _fail "T8 the DUAL_FIGHT prefix wrapper covers all 3 lib.sh emitters" \
+            "1 prefix branch + 3 emitters" \
+            "branch=$(grep -c "supervision DUAL_FIGHT ('" "$UPGRADE_DIR/restart.sh") emitters=$(grep -c 'journal_history_append halt "supervision DUAL_FIGHT (' "$UPGRADE_DIR/lib.sh")"
     fi
 
     return 0

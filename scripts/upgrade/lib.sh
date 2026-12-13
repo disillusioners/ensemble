@@ -1225,13 +1225,27 @@ _json_sub_legacy() {
 #     tracked with backslash escapes and {/[ nesting is counted, and the
 #     key matches ONLY at depth 1 (direct member of the root object),
 #     OUTSIDE any string. A key token inside a string value (a history
-#     detail) or at depth > 1 is NEVER a match;
-#   * the VALUE extraction is _json_sub's bracket counter term for term
-#     (string-naive, BASE-pinned): the two verbs differ ONLY in where
-#     they anchor;
+#     detail) or at depth > 1 is NEVER a match. DUPLICATE top-level keys
+#     (M5): the FIRST depth-1 occurrence decides — if its value is not a
+#     container the answer is absent (later duplicates are not consulted),
+#     mirroring `sub`'s first-occurrence contract;
+#   * the VALUE extraction is string-AWARE (house gate M4): a brace or
+#     bracket INSIDE a string value does not move the depth, and a
+#     backslash inside a string escapes the next byte — the value is
+#     extracted BALANCED, with no dependency on the writer's field order
+#     (the naive _json_sub walk truncates at an in-string `}`/`]` and
+#     over-extracts at an in-string `{`/`[`; that BASE behaviour is
+#     untouched — this NEW verb has no BASE contract);
 #   * absent at top level (or a non-container value: null / scalar) =>
 #     the SAME absent/null answer _json_sub yields for a missing key
 #     (rc 1, no output) so callers' retry logic sees "absent".
+#
+# QKEY RC ASYMMETRY (M6): a malformed qkey is refused by the shell wrapper
+# BEFORE any helper runs (rc 1 + a warn). Were it to reach the helper,
+# python `subq` answers rc 2 (argv bug => helper-unusable => the shell falls
+# back) while the bash fallback — the last resort — refuses with rc 1 + a
+# warn. Neither is normally reachable; the asymmetry is deliberate (rc 2
+# means "try the fallback", and the fallback has no fallback).
 #
 # Fast path = the read helper's NEW `subq` verb; fallback =
 # _json_sub_legacy_quoted (pure bash, no interpreter). An OLD helper (one
@@ -1387,23 +1401,33 @@ _json_sub_legacy_quoted() {
                 '{'|'[') ;;
                 *) return 1 ;;
             esac
-            # VALUE EXTRACTION: _json_sub_legacy's bracket counter, verbatim.
+            # VALUE EXTRACTION — string-AWARE (house gate M4; the python twin
+            # is journal_read.py _json_sub_quoted): a brace/bracket INSIDE a
+            # string value must not move the depth, and a backslash inside a
+            # string escapes the next byte. The naive _json_sub_legacy walk
+            # stays byte-identical — this is the NEW verb only, so the value
+            # is extracted BALANCED with no dependency on the writer's field
+            # order.
             depth2=1
             out="$v"
+            instr=0
+            esc2=0
             while IFS= read -r -N1 v; do
+                out="$out$v"
+                if [ "$esc2" = 1 ]; then esc2=0; continue; fi
+                if [ "$instr" = 1 ] && [ "$v" = "\\" ]; then esc2=1; continue; fi
+                if [ "$v" = '"' ]; then instr=$((1 - instr)); continue; fi
+                [ "$instr" = 1 ] && continue
                 case "$v" in
                     '{'|'[') depth2=$((depth2 + 1)) ;;
                     '}'|']')
                         depth2=$((depth2 - 1))
-                        out="$out$v"
                         if [ "$depth2" -eq 0 ]; then
                             printf '%s' "$out"
                             return 0
                         fi
-                        continue
                         ;;
                 esac
-                out="$out$v"
             done
             return 1
         fi

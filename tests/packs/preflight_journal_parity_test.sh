@@ -488,17 +488,49 @@ else
     pf_bad "naive-vs-anchored demonstration drifted (BASE rc=$NAIVE_BASE_RC port rc=$NAIVE_PORT_RC subq rc=$SUBQ_RC subq-out=[$(cat "$PF_SB/subq-armed.out" 2>/dev/null)])"
 fi
 
-# (h) INVARIANT: where the first occurrence IS the real top-level key, the
-# anchored verb is BYTE-IDENTICAL to the naive one (they differ ONLY in
-# where they anchor).
+# (h) INVARIANT: where the first occurrence IS the real top-level key AND the
+# value carries no in-string brace/bracket (the plain doc below), the
+# anchored verb is BYTE-IDENTICAL to the naive one — the anchor is the only
+# difference on that shape. (The VALUE-walk difference is pinned by the M4
+# legs further down: an in-string brace/bracket is where the two diverge,
+# deliberately.)
 "$PY" "$HELPER" sub in_flight < "$PF_SB/subq-plain.json" > "$PF_SB/inv-sub.out" 2>/dev/null
 INV_SUB_RC=$?
 "$PY" "$HELPER" subq '"in_flight":' < "$PF_SB/subq-plain.json" > "$PF_SB/inv-subq.out" 2>/dev/null
 INV_SUBQ_RC=$?
 if [ "$INV_SUB_RC" = "$INV_SUBQ_RC" ] && [ "$(pf_sha256 "$PF_SB/inv-sub.out")" = "$(pf_sha256 "$PF_SB/inv-subq.out")" ]; then
-    pf_ok "anchor-only invariant: on a plain doc sub and subq are byte-identical (rc=$INV_SUB_RC)"
+    pf_ok "anchor-only invariant: on a plain doc (no in-string brace/bracket in the value) sub and subq are byte-identical (rc=$INV_SUB_RC)"
 else
     pf_bad "anchor-only invariant broken: sub(rc=$INV_SUB_RC) vs subq(rc=$INV_SUBQ_RC)"
+fi
+
+# ── (i) M4 (house gate): the NEW verb's VALUE extraction is string-AWARE ────
+# A brace/bracket INSIDE a string value must not move the depth. The naive
+# `sub` walk truncates at an in-string `}`/`]` and over-extracts (=> absent)
+# at an in-string `{`/`[`; that BASE behaviour is untouched — `subq` has no
+# BASE contract, so it extracts the BALANCED value (no dependency on
+# PendingOp.to_json() field order). Python and bash must agree byte for byte
+# AND the answer must be the CORRECT one.
+printf '%s' '{"history":[{"detail":"pending_op run_id=r-old cleared: gone"}],"pending_op":{"kind":"restart","run_id":"r-real","note":"a } b"},"x":1}' > "$PF_SB/subq-m4-rbrace.json"
+subq_case "$PF_SB/subq-m4-rbrace.json" '"pending_op":' "M4: in-string } + sibling (naive over-extracts to absent)" '"note":"a } b"}'
+printf '%s' '{"history":[],"pending_op":{"kind":"restart","run_id":"r-real","note":"a ] b"}}' > "$PF_SB/subq-m4-rbrack.json"
+subq_case "$PF_SB/subq-m4-rbrack.json" '"pending_op":' "M4: in-string ] (naive truncates at it)" '"note":"a ] b"}'
+printf '%s' '{"history":[],"pending_op":{"note":"a { b"},"other":{"k":1}}' > "$PF_SB/subq-m4-lbrace.json"
+subq_case "$PF_SB/subq-m4-lbrace.json" '"pending_op":' "M4: in-string { + sibling (naive over-extracts into the sibling)" '{"note":"a { b"}'
+printf '%s' '{"history":[],"pending_op":{"note":"a \" b","kind":"restart"}}' > "$PF_SB/subq-m4-esc.json"
+subq_case "$PF_SB/subq-m4-esc.json" '"pending_op":' "M4: escaped quote inside a value string (must not toggle in-string)" '"note":"a \" b","kind":"restart"}'
+
+# the naive walk's three mis-reads, demonstrated on the same fixtures (the
+# deliberate divergence — pinned so a "fix" of `sub` cannot pass silently)
+"$PY" "$HELPER" sub pending_op < "$PF_SB/subq-m4-rbrace.json" > "$PF_SB/m4-naive-a.out" 2>/dev/null; M4A_RC=$?
+"$PY" "$HELPER" sub pending_op < "$PF_SB/subq-m4-rbrack.json" > "$PF_SB/m4-naive-b.out" 2>/dev/null
+"$PY" "$HELPER" sub pending_op < "$PF_SB/subq-m4-lbrace.json" > "$PF_SB/m4-naive-c.out" 2>/dev/null
+if [ "$M4A_RC" = "1" ] && [ ! -s "$PF_SB/m4-naive-a.out" ] \
+   && [ "$(cat "$PF_SB/m4-naive-b.out")" = '{"kind":"restart","run_id":"r-real","note":"a ]' ] \
+   && [ "$(cat "$PF_SB/m4-naive-c.out")" = '{"note":"a { b"},"other":{"k":1}}' ]; then
+    pf_ok "the naive sub mis-reads all three M4 shapes (absent / truncated / over-extracted) while subq extracts the balanced value — the divergence is deliberate and pinned"
+else
+    pf_bad "the naive sub's M4 mis-reads drifted (a: rc=$M4A_RC [$(cat "$PF_SB/m4-naive-a.out")] b: [$(cat "$PF_SB/m4-naive-b.out")] c: [$(cat "$PF_SB/m4-naive-c.out")])"
 fi
 
 # ── phase C: `update` parity (journal_update bytes) -------------------------
