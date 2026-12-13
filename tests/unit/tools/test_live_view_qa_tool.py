@@ -9,13 +9,8 @@ row-level invariants for the interactive Q&A publishing lane.
 # contract (publish, alias, fence, rows) in one place for locality.
 # Splitting it would scatter the fence invariants across files.
 
-# Module-band rationale:
-# This module is intentionally large: it pins the full view_write contract
-# (path, size, overwrite, fence, passcode) in one place for locality.
-# Splitting it would scatter the fence invariants across files.
-
-import asyncio
 import importlib
+import asyncio
 import inspect
 import os
 import sys

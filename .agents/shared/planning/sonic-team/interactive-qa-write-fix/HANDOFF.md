@@ -140,7 +140,7 @@ the deny posture becomes structural). NOT by this lane.
 ## Known risks
 
 - THE FENCE IS LOAD-BEARING, not defence in depth. AS MEASURED NOW: a registered path is refused
-  (the fence module is green with 19 tests), non-canonical rels are refused in BOTH writers before
+  (the fence module is green with 43 tests, measured on f7cc9b4a1), non-canonical rels are refused in BOTH writers before
   the lookup and the target (so an alias cannot address a registered page), and EVERY degraded arm
   refuses — absent service, a raising authority, an unavailable authority, an ambiguous answer.
   THE MEASURED CORRECTION (this line overstated closure in its previous revision): the v0.32.70
@@ -161,14 +161,14 @@ the deny posture becomes structural). NOT by this lane.
   structural residual, not a measured one).
 - The page is a real-origin document (see the honesty paragraph). Residual: the prior F8 (token
   embedded in the page under the shared reports root).
-- view_write now REFUSES when the interactive service is absent or its lookup raises — a deliberate
-  broadening of the precondition (fail closed). A deployment whose interactive subsystem failed to
-  wire can no longer publish pages through view_write.
+- Deployment availability (fail closed): a deployment whose interactive subsystem failed to
+  wire can no longer publish pages through view_write. The four degraded arms this fence refuses
+  are enumerated once above (lines 144-145); this bullet keeps only the availability fact.
 - One DB SELECT per served HTML file, reports root only (guarded; non-reports roots do ZERO lookups,
   pinned by a counting fake).
 - v0.32.69 MUST NOT be promoted: its fence is bypassable. v0.32.70 carries ONLY the
-  canonical-path / alias refusal; the fail-closed authority (this commit, on latest, unreleased,
-  parent b54e7dbcb) lands AFTER v0.32.70. v0.32.70 is therefore NOT promote-safe on its own.
+  canonical-path / alias refusal; the fail-closed authority (this commit, on latest, unreleased)
+  lands AFTER v0.32.70. v0.32.70 is therefore NOT promote-safe on its own.
 - Pre-existing reds carried by the tree, measured identically at base: 2 x test_live_views_service.py
   TestPhase1SeedDefaults (the seed also registers video-artifact; the test asserts three roots); 11 x
   tests/test_api.py (asyncio event-loop pollution plus a fixture TypeError); the metrics mutation-pack
@@ -190,8 +190,8 @@ Suites on the FINAL tip 86edafb17 (venv interpreter; env scrubbed):
   tests/unit/services/test_live_view_qa_render.py, tests/unit/services/test_live_view_interactive_service.py
   MEASURED on 86edafb17: 193 passed, 0 failed (242 s). The five tester-target suites are a subset
   and are green. Also: tests/test_api.py 36 passed / 11 failed (the 11 pre-existing; base-comparison
-  established). The fence-module test count for THIS cycle is measured on this commit (parent
-  b54e7dbcb, on latest, unreleased) — recorded by the cycle's own run; no sha is fabricated here.
+  established). The fence-module test count for THIS cycle is 43, measured on f7cc9b4a1 (the
+  parent of this commit).
 
 Browser proof (the harness IS the committed artifact, unchanged by the fix):
   PATHS: tests/browser/qa_write_path_harness.mjs, tests/browser/serve_qa_fixture.py,

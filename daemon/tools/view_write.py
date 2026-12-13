@@ -755,8 +755,11 @@ def create_view_write_tools(
             # not a "no interactive page here". Refuse.
             logger.warning(
                 "[view_write] the interactive-page fence has no usable "
-                "authority (%s) — the write is refused",
+                "authority for (%s, %s): %s",
+                REPORTS_ROOT_NAME,
+                rel,
                 exc,
+                exc_info=True,
             )
             return _error(
                 "the interactive-page fence could not be evaluated "
@@ -781,7 +784,7 @@ def create_view_write_tools(
                 "interactive page cannot be ruled out. Nothing was "
                 "written and no passcode was minted."
             )
-        if interactive_view_id:
+        if interactive_view_id is not None:
             return _error(
                 f"{rel} is a registered interactive Q&A page "
                 f"(view id {interactive_view_id}) — the generic HTML "
