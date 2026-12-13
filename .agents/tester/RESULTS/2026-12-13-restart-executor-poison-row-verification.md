@@ -1,0 +1,123 @@
+# Independent Verification — restart-executor poison-row + observed-exit lane
+
+- **Date:** 2026-12-13
+- **Lane:** `fix/restart-executor-poison-row` @ `07da07c52` (base `d9f740f1d`), worktree `/home/nea/ensemble-src-wt-restart-executor-poison-row`
+- **Change set:** 10 files, +2113/−44 (all pre-existing files; no new source files)
+  - `scripts/upgrade/journal_read.py` +149, `scripts/upgrade/lib.sh` +215, `scripts/upgrade/restart.sh` +279/−12
+  - `daemon/tools/upgrade_journal.py` +95/−9, `daemon/services/upgrade_journal_sweep.py` +74/−10
+  - `tests/test_release_journal.sh` +691 (§20), `tests/packs/preflight_journal_parity_test.sh` +156 (+B2), `tests/packs/preflight_census_test.sh` +24/−4
+  - `tests/unit/services/test_executor_reaper_classifier.py` +281/−9, `tests/unit/tools/test_upgrade_journal_write_hardening.py` +149
+- **Mode:** sandbox only. Pre-fix base frozen by `git archive d9f740f1d` → `/home/nea/rr-poison-base-d9f740f1d` (18,515 files, 430 MB; tar sha256 `7b8a926fec2a78eb1febe75b1375097bf1dc036af6a32725710437e45d4fb9be`). Lane worktree left clean by every leg (only this RESULTS/LESSONS/PACKS docs commit follows).
+
+## Verdict
+
+| Mandated behavior | Verdict | Basis |
+|---|---|---|
+| 1. POISON-ROW (python + bash): real armed op behind a decoy, executor proceeds, NEVER 78 | **PASS** | independent harness (both read paths, 3 decoy forms + nested depth-2) + §20 T1 RED@base→GREEN@lane |
+| 2. RACE: executor starts before the write; bounded retry observes it, NEVER 78; deterministic | **PASS** | reads=2==bound=2 with a write-on-first-retry stub; §20 T2a/T2b RED@base→GREEN@lane |
+| 3. RC-TO-JOURNAL (shell + daemon observed-exit closes arm / releases lock) | **PASS** | shell rows carry rc 1 / 78 / 143; daemon 8/8 cases; base flips on the 3 discriminating cells |
+| 4. NEGATIVE CONTROL: regression tests RED at base, GREEN at lane | **PASS** | §20 12P/53F → 65P/0F; classifier 18P/8F → 26P/0F; hardening 20P/0F → 20P/0F (dev counts reproduced exactly) |
+| **Overall** | **PASS** | **net-new reds = 0 across all 15 pack legs** |
+
+## 1–2. Behavioral proof (independent harness, not the developer's tests)
+
+Harness: `/tmp/bp-restart-exec-harness/harness.py` (shell; real `restart.sh`/`lib.sh`/`journal_read.py`, stubbed systemd/launchd/sleep, mktemp FAKE_HOME) and `/tmp/rr-proof/harness.py` (daemon; real classifier + reconcile functions, product writers for fixtures).
+
+| Leg | Result | Evidence |
+|---|---|---|
+| M1a python poison-row | **PASS**, executor rc=1 (≠78) | `subq` returned the REAL op (kind=restart, run_id sha256 `f1948c9a6ccc…`, 69 B); all 4 decoy run-ids absent; naive `sub` returned the decoy `r-decoy-bare` (negative control); stop-phase marker present |
+| M1b bash poison-row | **PASS**, rc=1 (≠78) | `JOURNAL_READ_HELPER=/nonexistent` forced `_json_sub_legacy_quoted` (warn observed); same op identity; decoys not chosen |
+| M2 deterministic race | **PASS**, rc=1 (≠78) | `RESTART_POP_RETRY_ATTEMPTS=2`; read counter 2 == bound 2; trigger counter 1 (write landed on the FIRST retry); no wall-clock logic |
+| M2b boundedness | **PASS**, rc=78 | attempts=3 == bound 3; WARN "checked 3 time(s)"; 2.34 s — bounded, no hang |
+| M3a rc=1 | **PASS** | JX row `event=executor_exit rc=1 stage=stop source=restart_sh`; 3 splice writes each `lock=present`, owner == adopted executor pid; halt terminal present |
+| M3b signal death | **PASS** | SIGTERM → JX row `rc=143` (not 0/empty) |
+| M3c no-lock control | **PASS** | write REFUSED rc=78, journal sha `a6d48c170b14707e` byte-identical, 0 JX rows, original rc preserved |
+
+Entrypoints pinned: `restart.sh:296` (`journal_read`) / `:351` (`_json_sub_quoted`) / retry `:321-322`, clamps `:330-343`, injectable `_retry_sleep :345`, re-read `:362`; JX writer `:147-159` → `journal_history_append` (lib.sh:2365) → `journal_splice.py:1142/:156/:290`; signal hook `:441-453`; `journal_read.py subq :543/:608`; bash fallback `lib.sh:1301`.
+
+**M3 rc nuance (documented, not a defect):** a fake payload rc=7 is not propagated verbatim — `restart.sh:519` hardcodes `_executor_exit_journal 1` on the stop-failure arm; the JX rc vocabulary is {0,1,78,129,130,143}. The mandated property ("the executor's real exit status reaches the journal as a row carrying rc") holds for the executor's own status.
+
+## 3. Daemon-side observed-exit classification
+
+Lane: 8/8 cases PASS. Base: same 5 control cells identical; 3 flips.
+
+| Case | Scenario | Lane | Base |
+|---|---|---|---|
+| C1 | observed rc=0, unit GC'd | `observed_client_exit` → row rc=0, arm CLOSED, lock RELEASED | `ambiguous`, **no row**, arm open, lock held (FAIL) |
+| C2 | observed rc=78, unit GC'd | `observed_client_exit` → row rc=78, arm CLOSED, lock RELEASED | `ambiguous`, **no row**, rc discarded (FAIL) |
+| C3a/C3b | rc None / −1, unit gone | `ambiguous` → halt row only; arm open, lock held | identical |
+| C4 | ACTIVE unit, rc=143 | `client_exit_alive`; no close | identical |
+| C5 | FAILED unit (ExecMainStatus=2) | `unit_terminal` → row rc=2 (NOT 143) | identical |
+| C6 | stale hb + cited shell row rc=78 | `dead_terminal_row` → row rc=**78** | row rc=**0** (rc lost) (FAIL) |
+| C7 | unit gone + fresh heartbeat | `client_exit_alive`; no lock touch | identical |
+
+Entrypoints: `upgrade_journal.py:5727 classify_executor_exit` (`client_exit_code` :5734, observed arm :5818-5836) → `upgrade_journal_sweep.py:3938 _classify_and_journal_exit` (observed arm :4046-4079) → `_journal_executor_exit :4252` → `close_restart_arm_executor_exit :5874` (in_flight :5942, pending_op :5943, lock release :5966). Lock was acquired with a LIVE owner pid, so release is attributable to the run-id-matched closer, not incidental pruning.
+
+## 4. Negative control (dual-side, executed)
+
+| Pack | BASE (base product + lane tests) | LANE | Base-only | Shared |
+|---|---|---|---|---|
+| `tests/test_release_journal.sh` §20 (`RJ_ONLY=restart-executor`) | 12P/53F, rc=1, 20 s | 65P/0F, rc=0, 72 s | **53** | 0 |
+| `test_executor_reaper_classifier.py` | 18P/8F (26 collected), rc=1, 14 s | 26P/0F, rc=0, 11 s | **8** | 0 |
+| `test_upgrade_journal_write_hardening.py` | 20P/0F, rc=0, 15 s | 20P/0F, rc=0, 9 s | 0 | 0 |
+
+- Developer pre-fix claims **verified exactly**: shell 12P/53F, daemon 8F/18P.
+- §20 reds by family: T1×13, T2a×5, T2b×1, T3×4, T3a×2, T4a×7, T4b×4, T4c×1, T5×6, T6×2, T6b×3, T7×5.
+- Classifier reds (all observed-outcome cells): `test_d3_cited_row_rc_is_parsed_both_shapes`, `test_observed_client_rc_78_is_the_observed_kind`, `test_observed_client_rc_zero_is_also_observed`, `test_observed_precedence_heartbeat_fresh_wins`, `test_observed_precedence_terminal_row_wins`, `test_unobserved_or_negative_rc_stays_ambiguous`, `test_d3_cited_shell_row_rc_propagates_to_daemon_row`, `test_observed_client_exit_closes_restart_arm_and_releases_lock`.
+- **Correction to the dispatch expectation:** the 2 new T3b write-hardening tests are GREEN at base — they pin writer primitives that already exist (`_journal_executor_exit` call sites at base). The RED evidence lives in §20 and the classifier family.
+
+## 5. Sweep (15 pack legs, verbatim counts)
+
+| Pack | LANE | BASE | Classification |
+|---|---|---|---|
+| `test_release_journal.sh` §20 | 65P/0F rc=0 72 s | 12P/53F rc=1 20 s | fixed (53 reds closed) |
+| `executor_reaper_classifier` | 26P/0F rc=0 11 s | 18P/8F rc=1 14 s | fixed (8 reds closed) |
+| `test_upgrade_journal_write_hardening` | 20P/0F rc=0 9 s | 20P/0F rc=0 15 s | green both |
+| `preflight_journal_parity` | **90P/0F rc=0 50 s** | — (green) | PASS; phase B2 20 legs incl. poison-doc + D6 anti-vacuity |
+| `preflight_census` | 11P/1F rc=1 5 s | 11P/1F rc=1 5 s | **pre-existing** (SC3 `per-character walk`, identical id) |
+| `test_upgrade_preflight_daemon_side.py` | **54P/0F rc=0 13 s** | — | PASS; `client_exit_code=0` legacy leg green |
+| `preflight_watchdog` | 67P/1F rc=1 86 s | 67P/1F rc=1 88 s | **pre-existing** (D13a wording; byte-identical id, host-class) |
+| `test_supervision_stop_handback.sh` | 232P/33F/1S rc=1 106 s | 232P/33F/1S rc=1 106 s | **pre-existing** (byte-identical 33; matches Wave-4 cell) |
+| `journal_write_hardening` | **14P/0F rc=0 2 s** | — | PASS (lib.sh writer contract intact) |
+| `journal_tear_class_verdict` | **54P/0F rc=0 28 s** | — | PASS; run-count legs 8 families / 30 variants / 102 lane runs / 102 assertions |
+| `journal_defer_kind_nonterminal` | **3P/0F rc=0 20 s** | — | PASS; mutation leg non-vacuous (2F/1P), byte-identity held |
+| `release_journal_unit_test` | TIMEOUT rc=124 (121 s inner / 300 s direct) | TIMEOUT rc=124 identical | §1–§5 prefix GREEN both sides; §6+ **unclassified** (see Limitations) |
+| `executor_reaper_systemd_live` | **2P/0F rc=0 9 s** | — | PASS with **live systemd substrate** (no skip): real transient, real probe, real classifier |
+| `upgrade_alerting` | **72P/0F rc=0 31 s** | — | PASS (coverage gap: zero `executor_exit` assertions — absence, not a red) |
+| `upgrade_tool_interlock` | 441P/1F/1S rc=1 87 s | 441P/1F/1S rc=1 77 s | **pre-existing** (`INSTALL_DIR` KeyError in `test_real_spawn_env_and_process_group_independence`, identical) |
+
+## 6. Net-new-reds table (house rule: judge on net-new, never absolute green)
+
+| Pack | BASE FAIL ids | LANE FAIL ids | base-only | lane-only |
+|---|---|---|---|---|
+| `test_release_journal.sh` §20 | 53 | 0 | 53 (fixed) | 0 |
+| `executor_reaper_classifier` | 8 | 0 | 8 (fixed) | 0 |
+| `test_upgrade_journal_write_hardening` | 0 | 0 | 0 | 0 |
+| `preflight_census` | SC3 walk | SC3 walk | 0 | **0** |
+| `preflight_watchdog` | D13a wording | D13a wording | 0 | **0** |
+| `test_supervision_stop_handback` | 33 | 33 | 0 | **0** |
+| `upgrade_tool_interlock` | INSTALL_DIR spawn | INSTALL_DIR spawn | 0 | **0** |
+| `release_journal_unit_test` | prefix 0 | prefix 0 | 0 | **0** |
+
+**Net-new reds at lane: ZERO.**
+
+## 7. Scope decision
+
+- ensure.md Gate Tier = **Tier 1 blast-radius leg**: the diff does not touch any Tier-2 core seam (`daemon/graph.py`, `manager.py`, `api.py`, `instance_messaging.py`, `task_processor.py`, `job_queue_service.py`). No promote-blocking arm.
+- 15 pack legs selected as the upgrade/journal/restart/executor surface. **Not run, and why:** whole-tree suite (Tier 1 does not require it); §6+ of `tests/test_release_journal.sh` (runtime > 300 s per leg — see Limitations); `upgrade_db_preflight`, `upgrade_registration`, `frozen_tool_name_discovery` (no DB-preflight or tool-registration reach); `concurrency_atomic_unit_test` (the change touches the upgrade pipeline run-id lock, not the instance/project atomic-lock path the pack covers).
+- ensure.md Core: critical #1 (no regressions in changed packs) validated via net-new-reds = 0 with the pre-existing sets explicitly attributed; #2/#3 concurrency not in blast radius; #4 `dev.sh` unchanged by the lane.
+
+## 8. Limitations / gaps
+
+1. **`release_journal_unit_test` §6+ unclassified.** The wrapper caps the inner suite at 120 s (measured: `== stage ==` at the cutoff, rc=124 both sides); the direct form with the 300 s cap reaches §5 (`integrity verify`) green on both sides. The registry discloses a 42F GNU-`date` host-debt set in later sections; classifying it needs a ~1200 s dual-side budget (~34 min) — not authorized under the lean/sequential RAM fence. The lane's own §20 was run to completion separately (65P/0F).
+2. **Daemon proof injects unit state at the product's `probe_fn` seam** (no real unit created). The live-systemd path is independently covered by `executor_reaper_systemd_live` (2P/0F, real transient through the same modified classifier).
+3. **`upgrade_alerting` has zero `executor_exit` coverage** (by design: non-terminal, observation-class). "No alert fires" is established by absence of coverage, not by an assertion. Optional small negative-emission pin.
+4. **Five pre-existing reds are not in `QUARANTINE.md`** (census SC3, watchdog D13a, supervision 33, tool-interlock 1). Per ensure.md they should be quarantined so they cannot permanently red a gate; they are currently carried as PACKS.md "pre-existing set" annotations only.
+
+## 9. Artifacts
+
+- Shell behavioral harness + logs: `/tmp/bp-restart-exec-harness/` (`harness.py`, `run6.log`, `adjudicate.py`, `adjudicate-run3.log`).
+- Daemon harness: `/tmp/rr-proof/` (`harness.py`, `results-{lane,base}.json`, `evidence-{lane,base}.json`, `{lane,base}-run.log`).
+- Dual-side gate: `/tmp/rr-nc-base` (base scratch, local git), `/tmp/rr-nc-{BASE,LANE}.log`, `/tmp/rr-nc2-*`, `/tmp/rr-nc3-*`.
+- Sweep logs: `/tmp/rr-sw{1..12}-*`.
+- Frozen base: `/home/nea/rr-poison-base-d9f740f1d` + `.tar` (sha256 above).
