@@ -36,6 +36,7 @@ COMMISSION CYCLE  = TRIMMED: merge → push branch → Close Gate. NO merge to l
 
 NOT touched (deliberately): `scripts/upgrade/stage.sh` (payload seam unchanged), any schedule/seeder row,
 `daemon/tools/_schema_registry.py`, `daemon/tools/instance.py`, the live install.
+(2026-12-13 pre-merge hardening: stage.sh gained a COMMENT-ONLY note that the stage-time drift report covers allow-lists only — see HANDOFF-hardening.md; no behaviour change)
 
 ## What changed
 

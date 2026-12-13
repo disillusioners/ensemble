@@ -158,7 +158,14 @@ def _read_json_artifact(name: str) -> tuple[Any, str]:
 
 
 def _load_json_artifact(name: str) -> Any:
-    """Read a JSON artifact, degrading to ``{}`` (never raising)."""
+    """Read a JSON artifact, never raising.
+
+    A file that cannot be READ (absent / unreadable / malformed) degrades
+    to ``{}``; a READABLE file returns the JSON value it holds — so a JSON
+    ``null`` yields ``None``, not ``{}``. The CALLER's parser is the
+    authority on whether that value is a usable artifact (``_parse_weight_artifact``
+    rejects a non-dict).
+    """
     raw, error = _read_json_artifact(name)
     if error:
         logger.debug(
@@ -1177,10 +1184,10 @@ def render_markdown(rollup_data: dict[str, Any], generated_at: str | None = None
         heading = p.get("weight_heading")
         if not heading:
             # Hand-built rollups (tests) carry no per-section heading: the
-            # section's OWN rows decide it.  A row's ``weight_measured``
-            # flag is the membership truth when the builder provided it;
-            # the value heuristic is the last resort for a hand-built row
-            # that carries no membership information at all.
+            # ``weight_measured`` marker is the SOLE authority for the
+            # heading choice. A row that carries NO marker cannot PROVE
+            # it is measured, so it cannot support a schema-weight
+            # heading; the rendered value is never consulted.
             flags = [t.get("weight_measured") for t in p["tools"]]
             heading = WEIGHT_HEADING if any(f is True for f in flags) else FALLBACK_WEIGHT_HEADING
         lines.append(heading)
