@@ -211,10 +211,11 @@ class TestPauseInstance:
 
         assert result["paused"] is True
         assert result["paused_ids"] == lineage  # ancestors included, order preserved
-        # reason threads through to the service as suspension_reason —
-        # the ONLY extra kwarg the tool ever passes.
+        # reason is NO LONGER forwarded as suspension_reason (the
+        # graph-level enum); it is persisted via the audit channel instead.
+        # The suspension itself always uses the service default (paused_external).
         manager.pause_instance_cascade.assert_awaited_once_with(
-            TARGET_ID, suspension_reason="pre-restart choreography"
+            TARGET_ID, suspension_reason=None
         )
 
     @pytest.mark.asyncio
