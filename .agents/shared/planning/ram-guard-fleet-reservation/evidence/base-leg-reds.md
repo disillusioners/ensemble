@@ -294,7 +294,7 @@ Both venvs: `pytest 9.0.2`, `pytest-asyncio`, `pytest-timeout`, `pytest-mock`, a
 
 **Status: MEASURED under the approved boot-sweep overlay — 25 collected, 25 PASSED, 0 failed.** See §12. The analysis below is retained because it is the root cause of the hang and the basis of the overlay's minimality.
 
-**Exact reason (root-caused, not guessed).** The file's boot path invokes the **real host-level boot sweep**:
+**Exact reason (root-caused, not guessed).** The file's boot path invokes the **real host-level boot sweep**. **⚠ BASE-ERA FRAMES — every line number in the chain below was read at the pristine base `56de0a81` and is valid THERE ONLY.** The lane's tip moves every one of them. The **tip-verified** frames are recorded by the implementer in **§13.3** (`linux_cgroup.py` `:865` / `:831` / `:824` / `:911`; master switch `api.py:5779`). **No per-frame base→tip mapping is asserted here** — cite the chain below as the mechanism's *base-era shape*, never as tip line numbers (as `design-decisions.md` §1 already declares):
 
 ```
 tests/unit/services/test_ram_guard_platform_gate.py::test_boot_inert_on_darwin   ← hangs (full-file run)
@@ -657,3 +657,193 @@ Every other blast-radius file is **fully green at base**, so **ANY red at tip in
 ### 13.4 The one ENVIRONMENTAL red, called out for the tip leg
 
 `tests/tools/test_bash_ram_guard.py::TestStagedGrowerStrictUnderReport::test_the_under_report_bound_is_strictly_positive_on_a_staged_grower` — `json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)`. It is the **only** environmental red in the set: the staged-grower's under-report path yields a non-JSON payload **only on Linux**, where the containment is real. It is **outside** the blast radius, so if it turns green at tip, the tip leg must say why a file the fix does not edit changed behaviour. If it stays red, it is carried.
+
+---
+
+## 14. DISCLOSURE — TESTING ON THIS HOST DESTROYED ANOTHER COMMISSION'S IN-FLIGHT WORK
+
+**This is a disclosure, not a base-red-set finding.** It is recorded here because it must not stay buried in a docstring, and because this artifact is the durable, committable record. It is carried verbatim into the tip-leg report.
+
+### 14.1 The incident record — quoted VERBATIM from the **COMMITTED** tip
+
+Source: `tests/helpers/ram_guard_boot_sweep_overlay.py` at committed tip `bdde8a481def6d062c253bff9b74f77625dc1378` — the **module docstring, lines 21–69**, read **VERBATIM from the committed blob** (`git show bdde8a481:<path>`, read-only; no working copy, no checkout). **Tip update 2026-12-13:** the lane's final tip is now **`fd6bfa120b761cbe99a968809a48416ac6e31404`** (parent `bdde8a481`; 2 planning-doc paths, +70/−10, neither under `daemon/`, `tests/` or `.agents/tester/`). The helper's **blob is IDENTICAL** across the two tips (`21987100850368bae0442f43d5eae199a788bc2f` at both — measured by blob id, no content read), so **this quotation and both §14.3 digests carry unchanged**.
+
+> **[A4 RESOLVED 2026-12-13 — the quote below IS the committed text at `bdde8a481`, and it MATCHES; it carries unchanged at the final tip `fd6bfa120` by blob identity.]** The implementer's **A1** correction is landed at `bdde8a481`: the committed docstring contains **NO** day-level *"five times"* phrase (`grep -i 'five times'` over the blob → **NO HIT**). It reads *"fired **at least six times**: five during …"* with that count labelled **DERIVED** and **window-scoped**, states that the earlier window's count is **not establishable** and that the day's total is **not bounded**, and adds the *"why no fire count is exact"* findings block. The earlier `99ac4878` quotation — which carried the day-level *"fired **FIVE times**"* claim and stated the foreign-unit count **without its window qualifier** — is **SUPERSEDED** and is carried nowhere in this artifact.
+>
+> *§14.2's fire-count paragraph is this same committed text (docstring lines 27–35), verified **identical word for word**; the repetition is deliberate, so the plain-terms section carries the wording on its own. The quoted block is docstring lines **21–69**; lines 71–91 describe the instrument's SHAPE, not the incident, and are omitted. Lines 92–93 carry the digest line and the closing delimiter.*
+
+> **WHY IT EXISTS — and the incident record (review N11, re-adjudicated under A1).**
+> ``daemon.api._boot_ram_guard`` runs the REAL ``ram_guard.platform.linux_cgroup.boot_sweep()``
+> whenever the guard switch is on — and the switch is ON by default when ``ENSEMBLE_RAM_GUARD`` is
+> absent.  The sweep issues ``systemctl stop`` against EVERY lingering ``ensemble-exec-*.service``
+> unit on the HOST, with no ownership filter.  In a test that is a live hazard.
+>
+> **THE FIRE COUNT (A1 — the reviewer's wording, verbatim).** On 2026-12-12 the RAM-guard boot sweep
+> fired **at least six times**: five during this lane's own coder instance's verification runs between
+> 18:36:11Z and 18:37:32Z — a **DERIVED** count, since the sweep records no per-unit audit trail and
+> its own log never reached the journal — and **at least one further host-wide sweep fire in the
+> 16:55:40Z–16:57:23Z window**, established from the ownership spread of the units it stopped (units
+> belonging to other activities on the host were stopped while still running, and only the host-wide
+> sweep can stop a unit it does not own). The exact number of fires in that earlier window is **not
+> establishable**, and the day's total is **not bounded** (the full-day enumeration was refused by the
+> RAM guard). The five 18:36 fires are a **window-scoped** count, not a day count.
+>
+> **WHY NO FIRE COUNT IS EXACT (A1's findings).**
+> * **No per-unit audit trail:** ``boot_sweep`` returns only a COUNT, ``cleanup_unit`` discards the
+>   stop's return code, the module logger emits nothing, and no DB row / file / counter / event records
+>   a stopped unit ⇒ a sweep leaves NO trace of WHAT it stopped.
+> * **Three code paths emit the IDENTICAL ``systemctl stop ensemble-exec-*`` argv** ⇒ a stop line
+>   identifies a STOPPED UNIT, never the ACTOR that stopped it.
+> * **The discriminator is OWNERSHIP SPREAD:** ordinary teardown can only stop the unit it armed, and
+>   the capability probe only its own ⇒ only the HOST-WIDE sweep can stop another activity's units.
+> * **The ~19–21 s spacing between stops is the BLOCKED ``systemctl stop`` TIMEOUT, not evidence of
+>   separate fires** — ONE sweep walking its list produces the same signature.
+>
+> **ATTRIBUTION (window-scoped, derived — 2026-12-12).** The five fires in the **18:36:11Z–18:37:32Z
+> window** were **THIS LANE'S OWN CODER INSTANCE'S** verification runs — its per-file sweep of the
+> ram_guard test files, then four retries of ``test_ram_guard_events.py`` — **NOT the tester's runs**
+> (its last overlay run was 16:46Z) and **NOT another lane's**:
+>
+> * **#1 18:36:11Z** — a shell loop over the ram_guard test files (events was its 6th file) —
+>   stopped its own shell unit ``ae1abcaf…`` **AND one unit of ANOTHER commission**:
+>   ``ensemble-exec-84eae80d14624bb8a5b8e3f055187f86.service`` (the iqa-harness worktree
+>   ``/home/nea/ensemble-src-wt-iqa-harness``, started 18:36:07Z, stopped 18:36:11Z — **four
+>   seconds into its run**);
+> * **#2 18:36:28Z** — a retry loop beginning with events — stopped ``bbaeb6ab…``;
+> * **#3 18:36:51Z** — ``pytest …test_ram_guard_events.py … | tail -12`` — stopped ``0abb4323…``;
+> * **#4 18:37:08Z** — the same file, redirected to a file — stopped ``9cffa54e…``;
+> * **#5 18:37:32Z** — the same file under ``setsid`` — stopped ``085fdfab…``.
+>
+> A window grep over the **18:36:11Z–18:37:32Z window** found exactly ONE foreign unit stopped.
+> **This lane broke a sibling commission's unit; the record says so.**
+>
+> **The lesson, in one line:** a test that enters the real lifespan with the guard switch absent
+> fires a HOST-WIDE stop; the ROOT autouse overlay (R-C / N13) now makes that protection
+> STRUCTURAL, and the per-file fixtures remain as defence in depth for the two files that actually
+> reach the sweep.
+
+### 14.2 Plain terms — what happened
+
+**A test lane's boot sweep killed another commission's running work.** Each fire issues `systemctl stop` against **every** lingering `ensemble-exec-*.service` unit on the host, **with no ownership filter**.
+
+> *"On 2026-12-12 the RAM-guard boot sweep fired **at least six times**: five during this lane's own coder instance's verification runs between 18:36:11Z and 18:37:32Z — a **DERIVED** count, since the sweep records no per-unit audit trail and its own log never reached the journal — and **at least one further host-wide sweep fire in the 16:55:40Z–16:57:23Z window**, established from the ownership spread of the units it stopped (units belonging to other activities on the host were stopped while still running, and only the host-wide sweep can stop a unit it does not own). The exact number of fires in that earlier window is **not establishable**, and the day's total is **not bounded** (the full-day enumeration was refused by the RAM guard). The five 18:36 fires are a **window-scoped** count, not a day count."*
+
+**⇒ "Five" is NOT the complete count, and NO day-level count is assertable.** The only assertable counts are **window-scoped** and **DERIVED** — the same provenance discipline §15 applies to the red counts.
+
+Consequences in the 18:36:11Z–18:37:32Z window, in the implementer's own count:
+
+- the lane's **own five shell units were stopped** — the invoking shell itself, mid-run;
+- **one unit belonging to another lane was KILLED**: `ensemble-exec-84eae80d14624bb8a5b8e3f055187f86.service`, from the **iqa-harness** worktree (`/home/nea/ensemble-src-wt-iqa-harness`) — **started 18:36:07Z, stopped 18:36:11Z, four seconds into its run**.
+
+**Attribution — corrected to the COMMITTED record, and corroborated from the host's own journal.** The committed ATTRIBUTION block (quoted verbatim in §14.1) assigns the five fires to **this lane's own coder instance's verification runs** — *"NOT the tester's runs (its last overlay run was 16:46Z) and NOT another lane's"*. This leg independently confirms that from the systemd journal, not from the docstring:
+
+| check | result |
+|---|---|
+| `Stopping ensemble-exec-*` events in **this leg's window** — **bounded window: 15:40:00Z–16:50:00Z** (an absolute-time journal query) | **ZERO** — this base leg stopped **no** unit, foreign or otherwise. This window **covers** this leg's one non-overlay sweep-reaching run (the ~16:03Z events isolation run that hung), so the exclusion is **journal-backed**, not inference-backed |
+| ownership of the **six** stops at 18:36:11–18:37:32Z (from each unit's own command line) | **5 × the lane's own worktree** (`ensemble-src-wt-ram-guard-fleet-reservation`) + **1 × FOREIGN** — `ensemble-exec-84eae80d14624bb8a5b8e3f055187f86.service`, `DIR=/home/nea/ensemble-src-wt-iqa-harness` |
+| foreign units stopped **within the bounded query window `[2026-12-12T16:33Z, 2026-12-13T01:33Z]`** (a `journalctl --since "9 hours ago"` query executed at 2026-12-13T01:33Z) | **exactly ONE** — a count **bounded by that window**, **not a day count**. It independently reproduces the committed record's *"A window grep found exactly ONE foreign unit stopped."* |
+
+So: the boot-sweep hazard was **root-caused by this leg** (§9.1 — the hang, the mechanism, the `systemctl stop` that never returns), and this leg's own base measurement was **protected** by the external overlay (§12), which intercepted **7** and later **11** `systemctl stop` calls including a **live** unit belonging to another lane (`ensemble-exec-proc-5d1a9520.service`, verified still `active` afterwards). **The collateral damage was done by the lane's own coder instance, not by the tester** — and this leg says so plainly rather than claiming a share of it.
+
+**The earlier 16:55:40Z–16:57:23Z cluster — ADJUDICATED: it WAS a host-wide sweep fire of the same mechanism.** It is no longer an open question, and it is **NOT fire-countable**. Four mechanism findings carry it:
+
+- **The sweep leaves NO per-unit record.** `boot_sweep` returns only `(stopped_count, errors)`; `cleanup_unit` **discards** the stop's rc; `run()` never raises; the module logger emits **nothing** during a sweep; and there is no DB row, file, counter or event. **That is why a fire count is unrecoverable after the fact** — the evidence was never written.
+- **THREE code paths emit the identical `systemctl stop ensemble-exec-*` argv** — the host-wide sweep, the capability probe's own cleanup, and ordinary per-execution teardown. ⇒ **a stop line identifies a stopped unit, never the actor.**
+- **The discriminator is OWNERSHIP SPREAD.** Ordinary teardown can only stop the unit it armed; the probe only its own. **Only the host-wide sweep can stop units belonging to other activities** — and it did: units owned by other activities were stopped **while still running**, verified per-unit.
+- **The ~19–21 s spacing between stops is the blocked `systemctl stop` timeout, not evidence of separate fires.** One sweep walking its list produces the same signature as several fires.
+
+**⇒ The 16:55:40Z–16:57:23Z window is a host-wide sweep fire of the same mechanism, established at the mechanism level. The exact number of fires in that window is NOT establishable, and the day's total is NOT bounded** (the full-day enumeration was refused by the RAM guard). The committed ATTRIBUTION's "five" is a **window-scoped** count, not a day count.
+
+### 14.3 Remedy status — IN-TREE AT THE TIP, **NOT LIVE, NOT MERGED** ⇒ THE HAZARD REMAINS OPEN
+
+| | |
+|---|---|
+| remedy at the tip | a **root autouse** fixture `_isolate_boot_sweep_host_stop` in `tests/conftest.py` (+50 lines) plus the helper `tests/helpers/ram_guard_boot_sweep_overlay.py` |
+| in-tree instrument hash — **committed in `bdde8a481`, unchanged at `fd6bfa120`** (recomputed at `bdde8a481`; helper blob `21987100…` identical at both tips) | **`a431a9c4aec239f2360af0973c579f38155ba519b5315257b9124cd623cd53b9`** — the **content digest** of `tests/helpers/ram_guard_boot_sweep_overlay.py`: sha256 of the file **with its own `IN-TREE-HASH` line removed**. **Authoritative** — stable against edits to its own hash line. Recomputed from the committed blob at `bdde8a481` by this leg's read-only worker and adjudicated by me. **FIXPOINT VERIFIED:** the file's own `IN-TREE-HASH` line (`:92` — the **only** line in the file matching `IN-TREE-HASH`) *states* `a431a9c4…cd53b9`, and the stated value **EQUALS** the recomputation → **MATCH**. The digest is therefore a checked fact, not a decoration. |
+| in-tree instrument hash (whole file, secondary) — **committed in `bdde8a481`, unchanged at `fd6bfa120`** | `994f26bad788ff07dfe7d0feb1cedb7d2eaf909b9748816a9242cccf0b1159b7` — sha256 of the file **including** the hash line, as committed at `bdde8a481`. **Recomputed — exact.** It moves whenever the hash line or any other line moves, so it identifies the commit, not the content. |
+| **SUPERSEDED — do NOT carry** | `4e312803…adc6` (content) and `e19e62e5…fe6c` (whole file) are the same two digests **at the PREVIOUS tip `99ac4878`** (recomputed by this leg at that tip, exact). They are **STALE for `bdde8a481`**: the docstring edit moved the file and the content digest moved with it. Two values, two tips, two named uses. An earlier-circulated value that **matched no commit** is deliberately **not reproduced here** — never cite it (the lane's KV provenance records it as forbidden). |
+| `tests/conftest.py` at the tip | at `99ac4878`: `169c1e9dedf2bd654b9790c4992af89c881a392bb78316e189d6c3209aa178b4` (36,147 B) — the root autouse lives here; it matched neither helper digest, so the two were unambiguously the helper's. **At `bdde8a481`: NOT RE-VERIFIED** — the read was **REFUSED by the RAM guard** (`budget-reservation-saturated`, 2026-12-13 between ≈02:19Z and 02:31Z) before the digest could be computed. **Do not cite `169c1e9d…` as the `bdde8a481` value.** Blob id pinned: `db4d1c8a0f588335a49abff4a55b475c8426c766` at BOTH `bdde8a481` and the final tip `fd6bfa120` (measured by blob id, no content read) — the identity is known even though the digest is not yet re-verified. |
+| base-leg instrument hash | `bb1061da4124614d696b018c242f6b964b8ef96fbd3990bcf97b7a8f0a8f4901` — the external plugin, canonical for the **base** leg only |
+| status | **COMMITTED on the lane branch** (`1947717b1` → `778455009` → `e912a019b` → `99ac4878` → `7f400276` → `bdde8a481` → `fd6bfa120` FINAL) — **but NOT LIVE and NOT MERGED** (per the git owner's 02:18Z measurement: no upstream, not merged; `origin/latest` is still `8990fffd`, and the deployed binary is `v0.32.62`). The hazard therefore **remains open** for any other lane that boots the guard on this host, and for any production code path that calls `_boot_ram_guard`. |
+
+**⇒ Until that branch merges and ships, the hazard remains OPEN for any other lane that boots the guard on this host, and for any production code path that calls `_boot_ram_guard`.** The fires observed **within the 18:36:11Z–18:37:32Z window (five, DERIVED)** and **within the 16:55:40Z–16:57:23Z window (at least one)** are evidence that it fires in practice. **The day's total is NOT bounded** (the full-day enumeration was refused by the RAM guard), so no day-level count is asserted here.
+
+### 14.4 The part that is still open even after the merge
+
+The tip's remedy is **test-side only**. It closes the **test** exposure. It does **not** change the production path: `daemon/api.py`'s `_boot_ram_guard` still calls the unfiltered `boot_sweep()`, and the deployed binary is `v0.32.62`. The boot sweep was written to reclaim orphaned exec units from a previous daemon life, on the implicit assumption that any lingering `ensemble-exec-*` unit is an orphan — an assumption that does not hold on a host running many concurrent lanes, where a **live, unrelated** lane's unit is indistinguishable from an orphan. **Closing the production path is a separate piece of work from the fleet-reservation fix, and is not in this lane's scope.**
+
+Mitigation available to any lane that cannot wait for the merge: run boot-path tests under an overlay that intercepts `["systemctl","stop", <unit>]` for `<unit>` starting with `ensemble-exec-` and returns `CommandResult(returncode=0, stdout="", stderr="")`. The interception **count** is host state, not a constant — **0, 3, 4, 5, 7 and 11** have all been observed — so it must never be asserted on. A second mitigation is **already in live use on this host by another lane**: `ENSEMBLE_RAM_GUARD=0` (observed in 31 invocations in a 3 h window), which stops the boot sweep from running at all — real and in the wild, but it is a **workaround, not the structural fix**, and it does not close the production path either.
+
+### 14.5 The follow-up-lane linkage — same root cause, two symptoms
+
+The adjudication's mechanism findings and this commission's own population finding are **the same defect shape**, and the reviewer places them together in the follow-up lane:
+
+| symptom | what is missing |
+|---|---|
+| the boot sweep's fire count is **unrecoverable** | the sweep writes **no per-unit outcome** — no DB row, file, counter or event; `boot_sweep` returns only `(stopped_count, errors)`, `cleanup_unit` discards the stop's rc, `run()` never raises, the module logger emits nothing |
+| the front door's `reports NO ControlGroup` flood | the liveness surface likewise records **no per-unit outcome** — a vanished unit's path is UNKNOWN and is reported as a warning, not as a recorded fact |
+| **18 floors invisible in both reported fields** (`fleet_unmeasured_bytes` shows 1 while n = 19) | the reservation ledger's **paper** is not attributable to a per-record cause, so a released floor cannot be attributed to *proven death* vs *unproven read-failure retire* |
+
+**⇒ The follow-up lane must make the sweep/liveness surface record a per-unit outcome** — one artefact, three symptoms. Until it does, **no fire count, no floor-cause attribution, and no day-level total are recoverable after the fact**, and every one of them must be reported as **DERIVED** rather than asserted. That is the same provenance discipline §15 applies to the red counts, applied to the fleet.
+
+---
+
+## 15. PROVENANCE LABELLING — MEASURED → DERIVED → CLAIMED
+
+Every red-count in this commission carries its provenance, and the label is part of the number.
+
+| number | label | evidence |
+|---|---|---|
+| **22** | **MEASURED** | this leg, pristine base `56de0a81`, 867 collected, digest **`486ac154270e198adfb97630d3373bdd0ad39ed63842ee3c5aa9d6e3e2311c2b`** — the frozen reference, quoted verbatim in §2.1 |
+| **19** | **DERIVED** *(currently)* | arithmetic `22 − 3` (the three re-cut pins). **No artifact states a measured 19-red count** — the nearby "19"s are a blast-radius split (§13) and a pass count, not a red count. **`n-baseremeasure` is what turns 19 from DERIVED into MEASURED**, by measuring it and giving it its own digest |
+| **18** | **CLAIM** | a prose figure with **no digest and no table**. It stays a **CLAIM** until the tip leg measures it and gives it a digest |
+
+**The rule:** every measurement reports **the count it actually observed, with its digest**. If `n-baseremeasure`'s (b-minimal) or (b-full) leg measures something other than 19, **report what was measured — do not round it to 19 to fit the story.** The declared 19 is a *hypothesis to be tested*, not a target to be hit.
+
+### 15.1 n IS **NOT MONOTONIC** — state n PER READING
+
+The floor count moves **both ways** as records come and go. Observed readings, each with its timestamp:
+
+| reading | `fleet_reserved_bytes` | `fleet_measured_bytes` | n | check |
+|---|---|---|---|---|
+| devops saturated (15:05–15:07Z) | 5,660,577,792 / 5,660,598,272 | ~23,452,416 | **21** | `n × 268,435,456 + measured` exact |
+| this leg, live (23:08:21Z) | 3,512,750,080 | 23,089,152 | **13** | `3,512,750,080 − 23,089,152 = 13 × 268,435,456` exact |
+| git owner, refusal reading | 5,115,400,192 | 15,126,528 | **19** | `5,115,400,192 − 15,126,528 = 19 × 268,435,456` exact |
+
+⇒ **20 → 13 → 19.** It is **not** monotonic.
+
+**Reporting rules that follow:**
+- **State n per reading, with its timestamp.** Never a range that implies monotonicity — "13 to 20" would be false in the other direction — and never a frozen n.
+- **Leg B's saving is `n × 201,326,592 B` (192 MiB per floor: 268,435,456 − 67,108,864), with n stated per reading.** A frozen "896 MiB" is the same error class as a frozen "5.4 GiB": it silently assumes n = 14. At n = 13 the saving is ≈2.44 GiB, at n = 14 ≈2.625 GiB, at n = 19 ≈3.56 GiB, at n = 21 ≈3.94 GiB.
+- **The four-bucket decomposition is the instrument that makes the invisible floors visible.** In the git owner's reading, `n = 19` while only **1** floor is visible in `fleet_unmeasured_bytes` — **18 floors are invisible in both reported fields.** That gap is precisely why the sampled / unsampled / stranded-unknown / stranded-proven split, with the paper removed-vs-left split by cause, is not a nicety: it is the only view that shows where the other 18 floors are.
+
+---
+
+## 16. THE ADMISSION BAND — why a "recovered" pool still refuses everything
+
+**Not a base-leg result.** Measured from the live daemon's own refusal blocks while this leg did its pre-gate reads — the blocks were returned **to this leg's read-only worker**, so they are **first-hand**. This is the measurement the receipt's leg-B claim must be built on.
+
+**THE FORMULATION (one line).** The guard admits a new execution only when the fleet has at least one full **admission floor** free. So the fleet refuses **everything** whenever `0 < fleet_remaining_bytes < admission_floor_bytes` — a **band**, not a cliff. A pool that has "recovered" from negative remaining is still inside the band and still refuses everything.
+
+**THE TWO READINGS (first-hand).**
+
+| reading | fleet_limit | fleet_reserved | fleet_remaining | measured | unmeasured | admission_floor | lane_reserved | outcome |
+|---|---|---|---|---|---|---|---|---|
+| ≈02:19–02:31Z | 5,360,003,481 | 5,383,835,648 | **−23,832,167** | 15,126,528 | 268,435,456 (1 floor) | 268,435,456 | 1,073,741,824 (4 floors) | REFUSED — negative remaining |
+| 02:53:17Z | 5,436,139,929 | 5,391,671,296 | **+44,468,633** | 22,962,176 | **0** | 268,435,456 | 1,342,177,280 (5 floors) | REFUSED — **positive, still below the floor** |
+
+**⇒ The second reading is the proof of the band.** Remaining went from **negative** to **positive** and the fleet **still refused everything**; the only reason is `44,468,633 < 268,435,456`. Remaining improved **only because the fleet limit rose by 76,136,448 B** — `fleet_reserved` rose by exactly the measured growth (+7,835,648 B), so **n did not move**: **no stranded floor was released**. And `fleet_unmeasured_bytes` fell from one floor's worth to **0** while n stayed 20 — the one reported field that could have shown a floor **emptied** without a floor being released.
+
+**THE SHORTFALL (DERIVED).** To admit one lane at the second reading: floor 268,435,456 B ⇒ shortfall **223,966,823 B — less than ONE stranded floor**; floor 67,108,864 B (leg B's declared `PAPER_FLOOR_CAP_BYTES` — a **CLAIM** until n-legab reads it from the code) ⇒ shortfall **22,640,231 B**.
+
+**⇒ WHAT LEG B DOES — AND DOES NOT DO.** Leg B cuts the per-floor charge 4× (256 MiB → 64 MiB), which narrows the **band's width** exactly 4× (`[0, floor)` → `[0, floor/4)`) and cuts this reading's shortfall from 223,966,823 B to 22,640,231 B. **It does NOT eliminate the band**: with `0 < remaining < floor` the fleet still refuses everything. **The receipt must NOT say leg B "fixes the refusals"** — it makes the band narrower and the stranded paper per record 4× smaller, so the fleet is driven into the band less often and leaves it sooner.
+
+**Leg A is NOT the promptness fix, and it drains nothing.** The defect is **PROMPTNESS plus FLOOR SIZE**: floors *do* release eventually (n has been observed falling 20 → 13 → 19 → 20), but not promptly, and each stranded record is charged 256 MiB. Leg A is the **CORRECTNESS** fix — it stops a record being retired while its unit is still alive (paper returned while the memory is still held: a **WRONG-RELEASE** hole). **Neither leg drains the pool.**
+
+**THE POPULATION CONSEQUENCE — why the four-bucket split exists.**
+- **n = 20 floors at BOTH readings** (DERIVED, exact in both: `fleet_reserved − fleet_measured = 20 × 268,435,456`).
+- Floors **visible** in the reported fields: **1** (first reading) and **0** (second) ⇒ **19 and 20 floors respectively are invisible in BOTH reported fields**.
+- **The four-bucket split (sampled / unsampled / stranded-unknown / stranded-proven) is the only instrument in this lane that can see them** — no pool-level reading can, because the reservation ledger records no per-record cause and the sweep leaves no per-unit record (§14.5).
+- **Magnitude (LEADER-REPORTED correction, 2026-12-13):** the drain is **UNBOUNDED per `_liveness_sweep` pass** — it is *not* capped at 32 floors. `BOOT_SWEEP_MAX_UNITS = 32` bounds only the **cross-daemon TRIGGER** (≤ 32 foreign units stopped in one burst). ⇒ the capacity swings are **LARGER** than the earlier *"≤ 8 GiB per pass"* framing — which strengthens leg B's case, not weakens it.
+
+**Provenance:** the two blocks are MEASURED (returned to this leg's worker, quoted verbatim in the leg's reports); n, the shortfalls and the band width are DERIVED; the 64 MiB floor is a CLAIM until n-legab reads `PAPER_FLOOR_CAP_BYTES` from the code; the "855 refusals against 2 reclaims" figure is LEADER-REPORTED and is not relied on here.
