@@ -57,6 +57,27 @@ DIGEST_RELATIVE_DIR = Path(".agents") / "shared" / "planning" / "tool-usage-metr
 #: Payload dir name (R-PAYLOAD).
 ARTIFACT_DIRNAME = "tool-usage-artifacts"
 
+#: The per-tool schema-weight artifact file name (the reader's input).
+WEIGHT_ARTIFACT_NAME = "tool-weights.json"
+
+#: The envelope schema version this reader accepts (schema 2).  The
+#: LEGACY flat map (``{"<tool>": <int>}``) is ALSO accepted — it carries
+#: no envelope at all and is read as the pre-schema-2 shape.
+WEIGHT_SCHEMA_VERSION = 2
+
+#: The reader's states — four DISTINCT truths, never collapsed:
+#:   absent    — no artifact file was found;
+#:   unreadable— the file exists but could not be read;
+#:   malformed — the file was read but its schema is not one this reader
+#:               accepts (the reason names the offending shape);
+#:   empty     — the artifact is valid but carries ZERO weights;
+#:   ok        — the artifact is valid and carries >= 1 usable weight.
+WEIGHT_STATE_ABSENT = "absent"
+WEIGHT_STATE_UNREADABLE = "unreadable"
+WEIGHT_STATE_MALFORMED = "malformed"
+WEIGHT_STATE_EMPTY = "empty"
+WEIGHT_STATE_OK = "ok"
+
 
 class DigestRootUnresolved(RuntimeError):
     """Raised when the canonical digest destination cannot be VERIFIED."""
@@ -114,14 +135,37 @@ def _artifact_dir() -> Path:
     return _code_root() / ".agents" / "shared" / "planning" / "tool-usage-metrics-p1"
 
 
-def _load_json_artifact(name: str) -> Any:
+def _read_json_artifact(name: str) -> tuple[Any, str]:
+    """Read a JSON artifact and CLASSIFY the failure.
+
+    Returns ``(raw, error)`` where ``error`` is ``""`` (the read
+    succeeded) or one of ``"absent"`` / ``"unreadable"`` /
+    ``"malformed"``.  The classification is the point: an ABSENT
+    artifact, an UNREADABLE one and a MALFORMED one are three
+    DIFFERENT truths, and the weight reader discloses each one by
+    name instead of collapsing them into "no weights".
+    """
     path = _artifact_dir() / name
     try:
         with path.open("r", encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        logger.debug("tool_usage_digest: could not load artifact %s: %s", name, exc)
+            return json.load(fh), ""
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError:
+        return None, "unreadable"
+    except (ValueError, json.JSONDecodeError):
+        return None, "malformed"
+
+
+def _load_json_artifact(name: str) -> Any:
+    """Read a JSON artifact, degrading to ``{}`` (never raising)."""
+    raw, error = _read_json_artifact(name)
+    if error:
+        logger.debug(
+            "tool_usage_digest: could not load artifact %s (%s)", name, error
+        )
         return {}
+    return raw
 
 
 @dataclass
@@ -372,15 +416,248 @@ def allowlist_source() -> AllowSource:
     )
 
 
-def tool_weights() -> dict[str, int]:
-    raw = _load_json_artifact("tool-weights.json")
+@dataclass
+class WeightSource:
+    """The reader's verdict on the per-tool schema-weight artifact.
+
+    The states are DISTINCT truths, not one boolean:
+
+    * ``absent``     — no artifact file was found;
+    * ``unreadable`` — the file exists but could not be read;
+    * ``malformed``  — the file was read but its schema is not one this
+      reader accepts; ``rejection_reason`` names the offending shape;
+    * ``empty``      — the artifact is valid but carries ZERO weights;
+    * ``ok``         — the artifact is valid and carries >= 1 weight.
+
+    ``weights`` holds ONLY the usable weights (a positive integer per
+    tool).  ``unweighable`` names the tools that carry NO weight: the
+    entries the artifact itself declares unweighable, plus any entry
+    whose weight is not positive.  A tool is on the 230 fallback when
+    it is ABSENT from ``weights`` — never because its rendered value
+    happens to equal 230.
+    """
+
+    state: str = WEIGHT_STATE_ABSENT
+    schema_version: int = 0
+    weights: dict = field(default_factory=dict)
+    unweighable: dict = field(default_factory=dict)
+    provenance: dict = field(default_factory=dict)
+    #: The human-readable cause of a non-``ok`` verdict.  The logger
+    #: alone is not enough — the markdown disclosure must name the cause.
+    rejection_reason: str = ""
+
+    @property
+    def loaded_count(self) -> int:
+        """The number of per-tool weights the artifact carries."""
+        return len(self.weights)
+
+    @property
+    def is_loaded(self) -> bool:
+        return self.state == WEIGHT_STATE_OK
+
+
+def _parse_schema2_weights(raw: dict) -> WeightSource:
+    """Parse the schema-2 envelope.
+
+    The envelope shape (the one the weight-derivation module emits)::
+
+        {
+          "schema_version": 2,
+          "method": "...", "tokenizer": "...", "formula": "...",
+          "fallback_weight": 230, "fallback_derivation": "...",
+          "generated_at": "<ISO>", "source_tree": "<git sha>",
+          "weights": {"<tool_name>": <int>, ...},
+          "unweighable": {"<name>": "<reason>", ...}
+        }
+
+    An unknown schema version is REJECTED with a NAMED reason (the
+    house pattern of ``allowlist_source()``) — never degraded silently.
+    """
+    sv = raw.get("schema_version")
+    if sv is None:
+        return WeightSource(
+            state=WEIGHT_STATE_MALFORMED,
+            rejection_reason=(
+                "the artifact's schema_version is missing "
+                f"(required: {WEIGHT_SCHEMA_VERSION})"
+            ),
+        )
+    if sv != WEIGHT_SCHEMA_VERSION:
+        found = str(sv)
+        declared = sv if isinstance(sv, int) and not isinstance(sv, bool) else 0
+        return WeightSource(
+            state=WEIGHT_STATE_MALFORMED,
+            schema_version=declared,
+            rejection_reason=(
+                f"the artifact's schema_version is not {WEIGHT_SCHEMA_VERSION} "
+                f"(found: {found})"
+            ),
+        )
+    raw_weights = raw.get("weights", {})
+    if not isinstance(raw_weights, dict):
+        return WeightSource(
+            state=WEIGHT_STATE_MALFORMED,
+            schema_version=WEIGHT_SCHEMA_VERSION,
+            rejection_reason="the artifact's 'weights' member is not a JSON object",
+        )
+    weights: dict[str, int] = {}
+    unweighable: dict[str, str] = {}
+    for key, value in raw_weights.items():
+        name = str(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return WeightSource(
+                state=WEIGHT_STATE_MALFORMED,
+                schema_version=WEIGHT_SCHEMA_VERSION,
+                weights=dict(weights),
+                rejection_reason=f"the artifact's weight for '{name}' is not a number",
+            )
+        if int(value) <= 0:
+            # A non-positive weight is NOT a weight: the tool is named as
+            # unweighable instead of being silently counted as measured.
+            unweighable[name] = "the artifact carries a non-positive weight"
+            continue
+        weights[name] = int(value)
+    declared_unweighable = raw.get("unweighable", {})
+    if isinstance(declared_unweighable, dict):
+        for key, reason in declared_unweighable.items():
+            unweighable.setdefault(str(key), str(reason))
+    provenance = {
+        "method": str(raw.get("method", "")),
+        "tokenizer": str(raw.get("tokenizer", "")),
+        "formula": str(raw.get("formula", "")),
+        "generated_at": str(raw.get("generated_at", "")),
+        "source_tree": str(raw.get("source_tree", "")),
+        "fallback_weight": raw.get("fallback_weight", FALLBACK_WEIGHT),
+        "fallback_derivation": str(raw.get("fallback_derivation", "")),
+    }
+    return WeightSource(
+        state=WEIGHT_STATE_OK if weights else WEIGHT_STATE_EMPTY,
+        schema_version=WEIGHT_SCHEMA_VERSION,
+        weights=weights,
+        unweighable=unweighable,
+        provenance=provenance,
+        rejection_reason="" if weights else "the artifact carries 0 measured weights",
+    )
+
+
+def _parse_legacy_weights(raw: dict) -> WeightSource:
+    """Parse the LEGACY flat map (``{"<tool_name>": <int>}``).
+
+    Backward compatibility: the committed artifact used to be a bare
+    flat map and today's ``tool_weights()`` parses exactly that.  The
+    legacy shape carries no envelope, so it is reported as schema 1
+    (the pre-envelope shape) — it is READ, never rejected.
+    """
+    weights: dict[str, int] = {}
+    unweighable: dict[str, str] = {}
+    for key, value in raw.items():
+        name = str(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return WeightSource(
+                state=WEIGHT_STATE_MALFORMED,
+                rejection_reason=f"the artifact's weight for '{name}' is not a number",
+            )
+        if int(value) <= 0:
+            unweighable[name] = "the artifact carries a non-positive weight"
+            continue
+        weights[name] = int(value)
+    return WeightSource(
+        state=WEIGHT_STATE_OK if weights else WEIGHT_STATE_EMPTY,
+        schema_version=1,
+        weights=weights,
+        unweighable=unweighable,
+        rejection_reason="" if weights else "the artifact carries 0 measured weights",
+    )
+
+
+def _parse_weight_artifact(raw: Any) -> WeightSource:
+    """Parse the raw artifact into a ``WeightSource``.
+
+    An artifact carrying an envelope (``schema_version`` or ``weights``)
+    is read as schema 2; anything else is read as the LEGACY flat map.
+    """
     if not isinstance(raw, dict):
-        return {}
-    out: dict[str, int] = {}
-    for k, v in raw.items():
-        if isinstance(v, (int, float)):
-            out[str(k)] = int(v)
-    return out
+        return WeightSource(
+            state=WEIGHT_STATE_MALFORMED,
+            rejection_reason=(
+                "the artifact is not a JSON object (found: "
+                f"{type(raw).__name__})"
+            ),
+        )
+    if "schema_version" in raw or "weights" in raw:
+        return _parse_schema2_weights(raw)
+    return _parse_legacy_weights(raw)
+
+
+def tool_weight_source() -> WeightSource:
+    """Read + classify the per-tool schema-weight artifact.
+
+    Never raises and never degrades silently: every non-``ok`` verdict
+    carries a NAMED reason, and the markdown disclosure quotes it.  The
+    states are distinguishable — ABSENT (no file), UNREADABLE (the file
+    could not be read), MALFORMED (the file's schema is not one this
+    reader accepts), EMPTY (valid, but zero weights) and OK (loaded).
+    """
+    path = _artifact_dir() / WEIGHT_ARTIFACT_NAME
+    raw, error = _read_json_artifact(WEIGHT_ARTIFACT_NAME)
+    if error == WEIGHT_STATE_ABSENT:
+        logger.warning(
+            "tool_usage_digest: tool-weight artifact absent at %s — every tool uses "
+            "the %d-token fallback",
+            path,
+            FALLBACK_WEIGHT,
+        )
+        return WeightSource(
+            state=WEIGHT_STATE_ABSENT,
+            rejection_reason=(
+                "the file `tool-weights.json` was not found in the artifact directory"
+            ),
+        )
+    if error == WEIGHT_STATE_UNREADABLE:
+        logger.warning(
+            "tool_usage_digest: tool-weight artifact unreadable at %s — every tool "
+            "uses the %d-token fallback",
+            path,
+            FALLBACK_WEIGHT,
+        )
+        return WeightSource(
+            state=WEIGHT_STATE_UNREADABLE,
+            rejection_reason="the artifact file could not be read",
+        )
+    if error == WEIGHT_STATE_MALFORMED:
+        logger.error(
+            "tool_usage_digest: TOOL-WEIGHT ARTIFACT REJECTED (not valid JSON) at %s — "
+            "every tool uses the %d-token fallback",
+            path,
+            FALLBACK_WEIGHT,
+        )
+        return WeightSource(
+            state=WEIGHT_STATE_MALFORMED,
+            rejection_reason="the artifact is not valid JSON",
+        )
+    src = _parse_weight_artifact(raw)
+    if src.state == WEIGHT_STATE_MALFORMED:
+        logger.error(
+            "tool_usage_digest: TOOL-WEIGHT ARTIFACT REJECTED (%s) at %s — every tool "
+            "uses the %d-token fallback",
+            src.rejection_reason,
+            path,
+            FALLBACK_WEIGHT,
+        )
+    return src
+
+
+def tool_weights() -> dict[str, int]:
+    """The flat ``{tool_name: weight}`` map — the PUBLIC seam.
+
+    Kept for backward compatibility: other code and the existing tests
+    use it.  It never raises — a missing, unreadable or malformed
+    artifact reads as an empty map — and it accepts BOTH the schema-2
+    envelope and the legacy flat map.
+    """
+    raw = _load_json_artifact(WEIGHT_ARTIFACT_NAME)
+    src = _parse_weight_artifact(raw)
+    return dict(src.weights)
 
 
 class _GrantMap(dict):
@@ -422,43 +699,125 @@ def allowlists() -> dict[str, list[str]]:
     return out
 
 
+def _measured_weight(tool_name: str, weights: dict[str, int]) -> int | None:
+    """The tool's MEASURED weight, or ``None`` when it carries none.
+
+    Membership in the artifact is the authority — a tool is measured iff
+    the artifact carries a POSITIVE weight for it.  The rendered value
+    is never inspected: a tool whose real weight happens to be exactly
+    230 is MEASURED (and renders 230), and a tool that is absent is on
+    the fallback (and renders 230).  Comparing the rendered value to the
+    constant confuses the two.
+    """
+    w = weights.get(tool_name)
+    if isinstance(w, bool) or not isinstance(w, (int, float)):
+        return None
+    iv = int(w)
+    return iv if iv > 0 else None
+
+
 def _weight_for(tool_name: str) -> int:
-    w = tool_weights().get(tool_name)
-    if isinstance(w, int) and w > 0:
-        return w
-    return FALLBACK_WEIGHT
+    w = _measured_weight(tool_name, tool_weights())
+    if w is None:
+        return FALLBACK_WEIGHT
+    return w
+
+
+def _weight_state(weights: dict[str, int], src: WeightSource) -> tuple[str, str]:
+    """The (state, reason) the disclosure is built on.
+
+    The EFFECTIVE map decides whether the artifact is LOADED (a
+    non-empty map means the digest really does have per-tool weights);
+    an EMPTY map is explained by the reader's own verdict, which
+    distinguishes ABSENT / UNREADABLE / MALFORMED / EMPTY.
+    """
+    if weights:
+        return WEIGHT_STATE_OK, ""
+    if src.state in (
+        WEIGHT_STATE_ABSENT,
+        WEIGHT_STATE_UNREADABLE,
+        WEIGHT_STATE_MALFORMED,
+    ):
+        return src.state, src.rejection_reason
+    return WEIGHT_STATE_EMPTY, "the artifact carries 0 measured weights"
 
 
 def _weight_section(
-    weights: list[int],
-    artifact_empty: bool,
+    rows: list[tuple[str, int]],
+    weights: dict[str, int],
+    state: str = WEIGHT_STATE_OK,
+    reason: str = "",
+    loaded: int = 0,
     scope: str = "this project section",
 ) -> tuple[str, list[str]]:
     """§6.1 — the heading and the disclosure for ONE section of the digest.
 
+    ``rows`` are the section's rendered ``(tool_name, rendered_weight)``
+    pairs; ``weights`` is the effective per-tool weight map.
+
     The heading is decided by the SECTION's rendered rows: a section whose
     rows all sit on the 230 fallback cannot be sorted by a weight that does
-    not discriminate.  The disclosure's VARIANT is decided by the ARTIFACT's
-    own emptiness — the "currently empty" claim and its trigger must agree
-    — while the counts it quotes are the SECTION's own rows, and the scope
-    is stated so the count describes exactly what it counts.
+    not discriminate.  The counts are decided by MEMBERSHIP in the weight
+    map — never by comparing a rendered value to the 230 constant — so a
+    tool whose real weight IS 230 counts as measured and a tool that is
+    absent counts as a fallback row.
+
+    The disclosure's VARIANT is decided by the artifact's own state, so the
+    claim and its trigger always agree, and the FALLBACK TOOLS ARE NAMED:
+    a tool that inherits the 230 average is never silent.
     """
-    measured = sum(1 for w in weights if w != FALLBACK_WEIGHT)
-    fallback_rows = len(weights) - measured
+    measured_names = [name for name, _w in rows if _measured_weight(name, weights) is not None]
+    measured = len(measured_names)
+    total = len(rows)
+    fallback_names = [name for name, _w in rows if _measured_weight(name, weights) is None]
+    fallback_rows = total - measured
     heading = FALLBACK_WEIGHT_HEADING if measured == 0 else WEIGHT_HEADING
-    if artifact_empty:
+    names = ", ".join(fallback_names) if fallback_names else "(none)"
+    if state == WEIGHT_STATE_OK:
+        row_phrase = "row uses" if fallback_rows == 1 else "rows use"
+        tool_word = "tool" if loaded == 1 else "tools"
+        disclosure = [
+            "> **Weight disclosure:** the per-tool schema-weight artifact (`tool-weights.json`) carries measured "
+            f"weights for {measured} of {total} rendered rows in {scope}; "
+            f"{fallback_rows} {row_phrase} the 230-token average fallback (deterministic; `phase3-plan.md` §3.3).",
+            f"> weights loaded: {loaded} {tool_word} (the artifact's measured per-tool weights).",
+            f"> Fallback tools (no measured weight — they inherit the 230-token average): {names}.",
+            "> Rows on the fallback carry a constant Weight (230); their ranking contribution is frequency-only.",
+        ]
+    elif state == WEIGHT_STATE_EMPTY:
         disclosure = [
             "> **Weight disclosure:** the per-tool schema-weight artifact (`tool-weights.json`) is currently empty.",
             "> All tools in this section use the 230-token average fallback (deterministic; `phase3-plan.md` §3.3).",
             "> While the fallback is in effect the Weight column is constant (230) and the ranking is frequency-only.",
+            f"> ⚠️ Weight artifact state: EMPTY — {reason}; the ranking below is frequency-only, NOT a cost ranking.",
+            f"> Fallback tools (no measured weight — they inherit the 230-token average): {names}.",
         ]
-    else:
-        row_phrase = "row uses" if fallback_rows == 1 else "rows use"
+    elif state == WEIGHT_STATE_ABSENT:
         disclosure = [
-            "> **Weight disclosure:** the per-tool schema-weight artifact (`tool-weights.json`) carries measured "
-            f"weights for {measured} of {len(weights)} rendered rows in {scope}; "
-            f"{fallback_rows} {row_phrase} the 230-token average fallback (deterministic; `phase3-plan.md` §3.3).",
-            "> Rows on the fallback carry a constant Weight (230); their ranking contribution is frequency-only.",
+            "> **Weight disclosure:** the per-tool schema-weight artifact (`tool-weights.json`) is ABSENT — no artifact "
+            "was found, so no tool can be weighed.",
+            "> All tools in this section use the 230-token average fallback (deterministic; `phase3-plan.md` §3.3).",
+            "> While the fallback is in effect the Weight column is constant (230) and the ranking is frequency-only.",
+            f"> ⚠️ Weight artifact state: ABSENT — {reason}; the ranking below is frequency-only, NOT a cost ranking.",
+            f"> Fallback tools (no measured weight — they inherit the 230-token average): {names}.",
+        ]
+    elif state == WEIGHT_STATE_UNREADABLE:
+        disclosure = [
+            "> **Weight disclosure:** the per-tool schema-weight artifact (`tool-weights.json`) is UNREADABLE — no tool "
+            "could be weighed.",
+            "> All tools in this section use the 230-token average fallback (deterministic; `phase3-plan.md` §3.3).",
+            "> While the fallback is in effect the Weight column is constant (230) and the ranking is frequency-only.",
+            f"> ⚠️ Weight artifact state: UNREADABLE — {reason}; the ranking below is frequency-only, NOT a cost ranking.",
+            f"> Fallback tools (no measured weight — they inherit the 230-token average): {names}.",
+        ]
+    else:  # WEIGHT_STATE_MALFORMED
+        disclosure = [
+            "> **Weight disclosure:** the per-tool schema-weight artifact (`tool-weights.json`) was REJECTED — the weight "
+            "dimension is disabled and every tool falls back to 230.",
+            "> All tools in this section use the 230-token average fallback (deterministic; `phase3-plan.md` §3.3).",
+            "> While the fallback is in effect the Weight column is constant (230) and the ranking is frequency-only.",
+            f"> ⚠️ Weight artifact state: MALFORMED — {reason}; the ranking below is frequency-only, NOT a cost ranking.",
+            f"> Fallback tools (no measured weight — they inherit the 230-token average): {names}.",
         ]
     return heading, disclosure
 
@@ -633,11 +992,13 @@ def rollup(engine: Engine, run_date: str | None = None) -> dict[str, Any]:
             a["calls_24h"] += cnt
 
     wl: dict[str, int] = tool_weights()
-    # N-2: the fallback disclosure's TRIGGER is the ARTIFACT's own emptiness
+    # N-2: the fallback disclosure's TRIGGER is the ARTIFACT's own state
     # (what the artifact carries), NOT the rendered rows (what the digest
     # happens to show). A non-empty artifact whose keys match no rendered
     # tool must never be described as "currently empty".
-    artifact_empty = not wl
+    wsrc: WeightSource = tool_weight_source()
+    wstate, wreason = _weight_state(wl, wsrc)
+    wloaded: int = len(wl)
     al: dict[str, list[str]] = allowlists()
     # W2: the flat map carries its attribution alongside it. A plain-dict
     # monkeypatch has none — the reason degrades, the verdict does not.
@@ -655,7 +1016,8 @@ def rollup(engine: Engine, run_date: str | None = None) -> dict[str, Any]:
         tool_list: list[dict[str, Any]] = []
         for tool in sorted(p["tools"].keys()):
             t = p["tools"][tool]
-            weight = _weight_for(tool)
+            measured = _measured_weight(tool, wl)
+            weight = measured if measured is not None else FALLBACK_WEIGHT
             score = weight * t["calls_7d"]
             agents_out: list[dict[str, Any]] = []
             for agent in sorted(t["agents"].keys()):
@@ -685,6 +1047,7 @@ def rollup(engine: Engine, run_date: str | None = None) -> dict[str, Any]:
             tool_list.append({
                 "tool_name": tool,
                 "weight": weight,
+                "weight_measured": measured is not None,
                 "calls_24h": t["calls_24h"],
                 "calls_7d": t["calls_7d"],
                 "score": score,
@@ -700,7 +1063,11 @@ def rollup(engine: Engine, run_date: str | None = None) -> dict[str, Any]:
         # all on the fallback must not carry a heading that claims a
         # schema-weight sort.
         section_heading, section_disclosure = _weight_section(
-            [t["weight"] for t in tool_list], artifact_empty
+            [(t["tool_name"], t["weight"]) for t in tool_list],
+            wl,
+            wstate,
+            wreason,
+            wloaded,
         )
         project_list.append({
             "project_id": proj,
@@ -714,9 +1081,11 @@ def rollup(engine: Engine, run_date: str | None = None) -> dict[str, Any]:
     # `weight × calls_7d` and the six-column table is unchanged. The
     # digest-level pair below is the WHOLE-document summary; the RENDERED
     # heading and disclosure are the per-section ones computed above.
-    rendered_weights = [t["weight"] for p in project_list for t in p["tools"]]
+    rendered_rows = [
+        (t["tool_name"], t["weight"]) for p in project_list for t in p["tools"]
+    ]
     weight_heading, weight_disclosure = _weight_section(
-        rendered_weights, artifact_empty, scope="this digest"
+        rendered_rows, wl, wstate, wreason, wloaded, scope="this digest"
     )
 
     all_allowed_tools: set[str] = set()
@@ -748,6 +1117,25 @@ def rollup(engine: Engine, run_date: str | None = None) -> dict[str, Any]:
         "allowlist_rejection_reason": src.rejection_reason,
         "weight_heading": weight_heading,
         "weight_disclosure": weight_disclosure,
+        # ── the weight facts (the disclosure's own inputs) ──────────
+        #: "ok" | "empty" | "absent" | "unreadable" | "malformed"
+        "weight_state": wstate,
+        #: the NAMED cause of a non-"ok" state (empty when loaded)
+        "weight_state_reason": wreason,
+        #: the artifact's envelope version (2 = schema 2, 1 = legacy flat map)
+        "weight_schema_version": wsrc.schema_version,
+        #: the number of per-tool weights the artifact carries
+        "weights_loaded": wloaded,
+        #: the tools the artifact declares unweighable (no measured weight)
+        "unweighable_tools": sorted((wsrc.unweighable or {}).keys()),
+        #: the rendered tools that inherit the 230-token average
+        "weight_fallback_tools": sorted(
+            {
+                name
+                for name, _w in rendered_rows
+                if _measured_weight(name, wl) is None
+            }
+        ),
         "unresolved": src.unresolved,
     }
 
@@ -786,8 +1174,19 @@ def render_markdown(rollup_data: dict[str, Any], generated_at: str | None = None
         # honest per-section fallback computed from that section's rows.
         heading = p.get("weight_heading")
         if not heading:
-            weights = [t["weight"] for t in p["tools"]]
-            heading = WEIGHT_HEADING if any(w != FALLBACK_WEIGHT for w in weights) else FALLBACK_WEIGHT_HEADING
+            # Hand-built rollups (tests) carry no per-section heading: the
+            # section's OWN rows decide it.  A row's ``weight_measured``
+            # flag is the membership truth when the builder provided it;
+            # the value heuristic is the last resort for a hand-built row
+            # that carries no membership information at all.
+            flags = [t.get("weight_measured") for t in p["tools"]]
+            if all(f is not None for f in flags):
+                heading = (
+                    WEIGHT_HEADING if any(flags) else FALLBACK_WEIGHT_HEADING
+                )
+            else:
+                weights = [t["weight"] for t in p["tools"]]
+                heading = WEIGHT_HEADING if any(w != FALLBACK_WEIGHT for w in weights) else FALLBACK_WEIGHT_HEADING
         lines.append(heading)
         # The disclosure is per section too: its counts describe THIS
         # section's rows and the disclosure says so.
@@ -891,12 +1290,21 @@ __all__ = [
     "ARTIFACT_DIR_ENV",
     "DIGEST_RELATIVE_DIR",
     "ARTIFACT_DIRNAME",
+    "WEIGHT_ARTIFACT_NAME",
+    "WEIGHT_SCHEMA_VERSION",
+    "WEIGHT_STATE_ABSENT",
+    "WEIGHT_STATE_UNREADABLE",
+    "WEIGHT_STATE_MALFORMED",
+    "WEIGHT_STATE_EMPTY",
+    "WEIGHT_STATE_OK",
     "DigestRootUnresolved",
     "AllowSource",
+    "WeightSource",
     "_verified_install_root",
     "_install_root",
     "_code_root",
     "_artifact_dir",
+    "_read_json_artifact",
     "digest_root",
     "allowlist_source",
     "allowlists",
@@ -908,5 +1316,10 @@ __all__ = [
     "digest_path",
     "write_digest",
     "tool_weights",
+    "tool_weight_source",
+    "_measured_weight",
+    "_weight_for",
+    "_weight_state",
+    "_weight_section",
 ]
 

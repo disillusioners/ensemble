@@ -248,6 +248,12 @@ def hermetic_artifacts(monkeypatch):
     sanctioned ``{}`` weight artifact means the fallback is the live state
     anyway — 9(a)).
 
+    ``tool_weight_source`` is neutralized WITH them: the weight reader is
+    the third input, and a leg that pins the math must not depend on
+    whether the committed artifact happens to be EMPTY or POPULATED.  The
+    reader is pinned to the EMPTY state, so the rendered disclosure says
+    exactly what the effective (empty) map says.
+
     ``allowlist_source`` is neutralized TOO, with a minimal VALID schema-2
     envelope in state ``"ok"`` — never a degraded state. A degraded state
     would turn EVERY verdict into ``"unknown"``, which is a verdict change
@@ -257,6 +263,15 @@ def hermetic_artifacts(monkeypatch):
     against an empty flat map), an unknown name is genuinely undecidable.
     """
     monkeypatch.setattr(tud, "tool_weights", lambda: {})
+    monkeypatch.setattr(
+        tud,
+        "tool_weight_source",
+        lambda: tud.WeightSource(
+            state=tud.WEIGHT_STATE_EMPTY,
+            schema_version=1,
+            rejection_reason="the artifact carries 0 measured weights",
+        ),
+    )
     monkeypatch.setattr(tud, "allowlists", lambda: {})
     monkeypatch.setattr(
         tud,
@@ -661,6 +676,15 @@ def test_the_weight_heading_and_disclosure_are_computed_from_the_rollup(
     'sorted by schema weight × calls, descending' claim must be gone."""
     engine = _sqlite_engine(tmp_path, "weight-heading.db")
     monkeypatch.setattr(tud, "allowlists", lambda: {})
+    # The EMPTY-artifact disclosure must not depend on the COMMITTED
+    # artifact's CONTENT (it may legitimately be filled later — 9(a)):
+    # the leg points the reader at a hermetic artifact dir that carries an
+    # EMPTY `tool-weights.json`, so the reader's own EMPTY state is what
+    # the disclosure quotes.
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    (artifact_dir / "tool-weights.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv(tud.ARTIFACT_DIR_ENV, str(artifact_dir))
     _seed(engine, [_row(DAY_D1, PROJECT_MAIN, "w_absent", "a", 3)])
     fallback_data = tud.rollup(engine, RUN_DATE)
     fallback_md = tud.render_markdown(fallback_data, "FIXED")
@@ -677,6 +701,15 @@ def test_the_weight_heading_and_disclosure_are_computed_from_the_rollup(
         "> All tools in this section use the 230-token average fallback (deterministic; `phase3-plan.md` §3.3).",
         "> While the fallback is in effect the Weight column is constant (230) and the ranking is frequency-only.",
     ]
+    # The EMPTY state is LOUD and NAMES the tools that inherit the 230
+    # average — a fallback row is never silent.
+    assert any(
+        ln.startswith("> ⚠️ Weight artifact state: EMPTY") for ln in fallback_lines
+    )
+    assert (
+        "> Fallback tools (no measured weight — they inherit the 230-token average): w_absent."
+        in fallback_lines
+    )
     assert _table_row(fallback_md, "w_absent")[:5] == [
         "w_absent", "230", "3", "3", "690"
     ]
@@ -696,6 +729,12 @@ def test_the_weight_heading_and_disclosure_are_computed_from_the_rollup(
     )
     idx = measured_lines.index(tud.WEIGHT_HEADING)
     assert "measured weights for 1 of 2 rendered rows in this project section; 1 row uses the 230-token average fallback" in measured_lines[idx + 1]
+    # The LOADED count and the named fallback tools.
+    assert "weights loaded: 1 tool" in measured_lines[idx + 2]
+    assert (
+        "> Fallback tools (no measured weight — they inherit the 230-token average): w_absent."
+        in measured_lines
+    )
     assert len(_table_row(measured_md, "w_heavy")) == 6
     assert "sorted by schema weight × calls, descending" not in fallback_md
     assert "sorted by schema weight × calls, descending" not in measured_md

@@ -4,7 +4,7 @@
 #
 # Lane: feature/pack-coverage-registration (base `40301a5e3`) (re-verified at this base) — the
 #       PACKS.md + pack-scripts coverage registration wave, FAMILY A2
-#       "TOOL-USAGE" (10 files, one pack script + one PACKS.md block).
+#       "TOOL-USAGE" (11 files, one pack script + one PACKS.md block).
 #
 # WHAT IT PINS
 #   tests/unit/repositories/test_tool_usage_repository.py          (15 nodes)
@@ -17,11 +17,13 @@
 #   tests/unit/tools/test_tool_usage_digest_registration.py       (24 nodes)
 #   tests/unit/services/test_tool_usage_digest_allow_semantics.py  (14 nodes)
 #   tests/unit/services/test_tool_usage_digest_artifact_schema.py  (10 nodes)
-#   Total: 235 nodes (mechanical `--collect-only` census re-stamped after the
-#   per-section weight heading/disclosure + artifact-empty trigger + schema-1
-#   reason pin fix:
-#   235 collected, RC=0, 0 collection errors; per-file 15+79+6+16+41+9+21+24+14+10
-#   = 235, the slice count equals the sum of the per-file counts).
+#   tests/unit/services/test_tool_usage_digest_weights.py          (14 nodes)
+#   Total: 249 nodes (mechanical `--collect-only` census re-stamped after the
+#   weight-DISCLOSURE truthfulness change (the loaded count, the membership
+#   -based measured/fallback classification and the NAMED fallback tools) and
+#   the registration of the new weight-disclosure file:
+#   249 collected, RC=0, 0 collection errors; per-file 15+79+6+16+41+9+21+24+14+10+14
+#   = 249, the slice count equals the sum of the per-file counts).
 #
 #   The family is the tool-usage-metrics-p1 lane's (ENSEMBLE-37) unit
 #   surface. From the files' own docstrings:
@@ -77,6 +79,16 @@
 #       `_apply_tool_filter`), because a dropped step is SILENTLY
 #       INVISIBLE; plus the T3 callable/status-string contract and the
 #       frozen-fallback-universe membership regression pin.
+#     - the WEIGHT-DISCLOSURE TRUTHFULNESS (the weight dimension's own
+#       contract): the artifact states are DISTINCT (absent / unreadable /
+#       malformed / empty / loaded), a schema-2 envelope AND the legacy
+#       flat map are both accepted, an unknown schema is REJECTED LOUDLY
+#       with a NAMED reason, the populated disclosure states HOW MANY
+#       weights were loaded, the measured/fallback classification comes
+#       from MEMBERSHIP in the artifact (never from comparing a rendered
+#       value to the 230 constant — a tool whose REAL weight is exactly
+#       230 is MEASURED), and every tool that inherits the 230 average is
+#       NAMED in the disclosure (never a silent 230).
 #
 # CONTRACT (house shape — mirrors test/packs/por_b2_wedge_repro_pins_unit_test.sh)
 #   - Dual-layer timeout: inner `timeout 280` around pytest; the caller
@@ -106,10 +118,10 @@
 #     `env -u` on it: stripping the ambient guard makes the boot sweep
 #     SIGTERM/SIGKILL live processes).
 #   - SLICING PROOF: the pack re-derives its own node count with
-#     `--collect-only` and FAILS if it drifts from the declared 235 — a
+#     `--collect-only` and FAILS if it drifts from the declared 249 — a
 #     pack that silently runs a different node set is inadmissible. The
 #     SAME collect leg yields the per-file census for free (the node-id
-#     prefix), so each of the 10 files is counted individually and every
+#     prefix), so each of the 11 files is counted individually and every
 #     per-file count is checked against its declared value; the slice
 #     count must equal the sum of the per-file counts.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL
@@ -140,7 +152,7 @@
 set -u
 
 PACK_NAME="tool_usage_pins_unit_test"
-EXPECTED_NODES=235
+EXPECTED_NODES=249
 
 # ── the declared family slice + its frozen per-file census ────────────────
 UNIT_FILES=(
@@ -154,6 +166,7 @@ UNIT_FILES=(
   tests/unit/tools/test_tool_usage_digest_registration.py
   tests/unit/services/test_tool_usage_digest_allow_semantics.py
   tests/unit/services/test_tool_usage_digest_artifact_schema.py
+  tests/unit/services/test_tool_usage_digest_weights.py
 )
 UNIT_EXPECTED=(
   15
@@ -166,6 +179,7 @@ UNIT_EXPECTED=(
   24
   14
   10
+  14
 )
 
 echo "=== Test Pack: ${PACK_NAME} ==="
@@ -330,12 +344,12 @@ if [ "$FILES_REPLACED" -eq 0 ]; then
     echo "RESULT: FAIL (slicing proof)"
     exit 1
   fi
-  echo "CENSUS: OK (10 files, per-file sum=$CENSUS_SUM == slice count=$EXPECTED_NODES)"
+  echo "CENSUS: OK (11 files, per-file sum=$CENSUS_SUM == slice count=$EXPECTED_NODES)"
 fi
 rm -f "$COLLECT_OUT"
 
 echo
-echo "--- lane A2: tool-usage repository / seeder lifecycle / opt-out ladder / read door / digest determinism / digest root / observation tap / digest registration / digest allow-semantics / digest artifact-schema ---"
+echo "--- lane A2: tool-usage repository / seeder lifecycle / opt-out ladder / read door / digest determinism / digest root / observation tap / digest registration / digest allow-semantics / digest artifact-schema / digest weight-disclosure ---"
 OUT="$(mktemp)"
 timeout 280 env \
   "${SCRUB[@]}" \
