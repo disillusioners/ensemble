@@ -14,6 +14,21 @@ construction (the deny fence armed), which is **OFF in production** ⇒ the fast
 inert in production and the live effect of this lane is the accounting cure. §2 and §7 carry
 the full argument and the one decision the Leader must take.
 
+**ANCHOR POLICY (review B4, 2026-12-12 — read before citing any line number).** This document
+cites `file.py:line` anchors from TWO different trees, and the distinction is load-bearing:
+
+* **`[base 56de0a81]`** — §0–§9 and the §10.1–§10.8 analysis sections were written against the
+  **pre-lane base sha** `56de0a8173c9cf3143c5c4b2dd99c9023c0f0c99`. Their anchors are **as-of that
+  base** and are **NOT tip line numbers** — the lane has since grown `guard.py` and
+  `linux_cgroup.py` substantially, so every base-era number is shifted at the tip.
+* **`[tip]`** — §10.9, §10.10, §10.11, §11, §12 and §13 cite the **current tree**
+  (`e912a019b` + the N1–N3 rework). Those anchors were re-measured at the tip and each carries the
+  content it asserts.
+* **The rule when the two disagree: the SYMBOL is the anchor.** A base-era number is a convenience
+  that may have moved; never read it as a tip number. §13 states this guard's sweep/retire shape
+  with tip-verified anchors only.
+
+
 ---
 
 ## 0. The rulings this lane implements (recorded, not re-litigated)
@@ -201,16 +216,22 @@ absolutely. That residual is reported, not hidden.
 
 ⇒ **In production (the fence is OFF, `config.py:1878` default False and the live `.env` sets
 zero `RAM_GUARD_*` variables) the fast path NEVER FIRES.** The lane's live effect is the
-accounting cure; the fast path is the operator's next lever (arm `RAM_GUARD_EXEC_DENY_UNIT_SPAWN=1`
-— a config-only action, no code change, and the house has already documented its cost:
-*"systemctl and every other D-Bus client stop working INSIDE the guarded execution"*).
+accounting cure; the fast path is the operator's next lever — and **arming it is NOT a runtime
+action**: `RAM_GUARD_EXEC_DENY_UNIT_SPAWN=1` is **BOOT-FROZEN** (`self._exec_deny_unit_spawn =
+bool(exec_deny_unit_spawn)` is set once at construction; both readers — `_escape_excluded()` and
+the `_retire_vanished_units()` pre-gate — read that frozen attribute; **no runtime re-read
+anywhere**) ⇒ **arming it requires a DAEMON RESTART** (`daemon/config.py`: "Restart-required for
+any flip"), and it accepts the house-documented cost:
+*"systemctl and every other D-Bus client stop working INSIDE the guarded execution"*.
 
 **The exact predicate** (pseudo-code; every input's source and failure mode):
 
 ```
 UNIT_ALIVE  = "ALIVE"      # the cgroup EXISTS
-UNIT_GONE   = "GONE"       # the payload is PROVABLY dead
-UNIT_UNKNOWN= "UNKNOWN"    # ⇒ KEEP the reservation (fail-safe)
+UNIT_GONE   = "GONE"       # the payload is PROVABLY dead — *UNDER LEG A ONLY*: provable
+                           # because the deny fence excludes escape. This is NOT a tree-wide
+                           # invariant (the LIVENESS SWEEP retires on emptiness alone — §13.6).
+UNIT_UNKNOWN= "UNKNOWN"    # ⇒ KEEP the reservation (fail-safe) — *LEG A ONLY* (§13.6)
 
 def unit_state(record) -> str:
     # ── inputs ─────────────────────────────────────────────────────────────
@@ -648,7 +669,8 @@ what each side actually has.
   that the GONE branch does not retire ⇒ node:
   `tests/unit/services/test_ram_guard_reservation_leaks.py::TestTheUnitVanishRetirement::test_a_cleanly_finished_vanished_unit_returns_its_paper_on_the_next_tick`
   (and the stranded node) ⇒ the numeric paper assertions go RED.
-* **NEW LEG 2 — "UNKNOWN ⇒ keep" disabled ⇒ T2 RED.** The plant is the UNKNOWN branch's KEEP
+* **NEW LEG 2 — "UNKNOWN ⇒ keep" disabled ⇒ T2 RED** *(leg A's tri-state — the plant is in
+  `_unit_state`, not in the sweep)*. The plant is the UNKNOWN branch's KEEP
   decision, mutated so that an UNKNOWN read retires ⇒ node:
   `tests/unit/services/test_ram_guard_reservation_leaks.py::TestTheUnitVanishRetirement::test_a_failed_unit_read_keeps_the_paper_and_latches_the_warning`
   ⇒ the paper assertion goes RED (the paper would have been returned on a failed read).
@@ -859,7 +881,9 @@ touched. M11 (`:34`) is a docstring ⇒ not touched.
    brief's shape):* the stranded paper returns in ≤1 s in production, but the reservation of a
    payload that escaped into a sibling unit can be released — the cluster-E defect class,
    extended to the stranded population. **My recommendation: the fence gate**, with the
-   operator lever (arm the fence) documented; I will implement the fence gate unless
+   operator action documented **as a RESTART-REQUIRED one** — the fence is BOOT-FROZEN (set once
+   at construction, no runtime re-read), so "arming" means: set the env, then restart the daemon,
+   accepting the D-Bus blindness inside guarded executions; I will implement the fence gate unless
    countermanded, and the countermand must be explicit because the front door ruled the
    ungated form out.
 2. **The one fork per tick per unit.** *Standalone reader (recommended):* `_cgroup_dir_for` is
@@ -898,14 +922,22 @@ below); **[S]** = from the lane's own record before the context compaction (summ
 |---|---|---|---|
 | 0 | Base re-verify; the tri-state anchor settled FIRST (R-GO-3) — `ALIVE`/`GONE`/`UNKNOWN` at `guard.py:1900-1903` | DONE | **[S]** the tri-state constants + `_unit_state()` (`guard.py:1955-2006`) are in the tree; the anchor is settled before the retire leg reads it (`_sample_record` → `_update_ledger_anchor` at `guard.py:1676`, retire leg at `guard.py:1607`) |
 | 1 | R7 containment-shape MEASUREMENT | **PASS — re-proven in TURN-C [V]** | **The EXACT command (verbatim, TURN-C):** `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 ENSEMBLE_RAM_GUARD_REAL_SCOPE=1 .venv/bin/python -m pytest tests/unit/services/test_ram_guard_scope_real.py::test_the_armed_payload_runs_in_the_units_cgroup -p no:cacheprovider -q --timeout=120 --basetemp=.pytest-scratch/rgfr-r7b` => **`1 passed, 1 warning in 6.09s`** (interpreter `.venv/bin/python`, Python 3.14.7). **The RAW measurement** (probed live from the unit during the leg; the test's own assertions are the authority): `ControlGroup=/system.slice/ensemble-exec-t-r7-containment-shape.service`; `MainPID=1431119` (the PAYLOAD's pid, NOT the `systemd-run --wait` client); the kernel's own view `/proc/1431119/cgroup` = `0::/system.slice/ensemble-exec-t-r7-containment-shape.service` (EXACT match); the test asserts that pid is IN `<ControlGroup>/cgroup.procs` (:150-153) and PASSED. **argv shape:** the unit's ExecStart is `/bin/sh -c "sleep 5"` (journal: two runs at 19:06:21Z / 19:06:50Z, both deactivated after ~5s), and the client's cmdline carries `--unit=<unit>` with **`--scope` ABSENT** (:161-165, asserted and PASSED); the ownership stamp reached the payload's environ (:168-171). Cleanup: the unit is `inactive` after the leg. The 7,229/7,229 service-contained figure remains the devops lane's external measurement (cited, §A-43). |
-| 2 | The BEFORE/AFTER harness (`tests/helpers/ram_guard_fleet_harness.py`, 38,559 B, untracked) | BUILT | **[S]** the patched golden returns `all_ok: true` + `budget-reservation-saturated` + fail-closed `daemon_anon_bytes=None`; the replay showed P1 saturating (11/31 refusals) vs P2 non-saturating. **[V]** the harness is import-side-effect-free, derives its side from the CODE (`side()` ⇒ `"base"` when `budget.PAPER_FLOOR_CAP_BYTES` is absent, `"tip"` when present) and takes the population as an INPUT |
+| 2 | The BEFORE/AFTER harness (`tests/helpers/ram_guard_fleet_harness.py`, 38,559 B — **untracked when this row was written, TRACKED since `1947717b1`**) | BUILT | **[S]** the patched golden returns `all_ok: true` + `budget-reservation-saturated` + fail-closed `daemon_anon_bytes=None`; the replay showed P1 saturating (11/31 refusals) vs P2 non-saturating. **[V]** the harness is import-side-effect-free, derives its side from the CODE (`side()` ⇒ `"base"` when `budget.PAPER_FLOOR_CAP_BYTES` is absent, `"tip"` when present) and takes the population as an INPUT |
 | **2b** | **[V] BASE-HARNESS RUN — the base leg became real in TURN-E (closes the gap TURN-D exposed).** | **DONE — 19/19 assertions PASS** | **The exact commands (verbatim):**
 (1) materialize, from the worktree: `rm -rf /tmp/rgfr-base-56de0a81 && mkdir -p /tmp/rgfr-base-56de0a81 && git archive 56de0a8173c9cf3143c5c4b2dd99c9023c0f0c99 | tar -x -C /tmp/rgfr-base-56de0a81` ⇒ 3,626 `.py` files, `PAPER_FLOOR_CAP_BYTES` **ABSENT** (⇒ `side()` = `"base"`);
 (2) copy in, so BOTH sides run the SAME harness code: `cp tests/helpers/ram_guard_fleet_harness.py /tmp/rgfr-base-56de0a81/tests/helpers/` **and** `cp …/evidence/live-baseline-harness-parameters.md …/evidence/live-baseline-saturated.md /tmp/rgfr-base-56de0a81/.agents/shared/planning/ram-guard-fleet-reservation/evidence/` (the harness reads BOTH files — `PARAMETERS_FILE` and `SATURATED_FILE`; the tree-relative layout is preserved);
 (3) **import proof** (neutral cwd so the venv's editable `.pth` cannot win): `cd /tmp && PYTHONPATH=/tmp/rgfr-base-56de0a81 /home/nea/ensemble-src-wt-ram-guard-fleet-reservation/.venv/bin/python -c "import daemon.services.ram_guard.budget as b; print(b.__file__)"` ⇒ **`/tmp/rgfr-base-56de0a81/daemon/services/ram_guard/budget.py`**, Python **3.14.7**, `has PAPER_FLOOR_CAP_BYTES: False`;
 (4) run: `cd /tmp/rgfr-base-56de0a81 && PYTHONPATH=/tmp/rgfr-base-56de0a81 .venv/bin/python tests/helpers/ram_guard_fleet_harness.py --json > /tmp/rgfr-base-harness.json` ⇒ exit 0, `side: base`.
 **The full reconciliation (scenario `evidence-supported`), asserted to the byte — 19/19 PASS:** `records 21` · `fleet_limit_bytes 5819250278` · `lane_limit_bytes 4364437708` · `r_fleet_bytes 5660577792` · `fleet_remaining_bytes 158672486` · `fleet_measured_bytes 23433216` · `fleet_unmeasured_bytes 268435456` · `admitted False` · `reason budget-reservation-saturated` · `budget_kind projection` · `refusal_count 1` · **`ceiling_i = min(requested 4294967296, lane_limit − lane_reserved = 2753824972, fleet_remaining 158672486) = 158672486`** · **`ceiling_i 158672486 < F 268435456 ⇒ REFUSE`** · **`genuinely_short = (23433216 + 268435456) > 5819250278 ⇒ FALSE`** ⇒ the saturated/projection reason split is CORRECT, not a measured-shortage. `base_golden.all_ok = true` (every one of its six legs `ok`). **The fail-closed scenario, separately:** `D is None ⇒ fleet_limit_bytes 0`, `admitted False`, `reason budget-exhausted`, `budget_kind measured` — all three asserted.
-**SUPERSESSION NOTE:** §6's Instant-A numbers were the DESIGN derivation from the devops evidence; this run is the **[V] execution** of them at the base sha and they **agree to the byte** ⇒ §6 is now confirmed, not superseded in value. No harness bug was found. The lane worktree was NOT touched (the materialized tree and the JSON live under `/tmp`; no venv was created; `evidence/` was read only). |
+**SUPERSESSION NOTE (CORRECTED 2026-12-12, review B5):** §6's Instant-A numbers were the DESIGN
+derivation from the devops evidence; this run is the **[V] execution** of the **BASE** leg and
+**the BASE numbers agree to the byte** ⇒ **§6's BASE column is confirmed in value.** **The TIP
+column is NOT confirmed and does NOT agree:** §6 derived a tip `r_fleet` of **5,459,251,200**
+against §11's MEASURED tip `r_fleet` of **2,727,997,440** — a **2,731,253,760 B** divergence
+(§6 modelled the tip's paper without the small-floor split's full effect). **§11's measured
+values SUPERSEDE §6's tip derivation.** No harness bug was found. The lane worktree was NOT
+touched (the materialized tree and the JSON live under `/tmp`; no venv was created; `evidence/`
+was read only). |
 
 | 3 | `budget.py` — B2 paper floor + B1 measurement source | DONE | **[S]** `tests/unit/services/test_ram_guard_budget.py` ⇒ 12 passed. **[V]** the file is in the diff (+52/-… ) |
 | 4 | `verdict.py` — the NEW `SpawnRecord` fields | DONE | **[V]** `git diff` shows exactly 3 added fields: `ledger_anchor_state: str = ""` (`verdict.py:245`), `ledger_measured_bytes: int = 0`, `unit_cgroup_path: str = ""` — all defaulted ⇒ SAFE per B8 |
@@ -1343,7 +1375,7 @@ count 1 at the tip:
 |---|---|---|---|
 | **D1a-gone-retire-disabled-clean** | a bare `continue` after the GONE gate ⇒ the retire is unreachable | GONE ⇒ retire (clean shape) | `…leaks.py::TestTheUnitVanishRetirement::test_a_cleanly_finished_vanished_unit_returns_its_paper_on_the_next_tick` |
 | **D1b-gone-retire-disabled-stranded** | same plant, STRANDED shape (`samples == 0`, incomplete scan) | GONE ⇒ retire (the indefinitely-held population) | `…::test_a_stranded_vanished_unit_returns_its_paper_on_the_next_tick` |
-| **D2-unknown-retires** | the read-failure branch returns `UNIT_STATE_GONE` instead of `UNKNOWN` | UNKNOWN ⇒ KEEP (a failed read never retires) | `…::test_a_failed_unit_read_keeps_the_paper_and_latches_the_warning` |
+| **D2-unknown-retires** | the read-failure branch returns `UNIT_STATE_GONE` instead of `UNKNOWN` | UNKNOWN ⇒ KEEP **(leg A's tri-state — a failed read never retires VIA LEG A; the liveness sweep is a different path, §13.6)** | `…::test_a_failed_unit_read_keeps_the_paper_and_latches_the_warning` |
 | **D3-fence-off-still-retires** | `self._exec_deny_unit_spawn = True` at the CONFIG SOURCE (the guard ignores the operator's OFF) | the fence gate: fence OFF ⇒ the leg NEVER retires (production default) | `…::test_the_fence_off_gate_keeps_the_paper_and_the_record` |
 
 **D3 mechanism note:** the fence is consulted at TWO sites (the R-GO-2a lazy pre-gate and
@@ -1594,7 +1626,7 @@ first. It IS written first when `_sample_record` returns early (`guard.py:1657-1
 `_cgroup_dir_for` inside the 1.0 s TTL reads `path=None` ⇒ one tick of a false "the unit's
 cgroup is gone" ⇒ `group_count = 0` (`guard.py:1869-1871`) ⇒ the M2/C1 liveness term is
 wrong for that tick. **The fence-OFF production path is NOT affected** (the retire leg
-returns at `guard.py:2022-2023` before any read). ⇒ **FIX (T-B):** make `unit_state()` store
+returns at `guard.py:2041-2042` before any read). ⇒ **FIX (T-B):** make `unit_state()` store
 the DERIVED path (the same rule as `_cgroup_dir_for` — `Path(cgroup_root)/raw.lstrip("/")`
 + `is_dir()`, no extra fork, no extra warning) **or** let `_cgroup_dir_for` derive the path
 from `cached.state` when `cached.path is None` and the state carries a non-empty
@@ -1685,7 +1717,7 @@ exists.
   properties instead of one ⇒ **the same fork count**, a slightly wider argv ⇒ and the
   tri-state reader is served from the SAME entry ⇒ ⇒ **the fork count is UNCHANGED from
   base** ⇒ **R-GO-2a ("zero extra systemctl forks with fence OFF") HOLDS** ⇒ and with the
-  fence OFF the retire leg returns before any read (`guard.py:2022-2023`) ⇒ the fast path is
+  fence OFF the retire leg returns before any read (`guard.py:2041-2042`) ⇒ the fast path is
   inert ⇒ **the production cost is unchanged**. **TURN-B update:** `unit_state` no longer has its OWN read/miss path — it delegates to
   `_cgroup_dir_for` (`:1092-1130`) ⇒ the counters are incremented by ONE code path only ⇒ the
   pins `cache.reads == 1` / `cache.hits == 1`
@@ -1696,12 +1728,23 @@ exists.
 
 ## 11. MEASURED BEFORE / AFTER
 
-Every number in this section is **MEASURED** by the harness command named under it (TIP / BASE as in
-§10.9); **the exception is rows 7, 8 and 9**, which are DERIVED arithmetic from the measured
-constants (3 × M for the margin; the capacity from `min(U, L − F)`; the Σ from the floor × count) —
-their VALUES stand, only the label changes. **§6's Instant-A numbers are the DESIGN DERIVATION and
-are SUPERSEDED by this section wherever the two differ** (they agree on every Instant-A field — see
-§10.1 row 2b).
+**What each row IS (review N15-i — the old "every number is MEASURED" over-stated it).** The
+harness command named below (TIP / BASE, as in §10.9) MEASURES the per-record **totals** from the
+evidence and the ledger's algebra; but the **POPULATION SPLIT is an INPUT** —
+`tests/helpers/ram_guard_fleet_harness.py`: *"the SPLIT (how many of the records are live vs dead)
+is the caller's INPUT (R-GO-4) ⇒ the harness reports a RANGE, never one split as 'the' truth"*
+(tip `:298-300`). So: **rows 1–4, 10–17 and 27–28 are MEASURED by the harness run** (they do not depend on
+a split, or the harness's own per-shape totals are the measured quantity); **rows 5, 6, 6b, 23 and
+24 are INPUT-DEPENDENT** (they carry the split: 3 live / 18 dead / U = 1); **rows 7–9, 20–22, 25
+and 26 are DERIVED arithmetic** from the measured quantities (the margin, the capacity, the Σ, the
+paper gap, the floor counts, the cause split) — their VALUES stand, only the label changes. **Rows
+18 and 19 are MEASURED but the two SIDES' BASES DIFFER** (see the rows) ⇒ **never compare `measured`
+or `unmeasured` across sides.** **§6's Instant-A numbers are the DESIGN DERIVATION and
+are SUPERSEDED by this section wherever the two differ.** **CORRECTION (review B5):** §6 and §11
+agree on every **BASE** Instant-A field (row 2b proves the BASE leg, to the byte) — **the TIP
+column DIFFERS:** §6's derived tip `r_fleet` = **5,459,251,200** vs §11's MEASURED tip
+`r_fleet` = **2,727,997,440**, a **2,731,253,760 B** divergence. **§11's measured values supersede
+§6's tip derivation.**
 
 | # | quantity | BASE (MEASURED) | TIP (MEASURED) | Δ |
 |---|---|---|---|---|
@@ -1709,8 +1752,9 @@ are SUPERSEDED by this section wherever the two differ** (they agree on every In
 | 2 | Instant-A `fleet_remaining` | 158,672,486 | 3,024,143,974 | +2,865,471,488 |
 | 3 | Instant-A admission outcome (`admissions[0]`) | **REFUSED** — ceiling 0, reserved 0, `budget-reservation-saturated` | **ADMITTED** — ceiling 3,091,252,838, reserved 67,108,864 | refusal → grant |
 | 4 | Instant-A `budget_kind` (anchors the projection) | `projection` | `projection` | unchanged |
-| 5 | Instant-A stranded paper (1 record) | 268,435,456 | 67,108,864 | −201,326,592 (−75 %) |
-| 6 | Instant-A dead-record paper (18 records) | 4,831,838,208 | 1,207,959,552 | −3,623,878,656 |
+| 5 | Instant-A stranded paper (**1 record — a SUBSET of row 6; DO NOT ADD the two**) | 268,435,456 | 67,108,864 | −201,326,592 (−75 %) |
+| 6 | Instant-A dead-record paper (18 records = row 5 + row 6b) | 4,831,838,208 | 1,207,959,552 | −3,623,878,656 |
+| 6b | Instant-A dead-record paper EXCLUDING the stranded record (17 records) — **row 6 − row 5**, DERIVED | 4,563,402,752 | 1,140,850,688 | −3,422,552,064 |
 | 7 | Instant-A steady-state margin (3 × M) | 805,306,368 | 805,306,368 | 0 (untouched) |
 | 8 | capacity: unmeasured executions admitted | 8 | 29 | ×3.6 |
 | 9 | capacity: Σ provisional paper at saturation | 2,147,483,648 | 1,946,157,056 | −201,326,592 |
@@ -1722,9 +1766,20 @@ are SUPERSEDED by this section wherever the two differ** (they agree on every In
 | 15 | all-live bound: admission | REFUSED (r_fleet 5,660,577,783) | REFUSED (r_fleet 10,640,265,216, remaining −4,821,014,938) | still refused |
 | 16 | all-dead bound: admission | REFUSED (5,637,144,576) | ADMITTED (1,409,286,144) | refusal → grant |
 | 17 | fail-closed (`D = None`) | fleet_limit 0 ⇒ `budget-exhausted` | fleet_limit 0 ⇒ `budget-exhausted` | — |
+| 18 | **`measured`** — the sampled Σ, **with its basis** | **23,433,216** (**0.41 %** of reserved) — the client pgid's `/proc` RSS | **714,731,520** (**26.20 %**) — the unit's cgroup `memory.current` | **different quantities ⇒ never compared** |
+| 19 | **`unmeasured`** — **with ITS OWN basis** | **268,435,456** — *provisional (REFUSED: no grant was ever taken — the view carries no new paper)* | **1,275,068,416** — *provisional + paper (ADMITTED: the grant's paper is IN the view)* | **never compared across sides** |
+| 20 | **the GAP = PAPER** (`reserved − (measured + unmeasured)`) | **5,368,709,120** (**94.84 %** of reserved) | **738,197,504** (**27.06 %**) | −4,630,511,616 |
+| 21 | **the GAP's floor count** — the INVARIANT (an EXACT multiple of the paper floor) | **20 × 268,435,456** EXACTLY | **11 × 67,108,864** EXACTLY | — |
+| 22 | the floor invariant (`reserved − measured` = count × floor) | floor 268,435,456 · count **21** · sum 5,637,144,576 | floor 67,108,864 · count **30** · sum 2,013,265,920 | — |
+| 23 | **the FOUR BUCKETS, fence OFF** (sampled / unsampled / stranded-unknown / stranded-proven) | 20/5,392,142,336 · 0/0 · **1/268,435,456 (HELD)** · 0/0 | 20/2,660,888,576 · 0/0 · **1/67,108,864 (HELD)** · 0/0 | **disjoint; the counts sum to 21 on both sides** |
+| 24 | **the FOUR BUCKETS, fence ARMED** | stranded-proven **1/268,435,456** | stranded-proven **1/67,108,864** | the same record, a different EVIDENCE state |
+| 25 | **the CAUSE SPLIT, fence OFF** — proven death / unproven retire / LEFT | proven **0** / unproven 268,435,456 / LEFT 5,392,142,336 | proven **0** / unproven 67,108,864 / LEFT 2,660,888,576 | leg A fires only when armed |
+| 26 | **the CAUSE SPLIT, fence ARMED** | proven 268,435,456 / unproven 0 / LEFT 5,392,142,336 | proven 67,108,864 / unproven 0 / LEFT 2,660,888,576 | the same bytes, the PROVEN column |
+| 27 | **the CEILING across P1 — it MOVES** | **14 distinct** values (0 … 4,294,967,296) | **17 distinct** values (2,955,151,564 … 4,294,967,296) | a moving ceiling, not a frozen byte total |
+| 28 | the floor invariant on **EVERY** tick (P1 31 · P2 7 · P1-armed 2) | `invariant_ok_all_ticks = true` (all three) | `true` (all three) | — |
 
 **Commands:** TIP — `cd /home/nea/ensemble-src-wt-ram-guard-fleet-reservation && ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 .venv/bin/python tests/helpers/ram_guard_fleet_harness.py --json` (row 17's leg from the same report: `fail_closed`). BASE — `cd /tmp/rgfr-base-56de0a81 && PYTHONPATH=/tmp/rgfr-base-56de0a81 /home/nea/ensemble-src-wt-ram-guard-fleet-reservation/.venv/bin/python tests/helpers/ram_guard_fleet_harness.py --json`. Interpreter **3.14.7** both sides; the BASE repeat run is **byte-identical** (determinism).
-**Basis caveat (row 2's measured column, and any measured-bytes reading):** the tip measures the unit's cgroup `memory.current`; base measures the client pgid's `/proc` RSS ⇒ **the measured quantity differs; only `fleet_reserved_bytes` and refusal counts are like-for-like.**
+**Basis caveat (review N15-ii — the old citation was wrong: row 2 is `fleet_remaining`, a DERIVED quantity with no measured column).** The caveat belongs to the **measured-BYTES** figures — the harness's `fleet_measured_bytes` (§10.9 and the scenarios' `measured` column) — **not** to row 2. The tip measures the unit's cgroup `memory.current`; base measures the client pgid's `/proc` RSS ⇒ **the measured quantity differs; only `fleet_reserved_bytes` and refusal counts are like-for-like.**
 
 
 ---
@@ -1733,19 +1788,68 @@ are SUPERSEDED by this section wherever the two differ** (they agree on every In
 
 ### 1. FIRST LINE — the predicted effect, as a measured number
 
-**At the Instant-A fan-out (the evidence-supported split: 21 records = 3 live + 18 dead, U = 1) the
-fix cuts held paper by 2,932,580,352 B (−51.8 %: 5,660,577,792 → 2,727,997,440) and flips that SAME
-fan-out from REFUSED (`budget-reservation-saturated`) to ADMITTED (ceiling 3,091,252,838 B, reserving
-67,108,864 B); under the saturating replay the time-averaged hold falls 3,221,225,472 → 805,306,368 B
-(−75.0 %) and refusals 11/31 → 0/31. Bounds: all-live stays REFUSED on both sides (tip r_fleet
-10,640,265,216, remaining −4,821,014,938); all-dead goes REFUSED → ADMITTED (5,637,144,576 →
-1,409,286,144). The two counterfactuals stay separate: the STRANDED population's per-record paper
-falls 268,435,456 → 67,108,864 (−201,326,592, −75 %) — REDUCED in production because leg A is
-fence-gated — while the STEADY-STATE live margin (3 × M = 805,306,368 B) is UNCHANGED: this fix
-reduces the burst and the stranded hold; the steady-state margin still binds.** *(Basis caveat:
-the tip's `fleet_measured_bytes` is the unit's cgroup `memory.current`; base's is the client pgid's
-`/proc` RSS — different quantities ⇒ before/after is valid for `fleet_reserved_bytes` and refusal
-counts, NOT for measured bytes.)*
+**WHAT THESE NUMBERS ARE — a deterministic MODEL REPLAY of the measured evidence, NOT a live run.**
+Every figure below comes from replaying the MEASURED live evidence through the ledger's algebra: the
+Instant-A population (the evidence-supported split: **21 records = 3 live + 18 dead, U = 1**), the
+release schedule (**the 21 measured `hold_after_exit_s` samples**, 1–30 s, mean 17.71 s), and two
+fixed profiles (**P1 saturating, fan-out 21 = the measured maximum occupancy; P2 non-saturating,
+fan-out 4 = the measured minimum**). **There is NO live 'after': the live saturated host has not
+run this fix.**
+
+**THE FLEET IS PAPER, NOT MEASURED MEMORY.** At the base reading `measured / reserved` =
+**0.41 %** (23,433,216 of 5,660,577,792) and `reserved − (measured + unmeasured)` =
+**5,368,709,120 B — 94.84 % of the reserved paper — absent from BOTH split fields**. ⇒ **These
+figures are a PAPER PROJECTION** (`budget_kind: projection`, `peak_is_lower_bound: true`,
+`confirmed_pss_bytes: null`), **not a measured memory reduction**; this fix measures **no** memory
+reduction and nothing below may imply one.
+
+**THE NUMBER.** At the Instant-A fan-out the fix cuts held paper by **2,932,580,352 B (−51.8 %)**
+(5,660,577,792 → 2,727,997,440) — and **2,727,997,440 B = 48.2 % of the base paper is STILL HELD**
+(the floor, not the measurement). The same fan-out flips **REFUSED (`budget-reservation-saturated`)
+→ ADMITTED** (ceiling 3,091,252,838 B, reserving 67,108,864 B).
+
+**THE REPRODUCTION TARGET IS THE INVARIANT, NOT A SNAPSHOT'S BYTES.** The pool moves — the base
+profile's ceiling takes **14 distinct values** (0 … 4,294,967,296) and the tip's **17**
+(2,955,151,564 … 4,294,967,296) — so the stable fact is the **floor count**: the base's paper gap
+is **20 × 268,435,456 EXACTLY** (5,368,709,120) and the tip's is **11 × 67,108,864 EXACTLY**
+(738,197,504), with the identity holding on **every** tick of all three profiles.
+
+**THE FOUR BUCKETS AND THE CAUSE SPLIT (with the fence OFF — the production default).** The
+population is **disjoint and exhaustive** (21 records, counted once each): **sampled 20**
+(2,660,888,576 B at the tip), **unsampled 0**, **stranded-unknown 1** (67,108,864 B, **HELD** — the
+GONE shape reads UNKNOWN while the escape cannot be excluded), **stranded-proven 0**. ⇒ **0 B is
+removed on a proven death** (leg A never fires with the fence OFF) and the whole stranded column is
+the **unproven** read-failure path the liveness sweep can still take (pre-existing): **LEFT =
+2,660,888,576 B**, dominated by the steady-state margin. **With the fence ARMED the same bytes move
+to the proven column** (proven 67,108,864, unproven 0) — leg A is what would RETURN them.
+
+**WHAT THE REPLAY'S −75 % IS, AND IS NOT.** Under the P1 profile the time-averaged hold falls
+3,221,225,472 → 805,306,368 B (−75.0 %) and the refusals fall 11/31 → 0/31 — **but that is ONE MODEL
+PROFILE, ONE DEFINITION, ONE MOMENT**: the replay holds **EVERY** record in the stranded shape
+(live = 0), so **its −75 % IS the 64/256 floor ratio and contains NO live-margin population** ⇒ it
+is **NOT evidence about the fan-out that actually binds**: the **all-live bound stays REFUSED** (tip
+r_fleet 10,640,265,216, remaining −4,821,014,938). And the replay's "0/31" is **one model profile,
+NOT the day's traffic**: the live daemon's real refusal count for the day was **514**
+(`evidence/live-baseline-saturated.md`, tip `:109-110`: "ADMISSION REFUSED total = 514 …
+reason=budget-reservation-saturated 514 (100.0 %)").
+
+**THE MEASURED BASIS DIFFERS — stated with the figures it qualifies.** The base's `measured`
+23,433,216 (0.41 %) is the client pgid's `/proc` RSS; the tip's 714,731,520 (26.20 %) is the unit's
+cgroup `memory.current` ⇒ **different quantities**; before/after is valid for **paper and refusal
+counts, NOT for measured bytes**.
+
+**THE TWO 805,306,368s ARE NOT THE SAME QUANTITY.** The P1 replay's time-averaged hold
+(805,306,368 B) and the steady-state margin (3 × M = 805,306,368 B) are **equal by coincidence, not
+the same quantity**: the first is a replay statistic over one profile; the second is the operator's
+live margin — **UNCHANGED** by this fix. **This fix reduces the burst and the stranded hold; the
+steady-state margin still binds.**
+
+**BOUNDS.** all-live stays REFUSED on both sides; all-dead goes REFUSED → ADMITTED
+(5,637,144,576 → 1,409,286,144).
+
+*(Basis caveat, stated with the figures it qualifies: the tip's `fleet_measured_bytes` is the unit's
+cgroup `memory.current`; base's is the client pgid's `/proc` RSS — different quantities ⇒ before/after
+is valid for `fleet_reserved_bytes` and refusal counts, NOT for measured bytes.)*
 
 ### 2. The R7 containment verdict
 
@@ -1823,7 +1927,7 @@ node). **Pack (1):** `tests/packs/ram_guard_phase6_mutation_matrix.py` (23 legs)
 **Verified at the base sha:** `linux_cgroup.py:851` (`boot_sweep`), `:727-743` (`list_exec_units`),
 `guard.py:604-662` (`daemon_anon`), `budget.py:600-730` (the projection algebra), the N-01 vanished
 shape (`rc == 0`, EMPTY `ControlGroup`, `LoadState=not-found`, `ActiveState=inactive`,
-`SubState=dead`), and the gate placement at `guard.py:2014-2045` (GONE bypasses `samples <= 0` and
+`SubState=dead`), and the gate placement at `guard.py:2027-2073` (GONE bypasses `samples <= 0` and
 `group_scan_complete`, NEVER `claim_token`).
 
 **False / must-not-be-relied-on:**
@@ -1865,7 +1969,7 @@ is byte-identical at the tip (count 1) ⇒ untouched.
 |---|---|---|
 | D1a | **GONE ⇒ RETIRE** (Leader's mandatory #1) — clean shape | a bare `continue` after the GONE gate ⇒ the retire is unreachable |
 | D1b | **GONE ⇒ RETIRE** — STRANDED shape (the indefinitely-held population; D1 split by shape because the dataclass takes one node per leg) | same plant |
-| D2 | **UNKNOWN ⇒ KEEP** (Leader's mandatory #2) — a failed read NEVER retires | the read-failure branch returns `UNIT_STATE_GONE` |
+| D2 | **UNKNOWN ⇒ KEEP** (Leader's mandatory #2) — a failed read NEVER retires **via leg A** (the liveness sweep is a separate, unfixed path — §13.6) | the read-failure branch returns `UNIT_STATE_GONE` |
 | D3 | **THE FENCE GATE** (orchestrator-required) — fence OFF ⇒ the leg retires nothing (production default: the record KEEPS its paper) | `self._exec_deny_unit_spawn = True` at the CONFIG SOURCE (the fence is read at TWO sites; a single-site plant is non-discriminating) |
 
 **The runs:** A 6/6, B 6/6, C 7/7, D 4/4, and ONE FULL RUN **23/23 DISCRIMINATING, 0 failing**; the
@@ -1946,7 +2050,8 @@ OFF (no read) and one cached read per unit per TTL with it armed.
 ### 10. What I could not construct
 
 * A live deployment of the fix (NO COMMIT, no promote in this lane).
-* A fence-armed production measurement (arming the fence is a deployment decision).
+* A fence-armed production measurement (arming the fence is a **restart-required** deployment
+  decision — it is boot-frozen, not a runtime switch).
 * The ≥200-iteration race smoke (time-boxed to the harness + matrix; needs a thread-interleaving
   driver that would itself race the real guard thread).
 * A deterministic post-fix live series (the replay substitutes).
@@ -1963,7 +2068,8 @@ OFF (no read) and one cached read per unit per TTL with it armed.
    and the replacement's registration the fleet can read `fleet_reserved == 0`. Mechanism:
    `register()` releases `existing` and then registers the replacement; the mid-swap zero is
    observable. Not pinned by design (a pin would freeze an implementation detail of a known window).
-4. **`list_exec_units` (`linux_cgroup.py:727-743`)**: lists by PREFIX only, with NO ownership filter
+4. **`list_exec_units`** (`linux_cgroup.py` — the `list_exec_units()` selector, tip `:839`;
+   **as-of base `56de0a81` it was `:727-743`**): lists by PREFIX only, with NO ownership filter
    ⇒ any `ensemble-exec-*` unit (a foreign lane's included) is enumerated. **Byte-identical at the
    tip** (unchanged by this lane). The retire leg only ever reads units of records IN the registry,
    so the exposure is confined to the census/sweep surfaces.
@@ -1975,6 +2081,45 @@ OFF (no read) and one cached read per unit per TTL with it armed.
    **Why its own lane:** it changes the release predicate of a DIFFERENT containment class, with its
    own evidence basis and its own live measurement — shipping it here would ship an unmeasured
    release path.
+6. **kill-FAILED is NOT enforced system-wide (review N5).** Leg A enforces it correctly — the
+   pre-filter (`if getattr(record, "state", "") == STATE_KILL_FAILED: continue`) **and** the locked
+   re-check inside the retire's lock scope. **The LIVENESS SWEEP has no such gate**: it retires on
+   emptiness (`group_member_count == 0` and a complete scan) ⇒ once the unit exits, the sweep can
+   retire a kill-FAILED record and return its paper **while the survivors may still hold their
+   memory** — contradicting the ladder's own comment. **Pre-existing ⇒ it belongs to the SAME
+   follow-up lane as item 5** (the liveness-sweep release predicate), with the same measured
+   before/after discipline. NOT fixed here.
+7. **The fence is treated as PROOF OF CONTAINMENT — stronger than its documented scope (review
+   N6).** `_escape_excluded()` consults the deny fence **ALONE**; the fence's documented scope is a
+   PATH denial (`daemon/config.py`: *"a PATH denial, not a sandbox"*), and the **env-stamp** term
+   is what catches a surviving escaped child. ⇒ the assumption must be restated as **"the fence
+   PLUS the ownership stamp"**. **Residual:** the stamp scan only sees the daemon's own uid
+   (`daemon/services/ram_guard/platform/linux_proc.py` — the per-proc uid filter
+   `if uid is not None and os.stat(proc_dir).st_uid != int(uid): continue`, tip `:737` and `:792`)
+   ⇒ **a setuid / different-uid escapee is INVISIBLE to it**. Recorded, not fixed; §13.6 carries
+   the same disclosure.
+8. **Leg B's pricing depends on the same containment property (review N7).** Leg B prices a vanished
+   unit at the small floor and swaps the ledger's basis to the unit's cgroup — valid only while the
+   payload cannot leave its unit's cgroup, the property the (OFF) fence provides. The base
+   under-counted in the same direction, but the magnitude grows with the split ⇒ **leg B's
+   correctness is CONDITIONAL on containment**, carried with the fence OFF by the env-stamp term
+   alone. Recorded for the operator note; not fixed here.
+9. **`release()` is NOT tri-state-gated (review N6, disclosure 1).** Leg A's tri-state gates
+   **exactly ONE site**: the tick-rate retire leg `_retire_vanished_units()`
+   (`daemon/services/ram_guard/guard.py:2027`). **The 25-tick `_liveness_sweep()`
+   (`guard.py:2223`) and `RamGuard.release()` (`guard.py:1503`) still decide on EMPTINESS alone** —
+   `release()`'s gates are claim / `group_member_count` / `group_scan_complete`, and it carries **NO
+   `samples` gate**, so it fails **OPEN** on the same unit-read failure, reached through the lane's
+   `finally` → `_ram_guard_release` → `release(force=False)`. **Adding the tri-state to `release()`
+   is NOT a contained addition**: it would need a unit read in the lane's release path and would
+   change the lane-facing release contract by refusing a **FOURTH** case. **It is the follow-up
+   lane's candidate — the Leader decides; this lane does not change it.**
+10. **An asymmetry between the two lane-side release sites (review N6, disclosure 2).**
+   `daemon/tools/bash.py:1264` guards its `_ram_guard_release(tracking_id)` call with
+   `record.samples <= 0` (a never-sampled record is NOT released there — the grant stays), while
+   `daemon/tools/bash.py:1321` calls `_ram_guard_release(tracking_id)` **without** that guard. The
+   `:1321` site is the **post-kill** path (it runs AFTER the verdict publication), so the exposure
+   is **low-risk** — but the asymmetry is real and is **disclosed, not fixed here**.
 
 ### 12. The exact COMMIT PATH LIST (18 paths) and the final porcelain
 
@@ -2000,18 +2145,30 @@ tests/unit/services/ram_guard_boot_sweep_overlay.py
 ```
 
 **NOT in the list:** `.agents/shared/planning/ram-guard-fleet-reservation/evidence/**` (Addendum 4 —
-never written, moved, or committed by this lane).
+the lane never wrote, moved or committed anything there; the directory is now **TRACKED and owned
+by the git owner** — committed in `778455009` / `e912a019b` — and
+`evidence/kill-path-oom-incident.md` is **DEVOPS-authored and currently untracked: it is NOT the
+lane's file and the lane must never stage it**).
 
 **Porcelain (`git status --porcelain -uall`, MEASURED):** **14 tracked-modified** (4 daemon + 8
 tests + the matrix pack + PACKS.md) and **9 untracked** — the 2 new lane files, the 2 planning docs,
-and the **5 `evidence/` files** (which remain untracked and OUT of the commit; they are FOREIGN files
-this lane must never write). **Diff: 14 files, +1,873/−104** (the PACKS row edits are 3 insertions /
+*(that porcelain was measured at that point in the lane; the commit step re-measures it)* —
+and the `evidence/` directory — **now TRACKED and owned by the git owner** (committed in
+`778455009` / `e912a019b`; the lane never writes it and never stages it), **plus
+`evidence/kill-path-oom-incident.md`, which is DEVOPS-authored and currently UNTRACKED — NOT the
+lane's file; it must never be staged by the lane's commit.** **Diff: 14 files, +1,873/−104** (the PACKS row edits are 3 insertions /
 3 deletions within that); **HEAD `56de0a817` — NO COMMIT.**
 
 ### 13. Open questions — ANSWERED by the Leader (TURN-K)
 
 1. **Arm the deny fence by default? — ANSWERED: NO in this lane.** The fast path stays behind the
-   operator's lever; a measured follow-up that runs the fence armed under soak is proposed.
+   operator's lever — **and a RESTART-REQUIRED one** (the fence is boot-frozen; there is no
+   runtime re-read); a measured follow-up that runs the fence armed under soak is proposed.
+   **Operator note (review N7):** **leg B is NOT gated by the fence** — it is always on, and its
+   pricing (a vanished unit at the small floor, the ledger's basis swapped to the unit's cgroup)
+   is valid only while the payload cannot leave its unit's cgroup. With the fence OFF that
+   condition is carried by the **env-stamp** term alone, and a setuid / different-uid escapee is
+   invisible to that term (§12.11 item 7 and §13.6).
    **Nothing in this lane touches `config.py`.** *(Follow-up, not a residual risk.)*
 2. **Tracked-containment stranded case — ANSWERED: YES, its own lane.** Not a rider here. §11 item 5
    stands as the lane's PROPOSAL (the pgid-emptiness + pid/start-time proof mechanism, the B21
@@ -2027,21 +2184,29 @@ containment lane (item 2); the sweep's rc≠0 hole (§11 item 1); `list_exec_uni
 
 ### 14. Post-review fixes — iteration 1 (reviewer defect IDs)
 
-**MAJOR-1 (release() check+pop atomicity).** The gates were evaluated under `self._lock`, the lock
-released, and the pop performed in a second acquisition ⇒ a claim set by the tick between the gates
-and the pop let `release()` retire a CLAIMED record (the ladder would then find no row while the
-paper was returned). **FIX:** `self._retire_record(tracking_id, record)` now runs **INSIDE the gate's
-own `with self._lock:` block**, with the refusal order and the return semantics (`False` on every
-refusal, `True` on retire) unchanged; the lock is an `RLock`, and the sweep/ladder sites already call
-the helper inside their lock scope. **Proof:** `test_ram_guard_guard.py` **48 passed**; matrix **M18**
-(the release scan-gate leg) still DISCRIMINATING.
+**MAJOR-1 (release()'s retire atomicity) — NARRATIVE CORRECTED (review N1).** The defect **as
+first described never existed**: at the base sha the gate checks **AND** the registry pop were
+already inside **ONE** `with self._lock:` block, so there was **no check-versus-pop TOCTOU**. What
+sat **OUTSIDE** that block was the **GRANT RETURN** — `_release_reservation_once` (base
+`guard.py:1475`) — so the real base defect was a **LEAK-ON-CRASH window**: if that out-of-lock
+release raised, the record had been popped while its grant was never returned (and, before N8, the
+flag was already set, so no retry could ever return it). **The HEAD fix is real, complete and
+STRICTLY STRONGER:** the whole `check → release → set flag → _reconcile_budget` sequence now runs
+**under the guard lock**, which closes BOTH the pop-and-return atomicity and the crash window
+(**N8** closed the leak window itself by releasing the grant **BEFORE** setting the flag).
+**Proof:** `test_ram_guard_guard.py` **48 passed**; matrix **M18** (the release scan-gate leg)
+still DISCRIMINATING; the N8 regression node
+`TestTheReleaseOrderDiscipline::test_a_raising_release_keeps_the_paper_and_a_retry_returns_it_once`
+passes (a raising `release_grant` leaves the paper held; the retry returns it exactly once).
 
-**MAJOR-2 (the fence-gated GONE leg).** The claim check (`:2030`), the state read, the membership
-re-check and the retire were spread across lock boundaries ⇒ a claim set between the read and the
-retire was unseen. **FIX:** inside the `with self._lock:` block, the leg now re-checks
+**MAJOR-2 (the fence-gated GONE leg).** In `_retire_vanished_units()` the claim check (tip
+`guard.py:2049`), the state read (`:2057`), the membership re-check (`:2060`) and the retire were
+spread across lock boundaries ⇒ a claim set between the read and the retire was unseen. **FIX:**
+inside the `with self._lock:` block (tip `:2066-2071`), the leg now re-checks
 `record.claim_token is None` AND `state != STATE_KILL_FAILED` immediately before calling
 `_retire_record` **in that same lock scope**. **Proof:** D1a/D1b/D2/D3 still DISCRIMINATING; leaks
-file **44 passed** (including the 200-iteration threaded interleaving leg).
+file **45 passed** (including the 200-iteration threaded interleaving leg and the N8 release-order
+node).
 
 **MINOR-3 (the ledger anchor's "vanished" leg).** `ledger_anchor_state = "vanished"` was set on an
 empty reported `ControlGroup` with NO observed-alive gate ⇒ a record in the
@@ -2078,8 +2243,193 @@ insertions/deletions (**budget +46/−10 · linux_cgroup +156/−22 · guard +37
 the current **14 files, +1,873/−104**; §12.8's "ZERO reads" is scoped to **leg A**, with the claim
 restated as **"no ADDITIONAL fork vs base"** (leg B reuses the same cached read).
 
+### 15. The commit-message corrections (the original message cannot be amended — review N18)
+
+The commit `1947717b1` stands (its code is reviewed); its **MESSAGE** says three things the tree
+does not support. The RECORD is corrected here, and the rework commit's message carries the same
+three corrections:
+
+* **(a) the overlay hash.** The message names the overlay's **EXTERNAL plugin** digest
+  (`bb1061da…`, 2261 B) — the committed in-tree file is a **DIFFERENT artifact** (the relocated
+  helper + its own docstring). The in-tree file's own digest is on its `IN-TREE-HASH` line:
+  **`bc69cf86b031f2370fcd9271181132feccd0d17b49e190939df2750f69c32b3f`** for that file **with that
+  one line removed** (verifiable: delete the line, then `sha256sum`); the whole-file digest at the
+  time of writing is `e335b09a3f26ea07a60dc4f897752823e4b3a150c8e6a5a21383b961fde72a0b`.
+* **(b) "the three stale reservation-lifecycle pins".** The count was PINS, not FILES: the re-cut
+  spans **FIVE** files — `tests/unit/services/test_ram_guard_fix_cycle_a.py` (2 re-cuts),
+  `tests/unit/services/test_ram_guard_fix_cycle_d.py` (the failed-kill safety pin),
+  `tests/unit/services/test_ram_guard_reservation_leaks.py` (the derived-paper pins),
+  `tests/unit/services/test_ram_guard_budget.py` (the capacity pin) and
+  `tests/packs/ram_guard_phase6_mutation_matrix.py` (**M12** and **M16** re-cut).
+* **(c) the overlay's deliberate omission.** The message **omits** that the in-tree helper
+  deliberately does **not** copy the canonical **"CommandResult absent"** defensive fallback: that
+  branch would return `None` and land in `boot_sweep`'s `errors` list. The helper's docstring says
+  so explicitly.
+
 **VERIFICATION (all serial, `.venv/bin/python` 3.14.7, `timeout 300` each):** reservation_leaks
 **44**, guard **48**, platform_gate **26**, fix_cycle_a **19**, fix_cycle_c1 **24**, fix_cycle_d
 **3**, reservation_ledger **15**. **FULL MATRIX re-run to completion: 23/23 DISCRIMINATING, 0
 failing**, and the `git diff` sha returned to the PRE-MATRIX value (`1d6e5e1a…0742c`) ⇒ no plant left
 behind. No plant string needed a re-cut (pre-matrix occurrence census: 0 stale).
+
+---
+
+## 13. D-9 CROSS-LANE CITABLE PARAGRAPH — THE GUARD'S SWEEP/RETIRE SHAPE
+
+**How to read this section.** It is the citable, source-verified statement of what this guard's
+*sweep / retire / unit-terminating* machinery can and cannot do to units that are **not its own**.
+It was written at the lane tip (`e912a019b` + the N1–N3 rework) and **every line below was re-read
+from the tree at that tip** — the line numbers are the tip's, and each carries the content it
+asserts, so a stale number cannot silently change the claim. Where a fact rests on the base sha
+`56de0a81` it says so. **A reader who sees only this section can cite it.**
+
+### 13.1 The RESERVATION-RETIRE family — records and paper, never a signal
+
+* The retire is **ONE path under ONE lock**: `_retire_record()` in
+  `daemon/services/ram_guard/guard.py` — `pop → mark_released → _remember_released →
+  _release_reservation_once` — and `_release_reservation_once()` performs
+  `check → release_grant → set flag → _reconcile_budget` **inside the guard's `RLock`** (both
+  methods open with `with self._lock:`). It moves **records and their accounting paper only**: it
+  never signals a process and never touches a unit.
+* The tri-state rule — `ALIVE` / `GONE` / `UNKNOWN`, where **only a PROVABLE `GONE` may retire and
+  `UNKNOWN` keeps the reservation** — is a rule of **leg A** (`_retire_vanished_units()`, the
+  fence-gated tick-rate retire leg). **It is scoped to leg A** and is **not** a tree-wide invariant:
+  the LIVENESS SWEEP retires on emptiness alone (see 13.6).
+
+### 13.2 The UNIT-TERMINATING family — each names only THIS guard's own unit
+
+* **The kill lane:** `["systemctl", "kill", "--signal=" + signal, unit]`
+  (`daemon/services/ram_guard/platform/linux_cgroup.py`, the kill argv) — the unit is the record's
+  OWN transient unit (`handle.unit`).
+* **The enforcer's unit cleanup:** `cleanup_unit(unit)` = `stop_unit(unit)` **plus**
+  `["systemctl", "reset-failed", unit]` — again the record's own unit.
+* **The capability probe's own cleanup:** the probe creates and cleans up its own `--unit=`
+  transient service (`"--unit=" + probe_unit`).
+
+### 13.3 THE BOOT SWEEP — the one and only host-wide mechanism
+
+* **The gate:** `daemon/api.py` — `if config.ram_guard_derived_switch:` immediately before
+  `_swept, _sweep_errors = _ram_boot_sweep()`. ⇒ **`ENSEMBLE_RAM_GUARD=0` DOES skip the sweep.**
+  The switch is resolved by `ram_guard_switch_from_env()` in `daemon/config.py`: **absent ⇒ ON**,
+  **empty/whitespace ⇒ ON**, and `0` / `false` / `no` / `off` (case-insensitive) ⇒ **OFF**, and OFF
+  is a *complete no-op guard* (no thread, no registration, no measurement, zero DB queries).
+* **The selector:** `list_exec_units()` runs
+  `["systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend"]` and keeps a
+  unit iff `name.startswith(UNIT_PREFIX)`, with `UNIT_PREFIX = "ensemble-exec-"`.
+  ⇒ **prefix-only: NO ownership filter, NO aliveness check.**
+* **The action:** `boot_sweep()` calls `cleanup_unit(unit)` **per selected unit** (bounded by
+  `BOOT_SWEEP_MAX_UNITS = 32`; the remainder is reported as an error, never silently kept).
+* ⇒ **The boot sweep is HOST-WIDE, and it is the one and only mechanism in this guard that can
+  stop another daemon's live tool lane.** It is gated by the master switch only — never by
+  ownership.
+
+### 13.4 THE SECOND SWEEP — a different object class, and NOT gated by the switch
+
+* `daemon/api.py`: `boot_counters = await service_reconciliation.sweep_once()` — the
+  **service-reconciliation** sweep over **DB-REGISTERED services**.
+* It is a **DIFFERENT OBJECT CLASS** (rows in the service registry, not `ensemble-exec-*`
+  transient units) and it is **NOT gated by `ENSEMBLE_RAM_GUARD`**.
+* ⇒ Any sentence of the form *"the boot sweep could never have protected them"* must name **WHICH
+  sweep** (the RAM-guard boot sweep over `ensemble-exec-*` units, vs the service-reconciliation
+  sweep over DB-registered services) **and WHICH unit class**.
+
+### 13.5 The containment property is per-execution, not a sweep-ownership property
+
+* The containment is a **PER-EXECUTION** property: the unit is created with `--unit=<name>` (a
+  transient service) and **`--scope` is ABSENT**. That property says *this payload cannot leave its
+  unit's cgroup*; it says **nothing about who owns the units the sweep selects**.
+* **The tri-state rule's scope boundary, in ONE sentence:** it governs only **this guard's own
+  service-contained records and their own units**, and it says nothing about **another daemon's
+  units** — which the boot sweep can still stop, because the sweep's selector is a NAME PREFIX.
+
+### 13.6 What the rule does NOT cover — the honest disclosure
+
+* **A unit-read failure can still return a reservation via the LIVENESS SWEEP (pre-existing).**
+  The sweep's retire gate is emptiness only — `if record.group_member_count > 0 or not
+  group_scan_complete: keep` (`_liveness_sweep()`) — **no tri-state**. And
+  `LinuxCgroupEnforcer.unit_alive()` returns `_cgroup_dir_for(...) is not None`, i.e. **`False` on
+  ANY of the three `None` branches** (read failed `rc != 0`; empty `ControlGroup`; path not a
+  directory) ⇒ a failed unit read ⇒ `unit_alive` False ⇒ `group_member_count` 0 ⇒ **the sweep
+  retires and returns the paper.** The `unit_alive` METHOD is **byte-identical to base
+  `56de0a81`** — **the exact span: `daemon/services/ram_guard/platform/linux_cgroup.py` lines
+  `1108-1124` INCLUSIVE at the tip (`e912a019b` + the N1–N3 rework) and lines `996-1012` INCLUSIVE
+  at base `56de0a81`; md5 over that span (lines joined with newlines, trailing newline included) =
+  `f32673cf9469462ad4d63435a1a227a5` at BOTH** ⇒ **pre-existing, not a regression** of
+  this lane — and **it is NOT fixed here**: widening `unit_alive` is outside this lane's contract
+  and needs its own lane with the same measured before/after discipline.
+* **RECONCILIATION NOTE (review N4-j):** the independent review quotes md5
+  `bfe63e13c5429d13198d2f9c408587c4` "at both base and HEAD" for the same method. **Two digests
+  for "the same thing" is exactly the failure mode B5 was about**, so the SPAN is now stated rather
+  than a bare digest (above). The review's digest corresponds to a **different extraction** of the
+  same method — its recipe is not in this lane's record, and I could not reproduce it over the
+  spans I tried (`1108-1124`, `1107-1124`, `1108-1125`, `1108-1126`, and the base equivalents
+  `996-1012` / `995-1012` / `996-1013` / `996-1014`, with and without the trailing newline).
+  **Both digests agree on the substantive claim: the method is UNCHANGED between base and tip.**
+* **So, tree-wide:** *"only a provable `GONE` retires"* is **FALSE**; *"UNKNOWN ⇒ keep the
+  reservation"* is true **of leg A only** — and **`release()` is not tri-state-gated at all**
+  (§12.11 item 9: the tri-state gates exactly ONE site, `_retire_vanished_units()`; the 25-tick
+  sweep and `RamGuard.release()` decide on emptiness alone, and `release()` carries no `samples`
+  gate).
+* **The fence is treated as PROOF OF CONTAINMENT — stronger than the fence's documented scope
+  (review N6).** `_escape_excluded()` answers *"could the payload have escaped its unit's cgroup?"*
+  by consulting the deny fence **ALONE**. The fence's documented scope is a **PATH/denial**
+  property (`daemon/config.py`: *"a PATH denial, not a sandbox"*), and the positive containment term
+  that actually catches a surviving escaped child is the **ENV-STAMP scan**: a live process that
+  still carries the execution's stamp reads `ALIVE` and keeps its paper. ⇒ **The honest restatement
+  of the assumption is "the fence PLUS the ownership stamp"**, not "the fence".
+  **RESIDUAL (explicit):** the stamp scan sees only processes owned by the daemon's own uid
+  (`daemon/services/ram_guard/platform/linux_proc.py` — the per-proc uid filter
+  `if uid is not None and os.stat(proc_dir).st_uid != int(uid): continue`, tip `:737` and `:792`)
+  ⇒ **a setuid or different-uid escapee is INVISIBLE to the stamp scan**, and for such an escapee
+  the fence alone would be carrying the containment proof.
+* **Leg B (the always-on floor split) DEPENDS on the same containment property (review N7).** Leg B
+  prices a vanished unit at the small floor and replaces the ledger's basis with the unit's cgroup
+  — valid only while the payload cannot leave its unit's cgroup, the very property the (OFF) fence
+  provides. The base already under-counted in the same direction, but the magnitude grows with the
+  split ⇒ **leg B's correctness is CONDITIONAL on containment**, and with the fence OFF that
+  condition is carried by the env-stamp term alone.
+* **Leg A is inert in production, and the fence is BOOT-FROZEN:** `self._exec_deny_unit_spawn =
+  bool(exec_deny_unit_spawn)` is set once at construction, both readers (`_escape_excluded()` and
+  the `_retire_vanished_units()` pre-gate) read that frozen attribute, and there is **no runtime
+  re-read anywhere** (the value enters the constructor from `daemon/api.py`'s
+  `getattr(config.ram_guard, "exec_deny_unit_spawn", False)`). ⇒ **Arming it requires a DAEMON
+  RESTART**, and it accepts the documented D-Bus blindness inside guarded executions
+  (`daemon/config.py`: "Restart-required for any flip").
+
+### 16. THE REWORK SUMMARY (15 lines — the commit step condenses this)
+
+1. **N8 (release-before-flag):** `_release_reservation_once` now releases the grant **BEFORE** setting
+   `reservation_returned` (a raise no longer leaks the reservation; the retry completes it once) —
+   the whole `check → release → set flag → _reconcile_budget` sequence stays under the guard `RLock`.
+2. **N10 (fail-loud cache shape):** `_cgroup_dir_for`'s unknown-cache-shape branch now **raises**
+   instead of returning `None` (which read as "not alive"); the `_unit_alive` wrapper treats it as ALIVE.
+3. **N14 (derived constant):** `test_ram_guard_errors.py` derives the admission floor from
+   `RAM_GUARD_CEILING_FLOOR_BYTES` — no hand-typed `268435456`.
+4. **N3 (pack prose):** `test/packs/ram_guard_reservation_unit_test.sh` states the real contract
+   (`min(F, PAPER_FLOOR_CAP_BYTES)` = 64 MiB, not 256 MiB).
+5. **R-C (the ROOT overlay):** an autouse `tests/conftest.py` fixture installs the shared boot-sweep
+   overlay with a **kill-switch** (`ENSEMBLE_TEST_BOOT_SWEEP_OVERLAY=0`) and a **real-scope bypass**
+   (`ENSEMBLE_RAM_GUARD_REAL_SCOPE=1`); the per-file fixtures stay as defence in depth.
+6. **B1 (coverage):** a NEW registered pack (`ram_guard_fleet_harness_unit_test.sh`) runs the harness
+   **golden** plus the two prose-only files (`events`, `errors`) — 63 nodes, `RESULT: PASS`.
+7. **B2 (registry truth):** the reservation row is repaired to the measured **60 nodes / +17** (the
+   inherited 41-vs-43 debt fixed) and re-stamped against a TIP run.
+8. **N4 (matrix stamp):** the matrix row is re-stamped **23/23 DISCRIMINATING** against the tip run.
+9. **§13 (D-9):** the citable sweep/retire paragraph — both sweeps, the prefix-only host-wide stop,
+   the per-execution containment property, and what the rule does NOT cover.
+10. **B4 (anchors):** an explicit anchor policy (base-era vs tip) + the load-bearing anchors
+    re-measured at the tip (content cited, not bare numbers).
+11. **B5/B6 (truth):** the false "§6/§11 agree" claim corrected (the TIP column differs by
+    2,731,253,760 B); every tree-wide safety claim scoped to leg A + the honest disclosure.
+12. **N1/N2 (narratives):** MAJOR-1 restated (a leak-on-crash window, not a check-versus-pop TOCTOU);
+    the fence restated as **BOOT-FROZEN, restart-required**.
+13. **N5–N7 (records):** kill-FAILED not system-wide; the fence **plus** the ownership stamp (the
+    setuid residual); leg B's containment dependency — recorded, not fixed.
+14. **N11/N12 + N15–N17:** the overlay docstring carries the REAL incident inventory (five fires, one
+    foreign unit killed) and BOTH hashes; §11 relabelled (measured / input-dependent / derived, the
+    subset rule, the corrected caveat citation); the stale "untracked" statements fixed.
+15. **The harness reporting amendment + two disclosures:** measured vs PAPER with the basis inline,
+    the disjoint four buckets, the cause split, the floor-count invariant; `release()` is NOT
+    tri-state-gated and `bash.py:1321` releases without the `samples <= 0` guard — disclosed.
+    **Verified by:** matrix **23/23**; pack **63 PASS**; tier-1 with/without the overlay — the SAME
+    red set (18 reds; the one extra OFF-side node is a flake, green at file level and 3/3 in isolation).

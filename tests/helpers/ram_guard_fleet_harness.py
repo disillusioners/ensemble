@@ -652,15 +652,25 @@ def replay_series(
             refusals += 1
             key = str(replay["reason"])
             reasons[key] = reasons.get(key, 0) + 1
+        _paper_floor = int(
+            replay.get("paper_floor_bytes") or params.floor_bytes
+        )
+        _inv = floor_invariant(
+            replay["r_fleet_bytes"], replay["fleet_measured_bytes"], _paper_floor
+        )
         ticks.append(
             {
                 "second": second,
                 "records_holding": len(holding),
                 "fleet_reserved_bytes": replay["r_fleet_bytes"],
                 "fleet_remaining_bytes": replay["fleet_remaining_bytes"],
+                "ceiling_bytes": replay["ceiling_bytes"],
                 "admitted": replay["admitted"],
                 "reason": replay["reason"],
                 "stranded_paper_bytes": replay["stranded"]["paper_bytes"],
+                "floor_count": _inv["floor_count"],
+                "measured_floor_sum_bytes": _inv["measured_floor_sum_bytes"],
+                "invariant_ok": _inv["invariant_ok"],
             }
         )
     reserved_series = [tick["fleet_reserved_bytes"] for tick in ticks]
@@ -678,6 +688,18 @@ def replay_series(
         "refusal_count": refusals,
         "refused_fraction": (refusals / float(attempts)) if attempts else 0.0,
         "refusals_by_reason": reasons,
+        "ceiling_series": [tick["ceiling_bytes"] for tick in ticks],
+        "ceiling_distinct": sorted({tick["ceiling_bytes"] for tick in ticks}),
+        "floor_count_series": [tick["floor_count"] for tick in ticks],
+        "floor_count_distinct": sorted({tick["floor_count"] for tick in ticks}),
+        "invariant_ok_all_ticks": all(tick["invariant_ok"] for tick in ticks),
+        "measurement": measurement_basis(
+            max(reserved_series) if reserved_series else 0,
+            0,
+            0,
+            bool(ticks and ticks[-1].get("admitted")),
+            paper_floor_bytes=_paper_floor,
+        ),
         "per_shape": {
             "stranded": {
                 "records": fan_out,
@@ -693,6 +715,173 @@ def replay_series(
         },
         "series": ticks,
     }
+
+#: The FOUR-BUCKET partition rule — DISJOINT and exhaustive by construction.
+#: (The "row 5 is a subset of row 6" trap must not reappear: each item lands in
+#: EXACTLY ONE bucket, and the four counts sum to the population.)
+BUCKET_RULE = (
+    "each item (registry record OR in-flight entry) lands in EXACTLY ONE bucket, by "
+    "precedence: (1) samples >= 1 => sampled; (2) samples == 0 AND a liveness read "
+    "answered UNKNOWN => stranded-unknown; (3) samples == 0 AND the unit is PROVABLY "
+    "gone => stranded-proven; (4) otherwise (0 samples, no liveness evidence either "
+    "way) => unsampled.  The four buckets are DISJOINT and their counts sum to the "
+    "population."
+)
+
+
+def _bucket_of(record, *, fence_armed: bool) -> str:
+    """The ONE bucket a record belongs to (see ``BUCKET_RULE``)."""
+    if int(getattr(record, "samples", 0) or 0) >= 1:
+        return "sampled"
+    state = str(getattr(record, "state", "") or "")
+    if state == "dead":
+        # The GONE shape: with the fence ARMED the unit's death is PROVABLE
+        # (leg A retires it); with the fence OFF the read answers UNKNOWN and
+        # the record is HELD — the same shape, a different evidence state.
+        return "stranded-proven" if fence_armed else "stranded-unknown"
+    if state == "unknown":
+        return "stranded-unknown"
+    return "unsampled"
+
+
+def population_buckets(records, per_record_paper, *, fence_armed: bool) -> Dict[str, Any]:
+    """The DISJOINT four-bucket decomposition of a population — count + paper.
+
+    ``held`` is reported per bucket: it is the EVIDENCE state, not the bucket
+    (at base the sweep retires the stranded-unknown paper anyway — the
+    pre-existing unproven exposure).
+    """
+    buckets: Dict[str, Dict[str, Any]] = {
+        "sampled": {"records": 0, "paper_bytes": 0, "held": True},
+        "unsampled": {"records": 0, "paper_bytes": 0, "held": True},
+        "stranded-unknown": {"records": 0, "paper_bytes": 0, "held": True},
+        "stranded-proven": {"records": 0, "paper_bytes": 0, "held": False},
+    }
+    for record in records:
+        name = _bucket_of(record, fence_armed=fence_armed)
+        buckets[name]["records"] += 1
+        buckets[name]["paper_bytes"] += int(
+            per_record_paper.get(record.tracking_id, 0)
+        )
+    total = sum(b["records"] for b in buckets.values())
+    paper = sum(b["paper_bytes"] for b in buckets.values())
+    return {
+        "rule": BUCKET_RULE,
+        "fence_armed": bool(fence_armed),
+        "buckets": buckets,
+        "records_total": total,
+        "paper_total_bytes": paper,
+        "disjoint": total == len(records),
+    }
+
+
+def cause_split(buckets: Dict[str, Any], reserved: int, *, side_name: str) -> Dict[str, Any]:
+    """Paper removed vs LEFT, SPLIT BY CAUSE (cause-for-cause, never additive).
+
+    The two removal paths COMPETE for the same paper: leg A's proven-death
+    retire (fence-gated ⇒ ZERO in production while the fence is OFF) and the
+    liveness sweep's unproven retire (the read-failure path — pre-existing).
+    """
+    proven = int(buckets["buckets"]["stranded-proven"]["paper_bytes"])
+    unknown = int(buckets["buckets"]["stranded-unknown"]["paper_bytes"])
+    # at base there is NO tri-state and NO leg A ⇒ every removal is unproven
+    unproven = unknown if side_name != "tip" or not buckets["fence_armed"] else 0
+    left = int(reserved) - proven - unproven
+    return {
+        "proven_death_bytes": proven,
+        "proven_death_note": (
+            "leg A's GONE path — ZERO in production while the fence is OFF; "
+            "non-zero only when armed"
+        ),
+        "unproven_retire_bytes": unproven,
+        "unproven_retire_note": (
+            "the liveness sweep's read-failure path — PRE-EXISTING (the base "
+            "side's ONLY removal path)"
+        ),
+        "left_bytes": left,
+        "note": (
+            "the two removal paths COMPETE for the same paper — they are "
+            "ALTERNATIVES, not additive; the split is cause-for-cause"
+        ),
+    }
+
+
+def measurement_basis(
+    reserved: int,
+    measured: int,
+    unmeasured: int,
+    admitted: bool,
+    paper_floor_bytes: int = 0,
+) -> Dict[str, Any]:
+    """MEASURED and PAPER reported SEPARATELY, with the basis INLINE.
+
+    ``reserved != measured + unmeasured``: the difference is PAPER — a
+    PROJECTION whose peak is a LOWER BOUND.  ``unmeasured`` is a DIFFERENT
+    quantity on the two sides (a refused admission takes no grant; an admitted
+    one does) ⇒ it must never be compared across sides.
+    """
+    gap = int(reserved) - int(measured) - int(unmeasured)
+    reserved_f = float(reserved) if reserved else 0.0
+    return {
+        "reserved_bytes": int(reserved),
+        "measured_bytes": int(measured),
+        "measured_basis": (
+            "SAMPLED records (>= 1 sample): Sigma last_total_bytes — the ONLY "
+            "measured quantity in the split"
+        ),
+        "unmeasured_bytes": int(unmeasured),
+        "unmeasured_basis": (
+            "provisional + paper (ADMITTED: the grant's paper is IN the view)"
+            if admitted
+            else "provisional (REFUSED: no grant was ever taken — the view carries no new paper)"
+        ),
+        "gap_bytes": gap,
+        "gap_is_paper": True,
+        # THE LIVE INVARIANT (the leader's reading): the paper absent from BOTH
+        # split fields is an EXACT multiple of the floor — at the base reading
+        # 5,399,445,504 - 30,736,384 = 5,368,709,120 = 20 x 268,435,456 EXACTLY.
+        "gap_floor_count": (
+            int(gap // int(paper_floor_bytes)) if paper_floor_bytes else None
+        ),
+        "gap_is_exact_floor_multiple": (
+            bool(paper_floor_bytes and gap % int(paper_floor_bytes) == 0)
+            if paper_floor_bytes
+            else None
+        ),
+        "paper_share_of_reserved": (gap / reserved_f) if reserved_f else 0.0,
+        "measured_share_of_reserved": (float(measured) / reserved_f) if reserved_f else 0.0,
+        "budget_kind": "projection",
+        "peak_is_lower_bound": True,
+        "confirmed_pss_bytes": None,
+        "note": (
+            "reserved != measured + unmeasured — the gap is PAPER (a projection "
+            "whose peak is a LOWER BOUND); a before/after that reports only "
+            "reserved cannot carry the fix's meaning"
+        ),
+    }
+
+
+def floor_invariant(reserved: int, measured: int, paper_floor: int) -> Dict[str, Any]:
+    """The REPRODUCTION TARGET is the INVARIANT, not a snapshot's bytes.
+
+    ``reserved - measured`` is an exact multiple of the paper floor (the floor
+    count is the stable fact across readings — the pool's ceiling MOVES).
+    """
+    paper_floor = int(paper_floor)
+    remainder_bytes = int(reserved) - int(measured)
+    count, rem = divmod(remainder_bytes, paper_floor) if paper_floor else (0, remainder_bytes)
+    return {
+        "paper_floor_bytes": paper_floor,
+        "remainder_bytes": remainder_bytes,
+        "floor_count": int(count),
+        "measured_floor_sum_bytes": int(count) * paper_floor,
+        "invariant_ok": bool(paper_floor and rem == 0 and count * paper_floor == remainder_bytes),
+        "note": (
+            "the floor COUNT is the invariant; a single snapshot's byte total is "
+            "NOT a reproduction target (the pool's ceiling moves between readings)"
+        ),
+    }
+
 
 def golden_check(params: Parameters, report: Dict[str, Any]) -> Dict[str, Any]:
     """The BASE reconciliation — to the byte.
@@ -764,6 +953,16 @@ def build_report() -> Dict[str, Any]:
             "golden_fleet_remaining_bytes": params.fleet_remaining_bytes,
             "golden_reason": params.reason,
             "golden_budget_kind": params.budget_kind,
+            # RELABELLED (review N5-e): this is a SCENARIO reconciliation — it
+            # proves the ledger ALGEBRA matches the measured Instant-A reading.
+            # It is NOT a reproduction of the live pool's bytes: the pool moves
+            # (its ceiling moved between the five independent readings), so the
+            # reproduction target is the INVARIANT (the floor count), not a
+            # snapshot's byte total.
+            "reconciliation_kind": (
+                "scenario reconciliation (the ledger algebra vs the measured "
+                "Instant-A scenario) — NOT a reproduction of the live pool's bytes"
+            ),
         },
         "scenarios": {},
     }
@@ -796,6 +995,36 @@ def build_report() -> Dict[str, Any]:
         replay["fleet_unmeasured_bytes"] = int(snapshot.fleet_unmeasured_bytes)
         replay["lane_reserved_bytes"] = int(snapshot.lane_reserved_bytes)
         replay["base_golden"] = golden_check(params, replay)
+        # ── THE REPORTING AMENDMENT (review N5) ────────────────────────────
+        # measured and paper SEPARATELY (basis inline); the DISJOINT four-bucket
+        # partition; the cause split; the floor invariant.  The static scenarios
+        # carry the fence OFF (the production default); the fence-ARMED cause
+        # split is reported beside it (non-zero only when armed).
+        paper_floor = int(replay.get("paper_floor_bytes") or params.floor_bytes)
+        replay["measurement"] = measurement_basis(
+            replay["r_fleet_bytes"],
+            replay["fleet_measured_bytes"],
+            replay["fleet_unmeasured_bytes"],
+            replay["admitted"],
+            paper_floor_bytes=paper_floor,
+        )
+        replay["floor_invariant"] = floor_invariant(
+            replay["r_fleet_bytes"], replay["fleet_measured_bytes"], paper_floor
+        )
+        buckets_off = population_buckets(
+            records, replay["per_record_paper"], fence_armed=False
+        )
+        buckets_on = population_buckets(
+            records, replay["per_record_paper"], fence_armed=True
+        )
+        replay["population_buckets"] = buckets_off
+        replay["population_buckets_fence_armed"] = buckets_on
+        replay["cause_split"] = cause_split(
+            buckets_off, replay["r_fleet_bytes"], side_name=side()
+        )
+        replay["cause_split_fence_armed"] = cause_split(
+            buckets_on, replay["r_fleet_bytes"], side_name=side()
+        )
         report["scenarios"][name] = replay
 
     # ── the TIME-AVERAGED profiles (a FIXED fan-out; the MEASURED
@@ -890,6 +1119,66 @@ def _print_report(report: Dict[str, Any]) -> None:
         print(
             "r_fleet=%d fleet_remaining=%d lane_reserved=%d"
             % (replay["r_fleet_bytes"], replay["fleet_remaining_bytes"], replay["lane_reserved_bytes"])
+        )
+        # ── the REPORTING AMENDMENT (review N5): measured vs PAPER, basis inline ──
+        _m = replay["measurement"]
+        print(
+            "MEASURED vs PAPER: measured=%d (%.4f%% of reserved)  unmeasured=%d  GAP=%d (%.2f%% of reserved = PAPER)"
+            % (
+                _m["measured_bytes"],
+                100.0 * _m["measured_share_of_reserved"],
+                _m["unmeasured_bytes"],
+                _m["gap_bytes"],
+                100.0 * _m["paper_share_of_reserved"],
+            )
+        )
+        print("   measured basis : %s" % _m["measured_basis"])
+        print("   unmeasured basis: %s" % _m["unmeasured_basis"])
+        print(
+            "   budget_kind=%s peak_is_lower_bound=%s confirmed_pss_bytes=%s"
+            % (_m["budget_kind"], _m["peak_is_lower_bound"], _m["confirmed_pss_bytes"])
+        )
+        _inv = replay["floor_invariant"]
+        print(
+            "FLOOR INVARIANT  : floor=%d  count=%d  measured floor sum=%d  invariant_ok=%s"
+            % (
+                _inv["paper_floor_bytes"],
+                _inv["floor_count"],
+                _inv["measured_floor_sum_bytes"],
+                _inv["invariant_ok"],
+            )
+        )
+        _b = replay["population_buckets"]["buckets"]
+        print(
+            "FOUR BUCKETS (disjoint, fence OFF): sampled=%d/%dB  unsampled=%d/%dB  "
+            "stranded-unknown=%d/%dB (HELD)  stranded-proven=%d/%dB (retired)"
+            % (
+                _b["sampled"]["records"], _b["sampled"]["paper_bytes"],
+                _b["unsampled"]["records"], _b["unsampled"]["paper_bytes"],
+                _b["stranded-unknown"]["records"], _b["stranded-unknown"]["paper_bytes"],
+                _b["stranded-proven"]["records"], _b["stranded-proven"]["paper_bytes"],
+            )
+        )
+        _ba = replay["population_buckets_fence_armed"]["buckets"]
+        print(
+            "FOUR BUCKETS (fence ARMED)       : sampled=%d/%dB  unsampled=%d/%dB  "
+            "stranded-unknown=%d/%dB  stranded-proven=%d/%dB (retired by leg A)"
+            % (
+                _ba["sampled"]["records"], _ba["sampled"]["paper_bytes"],
+                _ba["unsampled"]["records"], _ba["unsampled"]["paper_bytes"],
+                _ba["stranded-unknown"]["records"], _ba["stranded-unknown"]["paper_bytes"],
+                _ba["stranded-proven"]["records"], _ba["stranded-proven"]["paper_bytes"],
+            )
+        )
+        _c = replay["cause_split"]
+        _ca = replay["cause_split_fence_armed"]
+        print(
+            "CAUSE SPLIT (fence OFF)  : proven-death=%d  unproven-retire=%d  LEFT=%d"
+            % (_c["proven_death_bytes"], _c["unproven_retire_bytes"], _c["left_bytes"])
+        )
+        print(
+            "CAUSE SPLIT (fence ARMED): proven-death=%d  unproven-retire=%d  LEFT=%d"
+            % (_ca["proven_death_bytes"], _ca["unproven_retire_bytes"], _ca["left_bytes"])
         )
         print(
             "fleet_measured=%d fleet_unmeasured=%d"

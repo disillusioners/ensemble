@@ -15,7 +15,7 @@ from daemon.services.ram_guard import get_ram_guard, set_ram_guard
 from daemon.services.ram_guard.guard import RamGuard
 from daemon.services.ram_guard.verdict import STATE_REFUSED
 from daemon.services.ram_guard.platform.ladder import platform_supported
-from tests.unit.services.ram_guard_boot_sweep_overlay import isolate_boot_sweep
+from tests.helpers.ram_guard_boot_sweep_overlay import isolate_boot_sweep
 
 
 #: The boot-sweep overlay's interception record for THIS process.
@@ -28,7 +28,7 @@ def _isolate_the_boot_sweep(monkeypatch):
     """TEST-ONLY: isolate the boot path's HOST interaction.
 
     The instrument is the SHARED, canonical-shaped helper
-    (``tests/unit/services/ram_guard_boot_sweep_overlay.py``): it patches
+    (``tests/helpers/ram_guard_boot_sweep_overlay.py``): it patches
     ``linux_cgroup.run`` and intercepts ONLY
     ``["systemctl", "stop", <ensemble-exec-*>]``; ``list-units`` and
     ``reset-failed`` pass through; nothing else is touched.  See the helper's

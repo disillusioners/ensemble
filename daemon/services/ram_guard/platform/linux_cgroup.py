@@ -660,7 +660,16 @@ def _cgroup_dir_for(
             # always a ``_CachedRead`` (the state AND the path).
             if isinstance(cached, _CachedRead):
                 return cached.path
-            return None
+            # N10 (review): an UNKNOWN cache shape must NEVER answer "no path"
+            # — ``None`` reads as "not alive" downstream, which is exactly the
+            # fail-open shape this review is about (a release while the payload
+            # runs).  The single typed writer makes this unreachable, so the
+            # conservative answer is to FAIL LOUDLY: the ``_unit_alive``
+            # wrapper treats an exception as ALIVE (the reservation is kept).
+            raise TypeError(
+                "ram-guard: unknown ControlGroup cache entry shape "
+                f"({type(cached).__name__}) — refusing to answer 'no path'"
+            )
         cache.reads += 1
     state = _read_unit_state(unit, cgroup_root, runner=runner)
     if state.read_failed:

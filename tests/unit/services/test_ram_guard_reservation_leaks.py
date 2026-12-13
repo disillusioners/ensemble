@@ -1668,3 +1668,54 @@ class TestTheLedgerAnchorObservedAliveGate:
         assert record.ledger_anchor_state == "vanished", record.ledger_anchor_state
         papers = guard._budget.reservation_papers(guard._registry_view())
         assert papers[record.tracking_id] == PAPER_FLOOR, papers
+
+
+class TestTheReleaseOrderDiscipline:
+    """R-A / N8 — the grant is released BEFORE the flag is set.
+
+    The old order set ``reservation_returned`` FIRST ⇒ a raise inside
+    ``release_grant`` left the flag set and the reservation LEAKED (every
+    later retry early-returned, so the paper never came back).
+    ``release_grant`` is idempotent by ID ⇒ a retry after a raise completes
+    the return exactly once.
+    """
+
+    def test_a_raising_release_keeps_the_paper_and_a_retry_returns_it_once(
+        self, tmp_path, monkeypatch
+    ):
+        guard, reader, record = _service_guard(tmp_path, monkeypatch, fence=True)
+        before = _fleet_reserved(guard)
+        assert before > 0, before
+        calls = {"n": 0, "raised": 0, "ok": 0}
+        budget = guard._budget
+        original_release = budget.release_grant
+
+        def raising_release(reservation_id, _orig=original_release):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                calls["raised"] += 1
+                raise RuntimeError("ram-guard: simulated release failure")
+            calls["ok"] += 1
+            return _orig(reservation_id)
+
+        monkeypatch.setattr(budget, "release_grant", raising_release)
+
+        # 1. the FAILING call — the flag must NOT be set, the paper stays held
+        with pytest.raises(RuntimeError):
+            guard._release_reservation_once(record)
+        assert record.reservation_returned is False
+        assert calls["n"] == 1 and calls["raised"] == 1 and calls["ok"] == 0
+        assert _fleet_reserved(guard) == before, _fleet_reserved(guard)
+        assert record.tracking_id in guard._registry
+
+        # 2. the RETRY — the grant is returned EXACTLY ONCE
+        assert guard.release(record.tracking_id) is True
+        assert record.reservation_returned is True
+        assert calls["n"] == 2 and calls["ok"] == 1, calls
+        assert record.tracking_id not in guard._registry
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+
+        # 3. NO double return — a second release finds no record and returns nothing
+        assert guard.release(record.tracking_id) is False
+        assert calls["n"] == 2, calls
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)

@@ -655,7 +655,7 @@ class TestScheduleFailureClosesCoro:
 
 import pytest
 
-from tests.unit.services.ram_guard_boot_sweep_overlay import isolate_boot_sweep
+from tests.helpers.ram_guard_boot_sweep_overlay import isolate_boot_sweep
 
 #: The boot-sweep overlay's interception record for THIS process (evidence
 #: only — HOST STATE, never asserted).
@@ -673,7 +673,7 @@ def _isolate_the_boot_sweep(monkeypatch):
     CALLER'S OWN unit (it killed this lane's shell twice on 2026-12-12).
 
     The instrument is the SHARED, canonical-shaped helper
-    (``tests/unit/services/ram_guard_boot_sweep_overlay.py``): it patches
+    (``tests/helpers/ram_guard_boot_sweep_overlay.py``): it patches
     ``linux_cgroup.run`` and intercepts ONLY
     ``["systemctl", "stop", <ensemble-exec-*>]``; ``list-units`` and
     ``reset-failed`` pass through; no assertion is disabled (the sweep's

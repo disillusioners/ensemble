@@ -12,6 +12,21 @@ claims (addendum-1 §B), the front-door addenda (addendum-3 §A–§E) and every
 found while re-deriving them from source at the base sha. Every row states the verdict
 (**HOLDS** / **PARTIAL** / **FAILS**), the REAL anchor at the base sha, and one line of
 evidence (a quoted line + `path:line`, or a measurement). Nothing is paraphrased from the
+
+**ANCHOR POLICY (review B4, 2026-12-12).** **EVERY `file.py:line` anchor in THIS file is
+`[base 56de0a81]`** — this is the Phase-1 analysis document, re-derived from source at
+`56de0a8173c9cf3143c5c4b2dd99c9023c0f0c99`. None of its numbers is a tip line number: the lane has
+since grown `guard.py` and `linux_cgroup.py`, so at the tip every one of them is shifted. **Cite the
+symbol/property/literal, never the bare number.**
+
+**TIP-VERIFIED COMPANION SECTION:** `design-decisions.md` **§13 "D-9 CROSS-LANE CITABLE
+PARAGRAPH — THE GUARD'S SWEEP/RETIRE SHAPE"** is the citable statement of what this guard's
+sweep/retire machinery can and cannot do to units that are not its own, with every anchor
+re-measured at the tip (`e912a019b` + the N1–N3 rework). Read that section for the boot sweep's
+prefix-only selector, the second (service-reconciliation) sweep, the per-execution containment
+property, and the honest disclosure that a unit-read failure can still return a reservation via
+the liveness sweep (pre-existing).
+
 brief: every line was re-read at `56de0a81` in this worktree.
 
 **Verdict counts:** HOLDS **63** · PARTIAL **4** · FAILS **4** · EXTERNAL (devops-lane

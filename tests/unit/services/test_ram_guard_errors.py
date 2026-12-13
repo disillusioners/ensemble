@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+from daemon.services.ram_guard.ceiling import RAM_GUARD_CEILING_FLOOR_BYTES
 from daemon.services.ram_guard.errors import (
     ENVELOPE_KEYS,
     EVENT_ONLY_KEYS,
@@ -447,7 +448,7 @@ def test_refusal_envelope_tells_the_budget_truth():
         "execution_ceiling_bytes": 0,
         "fleet_measured_bytes": 0,
         "fleet_unmeasured_bytes": 2147483648,
-        "admission_floor_bytes": 268435456,
+        "admission_floor_bytes": RAM_GUARD_CEILING_FLOOR_BYTES,
         "budget_kind": "projection",
     }
     raw = build_refusal_envelope(
@@ -471,7 +472,7 @@ def test_refusal_envelope_tells_the_budget_truth():
     # The four truth keys, from the budget block.
     assert payload["reservation_bytes"] == 2147483648
     assert payload["measured_bytes"] == 0
-    assert payload["admission_floor_bytes"] == 268435456
+    assert payload["admission_floor_bytes"] == RAM_GUARD_CEILING_FLOOR_BYTES
     assert payload["budget_kind"] == "projection"
     # The timestamps are present and consistent.
     assert isinstance(payload["ts"], float) and payload["ts"] > 0

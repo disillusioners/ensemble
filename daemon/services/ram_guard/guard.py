@@ -1406,12 +1406,26 @@ class RamGuard:
         with self._lock:
             if getattr(record, "reservation_returned", False):
                 return
+            # R-A / N8 (review): the grant is released FIRST and only then is
+            # the flag set.  The OLD order set the flag first ⇒ a raise inside
+            # release_grant would leave the flag set and the reservation LEAKED
+            # (every retry would early-return and the paper would never come
+            # back).  release_grant is idempotent by ID ⇒ a retry after a raise
+            # completes the return exactly once.  The whole check → release →
+            # set sequence stays under the guard lock, so it remains atomic.
+            #
+            # Ledger-first, by ID (the in-flight entry is usually already
+            # gone — the registration handed it off; this covers an
+            # unregistered/admitted-then-released shape).
+            self._budget.release_grant(getattr(record, "tracking_id", "") or "")
             record.reservation_returned = True
-        # Ledger-first, by ID (the in-flight entry is usually already
-        # gone — the registration handed it off; this covers an
-        # unregistered/admitted-then-released shape).
-        self._budget.release_grant(getattr(record, "tracking_id", "") or "")
-        self._reconcile_budget(time.time())
+            # _reconcile_budget now sits INSIDE the lock, immediately AFTER the
+            # flag: it re-derives and publishes the ledger's view, so the paper
+            # reads as RETURNED in the same critical section that returned it
+            # (no window where the flag says "returned" while the derived view
+            # still holds the paper).  Lock order is guard → ledger (the
+            # ledger's lock never reaches back) ⇒ no inversion.
+            self._reconcile_budget(time.time())
         # The record's OWN static field is bookkeeping only (the ledger
         # is derived); keep the legacy attribute write for observers.
         reserved = int(getattr(record, "reserved_bytes", 0) or 0)
