@@ -4,10 +4,13 @@ This module is the shared, dependency-free vocabulary of the standalone
 public-surface split:
 
 * the ROLE MARKER (``main-fenced`` / ``public-surface`` / absent),
+* the ROLE DISPATCH (the env-only tier, the EXACT env test, and the
+  refusal on a disagreement),
 * the FENCE REASON TOKEN the main's refusal envelope carries,
 * the MINT-BASE TRIPWIRE (the base-URL flip's loud, non-blocking guard),
 * the TRUSTED-FRONT SCHEME RESOLVER (the ``X-Forwarded-Proto`` trust
-  anchor).
+  anchor) and the TRUSTED-FRONT PROXY-HEADER RESOLVER (uvicorn's
+  trusted-proxy list — the per-IP bucket's client IP).
 
 WHY A SEPARATE MODULE. Phase B (the main-process fence) MOUNTS the
 resolver's outputs; phase A (this module) DEFINES them. A shared module
@@ -27,6 +30,14 @@ The three impure surfaces are deliberately tiny and singular:
 * :func:`resolve_standalone_mode` — composes that read with the yaml
   tier; it performs no I/O of its own.
 * :func:`evaluate_mint_base` — PURE (no I/O, no logging, never raises).
+
+:func:`resolve_proxy_header_kwargs` reads the environment too, but it
+is a FOURTH impure surface by the same discipline: ONE read, injectable
+mapping, no other I/O, no logging.
+
+THE ROLE DISPATCH (:func:`resolve_role_dispatch`) is the ONE place the
+boot path's role decision is made — PURE, and the reason the daemon and
+the wrapper's role guard cannot drift apart.
 
 Everything else in this module is a pure function of its arguments.
 """
@@ -92,7 +103,14 @@ class StandaloneMode:
         source: The tier the role came from — ``"absent"`` / ``"env"`` /
             ``"yaml"`` / ``"invalid"``. The tier is on the record so the
             boot log can state WHERE the value came from (the file is
-            never the evidence).
+            never the evidence). ``"env"`` — the ENV tier's value was
+            honoured (the ONLY tier that is). ``"yaml"`` — a yaml value
+            was PRESENT AND IGNORED: the role is honoured ONLY from the
+            ENV tier (the install ``config.yaml`` is SHARED by the main
+            and the standalone, so it can never tell the two apart), so
+            the role is NEUTRAL and the caller reports it LOUDLY.
+            ``"invalid"`` — the ENV tier carried a non-empty value that
+            is not a known role.
         raw_role: The raw (un-normalised) value that was read, or
             ``None``. A non-empty raw value that is not a known role is
             reported as ``source="invalid"`` — the caller logs it LOUD.
@@ -120,30 +138,35 @@ def _clean(value: Any) -> str | None:
 
 def _select_role_tier(
     env_value: Any, yaml_value: Any
-) -> tuple[str | None, str]:
+) -> tuple[str | None, str | None, str]:
     """Pick the role's tier. PURE.
 
-    THE PRECEDENCE RULE (the precise one — the broad "any yaml value
-    beats env" is WRONG for this config block): the yaml block is
-    applied as init kwargs, and ``load_config`` strips the None-valued
-    keys of the ``live_views`` block BEFORE applying it. So for a key in
-    that block:
+    THE RULE (ruled 2026-12-13, the B1 finding): **THE ROLE IS HONOURED
+    ONLY FROM THE ENV TIER.** The install ``config.yaml`` is SHARED by
+    the main and the standalone, so a yaml-sourced role could never tell
+    them apart — and because the yaml's ``live_views`` block is applied
+    as pydantic INIT KWARGS (which BEAT env, measured on this venv), a
+    single yaml line could convert the MAIN into the public surface and
+    the operator's env var could not pull it back.
 
-    * a NON-NONE yaml value beats env,
-    * an ABSENT or None-valued (or blank) yaml key does NOT — the env
-      tier fills it, else the default.
+    ⇒ A YAML ROLE RESOLVES TO NEUTRAL, and the caller reports it LOUDLY
+    (never a warning that still dispatches).
 
-    The env tier is the role's PER-PROCESS channel: the install
-    ``config.yaml`` is SHARED by the main and the standalone, so a
-    yaml-only role could never tell them apart.
+    Returns ``(role_candidate, ignored_raw, source)``:
+
+    * ``(env_value, None, "env")`` — the ENV tier is honoured;
+    * ``(None, yaml_value, "yaml")`` — the yaml tier is IGNORED: the
+      role is NEUTRAL, and the ignored value rides the record so the
+      caller can name it LOUDLY;
+    * ``(None, None, "absent")`` — neither tier carries a value.
     """
-    yaml_clean = _clean(yaml_value)
-    if yaml_clean is not None:
-        return yaml_clean, "yaml"
     env_clean = _clean(env_value)
     if env_clean is not None:
-        return env_clean, "env"
-    return None, "absent"
+        return env_clean, None, "env"
+    yaml_clean = _clean(yaml_value)
+    if yaml_clean is not None:
+        return None, yaml_clean, "yaml"
+    return None, None, "absent"
 
 
 def _normalise_role(raw: Any) -> str | None:
@@ -161,13 +184,15 @@ def resolve_role(env_value: Any, yaml_value: Any) -> str | None:
     """Resolve the role from the two tiers. PURE — no I/O, no logging.
 
     Returns the normalised role (``ROLE_MAIN_FENCED`` /
-    ``ROLE_PUBLIC_SURFACE``) or ``None`` for NEUTRAL. An absent value on
-    both tiers, and an unknown value on either tier, resolve to NEUTRAL
-    (today's behaviour) — the caller reports an unknown non-empty value
-    LOUD via :class:`StandaloneMode`'s ``source`` / ``raw_role``.
+    ``ROLE_PUBLIC_SURFACE``) or ``None`` for NEUTRAL. The ENV tier is
+    the ONLY tier that is honoured (B1): a yaml-only value resolves
+    NEUTRAL, an absent value on both tiers resolves NEUTRAL, and an
+    unknown value on the ENV tier resolves NEUTRAL (today's behaviour) —
+    the caller reports an unknown non-empty value LOUD via
+    :class:`StandaloneMode`'s ``source`` / ``raw_role``.
     """
-    raw, _source = _select_role_tier(env_value, yaml_value)
-    return _normalise_role(raw)
+    candidate, _ignored, _source = _select_role_tier(env_value, yaml_value)
+    return _normalise_role(candidate)
 
 
 def read_role_from_env(env: Mapping[str, str] | None = None) -> str | None:
@@ -175,14 +200,21 @@ def read_role_from_env(env: Mapping[str, str] | None = None) -> str | None:
 
     ``env=None`` reads the process environment (``os.environ``); an
     injected mapping keeps the call pure and is what the tests use.
-    Returns the RAW value (or None) — normalisation is
-    :func:`resolve_role`'s job.
+
+    THE VALUE IS RAW — NOT STRIPPED, NOT CASE-FOLDED. The EXACT check
+    (F-9) compares the bytes the operator wrote against the marker (the
+    wrapper's role guard does exactly the same), so the reader must not
+    launder the value before the comparison. The stripping lives in the
+    tier selection (:func:`_clean`), not in the read.
     """
     source: Mapping[str, str] = os.environ if env is None else env
     try:
-        return _clean(source.get(STANDALONE_ROLE_ENV_VAR))
+        value = source.get(STANDALONE_ROLE_ENV_VAR)
     except Exception:  # pragma: no cover - a broken mapping must not raise
         return None
+    if value is None:
+        return None
+    return value if isinstance(value, str) else str(value)
 
 
 def resolve_standalone_mode(
@@ -197,7 +229,12 @@ def resolve_standalone_mode(
     state).
 
     ``yaml_role`` is the post-merge ``live_views.standalone_role`` value
-    (the yaml tier).
+    (the yaml tier). THE YAML TIER IS NOT HONOURED FOR THE ROLE (B1):
+    the install ``config.yaml`` is SHARED by the main and the
+    standalone, so a yaml value can never tell the two apart. A yaml
+    value therefore resolves the role to NEUTRAL and is reported as
+    ``source="yaml"`` (with the ignored value on ``raw_role``) so the
+    caller can say so LOUDLY.
 
     ``env`` accepts THREE FORMS, and the form IS the contract:
 
@@ -241,12 +278,16 @@ def resolve_standalone_mode(
     # The tier/source bookkeeping stays HERE (the caller's job); the
     # ROLE itself goes through the public pure API :func:`resolve_role`
     # so the two public entry points cannot drift apart.
-    raw, source = _select_role_tier(env_value, yaml_role)
+    candidate, ignored, source = _select_role_tier(env_value, yaml_role)
     role = resolve_role(env_value, yaml_role)
-    if role is None and raw is not None:
-        # A non-empty value that is not a role: NEUTRAL for the
+    if source == "env" and role is None:
+        # A non-empty ENV value that is not a role: NEUTRAL for the
         # behaviour, but NOT silent — the tier records the invalid raw.
         source = "invalid"
+    # The raw that rides the record is the one the tier actually READ:
+    # the env value when the env tier decided, the IGNORED yaml value
+    # when the yaml tier was present (so the caller can name it LOUDLY).
+    raw = candidate if source in ("env", "invalid") else ignored
     return StandaloneMode(
         role=role,
         fenced=role is not None,
@@ -254,6 +295,143 @@ def resolve_standalone_mode(
         source=source,
         raw_role=raw,
     )
+
+
+# ── the role DISPATCH ──────────────────────────────────────────────────
+
+#: The dispatch's decisions — the vocabulary the boot path speaks.
+DISPATCH_PUBLIC_SURFACE = "public-surface"
+DISPATCH_MAIN = "main"
+DISPATCH_REFUSE = "refuse"
+
+
+@dataclass(frozen=True)
+class RoleDispatch:
+    """THE ROLE DISPATCH'S VERDICT — frozen, so it cannot drift.
+
+    Attributes:
+        decision: ``DISPATCH_PUBLIC_SURFACE`` (serve the public
+            surface), ``DISPATCH_MAIN`` (the main's path) or
+            ``DISPATCH_REFUSE`` (the two tiers DISAGREE ⇒ the process
+            must refuse, never fall through to the main's boot under
+            the public unit).
+        mode: the resolved :class:`StandaloneMode` — the record.
+        raw_env_role: the RAW env value (or None) — the exact check's
+            input.
+        exact_public: True when the RAW env value IS the public role
+            marker, byte for byte (F-9's exact test).
+        reason: a short, stable token for the boot log.
+    """
+
+    decision: str
+    mode: StandaloneMode
+    raw_env_role: str | None = None
+    exact_public: bool = False
+    reason: str = ""
+
+
+def resolve_role_dispatch(
+    env_role_raw: str | None,
+    yaml_role: Any = None,
+) -> RoleDispatch:
+    """THE ROLE DISPATCH — PURE. THE ONE place the decision is made.
+
+    THE THREE RULES (B1 + F-7 + F-9):
+
+    1. **THE ROLE IS HONOURED ONLY FROM THE ENV TIER.** The install
+       ``config.yaml`` is SHARED by the main and the standalone, so a
+       yaml role can never tell the two apart — and the yaml block is
+       applied as pydantic INIT KWARGS, which BEAT env. A yaml role
+       therefore resolves NEUTRAL: the main boots as the main (safe) and
+       the standalone's wrapper guard refuses (fail-closed).
+    2. **THE ENV TEST IS EXACT** — the RAW value is compared byte for
+       byte against ``"public-surface"`` (case-sensitive, no trimming,
+       no pattern), exactly like the wrapper's role guard, so the daemon
+       and the wrapper can never disagree about which process this is.
+    3. **A DISAGREEMENT REFUSES.** If the exact env test and the
+       resolver disagree (a padded or case-folded value, a resolver
+       change, …), the process REFUSES. It NEVER falls through to the
+       main's boot under the public unit: the main's lifespan holds the
+       RAM-guard boot sweep, and a hand-started standalone inherits the
+       main's cgroup and becomes reapable.
+    """
+    mode = resolve_standalone_mode(env=env_role_raw or "", yaml_role=yaml_role)
+    exact_public = env_role_raw == ROLE_PUBLIC_SURFACE
+
+    if exact_public and mode.role != ROLE_PUBLIC_SURFACE:
+        return RoleDispatch(
+            DISPATCH_REFUSE,
+            mode,
+            env_role_raw,
+            exact_public,
+            "env-tier-says-public-resolver-disagrees",
+        )
+    if mode.role == ROLE_PUBLIC_SURFACE and not exact_public:
+        return RoleDispatch(
+            DISPATCH_REFUSE,
+            mode,
+            env_role_raw,
+            exact_public,
+            "resolver-says-public-env-tier-is-not-exact",
+        )
+    if mode.role == ROLE_PUBLIC_SURFACE:
+        return RoleDispatch(
+            DISPATCH_PUBLIC_SURFACE,
+            mode,
+            env_role_raw,
+            exact_public,
+            "env-tier-public",
+        )
+    return RoleDispatch(
+        DISPATCH_MAIN,
+        mode,
+        env_role_raw,
+        exact_public,
+        "no-public-role",
+    )
+
+
+# ── the trusted-front PROXY-HEADER wiring (F-10c) ─────────────────────
+
+#: The env var uvicorn reads its trusted-proxy list from — uvicorn's OWN
+#: channel (``uvicorn.config.Config.__init__``:
+#: ``os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1")``).
+FORWARDED_ALLOW_IPS_ENV_VAR = "FORWARDED_ALLOW_IPS"
+
+
+def resolve_proxy_header_kwargs(
+    trusted_front: Any,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """THE STANDALONE'S uvicorn PROXY-HEADER KWARGS — PURE.
+
+    THE ABSENT ANCHOR IS NEUTRAL: the anchor absent ⇒ **NO KWARGS** ⇒
+    uvicorn's own defaults apply (``proxy_headers=True`` and
+    ``forwarded_allow_ips=$FORWARDED_ALLOW_IPS or "127.0.0.1"``) ⇒ the
+    standalone's behaviour is byte-for-byte today's.
+
+    THE DECLARED ANCHOR: an operator-declared trusted front sits in
+    front of this process ⇒ uvicorn's proxy headers are enabled
+    EXPLICITLY and the trusted-proxy list is the operator's
+    ``FORWARDED_ALLOW_IPS`` value (uvicorn's own channel — the plan's
+    anchor is a BOOL and cannot carry an address).
+
+    AN EMPTY LIST TRUSTS NOBODY. That is the fail-closed default: the
+    anchor alone cannot name the front, and ``"*"`` is forbidden —
+    MEASURED (uvicorn 0.41.0, ``_TrustedHosts.get_trusted_client_host``):
+    ``"*"`` makes uvicorn take the LEFTMOST XFF entry, which is the
+    ATTACKER-CONTROLLED one, so the per-IP bucket's key would become
+    attacker-chosen. No address is ever guessed here.
+    """
+    if not bool(trusted_front):
+        return {}
+    source: Mapping[str, str] = os.environ if environ is None else environ
+    try:
+        raw = source.get(FORWARDED_ALLOW_IPS_ENV_VAR) or ""
+    except Exception:  # pragma: no cover - a broken mapping must not raise
+        raw = ""
+    allowed = [part.strip() for part in str(raw).split(",") if part.strip()]
+    return {"proxy_headers": True, "forwarded_allow_ips": allowed}
 
 
 # ── the mint-base tripwire ────────────────────────────────────────────
@@ -571,19 +749,26 @@ def resolve_trusted_scheme(
 
 
 __all__ = [
+    "DISPATCH_MAIN",
+    "DISPATCH_PUBLIC_SURFACE",
+    "DISPATCH_REFUSE",
     "FENCE_REASON_TOKEN",
+    "FORWARDED_ALLOW_IPS_ENV_VAR",
     "KNOWN_ROLES",
     "MINT_BASE_MISMATCH_TOKEN",
     "MINT_BASE_UNSET_TOKEN",
     "MintBaseObservation",
     "ROLE_MAIN_FENCED",
     "ROLE_PUBLIC_SURFACE",
+    "RoleDispatch",
     "STANDALONE_ROLE_ENV_VAR",
     "StandaloneMode",
     "TrustedSchemeDecision",
     "evaluate_mint_base",
     "read_role_from_env",
+    "resolve_proxy_header_kwargs",
     "resolve_role",
+    "resolve_role_dispatch",
     "resolve_standalone_mode",
     "resolve_trusted_scheme",
 ]

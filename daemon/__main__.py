@@ -21,7 +21,7 @@ warnings.filterwarnings(
 import uvicorn
 from pathlib import Path
 
-from .config import load_config, warn_default_allowed_models_applied, warn_deprecated_allowed_models_env, warn_deprecated_reasoning_echo_env
+from .config import LiveViewsConfig, load_config, warn_default_allowed_models_applied, warn_deprecated_allowed_models_env, warn_deprecated_reasoning_echo_env
 
 # ── Allocator cap (resource-cost-control O1, 2026-10-18) ──────────────────
 # Belt-and-braces env default. Scope, verified against the glibc tunables
@@ -89,6 +89,23 @@ _EXIT_BOOT_DB_AUTH_REFUSED = 78
 # cannot be fixed by restarting either. Alias keeps the call sites
 # self-documenting without forking the numeric contract.
 _EXIT_BOOT_AUTH_CONFIG_REFUSED = _EXIT_BOOT_DB_AUTH_REFUSED
+
+# Exit code for the ROLE-DISPATCH refusal (EX_CONFIG — see block above):
+# the role marker and the resolver disagree, so the process cannot know
+# WHICH process it is. A restart cannot fix it (the disagreement is in
+# the configuration), so the launcher must stop instead of retrying.
+# THE SAME CODE as the wrapper's role guard (``scripts/systemd/
+# ensemble-views`` exits 78) — the daemon and the wrapper refuse alike.
+_EXIT_ROLE_DISPATCH_REFUSED = 78
+
+#: The trusted-front anchor's env var name — DERIVED from the config
+#: prefix (``LiveViewsConfig.model_config["env_prefix"]`` + the flat
+#: field name ``trusted_front``), so there is no hand-written name to
+#: drift. (``model_config`` is a plain dict on a pydantic-settings
+#: model — measured.)
+_TRUSTED_FRONT_ENV_VAR = (
+    f"{LiveViewsConfig.model_config.get('env_prefix', '')}TRUSTED_FRONT"
+)
 
 # libpq SQLSTATE codes for permanent authentication/authorization
 # failure. 28P01 = invalid_password, 28000 =
@@ -661,6 +678,120 @@ def _start_schema_registry_warm() -> None:
         )
 
 
+def _env_says_true(name: str) -> bool:
+    """True when the env var is present and reads as TRUE.
+
+    The house bool spelling: ``1`` / ``true`` / ``yes`` / ``on`` (case
+    insensitive) are TRUE; everything else — including an absent var — is
+    FALSE. Pure apart from the environment read.
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return False
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _warn_if_the_yaml_defeats_the_trusted_front_anchor(config) -> None:
+    """DETECT (NOT FIX) — the shared yaml defeating the anchor's env var.
+
+    THE ANCHOR IS READ FROM THE MERGED CONFIG VALUE, and a NON-NONE yaml
+    value in the shared ``live_views`` block BEATS the env var (the
+    block lands as pydantic INIT KWARGS, and init kwargs out-rank env —
+    measured on this venv). ⇒ a shared ``trusted_front: false``
+    SILENTLY DEFEATS an operator's ``ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT=true``:
+    the tightening knob is OFF while the operator believes it is ON.
+
+    THE TIER OF THAT FIELD IS AN OPEN QUESTION (the same class as the
+    bind, in the opposite direction: the bind's yaml can MOVE the
+    process, the anchor's yaml can SILENCE the tightening). This
+    function changes NO behaviour — it only makes the defeat VISIBLE,
+    which is the house posture (fail LOUD, never silent).
+    """
+    anchor = bool(getattr(config.live_views, "trusted_front", False))
+    if anchor:
+        return
+    if not _env_says_true(_TRUSTED_FRONT_ENV_VAR):
+        return
+    logger.warning(
+        "[Standalone] the trusted front is DECLARED in the environment "
+        "(%s) but the MERGED config says trusted_front=false — the shared "
+        "install yaml's live_views block BEATS the env var for that "
+        "field, so the tightening knob is OFF: the per-IP passcode "
+        "bucket keys on the socket peer (the edge). The anchor's tier is "
+        "an open question; this line only makes the defeat visible.",
+        _TRUSTED_FRONT_ENV_VAR,
+    )
+
+
+def _standalone_uvicorn_config(app, config, host, port):
+    """The STANDALONE's uvicorn configuration — BUILT, never served.
+
+    A separate function so the configuration is TESTABLE without a
+    socket: it builds the ``uvicorn.Config`` object and returns it; the
+    serving stays in :func:`_serve_public_surface`.
+
+    THE BIND IS NOT READ HERE. ``host`` / ``port`` are PASSED IN by the
+    caller, which owns the single bind-read site
+    (``config.live_views.standalone_bind_host or config.daemon.host``)
+    — the bind's tier is an open question (a shared yaml value beats the
+    env var for that field, so the env var never gets a vote) and it
+    must stay a SINGLE site.
+
+    THE PROXY-HEADER CONFIGURATION (F-10c). uvicorn's own defaults are
+    ``proxy_headers=True`` and
+    ``forwarded_allow_ips=$FORWARDED_ALLOW_IPS or "127.0.0.1"`` (measured,
+    uvicorn 0.41.0, ``uvicorn/config.py``) — so with the shared install
+    yaml naming no proxy, the XFF chain is IGNORED and the per-IP
+    passcode bucket keys on the SOCKET PEER (the edge) ⇒ every
+    anonymous caller shares the edge's bucket.
+
+    THE ANCHOR (``live_views.trusted_front``) is the operator's
+    declaration that a trusted front sits in front of this process. When
+    it is declared, uvicorn's proxy headers are enabled EXPLICITLY and
+    the trusted-proxy list is the operator's ``FORWARDED_ALLOW_IPS``
+    value. When it is ABSENT, NO proxy-header kwarg is passed at all ⇒
+    uvicorn's defaults apply ⇒ the standalone's behaviour is
+    byte-for-byte today's (the absent-anchor-is-neutral rule).
+    """
+    from .services.standalone_mode import (
+        FORWARDED_ALLOW_IPS_ENV_VAR,
+        resolve_proxy_header_kwargs,
+    )
+
+    proxy_kwargs = resolve_proxy_header_kwargs(
+        getattr(config.live_views, "trusted_front", False)
+    )
+    _warn_if_the_yaml_defeats_the_trusted_front_anchor(config)
+    if proxy_kwargs:
+        allowed = proxy_kwargs.get("forwarded_allow_ips") or []
+        logger.info(
+            "[Standalone] the trusted front is DECLARED — uvicorn's proxy "
+            "headers are enabled and the trusted-proxy list is %r (the "
+            "per-IP passcode bucket keys on the client IP the front "
+            "asserts)",
+            allowed,
+        )
+        if not allowed:
+            logger.warning(
+                "[Standalone] the trusted front is DECLARED but no trusted "
+                "proxy address is named (%s is unset or empty) — NO proxy "
+                "is trusted, so the per-IP passcode bucket keys on the "
+                "socket peer (the edge) until the front's address is "
+                "declared",
+                FORWARDED_ALLOW_IPS_ENV_VAR,
+            )
+
+    return uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        reload=False,
+        access_log=False,
+        timeout_graceful_shutdown=config.daemon.graceful_shutdown_timeout_seconds,
+        **proxy_kwargs,
+    )
+
+
 def _serve_public_surface(config, mode, run_preflight: bool = True) -> None:
     """The STANDALONE's boot path (ENSEMBLE-53).
 
@@ -704,14 +835,7 @@ def _serve_public_surface(config, mode, run_preflight: bool = True) -> None:
         port,
     )
 
-    uvicorn_config = uvicorn.Config(
-        app,
-        host=host,
-        port=port,
-        reload=False,
-        access_log=False,
-        timeout_graceful_shutdown=config.daemon.graceful_shutdown_timeout_seconds,
-    )
+    uvicorn_config = _standalone_uvicorn_config(app, config, host, port)
     _serve_with_bind_retry(
         uvicorn_config,
         max_wait_s=config.daemon.bind_retry_max_wait_seconds,
@@ -770,29 +894,59 @@ def main(run_preflight: bool = True):
     #
     # 1. The install config.yaml is SHARED by the main and the
     #    standalone ⇒ the ENV tier is the only PER-PROCESS channel for
-    #    the role (the yaml value can never tell the two apart).
+    #    the role (the yaml value can never tell the two apart). THE
+    #    YAML TIER IS NOT HONOURED AT ALL (B1): the yaml block is applied
+    #    as pydantic INIT KWARGS, which BEAT env, so a yaml role could
+    #    convert the MAIN into the public surface and the operator's env
+    #    var could not pull it back.
     # 2. The boot stale-subprocess sweep below is a MAIN-ONLY boot step
     #    and it runs BEFORE the config load ⇒ the public role has to be
     #    known before it, or the public process would run the main's
     #    sweep.
     #
-    # The AUTHORITATIVE resolution (env + the post-merge yaml tier)
-    # happens after ``load_config()`` — see the role dispatch below.
+    # The AUTHORITATIVE resolution happens after ``load_config()`` (the
+    # yaml tier is read there, so it can be reported LOUDLY) — but only
+    # the ENV tier can SELECT the role: see the role dispatch below.
     # ─────────────────────────────────────────────────────────────
     from .services.standalone_mode import (
+        DISPATCH_PUBLIC_SURFACE,
+        DISPATCH_REFUSE,
         ROLE_MAIN_FENCED,
         ROLE_PUBLIC_SURFACE,
         STANDALONE_ROLE_ENV_VAR,
         read_role_from_env,
-        resolve_standalone_mode,
+        resolve_role,
+        resolve_role_dispatch,
     )
 
+    # THE ENV TIER IS THE ROLE'S ONLY PER-PROCESS CHANNEL, AND THE TEST
+    # IS EXACT (F-9): the RAW value is compared byte for byte against the
+    # marker — case-sensitive, no trimming, no pattern — EXACTLY like the
+    # wrapper's role guard (``scripts/systemd/ensemble-views``:
+    # ``if [ "$_role" != "public-surface" ]``). The two can therefore
+    # never disagree about which process this is. (The old check
+    # tolerated ``.strip().lower()``, so a padded or case-folded value
+    # meant "public" to the daemon and "not public" to the wrapper.)
     _env_role = read_role_from_env()
-    _public_role = bool(
-        _env_role and _env_role.strip().lower() == ROLE_PUBLIC_SURFACE
-    )
+    _public_role = _env_role == ROLE_PUBLIC_SURFACE
 
-    if _public_role:
+    # THE SWEEP'S GATE IS THE CONSERVATIVE SIDE (it is a MAIN-ONLY boot
+    # step, and the sweep reaps processes in its OWN cgroup — a
+    # hand-started standalone inherits the main's cgroup and becomes
+    # reapable: the 2026-10-31 incident class). ⇒ the sweep is skipped
+    # when EITHER reading says public: the exact one, OR the resolver's
+    # (the tolerant) one. The yaml tier is not honoured for the role, so
+    # the env tier alone decides the resolver's reading here.
+    #
+    # WHY NOT THE EXACT READING ALONE: making the check exact would
+    # otherwise BUY a padded or case-folded marker the main's boot
+    # sweep — a safety REGRESSION against the old tolerant gate, which
+    # skipped the sweep for every value the resolver read as public.
+    # The exact reading decides the DISPATCH (and a disagreement
+    # REFUSES, below); this gate only has to be the SAFE side.
+    _public_by_resolver = resolve_role(_env_role, None) == ROLE_PUBLIC_SURFACE
+
+    if _public_role or _public_by_resolver:
         # The public role NEVER runs the boot stale-subprocess sweep:
         # the sweep reaps processes in its OWN cgroup, and a
         # hand-started standalone inherits the main's cgroup and becomes
@@ -831,7 +985,10 @@ def main(run_preflight: bool = True):
     # wiring, the schema-registry warm). The main role (or an absent
     # role) ⇒ today's path, unchanged.
     # ─────────────────────────────────────────────────────────────
-    _mode = resolve_standalone_mode(yaml_role=config.live_views.standalone_role)
+    _dispatch = resolve_role_dispatch(
+        _env_role, yaml_role=config.live_views.standalone_role
+    )
+    _mode = _dispatch.mode
     if _mode.source == "invalid":
         logger.error(
             "[Standalone] the role marker %r is NOT a known role "
@@ -841,19 +998,43 @@ def main(run_preflight: bool = True):
             ROLE_MAIN_FENCED,
             ROLE_PUBLIC_SURFACE,
         )
-    if _mode.role == ROLE_PUBLIC_SURFACE:
-        if not _public_role:
-            # The yaml tier selected the public role, but the ENV tier
-            # (the per-process channel) did not ⇒ the boot sweep has
-            # already run on this path. Say so LOUD: the install
-            # config.yaml is shared, so a yaml-only public role is a
-            # misconfiguration.
-            logger.warning(
-                "[Standalone] role=public-surface came from the YAML tier "
-                "only — the boot sweep already ran on this path (the role "
-                "must be set per process via %s)",
-                STANDALONE_ROLE_ENV_VAR,
-            )
+    if _mode.source == "yaml":
+        # THE YAML TIER IS NOT HONOURED FOR THE ROLE (B1). The install
+        # config.yaml is SHARED by the main and the standalone, and the
+        # yaml block is applied as pydantic INIT KWARGS (which beat env),
+        # so a yaml role could convert the MAIN into the public surface
+        # and the operator's env var could not pull it back. ⇒ the role
+        # resolves NEUTRAL (the main boots as the main) and the ignored
+        # value is reported LOUDLY.
+        logger.error(
+            "[Standalone] the install config.yaml carries a "
+            "live_views.standalone_role (%r) — it is IGNORED: the role "
+            "is honoured ONLY from the ENV tier (%s), because the "
+            "install yaml is SHARED by the main and the standalone. The "
+            "role resolves to NEUTRAL (this process boots as the main).",
+            _mode.raw_role,
+            STANDALONE_ROLE_ENV_VAR,
+        )
+    if _dispatch.decision == DISPATCH_REFUSE:
+        # F-7: REFUSE instead of falling through. The exact env test and
+        # the resolver disagree ⇒ the role is not trustworthy ⇒ the
+        # process must NOT fall through to the main's boot under the
+        # public unit (the main's lifespan holds the RAM-guard boot
+        # sweep, and a hand-started standalone inherits the main's
+        # cgroup and becomes reapable).
+        logger.error(
+            "[Standalone] REFUSING to boot: the role marker and the "
+            "resolver disagree (env=%r exact_public=%s resolver_role=%r "
+            "source=%s, reason=%s) — refusing rather than falling "
+            "through to the main's boot under the public unit",
+            _dispatch.raw_env_role,
+            _dispatch.exact_public,
+            _mode.role,
+            _mode.source,
+            _dispatch.reason,
+        )
+        sys.exit(_EXIT_ROLE_DISPATCH_REFUSED)
+    if _dispatch.decision == DISPATCH_PUBLIC_SURFACE:
         _serve_public_surface(config, _mode, run_preflight)
         return
 

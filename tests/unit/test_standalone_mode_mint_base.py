@@ -5,8 +5,15 @@ THE SPEC IS THE PLAN, NOT THIS FILE:
   ``.agents/shared/planning/live-views-standalone-public-surface/phase-a-standalone-role.md``
     §3.1    the role marker
     §6.1    the role's env var (``ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE``)
-    §6.2    THE POST-MERGE TIER — the precedence rule (a NON-NONE yaml
-            value beats env; an ABSENT or None-valued yaml key does NOT)
+    §6.2    THE POST-MERGE TIER — **SUPERSEDED by the B1 ruling
+            (2026-12-13): the role is honoured ONLY from the ENV tier.**
+            The plan's text ("a NON-NONE yaml value beats env") described
+            the DEFEATED behaviour: the yaml's ``live_views`` block is
+            applied as pydantic INIT KWARGS, and init kwargs BEAT env, so
+            one yaml line could convert the MAIN into the public surface
+            and the operator's env var could not pull it back. The node
+            that asserted it keeps its NAME (the §13.1 contract) and now
+            asserts the new rule.
     §8.4    the mint-base tripwire: the three states, the auth gate, the
             tier naming, and "LOUD, NOT BLOCKING, NEVER RAISING"
   ``.../plan.md``  A6 (the role overlay + the tripwire)
@@ -27,6 +34,7 @@ import pytest
 
 from daemon.services.standalone_mode import (
     FENCE_REASON_TOKEN,
+    FORWARDED_ALLOW_IPS_ENV_VAR,
     MINT_BASE_MISMATCH_TOKEN,
     MINT_BASE_UNSET_TOKEN,
     KNOWN_ROLES,
@@ -35,6 +43,7 @@ from daemon.services.standalone_mode import (
     STANDALONE_ROLE_ENV_VAR,
     evaluate_mint_base,
     read_role_from_env,
+    resolve_proxy_header_kwargs,
     resolve_role,
     resolve_standalone_mode,
 )
@@ -98,22 +107,87 @@ def test_resolve_role_env_beats_absent_yaml():
 
 
 def test_resolve_role_yaml_wins_when_explicitly_set():
-    """A NON-NONE YAML VALUE BEATS ENV (§6.2)."""
+    """THE PRECEDENCE RULE — RE-ENCODED (the B1 ruling, 2026-12-13).
+
+    **THE NAME IS KEPT, THE ASSERTION IS NOT.** The node name is part of
+    the plan's §13.1 contract (``phase-a-standalone-role.md:1005`` — "the
+    precedence rule, stated as a test"), so it stays; what it ASSERTS
+    changed, because the behaviour it asserted is DEFEATED:
+
+    the OLD node asserted "a NON-NONE yaml value beats env". That is
+    exactly the defect: the yaml's ``live_views`` block is applied as
+    pydantic INIT KWARGS, and init kwargs BEAT env (measured on this
+    venv), so ONE yaml line could convert the MAIN into the public
+    surface — and the operator's env var could not pull it back (the
+    operator's env var cannot out-rank an init kwarg).
+
+    THE NEW RULE: **THE ROLE IS HONOURED ONLY FROM THE ENV TIER.** The
+    install ``config.yaml`` is SHARED by the main and the standalone, so
+    a yaml role can never tell the two apart. A yaml role therefore
+    resolves to NEUTRAL, and the caller reports it LOUDLY (never a
+    warning that still dispatches).
+    """
+    # The env tier decides — the yaml tier cannot override it.
     assert resolve_role(ROLE_MAIN_FENCED, ROLE_PUBLIC_SURFACE) == (
-        ROLE_PUBLIC_SURFACE
+        ROLE_MAIN_FENCED
     )
     assert resolve_role(ROLE_PUBLIC_SURFACE, ROLE_MAIN_FENCED) == (
-        ROLE_MAIN_FENCED
+        ROLE_PUBLIC_SURFACE
     )
 
     mode = resolve_standalone_mode(
         env={STANDALONE_ROLE_ENV_VAR: ROLE_MAIN_FENCED},
         yaml_role=ROLE_PUBLIC_SURFACE,
     )
-    assert mode.role == ROLE_PUBLIC_SURFACE
-    assert mode.source == "yaml"
+    assert mode.role == ROLE_MAIN_FENCED, (
+        "the yaml tier selected the role — the role is honoured ONLY "
+        "from the ENV tier"
+    )
+    assert mode.source == "env", (
+        "the source label misreports the tier: an env-set role must say "
+        f"'env' (got {mode.source!r})"
+    )
     assert mode.fenced is True
-    assert mode.public_surface is True
+    assert mode.public_surface is False
+
+    # The yaml-ONLY case: NEUTRAL for the behaviour, and the record says
+    # the yaml tier was PRESENT AND IGNORED (so the caller can say so
+    # LOUDLY). The ignored value rides ``raw_role``.
+    yaml_only = resolve_standalone_mode(env={}, yaml_role=ROLE_PUBLIC_SURFACE)
+    assert yaml_only.role is None, (
+        "a yaml-only role selected a role — the yaml tier is not honoured"
+    )
+    assert yaml_only.source == "yaml"
+    assert yaml_only.raw_role == ROLE_PUBLIC_SURFACE
+    assert yaml_only.fenced is False
+    assert yaml_only.public_surface is False
+    assert yaml_only.is_neutral is True
+
+
+def test_resolve_role_absent_config_is_neutral_from_the_resolver_return(
+    monkeypatch,
+):
+    """THE ABSENT-CONFIG NODE — role=None, source="absent".
+
+    ASSERTED FROM THE RESOLVER'S RETURN, not from the env var: the
+    PRODUCTION form (no ``env`` argument ⇒ the process environment is
+    read) with the role var ABSENT and the yaml tier absent too. This is
+    the shape the plan's absent-config ledger pins (NEUTRAL ⇒ today's
+    behaviour everywhere).
+    """
+    monkeypatch.delenv(STANDALONE_ROLE_ENV_VAR, raising=False)
+
+    mode = resolve_standalone_mode(yaml_role=None)
+
+    assert mode.role is None
+    assert mode.source == "absent"
+    assert mode.raw_role is None
+    assert mode.fenced is False
+    assert mode.public_surface is False
+    assert mode.is_neutral is True
+
+    # And the yaml tier absent does not change the verdict either.
+    assert resolve_role(None, None) is None
 
 
 def test_resolve_role_reads_the_phase_b_env_var_name():
@@ -160,6 +234,56 @@ def test_resolve_role_reads_the_phase_b_env_var_name():
     assert invalid.fenced is False
     assert invalid.source == "invalid"
     assert invalid.raw_role == "nonsense"
+
+
+# ─────────────────────────────────────────────────────────────────────
+# the trusted-front PROXY-HEADER resolver (F-10c)
+# ─────────────────────────────────────────────────────────────────────
+
+
+def test_proxy_header_kwargs_are_neutral_without_the_anchor():
+    """F-10c — THE ABSENT ANCHOR IS NEUTRAL (NO KWARGS AT ALL).
+
+    The anchor absent ⇒ the resolver returns NOTHING ⇒ the caller passes
+    no proxy-header kwarg to uvicorn ⇒ uvicorn's own defaults apply
+    (``proxy_headers=True``, ``forwarded_allow_ips=$FORWARDED_ALLOW_IPS
+    or "127.0.0.1"``) ⇒ the standalone's behaviour is byte-for-byte
+    today's. A resolver that returned kwargs for an absent anchor would
+    silently CHANGE the absent-config behaviour.
+    """
+    assert resolve_proxy_header_kwargs(False, {}) == {}
+    assert resolve_proxy_header_kwargs(None, {}) == {}
+    assert resolve_proxy_header_kwargs("", {}) == {}
+    # Even when the operator named a front, an absent anchor passes
+    # nothing — the anchor is the gate, not the env var.
+    assert resolve_proxy_header_kwargs(
+        False, {FORWARDED_ALLOW_IPS_ENV_VAR: "192.168.1.103"}
+    ) == {}
+
+
+def test_proxy_header_kwargs_trust_nobody_until_the_front_is_named():
+    """F-10c — THE DECLARED ANCHOR, THE UNNAMED FRONT ⇒ TRUST NOBODY.
+
+    THE PLAN'S ANCHOR IS A BOOL and uvicorn's ``forwarded_allow_ips``
+    wants an ADDRESS OR CIDR LIST — so the anchor alone cannot name the
+    front. The fail-closed default is an EMPTY list (no proxy is
+    trusted): never ``"*"`` (MEASURED, uvicorn 0.41.0: with ``"*"``
+    uvicorn takes the LEFTMOST XFF entry, which is the ATTACKER-
+    CONTROLLED one) and never a guessed address.
+
+    The operator names the front through uvicorn's own channel
+    (``FORWARDED_ALLOW_IPS``); the list then reaches uvicorn verbatim.
+    """
+    declared = resolve_proxy_header_kwargs(True, {})
+    assert declared["proxy_headers"] is True
+    assert declared["forwarded_allow_ips"] == []
+
+    named = resolve_proxy_header_kwargs(
+        True, {FORWARDED_ALLOW_IPS_ENV_VAR: "192.168.1.103, 10.0.0.0/8"}
+    )
+    assert named["proxy_headers"] is True
+    assert named["forwarded_allow_ips"] == ["192.168.1.103", "10.0.0.0/8"]
+    assert "*" not in named["forwarded_allow_ips"]
 
 
 # ─────────────────────────────────────────────────────────────────────

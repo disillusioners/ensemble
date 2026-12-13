@@ -60,6 +60,11 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from daemon.services.live_views import RootNotFoundError
+from daemon.services.standalone_mode import (
+    ROLE_MAIN_FENCED,
+    ROLE_PUBLIC_SURFACE,
+    STANDALONE_ROLE_ENV_VAR,
+)
 from daemon.services.view_passcode_service import (
     ViewPasscodeCipher,
     ViewPasscodeService,
@@ -374,6 +379,272 @@ def _manifest_services(line: str) -> list[str]:
     assert match, f"the manifest line carries no services list: {line!r}"
     body = match.group(1).strip()
     return [name for name in body.split(",") if name]
+
+
+# ─────────────────────────────────────────────────────────────────────
+# the boot sweep must not be reachable from the standalone's lifespan (N2)
+# ─────────────────────────────────────────────────────────────────────
+
+#: The modules that hold a BOOT SWEEP. The standalone's lifespan must
+#: reach NONE of them — not at module scope, not inside a function body.
+FORBIDDEN_SWEEP_MODULES = (
+    "daemon.services.boot_subprocess_sweep",
+    "daemon.services.maintenance_boot_sweep",
+    "daemon.services.upgrade_journal_sweep",
+    "daemon.services.ram_guard",
+)
+
+#: The sweep entry points the standalone's lifespan must never CALL.
+FORBIDDEN_SWEEP_CALLS = (
+    "sweep_stale_subprocesses",
+    "run_boot_sweep_with_retry",
+    "_boot_ram_guard",
+)
+
+
+@pytest.fixture(scope="module")
+def lifespan_sweep_probe(scratch_root):
+    """Enter the role-scoped lifespan with the boot sweep ARMED as a tripwire.
+
+    THE RUNTIME HALF OF N2: the tripwire RAISES if the lifespan reaches
+    the sweep, so the property is proved by the lifespan RUNNING — not by
+    a source reading. The static half (below) covers the case the
+    runtime half cannot see: a MODULE-SCOPE import binds the sweep
+    before the patch, so a call through it would never trip the
+    wire.
+    """
+    from daemon import standalone_public_lifespan as lifespan_module
+    from daemon.services import boot_subprocess_sweep
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+    # The sweep's own guard is pinned EXPLICITLY (never `env -u` — that
+    # strips the ambient guard and the sweep would kill LIVE processes).
+    monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+    monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+
+    calls: list[str] = []
+
+    def _tripwire(*args, **kwargs):
+        calls.append("sweep_stale_subprocesses")
+        raise AssertionError(
+            "the standalone's lifespan reached the boot stale-subprocess sweep"
+        )
+
+    monkeypatch.setattr(
+        boot_subprocess_sweep, "sweep_stale_subprocesses", _tripwire
+    )
+    try:
+        cfg = _stub_config(db_path=str(scratch_root / "sweep" / "instances.db"))
+        app = create_public_surface_app(cfg, data_dir=scratch_root / "sweep")
+        with TestClient(app):
+            pass  # entering the client runs the role-scoped lifespan
+    finally:
+        monkeypatch.undo()
+
+    return calls
+
+
+def test_standalone_lifespan_never_reaches_a_boot_sweep(lifespan_sweep_probe):
+    """N2 — THE STANDALONE'S LIFESPAN OMITS THE BOOT SWEEP (RED-CAPABLE).
+
+    **THE CLAIM:** the public role's lifespan never runs a boot sweep.
+    The boot stale-subprocess sweep reaps processes in its OWN cgroup,
+    and a hand-started standalone inherits the main's cgroup and becomes
+    reapable — the 2026-10-31 incident class. The RAM guard's boot
+    sweep is HOST-WIDE and PREFIX-ONLY (no ownership filter), so a
+    standalone that reached it would sweep a SIBLING lane's live
+    processes.
+
+    **RED-CAPABLE — THE POINT OF THE NODE.** Nothing else in the suite
+    could see a sweep call added to this lifespan: ``CLAIM_SURFACE``
+    omits both sweeps (it is a service allow-list, not a sweep
+    allow-list), the ``[STARTUP-MANIFEST]`` line names the services the
+    lifespan STARTED (a sweep is not a service), and the import-graph
+    guard bans only ``daemon.api`` / ``daemon.manager``. So the node
+    pins the property directly:
+
+    * the STATIC half — the lifespan's source must not import a sweep
+      module (at ANY level) and must not call a sweep entry point (at
+      ANY level). A module-scope import is the case the runtime half
+      cannot see (it binds the function before the patch), so both
+      halves are needed;
+    * the RUNTIME half — the lifespan RUNS with the sweep armed as a
+      tripwire, and the tripwire never fires.
+    """
+    # ── the RUNTIME half: the lifespan ran and never tripped ─────────
+    assert lifespan_sweep_probe == [], (
+        "the standalone's lifespan reached the boot sweep: "
+        f"{lifespan_sweep_probe!r}"
+    )
+
+    # ── the STATIC half: the source reaches no sweep at all ──────────
+    path, _ = _resolve_module_file("daemon.standalone_public_lifespan")
+    assert path is not None
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+    imported: set[str] = set()
+    called: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                parts = "daemon.standalone_public_lifespan".split(".")
+                base = ".".join(parts[: len(parts) - (node.level - 1)])
+                module = f"{base}.{module}" if module else base
+            imported.add(module)
+            for alias in node.names:
+                imported.add(f"{module}.{alias.name}")
+        elif isinstance(node, ast.Call):
+            function = node.func
+            if isinstance(function, ast.Name):
+                called.add(function.id)
+            elif isinstance(function, ast.Attribute):
+                called.add(function.attr)
+
+    for forbidden in FORBIDDEN_SWEEP_MODULES:
+        assert not any(
+            name == forbidden or name.startswith(forbidden + ".")
+            for name in imported
+        ), (
+            f"the standalone's lifespan imports {forbidden} — the public "
+            "process must never reach a boot sweep: "
+            f"{sorted(imported)}"
+        )
+    for forbidden in FORBIDDEN_SWEEP_CALLS:
+        assert forbidden not in called, (
+            f"the standalone's lifespan calls {forbidden} — the public "
+            f"process must never run a boot sweep: {sorted(called)}"
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────
+# the boot log reports the RESOLVED role (the front door's node)
+# ─────────────────────────────────────────────────────────────────────
+
+
+def _boot_log_line(monkeypatch, scratch_root, *, env_role, yaml_role, tag):
+    """Build the public app under ONE resolution and return its boot line.
+
+    THE APP FACTORY IS THE SEAM — no narrower one is needed: the boot
+    line is emitted inside ``create_public_surface_app``, and BOTH
+    resolutions (a public one and a NEUTRAL one) are drivable through
+    it, because the role is resolved from the process's own environment
+    + the merged config's yaml tier.
+
+    ``env_role=None`` ⇒ the role var is ABSENT (the NEUTRAL case).
+    """
+    records: list[logging.LogRecord] = []
+
+    class _Collector(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    collector = _Collector()
+    root_logger = logging.getLogger()
+    previous_level = root_logger.level
+    root_logger.addHandler(collector)
+    root_logger.setLevel(logging.INFO)
+    try:
+        if env_role is None:
+            monkeypatch.delenv(STANDALONE_ROLE_ENV_VAR, raising=False)
+        else:
+            monkeypatch.setenv(STANDALONE_ROLE_ENV_VAR, env_role)
+        cfg = _stub_config(db_path=str(scratch_root / tag / "instances.db"))
+        # The YAML tier of the merged config (the install yaml is SHARED
+        # by the main and the standalone).
+        cfg.live_views.standalone_role = yaml_role
+        create_public_surface_app(cfg, data_dir=scratch_root / tag)
+    finally:
+        root_logger.removeHandler(collector)
+        root_logger.setLevel(previous_level)
+
+    lines = [
+        record.getMessage()
+        for record in records
+        if record.getMessage().startswith("[LiveViews] role=")
+    ]
+    assert len(lines) == 1, f"expected ONE boot log line, got {lines!r}"
+    return lines[0]
+
+
+def test_boot_log_reports_the_resolved_role_and_its_tier(
+    monkeypatch, scratch_root
+):
+    """THE BOOT LOG REPORTS THE RESOLVED ROLE AND ITS SOURCE TIER.
+
+    **TWO RESOLUTIONS, BOTH DRIVEN THROUGH THE APP FACTORY** — the seam
+    is the factory itself, NOT a narrower one (the requirement's fallback
+    was not needed: the NEUTRAL case IS drivable through the factory,
+    because the role is resolved from the process's own environment plus
+    the merged config's yaml tier).
+
+    * THE PUBLIC RESOLUTION — the ENV tier says ``public-surface`` and
+      the yaml tier says ``main-fenced``: the line reports
+      ``role=public-surface`` and ``role_source=env``;
+    * THE NEUTRAL RESOLUTION — the ENV tier is ABSENT and the yaml tier
+      says ``public-surface``: the role resolves NEUTRAL, so the line
+      reports ``role=neutral`` and ``role_source=yaml`` — and it does
+      NOT claim the public role.
+
+    **THE SECOND LEG IS THE POINT.** A module CONSTANT would print
+    "public-surface" on BOTH legs, so a constant can never satisfy this
+    node: the line's role is the RESOLVER's verdict for THIS process,
+    and the NEUTRAL verdict is reported as such.
+
+    **THE TWO TIERS KEEP TWO TOKENS.** ``role_source=`` is the ROLE's
+    tier; ``source=role-overlay`` is the BASE URL's tier (yaml | env |
+    default) — a different key's tier, kept under its own token so the
+    two can never be confused (the plan owner's phase-b B6 row).
+    """
+    public_line = _boot_log_line(
+        monkeypatch,
+        scratch_root,
+        env_role=ROLE_PUBLIC_SURFACE,
+        yaml_role=ROLE_MAIN_FENCED,
+        tag="bootlog_public",
+    )
+    neutral_line = _boot_log_line(
+        monkeypatch,
+        scratch_root,
+        env_role=None,
+        yaml_role=ROLE_PUBLIC_SURFACE,
+        tag="bootlog_neutral",
+    )
+
+    # ── the PUBLIC resolution ────────────────────────────────────────
+    assert "role=public-surface" in public_line, (
+        f"the boot line does not report the resolved role: {public_line!r}"
+    )
+    assert "role_source=env" in public_line, (
+        f"the boot line does not report the role's tier: {public_line!r}"
+    )
+    assert "role=main-fenced" not in public_line, (
+        f"the boot line reports the YAML tier's role: {public_line!r}"
+    )
+
+    # ── the NEUTRAL resolution ───────────────────────────────────────
+    assert "role=neutral" in neutral_line, (
+        f"the boot line does not report the NEUTRAL resolution: "
+        f"{neutral_line!r}"
+    )
+    assert "role_source=yaml" in neutral_line, (
+        f"the boot line does not report the role's tier: {neutral_line!r}"
+    )
+    assert "role=public-surface" not in neutral_line, (
+        "the boot line claims the public role for a process that resolved "
+        f"NEUTRAL: {neutral_line!r}"
+    )
+
+    # ── the BASE URL's tier keeps its OWN token, on BOTH legs ────────
+    for label, line in (("public", public_line), ("neutral", neutral_line)):
+        assert "source=role-overlay" in line, (
+            f"the {label} boot line lost the base URL's tier token: {line!r}"
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1047,6 +1318,14 @@ def test_no_cookie_the_page_script_can_reach_is_set(client):
     ``{"view_grant"}`` — and that cookie is PATH-SCOPED to the exact view
     URL (never ``/``, never the ``/views/public`` prefix) with no
     ``Domain=``. The page's own script therefore cannot reach it.
+
+    **AND IT IS ``HttpOnly`` (N3).** The inventory node used to assert
+    the NAME, the ``Domain`` and the ``Path`` only, so dropping
+    ``HttpOnly`` left this node GREEN — the "no cookie a script can
+    reach" property was not pinned by the node that claims it. (The code
+    IS compliant: ``daemon/routers/live_views.py`` sets ``HttpOnly`` on
+    the grant.) The attribute is pinned here so the property is the
+    node's, not the sibling node's.
     """
     inventory = _cookie_inventory(client)
 
@@ -1073,6 +1352,66 @@ def test_no_cookie_the_page_script_can_reach_is_set(client):
         assert cookie_path.startswith("/views/public/"), (
             f"the grant cookie is not scoped to the view path: {raw!r}"
         )
+        assert "HttpOnly" in raw, (
+            f"the grant cookie is NOT HttpOnly — a script on the page "
+            f"could read it: {raw!r}"
+        )
+        assert "Secure" in raw, (
+            f"the grant cookie is not Secure: {raw!r}"
+        )
+
+
+def test_options_preflight_gets_no_cors_grant(client):
+    """N6 — THE OPTIONS PREFLIGHT GETS NO CORS GRANT.
+
+    A browser's preflight must not be answered with a CORS grant: the
+    standalone mounts NO ``CORSMiddleware``, so the deny posture is
+    STRUCTURAL. The preflight is answered by the route table's own
+    method handling — never with ``access-control-allow-*``, and never
+    with a preflight-shaped success.
+
+    THE PROBE CARRIES A FOREIGN ORIGIN and the two preflight headers a
+    browser sends, so a CORS middleware WOULD answer it if one were
+    mounted.
+    """
+    response = client.request(
+        "OPTIONS",
+        "/views/public/planning/index.md",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+
+    headers = {key.lower() for key in response.headers}
+    for name in (
+        "access-control-allow-origin",
+        "access-control-allow-credentials",
+        "access-control-allow-methods",
+        "access-control-allow-headers",
+        "access-control-expose-headers",
+        "access-control-max-age",
+    ):
+        assert name not in headers, (
+            f"the preflight carries the CORS header {name!r}"
+        )
+    assert "origin" not in response.headers.get("vary", "").lower(), (
+        f"the preflight carries 'vary: {response.headers.get('vary', '')}'"
+    )
+
+    # IT IS NOT A CORS RESPONSE: a preflight grant is a 200/204 that
+    # CARRIES the CORS headers. This one is the route table's own
+    # answer (the catch-all is method-scoped, so an OPTIONS request is
+    # a 405).
+    assert response.status_code not in (200, 204), (
+        f"the preflight was answered {response.status_code} — the "
+        "standalone must not grant a preflight"
+    )
+    assert response.status_code == 405, (
+        f"the preflight answered {response.status_code}, the route table's "
+        "own method handling answers 405"
+    )
 
 
 def test_grant_semantics_field_is_code(client):

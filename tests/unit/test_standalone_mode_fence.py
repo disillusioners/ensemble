@@ -29,8 +29,10 @@ the runtime ``/vscode`` insert moves rows around.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import sys
 
 import pytest
 from fastapi import FastAPI
@@ -39,17 +41,24 @@ from starlette.routing import Route
 
 from daemon.routers.live_views_fenced import (
     FENCE_HEADERS,
+    FENCE_LOG_MAX_CHARS,
     FENCE_REASON_BODY,
     FENCE_ROUTER_PATHS,
     LiveViewsFenceEndpoint,
+    _sanitize_for_log,
     build_fence_routes,
     install_fence,
 )
 from daemon.services.standalone_mode import (
+    DISPATCH_MAIN,
+    DISPATCH_PUBLIC_SURFACE,
+    DISPATCH_REFUSE,
     FENCE_REASON_TOKEN,
     ROLE_MAIN_FENCED,
     ROLE_PUBLIC_SURFACE,
+    STANDALONE_ROLE_ENV_VAR,
     evaluate_mint_base,
+    resolve_role_dispatch,
     resolve_standalone_mode,
 )
 
@@ -137,6 +146,308 @@ def test_fence_resolver_reports_the_public_surface_direction():
     assert mode.public_surface is True
     assert mode.is_neutral is False
     assert mode.source == "env"
+
+
+# ─────────────────────────────────────────────────────────────────────
+# the role DISPATCH (N4) — the boot path, not the resolver
+# ─────────────────────────────────────────────────────────────────────
+
+
+class _Zero:
+    """A benign default: 0 as an int, False as a bool, empty as a list."""
+
+    def __int__(self) -> int:
+        return 0
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __index__(self) -> int:
+        return 0
+
+    def __iter__(self):
+        return iter(())
+
+    def __len__(self) -> int:
+        return 0
+
+
+class _Permissive:
+    """A config double whose UNKNOWN attributes are a benign zero.
+
+    The main's boot wiring reads a long list of config attributes; this
+    double must not break every time one is added.
+    """
+
+    def __init__(self, **kwargs) -> None:
+        self.__dict__.update(kwargs)
+
+    def __getattr__(self, name):
+        return _Zero()
+
+
+def _dispatch_config(yaml_role: str | None = ROLE_MAIN_FENCED):
+    """The config double the boot dispatch reads — no DB, no network."""
+    return _Permissive(
+        daemon=_Permissive(
+            host="127.0.0.1",
+            port=0,
+            graceful_shutdown_timeout_seconds=10,
+            bind_retry_max_wait_seconds=1,
+        ),
+        live_views=_Permissive(
+            standalone_role=yaml_role,
+            standalone_bind_host="127.0.0.1",
+            standalone_bind_port=9850,
+            trusted_front=False,
+        ),
+        llm=_Permissive(
+            reasoning_echo_disabled_models=[],
+            streaming=False,
+            request_gzip=False,
+            request_timeout=610,
+        ),
+        limits=_Permissive(
+            empty_degenerate_reinvoke_cap=0,
+            attestation_run_deny_cap=0,
+        ),
+    )
+
+
+def _fake_graph_module():
+    """The ``daemon.graph`` double — the boot wiring only touches class
+    attributes and one helper, so the heavy module is never imported."""
+    import types
+
+    class _ThinkingChatOpenAI:
+        reasoning_echo_disabled_models: list = []
+        default_streaming: bool = False
+        default_request_gzip: bool = False
+        default_request_timeout: int = 610
+
+    module = types.ModuleType("daemon.graph")
+    module.ThinkingChatOpenAI = _ThinkingChatOpenAI
+    module.EMPTY_DEGENERATE_REINVINO_CAP = 0
+    module.ATTESTATION_RUN_DENY_CAP = 0
+    module.install_turn_step_budget_knobs = lambda limits, log=None: (0, "report")
+    return module
+
+
+def _arm_the_boot_dispatch(monkeypatch, yaml_role: str | None):
+    """Arm the boot dispatch with every side effect RECORDED, not done.
+
+    No daemon boot, no socket, no DB, no network: the only things that
+    actually run are the dispatch itself and the resolver.
+    """
+    import daemon.__main__ as daemon_main
+    from daemon.services import boot_subprocess_sweep
+    from daemon.services import release_pointer_check
+
+    calls: dict[str, list] = {
+        "served": [],
+        "sweeps": [],
+        "release_checks": [],
+        "warms": [],
+        "served_main": [],
+    }
+
+    monkeypatch.setattr(daemon_main, "_boot_auth_config_preflight", lambda: None)
+    monkeypatch.setattr(
+        daemon_main, "load_config", lambda: _dispatch_config(yaml_role)
+    )
+    monkeypatch.setattr(
+        daemon_main,
+        "_serve_public_surface",
+        lambda config, mode, run_preflight=True: calls["served"].append(mode),
+    )
+    monkeypatch.setattr(
+        daemon_main, "_start_schema_registry_warm", lambda: calls["warms"].append(True)
+    )
+    monkeypatch.setattr(
+        daemon_main,
+        "_serve_with_bind_retry",
+        lambda *args, **kwargs: calls["served_main"].append(True),
+    )
+    monkeypatch.setattr(daemon_main, "warn_deprecated_reasoning_echo_env", lambda: None)
+    monkeypatch.setattr(
+        daemon_main, "warn_deprecated_allowed_models_env", lambda: None
+    )
+    monkeypatch.setattr(
+        daemon_main, "warn_default_allowed_models_applied", lambda: None
+    )
+    monkeypatch.setattr(
+        boot_subprocess_sweep,
+        "sweep_stale_subprocesses",
+        lambda *args, **kwargs: calls["sweeps"].append(True),
+    )
+    monkeypatch.setattr(
+        release_pointer_check,
+        "run_boot_check",
+        lambda *args, **kwargs: calls["release_checks"].append(True),
+    )
+    monkeypatch.setitem(sys.modules, "daemon.graph", _fake_graph_module())
+    # The sweep's own guard is pinned EXPLICITLY (never `env -u` — that
+    # strips the ambient guard and the sweep would kill LIVE processes).
+    monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+    return calls
+
+
+def test_role_dispatch_serves_the_public_surface_and_skips_the_main_only_steps(
+    monkeypatch, caplog
+):
+    """N4 — THE ROLE DISPATCH (``daemon/__main__.py``).
+
+    **THE DISPATCH'S BEHAVIOUR, NOT THE RESOLVER'S RETURN.** With the
+    ENV tier saying ``public-surface``, the boot must choose the
+    STANDALONE app factory and must SKIP every main-only boot step (the
+    boot stale-subprocess sweep, the release-pointer check, the
+    schema-registry warm). A resolver-only node could not see any of
+    that — which is why B1 was invisible to the suite.
+
+    AND THE OTHER DIRECTION — THE B1 FINDING AT THE DISPATCH LEVEL: a
+    yaml-only ``public-surface`` (the SHARED install yaml) must NOT
+    choose the standalone. The yaml block is applied as pydantic INIT
+    KWARGS, and init kwargs BEAT env, so honouring the yaml tier here
+    would let ONE yaml line convert the MAIN into the public surface —
+    and the operator's env var could not pull it back.
+    """
+    import daemon.__main__ as daemon_main
+
+    calls = _arm_the_boot_dispatch(monkeypatch, ROLE_MAIN_FENCED)
+
+    # ── LEG 1: the ENV tier says public-surface ──────────────────────
+    monkeypatch.setenv(STANDALONE_ROLE_ENV_VAR, ROLE_PUBLIC_SURFACE)
+    with caplog.at_level(logging.INFO):
+        daemon_main.main(run_preflight=False)
+
+    assert len(calls["served"]) == 1, (
+        f"the standalone app factory was not chosen: {calls!r}"
+    )
+    mode = calls["served"][0]
+    assert mode.role == ROLE_PUBLIC_SURFACE
+    assert mode.source == "env", (
+        "the boot log misreports the role's tier — an env-set role must "
+        f"say 'env' (got {mode.source!r})"
+    )
+    # The main-only boot steps are SKIPPED for the public role.
+    assert calls["sweeps"] == [], (
+        "the boot stale-subprocess sweep ran on the public role's path"
+    )
+    assert calls["release_checks"] == [], (
+        "the release-pointer boot check ran on the public role's path"
+    )
+    assert calls["warms"] == [], (
+        "the schema-registry warm ran on the public role's path"
+    )
+    assert calls["served_main"] == [], (
+        "the MAIN's serving path ran on the public role's path"
+    )
+
+    # ── LEG 2: the YAML tier alone says public-surface ───────────────
+    for key in calls:
+        calls[key].clear()
+    monkeypatch.delenv(STANDALONE_ROLE_ENV_VAR, raising=False)
+    with caplog.at_level(logging.INFO):
+        daemon_main.main(run_preflight=False)
+
+    assert calls["served"] == [], (
+        "a yaml-only role chose the standalone app factory — the yaml "
+        "tier must NOT select the role (the install yaml is SHARED by "
+        "the main and the standalone)"
+    )
+    assert calls["served_main"], (
+        "the yaml-only case did not take the MAIN's path — the main must "
+        "boot as the main"
+    )
+    # The ignored yaml tier is reported LOUDLY (never silently).
+    assert any(
+        "it is IGNORED" in record.getMessage() for record in caplog.records
+    ), (
+        "the ignored yaml tier was not reported LOUDLY: "
+        f"{[record.getMessage() for record in caplog.records]}"
+    )
+
+
+def test_role_dispatch_refuses_a_role_marker_the_resolver_and_the_exact_test_disagree(
+    monkeypatch,
+):
+    """F-7 — THE DISPATCH REFUSES INSTEAD OF FALLING THROUGH.
+
+    THE REFUSAL, NOT A FALL-THROUGH: when the env tier's EXACT test and
+    the resolver disagree, the process must NOT fall through to the
+    main's boot under the public unit (the main's lifespan holds the
+    RAM-guard boot sweep, and a hand-started standalone inherits the
+    main's cgroup and becomes reapable).
+
+    THE NEAR-MISSES ARE REACHABLE: the exact test is case-sensitive and
+    does not trim, so a padded or case-folded value is "public" to the
+    (tolerant) resolver and "not public" to the exact test — exactly the
+    divergence the wrapper's guard would have refused at launch.
+    """
+    import daemon.__main__ as daemon_main
+
+    for value in (" public-surface ", "PUBLIC-SURFACE"):
+        calls = _arm_the_boot_dispatch(monkeypatch, None)
+        monkeypatch.setenv(STANDALONE_ROLE_ENV_VAR, value)
+
+        with pytest.raises(SystemExit) as excinfo:
+            daemon_main.main(run_preflight=False)
+
+        assert excinfo.value.code == 78, (
+            f"the role dispatch refused with {excinfo.value.code!r}, the "
+            "house refusal code is 78 (the wrapper's role guard uses it too)"
+        )
+        assert calls["served"] == [], (
+            "the refusal still served the public surface"
+        )
+        assert calls["served_main"] == [], (
+            "the refusal FELL THROUGH to the main's boot"
+        )
+        assert calls["sweeps"] == [], (
+            "the boot stale-subprocess sweep ran before the refusal — the "
+            "sweep's gate is the CONSERVATIVE side (either reading says "
+            "public ⇒ the sweep is skipped), because a hand-started "
+            "standalone inherits the main's cgroup and becomes reapable"
+        )
+
+
+def test_role_dispatch_decision_table_is_env_only():
+    """THE DISPATCH'S DECISION TABLE — THE ENV TIER IS THE ONLY TIER.
+
+    PURE (no boot): the decision the boot path makes, leg by leg.
+    """
+    public = resolve_role_dispatch(ROLE_PUBLIC_SURFACE, None)
+    assert public.decision == DISPATCH_PUBLIC_SURFACE
+    assert public.exact_public is True
+    assert public.mode.role == ROLE_PUBLIC_SURFACE
+    assert public.mode.source == "env"
+
+    # The env tier wins over a CONFLICTING yaml value.
+    conflict = resolve_role_dispatch(ROLE_PUBLIC_SURFACE, ROLE_MAIN_FENCED)
+    assert conflict.decision == DISPATCH_PUBLIC_SURFACE
+    assert conflict.mode.role == ROLE_PUBLIC_SURFACE
+    assert conflict.mode.source == "env"
+
+    # The yaml tier alone ⇒ the MAIN (safe), never the public surface.
+    yaml_only = resolve_role_dispatch(None, ROLE_PUBLIC_SURFACE)
+    assert yaml_only.decision == DISPATCH_MAIN
+    assert yaml_only.mode.role is None
+    assert yaml_only.mode.source == "yaml"
+
+    # Nothing at all ⇒ the MAIN.
+    absent = resolve_role_dispatch(None, None)
+    assert absent.decision == DISPATCH_MAIN
+    assert absent.mode.source == "absent"
+
+    # The main-fenced role ⇒ the MAIN (the main refuses its own public
+    # surface) — and the yaml tier cannot upgrade it.
+    fenced = resolve_role_dispatch(ROLE_MAIN_FENCED, ROLE_PUBLIC_SURFACE)
+    assert fenced.decision == DISPATCH_MAIN
+    assert fenced.mode.role == ROLE_MAIN_FENCED
+
+    # A near-miss ⇒ the REFUSAL.
+    for value in (" public-surface ", "PUBLIC-SURFACE", "Public-Surface"):
+        assert resolve_role_dispatch(value, None).decision == DISPATCH_REFUSE
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -360,10 +671,24 @@ def test_fence_routes_are_public_tagged_so_an_anonymous_client_gets_the_410():
     AND THE TAG LANDED ON EXACTLY THE TWO FENCE ROUTES: a fence install
     must not widen the app's public tag set (a prefix call would tag
     every route whose template sits under ``/views/public``).
+
+    **THE DECOY IS WHAT MAKES THIS NODE RED-CAPABLE FOR THE PREFIX FORM
+    (F-5).** Without a decoy, a bare app carries ONLY the two fence
+    routes, so a PREFIX call (``tag_routes_by_path(app,
+    prefix="/views/public")``) would tag those same two routes and the
+    node would stay GREEN with the widened tagging in place — the
+    widening would only be caught indirectly. ⇒ the decoy route (a
+    public-namespace route that is NOT a fence route) is installed
+    BEFORE ``install_fence(app)`` and must NOT be tagged.
     """
     from daemon.auth.route_meta import AUTH_PUBLIC_ATTR
 
     app = FastAPI()
+
+    @app.get("/views/public/board/index.html")
+    async def _decoy():  # pragma: no cover - never reached
+        return {"ok": True}
+
     install_fence(app)
 
     fence_routes = [
@@ -387,6 +712,84 @@ def test_fence_routes_are_public_tagged_so_an_anonymous_client_gets_the_410():
         "the fence install widened the public tag set: "
         f"{[getattr(r, 'path', '?') for r in tagged]}"
     )
+
+    # THE DECOY — the node's red-capable leg for the prefix form.
+    decoys = [
+        route
+        for route in app.router.routes
+        if getattr(route, "path", "") == "/views/public/board/index.html"
+    ]
+    assert len(decoys) == 1, "the decoy route is missing from the table"
+    assert getattr(decoys[0], AUTH_PUBLIC_ATTR, False) is False, (
+        "the fence install widened the public tag set to a NON-fence route "
+        "— the exact-path tagging must touch ONLY the two fence routes"
+    )
+
+
+def test_fence_refusal_log_line_escapes_control_characters_and_caps_the_path(
+    caplog,
+):
+    """F-10d — THE REFUSAL'S LOG LINE IS SAFE AND BOUNDED.
+
+    THE DECODED PATH IS ATTACKER-CONTROLLED: Starlette decodes the
+    percent-escapes before the ASGI scope carries them, so a request for
+    ``/views/public/%0a%0dX-Injected:%20yes`` reaches the refusal with
+    REAL control characters in ``scope["path"]``. A WARN line carrying
+    them can forge journal entries (log injection) — and a refusal is
+    UNAUTHENTICATED, so the line is also unbounded log volume.
+
+    ⇒ CONTROL CHARACTERS ARE ESCAPED and the path is CAPPED. The
+    request METHOD is attacker-controlled too, so it gets the same
+    treatment.
+    """
+    endpoint = LiveViewsFenceEndpoint()
+    sent: list[dict] = []
+
+    async def _send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/views/public/\n\rX-Injected: yes/" + ("a" * 500),
+    }
+
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(endpoint(scope, _send, _send))
+
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno >= logging.WARNING
+    ]
+    assert len(warnings) == 1, (
+        f"expected exactly ONE WARN line, got "
+        f"{[record.getMessage() for record in caplog.records]}"
+    )
+    message = warnings[0].getMessage()
+
+    # NO raw control character survives into the line.
+    assert "\n" not in message, f"the log line carries a newline: {message!r}"
+    assert "\r" not in message, f"the log line carries a carriage return: {message!r}"
+    assert "\\x0a" in message and "\\x0d" in message, (
+        f"the control characters are not escaped: {message!r}"
+    )
+    # The text itself survives (escaped), so the line is still useful.
+    assert "X-Injected" in message, f"the path text was dropped: {message!r}"
+
+    # The path is CAPPED — the line is bounded whatever the client sends.
+    assert "...(truncated)" in message, (
+        f"the refused path was not truncated: {message!r}"
+    )
+    assert len(message) < FENCE_LOG_MAX_CHARS + 200, (
+        f"the log line is unbounded: {len(message)} chars"
+    )
+
+    # The method is bounded too (it is attacker-controlled as well).
+    assert _sanitize_for_log("G" * 500, limit=32).endswith("...(truncated)")
+    assert _sanitize_for_log("GET") == "GET"
+    assert _sanitize_for_log(None) == "?"
+    assert _sanitize_for_log("a\nb") == "a\\x0ab"
 
 
 def test_tripwire_is_never_blocking_for_the_fenced_main():

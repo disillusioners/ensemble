@@ -57,9 +57,9 @@ from daemon.routers.live_view_interactive import (
 )
 from daemon.routers.live_views import build_router as build_live_views_router
 from daemon.services.standalone_mode import (
-    ROLE_PUBLIC_SURFACE,
     MintBaseObservation,
     evaluate_mint_base,
+    resolve_standalone_mode,
     resolve_trusted_scheme,
 )
 
@@ -139,7 +139,21 @@ CLAIM_SURFACE: frozenset[str] = frozenset(
 HEALTH_PATH = "/views/livez"
 
 #: The role this app speaks for.
-ROLE = ROLE_PUBLIC_SURFACE
+#:
+#: **THERE IS NO CONSTANT ROLE HERE — AND THAT IS THE POINT.** The role
+#: marker is PER-PROCESS: the ENV tier is the only tier that is honoured
+#: (the install ``config.yaml`` is SHARED by the main and the standalone,
+#: so a yaml role can never tell the two apart — and the yaml block is
+#: applied as pydantic INIT KWARGS, which beat env, so honouring the
+#: yaml tier here would let ONE yaml line make the MAIN's app claim the
+#: public role).
+#:
+#: ⇒ THE BOOT LINE REPORTS THE RESOLVER'S VERDICT for this process
+#: (:func:`daemon.services.standalone_mode.resolve_standalone_mode`), and
+#: a process that resolves NEUTRAL says so — it never prints
+#: "public-surface". A constant could only ever name the public role,
+#: which is the defect this replaced.
+ROLE_NEUTRAL_LABEL = "neutral"
 
 
 # ── the health bodies (the plan's table, VERBATIM) ────────────────────
@@ -625,13 +639,28 @@ def create_public_surface_app(
 
     # ── the role's boot log — THE EVIDENCE OF RECORD (never the file) ──
     # The standalone's counterpart of the main's role-aware boot line.
-    # ``source=role-overlay``: the standalone's effective public base is
-    # read from the ROLE OVERLAY tier (the post-merge env/yaml tier),
-    # not from the shared yaml alone.
+    #
+    # THE RESOLVED ROLE AND ITS SOURCE TIER — NEVER A CONSTANT. The role
+    # marker is resolved HERE, from this process's own environment (the
+    # ENV tier is the only tier that is honoured) plus the merged
+    # config's yaml tier (which is IGNORED for the role and reported
+    # under its own token). A process that resolves NEUTRAL prints
+    # ``role=neutral`` — it never claims the public role.
+    #
+    # TWO TIERS, TWO TOKENS: ``role_source=`` is the ROLE's tier (env |
+    # yaml | absent | invalid). ``source=role-overlay`` is the BASE
+    # URL's tier (yaml | env | default) — a DIFFERENT key's tier, kept
+    # under its own token so the two can never be confused (the plan
+    # owner's phase-b B6 row).
+    _mode = resolve_standalone_mode(
+        yaml_role=getattr(live_views_cfg, "standalone_role", None)
+    )
     bind_host, bind_port = _standalone_bind(config)
     logger.info(
-        "[LiveViews] role=%s external_base_url=%s source=role-overlay bind=%s:%s",
-        ROLE,
+        "[LiveViews] role=%s role_source=%s external_base_url=%s "
+        "source=role-overlay bind=%s:%s",
+        _mode.role or ROLE_NEUTRAL_LABEL,
+        _mode.source,
         getattr(live_views_cfg, "external_base_url", None) or "unset",
         bind_host,
         bind_port,
@@ -690,6 +719,7 @@ __all__ = [
     "PUBLIC_INTERACTIVE_PATHS",
     "PUBLIC_LIVE_VIEWS_PATHS",
     "PublicHealthState",
+    "ROLE_NEUTRAL_LABEL",
     "TrustedFrontSchemeMiddleware",
     "VersionParityGate",
     "create_public_surface_app",

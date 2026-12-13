@@ -117,6 +117,47 @@ FENCE_HEADERS: dict[str, str] = {
 }
 
 
+#: The MAXIMUM number of characters of a refused request's path that
+#: reach the log line. A refusal is UNAUTHENTICATED (the fence answers
+#: anonymous callers), so the line must be BOUNDED — an unbounded path
+#: is an unbounded log line per request.
+FENCE_LOG_MAX_CHARS = 200
+
+
+def _sanitize_for_log(value: Any, limit: int = FENCE_LOG_MAX_CHARS) -> str:
+    """Make an attacker-controlled string SAFE for a log line.
+
+    THE DECODED PATH IS ATTACKER-CONTROLLED: Starlette decodes the
+    percent-escapes before the ASGI scope carries them, so a request for
+    ``/views/public/%0a%0dX-Injected:%20yes`` reaches the refusal with
+    REAL control characters in ``scope["path"]``. A log line that carries
+    them can forge journal entries (log injection), and a path of any
+    length makes the line unbounded.
+
+    ⇒ CONTROL CHARACTERS ARE ESCAPED (``\\x0a``) and the string is
+    CAPPED. The same treatment covers the request METHOD, which is
+    attacker-controlled too.
+
+    Pure: no logging, no I/O, never raises.
+    """
+    if value is None:
+        text = ""
+    elif isinstance(value, str):
+        text = value
+    else:
+        try:
+            text = str(value)
+        except Exception:  # pragma: no cover - a hostile __str__ must not raise
+            text = "<unprintable>"
+    escaped = "".join(
+        character if character.isprintable() else f"\\x{ord(character):02x}"
+        for character in text
+    )
+    if len(escaped) > limit:
+        escaped = escaped[:limit] + "...(truncated)"
+    return escaped or "?"
+
+
 class LiveViewsFenceEndpoint:
     """The refusal endpoint — a CLASS, so Starlette keeps ``methods=None``.
 
@@ -127,10 +168,12 @@ class LiveViewsFenceEndpoint:
     """
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        method = scope.get("method") or "?"
-        path = scope.get("path") or "?"
+        method = _sanitize_for_log(scope.get("method") or "?", limit=32)
+        path = _sanitize_for_log(scope.get("path") or "?")
         # The WARN line carries the token — the refusal is LOUD in the
-        # log even though the body is a quiet, stable envelope.
+        # log even though the body is a quiet, stable envelope. It is
+        # ONE line per refused request, and both attacker-controlled
+        # fields on it are escaped and capped.
         logger.warning(
             "[LiveViews] %s: refused %s %s (reason_token=%s)",
             "live_views_public_surface_fenced",
@@ -258,9 +301,11 @@ def install_fence(app: Any) -> list[Route]:
 
 __all__ = [
     "FENCE_HEADERS",
+    "FENCE_LOG_MAX_CHARS",
     "FENCE_REASON_BODY",
     "FENCE_ROUTER_PATHS",
     "LiveViewsFenceEndpoint",
+    "_sanitize_for_log",
     "build_fence_routes",
     "install_fence",
 ]
