@@ -4,7 +4,10 @@ HANDOFF_PATH      = .agents/shared/planning/sonic-team/tool-usage-digest-weights
 ABSOLUTE          = /Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-tool-usage-digest-weights/.agents/shared/planning/sonic-team/tool-usage-digest-weights/HANDOFF.md
 BASE              = 8990fffde3db0cda96302e9b3ea10e87de84b6c3   (freshly fetched origin/latest — NOT the stale local `latest`)
 BRANCH            = feature/tool-usage-digest-weights   (throwaway; branch-only push)
-TIP               = 988e1a8a24fed86e64a01a438e56b068dd71b78a
+CODE TIP          = 988e1a8a24fed86e64a01a438e56b068dd71b78a   (both module merges; 098fca578 = merge 1/disclose, 988e1a8a2 = merge 2/derive)
+BRANCH HEAD       = one commit above CODE TIP — this handoff commit. `git rev-parse HEAD` on
+                    feature/tool-usage-digest-weights is authoritative; the only commit above the code
+                    tip is this documentation commit (HANDOFF.md alone).
 MODULES           = weights-derive (slot 1) · weights-disclose (slot 2)
 MERGE ORDER USED  = disclose → derive. Declared slots were 1=derive, 2=disclose; the integrator
                     inverted them because the derive branch's schema-2 artifact is misread by the
