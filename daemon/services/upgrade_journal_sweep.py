@@ -4020,26 +4020,24 @@ class UpgradeJournalSweepService:
                 )
                 return
             if cls.kind == "dead_terminal_row":
-                # D3 (review): the cited terminal row may be a SHELL-written
-                # ``executor_exit`` carrying the real rc (``rc=78``); the
-                # classifier parses it into ``cls.exit_code``. Propagate it
-                # instead of a hard-coded 0 — 0 only when the cited row
-                # carries no parseable rc.
+                # D3/M3 (review): propagate the classifier's rc — the cited
+                # row's own ``rc=`` when present, else the OBSERVED client
+                # code (the executor's own rc vocabulary; a gate-fail
+                # ``halt`` row carries no rc), else the 0 fallback. The
+                # provenance lives in ``cls.note`` (parsed / observed
+                # fallback / none).
                 cited_rc = int(cls.exit_code) if cls.exit_code is not None else 0
                 rc_frag = (
-                    f"exit_code={cited_rc} parsed from the cited row; "
+                    f"exit_code={cited_rc}; "
                     if cls.exit_code is not None
-                    else "cited row carries no parseable rc "
-                    "(exit_code=0 fallback); "
+                    else "no rc available (exit_code=0 fallback); "
                 )
                 await self._journal_executor_exit(
                     job, exit_code=cited_rc,
                     signal_name=None, signal_num=None,
                     source_detail=(
-                        f"D3 journal-truth classifier (unit gone, heartbeat "
-                        f"stale; terminal ceremony row '{cls.terminal_event}' "
-                        f"says how the ceremony ended; {rc_frag}"
-                        f"{cls.unit_detail})"
+                        f"D3 journal-truth classifier ({cls.note}; "
+                        f"{rc_frag}{cls.unit_detail})"
                     ),
                 )
                 return

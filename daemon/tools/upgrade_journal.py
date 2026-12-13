@@ -5662,13 +5662,17 @@ def _exit_code_from_detail(detail: Any) -> int | None:
     D3 (incident r-20261213-080911-41ac review): a ``dead_terminal_row``
     classification cites a TERMINAL ceremony row — and that row may be a
     shell-written ``executor_exit`` (JX contract: ``run_id=… stage=…
-    rc=<int> source=restart_sh``) or a reaper row (``… exit_code=<n> …``).
-    The daemon's own ``executor_exit`` row must carry the CITED rc instead
-    of a hard-coded 0, so this parses ``rc=<n>`` first, then
-    ``exit_code=<n>``, from the detail string.
+    rc=<int> source=restart_sh`` — the row's own ``rc=`` sits directly
+    after ``stage=``) or a reaper row (``… exit_code=<n> …``). The
+    daemon's own ``executor_exit`` row must carry the CITED rc instead of
+    a hard-coded 0, so this returns the **first-in-text**
+    ``rc=<n>``/``exit_code=<n>`` match (the alternation is not a priority
+    order: whichever token appears first in the prose wins; the JX
+    placement puts the row's own ``rc=`` ahead of any later prose).
 
     Pure and never raises: a missing/unparseable detail returns ``None``
-    (the caller falls back to 0). Journals nothing.
+    (the classifier then falls back to the observed client rc, then the
+    caller's 0). Journals nothing.
     """
     if not isinstance(detail, str):
         return None
@@ -5696,9 +5700,12 @@ class ExecutorExitClassification(NamedTuple):
     * ``dead_terminal_row`` — the unit is gone, the heartbeat is stale,
       and a TERMINAL ceremony row exists in the journal: DEAD, and the
       row says how ⇒ ``executor_exit`` citing the row. ``exit_code`` is
-      parsed from the cited row's detail (``rc=<n>`` first, then
-      ``exit_code=<n>``) when present — a shell ``executor_exit`` row
-      carrying ``rc=78`` propagates 78, not a hard-coded 0.
+      the cited row's own rc (first-in-text ``rc=<n>``/``exit_code=<n>``
+      in its detail) — a shell row carrying ``rc=78`` propagates 78, not
+      a hard-coded 0; when the cited row carries no rc (a gate-fail
+      ``halt``), the OBSERVED client rc is the fallback (the executor's
+      own rc vocabulary), and only when neither exists is it ``None``
+      (the caller then journals 0).
     * ``observed_client_exit`` — the unit is gone (``--collect`` GC'd /
       not-found), the heartbeat is stale, no terminal row, BUT the
       CLIENT's exit was itself OBSERVED (a non-negative waitpid/
@@ -5800,20 +5807,32 @@ def classify_executor_exit(
             # D3 (review): the cited terminal row may be a SHELL-written
             # ``executor_exit`` carrying the real rc (``rc=78``) — parse it
             # so the caller's own ``executor_exit`` row carries the rc
-            # instead of a hard-coded 0. Unparseable → None (caller's 0).
-            cited_rc = _exit_code_from_detail(terminal[1].get("detail"))
+            # instead of a hard-coded 0. M3: a gate-fail ``halt`` row may
+            # carry NO rc in its prose at all — the executor's own rc
+            # vocabulary ({0,1,78,129,130,143}; restart.sh hardcodes 1 on
+            # the stop-failure arm) means the OBSERVED client code is the
+            # fallback (propagated faithfully, negatives included). Only
+            # when neither exists does the caller's 0 apply.
+            row_rc = _exit_code_from_detail(terminal[1].get("detail"))
+            if row_rc is not None:
+                cited_rc: int | None = row_rc
+                rc_src = f"rc={row_rc} parsed from the cited row"
+            elif client_exit_code is not None:
+                cited_rc = client_exit_code
+                rc_src = (
+                    "cited row carries no rc — fell back to the OBSERVED "
+                    f"client rc={client_exit_code}"
+                )
+            else:
+                cited_rc = None
+                rc_src = "no rc from the cited row and no observed client rc"
             return ExecutorExitClassification(
                 kind="dead_terminal_row",
                 exit_code=cited_rc,
                 unit_detail=detail,
                 terminal_event=terminal[0],
                 note=f"unit gone, heartbeat stale, terminal row "
-                f"'{terminal[0]}' says how the ceremony ended"
-                + (
-                    f" (rc={cited_rc} parsed from the cited row)"
-                    if cited_rc is not None
-                    else " (cited row carries no parseable rc)"
-                ),
+                f"'{terminal[0]}' says how the ceremony ended ({rc_src})",
             )
         if client_exit_code is not None and client_exit_code >= 0:
             # Incident r-20261213-080911-41ac (the outage amplifier): the
