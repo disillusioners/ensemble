@@ -190,7 +190,8 @@ Suites measured on 86edafb17 (venv interpreter; env scrubbed; not re-run at this
   tests/unit/services/test_live_view_qa_render.py, tests/unit/services/test_live_view_interactive_service.py
   MEASURED on 86edafb17: 193 passed, 0 failed (242 s). The five tester-target suites are a subset
   and are green. Also: tests/test_api.py 36 passed / 11 failed (the 11 pre-existing; base-comparison
-  established). The fence-module test count for THIS cycle is 43 (43 collected, 43 passed). It was first measured on f7cc9b4a1 and re-confirmed on the current tip — the fence module is unchanged since f7cc9b4a1.
+  established). The fence-module test count for THIS cycle is 43 (43 collected, 43 passed). It was first measured on f7cc9b4a1 and re-confirmed on the current tip — the fence TEST module is unchanged since f7cc9b4a1.
+  Note: commit 9d87c3616 carries the F9 typed-arm log fix (daemon/tools/view_write.py) and the F10 import reorder (tests/unit/tools/test_live_view_qa_tool.py) despite its docs(handoff): subject, so it is NOT doc-only; tooling that filters on the docs(...) prefix must not silently drop it. Its content is correct and verified.
 
 Browser proof (the harness IS the committed artifact, unchanged by the fix):
   PATHS: tests/browser/qa_write_path_harness.mjs, tests/browser/serve_qa_fixture.py,
