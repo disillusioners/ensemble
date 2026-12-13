@@ -160,6 +160,39 @@ class LiveViewInteractiveService:
             )
             return None
 
+    def find_view_by_path_strict(
+        self, root_name: str, rel_path: str
+    ) -> Optional[LiveViewInteractiveView]:
+        """STRICT twin of :meth:`find_view_by_path` — a failure PROPAGATES.
+
+        ``find_view_by_path`` is the SERVE-path lookup: a database
+        failure there degrades to "not an interactive view" so the page
+        is served under the ordinary root CSP (never a 500, never a
+        stack trace). That leniency is CORRECT for serving and WRONG
+        for the WRITE-time fence (``daemon/tools/view_write.py``): there,
+        "I could not look" must NEVER become "there is nothing there" —
+        a page that could not be ruled out must not be overwritten.
+
+        This variant performs the SAME exact-match query and RAISES on a
+        database failure, so the fence can REFUSE the write instead of
+        skipping itself. ``find_view_by_path`` is left byte-intact: the
+        serve path depends on its miss semantics, and the two lookups
+        are deliberately different contracts.
+
+        Returns the row (detached from the session) or ``None`` on a
+        clean miss. NEVER swallows an exception.
+        """
+        with Session(self._engine) as session:
+            stmt = select(LiveViewInteractiveView).where(
+                LiveViewInteractiveView.root_name == root_name,
+                LiveViewInteractiveView.rel_path == rel_path,
+            )
+            row = session.exec(stmt).first()
+            if row is None:
+                return None
+            session.expunge(row)
+            return row
+
     def discard_view(self, view_id: str) -> bool:
         """Delete a view AND every row hanging off it.
 
