@@ -513,22 +513,129 @@ class ControlGroupCache:
         self.misses = 0
 
     def get(self, key: tuple):
-        """The cached answer for ``key`` (``_CACHE_ABSENT`` ⇒ not cached)."""
+        """The cached answer for ``key`` (``_CACHE_ABSENT`` ⇒ not cached).
+
+        **ONE stored shape (the merged design's contract):** the value is
+        ALWAYS a ``_CachedRead`` — the unit's ``UnitState`` AND the
+        derived cgroup path — because ``_cgroup_dir_for`` is the cache's
+        ONLY writer.  A reader can therefore never see a PARTIAL entry
+        (a state without its path), which is what made the merged design
+        answer "the cgroup path is UNKNOWN" for a unit whose cgroup was
+        there.
+        """
         entry = self._entries.get(key)
         if entry is None:
             return _CACHE_ABSENT
-        expires_at, path = entry
+        expires_at, value = entry
         if self._clock() >= expires_at:
             return _CACHE_ABSENT
-        return path
+        return value
 
-    def put(self, key: tuple, path: Optional[Path]) -> None:
+    def put(self, key: tuple, value: "_CachedRead") -> None:
         """Cache the answer (a MISS is cached too)."""
-        self._entries[key] = (self._clock() + self._ttl, path)
+        self._entries[key] = (self._clock() + self._ttl, value)
 
     def stats(self) -> Dict[str, int]:
         """The cache's counters."""
         return {"reads": self.reads, "hits": self.hits, "misses": self.misses}
+
+
+
+@dataclass(frozen=True)
+class UnitState:
+    """The unit's OWN state — the ONE read the guard's reader consumes.
+
+    **ONE ``systemctl show`` carries all of it** (``ControlGroup``,
+    ``ActiveState``, ``SubState``, ``LoadState``, ``Result``) ⇒ no TOCTOU
+    window between two reads and no extra fork on the 1 Hz path.
+    """
+
+    unit: str = ""
+    #: the RAW reported cgroup path ("" when the unit reports none — the
+    #: shape a vanished unit reports: ``ControlGroup=`` empty).
+    control_group: str = ""
+    active_state: str = ""
+    sub_state: str = ""
+    load_state: str = ""
+    result: str = ""
+    #: the read FAILED (rc != 0) ⇒ the state is UNKNOWN.
+    read_failed: bool = False
+    #: the read's return code (0 = the read succeeded).
+    returncode: int = 0
+
+
+@dataclass(frozen=True)
+class _CachedRead:
+    """The cached answer of the ONE unit read.
+
+    Both consumers read it: ``_cgroup_dir_for`` (the derived path) and the
+    guard's unit-state reader (the state) ⇒ ONE fork per unit per tick.
+    """
+
+    state: Optional[UnitState]
+    path: Optional[Path]
+
+
+#: The properties the ONE read carries.
+UNIT_STATE_PROPERTIES = (
+    "ControlGroup",
+    "ActiveState",
+    "SubState",
+    "LoadState",
+    "Result",
+)
+
+
+def _read_unit_state(
+    unit: str, cgroup_root: Path, runner=None, cache=None
+) -> UnitState:
+    """ONE ``systemctl show`` — the unit's own state, cached by the caller.
+
+    **THE CONTRACT (one, not two): the read NEVER returns ``None``.**  A
+    failed read (rc != 0) is returned as ``UnitState(read_failed=True,
+    returncode=<rc>)`` — the failure rides IN THE VALUE, so no caller has
+    to tell "the read failed" apart from "the unit reported no cgroup" by
+    inspecting a ``None``.  Each consumer then decides what UNKNOWN
+    means: ``LinuxCgroupEnforcer.unit_state`` maps a failed read to
+    ``None`` (the guard's UNKNOWN — never "gone"), and ``_cgroup_dir_for``
+    maps it to its first "the cgroup path is UNKNOWN" branch.
+
+    The read is cached by the CALLER's cache ⇒ the steady state is ONE
+    fork per unit per tick.
+
+    ``cgroup_root`` and ``cache`` are accepted for CALL-SITE symmetry with
+    ``_cgroup_dir_for`` (the caller owns the cache; the PATH resolution owns
+    the root) — they are UNUSED here and deliberately kept to avoid churn at
+    every call site.
+    """
+    runner = runner or run
+    argv = ["systemctl", "show", str(unit)]
+    for prop in UNIT_STATE_PROPERTIES:
+        argv.extend(["-p", prop])
+    completed = runner(argv, timeout=10.0)
+    if completed.returncode != 0:
+        return UnitState(
+            unit=str(unit), read_failed=True, returncode=int(completed.returncode)
+        )
+    values: Dict[str, str] = {}
+    for line in (completed.stdout or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if "=" in stripped:
+            key, _, value = stripped.partition("=")
+            values[key.strip()] = value.strip()
+        elif not values:
+            # a BARE value (the ``--value`` shape) ⇒ the ControlGroup
+            values["ControlGroup"] = stripped
+    return UnitState(
+        unit=str(unit),
+        control_group=values.get("ControlGroup", ""),
+        active_state=values.get("ActiveState", ""),
+        sub_state=values.get("SubState", ""),
+        load_state=values.get("LoadState", ""),
+        result=values.get("Result", ""),
+    )
 
 
 def _cgroup_dir_for(
@@ -549,14 +656,23 @@ def _cgroup_dir_for(
         cached = cache.get(key)
         if cached is not _CACHE_ABSENT:
             cache.hits += 1
-            return cached
+            # The cache's SINGLE writer is THIS function ⇒ the entry is
+            # always a ``_CachedRead`` (the state AND the path).
+            if isinstance(cached, _CachedRead):
+                return cached.path
+            # N10 (review): an UNKNOWN cache shape must NEVER answer "no path"
+            # — ``None`` reads as "not alive" downstream, which is exactly the
+            # fail-open shape this review is about (a release while the payload
+            # runs).  The single typed writer makes this unreachable, so the
+            # conservative answer is to FAIL LOUDLY: the ``_unit_alive``
+            # wrapper treats an exception as ALIVE (the reservation is kept).
+            raise TypeError(
+                "ram-guard: unknown ControlGroup cache entry shape "
+                f"({type(cached).__name__}) — refusing to answer 'no path'"
+            )
         cache.reads += 1
-    runner = runner or run
-    completed = runner(
-        ["systemctl", "show", str(unit), "-p", "ControlGroup", "--value"],
-        timeout=10.0,
-    )
-    if completed.returncode != 0:
+    state = _read_unit_state(unit, cgroup_root, runner=runner)
+    if state.read_failed:
         # A MISS is a WARNING, not an ERROR (fix cluster G, M2): a unit
         # that was garbage collected is a FACT, not a fault — and at ERROR
         # it produced one line per second per record.
@@ -564,17 +680,13 @@ def _cgroup_dir_for(
             "ram-guard: could not read the ControlGroup of %s (rc=%d) — the "
             "cgroup path is UNKNOWN; the unit is treated as NOT alive",
             unit,
-            completed.returncode,
+            state.returncode,
         )
         if cache is not None:
             cache.misses += 1
-            cache.put(key, None)
+            cache.put(key, _CachedRead(state=None, path=None))
         return None
-    raw = (completed.stdout or "").strip()
-    # Tolerant of BOTH shapes: ``--value`` prints the bare value, a plain
-    # ``systemctl show -p ControlGroup`` prints ``ControlGroup=<value>``.
-    if "=" in raw:
-        raw = raw.split("=", 1)[1].strip()
+    raw = state.control_group
     if not raw or raw == "/":
         logger.warning(
             "ram-guard: the unit %s reports NO ControlGroup — the cgroup path "
@@ -583,7 +695,7 @@ def _cgroup_dir_for(
         )
         if cache is not None:
             cache.misses += 1
-            cache.put(key, None)
+            cache.put(key, _CachedRead(state=state, path=None))
         return None
     candidate = Path(cgroup_root) / raw.lstrip("/")
     if not candidate.is_dir():
@@ -596,10 +708,10 @@ def _cgroup_dir_for(
         )
         if cache is not None:
             cache.misses += 1
-            cache.put(key, None)
+            cache.put(key, _CachedRead(state=state, path=None))
         return None
     if cache is not None:
-        cache.put(key, candidate)
+        cache.put(key, _CachedRead(state=state, path=candidate))
     return candidate
 
 
@@ -1009,6 +1121,37 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             )
             is not None
         )
+
+    def unit_state(self, handle: ArmedExecution) -> Optional[UnitState]:
+        """The unit's OWN state — the SAME cached read (NO extra fork).
+
+        **THE PATH READER OWNS THE READ.**  ``_cgroup_dir_for`` is the
+        cache's ONLY writer ⇒ the entry it writes ALWAYS carries the
+        state AND the derived path ⇒ a state read can never leave a
+        PARTIAL entry behind (the defect: a state-only entry made a
+        later path read answer "the cgroup path is UNKNOWN" ⇒ "not
+        alive", spuriously, inside the TTL).
+
+        ``None`` ⇒ the state is UNKNOWN (no unit, or the read FAILED) —
+        never "the unit vanished".
+        """
+        if not handle.unit:
+            return None
+        # ONE fork, ONE writer: the path reader performs the read and
+        # caches the state AND the path ⇒ the entry is never partial.
+        _cgroup_dir_for(handle.unit, self._cgroup_root, cache=self._cgroup_cache)
+        key = (str(handle.unit), str(self._cgroup_root))
+        cached = self._cgroup_cache.get(key)
+        if cached is _CACHE_ABSENT or not isinstance(cached, _CachedRead):
+            return None
+        state = cached.state
+        if state is None:
+            # the read FAILED ⇒ the state is UNKNOWN (never "gone").  A failed
+            # read is cached as ``_CachedRead(state=None, ...)`` by
+            # ``_cgroup_dir_for``, so the ``None`` check is the SINGLE test —
+            # ``state.read_failed`` can never be True on a cached entry.
+            return None
+        return state
 
     def cgroup_cache_stats(self) -> Dict[str, int]:
         """The ``ControlGroup`` cache's counters (reads / hits / misses)."""

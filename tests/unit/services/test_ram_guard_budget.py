@@ -50,6 +50,33 @@ from daemon.services.ram_guard_events import make_durable_snapshot_writer
 MIB = 1024 * 1024
 GIB = 1024 * MIB
 
+#: The PAPER floor — the paper a fresh execution holds (the
+#: fleet-reservation lane's split: the ADMISSION floor stays F, the PAPER
+#: floor is derived from it).  The import is GUARDED so this file still
+#: runs against the PRE-FIX tree (where the paper floor IS F).
+try:
+    from daemon.services.ram_guard.budget import PAPER_FLOOR_CAP_BYTES
+except ImportError:  # pragma: no cover — the pre-fix tree
+    PAPER_FLOOR_CAP_BYTES = 256 * MIB
+
+#: The admission floor F (256 MiB) — the ADMISSION gate (unchanged).
+FLOOR = 256 * MIB
+
+#: The unmeasured-exposure cap U (2 GiB) — the burst window's bound.
+UNMEASURED_BUDGET = 2 * GIB
+
+
+def burst_window() -> int:
+    """How many fresh executions the unmeasured cap admits.
+
+    The window is U of PROVISIONAL paper: the refusal fires when
+    ``provisional + F > min(U, L − F)`` ⇒ the count scales with the
+    PAPER floor (the algebra is unchanged).  At the PRE-FIX tree the
+    paper floor IS F ⇒ the count is 8.
+    """
+    paper = min(FLOOR, PAPER_FLOOR_CAP_BYTES)
+    return int((UNMEASURED_BUDGET - FLOOR) // paper) + 1
+
 #: The counter-example's daemon footprint (D = 2.8 GiB).
 DAEMON_FOOTPRINT = int(2.8 * GIB)
 #: The safety reserve (R = 0.5 GiB).
@@ -175,6 +202,66 @@ class TestFleetBudgetAlgebra:
         assert ledger.fleet_reserved_bytes() == result.reserved_bytes
         assert result.budget.fleet_remaining_bytes == before - result.reserved_bytes
 
+    def test_the_unmeasured_cap_admits_the_derived_burst_window(self):
+        """C3 — THE CAPACITY NUMBER, proven in-ledger and derived from code.
+
+        The U cap (2 GiB) bounds the SUM of provisional paper; the refusal
+        is ``provisional + F > min(U, L − F)`` where **F is the ADMISSION
+        floor** (256 MiB, unchanged by the split) and each UNSAMPLED
+        execution's provisional paper is the **PAPER floor**
+        (``min(F, PAPER_FLOOR_CAP_BYTES)``), NOT F.
+
+        So the split is a CAPACITY INCREASE, not an accounting artefact:
+        the number of concurrent unmeasured executions the same U admits
+        grows from ``int((U − F) // F) + 1`` (= 8 at the pre-fix tree) to
+        ``int((U − F) // paper) + 1`` (= 29 here).
+
+        This pin grants until the refusal and asserts the count, the SUM
+        and the (N+1)th refusal's code — all DERIVED, never literals.
+        """
+        ledger = _ledger()
+        available = 8 * GIB
+        footprint = 1 * GIB
+        paper = min(FLOOR, PAPER_FLOOR_CAP_BYTES)
+        assert paper < FLOOR, (
+            "the paper floor must be BELOW the admission floor for the "
+            "capacity increase to exist (got %d vs %d)" % (paper, FLOOR)
+        )
+
+        granted = 0
+        reserved = 0
+        refused = None
+        for index in range(256):
+            result = ledger.admit(
+                lane_key="i-%d" % index,
+                requested_ceiling_bytes=256 * MIB,
+                mem_available_bytes=available,
+                daemon_anon_bytes=footprint,
+                reserve_bytes=RESERVE,
+            )
+            if result.admitted:
+                granted += 1
+                reserved += result.reserved_bytes
+                continue
+            refused = result
+            break
+
+        assert refused is not None, "the unmeasured cap never saturated"
+        assert refused.reason == REASON_BUDGET_RESERVATION_SATURATED, refused.reason
+        # the DERIVED window, both from the helper and from the arithmetic
+        assert granted == burst_window(), (granted, burst_window())
+        assert granted == int((UNMEASURED_BUDGET - FLOOR) // paper) + 1
+        # the PRE-FIX window is strictly smaller — the capacity went UP
+        assert int((UNMEASURED_BUDGET - FLOOR) // FLOOR) + 1 < granted
+        # every grant's paper is the PAPER floor (nothing was measured)
+        assert reserved == granted * paper, (reserved, granted * paper)
+        assert refused.budget.as_dict()["fleet_unmeasured_bytes"] == reserved
+        # the (N+1)th refusal is the CAP predicate at the ADMISSION floor
+        assert reserved + FLOOR > min(
+            UNMEASURED_BUDGET,
+            refused.budget.as_dict()["fleet_limit_bytes"] - FLOOR,
+        )
+
     def test_saturation_refuses_new_spawns_while_the_live_one_continues(self):
         """(v) the fleet saturates ⇒ the NEW spawn is refused.
 
@@ -211,12 +298,16 @@ class TestFleetBudgetAlgebra:
         assert refused is not None, "the fleet budget must saturate"
         assert refused.reason == REASON_BUDGET_RESERVATION_SATURATED, refused.reason
         assert refused.budget.execution_ceiling_bytes == 0
-        # THE UNMEASURED CAP is what saturated: 8 fresh executions hold
-        # 8 × 256 MiB = 2 GiB of provisional paper, and adding the
-        # 9th's floor exceeds min(U = 2 GiB, L − F).
-        assert granted == 8, (granted, refused.reason)
+        # THE UNMEASURED CAP is what saturated: the fresh executions hold
+        # U of provisional paper, and the next one exceeds
+        # min(U = 2 GiB, L − F).  The count scales with the PAPER floor
+        # (the algebra is unchanged).
+        assert granted == burst_window(), (granted, refused.reason)
         snapshot = refused.budget.as_dict()
-        assert snapshot["fleet_unmeasured_bytes"] == 8 * 256 * MIB, snapshot
+        # the provisional paper is the granted count × the PAPER floor
+        assert snapshot["fleet_unmeasured_bytes"] == granted * min(
+            FLOOR, PAPER_FLOOR_CAP_BYTES
+        ), snapshot
         # The CAP predicate that fired: provisional + F > min(U, L − F).
         assert snapshot["fleet_unmeasured_bytes"] + 256 * MIB > min(
             2 * GIB, snapshot["fleet_limit_bytes"] - 256 * MIB

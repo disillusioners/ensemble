@@ -46,8 +46,35 @@ REASON_BUDGET_RESERVATION_SATURATED = "budget-reservation-saturated"
 
 #: The safety reserve (R = 0.5 GiB) — the fleet algebra's third term.
 RESERVE = 512 * MIB
-#: The admission floor F (256 MiB) — also a fresh execution's paper.
+#: The admission floor F (256 MiB) — the ADMISSION gate (unchanged).
 FLOOR = 256 * MIB
+
+#: The PAPER floor — the paper an UNMEASURED execution holds (the
+#: fleet-reservation lane's split: the ADMISSION floor stays F, the
+#: PAPER floor is derived from it).  The import is GUARDED so this file
+#: still runs against the PRE-FIX tree (where the paper floor IS F).
+try:
+    from daemon.services.ram_guard.budget import PAPER_FLOOR_CAP_BYTES
+except ImportError:  # pragma: no cover — the pre-fix tree
+    PAPER_FLOOR_CAP_BYTES = FLOOR
+
+#: The paper floor the LEDGER uses — DERIVED from the code, never a
+#: literal ⇒ the assertions follow the production constant.
+PAPER_FLOOR = min(FLOOR, PAPER_FLOOR_CAP_BYTES)
+
+#: The unmeasured-exposure cap U (2 GiB) — the burst window's bound.
+UNMEASURED_BUDGET = 2 * GIB
+
+
+def burst_window() -> int:
+    """How many fresh executions the unmeasured cap admits.
+
+    The window is U of PROVISIONAL paper: the refusal fires when
+    ``provisional + F > min(U, L − F)`` ⇒ the count scales with the
+    PAPER floor (the algebra is unchanged).  At the PRE-FIX tree the
+    paper floor IS F ⇒ the count is 8 ⇒ the base's own expectation.
+    """
+    return int((UNMEASURED_BUDGET - FLOOR) // PAPER_FLOOR) + 1
 
 
 def _ledger(**kwargs) -> BudgetLedger:
@@ -219,11 +246,25 @@ class TestTheSameLaneStarvation:
             "requested ceiling with nothing measured: %s" % (second.budget.as_dict(),)
         )
 
-        third = _admit(ledger, "i-1", self.REQUESTED, self.AVAILABLE, self.FOOTPRINT)
-        assert third.admitted is True, third.reason
-        # The lane's remaining paper (4.41 − 2 × F) binds at 3.91 GiB.
-        assert third.ceiling_bytes == lane_limit - 2 * FLOOR, (
-            third.budget.as_dict()
+        # The lane's remaining binds only once the lane's PAPER is
+        # exhausted ⇒ the fan-out that reaches it scales with the PAPER
+        # floor (the algebra is unchanged: the lane, not the floor, is
+        # what caps the execution).
+        fan_out = int((lane_limit - self.REQUESTED) // PAPER_FLOOR) + 2
+        admitted = []
+        for index in range(fan_out):
+            admitted.append(
+                _admit(ledger, "i-1", self.REQUESTED, self.AVAILABLE, self.FOOTPRINT)
+            )
+        last = admitted[-1]
+        assert last.admitted is True, last.reason
+        # the lane's paper is the FIRST TWO admissions plus the fan-out
+        prior = 2 + (fan_out - 1)
+        assert last.ceiling_bytes == lane_limit - prior * PAPER_FLOOR, (
+            last.budget.as_dict()
+        )
+        assert last.ceiling_bytes < self.REQUESTED, (
+            "the lane's remaining did not bind: %s" % (last.budget.as_dict(),)
         )
 
 
@@ -308,7 +349,9 @@ class TestTheReasonSplit:
         # fleet remaining drops below the floor while measured stays 0.
         admitted = 0
         result = None
-        for index in range(20):
+        # the fan-out that saturates the fleet scales with the PAPER floor
+        # (the algebra is unchanged: fresh paper only, measured stays 0)
+        for index in range(int(4 * GIB // PAPER_FLOOR) + 2):
             result = _admit(
                 ledger, "i-%d" % index, 4 * GIB, self.AVAILABLE, self.FOOTPRINT
             )
@@ -335,7 +378,10 @@ class TestTheReasonSplit:
         ledger = self._ledger()
         admitted = 0
         result = None
-        for index in range(12):
+        # the burst window is U of PROVISIONAL paper ⇒ the admitted count
+        # is derived from U and the paper floor (the algebra is unchanged)
+        expected = burst_window()
+        for index in range(expected + 4):
             result = _admit(
                 ledger, "i-%d" % index, 256 * MIB, self.AVAILABLE, self.FOOTPRINT
             )
@@ -343,7 +389,7 @@ class TestTheReasonSplit:
                 admitted += 1
                 continue
             break
-        assert admitted == 8, (admitted, result.reason if result else None)
+        assert admitted == expected, (admitted, expected, result.reason if result else None)
         assert result is not None and result.admitted is False
         assert result.reason == REASON_BUDGET_RESERVATION_SATURATED, result.reason
         snapshot = result.budget.as_dict()
@@ -396,8 +442,10 @@ class TestTheDerivedPaperAccounting:
         result = _admit(ledger, "i-1", 4 * GIB, self.AVAILABLE, self.FOOTPRINT)
         assert result.admitted is True
         snapshot = result.budget.as_dict()
-        assert snapshot["fleet_reserved_bytes"] == FLOOR, snapshot
-        assert snapshot["fleet_unmeasured_bytes"] == FLOOR, snapshot
+        # the PAPER floor (the admission floor F is unchanged; the paper
+        # floor is the split's derived value)
+        assert snapshot["fleet_reserved_bytes"] == PAPER_FLOOR, snapshot
+        assert snapshot["fleet_unmeasured_bytes"] == PAPER_FLOOR, snapshot
         assert snapshot["fleet_measured_bytes"] == 0, snapshot
 
     def test_the_sampled_paper_is_clamped_by_the_reserve_cap(self):
@@ -436,41 +484,58 @@ class TestTheDerivedPaperAccounting:
         assert large > small, (small, large)
 
     def test_the_burst_window_self_heals_once_samples_land(self):
-        """The 9th fresh execution is refused; after one tick it admits.
+        """The burst window's refusal heals after one tick.
 
         Property (a), bounded: the transient refusal is
         ``budget-reservation-saturated`` and the NEXT admission after a
         reconcile with samples goes through (the margin paper replaced
         the provisional paper).
+
+        The window's SIZE scales with the PAPER floor (the algebra is
+        unchanged); the HEAL is checked at a fan-out the fleet can hold
+        once the records are sampled (the cap reads the PROVISIONAL
+        paper, and that becomes 0).
         """
         ledger = _ledger()
         results = []
-        for index in range(9):
+        burst = burst_window()
+        for index in range(burst + 1):
             results.append(
                 _admit(ledger, "i-%d" % index, 4 * GIB, self.AVAILABLE, self.FOOTPRINT)
             )
-        assert results[7].admitted is True
-        assert results[8].admitted is False
-        assert results[8].reason == REASON_BUDGET_RESERVATION_SATURATED
-        # One tick: the eight live executions sample 300 MiB each.
+        assert results[burst - 1].admitted is True
+        assert results[burst].admitted is False
+        assert results[burst].reason == REASON_BUDGET_RESERVATION_SATURATED
+        # One tick: the live executions sample 300 MiB each.
+        held = 8
+        heal_ledger = _ledger()
+        heal = []
+        for index in range(held):
+            heal.append(
+                _admit(
+                    heal_ledger,
+                    "h-%d" % index,
+                    4 * GIB,
+                    self.AVAILABLE,
+                    self.FOOTPRINT,
+                )
+            )
         view = [
             _ViewRecord(
                 str(result.reservation_id),
-                "i-%d" % index,
+                "h-%d" % index,
                 last_total_bytes=300 * MIB,
                 samples=1,
             )
-            for index, result in enumerate(results[:8])
+            for index, result in enumerate(heal)
         ]
-        ledger.reconcile(view, now=0.0)
-        ninth = _admit(ledger, "i-8", 4 * GIB, self.AVAILABLE, self.FOOTPRINT)
+        heal_ledger.reconcile(view, now=0.0)
+        ninth = _admit(
+            heal_ledger, "h-%d" % held, 4 * GIB, self.AVAILABLE, self.FOOTPRINT
+        )
         assert ninth.admitted is True, (
             "the transient burst refusal never healed: %s" % (ninth.budget.as_dict(),)
         )
-
-
-# ── F10 — a non-positive ceiling is NEVER a grant ──────────────────────────
-
 
 class TestTheZeroCeilingIsNeverAGrant:
     """F10 — the floor-EXEMPT path could admit ``ceiling_i = 0``.

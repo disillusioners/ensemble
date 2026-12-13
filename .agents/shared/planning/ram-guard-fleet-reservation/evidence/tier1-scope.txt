@@ -1,0 +1,207 @@
+# Tier-1 scoped gate — FROZEN FILE LIST (base leg)
+# =============================================================================
+# BASE SHA        : 56de0a8173c9cf3143c5c4b2dd99c9023c0f0c99
+# BASE WORKTREE   : /home/nea/ensemble-src-wt-ram-guard-base  (detached, pristine)
+# TIP WORKTREE    : /home/nea/ensemble-src-wt-ram-guard-fleet-reservation
+#                   branch fix/ram-guard-fleet-reservation (base = same sha)
+# HOST            : ensemble-vm, Linux 6.8.0-149-generic, x86_64
+# OWNER           : base leg (tester).  THIS LIST IS FROZEN — the tip leg MUST
+#                   use this exact list, byte for byte. Do NOT re-derive per leg.
+# OWNER OF FILE   : base leg (one of three legs sharing the evidence dir)
+#
+# HOW IT WAS DERIVED (three components, union):
+#   (a) PACKS.md scope rows at 56de0a81 — read from the BASE WORKTREE
+#       (.agents/tester/PACKS.md), never from the canonical checkout
+#       (canonical checkout is detached 3152 commits behind).  The union of
+#       the scope columns of the ram_guard pack rows:
+#         ram_guard_substrate_unit / runtime_unit / config_router_unit /
+#         bash_real / proc_real / fairness_real / budget_unit_test /
+#         scope_real_test / platform_gate_unit_test / breachless_refusal_unit_test /
+#         fix_cycle_unit_test / kill_ordering_unit_test / reservation_unit_test /
+#         truth_unit_test
+#       => 33 files (D2=31 + D1=2; D1 = the two reservation files, which at the
+#          darwin revs were absent at base and were therefore a separate class)
+#   (b) darwin-alignment members — files that were in the DARWIN artifact's D2=34
+#       and are present at our base, so the tip leg can compare against the
+#       darwin red set directly: tests/test_api.py, tests/unit/metrics/
+#       test_metrics_family_adjudication.py, tests/unit/services/
+#       test_engine_diff_audit.py, tests/unit/services/event_registry/
+#       test_bridges.py                                        => +4
+#   (c) ram_guard helper modules present at our base (0 collected nodes; they
+#       carry no tests but ARE part of the ram-guard test module and were
+#       members of the darwin scope shape)                    => +3
+#   (d) NEW at our base since the darwin base: tests/unit/tools/
+#       test_git_refusal_envelope.py (references ram_guard)    => +1
+#   TOTAL: 41 files
+#
+# DERIVATION RULE (validated against the darwin artifact before use):
+#   (all tests/**/*.py referencing "ram_guard" at the rev, EXCLUDING tests/packs/)
+#   UNION (branch-diff-modified test files present at both revs)
+#   MINUS (zero-node helper modules)
+#   -> reproduces the darwin BASE D2 node signature EXACTLY: 767 collected at
+#      base c113e00cd (33 node-bearing files, verified by per-file census).
+#
+# RECONCILIATION vs the darwin artifact (2026-12-11-ram-gate-darwin-redset-at-
+# fc1a077fc.md): darwin D2 = 34 files / 767 nodes at c113e00cd;
+# darwin D1 = 2 files (reservation_ledger + reservation_leaks, ABSENT at the
+# darwin base).  Ours: 41 files, of which 38 are D2-class and 2 are D1-class
+# (present at our base, so the darwin's D1/D2 split no longer applies).
+# File-count delta is explained in base-leg-reds.md §5.
+#
+# NOTES
+# - Run FROM the base worktree root so any stray append lands in the scratch.
+# - `tests/packs/ram_guard_phase6_mutation_matrix.py` is deliberately EXCLUDED:
+#   it is a mutation harness, not a pytest file, and it MUTATES SOURCE.
+# - `tests/test_api.py` is a broad API file (not ram-guard-scoped); it is in the
+#   scope only for darwin red-set comparability. It is reported SEPARATELY in
+#   the per-file census so the tip leg can exclude it if it prefers.
+# =============================================================================
+
+# =============================================================================
+# MEASUREMENT PROTOCOL (frozen — the TIP leg MUST use this identically)
+# =============================================================================
+# A WHOLE-SCOPE SINGLE SESSION IS IMPOSSIBLE ON THIS HOST. It was attempted and
+# aborted three times: the agent exec lane (systemd transient unit, MemoryMax
+# ~3.7-4.4 GiB, enforced by the RAM guard) is OOM-killed mid-session, and the
+# run ends with NO output and NO summary line. The darwin host never hit this
+# because on darwin the containment path is inert.
+#
+# PROTOCOL: PER-FILE ISOLATION. One pytest invocation PER FILE, in the order
+# below, with the SAME fence and flags. The red set is the UNION of the per-file
+# red sets. This is also strictly more robust than a single session (no
+# cross-file collection pollution).
+#
+# Per-file invocation (exact form used for every leg):
+#   cd <scratch> && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
+#     -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL -u DATABASE_URL_POSTGRES \
+#     -u ENSEMBLE_SELF_ENV -u DAEMON_PORT -u ENSEMBLE_BASH_TRACKING_ID \
+#     -u ENSEMBLE_PROC_TRACKING_ID -u ENSEMBLE_TRACKING_ID -u PG_TEST_USER \
+#     -u PG_TEST_PASSWORD \
+#     ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 \
+#     PYTHON_BIN=<venv>/bin/python ENS_MEASURE_SCRATCH=<scratch> \
+#     PYTHONPATH="<scratch>:/tmp" PYTEST_PLUGINS=ens_import_proof_base \
+#     timeout --signal=KILL --kill-after=2 45 \
+#     <venv>/bin/python -m pytest <ONE FILE> -v --tb=short --timeout=60 \
+#     -p no:cacheprovider
+#
+# DESELECT (the one node that cannot complete on this host — see
+# base-leg-reds.md §4 and §9):
+#   --deselect tests/unit/services/test_ram_guard_events.py::TestLifespanWiring::test_driven_the_on_boot_starts_both_threads_and_wires_the_facade
+#
+# IMPORT PROOF: /tmp/ens_import_proof_base.py — raises in pytest_configure if
+# `daemon.__file__` resolves outside ENS_MEASURE_SCRATCH. Negative control
+# verified LIVE (exit 3, INTERNALERROR "IMPORT-PROOF FAIL: daemon resolved to
+# /home/nea/ensemble-src-wt-ram-guard-base/daemon/__init__.py, not inside
+# /tmp/ens-darwin-recon"); positive control green (12 collected, rc=0).
+# PYTHONPATH must put the scratch FIRST so `daemon` resolves inside it.
+#
+# RED-SET EXTRACTION (the darwin artifact's recipe, unchanged):
+#   grep -E "^FAILED " <out> | sed -E 's/^FAILED //; s/ - .*$//' | LC_ALL=C sort -u
+#   LC_ALL=C sort -u <ids> > <name>.failed.sorted.txt ; shasum -a 256 <file>
+# `grep '^FAILED'` ONLY — never `grep -E '^(FAILED|ERROR)'` (phantom reds from
+# the repeated --tb=short traceback line).
+#
+# BASE-LEG RESULT (for the tip leg's comparison — see base-leg-reds.md):
+#   scope files 41 | collected 867 | failed 22 | passed 819 | skipped 2
+#   deselected 1 | unmeasured 23 (test_ram_guard_platform_gate.py)
+#   tier-1 red-set sha256 = 486ac154270e198adfb97630d3373bdd0ad39ed63842ee3c5aa9d6e3e2311c2b
+#   pack-union (3 reds) sha256 = 20bcfd418151cb6cc7cb1f616ed14a56c7e6a11633f378a8dae827991a6826a0
+#
+# -----------------------------------------------------------------------------
+# BOOT-SWEEP OVERLAY (measurement instrument — approved 2026-12-12, part 2)
+# -----------------------------------------------------------------------------
+# TWO files cannot complete WITHOUT an instrument on this host, because the boot
+# path runs the real host boot sweep and `systemctl stop <ensemble-exec-*.service>`
+# never returns:
+#   tests/unit/services/test_ram_guard_platform_gate.py   (25 nodes)
+#   tests/unit/services/test_ram_guard_events.py           (27 nodes)
+# The un-isolated run also tries to STOP OTHER LANES' live exec units — including
+# this lane's own. TREAT BOTH FILES AS ARMED: never run them un-isolated.
+#
+# INSTRUMENT: /tmp/ens_boot_sweep_overlay.py (OUTSIDE the repo — the tree is
+# untouched). Loaded with a COMMA-separated plugin list (pytest does NOT accept
+# a space-separated PYTEST_PLUGINS value):
+#   PYTEST_PLUGINS="ens_import_proof_base,ens_boot_sweep_overlay"
+# It patches exactly ONE target in pytest_configure:
+#   daemon.services.ram_guard.platform.linux_cgroup.run
+#   original  : run(argv: Sequence[str], *, timeout: float = 15.0) -> CommandResult
+#   intercepts: ["systemctl","stop",<unit>] where <unit> startswith "ensemble-exec-"
+#               -> CommandResult(returncode=0, stdout="", stderr="")
+#   passes through UNCHANGED: systemctl list-units, systemctl reset-failed, all else
+#   degrades to a NO-OP (prints "BOOT_SWEEP_OVERLAY: INACTIVE") if the module or
+#   `run` is absent.
+# Liveness markers printed by the instrument (present in the captured output):
+#   "BOOT_SWEEP_OVERLAY: active"                              (at configure)
+#   "BOOT_SWEEP_OVERLAY: intercepted N systemctl stop calls"  (at session finish)
+# CANONICAL SOURCE: /tmp/ens_boot_sweep_overlay.py
+#   sha256 bb1061da4124614d696b018c242f6b964b8ef96fbd3990bcf97b7a8f0a8f4901
+#   (the FULL source is reproduced inline in base-leg-reds.md §12.1b so the
+#    instrument is reproducible even if /tmp is wiped — /tmp is ephemeral)
+# NOTE: an equivalent earlier implementation (mine) printed
+#   "BOOT_SWEEP_OVERLAY: active — linux_cgroup.run patched; ..." and
+#   "BOOT_SWEEP_OVERLAY: intercepted N `systemctl stop ensemble-exec-*` call(s)"
+# and produced IDENTICAL results (25/25 and 27/27, 0 reds, empty-set digest).
+# Two independent implementations, one result.
+# The interception COUNT varies between runs (7 vs 11 observed) because the
+# number of lingering ensemble-exec-* units on the host varies with other lanes'
+# activity — it is host state, NOT a measurement constant. The RESULTS
+# (25 passed / 27 passed / 0 reds) are identical across runs.
+# WHY IT IS ACCEPTABLE: the overlay changes only the DESTRUCTIVE HOST SIDE
+# EFFECT. `boot_sweep` counts `stopped += 1` per unit REGARDLESS of the stop's
+# return code, so its returned (stopped_count, errors) is UNCHANGED, and
+# `cleanup_unit` discards `stop_unit`'s boolean. NO assertion in either file is
+# disabled — see base-leg-reds.md §12.2.
+#
+# THE TIP LEG MUST APPLY THIS OVERLAY TO BOTH FILES, IDENTICALLY.
+# Base-leg results under the overlay:
+#   test_ram_guard_platform_gate.py : 25 collected / 25 PASSED / 0 failed (rc=0)
+#   test_ram_guard_events.py         : 27 collected / 27 PASSED / 0 failed (rc=0)
+#   both red sets = EMPTY (sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855)
+# => the tier-1 red set and digest are UNCHANGED by the overlay (22 reds,
+#    486ac154270e198adfb97630d3373bdd0ad39ed63842ee3c5aa9d6e3e2311c2b);
+#    the overlay removed the BLIND SPOT, it added no reds.
+#    Full scope under the overlay: 867 collected / 22 failed / 843 passed /
+#    2 skipped / 0 deselected / 0 UNMEASURED.
+# =============================================================================
+
+tests/helpers/ram_guard_harness.pytests/helpers/ram_guard_harness.py
+tests/helpers/ram_guard_lane_doubles.py
+tests/test_api.py
+tests/tools/test_bash_ram_guard.py
+tests/tools/test_proc_ram_guard.py
+tests/tools/test_ram_guard_fairness.py
+tests/unit/metrics/test_metrics_family_adjudication.py
+tests/unit/routers/test_resources_ram_guard.py
+tests/unit/services/event_registry/test_bridges.py
+tests/unit/services/ram_guard_fixtures.py
+tests/unit/services/test_engine_diff_audit.py
+tests/unit/services/test_ram_guard_breachless_refusal.py
+tests/unit/services/test_ram_guard_budget.py
+tests/unit/services/test_ram_guard_ceiling.py
+tests/unit/services/test_ram_guard_channel_4e.py
+tests/unit/services/test_ram_guard_d_baseline.py
+tests/unit/services/test_ram_guard_errors.py
+tests/unit/services/test_ram_guard_events.py
+tests/unit/services/test_ram_guard_fix_cluster_g.py
+tests/unit/services/test_ram_guard_fix_cycle_a.py
+tests/unit/services/test_ram_guard_fix_cycle_b.py
+tests/unit/services/test_ram_guard_fix_cycle_c1.py
+tests/unit/services/test_ram_guard_fix_cycle_c2.py
+tests/unit/services/test_ram_guard_fix_cycle_d.py
+tests/unit/services/test_ram_guard_fix_cycle_e.py
+tests/unit/services/test_ram_guard_fix_cycle_f1.py
+tests/unit/services/test_ram_guard_guard.py
+tests/unit/services/test_ram_guard_interactions.py
+tests/unit/services/test_ram_guard_kill_ordering.py
+tests/unit/services/test_ram_guard_ladder.py
+tests/unit/services/test_ram_guard_phase6.py
+tests/unit/services/test_ram_guard_platform_gate.py
+tests/unit/services/test_ram_guard_reconcile_fence.py
+tests/unit/services/test_ram_guard_reservation_leaks.py
+tests/unit/services/test_ram_guard_reservation_ledger.py
+tests/unit/services/test_ram_guard_scope_real.py
+tests/unit/services/test_ram_guard_spawn_truth.py
+tests/unit/services/test_ram_guard_tree_reader.py
+tests/unit/services/test_ram_guard_verdict.py
+tests/unit/test_ram_guard_config.py
+tests/unit/tools/test_git_refusal_envelope.py

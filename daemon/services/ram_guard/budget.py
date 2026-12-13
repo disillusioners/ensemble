@@ -123,6 +123,13 @@ DEFAULT_RESERVE_CAP_BYTES = 2147483648
 #: registered-unsampled).  Default 2 GiB.
 DEFAULT_UNMEASURED_BUDGET_BYTES = 2147483648
 
+#: The PAPER floor's CAP — the per-execution paper an UNMEASURED
+#: execution holds.  The effective paper floor is DERIVED from F (the
+#: admission floor) at the ledger's construction (``min(F, this)``), so it
+#: stays correct under any operator-chosen F and needs NO composition-root
+#: change.  NOT a knob (the DQ7 house rule) and NOT a managed key.
+PAPER_FLOOR_CAP_BYTES = 67108864
+
 #: ``TTL`` — the safety net for an admitted entry that NEVER registers
 #: (leak shapes: register-returns-None / register-raises /
 #: register-never-called, when the lane's own release also never ran).
@@ -252,8 +259,8 @@ def _paper_of(
 ) -> int:
     """The derived reservation paper of ONE execution (§3.2, pure).
 
-    Fresh/unsampled ⇒ ``min(F, ceiling)``; sampled ⇒
-    ``clamp(measured + M, F, min(ceiling, RC))``.  This is the ONLY
+    Fresh/unsampled ⇒ ``min(paper_floor, ceiling)``; sampled ⇒
+    ``clamp(measured + M, paper_floor, min(ceiling, RC))``.  This is the ONLY
     place the per-execution paper arithmetic lives.
     """
     ceiling = max(0, int(ceiling_bytes))
@@ -276,12 +283,35 @@ def _view_fields(item: Any) -> tuple[str, str, int, int, int]:
     Works for registry records (``SpawnRecord``) and in-flight entries
     alike — the entries project ``last_total_bytes = 0`` and
     ``samples = 0`` by construction.
+
+    **The TRI-STATE ledger anchor (the fleet-reservation lane).**  A
+    service-contained record's measurement comes from the unit's cgroup,
+    not from the client's ``/proc`` tree, so the record carries an
+    explicit anchor:
+
+    * ``""`` — NO cgroup basis (tracked containment, or the enforcer is
+      not the cgroup enforcer) ⇒ the view is the EXISTING ``/proc`` view,
+      byte-identical to the pre-fix behaviour;
+    * ``"measured"`` — the unit's cgroup was read ⇒ the view is
+      ``(ledger_measured_bytes, 1)``;
+    * ``"vanished"`` — the unit's cgroup is GONE ⇒ the view is UNSAMPLED
+      ⇒ the paper is the SMALL floor (the execution is over).
+
+    An in-flight entry carries no anchor ⇒ the ``/proc`` branch ⇒ fresh.
     """
     item_id = str(getattr(item, "tracking_id", "") or getattr(item, "reservation_id", "") or "")
     lane_key = str(getattr(item, "lane_key", "") or LANE_KEY_DAEMON)
     ceiling = int(getattr(item, "ceiling_bytes", 0) or 0)
-    measured = int(getattr(item, "last_total_bytes", 0) or 0)
-    samples = int(getattr(item, "samples", 0) or 0)
+    anchor_state = str(getattr(item, "ledger_anchor_state", "") or "")
+    if anchor_state == "measured":
+        measured = max(0, int(getattr(item, "ledger_measured_bytes", 0) or 0))
+        samples = 1
+    elif anchor_state == "vanished":
+        measured = 0
+        samples = 0
+    else:
+        measured = int(getattr(item, "last_total_bytes", 0) or 0)
+        samples = int(getattr(item, "samples", 0) or 0)
     return item_id, lane_key, ceiling, measured, samples
 
 
@@ -331,6 +361,12 @@ class BudgetLedger:
         self._fleet_hard_cap_bytes = int(fleet_hard_cap_bytes)
         self._lane_fraction = float(lane_fraction)
         self._ceiling_floor_bytes = int(ceiling_floor_bytes)
+        #: The PAPER floor — DERIVED from F (the admission floor), never a
+        #: knob: the ledger's per-execution paper for an UNMEASURED
+        #: execution is the SMALL floor, not the admission floor.
+        self._paper_floor_bytes = max(
+            0, min(self._ceiling_floor_bytes, PAPER_FLOOR_CAP_BYTES)
+        )
         self._reserve_margin_bytes = max(0, int(reserve_margin_bytes))
         self._reserve_cap_bytes = max(0, int(reserve_cap_bytes))
         self._unmeasured_budget_bytes = max(0, int(unmeasured_budget_bytes))
@@ -478,7 +514,7 @@ class BudgetLedger:
                     ceiling_bytes=ceiling,
                     last_total_bytes=measured,
                     samples=samples,
-                    floor_bytes=self._ceiling_floor_bytes,
+                    floor_bytes=self._paper_floor_bytes,
                     margin_bytes=self._reserve_margin_bytes,
                     reserve_cap_bytes=self._reserve_cap_bytes,
                 )
@@ -616,7 +652,7 @@ class BudgetLedger:
                     ceiling_bytes=ceiling,
                     last_total_bytes=item_measured,
                     samples=samples,
-                    floor_bytes=self._ceiling_floor_bytes,
+                    floor_bytes=self._paper_floor_bytes,
                     margin_bytes=self._reserve_margin_bytes,
                     reserve_cap_bytes=self._reserve_cap_bytes,
                 )
@@ -721,7 +757,7 @@ class BudgetLedger:
                 ceiling_bytes=ceiling_i,
                 last_total_bytes=0,
                 samples=0,
-                floor_bytes=self._ceiling_floor_bytes,
+                floor_bytes=self._paper_floor_bytes,
                 margin_bytes=self._reserve_margin_bytes,
                 reserve_cap_bytes=self._reserve_cap_bytes,
             )
@@ -779,7 +815,7 @@ class BudgetLedger:
                 ceiling_bytes=entry.ceiling_bytes,
                 last_total_bytes=0,
                 samples=0,
-                floor_bytes=self._ceiling_floor_bytes,
+                floor_bytes=self._paper_floor_bytes,
                 margin_bytes=self._reserve_margin_bytes,
                 reserve_cap_bytes=self._reserve_cap_bytes,
             )
@@ -898,7 +934,7 @@ class BudgetLedger:
                     ceiling_bytes=ceiling,
                     last_total_bytes=item_measured,
                     samples=samples,
-                    floor_bytes=self._ceiling_floor_bytes,
+                    floor_bytes=self._paper_floor_bytes,
                     margin_bytes=self._reserve_margin_bytes,
                     reserve_cap_bytes=self._reserve_cap_bytes,
                 )
@@ -923,7 +959,7 @@ class BudgetLedger:
                 ceiling_bytes=ceiling,
                 last_total_bytes=measured,
                 samples=samples,
-                floor_bytes=self._ceiling_floor_bytes,
+                floor_bytes=self._paper_floor_bytes,
                 margin_bytes=self._reserve_margin_bytes,
                 reserve_cap_bytes=self._reserve_cap_bytes,
             )

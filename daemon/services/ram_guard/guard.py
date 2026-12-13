@@ -353,6 +353,19 @@ class RamGuard:
         self._platform = platform
         self._lane_poll_seconds = float(lane_poll_seconds)
         self._sweep_every_ticks = int(sweep_every_ticks)
+        # ── the unit-state probe (the A1 reader's observability) ──
+        #: The per-tick env-stamp index (the free POSITIVE liveness term).
+        self._tick_stamp_index: dict = {}
+        #: The probe's counters (the SIGNAL — a NUMBER, never a log line).
+        self._unit_state_probe_reads = 0
+        self._unit_state_probe_failures = 0
+        self._unit_state_probe_warnings = 0
+        #: The latch's state (one warning per fault signature).
+        self._unit_state_latch_signature = ""
+        self._unit_state_episode_failures = 0
+        self._unit_state_last_warn_at = 0.0
+        self._unit_state_failure_streak = 0
+        self._unit_state_success_streak = 0
 
         # ── D2 — the sizing knobs ──
         self._explicit_ceiling_mib = ceiling_mib
@@ -1393,12 +1406,26 @@ class RamGuard:
         with self._lock:
             if getattr(record, "reservation_returned", False):
                 return
+            # R-A / N8 (review): the grant is released FIRST and only then is
+            # the flag set.  The OLD order set the flag first ⇒ a raise inside
+            # release_grant would leave the flag set and the reservation LEAKED
+            # (every retry would early-return and the paper would never come
+            # back).  release_grant is idempotent by ID ⇒ a retry after a raise
+            # completes the return exactly once.  The whole check → release →
+            # set sequence stays under the guard lock, so it remains atomic.
+            #
+            # Ledger-first, by ID (the in-flight entry is usually already
+            # gone — the registration handed it off; this covers an
+            # unregistered/admitted-then-released shape).
+            self._budget.release_grant(getattr(record, "tracking_id", "") or "")
             record.reservation_returned = True
-        # Ledger-first, by ID (the in-flight entry is usually already
-        # gone — the registration handed it off; this covers an
-        # unregistered/admitted-then-released shape).
-        self._budget.release_grant(getattr(record, "tracking_id", "") or "")
-        self._reconcile_budget(time.time())
+            # _reconcile_budget now sits INSIDE the lock, immediately AFTER the
+            # flag: it re-derives and publishes the ledger's view, so the paper
+            # reads as RETURNED in the same critical section that returned it
+            # (no window where the flag says "returned" while the derived view
+            # still holds the paper).  Lock order is guard → ledger (the
+            # ledger's lock never reaches back) ⇒ no inversion.
+            self._reconcile_budget(time.time())
         # The record's OWN static field is bookkeeping only (the ledger
         # is derived); keep the legacy attribute write for observers.
         reserved = int(getattr(record, "reserved_bytes", 0) or 0)
@@ -1445,6 +1472,34 @@ class RamGuard:
             self._reconcile_budget(time.time())
         return released
 
+    def _retire_record(self, tracking_id: str, record: SpawnRecord) -> None:
+        """THE ONE retire path — pop → mark_released → _remember_released →
+        _release_reservation_once.
+
+        **Why it is ONE block (R1).**  The POP makes the record disappear
+        from ``budget_snapshot()['executions']``; the FLAG
+        (``reservation_returned``) is what returns the PAPER (the ledger's
+        view EXCLUDES returned reservations); ``mark_released()`` gives the
+        terminal state; ``_remember_released()`` keeps the verdict
+        readable.  Skipping a step breaks real behaviour — so every exit
+        path calls THIS.
+
+        **Idempotent:** the paper's return is guarded by
+        ``reservation_returned`` (set under the lock), so two racing paths
+        cannot double-release it.
+
+        **The lock:** ``self._lock`` is an ``RLock`` ⇒ this is safe to call
+        from inside a held lock (the sweep and the ladder's terminal block
+        hold it).
+        """
+        with self._lock:
+            self._registry.pop(tracking_id, None)
+            record.mark_released()
+            self._remember_released(record)
+            # C2: the pop MUST also return the grant, or the ledger leaks
+            # one reservation per retire.
+            self._release_reservation_once(record)
+
     def release(self, tracking_id: str, *, force: bool = False) -> bool:
         """The guard-side release API.
 
@@ -1467,13 +1522,16 @@ class RamGuard:
                     # The scan-completeness gate (leader ruling, P1):
                     # emptiness is unprovable on an incomplete scan.
                     return False
-            self._registry.pop(tracking_id, None)
-            record.mark_released()
-            self._remember_released(record)
-        # The RESERVATION returns to the budget (the execution is gone) —
-        # through the ONE idempotent retire.
-        self._release_reservation_once(record)
-        return True
+            # The ONE retire path (pop → mark_released → _remember_released →
+            # _release_reservation_once) — called INSIDE the gate's lock scope
+            # (review MAJOR-1): "check + pop" is ONE atomic step, so a claim
+            # set by the tick between the gates and the pop is impossible (the
+            # ladder would otherwise find no registry row while the paper was
+            # returned).  The sweep and the ladder's terminal block call the
+            # helper inside their own lock scope the same way; the lock is an
+            # RLock ⇒ re-entering it here is safe.
+            self._retire_record(tracking_id, record)
+            return True
 
     def _remember_released(self, record: SpawnRecord) -> None:
         self._released[record.tracking_id] = record
@@ -1549,6 +1607,9 @@ class RamGuard:
         # that reaches the ORPHAN (re-parented to init ⇒ outside both the
         # pgid relation and the ppid closure). ──
         stamp_index = self._scan_env_stamp_index(records)
+        # the FREE positive-liveness term (the unit-state predicate reads
+        # it: a live process carrying this execution's stamp ⇒ ALIVE)
+        self._tick_stamp_index = stamp_index
         if not table.scan_complete:
             # Skip-fast: enumeration failed — increment enumeration_failures
             # for every record under a SINGLE lock instead of per-record.
@@ -1559,6 +1620,10 @@ class RamGuard:
         else:
             for record in records:
                 self._sample_record(record, table, now, stamp_index)
+        # ── the fence-gated tick-rate retire leg (A2) — it runs BEFORE the
+        # sweep, so a record it retired is no longer in the registry when
+        # the sweep looks.
+        self._retire_vanished_units()
         if self._sweep_every_ticks > 0 and self._ticks % self._sweep_every_ticks == 0:
             self._liveness_sweep()
         # ── The measured-anchored reconciliation (v0.32.49, §3.2) — the
@@ -1623,6 +1688,11 @@ class RamGuard:
         # exhausted 8 GiB of swap BEFORE the kernel OOM killed it, and a
         # pure-RSS accounting is blind to that).
         reading = read_tree_rss_swap(self._proc_root, members)
+
+        # ── the ledger's measurement anchor (B1) — OUTSIDE the guard lock
+        # (the anchor's read touches the platform seam; a fork must never
+        # happen under the guard lock).
+        self._update_ledger_anchor(record)
 
         with self._lock:
             # Leader ruling (extended, cycle 3) — ALL consumers read the
@@ -1844,6 +1914,310 @@ class RamGuard:
             depth += 1
         return closure
 
+    # ── the unit-state reader (A1) + the R6 predicate ─────────────────────
+
+    #: The unit-state tri-state.
+    UNIT_STATE_ALIVE = "ALIVE"
+    UNIT_STATE_GONE = "GONE"
+    UNIT_STATE_UNKNOWN = "UNKNOWN"
+
+    def _read_unit_state(self, record):
+        """The unit's OWN state — the CACHED read (NO extra fork).
+
+        ``None`` ⇒ the read FAILED (rc != 0) or the platform has no such
+        reader ⇒ the caller treats the state as UNKNOWN — never as
+        "gone".
+        """
+        enforcer = self._enforcer
+        if enforcer is None:
+            return None
+        reader = getattr(enforcer, "unit_state", None)
+        if not callable(reader):
+            return None
+        unit = getattr(record, "unit", None)
+        if not unit:
+            return None
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            unit=str(unit),
+            tracking_id=str(record.tracking_id),
+            metadata={"lane": record.lane},
+        )
+        with self._lock:
+            self._unit_state_probe_reads += 1
+        try:
+            state = reader(handle)
+        except Exception:  # noqa: BLE001 — the probe never raises
+            self._note_unit_state_failure(time.time(), "exception")
+            return None
+        if state is None:
+            self._note_unit_state_failure(time.time(), "read-failed")
+            return None
+        self._note_unit_state_success(time.time())
+        return state
+
+    def _escape_excluded(self) -> bool:
+        """Could the payload have escaped its unit's cgroup?
+
+        **ONLY the deny fence excludes it.**  With the fence armed the
+        payload cannot reach either bus socket ⇒ it cannot mint a sibling
+        unit ⇒ everything it spawned stays in its cgroup ⇒ the cgroup's
+        absence IS the payload's death.  The fence is a PATH denial, not a
+        sandbox (``config.py:1884-1888``) ⇒ this is sound to the fence's
+        DOCUMENTED scope.
+
+        With the fence OFF (production) ⇒ ``False`` ⇒ the fast path never
+        fires ⇒ the reservation is KEPT (fail-safe).
+        """
+        return bool(self._exec_deny_unit_spawn)
+
+    def _unit_state(self, record) -> str:
+        """ALIVE / GONE / UNKNOWN — the R6 predicate.
+
+        **GONE ⇒ the PAYLOAD is dead** — and that is only provable when
+        the payload could not have escaped its unit's cgroup (the deny
+        fence).  With the fence OFF the answer is UNKNOWN ⇒ the
+        reservation is KEPT.
+
+        The reference path is the unit's REPORTED ``ControlGroup`` when it
+        is non-empty, else the path the guard OBSERVED ALIVE for that unit
+        earlier (``record.unit_cgroup_path``) — gated on that field being
+        non-empty, so "not started" can never read as "gone" (the
+        cluster-E conflation).
+        """
+        if not self._is_service_contained(record):
+            return self.UNIT_STATE_UNKNOWN
+        if not getattr(record, "unit", None):
+            return self.UNIT_STATE_UNKNOWN
+        if record.claim_token is not None:
+            # a CLAIMED record's release is deferred to the lane
+            return self.UNIT_STATE_UNKNOWN
+        # the POSITIVE liveness term — the per-tick env-stamp index (the
+        # tick already computed it ⇒ FREE): a live process carries this
+        # execution's stamp ⇒ the payload lives ⇒ ALIVE.
+        if (self._tick_stamp_index or {}).get(record.tracking_id):
+            return self.UNIT_STATE_ALIVE
+        state = self._read_unit_state(record)
+        if state is None:
+            # the read FAILED ⇒ UNKNOWN (never ALIVE, never GONE)
+            return self.UNIT_STATE_UNKNOWN
+        reported = str(getattr(state, "control_group", "") or "")
+        remembered = str(getattr(record, "unit_cgroup_path", "") or "")
+        reference = reported or remembered
+        if not reference:
+            # the unit was never observed ⇒ "not started" is NOT "gone"
+            return self.UNIT_STATE_UNKNOWN
+        path = Path(self._cgroup_root) / reference.lstrip("/")
+        if path.is_dir():
+            if reported:
+                with self._lock:
+                    record.unit_cgroup_path = reported
+            return self.UNIT_STATE_ALIVE
+        # the cgroup is GONE — the unit itself must be finished too
+        if str(getattr(state, "active_state", "")) not in ("inactive", "failed"):
+            return self.UNIT_STATE_UNKNOWN
+        if not remembered:
+            # the unit was NEVER observed alive ⇒ "not started" ≠ "gone"
+            return self.UNIT_STATE_UNKNOWN
+        if not self._escape_excluded():
+            # R6: the escape cannot be excluded ⇒ KEEP the reservation
+            return self.UNIT_STATE_UNKNOWN
+        return self.UNIT_STATE_GONE
+
+    def _retire_vanished_units(self) -> int:
+        """The fence-gated tick-rate retire leg (A2).
+
+        **LAZY (R-GO-2a): with the deny fence OFF the leg never runs and
+        never reads** ⇒ the production cost is ZERO — no subprocess, no
+        extra read, no warning.
+
+        The gates it bypasses, for SERVICE-CONTAINED records only: the
+        ``samples <= 0`` gate and the ``group_scan_complete`` gate (that
+        gate is the CLIENT group's ``/proc`` scan-completeness; under
+        service containment the emptiness question is answered by the
+        unit).  The ``claim_token`` gate is NOT bypassed — a claimed
+        record's release is deferred to the lane.
+        """
+        if not self._exec_deny_unit_spawn:
+            return 0
+        with self._lock:
+            records = list(self._registry.values())
+        retired = 0
+        for record in records:
+            if not self._is_service_contained(record):
+                continue
+            if record.claim_token is not None:
+                continue
+            if getattr(record, "state", "") == STATE_KILL_FAILED:
+                # Leader's rule (T-B3): the GONE leg must NOT retire a
+                # record whose kill FAILED — the survivors may still hold
+                # their memory (the union is not confirmed empty), so the
+                # paper stays until it is.
+                continue
+            if self._unit_state(record) != self.UNIT_STATE_GONE:
+                continue
+            with self._lock:
+                if record.tracking_id not in self._registry:
+                    continue
+                # Review MAJOR-2: the claim/state re-check AND the retire must
+                # happen in ONE lock scope.  A claim set between the earlier
+                # gates and this point would otherwise let the leg pop a
+                # CLAIMED record (the lane's publish would then find no row).
+                # The lock is an RLock ⇒ the helper is safe to call here.
+                if record.claim_token is not None:
+                    continue
+                if getattr(record, "state", "") == STATE_KILL_FAILED:
+                    continue
+                self._retire_record(record.tracking_id, record)
+            retired += 1
+        return retired
+
+    def _note_unit_state_failure(self, now: float, kind: str) -> None:
+        """The unit-state read's FAILURE leg — count it, latch the WARNING.
+
+        **The counter is the SIGNAL** (bumped on EVERY failure); **the
+        WARNING is LATCHED** per fault signature — the reconcile fence's
+        discipline (the 1 s cache TTL against a 1 Hz tick would otherwise
+        produce one WARNING per second per record, forever).
+        """
+        with self._lock:
+            self._unit_state_probe_failures += 1
+            self._unit_state_failure_streak += 1
+            self._unit_state_success_streak = 0
+            if self._unit_state_latch_signature == kind:
+                self._unit_state_episode_failures += 1
+                return
+            self._unit_state_latch_signature = kind
+            self._unit_state_episode_failures = 1
+            self._unit_state_last_warn_at = float(now)
+            episode = self._unit_state_episode_failures
+            self._unit_state_probe_warnings += 1
+        logger.warning(
+            "ram-guard: the unit-state read FAILED (kind=%s) — the unit's "
+            "state is UNKNOWN; the reservation is KEPT (episode failures=%d; "
+            "the warning is latched until %d clean reads and %ds)",
+            kind,
+            episode,
+            RAM_GUARD_RECONCILE_LATCH_REARM_SUCCESSES,
+            int(RAM_GUARD_RECONCILE_LATCH_REARM_SECONDS),
+        )
+
+    def _note_unit_state_success(self, now: float) -> None:
+        """The unit-state read's SUCCESS leg — the latch's re-arm rule.
+
+        A success does NOT immediately re-arm the latch: a flapping fault
+        must NEVER re-warn.  The latch re-arms only after BOTH the
+        consecutive-success count AND the elapsed-since-warning legs hold.
+        """
+        with self._lock:
+            self._unit_state_success_streak += 1
+            self._unit_state_failure_streak = 0
+            if not self._unit_state_latch_signature:
+                return
+            if (
+                self._unit_state_success_streak
+                < RAM_GUARD_RECONCILE_LATCH_REARM_SUCCESSES
+            ):
+                return
+            if (
+                float(now) - self._unit_state_last_warn_at
+                < RAM_GUARD_RECONCILE_LATCH_REARM_SECONDS
+            ):
+                return
+            self._unit_state_latch_signature = ""
+            self._unit_state_episode_failures = 0
+            self._unit_state_last_warn_at = 0.0
+            self._unit_state_success_streak = 0
+
+    def unit_state_probe_stats(self) -> dict:
+        """The unit-state probe's OBSERVABLE numbers — never a log string."""
+        with self._lock:
+            return {
+                "reads": int(self._unit_state_probe_reads),
+                "failures": int(self._unit_state_probe_failures),
+                "warnings": int(self._unit_state_probe_warnings),
+                "latched": bool(self._unit_state_latch_signature),
+            }
+
+    # ── the ledger's measurement anchor (B1/R-GO-3) ───────────────────────
+
+    def _update_ledger_anchor(self, record) -> None:
+        """The TRI-STATE ledger anchor.
+
+        * **MEASURED** — the unit's cgroup was read ⇒ the anchor is the
+          unit's ``memory.current`` (the payload's REAL memory; the
+          client's ``/proc`` tree measures the WRAPPER).
+        * **VANISHED** — the unit reports NO cgroup ⇒ the ledger holds the
+          SMALL floor (the execution is over).
+        * **STICKY** — the cgroup exists but ``memory.current`` could not
+          be read ⇒ the PREVIOUS anchor is kept: the execution may be
+          GROWING, and freeing its paper would break the "a growing
+          execution never frees paper" invariant.
+        * **NO cgroup basis** — tracked containment, or the enforcer is
+          not the cgroup enforcer ⇒ the ledger keeps the ``/proc`` view,
+          byte-identical to the pre-fix behaviour.
+
+        The read is the enforcer's CACHED read ⇒ NO extra subprocess.
+        """
+        if not self._is_service_contained(record):
+            return
+        enforcer = self._enforcer
+        if enforcer is None:
+            return
+        usage_reader = getattr(enforcer, "usage", None)
+        if not callable(usage_reader):
+            return
+        unit = getattr(record, "unit", None)
+        if not unit:
+            return
+        state = self._read_unit_state(record)
+        if state is None or getattr(state, "read_failed", False):
+            # the read FAILED ⇒ the anchor is UNCHANGED (sticky) — a failed
+            # read is NEVER "the unit vanished"
+            return
+        reported = str(getattr(state, "control_group", "") or "")
+        if not reported:
+            # The empty-ControlGroup shape is what EVERY vanished unit reports —
+            # but "not started" is NOT "gone" (the lane's divergence #1; the same
+            # gate the retire leg enforces).  Review MINOR-3: without an
+            # OBSERVED-ALIVE path the anchor stays STICKY (unchanged) — otherwise
+            # a record in the arm()→register()→first-tick window is priced at the
+            # small floor for a tick, and a unit that never starts holds the
+            # small floor indefinitely.
+            if not str(getattr(record, "unit_cgroup_path", "") or ""):
+                return
+            # OBSERVED ALIVE, and now it reports NO cgroup ⇒ GONE ⇒ the SMALL floor
+            with self._lock:
+                record.ledger_anchor_state = "vanished"
+                record.ledger_measured_bytes = 0
+            return
+        # Leg B is the ALWAYS-ON leg, so it records its OWN "observed alive"
+        # evidence (review MINOR-3): the same field the retire leg uses.
+        # Without this, the fence-OFF production path (where leg A never runs)
+        # would have NO writer for the gate ⇒ the anchor could never read
+        # "vanished".  A NON-EMPTY reported ControlGroup is itself the evidence
+        # that the unit was observed alive.
+        if not str(getattr(record, "unit_cgroup_path", "") or ""):
+            with self._lock:
+                record.unit_cgroup_path = reported
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            unit=str(unit),
+            tracking_id=str(record.tracking_id),
+            metadata={"lane": record.lane},
+        )
+        try:
+            usage = usage_reader(handle)
+        except Exception:  # noqa: BLE001 — the anchor never raises
+            return
+        if getattr(usage, "complete", False):
+            with self._lock:
+                record.ledger_anchor_state = "measured"
+                record.ledger_measured_bytes = max(
+                    0, int(getattr(usage, "rss_bytes", 0) or 0)
+                )
+        # else: UNREADABLE-BUT-ALIVE ⇒ STICKY (the anchor is unchanged)
+
     # ── The liveness sweep (T15) ───────────────────────────────────────────
 
     def _liveness_sweep(self) -> None:
@@ -1863,12 +2237,8 @@ class RamGuard:
                     continue
                 if record.group_member_count > 0 or not getattr(record, "group_scan_complete", True):
                     continue
-                self._registry.pop(tracking_id, None)
-                record.mark_released()
-                self._remember_released(record)
-                # C2: the sweep pops the record — it MUST also return the
-                # grant, or the ledger leaks one reservation per sweep.
-                self._release_reservation_once(record)
+                # THE ONE retire path (the sweep's share of it).
+                self._retire_record(tracking_id, record)
 
     # ── The execution-lane thread ──────────────────────────────────────────
 
@@ -2080,11 +2450,8 @@ class RamGuard:
                 # The terminal resolution with an empty group — the
                 # lane releases (B21 trigger (ii)/(iii)).
                 if tracking_id in self._registry:
-                    self._registry.pop(tracking_id, None)
-                    record.mark_released()
-                    self._remember_released(record)
-                    # C2: the pop returns the grant.
-                    self._release_reservation_once(record)
+                    # THE ONE retire path (the ladder's share of it).
+                    self._retire_record(tracking_id, record)
 
         if refusal is not None:
             # A REFUSAL emits NO event (arch §17.2 — operational, not
