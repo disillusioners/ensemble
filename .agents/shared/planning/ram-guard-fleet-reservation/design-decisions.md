@@ -1548,11 +1548,17 @@ sensitive seams: `_paper_of`, `_registry_view()`, `_release_reservation_once`, t
 
 Porcelain after every run: only the lane's own files; **no `install-audit.jsonl` append**.
 
-**C0 — the boot-sweep triggers.** Two sweep triggers in `test_ram_guard_events.py`
-(18:36:11Z and 18:36:28Z–18:37:32Z across the repeated invocations), which also stopped a LIVE
-unit of the **iqa-harness** lane (`ensemble-exec-84eae80d...`, started 18:36:07Z, stopped
-18:36:11Z). **`test_ram_guard_events.py` must NOT be run un-isolated; the canonical overlay
-is T-D.**
+**C0 — the boot-sweep fires (A3: ONE window, ONE number, ONE scope).** The **18:36:11Z–18:37:32Z
+window** carried **FIVE sweep fires** — a **DERIVED, window-scoped** count (the sweep records no
+per-unit audit trail and its own log never reached the journal) — from this lane's own coder
+instance's verification runs over `test_ram_guard_events.py` (one shell loop at 18:36:11Z, then four
+retries). **It is NOT "two triggers": the two entries were the FIRST trigger and the RETRY GROUP,
+and the group's four members are fires of the same window.** One of them also stopped a LIVE unit of
+the **iqa-harness** lane (`ensemble-exec-84eae80d...`, started 18:36:07Z, stopped 18:36:11Z). **A
+further host-wide fire occurred in the 16:55:40Z–16:57:23Z window, whose exact count is NOT
+establishable** (established from the ownership spread of the units it stopped); **the day's total is
+not bounded** (the full-day enumeration was refused by the RAM guard). **`test_ram_guard_events.py`
+must NOT be run un-isolated; the canonical overlay is T-D.**
 
 ---
 
@@ -2259,10 +2265,10 @@ three corrections:
 * **(a) the overlay hash.** The message names the overlay's **EXTERNAL plugin** digest
   (`bb1061da…`, 2261 B) — the committed in-tree file is a **DIFFERENT artifact** (the relocated
   helper + its own docstring). The in-tree file's own digest is on its `IN-TREE-HASH` line:
-  **`4e312803832737d2e1e2cd85f58b8b265089192abe7851045b65ce32b560adc6`** for that file **with that
+  **`a431a9c4aec239f2360af0973c579f38155ba519b5315257b9124cd623cd53b9`** for that file **with that
   one line removed** (verifiable: delete the line, then `sha256sum`); the WHOLE-FILE digest as
   committed at `99ac48780` is
-  **`e19e62e5ab72ff53687cffc7c82c0f7c4006b4e70741fb3c68bfb191c488fe6c`**. **Both were re-measured
+  **`994f26bad788ff07dfe7d0feb1cedb7d2eaf909b9748816a9242cccf0b1159b7`**. **Both were re-measured
   from the COMMITTED file, not quoted.** (`bb1061da…` stays as it is — the EXTERNAL plugin, canonical
   for the base leg only, a legitimately different artifact.)
 * **(b) "the three stale reservation-lifecycle pins".** The count was PINS, not FILES: the re-cut
@@ -2329,6 +2335,13 @@ asserts, so a stale number cannot silently change the claim. Where a fact rests 
   ⇒ **prefix-only: NO ownership filter, NO aliveness check.**
 * **The action:** `boot_sweep()` calls `cleanup_unit(unit)` **per selected unit** (bounded by
   `BOOT_SWEEP_MAX_UNITS = 32`; the remainder is reported as an error, never silently kept).
+* **THE FRAMES — TIP-VERIFIED at `99ac48780`** (each frame's CONTENT checked, not just its number):
+  `boot_sweep()` = `daemon/services/ram_guard/platform/linux_cgroup.py:865` · `cleanup_unit()` =
+  `:831` · `stop_unit()` = `:824` · `run()` (the bounded `subprocess.run` wrapper) = `:911`.
+  **The base-sha numbers** — `boot_sweep` `:753`, `cleanup_unit` `:780`, `stop_unit` `:721`, the
+  stop's `runner([...], timeout=20.0)` `:715`, `run()` `:799` — are **base-era** (per the ANCHOR
+  POLICY above) and **do NOT resolve at the tip**; they are the numbers the tester's artifact
+  carries, and this lane never writes that artifact.
 * ⇒ **The boot sweep is HOST-WIDE, and it is the one and only mechanism in this guard that can
   stop another daemon's live tool lane.** It is gated by the master switch only — never by
   ownership.
@@ -2443,8 +2456,9 @@ asserts, so a stale number cannot silently change the claim. Where a fact rests 
     the fence restated as **BOOT-FROZEN, restart-required**.
 13. **N5–N7 (records):** kill-FAILED not system-wide; the fence **plus** the ownership stamp (the
     setuid residual); leg B's containment dependency — recorded, not fixed.
-14. **N11/N12 + N15–N17:** the overlay docstring carries the REAL incident inventory (five fires, one
-    foreign unit killed) and BOTH hashes; §11 relabelled (measured / input-dependent / derived, the
+14. **N11/N12 + N15–N17:** the overlay docstring carries the incident record (the 18:36 window's
+    **five DERIVED, window-scoped** fires, one foreign unit killed; **the day's total is NOT
+    bounded**) and BOTH hashes; §11 relabelled (measured / input-dependent / derived, the
     subset rule, the corrected caveat citation); the stale "untracked" statements fixed.
 15. **The harness reporting amendment + two disclosures:** measured vs PAPER with the basis inline,
     the disjoint four buckets, the cause split, the floor-count invariant; `release()` is NOT

@@ -18,17 +18,37 @@ NEUTRAL import location — because the ROOT ``tests/conftest.py`` installs it (
 importing from ``tests/unit/services/`` is a layering smell).  The CANONICAL SHAPE below is
 UNCHANGED, byte for byte (the helper body is byte-identical to the canonical instrument's).
 
-**WHY IT EXISTS — and the real incident inventory (review N11).**
+**WHY IT EXISTS — and the incident record (review N11, re-adjudicated under A1).**
 ``daemon.api._boot_ram_guard`` runs the REAL ``ram_guard.platform.linux_cgroup.boot_sweep()``
 whenever the guard switch is on — and the switch is ON by default when ``ENSEMBLE_RAM_GUARD`` is
 absent.  The sweep issues ``systemctl stop`` against EVERY lingering ``ensemble-exec-*.service``
-unit on the HOST, with no ownership filter.  In a test that is a live hazard, and it fired **FIVE
-times** on 2026-12-12:
+unit on the HOST, with no ownership filter.  In a test that is a live hazard.
 
-**ATTRIBUTION (exact — 2026-12-12).** The five fires were **THIS LANE'S OWN CODER
-INSTANCE'S** verification runs — its per-file sweep of the ram_guard test files, then four
-retries of ``test_ram_guard_events.py`` — **NOT the tester's runs** (its last overlay run was
-16:46Z) and **NOT another lane's**:
+**THE FIRE COUNT (A1 — the reviewer's wording, verbatim).** On 2026-12-12 the RAM-guard boot sweep
+fired **at least six times**: five during this lane's own coder instance's verification runs between
+18:36:11Z and 18:37:32Z — a **DERIVED** count, since the sweep records no per-unit audit trail and
+its own log never reached the journal — and **at least one further host-wide sweep fire in the
+16:55:40Z–16:57:23Z window**, established from the ownership spread of the units it stopped (units
+belonging to other activities on the host were stopped while still running, and only the host-wide
+sweep can stop a unit it does not own). The exact number of fires in that earlier window is **not
+establishable**, and the day's total is **not bounded** (the full-day enumeration was refused by the
+RAM guard). The five 18:36 fires are a **window-scoped** count, not a day count.
+
+**WHY NO FIRE COUNT IS EXACT (A1's findings).**
+* **No per-unit audit trail:** ``boot_sweep`` returns only a COUNT, ``cleanup_unit`` discards the
+  stop's return code, the module logger emits nothing, and no DB row / file / counter / event records
+  a stopped unit ⇒ a sweep leaves NO trace of WHAT it stopped.
+* **Three code paths emit the IDENTICAL ``systemctl stop ensemble-exec-*`` argv** ⇒ a stop line
+  identifies a STOPPED UNIT, never the ACTOR that stopped it.
+* **The discriminator is OWNERSHIP SPREAD:** ordinary teardown can only stop the unit it armed, and
+  the capability probe only its own ⇒ only the HOST-WIDE sweep can stop another activity's units.
+* **The ~19–21 s spacing between stops is the BLOCKED ``systemctl stop`` TIMEOUT, not evidence of
+  separate fires** — ONE sweep walking its list produces the same signature.
+
+**ATTRIBUTION (window-scoped, derived — 2026-12-12).** The five fires in the **18:36:11Z–18:37:32Z
+window** were **THIS LANE'S OWN CODER INSTANCE'S** verification runs — its per-file sweep of the
+ram_guard test files, then four retries of ``test_ram_guard_events.py`` — **NOT the tester's runs**
+(its last overlay run was 16:46Z) and **NOT another lane's**:
 
 * **#1 18:36:11Z** — a shell loop over the ram_guard test files (events was its 6th file) —
   stopped its own shell unit ``ae1abcaf…`` **AND one unit of ANOTHER commission**:
@@ -40,8 +60,8 @@ retries of ``test_ram_guard_events.py`` — **NOT the tester's runs** (its last 
 * **#4 18:37:08Z** — the same file, redirected to a file — stopped ``9cffa54e…``;
 * **#5 18:37:32Z** — the same file under ``setsid`` — stopped ``085fdfab…``.
 
-A window grep found exactly ONE foreign unit stopped. **This lane broke a sibling commission's
-unit; the record says so.**
+A window grep over the **18:36:11Z–18:37:32Z window** found exactly ONE foreign unit stopped.
+**This lane broke a sibling commission's unit; the record says so.**
 
 **The lesson, in one line:** a test that enters the real lifespan with the guard switch absent
 fires a HOST-WIDE stop; the ROOT autouse overlay (R-C / N13) now makes that protection
@@ -69,7 +89,7 @@ counts ``stopped += 1`` per unit regardless of the stop's return code (it append
 only on an exception) ⇒ the overlay does not change ``boot_sweep``'s returned
 ``(stopped_count, errors)``.
 
-IN-TREE-HASH: the sha256 of THIS file with this one line removed is `4e312803832737d2e1e2cd85f58b8b265089192abe7851045b65ce32b560adc6` (verifiable: delete this line, then sha256sum).
+IN-TREE-HASH: the sha256 of THIS file with this one line removed is `a431a9c4aec239f2360af0973c579f38155ba519b5315257b9124cd623cd53b9` (verifiable: delete this line, then sha256sum).
 """
 
 from __future__ import annotations
