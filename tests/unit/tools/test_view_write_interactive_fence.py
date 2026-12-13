@@ -518,7 +518,6 @@ def test_the_fence_never_raises(
     )
 
     assert out.startswith("Error:"), out
-    import logging
 
     caplog.set_level(logging.WARNING)
     _typed = "no strict interactive-view authority is available (the service exposes no strict path lookup and no engine is reachable)"
