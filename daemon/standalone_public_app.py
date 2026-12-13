@@ -648,10 +648,12 @@ def create_public_surface_app(
     # ``role=neutral`` — it never claims the public role.
     #
     # TWO TIERS, TWO TOKENS: ``role_source=`` is the ROLE's tier (env |
-    # yaml | absent | invalid). ``source=role-overlay`` is the BASE
-    # URL's tier (yaml | env | default) — a DIFFERENT key's tier, kept
-    # under its own token so the two can never be confused (the plan
-    # owner's phase-b B6 row).
+    # none — the ROLE's provenance label has EXACTLY TWO values and NEVER
+    # reads "yaml": the yaml cannot select the role, and the refusal of a
+    # yaml value is reported by the LOUD line, not by this label).
+    # ``source=role-overlay`` is the BASE URL's tier (yaml | env |
+    # default) — a DIFFERENT key's tier, kept under its own token so the
+    # two can never be confused (the plan owner's phase-b B6 row).
     _mode = resolve_standalone_mode(
         yaml_role=getattr(live_views_cfg, "standalone_role", None)
     )

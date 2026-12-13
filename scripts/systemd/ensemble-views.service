@@ -78,6 +78,64 @@ Environment=ENSEMBLE_INSTALL_DIR=/home/nea/agents-ensemble
 NoNewPrivileges=yes
 ProtectSystem=full
 ProtectHome=read-only
+
+# ── The write paths (the surface must be able to WRITE) ───────────────────
+# THE RULING: "the boot surviving is not the contract; the public surface
+# must be able to WRITE." ProtectSystem=full and ProtectHome=read-only make
+# the WHOLE hierarchy read-only, and the install lives under /home — so
+# without the line below the daemon's own data dir would be unwritable and
+# the tmp-images substrate could never be created at boot.
+#
+# ReadWritePaths= TAKES PRECEDENCE over both. systemd.exec(5) (the host's
+# own man page, systemd 255): "Paths listed in ReadWritePaths= are
+# accessible from within the namespace with the same access modes as from
+# outside of it." and "Nest ReadWritePaths= inside of ReadOnlyPaths= in
+# order to provide writable subdirectories within read-only directories."
+# ⇒ ONE read-write PARENT re-opens its whole subtree: the data dir's ROOT
+# is the entry, and every substrate under it is covered by it.
+#
+# THE DATA DIR — <install>/data. It resolves to the RELATIVE "./data": the
+# house chain is ENSEMBLE_DATA_DIR > DATA_DIR > ./data
+# (daemon/__main__.py:239-243 and daemon/standalone_public_lifespan.py:
+# 96-107), the wrapper cd's to the install root (scripts/systemd/
+# ensemble-views:234), this unit states WorkingDirectory= and
+# ENSEMBLE_INSTALL_DIR= at that same install root, and NEITHER DATA_DIR
+# NOR ENSEMBLE_DATA_DIR is in the wrapper's allow-list — so the daemon's
+# environment never sees one and the relative default is what resolves.
+#
+# EVERY WRITE IT COVERS (each sourced):
+#   * ensemble.json     — the config persist, atomic (temp + os.replace):
+#                         daemon/ensemble_config.py:228-242 (save) and
+#                         :185-226 (load_or_create → save at :225);
+#   * tmp_images/       — the tmp-images substrate: the store's init()
+#                         mkdir's it AT BOOT (daemon/services/
+#                         tmp_image_store.py:149,153,160-166; the public
+#                         role builds the store at daemon/
+#                         standalone_public_lifespan.py:269-275), and the
+#                         blobs + their sidecars land in it
+#                         (tmp_image_store.py:361-369, :402-406);
+#   * logs/ensemble.log — the rotating file log (10 MB x 5):
+#                         daemon/logging_setup.py:81 (./data/logs — the
+#                         house default of DAEMON_LOG_DIR) and :155-157
+#                         (makedirs + RotatingFileHandler); the installer
+#                         runs on this role's serve path
+#                         (daemon/__main__.py:499-509);
+#   * instances.db      — the sqlite fallback backend (the live install is
+#                         postgres): PersistenceConfig.db_path, the field
+#                         default "./data/instances.db" (daemon/config.py:
+#                         1937 as of 2026-12-13 — cited by NAME because
+#                         daemon/config.py is being edited in flight), and
+#                         daemon/persistence.py:205 (the parent mkdir);
+#   * every other file the daemon writes under its data dir.
+#
+# NOT HERE, AND WHY: the port-ownership claim file
+# (/tmp/ensemble-port-claims-<uid> — daemon/services/port_ownership.py:
+# 127-142) and the PyInstaller extraction dir (_MEI*) live under the
+# unit's PRIVATE /tmp (PrivateTmp=yes below). The project-scoped live-view
+# roots (planning, designer-artifact) are READ-ONLY roots served from the
+# projects' workdirs; the public role's write path is the DB-backed
+# interactive service, not the filesystem.
+ReadWritePaths=/home/nea/agents-ensemble/data
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes

@@ -100,27 +100,36 @@ class StandaloneMode:
             degradation: the main refuses its own public surface).
             The standalone never consults this flag.
         public_surface: True only for ``ROLE_PUBLIC_SURFACE``.
-        source: The tier the role came from — ``"absent"`` / ``"env"`` /
-            ``"yaml"`` / ``"invalid"``. The tier is on the record so the
-            boot log can state WHERE the value came from (the file is
-            never the evidence). ``"env"`` — the ENV tier's value was
-            honoured (the ONLY tier that is). ``"yaml"`` — a yaml value
-            was PRESENT AND IGNORED: the role is honoured ONLY from the
-            ENV tier (the install ``config.yaml`` is SHARED by the main
-            and the standalone, so it can never tell the two apart), so
-            the role is NEUTRAL and the caller reports it LOUDLY.
-            ``"invalid"`` — the ENV tier carried a non-empty value that
-            is not a known role.
+        source: THE ROLE'S PROVENANCE — ``"env"`` (the ENV tier supplied
+            the role) or ``"none"`` (NEUTRAL — no role was selected).
+            **EXACTLY TWO VALUES, NEVER ``"yaml"``** (the plan's own
+            words, phase-a §6.1: "THE ROLE'S OWN SOURCE LABEL IS ``env``
+            OR ``none`` — NEVER ``yaml``"). The yaml cannot SELECT the
+            role, so a label reading ``yaml`` would invite exactly the
+            misreading this ruling exists to prevent — that the yaml
+            CHOSE the role. The REFUSAL of a yaml value is reported by
+            the LOUD line that names the yaml's value and says it was
+            IGNORED (it reads ``raw_source`` / ``raw_role``); it is not
+            the source label's job.
         raw_role: The raw (un-normalised) value that was read, or
             ``None``. A non-empty raw value that is not a known role is
-            reported as ``source="invalid"`` — the caller logs it LOUD.
+            reported LOUD (the caller reads ``raw_source`` to know WHICH
+            tier the value came from).
+        raw_source: THE RAW VALUE'S PROVENANCE — ``"env"`` (the env tier
+            supplied the value that rides ``raw_role``), ``"yaml"`` (the
+            yaml tier supplied it and it was PRESENT AND IGNORED) or
+            ``None`` (no value was read). **THIS IS WHERE THE THIRD
+            VALUE OF THE TIER SELECTION WENT**: the label that used to
+            read ``yaml`` now lives here, so the LOUD line keeps working
+            after the label stopped saying ``yaml``.
     """
 
     role: str | None = None
     fenced: bool = False
     public_surface: bool = False
-    source: str = "absent"
+    source: str = "none"
     raw_role: str | None = None
+    raw_source: str | None = None
 
     @property
     def is_neutral(self) -> bool:
@@ -138,7 +147,7 @@ def _clean(value: Any) -> str | None:
 
 def _select_role_tier(
     env_value: Any, yaml_value: Any
-) -> tuple[str | None, str | None, str]:
+) -> tuple[str | None, str | None, str | None]:
     """Pick the role's tier. PURE.
 
     THE RULE (ruled 2026-12-13, the B1 finding): **THE ROLE IS HONOURED
@@ -152,13 +161,15 @@ def _select_role_tier(
     ⇒ A YAML ROLE RESOLVES TO NEUTRAL, and the caller reports it LOUDLY
     (never a warning that still dispatches).
 
-    Returns ``(role_candidate, ignored_raw, source)``:
+    Returns ``(role_candidate, ignored_raw, raw_source)`` — the THIRD
+    element is **THE RAW VALUE'S PROVENANCE** (the ROLE's provenance is
+    the record's ``source``, computed by :func:`_role_source_label`):
 
-    * ``(env_value, None, "env")`` — the ENV tier is honoured;
-    * ``(None, yaml_value, "yaml")`` — the yaml tier is IGNORED: the
-      role is NEUTRAL, and the ignored value rides the record so the
+    * ``(env_clean, None, "env")`` — the ENV tier supplied the value;
+    * ``(None, yaml_clean, "yaml")`` — the yaml tier's value is IGNORED:
+      the role is NEUTRAL, and the ignored value rides the record so the
       caller can name it LOUDLY;
-    * ``(None, None, "absent")`` — neither tier carries a value.
+    * ``(None, None, None)`` — neither tier carries a value.
     """
     env_clean = _clean(env_value)
     if env_clean is not None:
@@ -166,7 +177,42 @@ def _select_role_tier(
     yaml_clean = _clean(yaml_value)
     if yaml_clean is not None:
         return None, yaml_clean, "yaml"
-    return None, None, "absent"
+    return None, None, None
+
+
+def _role_source_label(
+    *, role: str | None, raw_env: Any, raw_source: str | None
+) -> str:
+    """THE ROLE'S PROVENANCE LABEL — ``"env"`` or ``"none"``. PURE.
+
+    **THE LABEL HAS EXACTLY TWO VALUES** (the plan's own words, phase-a
+    §6.1): ``env`` (the ENV tier supplied the role) and ``none``
+    (NEUTRAL — no role was selected). It NEVER reads ``yaml`` — the yaml
+    cannot select the role, so a label reading ``yaml`` beside the role
+    in the boot log invites exactly the misreading this ruling exists to
+    prevent: that the yaml CHOSE the role. The refusal of a yaml value is
+    reported by the LOUD line (it names the yaml's value and says it was
+    IGNORED), never by the label.
+
+    ``none`` covers EVERY non-env outcome:
+
+    * no env value at all;
+    * a yaml-only value (IGNORED, NEUTRAL, logged LOUDLY);
+    * an INVALID env value (a non-empty value that is not a known role);
+    * a padded or case-folded env value THE EXACT CHECK REJECTS — the
+      exact test (F-9) compares the RAW bytes against the marker, so
+      ``" public-surface "`` and ``"PUBLIC-SURFACE"`` are NOT the marker
+      and the boot path REFUSES them (the dispatch's second rule). The
+      env tier did not supply a usable role, so the label says ``none``.
+    """
+    if raw_source != "env" or role is None:
+        return "none"
+    if role == ROLE_PUBLIC_SURFACE:
+        # The EXACT check (F-9): the RAW bytes, not the trimmed ones.
+        raw_text = raw_env if isinstance(raw_env, str) else str(raw_env)
+        if raw_text != ROLE_PUBLIC_SURFACE:
+            return "none"
+    return "env"
 
 
 def _normalise_role(raw: Any) -> str | None:
@@ -189,7 +235,8 @@ def resolve_role(env_value: Any, yaml_value: Any) -> str | None:
     NEUTRAL, an absent value on both tiers resolves NEUTRAL, and an
     unknown value on the ENV tier resolves NEUTRAL (today's behaviour) —
     the caller reports an unknown non-empty value LOUD via
-    :class:`StandaloneMode`'s ``source`` / ``raw_role``.
+    :class:`StandaloneMode`'s ``raw_source`` / ``raw_role`` (the ROLE's
+    own label, ``source``, stays ``env`` or ``none``).
     """
     candidate, _ignored, _source = _select_role_tier(env_value, yaml_value)
     return _normalise_role(candidate)
@@ -233,8 +280,11 @@ def resolve_standalone_mode(
     the install ``config.yaml`` is SHARED by the main and the
     standalone, so a yaml value can never tell the two apart. A yaml
     value therefore resolves the role to NEUTRAL and is reported as
-    ``source="yaml"`` (with the ignored value on ``raw_role``) so the
-    caller can say so LOUDLY.
+    ``raw_source="yaml"`` (with the ignored value on ``raw_role``) so
+    the caller can say so LOUDLY. The ROLE's OWN LABEL
+    (:attr:`StandaloneMode.source`) reads ``env`` or ``none`` — NEVER
+    ``yaml``: the yaml cannot select the role, so the label must not
+    invite the reading that it did.
 
     ``env`` accepts THREE FORMS, and the form IS the contract:
 
@@ -246,7 +296,7 @@ def resolve_standalone_mode(
     * a plain STRING — treated as THE ROLE VALUE ITSELF (the plain
       reading the resolver's unit tests use). It rides the env tier: a
       value that is not a known role resolves NEUTRAL with
-      ``source="invalid"`` and the raw string on ``raw_role`` — the SAME
+      ``raw_source="env"`` and the raw string on ``raw_role`` — the SAME
       direction as the mapping form's unknown value, never a crash and
       never a silent pass-through;
     * ``None`` (the DEFAULT) — the process environment is read. This is
@@ -267,8 +317,10 @@ def resolve_standalone_mode(
     elif isinstance(env, str):
         # The plain reading: the string IS the role value — do NOT hand
         # it to read_role_from_env (which would look the value up AS A
-        # KEY and silently resolve NEUTRAL).
-        env_value = _clean(env)
+        # KEY and silently resolve NEUTRAL). The value is kept RAW (not
+        # stripped): the EXACT check (F-9) compares the bytes the
+        # operator wrote against the marker, so the label must see them.
+        env_value = env
     else:
         raise TypeError(
             "resolve_standalone_mode(env=...): expected a Mapping keyed "
@@ -278,22 +330,23 @@ def resolve_standalone_mode(
     # The tier/source bookkeeping stays HERE (the caller's job); the
     # ROLE itself goes through the public pure API :func:`resolve_role`
     # so the two public entry points cannot drift apart.
-    candidate, ignored, source = _select_role_tier(env_value, yaml_role)
+    candidate, ignored, raw_source = _select_role_tier(env_value, yaml_role)
     role = resolve_role(env_value, yaml_role)
-    if source == "env" and role is None:
-        # A non-empty ENV value that is not a role: NEUTRAL for the
-        # behaviour, but NOT silent — the tier records the invalid raw.
-        source = "invalid"
+    # The ROLE's provenance — "env" or "none", NEVER "yaml".
+    source = _role_source_label(
+        role=role, raw_env=env_value, raw_source=raw_source
+    )
     # The raw that rides the record is the one the tier actually READ:
     # the env value when the env tier decided, the IGNORED yaml value
     # when the yaml tier was present (so the caller can name it LOUDLY).
-    raw = candidate if source in ("env", "invalid") else ignored
+    raw = candidate if raw_source == "env" else ignored
     return StandaloneMode(
         role=role,
         fenced=role is not None,
         public_surface=(role == ROLE_PUBLIC_SURFACE),
         source=source,
         raw_role=raw,
+        raw_source=raw_source,
     )
 
 

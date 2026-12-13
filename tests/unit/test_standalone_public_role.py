@@ -64,6 +64,7 @@ from daemon.services.standalone_mode import (
     ROLE_MAIN_FENCED,
     ROLE_PUBLIC_SURFACE,
     STANDALONE_ROLE_ENV_VAR,
+    resolve_standalone_mode,
 )
 from daemon.services.view_passcode_service import (
     ViewPasscodeCipher,
@@ -588,8 +589,14 @@ def test_boot_log_reports_the_resolved_role_and_its_tier(
       ``role=public-surface`` and ``role_source=env``;
     * THE NEUTRAL RESOLUTION — the ENV tier is ABSENT and the yaml tier
       says ``public-surface``: the role resolves NEUTRAL, so the line
-      reports ``role=neutral`` and ``role_source=yaml`` — and it does
-      NOT claim the public role.
+      reports ``role=neutral`` and ``role_source=none`` — and it does
+      NOT claim the public role. **THE ROLE'S LABEL HAS EXACTLY TWO
+      VALUES (``env`` | ``none``) AND NEVER READS ``yaml``**: the yaml
+      cannot select the role, so a label reading ``yaml`` beside the
+      role would invite exactly the misreading the ruling exists to
+      prevent — that the yaml CHOSE the role. The refusal of the yaml
+      value is reported by the LOUD line (which names the yaml's value),
+      not by the label.
 
     **THE SECOND LEG IS THE POINT.** A module CONSTANT would print
     "public-surface" on BOTH legs, so a constant can never satisfy this
@@ -600,6 +607,12 @@ def test_boot_log_reports_the_resolved_role_and_its_tier(
     tier; ``source=role-overlay`` is the BASE URL's tier (yaml | env |
     default) — a different key's tier, kept under its own token so the
     two can never be confused (the plan owner's phase-b B6 row).
+
+    **AND THE RENDERED LABEL EQUALS THE RESOLVER'S LABEL.** The render
+    is NOT masked (a stray ``yaml`` is not rewritten to ``none`` at the
+    print site — that would hide a resolver regression): the node reads
+    the resolver's OWN returned source and asserts the rendered token
+    IS that value, so a resolver regression is caught at the source.
     """
     public_line = _boot_log_line(
         monkeypatch,
@@ -632,13 +645,43 @@ def test_boot_log_reports_the_resolved_role_and_its_tier(
         f"the boot line does not report the NEUTRAL resolution: "
         f"{neutral_line!r}"
     )
-    assert "role_source=yaml" in neutral_line, (
-        f"the boot line does not report the role's tier: {neutral_line!r}"
+    assert "role_source=none" in neutral_line, (
+        "the boot line does not report the role's tier — the ROLE's label "
+        f"has exactly two values (env|none) and never reads 'yaml': "
+        f"{neutral_line!r}"
+    )
+    assert "role_source=yaml" not in neutral_line, (
+        "the boot line's role label reads 'yaml' — the yaml cannot select "
+        f"the role: {neutral_line!r}"
     )
     assert "role=public-surface" not in neutral_line, (
         "the boot line claims the public role for a process that resolved "
         f"NEUTRAL: {neutral_line!r}"
     )
+
+    # ── the RENDERED label EQUALS the RESOLVER's label ───────────────
+    # The render is NOT masked: the node reads the resolver's OWN
+    # returned source (under the same env/yaml resolution the boot line
+    # was produced with) and asserts the rendered token IS that value —
+    # so a resolver regression is caught at the SOURCE, not papered over
+    # at the output.
+    for label, line, env_role, yaml_role in (
+        ("public", public_line, ROLE_PUBLIC_SURFACE, ROLE_MAIN_FENCED),
+        ("neutral", neutral_line, None, ROLE_PUBLIC_SURFACE),
+    ):
+        if env_role is None:
+            monkeypatch.delenv(STANDALONE_ROLE_ENV_VAR, raising=False)
+        else:
+            monkeypatch.setenv(STANDALONE_ROLE_ENV_VAR, env_role)
+        mode = resolve_standalone_mode(yaml_role=yaml_role)
+        assert mode.source in ("env", "none"), (
+            f"the {label} leg's resolver returned a label outside the "
+            f"two-value vocabulary: {mode.source!r}"
+        )
+        assert f"role_source={mode.source}" in line, (
+            f"the {label} boot line's rendered label does not equal the "
+            f"resolver's returned source ({mode.source!r}): {line!r}"
+        )
 
     # ── the BASE URL's tier keeps its OWN token, on BOTH legs ────────
     for label, line in (("public", public_line), ("neutral", neutral_line)):

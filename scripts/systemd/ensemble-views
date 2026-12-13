@@ -97,6 +97,15 @@ CHILD_STOP_WAIT_S=70
 #     override it, the house "default-only" rule does not apply here);
 #   the three ENSEMBLE_LIVE_VIEWS_STANDALONE_* markers — the role and the
 #     bind, read POST-MERGE from the environment (phase A §6.2);
+#   ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT — the TRUSTED-FRONT anchor: the ONE
+#     value the operator sets ONCE and BOTH processes must receive
+#     IDENTICALLY. The main and the standalone key the public lane's
+#     PER-IP bucket on DIFFERENT client IPs when they disagree (the main
+#     sees the real client, the standalone sees the edge) — the exact
+#     asymmetry the bucket's per-IP design exists to prevent. It is NOT
+#     unit-owned and NOT in the unit template: the front is host-specific,
+#     so the operator sets it in the .env (or a systemd drop-in) and this
+#     list is what carries the .env's value to the child;
 #   ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES — the boot-sweep pin;
 #   ENSEMBLE_RAM_GUARD — the RAM-guard pin (the unit states 0: the guard's
 #     sweep is host-wide and prefix-only, so run here it would stop the
@@ -133,6 +142,7 @@ ALLOWED_ENV_NAMES=(
     ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
+    ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT
     ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
     ENSEMBLE_RAM_GUARD
 )

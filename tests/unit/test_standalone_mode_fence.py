@@ -109,7 +109,10 @@ def test_fence_resolver_is_neutral_when_the_role_is_absent():
     assert mode.fenced is False
     assert mode.public_surface is False
     assert mode.is_neutral is True
-    assert mode.source == "absent"
+    assert mode.source == "none", (
+        "the ROLE's label must read 'none' for a NEUTRAL resolution — it "
+        f"has exactly two values (env|none) (got {mode.source!r})"
+    )
 
 
 def test_fence_resolver_reports_the_main_fenced_direction():
@@ -429,15 +432,27 @@ def test_role_dispatch_decision_table_is_env_only():
     assert conflict.mode.source == "env"
 
     # The yaml tier alone ⇒ the MAIN (safe), never the public surface.
+    # AND THE LABEL READS "none" — NEVER "yaml": the yaml cannot select
+    # the role, so a label reading "yaml" beside the role would invite
+    # the reading that the yaml CHOSE it. The RAW VALUE's provenance
+    # (which tier the refused value came from) rides ``raw_source`` —
+    # that is what the LOUD line reads.
     yaml_only = resolve_role_dispatch(None, ROLE_PUBLIC_SURFACE)
     assert yaml_only.decision == DISPATCH_MAIN
     assert yaml_only.mode.role is None
-    assert yaml_only.mode.source == "yaml"
+    assert yaml_only.mode.source == "none", (
+        "the ROLE's label reported the yaml's tier — it has exactly two "
+        f"values (env|none), never 'yaml' (got {yaml_only.mode.source!r})"
+    )
+    assert yaml_only.mode.raw_source == "yaml", (
+        "the RAW VALUE's provenance was lost — the LOUD line reads it "
+        f"from here (got {yaml_only.mode.raw_source!r})"
+    )
 
     # Nothing at all ⇒ the MAIN.
     absent = resolve_role_dispatch(None, None)
     assert absent.decision == DISPATCH_MAIN
-    assert absent.mode.source == "absent"
+    assert absent.mode.source == "none"
 
     # The main-fenced role ⇒ the MAIN (the main refuses its own public
     # surface) — and the yaml tier cannot upgrade it.
@@ -448,6 +463,50 @@ def test_role_dispatch_decision_table_is_env_only():
     # A near-miss ⇒ the REFUSAL.
     for value in (" public-surface ", "PUBLIC-SURFACE", "Public-Surface"):
         assert resolve_role_dispatch(value, None).decision == DISPATCH_REFUSE
+
+
+def test_the_loud_line_still_names_the_ignored_yaml_role(monkeypatch, caplog):
+    """THE LOUD LINE IS THE ONLY CHANNEL THAT REPORTS THE REFUSAL.
+
+    The ROLE's label stopped saying ``yaml`` (it reads ``env`` or
+    ``none``), so the LOUD line is now the ONLY place where the refusal
+    of a yaml-sourced role is reported. If the label stops saying
+    ``yaml`` AND the LOUD line stops naming the yaml's value, the
+    refusal becomes INVISIBLE — the opposite of the ruling.
+
+    So the LOUD line must still fire, still name the yaml's value, and
+    still say it was IGNORED. THE BOOT PATH IS THE SEAM (the line lives
+    in ``daemon/__main__.py``); the dispatch is armed with every side
+    effect RECORDED, not done.
+    """
+    import daemon.__main__ as daemon_main
+
+    _arm_the_boot_dispatch(monkeypatch, ROLE_PUBLIC_SURFACE)
+    monkeypatch.delenv(STANDALONE_ROLE_ENV_VAR, raising=False)
+
+    with caplog.at_level(logging.INFO):
+        daemon_main.main(run_preflight=False)
+
+    loud = [
+        record.getMessage()
+        for record in caplog.records
+        if "IGNORED" in record.getMessage()
+    ]
+    assert loud, (
+        "the refused yaml role was not reported LOUDLY — the label no "
+        "longer names it, so the LOUD line is the ONLY channel left: "
+        f"{[record.getMessage() for record in caplog.records]!r}"
+    )
+    message = loud[0]
+    assert ROLE_PUBLIC_SURFACE in message, (
+        f"the LOUD line does not name the ignored yaml value: {message!r}"
+    )
+    assert STANDALONE_ROLE_ENV_VAR in message, (
+        f"the LOUD line does not name the env var: {message!r}"
+    )
+    assert "NEUTRAL" in message, (
+        f"the LOUD line does not state the resolution: {message!r}"
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────

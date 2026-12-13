@@ -134,10 +134,11 @@ EXPECTED_ALLOWED=(
     ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
+    ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT
     ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
     ENSEMBLE_RAM_GUARD
 )
-EXPECTED_ALLOWED_COUNT=16
+EXPECTED_ALLOWED_COUNT=17
 
 # The wrapper's OWN environment. Every allow-listed name is present and
 # non-empty (an empty value is "absent" to the wrapper), so the child's
@@ -158,6 +159,7 @@ WRAPPER_ENV_BASE=(
     "ENSEMBLE_POSTGRES_ENV_OVERRIDE=db"
     "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=127.0.0.1"
     "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT=9850"
+    "ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT=true"
     "ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0"
     "ENSEMBLE_RAM_GUARD=0"
 )
@@ -240,6 +242,10 @@ assert_contains "ENSEMBLE_RAM_GUARD IS in the allow-list" \
     "ENSEMBLE_RAM_GUARD" "$(printf '%s\n' "${ACTUAL_ALLOWED[@]}")"
 assert_contains "ENSEMBLE_POSTGRES_ENV_OVERRIDE IS in the allow-list" \
     "ENSEMBLE_POSTGRES_ENV_OVERRIDE" "$(printf '%s\n' "${ACTUAL_ALLOWED[@]}")"
+# The TRUSTED-FRONT anchor: the operator sets it ONCE and BOTH processes must
+# receive the SAME value, so it has to ride the allow-list to the child.
+assert_contains "ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT IS in the allow-list" \
+    "ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT" "$(printf '%s\n' "${ACTUAL_ALLOWED[@]}")"
 
 # RED-CAPABILITY LEG: mutate a copy of the wrapper and prove the pin above
 # would go red. A pin that cannot go red is not a pin.

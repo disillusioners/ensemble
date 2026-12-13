@@ -989,7 +989,12 @@ def main(run_preflight: bool = True):
         _env_role, yaml_role=config.live_views.standalone_role
     )
     _mode = _dispatch.mode
-    if _mode.source == "invalid":
+    if _mode.raw_source == "env" and _mode.role is None:
+        # The ENV tier carried a non-empty value that is NOT a known role:
+        # NEUTRAL for the behaviour, but NOT silent. NOTE: the ROLE's own
+        # label reads "none" for EVERY non-env outcome (the label never
+        # reads "yaml"), so the refusal of a bad value is reported HERE
+        # (naming the value), not by the label.
         logger.error(
             "[Standalone] the role marker %r is NOT a known role "
             "(expected %r or %r) — resolving to NEUTRAL (today's "
@@ -998,14 +1003,16 @@ def main(run_preflight: bool = True):
             ROLE_MAIN_FENCED,
             ROLE_PUBLIC_SURFACE,
         )
-    if _mode.source == "yaml":
+    if _mode.raw_source == "yaml":
         # THE YAML TIER IS NOT HONOURED FOR THE ROLE (B1). The install
         # config.yaml is SHARED by the main and the standalone, and the
         # yaml block is applied as pydantic INIT KWARGS (which beat env),
         # so a yaml role could convert the MAIN into the public surface
         # and the operator's env var could not pull it back. ⇒ the role
         # resolves NEUTRAL (the main boots as the main) and the ignored
-        # value is reported LOUDLY.
+        # value is reported LOUDLY. THE RAW VALUE'S PROVENANCE LIVES ON
+        # ``raw_source`` (the ROLE's own label, ``source``, reads "env"
+        # or "none" and NEVER names the yaml's tier).
         logger.error(
             "[Standalone] the install config.yaml carries a "
             "live_views.standalone_role (%r) — it is IGNORED: the role "
