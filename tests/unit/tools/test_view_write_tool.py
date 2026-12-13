@@ -1,3 +1,8 @@
+# Module-band rationale:
+# This module is intentionally large: it pins the full view_write contract
+# (path, size, overwrite, fence, passcode) in one place for locality.
+# Splitting it would scatter the fence invariants across files.
+
 """Unit tests for the ``view_write`` tool (ari-tools Phase 3 — deliverable A).
 
 Covers the phase3-plan §7 suite A matrix:
@@ -44,6 +49,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Iterator
 
 import pytest
 from cryptography.fernet import Fernet
@@ -87,15 +93,28 @@ VIEW_WRITE_MODULE = "daemon.tools.view_write"
 
 
 class _InteractiveServiceStub:
-    """A minimal interactive-service double whose path lookup is a MISS.
+    """A minimal interactive-service double whose AUTHORITY is a MISS.
 
-    ``find_view_by_path`` returns ``None`` for every path, so the
-    interactive-page fence (fail-closed on absent/raising arms) treats
-    the path as unregistered and the write proceeds. This mirrors a
-    production daemon where no interactive view owns the path.
+    ``find_view_by_path_strict`` returns ``None`` for every path — the
+    STRICT contract the interactive-page fence uses as its authority —
+    so the fence treats the path as unregistered and the write
+    proceeds. This mirrors a production daemon where no interactive view
+    owns the path.
+
+    The LENIENT ``find_view_by_path`` is published too, and it records
+    the calls it receives: the fence must NEVER consult it (a lenient
+    lookup swallows a database failure and reports a clean miss, so it
+    can never be the authority).
     """
 
+    def __init__(self):
+        self.lenient_calls = []
+
+    def find_view_by_path_strict(self, root_name, rel):
+        return None
+
     def find_view_by_path(self, root_name, rel):
+        self.lenient_calls.append((root_name, rel))
         return None
 
 
@@ -188,8 +207,8 @@ def passcode_service(passcode_engine) -> ViewPasscodeService:
 
 
 @pytest.fixture
-def manager(live_views_service, passcode_service) -> _ManagerDouble:
-    return _ManagerDouble(
+def manager(live_views_service, passcode_service) -> Iterator[_ManagerDouble]:
+    yield _ManagerDouble(
         live_views_service,
         passcode_service,
         engine=passcode_service._engine,
@@ -323,6 +342,10 @@ class TestWriteAndShape:
         assert "Overwrote: no" in out
         # A passcode row was REALLY minted.
         assert _passcode_row_count(passcode_service) == 1
+        # The fence never consulted the lenient lookup.
+        assert manager.live_view_interactive_service.lenient_calls == [], (
+            manager.live_view_interactive_service.lenient_calls
+        )
         row = passcode_service.get_row("reports", "2026-10-19/board.html")
         assert row is not None
         assert row.generation == 1
@@ -1008,20 +1031,47 @@ def test_the_source_has_no_str_format_on_the_css_template() -> None:
 # ─────────────────────────────────────────────────────────────────
 
 
-def test_view_write_refuses_when_interactive_service_absent_or_raising() -> None:
+def test_view_write_refuses_when_interactive_service_absent_or_raising(
+    live_views_service, passcode_service, reports_dir: Path
+) -> None:
     """Under the fail-closed contract an absent OR raising interactive
-    service REFUSES the write, and the tool never raises — the refusal
-    reaches the caller as a typed ``Error: ...`` string."""
+    authority REFUSES the write, and the tool never raises — the
+    refusal reaches the caller as a typed ``Error: ...`` string.
+
+    NOT the service-not-wired envelope: this test drives the REAL
+    live-views service (a real reports root on disk), the REAL passcode
+    service (a REAL row count) and the REAL fence arms, so the refusal
+    it observes is the FENCE's refusal — never "live-views service not
+    initialized", which is what the previous version of this test
+    pinned (and which made it tautological).
+
+    The three arms exercised here are the REAL ones:
+
+    1. the interactive service is ABSENT  ⇒ REFUSED (no authority);
+    2. the authority RAISES              ⇒ REFUSED (cannot be evaluated);
+    3. the authority reports a CLEAN MISS ⇒ the write PROCEEDS.
+    """
     import asyncio
 
-    # Absent service: a manager with no engine and no interactive service.
-    absent_mgr = _ManagerDouble(None, None)
-    # live_views_service is None -> service-not-wired refusal anyway; to
-    # exercise the INTERACTIVE fence specifically, give it a real reports
-    # root is not needed: the fence's absent-arm refusal is what matters.
-    # Use a minimal manager that has a live-views service but no
-    # interactive service by reusing a real tmp dir is overkill here;
-    # instead assert the tool does not raise and returns Error:.
+    class _RaisingInteractive:
+        """The fence's authority RAISES — the arm that used to be dead."""
+
+        def find_view_by_path_strict(self, root_name, rel):
+            raise RuntimeError("db is down")
+
+        def find_view_by_path(self, root_name, rel):
+            return None
+
+    class _MissingInteractive:
+        """The fence's authority reports a CLEAN MISS."""
+
+        def find_view_by_path_strict(self, root_name, rel):
+            return None
+
+    # ── arm 1: the interactive service is ABSENT ⇒ REFUSED ────────
+    # A manager with a REAL live-views service and NO interactive
+    # service (and no engine to build one from).
+    absent_mgr = _ManagerDouble(live_views_service, passcode_service)
     tool = create_view_write_tools(
         absent_mgr, current_instance_id="i", agent_id="ari"
     )[0]
@@ -1029,19 +1079,19 @@ def test_view_write_refuses_when_interactive_service_absent_or_raising() -> None
         tool.ainvoke({"path": "x.html", "html": "<p>x</p>", "title": "T"})
     )
     assert isinstance(out, str) and out.startswith("Error:"), out
+    assert "interactive live-view service is unavailable" in out, out
+    assert "live-views service not initialized" not in out, out
+    assert "interactive live-view service not initialized" in out, out
+    assert not (reports_dir / "x.html").exists()
+    assert _passcode_row_count(passcode_service) == 0
 
-    # Raising service: an interactive service whose lookup raises.
-    class _RaisingInteractive:
-        def find_view_by_path(self, root_name, rel):
-            raise RuntimeError("db is down")
-
-    # Build a manager with a real engine-less interactive service that
-    # raises. The live-views service is None, so the refusal may be the
-    # service-not-wired envelope — either way it must be a typed Error
-    # string and never an exception.
-    raising_mgr = _ManagerDouble(None, None)
-    raising_mgr.live_view_interactive_service = _RaisingInteractive()
-    raising_mgr._live_view_interactive_service = _RaisingInteractive()
+    # ── arm 2: the authority RAISES ⇒ REFUSED ─────────────────────
+    raising_mgr = _ManagerDouble(
+        live_views_service,
+        passcode_service,
+        engine=passcode_service._engine,
+        interactive_service=_RaisingInteractive(),
+    )
     tool2 = create_view_write_tools(
         raising_mgr, current_instance_id="i", agent_id="ari"
     )[0]
@@ -1049,3 +1099,29 @@ def test_view_write_refuses_when_interactive_service_absent_or_raising() -> None
         tool2.ainvoke({"path": "x.html", "html": "<p>x</p>", "title": "T"})
     )
     assert isinstance(out2, str) and out2.startswith("Error:"), out2
+    # the FENCE's refusal, and the raised exception is NAMED — so the
+    # arm is provably exercised and not the service-not-wired envelope.
+    assert "fence could not be evaluated" in out2, out2
+    assert "RuntimeError" in out2, out2
+    assert "live-views service not initialized" not in out2, out2
+    assert "interactive live-view service not initialized" not in out2, out2
+    assert not (reports_dir / "x.html").exists()
+    assert _passcode_row_count(passcode_service) == 0
+
+    # ── arm 3: the authority reports a CLEAN MISS ⇒ the write goes ─
+    missing_mgr = _ManagerDouble(
+        live_views_service,
+        passcode_service,
+        engine=passcode_service._engine,
+        interactive_service=_MissingInteractive(),
+    )
+    tool3 = create_view_write_tools(
+        missing_mgr, current_instance_id="i", agent_id="ari"
+    )[0]
+    out3 = asyncio.run(
+        tool3.ainvoke({"path": "x.html", "html": "<p>x</p>", "title": "T"})
+    )
+    assert not out3.startswith("Error:"), out3
+    assert "Public URL:" in out3, out3
+    assert (reports_dir / "x.html").exists()
+    assert _passcode_row_count(passcode_service) == 1

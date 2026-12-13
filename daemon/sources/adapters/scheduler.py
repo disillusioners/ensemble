@@ -71,7 +71,8 @@ crash in that window replays the SAME slot on the next boot, and a
 PER-EXECUTION key would mint a FRESH key for that replay — a fresh key
 means a fresh JobItem, i.e. a SECOND delivery of the same one-shot.
 
-RECURRING fires (cron / interval) have no stable slot and emit NO key:
+RECURRING fires (cron / interval) emit NO slot-stable idempotency key
+(for cron, a timing slot is tracked separately, never encoded in a key):
 each fire legitimately mints a fresh JobItem (a constant key across
 recurring fires would collapse the whole schedule into one row —
 silent schedule death).
@@ -642,6 +643,12 @@ class SchedulerAdapter(MessageSourceAdapter):
         # changes) so a fresh future run_at produces its own SKIPPED
         # audit row.
         self._last_skipped_run_at: datetime | None = None
+        # Cron slot anchor (fix/scheduler-cron-slot-anchor): prevents
+        # re-derivation of the same cron slot after an early wake.
+        # Reset to None on adapter reconstruction (restart / schedule
+        # update) — one same-slot re-fire remains possible after a
+        # mid-slot restart; accepted.
+        self._last_fired_trigger: datetime | None = None
         # The per-fire outcome (decisions.md DEC-9 CRIT-1) — the ONE-SHOT
         # CONSUMPTION gate.  Reset at the start of every fire.
         self._fire_outcome: str = self.FIRE_OUTCOME_DIRECT
@@ -1037,6 +1044,12 @@ class SchedulerAdapter(MessageSourceAdapter):
                         # Timeout means we reached the trigger time
                         pass
 
+                # Cron slot anchor: record the slot we are about to fire
+                # BEFORE emitting, so an early wake on the next loop iteration
+                # cannot re-derive this same slot.  (Recurring fires emit no
+                # idempotency key by design — see module docstring.)
+                self._last_fired_trigger = next_trigger
+
                 # Trigger the scheduled message
                 await self._emit_scheduled_message()
 
@@ -1285,6 +1298,14 @@ class SchedulerAdapter(MessageSourceAdapter):
         if self._schedule_type == self.SCHEDULE_TYPE_CRON:
             if not self._cron_expression:
                 return None
+            # Cron slot anchor: an early wake (monotonic clock ahead of the
+            # wall clock) re-derives the next fire from a `now` that is still
+            # before the nominal slot, yielding the SAME slot and a duplicate
+            # fire.  Advance `now` past the last fired trigger so the next
+            # cron occurrence is computed strictly after it.  Normal timing
+            # (now > last_fired) leaves `now` untouched.
+            if self._last_fired_trigger is not None and now <= self._last_fired_trigger:
+                now = self._last_fired_trigger + timedelta(microseconds=1)
             # F2 / D8 (DST fix, 2026-10-02): croniter 6.0.0 has a defect
             # family on the recurring-cron path that emits phantom
             # fires (or silently drops real fires) around DST

@@ -1,15 +1,16 @@
 # HANDOFF — interactive-qa-write-fix (v0.32.70, STAGED, NOT PROMOTED)
 
-**v0.32.69 IS SUPERSEDED BY THIS RELEASE — DO NOT PROMOTE v0.32.69.** It was staged before the
-review fix; its fence is bypassable through path aliases. **v0.32.70 is the release.** Both staged
-trees exist in the install dir (v0.32.69 and v0.32.70); only v0.32.70 carries the closed fence.
+**v0.32.69 IS SUPERSEDED — DO NOT PROMOTE v0.32.69.** It was staged before the review fix; its
+fence is bypassable through path aliases. **v0.32.70 is NOT promote-safe on its own** (see the
+promote verdict below): it carries the canonical-path / alias refusal AND the absent-service
+refusal, but its raising-lookup arm was dead code; the fail-closed authority lands after it.
+Both staged trees exist in the install dir (v0.32.69 and v0.32.70); v0.32.70 is the closer of
+the two, not a releasable fence.
 
 HANDOFF_PATH (repo-relative): .agents/shared/planning/sonic-team/interactive-qa-write-fix/HANDOFF.md
-HANDOFF_PATH_ABSOLUTE: /home/nea/ensemble-src-wt-iqa2-fix/.agents/shared/planning/sonic-team/interactive-qa-write-fix/HANDOFF.md
+HANDOFF_PATH_ABSOLUTE: (worktree-local; resolve via HANDOFF_PATH above)
 
-Commission: Ari -> sonic-leader -> sonic-developer (STANDARD path). Lane base: origin/latest 56de0a817.
-First landing: 73c90a84e (tag v0.32.69) + docs commit 0931dc2f2. RE-DISPATCH (one fix attempt, spent):
-review defect fixed, re-merged on the moved origin/latest 667c72cb7. FINAL MERGE TIP: 86edafb17.
+Commission: Ari -> sonic-leader -> sonic-developer (STANDARD path). Lane base: 8990fffde (origin/latest at lane start). 56de0a817 = the pre-fix tree (the harness RED gate). First landing: 73c90a84e (tag v0.32.69) + docs commit 0931dc2f2. RE-DISPATCH (one fix attempt, spent): review defect fixed, re-merged on the moved origin/latest 667c72cb7. 86edafb17 = the merge commit / v0.32.70 tree.
 RELEASE TAG: v0.32.70 (annotated d63e14037db032705d99dc34abd1d43bdeff3c1e, peeled
 86edafb17c4f453d7636ff37e3d4c634c52658a3 — both refs verified on origin). STAGE:
 /home/nea/agents-ensemble/releases/v0.32.70 (rollback_safe=true source=explicit; NO flip performed).
@@ -73,12 +74,13 @@ enabled only when every required answer is answered AND saved AND the server's c
 typed fields escaped, NO agent-supplied HTML, no form, relative fetch URLs, token in the
 X-View-Write-Token header, credentials omit.
 3. Write fence + canonical invariant (slots 2 and r1/r2): view_write refuses a path registered as an
-interactive Q&A page; AND, after the review fix, BOTH degraded arms REFUSE (a missing interactive
-service or a raising lookup => the write is refused, never skipped), AND a non-canonical rel (any
-'//', '.' segment or trailing slash; '..' was already refused upstream) is REFUSED in BOTH writers
-(view_write and view_qa_publish) before the fence lookup and before the target computation — so a
-write can only ever target the exact canonical string it tested, and a registered row can only ever
-carry a canonical rel.
+interactive Q&A page; AND, under the fence's STRICT authority, EVERY degraded arm REFUSES — the
+lenient lookup is never consulted;
+AND a non-canonical rel (any '//' , '.' segment or trailing slash; '..' was already refused
+upstream) is REFUSED in BOTH writers (view_write and view_qa_publish) before the fence lookup and
+before the target computation — so a write can only ever target the exact canonical string it
+tested, and a registered row can only ever carry a canonical rel. (The five-arm enumeration lives
+in Known risks below; it is stated once there.)
 4. Guidance (slot 4): view_qa_publish's description carries "publish a Q&A view with view_qa_publish
 using typed questions; the template renders the page; do not write HTML for a Q&A view"; a new shipped
 ari skill qa-live-view-publishing 1.0.0 rides the payload (verified present in both staged trees).
@@ -94,7 +96,7 @@ unreachability. Compensating facts, each demonstrated: (a) the grant cookie is P
 carry it — control 6 shows NO Cookie header on the answer request; (b) the write path's ONLY
 credential is the bearer token (control 6: X-View-Write-Token present, Cookie absent, Authorization
 absent; 401 without it); (c) the page is daemon-rendered from typed question definitions with escaped
-fields and NO agent-supplied HTML. PRIOR RESIDUAL, named (F8 in the previous handoff): the write token
+fields and NO agent-supplied HTML. PRIOR RESIDUAL (named in the previous handoff): the write token
 is embedded in the page under the shared reports root; a real-origin document can read its own
 origin's storage; the mitigation is the path-scoped grant cookie + the token-gated endpoints + no
 agent HTML.
@@ -120,7 +122,8 @@ the deny posture becomes structural). NOT by this lane.
   The browser proof ran a REAL uvicorn server hosting the REAL live-views + interactive routers and the
   REAL services on file-backed SQLite (the fixture prints its module paths to prove which tree it
   loaded).
-- PostgreSQL parity of find_view_by_path: SQLite only.
+- PostgreSQL parity of find_view_by_path (and of its strict twin find_view_by_path_strict, which
+  is the fence's authority): SQLite only.
 - The operator DIRECT lane (/views/reports/<rel>) keeps the reports-root sandbox CSP; the per-page CSP
   is applied on the public lane only. No regression (that URL behaved identically before), but the
   page stays dead there. Deliberately scoped out.
@@ -137,37 +140,62 @@ the deny posture becomes structural). NOT by this lane.
 
 ## Known risks
 
-- THE FENCE IS LOAD-BEARING, not defence in depth, and it is now CLOSED ON THE SANCTIONED PATH AS
-  MEASURED AFTER THE FIX: a registered path is refused (14 fence tests), both degraded arms refuse
-  (absent service, raising lookup — the earlier fail-open arm is gone), and non-canonical rels are
-  refused in BOTH writers before the lookup and the target (so an alias cannot address a registered
-  page). What remains OUTSIDE the fence is the out-of-band filesystem write and legacy alias rows,
-  both named above.
-- The page is a real-origin document (see the honesty paragraph). Residual: the prior F8 (token
+- THE FENCE IS LOAD-BEARING, not defence in depth. AS MEASURED NOW: a registered path is refused
+  (the fence module is green with 46 tests, measured on 7c27f8987), non-canonical rels are refused in BOTH writers before
+  the lookup and the target (so an alias cannot address a registered page), and EVERY degraded arm
+  refuses — absent service, a raising authority, a raising resolver, an unavailable authority, an ambiguous answer.
+  THE MEASURED CORRECTION (this line overstated closure in its previous revision): the v0.32.70
+  fence consulted the LENIENT lookup FIRST — the serve path's `find_view_by_path`, which swallows a
+  database failure and reports a clean miss — so its strict table-read leg sat BEHIND a lookup that
+  could never raise and was UNREACHABLE in production; the "raising lookup refuses" arm was DEAD
+  CODE as shipped, and a database failure at fence time became a clean miss and the write proceeded.
+  The fence's AUTHORITY is now the STRICT leg (the service's `find_view_by_path_strict`, else the
+  fence's own table read through the same engine), the invariant is "the write PROCEEDS iff the
+  authority SUCCESSFULLY and AFFIRMATIVELY reports that no interactive view is registered at this
+  path", and the lenient lookup is never consulted (the serve path's `find_view_by_path` is
+  byte-intact for its callers). RESIDUALS THAT REMAIN, AS MEASURED: the LOOKUP-FAILURE PATH is
+  fail-CLOSED but not free — a degraded interactive-view database at fence time REFUSES every
+  view_write publish (an availability cost, not a bypass); the out-of-band filesystem write
+  (bash / write_file) still bypasses the fence; LEGACY alias rows (created before the canonical
+  invariant) are still a blind spot; and the read-then-write window between the fence's read and the
+  atomic write is NOT closed by this lane (a row registered inside that window is not seen — a
+  structural residual, not a measured one).
+- The page is a real-origin document (see the honesty paragraph). Residual: the prior residual (token
   embedded in the page under the shared reports root).
-- view_write now REFUSES when the interactive service is absent or its lookup raises — a deliberate
-  broadening of the precondition (fail closed). A deployment whose interactive subsystem failed to
-  wire can no longer publish pages through view_write.
+- Deployment availability (fail closed): a deployment whose interactive subsystem failed to
+  wire can no longer publish pages through view_write. The five degraded arms this fence refuses
+  are enumerated once above, in the "THE FENCE IS LOAD-BEARING" bullet; this bullet keeps only the availability fact.
 - One DB SELECT per served HTML file, reports root only (guarded; non-reports roots do ZERO lookups,
   pinned by a counting fake).
-- v0.32.69 MUST NOT be promoted: its fence is bypassable; v0.32.70 carries the fix.
+- v0.32.69 MUST NOT be promoted: its fence is bypassable. v0.32.70 carries the
+  canonical-path / alias refusal AND the absent-service refusal, but its raising-lookup arm
+  was dead code; the fail-closed authority (this lane, unmerged at time of writing) lands
+  AFTER v0.32.70. v0.32.70 is therefore NOT promote-safe on its own.
 - Pre-existing reds carried by the tree, measured identically at base: 2 x test_live_views_service.py
   TestPhase1SeedDefaults (the seed also registers video-artifact; the test asserts three roots); 11 x
   tests/test_api.py (asyncio event-loop pollution plus a fixture TypeError); the metrics mutation-pack
   marker defect MT-VQ01 names a test that does not exist (anomaly filed by the guidance lane); the
-  persona-neutrality red in CHANGELOG.md / the ari skill-set entry.
+  persona-neutrality red in CHANGELOG.md / the ari skill-set entry; and the warm-payload red
+  `tests/unit/tools/test_module_level_inputs_a.py::test_warm_payloads_are_byte_identical_to_the_base_fixture[create_view_write_tools]`
+  (base-proven: identical failure on 8990fffde and on b54e7dbcb; the moved leaf is `path.description`,
+  which exists at base). The fixture's owner is not identified in this lane — no owner named; do not
+  re-baseline it here.
 - The fixture's foreign-origin leg and csp-block leg are fixture-scoped proofs: they demonstrate the
   SHAPE of the mechanism, not the live infrastructure.
+- The AST meta-test (every `raise _FenceAuthorityError(...)` message must be an `ast.Constant` str) is a NEXT-EDIT
+  REQUIREMENT: enforcement is per raise site, so a 5th interpolated raise site that KEEPS the pinned phrase stayed GREEN.
 
 ## How to verify
 
-Suites on the FINAL tip 86edafb17 (venv interpreter; env scrubbed):
+Suites measured on 7c27f8987 (venv interpreter; env scrubbed):
   tests/unit/tools/test_view_write_interactive_fence.py, tests/unit/tools/test_view_write_tool.py,
   tests/unit/tools/test_live_view_qa_tool.py, tests/unit/tools/test_live_view_qa_registration.py,
   tests/unit/routers/test_live_view_interactive_csp.py, tests/unit/routers/test_live_view_interactive_router.py,
   tests/unit/services/test_live_view_qa_render.py, tests/unit/services/test_live_view_interactive_service.py
-  MEASURED: 193 passed, 0 failed (242 s). The five tester-target suites are a subset and are green.
-  Also: tests/test_api.py 36 passed / 11 failed (the 11 pre-existing; base-comparison established).
+  MEASURED on 7c27f8987: 225 passed, 0 failed. The five tester-target suites are a subset
+  and are green. Also: tests/test_api.py 36 passed / 11 failed (the 11 pre-existing; base-comparison
+  established). The fence-module test count for THIS cycle is 46 (46 collected, 46 passed) — 43 pre-existing ids plus 3 new pins, measured on 7c27f8987. It was 43 on f7cc9b4a1 (the pre-fold tip); the fence TEST module changed in this cycle.
+  Note: commit 9d87c3616 carries the typed-arm log fix (daemon/tools/view_write.py) and the import reorder (tests/unit/tools/test_live_view_qa_tool.py) despite its docs(handoff): subject, so it is NOT doc-only; classify lane commits by git diff --stat, never by subject, and do not silently drop it. Its content is correct and verified.
 
 Browser proof (the harness IS the committed artifact, unchanged by the fix):
   PATHS: tests/browser/qa_write_path_harness.mjs, tests/browser/serve_qa_fixture.py,
