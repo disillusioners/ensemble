@@ -733,17 +733,17 @@ def _standalone_uvicorn_config(app, config, host, port):
     THE BIND IS NOT READ HERE. ``host`` / ``port`` are PASSED IN by the
     caller, which owns the single bind-read site
     (``config.live_views.standalone_bind_host or config.daemon.host``)
-    — the bind's tier is an open question (a shared yaml value beats the
-    env var for that field, so the env var never gets a vote) and it
-    must stay a SINGLE site.
+    — the bind is ENV-ONLY (``load_config`` DROPS the yaml's bind keys
+    from the init kwargs and injects the resolved value, reporting an
+    ignored yaml value LOUDLY) — and the site must stay a SINGLE site.
 
-    THE PROXY-HEADER CONFIGURATION (F-10c). uvicorn's own defaults are
-    ``proxy_headers=True`` and
-    ``forwarded_allow_ips=$FORWARDED_ALLOW_IPS or "127.0.0.1"`` (measured,
-    uvicorn 0.41.0, ``uvicorn/config.py``) — so with the shared install
-    yaml naming no proxy, the XFF chain is IGNORED and the per-IP
-    passcode bucket keys on the SOCKET PEER (the edge) ⇒ every
-    anonymous caller shares the edge's bucket.
+    THE PROXY-HEADER CONFIGURATION (F-10c). THE TRUSTED-PROXY LIST CANNOT
+    SET THE BUCKET'S KEY with an XFF header present — the bucket PARSES THE
+    RAW XFF ITSELF (``_rightmost_xff_ip``) and keys on the RIGHTMOST ENTRY;
+    the socket peer is only the no-XFF FALLBACK; NOTHING gates that parse.
+    The list drives uvicorn's TWO REWRITES: ``scope["scheme"]``
+    (X-Forwarded-Proto) and ``scope["client"]`` (the FIRST-UNTRUSTED XFF
+    entry) — only when the PEER is in it; the header is NOT stripped.
 
     THE ANCHOR (``live_views.trusted_front``) is the operator's
     declaration that a trusted front sits in front of this process. When
@@ -765,19 +765,20 @@ def _standalone_uvicorn_config(app, config, host, port):
     if proxy_kwargs:
         allowed = proxy_kwargs.get("forwarded_allow_ips") or []
         logger.info(
-            "[Standalone] the trusted front is DECLARED — uvicorn's proxy "
-            "headers are enabled and the trusted-proxy list is %r (the "
-            "per-IP passcode bucket keys on the client IP the front "
-            "asserts)",
+            "[Standalone] the trusted front is DECLARED "
+            "— uvicorn's proxy headers are enabled and the trusted-proxy "
+            "list is %r. The passcode bucket keys on the raw rightmost "
+            "X-Forwarded-For entry; this list does not set the bucket key.",
             allowed,
         )
         if not allowed:
             logger.warning(
-                "[Standalone] the trusted front is DECLARED but no trusted "
-                "proxy address is named (%s is unset or empty) — NO proxy "
-                "is trusted, so the per-IP passcode bucket keys on the "
-                "socket peer (the edge) until the front's address is "
-                "declared",
+                "[Standalone] trusted front DECLARED but no trusted proxy "
+                "address named (%s unset or empty) — uvicorn trusts "
+                "NOBODY: no uvicorn rewrite ⇒ scope[\"client\"] stays SOCKET "
+                "PEER (edge). PASSCODE BUCKET UNAFFECTED: rightmost XFF "
+                "keys it (socket peer = no-header fallback) ⇒ list changes "
+                "nothing. Name front address in FORWARDED_ALLOW_IPS.",
                 FORWARDED_ALLOW_IPS_ENV_VAR,
             )
 
@@ -817,7 +818,6 @@ def _serve_public_surface(config, mode, run_preflight: bool = True) -> None:
     # The DB preflight (exit 75 on definite PG unreachability) — the
     # standalone holds its OWN DB handle, so the probe is as load-bearing
     # here as it is on the main. The frozen entry (run_app.py) runs it
-    # itself, exactly as on the main's path.
     if run_preflight:
         _boot_db_preflight()
 
@@ -986,7 +986,7 @@ def main(run_preflight: bool = True):
     # role) ⇒ today's path, unchanged.
     # ─────────────────────────────────────────────────────────────
     _dispatch = resolve_role_dispatch(
-        _env_role, yaml_role=config.live_views.standalone_role
+        _env_role, yaml_role=getattr(config.live_views, "standalone_role_yaml", None)
     )
     _mode = _dispatch.mode
     if _mode.raw_source == "env" and _mode.role is None:
@@ -1003,25 +1003,36 @@ def main(run_preflight: bool = True):
             ROLE_MAIN_FENCED,
             ROLE_PUBLIC_SURFACE,
         )
-    if _mode.raw_source == "yaml":
-        # THE YAML TIER IS NOT HONOURED FOR THE ROLE (B1). The install
-        # config.yaml is SHARED by the main and the standalone, and the
-        # yaml block is applied as pydantic INIT KWARGS (which beat env),
-        # so a yaml role could convert the MAIN into the public surface
-        # and the operator's env var could not pull it back. ⇒ the role
-        # resolves NEUTRAL (the main boots as the main) and the ignored
-        # value is reported LOUDLY. THE RAW VALUE'S PROVENANCE LIVES ON
-        # ``raw_source`` (the ROLE's own label, ``source``, reads "env"
-        # or "none" and NEVER names the yaml's tier).
-        logger.error(
-            "[Standalone] the install config.yaml carries a "
-            "live_views.standalone_role (%r) — it is IGNORED: the role "
-            "is honoured ONLY from the ENV tier (%s), because the "
-            "install yaml is SHARED by the main and the standalone. The "
-            "role resolves to NEUTRAL (this process boots as the main).",
-            _mode.raw_role,
-            STANDALONE_ROLE_ENV_VAR,
-        )
+    # F2: report the ignored yaml role LOUDLY even when the ENV tier
+    # also supplied a role. ``ignored_yaml_role`` surfaces the yaml's
+    # presence independently of the tier selection (which discards the
+    # yaml whenever the env tier is present), so this gate fires in BOTH
+    # cases: env-silent (role resolves NEUTRAL) and env-present (role
+    # comes from the ENV tier). The message is truthful per case.
+    if _mode.ignored_yaml_role:
+        if _mode.raw_source == "yaml":
+            # env-silent: the yaml is ignored ⇒ NEUTRAL ⇒ the main boots.
+            logger.error(
+                "[Standalone] the install config.yaml carries a "
+                "live_views.standalone_role (%r) — it is IGNORED: the role "
+                "is honoured ONLY from the ENV tier (%s), because the "
+                "install yaml is SHARED by the main and the standalone. The "
+                "role resolves to NEUTRAL (this process boots as the main).",
+                _mode.ignored_yaml_role,
+                STANDALONE_ROLE_ENV_VAR,
+            )
+        else:
+            # env-present: the yaml is ignored; the role came from ENV.
+            logger.error(
+                "[Standalone] the install config.yaml carries a "
+                "live_views.standalone_role (%r) — it is IGNORED: the role "
+                "is honoured ONLY from the ENV tier (%s), because the "
+                "install yaml is SHARED by the main and the standalone. "
+                "The yaml could not have selected it; the role came from "
+                "the ENV tier.",
+                _mode.ignored_yaml_role,
+                STANDALONE_ROLE_ENV_VAR,
+            )
     if _dispatch.decision == DISPATCH_REFUSE:
         # F-7: REFUSE instead of falling through. The exact env test and
         # the resolver disagree ⇒ the role is not trustworthy ⇒ the

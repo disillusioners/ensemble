@@ -20,12 +20,12 @@ WorkingDirectory=/home/nea/agents-ensemble
 # The exec WRAPPER, NOT launcher.sh (launcher.sh runs the boot sweep that
 # reaped the live launcher+daemon pair in the 2026-10-31 incident) and NOT
 # EnvironmentFile= (D-Bus exposes every secret in it to any local uid).
-# The wrapper lives in scripts/systemd/ (NOT the install root): current/ is
-# re-pointed at every promote, so the install root would lose it. BOTH lines
-# below are needed — the wrapper takes the install root from
-# ENSEMBLE_INSTALL_DIR and finds launcher.sh there; without it the wrapper
-# resolves its OWN directory (scripts/systemd) as the install root, finds no
-# launcher.sh beside it and refuses (exit 78) before anything else runs.
+# The wrapper is at <INSTALL_DIR>/scripts/systemd/ — STABLE, UNDER the install
+# root, NOT under current/ (re-pointed at every promote — a wrapper there would
+# be LOST). BOTH lines below are needed — the wrapper takes the install root
+# from ENSEMBLE_INSTALL_DIR and finds launcher.sh there; without it the wrapper
+# resolves its OWN directory (scripts/systemd) as the install root, finds
+# no launcher.sh beside it and refuses (exit 78) before anything else runs.
 ExecStart=/home/nea/agents-ensemble/scripts/systemd/ensemble-views
 Restart=on-failure
 RestartSec=10

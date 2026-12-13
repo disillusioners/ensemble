@@ -558,6 +558,7 @@ def _boot_log_line(monkeypatch, scratch_root, *, env_role, yaml_role, tag):
         cfg = _stub_config(db_path=str(scratch_root / tag / "instances.db"))
         # The YAML tier of the merged config (the install yaml is SHARED
         # by the main and the standalone).
+        cfg.live_views.standalone_role_yaml = yaml_role
         cfg.live_views.standalone_role = yaml_role
         create_public_surface_app(cfg, data_dir=scratch_root / tag)
     finally:

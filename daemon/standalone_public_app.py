@@ -655,7 +655,8 @@ def create_public_surface_app(
     # default) — a DIFFERENT key's tier, kept under its own token so the
     # two can never be confused (the plan owner's phase-b B6 row).
     _mode = resolve_standalone_mode(
-        yaml_role=getattr(live_views_cfg, "standalone_role", None)
+        yaml_role=getattr(live_views_cfg, "standalone_role_yaml", None)
+            if live_views_cfg is not None else None
     )
     bind_host, bind_port = _standalone_bind(config)
     logger.info(

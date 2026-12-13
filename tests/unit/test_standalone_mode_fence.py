@@ -189,8 +189,17 @@ class _Permissive:
         return _Zero()
 
 
-def _dispatch_config(yaml_role: str | None = ROLE_MAIN_FENCED):
-    """The config double the boot dispatch reads — no DB, no network."""
+_UNSET = object()
+
+def _dispatch_config(yaml_role: str | None = ROLE_MAIN_FENCED, yaml_raw=_UNSET):
+    """The config double the boot dispatch reads — no DB, no network.
+
+    ``yaml_raw`` (round-4) is the YAML tier's RAW role surfaced on a
+    dedicated field. Pass ``yaml_raw=None`` explicitly to model a yaml that
+    carries NO role (the false-fire regression case).
+    """
+    if yaml_raw is _UNSET:
+        yaml_raw = yaml_role
     return _Permissive(
         daemon=_Permissive(
             host="127.0.0.1",
@@ -200,6 +209,7 @@ def _dispatch_config(yaml_role: str | None = ROLE_MAIN_FENCED):
         ),
         live_views=_Permissive(
             standalone_role=yaml_role,
+            standalone_role_yaml=yaml_raw,
             standalone_bind_host="127.0.0.1",
             standalone_bind_port=9850,
             trusted_front=False,
@@ -464,6 +474,36 @@ def test_role_dispatch_decision_table_is_env_only():
     for value in (" public-surface ", "PUBLIC-SURFACE", "Public-Surface"):
         assert resolve_role_dispatch(value, None).decision == DISPATCH_REFUSE
 
+    # F2 selection-neutrality: EVERY cell yields source in {env, none}.
+    # The resolver's selection (role/source/raw_role/raw_source) is
+    # UNCHANGED; only the read-only ``ignored_yaml_role`` surfacing was
+    # added. Re-assert the matrix explicitly.
+    _matrix = [
+        (ROLE_PUBLIC_SURFACE, None),
+        (ROLE_PUBLIC_SURFACE, ROLE_MAIN_FENCED),
+        (None, ROLE_PUBLIC_SURFACE),
+        (None, None),
+        (ROLE_MAIN_FENCED, ROLE_PUBLIC_SURFACE),
+    ]
+    for env_v, yaml_v in _matrix:
+        rd = resolve_role_dispatch(env_v, yaml_v)
+        assert rd.mode.source in ("env", "none"), (
+            f"source not in {{env,none}}: env={env_v!r} yaml={yaml_v!r} "
+            f"-> {rd.mode.source!r}"
+        )
+        # ignored_yaml_role surfaces the yaml presence independently
+        expected_yaml = yaml_v.strip() if isinstance(yaml_v, str) and yaml_v.strip() else (yaml_v if yaml_v is not None else None)
+        # _clean strips; None stays None
+        if yaml_v is None:
+            expected_yaml = None
+        else:
+            t = str(yaml_v).strip()
+            expected_yaml = t if t else None
+        assert rd.mode.ignored_yaml_role == expected_yaml, (
+            f"ignored_yaml_role mismatch: env={env_v!r} yaml={yaml_v!r} "
+            f"got {rd.mode.ignored_yaml_role!r} expected {expected_yaml!r}"
+        )
+
 
 def test_the_loud_line_still_names_the_ignored_yaml_role(monkeypatch, caplog):
     """THE LOUD LINE IS THE ONLY CHANNEL THAT REPORTS THE REFUSAL.
@@ -506,6 +546,63 @@ def test_the_loud_line_still_names_the_ignored_yaml_role(monkeypatch, caplog):
     )
     assert "NEUTRAL" in message, (
         f"the LOUD line does not state the resolution: {message!r}"
+    )
+
+    # F2: env-PRESENT case — the yaml is still ignored and reported LOUDLY,
+    # even though the ENV tier also supplied a role. The message names the
+    # ignored yaml value and does NOT claim the role resolves to NEUTRAL
+    # (it resolves to the ENV's value).
+    caplog.clear()
+    monkeypatch.setenv(STANDALONE_ROLE_ENV_VAR, ROLE_PUBLIC_SURFACE)
+    # re-arm the dispatch double (load_config already patched; env now set)
+    with caplog.at_level(logging.INFO):
+        daemon_main.main(run_preflight=False)
+    loud2 = [
+        record.getMessage()
+        for record in caplog.records
+        if "IGNORED" in record.getMessage()
+    ]
+    assert loud2, (
+        "the refused yaml role was not reported LOUDLY when the env role "
+        "was also present: "
+        f"{[record.getMessage() for record in caplog.records]!r}"
+    )
+    message2 = loud2[0]
+    assert ROLE_PUBLIC_SURFACE in message2, (
+        f"the LOUD line does not name the ignored yaml value: {message2!r}"
+    )
+    assert STANDALONE_ROLE_ENV_VAR in message2, (
+        f"the LOUD line does not name the env var: {message2!r}"
+    )
+    assert "NEUTRAL" not in message2, (
+        f"the LOUD line wrongly claims NEUTRAL in the env-present case: "
+        f"{message2!r}"
+    )
+
+    # F2 round-4: config-shaped FALSE-FIRE case. The env is present and the
+    # yaml carries NOTHING, but the resolved ``standalone_role`` field holds
+    # the env's own value (yaml-or-env). The ignored-yaml report must NOT
+    # fire. (On the pre-round-4 code, which fed ``standalone_role`` to the
+    # resolver as the yaml tier, this case false-fired and named the env's
+    # value as an "ignored yaml value".)
+    caplog.clear()
+    monkeypatch.setenv(STANDALONE_ROLE_ENV_VAR, ROLE_PUBLIC_SURFACE)
+    # yaml absent: standalone_role carries the env value (yaml-or-env), raw
+    # field is None.
+    monkeypatch.setattr(
+        daemon_main, "load_config",
+        lambda: _dispatch_config(ROLE_PUBLIC_SURFACE, yaml_raw=None),
+    )
+    with caplog.at_level(logging.INFO):
+        daemon_main.main(run_preflight=False)
+    false_fire = [
+        record.getMessage()
+        for record in caplog.records
+        if "IGNORED" in record.getMessage()
+    ]
+    assert not false_fire, (
+        "FALSE FIRE: the ignored-yaml report fired although the yaml carries "
+        f"nothing: {false_fire!r}"
     )
 
 

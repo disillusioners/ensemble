@@ -6416,6 +6416,20 @@ class LiveViewsConfig(BaseSettings):
             "reported LOUDLY at boot."
         ),
     )
+    # F2 round-4: the YAML tier's RAW role, surfaced independently of the
+    # resolved (yaml-or-env) ``standalone_role`` field. Populated in
+    # load_config from the yaml's ``live_views`` block ONLY — never from
+    # the env, and never from an init kwarg the yaml can forge. Callers
+    # pass this as the resolver's ``yaml_role`` so the ignored-value report
+    # names the yaml's value (or stays silent when the yaml carries none).
+    standalone_role_yaml: str | None = Field(
+        default=None,
+        description=(
+            "RAW yaml-tier value of live_views.standalone_role (F2). "
+            "Populated by load_config from the yaml block only; never from "
+            "the env. ABSENT => None."
+        ),
+    )
     standalone_bind_host: str | None = Field(
         default=None,
         description=(
@@ -11163,6 +11177,12 @@ def load_config(config_path: str | None = None) -> Config:
     # the no-operator-config baseline). See
     # ``_seed_phase1_roots`` for the full operator-override
     # model.
+    # F2: surface the yaml's RAW role as a dedicated field that the yaml
+    # cannot forge (popped from the init kwargs) and that never carries the
+    # env's value. Injected from the yaml block only.
+    live_views_config.pop("standalone_role_yaml", None)
+    live_views_config["standalone_role_yaml"] = _lv_yaml_block.get("standalone_role")
+
     config_dict["live_views"] = live_views_config
     if "memoir" in processed_config:
         # Memoir Store v1 (phase 0, D0.4): the yaml tier for the memoir

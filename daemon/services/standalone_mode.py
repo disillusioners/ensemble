@@ -4,24 +4,22 @@ This module is the shared, dependency-free vocabulary of the standalone
 public-surface split:
 
 * the ROLE MARKER (``main-fenced`` / ``public-surface`` / absent),
-* the ROLE DISPATCH (the env-only tier, the EXACT env test, and the
-  refusal on a disagreement),
+* the ROLE DISPATCH (the EXACT env test, and the refusal on a disagreement),
 * the FENCE REASON TOKEN the main's refusal envelope carries,
 * the MINT-BASE TRIPWIRE (the base-URL flip's loud, non-blocking guard),
 * the TRUSTED-FRONT SCHEME RESOLVER (the ``X-Forwarded-Proto`` trust
   anchor) and the TRUSTED-FRONT PROXY-HEADER RESOLVER (uvicorn's
-  trusted-proxy list — the per-IP bucket's client IP).
+  trusted-proxy list — it drives uvicorn's ``scope["scheme"]`` and
+  ``scope["client"]`` rewrites, NOT the per-IP bucket's XFF parse).
 
 WHY A SEPARATE MODULE. Phase B (the main-process fence) MOUNTS the
-resolver's outputs; phase A (this module) DEFINES them. A shared module
-is what makes the two artifacts describe ONE system instead of two
-parallel ones: the names below are the API, not an implementation
-detail.
+resolver's outputs; phase A (this module) DEFINES them. A shared
+module makes the two artifacts ONE system instead of two parallel
+ones: the names below are the API, not an implementation detail.
 
 STATIC IMPORT BAN (AC13). This module imports NOTHING from ``daemon``
-— only the standard library. It is imported by the standalone's app
-factory and by the fenced router, and it must stay importable without
-dragging the agent plane in.
+— only the standard library. Imported by the app factory and the fenced
+router, and must stay importable without dragging the agent plane in.
 
 The three impure surfaces are deliberately tiny and singular:
 
@@ -31,15 +29,17 @@ The three impure surfaces are deliberately tiny and singular:
   tier; it performs no I/O of its own.
 * :func:`evaluate_mint_base` — PURE (no I/O, no logging, never raises).
 
-:func:`resolve_proxy_header_kwargs` reads the environment too, but it
-is a FOURTH impure surface by the same discipline: ONE read, injectable
-mapping, no other I/O, no logging.
+:func:`resolve_proxy_header_kwargs` reads the environment too — a FOURTH
+impure surface by the same discipline: ONE read, no I/O, no logging.
 
 THE ROLE DISPATCH (:func:`resolve_role_dispatch`) is the ONE place the
 boot path's role decision is made — PURE, and the reason the daemon and
-the wrapper's role guard cannot drift apart.
-
-Everything else in this module is a pure function of its arguments.
+the wrapper's role guard cannot drift apart. THE ROLE IS HONOURED ONLY
+FROM THE ENV TIER: a yaml ``live_views.standalone_role`` is IGNORED
+(the resolver honours only the environment) and reported LOUDLY at
+boot; the role's source label reads ``env`` or ``none``, NEVER ``yaml``
+(the raw value's provenance rides ``raw_source``). Everything else in
+this module is a pure function of its arguments.
 """
 
 from __future__ import annotations
@@ -130,6 +130,15 @@ class StandaloneMode:
     source: str = "none"
     raw_role: str | None = None
     raw_source: str | None = None
+    # READ-ONLY surfacing of the yaml tier's presence, INDEPENDENT of the
+    # tier selection (F2). The selection logic (``_select_role_tier``) is
+    # unchanged: ``role``/``source``/``raw_role``/``raw_source`` keep their
+    # existing semantics. This field carries the yaml's cleaned value whenever
+    # the yaml tier carried one — even when the env tier also supplied a
+    # role (where the selection discards the yaml and ``raw_source`` reads
+    # ``"env"``). It exists so the boot path can report the ignored yaml
+    # LOUDLY in that case. ``None`` means the yaml tier carried no value.
+    ignored_yaml_role: str | None = None
 
     @property
     def is_neutral(self) -> bool:
@@ -340,6 +349,11 @@ def resolve_standalone_mode(
     # the env value when the env tier decided, the IGNORED yaml value
     # when the yaml tier was present (so the caller can name it LOUDLY).
     raw = candidate if raw_source == "env" else ignored
+    # F2: surface the yaml tier's presence INDEPENDENTLY of the selection.
+    # ``_clean`` is the same normalisation the tier selection uses; this is
+    # read-only surfacing, it does NOT alter ``role``/``source``/``raw_role``/
+    # ``raw_source`` or the tier-selection logic.
+    yaml_clean = _clean(yaml_role)
     return StandaloneMode(
         role=role,
         fenced=role is not None,
@@ -347,6 +361,7 @@ def resolve_standalone_mode(
         source=source,
         raw_role=raw,
         raw_source=raw_source,
+        ignored_yaml_role=yaml_clean,
     )
 
 
