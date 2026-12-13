@@ -55,7 +55,7 @@ RECORDED COMMANDS
         --out .agents/shared/planning/tool-usage-metrics-p1/tool-weights.json
 
     # check the committed artifact against a fresh derivation (semantic
-    # payload only: DRIFT warns and exits 0; a STRUCTURAL problem exits 2)
+    # payload only: DRIFT warns and exits 1; a STRUCTURAL problem exits 2)
     python3 scripts/gen_tool_usage_weights.py --verify \\
         --out .agents/shared/planning/tool-usage-metrics-p1/tool-weights.json
 """
@@ -88,7 +88,8 @@ TOKENIZER = "tiktoken cl100k_base via daemon/loader.py::estimate_tokens"
 #: The frozen measurement formula.
 FORMULA = (
     "estimate_tokens(json.dumps(convert_to_openai_tool(t), "
-    "sort_keys=True, separators=(',',':')))"
+    "sort_keys=True, separators=(',',':'))) — the tool's PROMPT-SCHEMA SIZE in "
+    "tokens (the JSON schema bytes sent to the provider); NOT execution cost."
 )
 
 #: How the fallback number was derived (the fc9 pre-narrowing average).
@@ -107,7 +108,7 @@ METHOD = (
     "schema weight: the surface is enumerated by calling create_instance_tools() "
     "with the module-global _apply_tool_filter patched to the identity (the "
     "filter is applied inside create_instance_tools at daemon/tools/instance.py), "
-    "then adding the three tools the surface does not reach from their own "
+    "then adding the six tools the surface does not reach from their own "
     "factories (create_mother_tools -> the five agent_* tools; "
     "create_question_tools -> ask_questions, otherwise gated behind "
     "_is_user_facing_root). Each tool is rendered by "
@@ -125,7 +126,16 @@ METHOD = (
     "registry tools mcp_rpc_* and plane_sync_project are NOT members of those "
     "families and DO carry measured weights. The artifact is produced at "
     "BUILD/COMMIT time by scripts/gen_tool_usage_weights.py; the digest reads "
-    "the COMMITTED file and never the live registry (phase3-plan.md 3.3/3.4)."
+    "the COMMITTED file and never the live registry (phase3-plan.md 3.3/3.4). "
+    "The weight is the tool's PROMPT-SCHEMA SIZE in tokens — the size of the "
+    "JSON schema bytes the provider receives — NOT execution cost. Score = "
+    "schema weight × calls is a schema-exposure ranking, not a runtime cost "
+    "ranking. spawn_instance (1365) outranks read_file (88) regardless of what "
+    "either tool costs to run. The stage-time drift report covers the "
+    "allow-lists ONLY: tool-weights.json is copied VERBATIM at stage time "
+    "(stage.sh:557) and is never re-derived or verified there, so its "
+    "freshness is enforced by the committed pytest freshness gate, not by the "
+    "stage."
 )
 
 
@@ -392,8 +402,10 @@ def write_artifact(out_path: Path, payload: dict) -> None:
 def verify_artifact(out_path: Path, payload: dict) -> int:
     """Compare the COMMITTED artifact against a fresh derivation.
 
-    DRIFT (a semantic difference) warns and exits 0 — the artifact is
-    regenerated at build time, so a stale artifact is a warning, not a crash.
+    DRIFT (a semantic difference) warns and exits 1 — the artifact is NOT
+    regenerated at build time (stage.sh copies it verbatim and the stage
+    drift report covers the allow-lists ONLY), so a stale artifact is a hard
+    failure, not a warning.
     A STRUCTURAL problem (the file cannot be read, is not a schema-2
     envelope, or carries a non-positive weight) exits 2.
     """
@@ -463,7 +475,7 @@ def verify_artifact(out_path: Path, payload: dict) -> int:
                         f"{committed[name]!r} -> {derived[name]!r}",
                         file=sys.stderr,
                     )
-        return 0
+        return 1
     print(
         f"verify: OK — the committed artifact matches the fresh derivation "
         f"({len(committed_weights)} weights, {len(committed_unweighable)} "
