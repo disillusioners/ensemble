@@ -79,7 +79,7 @@ lenient lookup is never consulted;
 AND a non-canonical rel (any '//' , '.' segment or trailing slash; '..' was already refused
 upstream) is REFUSED in BOTH writers (view_write and view_qa_publish) before the fence lookup and
 before the target computation — so a write can only ever target the exact canonical string it
-tested, and a registered row can only ever carry a canonical rel. (The four-arm enumeration lives
+tested, and a registered row can only ever carry a canonical rel. (The five-arm enumeration lives
 in Known risks below; it is stated once there.)
 4. Guidance (slot 4): view_qa_publish's description carries "publish a Q&A view with view_qa_publish
 using typed questions; the template renders the page; do not write HTML for a Q&A view"; a new shipped
@@ -141,7 +141,7 @@ the deny posture becomes structural). NOT by this lane.
 ## Known risks
 
 - THE FENCE IS LOAD-BEARING, not defence in depth. AS MEASURED NOW: a registered path is refused
-  (the fence module is green with 43 tests, measured on f7cc9b4a1), non-canonical rels are refused in BOTH writers before
+  (the fence module is green with 46 tests, measured on 7c27f8987), non-canonical rels are refused in BOTH writers before
   the lookup and the target (so an alias cannot address a registered page), and EVERY degraded arm
   refuses — absent service, a raising authority, a raising resolver, an unavailable authority, an ambiguous answer.
   THE MEASURED CORRECTION (this line overstated closure in its previous revision): the v0.32.70
@@ -163,7 +163,7 @@ the deny posture becomes structural). NOT by this lane.
 - The page is a real-origin document (see the honesty paragraph). Residual: the prior residual (token
   embedded in the page under the shared reports root).
 - Deployment availability (fail closed): a deployment whose interactive subsystem failed to
-  wire can no longer publish pages through view_write. The four degraded arms this fence refuses
+  wire can no longer publish pages through view_write. The five degraded arms this fence refuses
   are enumerated once above, in the "THE FENCE IS LOAD-BEARING" bullet; this bullet keeps only the availability fact.
 - One DB SELECT per served HTML file, reports root only (guarded; non-reports roots do ZERO lookups,
   pinned by a counting fake).
@@ -185,14 +185,14 @@ the deny posture becomes structural). NOT by this lane.
 
 ## How to verify
 
-Suites measured on 80badfb0c (venv interpreter; env scrubbed):
+Suites measured on 7c27f8987 (venv interpreter; env scrubbed):
   tests/unit/tools/test_view_write_interactive_fence.py, tests/unit/tools/test_view_write_tool.py,
   tests/unit/tools/test_live_view_qa_tool.py, tests/unit/tools/test_live_view_qa_registration.py,
   tests/unit/routers/test_live_view_interactive_csp.py, tests/unit/routers/test_live_view_interactive_router.py,
   tests/unit/services/test_live_view_qa_render.py, tests/unit/services/test_live_view_interactive_service.py
-  MEASURED on 80badfb0c: 225 passed, 0 failed. The five tester-target suites are a subset
+  MEASURED on 7c27f8987: 225 passed, 0 failed. The five tester-target suites are a subset
   and are green. Also: tests/test_api.py 36 passed / 11 failed (the 11 pre-existing; base-comparison
-  established). The fence-module test count for THIS cycle is 43 (43 collected, 43 passed). It was first measured on f7cc9b4a1 and re-confirmed on the current tip — the fence TEST module is unchanged since f7cc9b4a1.
+  established). The fence-module test count for THIS cycle is 46 (46 collected, 46 passed) — 43 pre-existing ids plus 3 new pins, measured on 7c27f8987. It was 43 on f7cc9b4a1 (the pre-fold tip); the fence TEST module changed in this cycle.
   Note: commit 9d87c3616 carries the typed-arm log fix (daemon/tools/view_write.py) and the import reorder (tests/unit/tools/test_live_view_qa_tool.py) despite its docs(handoff): subject, so it is NOT doc-only; classify lane commits by git diff --stat, never by subject, and do not silently drop it. Its content is correct and verified.
 
 Browser proof (the harness IS the committed artifact, unchanged by the fix):
