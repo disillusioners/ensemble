@@ -39,7 +39,7 @@ measurement, cited not re-derived) **3**.
 | id | the claim | verdict | the real anchor at base sha | evidence |
 |---|---|---|---|---|
 | A-01 | `LinuxCgroupEnforcer.usage(handle) -> UsageBytes` at `platform/linux_cgroup.py:972-990` | HOLDS | same | `def usage(self, handle)` `linux_cgroup.py:972`; returns `UsageBytes(rss_bytes=current, deciding_bytes=current, member_count=0, complete=(current is not None), metric="cgroup:memory.current")` `:983-990`; `UsageBytes(complete=False, metric="cgroup")` when the cgroup is None `:979-980` |
-| A-02 | that `usage()` has NO production caller; its ONLY call site is `tests/unit/services/test_ram_guard_fix_cycle_e.py:286` | HOLDS | same | repo-wide grep for `\.usage(`/`def usage`: `linux_cgroup.py:972` (def), `base.py:296` (abstract def), `linux_tracked.py:206` (def), `guard.py:664` + `snapshot.py:62` are the guard's OWN `usage_bytes()` (a different method), and the single call `enforcer.usage(handle)` at `tests/unit/services/test_ram_guard_fix_cycle_e.py:286` |
+| A-02 | that `usage()` has NO production caller; its ONLY call site is `tests/unit/services/test_ram_guard_fix_cycle_e.py:286` | **HOLDS AT BASE — STALE AT TIP** | **TRUE AT BASE** (the repo-wide grep found 0 `daemon/` callers); **FALSE AT `99ac48780`** — this lane created the FIRST production caller, the `getattr(enforcer, "usage", None)` seam: `guard.py:2167` → `usage = usage_reader(handle)` (`guard.py:2210`), inside `_update_ledger_anchor` (`guard.py:2144`) ← `_sample_record` (`guard.py:1695`, the 1 Hz tick). **A grep cannot see a `getattr` seam** — the base claim held and is now false; the chain is MEASURED at the tip (the reviewer's citation matches it exactly) | repo-wide grep for `\.usage(`/`def usage`: `linux_cgroup.py:972` (def), `base.py:296` (abstract def), `linux_tracked.py:206` (def), `guard.py:664` + `snapshot.py:62` are the guard's OWN `usage_bytes()` (a different method), and the single call `enforcer.usage(handle)` at `tests/unit/services/test_ram_guard_fix_cycle_e.py:286` |
 | A-03 | `platform/linux_tracked.py:206` also defines `usage` and is likewise uncalled | HOLDS | same | `def usage(self, handle: ArmedExecution) -> UsageBytes:` `linux_tracked.py:206`; no call site |
 | A-04 | `RamGuard.release(tracking_id, *, force=False) -> bool` at `guard.py:1448-1476` | HOLDS | same | `def release(self, tracking_id: str, *, force: bool = False) -> bool:` `guard.py:1448`; `return True` `:1476` |
 | A-05 | its refusals, in order: `claim_token is not None` → False (`:1462-1463`); `group_member_count > 0` → False (`:1464-1465`); `not group_scan_complete` → False (`:1466-1469`) | HOLDS | same | `guard.py:1461-1469` — `if not force:` at `:1461`, then the three gates in exactly that order |
@@ -139,7 +139,10 @@ Written 2026-12-12 (TURN-C). These are the BASE numbers this lane is diffed agai
 they are CITED, not re-derived here.
 
 * **Base:** `56de0a8173c9cf3143c5c4b2dd99c9023c0f0c99` (= `origin/latest` at the lane's fork).
-* **Tier-1 suite:** **22 reds**, digest
+* **Tier-1 suite:** **22 reds — the only MEASURED red count** (the base leg's own artifact, digest
+  `486ac154…`; the 19 figure is DERIVED = 22 − 3 and **no artifact states a measured 19**; the 18
+  figure is a CLAIM from the lane's own sweep, not a measurement; the PACKS.md registry carries **no**
+  red-count figure), digest
   `486ac154270e198adfb97630d3373bdd0ad39ed63842ee3c5aa9d6e3e2311c2b`;
   **867 collected / 22 failed / 843 passed / 2 skipped / 0 unmeasured**.
 * **Pack union:** **3 reds**, digest

@@ -1011,16 +1011,16 @@ failure is the same one.
 
 | File | Δ | What the change does |
 |---|---|---|
-| `daemon/services/ram_guard/budget.py` | +52/- | B2: the PAPER FLOOR (a module constant derived from F, not a knob) + the B1 measurement source — the ledger's paper falls back to the small floor when the measurement basis is gone |
-| `daemon/services/ram_guard/guard.py` | +349/- | A2: the fence-gated tick-rate retire leg (`_retire_vanished_units` `:2008`) + `_retire_record`; A3: the latched read-failure WARNING (`_note_unit_state_failure` `:2041`); B1: the ledger anchor (`_update_ledger_anchor` `:2110`) — tri-state, sticky, VANISHED ⇒ small floor; the R6 predicate `_unit_state()` (`:1955`); the guard-side reader `_read_unit_state()` (`:1905`); the **D2** sticky-read guard (`:2139`); the RLock guard→ledger ordering |
-| `daemon/services/ram_guard/platform/linux_cgroup.py` | +139/- | `UnitState` (`:535`), the ONE read `_read_unit_state` (`:580`), `_CachedRead` (`:558`), the merged `_cgroup_dir_for` (`:619`), the enforcer's `unit_state()` consumer (`:1092`) |
-| `daemon/services/ram_guard/verdict.py` | +17 | the 3 new defaulted `SpawnRecord` fields (`ledger_anchor_state`, `ledger_measured_bytes`, `unit_cgroup_path`) — defaulted ⇒ SAFE per B8 |
-| `tests/…/test_ram_guard_reservation_leaks.py` | +432/- | **12 new tests** in `class TestTheUnitVanishRetirement` (the T1 fixtures in the N-01 shape, the fence-OFF safety test, the tri-state anchor tests, the paper/measurement tests, the release-vs-tick race) |
-| `tests/…/test_ram_guard_scope_real.py` | +149 | 1 new async test — the armed payload runs in the unit's cgroup (the R7 containment shape, end to end) |
-| `tests/…/test_ram_guard_budget.py` | +41 | the paper-floor / measured-split expectations |
-| `tests/…/test_ram_guard_fix_cycle_d.py` | +42 | the reservation-on-a-failed-kill expectations (the kill-FAILED semantics the D9 gate must respect) |
-| `tests/…/test_ram_guard_platform_gate.py` | +29 | the platform-gate expectations for the new leg |
-| `tests/…/test_ram_guard_reservation_ledger.py` | +115 | the ledger's paper/anchor expectations |
+| `daemon/services/ram_guard/budget.py` | **+46/−10** | B2: the PAPER FLOOR (a module constant derived from F, not a knob) + the B1 measurement source — the ledger's paper falls back to the small floor when the measurement basis is gone |
+| `daemon/services/ram_guard/guard.py` | **+390/−23** | A2: the fence-gated tick-rate retire leg (`_retire_vanished_units` `:2027`) + `_retire_record` (`:1475`); A3: the latched read-failure WARNING (`_note_unit_state_failure` `:2075`); B1: the ledger anchor (`_update_ledger_anchor` `:2144`) — tri-state, sticky, VANISHED ⇒ small floor; the R6 predicate `_unit_state()` (`:1955`); the guard-side reader `_read_unit_state()` (`:1905`); the **D2** sticky-read guard (`:2139`); the RLock guard→ledger ordering |
+| `daemon/services/ram_guard/platform/linux_cgroup.py` | **+165/−22** | `UnitState` (`:545`), the ONE read `_read_unit_state` (`:589`), `_CachedRead` (`:568`), the merged `_cgroup_dir_for` (`:641`), the enforcer's `unit_state()` consumer (`:1125`) — **every anchor in this row was RE-MEASURED at `99ac48780`** (the N1 rework moved this file by +10 lines; the row's old numbers resolved at NO tree state) |
+| `daemon/services/ram_guard/verdict.py` | **+17/−0** | the 3 new defaulted `SpawnRecord` fields (`ledger_anchor_state`, `ledger_measured_bytes`, `unit_cgroup_path`) — defaulted ⇒ SAFE per B8 |
+| `tests/…/test_ram_guard_reservation_leaks.py` | **+662/−1** | **17 new tests** (28 → 45 collected) in `class TestTheUnitVanishRetirement` (the T1 fixtures in the N-01 shape, the fence-OFF safety test, the tri-state anchor tests, the paper/measurement tests, the release-vs-tick race) |
+| `tests/…/test_ram_guard_scope_real.py` | **+149/−0** | 1 new async test — the armed payload runs in the unit's cgroup (the R7 containment shape, end to end) |
+| `tests/…/test_ram_guard_budget.py` | **+96/−5** | the paper-floor / measured-split expectations |
+| `tests/…/test_ram_guard_fix_cycle_d.py` | **+61/−27** | the reservation-on-a-failed-kill expectations (the kill-FAILED semantics the D9 gate must respect) |
+| `tests/…/test_ram_guard_platform_gate.py` | **+81/−13** | the platform-gate expectations for the new leg |
+| `tests/…/test_ram_guard_reservation_ledger.py` | **+115/−49** | the ledger's paper/anchor expectations |
 
 Untracked (NOT in the diff, NOT committed): `tests/helpers/ram_guard_fleet_harness.py`
 (38,559 B) — the BEFORE/AFTER harness; it is import-side-effect-free and derives its side
@@ -1482,8 +1482,8 @@ reached. All three are now green (`fix_cycle_a` 19 passed, `fix_cycle_d` 3 passe
 
 | test | re-cut to | the mutation that turns it RED (planted once, restored) |
 |---|---|---|
-| `fix_cycle_d::test_a_failed_kill_keeps_the_reservation` | the SAFETY INVARIANT, not an amount: `reservation_returned is False`, `state == STATE_KILL_FAILED`, the record is still `read_verdict()`, the fleet **!= 0**, and the fleet equals the DERIVED paper `min(PAPER_FLOOR, CEILING_BYTES)` | `guard.py:2371` set `group_empty = True` on the `STATUS_KILL_FAILED` leg => **RED** (`assert True is False` on `reservation_returned`); restore => GREEN |
-| `fix_cycle_a::test_the_lane_pop_returns_the_grant` | the old grant is returned AND the pop **funnels through `_release_reservation_once`** (a spy asserts exactly one call, with the old record) — the subject it never reached | `guard.py:2406-2408` replace `self._retire_record(...)` with `self._registry.pop(...)` => **RED** (`reservation_returned` False); restore => GREEN |
+| `fix_cycle_d::test_a_failed_kill_keeps_the_reservation` | the SAFETY INVARIANT, not an amount: `reservation_returned is False`, `state == STATE_KILL_FAILED`, the record is still `read_verdict()`, the fleet **!= 0**, and the fleet equals the DERIVED paper `min(PAPER_FLOOR, CEILING_BYTES)` | `guard.py:2423` set `group_empty = True` on the `STATUS_KILL_FAILED` leg => **RED** (`assert True is False` on `reservation_returned`); restore => GREEN |
+| `fix_cycle_a::test_the_lane_pop_returns_the_grant` | the old grant is returned AND the pop **funnels through `_release_reservation_once`** (a spy asserts exactly one call, with the old record) — the subject it never reached | `guard.py:2449-2454` replace `self._retire_record(...)` with `self._registry.pop(...)` => **RED** (`reservation_returned` False); restore => GREEN |
 | `fix_cycle_a::test_a_register_overwrite_returns_the_overwritten_grant` | the old watch's grant returns (`reservation_returned is True`) AND the REPLACEMENT is the registered watch (`read_verdict() is replacement`); then the ledger recovers on the next reconcile to the replacement's DERIVED paper. **The mid-swap `fleet_reserved == 0` is deliberately NOT pinned** (reported finding; base == tree) | `guard.py:1357` drop `self._release_reservation_once(existing)` => **RED**; restore => GREEN |
 
 **C2 — the green floor pins, each verified (status BEFORE this turn's edit -> AFTER).**
@@ -1497,7 +1497,7 @@ reached. All three are now green (`fix_cycle_a` 19 passed, `fix_cycle_d` 3 passe
 | `fix_cycle_a.py::test_release_is_idempotent_no_double_return` | **green** | nothing — the retire-idempotency pin `_retire_record` must preserve; **VERIFIED** | **green** |
 | `fix_cycle_c1.py:195` (unit ALIVE => reservation KEPT) | **green** | nothing — **VERIFIED it does not flip** | **green** |
 | `fix_cycle_c1.py:222` (unit gone => reservation RETURNED) | **green** — it pins the unit-gone release (leg A); the retire leg is fence-gated and the sweep path it exercises is unchanged | nothing | **green** (c1 24 passed) |
-| **`test_ram_guard_errors.py:450,474`** `admission_floor_bytes == 268435456` | **green** | **NOT TOUCHED — `git diff --stat` on the file is EMPTY** | **green** (23 passed). This is the ADMISSION floor; if it ever flips the paper-floor split has LEAKED into the admission floor => DEFECT: stop, do not adjust. |
+| **`test_ram_guard_errors.py:451,475`** `admission_floor_bytes == 268435456` | **green** | **NOT TOUCHED — `git diff --stat` on the file is EMPTY** | **green** (23 passed). This is the ADMISSION floor; if it ever flips the paper-floor split has LEAKED into the admission floor => DEFECT: stop, do not adjust. |
 
 **C3 — THE CAPACITY CHANGE, as NUMBERS.** `PAPER_FLOOR_CAP_BYTES = 67108864` (64 MiB);
 `FLOOR` (the ADMISSION floor, unchanged) = `268435456` (256 MiB); `U` = `2147483648` (2 GiB).
@@ -1569,7 +1569,7 @@ path predicate vs the tri-state predicate) ⇒ a TOCTOU window. And the cache: t
 on the SAME key ⇒ two TTL clocks and two counter sets for one key — or it must read the
 base cache, whose entries are `Path`/`None` ⇒ type-incompatible with a `UnitState`. The merge
 resolves all three: ONE `systemctl show` carrying five properties
-(`linux_cgroup.py:590-593`), cached ONCE as `_CachedRead(state=…, path=…)` (`:558-567`,
+(`linux_cgroup.py:594-596`), cached ONCE as `_CachedRead(state=…, path=…)` (`:558-567`,
 put sites `:654/:665/:678/:681`), served to BOTH consumers (`_cgroup_dir_for` → `cached.path`
 `:637-638`; `enforcer.unit_state()` → `cached.state` `:1108-1110`) ⇒ **one fork per unit per
 tick, no TOCTOU, one cache**.
@@ -1594,9 +1594,9 @@ The callers are exactly three, all in `daemon/services/ram_guard/platform/linux_
 
 | site | consumer | how the result is used | type-safe? |
 |---|---|---|---|
-| `linux_cgroup.py:745` | `read_unit_outcome()` | `if cgroup is not None:` (`:746`) — **no cache, no runner** ⇒ an uncached fork per call (same as base) | **YES** (`Optional[Path]`) |
-| `linux_cgroup.py:1055-1057` | `LinuxCgroupEnforcer.usage()` | `if cgroup is None: return UsageBytes(complete=False, metric="cgroup")` | **YES**. Note: `usage()` has **no daemon caller** (`grep '\.usage('` over `daemon/` ⇒ 0 hits) ⇒ it is exercised by tests only |
-| `linux_cgroup.py:1086-1088` | `LinuxCgroupEnforcer.unit_alive()` | `... is not None` | **YES**. Reached from `guard.py:1772-1786` (`_unit_alive`) ← `guard.py:1868-1871` (`_resolve_members`) |
+| `linux_cgroup.py:718` | `read_unit_outcome()` | `if cgroup is not None:` (`:719`) — **no cache, no runner** ⇒ an uncached fork per call (same as base) | **YES** (`Optional[Path]`) |
+| `linux_cgroup.py:1084-1086` | `LinuxCgroupEnforcer.usage()` | `if cgroup is None: return UsageBytes(complete=False, metric="cgroup")` | **YES**. **A-02 IS STALE AT TIP:** the "no daemon caller" claim was TRUE AT BASE (`grep '\.usage('` over `daemon/` ⇒ 0 hits) but **this lane created the FIRST production caller** — the `getattr(enforcer, "usage", None)` seam: `guard.py:2167` → `usage = usage_reader(handle)` at `guard.py:2210`, inside `_update_ledger_anchor` (`guard.py:2144`) ← `_sample_record` (`guard.py:1695`, the 1 Hz tick). **A grep cannot see a `getattr` seam** — that is why the base claim held and is now false. The chain is MEASURED at `99ac48780` (the N1 rework moved guard.py's lines; the reviewer's citation `2167 → 2210 ← 2144 ← 1695` matches this measurement EXACTLY)ts only |
+| `linux_cgroup.py:1108-1110` | `LinuxCgroupEnforcer.unit_alive()` | `... is not None` | **YES**. Reached from `guard.py:1791-1800` (`_unit_alive`) ← `guard.py:1828-1832` (`_resolve_members`) |
 
 ⇒ There is **no caller named `linux_tracked`**; the three above are the whole set.
 
@@ -1606,9 +1606,9 @@ Readers of a cache entry — the cache is private (`_entries` is touched only in
 | site | what it does | type-safe? |
 |---|---|---|
 | `linux_cgroup.py:515-523` (`ControlGroupCache.get`) | returns the stored VALUE, untyped ⇒ the base's `Path|None` contract is now `_CachedRead|Path|None` | the CONTRACT changed — the two consumers isinstance-check |
-| `linux_cgroup.py:634-639` (`_cgroup_dir_for`) | `if isinstance(cached, _CachedRead): return cached.path` / `return cached` | **YES** — the fallback covers a legacy bare `Path` |
-| `linux_cgroup.py:1105-1110` (`enforcer.unit_state`) | `if isinstance(cached, _CachedRead): return cached.state` / `return None` | **YES** — the fallback covers a legacy bare `Path` |
-| `linux_cgroup.py:525-527` (`ControlGroupCache.put`) | the annotation still says `path: Optional[Path]` while every call site stores a `_CachedRead` | **NO — the annotation is a lie** (runtime-invisible) ⇒ D5, T-B |
+| `linux_cgroup.py:661-662` (`_cgroup_dir_for`) | `if isinstance(cached, _CachedRead): return cached.path` / `return cached` | **YES** — the fallback covers a legacy bare `Path` |
+| `linux_cgroup.py:1125-1132` (`enforcer.unit_state`) | `if isinstance(cached, _CachedRead): return cached.state` / `return None` | **YES** — the fallback covers a legacy bare `Path` |
+| `linux_cgroup.py:534-536` (`ControlGroupCache.put`) | the annotation still says `path: Optional[Path]` while every call site stores a `_CachedRead` | **NO — the annotation is a lie** (runtime-invisible) ⇒ D5, T-B |
 | — | no other module reads the cache (repo-wide grep over `daemon/`) | — |
 
 ⇒ ⇒ ⇒ **THE ONE REAL DEFECT THE MERGE INTRODUCES (item 3 does NOT fully hold).**
@@ -1616,15 +1616,15 @@ Readers of a cache entry — the cache is private (`_entries` is touched only in
 derives the path** ⇒ a later `_cgroup_dir_for` inside the SAME TTL window reads
 `cached.path` ⇒ `None` ⇒ "the cgroup path is UNKNOWN" ⇒ `unit_alive` ⇒ **False** and
 `usage` ⇒ `complete=False`, even though the cached state carries a valid `ControlGroup`.
-*Reachable in the guard's tick?* The tick order is `_resolve_members` (`guard.py:1665` →
+*Reachable in the guard's tick?* The tick order is `_resolve_members` (`guard.py:1828` →
 `_unit_alive` → `_cgroup_dir_for` ⇒ the **FIRST** consumer ⇒ the entry carries BOTH the
-state and the path) and only THEN `_update_ledger_anchor` (`guard.py:1676` → `unit_state` ⇒
+state and the path) and only THEN `_update_ledger_anchor` (`guard.py:2144` → `unit_state` ⇒
 a cache HIT ⇒ `cached.state` ✓) ⇒ in the normal tick the lossy entry is never written
-first. It IS written first when `_sample_record` returns early (`guard.py:1657-1663`,
+first. It IS written first when `_sample_record` returns early (`guard.py:1672-1680`,
 `table.scan_complete` False ⇒ enumeration failure) ⇒ `_retire_vanished_units`
-(`guard.py:2008-2039`) then calls `unit_state()` first ⇒ `path=None` is cached ⇒ the NEXT
+(`guard.py:2027-2073`) then calls `unit_state()` first ⇒ `path=None` is cached ⇒ the NEXT
 `_cgroup_dir_for` inside the 1.0 s TTL reads `path=None` ⇒ one tick of a false "the unit's
-cgroup is gone" ⇒ `group_count = 0` (`guard.py:1869-1871`) ⇒ the M2/C1 liveness term is
+cgroup is gone" ⇒ `group_count = 0` (`guard.py:1888-1892`) ⇒ the M2/C1 liveness term is
 wrong for that tick. **The fence-OFF production path is NOT affected** (the retire leg
 returns at `guard.py:2041-2042` before any read). ⇒ **FIX (T-B):** make `unit_state()` store
 the DERIVED path (the same rule as `_cgroup_dir_for` — `Path(cgroup_root)/raw.lstrip("/")`
@@ -1637,7 +1637,7 @@ impossible ⇒ **the merge IS now proven, the standalone-reader fallback IS rule
 fix is mutation-proven (see §10.5 item 1(iv)). The paragraph above is kept as the TURN-A
 finding it was.
 
-**4. The `None` hazard at `linux_cgroup.py:642/656`.**
+**4. The `None` hazard at `linux_cgroup.py:641/689`.**
 `_read_unit_state` (`:580-616`) has **exactly two return statements and BOTH return a
 `UnitState`**:
 * `:594-597` — `return UnitState(unit=str(unit), read_failed=True, returncode=int(completed.returncode))`
@@ -1653,11 +1653,11 @@ read_failed branch is **SKIPPED** ⇒ execution falls through to `:656`
 `raw = state.control_group` ⇒ an **uncaught `AttributeError: 'NoneType' object has no
 attribute 'control_group'`** ⇒ nothing inside `_cgroup_dir_for` catches it, and neither
 `usage` (`:1055`) nor `unit_alive` (`:1086`) has a `try/except` ⇒ it would propagate into
-the guard's `_resolve_members` (`guard.py:1869`) ⇒ the tick. ⇒ **FIX (T-B):** either make
+the guard's `_resolve_members` (`guard.py:1828`) ⇒ the tick. ⇒ **FIX (T-B):** either make
 `_read_unit_state` really return `None` on a failed read and give `_cgroup_dir_for` an
 explicit `if state is None:` branch (the N1 behaviour, no duplicate warning), **or** change
 the docstring to match the code and drop the vacuous conjuncts. ⇒ NOTE: the guard's OWN
-reader (`guard.py:1905-1938`) *does* return `None` on a failed read (`:1933`, `:1936`) — a
+reader (`guard.py:1924-1957`) *does* return `None` on a failed read (`:1933`, `:1936`) — a
 DIFFERENT function, consistent with its own docstring ⇒ the two readers must not be
 conflated.
 
@@ -1777,6 +1777,13 @@ column DIFFERS:** §6's derived tip `r_fleet` = **5,459,251,200** vs §11's MEAS
 | 26 | **the CAUSE SPLIT, fence ARMED** | proven 268,435,456 / unproven 0 / LEFT 5,392,142,336 | proven 67,108,864 / unproven 0 / LEFT 2,660,888,576 | the same bytes, the PROVEN column |
 | 27 | **the CEILING across P1 — it MOVES** | **14 distinct** values (0 … 4,294,967,296) | **17 distinct** values (2,955,151,564 … 4,294,967,296) | a moving ceiling, not a frozen byte total |
 | 28 | the floor invariant on **EVERY** tick (P1 31 · P2 7 · P1-armed 2) | `invariant_ok_all_ticks = true` (all three) | `true` (all three) | — |
+
+**THE FROZEN-TOTAL PRESCRIPTION (review item #10).** The saving from the floor split is a
+**FUNCTION, never a number**: **`n × 201,326,592 B`** (192 MiB per floor-charged record —
+`268,435,456 − 67,108,864`), where **`n` = the number of floor-charged records — DYNAMIC**
+(the lane's readings observed **n = 4 → 22**). **No frozen total is quoted anywhere** — a single
+figure ("896 MiB", "5.4 GiB", …) is the same error class as a frozen one, because `n` moves with the
+pool.
 
 **Commands:** TIP — `cd /home/nea/ensemble-src-wt-ram-guard-fleet-reservation && ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 .venv/bin/python tests/helpers/ram_guard_fleet_harness.py --json` (row 17's leg from the same report: `fail_closed`). BASE — `cd /tmp/rgfr-base-56de0a81 && PYTHONPATH=/tmp/rgfr-base-56de0a81 /home/nea/ensemble-src-wt-ram-guard-fleet-reservation/.venv/bin/python tests/helpers/ram_guard_fleet_harness.py --json`. Interpreter **3.14.7** both sides; the BASE repeat run is **byte-identical** (determinism).
 **Basis caveat (review N15-ii — the old citation was wrong: row 2 is `fleet_remaining`, a DERIVED quantity with no measured column).** The caveat belongs to the **measured-BYTES** figures — the harness's `fleet_measured_bytes` (§10.9 and the scenarios' `measured` column) — **not** to row 2. The tip measures the unit's cgroup `memory.current`; base measures the client pgid's `/proc` RSS ⇒ **the measured quantity differs; only `fleet_reserved_bytes` and refusal counts are like-for-like.**
@@ -2252,9 +2259,12 @@ three corrections:
 * **(a) the overlay hash.** The message names the overlay's **EXTERNAL plugin** digest
   (`bb1061da…`, 2261 B) — the committed in-tree file is a **DIFFERENT artifact** (the relocated
   helper + its own docstring). The in-tree file's own digest is on its `IN-TREE-HASH` line:
-  **`bc69cf86b031f2370fcd9271181132feccd0d17b49e190939df2750f69c32b3f`** for that file **with that
-  one line removed** (verifiable: delete the line, then `sha256sum`); the whole-file digest at the
-  time of writing is `e335b09a3f26ea07a60dc4f897752823e4b3a150c8e6a5a21383b961fde72a0b`.
+  **`4e312803832737d2e1e2cd85f58b8b265089192abe7851045b65ce32b560adc6`** for that file **with that
+  one line removed** (verifiable: delete the line, then `sha256sum`); the WHOLE-FILE digest as
+  committed at `99ac48780` is
+  **`e19e62e5ab72ff53687cffc7c82c0f7c4006b4e70741fb3c68bfb191c488fe6c`**. **Both were re-measured
+  from the COMMITTED file, not quoted.** (`bb1061da…` stays as it is — the EXTERNAL plugin, canonical
+  for the base leg only, a legitimately different artifact.)
 * **(b) "the three stale reservation-lifecycle pins".** The count was PINS, not FILES: the re-cut
   spans **FIVE** files — `tests/unit/services/test_ram_guard_fix_cycle_a.py` (2 re-cuts),
   `tests/unit/services/test_ram_guard_fix_cycle_d.py` (the failed-kill safety pin),
@@ -2350,7 +2360,15 @@ asserts, so a stale number cannot silently change the claim. Where a fact rests 
   `LinuxCgroupEnforcer.unit_alive()` returns `_cgroup_dir_for(...) is not None`, i.e. **`False` on
   ANY of the three `None` branches** (read failed `rc != 0`; empty `ControlGroup`; path not a
   directory) ⇒ a failed unit read ⇒ `unit_alive` False ⇒ `group_member_count` 0 ⇒ **the sweep
-  retires and returns the paper.** The `unit_alive` METHOD is **byte-identical to base
+  retires and returns the paper.**
+  * **THE FOURTH OUTCOME — the RAISE (N10).** `_cgroup_dir_for` is **not total**: an UNKNOWN cache
+    entry shape now **RAISES** (`TypeError`) instead of answering `None` (which reads as "no path" ⇒
+    "not alive"). So the reader has **FOUR** outcomes, not three: **`None`** (no path — the three
+    branches above), a **`_CachedRead`** (the path), and a **RAISE** (an unknown shape). **"byte-identical
+    to base" describes the `unit_alive` METHOD only — `_cgroup_dir_for` is deliberately NOT
+    byte-identical**, and the raise is the CONSERVATIVE path: it propagates out of `unit_alive` into
+    the guard's `_unit_alive` wrapper, which catches it and treats the record as **ALIVE** (the
+    reservation is KEPT). The `unit_alive` METHOD is **byte-identical to base
   `56de0a81`** — **the exact span: `daemon/services/ram_guard/platform/linux_cgroup.py` lines
   `1108-1124` INCLUSIVE at the tip (`e912a019b` + the N1–N3 rework) and lines `996-1012` INCLUSIVE
   at base `56de0a81`; md5 over that span (lines joined with newlines, trailing newline included) =
@@ -2432,4 +2450,9 @@ asserts, so a stale number cannot silently change the claim. Where a fact rests 
     the disjoint four buckets, the cause split, the floor-count invariant; `release()` is NOT
     tri-state-gated and `bash.py:1321` releases without the `samples <= 0` guard — disclosed.
     **Verified by:** matrix **23/23**; pack **63 PASS**; tier-1 with/without the overlay — the SAME
-    red set (18 reds; the one extra OFF-side node is a flake, green at file level and 3/3 in isolation).
+    red set — **18 reds: a CLAIM, not a measurement** (the lane's own 41-file sweep, not the
+    certified tip leg's); the one extra OFF-side node is a flake, green at file level and 3/3 in
+    isolation. **THE RED COUNTS, precisely: 22 = the only MEASURED red count** (the base leg's
+    artifact, digest `486ac154…`); **19 = DERIVED** (22 − 3 — **no artifact states a measured 19**);
+    **18 = a CLAIM** (this lane's own sweep). **The registry (PACKS.md) carries NO red-count figure**
+    — it is off-limits for this correction (its row lands after the gate).
