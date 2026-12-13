@@ -6411,9 +6411,9 @@ class LiveViewsConfig(BaseSettings):
             "behaves exactly as today (the resolver's "
             "resolve_role(None, None) -> None). The install config.yaml "
             "is SHARED by both processes, so the ENV tier is the role's "
-            "per-process channel; a yaml value only applies when it is "
-            "explicitly set (a non-None yaml value beats env for the "
-            "live_views block)."
+            "ONLY channel; a live_views.standalone_role in the yaml is "
+            "IGNORED — the resolver honours only the environment — and "
+            "reported LOUDLY at boot."
         ),
     )
     standalone_bind_host: str | None = Field(

@@ -131,6 +131,7 @@ EXPECTED_ALLOWED=(
     HOME
     LANG
     MALLOC_ARENA_MAX
+    FORWARDED_ALLOW_IPS
     ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
@@ -138,7 +139,7 @@ EXPECTED_ALLOWED=(
     ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
     ENSEMBLE_RAM_GUARD
 )
-EXPECTED_ALLOWED_COUNT=17
+EXPECTED_ALLOWED_COUNT=18
 
 # The wrapper's OWN environment. Every allow-listed name is present and
 # non-empty (an empty value is "absent" to the wrapper), so the child's
@@ -150,6 +151,7 @@ WRAPPER_ENV_BASE=(
     "HOME=$FAKE_HOME"
     "LANG=C"
     "MALLOC_ARENA_MAX=2"
+    "FORWARDED_ALLOW_IPS=dummy-forwarded-allow-ips"
     "SYSTEM_ENCRYPTION_KEY=dummy-system-encryption-key"
     "POSTGRES_DB=dummy_db"
     "POSTGRES_USER=dummy_user"
@@ -179,6 +181,20 @@ run_wrapper() {
         "ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE=$role" \
         "$@" \
         bash "$WRAPPER" >"$OUT" 2>"$ERR"
+}
+
+# run_wrapper_at <wrapper_path> <install_dir> <role_value> [extra env assignments...]
+# Like run_wrapper but targets an explicit wrapper path (used by mutation legs
+# that need to exercise a copy of the wrapper with a name removed from its
+# allow-list).
+run_wrapper_at() {
+    local wrapper_path="$1" install_dir="$2" role="$3"
+    shift 3
+    env -i "${WRAPPER_ENV_BASE[@]}" \
+        "ENSEMBLE_INSTALL_DIR=$install_dir" \
+        "ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE=$role" \
+        "$@" \
+        bash "$wrapper_path" >"$OUT" 2>"$ERR"
 }
 
 # extract_env_array <file> <array_name> — the array's members, one per line.
@@ -350,6 +366,36 @@ run_wrapper "$F1_INSTALL" "public-surface" "F1_BIN=$F1_BIN"
 RC=$?
 assert_eq "the same layout WITHOUT a .env proceeds (rc 0)" "0" "$RC"
 assert_contains "the child ran in the no-.env control" "CHILD_OK" "$(cat "$OUT")"
+
+# ============================================================================
+# NODE 5 — THE POSITIVE CASE: FORWARDED_ALLOW_IPS passes through
+# ============================================================================
+# With FORWARDED_ALLOW_IPS set to a distinctive value in the wrapper's env,
+# the child's environment contains FORWARDED_ALLOW_IPS with THAT EXACT VALUE.
+# (The canary proves an UNLISTED var does not reach the child; this node
+# proves a LISTED var DOES, value intact.)  RED-CAPABLE: deleting the name
+# from the array must make this node FAIL (the value no longer reaches the
+# child).
+section "NODE 5 — POSITIVE CASE: FORWARDED_ALLOW_IPS passes through"
+FA_VALUE="evw-fwd-allow-ips-canary-$$-${RANDOM}"
+run_wrapper "$INSTALL" "public-surface" "FORWARDED_ALLOW_IPS=$FA_VALUE"
+RC=$?
+assert_eq "the wrapper runs clean with FORWARDED_ALLOW_IPS set" "0" "$RC"
+FA_CHILD_OUT="$(cat "$OUT")"
+assert_contains "FORWARDED_ALLOW_IPS reaches the child with its exact value" \
+    "FORWARDED_ALLOW_IPS=$FA_VALUE" "$FA_CHILD_OUT"
+
+# RED-CAPABILITY LEG: a copy of the wrapper with FORWARDED_ALLOW_IPS removed
+# from the allow-list must NOT pass the value through — proving the positive
+# case above is driven by the name's presence in the array (not by accident).
+cp "$WRAPPER" "$SCRATCH/mutant-fwd"
+sed -i '/^    FORWARDED_ALLOW_IPS$/d' "$SCRATCH/mutant-fwd"
+run_wrapper_at "$SCRATCH/mutant-fwd" "$INSTALL" "public-surface" \
+    "FORWARDED_ALLOW_IPS=$FA_VALUE"
+MUTANT_RC=$?
+MUTANT_FA_OUT="$(cat "$OUT")"
+assert_not_contains "the mutant (name removed) does NOT pass FORWARDED_ALLOW_IPS through" \
+    "FORWARDED_ALLOW_IPS" "$MUTANT_FA_OUT"
 
 # ============================================================================
 section "SUMMARY"

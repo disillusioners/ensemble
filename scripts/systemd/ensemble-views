@@ -95,6 +95,13 @@ CHILD_STOP_WAIT_S=70
 #   PATH, HOME, LANG — the process basics;
 #   MALLOC_ARENA_MAX — the libc arena cap (the unit sets it; the .env may
 #     override it, the house "default-only" rule does not apply here);
+#   FORWARDED_ALLOW_IPS — uvicorn's trusted-proxy list (addresses/CIDRs,
+#     NOT secret-bearing). The .env's value must reach the standalone or
+#     the per-IP passcode bucket stays keyed on the EDGE's IP while the
+#     main's keys on the real client's — an Internet-facing DoS. Like
+#     MALLOC_ARENA_MAX, a library runtime knob, NOT a secret (the unit
+#     carries no Environment= line; the operator sets it in the .env or a
+#     drop-in);
 #   the three ENSEMBLE_LIVE_VIEWS_STANDALONE_* markers — the role and the
 #     bind, read POST-MERGE from the environment (phase A §6.2);
 #   ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT — the TRUSTED-FRONT anchor: the ONE
@@ -139,6 +146,7 @@ ALLOWED_ENV_NAMES=(
     HOME
     LANG
     MALLOC_ARENA_MAX
+    FORWARDED_ALLOW_IPS
     ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
