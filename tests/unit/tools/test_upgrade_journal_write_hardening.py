@@ -957,6 +957,155 @@ def test_pin_n1_no_rotation_releases_the_archive_reservation() -> None:
         _rm(install_b)
 
 
+# ── T3b (incident r-20261213-080911-41ac): the executor-exit ROW write path ──
+
+def test_t3b_executor_exit_row_lands_under_pipeline_lock_with_rc() -> None:
+    """T3b: the reaper's executor-exit write path lands durably through
+    ``journal_write`` while the journal pipeline lock is held, carrying the
+    rc, and leaves the lock untouched (a promote-kind op is not closed by
+    the restart-lane closer)."""
+    import asyncio
+
+    from daemon.services.upgrade_journal_sweep import (
+        ReaperJob, UpgradeJournalSweepService,
+    )
+
+    install = _mk_install()
+    try:
+        uj.journal_init(install)
+        uj.ensure_extensions(install)
+        uj.write_pending_op(
+            install,
+            uj.PendingOp(
+                run_id="r-t3b-1", kind="promote", env="demo",
+                target="9.9.9", armed_by_instance="inst-t3b",
+            ),
+        )
+        # the production shape: the ARMING daemon holds the pipeline lock
+        # across the reaper's write
+        acquired, busy = uj.lock_acquire(install, "r-t3b-1")
+        assert acquired, busy
+        job = ReaperJob(
+            pid=987654, argv_summary=("restart.sh",),
+            install_dir=install, run_id="r-t3b-1",
+        )
+        sweep = UpgradeJournalSweepService(
+            install, reconcile_interval_seconds=86400,
+            reaper_timeout_seconds=60, manager=None,
+        )
+        asyncio.run(sweep._journal_executor_exit(
+            job, exit_code=78,
+            source_detail="D3 observed-client-exit classifier (fixture)",
+        ))
+        # a FRESH durable read (journal_write's rename landed)
+        data = uj.journal_read(install)
+        rows = [
+            e for e in data.get("history") or []
+            if e.get("event") == "executor_exit"
+        ]
+        assert rows, "executor_exit row missing after the write path"
+        assert "exit_code=78" in rows[-1]["detail"], rows[-1]["detail"]
+        assert (
+            "source: D3 observed-client-exit classifier" in rows[-1]["detail"]
+        ), rows[-1]["detail"]
+        # the promote-kind op is NOT closed and the lock is still ours
+        assert uj.read_pending_op(install) is not None
+        assert uj.lock_run_id(install) == "r-t3b-1"
+    finally:
+        _rm(install)
+
+
+def test_t3b_shell_shaped_executor_exit_row_round_trips_intact() -> None:
+    """B4/T3b + D1 (agreed cross-interface semantics): the shell
+    house-writer's row shape (``source=restart_sh`` with run_id/stage/rc in
+    the FLAT detail) is written and read back intact; the shell row is
+    treated as a terminal ceremony row when it is the NEWEST row; and when
+    the authoritative terminal (``restart`` success / ``halt`` gate-fail)
+    FOLLOWS it, the restart-kind wake resolves to the AUTHORITATIVE
+    terminal — never the shell row — and the recovery-line gate sees
+    ``halt``."""
+    from daemon.services.upgrade_journal_sweep import (
+        UpgradeJournalSweepService,
+    )
+    from daemon.tools.upgrade_tools import _OUTCOME_LABELS
+
+    install = _mk_install()
+    try:
+        uj.journal_init(install)
+        uj.ensure_extensions(install)
+        shell_detail = (
+            "run_id=r-shell-1 stage=preflight rc=78 source=restart_sh"
+        )
+        uj.journal_history_append(install, "executor_exit", shell_detail)
+
+        # (i) the shell row round-trips intact and BOTH terminal readers
+        # see it while it is the newest row.
+        data = uj.journal_read(install)
+        rows = [
+            e for e in data.get("history") or []
+            if e.get("event") == "executor_exit"
+        ]
+        assert len(rows) == 1
+        assert rows[0]["detail"] == shell_detail  # intact, byte-for-byte
+        assert isinstance(rows[0].get("ts"), str) and rows[0]["ts"]
+        found = uj._terminal_event_after(data, "1970-01-01T00:00:00Z")
+        assert found is not None and found[0] == "executor_exit", found
+        assert uj.wake_terminal_event_after(
+            data, "1970-01-01T00:00:00Z", kind="restart",
+        ) == "executor_exit"
+
+        # (ii) an authoritative ``restart`` row AFTER it wins the wake
+        # resolution, and renders the agreed label.
+        uj.journal_history_append(
+            install, "restart",
+            "run_id=r-shell-1 source=restart_sh (authoritative success)",
+        )
+        data = uj.journal_read(install)
+        resolved = uj.wake_terminal_event_after(
+            data, "1970-01-01T00:00:00Z", kind="restart",
+        )
+        assert resolved == "restart", resolved
+        assert _OUTCOME_LABELS[resolved] == "restarted (intentional)"
+        # the shell row is STILL present and intact (row-shape not weakened)
+        rows = [
+            e for e in data.get("history") or []
+            if e.get("event") == "executor_exit"
+        ]
+        assert len(rows) == 1 and rows[0]["detail"] == shell_detail
+
+        # (iii) same shape for the gate-fail ``halt``: the wake resolves to
+        # ``halt`` and the recovery-line gate renders the escape hatch.
+        uj.journal_history_append(
+            install, "halt",
+            "run_id=r-shell-1 source=restart_sh (gate failed)",
+        )
+        data = uj.journal_read(install)
+        resolved = uj.wake_terminal_event_after(
+            data, "1970-01-01T00:00:00Z", kind="restart",
+        )
+        assert resolved == "halt", resolved
+        assert _OUTCOME_LABELS[resolved] == "halted-for-human"
+        sweep = UpgradeJournalSweepService(
+            install, reconcile_interval_seconds=86400,
+            reaper_timeout_seconds=60, manager=None,
+        )
+        wake = uj.PendingWake(run_id="r-shell-1", kind="restart", env="demo")
+        body_halt = sweep._format_wake_body(wake, resolved, data, install)
+        assert "recovery =" in body_halt, body_halt
+        assert "ARM-INTACT-ONLY" in body_halt, body_halt
+        # and NOT for the success outcome (the gate is failure-only)
+        body_ok = sweep._format_wake_body(wake, "restart", data, install)
+        assert "ARM-INTACT-ONLY" not in body_ok, body_ok
+        # the shell row is still present and intact at the end
+        rows = [
+            e for e in data.get("history") or []
+            if e.get("event") == "executor_exit"
+        ]
+        assert len(rows) == 1 and rows[0]["detail"] == shell_detail
+    finally:
+        _rm(install)
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

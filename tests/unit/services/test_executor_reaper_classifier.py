@@ -18,15 +18,21 @@ Wave 5's fix: the reaper classifies via the UNIT
       the unit's ExecMainStatus (the PAYLOAD's status, never 143);
   unit gone (--collect GC'd / not-found)      ⇒ the journal's own truth:
       heartbeat fresh ⇒ ALIVE; stale + terminal row ⇒ DEAD (the row says
-      how); stale + no row ⇒ AMBIGUOUS ⇒ the halt-for-human token
+      how); stale + no row + the CLIENT's code was OBSERVED (>= 0) ⇒
+      ``observed_client_exit`` ⇒ ``executor_exit`` carrying the
+      client-observed rc (marked client-observed / unit-gone; the arm is
+      CLOSED and the lock RELEASED — incident r-20261213-080911-41ac);
+      stale + no row + the client's code was UNOBSERVED (None / -1) ⇒
+      AMBIGUOUS ⇒ the halt-for-human token
       ``executor_liveness_unverifiable`` (arm NOT closed, lock NOT
       released — bounded by the unit's RuntimeMaxSec);
   probe failure                               ⇒ outcome-UNOBSERVED — NEVER
       a death verdict.
 
 THE INVARIANT (§2.4): ``executor_exit`` may only be emitted from (a) a
-payload-observed terminal state or (b) the legacy no-unit path. A client
-death alone can NEVER produce it.
+payload-observed terminal state, (b) the legacy no-unit path, or (c) the
+NOT-FOUND fallback when the client's own exit was OBSERVED (rc >= 0). A
+client death with NO observed code can NEVER produce it.
 
 PINS (the AC table):
   AC-D3-1  client exit while the unit is active ⇒ executor_client_exit,
@@ -66,7 +72,8 @@ def _probe(props: dict[str, str] | None, err: str = ""):
 
 def _seed(tmp_path: Path, *, in_flight: dict | None = None,
           heartbeat: int | None = None, terminal: str | None = None,
-          armed_at: str | None = None) -> Path:
+          armed_at: str | None = None, kind: str = "promote",
+          terminal_detail: str = "fixture row") -> Path:
     install = tmp_path / "install"
     (install / "releases").mkdir(parents=True)
     uj.journal_init(install)
@@ -74,8 +81,9 @@ def _seed(tmp_path: Path, *, in_flight: dict | None = None,
     uj.write_pending_op(
         install,
         uj.PendingOp(
-            run_id="r-d3-classify-1", kind="promote", env="demo",
-            target="9.9.9", armed_by_instance="inst-d3",
+            run_id="r-d3-classify-1", kind=kind, env="demo",
+            target=("9.9.9" if kind == "promote" else None),
+            armed_by_instance="inst-d3",
         ),
     )
     data = uj.journal_read(install)
@@ -87,7 +95,7 @@ def _seed(tmp_path: Path, *, in_flight: dict | None = None,
         data["in_flight"] = in_flight
     if terminal is not None:
         data.setdefault("history", []).append(
-            {"event": terminal, "ts": uj.now_iso(), "detail": "fixture row"}
+            {"event": terminal, "ts": uj.now_iso(), "detail": terminal_detail}
         )
     uj.journal_write(install, data)
     return install
@@ -196,6 +204,122 @@ class TestClassifierTable:
         )
         assert cls.kind == "ambiguous", cls
         assert "unverifiable" in cls.note
+
+    # ── T3a (incident r-20261213-080911-41ac): the OBSERVED client rc ──
+    # The unit was --collect GC'd (not-found) with a stale heartbeat and no
+    # terminal row — but the client's code WAS observed. The observed rc is
+    # the only terminal evidence left ⇒ ``observed_client_exit``.
+
+    def test_observed_client_rc_78_is_the_observed_kind(self, tmp_path):
+        install = _seed(tmp_path, in_flight=None)
+        cls = uj.classify_executor_exit(
+            install, "r-d3-classify-1", UNIT, "system",
+            probe_fn=_probe({
+                "LoadState": "not-found", "ActiveState": "inactive",
+                "SubState": "dead", "Result": "", "ExecMainStatus": "",
+            }),
+            client_exit_code=78,
+        )
+        assert cls.kind == "observed_client_exit", cls
+        assert cls.exit_code == 78
+        # the note must say whose code this is — a client observation, NOT
+        # a unit ExecMainStatus
+        assert "client" in cls.note.lower()
+        assert "ExecMainStatus" in cls.note
+        # PURITY: classification journals NOTHING
+        events = [
+            e.get("event")
+            for e in (uj.journal_read(install).get("history") or [])
+        ]
+        assert "executor_exit" not in events
+
+    def test_observed_client_rc_zero_is_also_observed(self, tmp_path):
+        install = _seed(tmp_path, in_flight=None)
+        cls = uj.classify_executor_exit(
+            install, "r-d3-classify-1", UNIT, "system",
+            probe_fn=_probe({
+                "LoadState": "not-found", "ActiveState": "inactive",
+                "SubState": "dead", "Result": "", "ExecMainStatus": "",
+            }),
+            client_exit_code=0,
+        )
+        assert cls.kind == "observed_client_exit", cls
+        assert cls.exit_code == 0
+
+    def test_unobserved_or_negative_rc_stays_ambiguous(self, tmp_path):
+        install = _seed(tmp_path, in_flight=None)
+        for rc in (-1, None):
+            cls = uj.classify_executor_exit(
+                install, "r-d3-classify-1", UNIT, "system",
+                probe_fn=_probe({
+                    "LoadState": "not-found", "ActiveState": "inactive",
+                    "SubState": "dead", "Result": "", "ExecMainStatus": "",
+                }),
+                client_exit_code=rc,
+            )
+            assert cls.kind == "ambiguous", (rc, cls)
+            assert "unverifiable" in cls.note
+
+    def test_observed_precedence_heartbeat_fresh_wins(self, tmp_path):
+        """B1 precedence: the heartbeat-FRESH leg is checked BEFORE the
+        observed-rc fallback — an observed code never overrides ALIVE."""
+        import time
+        install = _seed(
+            tmp_path, in_flight={"kind": "restart"},
+            heartbeat=int(time.time()) - 5,  # fresh
+        )
+        cls = uj.classify_executor_exit(
+            install, "r-d3-classify-1", UNIT, "system",
+            probe_fn=_probe({
+                "LoadState": "not-found", "ActiveState": "inactive",
+                "SubState": "dead", "Result": "", "ExecMainStatus": "",
+            }),
+            client_exit_code=78,
+        )
+        assert cls.kind == "client_exit_alive", cls
+
+    def test_observed_precedence_terminal_row_wins(self, tmp_path):
+        """B1 precedence: a terminal ceremony row is checked BEFORE the
+        observed-rc fallback — the row says how; the rc is not needed."""
+        install = _seed(tmp_path, in_flight=None, terminal="commit")
+        cls = uj.classify_executor_exit(
+            install, "r-d3-classify-1", UNIT, "system",
+            probe_fn=_probe({
+                "LoadState": "not-found", "ActiveState": "inactive",
+                "SubState": "dead", "Result": "", "ExecMainStatus": "",
+            }),
+            client_exit_code=78,
+        )
+        assert cls.kind == "dead_terminal_row", cls
+        assert cls.terminal_event == "commit"
+        # D3: the commit row's detail ("fixture row") carries no rc ⇒ None
+        assert cls.exit_code is None
+
+    def test_d3_cited_row_rc_is_parsed_both_shapes(self, tmp_path):
+        """D3: the cited terminal row's rc is parsed — shell ``rc=<n>``
+        first, then the reaper's ``exit_code=<n>`` — so the daemon's own
+        ``executor_exit`` row never claims a hard-coded 0."""
+        for sub, detail, expected in (
+            ("shell", "run_id=r-d3-classify-1 stage=preflight rc=78 "
+                      "source=restart_sh", 78),
+            ("reaper", "run_id=r-d3-classify-1 pid=999 exit_code=143 "
+                       "argv=['restart.sh'] upgrade.log tail:", 143),
+        ):
+            install = _seed(
+                tmp_path / sub, in_flight=None, terminal="executor_exit",
+                terminal_detail=detail,
+            )
+            cls = uj.classify_executor_exit(
+                install, "r-d3-classify-1", UNIT, "system",
+                probe_fn=_probe({
+                    "LoadState": "not-found", "ActiveState": "inactive",
+                    "SubState": "dead", "Result": "", "ExecMainStatus": "",
+                }),
+                client_exit_code=78,
+            )
+            assert cls.kind == "dead_terminal_row", (sub, cls)
+            assert cls.exit_code == expected, (sub, cls)
+            assert "parsed from the cited row" in cls.note
 
     def test_ac_d3_4_probe_failure_is_never_death(self, tmp_path):
         install = _seed(tmp_path, in_flight={"kind": "promote"})
@@ -348,9 +472,13 @@ class TestWorkerClassification:
         assert "exit_code=143" not in rows[-1]["detail"]
         assert "D3 unit classifier" in rows[-1]["detail"]
 
+    @pytest.mark.parametrize("client_exit_code", [-1, None])
     def test_ambiguous_journals_halt_for_human_arm_open_lock_held(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, client_exit_code
     ):
+        """B1 negative legs: an UNOBSERVED client code (-1 ChildProcessError
+        or None) under not-found + stale + no-row keeps the historical
+        ``ambiguous`` verdict — halt-for-human, arm open, lock held."""
         import asyncio
         install = _seed(tmp_path, in_flight=None)
         # hold the pipeline lock in this run's name — the AMBIGUOUS verdict
@@ -366,7 +494,7 @@ class TestWorkerClassification:
         )
         sweep = self._sweep(install)
         asyncio.run(sweep._classify_and_journal_exit(
-            self._job(install), client_exit_code=143,
+            self._job(install), client_exit_code=client_exit_code,
             signal_name=None, signal_num=None,
         ))
         events = self._events(install)
@@ -375,6 +503,150 @@ class TestWorkerClassification:
         # arm NOT closed, lock NOT released
         assert uj.read_pending_op(install) is not None
         assert uj.lock_dir(install).exists()
+
+    def test_observed_client_exit_closes_restart_arm_and_releases_lock(
+        self, tmp_path, monkeypatch
+    ):
+        """T3a (incident r-20261213-080911-41ac): an OBSERVED client rc on
+        a --collect-GC'd unit (stale heartbeat, no terminal row) journals an
+        ``executor_exit`` row carrying the rc (marked client-observed) and
+        runs the EXISTING closure — arm CLOSED + lock RELEASED. No restart
+        is ever auto-executed."""
+        import asyncio
+        import time
+        install = _seed(
+            tmp_path, kind="restart",
+            in_flight={
+                "kind": "restart", "run_id": "r-d3-classify-1",
+                "flipped": "false",
+            },
+            heartbeat=int(time.time()) - 3600,  # stale
+        )
+        acquired, _busy = uj.lock_acquire(install, "r-d3-classify-1")
+        assert acquired
+        assert uj.lock_dir(install).exists()
+        monkeypatch.setattr(
+            uj, "executor_unit_state_probe",
+            _probe({
+                "LoadState": "not-found", "ActiveState": "inactive",
+                "SubState": "dead", "Result": "", "ExecMainStatus": "",
+            }),
+        )
+        # D6b: the closure must spawn NOTHING (no systemd-run / systemctl /
+        # any subprocess) — a sentinel on every spawn surface proves it:
+        # the subprocess family (asyncio.create_subprocess_* routes through
+        # ``subprocess.Popen``) plus the whole os.system / os.fork /
+        # os.posix_spawn* / os.exec* / os.spawn* families.
+        import os
+        import subprocess
+
+        spawns: list[str] = []
+
+        def _boom(*args, **kwargs):
+            spawns.append(repr(args)[:120])
+            raise AssertionError(
+                "executor-exit closure must never spawn a process"
+            )
+
+        for name in (
+            "run", "Popen", "call", "check_call", "check_output",
+        ):
+            monkeypatch.setattr(subprocess, name, _boom)
+        for name in (
+            "system", "fork",
+            "posix_spawn", "posix_spawnp",
+            "execv", "execve", "execvp", "execvpe",
+            "execl", "execle", "execlp", "execlpe",
+            "spawnl", "spawnle", "spawnlp", "spawnlpe",
+            "spawnv", "spawnve", "spawnvp", "spawnvpe",
+        ):
+            if hasattr(os, name):
+                monkeypatch.setattr(os, name, _boom)
+        sweep = self._sweep(install)
+        asyncio.run(sweep._classify_and_journal_exit(
+            self._job(install), client_exit_code=78,
+            signal_name=None, signal_num=None,
+        ))
+        assert spawns == [], f"closure spawned: {spawns}"
+        data = uj.journal_read(install)
+        events = [e.get("event") for e in data.get("history") or []]
+        rows = [
+            e for e in data.get("history") or []
+            if e.get("event") == "executor_exit"
+        ]
+        assert rows, "executor_exit missing for an observed client exit"
+        detail = rows[-1]["detail"]
+        assert "exit_code=78" in detail, detail
+        # forensics can tell it from a unit-ExecMainStatus row
+        assert "observed-client-exit" in detail, detail
+        assert "client-observed" in detail, detail
+        assert "not-found" in detail, detail
+        assert "restart_abandoned" in events
+        # arm CLOSED + lock RELEASED (the existing closure path)
+        assert uj.read_pending_op(install) is None
+        assert data.get("pending_restart") is None
+        assert uj.lock_run_id(install) is None
+        assert not uj.lock_dir(install).exists()
+        # closure touches journal/lock state ONLY — never a restart run
+        assert "restart" not in events
+        assert "restart_gate" not in events
+        assert (data.get("restart_audits") or {}) == {}
+
+    def test_d3_cited_shell_row_rc_propagates_to_daemon_row(
+        self, tmp_path, monkeypatch
+    ):
+        """D3 (review): when the cited terminal row is a SHELL-written
+        ``executor_exit`` carrying ``rc=78``, the daemon's OWN
+        ``executor_exit`` row must carry exit_code=78 (parsed from the
+        cited row) — not a hard-coded 0 — and the arm closes."""
+        import asyncio
+        import time
+        install = _seed(
+            tmp_path, kind="restart",
+            in_flight={
+                "kind": "restart", "run_id": "r-d3-classify-1",
+                "flipped": "false",
+            },
+            heartbeat=int(time.time()) - 3600,  # stale
+            terminal="executor_exit",
+            terminal_detail=(
+                "run_id=r-d3-classify-1 stage=preflight rc=78 "
+                "source=restart_sh"
+            ),
+        )
+        acquired, _busy = uj.lock_acquire(install, "r-d3-classify-1")
+        assert acquired
+        monkeypatch.setattr(
+            uj, "executor_unit_state_probe",
+            _probe({
+                "LoadState": "not-found", "ActiveState": "inactive",
+                "SubState": "dead", "Result": "", "ExecMainStatus": "",
+            }),
+        )
+        sweep = self._sweep(install)
+        asyncio.run(sweep._classify_and_journal_exit(
+            self._job(install), client_exit_code=78,
+            signal_name=None, signal_num=None,
+        ))
+        data = uj.journal_read(install)
+        events = [e.get("event") for e in data.get("history") or []]
+        rows = [
+            e for e in data.get("history") or []
+            if e.get("event") == "executor_exit"
+        ]
+        # two rows: the seeded shell row + the daemon's journal-truth row
+        assert len(rows) == 2, rows
+        daemon_row = rows[-1]["detail"]
+        assert "exit_code=78" in daemon_row, daemon_row
+        assert "exit_code=0 " not in daemon_row, daemon_row
+        assert "D3 journal-truth classifier" in daemon_row, daemon_row
+        assert "parsed from the cited row" in daemon_row, daemon_row
+        # the shell row is untouched (still carries the real rc)
+        assert "source=restart_sh" in rows[0]["detail"]
+        assert "restart_abandoned" in events
+        assert uj.read_pending_op(install) is None
+        assert not uj.lock_dir(install).exists()
+        assert "restart" not in events
 
     def test_unobserved_at_cap_never_emits_death(
         self, tmp_path, monkeypatch
