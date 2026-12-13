@@ -233,7 +233,9 @@ def test_a_malformed_artifact_is_disclosed_with_the_malformed_reason(
     data, md = _render(engine)
 
     assert data["weight_state"] == tud.WEIGHT_STATE_MALFORMED
-    assert "MALFORMED" in data["weight_state_reason"] or True
+    assert data["weight_state_reason"] == tud.tool_weight_source().rejection_reason
+    assert "7" in data["weight_state_reason"]
+    assert "2" in data["weight_state_reason"]
     joined = "\n".join(_disclosure_lines(md))
     assert "MALFORMED" in joined
     assert "REJECTED" in joined
@@ -323,6 +325,14 @@ def test_a_populated_artifact_names_the_loaded_count_and_the_fallback_tools(
     # (c) the fallback tool is NAMED — never a silent 230.
     assert "grep_files" in joined
     assert "Fallback tools" in joined
+
+    # R8: the LOADED disclosure carries the truth about what the weight IS.
+    assert "> **What the Weight column IS:** the tool's PROMPT-SCHEMA SIZE in tokens — the size of the JSON schema bytes the provider receives — NOT execution cost." in md
+    assert "> Score = schema weight × calls is a schema-exposure ranking, not a runtime cost ranking: spawn_instance (1365) outranks read_file (88) regardless of what either tool costs to run." in md
+    # ...and those two lines are the LAST two disclosure lines.
+    disclosure = [ln for ln in md.splitlines() if ln.startswith("> ")]
+    assert disclosure[-2] == "> **What the Weight column IS:** the tool's PROMPT-SCHEMA SIZE in tokens — the size of the JSON schema bytes the provider receives — NOT execution cost."
+    assert disclosure[-1] == "> Score = schema weight × calls is a schema-exposure ranking, not a runtime cost ranking: spawn_instance (1365) outranks read_file (88) regardless of what either tool costs to run."
 
     # the rendered weights are the MEASURED ones.
     rows = _table_rows(md)
@@ -437,6 +447,66 @@ def test_the_heading_variant_follows_each_section_s_own_rows(monkeypatch, tmp_pa
 
     assert "measured weights for 1 of 2 rendered rows in this project section" in lines[aa_idx + 3]
     assert "measured weights for 0 of 1 rendered rows in this project section" in lines[zz_idx + 3]
+
+    # R4 leg: a HAND-BUILT rollup (no weight_heading, no weight_measured) may
+    # NOT have its heading inferred from a VALUE. A row carrying no marker
+    # cannot prove it is measured, so it cannot support a schema-weight
+    # heading; only an explicit weight_measured=True marker can.
+    hand = {
+        "run_date": "2026-11-21",
+        "last24_day": "2026-11-20",
+        "week_days": ["2026-11-15", "2026-11-20"],
+        "projects": [
+            {
+                "project_id": "p-hand",
+                "tools": [
+                    {
+                        "tool_name": "t",
+                        "weight": 230,
+                        "calls_24h": 1,
+                        "calls_7d": 2,
+                        "score": 460,
+                        "allow_listed_any": False,
+                        "allow_listed_cell": "no",
+                        "agents": [],
+                    }
+                ],
+            }
+        ],
+        "zero_near_zero": [],
+        "allowlist_state": "ok",
+    }
+    hand_md = tud.render_markdown(hand, "FIXED")
+    assert tud.FALLBACK_WEIGHT_HEADING in hand_md
+    assert tud.WEIGHT_HEADING not in hand_md
+
+    hand_true = {
+        "run_date": "2026-11-21",
+        "last24_day": "2026-11-20",
+        "week_days": ["2026-11-15", "2026-11-20"],
+        "projects": [
+            {
+                "project_id": "p-hand",
+                "tools": [
+                    {
+                        "tool_name": "t",
+                        "weight": 230,
+                        "weight_measured": True,
+                        "calls_24h": 1,
+                        "calls_7d": 2,
+                        "score": 460,
+                        "allow_listed_any": False,
+                        "allow_listed_cell": "no",
+                        "agents": [],
+                    }
+                ],
+            }
+        ],
+        "zero_near_zero": [],
+        "allowlist_state": "ok",
+    }
+    hand_true_md = tud.render_markdown(hand_true, "FIXED")
+    assert tud.WEIGHT_HEADING in hand_true_md
 
 
 # ── the legacy flat map still loads ───────────────────────────────────────

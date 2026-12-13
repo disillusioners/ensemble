@@ -725,7 +725,7 @@ def test_the_weight_heading_and_disclosure_are_computed_from_the_rollup(
 
     assert measured_data["weight_heading"] == tud.WEIGHT_HEADING
     assert measured_data["weight_heading"] == (
-        "### Tools (sorted by schema weight × calls 7d, descending)"
+        "### Tools (sorted by prompt-schema tokens × calls 7d, descending — the weight is the PROMPT-SCHEMA SIZE in tokens, NOT execution cost)"
     )
     idx = measured_lines.index(tud.WEIGHT_HEADING)
     assert "measured weights for 1 of 2 rendered rows in this project section; 1 row uses the 230-token average fallback" in measured_lines[idx + 1]

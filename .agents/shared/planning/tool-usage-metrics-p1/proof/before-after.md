@@ -264,11 +264,13 @@ Window (cumulative-week): 2026-12-06 .. 2026-12-12 (complete UTC days)
 
 ## Project: d571bf94-fa7c-428e-bc4c-823e339ea018
 
-### Tools (sorted by schema weight × calls 7d, descending)
+### Tools (sorted by prompt-schema tokens × calls 7d, descending — the weight is the PROMPT-SCHEMA SIZE in tokens, NOT execution cost)
 > **Weight disclosure:** the per-tool schema-weight artifact (`tool-weights.json`) carries measured weights for 57 of 67 rendered rows in this project section; 10 rows use the 230-token average fallback (deterministic; `phase3-plan.md` §3.3).
 > weights loaded: 283 tools (the artifact's measured per-tool weights).
 > Fallback tools (no measured weight — they inherit the 230-token average): mcp_context7_query-docs, plane_list_work_item_types, plane_list_work_items, mcp_context7_resolve-library-id, plane_create_work_item, plane_list_projects, plane_list_states, plane_retrieve_work_item_by_identifier, plane_retrieve_work_item, plane_update_work_item.
 > Rows on the fallback carry a constant Weight (230); their ranking contribution is frequency-only.
+> **What the Weight column IS:** the tool's PROMPT-SCHEMA SIZE in tokens — the size of the JSON schema bytes the provider receives — NOT execution cost.
+> Score = schema weight × calls is a schema-exposure ranking, not a runtime cost ranking: spawn_instance (1365) outranks read_file (88) regardless of what either tool costs to run.
 
 | Tool | Weight | Calls 24h | Calls 7d | Score | Allow-listed |
 |---|---:|---:|---:|---:|---|
