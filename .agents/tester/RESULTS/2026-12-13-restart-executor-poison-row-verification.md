@@ -201,3 +201,30 @@ The authorized 2-leg fix run (`journal_defer_kind_nonterminal` + `upgrade_alerti
 
 ### Flag for the record — `upgrade_tool_interlock` is run-unstable
 Its failure set differs between runs (v1 `441P/1F/1S` failing `test_real_spawn_env_and_process_group_independence`; final-tree `440P/2F/1S` failing `TestArmPreflightStopScriptSibling::test_passes_present_executable_sibling_arms` + `TestScriptsPinSelfAdvance::test_ac_d4_3_non_git_pin_is_never_eligible`). Base↔lane identical **within each run** (net-new 0 both times), but the red set is not reproducible run-to-run. **Treat its reds as flaky signal only: apply the 3× retry budget (no code change) before anyone reads them as a regression.**
+
+## ADDENDUM 4 — COLLATERAL GATE CLOSED (2026-12-13 21:2xZ)
+
+Path (c) per the orchestrator: the two remaining legs were executed **directly in the tester's own turn** (no child dispatch — the child spawns were dying on the provider schema-validation signature). Disclosed as a deliberate, one-time deviation from dispatch-only execution.
+
+| Pack | LANE (`e1e44a6fa`, product = `704ec29d0`) | BASE (`/tmp/rr2-base` @ `d9f740f1d`) | FAIL-id identity |
+|---|---|---|---|
+| `journal_defer_kind_nonterminal` | **rc=0, `PASS=3 FAIL=0`, `RESULT: PASS`** — leg 1 `3 passed in 0.54s`; leg 2 mutation `2 failed, 1 passed in 0.98s` (non-vacuous); leg 3 sha256 `93218473…` **identical** | **rc=0, `PASS=3 FAIL=0`, `RESULT: PASS`** — leg 1 `3 passed in 0.47s`; leg 2 `2 failed, 1 passed in 0.71s`; leg 3 sha256 `e7cfe6e3…` identical | both green — no reds to compare |
+| `upgrade_alerting` | **rc=0, `== summary: 72 passed, 0 failed ==`, `RESULT: PASS`** | **rc=0, `== summary: 72 passed, 0 failed ==`, `RESULT: PASS`** | both green |
+
+Fences held: `/tmp/rr2-base` exactly 5 overlays after the run; lane worktree clean (`git status --porcelain --untracked-files=all` = 0). Logs `/tmp/f-{dk,al}-{lane,base}.log`.
+
+### FINAL collateral table — 9/9 measured at the final tree, net-new reds = 0
+
+| Pack | LANE | BASE | Identity | Net-new |
+|---|---|---|---|---|
+| `preflight_census` | 11P/1F | 11P/1F | IDENTICAL (SC3) | 0 |
+| `preflight_watchdog` | 67P/1F | 67P/1F | IDENTICAL (D13a) | 0 |
+| `test_supervision_stop_handback` | 232P/33F/1S | 232P/33F/1S | IDENTICAL (33) | 0 |
+| `upgrade_tool_interlock` | 440P/2F/1S | 440P/2F/1S | IDENTICAL (2) — **run-unstable, apply 3× retry budget** | 0 |
+| `release_journal_unit_test` §1–§5 | TIMEOUT rc=124, prefix green, 0 FAIL | TIMEOUT rc=124, same | both prefix-green | 0 |
+| `journal_tear_class_verdict` | 54P/0F | green (skipped) | n/a | 0 |
+| `executor_reaper_systemd_live` | 2P/0F | green (skipped) | n/a | 0 |
+| `journal_defer_kind_nonterminal` | **3P/0F** | **3P/0F** | both green | 0 |
+| `upgrade_alerting` | **72P/0F** | **72P/0F** | both green | 0 |
+
+**Net-new reds across all 9 collateral packs: 0. Gate CLOSED.**
