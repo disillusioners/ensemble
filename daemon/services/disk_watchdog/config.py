@@ -1,0 +1,156 @@
+"""``disk_watchdog.config`` — arm-time settings resolution.
+
+Reads the SIX disk-watchdog managed keys through the ONE-truth chain
+(daemon.constants → LimitsConfig → MANAGED_KEYS; DB > env > yaml >
+default) via the shared settings resolver, ONCE at arm time (every
+key is ``requires_restart=True`` — a boot-applied read; a live re-read
+would produce two cadences/threshold-sets in one process, the
+``MetricsSampler`` boot-applied-cadence ruling).
+
+ABSENT / INVALID config ⇒ the whole service degrades NEUTRAL, with
+the split failure posture the commission pins:
+
+* the DESTRUCTIVE trigger (reclaim dispatch) FAILS CLOSED — refused,
+  and the refusal is SAID (an alert is emitted through the same
+  alerting path);
+* the ALERT path FAILS OPEN — alerting still works and still says so.
+
+Semantic validation on top of the registry ladder (the schema cannot
+express cross-key ordering): ``cap_ratio < relay_ratio`` MUST hold.
+A violated ordering is an INVALID config → the same NEUTRAL posture.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
+
+#: The six managed keys resolved at arm time (order = resolution order).
+KEYS: tuple[str, ...] = (
+    "limits.disk_watchdog_mount",
+    "limits.disk_watchdog_cap_ratio",
+    "limits.disk_watchdog_caution_bytes",
+    "limits.disk_watchdog_relay_ratio",
+    "limits.disk_watchdog_sample_interval_s",
+    "limits.disk_watchdog_sustain_s",
+)
+
+
+@dataclass(frozen=True)
+class WatchdogConfig:
+    """The arm-time snapshot of the six resolved managed keys.
+
+    ``valid=False`` marks the NEUTRAL posture: every destructive
+    trigger refuses (fail-closed, said via alert) while alerting
+    stays available (fail-open). ``invalid_reason`` carries the
+    single bounded sentence that says WHY.
+    """
+
+    mount: str
+    cap_ratio: float
+    caution_bytes: int
+    relay_ratio: float
+    sample_interval_s: int
+    sustain_s: int
+    valid: bool = True
+    invalid_reason: str = ""
+
+    def as_dict(self) -> dict:
+        return {
+            "mount": self.mount,
+            "cap_ratio": self.cap_ratio,
+            "caution_bytes": self.caution_bytes,
+            "relay_ratio": self.relay_ratio,
+            "sample_interval_s": self.sample_interval_s,
+            "sustain_s": self.sustain_s,
+            "valid": self.valid,
+            "invalid_reason": self.invalid_reason,
+        }
+
+
+def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
+    """Resolve the six keys through the shared 4-tier ladder.
+
+    Any failure (missing service, unknown key, bad DB tier, semantic
+    ordering violation) yields a ``valid=False`` config — NEVER a
+    raise: the caller must be able to construct a degraded service.
+    """
+    try:
+        from daemon.services import settings_service
+        from daemon.services.settings_service import SettingsService
+
+        snapshot = settings_service.get_settings_resolution_snapshot()
+        overrides = SettingsService(db_engine).get_overrides()
+        values: dict[str, object] = {}
+        for key in KEYS:
+            values[key] = settings_service.resolve(key, snapshot, overrides)[
+                "value"
+            ]
+        # The numeric coercions live INSIDE the containment (fix-round
+        # 1): a non-numeric resolved value must degrade NEUTRAL like
+        # every other resolution failure — NEVER a raise out of a
+        # "never a raise" function.
+        mount = str(values["limits.disk_watchdog_mount"])
+        cap_ratio = float(values["limits.disk_watchdog_cap_ratio"])
+        caution_bytes = int(values["limits.disk_watchdog_caution_bytes"])
+        relay_ratio = float(values["limits.disk_watchdog_relay_ratio"])
+        sample_interval_s = int(
+            values["limits.disk_watchdog_sample_interval_s"]
+        )
+        sustain_s = int(values["limits.disk_watchdog_sustain_s"])
+    except Exception as exc:  # noqa: BLE001 — degrade NEUTRAL, never raise
+        logger.warning(
+            "[disk-watchdog] config resolution FAILED (%s: %s) — "
+            "degraded NEUTRAL: dispatch fail-closed, alert fail-open",
+            type(exc).__name__,
+            exc,
+        )
+        return WatchdogConfig(
+            mount="/",
+            cap_ratio=0.0,
+            caution_bytes=0,
+            relay_ratio=0.0,
+            sample_interval_s=60,
+            sustain_s=300,
+            valid=False,
+            invalid_reason=(
+                f"config resolution failed: {type(exc).__name__}: {exc}"
+            ),
+        )
+
+    # Semantic ordering: the relay threshold must sit ABOVE the cap
+    # threshold for a meaningful severity ladder (the constants prose
+    # pins this; the schema cannot).
+    if not (cap_ratio < relay_ratio <= 1.0):
+        reason = (
+            "config INVALID: relay_ratio "
+            f"{relay_ratio!r} must be > cap_ratio {cap_ratio!r}"
+        )
+        logger.warning(
+            "[disk-watchdog] %s — degraded NEUTRAL: dispatch "
+            "fail-closed, alert fail-open",
+            reason,
+        )
+        return WatchdogConfig(
+            mount=mount,
+            cap_ratio=cap_ratio,
+            caution_bytes=caution_bytes,
+            relay_ratio=relay_ratio,
+            sample_interval_s=sample_interval_s,
+            sustain_s=sustain_s,
+            valid=False,
+            invalid_reason=reason,
+        )
+
+    return WatchdogConfig(
+        mount=mount,
+        cap_ratio=cap_ratio,
+        caution_bytes=caution_bytes,
+        relay_ratio=relay_ratio,
+        sample_interval_s=sample_interval_s,
+        sustain_s=sustain_s,
+        valid=True,
+        invalid_reason="",
+    )

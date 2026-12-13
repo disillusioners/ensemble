@@ -1255,6 +1255,50 @@ class SourceRegistry:
                 if existing_mapping:
                     mapping_id = existing_mapping.mapping_id
                     old_instance_id = existing_mapping.agent_instance_id
+                    # SYSTEM-OWNED SCHEDULE RELEASE + SUPERSEDE COMPOSITION
+                    # (disk-watchdog commission, 2026-12-13): disarm the
+                    # schedules BOUND to the superseded instance via
+                    # their C1 binding rows (self-alarm shape) BEFORE the
+                    # mapping delete + terminate — and SKIP system-owned
+                    # rows (Emperor's ruling: a system-owned schedule is
+                    # never supersede-releasable; the disk-watchdog
+                    # hourly backstop is the motivating protected row).
+                    # The mapping READ above mutates nothing, so the
+                    # disarm precedes every mutating step (no fire window
+                    # opens between the read and the release). The
+                    # release is best-effort and never blocks the /new
+                    # flow — any failure is logged and the supersede
+                    # proceeds (the ENSEMBLE-55 reconcile is the safety
+                    # net).
+                    try:
+                        from daemon.services.scheduling_service import (
+                            release_schedules_for_supersede,
+                        )
+
+                        release_receipt = await release_schedules_for_supersede(
+                            old_instance_id
+                        )
+                        if release_receipt.get("released") or release_receipt.get(
+                            "skipped_protected"
+                        ):
+                            logger.info(
+                                "Supersede schedule release for old_instance=%s: "
+                                "released=%s, skipped_protected=%s, "
+                                "rebound=%s, already_cancelled=%s, errors=%s",
+                                old_instance_id,
+                                release_receipt.get("released"),
+                                release_receipt.get("skipped_protected"),
+                                release_receipt.get("not_released_rebound_to_other"),
+                                release_receipt.get("already_cancelled"),
+                                release_receipt.get("errors"),
+                            )
+                    except Exception as release_err:
+                        logger.warning(
+                            "Supersede schedule release failed (best-effort, "
+                            "supersede proceeds): old_instance=%s, error=%s",
+                            old_instance_id,
+                            type(release_err).__name__,
+                        )
                     await asyncio.to_thread(self._source_repo.delete_instance_mapping, mapping_id)
                     logger.info(
                         f"🗑️ Deleted existing mapping for /new: "

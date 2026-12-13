@@ -1288,6 +1288,19 @@ class InstanceManager:
             LiveViewInteractiveView,
         )
 
+        # disk-watchdog (system-disk-metric-alert, DATA lane): register
+        # the 4 new tables BEFORE create_all so the PG boot path lands
+        # them on existing PG databases (the app_settings /
+        # resource_monitor / live_view_interactive precedent). Brand-new
+        # tables — NO _ensure_postgres_columns mirror. The SQLite path
+        # is 20261213_161500_create_disk_watchdog.sql.
+        from .models.disk_watchdog import (  # noqa: F401
+            DiskWatchdogAlert,
+            DiskWatchdogLaneAnchor,
+            DiskWatchdogSample,
+            DiskWatchdogWatcher,
+        )
+
         SQLModel.metadata.create_all(self._engine)
 
         # Run file-based migrations using MigrationRunner
@@ -9747,6 +9760,16 @@ class InstanceManager:
             # PK-scoped. SQLite counterpart:
             # 20261123_190000_add_instance_boot_re_drive_at.sql.
             "ALTER TABLE instances ADD COLUMN IF NOT EXISTS boot_re_drive_at TIMESTAMP",
+            # source_configs.system_owned (system-disk-metric-alert /
+            # disk-watchdog commission, 2026-12-13): the schedule
+            # PROTECTION FLAG — agent cancel refuses system-owned rows
+            # and the supersede release skips them (Emperor ruling; the
+            # motivating row is the disk-watchdog hourly backstop).
+            # Fresh PG databases get the column from the SourceConfig
+            # model via create_all; existing PG databases get it here.
+            # SQLite counterpart: the guarded ALTER in
+            # daemon/migrations/versions/20261213_171500_add_schedules_system_owned.sql.
+            "ALTER TABLE source_configs ADD COLUMN IF NOT EXISTS system_owned BOOLEAN NOT NULL DEFAULT FALSE",
             # schedule_executions receipt handles (fix/post-outage-recovery
             # SCOPE b3, Addendum A): durable Task/JobItem linkage + terminal
             # outcome + supervisor CAS bookkeeping. SQLite counterpart:

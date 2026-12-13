@@ -4519,6 +4519,42 @@ async def lifespan(app: FastAPI):
             _native_specs = []
             _all_specs = _observer_specs
 
+        # ── disk-watchdog OBSERVABILITY JobSpec (system-disk-metric-alert
+        # core-service lane, 2026-12-13) ─────────────────────────────────
+        # Self-describing observer (ServiceMeta service_tag="disk_watchdog",
+        # category="disk") — NO executor attached (JobSpec carries no
+        # execute_fn by construction), so the engine can never dispatch
+        # it. THE LIFESPAN SERVICE DOES THE ACTUAL WORK.
+        # DO NOT FLIP ENSEMBLE_ENGINE_SHADOW_MODE: executing a NEW job
+        # through the engine core would require flipping the GLOBAL
+        # shadow mode — which would ALSO activate husk-recovery
+        # (wi-942c1844 gap). The spec stays registered/observable and
+        # the gap is stated in its metadata (execution:
+        # "lifespan_service"). FAIL-SOFT: a registration failure logs
+        # and boot CONTINUES.
+        try:
+            from daemon.services.disk_watchdog.engine_job import (
+                build_disk_watchdog_spec,
+            )
+
+            _disk_watchdog_spec = build_disk_watchdog_spec()
+            _all_specs = _all_specs + [_disk_watchdog_spec]
+
+            async def _disk_watchdog_registration_pass():
+                await _engine_registry.aregister(_disk_watchdog_spec)
+
+            await run_boot_pass(
+                _disk_watchdog_registration_pass(),
+                float(_engine_cfg.boot_pass_deadline_seconds),
+                "disk_watchdog_registration",
+            )
+            logger.info(
+                "disk-watchdog: engine JobSpec registered (OBSERVABILITY "
+                "only — no executor; the lifespan service owns execution)"
+            )
+        except Exception as _exc:  # noqa: BLE001 — fail-soft, boot continues
+            logger.error("disk-watchdog JobSpec registration failed: %s", _exc)
+
         _engine_gated_t0 = time.perf_counter()
 
         async def _engine_registration_pass():
@@ -5042,6 +5078,67 @@ async def lifespan(app: FastAPI):
 
     _wire_skills_router_services(manager)
 
+    # ── ARM the system disk watchdog (system-disk-metric-alert
+    # core-service lane, 2026-12-13) ─────────────────────────────────────
+    # ``ENSEMBLE_DISK_WATCHDOG_ENABLED`` (default ON — the service is
+    # critical; disabling requires an operator restart). Fail-soft: an
+    # arming failure logs and boot CONTINUES (the daemon must boot
+    # without its watchdog; the gap is observable via the up gauge
+    # staying 0). NOT an agent-cancellable schedule row; NOT a live
+    # managed off-switch — no enable/disable managed key exists, so a
+    # settings_set can never kill it. The in-process sampler →
+    # evaluator → fences → actuation → alerts pipeline starts HERE;
+    # the hourly backstop schedule is ensured (idempotent,
+    # system-owned) as part of the arm.
+    if getattr(app.state, "disk_watchdog_service", None) is None:
+        try:
+            # NOTE (fix-round 1): import from the ``.service`` SUBMODULE,
+            # never the package root. The package root binds
+            # ``DiskWatchdogService`` only under ``TYPE_CHECKING`` (its
+            # import-safety contract forbids runtime re-exports —
+            # ``.service`` pulls in ``liveness`` → ``checkpoint_metrics``,
+            # which registers metrics at import), so a package-root
+            # import raises ImportError HERE — swallowed by this
+            # fail-soft except — and the watchdog silently never arms.
+            from daemon.services.disk_watchdog.config import (
+                resolve_watchdog_config,
+            )
+            from daemon.services.disk_watchdog.service import (
+                DiskWatchdogService,
+                arm_enabled,
+                set_disk_watchdog,
+            )
+
+            if arm_enabled():
+                _dw_config = resolve_watchdog_config(manager.engine)
+                _dw_service = DiskWatchdogService(
+                    manager=manager,
+                    engine=manager.engine,
+                    config=_dw_config,
+                    loop=asyncio.get_running_loop(),
+                )
+                await _dw_service.arm()
+                set_disk_watchdog(_dw_service)
+                app.state.disk_watchdog_service = _dw_service
+                logger.info(
+                    "[disk-watchdog] ARMED (mount=%s, interval=%ss, "
+                    "config_valid=%s, sustain=%ss)",
+                    _dw_config.mount,
+                    _dw_config.sample_interval_s,
+                    _dw_config.valid,
+                    _dw_config.sustain_s,
+                )
+            else:
+                logger.info(
+                    "[disk-watchdog] DISABLED (%s=0) — not armed",
+                    "ENSEMBLE_DISK_WATCHDOG_ENABLED",
+                )
+        except Exception as _dw_exc:  # noqa: BLE001 — fail-soft, boot continues
+            logger.error(
+                "disk-watchdog arming failed (boot continues): %s",
+                _dw_exc,
+            )
+
     # Start StreamableHTTP session manager within lifespan
     session_mgr = get_kb_mcp_session_manager()
 
@@ -5060,6 +5157,23 @@ async def lifespan(app: FastAPI):
     # operator cleanup only.
 
     # Shutdown sequence
+    # Stop the disk watchdog FIRST (own thread, bounded join; the
+    # sampler may hold a short DB connection per tick — stop it before
+    # the dependency bus / job processor drain).
+    _dw_service = getattr(app.state, "disk_watchdog_service", None)
+    if _dw_service is not None:
+        try:
+            await _dw_service.disarm()
+        except Exception as e:
+            logger.warning(f"[disk-watchdog] shutdown error: {e}")
+        try:
+            from daemon.services.disk_watchdog import set_disk_watchdog
+
+            set_disk_watchdog(None)
+        except Exception:  # noqa: BLE001 — shutdown hygiene only
+            pass
+        app.state.disk_watchdog_service = None
+
     # Stop RetryScheduler first
     if retry_scheduler is not None:
         await retry_scheduler.stop()

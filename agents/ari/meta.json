@@ -51,7 +51,8 @@
       "instance_ops",
       "room",
       "view-qa",
-      "dynamic-skill"
+      "dynamic-skill",
+      "disk-watchdog"
     ],
     "deny": ["edit_file", "write_file", "watch_job", "watch_jobs"]
   },

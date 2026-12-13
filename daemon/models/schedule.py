@@ -336,6 +336,10 @@ class ScheduleDetailRestResponse(BaseModel):
     armed: bool = True
     #: Optional fire condition echoed from the stored config (sched-metric-rest).
     condition: dict[str, Any] | None = None
+    #: PROTECTION FLAG (disk-watchdog commission, 2026-12-13): the row is
+    #: SYSTEM-OWNED — agent cancel is refused with a loud Emperor-named
+    #: error, and the supersede release skips it.
+    system_owned: bool = False
 
 
 class ScheduleCancelRestResponse(BaseModel):

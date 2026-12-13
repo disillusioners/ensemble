@@ -391,6 +391,7 @@ async def get_schedule_by_id(schedule_id: str, request: Request):
         enabled=detail.enabled,
         armed=detail.armed,
         condition=detail.condition,
+        system_owned=detail.system_owned,
     )
 
 

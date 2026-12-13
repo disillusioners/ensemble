@@ -713,7 +713,18 @@ class TestManagedKeysConsistency:
         # BACKGROUND lane's admission threshold; config_path=None, so
         # there is NO backing Config field and the yaml tier is absent).
         # Plain registry-tracker update.
-        assert len(MANAGED_KEYS) == 27
+        # RE-BASELINED 27 → 32 (system-disk-metric-alert, disk-watchdog
+        # DATA lane, 2026-12-13): FIVE new config-backed ManagedKeySpecs —
+        # limits.disk_watchdog_mount / _cap_ratio / _caution_bytes /
+        # _relay_ratio / _sample_interval_s (the worker_pool_size
+        # chain shape: daemon.constants default → LimitsConfig Field →
+        # registry spec). Plain registry-tracker update.
+        # RE-BASELINED 32 → 33 (system-disk-metric-alert, disk-watchdog
+        # CORE-SERVICE lane, 2026-12-13): ONE more config-backed
+        # ManagedKeySpec — limits.disk_watchdog_sustain_s (the
+        # evaluator's two-sample sustain window; same chain shape).
+        # Plain registry-tracker update.
+        assert len(MANAGED_KEYS) == 33
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
@@ -723,6 +734,12 @@ class TestManagedKeysConsistency:
             "limits.chat_worker_pool_size",
             "limits.checkpoint_pool_max_size",
             "limits.checkpoint_pool_timeout_s",
+            "limits.disk_watchdog_cap_ratio",
+            "limits.disk_watchdog_caution_bytes",
+            "limits.disk_watchdog_mount",
+            "limits.disk_watchdog_relay_ratio",
+            "limits.disk_watchdog_sample_interval_s",
+            "limits.disk_watchdog_sustain_s",
             "limits.instance_cache_max_entries",
             "limits.instance_cache_ttl_hours",
             "limits.llm_concurrency",

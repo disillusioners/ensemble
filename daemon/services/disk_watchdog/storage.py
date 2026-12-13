@@ -1,0 +1,213 @@
+"""``disk_watchdog.storage`` — in-process persistence over the daemon's OWN engine.
+
+K4(a) compliance surface: every read/write here goes through the
+SQLModel ``Session(engine)`` the daemon already owns (``manager.engine``
+— the shared engine every repository consumes). There is NO DSN, NO
+``--allow-db``, NO subprocess census, NO second connection factory.
+The static pin tests (``tests/unit/services/disk_watchdog/``) forbid
+``subprocess`` and detector references under the whole package.
+
+All rows are naive-UTC ISO-8601 TEXT timestamps (the models' TZ
+posture). Every helper is bounded and never raises past its caller's
+contract — callers wrap in their own containment.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+def now_iso() -> str:
+    """Naive-UTC ISO-8601 stamp (the models' TZ posture)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+
+
+def insert_sample(engine: Any, row: Any) -> int | None:
+    """Persist one ``DiskWatchdogSample``; return the row id (or None)."""
+    from sqlmodel import Session
+
+    with Session(engine) as session:
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return row.id
+
+
+def insert_alert(engine: Any, row: Any) -> int | None:
+    """Persist one ``DiskWatchdogAlert``; return the row id (or None)."""
+    from sqlmodel import Session
+
+    with Session(engine) as session:
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return row.id
+
+
+def insert_anchor(engine: Any, row: Any) -> int | None:
+    """Persist one ``DiskWatchdogLaneAnchor``; return the row id.
+
+    THE RULE-6 ANCHOR: bound to the dispatch moment by the caller —
+    on dispatch failure the caller MUST ``void_anchor`` so no live
+    anchor survives a failed dispatch.
+    """
+    from sqlmodel import Session
+
+    with Session(engine) as session:
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return row.id
+
+
+def void_anchor(engine: Any, anchor_id: int) -> None:
+    """Delete a JUST-INSERTED anchor after a failed dispatch.
+
+    "On dispatch failure do not leave a live anchor" — the void is a
+    hard DELETE of the row this process minted seconds ago (not a
+    soft mark), so the rule-6 window read never sees a phantom lane.
+    """
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
+
+    with Session(engine) as session:
+        found = session.get(DiskWatchdogLaneAnchor, anchor_id)
+        if found is not None:
+            session.delete(found)
+            session.commit()
+
+
+def latest_anchor(engine: Any, population: str) -> Any | None:
+    """The most recent anchor for ``population`` — the rule-6 read.
+
+    KIND-AGNOSTIC by ruling (fix-round 1): rule 6 is "AT MOST ONE
+    reclaim lane per 24 h per population" — ANY kind's anchor on the
+    same population opens the barred window (a live ``disk-cleanup``
+    anchor bars a ``worktree-reclaim`` dispatch on ``host:/``). The
+    anchor row still CARRIES its kind (the record), and rule 3's
+    census stays KIND-FILTERED by explicit design — only the 24 h
+    window here is population-only.
+    """
+    from sqlmodel import Session, select
+
+    from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
+
+    with Session(engine) as session:
+        stmt = (
+            select(DiskWatchdogLaneAnchor)
+            .where(DiskWatchdogLaneAnchor.population == population)
+            .order_by(DiskWatchdogLaneAnchor.dispatched_at.desc())
+            .limit(1)
+        )
+        return session.exec(stmt).first()
+
+
+def load_recent_samples(
+    engine: Any, mount: str, limit: int = 64
+) -> list[Any]:
+    """The most recent ``limit`` samples for one mount, oldest-first."""
+    from sqlmodel import Session, select
+
+    from daemon.models.disk_watchdog import DiskWatchdogSample
+
+    with Session(engine) as session:
+        stmt = (
+            select(DiskWatchdogSample)
+            .where(DiskWatchdogSample.mount == mount)
+            .order_by(DiskWatchdogSample.ts.desc())
+            .limit(int(limit))
+        )
+        rows = list(session.exec(stmt))
+    rows.reverse()  # oldest-first for the evaluator's span arithmetic
+    return rows
+
+
+def active_watchers(engine: Any) -> list[Any]:
+    """Every ``active`` watcher row (the alert fan-out roster)."""
+    from sqlmodel import Session, select
+
+    from daemon.models.disk_watchdog import DiskWatchdogWatcher
+
+    with Session(engine) as session:
+        stmt = select(DiskWatchdogWatcher).where(
+            DiskWatchdogWatcher.active.is_(True)  # type: ignore[attr-defined]
+        )
+        return list(session.exec(stmt))
+
+
+def set_watcher(
+    engine: Any, instance_id: str, active: bool
+) -> dict:
+    """Subscribe/unsubscribe ONE instance; upsert on instance_id.
+
+    Returns the row view ``{"instance_id", "active", "updated_at"}``.
+    """
+    from sqlmodel import Session, select
+
+    from daemon.models.disk_watchdog import DiskWatchdogWatcher
+
+    stamp = now_iso()
+    with Session(engine) as session:
+        stmt = select(DiskWatchdogWatcher).where(
+            DiskWatchdogWatcher.instance_id == instance_id
+        )
+        row = session.exec(stmt).first()
+        if row is None:
+            row = DiskWatchdogWatcher(
+                instance_id=instance_id,
+                active=bool(active),
+                created_at=stamp,
+                updated_at=stamp,
+            )
+            session.add(row)
+        else:
+            row.active = bool(active)
+            row.updated_at = stamp
+            session.add(row)
+        session.commit()
+        session.refresh(row)
+        return {
+            "instance_id": row.instance_id,
+            "active": bool(row.active),
+            "updated_at": row.updated_at,
+        }
+
+
+def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
+    """THE K4(a) IN-PROCESS CENSUS READ.
+
+    Every LIVE/ACTIVE job_queue_items row across ALL projects (the
+    cross-project ledger read — the daemon's own repositories + pool,
+    never a DSN). Live/active = ``admission_state IN ('queued',
+    'active')`` AND not soft-deleted — the same predicate the CLI
+    detector's dump uses, read HERE in-process. The caller kind-filters
+    by parsing each row's own commission final non-empty line.
+    """
+    from sqlmodel import Session, select
+
+    from daemon.repositories.job_queue.models import (
+        AdmissionState,
+        JobItem,
+    )
+
+    with Session(engine) as session:
+        stmt = (
+            select(JobItem)
+            .where(
+                JobItem.admission_state.in_(
+                    (
+                        AdmissionState.QUEUED.value,
+                        AdmissionState.ACTIVE.value,
+                    )
+                ),
+                JobItem.deleted_at.is_(None),  # type: ignore[attr-defined]
+            )
+            .order_by(JobItem.created_at.desc())
+            .limit(int(limit))
+        )
+        return list(session.exec(stmt))

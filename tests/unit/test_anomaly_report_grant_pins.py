@@ -144,6 +144,9 @@ ALLOW_ARRAY_CONSTANTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "instance_read",
             "instance_ops",
             "room",
+            "view-qa",
+            "dynamic-skill",
+            "disk-watchdog",
         ),
     ),
     (
@@ -376,21 +379,28 @@ class TestTheRepinnedAllowArrayConstants:
         quartet. The append is a DELIBERATE CONTRACT UPDATE, not a
         pin papering-over: the grant census is ratified, and ari's
         trailing set is the documented class exemption that carries
-        every later-lane privileged grant)."""
+        every later-lane privileged grant).
+        → 17 (view-qa, 2026-12-12, interactive-qa-live-views) → 18
+        (``disk-watchdog``, 2026-12-13 — the system-disk-metric-alert
+        commission: ari is the ``disk_watchdog_run_now`` holder; the
+        category is NON-privileged and the ari-only restriction is the
+        RUNTIME layer-3 gate in the tool body)."""
         source = (REPO_ROOT / "tests/unit/test_board_registration.py").read_text(
             encoding="utf-8"
         )
         assert (
             '"ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", '
             '"wedge-capture", "notify-user", "pok", "nest-report", '
-            '"memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill"],'
+            '"memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "disk-watchdog"],'
             in source
         ), (
             "the ari trailing set must carry pok inserted BEFORE "
             "nest-report with the memoir/prompt-reload/prompt-assent/"
             "guidelines/instance_read/instance_ops/room tail intact "
-            "(the 15-entry re-derived value — the room grant is the "
-            "group-chat P5 census, A-P5-2)"
+            "(the 18-entry re-derived value — the room grant is the "
+            "group-chat P5 census, A-P5-2; the disk-watchdog append is "
+            "the system-disk-metric-alert commission, 2026-12-13 — ari "
+            "is the run_now holder per the ari-only layer-3 gate)"
         )
 
     def test_the_gaia_constant_is_exactly_the_seven(self) -> None:

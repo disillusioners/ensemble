@@ -241,6 +241,8 @@ def create_scheduling_tools(
                     f"(got source_id={source_id!r}, label={label!r})"
                 )
             resolved_id = source_id
+            resolved_system_owned = False
+            resolved_name = label if label is not None else source_id
             if label is not None:
                 if source_repo is None:
                     return _error("label resolution unavailable: source repository not wired")
@@ -267,6 +269,81 @@ def create_scheduling_tools(
                 if row is None:
                     return _error(f"No schedule found with label {label!r}")
                 resolved_id = row.source_id
+                resolved_name = row.name
+                # Strict ``is True``: a test double row (MagicMock)
+                # carries a truthy mock attr that is NOT the protection
+                # flag — only a REAL row with system_owned=True refuses.
+                resolved_system_owned = (
+                    getattr(row, "system_owned", None) is True
+                )
+            else:
+                # source_id path: resolve the row so the SYSTEM-OWNED
+                # protection gate (below) can read the flag before the
+                # terminal cancel lands. Read the row via the source
+                # repository (the SAME configured repo the label path
+                # uses) on a worker thread — no event-loop blocking.
+                # An unknown id falls through and lets cancel_schedule
+                # raise the existing not-found error (behavior
+                # preserved for non-system rows). The service's
+                # get_schedule is a fallback ONLY when no repo is
+                # wired (partial-init / test doubles).
+                resolved_row = None
+                if source_repo is not None:
+                    resolved_row = await asyncio.to_thread(
+                        source_repo.get_source_config, source_id
+                    )
+                else:
+                    try:
+                        detail = await scheduling_service.get_schedule(source_id)
+                        if detail is not None:
+                            resolved_name = detail.label
+                            resolved_system_owned = (
+                                getattr(detail, "system_owned", None) is True
+                            )
+                    except Exception as fallback_exc:  # noqa: BLE001
+                        logger.debug(
+                            "cancel protection fallback read failed: %s",
+                            type(fallback_exc).__name__,
+                        )
+                if resolved_row is not None:
+                    resolved_name = (
+                        getattr(resolved_row, "name", None) or source_id
+                    )
+                    # Strict ``is True`` (a MagicMock detail must not
+                    # trip the gate — same rationale as the label path).
+                    resolved_system_owned = (
+                        getattr(resolved_row, "system_owned", None) is True
+                    )
+            if resolved_system_owned:
+                # SYSTEM-OWNED PROTECTION (disk-watchdog commission,
+                # 2026-12-13): the row was minted by a daemon service.
+                # The Emperor's ruling: system-owned schedules are NOT
+                # agent-cancellable — the disk-watchdog hourly backstop
+                # is the motivating protected row, and "an agent cancels
+                # the critical disk lane in one call" must be
+                # impossible. The tool NEVER raises (house rule), so the
+                # refusal is a loud terminal error echo; the operator
+                # path (REST DELETE /api/schedules/{id}) is untouched.
+                logger.warning(
+                    "task_schedule_cancel refused SYSTEM-OWNED schedule: "
+                    "source_id=%s, label=%r, caller_agent_id=%s, "
+                    "caller_instance_id=%s",
+                    resolved_id,
+                    resolved_name,
+                    caller_agent_id,
+                    caller_instance_id,
+                )
+                return _error(
+                    f"REFUSED — schedule {resolved_name!r} "
+                    f"(source_id={resolved_id}) is SYSTEM-OWNED "
+                    "(protected). Emperor's ruling (system-disk-metric-alert "
+                    "commission, 2026-12-13): system-owned schedules are "
+                    "NOT agent-cancellable; the disk-watchdog hourly "
+                    "backstop is the motivating protected row and an agent "
+                    "cancelling the critical disk lane must be impossible. "
+                    "Operator cancellation goes through the REST surface "
+                    "(DELETE /api/schedules/{id}) only."
+                )
             result = await scheduling_service.cancel_schedule(resolved_id)
             echo: dict[str, Any] = result.model_dump()
             if label is not None:

@@ -265,6 +265,7 @@ from .agent_mother import create_mother_tools
 from .project import create_project_tools
 from .job_queue import create_job_tools, create_mission_watch_tools
 from .scheduling import create_scheduling_tools
+from .disk_watchdog import create_disk_watchdog_tools
 try:
     from .tool_usage import create_tool_usage_tools_if_available
 except Exception as exc:  # pragma: no cover
@@ -2873,6 +2874,46 @@ def create_scheduling_tools_if_available(manager, current_instance_id: str, agen
     return create_scheduling_tools(
         scheduling_service,
         source_repo=getattr(manager, "_source_repository", None),
+        current_instance_id=current_instance_id,
+        agent_id=agent_id,
+        agent_tag=agent_tag,
+    )
+
+
+def create_disk_watchdog_tools_if_available(manager, current_instance_id: str, agent_id: str, agent_tag: str | None = None) -> list:
+    """Create the three disk-watchdog tools (status / watch / run_now).
+
+    System disk metric + alert / disk-watchdog commission (2026-12-13).
+    The tools wrap the shared ``daemon.services.disk_watchdog`` service
+    via a LAZY import inside each tool body — the service is resolved at
+    CALL time, so this factory has NO wiring gate (it always builds the
+    three tools; an absent/disabled service surfaces as the not-armed
+    JSON error dict from the tool bodies, never a crash — the core-
+    service lane owns ``daemon/services/disk_watchdog/`` and this
+    module must import cleanly and test against fakes without it).
+
+    Same wiring-check posture NOTE as the sibling ``*_if_available``
+    factories: the guarantee covers the wiring lookup only. Here the
+    lookup is trivially always-true BY DESIGN (lazy service access);
+    per-agent visibility is scoped afterwards by ``_apply_tool_filter``
+    via the non-privileged ``disk-watchdog`` category (default-open
+    universe grants it; explicit-allow agents carry it via
+    ``tools.allow``). ``disk_watchdog_run_now`` carries the ari-only
+    RUNTIME gate in its tool body — the category alone cannot spell
+    "ari only" (notify-user layer-3 precedent).
+
+    Args:
+        manager: The :class:`InstanceManager` (unused — the tools read
+            the service lazily; kept for factory-signature parity).
+        current_instance_id: The calling instance's ID (watch key +
+            audit echo).
+        agent_id: Caller's agent ID — the run_now layer-3 gate reads it.
+        agent_tag: Caller's version tag (signature parity; unused).
+
+    Returns:
+        A list with the three ``@tool``-decorated callables.
+    """
+    return create_disk_watchdog_tools(
         current_instance_id=current_instance_id,
         agent_id=agent_id,
         agent_tag=agent_tag,
@@ -7527,7 +7568,23 @@ Returns:
     # yet wired (partial-init / test stubs).
     mission_watch_tools = create_mission_watch_tools_if_available(manager, current_instance_id)
     tools.extend(mission_watch_tools)
-    
+
+    # ── Disk-watchdog tools (system disk metric + alert commission) ────
+    # Read-only status (EVERY agent) + watch (watch_mission shape, no
+    # ownership) + the ari-only run_now (runtime gate in the tool body;
+    # the daemon evaluator is the ONLY authoriser of a reclaim dispatch
+    # — rule 6 binds a manual run, the CLI detector is suppress-only).
+    # Same critical list-append pattern: decorator-only registration is
+    # SILENTLY INVISIBLE — this extend is the third step of the
+    # three-step registration seam (decorator + CATEGORY_MODULES entry +
+    # construction). Non-privileged category — per-agent visibility is
+    # scoped by _apply_tool_filter via tools.allow / the default-open
+    # universe.
+    disk_watchdog_tool_list = create_disk_watchdog_tools_if_available(
+        manager, current_instance_id, agent_id, agent_tag=version_tag
+    )
+    tools.extend(disk_watchdog_tool_list)
+
     # Add mother tools if this is the _mother agent
     if agent_id == "_mother":
         mother_tools = create_mother_tools(manager, current_instance_id)

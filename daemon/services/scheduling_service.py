@@ -259,6 +259,11 @@ class ScheduleDetail(BaseModel):
     #: Optional fire condition echoed from the stored config
     #: (sched-metric-rest).  ``None`` when the row carries none.
     condition: dict[str, Any] | None = None
+    #: PROTECTION FLAG (disk-watchdog commission, 2026-12-13): the row is
+    #: SYSTEM-OWNED — agent cancel is refused with a loud Emperor-named
+    #: error, and the supersede release skips it.  Echoed so a caller can
+    #: SEE why a cancel would be refused before attempting it.
+    system_owned: bool = False
 
 
 class ScheduleListItem(ScheduleDetail):
@@ -1023,6 +1028,7 @@ def _row_to_detail(
         enabled=bool(getattr(row, "enabled", True)),
         armed=is_armed(getattr(row, "enabled", True), getattr(row, "status", None)),
         condition=config.get("condition"),
+        system_owned=bool(getattr(row, "system_owned", False)),
     )
 
 
@@ -1280,6 +1286,165 @@ async def cancel_schedule(schedule_id: str) -> ScheduleCancelResponse:
         cancelled_at=cancelled_at,
         last_execution_id=execution_id,
     )
+
+
+#: The C1 binding-carrier metadata keys (byte-matched to
+#: ``daemon/sources/mapper.py::_BINDING_METADATA_KEYS`` and the self-alarm
+#: bind write at ``daemon/tools/self_alarm.py:968-982``): a supersede
+#: release lister keys on the BINDING row (``bound_to_caller`` truthy +
+#: ``caller_instance_id == predecessor``), NEVER on the
+#: ``config['creator_instance_id']`` creator key (creator ≠ bound — the
+#: ENSEMBLE-55 B1 ruling the disk-watchdog release composes with).
+_BINDING_METADATA_KEYS_SUPERSEDE: tuple[str, str] = (
+    "bound_to_caller",
+    "caller_instance_id",
+)
+
+_ALREADY_CANCELLED_MARKER = "Schedule already cancelled"
+
+
+async def release_schedules_for_supersede(instance_id: str) -> dict:
+    """Release the ARMED schedules BOUND to a superseded instance.
+
+    The chat-bound-instance supersede composition point (disk-watchdog
+    commission, 2026-12-13 — composes with the ENSEMBLE-55 supersede
+    arc, R5-shape): the chat ``/new`` path calls this BEFORE it
+    terminates the predecessor so no later fire can resolve to a dying
+    instance. Idempotent — a second call sees cancelled rows and skips
+    them.
+
+    THE PROTECTION RULE (Emperor's ruling, the motivating row is the
+    disk-watchdog hourly backstop): a ``system_owned`` schedule row is
+    NEVER released here. It is skipped LOUDLY (warning log + receipt
+    entry) and left armed; the successor inherits nothing from the
+    predecessor's protected rows.
+
+    Per-handle behavior (ENSEMBLE-55 plan §4 R5 contract):
+    * the LIST is keyed on the C1 binding carrier — ``instance_mappings``
+      rows whose metadata carries ``bound_to_caller`` truthy and whose
+      ``caller_instance_id`` equals the predecessor — NEVER the creator
+      key;
+    * TOCTOU re-resolve: immediately before each cancel the arm's
+      CURRENT bound instance is re-read; an arm re-bound to another
+      live instance is skipped (``not_released_rebound_to_other``);
+    * a row already cancelled is tolerated as success (the service
+      raises ``ValueError("Schedule already cancelled: ...")`` — the
+      release wrapper treats that exact ValueError as a no-op);
+    * every other failure is per-row contained (``errors`` receipt
+      entry) — one bad row never blocks the release of the rest.
+
+    Returns a receipt dict: ``{"instance_id", "released", "released_ids",
+    "skipped_protected", "not_released_rebound_to_other",
+    "already_cancelled", "errors"}``.
+    """
+    repo = _require_repo()
+    receipt: dict = {
+        "instance_id": instance_id,
+        "released": [],
+        "released_ids": [],
+        "skipped_protected": [],
+        "not_released_rebound_to_other": [],
+        "already_cancelled": [],
+        "errors": [],
+    }
+    mappings = await asyncio.to_thread(
+        repo.list_instance_mappings_by_instance, instance_id
+    )
+    candidate_ids: list[str] = []
+    for mapping in mappings or []:
+        metadata = getattr(mapping, "mapping_metadata", None) or {}
+        if not isinstance(metadata, dict):
+            continue
+        if not metadata.get(_BINDING_METADATA_KEYS_SUPERSEDE[0]):
+            continue
+        if metadata.get(_BINDING_METADATA_KEYS_SUPERSEDE[1]) != instance_id:
+            continue
+        source_id = getattr(mapping, "source_id", None)
+        if source_id and source_id not in candidate_ids:
+            candidate_ids.append(source_id)
+
+    for source_id in candidate_ids:
+        try:
+            row = _scheduler_row_or_none(
+                await asyncio.to_thread(repo.get_source_config, source_id)
+            )
+            if row is None:
+                continue
+            if not is_armed(
+                getattr(row, "enabled", True), getattr(row, "status", None)
+            ):
+                continue
+            # THE PROTECTION GATE — system-owned rows are NEVER released
+            # by the supersede path (Emperor's ruling; the disk-watchdog
+            # hourly backstop is the motivating row). Strict ``is True``
+            # (a test-double row's truthy mock attr is not the flag).
+            if getattr(row, "system_owned", None) is True:
+                logger.warning(
+                    "supersede release SKIPPED system-owned schedule: "
+                    "source_id=%s, label=%r, predecessor_instance=%s "
+                    "(system-owned/protected schedule — not "
+                    "supersede-releasable; disk-watchdog commission)",
+                    source_id,
+                    getattr(row, "name", None),
+                    instance_id,
+                )
+                receipt["skipped_protected"].append(
+                    {
+                        "source_id": source_id,
+                        "label": getattr(row, "name", None),
+                    }
+                )
+                continue
+            # TOCTOU re-resolve (R5): the arm's CURRENT bound caller must
+            # still be the predecessor — a re-bound arm (``_reuse_alarm``)
+            # belongs to its new owner now.
+            current_mapping = await asyncio.to_thread(
+                repo.get_instance_mapping, source_id, source_id
+            )
+            current_metadata = (
+                getattr(current_mapping, "mapping_metadata", None) or {}
+                if current_mapping is not None
+                else {}
+            )
+            current_caller = (
+                current_metadata.get(_BINDING_METADATA_KEYS_SUPERSEDE[1])
+                if isinstance(current_metadata, dict)
+                else None
+            )
+            if current_caller is not None and current_caller != instance_id:
+                receipt["not_released_rebound_to_other"].append(
+                    {
+                        "source_id": source_id,
+                        "bound_to": current_caller,
+                    }
+                )
+                continue
+            try:
+                await cancel_schedule(source_id)
+                receipt["released"].append(source_id)
+                receipt["released_ids"].append(source_id)
+                logger.info(
+                    "supersede release: cancelled schedule %s bound to "
+                    "superseded instance %s",
+                    source_id,
+                    instance_id,
+                )
+            except ValueError as cancelled_exc:
+                if _ALREADY_CANCELLED_MARKER in str(cancelled_exc):
+                    receipt["already_cancelled"].append(source_id)
+                    continue
+                raise
+        except Exception as exc:  # noqa: BLE001 — per-row containment
+            logger.warning(
+                "supersede release error for schedule %s (instance %s): %s",
+                source_id,
+                instance_id,
+                type(exc).__name__,
+            )
+            receipt["errors"].append(
+                {"source_id": source_id, "error_class": type(exc).__name__}
+            )
+    return receipt
 
 
 async def get_schedule(schedule_id: str) -> ScheduleDetail | None:
