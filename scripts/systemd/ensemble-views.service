@@ -20,7 +20,13 @@ WorkingDirectory=/home/nea/agents-ensemble
 # The exec WRAPPER, NOT launcher.sh (launcher.sh runs the boot sweep that
 # reaped the live launcher+daemon pair in the 2026-10-31 incident) and NOT
 # EnvironmentFile= (D-Bus exposes every secret in it to any local uid).
-ExecStart=/home/nea/agents-ensemble/ensemble-views
+# The wrapper lives in scripts/systemd/ (NOT the install root): current/ is
+# re-pointed at every promote, so the install root would lose it. BOTH lines
+# below are needed — the wrapper takes the install root from
+# ENSEMBLE_INSTALL_DIR and finds launcher.sh there; without it the wrapper
+# resolves its OWN directory (scripts/systemd) as the install root, finds no
+# launcher.sh beside it and refuses (exit 78) before anything else runs.
+ExecStart=/home/nea/agents-ensemble/scripts/systemd/ensemble-views
 Restart=on-failure
 RestartSec=10
 # 75 = the boot DB preflight's tempfail (the wrapper retries it in-process
@@ -34,8 +40,8 @@ StandardError=journal
 TimeoutStopSec=90
 # The unit carries NO .env-derived Environment= lines (the zero-env
 # contract: systemd exposes Environment= to ANY local uid via D-Bus, and
-# unit-file mode 0600 does not gate that read). The five lines below are
-# NON-SECRET operational markers; the secrets are supplied by the wrapper
+# unit-file mode 0600 does not gate that read). Every line below is a
+# NON-SECRET operational marker; the secrets are supplied by the wrapper
 # from an explicit per-variable allow-list.
 Environment=MALLOC_ARENA_MAX=2
 Environment=ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE=public-surface
@@ -44,9 +50,50 @@ Environment=ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT=9850
 # Pinned EXPLICITLY — never `env -u` on it (that strips the ambient guard
 # and the boot sweep then kills LIVE processes).
 Environment=ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
-# NO ENSEMBLE_RAM_GUARD line — the RAM-guard boot sweep runs inside the
-# MAIN's lifespan and is host-wide/prefix-only: run here it would stop
-# the MAIN's live tool lanes (§7.8).
+# The RAM-guard boot sweep is host-wide and prefix-only (it reaped a
+# SIBLING commission's live execution at 2026-12-12 18:36:11Z): run here it
+# would stop the MAIN's live tool lanes. Pinned OFF for the same reason as
+# the sweep pin above — the unit states the intent explicitly and the
+# wrapper passes the name through its allow-list, so the value reaches the
+# daemon. Belt-and-braces with the sweep pin: a fall-through to the MAIN
+# path would otherwise inherit the guard's default.
+Environment=ENSEMBLE_RAM_GUARD=0
+# The install root — NON-SECRET, and the WRAPPER ALONE consumes it (it is
+# NOT in the wrapper's allow-list, so it never reaches the daemon's
+# environment). The wrapper lives in scripts/systemd/, so its own directory
+# is not the install root; without this line the wrapper refuses (exit 78).
+Environment=ENSEMBLE_INSTALL_DIR=/home/nea/agents-ensemble
+
+# ── The sandbox (the perimeter) ────────────────────────────────────────────
+# This unit is INTERNET-FACING and runs as the MAIN's uid, whose environment
+# holds the LLM proxy key: an RCE in the public surface would reach the
+# MAIN's secrets laterally. These directives are the blast-radius bound.
+#
+# DELIBERATELY ABSENT (each for a stated reason):
+#   ProtectHome=yes             — ExecStart and the install live under /home;
+#                                 it would stop the start outright.
+#   MemoryDenyWriteExecute=yes  — PyInstaller needs W->X mappings.
+#   SystemCallFilter=…          — only after a MEASURED boot (an unmeasured
+#                                 seccomp filter breaks the binary silently).
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+MemorySwapMax=0
+
 # A SINGLE uvicorn worker: N workers would multiply the passcode
 # rate-limit capacity (5 burst / 5 per minute per IP by default) by N.
 MemoryHigh=1G

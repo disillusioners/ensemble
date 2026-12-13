@@ -17,8 +17,11 @@
 #     incident; this wrapper runs NO boot sweep, NO adoption logic and NO
 #     _journal_sweep.
 #   * it does NOT carry the LLM proxy key. The key is not needed at boot,
-#     and /proc/<pid>/environ is same-user readable — so the key never
-#     enters the child environment (see the allow-list below).
+#     and /proc/<pid>/environ is same-user readable. THIS HOLD COMES FROM
+#     THE .env REFUSAL BELOW — NOT from the layout and NOT from the
+#     allow-list alone: the frozen entry re-reads a .env from the BINARY'S
+#     OWN DIRECTORY after exec, so the allow-list alone is not a bound. The
+#     refusal is what makes the bound hold.
 #   * it does NOT run the RAM-guard sweep. That sweep runs inside the MAIN's
 #     lifespan and is host-wide/prefix-only; running it here would stop the
 #     MAIN's live tool lanes.
@@ -40,14 +43,18 @@
 #
 # THE INSTALL ROOT, NOT current/ (plan deviation D-3): current/ is re-pointed
 # at every promote, so a wrapper placed there is lost at the flip. The
-# operator places this file at <INSTALL_DIR>/ensemble-views (the payload copy
-# lands at <INSTALL_DIR>/scripts/systemd/ensemble-views).
+# payload copy lands at <INSTALL_DIR>/scripts/systemd/ensemble-views and the
+# unit's ExecStart points THERE — NOT at the install root: the wrapper's own
+# directory is scripts/systemd, so the install root must come from the
+# unit's Environment=ENSEMBLE_INSTALL_DIR (the WRAPPER ALONE consumes it; it
+# never reaches the daemon's environment).
 #
 # THE ZERO-ENV CONTRACT: the unit carries NO .env-derived Environment= lines
 # (systemd exposes Environment= to ANY local uid via D-Bus). The secrets
 # (SYSTEM_ENCRYPTION_KEY, the POSTGRES_* family) reach the child through the
-# allow-list below; the five Environment= lines in the unit are the
-# NON-SECRET operational markers.
+# allow-list below; every Environment= line in the unit is a NON-SECRET
+# operational marker (the role, the bind, the sweep and guard pins, and the
+# install root the wrapper alone consumes).
 # ============================================================================
 
 set -u
@@ -77,20 +84,38 @@ CHILD_STOP_WAIT_S=70
 #     secrets (the POSTGRES_* names are MEASURED against
 #     daemon/ensemble_config.py:39-46 — POSTGRES_FIELD_ENV_NAMES maps
 #     host/port/db/user/password to exactly these five env names);
+#   ENSEMBLE_POSTGRES_ENV_OVERRIDE — the SELECTOR that names WHICH config
+#     fields the environment owns (comma-separated FIELD names, e.g. "db";
+#     daemon/ensemble_config.py:83). It names FIELDS, never secret values:
+#     the credential VALUES are the POSTGRES_* names above, which the
+#     allow-list already carries. Passing the values WITHOUT the selector
+#     is a silent split-brain in exactly the deployment where the operator
+#     deliberately set the override — the values would be ignored by the
+#     resolver while the operator believes they took effect;
 #   PATH, HOME, LANG — the process basics;
 #   MALLOC_ARENA_MAX — the libc arena cap (the unit sets it; the .env may
 #     override it, the house "default-only" rule does not apply here);
 #   the three ENSEMBLE_LIVE_VIEWS_STANDALONE_* markers — the role and the
 #     bind, read POST-MERGE from the environment (phase A §6.2);
-#   ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES — the boot-sweep pin.
+#   ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES — the boot-sweep pin;
+#   ENSEMBLE_RAM_GUARD — the RAM-guard pin (the unit states 0: the guard's
+#     sweep is host-wide and prefix-only, so run here it would stop the
+#     MAIN's live tool lanes).
+#
+# THE BOUND IS THE REFUSAL BELOW, NOT THE LAYOUT: this list shapes the
+# wrapper's OWN construction of the child's environment, but the frozen
+# entry re-reads a .env from the BINARY'S OWN DIRECTORY after exec (the F-1
+# refusal below). A layout in which that .env exists is REFUSED (exit 78);
+# only then does this list hold the line.
 #
 # EXCLUDED ON PURPOSE:
 #   * the LLM proxy key — not needed at boot, and /proc/<pid>/environ is
 #     same-user readable. Its variable names are deliberately NOT spelled out
 #     in this file: the allow-list below names no provider key at all, so
 #     there is nothing here for a grep (or a reader) to carry;
-#   * ENSEMBLE_RAM_GUARD — the guard's sweep is unreachable in the
-#     standalone's role lifespan and is host-wide/prefix-only anyway;
+#   * ENSEMBLE_INSTALL_DIR — the wrapper's own INPUT (the unit states the
+#     install root). The WRAPPER ALONE consumes it; it must never reach the
+#     daemon's environment;
 #   * EVERYTHING ELSE — the child env is built from this list and nothing
 #     else, so an unlisted ambient variable cannot ride in.
 ALLOWED_ENV_NAMES=(
@@ -100,6 +125,7 @@ ALLOWED_ENV_NAMES=(
     POSTGRES_PASSWORD
     POSTGRES_HOST
     POSTGRES_PORT
+    ENSEMBLE_POSTGRES_ENV_OVERRIDE
     PATH
     HOME
     LANG
@@ -108,27 +134,36 @@ ALLOWED_ENV_NAMES=(
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
     ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
+    ENSEMBLE_RAM_GUARD
 )
 
-# The UNIT-OWNED markers: the four operational markers the unit states
+# The UNIT-OWNED markers: the operational markers the unit states
 # explicitly. The .env is a SHARED file (the main reads the same one), so it
 # must not be able to override the unit's explicit statement of intent —
 # a .env override of the role would silently boot the FULL main app on the
 # public port, and a .env override of the bind port would collide with the
-# main's 9797. These four keep the unit's value; everything else follows the
-# house rule (the .env wins, the inherited value is the fallback).
+# main's 9797. The two sweep/guard pins are unit-owned for the same reason:
+# the shared .env DOES carry ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
+# (MEASURED: 1 line in the live .env), so under the house last-wins rule a
+# .env value would re-arm a host-wide sweep the unit pinned off. These keep
+# the unit's value; everything else follows the house rule (the .env wins,
+# the inherited value is the fallback).
 UNIT_OWNED_ENV_NAMES=(
     ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
     ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
+    ENSEMBLE_RAM_GUARD
 )
 
 # ── 1. INSTALL_DIR — the house resolution ──────────────────────────────────
 # The house way: resolve THIS script's own (symlink-resolved, PHYSICAL)
 # location and take its directory (launcher.sh:166-193). The wrapper lives at
-# the INSTALL ROOT, so that directory IS the install dir. ENSEMBLE_INSTALL_DIR
-# overrides it (the house override, launcher.sh:182-185).
+# <INSTALL_DIR>/scripts/systemd/ — so that directory is NOT the install dir.
+# The install root comes from ENSEMBLE_INSTALL_DIR, which the unit states
+# (the house override, launcher.sh:182-185). Without that variable the
+# wrapper resolves its OWN directory as the install root, finds no
+# launcher.sh beside it, and refuses (exit 78).
 _resolve_symlink() {
     local target="$1" link
     while [ -L "$target" ]; do
@@ -149,11 +184,14 @@ if [ -z "${ENSEMBLE_INSTALL_DIR:-}" ] && [ -z "$_self_dir" ]; then
     exit 78
 fi
 
-# The launcher lives beside the wrapper at the install root (Makefile:368
-# copies it there; scripts/upgrade/adopt-unit.sh:299 resolves it there).
-# It is SOURCED for its pure helpers only — its source guard
-# (launcher.sh:6175-6177) means sourcing runs nothing: no main(), no boot
-# sweep, no adoption logic, no _journal_sweep.
+# The launcher lives at <INSTALL_DIR>/launcher.sh — at the INSTALL ROOT, NOT
+# beside the wrapper (Makefile:368 copies it there; scripts/upgrade/
+# adopt-unit.sh:299 resolves it there). It is found through
+# ENSEMBLE_INSTALL_DIR, which the unit states; "beside the wrapper" is no
+# longer the resolution, because the wrapper's own directory is
+# scripts/systemd. It is SOURCED for its pure helpers only — its source
+# guard (launcher.sh:6175-6177) means sourcing runs nothing: no main(), no
+# boot sweep, no adoption logic, no _journal_sweep.
 _launcher="${ENSEMBLE_INSTALL_DIR:-$_self_dir}/launcher.sh"
 if [ ! -r "$_launcher" ]; then
     printf 'ensemble-views[%s]: FATAL: launcher not readable at %s — refusing (the unit'"'"'s main process depends on the same file; refusing is the house exit-78 class)\n' \
@@ -280,6 +318,32 @@ BIN="$(resolve_binary)" || {
     _log "FATAL: no ensemble-prod binary found under $INSTALL_DIR (tried: $INSTALL_DIR/current/ensemble-prod, $INSTALL_DIR/ensemble-prod) — refusing (exit 78)"
     exit 78
 }
+
+# ── F-1: THE .env BESIDE THE BINARY — FAIL CLOSED ──────────────────────────
+# The frozen entry (run_app.py:11,17-31) computes app_dir = dirname(
+# sys.executable) and, when a .env exists THERE, parses it INTO os.environ
+# for every key not already present. That happens AFTER this wrapper's
+# `env -i`, so the allow-list above CANNOT prevent it: in the FLAT layout
+# (<INSTALL_DIR>/ensemble-prod) the binary's own directory IS the install
+# root, which carries the shared .env — the proxy key, the ENSEMBLE_AUTH_*
+# family, everything — and the entry would restore all of it behind the
+# wrapper's back. /proc/<pid>/environ shows only the exec-time block, so the
+# natural runtime check is a FALSE NEGATIVE.
+#
+# THE LAYOUT IS NOT THE BOUND: the RELEASES layout happens to be safe
+# (MEASURED: 16 release dirs, no .env beside ensemble-prod), but "happens to
+# be safe" is not a bound. This wrapper REFUSES any layout in which the
+# entry would reload a .env — that refusal is what makes the allow-list
+# hold.
+_BIN_DIR="$(cd "$(dirname "$BIN")" 2>/dev/null && pwd -P)" || _BIN_DIR=""
+if [ -z "$_BIN_DIR" ]; then
+    _log "FATAL: cannot resolve the binary's PHYSICAL directory from '$BIN' — refusing (exit 78): the frozen entry's .env reload must be ruled out BEFORE exec"
+    exit 78
+fi
+if [ -e "$_BIN_DIR/.env" ]; then
+    _log "FATAL: a .env exists in the binary's OWN directory ($_BIN_DIR/.env) — refusing (exit 78): the frozen entry (run_app.py:11,17-31) loads a .env from the binary's own directory AFTER exec, which would restore every key this wrapper's allow-list dropped (the LLM proxy key and the ENSEMBLE_AUTH_* family included) and /proc/<pid>/environ would NOT show it — the layout is not the bound, this refusal is"
+    exit 78
+fi
 
 _log "starting the standalone public surface (INSTALL_DIR=$INSTALL_DIR, role=public-surface, binary=$BIN)"
 
