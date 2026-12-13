@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Iterator
 
 import pytest
 from cryptography.fernet import Fernet
@@ -206,7 +207,7 @@ def passcode_service(passcode_engine) -> ViewPasscodeService:
 
 
 @pytest.fixture
-def manager(live_views_service, passcode_service) -> _ManagerDouble:
+def manager(live_views_service, passcode_service) -> Iterator[_ManagerDouble]:
     yield _ManagerDouble(
         live_views_service,
         passcode_service,

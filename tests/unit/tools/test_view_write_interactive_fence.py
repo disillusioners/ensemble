@@ -65,6 +65,7 @@ HOME-derived or live-shaped path is resolved anywhere in this file.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 
 import pytest
@@ -490,7 +491,7 @@ def test_the_write_is_refused_when_the_lookup_raises(
 
 
 def test_the_fence_never_raises(
-    live_views_service, passcode_service, reports_dir: Path
+    live_views_service, passcode_service, reports_dir: Path, caplog
 ) -> None:
     """A hostile service shape never crashes the tool.
 
@@ -517,8 +518,16 @@ def test_the_fence_never_raises(
     )
 
     assert out.startswith("Error:"), out
-    assert "fence could not be evaluated" in out, out
-    assert "no strict interactive-view authority" in out, out
+    import logging
+
+    caplog.set_level(logging.WARNING)
+    _typed = "no strict interactive-view authority is available (the service exposes no strict path lookup and no engine is reachable)"
+    assert out == (
+        "Error: the interactive-page fence could not be evaluated (" + _typed +
+        ") — a possibly-registered interactive page cannot be ruled out. "
+        "Nothing was written and no passcode was minted."
+    ), out
+    assert any("interactive-page fence has no usable authority" in r.message for r in caplog.records)
     assert not (reports_dir / "plain.html").exists()
     assert _passcode_row_count(passcode_service) == 0
 
@@ -764,7 +773,6 @@ def test_a_real_database_failure_at_fence_time_refuses_the_write(
     a clean miss, so the write proceeded onto a possibly registered
     page.
     """
-    import logging
 
     caplog.set_level(logging.WARNING)
     broken_engine = create_engine(
@@ -791,6 +799,9 @@ def test_a_real_database_failure_at_fence_time_refuses_the_write(
     assert out.startswith("Error:"), out
     assert "fence could not be evaluated" in out, out
     assert "OperationalError" in out, out
+    # type-only envelope: no DB/schema text leaks to the agent
+    assert "no such table" not in out, out
+    assert "live_view_interactive_views" not in out, out
     assert not (reports_dir / "plain.html").exists()
     assert _passcode_row_count(passcode_service) == 0
     # the daemon log records the cause
@@ -847,11 +858,6 @@ def test_the_shipped_service_publishes_both_lookup_contracts(
         broken.find_view_by_path_strict(REPORTS_ROOT, QA_REL)
 
 
-class _UninterpretableRow:
-    def __init__(self, view_id):
-        self.id = view_id
-
-
 @pytest.mark.parametrize(
     "value",
     [object(), 42, {}],
@@ -882,9 +888,12 @@ def test_a_strict_double_returning_an_uninterpretable_result_is_refused(
         _tool(manager), path="plain.html", html=_HTML, title="Plain page"
     )
 
-    assert out.startswith("Error:"), out
-    assert "fence could not be evaluated" in out, out
-    assert "carries no usable view id" in out, out
+    _typed = "the interactive-view lookup returned a result that carries no usable view id"
+    assert out == (
+        "Error: the interactive-page fence could not be evaluated (" + _typed +
+        ") — a possibly-registered interactive page cannot be ruled out. "
+        "Nothing was written and no passcode was minted."
+    ), out
     assert not (reports_dir / "plain.html").exists()
     assert _passcode_row_count(passcode_service) == 0
 
@@ -956,7 +965,125 @@ def test_interpreter_shape_matrix(value, should_raise, expected) -> None:
     )
 
     if should_raise:
-        with pytest.raises(_FenceAuthorityError):
+        if isinstance(value, (tuple, list)) and not value:
+            _match = "empty container"
+        else:
+            _match = "carries no usable view id"
+        with pytest.raises(_FenceAuthorityError, match=_match):
             _interpret_interactive_view(value)
     else:
         assert _interpret_interactive_view(value) == expected
+
+
+def test_c2_unusable_row_id_on_table_read_leg_is_refused(
+    live_views_service, passcode_service, reports_dir: Path, tmp_path: Path
+) -> None:
+    """R1(a) pin for C2: a row whose id is unusable on the fence's OWN
+    table-read leg (no strict lookup) is a TYPED refusal — nothing
+    written, nothing minted.
+    """
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.pool import NullPool
+    from sqlmodel import Session, SQLModel
+
+    from daemon.repositories.live_view_interactive.models import (
+        LiveViewInteractiveView,
+    )
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'c2.sqlite'}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+        poolclass=NullPool,
+    )
+    SQLModel.metadata.create_all(engine)
+    try:
+        with Session(engine) as session:
+            session.add(
+                LiveViewInteractiveView(
+                    id="",
+                    root_name=REPORTS_ROOT,
+                    rel_path="plain.html",
+                    title="Q&A",
+                    creator_agent_id="ari",
+                    creator_instance_id="inst-1",
+                    write_token_hash="x",
+                    created_at="2026-01-01T00:00:00+00:00",
+                )
+            )
+            session.commit()
+
+        class _NoStrictService:
+            _engine = engine
+
+        manager = _ManagerDouble(
+            live_views_service,
+            passcode_service,
+            interactive_service=_NoStrictService(),
+        )
+
+        out = _call(
+            _tool(manager), path="plain.html", html=_HTML, title="Plain page"
+        )
+
+        _typed = "the interactive-view table row carries no usable view id"
+        assert out == (
+            "Error: the interactive-page fence could not be evaluated (" + _typed +
+            ") — a possibly-registered interactive page cannot be ruled out. "
+            "Nothing was written and no passcode was minted."
+        ), out
+        assert not (reports_dir / "plain.html").exists()
+        assert _passcode_row_count(passcode_service) == 0
+    finally:
+        engine.dispose()
+
+
+def test_c3_raising_resolver_is_refused(
+    live_views_service, passcode_service, reports_dir: Path, monkeypatch
+) -> None:
+    """R1(b) pin for C3: a RAISING resolver yields a typed refusal that
+    names RuntimeError; nothing is written and nothing is minted.
+    """
+    import daemon.tools.view_write as vw
+
+    def _raise(_manager):
+        raise RuntimeError("resolver is down")
+
+    monkeypatch.setattr(vw, "_resolve_interactive_service", _raise)
+
+    manager = _ManagerDouble(live_views_service, passcode_service)
+    out = _call(
+        _tool(manager), path="plain.html", html=_HTML, title="Plain page"
+    )
+
+    assert out.startswith("Error:"), out
+    assert "RuntimeError" in out, out
+    assert not (reports_dir / "plain.html").exists()
+    assert _passcode_row_count(passcode_service) == 0
+
+
+def test_empty_container_typed_arm_message_is_fence_authored(
+    live_views_service, passcode_service, reports_dir: Path
+) -> None:
+    """R3 pin: the empty-container typed arm emits the fence-authored
+    literal (so interpolating exception content would break it)."""
+    class _EmptyContainerService:
+        def find_view_by_path_strict(self, root_name, rel):
+            return ()
+
+        def find_view_by_path(self, root_name, rel):
+            return None
+
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, interactive_service=_EmptyContainerService()
+    )
+    out = _call(
+        _tool(manager), path="plain.html", html=_HTML, title="Plain page"
+    )
+    _typed = "the interactive-view lookup returned an empty container carrying no usable view id"
+    assert out == (
+        "Error: the interactive-page fence could not be evaluated (" + _typed +
+        ") — a possibly-registered interactive page cannot be ruled out. "
+        "Nothing was written and no passcode was minted."
+    ), out
+    assert not (reports_dir / "plain.html").exists()
+    assert _passcode_row_count(passcode_service) == 0

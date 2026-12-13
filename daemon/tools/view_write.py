@@ -70,6 +70,11 @@ House rules honored here
   byte-for-byte what the agent wrote.
 """
 
+# Module-band rationale:
+# This module is large (1000-3000 band): it owns the view_write tool, the
+# interactive-page fence, and its authorities in one place for locality.
+# Splitting the fence out would scatter the fail-closed invariant.
+
 from __future__ import annotations
 
 import asyncio
@@ -87,6 +92,7 @@ from .views_auth import VIEW_WRITE_AGENTS, _is_views_authorized
 
 if TYPE_CHECKING:
     from daemon.manager import InstanceManager
+    from sqlalchemy.engine import Engine
 
 logger = logging.getLogger(__name__)
 
@@ -228,7 +234,7 @@ class _FenceAuthorityError(RuntimeError):
     """
 
 
-def _interpret_interactive_view(view) -> str | None:
+def _interpret_interactive_view(view: object) -> str | None:
     """Interpret a strict lookup result.
 
     * ``None`` ⇒ a CLEAN MISS — the lookup ran and found no row.
@@ -271,7 +277,7 @@ def _interpret_interactive_view(view) -> str | None:
 
 
 def _read_interactive_view_id_from_table(
-    engine,
+    engine: "Engine",
     root_name: str,
     rel: str,
 ) -> str | None:
@@ -306,8 +312,8 @@ def _read_interactive_view_id_from_table(
 
 
 def _lookup_interactive_view_id(
-    service,
-    manager,
+    service: object,
+    manager: "InstanceManager",
     root_name: str,
     rel: str,
 ) -> str | None:
@@ -762,6 +768,11 @@ def create_view_write_tools(
                 str(exc),
                 exc_info=True,
             )
+            # POLICY (R2): the agent-facing envelope is TYPE-ONLY — the
+            # full cause lives in the WARNING log above. The typed arm may
+            # echo its message ONLY because every _FenceAuthorityError
+            # message is a fence-authored literal; never interpolate an
+            # exception into it.
             return _error(
                 "the interactive-page fence could not be evaluated "
                 f"({exc}) — a possibly-registered interactive page "
@@ -778,6 +789,9 @@ def create_view_write_tools(
                 str(exc),
                 exc_info=True,
             )
+            # POLICY (R2): see above — envelope is TYPE-ONLY; the full
+            # cause lives in the WARNING log; only the exception TYPE is
+            # interpolated here, never str(exc) beyond it.
             return _error(
                 "the interactive-page fence could not be evaluated "
                 "because the path lookup raised "
@@ -984,9 +998,15 @@ Args:
         an error and the original bytes stay intact. An overwrite does
         NOT bump the passcode generation: the URL stays stable. A path
         owned by a REGISTERED interactive Q&A page is REFUSED — the
-        generic writer never creates and never overwrites it. The fence
-        is FAIL-CLOSED: an absent interactive service, or a lookup that
-        raises, also REFUSES the write.
+        generic writer never creates and never overwrites it. The fence's
+        AUTHORITY is the STRICT lookup (the service's
+        find_view_by_path_strict, else the fence's own table read through
+        the same engine); the lenient find_view_by_path is NEVER consulted.
+        The fence is FAIL-CLOSED: the write PROCEEDS iff the authority
+        SUCCESSFULLY and AFFIRMATIVELY reports no registered interactive
+        view at the path. An absent interactive service, a raising resolver,
+        a raising lookup, an unavailable authority, or an ambiguous answer
+        also REFUSES the write.
     refresh: Bump the passcode generation — a NEW passcode, and every
         outstanding grant cookie is revoked. This is the lockout-
         recovery path (10 wrong attempts lock the row).
