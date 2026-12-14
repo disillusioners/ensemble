@@ -1,4 +1,4 @@
-"""Pin the AUTHORIZED developer[v2] vs base-developer deny divergence.
+"""Pin the developer[v2] vs base-developer write grant — deny divergence CLOSED.
 
 AUTHORITY: Emperor decision 2026-12-14T02:12Z, verbatim quote: "Give it
 write tools (edit_file + write_file)". Under that decision developer[v2]'s
@@ -6,12 +6,14 @@ write tools (edit_file + write_file)". Under that decision developer[v2]'s
 operative (the runtime subtracts deny AFTER allow-category expansion —
 deny wins, so a deny entry would silently revoke the grant).
 
-The divergence from base ``developer`` (which KEEPS
-``deny == ["edit_file", "write_file"]``) is AUTHORIZED and this module IS
-the recorded deviation: the house invariant ``agents-01`` ("[v2] is a
-clone of base; any tool/config difference is drift") is superseded by this
-pin for the ``tools.deny`` field ONLY — every other field must still match
-the base clone (out of this commission's scope to change base grants).
+SUPERSEDED 2026-12-14 (commission v2-parity-image-gen, Emperor decision
+2026-12-14 via Ari front door): the deny divergence is now CLOSED — base
+``developer`` was granted the SAME write tools (``deny == []``), so BOTH
+twins carry the empty deny and the house invariant ``agents-01`` ("[v2] is
+a clone of base; any tool/config difference is drift") holds FULLY again.
+The previous "AUTHORIZED divergence ... v2-side only" framing recorded by
+this module is superseded; the v2 legs below are unchanged and the base
+leg now asserts the empty deny.
 """
 from __future__ import annotations
 
@@ -70,12 +72,14 @@ def test_developer_v2_write_grant_effective():
     )
 
 
-def test_base_developer_keeps_deny():
-    """Base developer is NOT granted (orchestrator, not a writer): its deny
-    stays ["edit_file", "write_file"]. Changing base grants is out of the
-    commission's scope — this pin records the v2-side deviation ONLY."""
-    assert _tools("developer").get("deny") == ["edit_file", "write_file"], (
-        "base developer must keep deny == ['edit_file', 'write_file'] — the "
-        "AUTHORIZED divergence is v2-side only (agents-01 superseded for the "
-        "deny field ONLY)"
+def test_base_developer_deny_is_empty():
+    """Base developer carries the SAME empty deny (the twins are identical):
+    the Emperor decision 2026-12-14 via Ari front door (commission
+    v2-parity-image-gen) granted write tools to BOTH developer twins, so
+    the deny divergence is CLOSED — this leg records the closed state,
+    not a v2-only deviation."""
+    assert _tools("developer").get("deny") == [], (
+        "base developer tools.deny must be [] — the deny divergence is "
+        "CLOSED (twins identical; Emperor decision 2026-12-14 via Ari "
+        "front door, commission v2-parity-image-gen)"
     )
