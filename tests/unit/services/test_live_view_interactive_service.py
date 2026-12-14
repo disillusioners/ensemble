@@ -13,7 +13,9 @@ from daemon.repositories.live_view_interactive.models import (
     LiveViewInteractiveAnswer,
     LiveViewInteractiveCommit,
     LiveViewInteractiveQuestion,
+    LiveViewInteractiveQuestionDetail,
     LiveViewInteractiveView,
+    LiveViewInteractiveViewNotifyState,
 )
 from daemon.services.live_view_interactive_service import (
     LiveViewInteractiveError,
@@ -495,3 +497,331 @@ def test_discard_view_leaves_other_views_untouched(svc, engine):
     state = svc.read_state(vid_b)
     assert state["questions"][0]["answer"] == "kept"
     assert state["can_commit"] is True
+
+
+# ─────────────────────────────────────────────────────────────────
+# P1 contract coverage (qa-detail-field)
+# ─────────────────────────────────────────────────────────────────
+
+
+def _single_question_view(svc, *, required=True, options=None):
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    opts = options if options is not None else ["a", "b"]
+    ids = svc.define_questions(
+        vid,
+        [{"text": "q", "type": "single", "required": required, "options": opts, "recommended": None}],
+    )
+    return vid, token, ids[0]
+
+
+def test_custom_validation_valid(svc):
+    vid, token, qid = _single_question_view(svc)
+    svc.save_answer(vid, qid, {"mode": "custom", "text": "my custom"}, write_token=token)
+    state = svc.read_state(vid)
+    assert state["questions"][0]["answer"] == {"mode": "custom", "text": "my custom"}
+
+
+def test_custom_validation_blank(svc):
+    vid, token, qid = _single_question_view(svc)
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.save_answer(vid, qid, {"mode": "custom", "text": "   "}, write_token=token)
+    assert ei.value.code == "invalid_answer"
+    assert ei.value.details["reason"] == "custom_text_empty"
+
+
+def test_custom_validation_too_long(svc):
+    vid, token, qid = _single_question_view(svc)
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.save_answer(vid, qid, {"mode": "custom", "text": "a" * 4001}, write_token=token)
+    assert ei.value.code == "invalid_answer"
+    assert ei.value.details["reason"] == "custom_text_too_long"
+
+
+def test_custom_validation_shape(svc):
+    vid, token, qid = _single_question_view(svc)
+    for bad in ({"mode": "x"}, {"mode": "custom", "text": 42}, {"mode": "custom", "text": "ok", "extra": 1}):
+        with pytest.raises(LiveViewInteractiveError) as ei:
+            svc.save_answer(vid, qid, bad, write_token=token)
+        assert ei.value.code == "invalid_answer"
+        assert ei.value.details["reason"] == "invalid_custom_shape"
+
+
+def test_custom_on_text_question_refused(svc):
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids = svc.define_questions(
+        vid,
+        [{"text": "t", "type": "text", "required": True, "options": None, "recommended": None}],
+    )
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.save_answer(vid, ids[0], {"mode": "custom", "text": "x"}, write_token=token)
+    assert ei.value.code == "invalid_answer"
+    assert ei.value.details["reason"] == "invalid_custom_shape"
+
+
+def test_required_satisfied_by_custom(svc, engine):
+    vid, token, qid = _single_question_view(svc, required=True)
+    svc.save_answer(vid, qid, {"mode": "custom", "text": "my custom"}, write_token=token)
+    rt, ra = svc._required_counts(vid)
+    assert (rt, ra) == (1, 1)
+    state = svc.read_state(vid)
+    assert state["can_commit"] is True
+    res = svc.commit(vid, write_token=token)
+    assert res["ok"] is True
+    # blank custom does not count (seed a row directly)
+    vid2, token2, qid2 = _single_question_view(svc, required=True)
+    with Session(engine) as session:
+        from daemon.repositories.live_view_interactive.models import LiveViewInteractiveAnswer
+        row = LiveViewInteractiveAnswer(
+            id="blank1", view_id=vid2, question_id=qid2,
+            answer_json={"mode": "custom", "text": "   "}, saved_at=svc._now(),
+        )
+        session.add(row)
+        session.commit()
+    rt, ra = svc._required_counts(vid2)
+    assert (rt, ra) == (1, 0)
+
+
+def test_exclusivity_single(svc):
+    vid, token, qid = _single_question_view(svc)
+    svc.save_answer(vid, qid, "a", write_token=token)
+    svc.save_answer(vid, qid, {"mode": "custom", "text": "custom"}, write_token=token)
+    state = svc.read_state(vid)
+    assert state["questions"][0]["answer"] == {"mode": "custom", "text": "custom"}
+    # reverse
+    svc.save_answer(vid, qid, "a", write_token=token)
+    state = svc.read_state(vid)
+    assert state["questions"][0]["answer"] == "a"
+
+
+def test_exclusivity_multi(svc):
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids = svc.define_questions(
+        vid,
+        [{"text": "q", "type": "multi", "required": True, "options": ["a", "b"], "recommended": None}],
+    )
+    qid = ids[0]
+    svc.save_answer(vid, qid, ["a"], write_token=token)
+    svc.save_answer(vid, qid, {"mode": "custom", "text": "custom"}, write_token=token)
+    state = svc.read_state(vid)
+    assert state["questions"][0]["answer"] == {"mode": "custom", "text": "custom"}
+    svc.save_answer(vid, qid, ["a"], write_token=token)
+    state = svc.read_state(vid)
+    assert state["questions"][0]["answer"] == ["a"]
+
+
+def test_commit_custom_hash_exact(svc):
+    import hashlib as _h
+    vid, token, qid = _single_question_view(svc)
+    svc.save_answer(vid, qid, {"mode": "custom", "text": "my custom"}, write_token=token)
+    res = svc.commit(vid, write_token=token)
+    expected = _h.sha256(
+        __import__("json").dumps(
+            [{"question_id": qid, "mode": "custom", "value": "my custom"}],
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    assert res["answer_set_hash"] == expected
+    # single implementation
+    assert svc.compute_answer_set_hash(vid) == res["answer_set_hash"]
+    # text mode hash
+    vid2, token2 = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids2 = svc.define_questions(
+        vid2,
+        [{"text": "q", "type": "text", "required": True, "options": None, "recommended": None}],
+    )
+    svc.save_answer(vid2, ids2[0], "my custom", write_token=token2)
+    res2 = svc.commit(vid2, write_token=token2)
+    # text hash uses mode text
+    expected2 = _h.sha256(
+        __import__("json").dumps(
+            [{"question_id": ids2[0], "mode": "text", "value": "my custom"}],
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    assert res2["answer_set_hash"] == expected2
+    # same string as selection vs custom differ
+    vid3, token3, qid3 = _single_question_view(svc)
+    svc.save_answer(vid3, qid3, "a", write_token=token3)
+    res_sel = svc.commit(vid3, write_token=token3)
+    vid4, token4, qid4 = _single_question_view(svc)
+    svc.save_answer(vid4, qid4, {"mode": "custom", "text": "a"}, write_token=token4)
+    res_cust = svc.commit(vid4, write_token=token4)
+    assert res_sel["answer_set_hash"] != res_cust["answer_set_hash"]
+    # mode flip changes hash
+    vid5, token5, qid5 = _single_question_view(svc)
+    svc.save_answer(vid5, qid5, "a", write_token=token5)
+    h1 = svc.compute_answer_set_hash(vid5)
+    svc.save_answer(vid5, qid5, {"mode": "custom", "text": "a"}, write_token=token5)
+    h2 = svc.compute_answer_set_hash(vid5)
+    assert h1 != h2
+
+
+def test_legacy_bare_row_reads_as_selection(svc, engine):
+    from sqlmodel import Session as _S
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids = svc.define_questions(
+        vid,
+        [{"text": "q", "type": "single", "required": True, "options": ["a", "b"], "recommended": None}],
+    )
+    qid = ids[0]
+    # seed a bare row
+    with _S(engine) as session:
+        from daemon.repositories.live_view_interactive.models import LiveViewInteractiveAnswer
+        row = LiveViewInteractiveAnswer(
+            id="seed1", view_id=vid, question_id=qid,
+            answer_json="a", saved_at=svc._now(),
+        )
+        session.add(row)
+        session.commit()
+    state = svc.read_state(vid)
+    assert state["questions"][0]["answer"] == "a"
+    # hash mode selection
+    h = svc.compute_answer_set_hash(vid)
+    import hashlib as _h, json as _j
+    expected = _h.sha256(
+        _j.dumps([{"question_id": qid, "mode": "selection", "value": "a"}],
+                 sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    assert h == expected
+
+
+def test_mark_notified_persists_sidecar(svc, engine):
+    from sqlmodel import Session as _S, select as _select
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    svc.mark_notified(vid, last_notified_hash="abc123")
+    # sidecar row exists
+    with _S(engine) as session:
+        ns = session.exec(
+            _select(LiveViewInteractiveViewNotifyState).where(
+                LiveViewInteractiveViewNotifyState.view_id == vid
+            )
+        ).first()
+        assert ns is not None
+        assert ns.last_notified_hash == "abc123"
+        assert ns.last_notified_at is not None
+    state = svc.read_state(vid)
+    assert state["last_notified_hash"] == "abc123"
+    assert state["last_notified_at"] is not None
+    # second call keeps consistency
+    svc.mark_notified(vid, last_notified_hash="abc123")
+    state2 = svc.read_state(vid)
+    assert state2["last_notified_hash"] == "abc123"
+
+
+def test_read_state_none_sidecar(svc):
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    state = svc.read_state(vid)
+    assert isinstance(state["answer_set_hash"], str)
+    assert state["last_notified_hash"] is None
+    assert state["last_notified_at"] is None
+
+
+def test_detail_persistence(svc, engine):
+    from sqlmodel import Session as _S, select as _select
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids = svc.define_questions(
+        vid,
+        [{"text": "q", "type": "text", "required": False, "options": None,
+          "recommended": None, "detail": "## hi"}],
+    )
+    qid = ids[0]
+    with _S(engine) as session:
+        sd = session.exec(
+            _select(LiveViewInteractiveQuestionDetail).where(
+                LiveViewInteractiveQuestionDetail.question_id == qid
+            )
+        ).first()
+        assert sd is not None
+        assert sd.detail == "## hi"
+        assert sd.detail_visibility == "collapsed"
+    # expanded accepted
+    vid2, token2 = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    svc.define_questions(
+        vid2,
+        [{"text": "q", "type": "text", "required": False, "options": None,
+          "recommended": None, "detail": "## hi", "detail_visibility": "expanded"}],
+    )
+    # too long
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.define_questions(
+            vid,
+            [{"text": "q", "type": "text", "required": False, "options": None,
+              "recommended": None, "detail": "a" * 20001}],
+        )
+    assert ei.value.code == "invalid_question"
+    assert ei.value.details["reason"] == "detail too long (max 20000)"
+    # detail=42
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.define_questions(
+            vid,
+            [{"text": "q", "type": "text", "required": False, "options": None,
+              "recommended": None, "detail": 42}],
+        )
+    assert ei.value.code == "invalid_question"
+    assert ei.value.details["reason"] == "detail must be str"
+    # sideways visibility
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.define_questions(
+            vid,
+            [{"text": "q", "type": "text", "required": False, "options": None,
+              "recommended": None, "detail": "hi", "detail_visibility": "sideways"}],
+        )
+    assert ei.value.code == "invalid_question"
+    assert ei.value.details["reason"] == "detail_visibility must be 'collapsed' or 'expanded'"
+    # absent detail -> no sidecar row
+    vid3, token3 = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids3 = svc.define_questions(
+        vid3,
+        [{"text": "q", "type": "text", "required": False, "options": None, "recommended": None}],
+    )
+    with _S(engine) as session:
+        cnt = session.exec(
+            _select(LiveViewInteractiveQuestionDetail).where(
+                LiveViewInteractiveQuestionDetail.view_id == vid3
+            )
+        ).all()
+        assert len(cnt) == 0
+
+
+def test_idempotent_reboot(svc, engine, tmp_path):
+    # create_all twice on same engine
+    from sqlmodel import SQLModel as _SM
+    _SM.metadata.create_all(engine)
+    _SM.metadata.create_all(engine)
+    insp_tables = __import__("sqlalchemy").inspect(engine).get_table_names()
+    for t in (
+        "live_view_interactive_question_details",
+        "live_view_interactive_view_notify_state",
+        "live_view_interactive_question_embeds",
+    ):
+        assert t in insp_tables
