@@ -159,6 +159,82 @@ def test_value_validation(svc):
     assert ei.value.code == "invalid_answer"
 
 
+def test_multi_element_type_is_checked_before_the_duplicate_dedup(svc):
+    """O6 — the ELEMENT TYPE is checked BEFORE the ``set()`` dedup.
+
+    ``set(value)`` raises ``TypeError`` on an UNHASHABLE element (a
+    dict / a list). A ``TypeError`` is NOT a service error — it escaped
+    the typed error contract and surfaced as the lane's uniform 404
+    instead of the 400 the lane owes the caller. The type check
+    therefore runs first: a dict / a list element is an
+    ``invalid_answer`` with the reason ``expected strings``.
+    """
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    qid = svc.define_questions(
+        vid,
+        [{"text": "m", "type": "multi", "required": True, "options": ["x", "y"], "recommended": None}],
+    )[0]
+    for bad in (["x", {"mode": "custom", "text": "c"}], ["x", ["y"]]):
+        with pytest.raises(LiveViewInteractiveError) as ei:
+            svc.save_answer(vid, qid, bad, write_token=token)
+        assert ei.value.code == "invalid_answer"
+        assert ei.value.details["reason"] == "expected strings"
+
+
+def test_assert_required_answered_raises_with_the_missing_ids(svc):
+    """C2 — the required gate is a SERVICE HELPER.
+
+    ``assert_required_answered`` raises ``required_unanswered`` with
+    the missing question ids AND their ordinals; it returns ``None``
+    once every required question carries a valid answer.
+    """
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids = svc.define_questions(
+        vid,
+        [
+            {"text": "q1", "type": "text", "required": True, "options": None, "recommended": None},
+            {"text": "q2", "type": "text", "required": False, "options": None, "recommended": None},
+            {"text": "q3", "type": "text", "required": True, "options": None, "recommended": None},
+        ],
+    )
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.assert_required_answered(vid)
+    assert ei.value.code == "required_unanswered"
+    assert ei.value.details["missing_question_ids"] == [ids[0], ids[2]]
+    assert ei.value.details["missing_question_ordinals"] == [1, 3]
+    # the optional question is NOT in the missing list
+    assert ids[1] not in ei.value.details["missing_question_ids"]
+    # answer both required questions → the gate passes
+    svc.save_answer(vid, ids[0], "a", write_token=token)
+    svc.save_answer(vid, ids[2], "c", write_token=token)
+    assert svc.assert_required_answered(vid) is None
+
+
+def test_commit_still_gates_on_the_required_questions(svc):
+    """C2 — the commit keeps the gate (it calls the same helper)."""
+    vid, token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    qid = svc.define_questions(
+        vid,
+        [{"text": "q1", "type": "text", "required": True, "options": None, "recommended": None}],
+    )[0]
+    with pytest.raises(LiveViewInteractiveError) as ei:
+        svc.commit(vid, write_token=token)
+    assert ei.value.code == "required_unanswered"
+    assert ei.value.details["missing_question_ids"] == [qid]
+    assert ei.value.details["missing_question_ordinals"] == [1]
+    svc.save_answer(vid, qid, "hello", write_token=token)
+    assert svc.commit(vid, write_token=token)["ok"] is True
+
+
 def test_commit_gate(svc):
     vid, token = svc.create_view(
         root_name="r", rel_path="p", title="t",

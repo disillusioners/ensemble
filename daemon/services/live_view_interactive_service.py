@@ -1132,6 +1132,16 @@ class LiveViewInteractiveService:
                 raise LiveViewInteractiveError(
                     "invalid_answer", {"reason": "expected list"}
                 )
+            # ELEMENT TYPE FIRST: ``set(value)`` below raises TypeError
+            # on an UNHASHABLE element (a dict / a list), and a
+            # TypeError is NOT a service error — it escaped the typed
+            # error contract and surfaced as the uniform 404 instead of
+            # the lane's 400. The type check therefore runs BEFORE the
+            # duplicate check.
+            if not all(isinstance(v, str) for v in value):
+                raise LiveViewInteractiveError(
+                    "invalid_answer", {"reason": "expected strings"}
+                )
             if len(set(value)) != len(value):
                 raise LiveViewInteractiveError(
                     "invalid_answer", {"reason": "duplicate options"}
@@ -1143,10 +1153,6 @@ class LiveViewInteractiveService:
             if not (isinstance(options, list) and all(v in options for v in value)):
                 raise LiveViewInteractiveError(
                     "invalid_answer", {"reason": "not an option"}
-                )
-            if not all(isinstance(v, str) for v in value):
-                raise LiveViewInteractiveError(
-                    "invalid_answer", {"reason": "expected strings"}
                 )
         elif atype == "text":
             if not isinstance(value, str):
@@ -1259,14 +1265,26 @@ class LiveViewInteractiveService:
         )
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-    def commit(self, view_id, *, write_token) -> dict:
-        if not self.verify_token(view_id, write_token):
-            if self.get_view(view_id) is None:
-                raise LiveViewInteractiveError("view_not_found", {})
-            raise LiveViewInteractiveError("write_token_invalid", {})
-        view = self.get_view(view_id)
-        if view is None:
-            raise LiveViewInteractiveError("view_not_found", {})
+    def assert_required_answered(self, view_id) -> None:
+        """Raise ``required_unanswered`` when a required question is unanswered.
+
+        The SERVER-SIDE required gate, extracted as a SERVICE HELPER so
+        that BOTH the commit path and the notify action can call it
+        (the notify action must gate BEFORE its dedup comparison — a
+        viewer whose required question is still blank must see the 409
+        with the missing ordinals, never a 200 "no changes since last
+        notify").
+
+        The client never gets to vouch that everything is answered: the
+        service decides, and an answer only counts when it is PRESENT
+        and VALID (``_is_valid_answer`` — a blank text, an empty multi
+        list and a blank custom text do NOT count).
+
+        Raises ``LiveViewInteractiveError("required_unanswered",
+        {"missing_question_ids": [...], "missing_question_ordinals":
+        [...]})``; returns ``None`` when every required question is
+        answered.
+        """
         questions = self.list_questions(view_id)
         # missing required (considering validity)
         answers_map = {}
@@ -1294,6 +1312,18 @@ class LiveViewInteractiveService:
                     "missing_question_ordinals": missing_ordinals,
                 },
             )
+
+    def commit(self, view_id, *, write_token) -> dict:
+        if not self.verify_token(view_id, write_token):
+            if self.get_view(view_id) is None:
+                raise LiveViewInteractiveError("view_not_found", {})
+            raise LiveViewInteractiveError("write_token_invalid", {})
+        view = self.get_view(view_id)
+        if view is None:
+            raise LiveViewInteractiveError("view_not_found", {})
+        questions = self.list_questions(view_id)
+        # required gate (server-side; shared with the notify action)
+        self.assert_required_answered(view_id)
         # compute answer_set_hash
         answer_set_hash = self.compute_answer_set_hash(view_id)
         committed_at = self._now()

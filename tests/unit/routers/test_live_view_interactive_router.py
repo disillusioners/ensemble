@@ -229,7 +229,7 @@ class _FakeInteractiveService:
             "required_total": len(required),
             "required_answered": len(answered),
             "can_commit": bool(required) and len(answered) == len(required),
-            "answer_set_hash": "hash-" + str(self.commit_count or 1) if self.commit_count else None,
+            "answer_set_hash": self.compute_answer_set_hash(view_id),
             "last_notified_hash": getattr(view, "last_notified_hash", None),
             "last_notified_at": getattr(view, "last_notified_at", None),
         }
@@ -274,22 +274,37 @@ class _FakeInteractiveService:
         }
 
     def compute_answer_set_hash(self, view_id: str) -> str:
-        self.commit_count = self.commit_count or 0
-        return "hash-" + str(self.commit_count + 1)
+        """The hash of the ANSWER SET — NOT of the commit count.
+
+        The real service hashes the STORED ANSWERS, so the same answer
+        set ALWAYS yields the same hash. The fake must model that or
+        the dedup path (and the repeated-commit dedup) is untestable.
+        """
+        parts = []
+        for q in self.questions.get(view_id, []):
+            parts.append(f"{q.id}={q.answer!r}")
+        canonical = ";".join(parts)
+        return "hash-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
     def mark_notified(self, view_id: str, last_notified_hash=None) -> None:
         self.notified.append(view_id)
         view = self.views.get(view_id)
         if view is not None:
-            view.last_notified_hash = last_notified_hash if last_notified_hash is not None else ("hash-" + str(self.commit_count or 1))
+            view.last_notified_hash = (
+                last_notified_hash
+                if last_notified_hash is not None
+                else self.compute_answer_set_hash(view_id)
+            )
             view.last_notified_at = "2026-12-12T00:02:00+00:00"
 
-    def commit(self, view_id: str, *, write_token: str) -> dict[str, Any]:
-        view = self.views.get(view_id)
-        if view is None:
-            raise _FakeServiceError("view_not_found")
-        if not self.verify_token(view_id, write_token):
-            raise _FakeServiceError("write_token_invalid")
+    def assert_required_answered(self, view_id: str) -> None:
+        """The server-side required gate (mirrors the real service).
+
+        The router calls this BEFORE the dedup comparison (C2): a
+        required question that is still blank must produce the 409
+        with the missing ordinals, never the 200 "no changes since
+        last notify".
+        """
         missing = []
         missing_ordinals = []
         for q in self.questions.get(view_id, []):
@@ -313,9 +328,18 @@ class _FakeInteractiveService:
                     "missing_question_ordinals": missing_ordinals,
                 },
             )
+
+    def commit(self, view_id: str, *, write_token: str) -> dict[str, Any]:
+        view = self.views.get(view_id)
+        if view is None:
+            raise _FakeServiceError("view_not_found")
+        if not self.verify_token(view_id, write_token):
+            raise _FakeServiceError("write_token_invalid")
+        # the required gate (the same helper the notify action calls)
+        self.assert_required_answered(view_id)
         self.commit_count += 1
         view.committed_at = "2026-12-12T00:01:00+00:00"
-        view.answer_set_hash = "hash-" + str(self.commit_count)
+        view.answer_set_hash = self.compute_answer_set_hash(view_id)
         return {
             "ok": True,
             "view_id": view_id,
@@ -454,7 +478,12 @@ def _build_app(
                     instance_id=instance_id,
                 )
                 from types import SimpleNamespace
-                return SimpleNamespace(job_id=getattr(job, "job_id", None), instance_id=instance_id, status="queued")
+                return SimpleNamespace(
+                    job_id=getattr(job, "job_id", None),
+                    message_id=f"msg-{len(jobs.calls)}",
+                    instance_id=instance_id,
+                    status="queued",
+                )
         manager = _M()
     if manager is not None:
         app.state.manager = manager
@@ -699,6 +728,211 @@ def test_notify_returns_the_c7_envelope(client, service, job_service):
     assert service.notified == [_VIEW_ID]
 
 
+def test_notify_success_body(client, service, job_service):
+    """C1 — the notify SUCCESS envelope, asserted field by field.
+
+    The body carries the full notify contract (security-design §8.5
+    step 5): the two booleans, the committed hash, the persisted
+    ``last_notified_hash``, the commit timestamp, BOTH handles (the
+    job id and the message id), the creator identity + status and the
+    notify timestamp. No more, no less.
+    """
+    client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+        headers=_auth(),
+        json={"question_id": "q1", "value": "A"},
+    )
+    response = client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify",
+        headers=_auth(),
+        json={"message": "please have a look"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {
+        "notified",
+        "committed",
+        "answer_set_hash",
+        "last_notified_hash",
+        "committed_at",
+        "job_id",
+        "message_id",
+        "creator_instance_id",
+        "creator_instance_status",
+        "notified_at",
+    }
+    assert payload["notified"] is True
+    assert payload["committed"] is True
+    # the hash the COMMIT stamped — and the SAME hash is persisted as
+    # the last-notified hash (O2: the committed hash, not the
+    # pre-commit one)
+    committed_hash = service.views[_VIEW_ID].answer_set_hash
+    assert payload["answer_set_hash"] == committed_hash
+    assert payload["last_notified_hash"] == committed_hash
+    assert payload["committed_at"] == "2026-12-12T00:01:00+00:00"
+    assert payload["job_id"]
+    assert payload["message_id"]
+    assert payload["creator_instance_id"] == "inst-designer-1"
+    assert payload["creator_instance_status"] == "ok"
+    assert payload["notified_at"] == "2026-12-12T00:02:00+00:00"
+
+
+def test_notify_idempotent_body(client, service, job_service):
+    """C1 — the notify DEDUP envelope, asserted field by field.
+
+    The second notify on an UNCHANGED answer set is the idempotent
+    200: ``notified:false`` with the reason, the current hash, the
+    persisted ``last_notified_hash`` and the notify timestamp. It
+    enqueues NOTHING (one job, not two).
+    """
+    client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+        headers=_auth(),
+        json={"question_id": "q1", "value": "A"},
+    )
+    first = client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify", headers=_auth()
+    )
+    assert first.status_code == 200
+    assert first.json()["notified"] is True
+    second = client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify", headers=_auth()
+    )
+    assert second.status_code == 200
+    payload = second.json()
+    assert set(payload.keys()) == {
+        "notified",
+        "reason",
+        "answer_set_hash",
+        "last_notified_hash",
+        "last_notified_at",
+    }
+    assert payload["notified"] is False
+    assert payload["reason"] == "no_changes_since_last_notify"
+    current = service.compute_answer_set_hash(_VIEW_ID)
+    assert payload["answer_set_hash"] == current
+    # the persisted hash is echoed — the client can compare it with the
+    # answer hash without a second round trip
+    assert payload["last_notified_hash"] == current
+    assert payload["last_notified_at"] == "2026-12-12T00:02:00+00:00"
+    # the dedup short-circuit enqueued NOTHING
+    assert len(job_service.calls) == 1
+
+
+def test_notify_required_unanswered_beats_the_dedup_short_circuit(service):
+    """C2 — the REQUIRED GATE runs BEFORE the dedup comparison.
+
+    The persisted ``last_notified_hash`` EQUALS the current hash (so
+    the dedup WOULD answer 200 ``notified:false``) while a required
+    question is still blank: the answer is the 409 with the missing
+    ordinals, NEVER the 200.
+    """
+    service.views[_VIEW_ID].last_notified_hash = (
+        service.compute_answer_set_hash(_VIEW_ID)
+    )
+    jobs = _FakeJobService()
+    app = _build_app(interactive_service=service, jobs=jobs)
+    with TestClient(app) as client:
+        response = client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify", headers=_auth()
+        )
+    assert response.status_code == 409
+    payload = response.json()
+    assert payload["error"] == "required_unanswered"
+    assert payload["missing_question_ids"] == ["q1"]
+    assert payload["missing_question_ordinals"] == [1]
+    # NEVER the dedup 200
+    assert payload.get("notified") is None
+    assert "reason" not in payload
+    # and NOTHING was enqueued
+    assert jobs.calls == []
+
+
+def test_notify_bounds_the_viewer_note(client, job_service):
+    """O1 — the viewer note is bounded to 200 chars + an ellipsis.
+
+    The note is UNTRUSTED viewer data: a long note can never flood the
+    creator's message (the bound mirrors the tool lane's
+    ``_NOTE_TEXT_BOUND``).
+    """
+    long_note = "n" * 500
+    client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+        headers=_auth(),
+        json={"question_id": "q1", "value": "A"},
+    )
+    response = client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify",
+        headers=_auth(),
+        json={"message": long_note},
+    )
+    assert response.status_code == 200
+    assert len(job_service.calls) == 1
+    message = job_service.calls[0]["message"]
+    assert f"Viewer note: {'n' * 200}…" in message
+    assert long_note not in message
+    # the bounded note stays INSIDE the untrusted fence
+    assert message.find("Viewer note:") < message.rfind("```")
+
+
+def test_repeated_commit_does_not_enqueue_a_second_creator_signal(
+    client, job_service
+):
+    """O5 — a repeated identical /commit enqueues NOTHING the second time.
+
+    The commit's own signal PERSISTS the notified hash, so the second
+    commit of the SAME answer set finds ``last_notified_hash`` equal
+    and skips the enqueue — "no duplicate creator signals".
+    """
+    client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+        headers=_auth(),
+        json={"question_id": "q1", "value": "A"},
+    )
+    first = client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/commit", headers=_auth()
+    )
+    assert first.status_code == 200
+    assert first.json()["job_id"]
+    assert len(job_service.calls) == 1
+    second = client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/commit", headers=_auth()
+    )
+    assert second.status_code == 200
+    # the second commit carries NO job id — the signal was deduped
+    assert second.json()["job_id"] is None
+    assert len(job_service.calls) == 1
+
+
+def test_the_creator_signal_carries_the_idempotency_key(service, job_service):
+    """O5 — the enqueue carries the message lane's idempotency key.
+
+    ``manager.enqueue_message_job`` accepts the keyword-only
+    ``idempotency_key``; the lane passes ``qa-notify:{view_id}:{hash}``
+    so a duplicate signal of the same answer set collapses into one
+    job at the message layer.
+    """
+    manager = _notify_spy_manager()
+    app = _build_app(
+        interactive_service=service, jobs=job_service, manager=manager
+    )
+    with TestClient(app) as client:
+        client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+            headers=_auth(),
+            json={"question_id": "q1", "value": "A"},
+        )
+        response = client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify", headers=_auth()
+        )
+    assert response.status_code == 200
+    enqueue_kwargs = manager._state.last_enqueue_kwargs
+    assert enqueue_kwargs is not None
+    assert enqueue_kwargs["idempotency_key"] == (
+        f"qa-notify:{_VIEW_ID}:{response.json()['answer_set_hash']}"
+    )
+
+
 def test_notify_message_frames_the_answer_summary_as_untrusted(
     client, service, job_service
 ):
@@ -748,9 +982,11 @@ def test_notify_message_frames_the_answer_summary_as_untrusted(
     ellipsized = [q for q in quoted if q.endswith("…")]
     assert ellipsized == [truncated]
     assert all(len(value) <= 201 for value in ellipsized)
-    # (c) the viewer note comes AFTER the fenced block
+    # (c) the viewer note is INSIDE the fenced untrusted block — it is
+    # untrusted viewer data too, so it never rides after the closing
+    # fence where a reader could mistake it for an instruction
     assert "Viewer note: please have a look" in message
-    assert message.rfind("```") < message.find("Viewer note:")
+    assert message.find("Viewer note:") < message.rfind("```")
     # (d) the whole message is ≤ 8 lines (fence + provenance + note fit)
     assert len(message.splitlines()) <= 8
     # (e) the provenance statement is present
@@ -771,7 +1007,14 @@ def test_notify_without_a_job_service_answers_503(service):
         )
     assert response.status_code == 503
     body = response.json()
-    assert body["error"] == "job_service_unavailable"
+    # C1 — the SETTLED 503 envelope: the taxonomy ROW rides in ``error``
+    # (one of creator_instance_not_found | messaging_service_not_wired
+    # | enqueue_failed) and the human detail rides in ``reason``.
+    assert body["error"] in {
+        "creator_instance_not_found",
+        "messaging_service_not_wired",
+        "enqueue_failed",
+    }
     # D2 — the FULL six-key 503 envelope (review-round1 item 9): the
     # taxonomy row plus the creator/commit context the FE disable rule
     # needs. No more, no less.
@@ -783,18 +1026,16 @@ def test_notify_without_a_job_service_answers_503(service):
         "answer_set_hash",
         "committed_at",
     }
-    # NOTE: ``reason`` cannot be pinned to ``messaging_service_not_wired``
+    # NOTE: ``reason`` cannot be pinned to ``messaging service not wired``
     # here — the autouse tests/conftest.py ``_ensure_app_state_manager``
     # safety net substitutes a MagicMock for a missing ``app.state.manager``,
     # so the no-manager branch is unreachable in tests and the enqueue
-    # attempt fails generically. The HONEST invariant is that
-    # ``creator_instance_status`` is DERIVED from ``reason`` (the
-    # ``enqueue_failed`` row maps to ``unknown``).
-    assert body["creator_instance_status"] == (
-        "unknown"
-        if body["reason"].startswith("enqueue_failed")
-        else body["reason"]
-    )
+    # attempt fails generically. The HONEST invariant is that the
+    # ``error`` row and ``creator_instance_status`` are DERIVED from the
+    # failure (the ``enqueue_failed`` row maps to ``unknown``).
+    assert body["reason"].startswith("enqueue failed (")
+    assert body["error"] == "enqueue_failed"
+    assert body["creator_instance_status"] == "unknown"
     assert body["creator_instance_id"] == "inst-designer-1"
     # the commit row was already inserted — the body carries the hash
     # the service STAMPED at commit
@@ -808,8 +1049,9 @@ def test_notify_enqueue_runtime_error_answers_503_enqueue_failed(
     job_service,
 ):
     """D2 / review-round1 item 9 — a NON-ValueError from
-    ``enqueue_message_job`` has its OWN taxonomy row: 503
-    ``enqueue_failed (RuntimeError)`` with ``creator_instance_status``
+    ``enqueue_message_job`` has its OWN taxonomy row: 503 with
+    ``error`` = ``enqueue_failed`` and the human detail in ``reason``
+    (``enqueue failed (RuntimeError)``) and ``creator_instance_status``
     ``unknown`` (not the ValueError row's ``not_found``).
     """
     manager = _notify_spy_manager(enqueue_error=RuntimeError("queue down"))
@@ -827,8 +1069,8 @@ def test_notify_enqueue_runtime_error_answers_503_enqueue_failed(
         )
     assert response.status_code == 503
     body = response.json()
-    assert body["error"] == "job_service_unavailable"
-    assert body["reason"] == "enqueue_failed (RuntimeError)"
+    assert body["error"] == "enqueue_failed"
+    assert body["reason"] == "enqueue failed (RuntimeError)"
     assert body["creator_instance_status"] == "unknown"
     assert body["creator_instance_id"] == "inst-designer-1"
     # the failure path writes NO last-notified state
@@ -1097,8 +1339,10 @@ def test_notify_regression_absent_instance_503_no_spawn(
         )
     assert response.status_code == 503
     body = response.json()
-    assert body["error"] == "job_service_unavailable"
-    assert body["reason"] == "creator_instance_not_found"
+    # C1 — the SETTLED taxonomy row rides in ``error``; the human
+    # detail rides in ``reason``.
+    assert body["error"] == "creator_instance_not_found"
+    assert body["reason"] == "creator instance not found"
     # D2 — the FULL six-key 503 envelope here too
     assert set(body.keys()) == {
         "error",
@@ -1677,8 +1921,10 @@ class TestJobRateLimit:
             assert third.headers["Retry-After"] == "60"
             assert third.headers["X-Content-Type-Options"] == "nosniff"
             assert third.headers["Cache-Control"] == "no-store"
-        # Only the two admitted calls enqueued anything.
-        assert len(job_service.calls) == 2
+        # The limiter counts ADMITTED REQUESTS (the status codes above),
+        # not enqueues: the second notify on an UNCHANGED answer set is
+        # deduped, so only the FIRST signal reached the creator.
+        assert len(job_service.calls) == 1
 
     def test_commit_capacity_two_limits_third(self, service, job_service):
         limiter = VerifyRateLimiter(capacity=2, refill_per_minute=10)
@@ -1692,7 +1938,9 @@ class TestJobRateLimit:
             third = client.post(_commit_url(), headers=_auth())
             assert third.status_code == 429
             assert third.json() == {"error": "rate_limited"}
-        assert len(job_service.calls) == 2
+        # One signal only: the second commit of the SAME answer set is
+        # deduped (O5 — no duplicate creator signals).
+        assert len(job_service.calls) == 1
 
     def test_shared_bucket_notify_notify_commit(self, service, job_service):
         limiter = VerifyRateLimiter(capacity=2, refill_per_minute=10)
@@ -1706,8 +1954,10 @@ class TestJobRateLimit:
             third = client.post(_commit_url(), headers=_auth())
             assert third.status_code == 429
             assert third.json() == {"error": "rate_limited"}
-        # Two admitted calls enqueued.
-        assert len(job_service.calls) == 2
+        # One signal only — the second notify on the UNCHANGED answer
+        # set is deduped, so the admitted calls are NOT a proxy for the
+        # enqueue count.
+        assert len(job_service.calls) == 1
 
     def test_clock_refill_readmits(self, service, job_service):
         import time as _time
@@ -1730,7 +1980,9 @@ class TestJobRateLimit:
             assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 429
             now["value"] = base + 61.0
             assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
-        assert len(job_service.calls) == 2
+        # One signal only — the re-admitted notify repeats the SAME
+        # answer set, so the dedup collapses it.
+        assert len(job_service.calls) == 1
 
     def test_two_client_keys_independent(self, service, job_service):
         limiter = VerifyRateLimiter(capacity=1, refill_per_minute=10)
@@ -1744,7 +1996,9 @@ class TestJobRateLimit:
             assert client.post(_notify_url(), headers=a, json={}).status_code == 200
             assert client.post(_notify_url(), headers=a, json={}).status_code == 429
             assert client.post(_notify_url(), headers=b, json={}).status_code == 200
-        assert len(job_service.calls) == 2
+        # One signal only — the second client's notify repeats the SAME
+        # answer set (the dedup is per VIEW, not per client).
+        assert len(job_service.calls) == 1
 
     def test_unauthorized_flood_stays_401_unknown_stays_404(self, service, job_service):
         limiter = VerifyRateLimiter(capacity=1, refill_per_minute=10)
@@ -1780,7 +2034,10 @@ class TestJobRateLimit:
             for _ in range(JOB_RATE_LIMIT_CAPACITY):
                 r = client.post(_notify_url(), headers=_auth(), json={})
                 assert r.status_code == 200, r.status_code
-        assert len(job_service.calls) == JOB_RATE_LIMIT_CAPACITY
+        # One signal only — the repeated notifies carry the SAME answer
+        # set and are deduped; the limiter's contract is the STATUS
+        # CODE (the bucket admits CAPACITY requests).
+        assert len(job_service.calls) == 1
         assert JOB_RATE_LIMIT_CAPACITY == 10
         assert JOB_RATE_LIMIT_REFILL_PER_MINUTE == 10
 
@@ -1800,8 +2057,10 @@ class TestJobRateLimit:
             assert r_commit.status_code == 200
             r_notify = client.post(_notify_url(), headers=_auth(), json={})
             assert r_notify.status_code == 200
-        # Both calls enqueued despite the limiter raising.
-        assert len(job_service.calls) == 2
+        # Both calls were ADMITTED (the status codes above) despite the
+        # limiter raising; only ONE signal reached the creator — the
+        # notify repeats the commit's answer set and is deduped.
+        assert len(job_service.calls) == 1
 
 
 # ─────────────────────────────────────────────────────────────────

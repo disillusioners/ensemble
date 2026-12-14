@@ -114,7 +114,7 @@ State the comparison basis precisely: for `detail` in `{None, "", "   "}` the fi
 - `test_last_notified_hash_and_at_lifecycle`: notify once; assert `view.last_notified_hash == answer_set_hash` and `last_notified_at` is a non-null timestamp; notify again without changes; assert job not enqueued and result indicates idempotent.
 - `test_notify_idempotent_body`: assert the notify result body contains `notified:false`, `reason:"no_changes_since_last_notify"`, `answer_set_hash`, `last_notified_hash`, `last_notified_at`.
 - `test_notify_success_body`: assert `notified:true`, `committed:true`, `answer_set_hash`, `last_notified_hash`, `job_id`, `message_id`, `creator_instance_id`, `creator_instance_status`, `notified_at`.
-- `test_notify_failure_body`: force enqueue failure; assert 503 with `error` ∈ {`job_service_unavailable`,`creator_instance_not_found`,`messaging_service_not_wired`,`enqueue_failed`}, `reason`, `creator_instance_id`, `creator_instance_status`, `answer_set_hash`, `committed_at`.
+- `test_notify_failure_body`: force enqueue failure; assert 503 with `error` ∈ {`creator_instance_not_found`,`messaging_service_not_wired`,`enqueue_failed`} (SETTLED 2026-12-14 — the legacy `job_service_unavailable` row is retired; the human detail rides in `reason`), `reason`, `creator_instance_id`, `creator_instance_status`, `answer_set_hash`, `committed_at`.
 - `test_compute_answer_set_hash_single_implementation`: call `service.compute_answer_set_hash(view_id)` directly; assert equals the commit's `answer_set_hash`.
 
 ### Notify routing (message lane) — `tests/unit/tools/test_live_view_qa_tool.py` + `tests/unit/routers/test_live_view_interactive_router.py`

@@ -351,11 +351,15 @@ in-place (`:3365-3370`) — same instance id, no spawn. PAUSED enqueues and hold
 | `creator_instance_not_found` | `creator_instance_id` present but gone → ValueError | 503 | `{error, reason, creator_instance_id, creator_instance_status:"not_found", answer_set_hash, committed_at}` |
 | `absent_on_view` | view has no `creator_instance_id` | 503 | same shape, `creator_instance_status:"absent_on_view"` |
 | `messaging_service_not_wired` | no manager handle | 503 | same shape |
-| `job_service_unavailable` | legacy fallback (should not occur after fix; retained for compat) | 503 | same shape |
+| `job_service_unavailable` | legacy fallback — TOOL lane only; RETIRED from the router's `error` field (SETTLED 2026-12-14) | 503 | same shape |
 | `enqueue_failed` | any non-ValueError exception from `enqueue_message_job` | 503 | `{error:"enqueue_failed", reason:"enqueue failed (<ExcType>)", creator_instance_status:"unknown", creator_instance_id, answer_set_hash, committed_at}` |
 
-Success (`POST /notify`): `{ok, view_id, notified:true, committed:true, answer_set_hash,
-last_notified_hash, job_id, message_id, creator_instance_id, creator_instance_status, notified_at}`.
+Router `error` rows (SETTLED 2026-12-14 — the taxonomy ROW rides in `error`, the human detail in
+`reason`): `creator_instance_not_found` (absent on the view → status `absent_on_view`; the message
+lane's ValueError → status `not_found`) | `messaging_service_not_wired` | `enqueue_failed`.
+
+Success (`POST /notify`): `{notified:true, committed:true, answer_set_hash, last_notified_hash,
+committed_at, job_id, message_id, creator_instance_id, creator_instance_status, notified_at}`.
 Idempotent (`hash == last_notified_hash`): `{notified:false, reason:"no_changes_since_last_notify",
 answer_set_hash, last_notified_hash, last_notified_at}` — no commit row, no enqueue.
 `/commit` keeps commit semantics + hash, signals best-effort deduped, **never 503**.
