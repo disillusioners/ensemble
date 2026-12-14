@@ -2516,3 +2516,261 @@ def test_embed_route_serves_the_materialized_bytes_end_to_end(
     detail_doc = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/detail/1")
     assert detail_doc.status_code == 200
     assert f"/views/public/interactive/{view_id}/embed/1/0" in detail_doc.text
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group K — Q1.3: no WARN line carries the full 128-bit view id
+# ─────────────────────────────────────────────────────────────────
+#
+# The approval found the FULL id logged at four WARNING sites
+# (``get_view`` / ``verify_token`` / the two ``mark_notified``
+# sites) and the EXCEPTION TEXT inside ``_service_error``'s
+# warning. Every WARN on the notify / commit / detail / embed
+# paths must carry at most the 8-char PREFIX — never the full id,
+# and never a 32-hex string of any provenance.
+#
+# The legs below DRIVE each path so its warning ACTUALLY FIRES (a
+# failing service call / a failing ``mark_notified``), capture
+# ``caplog`` at WARNING, and assert BOTH:
+#
+#   * the view id is absent from every captured message, and
+#   * NO 32-hex string appears in ANY captured message (a
+#     bound-parameter echo would smuggle the id back in).
+
+_LOGGER_NAME = "daemon.routers.live_view_interactive"
+
+#: A full 128-bit view id is 32 lowercase hex characters.
+_HEX32_RE = re.compile(r"[0-9a-f]{32}")
+
+
+class _ExplodingInteractiveService(_FakeInteractiveService):
+    """The service double with SELECTED methods raising.
+
+    The raised exception is a plain ``RuntimeError`` whose TEXT
+    carries no view id — the leg measures the ROUTER's own log
+    line, not the exception's content.
+    """
+
+    def __init__(self, *exploding: str) -> None:
+        super().__init__()
+        self.exploding: set[str] = set(exploding)
+
+    def _boom(self, name: str) -> None:
+        if name in self.exploding:
+            raise RuntimeError("service exploded")
+
+    # -- the write-path reads ---------------------------------------
+
+    def get_view(self, view_id: str) -> _FakeView | None:
+        self._boom("get_view")
+        return super().get_view(view_id)
+
+    def verify_token(self, view_id: str, write_token: str) -> bool:
+        self._boom("verify_token")
+        return super().verify_token(view_id, write_token)
+
+    def read_state(self, view_id: str) -> dict[str, Any]:
+        self._boom("read_state")
+        return super().read_state(view_id)
+
+    def mark_notified(self, view_id: str, last_notified_hash=None) -> None:
+        self._boom("mark_notified")
+        return super().mark_notified(view_id, last_notified_hash=last_notified_hash)
+
+    # -- the anonymous reads ---------------------------------------
+
+    def get_question_detail(self, view_id: str, ordinal: int):
+        self._boom("get_question_detail")
+        return SimpleNamespace(detail="the detail")
+
+    def get_question_embed(self, view_id: str, ordinal: int, embed_index: int):
+        self._boom("get_question_embed")
+        return SimpleNamespace(html="<html><body>mock</body></html>")
+
+
+def _exploding_service(
+    *exploding: str,
+) -> tuple[_ExplodingInteractiveService, str, str]:
+    """A view + token whose service explodes on the named methods.
+
+    The answer is stored BEFORE the exploding set is armed — the
+    fake's ``save_answer`` reads the state internally.
+    """
+    svc = _ExplodingInteractiveService()
+    view_id, token = svc.create_view(
+        root_name="reports",
+        rel_path="questions.html",
+        title="Product questions",
+        creator_agent_id="designer",
+        creator_instance_id="inst-designer-1",
+        project_id="proj-1",
+    )
+    svc.define_questions(
+        view_id,
+        [
+            {
+                "id": "q1",
+                "text": "Which layout?",
+                "answer_type": "single_choice",
+                "required": True,
+                "options": ["A", "B"],
+                "recommended_option": "A",
+            }
+        ],
+    )
+    svc.save_answer(view_id, "q1", "A", write_token=token)
+    svc.exploding = set(exploding)
+    return svc, view_id, token
+
+
+def _exploding_client(svc: Any, jobs: Any = None) -> TestClient:
+    return TestClient(_build_app(interactive_service=svc, jobs=jobs))
+
+
+def _assert_no_full_view_id(
+    caplog: Any, view_id: str, *, expect_warning: bool = True
+) -> None:
+    """No captured message carries the full view id (nor any 32-hex)."""
+    messages = [record.getMessage() for record in caplog.records]
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelname == "WARNING"
+    ]
+    if expect_warning:
+        assert warnings, (
+            "the leg must actually FIRE a warning — no captured WARNING "
+            "record means the path was not driven"
+        )
+    for message in messages:
+        assert view_id not in message, f"the full view id leaked: {message}"
+        assert not _HEX32_RE.search(message), (
+            f"a 32-hex string leaked into a log line: {message}"
+        )
+
+
+def test_the_notify_path_never_logs_the_full_view_id(caplog, job_service):
+    """``/notify``'s ``mark_notified`` failure — the PREFIX only."""
+    svc, view_id, token = _exploding_service("mark_notified")
+    client = _exploding_client(svc, jobs=job_service)
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.post(
+            f"{INTERACTIVE_PREFIX}/{view_id}/notify", headers=_auth(token)
+        )
+    assert resp.status_code == 200
+    _assert_no_full_view_id(caplog, view_id)
+    # the PREFIX is still there — the diagnostic stays correlatable
+    assert any(
+        view_id[:8] in record.getMessage() for record in caplog.records
+    ), "the 8-char prefix must survive the warning"
+
+
+def test_the_commit_path_never_logs_the_full_view_id(caplog, job_service):
+    """``/commit``'s ``mark_notified`` failure — the PREFIX only."""
+    svc, view_id, token = _exploding_service("mark_notified")
+    client = _exploding_client(svc, jobs=job_service)
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.post(
+            f"{INTERACTIVE_PREFIX}/{view_id}/commit", headers=_auth(token), json={}
+        )
+    assert resp.status_code == 200
+    _assert_no_full_view_id(caplog, view_id)
+
+
+def test_the_service_error_path_never_logs_the_full_view_id(caplog):
+    """``_service_error``: the exception TYPE + the PREFIX — never the
+    exception TEXT (a bound-parameter echo would carry the id back)."""
+    svc, view_id, token = _exploding_service("read_state")
+    client = _exploding_client(svc)
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.get(
+            f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=_auth(token)
+        )
+    assert resp.status_code == 404
+    _assert_no_full_view_id(caplog, view_id)
+    messages = [record.getMessage() for record in caplog.records]
+    # the TYPE is logged …
+    assert any("RuntimeError" in m for m in messages)
+    # … the TEXT is not
+    assert not any("service exploded" in m for m in messages), (
+        "the exception TEXT must never reach the log"
+    )
+
+
+def test_the_authorize_path_never_logs_the_full_view_id(caplog):
+    """``get_view`` / ``verify_token`` failures — the PREFIX only."""
+    svc, view_id, token = _exploding_service("get_view")
+    client = _exploding_client(svc)
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.get(
+            f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=_auth(token)
+        )
+    assert resp.status_code == 404
+    _assert_no_full_view_id(caplog, view_id)
+
+
+def test_the_verify_token_failure_never_logs_the_full_view_id(caplog):
+    """The credential-check failure — the PREFIX only."""
+    svc, view_id, token = _exploding_service("verify_token")
+    client = _exploding_client(svc)
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.get(
+            f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=_auth(token)
+        )
+    assert resp.status_code == 401
+    _assert_no_full_view_id(caplog, view_id)
+
+
+def test_the_detail_path_never_logs_the_full_view_id(caplog):
+    """The anonymous detail read's failure warning — the PREFIX only."""
+    svc, view_id, _token = _exploding_service("get_question_detail")
+    client = _exploding_client(svc)
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/detail/1")
+    assert resp.status_code == 404
+    _assert_no_full_view_id(caplog, view_id)
+
+
+def test_the_embed_path_never_logs_the_full_view_id(caplog):
+    """The anonymous embed read's failure warning — the PREFIX only."""
+    svc, view_id, _token = _exploding_service("get_question_embed")
+    client = _exploding_client(svc)
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/embed/1/0")
+    assert resp.status_code == 404
+    _assert_no_full_view_id(caplog, view_id)
+
+
+def test_no_warning_on_any_path_carries_a_32_hex_string(caplog, job_service):
+    """ALL the paths at once — the whole captured set is scanned.
+
+    The aggregate leg: every warning the notify / commit / detail /
+    embed paths emit is captured TOGETHER, and the whole set is
+    scanned for the full id and for ANY 32-hex string.
+    """
+    svc, view_id, token = _exploding_service(
+        "mark_notified", "get_question_detail", "get_question_embed"
+    )
+    client = _exploding_client(svc, jobs=job_service)
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        client.post(f"{INTERACTIVE_PREFIX}/{view_id}/notify", headers=_auth(token))
+        client.post(
+            f"{INTERACTIVE_PREFIX}/{view_id}/commit", headers=_auth(token), json={}
+        )
+        client.get(f"{INTERACTIVE_PREFIX}/{view_id}/detail/1")
+        client.get(f"{INTERACTIVE_PREFIX}/{view_id}/embed/1/0")
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages, "no records captured at all — the paths were not driven"
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelname == "WARNING"
+    ]
+    assert len(warnings) >= 4, (
+        f"expected a warning from each of the four paths; got {len(warnings)}"
+    )
+    for message in messages:
+        assert view_id not in message, f"the full view id leaked: {message}"
+        assert not _HEX32_RE.search(message), (
+            f"a 32-hex string leaked into a log line: {message}"
+        )

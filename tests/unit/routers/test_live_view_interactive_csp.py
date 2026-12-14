@@ -810,3 +810,124 @@ class TestQaPageCspZeroDelta:
         )
         assert html.count("nonce=") == 2
         assert html.count("__CSP_NONCE__") == 2
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group — BOTH anonymous read routes' header sets, pinned by literal
+# ─────────────────────────────────────────────────────────────────
+#
+# The embed document and the detail document are the lane's TWO
+# anonymous read surfaces. Their header sets must be the SAME, and
+# neither may DRIFT: the embed's locked CSP is compared as a FULL
+# literal string, the detail's CSP as a full-string equality against
+# the template with the nonce ACTUALLY present in the response (never
+# a hand-typed nonce), and the header KEY SET is compared exactly —
+# an added or dropped header fails the leg.
+
+#: The transport headers the test client adds — everything else on
+#: the response is the ROUTE's own header set.
+_TRANSPORT_HEADERS = frozenset({"content-length", "content-type"})
+
+#: The EMBED route's header set — the FULL literal dict (the exact
+#: CSP string included).
+_EMBED_HEADER_LITERAL = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": _EMBED_CSP,
+    "Referrer-Policy": "no-referrer",
+}
+
+#: The DETAIL route's header KEY SET (the CSP value is per-request —
+#: it carries the nonce — so the key set is the pinned part).
+_DETAIL_HEADER_KEYS = frozenset(
+    {
+        "x-content-type-options",
+        "cache-control",
+        "content-security-policy",
+        "referrer-policy",
+    }
+)
+
+_DETAIL_VIEW_ID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+
+
+class _DetailService:
+    """Duck-typed interactive service exposing ONLY the detail read."""
+
+    def __init__(self, detail: str = "the detail") -> None:
+        self.detail = detail
+        self.calls: list[tuple[str, int]] = []
+
+    def get_question_detail(self, view_id, ordinal):
+        self.calls.append((view_id, ordinal))
+        return SimpleNamespace(detail=self.detail)
+
+    def list_questions(self, view_id):
+        return [SimpleNamespace(ordinal=1, question_text="A question")]
+
+
+@pytest.fixture
+def detail_app():
+    """An app with the INTERACTIVE router only (no api.py include)."""
+    application = FastAPI()
+    application.include_router(build_interactive_router())
+    application.state.live_view_interactive_service = _DetailService()
+    return application
+
+
+def _detail_url(view_id: str = _DETAIL_VIEW_ID, ordinal: int = 1) -> str:
+    return f"{INTERACTIVE_PREFIX}/{view_id}/detail/{ordinal}"
+
+
+def _governed_headers(resp) -> dict[str, str]:
+    """The response headers the ROUTE owns (transport headers aside)."""
+    return {
+        k.lower(): v
+        for k, v in resp.headers.items()
+        if k.lower() not in _TRANSPORT_HEADERS
+    }
+
+
+class TestAnonymousReadHeaderSets:
+    """BOTH anonymous read routes' header sets, pinned by EXACT literal."""
+
+    def test_embed_header_set_is_the_exact_literal(self, embed_app: FastAPI):
+        resp = TestClient(embed_app).get(_embed_url())
+        assert resp.status_code == 200
+        assert _governed_headers(resp) == {
+            k.lower(): v for k, v in _EMBED_HEADER_LITERAL.items()
+        }
+
+    def test_detail_header_set_is_the_exact_literal(self, detail_app: FastAPI):
+        from daemon.services.live_view_qa_render import _QA_DETAIL_CSP_TEMPLATE
+
+        resp = TestClient(detail_app).get(_detail_url())
+        assert resp.status_code == 200
+        headers = _governed_headers(resp)
+        # the exact KEY SET …
+        assert set(headers) == set(_DETAIL_HEADER_KEYS)
+        # … and the exact values of the three fixed headers
+        assert headers["x-content-type-options"] == "nosniff"
+        assert headers["cache-control"] == "no-store"
+        assert headers["referrer-policy"] == "no-referrer"
+        # the CSP: FULL-STRING equality against the template with the
+        # nonce ACTUALLY present in the response (never hand-typed)
+        csp = headers["content-security-policy"]
+        assert "'nonce-" in csp
+        nonce = csp.split("'nonce-")[1].split("'")[0]
+        assert nonce, "the response CSP must carry a nonce"
+        assert csp == _QA_DETAIL_CSP_TEMPLATE.format(nonce=nonce)
+        # the SAME nonce rides the served body
+        assert f'nonce="{nonce}"' in resp.text
+
+    def test_both_anonymous_read_routes_emit_the_same_header_key_set(
+        self, embed_app: FastAPI, detail_app: FastAPI
+    ):
+        """The embed and the detail carry the SAME header set (§4.7)."""
+        embed_keys = set(
+            _governed_headers(TestClient(embed_app).get(_embed_url()))
+        )
+        detail_keys = set(
+            _governed_headers(TestClient(detail_app).get(_detail_url()))
+        )
+        assert embed_keys == detail_keys == set(_DETAIL_HEADER_KEYS)

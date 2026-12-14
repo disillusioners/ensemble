@@ -1,8 +1,13 @@
 """Migration parity tests for the qa-detail sidecar tables (P0).
 
 Covers:
-  * file-shape asserts on the two owned ``.sql`` migration files
-    (``test_migration_file_shape``),
+  * file-shape asserts on the three owned ``.sql`` migration files
+    (``test_migration_file_shape``) — ONE ``.sql`` per table (the
+    project rule: every new SQLModel table gets its own ordered,
+    checksummed ``*.sql`` audit file; zero exceptions),
+  * the split's own shape: the superseded two-file set is GONE and the
+    three new prefixes are UNIQUE (``test_the_superseded_pair_is_gone``,
+    ``test_the_three_migration_prefixes_are_unique``),
   * metadata-registration assert (three ``__tablename__`` values present in
     ``SQLModel.metadata.tables``),
   * the Q2 equivalence test: schema (``create_all``) ≡ model (executing each
@@ -24,8 +29,28 @@ from sqlmodel import SQLModel
 import daemon.repositories.live_view_interactive.models  # noqa: F401
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_MIG_1 = _REPO_ROOT / "daemon/migrations/versions/20261214_000001_add_live_view_interactive_qa_detail.sql"
-_MIG_2 = _REPO_ROOT / "daemon/migrations/versions/20261214_000002_create_live_view_interactive_question_embeds.sql"
+_VERSIONS = _REPO_ROOT / "daemon/migrations/versions"
+
+#: The THREE owned files — one per table (the split).
+_MIG_DETAILS = _VERSIONS / "20261214_000001_create_live_view_interactive_question_details.sql"
+_MIG_NOTIFY_STATE = _VERSIONS / "20261214_000002_create_live_view_interactive_view_notify_state.sql"
+_MIG_EMBEDS = _VERSIONS / "20261214_000003_create_live_view_interactive_question_embeds.sql"
+
+_MIGRATIONS = (_MIG_DETAILS, _MIG_NOTIFY_STATE, _MIG_EMBEDS)
+
+#: The table each file OWNS — the file must create exactly this table.
+_TABLE_BY_MIGRATION = {
+    _MIG_DETAILS: "live_view_interactive_question_details",
+    _MIG_NOTIFY_STATE: "live_view_interactive_view_notify_state",
+    _MIG_EMBEDS: "live_view_interactive_question_embeds",
+}
+
+#: The superseded two-file set (a single file carrying TWO tables) —
+#: retired by the 2026-12-14 split to one file per table.
+_SUPERSEDED = (
+    _VERSIONS / "20261214_000001_add_live_view_interactive_qa_detail.sql",
+    _VERSIONS / "20261214_000002_create_live_view_interactive_question_embeds.sql",
+)
 
 _TABLES = (
     "live_view_interactive_question_details",
@@ -51,22 +76,73 @@ def _split_statements(sql: str) -> list[str]:
 
 
 def test_migration_file_shape():
-    for path in (_MIG_1, _MIG_2):
+    """Per-file shape: header markers, ONE create + ONE matching drop."""
+    for path in _MIGRATIONS:
         assert path.exists(), f"missing migration file {path}"
         content = path.read_text(encoding="utf-8")
         assert "-- Migration:" in content
         assert "-- Created:" in content
         assert "-- UP" in content
         assert "-- DOWN" in content
-        assert "CREATE TABLE IF NOT EXISTS" in content
-        assert "DROP TABLE IF EXISTS" in content
+        # ONE table per file — the split's whole point.
+        assert content.count("CREATE TABLE IF NOT EXISTS") == 1, (
+            f"{path.name} must carry exactly ONE CREATE TABLE IF NOT EXISTS"
+        )
+        assert content.count("DROP TABLE IF EXISTS") == 1, (
+            f"{path.name} must carry exactly ONE DROP TABLE IF EXISTS"
+        )
 
-    c1 = _MIG_1.read_text(encoding="utf-8")
-    assert "live_view_interactive_question_details" in c1
-    assert "live_view_interactive_view_notify_state" in c1
+    for path, table in _TABLE_BY_MIGRATION.items():
+        content = path.read_text(encoding="utf-8")
+        assert f"CREATE TABLE IF NOT EXISTS {table} (" in content, (
+            f"{path.name} must create {table}"
+        )
+        assert f"DROP TABLE IF EXISTS {table};" in content, (
+            f"{path.name} must drop {table}"
+        )
 
-    c2 = _MIG_2.read_text(encoding="utf-8")
-    assert "live_view_interactive_question_embeds" in c2
+
+def test_each_table_is_owned_by_exactly_one_file():
+    """No table is created twice, and no table is orphaned."""
+    seen: list[str] = []
+    for path in _MIGRATIONS:
+        content = path.read_text(encoding="utf-8")
+        for table in re.findall(
+            r"CREATE TABLE IF NOT EXISTS (\w+)", content
+        ):
+            seen.append(table)
+    assert sorted(seen) == sorted(_TABLES)
+    assert len(seen) == len(set(seen)), "a table is created by two files"
+
+
+def test_the_superseded_pair_is_gone():
+    """The retired two-file set must not linger in the versions dir."""
+    for path in _SUPERSEDED:
+        assert not path.exists(), (
+            f"superseded migration file still present: {path}"
+        )
+
+
+def test_the_three_migration_prefixes_are_unique():
+    """The runner's duplicate-prefix guard: each file owns its prefix.
+
+    The prefix is extracted with the RUNNER's own rule
+    (``daemon/migrations/runner.py`` — ``^(\\d{8}_\\d{6})``), not a
+    hand-rolled split, so this test measures the same thing the
+    guard measures.
+    """
+    def _prefix(path: Path) -> str:
+        match = re.match(r"^(\d{8}_\d{6})", path.stem)
+        assert match, f"{path.name} carries no runner-parseable version prefix"
+        return match.group(1)
+
+    prefixes = [_prefix(path) for path in _MIGRATIONS]
+    assert len(prefixes) == len(set(prefixes)), f"duplicate prefix: {prefixes}"
+    # …and they are unique across the WHOLE versions dir (the runner's
+    # own guard reads the real directory).
+    all_prefixes = [_prefix(p) for p in _VERSIONS.glob("*.sql")]
+    duplicates = {p for p in all_prefixes if all_prefixes.count(p) > 1}
+    assert not duplicates, f"duplicate migration prefixes: {sorted(duplicates)}"
 
 
 def test_metadata_registration():
@@ -80,10 +156,10 @@ def test_q2_schema_model_equivalence():
     SQLModel.metadata.create_all(eng_a)
     insp_a = inspect(eng_a)
 
-    # DB B: execute each migration UP section
+    # DB B: execute EACH migration's UP section (all three files)
     eng_b = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     with eng_b.connect() as conn:
-        for path in (_MIG_1, _MIG_2):
+        for path in _MIGRATIONS:
             for stmt in _split_statements(_up_section(path)):
                 conn.execute(text(stmt))
         conn.commit()

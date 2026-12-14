@@ -1,4 +1,4 @@
--- Migration: add live_view_interactive_qa_detail
+-- Migration: create live_view_interactive_question_details
 -- Created: 2026-12-14
 
 -- UP
@@ -11,13 +11,6 @@ CREATE TABLE IF NOT EXISTS live_view_interactive_question_details (
     PRIMARY KEY (view_id, question_id)
 );
 
-CREATE TABLE IF NOT EXISTS live_view_interactive_view_notify_state (
-    view_id TEXT NOT NULL PRIMARY KEY,
-    last_notified_hash TEXT,
-    last_notified_at TEXT
-);
-
 -- DOWN
 
 DROP TABLE IF EXISTS live_view_interactive_question_details;
-DROP TABLE IF EXISTS live_view_interactive_view_notify_state;

@@ -672,12 +672,20 @@ def _framed_answer_summary(
 # ─────────────────────────────────────────────────────────────────
 
 
-def _service_error(exc: Exception) -> Response:
+def _service_error(exc: Exception, view_id: str | None = None) -> Response:
     """Map a duck-typed service error onto the lane's error vocabulary.
 
     The service raises ``LiveViewInteractiveError`` with a ``code``
     (C5). The router never imports that class (parallel-module
     safety) — it reads ``exc.code`` / ``exc.details``.
+
+    ``view_id`` is OPTIONAL and DIAGNOSTIC-ONLY: when the caller has
+    the id in scope it passes it, and the server-side warning carries
+    the 8-char PREFIX (``_view_id_log_prefix``) — never the full
+    128-bit id (Q1.3). A call site WITHOUT an id logs ``unknown``.
+    The EXCEPTION TEXT is never logged: a bound-parameter echo would
+    carry the full id back into the log. Only the exception TYPE is
+    logged. No response body changes.
 
     The C5 code → HTTP mapping::
 
@@ -713,10 +721,14 @@ def _service_error(exc: Exception) -> Response:
         return _uniform_404()
     # Unknown / untyped failure — fail closed. The diagnostic stays
     # server-side; the client sees the uniform 404.
+    #
+    # Q1.3: the PREFIX + exception TYPE only — NEVER the full view id
+    # and NEVER the exception text (a DB error can echo the full id
+    # back as a bound parameter).
     logger.warning(
-        "[LiveViewInteractive] unhandled service error: %s: %s",
+        "[LiveViewInteractive] unhandled service error for view %s: %s",
+        _view_id_log_prefix(view_id) if view_id else "unknown",
         type(exc).__name__,
-        exc,
     )
     return _uniform_404()
 
@@ -793,9 +805,10 @@ async def _authorize(
     try:
         view = service.get_view(view_id)
     except Exception as exc:  # noqa: BLE001 — fail closed
+        # Q1.3: the PREFIX — never the full 128-bit view id.
         logger.warning(
             "[LiveViewInteractive] get_view failed for %s: %s: %s",
-            view_id,
+            _view_id_log_prefix(view_id),
             type(exc).__name__,
             exc,
         )
@@ -805,9 +818,10 @@ async def _authorize(
     try:
         valid = service.verify_token(view_id, token)
     except Exception as exc:  # noqa: BLE001 — fail closed on the credential
+        # Q1.3: the PREFIX — never the full 128-bit view id.
         logger.warning(
             "[LiveViewInteractive] verify_token failed for %s: %s: %s",
-            view_id,
+            _view_id_log_prefix(view_id),
             type(exc).__name__,
             exc,
         )
@@ -1053,7 +1067,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         try:
             state = service.read_state(view_id)
         except Exception as exc:  # noqa: BLE001 — mapped to the vocabulary
-            return _service_error(exc)
+            return _service_error(exc, view_id)
         return JSONResponse(
             status_code=200,
             content=jsonable_encoder(_normalize_state(state, view_id)),
@@ -1089,7 +1103,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 write_token=token,
             )
         except Exception as exc:  # noqa: BLE001 — mapped to the vocabulary
-            return _service_error(exc)
+            return _service_error(exc, view_id)
         if isinstance(result, dict) and result.get("error"):
             return _payload_error(result)
         if isinstance(result, dict):
@@ -1359,7 +1373,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 service.commit, view_id, write_token=token
             )
         except Exception as exc:  # noqa: BLE001 — mapped to the vocabulary
-            return _service_error(exc)
+            return _service_error(exc, view_id)
         if isinstance(result, dict) and result.get("error"):
             return _payload_error(result)
         payload = _normalize_commit(result, view_id)
@@ -1410,10 +1424,11 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                         last_notified_hash=committed_hash,
                     )
                 except Exception as exc:  # noqa: BLE001 — best effort
+                    # Q1.3: the PREFIX — never the full 128-bit view id.
                     logger.warning(
                         "[LiveViewInteractive] mark_notified failed for %s: "
                         "%s: %s",
-                        view_id,
+                        _view_id_log_prefix(view_id),
                         type(exc).__name__,
                         exc,
                     )
@@ -1458,7 +1473,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         try:
             state = await asyncio.to_thread(service.read_state, view_id)
         except Exception as exc:  # noqa: BLE001
-            return _service_error(exc)
+            return _service_error(exc, view_id)
         if not isinstance(state, dict):
             state = {}
         # C2 — the gate runs BEFORE the dedup comparison. A viewer whose
@@ -1477,13 +1492,13 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         try:
             await asyncio.to_thread(gate, view_id)
         except Exception as exc:  # noqa: BLE001
-            return _service_error(exc)
+            return _service_error(exc, view_id)
         try:
             current = await asyncio.to_thread(
                 service.compute_answer_set_hash, view_id
             )
         except Exception as exc:  # noqa: BLE001 — mapped to the vocabulary
-            return _service_error(exc)
+            return _service_error(exc, view_id)
         last_notified = state.get("last_notified_hash")
         if last_notified is not None and last_notified == current:
             return JSONResponse(
@@ -1503,7 +1518,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 service.commit, view_id, write_token=token
             )
         except Exception as exc:  # noqa: BLE001
-            return _service_error(exc)
+            return _service_error(exc, view_id)
         if isinstance(commit_result, dict) and commit_result.get("error"):
             return _payload_error(commit_result)
         if not isinstance(commit_result, dict):
@@ -1555,9 +1570,10 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 last_notified_hash=answer_set_hash,
             )
         except Exception as exc:  # noqa: BLE001
+            # Q1.3: the PREFIX — never the full 128-bit view id.
             logger.warning(
                 "[LiveViewInteractive] mark_notified failed for %s: %s: %s",
-                view_id,
+                _view_id_log_prefix(view_id),
                 type(exc).__name__,
                 exc,
             )

@@ -69,9 +69,10 @@
 | daemon/routers/live_view_interactive.py | YES | no | routes + `_enqueue_creator_job` + detail route (Variant T) + embed route |
 | daemon/services/live_view_interactive_service.py | YES | no | domain logic |
 | daemon/repositories/live_view_interactive/models.py | YES (owned-by-service) | no | SQLModel tables incl. three sidecar tables |
-| daemon/migrations/versions/20261214_000001_add_live_view_interactive_qa_detail.sql (NEW) | YES (owned-by-service) | no | two `CREATE TABLE IF NOT EXISTS` |
-| daemon/migrations/versions/20261214_000002_create_live_view_interactive_question_embeds.sql (NEW) | YES (owned-by-service) | no | one `CREATE TABLE IF NOT EXISTS` |
-| (conscious split, 2026-12-14) | — | — | The two-table file is a DELIBERATE choice, not an accident: the audit-trail convention is one migration file per schema CHANGE, and the two sidecar tables were introduced by ONE change (the detail + notify-state pair that ship with the same feature), while the embeds sidecar arrived as a SEPARATE change with its own file. Splitting them keeps one file = one change, so the ordered, checksummed trail stays readable. (The blueprint's "every new SQLModel table requires its own `*.sql` file" rule is about the AUDIT RECORD existing per table — both tables ARE in the audit trail; it is not a one-table-per-file rule.) |
+| daemon/migrations/versions/20261214_000001_create_live_view_interactive_question_details.sql (NEW) | YES (owned-by-service) | no | one `CREATE TABLE IF NOT EXISTS` (question-details sidecar) |
+| daemon/migrations/versions/20261214_000002_create_live_view_interactive_view_notify_state.sql (NEW) | YES (owned-by-service) | no | one `CREATE TABLE IF NOT EXISTS` (notify-state sidecar) |
+| daemon/migrations/versions/20261214_000003_create_live_view_interactive_question_embeds.sql (NEW) | YES (owned-by-service) | no | one `CREATE TABLE IF NOT EXISTS` (embeds sidecar) |
+| (one file per table, 2026-12-14) | — | — | The three sidecar tables are split across THREE files, ONE TABLE EACH — the blueprint's "every new SQLModel table requires its own `*.sql` file" rule applied LITERALLY (the earlier two-table file is retired, not merely re-shaped). The ordered, checksummed trail stays readable and the per-table audit record exists for each of the three tables. The split changes NO DDL: each table's columns/types/nullability/PK/defaults are identical to the pre-split file. |
 | their tests (unit files + harness + fixture) | YES | no | test-plan.md coordinates |
 | daemon/manager.py | NO | NO | NOT touched — sidecar tables via `create_all` (no `_ensure_postgres_columns`) |
 | daemon/routers/live_views.py `_interactive_csp_value` | NO | import-only (no edit) | import-only reuse under Variant T; Variant I rejected |
@@ -84,8 +85,9 @@
 **Why create_all is sufficient now.** `create_all` (manager.py:1291, module import :1284) creates missing tables on FRESH and EXISTING databases; the owned `.sql` is the audit/runner record. No `_ensure_postgres_columns` edit. No manager.py edit.
 
 **Migration files (owned):**
-- `daemon/migrations/versions/20261214_000001_add_live_view_interactive_qa_detail.sql` — two `CREATE TABLE IF NOT EXISTS`: `live_view_interactive_question_details` (view_id, question_id, detail, detail_visibility, PK (view_id, question_id)) and `live_view_interactive_view_notify_state` (view_id PK, last_notified_hash, last_notified_at).
-- `daemon/migrations/versions/20261214_000002_create_live_view_interactive_question_embeds.sql` — one `CREATE TABLE IF NOT EXISTS`: `live_view_interactive_question_embeds` (view_id, question_id, embed_index, html, sha256, byte_len, created_at; PK (view_id, question_id, embed_index)).
+- `daemon/migrations/versions/20261214_000001_create_live_view_interactive_question_details.sql` — one `CREATE TABLE IF NOT EXISTS`: `live_view_interactive_question_details` (view_id, question_id, detail, detail_visibility, PK (view_id, question_id)).
+- `daemon/migrations/versions/20261214_000002_create_live_view_interactive_view_notify_state.sql` — one `CREATE TABLE IF NOT EXISTS`: `live_view_interactive_view_notify_state` (view_id PK, last_notified_hash, last_notified_at).
+- `daemon/migrations/versions/20261214_000003_create_live_view_interactive_question_embeds.sql` — one `CREATE TABLE IF NOT EXISTS`: `live_view_interactive_question_embeds` (view_id, question_id, embed_index, html, sha256, byte_len, created_at; PK (view_id, question_id, embed_index)).
 
 **Sidecar tables (SQLModel, in models.py):** `live_view_interactive_question_details`, `live_view_interactive_view_notify_state`, `live_view_interactive_question_embeds`.
 
@@ -178,8 +180,9 @@ Pinned tests that break (enumerate, point to test-plan.md §1):
 | daemon/routers/live_view_interactive.py | modify | `_enqueue_creator_job` message lane, `/notify` single action + dedup, `/commit` compat, `/answer` hash, detail route + embed route (Variant T) | yes | P3/P4 |
 | daemon/services/live_view_interactive_service.py | modify | persist detail/visibility (sidecar), custom validation, `_is_valid_answer`, `compute_answer_set_hash`, read_state fields, mark_notified | yes | P1 |
 | daemon/repositories/live_view_interactive/models.py | modify | three sidecar SQLModel tables | yes (owned-by-service) | P0 |
-| daemon/migrations/versions/20261214_000001_add_live_view_interactive_qa_detail.sql | create (NEW) | two `CREATE TABLE IF NOT EXISTS` | yes (owned-by-service) | P0 |
-| daemon/migrations/versions/20261214_000002_create_live_view_interactive_question_embeds.sql | create (NEW) | one `CREATE TABLE IF NOT EXISTS` | yes (owned-by-service) | P0 |
+| daemon/migrations/versions/20261214_000001_create_live_view_interactive_question_details.sql | create (NEW) | one `CREATE TABLE IF NOT EXISTS` | yes (owned-by-service) | P0 |
+| daemon/migrations/versions/20261214_000002_create_live_view_interactive_view_notify_state.sql | create (NEW) | one `CREATE TABLE IF NOT EXISTS` | yes (owned-by-service) | P0 |
+| daemon/migrations/versions/20261214_000003_create_live_view_interactive_question_embeds.sql | create (NEW) | one `CREATE TABLE IF NOT EXISTS` | yes (owned-by-service) | P0 |
 | tests/unit/services/test_live_view_qa_render.py | modify | button/detail/excerpt/CSP nonce pins | yes | P6 |
 | tests/unit/tools/test_live_view_qa_tool.py | modify | detail validation, allow_custom, notify lane | yes | P6 |
 | tests/unit/tools/test_live_view_qa_registration.py | modify (unmodified: tool count stays 4 unless a test asserts descriptions) | registration count | yes | P6 |
