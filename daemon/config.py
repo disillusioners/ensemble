@@ -23,11 +23,19 @@ from pydantic import (
     HttpUrl,
     PrivateAttr,
     SecretStr,
+    TypeAdapter,
     ValidationError,
     model_validator,
     field_validator,
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+#: THE PYDANTIC BOOL ORACLE — the model is what parses a bool, so the
+#: config layer's bool resolution MUST use the model's own coercion (the
+#: same parsing pydantic-settings applies to an env var). Used by
+#: :func:`_parse_live_views_bool`; module-level so the adapter is built
+#: once.
+_BOOL_ADAPTER: TypeAdapter = TypeAdapter(bool)
 
 # Single source of truth for the non-status transient-channel pattern
 # defaults (no import cycle: llm_error_classifier only imports
@@ -6379,6 +6387,99 @@ class LiveViewsConfig(BaseSettings):
             "URLs (recommended for behind-OAuth-proxy deployments)."
         ),
     )
+    # ── ENSEMBLE-53: the STANDALONE PUBLIC-SURFACE ROLE (phase A) ───────
+    # FOUR FLAT fields on LiveViewsConfig. FLAT, not a nested block:
+    # there is NO ``env_nested_delimiter`` anywhere in ``daemon/``
+    # (grep: zero hits), so a nested sub-model under this config reads
+    # NO env var here — a nested block would make the role
+    # un-settable per process, and the install ``config.yaml`` is SHARED
+    # by the main and the standalone (the role MUST be per-process).
+    # ⇒ the flat field is the only shape that gives the role an env var.
+    # The env var names fall out of ``env_prefix="ENSEMBLE_LIVE_VIEWS_"``.
+    #
+    # Every description below STATES the absent-config resolution
+    # (NEUTRAL) and names the env var — the absent-config ledger
+    # (docs/guidelines/guideline-absent-config-neutral.md) pins these
+    # tokens.
+    standalone_role: str | None = Field(
+        default=None,
+        description=(
+            "The STANDALONE ROLE MARKER for this process: "
+            "``main-fenced`` or ``public-surface``. Env: "
+            "ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE. ABSENT => NEUTRAL: no "
+            "standalone role, no fence, no second process — the app "
+            "behaves exactly as today (the resolver's "
+            "resolve_role(None, None) -> None). The install config.yaml "
+            "is SHARED by both processes, so the ENV tier is the role's "
+            "ONLY channel; a live_views.standalone_role in the yaml is "
+            "IGNORED — the resolver honours only the environment — and "
+            "reported LOUDLY at boot."
+        ),
+    )
+    # F2 round-4: the YAML tier's RAW role, surfaced independently of the
+    # resolved (yaml-or-env) ``standalone_role`` field. Populated in
+    # load_config from the yaml's ``live_views`` block ONLY — never from
+    # the env, and never from an init kwarg the yaml can forge. Callers
+    # pass this as the resolver's ``yaml_role`` so the ignored-value report
+    # names the yaml's value (or stays silent when the yaml carries none).
+    standalone_role_yaml: str | None = Field(
+        default=None,
+        description=(
+            "RAW yaml-tier value of live_views.standalone_role (F2). "
+            "Populated by load_config from the yaml block only; never from "
+            "the env. ABSENT => None."
+        ),
+    )
+    standalone_bind_host: str | None = Field(
+        default=None,
+        description=(
+            "Bind host for the standalone public-surface role (the "
+            "operator-declared LAN address, e.g. 192.168.1.151). Env: "
+            "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST. THE ENV TIER IS "
+            "THE ONLY TIER for this field: the install config.yaml is "
+            "SHARED by the main and the standalone, so a yaml value "
+            "could never tell the two apart (and the yaml's live_views "
+            "block beats the env var) — a live_views.standalone_bind_host "
+            "in the yaml is IGNORED and reported LOUDLY at boot. ABSENT "
+            "(the env var unset) => NEUTRAL: the merged value is None "
+            "and the public role falls back to config.daemon.host at the "
+            "read sites (the bind-evidence tier of the URL resolver). "
+            "This is its own key on purpose — DAEMON_PORT/daemon.host in "
+            "the shared yaml would drag the MAIN's bind along with it."
+        ),
+    )
+    standalone_bind_port: int | None = Field(
+        default=None,
+        description=(
+            "Bind port for the standalone public-surface role (the unit "
+            "sets 9850 explicitly). Env: "
+            "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT. THE ENV TIER IS "
+            "THE ONLY TIER for this field (the same rule as the bind "
+            "host): a live_views.standalone_bind_port in the shared "
+            "yaml is IGNORED and reported LOUDLY at boot. ABSENT (the "
+            "env var unset) => NEUTRAL: the merged value is None and the "
+            "public role falls back to config.daemon.port; the fallback "
+            "is the MAIN's port and two processes cannot share a port, "
+            "so the unit MUST set this key."
+        ),
+    )
+    trusted_front: bool = Field(
+        default=False,
+        description=(
+            "Anchor: an operator-declared trusted front (a TLS-terminating "
+            "proxy) sits in front of this process. Env: "
+            "ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT. THE ENV TIER WINS over "
+            "the yaml tier; the yaml's live_views.trusted_front serves "
+            "only as the SHARED DEFAULT when the env tier is SILENT (both "
+            "processes sit behind the same edge, so a shared default is "
+            "coherent) — and a DISAGREEMENT between the two is reported "
+            "at boot with BOTH values named. ABSENT from BOTH tiers "
+            "(False) => NEUTRAL: no front is declared, so the "
+            "forwarded-scheme chain behaves EXACTLY as today (the blind "
+            "read) — the tightening is opt-in, and declaring it later is "
+            "safe (absent-config resolution: NEUTRAL, not stricter)."
+        ),
+    )
     # P2 of live-view-passcode (phase2-plan.md D14): per-IP
     # token-bucket knobs for the public-lane verify endpoint.
     # Env vars: ``ENSEMBLE_LIVE_VIEWS_VERIFY_RATE_LIMIT_CAPACITY`` /
@@ -9548,6 +9649,18 @@ ENSEMBLE_SERVICE_TOOL_MAX_CONCURRENT = "ENSEMBLE_SERVICE_TOOL_MAX_CONCURRENT"
 ENSEMBLE_SERVICE_TOOL_RECONCILE_INTERVAL = "ENSEMBLE_SERVICE_TOOL_RECONCILE_INTERVAL"
 ENSEMBLE_LIVE_VIEWS_MAX_MEDIA_BYTES = "ENSEMBLE_LIVE_VIEWS_MAX_MEDIA_BYTES"
 
+# ── ENSEMBLE-53 (third commit): the STANDALONE BIND's + the TRUSTED
+# ── FRONT's TIER. The names are DERIVED from the config prefix
+# ── (``LiveViewsConfig.model_config.env_prefix == "ENSEMBLE_LIVE_VIEWS_"``
+# ── + the flat field names), so there is no hand-written name to drift.
+ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST = (
+    "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST"
+)
+ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT = (
+    "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT"
+)
+ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT = "ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT"
+
 
 def _resolve_service_tool_enabled(ens_value: str | None, yaml_value: Any) -> bool:
     """Pure resolver for the ``ENSEMBLE_SERVICE_TOOL_ENABLED`` kill-switch.
@@ -9701,6 +9814,232 @@ def _resolve_live_views_max_media_bytes(ens_value: str | None, yaml_value: Any) 
     raise ValueError(
         f"Invalid live_views.max_media_bytes value {yaml_value!r} "
         f"— expected an integer"
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────
+# ENSEMBLE-53 (third commit): the STANDALONE BIND's TIER + the TRUSTED
+# FRONT's TIER — the PURE resolvers.
+#
+# THE INVARIANT UNDERNEATH BOTH RULINGS: **THE SHARED YAML NEVER
+# DEFEATS THE ENVIRONMENT TIER.** The install ``config.yaml`` is the one
+# file BOTH processes (the main and the standalone) share, so it cannot
+# be the per-process channel for a per-process knob.
+# ─────────────────────────────────────────────────────────────────────
+
+
+class StandaloneBindResolution(NamedTuple):
+    """THE RESOLVED STANDALONE BIND — PURE (no daemon state, no I/O).
+
+    Attributes:
+        value: The resolved bind value — the ENV tier's value, or
+            ``None`` (the field's default) when the env tier is SILENT.
+            **THE YAML VALUE IS NEVER HERE.**
+        source: ``"env"`` (the env tier supplied the bind) or
+            ``"default"`` (the env tier is silent ⇒ the field's default
+            applies ⇒ the read sites fall back to the MAIN's bind).
+        ignored_yaml: The yaml value that was IGNORED (or ``None`` when
+            the yaml carries nothing for this key) — the caller reports
+            it LOUDLY (an operator who put a bind in the shared yaml MUST
+            see that it did not take effect).
+    """
+
+    value: str | None | int | None
+    source: str
+    ignored_yaml: Any
+
+
+def _resolve_standalone_bind_host(
+    ens_value: str | None, yaml_value: Any
+) -> StandaloneBindResolution:
+    """Pure resolver for ``ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST``.
+
+    **THE ENV TIER IS THE ONLY TIER** (ruled 2026-12-13, ENSEMBLE-53's
+    third commit): the install ``config.yaml`` is SHARED by the main and
+    the standalone, so a yaml bind could never tell the two apart — and
+    the yaml's ``live_views`` block lands as pydantic INIT KWARGS, which
+    BEAT env (measured on this venv), so a ``config.yaml`` copied from
+    another host (carrying ``0.0.0.0``) would silently move the PUBLIC
+    SURFACE onto every interface.
+
+    ⇒ the yaml value NEVER wins: it rides the record as
+    ``ignored_yaml`` so the caller can report it LOUDLY.
+
+    Empty-string safe (a bare ``KEY=`` line in ``.env`` normalizes to
+    UNSET — the ``_clean_env_value`` contract).
+    """
+    cleaned = _clean_env_value(ens_value)
+    if cleaned is not None:
+        return StandaloneBindResolution(cleaned, "env", yaml_value)
+    return StandaloneBindResolution(None, "default", yaml_value)
+
+
+def _resolve_standalone_bind_port(
+    ens_value: str | None, yaml_value: Any
+) -> StandaloneBindResolution:
+    """Pure resolver for ``ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT``.
+
+    Same ENV-ONLY rule as the host (see
+    :func:`_resolve_standalone_bind_host`). A malformed ENV value
+    raises :class:`ValueError` naming the env (the house's int
+    convention — ``_parse_service_tool_int``): a bind port is the
+    process's own network exposure, so a typo must fail the boot loud
+    rather than fall back to the MAIN's port (which the standalone
+    cannot share).
+
+    Empty-string safe (the ``_clean_env_value`` contract).
+    """
+    cleaned = _clean_env_value(ens_value)
+    if cleaned is not None:
+        port = _parse_service_tool_int(
+            cleaned, env_name=ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
+        )
+        return StandaloneBindResolution(port, "env", yaml_value)
+    return StandaloneBindResolution(None, "default", yaml_value)
+
+
+class TrustedFrontResolution(NamedTuple):
+    """THE RESOLVED ``trusted_front`` ANCHOR — PURE (no daemon state).
+
+    Attributes:
+        value: The resolved bool.
+        source: ``"env"`` (the env tier supplied it), ``"yaml"`` (the
+            env tier is SILENT and the yaml served as the SHARED
+            DEFAULT) or ``"default"`` (both tiers are silent ⇒ the
+            field's default, ``False``).
+            **THIS FIELD KEEPS ITS ``yaml`` LABEL ON PURPOSE** — the
+            ``env``/``none`` vocabulary belongs to the ROLE's label
+            alone (the role's yaml tier is REFUSED, never honoured; the
+            anchor's yaml tier IS honoured as a default).
+        env_parsed: The PARSED env bool, or ``None`` when the env tier
+            is absent (or malformed — see ``env_malformed``).
+        env_raw: The RAW env string, or ``None`` when the env tier is
+            absent.
+        env_malformed: True when the env tier carried a non-empty value
+            that is not a boolean. A malformed ENV value must NOT crash
+            the boot (the anchor's absent-config resolution is NEUTRAL),
+            so it is IGNORED and reported LOUDLY by the caller.
+        yaml_parsed: The PARSED yaml bool, or ``None`` when the yaml
+            carries nothing usable for this key.
+        yaml_raw: The RAW yaml value (or ``None``).
+        yaml_malformed: True when the yaml carries a value that is not a
+            boolean. A malformed YAML value RAISES (the house's
+            fail-loud convention for an operator-authored yaml — the
+            boot fails with the value named), so this flag is only ever
+            False on a successful resolution.
+    """
+
+    value: bool
+    source: str
+    env_parsed: bool | None
+    env_raw: str | None
+    env_malformed: bool
+    yaml_parsed: bool | None
+    yaml_raw: Any
+    yaml_malformed: bool
+
+
+def _parse_live_views_bool(value: Any) -> bool:
+    """Parse a bool the way PYDANTIC parses it — the model is the oracle.
+
+    ``LiveViewsConfig.trusted_front`` is a pydantic ``bool`` field, so
+    the value pydantic-settings would bind from the env var is parsed by
+    pydantic's own bool coercion (case-insensitive ``1/true/yes/on/t/y``
+    ⇒ True, ``0/false/no/off/f/n`` ⇒ False; anything else is invalid).
+    Using pydantic's coercion — instead of a hand-rolled string compare —
+    is what makes the yaml/env comparison a comparison of PARSED bools
+    (``"true"`` vs ``"True"`` vs ``"1"`` are the SAME value), and it
+    keeps this resolver honest against the model it feeds.
+
+    Raises:
+        ValueError: the value is not a boolean.
+    """
+    try:
+        return bool(_BOOL_ADAPTER.validate_python(value))
+    except Exception as exc:  # pydantic ValidationError (and anything else)
+        raise ValueError(f"not a boolean: {value!r} ({exc})") from None
+
+
+def _resolve_live_views_trusted_front(
+    ens_value: str | None, yaml_value: Any
+) -> TrustedFrontResolution:
+    """Pure resolver for ``ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT``.
+
+    **THE ENV TIER WINS; THE YAML MAY SERVE AS A DEFAULT.**
+
+    Both processes sit behind the SAME edge, so a SHARED DEFAULT is
+    coherent — and the MAIN's unit is NOT the standalone lane's
+    artifact, so making this knob environment-only would silently strip
+    the XFF trust from the MAIN (a regression a shipping release must
+    not carry). ⇒ the yaml tier is consulted ONLY when the env tier is
+    SILENT.
+
+    The comparison between the tiers is on the PARSED bools (the same
+    parsing pydantic applies to the env var — see
+    :func:`_parse_live_views_bool`), never on the raw strings.
+
+    A MALFORMED ENV value does not crash the boot: it is IGNORED (the
+    env tier is treated as silent) and the caller reports it LOUDLY.
+    A MALFORMED YAML value RAISES (the house's fail-loud convention for
+    an operator-authored yaml — the boot fails with the value named).
+
+    Empty-string safe on the env tier (the ``_clean_env_value``
+    contract: a bare ``KEY=`` line in ``.env`` normalizes to UNSET).
+    """
+    cleaned_env = _clean_env_value(ens_value)
+    env_parsed: bool | None = None
+    env_malformed = False
+    if cleaned_env is not None:
+        try:
+            env_parsed = _parse_live_views_bool(cleaned_env)
+        except ValueError:
+            env_malformed = True
+
+    yaml_parsed: bool | None = None
+    yaml_malformed = False
+    if yaml_value is not None:
+        if isinstance(yaml_value, str) and not yaml_value.strip():
+            yaml_value = None  # a blank yaml value is NOT a value
+        else:
+            try:
+                yaml_parsed = _parse_live_views_bool(yaml_value)
+            except ValueError:
+                raise ValueError(
+                    f"Invalid live_views.trusted_front value {yaml_value!r} "
+                    f"— expected a boolean"
+                ) from None
+
+    if env_parsed is not None:
+        return TrustedFrontResolution(
+            value=env_parsed,
+            source="env",
+            env_parsed=env_parsed,
+            env_raw=cleaned_env,
+            env_malformed=env_malformed,
+            yaml_parsed=yaml_parsed,
+            yaml_raw=yaml_value,
+            yaml_malformed=yaml_malformed,
+        )
+    if yaml_parsed is not None:
+        return TrustedFrontResolution(
+            value=yaml_parsed,
+            source="yaml",
+            env_parsed=None,
+            env_raw=cleaned_env,
+            env_malformed=env_malformed,
+            yaml_parsed=yaml_parsed,
+            yaml_raw=yaml_value,
+            yaml_malformed=yaml_malformed,
+        )
+    return TrustedFrontResolution(
+        value=False,
+        source="default",
+        env_parsed=None,
+        env_raw=cleaned_env,
+        env_malformed=env_malformed,
+        yaml_parsed=None,
+        yaml_raw=yaml_value,
+        yaml_malformed=yaml_malformed,
     )
 
 
@@ -10715,6 +11054,122 @@ def load_config(config_path: str | None = None) -> Config:
     for _k in [k for k, v in live_views_config.items() if v is None]:
         del live_views_config[_k]
     live_views_config["max_media_bytes"] = _lv_resolved_max
+
+    # ─────────────────────────────────────────────────────────────────
+    # ENSEMBLE-53 (third commit): the STANDALONE BIND's TIER — ENV ONLY.
+    #
+    # THE BIND HOST/PORT ARE THE STANDALONE'S PER-PROCESS KNOBS, so they
+    # come from the ENVIRONMENT only: the install ``config.yaml`` is the
+    # one file BOTH processes share, so it cannot be the per-process
+    # channel for a per-process knob. The yaml's ``live_views`` block
+    # lands as pydantic INIT KWARGS, which BEAT env (measured on this
+    # venv) ⇒ a ``config.yaml`` copied from another host (carrying
+    # ``0.0.0.0``) would silently move the PUBLIC SURFACE onto every
+    # interface, defeating the operator's unit-level LAN bind.
+    #
+    # THE MECHANISM (the max_media_bytes shape): RESOLVE, then INJECT.
+    # The yaml's bind keys are DROPPED from the block and the RESOLVED
+    # value is injected in their place ⇒ the yaml value is structurally
+    # UNABLE to reach the field, and the init-kwarg-beats-env inversion
+    # cannot occur (the injected value IS the env's value).
+    # ─────────────────────────────────────────────────────────────────
+    _lv_bind_host = _resolve_standalone_bind_host(
+        os.environ.get(ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST),
+        _lv_yaml_block.get("standalone_bind_host"),
+    )
+    _lv_bind_port = _resolve_standalone_bind_port(
+        os.environ.get(ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT),
+        _lv_yaml_block.get("standalone_bind_port"),
+    )
+    for _key, _env_name, _res in (
+        ("standalone_bind_host", ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST, _lv_bind_host),
+        ("standalone_bind_port", ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT, _lv_bind_port),
+    ):
+        _ignored = _res.ignored_yaml
+        if _ignored is None or (
+            isinstance(_ignored, str) and not _ignored.strip()
+        ):
+            # nothing to report — the yaml carries nothing for this key
+            continue
+        logger.warning(
+            "[LiveViews] the install config.yaml carries live_views.%s (%r) "
+            "— it is IGNORED: the bind is honoured ONLY from the ENV tier "
+            "(%s), because the install yaml is SHARED by the main and the "
+            "standalone (a yaml value can never tell the two apart) and its "
+            "live_views block would BEAT the env var. The bind resolves to "
+            "%r (source=%s) — the read sites fall back to the MAIN's bind.",
+            _key,
+            _ignored,
+            _env_name,
+            _res.value,
+            _res.source,
+        )
+    live_views_config.pop("standalone_bind_host", None)
+    live_views_config.pop("standalone_bind_port", None)
+    live_views_config["standalone_bind_host"] = _lv_bind_host.value
+    live_views_config["standalone_bind_port"] = _lv_bind_port.value
+    logger.info(
+        "[LiveViews] standalone bind host=%s port=%s (source=%s) — the ENV "
+        "tier is the ONLY tier for the bind",
+        _lv_bind_host.value,
+        _lv_bind_port.value,
+        _lv_bind_host.source,
+    )
+
+    # ─────────────────────────────────────────────────────────────────
+    # ENSEMBLE-53 (third commit): the TRUSTED FRONT's TIER — the ENV
+    # WINS; the yaml MAY serve as the SHARED DEFAULT.
+    #
+    # Both processes sit behind the SAME edge, so a shared default is
+    # coherent — and the MAIN's unit is NOT this lane's artifact, so
+    # making the anchor environment-only would silently strip the XFF
+    # trust from the MAIN. ⇒ the yaml tier is consulted ONLY when the
+    # env tier is SILENT; when both are present and DISAGREE, the env
+    # wins and the disagreement is reported with BOTH values named.
+    #
+    # The comparison is on the PARSED bools (pydantic's own coercion),
+    # never on the raw strings.
+    # ─────────────────────────────────────────────────────────────────
+    _lv_trusted_front = _resolve_live_views_trusted_front(
+        os.environ.get(ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT),
+        _lv_yaml_block.get("trusted_front"),
+    )
+    if _lv_trusted_front.env_malformed:
+        logger.warning(
+            "[LiveViews] the ENV tier's %s value (%r) is NOT a valid "
+            "boolean — it is IGNORED (the accepted spellings are "
+            "1/true/yes/on/t/y and 0/false/no/off/f/n, case-insensitive). "
+            "The trusted_front anchor resolves from source=%s.",
+            ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT,
+            _lv_trusted_front.env_raw,
+            _lv_trusted_front.source,
+        )
+    if (
+        _lv_trusted_front.env_parsed is not None
+        and _lv_trusted_front.yaml_parsed is not None
+        and _lv_trusted_front.env_parsed != _lv_trusted_front.yaml_parsed
+    ):
+        logger.warning(
+            "[LiveViews] trusted_front DISAGREEMENT: the ENV tier says %s "
+            "(%s=%r) and the install yaml says %s "
+            "(live_views.trusted_front=%r) — they DISAGREE; the ENV tier "
+            "WINS (the yaml serves only as the shared default when the env "
+            "tier is silent). The resolved value is %s (source=%s).",
+            _lv_trusted_front.env_parsed,
+            ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT,
+            _lv_trusted_front.env_raw,
+            _lv_trusted_front.yaml_parsed,
+            _lv_trusted_front.yaml_raw,
+            _lv_trusted_front.value,
+            _lv_trusted_front.source,
+        )
+    live_views_config.pop("trusted_front", None)
+    live_views_config["trusted_front"] = _lv_trusted_front.value
+    logger.info(
+        "[LiveViews] trusted_front=%s (source=%s)",
+        _lv_trusted_front.value,
+        _lv_trusted_front.source,
+    )
     # Operator can override / disable individual seed roots by
     # writing a ``live_views.roots:`` block in config.yaml —
     # pydantic REPLACES the default dict (the seeded
@@ -10722,6 +11177,12 @@ def load_config(config_path: str | None = None) -> Config:
     # the no-operator-config baseline). See
     # ``_seed_phase1_roots`` for the full operator-override
     # model.
+    # F2: surface the yaml's RAW role as a dedicated field that the yaml
+    # cannot forge (popped from the init kwargs) and that never carries the
+    # env's value. Injected from the yaml block only.
+    live_views_config.pop("standalone_role_yaml", None)
+    live_views_config["standalone_role_yaml"] = _lv_yaml_block.get("standalone_role")
+
     config_dict["live_views"] = live_views_config
     if "memoir" in processed_config:
         # Memoir Store v1 (phase 0, D0.4): the yaml tier for the memoir

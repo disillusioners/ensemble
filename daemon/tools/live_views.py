@@ -88,6 +88,101 @@ never a partial URL, never a crash.
 """
 
 
+# --------------------------------------------------------------------------
+# The cause-named absence envelope (A14).
+# --------------------------------------------------------------------------
+#
+# THE DEFECT THIS REPAIRS: the absence of the passcode service has
+# SEVERAL possible causes — the passcode cipher cannot construct, the
+# lifespan failed for a DB reason and left the service unwired, or the
+# lifespan never ran at all — and the old envelope asserted ONE of them
+# ("missing SYSTEM_ENCRYPTION_KEY") for every one of them. The operator
+# could not tell the causes apart, and the message asserted a cause it
+# could not know.
+#
+# THE THREE CAUSES, and how each one is OBSERVED:
+#
+#   * ``subsystem_disabled`` — ``service.enabled()`` is False. The
+#     subsystem is off; nothing else was ever attempted.
+#   * ``cipher_missing`` — the passcode cipher cannot construct, i.e.
+#     ``SYSTEM_ENCRYPTION_KEY`` is unset or invalid. The substrate
+#     WOULD have built; the KEY is what is missing.
+#   * ``substrate_not_wired`` — the cipher WOULD construct, so the key
+#     is NOT the cause: the lifespan never wired the passcode service.
+#
+# The classifier never raises and never asserts a cause it did not
+# observe: the cipher probe constructs a Fernet and nothing else (no
+# key material is ever logged).
+
+
+def _passcode_absence_reason(manager, service) -> str:
+    """Return the ACTUAL reason the passcode substrate is absent.
+
+    ``"subsystem_disabled"`` | ``"cipher_missing"`` | ``"substrate_not_wired"``
+
+    Args:
+        manager: The InstanceManager facade. Consulted so the third
+            cause is an OBSERVED absence (the canonical passcode-service
+            attributes are absent from the facade) rather than a guess.
+        service: The live-views service. Its ``enabled()`` decides
+            whether the subsystem is off at all.
+    """
+    if not service.enabled():
+        return "subsystem_disabled"
+    # RUNTIME import (the plan's wording): the passcode service module
+    # is imported here, not at module load, so the tool module keeps a
+    # flat import graph.
+    from daemon.services.view_passcode_service import (
+        ViewPasscodeCipher,
+        ViewPasscodeCipherUnavailable,
+    )
+
+    try:
+        ViewPasscodeCipher()  # raises ViewPasscodeCipherUnavailable
+    except ViewPasscodeCipherUnavailable:
+        return "cipher_missing"  # the key is unset OR invalid
+    # The cipher WOULD construct ⇒ the key is NOT the cause ⇒ the
+    # substrate was not wired at boot (a DB failure inside the
+    # lifespan, or the lifespan not running at all). The manager facade
+    # is consulted so this is an OBSERVED absence, not a guess.
+    wired = (
+        getattr(manager, "_view_passcode_service", None)
+        or getattr(manager, "view_passcode_service", None)
+    )
+    logger.debug(
+        "live-views passcode service absent while the cipher WOULD "
+        "construct — the passcode substrate was not wired at boot "
+        "(passcode service on the manager facade: %s)",
+        "present" if wired is not None else "absent",
+    )
+    return "substrate_not_wired"
+
+
+def _passcode_absence_envelope(reason: str) -> str:
+    """Return the cause-named envelope MESSAGE for an absent passcode service.
+
+    The MESSAGE carries NO ``"Error: "`` prefix: each surface applies
+    its own house convention (``view_link`` returns the string inline,
+    ``board_link`` wraps it in its ``_error`` helper), so the two
+    envelopes cannot drift apart while the prefix stays correct on
+    each side.
+    """
+    if reason == "subsystem_disabled":
+        # The honest report — unchanged text.
+        return "live-views subsystem is disabled"
+    if reason == "cipher_missing":
+        return (
+            "view-passcode service not initialized (SYSTEM_ENCRYPTION_KEY "
+            "is missing or invalid — the live-views passcode substrate "
+            "cannot be constructed)"
+        )
+    return (
+        "view-passcode service not initialized (the passcode substrate "
+        "was not wired at boot — check daemon logs for the init failure; "
+        "this is NOT a missing SYSTEM_ENCRYPTION_KEY)"
+    )
+
+
 def create_live_view_tools(manager: "InstanceManager", current_instance_id: str) -> list:
     """Create the ``view_link`` tool with the manager's live-views service.
 
@@ -317,11 +412,12 @@ def create_live_view_tools(manager: "InstanceManager", current_instance_id: str)
                 manager, "view_passcode_service", None
             )
         if passcode_service is None:
-            return (
-                "Error: view-passcode service not initialized "
-                "(missing SYSTEM_ENCRYPTION_KEY or lifespan "
-                "did not wire it; check daemon logs)."
-            )
+            # A14 — the cause is NAMED, never guessed. The old
+            # envelope asserted "missing SYSTEM_ENCRYPTION_KEY" for
+            # an absence that has three distinct causes; the
+            # classifier observes which one it is.
+            reason = _passcode_absence_reason(manager, service)
+            return f"Error: {_passcode_absence_envelope(reason)}"
         # Mint or refresh — the agent id (Cardinal #2) is the
         # privileged mint actor. ``current_instance_id`` is
         # carried by the tool factory closure (parity with

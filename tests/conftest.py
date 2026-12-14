@@ -915,3 +915,53 @@ def _rogue_containment_port_claims_fence(tmp_path_factory):
     _os.environ["ENSEMBLE_PORT_CLAIMS_DIR"] = str(claims_dir)
     yield
     _os.environ.pop("ENSEMBLE_PORT_CLAIMS_DIR", None)
+
+
+# ── The BOOT-SWEEP ISOLATION (root autouse) ────────────────────────────────
+# R-C / N13 (review, 2026-12-12): ``daemon.api._boot_ram_guard`` runs the
+# REAL ``ram_guard.platform.linux_cgroup.boot_sweep()`` whenever the guard
+# switch is on — and the sweep issues ``systemctl stop`` against EVERY
+# lingering ``ensemble-exec-*.service`` unit on the HOST, with no ownership
+# filter.  In a test that is a live hazard: it stopped this lane's own
+# invoking shell twice and an ``iqa-harness`` unit once (2026-12-12, 18:36Z).
+#
+# The per-file opt-in fixtures (``test_ram_guard_platform_gate.py``,
+# ``test_ram_guard_events.py``) protect the two files that actually reach the
+# sweep.  THIS root fixture is the blanket: the switch is ON by default when
+# ``ENSEMBLE_RAM_GUARD`` is absent (``config.py:1457-1458``), so ANY future
+# test that enters the real lifespan would fire a HOST-WIDE stop.
+#
+# KILL-SWITCH (documented here, as required):
+#   ``ENSEMBLE_TEST_BOOT_SWEEP_OVERLAY=0``  ⇒ the root overlay is DISABLED
+#   (the per-file fixtures stay) — the tier-1 with/without comparison needs
+#   both sides WITHOUT deleting this file.
+#
+# BYPASS: ``ENSEMBLE_RAM_GUARD_REAL_SCOPE=1`` ⇒ the overlay is skipped for
+# that process — the real-containment pack needs the REAL ``systemctl``.
+#
+# It changes NO assertion and NO test's behaviour other than intercepting the
+# host stop: it returns a SUCCESSFUL ``CommandResult`` only for
+# ``systemctl stop <ensemble-exec-*>``, so ``boot_sweep``'s
+# ``(stopped_count, errors)`` is unchanged (``cleanup_unit`` discards
+# ``stop_unit``'s boolean; ``boot_sweep`` counts the stop regardless of the
+# return code and appends to ``errors`` only on an exception).
+@pytest.fixture(autouse=True)
+def _isolate_boot_sweep_host_stop(monkeypatch):
+    import os as _os
+
+    def _disabled(value) -> bool:
+        return str(value or "").strip().lower() in ("0", "false", "no", "off")
+
+    if _disabled(_os.environ.get("ENSEMBLE_TEST_BOOT_SWEEP_OVERLAY", "")):
+        yield
+        return
+    real_scope = str(_os.environ.get("ENSEMBLE_RAM_GUARD_REAL_SCOPE", "") or "").strip().lower()
+    if real_scope and real_scope not in ("0", "false", "no", "off"):
+        # the REAL-scope pack needs the REAL systemctl
+        yield
+        return
+
+    from tests.helpers.ram_guard_boot_sweep_overlay import isolate_boot_sweep
+
+    isolate_boot_sweep(monkeypatch)
+    yield

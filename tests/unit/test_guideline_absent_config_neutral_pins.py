@@ -42,13 +42,17 @@ with ONE documented extension this register needs):
 
 PIN-FORM RULE (the correction of record for THIS merge): LINE/RANGE
 pins are used ONLY for files NO sibling module edits in this merge
-(``daemon/config.py``, ``daemon/services/snapshot_settings_utils.py``,
-``daemon/tools/upgrade_journal.py``); EVERY other cited file carries
-TOKEN pins, because sibling modules in this same merge edit those files
-and line numbers rot at merge time.  The register therefore carries NO
-pending-pin form: the two gates that LAND with sibling modules are
-token-pinned at STABLE anchors that exist in this base AND survive the
-landing (the ``def clear_all`` methods; the env-override expression).
+(``daemon/services/snapshot_settings_utils.py``,
+``daemon/services/ram_guard/guard.py``, ``daemon/services/metrics_gate.py``);
+EVERY other cited file carries TOKEN pins, because sibling modules in this
+same merge edit those files and line numbers rot at merge time.  The
+register therefore carries NO pending-pin form: the two gates that LAND with
+sibling modules are token-pinned at STABLE anchors that exist in this base
+AND survive the landing (the ``def clear_all`` methods; the env-override
+expression).  The live-views standalone role's seven pins (rows 12-15) are
+TOKEN pins for the same reason — the standalone lane edits
+``daemon/config.py``, ``daemon/services/standalone_mode.py`` and
+``daemon/standalone_public_app.py`` in this same merge.
 
 RESOLUTION RULES (:func:`resolve_pins`):
 
@@ -152,21 +156,21 @@ CARVE_OUT_SENTENCE = (
     + "'s ruling on the admission rule"
 )
 
-#: The register's EXACT shipped pin count after the chat-bound-instance-
-#: lifecycle Phase 2 revision of the guideline: 4 line/range pins + 36
-#: token pins (36 shipped + 4 added — two per exception row, rows 12 and
-#: 13: the registry-row token + the exposure sentence).  Asserted with
-#: ``==`` (not ``>=``): DELETING any pin REDs the suite, and ADDING any pin
-#: REDs it too.  If the count ever legitimately changes, this constant
-#: changes WITH the register — never silently loosened.
-EXPECTED_PIN_COUNT = 40
+#: The register's EXACT shipped pin count after the live-views standalone
+#: role revision (rows 12-15) AND the chat-bound-instance-lifecycle Phase 2
+#: revision (rows 16-17) of the guideline: 4 line/range pins + 43 token
+#: pins (36 shipped + 7 + 4).  Asserted with ``==`` (not ``>=``): DELETING
+#: any pin REDs the suite, and ADDING any pin REDs it too.  If the count ever
+#: legitimately changes, this constant changes WITH the register — never
+#: silently loosened.
+EXPECTED_PIN_COUNT = 47
 
 #: The non-vacuity floor: a register that parses to fewer real pins
 #: than this is a register that silently rotted — fail, never pass.
 #: Held at the same value as :data:`EXPECTED_PIN_COUNT` so a truncated
 #: register trips BOTH the floor and the exact-count control (an empty
 #: or 1-pin register can never pass vacuously).
-MIN_PINS = 40
+MIN_PINS = 47
 
 _BEGIN = "<!-- pin-register: begin -->"
 _END = "<!-- pin-register: end -->"
@@ -745,7 +749,7 @@ class TestRealRegister:
         assert len(pins) >= MIN_PINS
         kinds = sorted(p.kind for p in pins)
         assert kinds.count("line") == 4, kinds
-        assert kinds.count("token") == 36, kinds
+        assert kinds.count("token") == 43, kinds
         assert kinds.count("exists") == 0, kinds
 
     def test_all_pins_resolve_green_against_the_real_tree(self):

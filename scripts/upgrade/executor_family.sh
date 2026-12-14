@@ -112,6 +112,8 @@ scripts/upgrade/stage.sh
 scripts/upgrade/status.sh
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
+scripts/systemd/ensemble-views
+scripts/systemd/ensemble-views.service
 scripts/maintenance/disk_sweep_fence.sh
 scripts/maintenance/disk_inflight_detector.py
 scripts/maintenance/disk_class_budget.py
@@ -175,10 +177,19 @@ executor_family_daemon_slice_paths() {
 # detector's .py is NOT here: its mode is 100644 (it is always run as
 # ``<python> <script>``), and listing a non-executable member in this list
 # would make executor_family_install FAIL its exec-bit post-condition.
+#
+# scripts/systemd/ensemble-views is here for THE SAME reason: it is an
+# executable .sh that the public-surface unit runs DIRECTLY (the unit's
+# ExecStart), so a copy that dropped its exec bit would arrive unusable — a
+# non-executable wrapper is a broken unit (systemd refuses to start it).  The
+# unit artifact beside it (scripts/systemd/ensemble-views.service) is NOT
+# here: it is 100644 by nature, and listing a non-executable member in this
+# list would make executor_family_install FAIL its exec-bit post-condition.
 executor_family_exec_paths() {
     cat <<'EOF'
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
+scripts/systemd/ensemble-views
 scripts/maintenance/disk_sweep_fence.sh
 scripts/maintenance/run_disk_inflight_detector.sh
 scripts/maintenance/retire_stage_trees.sh
