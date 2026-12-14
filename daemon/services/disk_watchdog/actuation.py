@@ -38,6 +38,8 @@ token as the final non-empty line — ``kind=disk-cleanup`` or
 
 from __future__ import annotations
 
+import asyncio
+
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -348,101 +350,148 @@ class Actuator:
         finally:
             self._dispatch_lock.release()
 
-        # ── 3. the commission ──────────────────────────────────────────────
-        message = self.build_commission(verdict, kind, reason=reason)
-
-        # ── 4. the INTERNAL DISPATCH API ───────────────────────────────────
-        job_queue_service = (
-            self._job_queue_service_provider()
-            if self._job_queue_service_provider is not None
-            else self._resolve_job_service()
-        )
-        if job_queue_service is None:
-            if reserved_anchor_id is not None:
-                self._fences.void_anchor(reserved_anchor_id)
-            return DispatchResult(
-                dispatched=False,
-                refused_reason=(
-                    "refused: job queue service unavailable — dispatch "
-                    "not possible (fail-closed; the reservation was voided)"
-                ),
-            )
         try:
-            # C1: enqueue is ``async def`` on the real JobQueueService —
-            # it MUST be awaited, otherwise the coroutine is dropped, no
-            # job exists, and the receipt would name a phantom lane.
-            job = await job_queue_service.enqueue(
-                agent_id=agent_id,
-                message=message,
-                source="disk_watchdog",
-                priority=LANE_PRIORITY,
-                metadata={
-                    "disk_watchdog": {
-                        "kind": kind,
-                        "population": self._fences.population(),
-                        "used_ratio": verdict.used_ratio,
-                        "avail_bytes": verdict.avail_bytes,
-                        "relay": verdict.relay,
-                        "requester": requester or "scheduled-fire",
-                    }
-                },
-                job_type="task",
-            )
-        except Exception as exc:  # noqa: BLE001 — fail-closed, said via alert
-            # W3 + C1: VOID the reservation — no live anchor survives a
-            # failed dispatch (rule 6 would otherwise bar the population
-            # for 24 h on a lane that never existed).
-            if reserved_anchor_id is not None:
-                self._fences.void_anchor(reserved_anchor_id)
-            logger.warning(
-                "[disk-watchdog] dispatch failed (%s: %s) — reservation "
-                "voided (fail-closed)",
-                type(exc).__name__,
-                exc,
-            )
-            return DispatchResult(
-                dispatched=False,
-                refused_reason=(
-                    f"refused: dispatch failed ({type(exc).__name__}: {exc}) "
-                    "— the reservation was voided, no live anchor was left"
-                ),
-            )
+            # ── 3. the commission ──────────────────────────────────────────────
+            message = self.build_commission(verdict, kind, reason=reason)
 
-        lane_ref = str(getattr(job, "job_id", "") or "")
-        if not lane_ref:
-            # A job object with no id cannot be referenced: the lane would
-            # be a PHANTOM (dispatched=True, lane_ref="") — exactly the C1
-            # defect. Void and refuse instead.
-            if reserved_anchor_id is not None:
-                self._fences.void_anchor(reserved_anchor_id)
-            return DispatchResult(
-                dispatched=False,
-                refused_reason=(
-                    "refused: the enqueued job carried no id — a lane with "
-                    "an empty reference is a phantom (fail-closed; the "
-                    "reservation was voided)"
-                ),
+            # ── 4. the INTERNAL DISPATCH API ───────────────────────────────────
+            job_queue_service = (
+                self._job_queue_service_provider()
+                if self._job_queue_service_provider is not None
+                else self._resolve_job_service()
             )
-
-        anchor_id = reserved_anchor_id
-        if anchor_id is not None:
-            # Stamp the REAL reference onto the reservation. The row is
-            # the window claim; the stamp is the record.
-            try:
-                self._fences.update_anchor(anchor_id, lane_ref)
-            except Exception:  # noqa: BLE001 — the lane IS dispatched
-                logger.exception(
-                    "[disk-watchdog] anchor STAMP failed AFTER dispatch — "
-                    "the reservation stands (window claimed) but its "
-                    "lane_ref is empty; inspect disk_watchdog_lane_anchor"
+            if job_queue_service is None:
+                if reserved_anchor_id is not None:
+                    self._fences.void_anchor(reserved_anchor_id)
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        "refused: job queue service unavailable — dispatch "
+                        "not possible (fail-closed; the reservation was voided)"
+                    ),
                 )
-        return DispatchResult(
-            dispatched=True,
-            lane_ref=lane_ref,
-            agent_id=agent_id,
-            anchor_id=anchor_id,
-            detail={"census": decision.census},
-        )
+            try:
+                # C1: enqueue is ``async def`` on the real JobQueueService —
+                # it MUST be awaited, otherwise the coroutine is dropped, no
+                # job exists, and the receipt would name a phantom lane.
+                job = await job_queue_service.enqueue(
+                    agent_id=agent_id,
+                    message=message,
+                    source="disk_watchdog",
+                    priority=LANE_PRIORITY,
+                    metadata={
+                        "disk_watchdog": {
+                            "kind": kind,
+                            "population": self._fences.population(),
+                            "used_ratio": verdict.used_ratio,
+                            "avail_bytes": verdict.avail_bytes,
+                            "relay": verdict.relay,
+                            "requester": requester or "scheduled-fire",
+                        }
+                    },
+                    job_type="task",
+                )
+            except Exception as exc:  # noqa: BLE001 — fail-closed, said via alert
+                # W3 + C1: VOID the reservation — no live anchor survives a
+                # failed dispatch (rule 6 would otherwise bar the population
+                # for 24 h on a lane that never existed).
+                if reserved_anchor_id is not None:
+                    self._fences.void_anchor(reserved_anchor_id)
+                logger.warning(
+                    "[disk-watchdog] dispatch failed (%s: %s) — reservation "
+                    "voided (fail-closed)",
+                    type(exc).__name__,
+                    exc,
+                )
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        f"refused: dispatch failed ({type(exc).__name__}: {exc}) "
+                        "— the reservation was voided, no live anchor was left"
+                    ),
+                )
+
+            lane_ref = str(getattr(job, "job_id", "") or "")
+            if not lane_ref:
+                # A job object with no id cannot be referenced: the lane would
+                # be a PHANTOM (dispatched=True, lane_ref="") — exactly the C1
+                # defect. Void and refuse instead.
+                if reserved_anchor_id is not None:
+                    self._fences.void_anchor(reserved_anchor_id)
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        "refused: the enqueued job carried no id — a lane with "
+                        "an empty reference is a phantom (fail-closed; the "
+                        "reservation was voided)"
+                    ),
+                )
+
+            anchor_id = reserved_anchor_id
+            if anchor_id is not None:
+                # Stamp the REAL reference onto the reservation. The row is
+                # the window claim; the stamp is the record.
+                try:
+                    self._fences.update_anchor(anchor_id, lane_ref)
+                except Exception:  # noqa: BLE001 — the lane IS dispatched
+                    logger.exception(
+                        "[disk-watchdog] anchor STAMP failed AFTER dispatch — "
+                        "the reservation stands (window claimed) but its "
+                        "lane_ref is empty; inspect disk_watchdog_lane_anchor"
+                    )
+            return DispatchResult(
+                dispatched=True,
+                lane_ref=lane_ref,
+                agent_id=agent_id,
+                anchor_id=anchor_id,
+                detail={"census": decision.census},
+            )
+
+        except asyncio.CancelledError:
+            # B1/R1: cancellation-safe compensation, then RE-RAISE
+            # (the cancellation is never swallowed).
+            self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
+            raise
+        except BaseException:
+            # Any other BaseException (SystemExit/KeyboardInterrupt):
+            # the same compensation; the original is never swallowed.
+            self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
+            raise
+
+    def _compensate_cancelled_dispatch(self, reserved_anchor_id, verdict) -> None:
+        """B1/R1: undo a reservation + a burned token when the dispatch
+        is CANCELLED (or otherwise aborted) after the atomic section but
+        BEFORE a lane exists.
+
+        ``asyncio.CancelledError`` is a ``BaseException`` — the enqueue's
+        ``except Exception`` never saw it, so pre-fix the anchor survived
+        with ``lane_ref=''`` (rule 6 barred the population for 24 h) and
+        the one-shot token stayed burned. Both are compensated here; the
+        caller RE-RAISES (a cancellation is never swallowed).
+        """
+        if reserved_anchor_id is not None:
+            try:
+                self._fences.void_anchor(reserved_anchor_id)
+            except Exception:  # noqa: BLE001 — best-effort, logged LOUD
+                logger.exception(
+                    "[disk-watchdog] cancellation compensation: anchor "
+                    "VOID failed — a reservation may survive (inspect "
+                    "disk_watchdog_lane_anchor id=%s)",
+                    reserved_anchor_id,
+                )
+        release = getattr(self._evaluator, "release_token", None)
+        if callable(release) and getattr(verdict, "token", ""):
+            try:
+                release(
+                    verdict.token,
+                    kind=verdict.kind,
+                    population=verdict.population,
+                )
+            except Exception:  # noqa: BLE001 — never mask the cancellation
+                logger.exception(
+                    "[disk-watchdog] cancellation compensation: token "
+                    "RELEASE failed"
+                )
 
     # ── helpers ─────────────────────────────────────────────────────────
 

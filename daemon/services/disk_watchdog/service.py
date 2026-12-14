@@ -66,6 +66,10 @@ ALERT_DEDUPE_CAP = 32
 #: loop. The sampler thread WAITS so a dispatch failure cannot vanish.
 FOLLOW_THROUGH_TIMEOUT_S = 60.0
 
+#: W-3 — bounded drain of on-loop hand-off tasks at disarm (they are
+#: TRACKED; a still-pending task is reported, never silently dropped).
+HANDOFF_DRAIN_TIMEOUT_S = 10.0
+
 #: W7 — a tick gap above this multiple of the interval is a STALL (the
 #: watchdog was blind; say so rather than silently resume).
 STALE_GAP_FACTOR = 3.0
@@ -150,7 +154,14 @@ class DiskWatchdogService:
         self._armed_at: str | None = None
         # W1: a MANUAL tick must not ALSO be followed through by the
         # sampler's own consumer (run_now does the follow-through once).
-        self._manual_tick = False
+        # RACE-SAFE: the mute is scoped to the OWNING THREAD — a scheduled
+        # tick landing on the sampler thread inside the window is NEVER
+        # muted (pre-fix, a plain bool permanently dropped that tick's
+        # follow-through).
+        self._manual_tick_owner: int | None = None
+        # W-3: on-loop hand-off tasks — TRACKED so ``disarm`` drains them
+        # and a failure can be escalated to an ALERT (never log-only).
+        self._onloop_tasks: set = set()
 
     # ── lifecycle ───────────────────────────────────────────────────────
 
@@ -206,14 +217,43 @@ class DiskWatchdogService:
         return await self.status()
 
     async def disarm(self) -> dict:
-        """Stop/join the sampler thread; publish up=0."""
+        """Stop/join the sampler thread; DRAIN on-loop hand-offs; up=0."""
         thread = self.sampler.stop()
+        drained = 0
+        # W-3: drain tracked on-loop hand-off tasks (and any alert tasks
+        # they spawned). Bounded; a leftover is REPORTED, never silently
+        # dropped.
+        for _ in range(3):
+            pending = [t for t in list(self._onloop_tasks) if not t.done()]
+            if not pending:
+                break
+            try:
+                done, still = await asyncio.wait(
+                    pending, timeout=HANDOFF_DRAIN_TIMEOUT_S
+                )
+                drained += len(done)
+                for _leftover in still:
+                    logger.warning(
+                        "[disk-watchdog] on-loop hand-off still pending at "
+                        "disarm after %.0fs — abandoning (tracked task)",
+                        HANDOFF_DRAIN_TIMEOUT_S,
+                    )
+            except Exception:  # noqa: BLE001 — disarm never raises on drain
+                logger.exception(
+                    "[disk-watchdog] on-loop hand-off DRAIN failed"
+                )
+                break
+        self._onloop_tasks.clear()
         liveness.publish(
             up=False,
             last_sample_age_s=self.sampler.last_sample_age_seconds(),
             sustained=False,
         )
-        return {"stopped": True, "thread_joined": thread is not None}
+        return {
+            "stopped": True,
+            "thread_joined": thread is not None,
+            "handoffs_drained": drained,
+        }
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         """Bind the daemon loop (called from the lifespan, which owns a
@@ -229,10 +269,12 @@ class DiskWatchdogService:
         the bound loop; without a bound loop it runs on THIS thread in
         a fresh loop (our own daemon thread — never the main loop).
         """
-        if self._manual_tick:
+        if self._manual_tick_owner == threading.get_ident():
             # W1: run_now drives its own follow-through for this sample —
             # the consumer must not double it (double alerts, double
-            # fence reads, a second dispatch attempt).
+            # fence reads, a second dispatch attempt). THREAD-SCOPED: a
+            # scheduled tick racing inside the window still follows
+            # through (no permanently-muted tick).
             return
         try:
             samples = self.sampler.ring_snapshot()
@@ -262,24 +304,61 @@ class DiskWatchdogService:
             self._schedule_follow_through(verdict, reason="scheduled tick")
         self._maybe_prune_samples()
 
-    @staticmethod
-    def _log_handed_failure(task: Any) -> None:
+    def _on_handed_task_done(self, task: Any) -> None:
         """Done-callback for a SCHEDULED hand-off (the loop-thread path).
 
-        C1's contract is "a failure cannot vanish". On the loop thread
-        the caller cannot block-wait without stalling the very loop the
-        coroutine needs (the fix-round-3 self-deadlock guard in
-        ``_hand_off``); this callback carries the reporting instead of
-        ``.result()``.
+        C1's contract is "a failure cannot vanish"; W-3 strengthens it to
+        RULE 5 — a failure is not merely LOGGED, it is ALERTED (reported,
+        never silent). On the loop thread the caller cannot block-wait
+        without stalling the very loop the coroutine needs (the
+        fix-round-3 self-deadlock guard in ``_hand_off``), so this
+        callback carries the escalation instead of ``.result()``.
         """
+        self._onloop_tasks.discard(task)
         if task.cancelled():
             return
         exc = task.exception()
-        if exc is not None:
-            logger.warning(
-                "[disk-watchdog] handed coroutine failed (loop thread, "
-                "scheduled)",
-                exc_info=(type(exc), exc, exc.__traceback__),
+        if exc is None:
+            return
+        logger.warning(
+            "[disk-watchdog] handed coroutine failed (loop thread, "
+            "scheduled) — escalating to an alert",
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # loop already gone — the log stands
+            return
+        alert_task = loop.create_task(self._alert_handoff_failure(exc))
+        self._onloop_tasks.add(alert_task)
+        alert_task.add_done_callback(self._discard_task)
+
+    def _discard_task(self, task: Any) -> None:
+        """Completion callback for escalation tasks (no recursion)."""
+        self._onloop_tasks.discard(task)
+        if not task.cancelled():
+            task.exception()  # retrieve — never leave an unretrieved exc
+
+    async def _alert_handoff_failure(self, exc: BaseException) -> None:
+        """W-3 / rule 5: SAY an on-loop hand-off failure (alert, not log)."""
+        try:
+            await self._alert_once(
+                key=("handoff_failure",),
+                severity="caution",
+                state="firing",
+                text=(
+                    "disk watchdog on-loop hand-off FAILED "
+                    f"({type(exc).__name__}: {exc}) — the follow-through "
+                    "may be incomplete; reported, never silent."
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={"error": f"{type(exc).__name__}: {exc}"},
+                cfg=self.config,
+            )
+        except Exception:  # noqa: BLE001 — alerting never kills the loop
+            logger.exception(
+                "[disk-watchdog] hand-off failure ALERT could not be emitted"
             )
 
     def _hand_off(self, coro: Any) -> None:
@@ -303,8 +382,10 @@ class DiskWatchdogService:
                 running = None
             if running is loop:
                 # ON the loop thread — never block it on .result().
+                # W-3: TRACKED so disarm drains it; failures ALERT.
                 task = loop.create_task(coro)
-                task.add_done_callback(self._log_handed_failure)
+                self._onloop_tasks.add(task)
+                task.add_done_callback(self._on_handed_task_done)
                 return
             future = asyncio.run_coroutine_threadsafe(coro, loop)
             try:
@@ -509,11 +590,14 @@ class DiskWatchdogService:
         # is unnecessary: statvfs is microseconds). W1: the sampler's own
         # consumer is muted for this tick — run_now is the SINGLE
         # follow-through for the sample it just took.
-        self._manual_tick = True
+        # W1 (race-safe): the mute is scoped to THIS thread — only the
+        # tick we are about to take is muted; a scheduled tick on the
+        # sampler thread inside the window still follows through.
+        self._manual_tick_owner = threading.get_ident()
         try:
             sample = self.sampler.tick()
         finally:
-            self._manual_tick = False
+            self._manual_tick_owner = None
         samples = self.sampler.ring_snapshot()
         verdict = self.evaluator.evaluate(samples)
         liveness.publish(
@@ -688,8 +772,10 @@ class DiskWatchdogService:
         # can no longer shadow, duplicate, or hijack the backstop.
         existing = await asyncio.to_thread(self._find_system_row, repo)
         if existing is not None:
-            self._backstop_source_id = getattr(existing, "source_id", None)
-            return self._backstop_source_id
+            # R3/W-5: adopt only after RE-ASSERTING + repairing the
+            # canonical contract and RESETTING a stopped row (the boot
+            # filter skips status=stopped — "ensured" must mean "fires").
+            return await self._adopt_backstop_row(repo, existing, condition)
 
         label = BACKSTOP_LABEL
         squatter = await asyncio.to_thread(self._find_live_row, repo, label)
@@ -720,25 +806,53 @@ class DiskWatchdogService:
             True,   # system_owned — THE PROTECTION FLAG
         )
         self._backstop_source_id = getattr(row, "source_id", None)
-        # Best-effort immediate start (the adapter otherwise starts on
-        # the next boot — autostart=True).
+        # W-5: the repository MINTS with status='stopped' and the boot
+        # filter SKIPS stopped rows — reset to 'starting' FIRST so a
+        # failed immediate start still fires on the next boot (durable).
+        await self._reset_backstop_status(repo, self._backstop_source_id)
+        started = False
         try:
             from daemon.services import scheduling_service
 
             started = await scheduling_service._rebuild_register_start(
                 self._backstop_source_id, row
             )
-            if not started:
-                logger.info(
-                    "[disk-watchdog] backstop adapter not started now — "
-                    "fires on next boot"
-                )
         except Exception as exc:  # noqa: BLE001 — row persists; fires on boot
             logger.warning(
-                "[disk-watchdog] backstop adapter start failed (fires on "
-                "next boot): %s",
+                "[disk-watchdog] backstop adapter start failed (durable: "
+                "status=starting so the next boot starts it): %s",
                 exc,
             )
+        if not started:
+            # W-5: never a silent "ensured" — SAY the degraded start.
+            logger.warning(
+                "[disk-watchdog] backstop adapter NOT running now — row "
+                "status reset to 'starting' (durable across restart)"
+            )
+            try:
+                await self._alert_once(
+                    key=("backstop_start_failed",),
+                    severity="caution",
+                    state="firing",
+                    text=(
+                        "disk watchdog backstop schedule is NOT running now "
+                        f"(source_id={self._backstop_source_id}) — the row "
+                        "is reset to status='starting' so the next boot "
+                        "starts it; the immediate start failed or was "
+                        "skipped."
+                    ),
+                    used_ratio=0.0,
+                    avail_bytes=0,
+                    payload={
+                        "source_id": self._backstop_source_id,
+                        "durable": "status=starting, autostart=True",
+                    },
+                    cfg=self.config,
+                )
+            except Exception:  # noqa: BLE001 — alerting is fail-open
+                logger.exception(
+                    "[disk-watchdog] backstop start-failure alert failed"
+                )
         logger.info(
             "[disk-watchdog] backstop schedule ensured: label=%s "
             "source_id=%s (system_owned=True, condition=%s)",
@@ -747,6 +861,115 @@ class DiskWatchdogService:
             condition,
         )
         return self._backstop_source_id
+
+    async def _reset_backstop_status(self, repo: Any, source_id: str | None) -> None:
+        """W-5: persist a non-stopped status so the BOOT FILTER starts
+        the row. The repository mints ``status='stopped'`` and the boot
+        filter skips stopped rows — a failed immediate start would
+        otherwise make "ensured" durable-false."""
+        updater = getattr(repo, "update_source_status", None)
+        if not callable(updater) or not source_id:
+            return
+        try:
+            await asyncio.to_thread(updater, source_id, "starting")
+        except Exception:  # noqa: BLE001 — repair is best-effort, LOUD
+            logger.exception(
+                "[disk-watchdog] backstop status RESET failed for %s — the "
+                "boot filter may skip the row (operator attention required)",
+                source_id,
+            )
+
+    async def _adopt_backstop_row(
+        self, repo: Any, row: Any, condition: dict
+    ) -> str | None:
+        """R3/W-5: adopt ONLY a PROTECTED row after re-asserting the
+        canonical contract.
+
+        ``_find_system_row`` already requires ``system_owned is True`` (a
+        POST-planted keyed row is never adopted). On adopt:
+        * RE-ASSERT schedule/agent/condition/timezone/enabled/autostart
+          via the daemon-internal write path (repair, NAMING the drift);
+        * RESET a stopped row to 'starting' and START it — the boot
+          filter skips status=stopped rows, so "ensured" must mean "will
+          actually fire", not merely "a row exists".
+
+        Identity stays the ID/system_key; no name-match.
+        """
+        source_id = getattr(row, "source_id", None)
+        cfg = dict(getattr(row, "config", None) or {})
+        expected = {
+            "agent": "ari",
+            "recurrence": "cron",
+            "schedule": "0 * * * *",
+            "timezone": "UTC",
+            "system_key": BACKSTOP_SYSTEM_KEY,
+            "condition": condition,
+        }
+        drift = [key for key, want in expected.items() if cfg.get(key) != want]
+        if getattr(row, "enabled", None) is not True:
+            drift.append("enabled")
+        if getattr(row, "autostart", None) is not True:
+            drift.append("autostart")
+        stopped = getattr(row, "status", None) in (None, "stopped")
+        if drift:
+            logger.warning(
+                "[disk-watchdog] backstop row %s DRIFT (%s) — REPAIRING via "
+                "the daemon-internal write path",
+                source_id,
+                ", ".join(drift),
+            )
+            updater = getattr(repo, "update_source_config", None)
+            if callable(updater):
+                try:
+                    repaired = await asyncio.to_thread(
+                        updater,
+                        source_id=source_id,
+                        source_type=getattr(row, "source_type", "scheduler"),
+                        name=getattr(row, "name", BACKSTOP_LABEL),
+                        config={**cfg, **expected},
+                        enabled=True,
+                        autostart=True,
+                    )
+                    if repaired is not None:
+                        row = repaired
+                except Exception:  # noqa: BLE001 — repair failure is LOUD
+                    logger.exception(
+                        "[disk-watchdog] backstop DRIFT REPAIR FAILED for %s "
+                        "(drift=%s) — the protected row remains non-canonical; "
+                        "operator attention required",
+                        source_id,
+                        ", ".join(drift),
+                    )
+            else:
+                logger.warning(
+                    "[disk-watchdog] backstop DRIFT (%s) on %s cannot be "
+                    "repaired (repository has no update path) — OPERATOR "
+                    "ATTENTION REQUIRED",
+                    ", ".join(drift),
+                    source_id,
+                )
+        if stopped or drift:
+            await self._reset_backstop_status(repo, source_id)
+            try:
+                from daemon.services import scheduling_service
+
+                started = await scheduling_service._rebuild_register_start(
+                    source_id, row
+                )
+                if not started:
+                    logger.warning(
+                        "[disk-watchdog] adopted backstop not started NOW — "
+                        "row reset to status=starting (durable: the next "
+                        "boot starts it)"
+                    )
+            except Exception as exc:  # noqa: BLE001 — durable via status
+                logger.warning(
+                    "[disk-watchdog] adopted backstop start failed (durable: "
+                    "status=starting so the next boot starts it): %s",
+                    exc,
+                )
+        self._backstop_source_id = source_id
+        return source_id
 
     def _find_system_row(self, repo: Any) -> Any | None:
         """The LIVE backstop row by SYSTEM IDENTITY (config ``system_key``).
@@ -770,6 +993,11 @@ class DiskWatchdogService:
                     if config.get("system_key") != BACKSTOP_SYSTEM_KEY:
                         continue
                     if getattr(row, "status", None) in (None, "cancelled"):
+                        continue
+                    # R3: identity ALSO requires the PROTECTION FLAG — a
+                    # POST-planted keyed row (system_owned != True) must
+                    # NEVER be adopted as the protected backstop.
+                    if getattr(row, "system_owned", None) is not True:
                         continue
                     return row
                 if len(page) != page_size:

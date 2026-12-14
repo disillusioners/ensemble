@@ -29,6 +29,11 @@ from daemon.constants import (
 )
 from daemon.routers.schemas import JobValidationError
 from daemon.utils import parse_utc_datetime, validate_instance_mode
+from daemon.services.scheduling_service import (
+    SystemOwnedScheduleError,
+    _is_system_owned,
+    assert_system_owned_writable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -260,6 +265,22 @@ async def create_source(source_create: SourceCreate, request: Request):
         config=source_create.config
     )
     final_config = {**source_create.config, **validated}
+
+    # C2/B1-R2: ``config.system_key`` is the SYSTEM identity of a
+    # daemon-minted row (the disk-watchdog backstop). It is NEVER a
+    # caller-writable key — a foreign row carrying it could impersonate
+    # (or shadow) the protected identity. Refuse outright.
+    if "system_key" in final_config:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "SYSTEM_KEY_RESERVED",
+                "message": (
+                    "config.system_key is reserved for daemon-internal "
+                    "writers; it cannot be set through the sources API."
+                ),
+            },
+        )
     
     # If instance_mode is reuse_instance, enforce max_concurrent = 1
     if final_config.get("instance_mode") == "reuse_instance":
@@ -394,6 +415,36 @@ async def update_source(source_id: str, source_update: SourceUpdate, request: Re
             }
         )
     
+    # C2/B1-R2: the system_owned guard (service layer; the ONE
+    # operator-only env override is honoured). A daemon-minted protected
+    # row must not be re-targeted through the generic sources API:
+    # name / config / autostart writes are REFUSED. (enabled=false is
+    # already refused above for scheduler rows; DELETE is refused in
+    # delete_source via the scheduler-lifecycle guard.)
+    guarded_fields = [
+        field
+        for field, value in (
+            ("name", source_update.name),
+            ("config", source_update.config),
+            ("autostart", source_update.autostart),
+        )
+        if value is not None
+    ]
+    if guarded_fields and _is_system_owned(existing):
+        try:
+            assert_system_owned_writable(
+                existing,
+                operation="rest-update:" + ",".join(guarded_fields),
+            )
+        except SystemOwnedScheduleError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "SYSTEM_OWNED_WRITE_REFUSED",
+                    "message": str(exc),
+                },
+            )
+
     # Merge updates
     updated_name = source_update.name if source_update.name is not None else existing.name
     updated_config = source_update.config if source_update.config is not None else existing.config
@@ -410,6 +461,29 @@ async def update_source(source_id: str, source_update: SourceUpdate, request: Re
                 **updated_config,
                 "webhook_secret": stored_secret,
             }
+
+    # C2/B1-R2: never let a generic update INJECT or CHANGE the system
+    # identity key on ANY row (a foreign row carrying system_key could be
+    # mistaken for the protected backstop). An unchanged echo is a no-op
+    # and stays allowed (GET->PUT round-trips survive).
+    if isinstance(updated_config, dict):
+        incoming_system_key = updated_config.get("system_key")
+        stored_system_key = (existing.config or {}).get("system_key")
+        if (
+            incoming_system_key is not None
+            and incoming_system_key != stored_system_key
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "SYSTEM_KEY_RESERVED",
+                    "message": (
+                        "config.system_key is reserved for daemon-internal "
+                        "writers; it cannot be set or changed through the "
+                        "sources API."
+                    ),
+                },
+            )
     updated_enabled = source_update.enabled if source_update.enabled is not None else existing.enabled
     updated_autostart = source_update.autostart if source_update.autostart is not None else getattr(existing, "autostart", True)
     

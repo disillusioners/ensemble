@@ -103,6 +103,10 @@ class Evaluator:
         # dataclass ``replace(verdict, kind=...)`` cannot re-target a
         # minted token at a different lane family (fix-round 1).
         self._live_tokens: dict[str, tuple[float, str, str]] = {}
+        # B1/R1: tokens BURNED by a dispatch that was then CANCELLED —
+        # kept (bounded) so ``release_token`` can re-arm exactly those,
+        # never a caller-invented string.
+        self._consumed_tokens: dict[str, tuple[float, str, str]] = {}
         # Guards _mint/_prune/verify_token/consume_token: the sampler
         # thread and the arm()'s to_thread boot tick can call
         # evaluate() CONCURRENTLY (fix-round 1) — an unguarded dict
@@ -287,11 +291,53 @@ class Evaluator:
     def consume_token(
         self, token: str, *, kind: str, population: str
     ) -> bool:
-        """Verify AND burn (one-shot) — the dispatch-time check."""
+        """Verify AND burn (one-shot) — the dispatch-time check.
+
+        B1/R1: the consumed binding is REMEMBERED (bounded) so a
+        dispatch CANCELLED after the burn can be compensated by
+        ``release_token`` — only a token this method actually burned is
+        in the map, so a hand-built string can never be re-armed.
+        """
         with self._lock:
             if not self.verify_token(token, kind=kind, population=population):
                 return False
-            self._live_tokens.pop(token, None)
+            bound = self._live_tokens.pop(token, None)
+            if bound is not None:
+                self._consumed_tokens[token] = bound
+                if len(self._consumed_tokens) > LIVE_TOKEN_CAP:
+                    for stale_token, _ in sorted(
+                        self._consumed_tokens.items(), key=lambda kv: kv[1][0]
+                    )[: len(self._consumed_tokens) - LIVE_TOKEN_CAP]:
+                        self._consumed_tokens.pop(stale_token, None)
+            return True
+
+    def release_token(
+        self, token: str, *, kind: str, population: str
+    ) -> bool:
+        """B1/R1 compensation: RE-ARM a token whose dispatch was
+        CANCELLED after the burn but before any lane existed.
+
+        Only a token ``consume_token`` actually burned is restorable
+        (the consumed map is the proof). The restored entry keeps its
+        original (kind, population) BINDING with a FRESH ``issued_at``,
+        so the retry is not blocked by the cancelled attempt's TTL
+        clock. Cancellation is never converted into an authorisation:
+        the token is the SAME evaluator mint, identically bound.
+        """
+        if not token:
+            return False
+        with self._lock:
+            bound = self._consumed_tokens.pop(token, None)
+            if bound is None:
+                return False
+            _issued_at, bound_kind, bound_population = bound
+            if bound_kind != kind or bound_population != population:
+                return False
+            self._live_tokens[token] = (
+                self._clock(),
+                bound_kind,
+                bound_population,
+            )
             return True
 
     def _prune(self) -> None:
