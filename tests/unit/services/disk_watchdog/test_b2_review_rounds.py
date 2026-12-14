@@ -219,6 +219,12 @@ def _service(engine, repo, *, sampler=None, jobs=None):
     alerter = _AlertRecorder()
     manager = FakeManager(job_service=jobs)
     manager._source_repository = repo
+    # I1: production always has a project repository; the queue-pause
+    # probe RAISES without one (fail-closed). Default: NOT paused.
+    manager._project_repository = SimpleNamespace(
+        get=lambda _pid: SimpleNamespace(job_queue_paused=False),
+        get_by_name=lambda _n: None,
+    )
     svc = DiskWatchdogService(
         manager=manager,
         engine=engine,

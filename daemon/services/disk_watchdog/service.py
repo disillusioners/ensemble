@@ -330,6 +330,8 @@ class DiskWatchdogService:
         the bound loop; without a bound loop it runs on THIS thread in
         a fresh loop (our own daemon thread — never the main loop).
         """
+        # I2: a DEAD lane must never stay silent behind a 24 h anchor.
+        self._check_lane_outcome()
         if _MANUAL_TICK.get():
             # W1/M15: run_now drives its own follow-through for this
             # sample — the consumer must not double it. The mute is the
@@ -422,25 +424,152 @@ class DiskWatchdogService:
         if not task.cancelled():
             task.exception()  # retrieve — never leave an unretrieved exc
 
+    _LANE_TERMINAL_FAILED = {"failed", "dead", "dead_letter"}
+
+    def _check_lane_outcome(self) -> None:
+        """I2: a DEAD lane must never stay silent behind a 24 h anchor.
+
+        Reads the LATEST anchor (rule 6) and, when it carries a
+        ``lane_ref``, the JobItem through the daemon's OWN repositories
+        (K4(a) term 1: in-process, no DSN). TERMINAL FAILED/DEAD ⇒ VOID
+        the anchor (a retry becomes admissible) + a loud alert carrying
+        the job's error; QUEUED/ACTIVE/DONE ⇒ the anchor stands; an
+        UNREADABLE row ⇒ UNKNOWN ⇒ alert (never assume success).
+        """
+        try:
+            anchor = storage.latest_anchor(
+                self.engine, self.fences.population()
+            )
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning(
+                "[disk-watchdog] lane-outcome anchor read failed",
+                exc_info=True,
+            )
+            return
+        if anchor is None:
+            return
+        lane_ref = str(getattr(anchor, "lane_ref", "") or "")
+        if not lane_ref:
+            return
+        qs = getattr(self.manager, "_job_queue_service", None)
+        repo = getattr(qs, "_repository", None) if qs is not None else None
+        if repo is None:
+            return
+        try:
+            job = repo.get(lane_ref)
+        except Exception as exc:  # noqa: BLE001 — UNKNOWN, never "fine"
+            logger.warning(
+                "[disk-watchdog] lane-outcome job read FAILED for %s "
+                "(%s) — UNKNOWN", lane_ref, exc,
+            )
+            self._hand_off(
+                self._alert_once(
+                    key=("lane_outcome_unknown", lane_ref),
+                    severity="caution",
+                    state="firing",
+                    text=(
+                        "disk watchdog cannot READ the state of reclaim "
+                        f"lane {lane_ref} — the rule-6 anchor stands but "
+                        "the lane's outcome is UNKNOWN; manual verification "
+                        "advised."
+                    ),
+                    used_ratio=0.0,
+                    avail_bytes=0,
+                    payload={
+                        "lane_ref": lane_ref,
+                        "anchor_id": getattr(anchor, "id", None),
+                        "error": f"{type(exc).__name__}: {exc}",
+                    },
+                    cfg=self.config,
+                )
+            )
+            return
+        if job is None:
+            return  # not visible yet — never assume failure
+        state = str(getattr(job, "admission_state", "") or "").lower()
+        error = str(
+            getattr(job, "error_message", None)
+            or getattr(job, "error", None)
+            or ""
+        )
+        failed = state in self._LANE_TERMINAL_FAILED or (
+            state == "done" and bool(error)
+        )
+        if not failed:
+            return
+        logger.error(
+            "[disk-watchdog] reclaim lane %s TERMINAL %s: %s — VOIDING "
+            "the rule-6 anchor (a retry becomes admissible)",
+            lane_ref, state or "?", error or "unknown",
+        )
+        try:
+            self.fences.void_anchor(int(getattr(anchor, "id")))
+        except Exception:  # noqa: BLE001 — the alert still fires
+            logger.exception(
+                "[disk-watchdog] lane-outcome anchor VOID failed "
+                "(anchor id=%s)", getattr(anchor, "id", None),
+            )
+        self._hand_off(
+            self._alert_once(
+                key=("lane_start_failed", lane_ref),
+                severity="critical",
+                state="firing",
+                text=(
+                    f"disk watchdog reclaim lane {lane_ref} DIED at start "
+                    f"(state={state}, error={error or 'unknown'}) — the "
+                    "rule-6 anchor was VOIDED so a retry is admissible; "
+                    "the disk problem is NOT being worked."
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={
+                    "lane_ref": lane_ref,
+                    "state": state,
+                    "error": error,
+                    "anchor_id": getattr(anchor, "id", None),
+                },
+                cfg=self.config,
+            )
+        )
+
     def _queue_paused(self) -> bool:
-        """G4: is the job queue PAUSED?
+        """I1/G4: is the job queue PAUSED? NEVER fail-open.
 
         The watchdog's jobs carry no ``project_id``, so the queue's own
-        downstream pause checks never see them — consult the daemon's
-        project repository directly (best-effort: no repo/getter ⇒ not
-        paused, the probe simply has nothing to read).
+        downstream pause checks never see them — resolve the DEFAULT
+        project through the repository's REAL accessors (``get_default``
+        does NOT exist on SQLModelProjectRepository: get / get_by_name /
+        get_by_shortname / list_projects). A MISSING repo or an
+        UNREADABLE/missing row RAISES: the actuator treats a raising probe
+        as PAUSED (fail-closed) — a broken read must never read as "not
+        paused" (the pre-I1 ``except → return False`` made the actuator's
+        fail-closed branch unreachable).
         """
         repo = getattr(self.manager, "_project_repository", None)
-        getter = getattr(repo, "get_default", None) if repo is not None else None
-        if not callable(getter):
-            return False
-        try:
-            project = getter()
-        except Exception:  # noqa: BLE001 — a broken read is not "paused"
-            logger.warning(
-                "[disk-watchdog] project pause read failed", exc_info=True
+        if repo is None:
+            raise RuntimeError(
+                "project repository unavailable — cannot verify the "
+                "job-queue pause state"
             )
-            return False
+        from daemon import constants as _constants
+
+        project = None
+        project_id = getattr(_constants, "SYSTEM_DEFAULT_PROJECT_ID", None)
+        getter = getattr(repo, "get", None)
+        if project_id and callable(getter):
+            project = getter(project_id)
+        if project is None:
+            by_name = getattr(repo, "get_by_name", None)
+            default_name = getattr(
+                _constants, "SYSTEM_DEFAULT_PROJECT_NAME", "__system_default__"
+            )
+            if callable(by_name):
+                project = by_name(default_name)
+        if project is None:
+            raise RuntimeError(
+                "default project not found — cannot verify the job-queue "
+                "pause state"
+            )
         return bool(getattr(project, "job_queue_paused", False))
 
     def _track_onloop_task(self, task: Any) -> None:
@@ -638,6 +767,8 @@ class DiskWatchdogService:
         sample exists or the newest is older than 3x interval, SAY it
         (per-key dedupe bounds the spam; the thread keeps retrying).
         """
+        # I2: the lane-outcome check runs on EVERY tick (success or not).
+        self._check_lane_outcome()
         if sample is not None:
             return
         age = self.sampler.last_sample_age_seconds()

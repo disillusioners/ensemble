@@ -85,6 +85,9 @@ LANE_PRIORITY = 2
 #: agent-callable off-switch): suppresses the enqueue but still alerts.
 DRY_RUN_ENV = "ENSEMBLE_DISK_WATCHDOG_DRY_RUN"
 
+#: I3 — the fallback announce must never strand a reservation: bounded.
+ANNOUNCE_TIMEOUT_S = 10.0
+
 _TRUTHY = {"1", "true", "yes", "on"}
 
 
@@ -199,6 +202,15 @@ class Actuator:
         the caller ALERTS the substitution (never silent). When NEITHER
         resolves, ``(None, ..)`` — the dispatch refuses loudly BEFORE the
         token burn / anchor reservation (rule 6 stays untouched).
+
+        HONEST HISTORY (I3): the PRE-G3 resolver returned a target it
+        never verified (the both-missing path returned the primary
+        unchecked). And the incident's start failure is NOT a
+        ``NotFoundError`` — no such class exists in the tree; the agent
+        resolution failure is ``ValueError("Agent not found: …")`` at
+        ``daemon/services/instance_lifecycle.py:1966`` (a start failure
+        may also be MCP/tool/team wiring). This probe makes "resolution
+        passes ⇒ the agent is a discovered row" hold by construction.
         """
         primary = KIND_TARGET_AGENT.get(kind)
         fallback = KIND_FALLBACK_AGENT.get(kind, "ari")
@@ -206,9 +218,12 @@ class Actuator:
         if primary and (registered is None or registered(primary)):
             return primary, False
         if registered is None:
-            # No registry at all: prefer the primary (the enqueue path
-            # fails loudly); nothing to verify against.
-            return primary or fallback, False
+            # No registry at all: nothing to verify against. Prefer the
+            # primary (the enqueue path fails loudly); when only the
+            # FALLBACK is returned, that IS a substitution — SAY it.
+            if primary:
+                return primary, False
+            return fallback, True
         if registered(fallback):
             return fallback, True
         return None, False
@@ -232,14 +247,21 @@ class Actuator:
             return None
 
     async def _announce_fallback(
-        self, agent_id: str, kind: str, reason: str, verdict: Any
+        self,
+        agent_id: str,
+        kind: str,
+        reason: str,
+        verdict: Any,
+        *,
+        primary: str | None = None,
     ) -> None:
-        """G3 / rule 5: SAY the fallback substitution (never silent)."""
+        """G3 / rule 5: SAY the fallback substitution, NAMING the primary."""
         logger.warning(
             "[disk-watchdog] dispatch target FELL BACK to %r for kind=%s "
-            "(the primary target is not a registered agent)",
+            "(the primary target %r is not a registered agent)",
             agent_id,
             kind,
+            primary,
         )
         emitter = self._alert_emitter
         if emitter is None:
@@ -249,12 +271,14 @@ class Actuator:
                 severity="caution",
                 text=(
                     "disk watchdog dispatch target FELL BACK to "
-                    f"{agent_id} for kind={kind} — the resolved primary is "
-                    "not a registered agent on this deployment."
+                    f"{agent_id} for kind={kind} — the primary "
+                    f"{primary!r} is not a registered agent on this "
+                    "deployment."
                 ),
                 payload={
                     "alert_key": ["dispatch_fallback", agent_id],
                     "fallback_agent": agent_id,
+                    "primary": primary,
                     "kind": kind,
                     "reason": reason,
                 },
@@ -521,8 +545,26 @@ class Actuator:
                     ),
                 )
             if fallback_used:
-                # G3: the substitution is SAID before the lane exists.
-                await self._announce_fallback(agent_id, kind, reason, verdict)
+                # G3/I3: the substitution is SAID before the lane exists,
+                # BOUNDED — a hung alert must never strand a fresh
+                # reservation + burned token (they live behind this await).
+                try:
+                    await asyncio.wait_for(
+                        self._announce_fallback(
+                            agent_id,
+                            kind,
+                            reason,
+                            verdict,
+                            primary=KIND_TARGET_AGENT.get(kind),
+                        ),
+                        timeout=ANNOUNCE_TIMEOUT_S,
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "[disk-watchdog] fallback ANNOUNCE timed out — "
+                        "proceeding (the dispatch is not held hostage by "
+                        "an alert)"
+                    )
 
             # D1 — THE TERMINAL SETTLE. ``enqueue`` commits its JobItem in
             # a worker thread (asyncio.to_thread) — cancelling the await does
@@ -883,6 +925,17 @@ class Actuator:
                 "[disk-watchdog] %s (no alert emitter wired)", text
             )
             return
+        # I3: settle alerts must NOT share one ("dispatched_lane", "")
+        # slot under the 30-min dedupe — key by (action, anchor).
+        emit_payload = dict(payload)
+        emit_payload.setdefault(
+            "alert_key",
+            [
+                "settle",
+                str(payload.get("action", "unknown")),
+                str(payload.get("anchor_id", "na")),
+            ],
+        )
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:  # loop gone — the log stands
@@ -890,7 +943,7 @@ class Actuator:
             return
         try:
             task = loop.create_task(
-                emitter(severity=severity, text=text, payload=payload)
+                emitter(severity=severity, text=text, payload=emit_payload)
             )
         except Exception:  # noqa: BLE001 — scheduling is best-effort
             logger.exception("[disk-watchdog] settle-alert scheduling failed")

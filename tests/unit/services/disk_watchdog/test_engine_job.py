@@ -84,7 +84,10 @@ def test_api_block_registers_via_aregister_fail_soft():
     ).read_text(encoding="utf-8")
     assert "build_disk_watchdog_spec" in api
     assert "disk_watchdog_registration" in api
-    assert "_disk_watchdog_registration_pass" in api
+    # I3: the registration pass is the extracted, behaviourally-pinned
+    # helper (the old inline pass symbol is gone).
+    assert "_register_disk_watchdog_spec" in api
+    assert "aregister" in api
     # The wiring text NEVER FLIPS the mode — it only states the ruling:
     # every occurrence inside the engine block is a DO-NOT-FLIP comment.
     engine_block = api.split("disk-watchdog OBSERVABILITY JobSpec")[1].split(

@@ -4542,13 +4542,10 @@ async def lifespan(app: FastAPI):
                 _all_specs, _disk_watchdog_spec
             )
 
-            async def _disk_watchdog_registration_pass():
-                await _engine_registry.aregister(_disk_watchdog_spec)
-
-            await run_boot_pass(
-                _disk_watchdog_registration_pass(),
-                float(_engine_cfg.boot_pass_deadline_seconds),
-                "disk_watchdog_registration",
+            await _register_disk_watchdog_spec(
+                _engine_registry,
+                _disk_watchdog_spec,
+                _engine_cfg.boot_pass_deadline_seconds,
             )
             logger.info(
                 "disk-watchdog: engine JobSpec registered (OBSERVABILITY "
@@ -4556,6 +4553,8 @@ async def lifespan(app: FastAPI):
             )
         except Exception as _exc:  # noqa: BLE001 — fail-soft, boot continues
             logger.error("disk-watchdog JobSpec registration failed: %s", _exc)
+            # I3: a registration failure is REPORTED, never log-only.
+            await _report_disk_watchdog_registration_failure(_exc, manager)
 
         _engine_gated_t0 = time.perf_counter()
 
@@ -8491,3 +8490,49 @@ def _engine_specs_with_disk_watchdog(all_specs, disk_watchdog_spec) -> list:
     concat site; a boot-concat pin drives it directly.
     """
     return [*all_specs, disk_watchdog_spec]
+
+
+async def _register_disk_watchdog_spec(registry, spec, deadline_seconds) -> None:
+    """I3: the ONE engine-JobSpec registration path (behaviourally pinned).
+
+    The pre-fix concat TypeError meant this pass NEVER RAN; extracting it
+    lets a test drive a fake registry and assert ``aregister(spec)`` is
+    actually called (a source-literal pin alone would stay green under a
+    re-spelled concat).
+    """
+
+    from daemon.services.engine.boot import run_boot_pass
+
+    async def _pass():
+        await registry.aregister(spec)
+
+    await run_boot_pass(
+        _pass(),
+        float(deadline_seconds),
+        "disk_watchdog_registration",
+    )
+
+
+async def _report_disk_watchdog_registration_failure(exc, manager) -> None:
+    """I3: a JobSpec registration failure is an ALERT, not a log line."""
+    try:
+        from daemon.services.disk_watchdog.alerts import Alerter
+
+        await Alerter(manager.engine, manager=manager).emit(
+            severity="caution",
+            state="firing",
+            text=(
+                "disk watchdog engine JobSpec REGISTRATION failed at boot "
+                f"({type(exc).__name__}: {exc}) — the watchdog mechanism "
+                "still runs (lifespan service); engine-level observability "
+                "is absent until fixed."
+            ),
+            used_ratio=0.0,
+            avail_bytes=0,
+            payload={"error": f"{type(exc).__name__}: {exc}"},
+        )
+    except Exception:  # noqa: BLE001 — alerting is fail-open
+        logger.warning(
+            "disk-watchdog registration-failure alert failed",
+            exc_info=True,
+        )
