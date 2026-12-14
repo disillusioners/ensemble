@@ -97,6 +97,67 @@ class TestP12TheZombieReaper:
         assert "terminated" in repo._TERMINAL_STATUSES_FOR_ZOMBIE_SCAN
         assert fenced not in list(repo.find_zombie_instances())
 
+    async def test_the_record_shield_skips_a_running_but_fenced_row_the_scan_selected(self):
+        """F-3 / P-ZOMBIE-SHIELD — the belt (the record exclusion in
+        ``cleanup_non_terminal_jobs``) was never EXERCISED: the CSV test
+        above seeds ``terminated``, which mechanism (i) — the scan's terminal
+        CSV — already excludes, so the shield could be deleted and nothing
+        went RED (the only other P-12 leg was the source-text pin).
+
+        This seed hits the shield: a RUNNING-but-fenced row (the crash
+        window) IS selected by the scan — asserted, so the test cannot pass
+        through mechanism (i) by accident — and the reaper must SKIP it
+        while still reaping a genuine zombie beside it (the positive control
+        proves the loop ran).  Named mutation (§10.3 ``P-ZOMBIE-SHIELD``):
+        disable the ``predecessor_is_fenced`` filter → the fenced row is
+        TERMINATED → RED.
+        """
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from daemon.repositories.instance.repository import SQLModelInstanceRepository
+        from daemon.services.job_queue_service import JobQueueService
+
+        engine = make_engine()
+        fenced, _successor = _fenced(engine, status="running")  # the crash window
+        zombie = seed_instance(engine, status="running")  # a genuine zombie
+        instance_repo = SQLModelInstanceRepository(engine=engine)
+        selected = list(instance_repo.find_zombie_instances())
+        assert fenced in selected, (
+            "the scan must SELECT the RUNNING-but-fenced row — mechanism (i) "
+            "(the terminal CSV) does not apply in the crash window"
+        )
+        assert zombie in selected
+
+        terminated: list[str] = []
+
+        async def _terminate(instance_id: str) -> None:
+            terminated.append(instance_id)
+
+        manager = SimpleNamespace(
+            _instance_repository=instance_repo,
+            _task_repo=MagicMock(has_instance_busy=MagicMock(return_value=False)),
+            terminate_instance=_terminate,
+        )
+        repo = MagicMock()
+        repo.batch_cancel_queued = MagicMock(return_value=0)
+        repo.find_active_jobs = MagicMock(return_value=[])
+        repo.find_jobs_by_instance = MagicMock(return_value=[])
+        service = JobQueueService.__new__(JobQueueService)
+        service._repository = repo
+        service._instance_manager = manager
+
+        result = await service.cleanup_non_terminal_jobs()
+
+        assert zombie in terminated, "the genuine zombie is reaped (the positive control)"
+        assert fenced not in terminated, (
+            "the reaper TERMINATED a fenced row — the record shield is off"
+        )
+        # (the scan also selects the idle SUCCESSOR — an idle row with no work is
+        # a zombie by the scan's own definition; it is not fenced, so it is
+        # reaped — the count is whatever the loop terminated, never a constant)
+        assert result["terminated_instances"] == len(terminated)
+
     def test_the_reapers_belt_consults_the_record(self):
         source = (REPO_ROOT / "daemon/services/job_queue_service.py").read_text()
         module = ast.parse(source)
@@ -189,6 +250,57 @@ class TestP16TheScheduleFireRedrive:
 
         assert supervisor._instance_is_superseded(fenced) is True
         assert supervisor._instance_is_superseded(successor) is False
+
+    async def test_the_redrive_consults_the_fence_before_the_dispatch(self):
+        """F-4 / P-16 — the U4 re-drive's consult (``redrive_execution`` →
+        ``_instance_is_superseded`` on the pinned caller) was UNPINNED: no
+        test named ``redrive_execution``, so deleting the consult went
+        GREEN.  Pinned BEHAVIOURALLY: a re-drive whose pinned caller is a
+        superseded row is REFUSED with ``superseded_target`` and NOTHING is
+        dispatched; the same re-drive onto a NON-fenced caller dispatches
+        (the positive control — proves the path reaches step 4, so the
+        refusal is the consult's, not an upstream gate's).
+        """
+        import asyncio
+        from types import SimpleNamespace
+
+        from daemon.repositories.instance.repository import SQLModelInstanceRepository
+        from daemon.sources.adapters.scheduler import SchedulerAdapter
+
+        engine = make_engine()
+        fenced, successor = _fenced(engine, status="running")
+
+        dispatched: list[str] = []
+
+        async def _execute_run(execution_id, trigger, semaphore_held=False):
+            dispatched.append(execution_id)
+            return {
+                "status": "dispatched",
+                "instance_id": "inst-driven",
+                "job_item_id": "jqi-1",
+            }
+
+        def _adapter(pinned: str) -> SchedulerAdapter:
+            adapter = SchedulerAdapter.__new__(SchedulerAdapter)
+            # ``source_id`` is a read-only base property → ``self.config.source_id``
+            adapter.config = SimpleNamespace(source_id="sched-1")
+            adapter._execution_semaphore = asyncio.Semaphore(1)
+            adapter._defer_bounds = lambda: (16, 86400)
+            adapter._defer_state = lambda: {}
+            adapter._defer_since_in_memory = None
+            adapter._instance_repo = SQLModelInstanceRepository(engine=engine)
+            # the pinned caller is NOT busy (idle) — only the fence can refuse
+            adapter._resolve_deferrable_target = lambda: (pinned, "idle")
+            adapter._execute_run = _execute_run
+            return adapter
+
+        refused = await _adapter(fenced).redrive_execution("exec-fenced")
+        assert refused == {"status": "refused", "error": "superseded_target"}, refused
+        assert dispatched == [], "the re-drive DISPATCHED onto a superseded target"
+
+        redriven = await _adapter(successor).redrive_execution("exec-live")
+        assert redriven["status"] == "redriven", redriven
+        assert dispatched == ["exec-live"]
 
 
 class TestP5NoHealerActs:

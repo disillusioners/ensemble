@@ -195,6 +195,7 @@
         "service",
         "settings",
         "shared_meta_kv",
+        "supersession-census",
         "system_restart",
         "system_upgrade",
         "time",
@@ -1724,6 +1725,9 @@
       "snapshot_create",
       "snapshot_search"
     ],
+    "supersession-census": [
+      "instance_retire"
+    ],
     "system": [
       "system_config",
       "system_env",
@@ -1880,6 +1884,7 @@
     "instance_mark",
     "instance_nudge",
     "instance_reclaim",
+    "instance_retire",
     "instance_terminate",
     "job_answer",
     "job_cancel",
@@ -2098,6 +2103,7 @@
     "secrets",
     "self-alarm",
     "settings",
+    "supersession-census",
     "system-log",
     "system_upgrade",
     "view-qa",
@@ -2110,15 +2116,15 @@
     "generator_version": 2,
     "inputs": {
       "agents": {
-        "content_sha256": "0ce1f1394b320676ec9a4e3b44c87b90f8c93a20ac6a74a740be4084492e7319",
-        "last_commit": "ec8234f5f0c77846232f142529298868bb4c014b"
+        "content_sha256": "b25b4acece821775f1a7f6e0506502bcacb010285f5155b07686e20b9da79727",
+        "last_commit": "503311cea052fe7a9fa6f40924793871928211e9"
       },
       "taxonomy": {
-        "content_sha256": "cf1888cb27ce0d96789eb67c71956a1311a48a1c7d3804a752adcc16fe20885e",
-        "last_commit": "0e359bba5c1a54e12d804cab45ea66c9347a91a8"
+        "content_sha256": "e52bba3f555b437b4b36bd6c7fe6ddd53ae1d9c803ce13a1955101739de6826a",
+        "last_commit": "503311cea052fe7a9fa6f40924793871928211e9"
       }
     },
-    "tree_commit": "b155a733ebc21e1d7f4a31c6006751461bad9c84"
+    "tree_commit": "b51f24b838642a72adc77e3a61f8355cd8bcee6c"
   },
   "runtime_only_categories": [
     "mcp",

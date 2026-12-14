@@ -26,6 +26,7 @@ from tests.unit._supersession_testkit import (
     make_manager,
     seed_instance,
     supersession_rows,
+    write_supersession_row,
 )
 
 
@@ -366,6 +367,187 @@ class TestP13TheSwallowedTerminate:
         assert "repoint_instance_mapping" in text
         assert "delete_instance_mapping" not in text
         assert "create_instance_mapping" not in text
+
+
+# ═════════════════════════════════════════════════════════════════════════
+# P-CAS-REPOINT — the re-point is a CAS that PRESERVES the binding keys (F-2)
+# ═════════════════════════════════════════════════════════════════════════
+
+#: The self-alarm binding keys the CAS re-point must carry THROUGH the write
+#: (mapper.py ``_BINDING_METADATA_KEYS``): the wholesale upsert replaces
+#: ``mapping_metadata`` with ``metadata or {}`` and DROPS them — the E1
+#: stranger-spawn door re-opens (plan §3.7 / §10.3 P-CAS-REPOINT).
+_CAS_BINDING_KEYS = {
+    "bound_to_caller": True,
+    "caller_instance_id": "<predecessor>",
+    "source": "self_alarm",
+}
+
+
+def _seed_chat_binding_with_keys(engine, *, instance_id, mapping_id="map-cas"):
+    from daemon.repositories.source.models import InstanceMapping
+
+    metadata = dict(_CAS_BINDING_KEYS, caller_instance_id=instance_id)
+    with Session(engine) as session:
+        session.add(
+            InstanceMapping(
+                mapping_id=mapping_id,
+                source_id="src-1",
+                external_user_id="user-1",
+                agent_instance_id=instance_id,
+                agent_id="leader",
+                agent_dir="/tmp/leader",
+                mapping_metadata=metadata,
+            )
+        )
+        session.commit()
+    return metadata
+
+
+class TestP3TheCasRepointKeepsTheBindingKeys:
+    """F-2 — the mapper CAS was UNASSERTED: the source-text pin above
+    (``test_the_choreography_never_deletes_the_mapping``) only proves the
+    registry names ``repoint_instance_mapping``; a re-point that DROPS
+    ``bound_to_caller`` / ``caller_instance_id`` / ``source`` stayed GREEN.
+
+    Asserted BEHAVIOURALLY at both re-point sites — the repository CAS and
+    the mapper's routing-time auto-heal:
+
+    * the write carries BOTH self-alarm binding keys (and ``source``)
+      THROUGH the re-point — byte-equal before and after;
+    * the write is a CAS: the WHERE carries the EXPECTED PREDECESSOR — a
+      stale/foreign expected id writes nothing (0 rows) and leaves the row
+      untouched; a loser re-reads, never overwrites.
+
+    Named mutation (§10.3 ``P-CAS-REPOINT``): re-point via
+    ``create_instance_mapping`` (the wholesale ``mapping_metadata``
+    replacement) → ``test_the_mapper_auto_heal_repoints_through_the_cas_and_keeps_every_binding_key``
+    REDs (the keys are gone).  Dropping the ``agent_instance_id = :expected``
+    predicate → ``test_the_cas_predicate_is_the_expected_predecessor`` REDs.
+    """
+
+    def test_the_repository_cas_carries_every_binding_key_through_the_write(self):
+        from daemon.repositories.source.repository import SQLModelSourceRepository
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="terminated")
+        successor = seed_instance(engine, status="idle")
+        metadata = _seed_chat_binding_with_keys(engine, instance_id=predecessor)
+        repo = SQLModelSourceRepository(engine)
+
+        assert repo.repoint_instance_mapping("src-1", "user-1", successor, predecessor) is True
+
+        row = repo.get_instance_mapping("src-1", "user-1")
+        assert row.agent_instance_id == successor, "the CAS moved the binding to S"
+        assert row.mapping_metadata == metadata, (
+            "the CAS write DROPPED a self-alarm binding key — the E1 "
+            f"stranger-spawn door re-opens: {row.mapping_metadata!r}"
+        )
+        for key in ("bound_to_caller", "caller_instance_id", "source"):
+            assert key in row.mapping_metadata, key
+
+    def test_the_cas_predicate_is_the_expected_predecessor(self):
+        """``WHERE … AND agent_instance_id = :expected`` — the predicate IS
+        the concurrency guard (no SELECT … FOR UPDATE exists).  A stale or
+        foreign expected id must write NOTHING; the current value must win."""
+        from daemon.repositories.source.repository import SQLModelSourceRepository
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="terminated")
+        successor = seed_instance(engine, status="idle")
+        other = seed_instance(engine, status="idle")
+        metadata = _seed_chat_binding_with_keys(engine, instance_id=predecessor)
+        repo = SQLModelSourceRepository(engine)
+
+        # a FOREIGN expected id: nothing matches → no write
+        assert repo.repoint_instance_mapping("src-1", "user-1", other, other) is False
+        row = repo.get_instance_mapping("src-1", "user-1")
+        assert row.agent_instance_id == predecessor
+        assert row.mapping_metadata == metadata
+
+        # the TRUE current value wins
+        assert repo.repoint_instance_mapping("src-1", "user-1", successor, predecessor) is True
+        # … and the now-STALE predecessor writes nothing (the loser's 0 rows)
+        assert repo.repoint_instance_mapping("src-1", "user-1", other, predecessor) is False
+        row = repo.get_instance_mapping("src-1", "user-1")
+        assert row.agent_instance_id == successor
+        assert row.mapping_metadata == metadata
+
+    async def test_the_mapper_auto_heal_repoints_through_the_cas_and_keeps_every_binding_key(self):
+        """The §3.7 routing-time auto-heal: the binding moves to S and the
+        self-alarm binding keys ride THROUGH it unchanged."""
+        from daemon.repositories.source.repository import SQLModelSourceRepository
+        from daemon.sources.mapper import InstanceMapper
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="terminated")
+        successor = seed_instance(engine, status="idle")
+        metadata = _seed_chat_binding_with_keys(engine, instance_id=predecessor)
+        write_supersession_row(
+            engine,
+            predecessor_instance_id=predecessor,
+            successor_instance_id=successor,
+            binding_source_id="src-1",
+            binding_external_user_id="user-1",
+        )
+        source_repo = SQLModelSourceRepository(engine)
+        mapper = InstanceMapper(source_repo, make_manager(engine))
+
+        resolved = await mapper._resolve_superseded_binding(
+            {"agent_instance_id": predecessor}, "src-1", "user-1"
+        )
+
+        assert resolved == successor
+        row = source_repo.get_instance_mapping("src-1", "user-1")
+        assert row.agent_instance_id == successor
+        assert row.mapping_metadata == metadata, (
+            "the auto-heal re-point DROPPED a binding key — it went through the "
+            f"wholesale upsert, not the CAS: {row.mapping_metadata!r}"
+        )
+
+    async def test_a_cas_loser_rereads_and_never_overwrites_the_moved_binding(self):
+        """Phase 2 already re-pointed: the mapper's CAS returns 0 rows; the
+        auto-heal RE-READS and routes to the current target — the row (and
+        its binding keys) are untouched."""
+        from daemon.repositories.source.repository import SQLModelSourceRepository
+        from daemon.sources.mapper import InstanceMapper
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="terminated")
+        successor = seed_instance(engine, status="idle")
+        metadata = _seed_chat_binding_with_keys(engine, instance_id=predecessor)
+        write_supersession_row(
+            engine,
+            predecessor_instance_id=predecessor,
+            successor_instance_id=successor,
+            binding_source_id="src-1",
+            binding_external_user_id="user-1",
+        )
+        source_repo = SQLModelSourceRepository(engine)
+        # Phase 2's re-point already landed (the act-level CAS)
+        assert source_repo.repoint_instance_mapping("src-1", "user-1", successor, predecessor)
+        moved_metadata = dict(metadata, phase2="landed")
+        from sqlmodel import select
+
+        from daemon.repositories.source.models import InstanceMapping
+
+        with Session(engine) as session:
+            row = session.exec(
+                select(InstanceMapping).where(InstanceMapping.mapping_id == "map-cas")
+            ).one()
+            row.mapping_metadata = dict(moved_metadata)
+            session.add(row)
+            session.commit()
+
+        mapper = InstanceMapper(source_repo, make_manager(engine))
+        resolved = await mapper._resolve_superseded_binding(
+            {"agent_instance_id": predecessor}, "src-1", "user-1"
+        )
+
+        assert resolved == successor, "the loser routes to the CURRENT target"
+        row = source_repo.get_instance_mapping("src-1", "user-1")
+        assert row.agent_instance_id == successor
+        assert row.mapping_metadata == moved_metadata, "the loser OVERWROTE the row"
 
 
 async def _async_list(items):
