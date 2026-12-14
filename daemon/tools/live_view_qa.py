@@ -76,6 +76,69 @@ def _resolve_live_views_service(manager):
     return getattr(manager, "live_views_service", None)
 
 
+def _view_log_prefix(view_id: str) -> str:
+    """The log-safe view-id prefix (Q1.3).
+
+    The FULL view id never appears in a log line on the embed
+    surface — diagnostics carry at most the first 8 hex characters.
+    """
+    return (view_id or "")[:8]
+
+
+def _resolve_caller_project(manager, instance_id: str):
+    """Return ``(project_id, shortnames)`` for the publishing instance.
+
+    The project SCOPE of a publish (Emperor condition Q3): the
+    project whose shortnames may be materialized as embeds.
+
+    Resolution (both hops are duck-typed — a manager without the
+    repositories simply resolves NOTHING, which the materializer
+    treats as "no scope" ⇒ every cross-root artifact is REFUSED, the
+    fail-closed direction):
+
+    1. ``instance_id`` → the instance row → its ``project_id``;
+    2. ``project_id`` → the project row → its ``shortnames`` tuple.
+
+    Returns ``(None, None)`` when either hop is unavailable — the
+    caller then publishes with ``project_id=None`` and NO materializing
+    scope.
+    """
+    if not instance_id:
+        return None, None
+    instance_repo = getattr(manager, "_instance_repository", None)
+    if instance_repo is None:
+        instance_repo = getattr(manager, "instance_repository", None)
+    if instance_repo is None or not callable(getattr(instance_repo, "get", None)):
+        return None, None
+    try:
+        instance = instance_repo.get(instance_id)
+    except Exception:  # noqa: BLE001 — an unreadable scope is NO scope
+        return None, None
+    if instance is None:
+        return None, None
+    project_id = getattr(instance, "project_id", None)
+    if not isinstance(project_id, str) or not project_id:
+        return None, None
+    project_repo = getattr(manager, "_project_repository", None)
+    if project_repo is None:
+        project_repo = getattr(manager, "project_repository", None)
+    if project_repo is None or not callable(getattr(project_repo, "get", None)):
+        return project_id, None
+    try:
+        project = project_repo.get(project_id)
+    except Exception:  # noqa: BLE001 — an unreadable scope is NO scope
+        return project_id, None
+    if project is None:
+        return project_id, None
+    raw = getattr(project, "shortnames", None)
+    if not isinstance(raw, (list, tuple, set)):
+        return project_id, None
+    shortnames = tuple(
+        s for s in raw if isinstance(s, str) and s.strip()
+    )
+    return project_id, (shortnames or None)
+
+
 def _validate_questions(questions: Any) -> str | None:
     if not isinstance(questions, list) or not questions:
         return "questions must be a non-empty list"
@@ -517,6 +580,15 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         if passcode_service is None:
             return _error("view-passcode service not initialized")
 
+        # The project scope of this publish (Emperor condition Q3): the
+        # project whose shortnames may be MATERIALIZED as embeds. The
+        # view carries the project id; the shortnames travel into the
+        # materializer (the service has no project repository of its
+        # own).
+        project_id, project_shortnames = _resolve_caller_project(
+            manager, caller_instance_id
+        )
+
         # create view
         try:
             view_id, write_token = service_interactive.create_view(
@@ -525,6 +597,7 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
                 title=title,
                 creator_agent_id=caller_agent_id,
                 creator_instance_id=caller_instance_id,
+                project_id=project_id,
             )
         except Exception as exc:
             return _error(f"failed to create view: {type(exc).__name__}")
@@ -599,6 +672,65 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             if not promoted:
                 _unlink_quietly(tmp_name)
 
+        # ── P5: an overwrite must not leave STALE embeds behind ────
+        # The publish mints a NEW view id; the PREVIOUS view at the
+        # same path keeps its row (the pinned overwrite behaviour) but
+        # its EMBED rows are dropped — the published path then carries
+        # exactly THIS publish's embeds. The service is duck-typed:
+        # a service that predates the helper simply keeps them.
+        if overwrite:
+            drop_stale = getattr(
+                service_interactive, "drop_embeds_for_path", None
+            )
+            if callable(drop_stale):
+                try:
+                    drop_stale(REPORTS_ROOT_NAME, rel)
+                except Exception as exc:  # noqa: BLE001 — reported, never raised
+                    logger.warning(
+                        "[view_qa_publish] stale-embed cleanup failed for "
+                        "%s: %s",
+                        rel,
+                        type(exc).__name__,
+                    )
+
+        # ── P5: materialize-or-link for the detail's iframes ──────
+        # Runs AFTER the page is durable: the transform only rewrites
+        # the STORED detail and the embed sidecar, so a failure there
+        # must never destroy a published page. On failure the detail
+        # keeps its original markup and the detail document's
+        # client-side hook degrades every iframe to a link card — the
+        # safe direction (the materializer never raises for a refused
+        # source; only an infrastructure fault can land here).
+        embed_note = ""
+        materialize = getattr(
+            service_interactive, "materialize_question_embeds", None
+        )
+        if callable(materialize):
+            try:
+                summary = materialize(
+                    view_id,
+                    live_views_service=live_views_service,
+                    passcode_service=passcode_service,
+                    project_shortnames=project_shortnames,
+                )
+            except Exception as exc:  # noqa: BLE001 — reported, never raised
+                logger.warning(
+                    "[view_qa_publish] embed materialization failed for "
+                    "view %s: %s",
+                    _view_log_prefix(view_id),
+                    type(exc).__name__,
+                )
+                summary = None
+            if isinstance(summary, dict):
+                materialized = int(summary.get("materialized") or 0)
+                link_cards = int(summary.get("link_cards") or 0)
+                dropped = int(summary.get("dropped") or 0)
+                if materialized or link_cards or dropped:
+                    embed_note = (
+                        f"Embeds: {materialized} materialized, "
+                        f"{link_cards} link card(s), {dropped} dropped"
+                    )
+
         public_url = live_views_service.build_public_url(REPORTS_ROOT_NAME, rel)
         if public_url is None:
             public_url = f"{live_views_service.public_base()}/views/public/{REPORTS_ROOT_NAME}/{rel}"
@@ -612,6 +744,8 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         )
         if _validation_note:
             out = out + "\n" + _validation_note
+        if embed_note:
+            out = out + "\n" + embed_note
         return out
 
     @register_tool_category("view-qa")

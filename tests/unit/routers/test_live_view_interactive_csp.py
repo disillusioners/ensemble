@@ -49,6 +49,7 @@ Test inventory:
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 from types import SimpleNamespace
@@ -578,3 +579,218 @@ class TestServiceLookup:
 
         service = LiveViewInteractiveService(engine=_Boom())
         assert service.find_view_by_path(_ROOT, _INTERACTIVE_REL) is None
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group G — the EMBED document's CSP (P5) + the Q&A page's zero delta
+# ─────────────────────────────────────────────────────────────────
+#
+# The embed document is the SECOND anonymous surface of the
+# interactive lane (the first is the detail document). It serves the
+# MATERIALIZED mockup's bytes — verbatim, unsanitized — under the
+# LOCKED policy of security-design §4.3 / A1.4.
+#
+# The router is duck-typed: the service is read from
+# ``app.state`` and only ``get_question_embed`` is called, so the
+# group needs no database.
+
+from daemon.routers.live_view_interactive import (  # noqa: E402
+    INTERACTIVE_PREFIX,
+    build_router as build_interactive_router,
+)
+
+#: The embed document's CSP — FULL STRING EQUALITY (§4.3 / A1.4).
+_EMBED_CSP = (
+    "default-src 'none'; "
+    "script-src 'unsafe-inline'; "
+    "style-src 'unsafe-inline'; "
+    "img-src data:; "
+    "font-src data:; "
+    "media-src data:; "
+    "connect-src 'none'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
+    "frame-ancestors 'self'"
+)
+
+#: The materialized mockup's bytes — served verbatim (NOT sanitized).
+_EMBED_BYTES = (
+    "<!DOCTYPE html><html><head><title>Mock</title></head><body>"
+    "<h1>Mock</h1>"
+    "<script>console.log('mock')</script>"
+    "</body></html>"
+)
+
+_EMBED_VIEW_ID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+
+
+class _EmbedService:
+    """Duck-typed interactive service exposing ONLY the embed read."""
+
+    def __init__(self, rows):
+        self._rows = rows
+        self.calls = []
+
+    def get_question_embed(self, view_id, ordinal, embed_index):
+        self.calls.append((view_id, ordinal, embed_index))
+        return self._rows.get((view_id, ordinal, embed_index))
+
+
+@pytest.fixture
+def embed_app():
+    """An app with the INTERACTIVE router only (no api.py include)."""
+    application = FastAPI()
+    application.include_router(build_interactive_router())
+    application.state.live_view_interactive_service = _EmbedService(
+        {(_EMBED_VIEW_ID, 1, 0): SimpleNamespace(html=_EMBED_BYTES)}
+    )
+    return application
+
+
+def _embed_url(view_id: str = _EMBED_VIEW_ID, ordinal: int = 1, index: int = 0) -> str:
+    return f"{INTERACTIVE_PREFIX}/{view_id}/embed/{ordinal}/{index}"
+
+
+class TestEmbedDocumentCsp:
+    """The embed document's locked CSP + headers (§4.3 / A1.4)."""
+
+    def test_embed_csp_is_the_exact_string(self, embed_app: FastAPI):
+        resp = TestClient(embed_app).get(_embed_url())
+        assert resp.status_code == 200
+        csp = resp.headers.get("Content-Security-Policy", "")
+        assert csp == _EMBED_CSP
+
+    def test_embed_headers_are_nosniff_and_no_store(self, embed_app: FastAPI):
+        resp = TestClient(embed_app).get(_embed_url())
+        assert resp.status_code == 200
+        assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+        assert resp.headers.get("Cache-Control") == "no-store"
+        assert resp.headers.get("Content-Type", "").startswith("text/html")
+
+    def test_embed_response_has_no_sandbox_directive(self, embed_app: FastAPI):
+        """NO response-level ``sandbox`` — it would make the opaque
+        origin match ``frame-ancestors 'self'`` against NOTHING.
+
+        The opaque origin comes from the IFRAME ATTRIBUTE
+        (``sandbox="allow-scripts"``), not from the response.
+        """
+        resp = TestClient(embed_app).get(_embed_url())
+        assert resp.status_code == 200
+        csp = resp.headers.get("Content-Security-Policy", "")
+        assert "sandbox" not in csp
+        # no header may smuggle one either
+        assert "sandbox" not in {k.lower() for k in resp.headers}
+        # the CSP keeps the frame-ancestors clause
+        assert "frame-ancestors 'self'" in csp
+
+    def test_embed_bytes_are_served_byte_for_byte(self, embed_app: FastAPI):
+        """The stored bytes are served VERBATIM (the embed is not
+        sanitized — its isolation is structural)."""
+        resp = TestClient(embed_app).get(_embed_url())
+        assert resp.status_code == 200
+        assert resp.content == _EMBED_BYTES.encode("utf-8")
+        assert "console.log('mock')" in resp.text
+
+    def test_embed_route_is_anonymous(self, embed_app: FastAPI):
+        """NO cookie, NO token — published content, public-by-obscurity."""
+        client = TestClient(embed_app)
+        resp = client.get(_embed_url())
+        assert resp.status_code == 200
+        assert "set-cookie" not in {k.lower() for k in resp.headers}
+
+    def test_embed_route_is_get_only(self, embed_app: FastAPI):
+        """POST is refused by routing (405) — the route mutates nothing."""
+        resp = TestClient(embed_app).post(_embed_url())
+        assert resp.status_code == 405
+
+    def test_every_embed_miss_is_the_uniform_404(self, embed_app: FastAPI):
+        """One envelope for EVERY miss — no existence oracle, no full id."""
+        client = TestClient(embed_app)
+        misses = [
+            _embed_url(view_id="0" * 32),          # unknown view
+            _embed_url(ordinal=9),                  # unknown ordinal
+            _embed_url(index=7),                    # unknown index
+            _embed_url(view_id="not-a-view-id"),    # malformed id
+            _embed_url(ordinal=0),                  # malformed ordinal
+            _embed_url(index=-1),                   # malformed index
+            _embed_url(ordinal="x"),                # non-numeric
+        ]
+        bodies = set()
+        for url in misses:
+            resp = client.get(url)
+            assert resp.status_code == 404, url
+            bodies.add(resp.text)
+            # the FULL view id never appears in the body (Q1.3)
+            assert _EMBED_VIEW_ID not in resp.text
+        assert len(bodies) == 1
+        assert json.loads(bodies.pop()) == {"error": "view not found"}
+
+    def test_embed_route_resolves_under_the_interactive_prefix(self):
+        """Contract-I: the new route resolves under the interactive
+        prefix with the expected method — NO api.py change."""
+        router = build_interactive_router()
+        paths = {
+            (route.path, tuple(sorted(route.methods or ())))
+            for route in router.routes
+        }
+        assert (
+            f"{INTERACTIVE_PREFIX}/{{view_id}}/embed/{{ordinal}}/{{embed_index}}",
+            ("GET",),
+        ) in paths
+        # the lane's other routes are untouched
+        for suffix, methods in (
+            ("/{view_id}/state", ("GET",)),
+            ("/{view_id}/answer", ("POST",)),
+            ("/{view_id}/commit", ("POST",)),
+            ("/{view_id}/notify", ("POST",)),
+            ("/{view_id}/detail/{ordinal}", ("GET",)),
+        ):
+            assert (
+                f"{INTERACTIVE_PREFIX}{suffix}",
+                methods,
+            ) in paths
+
+
+class TestQaPageCspZeroDelta:
+    """The Q&A page's CSP is UNCHANGED by the embed surface (B7).
+
+    The page hosts no iframe (the detail DOCUMENT does), so its CSP
+    keeps its exact shape — ``frame-src`` stays ABSENT (the page's
+    ``default-src 'none'`` blocks every frame, including same-origin
+    ones) and the nonce count stays at 2.
+    """
+
+    def test_page_csp_has_no_frame_src(self, app: FastAPI, cipher: ViewPasscodeCipher):
+        app.state.live_view_interactive_service = _FakeInteractiveService(
+            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+        )
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        assert resp.status_code == 200
+        csp = resp.headers["content-security-policy"]
+        assert "frame-src" not in csp
+
+    def test_detail_bearing_page_keeps_two_nonces(self):
+        """A page whose question carries a detail STILL has exactly two
+        nonces (the page's own ``<style>`` + ``<script>``)."""
+        from daemon.services.live_view_qa_render import render_interactive_page
+
+        html = render_interactive_page(
+            view_id="view-1",
+            title="t",
+            questions=[
+                {
+                    "id": "q1",
+                    "text": "q",
+                    "type": "text",
+                    "required": False,
+                    "options": None,
+                    "recommended": None,
+                    "detail": "## rich\n\nwith an <iframe src='/x'></iframe>",
+                    "detail_visibility": "collapsed",
+                }
+            ],
+            write_token="tok",
+        )
+        assert html.count("nonce=") == 2
+        assert html.count("__CSP_NONCE__") == 2

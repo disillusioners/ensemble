@@ -1792,3 +1792,130 @@ def test_detail_route_405_body_and_state_unchanged(tmp_path, monkeypatch):
     after = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=auth)
     assert after.status_code == 200
     assert after.json() == before.json()
+
+
+# Group J — the P5 embed route (materialize → serve)
+# ─────────────────────────────────────────────────────────────────
+#
+# The whole chain, end to end: the REAL service materializes an embed
+# from a detail's iframe, and the embed route serves the stored bytes
+# verbatim under the locked CSP.
+
+_EMBED_ROUTE_CSP = (
+    "default-src 'none'; "
+    "script-src 'unsafe-inline'; "
+    "style-src 'unsafe-inline'; "
+    "img-src data:; "
+    "font-src data:; "
+    "media-src data:; "
+    "connect-src 'none'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
+    "frame-ancestors 'self'"
+)
+
+_EMBED_MOCKUP = (
+    "<!DOCTYPE html><html><head><title>Mock</title></head><body>"
+    "<h1>Mock</h1><script>console.log('mock')</script></body></html>"
+)
+
+
+class _EmbedLiveViews:
+    """A live-views double serving ONE mockup file."""
+
+    def __init__(self, path: pathlib.Path):
+        self._path = path
+
+    def resolve_for_instance(self, root, rel, **kw):
+        return SimpleNamespace(
+            on_disk_path=self._path,
+            content_type="text/html; charset=utf-8",
+            size_bytes=self._path.stat().st_size,
+            root_type="project_scoped",
+        )
+
+    def public_base(self):
+        return ""
+
+    def build_public_url(self, root, rel):
+        return f"/views/public/{root}/{rel}"
+
+
+class _NoPasscode:
+    """A passcode double with no rows (nothing is gated)."""
+
+    def get_row(self, root, rel):
+        return None
+
+
+def test_embed_route_serves_the_materialized_bytes_end_to_end(
+    tmp_path, monkeypatch
+):
+    """Materialize → the detail carries the embed markup → the route
+    serves the stored bytes byte-for-byte."""
+    pytest.importorskip("daemon.services.live_view_interactive_service")
+    _install_real_service_module(monkeypatch)
+    from sqlalchemy import create_engine
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'embed-route.db'}")
+    service = _create_real_service(engine)
+    view_id, _token = service.create_view(
+        root_name="reports",
+        rel_path="embed-page.html",
+        title="Embed route fixture",
+        creator_agent_id="designer",
+        creator_instance_id="inst-designer-1",
+        project_id=None,
+    )
+    service.define_questions(
+        view_id,
+        [
+            {
+                "type": "text",
+                "text": "Show the mockup",
+                "required": False,
+                "options": None,
+                "recommended": None,
+                "detail": (
+                    'Before\n\n<iframe src="/views/designer-artifact/ens/'
+                    'feat/design/mockups/mock.html"></iframe>\n\nAfter'
+                ),
+            }
+        ],
+    )
+    mockup = tmp_path / "mock.html"
+    mockup.write_text(_EMBED_MOCKUP, encoding="utf-8")
+    counts = service.materialize_question_embeds(
+        view_id,
+        live_views_service=_EmbedLiveViews(mockup),
+        passcode_service=_NoPasscode(),
+        project_shortnames=["ens"],
+    )
+    assert counts["materialized"] == 1
+    # the STORED detail carries the embeddable markup — with the
+    # structural isolation attributes (Q1.1 / A1.3)
+    detail = service.get_question_detail(view_id, 1).detail
+    assert 'class="qa-embed"' in detail
+    assert 'sandbox="allow-scripts"' in detail
+    assert 'referrerpolicy="no-referrer"' in detail
+    assert f'src="/views/public/interactive/{view_id}/embed/1/0"' in detail
+    assert "/views/designer-artifact/" not in detail
+
+    client = TestClient(_detail_app(service))
+    resp = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/embed/1/0")
+    assert resp.status_code == 200
+    # the bytes are served VERBATIM (the embed is NOT sanitized)
+    assert resp.content == _EMBED_MOCKUP.encode("utf-8")
+    assert resp.headers.get("Content-Security-Policy") == _EMBED_ROUTE_CSP
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert resp.headers.get("Cache-Control") == "no-store"
+    # NO response-level sandbox directive
+    assert "sandbox" not in resp.headers.get("Content-Security-Policy", "")
+    assert "sandbox" not in {k.lower() for k in resp.headers}
+
+    # the detail document renders the REWRITTEN detail (the embed
+    # markup rides in the escaped fallback article)
+    detail_doc = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/detail/1")
+    assert detail_doc.status_code == 200
+    assert f"/views/public/interactive/{view_id}/embed/1/0" in detail_doc.text

@@ -4,19 +4,21 @@ This router is the HTTP surface of the interactive live-view feature:
 an agent publishes a question page, a customer answers it in the
 browser, and the answers are committed + the creator is notified.
 
-Five endpoints (C1 — the served page calls them with relative URLs)::
+Six endpoints (C1 — the served page calls them with relative URLs)::
 
     GET  /views/public/interactive/{view_id}/state
     POST /views/public/interactive/{view_id}/answer
     POST /views/public/interactive/{view_id}/commit
     POST /views/public/interactive/{view_id}/notify
     GET  /views/public/interactive/{view_id}/detail/{ordinal}
+    GET  /views/public/interactive/{view_id}/embed/{ordinal}/{embed_index}
 
-The first four are token-gated. The detail route (P4, Variant T) is
-the ONE anonymous surface: it serves PUBLISHED content only (the
-question's detail markdown) and requires neither the write token nor
-a cookie — the 128-bit view_id in the URL is the whole access control
-(security-design §4.6 / A2). It performs no state mutation.
+The first four are token-gated. The detail route (P4, Variant T) and
+the embed route (P5) are the ANONYMOUS surfaces: they serve PUBLISHED
+content only (the question's detail markdown, and a materialized
+mockup's bytes) and require neither the write token nor a cookie —
+the 128-bit view_id in the URL is the whole access control
+(security-design §4.6 / A2). They perform no state mutation.
 
 WHY THE PATHS SIT UNDER ``/views/public``
 -----------------------------------------
@@ -150,6 +152,44 @@ def _view_id_log_prefix(view_id: str) -> str:
 _API_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
+}
+
+#: The EMBED document's CSP (security-design §4.3 / A1.4) — the
+#: locked policy a materialized mockup is served under.
+#:
+#: ``script-src 'unsafe-inline'`` (the mockup's own scripts),
+#: ``style-src 'unsafe-inline'`` (its inline CSS), ``img/font/media
+#: data:`` (self-contained assets only), ``connect-src 'none'`` (no
+#: exfiltration, no daemon API calls), ``form-action 'none'`` (the
+#: mockup's forms are inert), ``frame-ancestors 'self'`` (only a
+#: same-origin document may frame it).
+#:
+#: NO response-level ``sandbox`` DIRECTIVE: a CSP ``sandbox`` forces
+#: an OPAQUE ORIGIN, which makes ``frame-ancestors 'self'`` match
+#: nothing and blocks the framing entirely. The opaque origin comes
+#: from the IFRAME ATTRIBUTE ``sandbox="allow-scripts"`` (the markup,
+#: materialized at publish time).
+_EMBED_DOCUMENT_CSP = (
+    "default-src 'none'; "
+    "script-src 'unsafe-inline'; "
+    "style-src 'unsafe-inline'; "
+    "img-src data:; "
+    "font-src data:; "
+    "media-src data:; "
+    "connect-src 'none'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
+    "frame-ancestors 'self'"
+)
+
+#: The embed document's response headers (§4.7: the shared wrapper's
+#: set — ``nosniff`` + ``no-store`` + ``no-referrer``).
+_EMBED_DOCUMENT_HEADERS: dict[str, str] = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": _EMBED_DOCUMENT_CSP,
+    "Referrer-Policy": "no-referrer",
 }
 
 #: Creator-job rate limit (reviewer finding F7). ``/notify`` and
@@ -966,6 +1006,76 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
             status_code=200,
             media_type="text/html; charset=utf-8",
             headers=headers,
+        )
+
+    @router.get("/{view_id}/embed/{ordinal}/{embed_index}")
+    async def get_interactive_question_embed(
+        view_id: str, ordinal: str, embed_index: str, request: Request
+    ) -> Response:
+        """GET one MATERIALIZED embed's bytes.
+
+        The second anonymous surface of the lane (the first is the
+        detail document). The bytes are the published mockup — copied
+        into the owned sidecar at PUBLISH time and served here
+        verbatim.
+
+        READ-ONLY BY CONTRACT (security-design §4.1 rule 7):
+
+        * NO write token, NO cookie, NO read guard — the 128-bit
+          ``view_id`` in the URL is the whole access control (the
+          published-content exposure class of the page itself);
+        * the handler performs ZERO state mutation;
+        * every miss (malformed view id / malformed or out-of-bounds
+          ordinal or index / unknown view / unknown embed) answers the
+          UNIFORM 404 envelope — no existence oracle, and the full
+          ``view_id`` never appears in the body (Q1.3);
+        * the response carries the LOCKED embed CSP (§4.3) and the
+          §4.7 header set — and NO response-level ``sandbox``
+          directive (the opaque origin comes from the iframe's
+          ``sandbox="allow-scripts"`` attribute);
+        * the bytes are served BYTE-FOR-BYTE (the embed is NOT
+          sanitized — its isolation is structural).
+        """
+        # Malformed view id → uniform 404 (the id is 128-bit lowercase
+        # hex; anything else is a miss, never a 422).
+        if not _VIEW_ID_RE.fullmatch(view_id or ""):
+            return _uniform_404()
+        # Malformed / non-positive ordinal, malformed / negative index →
+        # the same uniform 404 (the lane keeps its closed vocabulary).
+        try:
+            ordinal_int = int(ordinal)
+            index_int = int(embed_index)
+        except (TypeError, ValueError):
+            return _uniform_404()
+        if ordinal_int < 1 or index_int < 0:
+            return _uniform_404()
+        service = _resolve_service(request)
+        if service is None:
+            return _uniform_404()
+        read = getattr(service, "get_question_embed", None)
+        if not callable(read):
+            return _uniform_404()
+        try:
+            row = read(view_id, ordinal_int, index_int)
+        except Exception as exc:  # noqa: BLE001 — fail closed
+            # Q1.3: the PREFIX + exception TYPE only — never the full
+            # view id and never the exception text.
+            logger.warning(
+                "[LiveViewInteractive] embed read failed for view %s: %s",
+                _view_id_log_prefix(view_id),
+                type(exc).__name__,
+            )
+            return _uniform_404()
+        if row is None:
+            return _uniform_404()
+        payload = getattr(row, "html", None)
+        if not isinstance(payload, str) or not payload:
+            return _uniform_404()
+        return Response(
+            content=payload.encode("utf-8"),
+            status_code=200,
+            media_type="text/html; charset=utf-8",
+            headers=_EMBED_DOCUMENT_HEADERS,
         )
 
     @router.post("/{view_id}/commit")

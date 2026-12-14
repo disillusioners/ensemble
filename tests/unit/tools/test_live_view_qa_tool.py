@@ -16,6 +16,7 @@ import os
 import sys
 import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -1266,3 +1267,291 @@ def test_the_ari_skill_set_carries_the_qa_live_view_entry():
     assert entry["description"].strip()
     for name in entries:
         assert (ARI_SKILL_TEMPLATE_DIR / f"{name}.md").is_file(), name
+
+
+# ─────────────────────────────────────────────────────────────────
+# P5 — the publish-time embed materialization (materialize-or-link)
+# ─────────────────────────────────────────────────────────────────
+#
+# The publish lane is where the materialize-or-link rule runs: the
+# tool resolves the PUBLISHER's project (instance → project →
+# shortnames) and hands it to the service, which applies the ordered
+# rule (architecture-recommendation.md §A1.2 / security-design.md §4.1).
+#
+# The project scope is the Emperor's Q3 condition: an artifact of
+# ANOTHER project is refused to a link card, never materialized.
+
+_EMBED_PROJECT = "ens"
+_OTHER_PROJECT = "other"
+
+_EMBED_MOCKUP_HTML = (
+    "<!DOCTYPE html><html><head><title>Mock</title></head><body>"
+    "<h1>Mock</h1><script>console.log('mock')</script></body></html>"
+)
+
+
+class _InstanceRepoDouble:
+    """``instance_id`` → the instance row (the project hop)."""
+
+    def __init__(self, instances):
+        self._instances = instances
+
+    def get(self, instance_id):
+        return self._instances.get(instance_id)
+
+
+class _ProjectRepoDouble:
+    """``project_id`` → the project row (the shortnames hop)."""
+
+    def __init__(self, projects):
+        self._projects = projects
+
+    def get(self, project_id):
+        return self._projects.get(project_id)
+
+
+@pytest.fixture
+def embed_live_views_service(tmp_path):
+    """A live-views service with the reports root AND the
+    project-scoped ``designer-artifact`` root (two projects)."""
+    from daemon.config import LiveViewsConfig, LiveViewsRootConfig
+    from daemon.services.live_views import LiveViewsService
+
+    cfg = LiveViewsConfig()
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    cfg.roots["reports"] = LiveViewsRootConfig(
+        type="filesystem",
+        path=str(reports.resolve()),
+        allowed_extensions=["html"],
+    )
+    cfg.roots["designer-artifact"] = LiveViewsRootConfig(
+        type="project_scoped",
+        path=".agents/shared/planning",
+        required_rel_subpath=["design", "mockups"],
+    )
+    for project in (_EMBED_PROJECT, _OTHER_PROJECT):
+        mockup = (
+            tmp_path
+            / project
+            / ".agents"
+            / "shared"
+            / "planning"
+            / "feat"
+            / "design"
+            / "mockups"
+            / "mock.html"
+        )
+        mockup.parent.mkdir(parents=True, exist_ok=True)
+        mockup.write_text(_EMBED_MOCKUP_HTML, encoding="utf-8")
+    return LiveViewsService(
+        config=cfg,
+        project_workdir_by_shortname_resolver=lambda shortname: (
+            str(tmp_path / shortname)
+            if shortname in (_EMBED_PROJECT, _OTHER_PROJECT)
+            else None
+        ),
+    )
+
+
+def _scoped_manager(
+    live_views_service, passcode_service, interactive_service, *, project_id="p1",
+    shortnames=(_EMBED_PROJECT,), instance_id="inst-1",
+):
+    """A manager double carrying the project repositories."""
+    manager = _ManagerDouble(live_views_service, passcode_service, interactive_service)
+    manager._instance_repository = _InstanceRepoDouble(
+        {instance_id: SimpleNamespace(project_id=project_id)}
+    )
+    manager._project_repository = _ProjectRepoDouble(
+        {project_id: SimpleNamespace(shortnames=list(shortnames))}
+    )
+    return manager
+
+
+def _embed_rows(engine, view_id):
+    from sqlmodel import Session as _S, select as _select
+
+    from daemon.repositories.live_view_interactive.models import (
+        LiveViewInteractiveQuestionEmbed,
+    )
+
+    with _S(engine) as session:
+        return list(
+            session.exec(
+                _select(LiveViewInteractiveQuestionEmbed).where(
+                    LiveViewInteractiveQuestionEmbed.view_id == view_id
+                )
+            ).all()
+        )
+
+
+def _publish_tool(manager, instance_id="inst-1"):
+    return create_live_view_qa_tools(
+        manager, current_instance_id=instance_id, agent_id="ari"
+    )[0]
+
+
+def _detail_question(src):
+    return {
+        "text": "Show the mockup",
+        "type": "text",
+        "required": False,
+        "options": None,
+        "recommended": None,
+        "detail": f'Before\n\n<iframe src="{src}"></iframe>\n\nAfter',
+    }
+
+
+def test_publish_materializes_a_same_project_embed(
+    embed_live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """DIRECTION 1: the publisher's OWN project artifact materializes.
+
+    The view carries the publisher's project id, the embed row is
+    written, and the STORED detail is rewritten to the embed-route
+    iframe (with the structural isolation attributes).
+    """
+    manager = _scoped_manager(
+        embed_live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _publish_tool(manager)
+    out = _call(
+        publish,
+        path="embed.html",
+        title="Embeds",
+        questions=[
+            _detail_question(
+                "/views/designer-artifact/ens/feat/design/mockups/mock.html"
+            )
+        ],
+    )
+    assert "Public URL:" in out
+    assert "Embeds: 1 materialized" in out
+    view_id = _field(out, "View ID")
+    # the view carries the publisher's project
+    view = real_interactive_service.get_view(view_id)
+    assert view is not None
+    assert view.project_id == "p1"
+    # the embed row exists
+    rows = _embed_rows(real_engine, view_id)
+    assert len(rows) == 1
+    assert rows[0].embed_index == 0
+    assert "console.log('mock')" in rows[0].html
+    # the stored detail carries the embeddable markup
+    detail = real_interactive_service.get_question_detail(view_id, 1).detail
+    assert 'class="qa-embed"' in detail
+    assert 'sandbox="allow-scripts"' in detail
+    assert 'referrerpolicy="no-referrer"' in detail
+    assert f'src="/views/public/interactive/{view_id}/embed/1/0"' in detail
+
+
+def test_publish_refuses_a_cross_project_embed(
+    embed_live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """DIRECTION 2: ANOTHER project's artifact is REFUSED.
+
+    The source path's project segment must equal the publisher's
+    project shortname; a cross-project artifact becomes a link card
+    and NO embed row is written.
+    """
+    manager = _scoped_manager(
+        embed_live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _publish_tool(manager)
+    out = _call(
+        publish,
+        path="cross.html",
+        title="Cross",
+        questions=[
+            _detail_question(
+                "/views/designer-artifact/other/feat/design/mockups/mock.html"
+            )
+        ],
+    )
+    assert "Public URL:" in out
+    assert "0 materialized" in out
+    assert "1 link card(s)" in out
+    view_id = _field(out, "View ID")
+    assert _embed_rows(real_engine, view_id) == []
+    detail = real_interactive_service.get_question_detail(view_id, 1).detail
+    assert 'class="qa-embed-link"' in detail
+    assert 'rel="noopener noreferrer nofollow"' in detail
+    assert "qa-embed\"" not in detail
+
+
+def test_publish_without_a_project_scope_refuses_every_embed(
+    embed_live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """An UNRESOLVABLE project scope refuses every artifact.
+
+    The manager double carries no project repositories — the scope
+    cannot be resolved, so the materializer refuses everything
+    (fail closed).
+    """
+    manager = _ManagerDouble(
+        embed_live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _publish_tool(manager)
+    out = _call(
+        publish,
+        path="noscope.html",
+        title="No scope",
+        questions=[
+            _detail_question(
+                "/views/designer-artifact/ens/feat/design/mockups/mock.html"
+            )
+        ],
+    )
+    assert "Public URL:" in out
+    assert "0 materialized" in out
+    view_id = _field(out, "View ID")
+    assert _embed_rows(real_engine, view_id) == []
+
+
+def test_overwrite_publish_leaves_no_stale_embeds(
+    embed_live_views_service, passcode_service, real_interactive_service, real_engine
+):
+    """A re-publish replaces the embed rows of the path.
+
+    The publish mints a NEW view id; the PREVIOUS view at the same
+    path keeps its row (the pinned overwrite behaviour) but its embed
+    rows are dropped — the published path carries exactly the new
+    publish's embeds.
+    """
+    manager = _scoped_manager(
+        embed_live_views_service, passcode_service, real_interactive_service
+    )
+    publish = _publish_tool(manager)
+    out1 = _call(
+        publish,
+        path="ow-embeds.html",
+        title="v1",
+        questions=[
+            _detail_question(
+                "/views/designer-artifact/ens/feat/design/mockups/mock.html"
+            )
+        ],
+    )
+    first_view = _field(out1, "View ID")
+    assert len(_embed_rows(real_engine, first_view)) == 1
+
+    out2 = _call(
+        publish,
+        path="ow-embeds.html",
+        title="v2",
+        questions=[
+            _detail_question(
+                "/views/designer-artifact/ens/feat/design/mockups/mock.html"
+            )
+        ],
+        overwrite=True,
+    )
+    second_view = _field(out2, "View ID")
+    assert second_view != first_view
+    # the OLD view's embed rows are gone — no stale embeds
+    assert _embed_rows(real_engine, first_view) == []
+    # the NEW view carries exactly its own embed
+    rows = _embed_rows(real_engine, second_view)
+    assert len(rows) == 1
+    assert rows[0].embed_index == 0

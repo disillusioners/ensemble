@@ -80,11 +80,19 @@ PUBLIC_LIVE_VIEWS_PATHS: tuple[str, ...] = (
 
 #: The interactive router is ENTIRELY public-prefixed, so the same
 #: allow-list covers it (a no-op today, structurally future-proof).
+#:
+#: The two READ-ONLY published-content routes (the detail document and
+#: the materialized embed) are enumerated here too: the allow-list
+#: must mirror the MAIN's public route set byte-for-byte (the drift
+#: detector in ``tests/unit/test_standalone_public_role.py``), and a
+#: route that is missing here 404s in the standalone deployment.
 PUBLIC_INTERACTIVE_PATHS: tuple[str, ...] = (
     "/views/public/interactive/{view_id}/state",
     "/views/public/interactive/{view_id}/answer",
     "/views/public/interactive/{view_id}/commit",
     "/views/public/interactive/{view_id}/notify",
+    "/views/public/interactive/{view_id}/detail/{ordinal}",
+    "/views/public/interactive/{view_id}/embed/{ordinal}/{embed_index}",
 )
 
 #: Every path the standalone may serve, as ONE allow-list.

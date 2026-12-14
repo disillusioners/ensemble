@@ -14,6 +14,7 @@ from daemon.repositories.live_view_interactive.models import (
     LiveViewInteractiveCommit,
     LiveViewInteractiveQuestion,
     LiveViewInteractiveQuestionDetail,
+    LiveViewInteractiveQuestionEmbed,
     LiveViewInteractiveView,
     LiveViewInteractiveViewNotifyState,
 )
@@ -875,3 +876,528 @@ def test_get_question_detail_read_helper(svc, engine):
             )
         ).all()
         assert len(rows) == 1
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group J — P5: embed materialization (materialize-or-link)
+# ─────────────────────────────────────────────────────────────────
+#
+# The publish-time transform (architecture-recommendation.md §A1.2 /
+# security-design.md §4.1). The rule is decided ONCE, at publish:
+# MATERIALIZE only when every gate passes, else a LINK CARD, else (a
+# dangerous scheme) NO ELEMENT AT ALL.
+#
+# The service is exercised against a REAL ``LiveViewsService`` with a
+# project-scoped ``designer-artifact`` root (two projects on disk), so
+# the PROJECT-SCOPING gate (the Emperor's Q3 condition) is measured
+# against the real resolver rather than a stub.
+
+_EMBED_ROOT = "designer-artifact"
+
+#: The publisher's project shortname.
+_EMBED_PROJECT = "ens"
+
+#: ANOTHER project — the cross-project counter-case.
+_OTHER_PROJECT = "other"
+
+#: A self-contained mockup: a data: image, an inline script (the
+#: point of the embed) and a relative link.
+_MOCKUP_HTML = (
+    "<!DOCTYPE html><html><head><title>Mock</title></head>"
+    "<body><h1>Mock</h1>"
+    "<img src='data:image/png;base64,iVBORw0KGgo='>"
+    "<a href='next.html'>next</a>"
+    "<script>console.log('mock')</script>"
+    "</body></html>"
+)
+
+
+def _embed_mockup(
+    tmp_path,
+    project: str = _EMBED_PROJECT,
+    rel: str = "feat/design/mockups/mock.html",
+    body: bytes = _MOCKUP_HTML.encode("utf-8"),
+) -> str:
+    """Write a mockup into a project's planning tree; return its rel."""
+    target = (
+        tmp_path
+        / project
+        / ".agents"
+        / "shared"
+        / "planning"
+        / rel
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(body)
+    return rel
+
+
+def _embed_live_views_service(tmp_path):
+    """A live-views service with the project-scoped designer-artifact root."""
+    from daemon.config import LiveViewsConfig, LiveViewsRootConfig
+    from daemon.services.live_views import LiveViewsService
+
+    cfg = LiveViewsConfig()
+    cfg.roots[_EMBED_ROOT] = LiveViewsRootConfig(
+        type="project_scoped",
+        path=".agents/shared/planning",
+        required_rel_subpath=["design", "mockups"],
+    )
+
+    def _resolve(shortname):
+        if shortname in (_EMBED_PROJECT, _OTHER_PROJECT):
+            return str(tmp_path / shortname)
+        return None
+
+    return LiveViewsService(
+        config=cfg,
+        project_workdir_by_shortname_resolver=_resolve,
+    )
+
+
+class _NoUrlLiveViews:
+    """A live-views double whose ``build_public_url`` returns ``None``.
+
+    The fail-closed branch of the structural rule (§4.1 rule 6): the
+    relative hyperlinks have no absolute base to be rewritten against,
+    so the embed is refused.
+    """
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def resolve_for_instance(self, root, rel, **kw):
+        return self._inner.resolve_for_instance(root, rel, **kw)
+
+    def public_base(self):
+        return ""
+
+    def build_public_url(self, root, rel):
+        return None
+
+
+class _PasscodeGate:
+    """A passcode double: ``get_row`` reports the gated rel."""
+
+    def __init__(self, gated=()):
+        self.gated = set(gated)
+
+    def get_row(self, root, rel):
+        return object() if (root, rel) in self.gated else None
+
+
+def _publish_with_detail(svc, detail, *, rel_path="qa.html"):
+    """A view + one question carrying ``detail``; returns (view_id, qid)."""
+    view_id, _token = svc.create_view(
+        root_name="reports", rel_path=rel_path, title="t",
+        creator_agent_id="ari", creator_instance_id="inst-1",
+        project_id="proj-1",
+    )
+    qids = svc.define_questions(
+        view_id,
+        [{"text": "q", "type": "text", "required": False, "options": None,
+          "recommended": None, "detail": detail}],
+    )
+    return view_id, qids[0]
+
+
+def _embed_rows(engine, view_id):
+    with Session(engine) as session:
+        return list(
+            session.exec(
+                select(LiveViewInteractiveQuestionEmbed).where(
+                    LiveViewInteractiveQuestionEmbed.view_id == view_id
+                )
+            ).all()
+        )
+
+
+def _detail_text(svc, view_id, ordinal=1):
+    row = svc.get_question_detail(view_id, ordinal)
+    return getattr(row, "detail", None)
+
+
+def test_materialize_same_project_artifact_becomes_an_embed(tmp_path, svc, engine):
+    """DIRECTION 1 (the Emperor's Q3): the SAME project materializes.
+
+    The stored detail is rewritten to the embeddable markup, the
+    bytes are copied into the sidecar, and the embed row records the
+    size + digest of the SOURCE file.
+    """
+    rel = _embed_mockup(tmp_path)
+    live = _embed_live_views_service(tmp_path)
+    view_id, qid = _publish_with_detail(
+        svc,
+        f'Before\n\n<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>\n\nAfter',
+    )
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 1
+    assert counts["link_cards"] == 0
+    detail = _detail_text(svc, view_id)
+    # the embeddable markup — the EXACT form of §4.2
+    assert (
+        f'<iframe class="qa-embed" '
+        f'src="/views/public/interactive/{view_id}/embed/1/0" '
+        f'sandbox="allow-scripts" referrerpolicy="no-referrer" '
+        f'loading="lazy" title="Embedded content"></iframe>'
+    ) in detail
+    # the source iframe is GONE
+    assert "/views/designer-artifact/" not in detail
+    # the surrounding markdown survives
+    assert "Before" in detail and "After" in detail
+    # the embed row: the bytes + the digest of the STORED payload
+    # (the stored payload is the source with its relative hyperlinks
+    # rewritten to absolute ones — the transform, NOT a sanitizer)
+    rows = _embed_rows(engine, view_id)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.question_id == qid
+    assert row.embed_index == 0
+    stored_bytes = row.html.encode("utf-8")
+    assert row.byte_len == len(stored_bytes)
+    assert row.sha256 == hashlib.sha256(stored_bytes).hexdigest()
+    # the bytes are NOT sanitized (the mockup's own script survives)
+    assert "console.log('mock')" in row.html
+
+
+def test_materialize_cross_project_artifact_becomes_a_link_card(tmp_path, svc, engine):
+    """DIRECTION 2: ANOTHER project's artifact is REFUSED.
+
+    The source path's project segment MUST equal the publisher's
+    project; a cross-project artifact becomes a link card and NO embed
+    row is written.
+    """
+    rel = _embed_mockup(tmp_path, project=_OTHER_PROJECT)
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc,
+        f'<iframe src="/views/{_EMBED_ROOT}/{_OTHER_PROJECT}/{rel}"></iframe>',
+    )
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 0
+    assert counts["link_cards"] == 1
+    detail = _detail_text(svc, view_id)
+    assert '<a class="qa-embed-link"' in detail
+    assert 'rel="noopener noreferrer nofollow"' in detail
+    assert "qa-embed\"" not in detail
+    assert "<iframe" not in detail
+    # NO embed row was written
+    assert _embed_rows(engine, view_id) == []
+
+
+def test_materialize_without_a_resolvable_project_scope_refuses(tmp_path, svc, engine):
+    """An UNRESOLVABLE project scope refuses every artifact (fail closed)."""
+    rel = _embed_mockup(tmp_path)
+    live = _embed_live_views_service(tmp_path)
+    for index, shortnames in enumerate((None, [])):
+        view_id, _qid = _publish_with_detail(
+            svc,
+            f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>',
+            rel_path=f"qa{index}.html",
+        )
+        counts = svc.materialize_question_embeds(
+            view_id,
+            live_views_service=live,
+            passcode_service=_PasscodeGate(),
+            project_shortnames=shortnames,
+        )
+        assert counts["materialized"] == 0
+        assert counts["link_cards"] == 1
+        assert _embed_rows(engine, view_id) == []
+
+
+def test_materialize_external_url_becomes_a_link_card(tmp_path, svc, engine):
+    """An EXTERNAL source is never framed — it becomes a link card."""
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, '<iframe src="https://example.com/mock.html"></iframe>'
+    )
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 0
+    assert counts["link_cards"] == 1
+    detail = _detail_text(svc, view_id)
+    assert 'href="https://example.com/mock.html"' in detail
+    assert 'rel="noopener noreferrer nofollow"' in detail
+    assert _embed_rows(engine, view_id) == []
+
+
+def test_materialize_other_root_becomes_a_link_card(tmp_path, svc, engine):
+    """Only ``designer-artifact`` is in the named-root allow-list."""
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, '<iframe src="/views/reports/some/mock.html"></iframe>'
+    )
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 0
+    assert counts["link_cards"] == 1
+    assert _embed_rows(engine, view_id) == []
+
+
+def test_materialize_passcode_gated_becomes_a_link_card(tmp_path, svc, engine):
+    """A passcode-GATED target is never republished anonymously."""
+    rel = _embed_mockup(tmp_path)
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+    )
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(gated=[(_EMBED_ROOT, f"{_EMBED_PROJECT}/{rel}")]),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 0
+    assert counts["link_cards"] == 1
+    assert _embed_rows(engine, view_id) == []
+
+
+def test_materialize_oversize_becomes_a_link_card(tmp_path, svc, engine):
+    """Over the 256 KiB per-embed cap ⇒ link card."""
+    rel = _embed_mockup(tmp_path, body=b"x" * (262_144 + 1))
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+    )
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 0
+    assert counts["link_cards"] == 1
+    assert _embed_rows(engine, view_id) == []
+
+
+def test_materialize_ninth_embed_becomes_a_link_card(tmp_path, svc, engine):
+    """At most 8 embeds per detail; the 9th becomes a link card."""
+    rel = _embed_mockup(tmp_path)
+    live = _embed_live_views_service(tmp_path)
+    detail = "\n".join(
+        f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+        for _ in range(9)
+    )
+    view_id, _qid = _publish_with_detail(svc, detail)
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 8
+    assert counts["link_cards"] == 1
+    rows = _embed_rows(engine, view_id)
+    assert [r.embed_index for r in rows] == list(range(8))
+    stored = _detail_text(svc, view_id)
+    assert stored.count('class="qa-embed"') == 8
+    assert stored.count('class="qa-embed-link"') == 1
+
+
+def test_materialize_dangerous_scheme_yields_no_element(tmp_path, svc, engine):
+    """A dangerous scheme ⇒ NO ELEMENT AT ALL (not even a link card)."""
+    live = _embed_live_views_service(tmp_path)
+    for src in (
+        "javascript:alert(1)",
+        "data:text/html,<b>x</b>",
+        "vbscript:msgbox(1)",
+    ):
+        view_id, _qid = _publish_with_detail(
+            svc, f'<iframe src="{src}"></iframe>', rel_path="danger.html"
+        )
+        counts = svc.materialize_question_embeds(
+            view_id,
+            live_views_service=live,
+            passcode_service=_PasscodeGate(),
+            project_shortnames=[_EMBED_PROJECT],
+        )
+        assert counts["materialized"] == 0
+        assert counts["link_cards"] == 0
+        assert counts["dropped"] == 1
+        stored = _detail_text(svc, view_id)
+        assert "<iframe" not in stored
+        assert "qa-embed" not in stored
+        assert _embed_rows(engine, view_id) == []
+
+
+def test_materialize_without_a_public_url_becomes_a_link_card(tmp_path, svc, engine):
+    """``build_public_url`` returning ``None`` ⇒ link card (fail closed)."""
+    rel = _embed_mockup(tmp_path)
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+    )
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=_NoUrlLiveViews(live),
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 0
+    assert counts["link_cards"] == 1
+    assert _embed_rows(engine, view_id) == []
+
+
+@pytest.mark.parametrize(
+    ("label", "body"),
+    [
+        ("base_tag", b"<html><head><base href='/x/'></head><body>x</body></html>"),
+        ("meta_refresh", b"<html><head><meta http-equiv='refresh' content='0'></head></html>"),
+        ("external_subresource", b"<html><body><img src='https://cdn.example/x.png'></body></html>"),
+        ("relative_css_url", b"<html><head><style>body{background:url('bg.png')}</style></head></html>"),
+        ("dangerous_scheme", b"<html><body><a href='javascript:alert(1)'>x</a></body></html>"),
+        ("data_script_src", b"<html><body><script src='data:text/javascript,x'></script></body></html>"),
+    ],
+)
+def test_materialize_structural_violations_become_link_cards(
+    tmp_path, svc, engine, label, body
+):
+    """A structurally non-self-contained mockup is never materialized."""
+    rel = _embed_mockup(tmp_path, body=body)
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+    )
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 0, label
+    assert counts["link_cards"] == 1, label
+    assert _embed_rows(engine, view_id) == []
+
+
+def test_materialize_non_html_becomes_a_link_card(tmp_path, svc, engine):
+    """Only ``text/html`` is materialized."""
+    rel = _embed_mockup(
+        tmp_path, rel="feat/design/mockups/notes.txt", body=b"plain text"
+    )
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+    )
+    counts = svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert counts["materialized"] == 0
+    assert counts["link_cards"] == 1
+    assert _embed_rows(engine, view_id) == []
+
+
+def test_materialize_rewrites_relative_hrefs_against_the_public_url(
+    tmp_path, svc, engine
+):
+    """A relative hyperlink is rewritten to an absolute one."""
+    rel = _embed_mockup(tmp_path)
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+    )
+    svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    rows = _embed_rows(engine, view_id)
+    assert len(rows) == 1
+    assert "href='next.html'" not in rows[0].html
+    assert f"/{_EMBED_PROJECT}/{rel}".replace("mock.html", "next.html") in rows[0].html
+
+
+def test_materialize_replaces_the_previous_embeds(tmp_path, svc, engine):
+    """REPLACE semantics: a second run leaves NO stale embed row."""
+    rel = _embed_mockup(tmp_path)
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+    )
+    svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert len(_embed_rows(engine, view_id)) == 1
+    # the second run sees the ALREADY-REWRITTEN detail (the source
+    # iframe is gone) → the embed set is REPLACED, not merged
+    svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    rows = _embed_rows(engine, view_id)
+    # the rewritten embed route src is NOT a designer-artifact source →
+    # it becomes a link card and the stale embed row is gone
+    assert rows == []
+    assert 'class="qa-embed-link"' in _detail_text(svc, view_id)
+
+
+def test_discard_view_removes_the_embed_rows(tmp_path, svc, engine):
+    """Deleting the view removes its embed rows (P1 discard, pinned)."""
+    rel = _embed_mockup(tmp_path)
+    live = _embed_live_views_service(tmp_path)
+    view_id, _qid = _publish_with_detail(
+        svc, f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+    )
+    svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    assert len(_embed_rows(engine, view_id)) == 1
+    assert svc.discard_view(view_id) is True
+    assert _embed_rows(engine, view_id) == []
+
+
+def test_get_question_embed_read_helper(tmp_path, svc, engine):
+    """The embed route's read helper — every miss is ``None``."""
+    rel = _embed_mockup(tmp_path)
+    live = _embed_live_views_service(tmp_path)
+    view_id, qid = _publish_with_detail(
+        svc, f'<iframe src="/views/{_EMBED_ROOT}/{_EMBED_PROJECT}/{rel}"></iframe>'
+    )
+    svc.materialize_question_embeds(
+        view_id,
+        live_views_service=live,
+        passcode_service=_PasscodeGate(),
+        project_shortnames=[_EMBED_PROJECT],
+    )
+    row = svc.get_question_embed(view_id, 1, 0)
+    assert row is not None
+    assert row.question_id == qid
+    assert row.embed_index == 0
+    # misses → None (unknown view / ordinal / index / malformed)
+    assert svc.get_question_embed(view_id, 1, 1) is None
+    assert svc.get_question_embed(view_id, 2, 0) is None
+    assert svc.get_question_embed(view_id, 0, 0) is None
+    assert svc.get_question_embed(view_id, -1, 0) is None
+    assert svc.get_question_embed(view_id, "x", 0) is None
+    assert svc.get_question_embed(view_id, 1, "x") is None
+    assert svc.get_question_embed("0" * 32, 1, 0) is None

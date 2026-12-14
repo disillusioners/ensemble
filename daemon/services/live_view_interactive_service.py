@@ -15,11 +15,15 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html as _html
 import json
 import logging
+import re
 import secrets
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urljoin, urlsplit
 
 from sqlmodel import Session, SQLModel, delete, select
 
@@ -63,6 +67,413 @@ def _can_commit(required_total: int, required_answered: int) -> bool:
     the service itself accepted its commit.)
     """
     return required_answered == required_total
+
+
+# ─────────────────────────────────────────────────────────────────
+# Embed materialization (P5)
+#
+# architecture-recommendation.md §A1.2 (the v2 ordered rule) and
+# §A1.3 (the exact markup); security-design.md §4.1 (materialize-or-
+# link), §4.2 (markup) and §4.8 (the allow-list).
+#
+# The rule is MATERIALIZE-OR-LINK, decided ONCE at publish time:
+#
+#   * MATERIALIZE only when EVERY gate passes — same origin, the
+#     named root, the SAME project, not passcode-gated, resolvable
+#     ``text/html``, within the byte + count caps, and structurally
+#     self-contained;
+#   * otherwise a LINK CARD (the reader opens it in a new tab);
+#   * a dangerous scheme in the source URL yields NO ELEMENT at all.
+#
+# Every gate fails CLOSED: an unresolvable project, an unreadable
+# file, a service that raises — all of them produce a link card, never
+# a materialized frame.
+# ─────────────────────────────────────────────────────────────────
+
+
+#: The ONLY root an embed may be materialized FROM (v2 named set).
+QA_EMBED_ROOT = "designer-artifact"
+
+#: The source-locator path shape: ``/views/(public/)?designer-artifact/<rel>``.
+#: Both the public and the direct form are accepted as SOURCE
+#: LOCATORS; the rendered frame never points at either (it points at
+#: the owned embed route).
+_QA_EMBED_SRC_PATH_RE = re.compile(r"^/views/(?:public/)?designer-artifact/(.+)$")
+
+#: Per-embed cap: 256 KiB of UTF-8 HTML (§4.1 rule 5).
+QA_EMBED_MAX_BYTES = 262_144
+
+#: Per-detail cap: 8 materialized embeds (§4.1 rule 5).
+QA_EMBED_MAX_PER_DETAIL = 8
+
+#: The iframe shapes in a detail — the PAIRED form first, then the
+#: lone open tag (the same two shapes the excerpt flattener knows).
+#: ONE alternation so a replacement is never re-scanned.
+_QA_IFRAME_RE = re.compile(
+    r"<iframe\b[^>]*>.*?</iframe\s*>|<iframe\b[^>]*>", re.S | re.I
+)
+
+#: An attribute (``name="value"`` / ``name='value'`` / ``name=value``).
+_QA_ATTR_RE = re.compile(
+    r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>`]+))"""
+)
+
+#: A ``src``/``srcset``/``href`` attribute occurrence in the document
+#: text. The leading look-behind excludes ``data-src`` / ``xlink:href``
+#: (a hyphen or a colon before the name ⇒ not one of ours).
+_QA_SRC_RE = re.compile(
+    r"""(?<![-:\w])src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>`]+))""", re.I
+)
+_QA_SRCSET_RE = re.compile(
+    r"""(?<![-:\w])srcset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>`]+))""", re.I
+)
+_QA_URL_FN_RE = re.compile(
+    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]*))\s*\)""", re.I
+)
+_QA_HREF_RE = re.compile(
+    r"""(?P<head>(?<![-:\w])href\s*=\s*)"""
+    r"""(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<uq>[^\s"'>`]+))""",
+    re.I,
+)
+
+#: A ``<script …>`` open tag (the O9 backstop: a ``data:`` script src
+#: is a link-card violation even though the CSP would block it).
+_QA_SCRIPT_TAG_RE = re.compile(r"<script\b[^>]*>", re.I)
+
+#: A ``<base …>`` tag (a structural violation — §4.1 rule 6).
+_QA_BASE_RE = re.compile(r"<base(?=[\s/>])", re.I)
+
+#: A ``<meta http-equiv="refresh" …>`` tag (a structural violation).
+_QA_META_REFRESH_RE = re.compile(
+    r"""<meta[^>]*http-equiv\s*=\s*["']?refresh""", re.I
+)
+
+#: Schemes that yield NO ELEMENT AT ALL (§4.2 / A1.3).
+_QA_DANGEROUS_SCHEMES = ("javascript:", "vbscript:", "data:")
+
+#: The embeddable markup — the ONLY form an iframe may take (§4.2).
+QA_EMBED_IFRAME_HTML = (
+    '<iframe class="qa-embed" '
+    'src="/views/public/interactive/{view_id}/embed/{ordinal}/{embed_index}" '
+    'sandbox="allow-scripts" referrerpolicy="no-referrer" '
+    'loading="lazy" title="Embedded content"></iframe>'
+)
+
+#: The link card — every refused source (§4.2). ``rel`` is mandatory
+#: (Q1.1): ``noopener noreferrer nofollow``.
+QA_EMBED_LINK_HTML = (
+    '<a class="qa-embed-link" href="{href}" target="_blank" '
+    'rel="noopener noreferrer nofollow">'
+    "Embedded content — open in a new tab</a>"
+)
+
+
+def _qa_attr_value(tag: str, name: str) -> Optional[str]:
+    """Return the value of ``name`` inside a tag's attribute list.
+
+    ``None`` when the attribute is absent; ``""`` when it is present
+    but empty. The attribute name is matched case-insensitively.
+    """
+    wanted = name.lower()
+    for match in _QA_ATTR_RE.finditer(tag or ""):
+        if (match.group(1) or "").lower() == wanted:
+            if match.group(2) is not None:
+                return match.group(2)
+            if match.group(3) is not None:
+                return match.group(3)
+            return match.group(4) or ""
+    return None
+
+
+def _qa_attr_values(text: str, pattern: re.Pattern) -> list[str]:
+    """Every value captured by a document-wide attribute pattern."""
+    out: list[str] = []
+    for match in pattern.finditer(text or ""):
+        value = match.group(1)
+        if value is None:
+            value = match.group(2)
+        if value is None:
+            value = match.group(3)
+        out.append(value or "")
+    return out
+
+
+def _qa_is_fragment_or_data(value: str) -> bool:
+    """Is this subresource URL self-contained (``data:`` or fragment)?
+
+    An EMPTY value loads nothing and is allowed; a fragment-only URL
+    (``#id``) resolves inside the document; a ``data:`` URL carries its
+    own bytes. Everything else (a relative path, an absolute URL) is
+    NOT self-contained — the mockup would fetch it from somewhere else
+    and the embed would not be reproducible, so the whole embed is
+    refused (§4.1 rule 6).
+    """
+    candidate = (value or "").strip()
+    if not candidate:
+        return True
+    if candidate.startswith("#"):
+        return True
+    return candidate.lower().startswith("data:")
+
+
+def _qa_srcset_is_self_contained(value: str) -> bool:
+    """Every candidate of a ``srcset`` must be ``data:``/fragment-only."""
+    for candidate in (value or "").split(","):
+        url = candidate.strip().split(" ")[0].strip() if candidate.strip() else ""
+        if not url:
+            continue
+        if not _qa_is_fragment_or_data(url):
+            return False
+    return True
+
+
+def _qa_structural_violation(html_text: str) -> Optional[str]:
+    """Return the reason the embed is NOT structurally self-contained.
+
+    This is a TRANSFORM gate, not a content sanitizer (§4.1 rule 6):
+    the embed bytes are served verbatim, so the document must be
+    reproducible from its own bytes.
+
+    Violations, in order:
+
+    * a ``<base>`` tag (it would re-root every relative URL);
+    * a ``<meta http-equiv="refresh">`` (it would navigate away);
+    * a ``javascript:`` / ``vbscript:`` URL ANYWHERE in the document;
+    * a subresource URL (``src`` / ``srcset`` / CSS ``url()``) that is
+      not ``data:``/fragment-only;
+    * a ``data:`` script ``src`` (the O9 backstop — the embed CSP
+      blocks it anyway, so it is a link-card violation).
+    """
+    text = html_text or ""
+    if _QA_BASE_RE.search(text):
+        return "base_tag"
+    if _QA_META_REFRESH_RE.search(text):
+        return "meta_refresh"
+    lowered = text.lower()
+    if "javascript:" in lowered or "vbscript:" in lowered:
+        return "dangerous_scheme"
+    for value in _qa_attr_values(text, _QA_SRC_RE):
+        if not _qa_is_fragment_or_data(value):
+            return "external_subresource"
+    for value in _qa_attr_values(text, _QA_SRCSET_RE):
+        if not _qa_srcset_is_self_contained(value):
+            return "external_subresource"
+    for value in _qa_attr_values(text, _QA_URL_FN_RE):
+        if not _qa_is_fragment_or_data(value):
+            return "external_subresource"
+    for match in _QA_SCRIPT_TAG_RE.finditer(text):
+        src = _qa_attr_value(match.group(0), "src")
+        if src is not None and (src or "").strip().lower().startswith("data:"):
+            return "data_script_src"
+    return None
+
+
+def _qa_absolute_href(value: str, base_url: str) -> str:
+    """Rewrite a relative ``href`` to an absolute one.
+
+    A relative hyperlink in the mockup resolves against the MOCKUP's
+    own URL — which the embed does not have (it is served from the
+    owned embed route). Rewriting it against
+    ``build_public_url(root, rel)`` keeps the link meaningful (it may
+    gate on click — a link, never a frame).
+    """
+    candidate = (value or "").strip()
+    if not candidate:
+        return value
+    if candidate.startswith("#"):
+        return value
+    parts = urlsplit(candidate)
+    if parts.scheme or parts.netloc:
+        return value
+    try:
+        return urljoin(base_url, candidate)
+    except Exception:  # noqa: BLE001 — a malformed URL keeps its source
+        return value
+
+
+def _qa_rewrite_hrefs(html_text: str, base_url: str) -> str:
+    """Rewrite every relative ``href`` in the document (see above)."""
+
+    def _sub(match: re.Match) -> str:
+        if match.group("dq") is not None:
+            value = match.group("dq")
+            quote = '"'
+        elif match.group("sq") is not None:
+            value = match.group("sq")
+            quote = "'"
+        else:
+            value = match.group("uq") or ""
+            quote = ""
+        new_value = _qa_absolute_href(value, base_url)
+        if new_value == value:
+            return match.group(0)
+        head = match.group("head")
+        if quote:
+            return f"{head}{quote}{new_value}{quote}"
+        return f"{head}{new_value}"
+
+    return _QA_HREF_RE.sub(_sub, html_text or "")
+
+
+def _qa_same_origin(src: str, public_base: str) -> bool:
+    """Is ``src`` on the daemon's own origin?
+
+    A RELATIVE source is same-origin by construction. An absolute
+    (or protocol-relative) source is same-origin only when its
+    scheme+authority equal the daemon's resolved public base; when no
+    trustworthy base is known the answer is NO (fail closed).
+    """
+    parts = urlsplit(src)
+    if not parts.scheme and not parts.netloc:
+        return True
+    base = urlsplit(public_base or "")
+    if not base.scheme or not base.netloc:
+        return False
+    return (
+        parts.scheme.lower() == base.scheme.lower()
+        and parts.netloc.lower() == base.netloc.lower()
+    )
+
+
+def _materialize_embeds_in_detail(
+    detail: str,
+    *,
+    view_id: str,
+    ordinal: int,
+    project_shortnames: Optional[list[str]],
+    passcode_gated: Callable[[str, str], bool],
+    resolve_html: Callable[[str, str], Optional[tuple[str, bytes]]],
+    public_url_for: Callable[[str, str], Optional[str]],
+    public_base: str = "",
+) -> tuple[str, list[dict], dict]:
+    """Apply the materialize-or-link rule to ONE question's detail.
+
+    Args:
+        detail: the stored detail (raw markdown).
+        view_id: the owning view (the embed route carries it).
+        ordinal: the question's 1-based ordinal (the embed route
+            carries it).
+        project_shortnames: the publisher's project shortnames — the
+            source path's project segment MUST be one of them (the
+            Emperor's Q3 condition). ``None``/empty ⇒ NOTHING is
+            materialized (fail closed).
+        passcode_gated: ``(root, rel) -> bool`` — is the target
+            passcode-gated (⇒ link card)?
+        resolve_html: ``(root, rel) -> (content_type, payload) | None``
+            — the resolved HTML (⇒ link card on a miss).
+        public_url_for: ``(root, rel) -> str | None`` — the public URL
+            of the target (``None`` ⇒ link card).
+        public_base: the daemon's resolved public base (the
+            same-origin authority).
+
+    Returns:
+        ``(rewritten_detail, embed_rows, counts)`` — the detail with
+        every iframe replaced by its embeddable markup / link card /
+        nothing, the embed rows to persist (``embed_index`` /
+        ``html`` / ``sha256`` / ``byte_len``), and the counters.
+    """
+    counts = {"materialized": 0, "link_cards": 0, "dropped": 0}
+    embeds: list[dict] = []
+    if not detail or "<iframe" not in detail.lower():
+        return detail, embeds, counts
+
+    def _link_card(src: str) -> str:
+        counts["link_cards"] += 1
+        return QA_EMBED_LINK_HTML.format(href=_html.escape(src, quote=True))
+
+    def _decide(src: str) -> tuple[str, Optional[bytes]]:
+        """``("embed", payload)`` / ``("link", None)`` / ``("drop", None)``."""
+        candidate = (src or "").strip()
+        if not candidate:
+            # No source at all: nothing to frame and nothing to link.
+            return ("drop", None)
+        if candidate.lower().startswith(_QA_DANGEROUS_SCHEMES):
+            # A dangerous scheme yields NO ELEMENT AT ALL.
+            return ("drop", None)
+        if not _qa_same_origin(candidate, public_base):
+            return ("link", None)
+        parts = urlsplit(candidate)
+        match = _QA_EMBED_SRC_PATH_RE.match(parts.path or "")
+        if match is None:
+            return ("link", None)
+        rel = match.group(1)
+        if not rel or ".." in rel.split("/"):
+            return ("link", None)
+        # PROJECT SCOPING (Emperor Q3): the source path's project
+        # segment MUST be the publisher's project.
+        project_segment = rel.split("/", 1)[0]
+        if not project_shortnames or project_segment not in project_shortnames:
+            return ("link", None)
+        # Not passcode-gated.
+        try:
+            gated = passcode_gated(QA_EMBED_ROOT, rel)
+        except Exception:  # noqa: BLE001 — fail closed
+            return ("link", None)
+        if gated:
+            return ("link", None)
+        # Resolvable ``text/html`` within the byte cap.
+        try:
+            resolved = resolve_html(QA_EMBED_ROOT, rel)
+        except Exception:  # noqa: BLE001 — fail closed
+            return ("link", None)
+        if not resolved:
+            return ("link", None)
+        content_type, payload = resolved
+        if not isinstance(payload, (bytes, bytearray)):
+            return ("link", None)
+        payload = bytes(payload)
+        if len(payload) > QA_EMBED_MAX_BYTES:
+            return ("link", None)
+        if not str(content_type or "").split(";")[0].strip().lower() == "text/html":
+            return ("link", None)
+        try:
+            text = payload.decode("utf-8")
+        except UnicodeDecodeError:
+            return ("link", None)
+        # Structurally self-contained?
+        if _qa_structural_violation(text) is not None:
+            return ("link", None)
+        # The public URL of the target — the relative hrefs are
+        # rewritten against it (``None`` ⇒ link card).
+        try:
+            public_url = public_url_for(QA_EMBED_ROOT, rel)
+        except Exception:  # noqa: BLE001 — fail closed
+            return ("link", None)
+        if not public_url:
+            return ("link", None)
+        return ("embed", _qa_rewrite_hrefs(text, public_url).encode("utf-8"))
+
+    def _replace(match: re.Match) -> str:
+        tag = match.group(0)
+        src = _qa_attr_value(tag, "src")
+        kind, payload = _decide(src if src is not None else "")
+        if kind == "drop":
+            counts["dropped"] += 1
+            return ""
+        if kind == "link":
+            return _link_card(src if src is not None else "")
+        # materialize
+        if counts["materialized"] >= QA_EMBED_MAX_PER_DETAIL:
+            # Over the per-detail cap ⇒ link card (never a 9th frame).
+            return _link_card(src if src is not None else "")
+        index = counts["materialized"]
+        counts["materialized"] += 1
+        assert payload is not None
+        embeds.append(
+            {
+                "embed_index": index,
+                "html": payload.decode("utf-8"),
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "byte_len": len(payload),
+            }
+        )
+        return QA_EMBED_IFRAME_HTML.format(
+            view_id=view_id, ordinal=ordinal, embed_index=index
+        )
+
+    rewritten = _QA_IFRAME_RE.sub(_replace, detail)
+    return rewritten, embeds, counts
+
 
 
 class LiveViewInteractiveService:
@@ -358,8 +769,228 @@ class LiveViewInteractiveService:
             session.expunge(row)
             return row
 
-    # ── token ──────────────────────────────────────────────────────
+    # ── embeds (P5) ────────────────────────────────────────────────
 
+    def materialize_question_embeds(
+        self,
+        view_id: str,
+        *,
+        live_views_service: Any,
+        passcode_service: Any,
+        project_shortnames: Optional[list[str]] = None,
+    ) -> dict:
+        """Apply the materialize-or-link rule to EVERY detail of a view.
+
+        The publish-time transform (§4.1 / A1.2): every ``<iframe
+        src=…>`` in a question's detail becomes EITHER the owned
+        embeddable markup (pointing at this daemon's embed route) OR
+        a link card OR nothing at all (a dangerous scheme). The
+        decision is deterministic and taken ONCE, here.
+
+        The method is deliberately THIN about the world: the three
+        lookups it needs (passcode row, resolved HTML, public URL)
+        arrive as CALLABLES over the already-resolved services, so
+        this module never imports the live-views service and the
+        rule stays unit-testable without a filesystem.
+
+        Args:
+            view_id: the view whose details are transformed.
+            live_views_service: the live-views service (resolve +
+                public URL + public base).
+            passcode_service: the passcode service (the gated check).
+            project_shortnames: the publisher's project shortnames —
+                the source path's project segment MUST be one of them
+                (the Emperor's Q3 condition). ``None``/empty ⇒
+                NOTHING is materialized (fail closed).
+
+        Returns:
+            The counters — ``{"questions", "materialized",
+            "link_cards", "dropped"}``.
+
+        REPLACE semantics: the view's embed rows are REPLACED (the
+        old ones are deleted first), so a second call never leaves a
+        stale embed behind. The details land in the SAME transaction as
+        the embed rows — the stored detail and the embed set can never
+        disagree.
+        """
+        view = self.get_view(view_id)
+        if view is None:
+            raise LiveViewInteractiveError("view_not_found", {})
+
+        def _passcode_gated(root: str, rel: str) -> bool:
+            row = passcode_service.get_row(root, rel)
+            return row is not None
+
+        def _resolve_html(root: str, rel: str):
+            target = live_views_service.resolve_for_instance(root, rel)
+            content_type = getattr(target, "content_type", "") or ""
+            size = getattr(target, "size_bytes", None)
+            if isinstance(size, int) and size > QA_EMBED_MAX_BYTES:
+                return None
+            path = getattr(target, "on_disk_path", None)
+            if path is None:
+                return None
+            try:
+                payload = Path(path).read_bytes()
+            except OSError:
+                return None
+            return content_type, payload
+
+        def _public_url(root: str, rel: str):
+            return live_views_service.build_public_url(root, rel)
+
+        public_base = ""
+        base_getter = getattr(live_views_service, "public_base", None)
+        if callable(base_getter):
+            try:
+                public_base = base_getter() or ""
+            except Exception:  # noqa: BLE001 — a base failure is not fatal
+                public_base = ""
+
+        totals = {
+            "questions": 0,
+            "materialized": 0,
+            "link_cards": 0,
+            "dropped": 0,
+        }
+        updates: list[tuple[str, str]] = []
+        rows: list[tuple[str, dict]] = []
+        for question in self.list_questions(view_id):
+            ordinal = getattr(question, "ordinal", None)
+            question_id = getattr(question, "id", None)
+            if not isinstance(ordinal, int) or not question_id:
+                continue
+            detail_row = self.get_question_detail(view_id, ordinal)
+            detail = getattr(detail_row, "detail", None)
+            if not isinstance(detail, str) or not detail.strip():
+                continue
+            totals["questions"] += 1
+            rewritten, embeds, counts = _materialize_embeds_in_detail(
+                detail,
+                view_id=view_id,
+                ordinal=ordinal,
+                project_shortnames=project_shortnames,
+                passcode_gated=_passcode_gated,
+                resolve_html=_resolve_html,
+                public_url_for=_public_url,
+                public_base=public_base,
+            )
+            for key in ("materialized", "link_cards", "dropped"):
+                totals[key] += counts.get(key, 0)
+            if embeds or rewritten != detail:
+                updates.append((question_id, rewritten))
+            for embed in embeds:
+                rows.append((question_id, embed))
+
+        with Session(self._engine) as session:
+            session.exec(
+                delete(LiveViewInteractiveQuestionEmbed).where(
+                    LiveViewInteractiveQuestionEmbed.view_id == view_id
+                )
+            )
+            for question_id, rewritten in updates:
+                row = session.exec(
+                    select(LiveViewInteractiveQuestionDetail).where(
+                        LiveViewInteractiveQuestionDetail.view_id == view_id,
+                        LiveViewInteractiveQuestionDetail.question_id == question_id,
+                    )
+                ).first()
+                if row is None:
+                    continue
+                row.detail = rewritten
+                session.add(row)
+            for question_id, embed in rows:
+                session.add(
+                    LiveViewInteractiveQuestionEmbed(
+                        view_id=view_id,
+                        question_id=question_id,
+                        embed_index=embed["embed_index"],
+                        html=embed["html"],
+                        sha256=embed["sha256"],
+                        byte_len=embed["byte_len"],
+                        created_at=self._now(),
+                    )
+                )
+            session.commit()
+        return totals
+
+    def drop_embeds_for_path(self, root_name: str, rel_path: str) -> int:
+        """Delete every embed row of every view published at ``(root, rel)``.
+
+        The OVERWRITE path (the publish lane): the previous incarnation
+        of a published path must not leave STALE embeds behind — the
+        bytes would stay servable under the old view id while the path
+        itself now serves a new view. Only the EMBED rows go (the old
+        view row, its questions and its answers stay: their lifetime is
+        the P1 decision, not the embed surface's).
+
+        Returns the number of embed rows deleted.
+        """
+        with Session(self._engine) as session:
+            views = session.exec(
+                select(LiveViewInteractiveView).where(
+                    LiveViewInteractiveView.root_name == root_name,
+                    LiveViewInteractiveView.rel_path == rel_path,
+                )
+            ).all()
+            if not views:
+                return 0
+            stale = session.exec(
+                select(LiveViewInteractiveQuestionEmbed).where(
+                    LiveViewInteractiveQuestionEmbed.view_id.in_(
+                        [view.id for view in views]
+                    )
+                )
+            ).all()
+            count = len(stale)
+            for row in stale:
+                session.delete(row)
+            session.commit()
+        return count
+
+    def get_question_embed(
+        self, view_id, ordinal, embed_index
+    ) -> Optional[LiveViewInteractiveQuestionEmbed]:
+        """Return the embed row for ``(view_id, ordinal, embed_index)``.
+
+        The embed route's READ helper. Resolution order: the view's
+        question must exist at that ordinal, and the embed row must
+        exist for that question at that index. ANY miss (unknown view,
+        unknown/out-of-bounds/malformed ordinal or index, no such
+        embed) returns ``None`` — the caller maps every miss to the
+        uniform 404 so the route never discloses which part missed.
+
+        READ-ONLY by contract: the handler performs no state change.
+        """
+        try:
+            ordinal_int = int(ordinal)
+            index_int = int(embed_index)
+        except (TypeError, ValueError):
+            return None
+        if ordinal_int < 1 or index_int < 0:
+            return None
+        with Session(self._engine) as session:
+            question = session.exec(
+                select(LiveViewInteractiveQuestion).where(
+                    LiveViewInteractiveQuestion.view_id == view_id,
+                    LiveViewInteractiveQuestion.ordinal == ordinal_int,
+                )
+            ).first()
+            if question is None:
+                return None
+            row = session.exec(
+                select(LiveViewInteractiveQuestionEmbed).where(
+                    LiveViewInteractiveQuestionEmbed.view_id == view_id,
+                    LiveViewInteractiveQuestionEmbed.question_id == question.id,
+                    LiveViewInteractiveQuestionEmbed.embed_index == index_int,
+                )
+            ).first()
+            if row is None:
+                return None
+            session.expunge(row)
+            return row
+
+    # ── token ──────────────────────────────────────────────────────
     def verify_token(self, view_id, write_token) -> bool:
         view = self.get_view(view_id)
         if view is None:
