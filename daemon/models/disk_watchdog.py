@@ -215,7 +215,10 @@ class DiskWatchdogWatcher(SQLModel, table=True):
             "create_all; SQLite INTEGER 0|1 via type affinity — the "
             "resource_monitor ``estimated``/``enabled`` precedent; "
             "an Integer override caused the PG DatatypeMismatch "
-            "incident 2026-10-19)."
+            "incident 2026-10-19). No server_default is declared ON "
+            "PURPOSE: storage.set_watcher supplies the flag on every "
+            "insert (the NOT NULL is satisfied at every write site), so "
+            "a database-side default would only mask a caller bug."
         ),
     )
     created_at: str = Field(

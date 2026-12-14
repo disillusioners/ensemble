@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 
 import logging
+import os
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -80,6 +81,19 @@ KIND_FALLBACK_AGENT: dict[str, str] = {
 #: but must not starve interactive work at priority 1).
 LANE_PRIORITY = 2
 
+#: G4 — the OPERATOR dry-run seam (env + restart only, NEVER an
+#: agent-callable off-switch): suppresses the enqueue but still alerts.
+DRY_RUN_ENV = "ENSEMBLE_DISK_WATCHDOG_DRY_RUN"
+
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def _truthy_env(name: str) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return False
+    return raw.strip().lower() in _TRUTHY
+
 
 @dataclass(frozen=True)
 class DispatchResult:
@@ -107,6 +121,7 @@ class Actuator:
         agent_exists: Callable[[str], bool] | None = None,
         alert_emitter: Callable[..., Any] | None = None,
         task_tracker: Callable[[Any], None] | None = None,
+        queue_paused_probe: Callable[[], bool] | None = None,
     ) -> None:
         self._engine = engine
         self._config = config
@@ -120,6 +135,10 @@ class Actuator:
         # D4: registers settlement-spawned tasks with the service's drain
         # tracker (a further cancel cannot strand a stamped lane's receipt).
         self._task_tracker = task_tracker
+        # G4: a PAUSED job queue must not consume a rule-6 window — the
+        # probe is consulted BEFORE any burn/reservation (a raising probe
+        # is treated as PAUSED — fail-closed).
+        self._queue_paused_probe = queue_paused_probe
         # C1 (fix-round 2): the IN-PROCESS reservation lock. The rule-6
         # read (``pre_dispatch``) and the anchor RESERVATION must be one
         # atomic step, otherwise two concurrent ticks can both read
@@ -164,25 +183,88 @@ class Actuator:
         return f"{header}\n{body}{fences_mod.FENCE_TEXT}\nkind={kind}"
 
     def resolve_agent(self, kind: str) -> str | None:
-        """Target agent by kind, with the live registry fallback."""
+        """Target agent by kind (kept for callers that need only the id)."""
+        agent_id, _fallback_used = self.resolve_agent_with_fallback(kind)
+        return agent_id
+
+    def resolve_agent_with_fallback(
+        self, kind: str
+    ) -> tuple[str | None, bool]:
+        """G3: target by kind — REGISTRY-VERIFIED and fallback-safe.
+
+        Returns ``(agent_id, fallback_used)``. A target that is not a
+        REGISTERED agent (``registry.get`` — the meta.json-discovered set
+        the job processor itself resolves through) is NEVER dispatched
+        to: the primary falls back to the configured fallback agent and
+        the caller ALERTS the substitution (never silent). When NEITHER
+        resolves, ``(None, ..)`` — the dispatch refuses loudly BEFORE the
+        token burn / anchor reservation (rule 6 stays untouched).
+        """
         primary = KIND_TARGET_AGENT.get(kind)
         fallback = KIND_FALLBACK_AGENT.get(kind, "ari")
-        exists = self._agent_exists
-        if exists is None:
-            try:
-                from daemon.registry import get_registry
+        registered = self._registered_probe()
+        if primary and (registered is None or registered(primary)):
+            return primary, False
+        if registered is None:
+            # No registry at all: prefer the primary (the enqueue path
+            # fails loudly); nothing to verify against.
+            return primary or fallback, False
+        if registered(fallback):
+            return fallback, True
+        return None, False
 
-                registry = get_registry()
-                exists = registry.exists
-            except Exception:  # noqa: BLE001 — no registry ⇒ fallback by default
-                exists = None
-        if primary and (exists is None or exists(primary)):
-            return primary
-        if exists is not None and exists(fallback):
-            return fallback
-        # No registry and no probe: prefer the primary, the enqueue path
-        # will fail loudly if the agent truly does not exist.
-        return primary or fallback
+    def _registered_probe(self):
+        """The STRICT registration probe (meta.json-discovered rows)."""
+        if self._agent_exists is not None:
+            return self._agent_exists
+        try:
+            from daemon.registry import get_registry
+
+            registry = get_registry()
+
+            def _is_registered(agent_id: str) -> bool:
+                # STRICT: a discovered agent row (meta.json), not merely
+                # an alias — ``get`` returns AgentMetadata | None.
+                return registry.get(agent_id) is not None
+
+            return _is_registered
+        except Exception:  # noqa: BLE001 — no registry ⇒ caller's default
+            return None
+
+    async def _announce_fallback(
+        self, agent_id: str, kind: str, reason: str, verdict: Any
+    ) -> None:
+        """G3 / rule 5: SAY the fallback substitution (never silent)."""
+        logger.warning(
+            "[disk-watchdog] dispatch target FELL BACK to %r for kind=%s "
+            "(the primary target is not a registered agent)",
+            agent_id,
+            kind,
+        )
+        emitter = self._alert_emitter
+        if emitter is None:
+            return
+        try:
+            await emitter(
+                severity="caution",
+                text=(
+                    "disk watchdog dispatch target FELL BACK to "
+                    f"{agent_id} for kind={kind} — the resolved primary is "
+                    "not a registered agent on this deployment."
+                ),
+                payload={
+                    "alert_key": ["dispatch_fallback", agent_id],
+                    "fallback_agent": agent_id,
+                    "kind": kind,
+                    "reason": reason,
+                },
+                used_ratio=float(getattr(verdict, "used_ratio", 0.0) or 0.0),
+                avail_bytes=int(getattr(verdict, "avail_bytes", 0) or 0),
+            )
+        except Exception:  # noqa: BLE001 — the dispatch itself proceeds
+            logger.exception(
+                "[disk-watchdog] fallback ANNOUNCE failed (agent=%s)", agent_id
+            )
 
     # ── THE AUTHORISED DISPATCH ENTRY (rule 5) ──────────────────────────
 
@@ -228,6 +310,45 @@ class Actuator:
         have committed).
         """
         kind = verdict.kind if verdict is not None else ""
+
+        # G4: the PAUSE gate + the operator DRY-RUN gate — BOTH before any
+        # burn/reservation, so neither consumes the rule-6 window.
+        if self._queue_paused_probe is not None:
+            try:
+                paused = bool(self._queue_paused_probe())
+            except Exception:  # noqa: BLE001 — a broken probe never lies
+                logger.warning(
+                    "[disk-watchdog] queue-pause probe FAILED — treating "
+                    "the queue as PAUSED (fail-closed)",
+                    exc_info=True,
+                )
+                paused = True
+            if paused:
+                logger.warning(
+                    "[disk-watchdog] dispatch SKIPPED — the job queue is "
+                    "PAUSED (no lane enqueued; rule 6 untouched)"
+                )
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        "refused: the job queue is PAUSED — watchdog "
+                        "dispatch skipped (no lane enqueued; rule 6 "
+                        "untouched)"
+                    ),
+                )
+        if _truthy_env(DRY_RUN_ENV):
+            logger.warning(
+                "[disk-watchdog] DRY-RUN — dispatch suppressed by the "
+                "operator env %s (no lane enqueued; rule 6 untouched)",
+                DRY_RUN_ENV,
+            )
+            return DispatchResult(
+                dispatched=False,
+                refused_reason=(
+                    "refused: DRY-RUN — dispatch suppressed by the operator "
+                    "env (no lane enqueued; rule 6 untouched)"
+                ),
+            )
 
         # ── 1. the verdict gate (absent / not-sustained / forged / stale) ──
         if verdict is None:
@@ -302,12 +423,15 @@ class Actuator:
                 )
 
             # ── 2b. the target agent ──────────────────────────────────────
-            agent_id = self.resolve_agent(kind)
+            agent_id, fallback_used = self.resolve_agent_with_fallback(kind)
             if not agent_id:
                 return DispatchResult(
                     dispatched=False,
                     refused_reason=(
-                        f"refused: no target agent resolvable for kind={kind}"
+                        f"refused: no target agent resolvable for kind={kind} "
+                        "(neither the primary nor the fallback is a "
+                        "registered agent) — fail-closed; nothing burned, "
+                        "no anchor reserved"
                     ),
                 )
 
@@ -396,6 +520,10 @@ class Actuator:
                         "not possible (fail-closed; the reservation was voided)"
                     ),
                 )
+            if fallback_used:
+                # G3: the substitution is SAID before the lane exists.
+                await self._announce_fallback(agent_id, kind, reason, verdict)
+
             # D1 — THE TERMINAL SETTLE. ``enqueue`` commits its JobItem in
             # a worker thread (asyncio.to_thread) — cancelling the await does
             # NOT stop that thread, and at shutdown ONE ``_cancel_all_tasks``

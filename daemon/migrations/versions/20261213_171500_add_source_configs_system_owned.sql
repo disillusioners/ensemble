@@ -1,3 +1,7 @@
+-- APPLY VIA THE MIGRATION RUNNER ONLY. Do NOT `psql -f` this file:
+-- it contains an UP block AND a `-- DOWN` block; a literal psql run
+-- executes BOTH (the additive statements, then the DOWN drops —
+-- add-then-drop in one shot).
 -- Migration: add the system-owned protection flag to source_configs
 --           (schedules-layer protection — system disk metric + alert,
 --           disk-watchdog commission)

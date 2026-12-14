@@ -1476,7 +1476,10 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # Prior re-pin note: wi-b97ec302 sources-pagination fix (boot auto-start
     # paging past the page cap + stale-running row reconciliation; lane commit
     # 799679a94).
-    "daemon/sources/registry.py": "6eb223368e8f0f62470b31133e255b052a824d960c61348962175d6262be7628",
+    # daemon/sources/registry.py re-pinned 2026-12-14 (disk-watchdog
+    # backstop boot filter honours status/enabled, +44 lines). Prior
+    # value 6eb223368e8f0f62470b31133e255b052a824d960c61348962175d6262be7628.
+    "daemon/sources/registry.py": "3d4634ab23d2ec0af16bdb40942bf2f5cb1e019ab953d5338d0ef5dcac63dc77",
     "daemon/sources/dispatcher.py": "4282ddc0396f9103ff7e14af9077c721d29e5329fac702ad3dfbfafd7083e53a",
     # prompt-assent Phase 1 (2026-11-10, task 1.12): the K-3 / AR-1 leg-2
     # 1:1-DM discriminator (is_group_dm) was ADDED to the adapter's nested
@@ -1498,7 +1501,10 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # Prior value 4453ef30f28b440ae87ba3eab760075ecc1c5958b445946638753ff73ddba5a9.
     # Prior re-pin note: wi-b97ec302 tidier pass
     # (SOURCE_CONFIG_SCAN_MAX_ROWS; lane commit 799679a94 lineage).
-    "daemon/constants.py": "5ce5a4198596d53b6ae318ac20f4bcff523d112d5e6fcac3d21e34cf40a132fb",
+    # daemon/constants.py re-pinned 2026-12-14 (disk-watchdog N2
+    # operator-only-knobs comment). Prior value
+    # 5ce5a4198596d53b6ae318ac20f4bcff523d112d5e6fcac3d21e34cf40a132fb.
+    "daemon/constants.py": "dd3c0bfe42b30582503c292f1009cda9918d266b3a657d4c23e661ad5d6bb40d",
     # Phase C — 20 agent canonical-home files
     # agents/approver/rule.md re-pinned 2026-11-05 (nest-anomaly-report phase 5 /
     # C8): the duty section was APPENDED to this file by the phase-5 duty

@@ -1,3 +1,7 @@
+-- APPLY VIA THE MIGRATION RUNNER ONLY. Do NOT `psql -f` this file:
+-- it contains an UP block AND a `-- DOWN` block; a literal psql run
+-- executes BOTH (the additive statements, then the DOWN drops —
+-- add-then-drop in one shot).
 -- Migration: create the disk_watchdog tables (system disk metric + alert)
 -- Created: 2026-12-13
 -- Commission: system-disk-metric-alert (disk-watchdog, DATA lane)

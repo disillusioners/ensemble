@@ -4538,7 +4538,9 @@ async def lifespan(app: FastAPI):
             )
 
             _disk_watchdog_spec = build_disk_watchdog_spec()
-            _all_specs = _all_specs + [_disk_watchdog_spec]
+            _all_specs = _engine_specs_with_disk_watchdog(
+                _all_specs, _disk_watchdog_spec
+            )
 
             async def _disk_watchdog_registration_pass():
                 await _engine_registry.aregister(_disk_watchdog_spec)
@@ -8476,3 +8478,16 @@ async def _report_disk_watchdog_arming_failure(exc, manager) -> None:
             "disk-watchdog arming-failure alert failed",
             exc_info=True,
         )
+
+
+def _engine_specs_with_disk_watchdog(all_specs, disk_watchdog_spec) -> list:
+    """G1: type-correct engine-spec concat (the boot-concat seam).
+
+    ``all_specs`` is a TUPLE (``build_observer_specs``/``compose_boot_specs``
+    return ``tuple(...)``); the pre-fix ``all_specs + [spec]`` raised
+    ``TypeError: can only concatenate tuple (not \"list\") to tuple`` — swallowed
+    by the fail-soft except, so ``aregister(disk_watchdog_spec)`` NEVER ran
+    and the engine JobSpec row was silently absent. This helper is the ONE
+    concat site; a boot-concat pin drives it directly.
+    """
+    return [*all_specs, disk_watchdog_spec]

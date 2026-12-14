@@ -50,8 +50,9 @@ def _cfg():
 class _StubSampler:
     """Branch-only sampler stand-in (no thread started)."""
 
-    def __init__(self, samples=None, on_tick=None):
+    def __init__(self, samples=None, on_tick=None, tick_sample=None):
         self.samples = list(samples or [])
+        self.tick_sample = tick_sample
         self.tick_count = len(self.samples)
         self.running = True
         self.interval_s = 60
@@ -62,7 +63,11 @@ class _StubSampler:
         self._on_tick = on_tick
 
     def tick(self):
-        sample = make_sample(used_ratio=0.99, offset_s=300.0)
+        sample = (
+            self.tick_sample
+            if self.tick_sample is not None
+            else make_sample(used_ratio=0.99, offset_s=300.0)
+        )
         self.samples.append(sample)
         self.tick_count += 1
         self.last_sample = sample

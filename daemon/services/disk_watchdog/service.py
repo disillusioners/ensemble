@@ -164,6 +164,8 @@ class DiskWatchdogService:
             # D4: settlement-spawned tasks are TRACKED so disarm drains
             # them (a further cancel cannot strand a receipt).
             task_tracker=self._track_onloop_task,
+            # G4: a PAUSED job queue never consumes a rule-6 window.
+            queue_paused_probe=self._queue_paused,
         )
         self.alerter = alerter or Alerter(engine, manager=manager)
         self._ensure_backstop = ensure_backstop
@@ -420,6 +422,27 @@ class DiskWatchdogService:
         if not task.cancelled():
             task.exception()  # retrieve — never leave an unretrieved exc
 
+    def _queue_paused(self) -> bool:
+        """G4: is the job queue PAUSED?
+
+        The watchdog's jobs carry no ``project_id``, so the queue's own
+        downstream pause checks never see them — consult the daemon's
+        project repository directly (best-effort: no repo/getter ⇒ not
+        paused, the probe simply has nothing to read).
+        """
+        repo = getattr(self.manager, "_project_repository", None)
+        getter = getattr(repo, "get_default", None) if repo is not None else None
+        if not callable(getter):
+            return False
+        try:
+            project = getter()
+        except Exception:  # noqa: BLE001 — a broken read is not "paused"
+            logger.warning(
+                "[disk-watchdog] project pause read failed", exc_info=True
+            )
+            return False
+        return bool(getattr(project, "job_queue_paused", False))
+
     def _track_onloop_task(self, task: Any) -> None:
         """D4: track an actuator-spawned announce/alert task for the drain."""
         self._onloop_tasks.add(task)
@@ -438,7 +461,11 @@ class DiskWatchdogService:
         alert — a lane is announced EXACTLY ONCE whichever path fires,
         with the REAL telemetry."""
         await self._alert_once(
-            key=("dispatched_lane", str(payload.get("lane_ref", ""))),
+            key=(
+                tuple(payload["alert_key"])
+                if payload.get("alert_key")
+                else ("dispatched_lane", str(payload.get("lane_ref", "")))
+            ),
             severity=severity,
             state="firing",
             text=text,
