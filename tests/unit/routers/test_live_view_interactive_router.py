@@ -2536,55 +2536,69 @@ def test_embed_route_serves_the_materialized_bytes_end_to_end(
 #   * the view id is absent from every captured message, and
 #   * NO 32-hex string appears in ANY captured message (a
 #     bound-parameter echo would smuggle the id back in).
+#
+# Q1.3-HARDENING: the injected failure's EXCEPTION TEXT now CARRIES
+# THE FULL VIEW ID (``RuntimeError("boom for view <id>")``) — the
+# shape a DB layer produces when it echoes the bound parameter back.
+# The legs therefore pass ONLY because the router logs the exception
+# TYPE and the 8-char PREFIX and NOTHING else: the text is the
+# loaded gun, and the assertions prove it never reaches the log.
 
 _LOGGER_NAME = "daemon.routers.live_view_interactive"
 
 #: A full 128-bit view id is 32 lowercase hex characters.
 _HEX32_RE = re.compile(r"[0-9a-f]{32}")
 
+#: The injected failure's TEXT — it CARRIES THE FULL VIEW ID (the
+#: bound-parameter echo the router must never log).
+_BOOM_TEXT = "boom for view"
+
 
 class _ExplodingInteractiveService(_FakeInteractiveService):
     """The service double with SELECTED methods raising.
 
     The raised exception is a plain ``RuntimeError`` whose TEXT
-    carries no view id — the leg measures the ROUTER's own log
-    line, not the exception's content.
+    CARRIES THE FULL VIEW ID — the shape a DB layer produces when it
+    echoes the bound parameter back. Every leg below therefore
+    measures the ROUTER's own log line: the text is in the room, and
+    the leg only passes because the router never copies it into the
+    log.
     """
 
     def __init__(self, *exploding: str) -> None:
         super().__init__()
         self.exploding: set[str] = set(exploding)
 
-    def _boom(self, name: str) -> None:
+    def _boom(self, name: str, view_id: str) -> None:
         if name in self.exploding:
-            raise RuntimeError("service exploded")
+            raise RuntimeError(f"{_BOOM_TEXT} {view_id}")
 
     # -- the write-path reads ---------------------------------------
 
     def get_view(self, view_id: str) -> _FakeView | None:
-        self._boom("get_view")
+        self._boom("get_view", view_id)
         return super().get_view(view_id)
 
     def verify_token(self, view_id: str, write_token: str) -> bool:
-        self._boom("verify_token")
+        self._boom("verify_token", view_id)
         return super().verify_token(view_id, write_token)
 
     def read_state(self, view_id: str) -> dict[str, Any]:
-        self._boom("read_state")
+        self._boom("read_state", view_id)
         return super().read_state(view_id)
 
     def mark_notified(self, view_id: str, last_notified_hash=None) -> None:
-        self._boom("mark_notified")
+        self._boom("mark_notified", view_id)
         return super().mark_notified(view_id, last_notified_hash=last_notified_hash)
 
     # -- the anonymous reads ---------------------------------------
 
     def get_question_detail(self, view_id: str, ordinal: int):
-        self._boom("get_question_detail")
+        self._boom("get_question_detail", view_id)
         return SimpleNamespace(detail="the detail")
 
     def get_question_embed(self, view_id: str, ordinal: int, embed_index: int):
-        self._boom("get_question_embed")
+        self._boom("get_question_embed", view_id)
         return SimpleNamespace(html="<html><body>mock</body></html>")
 
 
@@ -2627,10 +2641,47 @@ def _exploding_client(svc: Any, jobs: Any = None) -> TestClient:
     return TestClient(_build_app(interactive_service=svc, jobs=jobs))
 
 
-def _assert_no_full_view_id(
-    caplog: Any, view_id: str, *, expect_warning: bool = True
+def _site_records(
+    caplog: Any, marker: str, *, func_name: str | None = None
+) -> list[Any]:
+    """The WARNING records of ONE log site — the NON-VACUITY proof.
+
+    A leg that never drives its path captures NOTHING and would pass
+    vacuously. Demanding a record from the site under test (and — where
+    two sites share a wording, the two ``mark_notified`` sites — from
+    the right FUNCTION) makes the leg discriminating.
+    """
+    records = [
+        record
+        for record in caplog.records
+        if record.levelname == "WARNING"
+        and marker in record.getMessage()
+        and (func_name is None or record.funcName == func_name)
+    ]
+    assert records, (
+        f"the {marker!r} warning never fired (func={func_name!r}) — the leg "
+        f"is VACUOUS; captured="
+        f"{[record.getMessage() for record in caplog.records]!r}"
+    )
+    return records
+
+
+def _assert_logs_are_prefix_only(
+    caplog: Any, view_ids: list[str], *, expect_warning: bool = True
 ) -> None:
-    """No captured message carries the full view id (nor any 32-hex)."""
+    """Every captured record is PREFIX-ONLY — for EVERY view in play.
+
+    For EVERY captured record:
+
+    * the FULL view id of ANY id in play is absent,
+    * NO 32-hex string appears (a bound-parameter echo would smuggle
+      the id back in),
+    * the injected EXCEPTION TEXT is absent (it carries the full id),
+    * the 8-char PREFIX of one of the ids IS present — the diagnostic
+      stays correlatable.
+    """
+    ids = list(view_ids)
+    prefixes = {vid[:8] for vid in ids}
     messages = [record.getMessage() for record in caplog.records]
     warnings = [
         record.getMessage()
@@ -2643,14 +2694,37 @@ def _assert_no_full_view_id(
             "record means the path was not driven"
         )
     for message in messages:
-        assert view_id not in message, f"the full view id leaked: {message}"
+        for view_id in ids:
+            assert view_id not in message, f"the full view id leaked: {message}"
         assert not _HEX32_RE.search(message), (
             f"a 32-hex string leaked into a log line: {message}"
+        )
+        assert _BOOM_TEXT not in message, (
+            f"the exception TEXT leaked into a log line: {message}"
+        )
+        assert any(prefix in message for prefix in prefixes), (
+            f"the 8-char prefix must survive the warning: {message}"
+        )
+
+
+def _assert_site_fired(
+    caplog: Any, view_id: str, marker: str, *, func_name: str | None = None
+) -> None:
+    """The named site FIRED (non-vacuous) and carries THIS view's prefix."""
+    records = _site_records(caplog, marker, func_name=func_name)
+    for record in records:
+        assert view_id[:8] in record.getMessage(), (
+            f"the {marker!r} warning must carry the 8-char prefix: "
+            f"{record.getMessage()!r}"
         )
 
 
 def test_the_notify_path_never_logs_the_full_view_id(caplog, job_service):
-    """``/notify``'s ``mark_notified`` failure — the PREFIX only."""
+    """``/notify``'s ``mark_notified`` failure — the PREFIX only.
+
+    The injected exception's TEXT carries the full view id; the leg
+    passes only because the site logs the TYPE and the PREFIX.
+    """
     svc, view_id, token = _exploding_service("mark_notified")
     client = _exploding_client(svc, jobs=job_service)
     with caplog.at_level("WARNING", logger=_LOGGER_NAME):
@@ -2658,15 +2732,23 @@ def test_the_notify_path_never_logs_the_full_view_id(caplog, job_service):
             f"{INTERACTIVE_PREFIX}/{view_id}/notify", headers=_auth(token)
         )
     assert resp.status_code == 200
-    _assert_no_full_view_id(caplog, view_id)
-    # the PREFIX is still there — the diagnostic stays correlatable
-    assert any(
-        view_id[:8] in record.getMessage() for record in caplog.records
-    ), "the 8-char prefix must survive the warning"
+    _assert_logs_are_prefix_only(caplog, [view_id])
+    # the ``/notify`` site FIRED (non-vacuous) and carries the PREFIX —
+    # the diagnostic stays correlatable
+    _assert_site_fired(
+        caplog,
+        view_id,
+        "mark_notified failed",
+        func_name="notify_interactive_creator",
+    )
 
 
 def test_the_commit_path_never_logs_the_full_view_id(caplog, job_service):
-    """``/commit``'s ``mark_notified`` failure — the PREFIX only."""
+    """``/commit``'s ``mark_notified`` failure — the PREFIX only.
+
+    The injected exception's TEXT carries the full view id; the leg
+    passes only because the site logs the TYPE and the PREFIX.
+    """
     svc, view_id, token = _exploding_service("mark_notified")
     client = _exploding_client(svc, jobs=job_service)
     with caplog.at_level("WARNING", logger=_LOGGER_NAME):
@@ -2674,7 +2756,15 @@ def test_the_commit_path_never_logs_the_full_view_id(caplog, job_service):
             f"{INTERACTIVE_PREFIX}/{view_id}/commit", headers=_auth(token), json={}
         )
     assert resp.status_code == 200
-    _assert_no_full_view_id(caplog, view_id)
+    _assert_logs_are_prefix_only(caplog, [view_id])
+    # the ``/commit`` site FIRED (non-vacuous) — the two ``mark_notified``
+    # sites share their wording, so the FUNCTION pins which one fired
+    _assert_site_fired(
+        caplog,
+        view_id,
+        "mark_notified failed",
+        func_name="commit_interactive_answers",
+    )
 
 
 def test_the_service_error_path_never_logs_the_full_view_id(caplog):
@@ -2687,18 +2777,19 @@ def test_the_service_error_path_never_logs_the_full_view_id(caplog):
             f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=_auth(token)
         )
     assert resp.status_code == 404
-    _assert_no_full_view_id(caplog, view_id)
+    _assert_logs_are_prefix_only(caplog, [view_id])
+    _assert_site_fired(caplog, view_id, "unhandled service error")
     messages = [record.getMessage() for record in caplog.records]
     # the TYPE is logged …
     assert any("RuntimeError" in m for m in messages)
-    # … the TEXT is not
-    assert not any("service exploded" in m for m in messages), (
+    # … the TEXT is not (it carries the full view id)
+    assert not any(_BOOM_TEXT in m for m in messages), (
         "the exception TEXT must never reach the log"
     )
 
 
 def test_the_authorize_path_never_logs_the_full_view_id(caplog):
-    """``get_view`` / ``verify_token`` failures — the PREFIX only."""
+    """``get_view`` failure — the PREFIX only, never the TEXT."""
     svc, view_id, token = _exploding_service("get_view")
     client = _exploding_client(svc)
     with caplog.at_level("WARNING", logger=_LOGGER_NAME):
@@ -2706,11 +2797,12 @@ def test_the_authorize_path_never_logs_the_full_view_id(caplog):
             f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=_auth(token)
         )
     assert resp.status_code == 404
-    _assert_no_full_view_id(caplog, view_id)
+    _assert_logs_are_prefix_only(caplog, [view_id])
+    _assert_site_fired(caplog, view_id, "get_view failed", func_name="_authorize")
 
 
 def test_the_verify_token_failure_never_logs_the_full_view_id(caplog):
-    """The credential-check failure — the PREFIX only."""
+    """The credential-check failure — the PREFIX only, never the TEXT."""
     svc, view_id, token = _exploding_service("verify_token")
     client = _exploding_client(svc)
     with caplog.at_level("WARNING", logger=_LOGGER_NAME):
@@ -2718,7 +2810,10 @@ def test_the_verify_token_failure_never_logs_the_full_view_id(caplog):
             f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=_auth(token)
         )
     assert resp.status_code == 401
-    _assert_no_full_view_id(caplog, view_id)
+    _assert_logs_are_prefix_only(caplog, [view_id])
+    _assert_site_fired(
+        caplog, view_id, "verify_token failed", func_name="_authorize"
+    )
 
 
 def test_the_detail_path_never_logs_the_full_view_id(caplog):
@@ -2728,7 +2823,8 @@ def test_the_detail_path_never_logs_the_full_view_id(caplog):
     with caplog.at_level("WARNING", logger=_LOGGER_NAME):
         resp = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/detail/1")
     assert resp.status_code == 404
-    _assert_no_full_view_id(caplog, view_id)
+    _assert_logs_are_prefix_only(caplog, [view_id])
+    _assert_site_fired(caplog, view_id, "detail read failed")
 
 
 def test_the_embed_path_never_logs_the_full_view_id(caplog):
@@ -2738,7 +2834,8 @@ def test_the_embed_path_never_logs_the_full_view_id(caplog):
     with caplog.at_level("WARNING", logger=_LOGGER_NAME):
         resp = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/embed/1/0")
     assert resp.status_code == 404
-    _assert_no_full_view_id(caplog, view_id)
+    _assert_logs_are_prefix_only(caplog, [view_id])
+    _assert_site_fired(caplog, view_id, "embed read failed")
 
 
 def test_no_warning_on_any_path_carries_a_32_hex_string(caplog, job_service):
@@ -2746,7 +2843,8 @@ def test_no_warning_on_any_path_carries_a_32_hex_string(caplog, job_service):
 
     The aggregate leg: every warning the notify / commit / detail /
     embed paths emit is captured TOGETHER, and the whole set is
-    scanned for the full id and for ANY 32-hex string.
+    scanned for the full id, for ANY 32-hex string, for the injected
+    exception TEXT, and for the surviving PREFIX.
     """
     svc, view_id, token = _exploding_service(
         "mark_notified", "get_question_detail", "get_question_embed"
@@ -2769,8 +2867,72 @@ def test_no_warning_on_any_path_carries_a_32_hex_string(caplog, job_service):
     assert len(warnings) >= 4, (
         f"expected a warning from each of the four paths; got {len(warnings)}"
     )
-    for message in messages:
-        assert view_id not in message, f"the full view id leaked: {message}"
-        assert not _HEX32_RE.search(message), (
-            f"a 32-hex string leaked into a log line: {message}"
+    _assert_logs_are_prefix_only(caplog, [view_id])
+
+
+def test_all_four_type_only_sites_fire_and_stay_prefix_only(caplog, job_service):
+    """ALL FOUR sites fire in ONE capture — and none of them leaks.
+
+    The four sites whose logging was narrowed to ``TYPE + PREFIX``:
+
+    1. ``get_view``          (``_authorize``)
+    2. ``verify_token``      (``_authorize``)
+    3. ``mark_notified`` on ``/commit``
+    4. ``mark_notified`` on ``/notify``
+
+    Four services, four view ids, four requests: each service explodes
+    on a DIFFERENT site, so every site FIRES (non-vacuous) and every
+    captured record is scanned for the full id, a 32-hex string, the
+    injected exception TEXT (which carries the full id) and the
+    surviving PREFIX.
+    """
+    get_view_svc, get_view_id, get_view_token = _exploding_service("get_view")
+    verify_svc, verify_id, verify_token_ = _exploding_service("verify_token")
+    commit_svc, commit_id, commit_token = _exploding_service("mark_notified")
+    notify_svc, notify_id, notify_token = _exploding_service("mark_notified")
+
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = _exploding_client(get_view_svc).get(
+            f"{INTERACTIVE_PREFIX}/{get_view_id}/state",
+            headers=_auth(get_view_token),
         )
+        assert resp.status_code == 404
+        resp = _exploding_client(verify_svc).get(
+            f"{INTERACTIVE_PREFIX}/{verify_id}/state", headers=_auth(verify_token_)
+        )
+        assert resp.status_code == 401
+        resp = _exploding_client(commit_svc, jobs=job_service).post(
+            f"{INTERACTIVE_PREFIX}/{commit_id}/commit",
+            headers=_auth(commit_token),
+            json={},
+        )
+        assert resp.status_code == 200
+        resp = _exploding_client(notify_svc, jobs=job_service).post(
+            f"{INTERACTIVE_PREFIX}/{notify_id}/notify", headers=_auth(notify_token)
+        )
+        assert resp.status_code == 200
+
+    # every site FIRED (the leg is not vacuous) …
+    _assert_site_fired(
+        caplog, get_view_id, "get_view failed", func_name="_authorize"
+    )
+    _assert_site_fired(
+        caplog, verify_id, "verify_token failed", func_name="_authorize"
+    )
+    _assert_site_fired(
+        caplog,
+        commit_id,
+        "mark_notified failed",
+        func_name="commit_interactive_answers",
+    )
+    _assert_site_fired(
+        caplog,
+        notify_id,
+        "mark_notified failed",
+        func_name="notify_interactive_creator",
+    )
+    # … and NO captured record carries a full id / a 32-hex string / the
+    # exception TEXT — every one of them is PREFIX-only.
+    _assert_logs_are_prefix_only(
+        caplog, [get_view_id, verify_id, commit_id, notify_id]
+    )

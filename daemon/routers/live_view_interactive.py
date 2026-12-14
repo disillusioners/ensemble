@@ -805,12 +805,13 @@ async def _authorize(
     try:
         view = service.get_view(view_id)
     except Exception as exc:  # noqa: BLE001 — fail closed
-        # Q1.3: the PREFIX — never the full 128-bit view id.
+        # Q1.3: the PREFIX — never the full 128-bit view id — and the
+        # exception TYPE only. The exception TEXT can echo the id back
+        # as a DB bound parameter, so it never reaches the log.
         logger.warning(
-            "[LiveViewInteractive] get_view failed for %s: %s: %s",
+            "[LiveViewInteractive] get_view failed for %s: %s",
             _view_id_log_prefix(view_id),
             type(exc).__name__,
-            exc,
         )
         return _uniform_404()
     if view is None:
@@ -818,12 +819,13 @@ async def _authorize(
     try:
         valid = service.verify_token(view_id, token)
     except Exception as exc:  # noqa: BLE001 — fail closed on the credential
-        # Q1.3: the PREFIX — never the full 128-bit view id.
+        # Q1.3: the PREFIX — never the full 128-bit view id — and the
+        # exception TYPE only. The exception TEXT can echo the id back
+        # as a DB bound parameter, so it never reaches the log.
         logger.warning(
-            "[LiveViewInteractive] verify_token failed for %s: %s: %s",
+            "[LiveViewInteractive] verify_token failed for %s: %s",
             _view_id_log_prefix(view_id),
             type(exc).__name__,
-            exc,
         )
         return _write_token_invalid()
     if not valid:
@@ -1424,13 +1426,13 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                         last_notified_hash=committed_hash,
                     )
                 except Exception as exc:  # noqa: BLE001 — best effort
-                    # Q1.3: the PREFIX — never the full 128-bit view id.
+                    # Q1.3: the PREFIX — never the full 128-bit view id —
+                    # and the exception TYPE only. The exception TEXT can
+                    # echo the id back as a DB bound parameter.
                     logger.warning(
-                        "[LiveViewInteractive] mark_notified failed for %s: "
-                        "%s: %s",
+                        "[LiveViewInteractive] mark_notified failed for %s: %s",
                         _view_id_log_prefix(view_id),
                         type(exc).__name__,
-                        exc,
                     )
         payload["job_id"] = job_id
         return JSONResponse(
@@ -1570,12 +1572,13 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 last_notified_hash=answer_set_hash,
             )
         except Exception as exc:  # noqa: BLE001
-            # Q1.3: the PREFIX — never the full 128-bit view id.
+            # Q1.3: the PREFIX — never the full 128-bit view id — and the
+            # exception TYPE only. The exception TEXT can echo the id back
+            # as a DB bound parameter, so it never reaches the log.
             logger.warning(
-                "[LiveViewInteractive] mark_notified failed for %s: %s: %s",
+                "[LiveViewInteractive] mark_notified failed for %s: %s",
                 _view_id_log_prefix(view_id),
                 type(exc).__name__,
-                exc,
             )
         try:
             state2 = await asyncio.to_thread(service.read_state, view_id)
