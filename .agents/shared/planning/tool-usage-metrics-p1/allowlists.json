@@ -362,6 +362,7 @@
         "filesystem",
         "help",
         "image",
+        "image-gen",
         "instance",
         "knowledge",
         "mcp",
@@ -374,10 +375,7 @@
         "shared_meta_kv",
         "time"
       ],
-      "deny": [
-        "edit_file",
-        "write_file"
-      ],
+      "deny": [],
       "innate": [
         "chart",
         "dynamic-skill",
@@ -911,6 +909,7 @@
         "filesystem",
         "help",
         "image",
+        "image-gen",
         "instance",
         "knowledge",
         "mcp",
@@ -2111,15 +2110,15 @@
     "generator_version": 2,
     "inputs": {
       "agents": {
-        "content_sha256": "249abf9f6519426a9b24db66f2ea5be90a47f1e67a76bf72163ef427a07c58d7",
-        "last_commit": "d8a00955ea562f11a1914bb906f35654ab8348b6"
+        "content_sha256": "0ce1f1394b320676ec9a4e3b44c87b90f8c93a20ac6a74a740be4084492e7319",
+        "last_commit": "ec8234f5f0c77846232f142529298868bb4c014b"
       },
       "taxonomy": {
         "content_sha256": "cf1888cb27ce0d96789eb67c71956a1311a48a1c7d3804a752adcc16fe20885e",
         "last_commit": "0e359bba5c1a54e12d804cab45ea66c9347a91a8"
       }
     },
-    "tree_commit": "e957d1c7e9d6da3737fd183f145cd420cb7743a3"
+    "tree_commit": "b155a733ebc21e1d7f4a31c6006751461bad9c84"
   },
   "runtime_only_categories": [
     "mcp",

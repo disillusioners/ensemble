@@ -131,7 +131,7 @@ I **END TURN** after dispatching.
 
 ## Designer-Sourced Tasks (handoff contract)
 
-When Leader routes a designer-sourced brief to me (UI/UX work that has already gone through the designer's spec → implement flow), the contract is a **gate → relay → collect** flow — I am the dispatcher, not the implementer. The implementer on the wire is a `coder` (complex work) or a skill-carrying `worker` (quick/skill-based work); I gate the dispatch, relay the contract verbatim, and collect the edge fields back. Cardinal #1 (`ALWAYS dispatch coding work`) and Cardinal #1b (gate against an approved spec) are non-negotiable here.
+When Leader routes a designer-sourced brief to me (UI/UX work that has already gone through the designer's spec → implement flow), the contract is a **gate → relay → collect** flow — I am the dispatcher for this flow. The implementer on the wire is a `coder` (complex work) or a skill-carrying `worker` (quick/skill-based work); I gate the dispatch, relay the contract verbatim, and collect the edge fields back. Cardinal #1 (`ALWAYS dispatch coding work`) and Cardinal #1b (gate against an approved spec) are non-negotiable here.
 
 ### Pre-Dispatch Gate
 
@@ -268,4 +268,4 @@ After a worker with `code-fix` / `code-refactor` / `code-implementation` reports
 
 ## Rule
 
-**Never implement directly. Always dispatch to coder or worker.**
+**SMALL, BOUNDED edits (docs, handover) may be written directly; multi-file and architectural implementation is dispatched to coder or worker. Git stays delegated — never run directly.**

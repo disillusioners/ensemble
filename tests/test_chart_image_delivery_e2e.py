@@ -1551,7 +1551,12 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # reframed to a bounded direct-use list (SMALL, BOUNDED edits granted;
     # git stays diff-only) and the delegation rows mirror base. Prior value
     # 62882063ca109e7829c097201e110a0edb872ade000415372ab7ca016bee5748.
-    "agents/developer[v2]/tools_note.md": "31557356ee3b3737fd129763b59b6e2168aec6c3aec4d99077ff9958f372cdac",
+    # re-pinned AGAIN 2026-12-14 (v2-parity-image-gen review fix): the
+    # dropped `explain_image` paragraph was RESTORED to BOTH twins (base
+    # paragraph + v2 Image Generation section, byte-identical), so the
+    # content-sha moved again. Prior value
+    # 31557356ee3b3737fd129763b59b6e2168aec6c3aec4d99077ff9958f372cdac.
+    "agents/developer[v2]/tools_note.md": "09a8888b00aea125e21f67d063941367455f401d3556957f987555a3e81609de",
     # agents/devops/rule.md re-pinned 2026-11-05 (nest-anomaly-report phase 5 /
     # C8): the duty section was APPENDED to this file by the phase-5 duty
     # ceremony, so the pinned content-sha256 moved with the real bytes.

@@ -31,8 +31,8 @@ Coverage map (plan DoD item 1 + reviewer notes):
    a live ~17s generation).
 8. AM6 placement — hanging transports isolate the POST-phase cap vs the
    fetch-phase caps.
-9. Registry + allowlist — category resolves; 6/6 consumer agents granted;
-   critic NOT granted; all 6 meta.json parse.
+9. Registry + allowlist — category resolves; 8/8 consumer agents granted;
+   critic NOT granted; all 8 meta.json parse.
 """
 
 import asyncio
