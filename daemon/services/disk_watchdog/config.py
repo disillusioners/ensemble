@@ -23,6 +23,7 @@ A violated ordering is an INVALID config → the same NEUTRAL posture.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -118,6 +119,27 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             invalid_reason=(
                 f"config resolution failed: {type(exc).__name__}: {exc}"
             ),
+        )
+
+    # H6: a mount that does not exist makes every statvfs raise — the
+    # watchdog would be BLIND with up=1. Degrade NEUTRAL (the C3 path
+    # already alerts on an invalid config).
+    if not os.path.isdir(mount):
+        reason = f"config INVALID: mount {mount!r} does not exist"
+        logger.warning(
+            "[disk-watchdog] %s — degraded NEUTRAL: dispatch fail-closed, "
+            "alert fail-open",
+            reason,
+        )
+        return WatchdogConfig(
+            mount=mount,
+            cap_ratio=cap_ratio,
+            caution_bytes=caution_bytes,
+            relay_ratio=relay_ratio,
+            sample_interval_s=sample_interval_s,
+            sustain_s=sustain_s,
+            valid=False,
+            invalid_reason=reason,
         )
 
     # Semantic ordering: the relay threshold must sit ABOVE the cap

@@ -26,6 +26,7 @@ armed; import-safe; no thread/IO at import.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
 import threading
@@ -44,6 +45,13 @@ logger = logging.getLogger(__name__)
 #: The arm env (default ON — the service is critical; disabling
 #: requires an operator restart).
 ARM_ENV = "ENSEMBLE_DISK_WATCHDOG_ENABLED"
+
+#: W1/M15: the MANUAL-TICK mute. Set in the run_now CONTEXT and
+#: propagated into the ``asyncio.to_thread`` worker by contextvars — a
+#: scheduled tick (its own context) is NEVER muted.
+_MANUAL_TICK: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "disk_watchdog_manual_tick", default=False
+)
 
 #: The backstop schedule label (idempotent upsert key).
 BACKSTOP_LABEL = "disk-watchdog-backstop"
@@ -81,6 +89,11 @@ SAMPLE_PRUNE_EVERY_TICKS = 1440
 
 _SERVICE: "DiskWatchdogService | None" = None
 _SERVICE_LOCK = threading.Lock()
+
+#: M12: the identity scan could not be READ — distinct from "not found".
+#: ``ensure_backstop_schedule`` must REFUSE to mint on this (a second
+#: hourly row could fire), the same UNKNOWN⇒refuse posture the census uses.
+_SCAN_UNREADABLE: object = object()
 
 
 def get_disk_watchdog() -> "DiskWatchdogService | None":
@@ -128,6 +141,9 @@ class DiskWatchdogService:
             mount=self.config.mount,
             interval_s=float(self.config.sample_interval_s),
             on_sample=self._on_sample,
+            # H6(c): the no-samples alert is INDEPENDENT of the
+            # success-only consumer — the hook fires on every tick.
+            on_tick=self._on_tick_health,
         )
         self.evaluator = evaluator or Evaluator(self.config)
         self.fences = fences or Fences(engine, self.config)
@@ -158,13 +174,10 @@ class DiskWatchdogService:
         # the cap is reached.
         self._alert_last_at: dict[tuple, float] = {}
         self._armed_at: str | None = None
-        # W1: a MANUAL tick must not ALSO be followed through by the
-        # sampler's own consumer (run_now does the follow-through once).
-        # RACE-SAFE: the mute is scoped to the OWNING THREAD — a scheduled
-        # tick landing on the sampler thread inside the window is NEVER
-        # muted (pre-fix, a plain bool permanently dropped that tick's
-        # follow-through).
-        self._manual_tick_owner: int | None = None
+        # W1/M15: the manual-tick mute is the ``_MANUAL_TICK`` CONTEXT
+        # variable — set only in run_now's own context (propagated into
+        # its to_thread worker). A scheduled tick has its own context and
+        # is NEVER muted (pre-fix, a plain bool permanently dropped it).
         # W-3: on-loop hand-off tasks — TRACKED so ``disarm`` drains them
         # and a failure can be escalated to an ALERT (never log-only).
         self._onloop_tasks: set = set()
@@ -219,6 +232,33 @@ class DiskWatchdogService:
             logger.warning(
                 "[disk-watchdog] boot tick failed (the thread continues)",
                 exc_info=True,
+            )
+        # H6: a sampler that produced NO sample is BLIND — publishing
+        # up=1 would be a lie (the documented mitigation must be TRUE).
+        if self.sampler.last_sample is None or getattr(
+            self.sampler, "last_error", ""
+        ):
+            liveness.publish(
+                up=False, last_sample_age_s=None, sustained=False
+            )
+            await self._alert_once(
+                key=("no_samples",),
+                severity="critical",
+                state="firing",
+                text=(
+                    "disk watchdog sampler produced NO sample at boot "
+                    f"(mount={self.config.mount!r}, last_error="
+                    f"{getattr(self.sampler, 'last_error', '')!r}) — the "
+                    "watchdog is BLIND (no evaluation, no dispatch); the "
+                    "sampler thread keeps retrying."
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={
+                    "mount": self.config.mount,
+                    "last_error": getattr(self.sampler, "last_error", ""),
+                },
+                cfg=self.config,
             )
         return await self.status()
 
@@ -287,12 +327,11 @@ class DiskWatchdogService:
         the bound loop; without a bound loop it runs on THIS thread in
         a fresh loop (our own daemon thread — never the main loop).
         """
-        if self._manual_tick_owner == threading.get_ident():
-            # W1: run_now drives its own follow-through for this sample —
-            # the consumer must not double it (double alerts, double
-            # fence reads, a second dispatch attempt). THREAD-SCOPED: a
-            # scheduled tick racing inside the window still follows
-            # through (no permanently-muted tick).
+        if _MANUAL_TICK.get():
+            # W1/M15: run_now drives its own follow-through for this
+            # sample — the consumer must not double it. The mute is the
+            # run_now CONTEXT (propagated into its to_thread worker); a
+            # scheduled tick's own context is never muted.
             return
         try:
             samples = self.sampler.ring_snapshot()
@@ -301,6 +340,24 @@ class DiskWatchdogService:
             logger.warning(
                 "[disk-watchdog] evaluation failed on tick", exc_info=True
             )
+            # H8: the identical-outcome sibling (config-degraded) ALERTS —
+            # so must this (per-key dedupe bounds the spam).
+            self._hand_off(
+                self._alert_once(
+                    key=("evaluator_failed",),
+                    severity="critical",
+                    state="firing",
+                    text=(
+                        "disk watchdog evaluator FAILED on a tick — the "
+                        "breach decision did not run (reported, never "
+                        "silent); the sampler thread continues."
+                    ),
+                    used_ratio=0.0,
+                    avail_bytes=0,
+                    payload={"mount": self.config.mount},
+                    cfg=self.config,
+                )
+            )
             return
         try:
             liveness.publish(
@@ -308,8 +365,10 @@ class DiskWatchdogService:
                 last_sample_age_s=self.sampler.last_sample_age_seconds(),
                 sustained=bool(verdict.sustained),
             )
-        except Exception:  # noqa: BLE001 — liveness is advisory
-            pass
+        except Exception:  # noqa: BLE001 — liveness is advisory, never silent
+            logger.warning(
+                "[disk-watchdog] liveness publish failed", exc_info=True
+            )
         # W7: a long gap since the PREVIOUS tick means the sampler stalled
         # (thread starvation, DB lock) — the watchdog must SAY so.
         self._maybe_alert_stale_sample()
@@ -447,10 +506,16 @@ class DiskWatchdogService:
                 self._onloop_tasks.add(task)
                 task.add_done_callback(self._on_handed_task_done)
                 return
-            future = asyncio.run_coroutine_threadsafe(coro, loop)
             try:
+                future = asyncio.run_coroutine_threadsafe(coro, loop)
                 future.result(timeout=FOLLOW_THROUGH_TIMEOUT_S)
             except Exception as exc:  # noqa: BLE001 — never kill the sampler
+                try:
+                    coro.close()  # M11: never leave an unawaited coroutine
+                except Exception:  # noqa: BLE001
+                    logger.exception(
+                        "[disk-watchdog] hand-off coroutine close failed"
+                    )
                 logger.warning(
                     "[disk-watchdog] handed coroutine failed (bound loop) "
                     "— escalating to an alert",
@@ -519,6 +584,44 @@ class DiskWatchdogService:
             avail_bytes=0,
             payload={"gap_s": gap_s, "threshold_s": threshold_s},
             cfg=self.config,
+        )
+
+    def _on_tick_health(self, sample: Sample | None) -> None:
+        """H6(c): the NO-SAMPLES alert, INDEPENDENT of ``_on_sample``.
+
+        The sampler's consumer fires only on SUCCESS — a tick that fails
+        every time (bad mount, statvfs OSError) would otherwise leave the
+        watchdog blind AND silent. This hook fires on EVERY tick: when no
+        sample exists or the newest is older than 3x interval, SAY it
+        (per-key dedupe bounds the spam; the thread keeps retrying).
+        """
+        if sample is not None:
+            return
+        age = self.sampler.last_sample_age_seconds()
+        threshold = 3.0 * float(self.sampler.interval_s)
+        if age is not None and age <= threshold:
+            return
+        self._hand_off(
+            self._alert_once(
+                key=("no_samples",),
+                severity="critical",
+                state="firing",
+                text=(
+                    "disk watchdog produced NO sample (mount="
+                    f"{self.config.mount!r}, last_error="
+                    f"{getattr(self.sampler, 'last_error', '')!r}, "
+                    f"age_s={age}) — the watchdog is BLIND (no evaluation, "
+                    "no dispatch); the sampler thread keeps retrying."
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={
+                    "mount": self.config.mount,
+                    "last_error": getattr(self.sampler, "last_error", ""),
+                    "age_s": age,
+                },
+                cfg=self.config,
+            )
         )
 
     # ── S1: sample retention ────────────────────────────────────────────
@@ -660,18 +763,16 @@ class DiskWatchdogService:
         does not carry a sustained verdict dispatches NOTHING, and a
         sustained one is bound by rule 6 / rule 3 identically.
         """
-        # Fresh sample (sync, cheap — on the CALLER's thread via to_thread
-        # is unnecessary: statvfs is microseconds). W1: the sampler's own
-        # consumer is muted for this tick — run_now is the SINGLE
-        # follow-through for the sample it just took.
-        # W1 (race-safe): the mute is scoped to THIS thread — only the
-        # tick we are about to take is muted; a scheduled tick on the
-        # sampler thread inside the window still follows through.
-        self._manual_tick_owner = threading.get_ident()
+        # M15: NEVER run the tick (statvfs + a synchronous PG commit) on
+        # the daemon event loop — offload it. W1: the mute is a CONTEXT
+        # variable set before the offload; contextvars propagate into the
+        # to_thread worker, so exactly THIS tick's consumer is muted — a
+        # scheduled tick's own context is never muted.
+        token = _MANUAL_TICK.set(True)
         try:
-            sample = self.sampler.tick()
+            sample = await asyncio.to_thread(self.sampler.tick)
         finally:
-            self._manual_tick_owner = None
+            _MANUAL_TICK.reset(token)
         samples = self.sampler.ring_snapshot()
         verdict = self.evaluator.evaluate(samples)
         liveness.publish(
@@ -801,9 +902,10 @@ class DiskWatchdogService:
 
         SYSTEM-OWNED (``system_owned=True``): agent cancel refuses and
         the supersede release skips it (the cycle-1 protection pair).
-        Idempotent by label: a live row with this label is adopted
-        (never duplicated); only a cancelled row lets a fresh one be
-        minted.
+        Idempotent by SYSTEM IDENTITY (``config['system_key']``) — see
+        the upsert below; a label squatter is never adopted. The row is
+        created enabled + autostart (the boot filter honours
+        status/enabled).
         """
         repo = getattr(self.manager, "_source_repository", None)
         if repo is None:
@@ -845,6 +947,35 @@ class DiskWatchdogService:
         # human label. A rename (or a foreign row squatting the label)
         # can no longer shadow, duplicate, or hijack the backstop.
         existing = await asyncio.to_thread(self._find_system_row, repo)
+        if existing is _SCAN_UNREADABLE:
+            # M12: UNREADABLE is NOT "no backstop" — minting now could
+            # produce TWO hourly rows. REFUSE to mint and SAY it.
+            logger.error(
+                "[disk-watchdog] backstop identity scan UNREADABLE — "
+                "REFUSING to mint a second row (the existing backstop is "
+                "presumed live)"
+            )
+            try:
+                await self._alert_once(
+                    key=("backstop_scan_unreadable",),
+                    severity="critical",
+                    state="firing",
+                    text=(
+                        "disk watchdog backstop identity scan FAILED — "
+                        "refusing to mint (a second hourly row could fire); "
+                        "the existing protected row (if any) is untouched. "
+                        "Operator verification required."
+                    ),
+                    used_ratio=0.0,
+                    avail_bytes=0,
+                    payload={"action": "mint-refused-scan-unreadable"},
+                    cfg=self.config,
+                )
+            except Exception:  # noqa: BLE001 — alerting is fail-open
+                logger.exception(
+                    "[disk-watchdog] scan-unreadable alert failed"
+                )
+            return self._backstop_source_id
         if existing is not None:
             # R3/W-5: adopt only after RE-ASSERTING + repairing the
             # canonical contract and RESETTING a stopped row (the boot
@@ -1104,13 +1235,13 @@ class DiskWatchdogService:
                 if len(page) != page_size:
                     return None
                 offset += page_size
-        except Exception as exc:  # noqa: BLE001 — unreadable ⇒ absent
+        except Exception as exc:  # noqa: BLE001 — M12: UNREADABLE ≠ absent
             logger.warning(
                 "[disk-watchdog] backstop system-key scan failed (%s) — "
-                "treating as absent",
+                "UNREADABLE (mint must refuse; never treat as absent)",
                 exc,
             )
-            return None
+            return _SCAN_UNREADABLE
 
     def _find_live_row(self, repo: Any, label: str) -> Any | None:
         """The live row owning ``label`` (the namespace scan, paged).

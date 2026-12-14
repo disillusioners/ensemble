@@ -179,3 +179,21 @@ def make_sample(mount="/", used_ratio=0.5, avail_bytes=1 << 40, offset_s=0.0):
         avail_bytes=avail_bytes,
         used_ratio=used_ratio,
     )
+
+
+def watchdog_config(**overrides):
+    """H5 — THE canonical test config (one source, no cap_ratio drift)."""
+    from daemon.services.disk_watchdog.config import WatchdogConfig
+
+    base = dict(
+        mount="/",
+        cap_ratio=0.91,
+        caution_bytes=100,
+        relay_ratio=0.95,
+        sample_interval_s=60,
+        sustain_s=300,
+        valid=True,
+        invalid_reason="",
+    )
+    base.update(overrides)
+    return WatchdogConfig(**base)

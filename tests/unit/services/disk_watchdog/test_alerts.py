@@ -15,17 +15,10 @@ from daemon.services.disk_watchdog.config import WatchdogConfig
 from .conftest import FakeAnomalyReporter, FakeManager, FakeRoomService
 
 
-def _cfg() -> WatchdogConfig:
-    return WatchdogConfig(
-        mount="/",
-        cap_ratio=0.90,
-        caution_bytes=100,
-        relay_ratio=0.95,
-        sample_interval_s=60,
-        sustain_s=300,
-        valid=True,
-        invalid_reason="",
-    )
+def _cfg():
+    from .conftest import watchdog_config
+
+    return watchdog_config()
 
 
 @pytest.mark.asyncio

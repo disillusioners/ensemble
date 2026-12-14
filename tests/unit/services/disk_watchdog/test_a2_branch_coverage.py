@@ -37,17 +37,10 @@ from .conftest import FakeManager
 from .test_backstop import _Repo, _service
 
 
-def _cfg() -> WatchdogConfig:
-    return WatchdogConfig(
-        mount="/",
-        cap_ratio=0.91,
-        caution_bytes=100,
-        relay_ratio=0.95,
-        sample_interval_s=60,
-        sustain_s=300,
-        valid=True,
-        invalid_reason="",
-    )
+def _cfg():
+    from .conftest import watchdog_config
+
+    return watchdog_config()
 
 
 def _bare_service(engine, *, tick_count: int) -> DiskWatchdogService:

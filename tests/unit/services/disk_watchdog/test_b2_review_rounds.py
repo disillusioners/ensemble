@@ -41,17 +41,10 @@ from .conftest import FakeJobQueueService, FakeManager, make_sample
 from .test_c1_async_dispatch import _actuator
 
 
-def _cfg() -> WatchdogConfig:
-    return WatchdogConfig(
-        mount="/",
-        cap_ratio=0.91,
-        caution_bytes=100,
-        relay_ratio=0.95,
-        sample_interval_s=60,
-        sustain_s=300,
-        valid=True,
-        invalid_reason="",
-    )
+def _cfg():
+    from .conftest import watchdog_config
+
+    return watchdog_config()
 
 
 class _StubSampler:
@@ -459,8 +452,10 @@ async def test_w1_scheduled_tick_inside_the_manual_window_is_not_muted(
     svc.actuator = _actuator(engine, jobs, evaluator=svc.evaluator,
                              fences=svc.fences)
 
-    # Open the manual window on THIS thread (as run_now does mid-tick).
-    svc._manual_tick_owner = threading.get_ident()
+    # Open the manual window in THIS context (as run_now does mid-tick).
+    from daemon.services.disk_watchdog import service as service_mod
+
+    token = service_mod._MANUAL_TICK.set(True)
     try:
         scheduled = make_sample(used_ratio=0.99, offset_s=600.0)
         sampler.samples.append(scheduled)
@@ -483,4 +478,4 @@ async def test_w1_scheduled_tick_inside_the_manual_window_is_not_muted(
         svc._on_sample(make_sample(used_ratio=0.99, offset_s=900.0))
         assert len(jobs.calls) == 1, "manual tick double-followed"
     finally:
-        svc._manual_tick_owner = None
+        service_mod._MANUAL_TICK.reset(token)

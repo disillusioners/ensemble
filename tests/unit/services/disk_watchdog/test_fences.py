@@ -17,17 +17,10 @@ from daemon.services.disk_watchdog.fences import (
 from .conftest import make_sample
 
 
-def _cfg() -> WatchdogConfig:
-    return WatchdogConfig(
-        mount="/",
-        cap_ratio=0.91,
-        caution_bytes=100,
-        relay_ratio=0.95,
-        sample_interval_s=60,
-        sustain_s=300,
-        valid=True,
-        invalid_reason="",
-    )
+def _cfg():
+    from .conftest import watchdog_config
+
+    return watchdog_config()
 
 
 # ── the typed token grammar (the detector anchor, mirrored) ────────────────

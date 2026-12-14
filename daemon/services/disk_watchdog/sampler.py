@@ -112,12 +112,16 @@ class DiskSampler:
         mount: str = "/",
         interval_s: float = 60.0,
         on_sample: Callable[[Sample], None] | None = None,
+        on_tick: Callable[[Sample | None], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._engine = engine
         self._mount = mount
         self._interval_s = float(interval_s)
         self._on_sample = on_sample
+        # H6(c): fires on EVERY tick (success or failure) — the no-samples
+        # alert is INDEPENDENT of the success-only on_sample consumer.
+        self._on_tick = on_tick
         self._clock = clock
         self._ring: deque[Sample] = deque(maxlen=RING_DEPTH)
         self._lock = threading.Lock()
@@ -307,6 +311,14 @@ class DiskSampler:
                 self._recent_costs.append(cost)
             self._last_error = error
             self._tick_count += 1
+        if self._on_tick is not None:
+            try:
+                self._on_tick(sample)
+            except Exception:  # noqa: BLE001 — a hook never kills the tick
+                logger.warning(
+                    "disk-watchdog sampler: on_tick hook failed",
+                    exc_info=True,
+                )
         if sample is not None and self._on_sample is not None:
             try:
                 self._on_sample(sample)

@@ -5,8 +5,8 @@ Pins the ``task_schedule_cancel`` protection gate
 ``system_owned`` schedule row — the refusal is LOUD (names the Emperor's
 ruling and the disk-watchdog hourly backstop as the motivating row) and
 terminal (the cancel service is never reached). Normal rows cancel as
-before, and the operator path (REST DELETE, which calls the SERVICE
-directly) is untouched by the tool layer.
+before, and the operator path (REST DELETE) inherits the SAME
+service-layer guard (default-refuse -> 403).
 
 Driven via ``await tool.coroutine(...)`` (house convention, mirrors
 ``tests/unit/tools/test_scheduling_tools.py``). SAFETY FENCE: pure unit
@@ -189,34 +189,3 @@ class TestNormalRowsStillCancel:
         result = await tools["task_schedule_cancel"].coroutine(label="legacy-1")
         assert not isinstance(result, str), f"unexpected refusal: {result}"
         service.cancel_schedule.assert_awaited_once()
-
-
-class TestOperatorPathUntouched:
-    """The operator/non-agent path (REST DELETE → the SERVICE's
-    cancel_schedule directly) has NO tool-layer gate — the service
-    remains callable for any row."""
-
-    @pytest.mark.asyncio
-    async def test_service_cancel_removes_the_gate(self, tool_env):
-        """The tool layer refuses; the SERVICE (what REST calls) is a
-        different seam and stays reachable — pinned by driving the
-        service mock directly."""
-        tools, service, repo = tool_env
-        service.cancel_schedule = AsyncMock(
-            return_value=ScheduleCancelResponse(
-                source_id="disk-watchdog-backstop",
-                status="cancelled",
-                cancelled_at="2026-12-13T17:00:00+00:00",
-                last_execution_id=None,
-            )
-        )
-        result = await service.cancel_schedule("disk-watchdog-backstop")
-        assert result.status == "cancelled"
-        # And the TOOL's refusal exists independently of the service's
-        # reachability:
-        repo.get_source_config = MagicMock(return_value=_row(system_owned=True))
-        refused = await tools["task_schedule_cancel"].coroutine(
-            source_id="disk-watchdog-backstop"
-        )
-        assert isinstance(refused, str)
-        assert "SYSTEM-OWNED" in refused

@@ -17,19 +17,10 @@ from daemon.services.disk_watchdog.fences import Fences
 from .conftest import FakeManager, FakeJobQueueService, make_sample
 
 
-def _cfg(**overrides) -> WatchdogConfig:
-    base = dict(
-        mount="/",
-        cap_ratio=0.91,
-        caution_bytes=100,
-        relay_ratio=0.95,
-        sample_interval_s=60,
-        sustain_s=300,
-        valid=True,
-        invalid_reason="",
-    )
-    base.update(overrides)
-    return WatchdogConfig(**base)
+def _cfg(**overrides):
+    from .conftest import watchdog_config
+
+    return watchdog_config(**overrides)
 
 
 def _service(

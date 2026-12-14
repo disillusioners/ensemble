@@ -224,8 +224,6 @@ class Actuator:
         After the awaited enqueue the reservation is stamped with the
         REAL ``lane_ref = job.job_id``; a failed enqueue VOIDS the
         reservation — no live anchor survives a failed dispatch.
-        already minted) is voided — no live anchor survives a failed
-        dispatch.
         """
         kind = verdict.kind if verdict is not None else ""
 
@@ -357,6 +355,19 @@ class Actuator:
                 )
         finally:
             self._dispatch_lock.release()
+
+        # M13: the docstring promises fail-closed on an unwritable
+        # reservation — ``insert_anchor`` can return None, which must NOT
+        # let the dispatch proceed with no rule-6 window claim.
+        if reserved_anchor_id is None:
+            return DispatchResult(
+                dispatched=False,
+                refused_reason=(
+                    "refused: rule-6 anchor reservation returned no row id "
+                    "— fail-closed (no dispatch without a durable window "
+                    "claim)"
+                ),
+            )
 
         # D1: SETTLEMENT IS DELEGATED to the inner future's done-callback
         # (registered below). The outer handlers compensate ONLY when no

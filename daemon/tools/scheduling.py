@@ -323,7 +323,9 @@ def create_scheduling_tools(
                 # the critical disk lane in one call" must be
                 # impossible. The tool NEVER raises (house rule), so the
                 # refusal is a loud terminal error echo; the operator
-                # path (REST DELETE /api/schedules/{id}) is untouched.
+                # path (REST DELETE) inherits the SAME service-layer guard
+                # (default-refuse -> 403); the ONLY override is the daemon
+                # env.
                 logger.warning(
                     "task_schedule_cancel refused SYSTEM-OWNED schedule: "
                     "source_id=%s, label=%r, caller_agent_id=%s, "
