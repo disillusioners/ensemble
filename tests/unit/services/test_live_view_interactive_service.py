@@ -825,3 +825,53 @@ def test_idempotent_reboot(svc, engine, tmp_path):
         "live_view_interactive_question_embeds",
     ):
         assert t in insp_tables
+
+
+def test_get_question_detail_read_helper(svc, engine):
+    """P4: the detail-document route's read helper.
+
+    Resolution contract: (view_id, ordinal) → the sidecar row, or
+    ``None`` for ANY miss (unknown view / unknown or out-of-bounds or
+    malformed ordinal / question without a detail). READ-ONLY — the
+    helper must never write (the route's read-only invariant rides on
+    that).
+    """
+    from sqlmodel import Session as _S, select as _select
+
+    vid, _token = svc.create_view(
+        root_name="r", rel_path="p", title="t",
+        creator_agent_id="a", creator_instance_id="i",
+    )
+    ids = svc.define_questions(
+        vid,
+        [
+            {"text": "q1", "type": "text", "required": False, "options": None,
+             "recommended": None, "detail": "# rich\ndetail"},
+            {"text": "q2", "type": "text", "required": False, "options": None,
+             "recommended": None},
+        ],
+    )
+    # ordinal 1 carries a detail row
+    row = svc.get_question_detail(vid, 1)
+    assert row is not None
+    assert row.question_id == ids[0]
+    assert row.detail == "# rich\ndetail"
+    assert row.detail_visibility == "collapsed"
+    # ordinal 2 exists but has NO detail row → None
+    assert svc.get_question_detail(vid, 2) is None
+    # out-of-bounds / malformed ordinals → None
+    assert svc.get_question_detail(vid, 3) is None
+    assert svc.get_question_detail(vid, 0) is None
+    assert svc.get_question_detail(vid, -1) is None
+    assert svc.get_question_detail(vid, "not-an-int") is None
+    assert svc.get_question_detail(vid, None) is None
+    # unknown view → None
+    assert svc.get_question_detail("0" * 32, 1) is None
+    # READ-ONLY: the sidecar row count is unchanged after every probe
+    with _S(engine) as session:
+        rows = session.exec(
+            _select(LiveViewInteractiveQuestionDetail).where(
+                LiveViewInteractiveQuestionDetail.view_id == vid
+            )
+        ).all()
+        assert len(rows) == 1

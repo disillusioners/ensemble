@@ -1502,3 +1502,293 @@ class TestJobRateLimit:
             assert r_notify.status_code == 200
         # Both calls enqueued despite the limiter raising.
         assert len(job_service.calls) == 2
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group I — the P4 detail document route (Variant T, decision D1)
+# ─────────────────────────────────────────────────────────────────
+#
+# The REAL service on a file-backed SQLite engine (the same guard
+# pattern as Group G — the session-wide fake another module installs
+# under the service's canonical name must never shadow the real one).
+
+_DETAIL_VIEW_ID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+
+_DETAIL_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' https://cdn.jsdelivr.net 'nonce-{nonce}'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'; "
+    "frame-src 'self'"
+)
+
+
+def _detail_service(tmp_path, monkeypatch, questions, *, answers=None):
+    """Create a real service + view with the given questions (with detail)."""
+    pytest.importorskip("daemon.services.live_view_interactive_service")
+    _install_real_service_module(monkeypatch)
+    from sqlalchemy import create_engine
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'detail-route.db'}")
+    service = _create_real_service(engine)
+    view_id, write_token = service.create_view(
+        root_name="reports",
+        rel_path="detail-page.html",
+        title="Detail route fixture",
+        creator_agent_id="designer",
+        creator_instance_id="inst-designer-1",
+        project_id=None,
+    )
+    qids = service.define_questions(view_id, questions)
+    for qid, value in (answers or {}).items():
+        service.save_answer(view_id, qid, value, write_token=write_token)
+    return service, view_id, write_token, qids, engine
+
+
+def _detail_app(service):
+    app = FastAPI()
+    app.include_router(build_router())
+    app.state.live_view_interactive_service = service
+    return app
+
+
+def _detail_url(view_id: str, ordinal: int) -> str:
+    return f"{INTERACTIVE_PREFIX}/{view_id}/detail/{ordinal}"
+
+
+def test_detail_route_is_anonymous_published_content(tmp_path, monkeypatch):
+    """GET 200 with NO cookie and NO token (security-design §4.6 / I3).
+
+    The document carries PUBLISHED content only: no write token, no
+    answer data, no creator/state data anywhere in the body.
+    """
+    service, view_id, write_token, qids, engine = _detail_service(
+        tmp_path,
+        monkeypatch,
+        [
+            {
+                "type": "text",
+                "text": "Tell us more <about> that",
+                "required": False,
+                "options": None,
+                "recommended": None,
+                "detail": "# Rich\n\nA **detail** body",
+                "detail_visibility": "collapsed",
+            }
+        ],
+    )
+    client = TestClient(_detail_app(service))
+    r = client.get(_detail_url(view_id, 1))
+    assert r.status_code == 200
+    assert r.headers.get("content-type", "").startswith("text/html")
+    body = r.text
+    # published content present, escaped into the fallback article
+    assert "Rich" in body
+    # NO credential / state / answer data in the document
+    assert write_token not in body
+    assert "answer" not in body.lower().replace("answered", "")
+    assert "creator" not in body.lower()
+    assert "can_commit" not in body
+    assert "X-View-Write-Token" not in body
+    # anonymity: the client sent no cookie and got no Set-Cookie
+    assert "set-cookie" not in {k.lower() for k in r.headers}
+
+
+def test_detail_route_headers_and_csp_exact(tmp_path, monkeypatch):
+    """§4.4 CSP (full string) + §4.7 headers, exactly."""
+    service, view_id, _tok, _q, _eng = _detail_service(
+        tmp_path,
+        monkeypatch,
+        [
+            {
+                "type": "text",
+                "text": "Q",
+                "required": False,
+                "options": None,
+                "recommended": None,
+                "detail": "body",
+            }
+        ],
+    )
+    client = TestClient(_detail_app(service))
+    r = client.get(_detail_url(view_id, 1))
+    assert r.status_code == 200
+    assert r.headers.get("X-Content-Type-Options") == "nosniff"
+    assert r.headers.get("Cache-Control") == "no-store"
+    assert r.headers.get("Referrer-Policy") == "no-referrer"
+    csp = r.headers.get("Content-Security-Policy", "")
+    nonce = csp.split("'nonce-")[1].split("'")[0] if "'nonce-" in csp else "N"
+    assert csp == _DETAIL_CSP.format(nonce=nonce)
+    # G: script-src carries NO 'unsafe-inline' — the nonce is the only
+    # inline-script authorization (the insertion→sanitization backstop).
+    script_src = csp.split("script-src ")[1].split(";")[0]
+    assert "'unsafe-inline'" not in script_src
+    assert "'nonce-" in script_src
+    # style-src KEEPS 'unsafe-inline' (nonce-free by design — CSP3 trap)
+    style_src = csp.split("style-src ")[1].split(";")[0]
+    assert "'unsafe-inline'" in style_src
+    assert "'nonce-" not in style_src
+
+
+def test_detail_route_script_src_never_unsafe_inline(tmp_path, monkeypatch):
+    """G (mandatory): the emitted CSP's script-src has no 'unsafe-inline'."""
+    from daemon.services.live_view_qa_render import render_qa_detail_document
+
+    _body, headers = render_qa_detail_document(
+        ordinal=1, question_text="Q", detail_markdown="d"
+    )
+    csp = headers["Content-Security-Policy"]
+    script_src = csp.split("script-src ")[1].split(";")[0]
+    assert "'unsafe-inline'" not in script_src
+    # the nonce placeholder survives into the template constant
+    assert "'nonce-" in script_src
+
+
+def test_detail_route_is_read_only(tmp_path, monkeypatch):
+    """POST to the detail path → 405; GET mutates nothing (Q1.2)."""
+    pytest.importorskip("daemon.services.live_view_interactive_service")
+    _install_real_service_module(monkeypatch)
+    service, view_id, write_token, qids, engine = _detail_service(
+        tmp_path,
+        monkeypatch,
+        [
+            {
+                "type": "text",
+                "text": "Q",
+                "required": True,
+                "options": None,
+                "recommended": None,
+                "detail": "the detail",
+            }
+        ],
+    )
+    client = TestClient(_detail_app(service))
+    # the state BEFORE the detail probes
+    auth = {WRITE_TOKEN_HEADER: write_token}
+    before = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=auth)
+    assert before.status_code == 200
+    before_commit = before.json()["commit"]
+
+    # POST → 405 (the route is GET-only; no write handler exists)
+    r_post = client.post(_detail_url(view_id, 1), json={"value": "x"})
+    assert r_post.status_code == 405
+
+    # GET the detail document
+    r_get = client.get(_detail_url(view_id, 1))
+    assert r_get.status_code == 200
+
+    # the 405 body carries no write token, no answer data, no state
+    body405 = r_post.text
+    assert write_token not in body405
+    assert "answer" not in body405.lower()
+    assert "can_commit" not in body405
+    assert "question_id" not in body405
+
+    # read_state is UNCHANGED after the probes
+    after = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=auth)
+    assert after.status_code == 200
+    assert after.json()["commit"] == before_commit
+    assert [q["answer"] for q in after.json()["questions"]] == [
+        q["answer"] for q in before.json()["questions"]
+    ]
+
+
+def test_detail_route_404_never_discloses_the_view_id(tmp_path, monkeypatch):
+    """Q1.3: an unknown view → uniform 404; the FULL view_id is NOT in the body.
+
+    Also: the 404 body is exactly the uniform miss envelope (the same
+    body the read-only lane uses — no existence disclosure).
+    """
+    pytest.importorskip("daemon.services.live_view_interactive_service")
+    _install_real_service_module(monkeypatch)
+    service, _view_id, _tok, _q, _eng = _detail_service(
+        tmp_path,
+        monkeypatch,
+        [
+            {
+                "type": "text",
+                "text": "Q",
+                "required": False,
+                "options": None,
+                "recommended": None,
+                "detail": "d",
+            }
+        ],
+    )
+    client = TestClient(_detail_app(service))
+    missing_id = "1234567890abcdef1234567890abcdef"
+    r = client.get(_detail_url(missing_id, 1))
+    assert r.status_code == 404
+    assert r.json() == {"error": "view not found"}
+    # the FULL requested view id is not in the body (nor its prefix pair)
+    assert missing_id not in r.text
+    # malformed (non-32-hex) but routable view id → the same uniform 404
+    r_bad = client.get(_detail_url("not-a-hex-id", 1))
+    assert r_bad.status_code == 404
+    assert r_bad.json() == {"error": "view not found"}
+
+
+def test_detail_route_ordinal_bounds(tmp_path, monkeypatch):
+    """Unknown / out-of-bounds / malformed ordinal → uniform 404."""
+    pytest.importorskip("daemon.services.live_view_interactive_service")
+    _install_real_service_module(monkeypatch)
+    service, view_id, _tok, qids, _eng = _detail_service(
+        tmp_path,
+        monkeypatch,
+        [
+            {
+                "type": "text",
+                "text": "Q1",
+                "required": False,
+                "options": None,
+                "recommended": None,
+                "detail": "d1",
+            },
+            {
+                # ordinal 2 EXISTS but carries NO detail → uniform 404
+                "type": "text",
+                "text": "Q2",
+                "required": False,
+                "options": None,
+                "recommended": None,
+            },
+        ],
+    )
+    client = TestClient(_detail_app(service))
+    assert client.get(_detail_url(view_id, 1)).status_code == 200
+    for bad_ordinal in ("2", "3", "0", "-1", "abc", "1.5"):
+        r = client.get(_detail_url(view_id, bad_ordinal))
+        assert r.status_code == 404, (bad_ordinal, r.status_code)
+        assert r.json() == {"error": "view not found"}
+
+
+def test_detail_route_405_body_and_state_unchanged(tmp_path, monkeypatch):
+    """Q1.3 second leg: POST refusal leaves read_state untouched."""
+    pytest.importorskip("daemon.services.live_view_interactive_service")
+    _install_real_service_module(monkeypatch)
+    service, view_id, write_token, _q, _eng = _detail_service(
+        tmp_path,
+        monkeypatch,
+        [
+            {
+                "type": "text",
+                "text": "Q",
+                "required": False,
+                "options": None,
+                "recommended": None,
+                "detail": "d",
+            }
+        ],
+    )
+    client = TestClient(_detail_app(service))
+    auth = {WRITE_TOKEN_HEADER: write_token}
+    before = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=auth)
+    r_post = client.post(_detail_url(view_id, 1), json={"token": "x"})
+    assert r_post.status_code == 405
+    after = client.get(f"{INTERACTIVE_PREFIX}/{view_id}/state", headers=auth)
+    assert after.status_code == 200
+    assert after.json() == before.json()

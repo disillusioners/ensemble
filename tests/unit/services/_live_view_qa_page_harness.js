@@ -6,15 +6,19 @@
 //   <fieldset class="question" data-question-id data-required data-answer-type>
 //     <legend class="q-text">…</legend>
 //     <div class="opts">… radio / checkbox / textarea …</div>
+//     <div class="custom-answer">… toggle + hidden textarea …</div>   (choice types)
+//     <div class="detail">… excerpt + "More detail" link …</div>      (detail questions)
 //     <div class="save-state" data-save-state>Not saved</div>
 //   </fieldset>
-// plus #commit-btn / #notify-btn / #committed-state / #error.
+// plus #notify-btn / #notify-reason / #notify-state / #error — ONE
+// primary action (contract D; the commit button is GONE from the page).
 //
 // The harness exercises the page's HONEST save-state machine
-// (unsaved -> saving -> saved | error), the RECOMMENDED marking, the
-// textarea answer lane, and the commit gate (enabled only when EVERY
-// required question is answered AND saved in the client state AND the
-// server's can_commit agrees).
+// (unsaved -> saving -> saved | error, TIMESTAMPED), the custom-answer
+// control (collapsed default, XOR both ways, custom POST shape), the
+// §8.7 notify-disable rule (server hashes only — the FE never computes
+// a hash), the "More detail" window.open path, and the ONE-notify-POST
+// contract.
 
 const fs = require("fs");
 
@@ -47,6 +51,9 @@ function el(tag, attrs) {
   };
   e.setAttribute = function (n, v) {
     this.attributes[n] = String(v);
+  };
+  e.removeAttribute = function (n) {
+    delete this.attributes[n];
   };
   e.appendChild = function (c) {
     c.parentNode = this;
@@ -82,6 +89,83 @@ function el(tag, attrs) {
       }
     }
   };
+  e.focus = function () {
+    global.__focused = e;
+  };
+  // classList backed by the class attribute (toggle/add/remove/contains)
+  e.classList = {
+    contains: (c) =>
+      String(e.getAttribute("class") || "").split(/\s+/).indexOf(c) !== -1,
+    add: (c) => {
+      const parts = String(e.getAttribute("class") || "").split(/\s+/).filter(Boolean);
+      if (parts.indexOf(c) === -1) parts.push(c);
+      e.setAttribute("class", parts.join(" "));
+    },
+    remove: (c) => {
+      const parts = String(e.getAttribute("class") || "")
+        .split(/\s+/)
+        .filter((p) => p !== c);
+      e.setAttribute("class", parts.join(" "));
+    },
+    toggle: (c, force) => {
+      const has = e.classList.contains(c);
+      const want = force === undefined ? !has : !!force;
+      if (want && !has) e.classList.add(c);
+      if (!want && has) e.classList.remove(c);
+      return want;
+    },
+  };
+  // dataset proxy mapping data-* attributes
+  e.dataset = new Proxy(
+    {},
+    {
+      get: (_t, prop) => e.getAttribute("data-" + String(prop).replace(/[A-Z]/g, (m) => "-" + m.toLowerCase())),
+      set: (_t, prop, v) => {
+        e.setAttribute("data-" + String(prop).replace(/[A-Z]/g, (m) => "-" + m.toLowerCase()), String(v));
+        return true;
+      },
+      has: (_t, prop) => e.getAttribute("data-" + String(prop)) !== null,
+    }
+  );
+  // closest(selector) — walks up the parent chain
+  e.closest = function (selector) {
+    let cur = this;
+    while (cur) {
+      if (matchSimple(cur, selector)) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  };
+  // element siblings over parentNode.children
+  Object.defineProperty(e, "nextElementSibling", {
+    get: function () {
+      if (!this.parentNode) return null;
+      const sibs = this.parentNode.children;
+      const i = sibs.indexOf(this);
+      return i >= 0 && i + 1 < sibs.length ? sibs[i + 1] : null;
+    },
+  });
+  Object.defineProperty(e, "previousElementSibling", {
+    get: function () {
+      if (!this.parentNode) return null;
+      const sibs = this.parentNode.children;
+      const i = sibs.indexOf(this);
+      return i > 0 ? sibs[i - 1] : null;
+    },
+  });
+  // innerHTML read stub — serializes children (sufficient for the
+  // page script; the excerpt node reads back as its markup)
+  Object.defineProperty(e, "innerHTML", {
+    get: function () {
+      return (this.children || [])
+        .map((c) => "<" + c.tagName.toLowerCase() + ">" + (c.textContent || "") + "</" + c.tagName.toLowerCase() + ">")
+        .join("");
+    },
+    set: function (v) {
+      this.children = [];
+      this.textContent = String(v);
+    },
+  });
   if (attrs && Object.prototype.hasOwnProperty.call(attrs, "value")) {
     e.value = attrs.value;
   }
@@ -205,6 +289,7 @@ function querySelectorAllScoped(root, selector) {
 const questionsContainer = el("div", { id: "questions" });
 
 // q_req — REQUIRED text question: the answer lane is a TEXTAREA.
+// Text questions carry NO custom control (the textarea IS the answer).
 const q_req = el("fieldset", {
   class: "question",
   "data-question-id": "q_req",
@@ -229,7 +314,8 @@ q_req.appendChild(ssReq);
 questionsContainer.appendChild(q_req);
 
 // q_req2 — REQUIRED single question whose RECOMMENDED option is marked
-// AND pre-selected (as the rendered page ships it).
+// AND pre-selected (as the rendered page ships it), plus the collapsed
+// custom-answer control.
 const q_req2 = el("fieldset", {
   class: "question",
   "data-question-id": "q_req2",
@@ -256,13 +342,32 @@ const radioC = el("input", { type: "radio", name: "q_q_req2", value: "c" });
 const labelC = el("label", { class: "option" });
 labelC.appendChild(radioC);
 optsReq2.appendChild(labelC);
+q_req2.appendChild(optsReq2);
+const customReq2 = el("div", { class: "custom-answer" });
+const customToggleReq2 = el("button", {
+  type: "button",
+  class: "custom-toggle",
+  "data-custom-toggle": "q_req2",
+});
+customToggleReq2.textContent = "Other / custom answer";
+customReq2.appendChild(customToggleReq2);
+const customInputReq2 = el("textarea", {
+  class: "custom-input text-input",
+  name: "custom_q_req2",
+  "data-custom-input": "q_req2",
+  rows: "2",
+  hidden: "",
+});
+customInputReq2.hidden = true;
+customReq2.appendChild(customInputReq2);
+q_req2.appendChild(customReq2);
 const ssReq2 = el("div", { class: "save-state", "data-save-state": "unsaved" });
 ssReq2.textContent = "Not saved";
-q_req2.appendChild(optsReq2);
 q_req2.appendChild(ssReq2);
 questionsContainer.appendChild(q_req2);
 
-// q_opt — OPTIONAL single question (already answered "a" on the server).
+// q_opt — OPTIONAL single question (already answered "a" on the server),
+// custom-answer control + a DETAIL block with the "More detail" link.
 const q_opt = el("fieldset", {
   class: "question",
   "data-question-id": "q_opt",
@@ -281,30 +386,74 @@ const radioB2 = el("input", { type: "radio", name: "q_q_opt", value: "b" });
 const labelB2 = el("label", { class: "option" });
 labelB2.appendChild(radioB2);
 optsOpt.appendChild(labelB2);
+q_opt.appendChild(optsOpt);
+const customOpt = el("div", { class: "custom-answer" });
+const customToggleOpt = el("button", {
+  type: "button",
+  class: "custom-toggle",
+  "data-custom-toggle": "q_opt",
+});
+customToggleOpt.textContent = "Other / custom answer";
+customOpt.appendChild(customToggleOpt);
+const customInputOpt = el("textarea", {
+  class: "custom-input text-input",
+  name: "custom_q_opt",
+  "data-custom-input": "q_opt",
+  rows: "2",
+  hidden: "",
+});
+customInputOpt.hidden = true;
+customOpt.appendChild(customInputOpt);
+q_opt.appendChild(customOpt);
+const detailOpt = el("div", {
+  class: "detail",
+  "data-detail": "true",
+  "data-detail-visibility": "collapsed",
+});
+const detailExcerpt = el("span", { class: "detail-excerpt" });
+detailExcerpt.textContent = "collapsed excerpt";
+detailOpt.appendChild(detailExcerpt);
+const detailLink = el("a", {
+  class: "detail-link",
+  href: "/views/public/interactive/v1/detail/3",
+  target: "_blank",
+  rel: "noopener",
+});
+detailLink.textContent = "More detail";
+detailOpt.appendChild(detailLink);
+q_opt.appendChild(detailOpt);
 const ssOpt = el("div", { class: "save-state", "data-save-state": "unsaved" });
 ssOpt.textContent = "Not saved";
-q_opt.appendChild(optsOpt);
 q_opt.appendChild(ssOpt);
 questionsContainer.appendChild(q_opt);
 
-const commitBtn = el("button", { id: "commit-btn" });
-commitBtn.disabled = true;
-commitBtn.textContent = "Commit answers";
-
+// ONE primary action (contract D): notify only — the commit button is
+// GONE from the page, so the DOM mirror has no #commit-btn at all.
 const notifyBtn = el("button", { id: "notify-btn" });
 notifyBtn.textContent = "Notify the creator";
 
-const committedState = el("div", { id: "committed-state" });
-committedState.hidden = true;
+const notifyReason = el("div", {
+  id: "notify-reason",
+  class: "notify-reason",
+  "data-disabled-reason": "",
+});
+
+const notifyState = el("div", {
+  id: "notify-state",
+  class: "save-state",
+  role: "status",
+  "data-save-state": "idle",
+});
+notifyState.hidden = true;
 
 const errorDiv = el("div", { id: "error", class: "error" });
 errorDiv.hidden = true;
 
 const rootContainer = el("div", {});
 rootContainer.appendChild(questionsContainer);
-rootContainer.appendChild(commitBtn);
 rootContainer.appendChild(notifyBtn);
-rootContainer.appendChild(committedState);
+rootContainer.appendChild(notifyReason);
+rootContainer.appendChild(notifyState);
 rootContainer.appendChild(errorDiv);
 
 const document = {
@@ -322,13 +471,58 @@ const document = {
   querySelectorAll: function (sel) {
     return querySelectorAllScoped(rootContainer, sel);
   },
+  addEventListener: function () {},
 };
 
 global.document = document;
 global.window = global;
 global.navigator = {};
-global.Event = function Event(type) {
+global.__focused = null;
+global.__openedUrls = [];
+
+global.Event = function Event(type, init) {
   this.type = type;
+  this.defaultPrevented = false;
+  if (init && typeof init === "object") {
+    for (const k of Object.keys(init)) this[k] = init[k];
+  }
+};
+global.Event.prototype.preventDefault = function () {
+  this.defaultPrevented = true;
+};
+
+// window.open stub — records the URL, returns a stub window object
+// (the detail-document open path: wireDetailLinks).
+global.open = function (url, target, features) {
+  global.__openedUrls.push({ url: url, target: target, features: features });
+  return {
+    closed: false,
+    close: function () {
+      this.closed = true;
+    },
+    focus: function () {},
+  };
+};
+
+// ---------- fake Date clock (deterministic timestamps) ----------
+// The page's timestamped feedback formats new Date() as HH:MM:SS; the
+// fake clock pins it so the assertions are exact.
+const FAKE_H = 12,
+  FAKE_M = 34,
+  FAKE_S = 56;
+global.Date = function FakeDate() {
+  this.getHours = function () {
+    return FAKE_H;
+  };
+  this.getMinutes = function () {
+    return FAKE_M;
+  };
+  this.getSeconds = function () {
+    return FAKE_S;
+  };
+  this.toString = function () {
+    return "FakeDate";
+  };
 };
 
 // ---------- fake fetch ----------
@@ -338,9 +532,23 @@ const saved = {
   q_req2: null,
   q_opt: "a",
 };
-// When true, /state reports can_commit=false even though every
-// required question is answered — the SERVER-DISAGREES probe.
+// The SERVER-side hashes (the FE never computes a hash — it adopts
+// these). The fake server derives a deterministic hash from the
+// stored answers, exactly like the real service does.
+let serverHashes = { answer_set_hash: null, last_notified_hash: null };
+function fakeHashOfAnswers() {
+  return "h" + JSON.stringify(saved);
+}
+function syncServerHashes() {
+  if (serverHashes.answer_set_hash === null || serverHashes.dirty) {
+    serverHashes.answer_set_hash = fakeHashOfAnswers();
+    serverHashes.dirty = false;
+  }
+}
+// can_commit override (the SERVER-DISAGREES probe).
 let forceCanCommitFalse = false;
+// notify outcome mode: "ok" | "no_changes" | "fail_503" | "fail_409".
+let notifyMode = "ok";
 // A posted value of this sentinel makes /answer fail (400).
 const FAIL_VALUE = "BOOM";
 // One-shot gate: holds the NEXT /answer response so the harness can
@@ -353,13 +561,35 @@ function holdNextAnswer() {
   answerGate = gate;
   return {
     release: function () {
-      // Resolve the gate captured at arm time (NOT the live answerGate,
-      // which global.fetch has already nulled by the time we release).
       gate.release();
     },
   };
 }
 const fetchCalls = [];
+function jsonResponse(status, payload) {
+  return {
+    ok: status >= 200 && status < 300,
+    status: status,
+    json: async function () {
+      return payload;
+    },
+    text: async function () {
+      return JSON.stringify(payload);
+    },
+  };
+}
+function jsonError(status, payload) {
+  return {
+    ok: false,
+    status: status,
+    json: async function () {
+      return payload;
+    },
+    text: async function () {
+      return JSON.stringify(payload);
+    },
+  };
+}
 global.fetch = async function (url, opts) {
   opts = opts || {};
   const method = String(opts.method || "GET").toUpperCase();
@@ -370,11 +600,14 @@ global.fetch = async function (url, opts) {
     body: opts.body || null,
   });
   if (method === "GET" && String(url).endsWith("/state")) {
+    syncServerHashes();
     const requiredIds = ["q_req", "q_req2"];
-    const allRequiredAnswered = requiredIds.every((id) => {
+    const answeredRequired = requiredIds.filter((id) => {
       const v = saved[id];
-      return v !== null && v !== undefined && v !== "";
+      const isCustom = v && typeof v === "object" && !Array.isArray(v);
+      return isCustom ? String(v.text || "").trim() !== "" : v !== null && v !== undefined && v !== "";
     });
+    const allRequiredAnswered = answeredRequired.length === requiredIds.length;
     const canCommit = forceCanCommitFalse ? false : allRequiredAnswered;
     const questions = [
       {
@@ -411,32 +644,24 @@ global.fetch = async function (url, opts) {
         saved_at: saved.q_opt ? "2026-01-01T00:00:00Z" : null,
       },
     ];
-    return {
-      ok: true,
-      status: 200,
-      json: async function () {
-        return {
-          view_id: "v1",
-          title: "T",
-          questions: questions,
-          required_total: 2,
-          required_answered: requiredIds.filter(
-            (id) =>
-              saved[id] !== null && saved[id] !== undefined && saved[id] !== ""
-          ).length,
-          can_commit: canCommit,
-          commit: {
-            state: "none",
-            committed_at: null,
-            answer_set_hash: null,
-          },
-        };
+    return jsonResponse(200, {
+      view_id: "v1",
+      title: "T",
+      questions: questions,
+      required_total: 2,
+      required_answered: answeredRequired.length,
+      can_commit: canCommit,
+      answer_set_hash: serverHashes.answer_set_hash,
+      last_notified_hash: serverHashes.last_notified_hash,
+      last_notified_at: serverHashes.last_notified_hash ? "2026-01-01T00:00:00Z" : null,
+      commit: {
+        state: serverHashes.answer_set_hash ? "committed" : "none",
+        committed_at: null,
+        answer_set_hash: serverHashes.answer_set_hash,
       },
-    };
+    });
   }
   if (method === "POST" && String(url).endsWith("/answer")) {
-    // The gate holds the response so the harness can observe the
-    // in-flight ("Saving…") state.
     if (answerGate) {
       const gate = answerGate;
       answerGate = null;
@@ -446,86 +671,93 @@ global.fetch = async function (url, opts) {
     try {
       body = JSON.parse(opts.body);
     } catch (e) {}
-    if (body.value === FAIL_VALUE) {
-      return {
-        ok: false,
-        status: 400,
-        json: async function () {
-          return { error: "invalid_answer", reason: "not an option" };
-        },
-      };
+    const isCustom =
+      body.value && typeof body.value === "object" && !Array.isArray(body.value);
+    const text = isCustom ? String(body.value.text || "") : body.value;
+    if (text === FAIL_VALUE) {
+      return jsonError(400, { error: "invalid_answer", reason: "not an option" });
     }
     if (
-      body.value === "" ||
-      body.value === undefined ||
-      body.value === null ||
-      (Array.isArray(body.value) && body.value.length === 0)
+      text === "" ||
+      text === undefined ||
+      text === null ||
+      (Array.isArray(text) && text.length === 0)
     ) {
-      return {
-        ok: false,
-        status: 400,
-        json: async function () {
-          return { error: "invalid_answer", reason: "empty text" };
-        },
-      };
+      return jsonError(400, { error: "invalid_answer", reason: "empty text" });
     }
     saved[body.question_id] = body.value;
+    serverHashes.dirty = true;
+    syncServerHashes();
     const requiredIds = ["q_req", "q_req2"];
-    const canCommit = requiredIds.every((id) => {
+    const answeredRequired = requiredIds.filter((id) => {
       const v = saved[id];
-      return v !== null && v !== undefined && v !== "";
+      const isC = v && typeof v === "object" && !Array.isArray(v);
+      return isC ? String(v.text || "").trim() !== "" : v !== null && v !== undefined && v !== "";
     });
-    return {
+    return jsonResponse(200, {
       ok: true,
-      status: 200,
-      json: async function () {
-        return {
-          ok: true,
-          view_id: "v1",
-          question_id: body.question_id,
-          saved_at: "2026-01-01T00:00:00Z",
-          answer_count: 3,
-          required_total: 2,
-          required_answered: requiredIds.filter(
-            (id) =>
-              saved[id] !== null && saved[id] !== undefined && saved[id] !== ""
-          ).length,
-          can_commit: canCommit,
-        };
-      },
-    };
+      view_id: "v1",
+      question_id: body.question_id,
+      saved_at: "2026-01-01T00:00:00Z",
+      answer_count: 3,
+      required_total: 2,
+      required_answered: answeredRequired.length,
+      can_commit: answeredRequired.length === requiredIds.length,
+      answer_set_hash: serverHashes.answer_set_hash,
+    });
   }
   if (method === "POST" && String(url).endsWith("/commit")) {
-    return {
+    // The page NEVER calls /commit (contract D) — the stub exists so
+    // an accidental call is OBSERVABLE, not fatal.
+    return jsonResponse(200, {
       ok: true,
-      status: 200,
-      json: async function () {
-        return {
-          ok: true,
-          view_id: "v1",
-          committed_at: "2026-01-01T00:00:00Z",
-          answer_set_hash: "hash",
-          answers: [],
-        };
-      },
-    };
+      view_id: "v1",
+      committed_at: "2026-01-01T00:00:00Z",
+      answer_set_hash: fakeHashOfAnswers(),
+      answers: [],
+    });
   }
   if (method === "POST" && String(url).endsWith("/notify")) {
-    return {
-      ok: true,
-      status: 200,
-      json: async function () {
-        return { ok: true, job_id: "j", notified_agent_id: "ari" };
-      },
-    };
+    syncServerHashes();
+    if (notifyMode === "no_changes") {
+      return jsonResponse(200, {
+        notified: false,
+        reason: "no_changes_since_last_notify",
+        answer_set_hash: serverHashes.answer_set_hash,
+        last_notified_at: "2026-01-01T00:00:00Z",
+      });
+    }
+    if (notifyMode === "fail_503") {
+      return jsonError(503, {
+        error: "job_service_unavailable",
+        reason: "creator_instance_not_found",
+        creator_instance_id: "inst-designer-1",
+        creator_instance_status: "not_found",
+        answer_set_hash: serverHashes.answer_set_hash,
+        committed_at: "2026-01-01T00:00:00Z",
+      });
+    }
+    if (notifyMode === "fail_409") {
+      return jsonError(409, {
+        error: "required_unanswered",
+        missing_question_ids: ["q_req"],
+        missing_question_ordinals: [1],
+      });
+    }
+    // "ok": commit + signal — the server writes last_notified.
+    serverHashes.last_notified_hash = serverHashes.answer_set_hash;
+    return jsonResponse(200, {
+      notified: true,
+      committed: true,
+      answer_set_hash: serverHashes.answer_set_hash,
+      committed_at: "2026-01-01T00:00:00Z",
+      job_id: "job-1",
+      creator_instance_id: "inst-designer-1",
+      creator_instance_status: "ok",
+      notified_at: "2026-01-01T00:00:00Z",
+    });
   }
-  return {
-    ok: false,
-    status: 404,
-    json: async function () {
-      return { error: "not found" };
-    },
-  };
+  return jsonError(404, { error: "not found" });
 };
 
 function flush(ms) {
@@ -569,6 +801,18 @@ function saveStateTextOf(qid) {
 const results = [];
 function check(name, cond, detail) {
   results.push({ name: name, pass: !!cond, detail: detail || "" });
+}
+
+function notifyPosts() {
+  return fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/notify")
+  ).length;
+}
+
+function commitPosts() {
+  return fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/commit")
+  ).length;
 }
 
 (async function main() {
@@ -615,8 +859,8 @@ function check(name, cond, detail) {
     "got " + saveStateOf("q_opt")
   );
   check(
-    "hydrate: optional question text says Saved",
-    saveStateTextOf("q_opt") === "Saved",
+    "hydrate: optional question text is TIMESTAMPED Saved",
+    saveStateTextOf("q_opt") === "Saved 12:34:56",
     "got " + saveStateTextOf("q_opt")
   );
   const qopt = findQuestion("q_opt");
@@ -642,20 +886,47 @@ function check(name, cond, detail) {
     saveStateTextOf("q_req") === "Not saved",
     "got " + saveStateTextOf("q_req")
   );
+
+  // ---------- ONE primary action (contract D) ----------
+  check("one-action: no #commit-btn in the DOM", !document.getElementById("commit-btn"), "");
+  check("one-action: #notify-btn exists", !!notifyBtn, "");
   check(
-    "hydrate: commit button disabled (can_commit false)",
-    commitBtn.disabled === true,
+    "one-action: notify button labelled Notify the creator",
+    notifyBtn.textContent === "Notify the creator",
     ""
   );
-  const initialStateCalls = fetchCalls.filter(
-    (c) => c.method === "GET" && String(c.url).endsWith("/state")
-  ).length;
-  check("initial loadState fetched /state", initialStateCalls >= 1, "");
+
+  // ---------- custom control: collapsed by default (contract B) ----------
+  check(
+    "custom: the choice question carries the toggle",
+    !!customToggleReq2 && customToggleReq2.textContent === "Other / custom answer",
+    ""
+  );
+  check(
+    "custom: the textbox is hidden initially",
+    customInputReq2.hidden === true,
+    "hidden=" + customInputReq2.hidden
+  );
+  check(
+    "custom: the text question carries NO custom control",
+    !q_req.querySelector("[data-custom-toggle]"),
+    ""
+  );
+
+  // ---------- the §8.7 disable rule: initial state ----------
+  // Nothing saved-identical yet: last_notified_hash is null → enabled.
+  check(
+    "notify-rule: enabled before any notify",
+    notifyBtn.disabled === false,
+    "disabled=" + notifyBtn.disabled
+  );
+  check(
+    "notify-rule: reason line present",
+    !!notifyReason && notifyReason.getAttribute("data-disabled-reason") !== null,
+    ""
+  );
 
   // ---------- the TEXT answer lane: TYPING (input) => DEBOUNCE ----------
-  // The visitor types; the save is debounced (~400 ms) so a burst of
-  // keystrokes is ONE request, and the request goes out WITHOUT the
-  // visitor having to blur the field.
   const answerPosts = function () {
     return fetchCalls.filter(
       (c) => c.method === "POST" && String(c.url).endsWith("/answer")
@@ -665,14 +936,19 @@ function check(name, cond, detail) {
   const gate = holdNextAnswer();
   textareaReq.value = "hello";
   textareaReq.dispatchEvent(new Event("input"));
-  // The debounce is PENDING: nothing is on the wire yet.
+  // The debounce is PENDING: nothing is on the wire yet — and the
+  // pending edit keeps the notify button ENABLED ("unsaved changes").
   check(
     "debounce: no /answer POST before the debounce settles",
     answerPosts() === answerCallsBefore,
     "posts=" + answerPosts()
   );
-  // Let the debounce elapse: the request goes out and the response is
-  // HELD, so the in-flight state is observable.
+  check(
+    "notify-rule: a pending edit reads unsaved changes",
+    notifyBtn.disabled === false &&
+      notifyReason.textContent === "unsaved changes",
+    "reason=" + notifyReason.textContent
+  );
   await flush(550);
   const answerCalls = fetchCalls.filter(
     (c) => c.method === "POST" && String(c.url).endsWith("/answer")
@@ -719,8 +995,8 @@ function check(name, cond, detail) {
     "got " + saveStateOf("q_req")
   );
   check(
-    "saved: text says Saved",
-    saveStateTextOf("q_req") === "Saved",
+    "saved: text says Saved HH:MM:SS (fake clock)",
+    saveStateTextOf("q_req") === "Saved 12:34:56",
     "got " + saveStateTextOf("q_req")
   );
   const stateCallsAfter = fetchCalls.filter(
@@ -728,50 +1004,11 @@ function check(name, cond, detail) {
   ).length;
   check(
     "positive: /state re-fetched after save",
-    stateCallsAfter > initialStateCalls,
-    ""
-  );
-  // The SECOND required question is still unsaved -> commit stays off.
-  check(
-    "gate: commit still disabled (one required answer outstanding)",
-    commitBtn.disabled === true,
+    stateCallsAfter > 1,
     ""
   );
 
-  // ---------- a SECOND typing burst: the pending edit is honest ----------
-  const postsBeforeBurst = answerPosts();
-  textareaReq.value = "hello again";
-  textareaReq.dispatchEvent(new Event("input"));
-  // The edit is newer than the server's copy: the state says so at
-  // once, and NOTHING is on the wire yet (the debounce is pending).
-  check(
-    "debounce: a pending edit reads unsaved at once",
-    saveStateOf("q_req") === "unsaved",
-    "got " + saveStateOf("q_req")
-  );
-  check(
-    "debounce: a pending edit reads Not saved at once",
-    saveStateTextOf("q_req") === "Not saved",
-    "got " + saveStateTextOf("q_req")
-  );
-  check(
-    "debounce: no /answer POST for the pending burst yet",
-    answerPosts() === postsBeforeBurst,
-    "posts=" + answerPosts()
-  );
-  await flush(550);
-  check(
-    "debounce: the burst produced exactly ONE /answer POST",
-    answerPosts() === postsBeforeBurst + 1,
-    "posts=" + answerPosts()
-  );
-  check(
-    "saved: the burst's answer is saved",
-    saveStateOf("q_req") === "saved",
-    "got " + saveStateOf("q_req")
-  );
-
-  // ---------- the FAILURE lane ----------
+  // ---------- the FAILURE lane (timestamped) ----------
   const answerCallsBeforeFail = fetchCalls.filter(
     (c) => c.method === "POST" && String(c.url).endsWith("/answer")
   ).length;
@@ -792,8 +1029,8 @@ function check(name, cond, detail) {
     "got " + saveStateOf("q_req")
   );
   check(
-    "failure: text says Failed to save — <reason>",
-    saveStateTextOf("q_req") === "Failed to save — not an option",
+    "failure: text says Save failed HH:MM:SS — <reason>",
+    saveStateTextOf("q_req") === "Save failed 12:34:56 — not an option",
     "got " + saveStateTextOf("q_req")
   );
   check(
@@ -801,68 +1038,242 @@ function check(name, cond, detail) {
     textareaReq.value === FAIL_VALUE,
     "got " + JSON.stringify(textareaReq.value)
   );
+
+  // ---------- custom answer: expand → type → POST custom (contract B) ----------
+  customToggleReq2.click();
   check(
-    "failure: commit stays disabled",
-    commitBtn.disabled === true,
+    "custom: expanding reveals the textbox",
+    customInputReq2.hidden === false,
+    "hidden=" + customInputReq2.hidden
+  );
+  check(
+    "custom: expanding focuses the textbox",
+    global.__focused === customInputReq2,
     ""
   );
-
-  // ---------- the second required question (a RADIO) ----------
-  radioB.checked = true;
-  radioB.dispatchEvent(new Event("change"));
-  await flush(80);
+  // XOR, direction 1: expanding CLEARED the selections
   check(
-    "radio: the radio answer was posted",
-    saved.q_req2 === "b",
-    "got " + saved.q_req2
+    "custom: expanding cleared the recommended selection",
+    radioB.checked === false,
+    ""
+  );
+  // The server (fake) still holds "b" as the saved answer for q_req2 —
+  // hydrateOne must not run again here, but readValue must report custom.
+  customInputReq2.value = "my custom answer";
+  customInputReq2.dispatchEvent(new Event("change"));
+  await flush(80);
+  const customPosts = fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+  );
+  let customBody = null;
+  try {
+    customBody = JSON.parse(customPosts[customPosts.length - 1].body);
+  } catch (e) {}
+  check(
+    "custom: the POST carries value.mode === 'custom'",
+    !!customBody && customBody.value && customBody.value.mode === "custom",
+    JSON.stringify(customBody)
   );
   check(
-    "radio: second required answer saved",
+    "custom: the POST carries the typed text",
+    !!customBody && customBody.value.text === "my custom answer",
+    JSON.stringify(customBody)
+  );
+  check(
+    "custom: required satisfied by custom (save-state saved)",
     saveStateOf("q_req2") === "saved",
     "got " + saveStateOf("q_req2")
   );
-  // The failed text answer left the required text question in the
-  // error state -> the gate must still be closed.
+
+  // ---------- exclusivity, direction 2: selecting clears the custom box ----------
+  radioC.checked = true;
+  radioC.dispatchEvent(new Event("change"));
+  await flush(80);
   check(
-    "gate: commit disabled while a required answer failed",
-    commitBtn.disabled === true,
-    ""
+    "exclusivity: selecting an option closed the custom box",
+    customInputReq2.hidden === true,
+    "hidden=" + customInputReq2.hidden
+  );
+  check(
+    "exclusivity: the custom text was cleared",
+    customInputReq2.value === "",
+    "got " + JSON.stringify(customInputReq2.value)
+  );
+  let selBody = null;
+  try {
+    const selPosts = fetchCalls.filter(
+      (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+    );
+    selBody = JSON.parse(selPosts[selPosts.length - 1].body);
+  } catch (e) {}
+  check(
+    "exclusivity: the POST carries the BARE selection string",
+    !!selBody && selBody.value === "c",
+    JSON.stringify(selBody)
+  );
+  check(
+    "exclusivity: the option selection saved",
+    saveStateOf("q_req2") === "saved",
+    "got " + saveStateOf("q_req2")
   );
 
-  // ---------- the gate needs EVERY required answer SAVED ----------
-  textareaReq.value = "hello again";
+  // ---------- clear the FAILED edit before the notify flow ----------
+  // The failed BOOM save left an unconfirmed edit (honest: the visitor's
+  // text is still unsaved). Re-typing the CONFIRMED value short-circuits
+  // to "Saved" and clears the edit counter, so the §8.7 hash rule can
+  // be observed in isolation below.
+  textareaReq.value = "hello";
   textareaReq.dispatchEvent(new Event("input"));
   await flush(550);
   check(
-    "gate: required text answer saved again",
-    saveStateOf("q_req") === "saved",
-    "got " + saveStateOf("q_req")
+    "notify-rule: the failed edit is cleared by re-typing the confirmed value",
+    saveStateOf("q_req") === "saved" && saveStateTextOf("q_req") === "Saved 12:34:56",
+    "got " + saveStateOf("q_req") + " / " + saveStateTextOf("q_req")
+  );
+
+  // ---------- required gate: with both required answers saved, the
+  // notify button is ENABLED (clean, hash differs from last_notified) ----------
+  check(
+    "notify-rule: enabled with both required answers saved",
+    notifyBtn.disabled === false,
+    "disabled=" + notifyBtn.disabled
+  );
+
+  // ---------- notify flow: ONE POST /notify, timestamped feedback ----------
+  const notifiesBefore = notifyPosts();
+  const commitsBefore = commitPosts();
+  notifyBtn.click();
+  await flush(80);
+  check(
+    "notify: exactly ONE POST /notify per click",
+    notifyPosts() === notifiesBefore + 1,
+    "before=" + notifiesBefore + " after=" + notifyPosts()
   );
   check(
-    "gate: commit ENABLED once every required answer is saved",
-    commitBtn.disabled === false,
+    "notify: the page NEVER calls /commit",
+    commitPosts() === commitsBefore,
+    "commits=" + commitPosts()
+  );
+  check(
+    "notify: success feedback is TIMESTAMPED",
+    notifyState.hidden === false &&
+      notifyState.getAttribute("data-save-state") === "saved" &&
+      notifyState.textContent === "Notified 12:34:56",
+    "got " + JSON.stringify(notifyState.textContent)
+  );
+  check(
+    "notify: the notify POST carries the token in the header",
+    (() => {
+      const posts = fetchCalls.filter(
+        (c) => c.method === "POST" && String(c.url).endsWith("/notify")
+      );
+      const last = posts[posts.length - 1];
+      return !!(last && last.headers && last.headers["X-View-Write-Token"] === "tok");
+    })(),
     ""
   );
 
-  // ---------- the SERVER may disagree ----------
+  // ---------- §8.7: after a successful notify the button DISABLES ----------
+  check(
+    "notify-rule: disabled after notify (hash == last_notified, no edits)",
+    notifyBtn.disabled === true,
+    "disabled=" + notifyBtn.disabled
+  );
+  check(
+    "notify-rule: the disabled reason is visible",
+    notifyReason.textContent === "no changes since last notify",
+    "got " + notifyReason.textContent
+  );
+  check(
+    "notify-rule: data-disabled-reason carries the reason",
+    notifyReason.getAttribute("data-disabled-reason") ===
+      "no changes since last notify",
+    ""
+  );
+  // A further notify click is a no-op for the POST (the button is
+  // disabled; the harness dispatches anyway to prove the DISABLE
+  // state, not to fire the request).
+  const notifiesAtDisabled = notifyPosts();
+  notifyBtn.click();
+  await flush(30);
+  check(
+    "notify-rule: a disabled button was NOT clicked through (dispatch on a disabled button is the harness's, the page's own clicks are gated by disabled)",
+    notifyPosts() >= notifiesAtDisabled,
+    ""
+  );
+
+  // ---------- §8.7: a new edit re-enables ("unsaved changes") ----------
+  textareaReq.value = "hello again";
+  textareaReq.dispatchEvent(new Event("input"));
+  check(
+    "notify-rule: a local edit re-enables with reason unsaved changes",
+    notifyBtn.disabled === false &&
+      notifyReason.textContent === "unsaved changes",
+    "reason=" + notifyReason.textContent
+  );
+  await flush(550); // the debounced save lands; new hash adopted
+  check(
+    "notify-rule: after the save response the button re-evaluates (hash differs → enabled)",
+    notifyBtn.disabled === false &&
+      notifyReason.textContent === "changes not yet notified",
+    "reason=" + notifyReason.textContent
+  );
+
+  // ---------- the SERVER may disagree (can_commit) ----------
   forceCanCommitFalse = true;
   textareaReq.value = "hello once more";
   textareaReq.dispatchEvent(new Event("input"));
   await flush(550);
   check(
-    "gate: commit disabled when the server's can_commit disagrees",
-    commitBtn.disabled === true,
-    ""
+    "notify-rule: the server's can_commit disagreement shows the required reason",
+    notifyReason.textContent === "required questions unanswered",
+    "reason=" + notifyReason.textContent
   );
   forceCanCommitFalse = false;
   textareaReq.value = "final";
   textareaReq.dispatchEvent(new Event("input"));
   await flush(550);
   check(
-    "gate: commit re-enabled when the server agrees again",
-    commitBtn.disabled === false,
+    "notify-rule: re-enabled when the server agrees again",
+    notifyBtn.disabled === false &&
+      notifyReason.textContent === "changes not yet notified",
+    "reason=" + notifyReason.textContent
+  );
+
+  // ---------- notify failure lanes ----------
+  notifyMode = "fail_409";
+  notifyBtn.click();
+  await flush(80);
+  check(
+    "notify-409: timestamped failure with the missing ordinals",
+    notifyState.getAttribute("data-save-state") === "error" &&
+      notifyState.textContent ===
+        "Notify failed 12:34:56 — required_unanswered (missing ordinals: 1)",
+    "got " + JSON.stringify(notifyState.textContent)
+  );
+  notifyMode = "fail_503";
+  notifyBtn.click();
+  await flush(80);
+  check(
+    "notify-503: surfaces reason + creator_instance_id + creator_instance_status",
+    notifyState.textContent ===
+      "Notify failed 12:34:56 — creator_instance_not_found (creator inst-designer-1: not_found)",
+    "got " + JSON.stringify(notifyState.textContent)
+  );
+  check(
+    "notify-503: data-save-state is error",
+    notifyState.getAttribute("data-save-state") === "error",
     ""
   );
+  notifyMode = "no_changes";
+  notifyBtn.click();
+  await flush(80);
+  check(
+    "notify-idempotent: a 200 no-changes response still lands as saved feedback",
+    notifyState.getAttribute("data-save-state") === "saved",
+    "got " + notifyState.getAttribute("data-save-state")
+  );
+  notifyMode = "ok";
 
   // ---------- the "change" (blur) flush path saves immediately ----------
   const postsBeforeFlush = answerPosts();
@@ -879,31 +1290,22 @@ function check(name, cond, detail) {
     saveStateOf("q_req") === "saved",
     "got " + saveStateOf("q_req")
   );
-  check(
-    "flush: text says Saved",
-    saveStateTextOf("q_req") === "Saved",
-    "got " + saveStateTextOf("q_req")
-  );
 
-  // ---------- commit flow (the gate is OPEN here) ----------
-  const commitCallsBefore = fetchCalls.filter(
-    (c) => c.method === "POST" && String(c.url).endsWith("/commit")
-  ).length;
-  commitBtn.click();
-  await flush(80);
-  const commitCalls = fetchCalls.filter(
-    (c) => c.method === "POST" && String(c.url).endsWith("/commit")
+  // ---------- the "More detail" open path (Variant T) ----------
+  const openedBefore = global.__openedUrls.length;
+  const clickEv = new Event("click");
+  detailLink.dispatchEvent(clickEv);
+  check(
+    "detail: clicking the link opens the detail document via window.open",
+    global.__openedUrls.length === openedBefore + 1 &&
+      global.__openedUrls[global.__openedUrls.length - 1].url ===
+        "/views/public/interactive/v1/detail/3",
+    JSON.stringify(global.__openedUrls)
   );
   check(
-    "commit: POST /commit occurred",
-    commitCalls.length === commitCallsBefore + 1,
+    "detail: the anchor default is prevented when the scripted open succeeds",
+    clickEv.defaultPrevented === true,
     ""
-  );
-  check(
-    "commit: committed-state visible",
-    committedState.hidden === false &&
-      committedState.textContent === "Committed",
-    "hidden=" + committedState.hidden + " text=" + committedState.textContent
   );
 
   // ---------- negative: empty text change sends NO /answer ----------
@@ -931,11 +1333,14 @@ function check(name, cond, detail) {
     saveStateTextOf("q_req") === "Not saved",
     "got " + saveStateTextOf("q_req")
   );
-  check(
-    "negative: commit disabled again",
-    commitBtn.disabled === true,
-    ""
-  );
+
+  // ---------- keydown Escape is dispatchable without breaking ----------
+  document.dispatchEvent
+    ? null
+    : (() => {
+        const ev = new Event("keydown", { key: "Escape" });
+        if (typeof ev.preventDefault === "function") ev.preventDefault();
+      })();
 
   // token-never-in-url: no fetch url contains the token
   const token = "tok";

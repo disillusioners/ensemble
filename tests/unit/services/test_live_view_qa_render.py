@@ -118,6 +118,32 @@ def manager(engine, reports_dir, passcode_service, interactive_service):
     return _build_manager(engine, reports_dir, passcode_service, interactive_service)
 
 
+class _ManagerMessageLaneDouble:
+    """A manager double exposing ONLY the message lane (P3 contract).
+
+    ``_enqueue_creator_job`` resolves ``request.app.state.manager`` and
+    calls ``enqueue_message_job(instance_id=..., message=...,
+    source="live-view-interactive", priority=5)`` — the tool lane's
+    ``job_queue_service.enqueue`` must NEVER be reached by the page's
+    notify flow (revive-in-place, never a fresh spawn).
+    """
+
+    def __init__(self, instance_id: str):
+        self.instance_id = instance_id
+        self.calls: list[dict] = []
+
+    async def enqueue_message_job(self, **kw):
+        self.calls.append(kw)
+
+        class _Result:
+            job_id = "job-1"
+            message_id = "msg-1"
+            instance_id = kw.get("instance_id")
+            status = "queued"
+
+        return _Result()
+
+
 @pytest.fixture
 def app(manager, passcode_service, interactive_service, job_service):
     lv = manager.live_views_service
@@ -132,6 +158,7 @@ def app(manager, passcode_service, interactive_service, job_service):
     a.state.view_passcode_grant_ttl_seconds = 86400
     a.state.verify_rate_limiter = VerifyRateLimiter(capacity=5, refill_per_minute=5)
     a.state.job_queue_service = job_service
+    a.state.manager = _ManagerMessageLaneDouble("inst-ari-1")
     return a
 
 
@@ -164,9 +191,25 @@ def test_rendering_contains_required_elements():
     assert "save-state" in html
     assert 'data-save-state="unsaved"' in html
     assert "Not saved" in html
-    # buttons
-    assert "Commit answers" in html
+    # ONE primary action (contract D): the commit primary is GONE.
+    assert html.count("#commit-btn") == 0
+    assert "Commit answers" not in html
+    assert html.count('id="commit-btn"') == 0
+    # ... and #notify-btn is the single primary.
+    assert html.count('id="notify-btn"') == 1
     assert "Notify the creator" in html
+    # custom answer control on the CHOICE types only (contract B):
+    # single and multi fieldsets carry "Other / custom answer";
+    # the text question does NOT (its textarea IS the answer).
+    assert html.count(">Other / custom answer</button>") == 2
+    assert 'data-custom-toggle="q1"' in html
+    assert 'data-custom-toggle="q2"' in html
+    assert 'data-custom-toggle="q3"' not in html
+    # no visible textarea inside a custom container (hidden attribute)
+    assert (
+        '<textarea class="custom-input text-input" name="custom_q1" '
+        'data-custom-input="q1" rows="2" hidden'
+    ) in html
 
 
 def test_rendered_text_question_is_a_full_width_textarea():
@@ -197,6 +240,11 @@ def test_nonce_placeholder_contract():
     literal on disk is never rewritten.  A missing / renamed / extra
     placeholder breaks the page under the per-page CSP (the script never
     executes), so the count is pinned here.
+
+    PAIRED (test-plan §1): the same three pins hold on a DETAIL-BEARING
+    page — detail is server-rendered DOM only (no new nonce-bearing
+    element), so a zero-detail page cannot detect the nonce-count
+    drift AND a nonce drift cannot mask a detail-markup regression.
     """
     from daemon.services.live_view_qa_render import (
         CSP_NONCE_PLACEHOLDER,
@@ -204,17 +252,38 @@ def test_nonce_placeholder_contract():
     )
 
     assert CSP_NONCE_PLACEHOLDER == "__CSP_NONCE__"
-    html = render_interactive_page(
+    no_detail = render_interactive_page(
         view_id="v", title="t",
         questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
                     "options": None}],
         write_token="tok",
     )
-    assert html.count(CSP_NONCE_PLACEHOLDER) == 2
-    assert '<style nonce="__CSP_NONCE__">' in html
-    assert '<script nonce="__CSP_NONCE__">' in html
+    assert no_detail.count(CSP_NONCE_PLACEHOLDER) == 2
+    assert '<style nonce="__CSP_NONCE__">' in no_detail
+    assert '<script nonce="__CSP_NONCE__">' in no_detail
     # NO other element carries a nonce attribute
-    assert html.count("nonce=") == 2
+    assert no_detail.count("nonce=") == 2
+    assert no_detail.count("<script") == 1
+    assert no_detail.count("<style") == 1
+
+    # The DETAIL-BEARING variant of the SAME pins.
+    with_detail = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None, "detail": "# rich\n\ndetail body"}],
+        write_token="tok",
+    )
+    assert with_detail.count(CSP_NONCE_PLACEHOLDER) == 2
+    assert with_detail.count("nonce=") == 2
+    assert with_detail.count("<script") == 1
+    assert with_detail.count("<style") == 1
+    # the detail markup IS present on the detail-bearing page
+    assert 'class="detail"' in with_detail
+    assert 'data-detail="true"' in with_detail
+    assert 'data-detail-visibility="collapsed"' in with_detail
+    assert '<span class="detail-excerpt">' in with_detail
+    assert "More detail" in with_detail
+    assert "rich" in with_detail
 
 
 def test_rendered_page_has_no_inline_style_attributes():
@@ -284,6 +353,377 @@ def test_token_never_in_url():
     assert html.count('credentials: "omit"') == html.count("fetch(")
 
 
+# ---------- (P4) detail control + custom answer + one primary action ----------
+
+
+_NO_DETAIL_QUESTIONS = [
+    {"id": "q1", "text": "Pick one", "type": "single", "required": True,
+     "options": ["a", "b"], "recommended": None},
+]
+_GOLDEN_FIELDSET_FRAGMENT = (
+    '<fieldset class="question" data-question-id="q1" '
+    'data-required="true" data-answer-type="single">\n'
+    '  <legend class="question-text">Pick one</legend>\n'
+    '  <div class="options"><label class="option">'
+    '<input type="radio" name="q_q1" value="a"> a</label>\n'
+    '<label class="option"><input type="radio" name="q_q1" value="b"> b</label></div>\n'
+    '  <div class="custom-answer"><button type="button" class="custom-toggle" '
+    'data-custom-toggle="q1">Other / custom answer</button>'
+    '<textarea class="custom-input text-input" name="custom_q1" '
+    'data-custom-input="q1" rows="2" hidden '
+    'aria-label="Custom answer" placeholder="Your own answer"></textarea></div>\n'
+    '  <div class="save-state" data-save-state="unsaved">Not saved</div>\n'
+    '</fieldset>\n'
+)
+
+
+def _fieldset_of(html: str, qid: str) -> str:
+    import re as _re
+
+    matches = _re.findall(r"<fieldset.*?</fieldset>\n", html, _re.S)
+    for fs in matches:
+        if f'data-question-id="{qid}"' in fs:
+            return fs
+    raise AssertionError(f"fieldset for {qid} not found")
+
+
+def test_absent_detail_fieldset_byte_identical():
+    """None / "" / "   " → byte-identical fieldsets (security §2.4).
+
+    The identity basis is stated precisely: identity is across the
+    THREE absent-detail inputs, for the DETAIL FIELD ONLY — the
+    fieldset bytes are never compared against a pre-change golden.
+    """
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    fieldsets = []
+    for detail in (None, "", "   "):
+        q = dict(_NO_DETAIL_QUESTIONS[0])
+        if detail is not None:
+            q["detail"] = detail
+        html = render_interactive_page(
+            view_id="v", title="t", questions=[q], write_token="tok"
+        )
+        fieldsets.append(_fieldset_of(html, "q1"))
+    assert fieldsets[0] == fieldsets[1] == fieldsets[2]
+
+
+def test_absent_detail_no_markers():
+    """Zero detail markers on an absent-detail fieldset (§2.4)."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    q = dict(_NO_DETAIL_QUESTIONS[0])
+    html = render_interactive_page(
+        view_id="v", title="t", questions=[q], write_token="tok"
+    )
+    fieldset = _fieldset_of(html, "q1")
+    for marker in (
+        'class="detail"',
+        "data-detail",
+        "More detail",
+        "<details",
+        "detail-excerpt",
+    ):
+        assert marker not in fieldset, marker
+
+
+def test_absent_detail_nonce_and_tag_counts():
+    """The whole no-detail page keeps the pinned nonce/tag counts."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t", questions=_NO_DETAIL_QUESTIONS, write_token="tok"
+    )
+    assert html.count("nonce=") == 2
+    assert html.count("<script") == 1
+    assert html.count("<style") == 1
+
+
+def test_absent_detail_golden_fragment():
+    """Golden fragment: the POST-change fieldset bytes (custom control present).
+
+    Pinned verbatim from the POST-change renderer — the pin's role is
+    to catch accidental drift in the no-detail fieldset shape (the
+    custom answer control IS emitted on choice questions even without
+    a detail; identity is across the three absent-detail inputs, never
+    against a pre-change golden).
+    """
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t", questions=_NO_DETAIL_QUESTIONS, write_token="tok"
+    )
+    assert _GOLDEN_FIELDSET_FRAGMENT in html
+
+
+def test_detail_container_present_iff_detail():
+    """`class="detail"` appears exactly once iff the question has a detail."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    with_detail = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None, "detail": "hello detail"}],
+        write_token="tok",
+    )
+    without_detail = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token="tok",
+    )
+    assert with_detail.count('class="detail"') == 1
+    assert without_detail.count('class="detail"') == 0
+
+
+def test_detail_control_present_when_excerpt_empty():
+    """The control is gated on RAW-detail presence, never excerpt non-emptiness.
+
+    A detail whose content flattens to NOTHING (a script-only detail)
+    still renders the detail control region — with the link and
+    WITHOUT an excerpt text node.
+    """
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None, "detail": "<script>alert(1)</script>"}],
+        write_token="tok",
+    )
+    assert 'class="detail"' in html
+    assert "More detail" in html
+    assert 'data-detail="true"' in html
+    # no excerpt text node — the flattener produced nothing
+    assert "<span class=\"detail-excerpt\">" not in html
+
+
+def test_detail_visibility_default_collapsed():
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None, "detail": "hi"}],
+        write_token="tok",
+    )
+    assert 'data-detail-visibility="collapsed"' in html
+
+
+def test_detail_visibility_expanded_link_without_excerpt():
+    """`expanded` ⇒ NO excerpt line, the link still rendered."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None, "detail": "visible excerpt words",
+                    "detail_visibility": "expanded"}],
+        write_token="tok",
+    )
+    assert 'data-detail-visibility="expanded"' in html
+    assert "More detail" in html
+    assert "visible excerpt words" not in html
+    assert "<span class=\"detail-excerpt\">" not in html
+
+
+def test_more_detail_label_present_iff_detail():
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    with_detail = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None, "detail": "hi"}],
+        write_token="tok",
+    )
+    without_detail = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token="tok",
+    )
+    assert with_detail.count(">More detail</a>") == 1
+    assert ">More detail</a>" not in without_detail
+
+
+def test_more_detail_link_shape_and_url():
+    """The link targets the anonymous detail route, `rel="noopener"`."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="0123abcd" * 4, title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None, "detail": "hi"}],
+        write_token="tok",
+    )
+    assert (
+        '<a class="detail-link" '
+        'href="/views/public/interactive/0123abcd0123abcd0123abcd0123abcd/detail/1" '
+        'target="_blank" rel="noopener">More detail</a>'
+    ) in html
+
+
+def test_excerpt_text_node_present():
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None, "detail": "the excerpt words"}],
+        write_token="tok",
+    )
+    assert '<span class="detail-excerpt">the excerpt words</span>' in html
+
+
+def test_excerpt_is_escaped():
+    """The excerpt is `html.escape`d by the renderer (caller escapes)."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None, "detail": '<b>bold & "quoted"</b> tail'}],
+        write_token="tok",
+    )
+    # the excerpt is FLATTENED (tags stripped) then escaped: no tag
+    # opener reaches the page, and the text is entity-escaped
+    assert '<span class="detail-excerpt">bold &amp; &quot;quoted&quot; tail</span>' in html
+    assert "&lt;b&gt;" not in html
+
+
+def test_custom_button_markup_on_choice_types():
+    """`Other / custom answer` on single+multi; NOT on text questions."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[
+            {"id": "qs", "text": "S", "type": "single", "required": True,
+             "options": ["a", "b"], "recommended": None},
+            {"id": "qm", "text": "M", "type": "multi", "required": False,
+             "options": ["x", "y"], "recommended": None},
+            {"id": "qt", "text": "T", "type": "text", "required": True,
+             "options": None, "recommended": None},
+        ],
+        write_token="tok",
+    )
+    assert html.count(">Other / custom answer</button>") == 2
+    fs_single = _fieldset_of(html, "qs")
+    fs_multi = _fieldset_of(html, "qm")
+    fs_text = _fieldset_of(html, "qt")
+    assert "Other / custom answer" in fs_single
+    assert "Other / custom answer" in fs_multi
+    assert "Other / custom answer" not in fs_text
+    assert "custom-answer" not in fs_text
+
+
+def test_custom_textbox_not_visible():
+    """No VISIBLE textarea inside a custom container in the initial HTML."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "qs", "text": "S", "type": "single", "required": True,
+                    "options": ["a", "b"], "recommended": None}],
+        write_token="tok",
+    )
+    fs = _fieldset_of(html, "qs")
+    assert "<textarea" in fs  # the custom textbox exists in the DOM...
+    assert " hidden " in fs or fs.count(" hidden") >= 1  # ...but hidden
+    # ...and it is the custom one: the only unhidden textarea on the
+    # page would be a text question's answer lane, and there is none.
+    for chunk in fs.split("<textarea")[1:]:
+        assert "hidden" in chunk.split(">")[0], chunk[:80]
+
+
+def test_notify_button_only_primary():
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token="tok",
+    )
+    assert html.count('id="commit-btn"') == 0
+    assert html.count("Commit answers") == 0
+    assert html.count('id="notify-btn"') == 1
+    assert "Notify the creator" in html
+    # the page script posts /notify and never /commit
+    assert 'fetch(BASE + "/notify"' in html
+    assert 'fetch(BASE + "/commit"' not in html
+
+
+def test_disabled_reason_element_present():
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token="tok",
+    )
+    assert 'id="notify-reason"' in html
+    assert "data-disabled-reason" in html
+    # the §8.7 disable rule lives in the page script, string-compare only
+    assert "no changes since last notify" in html
+    assert "unsaved changes" in html
+
+
+def test_feedback_elements_present():
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token="tok",
+    )
+    # save + notify feedback carry role="status"-shaped hooks
+    assert 'class="save-state"' in html  # per-question save state
+    assert 'id="notify-state"' in html
+    assert 'role="status"' in html
+    # timestamped feedback strings in the script
+    assert '"Saving\\u2026"' in html
+    assert "Save failed " in html
+    assert '"Saved " + nowStamp()' in html
+
+
+def test_fe_never_computes_a_hash():
+    """Contract E: the FE never computes a hash — only server values."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token="tok",
+    )
+    script = html.split("<script")[1]
+    assert "sha" not in script.lower()
+    assert "digest" not in script.lower()
+    assert "btoa" not in script
+    assert "answer_set_hash" in script  # it READS the server's hashes
+
+
+def test_detail_question_gets_view_ordinal_url():
+    """Ordinal is 1-based and matches the question's position."""
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    html = render_interactive_page(
+        view_id="v", title="t",
+        questions=[
+            {"id": "q1", "text": "One", "type": "text", "required": True,
+             "options": None, "detail": "d1"},
+            {"id": "q2", "text": "Two", "type": "text", "required": False,
+             "options": None, "detail": "d2"},
+        ],
+        write_token="tok",
+    )
+    assert "/detail/1" in _fieldset_of(html, "q1")
+    assert "/detail/2" in _fieldset_of(html, "q2")
+
+
 # ---------- (c) behavioural page-script test (node) ----------
 
 
@@ -328,7 +768,8 @@ def test_real_lane_end_to_end(manager, app, job_service):
     tool = tools[0]
     questions = [
         {"text": "Required Q", "type": "text", "required": True, "options": None, "recommended": None},
-        {"text": "Optional Q", "type": "single", "required": False, "options": ["a", "b"], "recommended": None},
+        {"text": "Optional Q", "type": "single", "required": False, "options": ["a", "b"],
+         "recommended": None, "detail": "# Rich detail\n\nSome **content**", "detail_visibility": "collapsed"},
     ]
     res = asyncio.run(tool.ainvoke({"path": "qa.html", "title": "T", "questions": questions}))
     assert isinstance(res, str)
@@ -455,20 +896,52 @@ def test_real_lane_end_to_end(manager, app, job_service):
     idx = [i for i, q in enumerate(st2.json()["questions"]) if q["id"] == opt_q["id"]][0]
     assert st2.json()["questions"][idx]["answer"] == "a"
 
-    # 8. POST /commit -> 409 required_unanswered carrying required id
-    rcommit1 = client.post(base + "/commit", headers=headers)
-    assert rcommit1.status_code == 409, rcommit1.text
-    assert rcommit1.json()["error"] == "required_unanswered"
-    assert req_q["id"] in rcommit1.json()["missing_question_ids"]
+    # 8. POST /notify (the ONE primary action) with a required question
+    #    unanswered -> 409 required_unanswered carrying required id
+    rnotify1 = client.post(base + "/notify", headers=headers, json={})
+    assert rnotify1.status_code == 409, rnotify1.text
+    assert rnotify1.json()["error"] == "required_unanswered"
+    assert req_q["id"] in rnotify1.json()["missing_question_ids"]
 
-    # 9. answer required -> commit -> 200; commit.state committed; one creator job
+    # 9. answer required -> notify (commit + signal in ONE action) -> 200;
+    #    commit.state committed; the creator signal rides the MESSAGE LANE
+    #    (revive-in-place — the task lane's job service is NEVER called).
     rans2 = client.post(
         base + "/answer", json={"question_id": req_q["id"], "value": "hello"}, headers=headers
     )
     assert rans2.status_code == 200, rans2.text
-    rcommit2 = client.post(base + "/commit", headers=headers)
-    assert rcommit2.status_code == 200, rcommit2.text
+    assert "answer_set_hash" in rans2.json()
+    rnotify2 = client.post(base + "/notify", headers=headers, json={})
+    assert rnotify2.status_code == 200, rnotify2.text
+    nbody = rnotify2.json()
+    assert nbody.get("notified") is True
+    assert nbody.get("committed") is True
+    assert nbody.get("answer_set_hash")
+    assert nbody.get("job_id")
     st3 = client.get(base + "/state", headers=headers)
     assert st3.json()["commit"]["state"] == "committed"
-    assert len(job_service.calls) == 1
-    assert job_service.calls[0].get("agent_id") == "ari"
+    assert len(job_service.calls) == 0  # message lane, not the task lane
+    assert app.state.manager.calls, "the message lane was never called"
+    lane_call = app.state.manager.calls[-1]
+    assert lane_call.get("instance_id") == "inst-ari-1"
+    assert lane_call.get("source") == "live-view-interactive"
+    assert lane_call.get("priority") == 5
+
+    # 10. the detail document route (Variant T): anonymous GET 200 with
+    #     the published content and NO credential anywhere.
+    rdetail = client.get(base + "/detail/2")
+    assert rdetail.status_code == 200, rdetail.text
+    assert ">More detail</a>" not in rdetail.text  # no controls inside the doc
+    assert "Question detail (2)" in rdetail.text  # the title is ordinal-only
+    assert rdetail.headers.get("X-Content-Type-Options") == "nosniff"
+    assert rdetail.headers.get("Referrer-Policy") == "no-referrer"
+    assert "frame-src 'self'" in rdetail.headers.get("Content-Security-Policy", "")
+    # anonymity: the write token never appears in the detail document
+    assert token not in rdetail.text
+
+    # 11. RELOAD: the served page now carries the detail control for
+    #     question 2 (published content is server-rendered DOM).
+    rpage3 = client.get(page_path)
+    assert rpage3.status_code == 200
+    assert 'class="detail"' in rpage3.text
+    assert "/detail/2" in rpage3.text

@@ -320,6 +320,44 @@ class LiveViewInteractiveService:
                 session.expunge(r)
             return list(rows)
 
+    def get_question_detail(self, view_id, ordinal) -> Optional[LiveViewInteractiveQuestionDetail]:
+        """Return the DETAIL sidecar row for ``(view_id, ordinal)``.
+
+        P4 read helper for the detail-document route (Variant T).
+        READ-ONLY by contract: no write path here — the sidecar is
+        written only by ``define_questions``. Resolution order:
+        the question must exist at that ordinal on that view, and the
+        detail sidecar row must exist for it. Any miss (unknown view,
+        unknown/out-of-bounds ordinal, question without a detail)
+        returns ``None`` — the caller maps every miss to the uniform
+        404 so the route never discloses which part missed.
+        """
+        try:
+            ordinal_int = int(ordinal)
+        except (TypeError, ValueError):
+            return None
+        if ordinal_int < 1:
+            return None
+        with Session(self._engine) as session:
+            question = session.exec(
+                select(LiveViewInteractiveQuestion).where(
+                    LiveViewInteractiveQuestion.view_id == view_id,
+                    LiveViewInteractiveQuestion.ordinal == ordinal_int,
+                )
+            ).first()
+            if question is None:
+                return None
+            row = session.exec(
+                select(LiveViewInteractiveQuestionDetail).where(
+                    LiveViewInteractiveQuestionDetail.view_id == view_id,
+                    LiveViewInteractiveQuestionDetail.question_id == question.id,
+                )
+            ).first()
+            if row is None:
+                return None
+            session.expunge(row)
+            return row
+
     # ── token ──────────────────────────────────────────────────────
 
     def verify_token(self, view_id, write_token) -> bool:

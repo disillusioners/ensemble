@@ -4,12 +4,19 @@ This router is the HTTP surface of the interactive live-view feature:
 an agent publishes a question page, a customer answers it in the
 browser, and the answers are committed + the creator is notified.
 
-Four endpoints (C1 — the served page calls them with relative URLs)::
+Five endpoints (C1 — the served page calls them with relative URLs)::
 
     GET  /views/public/interactive/{view_id}/state
     POST /views/public/interactive/{view_id}/answer
     POST /views/public/interactive/{view_id}/commit
     POST /views/public/interactive/{view_id}/notify
+    GET  /views/public/interactive/{view_id}/detail/{ordinal}
+
+The first four are token-gated. The detail route (P4, Variant T) is
+the ONE anonymous surface: it serves PUBLISHED content only (the
+question's detail markdown) and requires neither the write token nor
+a cookie — the 128-bit view_id in the URL is the whole access control
+(security-design §4.6 / A2). It performs no state mutation.
 
 WHY THE PATHS SIT UNDER ``/views/public``
 -----------------------------------------
@@ -101,6 +108,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -118,6 +126,23 @@ INTERACTIVE_PREFIX = "/views/public/interactive"
 #: The write-token header (C2). The token may also travel in the
 #: JSON body under the ``token`` field.
 WRITE_TOKEN_HEADER = "X-View-Write-Token"
+
+#: A view id's shape: 128-bit lowercase hex (``secrets.token_hex(16)``).
+#: The detail route (and only it — the token-gated endpoints keep
+#: their authorize-first order) refuses anything else with the uniform
+#: 404 before touching the service.
+_VIEW_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _view_id_log_prefix(view_id: str) -> str:
+    """The log-safe view-id prefix (Q1.3).
+
+    The FULL view id must never appear in an INFO-level log line (or
+    in an error body): diagnostics carry at most the first 8 hex
+    characters — enough to correlate a log trail, not enough to
+    reconstruct the 128-bit address.
+    """
+    return (view_id or "")[:8]
 
 #: Per-response hardening headers. ``nosniff`` mirrors the read-only
 #: lane; ``no-store`` replaces its ``private, max-age=60`` because
@@ -838,6 +863,109 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 _normalize_answer(result, view_id, question_id)
             ),
             headers=_API_HEADERS,
+        )
+
+    @router.get("/{view_id}/detail/{ordinal}")
+    async def get_interactive_question_detail(
+        view_id: str, ordinal: str, request: Request
+    ) -> Response:
+        """GET one question's detail document (Variant T, decision D1).
+
+        A top-level, ANONYMOUS, data-bearing document: the published
+        detail for ``(view_id, ordinal)`` rendered through the owned
+        ``render_qa_detail_document`` template (marked → DOMPurify →
+        mermaid, plus allow-listed embed iframes and data:-raster
+        images).
+
+        READ-ONLY BY CONTRACT (security-design §4.6 / Q1.2):
+
+        * NO write token, NO cookie, NO read guard — the 128-bit
+          ``view_id`` in the URL is the whole access control
+          (public-by-obscurity, the same exposure class as the page
+          itself); the document carries only published content (no
+          answers, no state, no creator data);
+        * the handler performs ZERO state mutation — the only service
+          call is the read helper ``get_question_detail``;
+        * every miss (malformed view id / malformed or out-of-bounds
+          ordinal / unknown view / question without a detail) answers
+          the UNIFORM 404 envelope — the same body the read-only lane
+          uses, so the response never discloses which part missed;
+        * POST to this path is refused by routing (405 — the route is
+          GET-only), and no write state is consulted anywhere.
+
+        Q1.3: the FULL ``view_id`` never appears in an error body (the
+        uniform envelope is a fixed two-key dict) nor in an INFO-level
+        log line — any diagnostic log on this route carries the 8-char
+        prefix only.
+        """
+        # Imported INSIDE the handler (the router's parallel-module
+        # discipline: no top-level import of sibling services). The
+        # render module is owned; live_views is import-only there.
+        from daemon.services.live_view_qa_render import (
+            render_qa_detail_document,
+        )
+
+        # Malformed view id → uniform 404 (route table §1.2: the id is
+        # 128-bit lowercase hex; anything else is a miss, never 422).
+        if not _VIEW_ID_RE.fullmatch(view_id or ""):
+            return _uniform_404()
+        # Malformed / non-positive ordinal → the same uniform 404
+        # (declared as str + parsed here so the lane's closed error
+        # vocabulary is kept — a FastAPI int parameter would 422).
+        try:
+            ordinal_int = int(ordinal)
+        except (TypeError, ValueError):
+            return _uniform_404()
+        if ordinal_int < 1:
+            return _uniform_404()
+        service = _resolve_service(request)
+        if service is None:
+            return _uniform_404()
+        read = getattr(service, "get_question_detail", None)
+        if not callable(read):
+            return _uniform_404()
+        try:
+            row = read(view_id, ordinal_int)
+        except Exception as exc:  # noqa: BLE001 — fail closed
+            # Q1.3: log the PREFIX + exception TYPE only — never the
+            # full view id and never the exception text (a DB error
+            # could echo the full id as a bound parameter).
+            logger.warning(
+                "[LiveViewInteractive] detail read failed for view %s "
+                "ordinal %s: %s",
+                _view_id_log_prefix(view_id),
+                ordinal_int,
+                type(exc).__name__,
+            )
+            return _uniform_404()
+        if row is None:
+            return _uniform_404()
+        detail_markdown = getattr(row, "detail", None)
+        if not isinstance(detail_markdown, str) or not detail_markdown.strip():
+            return _uniform_404()
+        # The question TEXT is published content (it labels the
+        # document); it is read from the same sidecar context — the
+        # question row itself carries no answer/state data.
+        question = getattr(service, "list_questions", None)
+        question_text = ""
+        if callable(question):
+            try:
+                for q in question(view_id):
+                    if str(getattr(q, "ordinal", "")) == str(ordinal_int):
+                        question_text = str(getattr(q, "question_text", "") or "")
+                        break
+            except Exception:  # noqa: BLE001 — the heading is optional
+                question_text = ""
+        body, headers = render_qa_detail_document(
+            ordinal=ordinal_int,
+            question_text=question_text,
+            detail_markdown=detail_markdown,
+        )
+        return Response(
+            content=body.encode("utf-8"),
+            status_code=200,
+            media_type="text/html; charset=utf-8",
+            headers=headers,
         )
 
     @router.post("/{view_id}/commit")
