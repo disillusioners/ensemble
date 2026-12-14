@@ -330,8 +330,6 @@ class DiskWatchdogService:
         the bound loop; without a bound loop it runs on THIS thread in
         a fresh loop (our own daemon thread — never the main loop).
         """
-        # I2: a DEAD lane must never stay silent behind a 24 h anchor.
-        self._check_lane_outcome()
         if _MANUAL_TICK.get():
             # W1/M15: run_now drives its own follow-through for this
             # sample — the consumer must not double it. The mute is the
@@ -424,7 +422,77 @@ class DiskWatchdogService:
         if not task.cancelled():
             task.exception()  # retrieve — never leave an unretrieved exc
 
-    _LANE_TERMINAL_FAILED = {"failed", "dead", "dead_letter"}
+    def _alert_lane_unknown(self, lane_ref: str, anchor: Any, *, detail: str) -> None:
+        """B1/D3: an UNREADABLE lane surface is UNKNOWN — SAY it."""
+        self._hand_off(
+            self._alert_once(
+                key=("lane_outcome_unknown", lane_ref),
+                severity="caution",
+                state="firing",
+                text=(
+                    "disk watchdog cannot READ the state of reclaim lane "
+                    f"{lane_ref} ({detail}) — the rule-6 anchor stands but "
+                    "the lane's outcome is UNKNOWN; manual verification "
+                    "advised."
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={
+                    "lane_ref": lane_ref,
+                    "anchor_id": getattr(anchor, "id", None),
+                    "detail": detail,
+                },
+                cfg=self.config,
+            )
+        )
+
+    def _lane_error_text(self, job: Any, lane_ref: str) -> str:
+        """B1: the REAL error text lives in ``DeadLetterItem.error_message``
+        (by job_id) — read it in-process through the daemon's own engine
+        (K4(a)); fall back to the instance row's error surface."""
+        try:
+            from sqlmodel import Session, select
+
+            from daemon.repositories.job_queue.models import DeadLetterItem
+
+            with Session(self.engine) as session:
+                row = session.exec(
+                    select(DeadLetterItem).where(
+                        DeadLetterItem.job_id == lane_ref
+                    )
+                ).first()
+            if row is not None:
+                text = str(getattr(row, "error_message", "") or "")
+                if text:
+                    return text
+        except Exception:  # noqa: BLE001 — the alert still fires
+            logger.warning(
+                "[disk-watchdog] dead-letter read failed for %s",
+                lane_ref, exc_info=True,
+            )
+        instance_id = getattr(job, "instance_id", None)
+        if instance_id:
+            try:
+                inst_repo = getattr(
+                    self.manager, "_instance_repository", None
+                )
+                getter = (
+                    getattr(inst_repo, "get", None)
+                    if inst_repo is not None
+                    else None
+                )
+                if callable(getter):
+                    inst = getter(instance_id)
+                    for attr in ("error", "error_message", "last_error"):
+                        value = getattr(inst, attr, None)
+                        if value:
+                            return str(value)
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "[disk-watchdog] instance error read failed for %s",
+                    instance_id, exc_info=True,
+                )
+        return ""
 
     def _check_lane_outcome(self) -> None:
         """I2: a DEAD lane must never stay silent behind a 24 h anchor.
@@ -454,6 +522,17 @@ class DiskWatchdogService:
         qs = getattr(self.manager, "_job_queue_service", None)
         repo = getattr(qs, "_repository", None) if qs is not None else None
         if repo is None:
+            # B1: an UNREADABLE job surface is UNKNOWN — never a silent pass
+            # (a dead lane would otherwise bar 24 h without a word).
+            logger.warning(
+                "[disk-watchdog] no job repository to read lane %s — "
+                "UNKNOWN", lane_ref,
+            )
+            self._alert_lane_unknown(
+                lane_ref,
+                anchor,
+                detail="job repository unavailable",
+            )
             return
         try:
             job = repo.get(lane_ref)
@@ -462,41 +541,29 @@ class DiskWatchdogService:
                 "[disk-watchdog] lane-outcome job read FAILED for %s "
                 "(%s) — UNKNOWN", lane_ref, exc,
             )
-            self._hand_off(
-                self._alert_once(
-                    key=("lane_outcome_unknown", lane_ref),
-                    severity="caution",
-                    state="firing",
-                    text=(
-                        "disk watchdog cannot READ the state of reclaim "
-                        f"lane {lane_ref} — the rule-6 anchor stands but "
-                        "the lane's outcome is UNKNOWN; manual verification "
-                        "advised."
-                    ),
-                    used_ratio=0.0,
-                    avail_bytes=0,
-                    payload={
-                        "lane_ref": lane_ref,
-                        "anchor_id": getattr(anchor, "id", None),
-                        "error": f"{type(exc).__name__}: {exc}",
-                    },
-                    cfg=self.config,
-                )
+            self._alert_lane_unknown(
+                lane_ref,
+                anchor,
+                detail=f"read error: {type(exc).__name__}: {exc}",
             )
             return
         if job is None:
             return  # not visible yet — never assume failure
+        # B1: the REAL JobItem shape (models.py:317-416): admission_state
+        # is only queued|active|done|dead; a FAILED job is stored as
+        # ``done`` + ``terminal_reason='failed'`` / ``failed_at``. The old
+        # predicate read imagined ``failed``/``error_message`` fields and
+        # could never fire for a real failed row.
         state = str(getattr(job, "admission_state", "") or "").lower()
-        error = str(
-            getattr(job, "error_message", None)
-            or getattr(job, "error", None)
-            or ""
-        )
-        failed = state in self._LANE_TERMINAL_FAILED or (
-            state == "done" and bool(error)
+        terminal_reason = str(getattr(job, "terminal_reason", "") or "")
+        failed_at = getattr(job, "failed_at", None)
+        failed = state == "dead" or (
+            state == "done"
+            and (terminal_reason == "failed" or failed_at is not None)
         )
         if not failed:
             return
+        error = self._lane_error_text(job, lane_ref)
         logger.error(
             "[disk-watchdog] reclaim lane %s TERMINAL %s: %s — VOIDING "
             "the rule-6 anchor (a retry becomes admissible)",
@@ -570,7 +637,9 @@ class DiskWatchdogService:
                 "default project not found — cannot verify the job-queue "
                 "pause state"
             )
-        return bool(getattr(project, "job_queue_paused", False))
+        # I1 hardening: NO permissive default — a project row without the
+        # flag is a schema surprise and must RAISE (fail-closed upstream).
+        return bool(project.job_queue_paused)
 
     def _track_onloop_task(self, task: Any) -> None:
         """D4: track an actuator-spawned announce/alert task for the drain."""

@@ -154,7 +154,11 @@ def latest_anchor(engine: Any, population: str) -> Any | None:
         stmt = (
             select(DiskWatchdogLaneAnchor)
             .where(DiskWatchdogLaneAnchor.population == population)
-            .order_by(DiskWatchdogLaneAnchor.dispatched_at.desc())
+            .order_by(
+                DiskWatchdogLaneAnchor.dispatched_at.desc(),
+                # J: same-microsecond anchors — deterministic latest.
+                DiskWatchdogLaneAnchor.id.desc(),
+            )
             .limit(1)
         )
         return session.exec(stmt).first()
