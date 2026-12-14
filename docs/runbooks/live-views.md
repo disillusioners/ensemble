@@ -23,6 +23,11 @@ The Host header is the canonical signal the daemon uses to mint fully-qualified 
 
 The URL is "public-by-obscurity" the same way `/api/tmp_images/<id>` already is — the convention lives in `.agents/shared/conventions.md`. **The difference**: tmp_images keys are 32-hex content-addressed ids (unguessable in practice). `view_link` URLs carry the file's repo-relative path (a deterministic name like `mockups/landing.html`), so an attacker who can guess the project + path shape can read the artifact. **This is by design — the URL is meant to be a stable reference an implement-brief can carry, not a secret.** Edge auth is the layer that keeps it scoped to the right team.
 
+**Two placements for the SAME routes — know which one you are operating.**
+
+- **Single-port (the default, and what the block above shows):** `/views/*` — private and public lanes together — is fronted by the OAuth proxy to the main daemon (`127.0.0.1:9797`). Nothing else to do.
+- **The standalone public surface (ENSEMBLE-53, when the `public-surface` role is armed):** `/views/public/**` is served by a **separate process** (the same promoted binary, bound to `192.168.1.151:9850`) and the edge routes that prefix to **9850** instead of 9797. The prefix is **exactly** `PathPrefix /views/public` — nothing wider. `/views/livez` is **outside** the prefix, so the health probe is a **direct LAN probe of `http://192.168.1.151:9850/views/livez`**, never an edge-forwarded one. The private lane and the minting tools stay on the main. The role and the bind are set in the **environment (the unit), never in the shared `config.yaml`** — a yaml role/bind is IGNORED loudly. Full procedure: `docs/runbooks/live-views-standalone.md`; doctrine: `docs/guidelines/guideline-live-views-standalone.md`. **What the main does with `/views/public` once the role is armed (the 410 fence) is PHASE B and is not mounted yet — the main still serves the namespace in this release.**
+
 **Do NOT enable `/views/*` without edge auth in any internet-facing deployment.** Local dev (no proxy, direct daemon access) is fine; the URL is harmless on a laptop.
 
 ## 1. v1 scope (delivered)
@@ -100,6 +105,13 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8079/views/livez
 ```
 
 The `/views/livez` route is gated by the same uniform-404 envelope as everything else; a `200` response is a positive signal, a `404` is ambiguous (it could be "disabled" or "not wired") — check the daemon log for the `[LiveViews] subsystem ready:` line in the latter case.
+
+**In the standalone placement** the health route lives on the public process's own bind and answers a REDUCED body (five base keys, `roots` dropped) with real `503` states instead of a uniform 404:
+
+```bash
+curl -sS -i http://192.168.1.151:9850/views/livez   # direct LAN probe — the edge never forwards this path
+# 200 serving · 503 disabled · 503 degraded · 503 stale-version · 503 db-unreachable · 200 with main_reachable:false
+```
 
 ### 2.6 `required_rel_subpath` — the per-root subpath gate (M3)
 
@@ -193,6 +205,7 @@ Two possibilities:
 * `daemon/tools/live_views.py` — the `view_link` tool factory.
 * `agents/designer/skills-template/design-strategy.md:71` — the design artifacts table contract (now carries a `view_url` column).
 * `.agents/shared/conventions.md` — the public-by-obscurity file-serving convention.
+* `docs/runbooks/live-views-standalone.md` — the standalone public-surface placement (install / enable / flip / disable / rollback); `docs/guidelines/guideline-live-views-standalone.md` — its doctrine, including the env-only role/bind rule.
 
 ## 6. URL resolution chain (Phase 2)
 
@@ -256,10 +269,10 @@ A second URL family `GET/HEAD/POST /views/public/<root>/<rel>` that serves the S
 
 The lane is the canonical gate in BOTH deployment states (architecture-recommendation.md §📌 DEPLOYMENT NOTE):
 
-* **State A (oauth2-proxy front door):** the operator adds ONE `PathPrefix /views/public` HTTPRoute rule ordered BEFORE the catch-all in `infrastructure/k8s/ensemble/httproute.yaml`, pointing at the existing `ensemble-live:9797` Service. The proxy is a pure passthrough for that prefix; oauth2-proxy never sees the passcode flow.
+* **State A (oauth2-proxy front door):** the operator adds ONE `PathPrefix /views/public` HTTPRoute rule ordered BEFORE the catch-all in `infrastructure/k8s/ensemble/httproute.yaml`, pointing at the existing `ensemble-live:9797` Service — **or, in the standalone placement, at `192.168.1.151:9850`** (the public surface's own process; see §0). The proxy is a pure passthrough for that prefix; oauth2-proxy never sees the passcode flow.
 * **State B (in-house OAuth2 module, oauth2-proxy retired):** the daemon-side `AuthMiddleware` keeps `/views/public/*` exempt via the **code-seeded PUBLIC prefix tag** — `tag_routes_by_path(app, path_prefix="/views/public")` is called at the `daemon/api.py` create_app registration site AFTER `include_router`. `auth.anonymous_view_paths` ships EMPTY and stays empty (the operator-knob path was REJECTED — `ADR D3:43-50`). No operator action required; no proxy coupling to unwind.
 
-The canonical gate is daemon-side in BOTH states. Proxies are pure passthrough.
+The canonical gate is daemon-side in BOTH states. Proxies are pure passthrough. **In the standalone placement the gate runs in the PUBLIC PROCESS, not the main**: the passcode tables are the same DB rows, and the standalone registers no auth middleware at all (there is nothing to exempt — the public lane is the whole app). The gate's behavior is identical; only the process changed.
 
 ### 9.2 Operator smoke
 

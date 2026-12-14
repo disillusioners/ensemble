@@ -169,8 +169,27 @@ printf '\n== 2. HEAD census (the BASE call sites are unchanged; every addition i
 # check is RED on _journal_quarantine_items (a lane-added function whose
 # rewrite is its own slice).  The CALL-SITE accounting above is unaffected
 # by it; the red is recorded here rather than absorbed.
+#
+# LANE ADDITION (2026-12-13, fix/restart-executor-poison-row): the restart
+# executor's bounded pending_op retry adds ONE `journal_read` call site in
+# restart.sh's top level (the re-read between attempts) -> 40.  The
+# self-journal helpers themselves call NO read (they append through
+# journal_history_append), so they contribute zero rows.
 HEAD_TOTAL="$(pf_gen_census "$WS" ws | sed -n 's/^# total=//p')"
-pf_gen_census "$WS" ws | grep -v '^#' | awk -F'\t' '{print $1"|"$3}' | sort > "$PF_SB/head.ctx"
+pf_gen_census "$WS" ws | grep -v '^#' | awk -F'\t' '{print $1"|"$3}' | sort > "$PF_SB/head.ctx.raw"
+# ── CONTEXT RELOCATION (2026-12-13, lane fix/restart-executor-poison-row) ──
+# The census attributes a call site to the LAST function DEFINED above it.
+# The executor self-journal helpers are defined near the top of restart.sh
+# (the EXIT-trap bodies), so restart.sh's top-level preflight reads are now
+# reported under the last helper defined above them. The SITES are
+# unchanged (same file, same top-level flow, same count) — only the naive
+# attribution moved. Normalize the relocated names back to `(top level)`
+# BEFORE the BASE differential: the same "moved != deleted" ruling the
+# anchor pack's head_alias_for encodes. A NEW context name that is not
+# listed here still turns this pack RED.
+sed -e 's/^scripts\/upgrade\/restart\.sh|_executor_exit_trap_adopted$/scripts\/upgrade\/restart.sh|(top level)/' \
+    -e 's/^scripts\/upgrade\/restart\.sh|_retry_sleep$/scripts\/upgrade\/restart.sh|(top level)/' \
+    "$PF_SB/head.ctx.raw" | sort > "$PF_SB/head.ctx"
 grep -v '^#' "$CENSUS" | grep -v '^[[:space:]]*$' | awk -F'\t' '{print $1"|"$3}' | sort > "$PF_SB/base.ctx"
 comm -23 "$PF_SB/base.ctx" "$PF_SB/head.ctx" > "$PF_SB/lost.ctx"
 comm -13 "$PF_SB/base.ctx" "$PF_SB/head.ctx" > "$PF_SB/added.ctx"
@@ -194,6 +213,7 @@ scripts/upgrade/promote.sh|(top level)
 scripts/upgrade/promote.sh|_promote_disarm_launchd
 scripts/upgrade/lib.sh|journal_is_quarantined_or_unknown
 scripts/upgrade/lib.sh|journal_sidecar_publish_txn
+scripts/upgrade/restart.sh|(top level)
 DOC
 sort "$PF_SB/documented.ctx" > "$PF_SB/documented.sorted"
 ADD_DIFF="$(diff "$PF_SB/documented.sorted" "$PF_SB/added.ctx" || true)"
@@ -202,9 +222,9 @@ if [ -z "$ADD_DIFF" ]; then
 else
     pf_bad "the HEAD-only additions drifted from the documented set:"$'\n'"$ADD_DIFF"
 fi
-[ "${HEAD_TOTAL:-0}" = "39" ] \
-    && pf_ok "HEAD census total is 39 (25 BASE + 12 documented additions + 2 lane additions)" \
-    || pf_bad "HEAD census total is $HEAD_TOTAL, want 39 (25 BASE + 12 documented additions + 2 lane additions)"
+[ "${HEAD_TOTAL:-0}" = "40" ] \
+    && pf_ok "HEAD census total is 40 (25 BASE + 15 documented additions: 12 feature + 2 lane + 1 restart-executor retry read)" \
+    || pf_bad "HEAD census total is $HEAD_TOTAL, want 40 (25 BASE + 15 documented additions: 12 feature + 2 lane + 1 restart-executor retry read)"
 grep -q 'journal_read 2>/dev/null' <(awk '/^_run_log_retention\(\)/,/^}/' "$WS/scripts/upgrade/lib.sh") \
     && pf_ok "the retention read is present (documented, post-D1 fast path)" \
     || pf_bad "the documented retention read (_run_log_retention) is missing"

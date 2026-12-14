@@ -1,0 +1,165 @@
+# Ensemble public live-views surface (standalone role) — ARTIFACT, not applied.
+# The house shape is inherited from scripts/systemd/ensemble-daemon.service
+# (the ONLY .service in the repo, and a TEMPLATE that is never installed
+# as-is — scripts/upgrade/adopt-unit.sh:352-363 resolves it by a hard-coded
+# path, so a second template needs an explicit resolver arm: §7.5).
+[Unit]
+Description=Ensemble public live-views surface (standalone role)
+After=network-online.target ensemble-main.service
+Wants=network-online.target
+# PartOf propagates the promote's STOP and RESTART of ensemble-main to this
+# unit; it does NOT propagate FAILURE.
+# NO Requires=, NO BindsTo= — those would kill the public surface with the
+# main, which is the opposite of the goal.
+PartOf=ensemble-main.service
+
+[Service]
+Type=simple
+User=nea
+WorkingDirectory=/home/nea/agents-ensemble
+# The exec WRAPPER, NOT launcher.sh (launcher.sh runs the boot sweep that
+# reaped the live launcher+daemon pair in the 2026-10-31 incident) and NOT
+# EnvironmentFile= (D-Bus exposes every secret in it to any local uid).
+# The wrapper is at <INSTALL_DIR>/scripts/systemd/ — STABLE, UNDER the install
+# root, NOT under current/ (re-pointed at every promote — a wrapper there would
+# be LOST). BOTH lines below are needed — the wrapper takes the install root
+# from ENSEMBLE_INSTALL_DIR and finds launcher.sh there; without it the wrapper
+# resolves its OWN directory (scripts/systemd) as the install root, finds
+# no launcher.sh beside it and refuses (exit 78) before anything else runs.
+ExecStart=/home/nea/agents-ensemble/scripts/systemd/ensemble-views
+Restart=on-failure
+RestartSec=10
+# 75 = the boot DB preflight's tempfail (the wrapper retries it in-process
+# with a capped backoff; systemd must not add a second supervisor);
+# 78 = a configuration refusal (never retried).
+RestartPreventExitStatus=75 78
+SuccessExitStatus=143
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
+TimeoutStopSec=90
+# The unit carries NO .env-derived Environment= lines (the zero-env
+# contract: systemd exposes Environment= to ANY local uid via D-Bus, and
+# unit-file mode 0600 does not gate that read). Every line below is a
+# NON-SECRET operational marker; the secrets are supplied by the wrapper
+# from an explicit per-variable allow-list.
+Environment=MALLOC_ARENA_MAX=2
+Environment=ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE=public-surface
+Environment=ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=192.168.1.151
+Environment=ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT=9850
+# Pinned EXPLICITLY — never `env -u` on it (that strips the ambient guard
+# and the boot sweep then kills LIVE processes).
+Environment=ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
+# The RAM-guard boot sweep is host-wide and prefix-only (it reaped a
+# SIBLING commission's live execution at 2026-12-12 18:36:11Z): run here it
+# would stop the MAIN's live tool lanes. Pinned OFF for the same reason as
+# the sweep pin above — the unit states the intent explicitly and the
+# wrapper passes the name through its allow-list, so the value reaches the
+# daemon. Belt-and-braces with the sweep pin: a fall-through to the MAIN
+# path would otherwise inherit the guard's default.
+Environment=ENSEMBLE_RAM_GUARD=0
+# The install root — NON-SECRET, and the WRAPPER ALONE consumes it (it is
+# NOT in the wrapper's allow-list, so it never reaches the daemon's
+# environment). The wrapper lives in scripts/systemd/, so its own directory
+# is not the install root; without this line the wrapper refuses (exit 78).
+Environment=ENSEMBLE_INSTALL_DIR=/home/nea/agents-ensemble
+
+# ── The sandbox (the perimeter) ────────────────────────────────────────────
+# This unit is INTERNET-FACING and runs as the MAIN's uid, whose environment
+# holds the LLM proxy key: an RCE in the public surface would reach the
+# MAIN's secrets laterally. These directives are the blast-radius bound.
+#
+# DELIBERATELY ABSENT (each for a stated reason):
+#   ProtectHome=yes             — ExecStart and the install live under /home;
+#                                 it would stop the start outright.
+#   MemoryDenyWriteExecute=yes  — PyInstaller needs W->X mappings.
+#   SystemCallFilter=…          — only after a MEASURED boot (an unmeasured
+#                                 seccomp filter breaks the binary silently).
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+
+# ── The write paths (the surface must be able to WRITE) ───────────────────
+# THE RULING: "the boot surviving is not the contract; the public surface
+# must be able to WRITE." ProtectSystem=full and ProtectHome=read-only make
+# the WHOLE hierarchy read-only, and the install lives under /home — so
+# without the line below the daemon's own data dir would be unwritable and
+# the tmp-images substrate could never be created at boot.
+#
+# ReadWritePaths= TAKES PRECEDENCE over both. systemd.exec(5) (the host's
+# own man page, systemd 255): "Paths listed in ReadWritePaths= are
+# accessible from within the namespace with the same access modes as from
+# outside of it." and "Nest ReadWritePaths= inside of ReadOnlyPaths= in
+# order to provide writable subdirectories within read-only directories."
+# ⇒ ONE read-write PARENT re-opens its whole subtree: the data dir's ROOT
+# is the entry, and every substrate under it is covered by it.
+#
+# THE DATA DIR — <install>/data. It resolves to the RELATIVE "./data": the
+# house chain is ENSEMBLE_DATA_DIR > DATA_DIR > ./data
+# (daemon/__main__.py:239-243 and daemon/standalone_public_lifespan.py:
+# 96-107), the wrapper cd's to the install root (scripts/systemd/
+# ensemble-views:234), this unit states WorkingDirectory= and
+# ENSEMBLE_INSTALL_DIR= at that same install root, and NEITHER DATA_DIR
+# NOR ENSEMBLE_DATA_DIR is in the wrapper's allow-list — so the daemon's
+# environment never sees one and the relative default is what resolves.
+#
+# EVERY WRITE IT COVERS (each sourced):
+#   * ensemble.json     — the config persist, atomic (temp + os.replace):
+#                         daemon/ensemble_config.py:228-242 (save) and
+#                         :185-226 (load_or_create → save at :225);
+#   * tmp_images/       — the tmp-images substrate: the store's init()
+#                         mkdir's it AT BOOT (daemon/services/
+#                         tmp_image_store.py:149,153,160-166; the public
+#                         role builds the store at daemon/
+#                         standalone_public_lifespan.py:269-275), and the
+#                         blobs + their sidecars land in it
+#                         (tmp_image_store.py:361-369, :402-406);
+#   * logs/ensemble.log — the rotating file log (10 MB x 5):
+#                         daemon/logging_setup.py:81 (./data/logs — the
+#                         house default of DAEMON_LOG_DIR) and :155-157
+#                         (makedirs + RotatingFileHandler); the installer
+#                         runs on this role's serve path
+#                         (daemon/__main__.py:499-509);
+#   * instances.db      — the sqlite fallback backend (the live install is
+#                         postgres): PersistenceConfig.db_path, the field
+#                         default "./data/instances.db" (daemon/config.py:
+#                         1937 as of 2026-12-13 — cited by NAME because
+#                         daemon/config.py is being edited in flight), and
+#                         daemon/persistence.py:205 (the parent mkdir);
+#   * every other file the daemon writes under its data dir.
+#
+# NOT HERE, AND WHY: the port-ownership claim file
+# (/tmp/ensemble-port-claims-<uid> — daemon/services/port_ownership.py:
+# 127-142) and the PyInstaller extraction dir (_MEI*) live under the
+# unit's PRIVATE /tmp (PrivateTmp=yes below). The project-scoped live-view
+# roots (planning, designer-artifact) are READ-ONLY roots served from the
+# projects' workdirs; the public role's write path is the DB-backed
+# interactive service, not the filesystem.
+ReadWritePaths=/home/nea/agents-ensemble/data
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+MemorySwapMax=0
+
+# A SINGLE uvicorn worker: N workers would multiply the passcode
+# rate-limit capacity (5 burst / 5 per minute per IP by default) by N.
+MemoryHigh=1G
+MemoryMax=1600M
+CPUQuota=200%
+# NO WatchdogSec — sd_notify is not wired (the house precedent).
+
+[Install]
+# The .wants symlink makes `systemctl start "$ENSEMBLE_RESTART_UNIT"`
+# bring BOTH units onto the new current/ — closing the skew window.
+WantedBy=ensemble-main.service

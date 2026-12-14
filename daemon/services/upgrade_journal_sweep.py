@@ -3900,9 +3900,14 @@ class UpgradeJournalSweepService:
     # executor exits. The client waitpid is only the TRIGGER; the verdict
     # comes from the transient unit (+ the journal's own truth when the
     # unit was --collect GC'd). INVARIANT: ``executor_exit`` is emitted
-    # ONLY from a payload-observed terminal state (unit terminal / journal
-    # terminal row) or the legacy no-unit path — a client death alone can
-    # NEVER produce it, and a probe failure is NEVER evidence of death.
+    # ONLY from (a) a payload-observed terminal state (unit terminal /
+    # journal terminal row), (b) the legacy no-unit path, or (c) the
+    # NOT-FOUND fallback when the client's OWN exit was OBSERVED
+    # (rc >= 0) and the unit was GC'd with no heartbeat/terminal-row
+    # evidence (incident r-20261213-080911-41ac — the discarded rc=78
+    # wedged the restart arm until a boot closure). A client death with
+    # NO observed code (None / -1 ChildProcessError) can NEVER produce
+    # it, and a probe failure is NEVER evidence of death.
 
     @staticmethod
     def _unit_poll_interval_s() -> int:
@@ -3934,17 +3939,25 @@ class UpgradeJournalSweepService:
         self,
         job: ReaperJob,
         *,
-        client_exit_code: int,
+        client_exit_code: int | None,
         signal_name: str | None,
         signal_num: int | None,
     ) -> None:
         """The D3 exit classifier. ``client_exit_code`` is the CLIENT's
-        waitpid code — used ONLY on the legacy no-unit path; on a unit arm
-        it never reaches an ``executor_exit`` row."""
+        decoded waitpid/waitstatus code. It is used verbatim on the legacy
+        no-unit path, and — since incident r-20261213-080911-41ac — it is
+        ALSO threaded into :func:`classify_executor_exit` so the not-found
+        fallback can classify an OBSERVED client exit when ``--collect``
+        GC'd the unit (marking the row client-observed / unit-gone). An
+        unobserved (``None``) or negative (``ChildProcessError`` -1) code
+        still never reaches an ``executor_exit`` row."""
         if not job.unit_name:
             # Invariant (b) — the legacy no-unit path, byte-identical.
             await self._journal_executor_exit(
-                job, exit_code=client_exit_code,
+                job,
+                exit_code=(
+                    client_exit_code if client_exit_code is not None else -1
+                ),
                 signal_name=signal_name, signal_num=signal_num,
             )
             return
@@ -3956,6 +3969,7 @@ class UpgradeJournalSweepService:
             cls = await asyncio.to_thread(
                 uj.classify_executor_exit,
                 job.install_dir, job.run_id, job.unit_name, job.unit_bus,
+                client_exit_code=client_exit_code,
             )
             if cls.kind == "client_exit_alive":
                 if not announced_client_exit:
@@ -4006,13 +4020,58 @@ class UpgradeJournalSweepService:
                 )
                 return
             if cls.kind == "dead_terminal_row":
+                # D3/M3 (review): propagate the classifier's rc — the cited
+                # row's own ``rc=`` when present, else the OBSERVED client
+                # code (the executor's own rc vocabulary; a gate-fail
+                # ``halt`` row carries no rc), else the 0 fallback. The
+                # provenance lives in ``cls.note`` (parsed / observed
+                # fallback / none).
+                cited_rc = int(cls.exit_code) if cls.exit_code is not None else 0
+                rc_frag = (
+                    f"exit_code={cited_rc}; "
+                    if cls.exit_code is not None
+                    else "no rc available (exit_code=0 fallback); "
+                )
                 await self._journal_executor_exit(
-                    job, exit_code=0,
+                    job, exit_code=cited_rc,
                     signal_name=None, signal_num=None,
                     source_detail=(
-                        f"D3 journal-truth classifier (unit gone, heartbeat "
-                        f"stale; terminal ceremony row '{cls.terminal_event}' "
-                        f"says how the ceremony ended; {cls.unit_detail})"
+                        f"D3 journal-truth classifier ({cls.note}; "
+                        f"{rc_frag}{cls.unit_detail})"
+                    ),
+                )
+                return
+            if cls.kind == "observed_client_exit":
+                # Incident r-20261213-080911-41ac (the outage amplifier):
+                # the reaper OBSERVED the client's exit but ``--collect``
+                # GC'd the transient, so the unit's ExecMainStatus is LOST.
+                # The observed client rc is the terminal evidence — route
+                # through the SAME ``_journal_executor_exit`` path the
+                # unit-terminal cell uses: an ``executor_exit`` history row
+                # carrying ``exit_code=<rc>`` (marked client-observed /
+                # unit-gone so forensics can tell it from a unit-
+                # ExecMainStatus row) and ``close_restart_arm_executor_exit``
+                # (arm closed + lock released — journal/lock state only,
+                # NEVER a restart execution).
+                if cls.exit_code is not None:
+                    observed_rc = int(cls.exit_code)
+                elif client_exit_code is not None:
+                    observed_rc = int(client_exit_code)
+                else:
+                    observed_rc = -1
+                sig_note = (
+                    f"; client terminated by {signal_name} ({signal_num})"
+                    if signal_name is not None and signal_num is not None
+                    else ""
+                )
+                await self._journal_executor_exit(
+                    job, exit_code=observed_rc,
+                    signal_name=None, signal_num=None,
+                    source_detail=(
+                        "D3 observed-client-exit classifier "
+                        f"(client-observed rc={observed_rc}, NOT a unit "
+                        f"ExecMainStatus; unit gone --collect GC'd/not-found; "
+                        f"{cls.unit_detail}{sig_note})"
                     ),
                 )
                 return
@@ -4032,7 +4091,10 @@ class UpgradeJournalSweepService:
             # Defensive: legacy_no_unit is guarded above; any unexpected
             # kind degrades to the legacy row (never silent).
             await self._journal_executor_exit(
-                job, exit_code=client_exit_code,
+                job,
+                exit_code=(
+                    client_exit_code if client_exit_code is not None else -1
+                ),
                 signal_name=signal_name, signal_num=signal_num,
                 source_detail=f"D3 classifier unexpected kind={cls.kind!r}",
             )

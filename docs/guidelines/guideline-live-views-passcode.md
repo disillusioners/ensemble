@@ -4,7 +4,9 @@
 
 ## 1. Purpose & doctrine
 
-Narrow unauthenticated public sharing of live views via `/views/public/{root}/{rel}`, canonical passcode gate **daemon-side**, proxies **pure passthrough**. The one-line contract (runbook): "The public namespace is **exactly `PathPrefix /views/public`** — nothing narrower and nothing wider, in BOTH deployment states. … Never exempt `/views` or `/api`."
+Narrow unauthenticated public sharing of live views via `/views/public/{root}/{rel}`, canonical passcode gate **daemon-side**, proxies **pure passthrough**. The one-line contract (runbook): "The public namespace is **exactly `PathPrefix /views/public`** — nothing narrower and nothing wider, in **every** deployment placement. … Never exempt `/views` or `/api`."
+
+**One placement is missing below (reported, not rewritten here):** ENSEMBLE-53 puts the lane on its OWN process/port (`192.168.1.151:9850`); the namespace, the gate and the prefix discipline are unchanged, only the edge's target address differs. See `docs/runbooks/live-views-standalone.md` and `docs/guidelines/guideline-live-views-standalone.md`. The role and bind for that placement are **environment-only**; a yaml value is ignored loudly.
 
 ## 2. States
 

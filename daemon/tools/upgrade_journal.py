@@ -5569,9 +5569,14 @@ def close_stale_restart_arm(install_dir: Path) -> str | None:
 # journals a false ``executor_exit`` (128+SIGTERM) for a LIVE ceremony.
 #
 # THE INVARIANT (§2.4, load-bearing): ``executor_exit`` may only be emitted
-# from (a) a payload-observed terminal state or (b) the legacy no-unit
-# path. A client death alone can NEVER produce it. A probe failure is
-# NEVER evidence of death — it classifies as outcome-unobserved.
+# from (a) a payload-observed terminal state, (b) the legacy no-unit path,
+# or (c) the NOT-FOUND fallback when the client's OWN exit was OBSERVED
+# (rc >= 0) and the unit was GC'd with no heartbeat/terminal-row evidence
+# (incident r-20261213-080911-41ac: the reaper observed rc=78 but discarded
+# it, the ``--collect`` GC left the unit not-found, and the arm wedged until
+# a boot closure). A client death with NO observed code (None / -1) can
+# NEVER produce it. A probe failure is NEVER evidence of death — it
+# classifies as outcome-unobserved.
 
 EXECUTOR_CLIENT_EXIT_EVENT: str = "executor_client_exit"
 """D3-E1: the client died while the ceremony (the transient unit) is ALIVE.
@@ -5580,7 +5585,8 @@ the op stays pending and the reaper re-arms (keeps observing)."""
 
 EXECUTOR_LIVENESS_UNVERIFIABLE_EVENT: str = "executor_liveness_unverifiable"
 """D3-E2: the halt-for-human token when liveness is AMBIGUOUS (unit gone +
-stale heartbeat + no terminal ceremony row). NON-TERMINAL (deliberately not
+stale heartbeat + no terminal ceremony row + the client's own exit code was
+never observed — ``None`` or < 0). NON-TERMINAL (deliberately not
 in ``_TERMINAL_EVENTS``): a ``halt`` row would let ``reconcile_pending_op``
 close the arm — the design forbids that (arm NOT closed, lock NOT released;
 a human dispositions). Bounded by the unit's RuntimeMaxSec (~1320s)."""
@@ -5647,6 +5653,36 @@ def executor_unit_state_probe(
     return props, ""
 
 
+_EXIT_CODE_IN_DETAIL_RE = re.compile(r"\b(?:rc|exit_code)=(-?\d+)\b")
+
+
+def _exit_code_from_detail(detail: Any) -> int | None:
+    """Best-effort rc extraction from a history row's FLAT detail prose.
+
+    D3 (incident r-20261213-080911-41ac review): a ``dead_terminal_row``
+    classification cites a TERMINAL ceremony row — and that row may be a
+    shell-written ``executor_exit`` (JX contract: ``run_id=… stage=…
+    rc=<int> source=restart_sh`` — the row's own ``rc=`` sits directly
+    after ``stage=``) or a reaper row (``… exit_code=<n> …``). The
+    daemon's own ``executor_exit`` row must carry the CITED rc instead of
+    a hard-coded 0, so this returns the **first-in-text**
+    ``rc=<n>``/``exit_code=<n>`` match (the alternation is not a priority
+    order: whichever token appears first in the prose wins; the JX
+    placement puts the row's own ``rc=`` ahead of any later prose).
+
+    Pure and never raises: a missing/unparseable detail returns ``None``
+    (the classifier then falls back to the observed client rc, then the
+    caller's 0). Journals nothing.
+    """
+    if not isinstance(detail, str):
+        return None
+    try:
+        m = _EXIT_CODE_IN_DETAIL_RE.search(detail)
+        return int(m.group(1)) if m else None
+    except (TypeError, ValueError):
+        return None
+
+
 class ExecutorExitClassification(NamedTuple):
     """One row of the §2.4 classifier table.
 
@@ -5663,11 +5699,26 @@ class ExecutorExitClassification(NamedTuple):
       unit's ``ExecMainStatus`` (NOT the client's code).
     * ``dead_terminal_row`` — the unit is gone, the heartbeat is stale,
       and a TERMINAL ceremony row exists in the journal: DEAD, and the
-      row says how ⇒ ``executor_exit`` citing the row.
+      row says how ⇒ ``executor_exit`` citing the row. ``exit_code`` is
+      the cited row's own rc (first-in-text ``rc=<n>``/``exit_code=<n>``
+      in its detail) — a shell row carrying ``rc=78`` propagates 78, not
+      a hard-coded 0; when the cited row carries no rc (a gate-fail
+      ``halt``), the OBSERVED client rc is the fallback (the executor's
+      own rc vocabulary), and only when neither exists is it ``None``
+      (the caller then journals 0).
+    * ``observed_client_exit`` — the unit is gone (``--collect`` GC'd /
+      not-found), the heartbeat is stale, no terminal row, BUT the
+      CLIENT's exit was itself OBSERVED (a non-negative waitpid/
+      waitstatus code was threaded in): the observed client code is the
+      only terminal evidence left ⇒ ``executor_exit`` carrying the
+      CLIENT-observed rc (marked client-observed / unit-gone — NOT a
+      unit ``ExecMainStatus``; incident r-20261213-080911-41ac).
     * ``ambiguous``         — the unit is gone, the heartbeat is stale,
-      no terminal row: liveness is UNVERIFIABLE ⇒ the halt-for-human
-      token ``executor_liveness_unverifiable``; arm NOT closed, lock
-      NOT released.
+      no terminal row, and the client's code was NOT observed
+      (``client_exit_code is None``, or < 0 — the ``ChildProcessError``
+      leg): liveness is UNVERIFIABLE ⇒ the halt-for-human token
+      ``executor_liveness_unverifiable``; arm NOT closed, lock NOT
+      released.
     * ``unobserved``        — the probe itself failed: NEVER a death
       verdict; the caller retries (bounded) and lands on
       ``executor_liveness_unverifiable`` if observation never succeeds.
@@ -5687,6 +5738,7 @@ def classify_executor_exit(
     unit_bus: str = "",
     *,
     probe_fn=None,
+    client_exit_code: int | None = None,
 ) -> ExecutorExitClassification:
     """Classify an observed CLIENT exit via the UNIT + the journal's own
     truth (§2.4 E1/E2). Pure decision function — journals NOTHING (the
@@ -5695,6 +5747,17 @@ def classify_executor_exit(
     ``probe_fn`` is a test seam defaulting to
     :func:`executor_unit_state_probe` (same injection pattern as
     ``_service_detect_fn``).
+
+    ``client_exit_code`` is the CLIENT's decoded exit code (the reaper's
+    waitpid/waitstatus value; ``128+N`` for a signal kill, ``-1`` on the
+    ``ChildProcessError`` leg, ``None`` when nothing was observed). It is
+    threaded in ONLY to break the not-found + stale-heartbeat + no-terminal-
+    row tie: when the transient was ``--collect`` GC'd the unit's own
+    ``ExecMainStatus`` is LOST, and a genuinely observed client code is the
+    only terminal evidence left (incident r-20261213-080911-41ac — the
+    discarded rc=78 wedged the restart arm until a boot closure). A
+    ``None``/negative code preserves the historical ``ambiguous`` halt.
+    The default ``None`` preserves every pre-existing caller's behaviour.
     """
     if not unit_name:
         return ExecutorExitClassification(
@@ -5741,12 +5804,54 @@ def classify_executor_exit(
             armed_at = op.armed_at if op is not None else ""
             terminal = _terminal_event_after(data, armed_at) if armed_at else None
         if terminal is not None:
+            # D3 (review): the cited terminal row may be a SHELL-written
+            # ``executor_exit`` carrying the real rc (``rc=78``) — parse it
+            # so the caller's own ``executor_exit`` row carries the rc
+            # instead of a hard-coded 0. M3: a gate-fail ``halt`` row may
+            # carry NO rc in its prose at all — the executor's own rc
+            # vocabulary ({0,1,78,129,130,143}; restart.sh hardcodes 1 on
+            # the stop-failure arm) means the OBSERVED client code is the
+            # fallback (propagated faithfully, negatives included). Only
+            # when neither exists does the caller's 0 apply.
+            row_rc = _exit_code_from_detail(terminal[1].get("detail"))
+            if row_rc is not None:
+                cited_rc: int | None = row_rc
+                rc_src = f"rc={row_rc} parsed from the cited row"
+            elif client_exit_code is not None:
+                cited_rc = client_exit_code
+                rc_src = (
+                    "cited row carries no rc — fell back to the OBSERVED "
+                    f"client rc={client_exit_code}"
+                )
+            else:
+                cited_rc = None
+                rc_src = "no rc from the cited row and no observed client rc"
             return ExecutorExitClassification(
                 kind="dead_terminal_row",
+                exit_code=cited_rc,
                 unit_detail=detail,
                 terminal_event=terminal[0],
                 note=f"unit gone, heartbeat stale, terminal row "
-                f"'{terminal[0]}' says how the ceremony ended",
+                f"'{terminal[0]}' says how the ceremony ended ({rc_src})",
+            )
+        if client_exit_code is not None and client_exit_code >= 0:
+            # Incident r-20261213-080911-41ac (the outage amplifier): the
+            # reaper OBSERVED the client's exit, but ``--collect`` GC'd the
+            # transient so the unit's own ExecMainStatus is LOST. The
+            # observed client code is the only terminal evidence left —
+            # classify it as such (client-observed, NOT a unit
+            # ExecMainStatus) so the caller journals an ``executor_exit``
+            # row carrying the rc and closes the arm. A ``None`` (never
+            # observed) or negative (ChildProcessError, -1) code stays
+            # ``ambiguous`` — the genuinely-unobserved halt-for-human.
+            return ExecutorExitClassification(
+                kind="observed_client_exit",
+                exit_code=client_exit_code,
+                unit_detail=detail,
+                note="unit gone (--collect GC'd / not-found), heartbeat "
+                "stale, NO terminal ceremony row — the OBSERVED CLIENT "
+                f"exit code ({client_exit_code}) is the terminal evidence "
+                "(client-observed; NOT a unit ExecMainStatus)",
             )
         return ExecutorExitClassification(
             kind="ambiguous",
@@ -6028,6 +6133,8 @@ EXECUTOR_FAMILY_PATHS: tuple[str, ...] = (
     "scripts/upgrade/status.sh",
     "scripts/stop-ensemble.sh",
     "scripts/install-dir-guard.sh",
+    "scripts/systemd/ensemble-views",
+    "scripts/systemd/ensemble-views.service",
     "scripts/maintenance/disk_sweep_fence.sh",
     "scripts/maintenance/disk_inflight_detector.py",
     "scripts/maintenance/disk_class_budget.py",

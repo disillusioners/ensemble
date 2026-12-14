@@ -626,6 +626,836 @@ _rj_launchd_cleanup() {
     return 0
 }
 
+# ─── 20. restart-executor poison row / bounded retry / self-journal ─────────
+# Lane fix/restart-executor-poison-row (incident r-20261213-080911-41ac).
+#
+# The restart executor read its `pending_op` with the string-NAIVE
+# `_json_sub`: the journal serializes `history` BEFORE `pending_op`, and the
+# live doc carried the literal word `pending_op` inside a sweep detail
+# string ahead of the real top-level key. The anchor landed inside the
+# string, the extractor read "absent", and the executor refused a VALID
+# armed restart with exit 78 ("no pending_op in the journal — nothing
+# armed") — and journaled NOTHING, so the daemon had no executor-side fact
+# to close the arm with.
+#
+# These legs pin the FIX at BEHAVIOUR level (the executor's outcome, never a
+# helper-level unit assertion), so the pre-fix RED fails for the RIGHT
+# reason (the mis-read -> exit 78), not because a helper is missing:
+#   T1  poison-row regression  — armed op + poison history -> proceeds
+#                                (python fast path AND bash fallback)
+#   T2  race regression        — bounded retry observes a late journal write;
+#                                a write that never lands still exits 78
+#   T3  self-journal           — executor_exit rows on the pending_op-78
+#                                path (through the locked house-writer) and
+#                                on a non-preflight exit path (stop failure);
+#                                best-effort when the journal cannot be
+#                                written (fence-refused: no row, rc kept)
+#
+# SELECTIVE ENTRYPOINT (the lane's RED negative control): with
+# RJ_ONLY=restart-executor this suite runs ONLY this section family and
+# exits. The lane copies THIS FILE into a scratch `git archive` of the
+# pre-fix base and runs it there: the same legs that are GREEN in the lane
+# worktree must be RED there (exit 78 + the "no pending_op" WARN).
+#
+# FENCES: every path this section creates lives under a mktemp fake HOME
+# (registered for teardown); the target is `live` but resolves ENTIRELY
+# inside that fake home (never /home/nea/agents-ensemble); the systemd
+# surface (systemctl / systemd-run / launchctl) is STUBBED on PATH and the
+# stubs record every invocation so a leg can assert no host contact; the
+# ambient env is scrubbed PER VARIABLE (never `env -u GLOB*`).
+
+_rj_restart_executor_sections() {
+    section "20. restart-executor poison row / bounded retry / self-journal"
+
+    local RJ_SIM_PORT="${RJ_SIM_PORT:-39431}"
+    local RJ_RUN_ID="r-20261213-rjleg"
+    local RJ_ROOT RJ_STUB_BIN RJ_STUB_LOG
+    RJ_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/rj-root.XXXXXX")"
+    _register_fixture "$RJ_ROOT"
+    case "$RJ_ROOT" in
+        "${TMPDIR:-/tmp}"/rj-root.*) : ;;
+        *) _fail "RJ fence: scratch root under TMPDIR" "rj-root.*" "$RJ_ROOT"; return 0 ;;
+    esac
+    # D7 (review nit): the suite already pins the shared Go caches at the top
+    # of this file (the hermetic fake-home rule, lines ~93-94) — this block
+    # deliberately does NOT re-export them.
+
+    # Stubbed systemd/launchd surface (no host contact, invocations logged).
+    RJ_STUB_BIN="$RJ_ROOT/stub-bin"
+    RJ_STUB_LOG="$RJ_ROOT/stub-invocations.log"
+    mkdir -p "$RJ_STUB_BIN"
+    local _b
+    for _b in systemctl systemd-run launchctl; do
+        {
+            printf '#!/bin/bash\n'
+            printf 'printf "%%s %%s\\n" "$(basename "$0")" "$*" >> "%s"\n' "$RJ_STUB_LOG"
+            printf 'exit 0\n'
+        } > "$RJ_STUB_BIN/$_b"
+        chmod +x "$RJ_STUB_BIN/$_b"
+    done
+
+    # _rj_journal <out> <pending_op-json> — the poison-row journal: the three
+    # decoy forms (bare token + colon, quoted form, brace-embedded form)
+    # inside history detail strings, serialized BEFORE the real top-level
+    # `pending_op` — the live journal's exact order.
+    _rj_journal() {
+        local out="$1" pop="$2"
+        cat > "$out" <<RJEOF
+{"current":null,"previous":null,"in_flight":{"kind":"restart","target":null,"started_at":"2026-12-13T08:09:12Z","flipped":false,"owner_pid":1,"run_id":"$RJ_RUN_ID"},"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"quarantined":[],"history":[{"ts":"2026-12-13T07:00:00Z","event":"sweep","detail":"pending_op run_id=r-20261213-070000-aaaa cleared by reconcile: no in_flight, no terminal event, past expires_at (decoy: bare token + colon)"},{"ts":"2026-12-13T07:05:00Z","event":"sweep","detail":"decoy quoted form \"pending_op\": {\"kind\":\"restart\",\"run_id\":\"r-decoy-quoted\"} embedded in a detail string"},{"ts":"2026-12-13T07:10:00Z","event":"sweep","detail":"decoy brace-embedded {\"pending_op\":{\"kind\":\"restart\"}} embedded in a detail string"}],"pending_op":$pop,"pending_restart":null,"pending_actions":{}}
+RJEOF
+    }
+
+    # _rj_install <home> [lock=1] [stop_rc=0] — a live-SHAPED scratch install
+    # at <home>/agents-ensemble (the live root the scripts derive from HOME):
+    # the REAL scripts bundle, a stop stub, a PORT-bearing .env, and — when
+    # lock=1 — a pipeline lock owned by THIS shell (alive: the splice fence's
+    # "held by a live owner" waiver is what lets the executor write).
+    _rj_install() {
+        local home="$1" with_lock="${2:-1}" stop_rc="${3:-0}" inst
+        inst="$home/agents-ensemble"
+        mkdir -p "$inst/scripts/upgrade" "$inst/releases"
+        cp "$UPGRADE_DIR"/*.sh "$inst/scripts/upgrade/" || return 1
+        cp "$UPGRADE_DIR"/*.py "$inst/scripts/upgrade/" || return 1
+        {
+            printf '#!/bin/bash\n'
+            printf 'printf "%%s\\n" "stop-invoked rc=%s" >> "%s/stop-marker"\n' "$stop_rc" "$inst"
+            printf 'exit %s\n' "$stop_rc"
+        } > "$inst/scripts/stop-ensemble.sh"
+        chmod +x "$inst/scripts/stop-ensemble.sh"
+        printf 'PORT=%s\nPOSTGRES_DB=ensemble_prod\n' "$RJ_SIM_PORT" > "$inst/.env"
+        if [ "$with_lock" = "1" ]; then
+            mkdir -p "$inst/releases/rollback.lock.d"
+            printf '%s\n' "$$" > "$inst/releases/rollback.lock.d/owner"
+            printf '%s\n' "$RJ_RUN_ID" > "$inst/releases/rollback.lock.d/run_id"
+            printf '%s\n' "$(date +%s)" > "$inst/releases/rollback.lock.d/heartbeat"
+        fi
+        return 0
+    }
+
+    # _rj_run <home> <log> [VAR=VALUE ...] — invoke the REAL restart.sh
+    # against the live-shaped scratch install: ambient env scrubbed per
+    # variable, systemd stubbed on PATH, supervision pinned to `script`
+    # (deterministic: no unit classification, no systemctl probing), the
+    # stop bound pinned small, grace ${RJ_GRACE:-0}. Returns restart.sh's rc.
+    # _rj_run_bg <home> <log> <pidfile> [VAR=VALUE ...] — the same invocation
+    # in the BACKGROUND, recording the executor's OWN pid (env execs bash, so
+    # $! IS the restart.sh pid — a function-backgrounded call would record a
+    # subshell pid instead).
+    _rj_run() {
+        local home="$1" log="$2"; shift 2
+        env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
+            -u DATABASE_URL -u ENSEMBLE_SELF_ENV -u ENSEMBLE_UPGRADE_LIVE -u ENSEMBLE_UPGRADE_SCRIPTS_DIR \
+            -u JOURNAL_READ_HELPER -u ENSEMBLE_SUPERVISION -u ENSEMBLE_RESTART_LIVE \
+            -u ENSEMBLE_UPGRADE_LOG_FILE -u RESTART_POP_RETRY_DELAY_S -u RESTART_POP_RETRY_ATTEMPTS \
+            HOME="$home" INSTALL_DIR="$home/agents-ensemble" \
+            PATH="${RJ_EXTRA_PATH:+$RJ_EXTRA_PATH:}$RJ_STUB_BIN:$PATH" \
+            RJ_STUB_LOG="$RJ_STUB_LOG" ENSEMBLE_SELF_ENV=dev \
+            ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RESTART_LIVE=1 \
+            ENSEMBLE_SUPERVISION=script STOP_SCRIPT_BUDGET_S=10 \
+            "$@" \
+            bash "$home/agents-ensemble/scripts/upgrade/restart.sh" live --run-id "$RJ_RUN_ID" --grace-s "${RJ_GRACE:-0}" \
+            > "$log" 2>&1
+        return $?
+    }
+    _rj_run_bg() {
+        local home="$1" log="$2" pidfile="$3"; shift 3
+        env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
+            -u DATABASE_URL -u ENSEMBLE_SELF_ENV -u ENSEMBLE_UPGRADE_LIVE -u ENSEMBLE_UPGRADE_SCRIPTS_DIR \
+            -u JOURNAL_READ_HELPER -u ENSEMBLE_SUPERVISION -u ENSEMBLE_RESTART_LIVE \
+            -u ENSEMBLE_UPGRADE_LOG_FILE -u RESTART_POP_RETRY_DELAY_S -u RESTART_POP_RETRY_ATTEMPTS \
+            HOME="$home" INSTALL_DIR="$home/agents-ensemble" \
+            PATH="${RJ_EXTRA_PATH:+$RJ_EXTRA_PATH:}$RJ_STUB_BIN:$PATH" \
+            RJ_STUB_LOG="$RJ_STUB_LOG" ENSEMBLE_SELF_ENV=dev \
+            ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RESTART_LIVE=1 \
+            ENSEMBLE_SUPERVISION=script STOP_SCRIPT_BUDGET_S=10 \
+            "$@" \
+            bash "$home/agents-ensemble/scripts/upgrade/restart.sh" live --run-id "$RJ_RUN_ID" --grace-s "${RJ_GRACE:-0}" \
+            > "$log" 2>&1 &
+        printf '%s\n' "$!" > "$pidfile"
+    }
+
+    # _rj_rows <journal> — one line per executor_exit row:
+    # "rc|stage|source|run_id|detail" (python JSON parse, never a text grep).
+    _rj_rows() {
+        /usr/bin/python3 - "$1" <<'RJPY'
+import json, re, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    doc = json.load(fh)
+for row in doc.get("history") or []:
+    if not isinstance(row, dict) or row.get("event") != "executor_exit":
+        continue
+    det = row.get("detail") or ""
+    def field(name):
+        m = re.search(r"(?:^| )" + re.escape(name) + r"=(\S+)", det)
+        return m.group(1) if m else ""
+    print("%s|%s|%s|%s|%s" % (field("rc"), field("stage"), field("source"), field("run_id"), det))
+RJPY
+    }
+
+    # _rj_wake_probe <journal> — run the REPO'S OWN wake reader (D1 proof):
+    # daemon/tools/upgrade_journal.py loaded standalone (the daemon package
+    # __init__ pulls pydantic, so a plain spec-load bypasses it), plus the
+    # `_OUTCOME_LABELS` rendering regex-extracted from upgrade_tools.py.
+    # Prints WAKE/LABEL/JX_COUNT/JX_IDX/TERM_IDX/TERM_EVENT.
+    _rj_wake_probe() {
+        /usr/bin/python3 - "$1" "$REPO_ROOT" <<'RJPY'
+import importlib.util, json, re, sys
+journal_path, repo = sys.argv[1], sys.argv[2]
+sys.path.insert(0, repo)   # `daemon.constants` resolves from the repo root
+spec = importlib.util.spec_from_file_location(
+    "uj_rj_standalone", repo + "/daemon/tools/upgrade_journal.py")
+mod = importlib.util.module_from_spec(spec)
+sys.modules["uj_rj_standalone"] = mod   # dataclasses needs the module registered
+spec.loader.exec_module(mod)
+with open(journal_path, encoding="utf-8") as fh:
+    doc = json.load(fh)
+# before every fixture ts
+wake = mod.wake_terminal_event_after(doc, "2026-01-01T00:00:00Z", kind="restart")
+try:
+    with open(repo + "/daemon/tools/upgrade_tools.py", encoding="utf-8") as fh:
+        src = fh.read()
+    block = re.search(r"_OUTCOME_LABELS[^=]*=\s*\{(.*?)\n\}", src, re.S)
+    labels = dict(re.findall(r'"([a-z_]+)":\s*"([^"]*)"', block.group(1))) if block else {}
+except OSError:
+    labels = {}
+hist = [r for r in (doc.get("history") or []) if isinstance(r, dict)]
+jx = [i for i, r in enumerate(hist) if r.get("event") == "executor_exit"]
+# every WAKE-terminal class this lane can produce (refusal included — it is
+# a `_TERMINAL_EVENTS` member too)
+term = [i for i, r in enumerate(hist)
+        if r.get("event") in ("restart", "halt", "restart_gate", "stop_forced_kill", "refusal")]
+print("WAKE=%s" % (wake or ""))
+print("LABEL=%s" % labels.get(wake, ""))
+print("JX_COUNT=%d" % len(jx))
+print("JX_IDX=%s" % (jx[-1] if jx else -1))
+print("TERM_IDX=%s" % (term[-1] if term else -1))
+print("TERM_EVENT=%s" % (hist[term[-1]].get("event") if term else ""))
+RJPY
+    }
+
+    # _rj_probe_get <probe-output> <KEY> — one WAKE/LABEL/… field.
+    _rj_probe_get() {
+        printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -1
+    }
+
+    # _rj_stub_helper <out> — a read-helper stand-in: `verify` answers the
+    # UNARMED doc for the first $RJ_STUB_UNARMED_READS calls and delegates to
+    # the real helper afterwards (the journal FILE holds the armed doc);
+    # every other verb delegates. This is the deterministic late-write seam
+    # (no sleep-as-logic).
+    _rj_stub_helper() {
+        local out="$1"
+        cat > "$out" <<RJPY
+#!/usr/bin/env python3
+import os, subprocess, sys
+REAL = "$UPGRADE_DIR/journal_read.py"
+COUNTER = "$RJ_ROOT/stub-verify-count"
+UNARMED = "$RJ_ROOT/unarmed.json"
+K = int(os.environ.get("RJ_STUB_UNARMED_READS", "2"))
+op = sys.argv[1] if len(sys.argv) > 1 else ""
+if op == "--probe":
+    print("rj-stub")
+    sys.exit(0)
+if op == "verify":
+    try:
+        with open(COUNTER, encoding="utf-8") as fh:
+            n = int(fh.read().strip() or "0")
+    except OSError:
+        n = 0
+    with open(COUNTER, "w", encoding="utf-8") as fh:
+        fh.write(str(n + 1))
+    if n < K:
+        with open(UNARMED, encoding="utf-8") as fh:
+            sys.stdout.write(fh.read().rstrip("\n"))
+        sys.exit(0)
+    sys.exit(subprocess.call([sys.executable, REAL, "verify", sys.argv[2]]))
+sys.exit(subprocess.call([sys.executable, REAL] + sys.argv[1:]))
+RJPY
+        chmod +x "$out"
+    }
+
+    local home inst rc log rows lpid sig_pid
+
+    # ── T1. POISON-ROW REGRESSION (behaviour-level, both read paths) ───────
+    # An armed restart (kind=restart, matching run_id, open in_flight) with
+    # the poison history BEFORE the top-level key must PROCEED into the
+    # normal flow: the stubbed stop is reached and its failure (rc 3) ends
+    # the run at exit 1 — never 78, and never the "nothing armed" WARN.
+    local variant
+    for variant in python bash-fallback; do
+        home="$RJ_ROOT/home-t1-$variant"
+        mkdir -p "$home"
+        _register_fixture "$home"
+        _rj_install "$home" 1 3
+        _rj_journal "$home/agents-ensemble/releases/state.json" \
+            "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+        rc=0
+        if [ "$variant" = "bash-fallback" ]; then
+            _rj_run "$home" "$RJ_ROOT/t1-$variant.log" JOURNAL_READ_HELPER=/bin/false || rc=$?
+        else
+            _rj_run "$home" "$RJ_ROOT/t1-$variant.log" || rc=$?
+        fi
+        log="$(cat "$RJ_ROOT/t1-$variant.log" 2>/dev/null)"
+        assert_eq "T1[$variant] armed op behind a poison row: exit 1 (stop-failure), NEVER 78" "1" "$rc"
+        assert_not_contains "T1[$variant] no 'nothing armed' mis-read" "no pending_op" "$log"
+        if [ -f "$home/agents-ensemble/stop-marker" ]; then _pass; else
+            _fail "T1[$variant] the executor reached the STOP phase (stub marker present)"
+        fi
+        if [ "$variant" = "bash-fallback" ]; then
+            assert_contains "T1[bash-fallback] the legacy anchored scanner ran (helper unavailable)" \
+                "legacy anchored scanner" "$log"
+        fi
+        # T3 (non-preflight exit path): the stop-failure exit self-journals.
+        rows="$(_rj_rows "$home/agents-ensemble/releases/state.json" 2>/dev/null)"
+        assert_eq "T1[$variant] exactly ONE executor_exit row (no double rows)" "1" "$(printf '%s\n' "$rows" | grep -c 'source=restart_sh')"
+        assert_contains "T1[$variant] the stop-failure row carries rc=1/stage=stop/source=restart_sh/run_id" \
+            "1|stop|restart_sh|$RJ_RUN_ID|" "$rows"
+        # No host systemd contact: the stubs were never invoked.
+        if [ -s "$RJ_STUB_LOG" ]; then
+            _fail "T1[$variant] no host systemd contact (stub invocation log is empty)" "empty" "$(cat "$RJ_STUB_LOG")"
+        else
+            _pass
+        fi
+    done
+
+    # ── T2. RACE REGRESSION (bounded retry) ───────────────────────────────
+    # (a) the journal write lands AFTER the executor's first reads: the stub
+    # answers the unarmed doc for the first 2 reads and the armed doc
+    # afterwards; delay 0 -> the bounded retry observes the write and the
+    # run proceeds (stop reached, exit 1 — never 78).
+    home="$RJ_ROOT/home-t2-race"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 3
+    _rj_journal "$home/agents-ensemble/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    _rj_journal "$RJ_ROOT/unarmed.json" 'null'
+    rm -f "$RJ_ROOT/stub-verify-count"
+    _rj_stub_helper "$RJ_ROOT/stub-helper.py"
+    rc=0
+    _rj_run "$home" "$RJ_ROOT/t2a.log" JOURNAL_READ_HELPER="$RJ_ROOT/stub-helper.py" \
+        RJ_STUB_UNARMED_READS=2 RESTART_POP_RETRY_DELAY_S=0 RESTART_POP_RETRY_ATTEMPTS=5 || rc=$?
+    log="$(cat "$RJ_ROOT/t2a.log" 2>/dev/null)"
+    assert_eq "T2a late journal write: the bounded retry observes it (exit 1, NEVER 78)" "1" "$rc"
+    assert_not_contains "T2a no 'nothing armed' after the write landed" "no pending_op" "$log"
+    assert_contains "T2a the retry attempts were logged" "re-reading the journal" "$log"
+    assert_eq "T2a exactly 2 retry attempts (the stub answered 2 unarmed reads)" "2" "$(printf '%s\n' "$log" | grep -c 're-reading the journal')"
+    if [ -f "$home/agents-ensemble/stop-marker" ]; then _pass; else
+        _fail "T2a the executor reached the STOP phase after the retry observed the write"
+    fi
+
+    # (b) the write NEVER lands: exit 78 after EXACTLY N attempts, and the
+    # rc=78 row is journaled through the locked house-writer (T3 first leg).
+    home="$RJ_ROOT/home-t2-never"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    _rj_journal "$home/agents-ensemble/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    rm -f "$RJ_ROOT/stub-verify-count"
+    rc=0
+    _rj_run "$home" "$RJ_ROOT/t2b.log" JOURNAL_READ_HELPER="$RJ_ROOT/stub-helper.py" \
+        RJ_STUB_UNARMED_READS=999 RESTART_POP_RETRY_DELAY_S=0 RESTART_POP_RETRY_ATTEMPTS=4 || rc=$?
+    log="$(cat "$RJ_ROOT/t2b.log" 2>/dev/null)"
+    assert_eq "T2b write never lands: exit 78 after the bounded retry" "78" "$rc"
+    assert_eq "T2b EXACTLY 4 verify reads (N attempts, never infinite)" "4" "$(cat "$RJ_ROOT/stub-verify-count" 2>/dev/null)"
+    assert_contains "T2b the final refusal still carries the WARN" "no pending_op in the journal" "$log"
+    rows="$(_rj_rows "$home/agents-ensemble/releases/state.json" 2>/dev/null)"
+    assert_eq "T3a the pending_op-78 path self-journals exactly ONE row" "1" "$(printf '%s\n' "$rows" | grep -c 'source=restart_sh')"
+    assert_contains "T3a the rc=78 row carries rc/stage/source/run_id" \
+        "78|preflight|restart_sh|$RJ_RUN_ID|" "$rows"
+
+    # T3 (lock protocol, structural): the self-journal goes through the
+    # house-writer append (journal_history_append) — never a whole-document
+    # journal_write / journal_update RMW.
+    local block
+    block="$(awk '/^_executor_exit_journal\(\) \{/,/^\}/' "$UPGRADE_DIR/restart.sh" 2>/dev/null)"
+    if printf '%s' "$block" | grep -q 'journal_history_append executor_exit'; then _pass; else
+        _fail "T3 the self-journal uses journal_history_append (the locked house-writer)"
+    fi
+    if printf '%s' "$block" | grep -qE 'journal_write|journal_update'; then
+        _fail "T3 no unlocked whole-document RMW in the self-journal path" "none" "$block"
+    else
+        _pass
+    fi
+    # T3 (ordering, structural): on EVERY path that appends an authoritative
+    # terminal, the JX row must be written FIRST — success (before
+    # restart_gate/restart) and gate-fail (before restart_gate/halt) — and
+    # before the deliberate lock release (D1).
+    local jx0 rg_ok rs_ok jx1 rg_fail halt_fail rel_last
+    jx0="$(grep -nF '_executor_exit_journal 0' "$UPGRADE_DIR/restart.sh" | head -1 | cut -d: -f1)"
+    rg_ok="$(grep -nF 'gate PASSED; per-gate:' "$UPGRADE_DIR/restart.sh" | head -1 | cut -d: -f1)"
+    rs_ok="$(grep -nF 'journal_history_append restart "intentional restart' "$UPGRADE_DIR/restart.sh" | head -1 | cut -d: -f1)"
+    rel_last="$(grep -nF 'lock_release' "$UPGRADE_DIR/restart.sh" | tail -1 | cut -d: -f1)"
+    jx1="$(grep -nF '_executor_exit_journal 1' "$UPGRADE_DIR/restart.sh" | tail -1 | cut -d: -f1)"
+    rg_fail="$(grep -nF 'gate FAILED ($GATE_FAIL); per-gate:' "$UPGRADE_DIR/restart.sh" | head -1 | cut -d: -f1)"
+    halt_fail="$(grep -nF 'journal_history_append halt "intentional restart' "$UPGRADE_DIR/restart.sh" | head -1 | cut -d: -f1)"
+    if [ -n "$jx0" ] && [ -n "$rg_ok" ] && [ -n "$rs_ok" ] && [ -n "$rel_last" ] \
+       && [ "$jx0" -lt "$rg_ok" ] && [ "$rg_ok" -lt "$rs_ok" ] && [ "$rs_ok" -lt "$rel_last" ]; then _pass; else
+        _fail "T3 success path: JX before restart_gate before restart, before the lock release" \
+            "jx<restart_gate<restart<release" "jx=$jx0 rg=$rg_ok rs=$rs_ok rel=$rel_last"
+    fi
+    if [ -n "$jx1" ] && [ -n "$rg_fail" ] && [ -n "$halt_fail" ] \
+       && [ "$jx1" -lt "$rg_fail" ] && [ "$rg_fail" -lt "$halt_fail" ]; then _pass; else
+        _fail "T3 gate-fail path: JX before restart_gate before halt (recovery terminal newest)" \
+            "jx<restart_gate<halt" "jx=$jx1 rg=$rg_fail halt=$halt_fail"
+    fi
+
+    # T3 (best-effort / fence proof): the SAME armed journal with NO lock
+    # dir -> the house-writer's live-install fence REFUSES the row, the
+    # journal stays BYTE-IDENTICAL and the original rc=78 stands. An
+    # unlocked RMW would have mutated the file — this is the behavioural
+    # proof the write rode the fence-guarded helper.
+    home="$RJ_ROOT/home-t3-fence"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 0 0
+    _rj_journal "$home/agents-ensemble/releases/state.json" 'null'
+    local before_sha after_sha
+    before_sha="$(shasum -a 256 "$home/agents-ensemble/releases/state.json" 2>/dev/null | awk '{print $1}')"
+    rc=0
+    _rj_run "$home" "$RJ_ROOT/t3-fence.log" RESTART_POP_RETRY_DELAY_S=0 RESTART_POP_RETRY_ATTEMPTS=2 || rc=$?
+    after_sha="$(shasum -a 256 "$home/agents-ensemble/releases/state.json" 2>/dev/null | awk '{print $1}')"
+    log="$(cat "$RJ_ROOT/t3-fence.log" 2>/dev/null)"
+    assert_eq "T3 fence: unarmed + no lock -> the ORIGINAL rc 78 stands" "78" "$rc"
+    assert_eq "T3 fence: the journal is BYTE-IDENTICAL (fence refused the row)" "$before_sha" "$after_sha"
+    assert_contains "T3 fence: the refusal is loud (self-journal FAILED)" "self-journal FAILED" "$log"
+
+    # ── T4. D1 — the JX row must be OLDER than the authoritative terminal ──
+    # `executor_exit` is a WAKE terminal; the reader returns the LATEST
+    # terminal row. Proven with the REPO'S OWN reader on REAL journals the
+    # executor just produced (not synthetic shapes):
+    #   T4a success   → wake `restart` (label "restarted (intentional)")
+    #   T4b gate-fail → wake `halt` (recovery-gate class), never executor_exit
+    #   T1 (stop-fail, above) → wake `halt` (asserted below too)
+    # and in every case JX_IDX < TERM_IDX with exactly ONE JX row.
+
+    # T4a — a REAL green restart: a serving launcher stub answers /livez +
+    # /readyz with the manifest version, so the gate passes for real. The
+    # serving process MUST carry an ANCHORED install path in its argv (the
+    # gate's attribution census `_supervision_owned_pids` matches
+    # `<install>/ensemble-prod`; a bare `python3 -` answerer is refused as
+    # unattributable) — hence the `ensemble-prod` script + exec.
+    home="$RJ_ROOT/home-t4-success"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    _rj_journal "$inst/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    mkdir -p "$inst/releases/v0.0.0-rjsim"
+    printf '{"binary_version":"0.0.0-rjsim"}\n' > "$inst/releases/v0.0.0-rjsim/manifest.json"
+    ( cd "$inst" && ln -sfn "releases/v0.0.0-rjsim" current )
+    cat > "$inst/ensemble-prod" <<'PSRV'
+#!/usr/bin/python3
+import http.server, json, os, socketserver, sys
+root = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(root, "releases", "v0.0.0-rjsim", "manifest.json"), encoding="utf-8") as fh:
+    ver = json.load(fh)["binary_version"]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"status": "ok", "version": ver}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+socketserver.TCPServer.allow_reuse_address = True
+with socketserver.TCPServer(("127.0.0.1", int(sys.argv[1])), H) as srv:
+    srv.timeout = 30
+    for _ in range(12):
+        srv.handle_request()
+PSRV
+    chmod +x "$inst/ensemble-prod"
+    {
+        printf '#!/bin/bash\n'
+        printf 'ROOT="$(cd "$(dirname "$0")" && pwd)"\n'
+        printf 'printf "%%s\\n" "$$" > "$ROOT/launcher.pid"\n'
+        printf 'exec "$ROOT/ensemble-prod" "$PORT"\n'
+    } > "$inst/launcher.sh"
+    chmod +x "$inst/launcher.sh"
+    rc=0
+    _rj_run "$home" "$RJ_ROOT/t4a.log" LIVEZ_BUDGET_S=8 READYZ_BUDGET_S=8 || rc=$?
+    # NIT (review iter 2, item 4): re-check LIVENESS + OWNERSHIP before the
+    # TERM — /proc/<pid>/cmdline must name OUR fixture's ensemble-prod, so a
+    # recycled pid can never be signalled.
+    if [ -f "$inst/launcher.pid" ]; then
+        lpid="$(cat "$inst/launcher.pid" 2>/dev/null)"
+        if [ -n "$lpid" ] && kill -0 "$lpid" 2>/dev/null \
+           && tr '\0' ' ' < "/proc/$lpid/cmdline" 2>/dev/null | grep -qF "$inst/ensemble-prod"; then
+            kill "$lpid" 2>/dev/null || true
+            wait "$lpid" 2>/dev/null || true
+        fi
+    fi
+    log="$(cat "$RJ_ROOT/t4a.log" 2>/dev/null)"
+    probe="$(_rj_wake_probe "$inst/releases/state.json" 2>/dev/null)"
+    assert_eq "T4a REAL green restart exits 0" "0" "$rc"
+    assert_contains "T4a livez+readyz answered green for real" "readyz OK:" "$log"
+    assert_contains "T4a the journaled gate detail carries the real probe latency" \
+        "readyz=pass latency=" "$(cat "$inst/releases/state.json" 2>/dev/null)"
+    assert_eq "T4a wake reader resolves the SUCCESS outcome" "restart" "$(_rj_probe_get "$probe" WAKE)"
+    assert_eq "T4a the success outcome renders the operator label" \
+        "restarted (intentional)" "$(_rj_probe_get "$probe" LABEL)"
+    assert_eq "T4a exactly ONE executor_exit row" "1" "$(_rj_probe_get "$probe" JX_COUNT)"
+    if [ "$(_rj_probe_get "$probe" JX_IDX)" -lt "$(_rj_probe_get "$probe" TERM_IDX)" ]; then _pass; else
+        _fail "T4a the JX row is OLDER than the authoritative terminal (restart)" \
+            "JX_IDX < TERM_IDX" "JX=$(_rj_probe_get "$probe" JX_IDX) TERM=$(_rj_probe_get "$probe" TERM_IDX)"
+    fi
+
+    # T4b — a REAL gate failure: no serving launcher, short budgets.
+    home="$RJ_ROOT/home-t4-gatefail"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    _rj_journal "$inst/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    rc=0
+    _rj_run "$home" "$RJ_ROOT/t4b.log" LIVEZ_BUDGET_S=2 READYZ_BUDGET_S=2 || rc=$?
+    probe="$(_rj_wake_probe "$inst/releases/state.json" 2>/dev/null)"
+    term_ev="$(_rj_probe_get "$probe" TERM_EVENT)"
+    assert_eq "T4b REAL gate failure exits 1" "1" "$rc"
+    case "$term_ev" in
+        halt|restart_gate|stop_forced_kill) _pass ;;
+        *) _fail "T4b the wake outcome is a RECOVERY-CLASS terminal (halt/restart_gate/stop_forced_kill)" \
+                  "halt|restart_gate|stop_forced_kill" "$term_ev" ;;
+    esac
+    if [ "$(_rj_probe_get "$probe" WAKE)" != "executor_exit" ]; then _pass; else
+        _fail "T4b the wake outcome is NEVER executor_exit on a gate failure" "not executor_exit" "executor_exit"
+    fi
+    assert_eq "T4b exactly ONE executor_exit row" "1" "$(_rj_probe_get "$probe" JX_COUNT)"
+    if [ "$(_rj_probe_get "$probe" JX_IDX)" -lt "$(_rj_probe_get "$probe" TERM_IDX)" ]; then _pass; else
+        _fail "T4b the JX row is OLDER than the authoritative terminal (restart_gate/halt)" \
+            "JX_IDX < TERM_IDX" "JX=$(_rj_probe_get "$probe" JX_IDX) TERM=$(_rj_probe_get "$probe" TERM_IDX)"
+    fi
+
+    # T1 reader cross-check: the stop-failure journal (produced above) also
+    # resolves to `halt`, never executor_exit.
+    probe="$(_rj_wake_probe "$RJ_ROOT/home-t1-python/agents-ensemble/releases/state.json" 2>/dev/null)"
+    assert_eq "T1 wake reader: the stop-failure outcome is halt (not executor_exit)" \
+        "halt" "$(_rj_probe_get "$probe" WAKE)"
+    assert_eq "T1 wake reader: the recovery-class label is rendered" \
+        "halted-for-human" "$(_rj_probe_get "$probe" LABEL)"
+
+    # T4c — STRUCTURAL ordering pins for the paths not driven end-to-end
+    # (hand-back failure needs a unit-mode fault): JX before the halt append.
+    local hb_block hb_jx hb_halt
+    hb_block="$(awk '/^    HB_ERR="\$\{HB_ERR:-\$HB_VERIFY_REASON\}"$/,/^fi$/' "$UPGRADE_DIR/restart.sh" 2>/dev/null)"
+    hb_jx="$(printf '%s\n' "$hb_block" | grep -n '_executor_exit_journal 1' | head -1 | cut -d: -f1)"
+    hb_halt="$(printf '%s\n' "$hb_block" | grep -n 'journal_history_append halt' | head -1 | cut -d: -f1)"
+    if [ -n "$hb_jx" ] && [ -n "$hb_halt" ] && [ "$hb_jx" -lt "$hb_halt" ]; then _pass; else
+        _fail "T4c hand-back-fail: the JX row precedes the halt terminal" \
+            "JX before halt" "jx=$hb_jx halt=$hb_halt"
+    fi
+
+    # ── T5. D2 — a SIGNAL death carries a JX row (before the halt) ─────────
+    home="$RJ_ROOT/home-t5-signal"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    _rj_journal "$inst/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    RJ_GRACE=5 _rj_run_bg "$home" "$RJ_ROOT/t5.log" "$RJ_ROOT/t5.pid" RESTART_POP_RETRY_DELAY_S=0
+    sig_pid="$(cat "$RJ_ROOT/t5.pid" 2>/dev/null)"
+    # wait until the executor reached the GRACE phase (the log line is
+    # emitted right before the grace sleep) — the deterministic signal seam.
+    adopted=0
+    for _i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        if grep -q 'grace wait' "$RJ_ROOT/t5.log" 2>/dev/null; then
+            adopted=1; break
+        fi
+        sleep 0.5
+    done
+    if [ "$adopted" = "1" ]; then _pass; else
+        _fail "T5 the executor reached the grace phase before the signal"
+    fi
+    kill -TERM "$sig_pid" 2>/dev/null || true
+    sig_rc=0
+    wait "$sig_pid" 2>/dev/null || sig_rc=$?
+    probe="$(_rj_wake_probe "$inst/releases/state.json" 2>/dev/null)"
+    assert_eq "T5 a SIGTERM death exits 143" "143" "$sig_rc"
+    assert_contains "T5 the signal death carries a JX row with rc=143" \
+        "143|grace|restart_sh|$RJ_RUN_ID|" "$(_rj_rows "$inst/releases/state.json" 2>/dev/null)"
+    assert_eq "T5 exactly ONE executor_exit row (no double write)" "1" "$(_rj_probe_get "$probe" JX_COUNT)"
+    assert_eq "T5 the wake outcome is halt (the signal halt, not executor_exit)" \
+        "halt" "$(_rj_probe_get "$probe" WAKE)"
+    if [ "$(_rj_probe_get "$probe" JX_IDX)" -lt "$(_rj_probe_get "$probe" TERM_IDX)" ]; then _pass; else
+        _fail "T5 the JX row is OLDER than the signal halt terminal" \
+            "JX_IDX < TERM_IDX" "JX=$(_rj_probe_get "$probe" JX_IDX) TERM=$(_rj_probe_get "$probe" TERM_IDX)"
+    fi
+
+    # ── T6. D4 — the retry knobs are CLAMPED (int64-safe) ──────────────────
+    # A digits-only value wider than int64 used to make `[ -ge ]` itself
+    # error -> the bound never trips -> an unbounded loop; a huge delay
+    # slept for years. Both clamps are proven behaviourally: the attempts
+    # value clamps to 10, and a stubbed `sleep` records every argument (the
+    # delay clamps to ≤ 30 — nothing larger may reach it).
+    home="$RJ_ROOT/home-t6-clamp"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    _rj_journal "$inst/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    mkdir -p "$RJ_ROOT/sleep-bin"
+    {
+        printf '#!/bin/bash\n'
+        printf 'printf "%%s\\n" "$*" >> "%s"\n' "$RJ_ROOT/sleep-args.log"
+        printf 'exit 0\n'
+    } > "$RJ_ROOT/sleep-bin/sleep"
+    chmod +x "$RJ_ROOT/sleep-bin/sleep"
+    rm -f "$RJ_ROOT/stub-verify-count" "$RJ_ROOT/sleep-args.log"
+    rc=0
+    RJ_EXTRA_PATH="$RJ_ROOT/sleep-bin" _rj_run "$home" "$RJ_ROOT/t6.log" \
+        JOURNAL_READ_HELPER="$RJ_ROOT/stub-helper.py" RJ_STUB_UNARMED_READS=999 \
+        RESTART_POP_RETRY_ATTEMPTS=999999999999999999999999 \
+        RESTART_POP_RETRY_DELAY_S=99999999999999999999 || rc=$?
+    assert_eq "T6 an int64-overflowing attempts value still terminates (exit 78)" "78" "$rc"
+    assert_eq "T6 the attempts knob CLAMPED to 10 (bounded, never unbounded)" "10" \
+        "$(cat "$RJ_ROOT/stub-verify-count" 2>/dev/null)"
+    if [ -f "$RJ_ROOT/sleep-args.log" ]; then
+        over="$(awk '$1 > 30 {print}' "$RJ_ROOT/sleep-args.log" | head -3)"
+    else
+        over=""
+    fi
+    if [ -z "$over" ]; then _pass; else
+        _fail "T6 no sleep argument exceeded the 30 s clamp" "all <= 30" "$over"
+    fi
+    if grep -qx '30' "$RJ_ROOT/sleep-args.log" 2>/dev/null; then _pass; else
+        _fail "T6 the delay knob CLAMPED to 30 (the huge value reached sleep as 30)" "30" "$(tr '\n' ' ' < "$RJ_ROOT/sleep-args.log" 2>/dev/null)"
+    fi
+
+    # ── T6b. zero-padded knobs normalise DOWN, never clamp upward (nit 3) ──
+    # `0007` grace used to hit the length guard and clamp UP to 600 s;
+    # `0005` attempts clamped up to 10. Both now strip the leading zeros
+    # FIRST (string op — `10#` arithmetic would WRAP an oversized value).
+    home="$RJ_ROOT/home-t6b-zpad"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    _rj_journal "$inst/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    rm -f "$RJ_ROOT/stub-verify-count" "$RJ_ROOT/sleep-args.log"
+    rc=0
+    RJ_GRACE=0007 RJ_EXTRA_PATH="$RJ_ROOT/sleep-bin" _rj_run "$home" "$RJ_ROOT/t6b.log" \
+        JOURNAL_READ_HELPER="$RJ_ROOT/stub-helper.py" RJ_STUB_UNARMED_READS=999 \
+        RESTART_POP_RETRY_ATTEMPTS=0005 RESTART_POP_RETRY_DELAY_S=0002.5 || rc=$?
+    assert_eq "T6b zero-padded attempts normalise to 5 (never clamp up to 10)" "5" \
+        "$(cat "$RJ_ROOT/stub-verify-count" 2>/dev/null)"
+    if grep -qx '2.5' "$RJ_ROOT/sleep-args.log" 2>/dev/null; then _pass; else
+        _fail "T6b zero-padded delay normalises to 2.5 (never the 30 clamp)" \
+            "a '2.5' sleep" "$(tr '\n' ' ' < "$RJ_ROOT/sleep-args.log" 2>/dev/null)"
+    fi
+    # the GRACE clamp is observed on a second run that actually REACHES the
+    # grace phase (the run above exits in the preflight): armed journal, real
+    # reads, stub stop, short gate budgets.
+    rm -f "$RJ_ROOT/sleep-args.log"
+    _rj_journal "$inst/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    rc=0
+    RJ_GRACE=0007 RJ_EXTRA_PATH="$RJ_ROOT/sleep-bin" _rj_run "$home" "$RJ_ROOT/t6b-grace.log" \
+        LIVEZ_BUDGET_S=2 READYZ_BUDGET_S=2 || rc=$?
+    if grep -qx '7' "$RJ_ROOT/sleep-args.log" 2>/dev/null; then _pass; else
+        _fail "T6b zero-padded grace normalises to 7 s (never clamp up to 600)" \
+            "a '7' sleep" "rc=$rc sleeps=$(tr '\n' ' ' < "$RJ_ROOT/sleep-args.log" 2>/dev/null)"
+    fi
+    if grep -qx '600' "$RJ_ROOT/sleep-args.log" 2>/dev/null; then
+        _fail "T6b zero-padded grace must NOT clamp upward to 600" "no 600" "600 present"
+    else
+        _pass
+    fi
+
+    # T6c (M8): the awk compare FAILS OPEN when awk is absent (a missing
+    # tool makes the `if` false => no clamp). The awk-FREE pre-clamp on the
+    # INTEGER part must still bound a 6-digit delay (stubbed awk -> rc 127,
+    # stubbed sleep recording its argument).
+    home="$RJ_ROOT/home-t6c-noawk"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    _rj_journal "$inst/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    mkdir -p "$RJ_ROOT/noawk-bin"
+    { printf '#!/bin/bash\n'; printf 'exit 127\n'; } > "$RJ_ROOT/noawk-bin/awk"
+    chmod +x "$RJ_ROOT/noawk-bin/awk"
+    rm -f "$RJ_ROOT/sleep-args.log" "$RJ_ROOT/stub-verify-count"
+    rc=0
+    RJ_EXTRA_PATH="$RJ_ROOT/noawk-bin:$RJ_ROOT/sleep-bin" _rj_run "$home" "$RJ_ROOT/t6c.log" \
+        JOURNAL_READ_HELPER="$RJ_ROOT/stub-helper.py" RJ_STUB_UNARMED_READS=999 \
+        RESTART_POP_RETRY_ATTEMPTS=2 RESTART_POP_RETRY_DELAY_S=999999 || rc=$?
+    assert_eq "T6c a 6-digit delay with awk UNAVAILABLE still terminates (exit 78)" "78" "$rc"
+    if [ "$(grep -c '^30$' "$RJ_ROOT/sleep-args.log" 2>/dev/null)" = "1" ] \
+       && ! grep -qx '999999' "$RJ_ROOT/sleep-args.log" 2>/dev/null; then _pass; else
+        _fail "T6c the awk-FREE pre-clamp bounded the delay to 30 (no 999999 sleep)" \
+            "one '30' sleep, no 999999" "$(tr '\n' ' ' < "$RJ_ROOT/sleep-args.log" 2>/dev/null)"
+    fi
+
+    # ── T7. refusal paths: the JX row precedes the `refusal` terminal ──────
+    # lib.sh's `_refuse` appends a WAKE-terminal `refusal` row and exits 78.
+    # The restart-local `_refuse` shadow writes the JX row first, so the wake
+    # resolves `refusal` / "refused (pre-mutation)". Reached FOR REAL via
+    # ENSEMBLE_SUPERVISION=unit with no resolvable unit name ->
+    # supervision_preflight -> `_refuse supervision-unit-unresolved`.
+    home="$RJ_ROOT/home-t7-refuse"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    _rj_journal "$inst/releases/state.json" \
+        "{\"kind\":\"restart\",\"run_id\":\"$RJ_RUN_ID\",\"target\":null}"
+    rc=0
+    _rj_run "$home" "$RJ_ROOT/t7.log" ENSEMBLE_SUPERVISION=unit || rc=$?
+    log="$(cat "$RJ_ROOT/t7.log" 2>/dev/null)"
+    probe="$(_rj_wake_probe "$inst/releases/state.json" 2>/dev/null)"
+    assert_eq "T7 a real supervision refusal exits 78" "78" "$rc"
+    assert_contains "T7 the refusal token was journaled" '"event":"refusal"' \
+        "$(cat "$inst/releases/state.json" 2>/dev/null)"
+    assert_eq "T7 wake reader resolves the REFUSAL outcome (never executor_exit)" \
+        "refusal" "$(_rj_probe_get "$probe" WAKE)"
+    assert_eq "T7 the refusal renders its operator label" \
+        "refused (pre-mutation)" "$(_rj_probe_get "$probe" LABEL)"
+    assert_eq "T7 exactly ONE executor_exit row" "1" "$(_rj_probe_get "$probe" JX_COUNT)"
+    if [ "$(_rj_probe_get "$probe" JX_IDX)" -lt "$(_rj_probe_get "$probe" TERM_IDX)" ]; then _pass; else
+        _fail "T7 the JX row is OLDER than the refusal terminal" \
+            "JX_IDX < TERM_IDX" "JX=$(_rj_probe_get "$probe" JX_IDX) TERM=$(_rj_probe_get "$probe" TERM_IDX)"
+    fi
+
+    # ── T8. DUAL_FIGHT arm (house gate MAJOR, round 4) ─────────────────────
+    # THE LAST ordering inversion: lib.sh's supervision_dualfight_check
+    # appends `halt` and then a BARE `exit 78` DIRECTLY from lib.sh
+    # (lib.sh:10887 systemd arm; the launchd twins lib.sh:10740 / :10753 in
+    # _df_launchd_check_b), so the `_refuse` shadow cannot see it and the
+    # adopted EXIT trap used to append the JX row AFTER the halt
+    # (wake => executor_exit, recovery line lost). The restart-local
+    # journal_history_append shadow pre-writes the JX row on that ONE
+    # conditional append (event=halt AND detail prefix `supervision
+    # DUAL_FIGHT (`), delegating every other append untouched.
+    #
+    # Fixture = the house-gate reproduction: a UNIT_MANAGED classification
+    # whose port holder sits OUTSIDE the unit lineage (a decoy listener on
+    # the leg port) with a stubbed systemctl answering active/MainPID/
+    # ControlGroup. THE LAUNCHD TWINS are not exercisable on this Linux
+    # host — they share the SAME detail-prefix wrapper code path (pinned
+    # structurally below), which is the honest coverage statement.
+    RJ_DF_PORT=39434
+    home="$RJ_ROOT/home-t8-dualfight"
+    mkdir -p "$home"
+    _register_fixture "$home"
+    _rj_install "$home" 1 0
+    inst="$home/agents-ensemble"
+    printf 'PORT=%s\nPOSTGRES_DB=ensemble_prod\n' "$RJ_DF_PORT" > "$inst/.env"
+    # a PLAIN journal here (no history decoys): the DUAL_FIGHT leg must be
+    # reachable on the PRE-FIX base too (the base's naive reader cannot get
+    # past a poisoned journal — that is the OTHER defect), so this leg's
+    # oracle stays the DUAL_FIGHT ordering itself.
+    printf '{"current":null,"previous":null,"in_flight":{"kind":"restart","target":null,"started_at":"2026-12-13T08:09:12Z","flipped":false,"owner_pid":1,"run_id":"%s"},"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"quarantined":[],"history":[],"pending_op":{"kind":"restart","run_id":"%s","target":null},"pending_restart":null,"pending_actions":{}}\n' \
+        "$RJ_RUN_ID" "$RJ_RUN_ID" > "$inst/releases/state.json"
+    mkdir -p "$RJ_ROOT/df-bin"
+    {
+        printf '#!/bin/bash\n'
+        printf 'case "$1" in\n'
+        printf '  is-active) printf "active\\n" ;;\n'
+        printf '  show)\n'
+        printf '    case "$*" in\n'
+        printf '      *Restart*) printf "\\n" ;;\n'
+        printf '      *MainPID*) printf "999999\\n" ;;\n'
+        printf '      *ControlGroup*) printf "/machine.slice/ensemble-dfdecoy.service\\n" ;;\n'
+        printf '    esac ;;\n'
+        printf 'esac\n'
+        printf 'exit 0\n'
+    } > "$RJ_ROOT/df-bin/systemctl"
+    chmod +x "$RJ_ROOT/df-bin/systemctl"
+    # the decoy port holder (LISTEN socket outside the unit lineage)
+    {
+        printf 'import socket, sys, time\n'
+        printf 's = socket.socket()\n'
+        printf 's.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n'
+        printf 's.bind(("127.0.0.1", int(sys.argv[1])))\n'
+        printf 's.listen(1)\n'
+        printf 'time.sleep(60)\n'
+    } > "$RJ_ROOT/df-holder.py"
+    /usr/bin/python3 "$RJ_ROOT/df-holder.py" "$RJ_DF_PORT" >/dev/null 2>&1 &
+    df_holder=$!
+    sleep 0.5
+    rc=0
+    RJ_EXTRA_PATH="$RJ_ROOT/df-bin" _rj_run "$home" "$RJ_ROOT/t8.log" \
+        ENSEMBLE_SUPERVISION=unit ENSEMBLE_RESTART_UNIT=ensemble-dfdecoy.service || rc=$?
+    kill "$df_holder" 2>/dev/null || true
+    wait "$df_holder" 2>/dev/null || true
+    log="$(cat "$RJ_ROOT/t8.log" 2>/dev/null)"
+    probe="$(_rj_wake_probe "$inst/releases/state.json" 2>/dev/null)"
+    assert_eq "T8 DUAL_FIGHT refuses with exit 78" "78" "$rc"
+    assert_contains "T8 the DUAL_FIGHT fault was detected and journaled" \
+        'supervision DUAL_FIGHT (port-holder-outside-unit-lineage)' \
+        "$(cat "$inst/releases/state.json" 2>/dev/null)"
+    jx_n="$(_rj_probe_get "$probe" JX_COUNT)"
+    case "$jx_n" in
+        0|1) _pass ;;
+        *) _fail "T8 ZERO or ONE executor_exit row (a fence-refused write is legal)" "0|1" "$jx_n" ;;
+    esac
+    # the ordering assert matches that contract EXACTLY: 0 rows => nothing to
+    # order (pass); 1 row => it must be OLDER than the halt; anything else
+    # fails, naming WHICH case broke (the count, or the index pair).
+    if [ "$jx_n" = "0" ]; then
+        _pass
+    elif [ "$jx_n" = "1" ] && [ "$(_rj_probe_get "$probe" JX_IDX)" -lt "$(_rj_probe_get "$probe" TERM_IDX)" ]; then
+        _pass
+    else
+        _fail "T8 the JX row is OLDER than the halt terminal (jx_count=$jx_n)" \
+            "jx_count=0 (nothing to order) OR jx_count=1 with JX_IDX < TERM_IDX" \
+            "jx_count=$jx_n JX=$(_rj_probe_get "$probe" JX_IDX) TERM=$(_rj_probe_get "$probe" TERM_IDX)"
+    fi
+    assert_eq "T8 halt is the NEWEST authoritative terminal" "halt" "$(_rj_probe_get "$probe" TERM_EVENT)"
+    assert_eq "T8 wake_terminal_event_after(kind=restart) resolves halt" "halt" "$(_rj_probe_get "$probe" WAKE)"
+    assert_eq "T8 the failure outcome renders the halted label (recovery-class)" \
+        "halted-for-human" "$(_rj_probe_get "$probe" LABEL)"
+    # the recovery-line composition: the sweep renders the escape hatch exactly
+    # for halt|restart_gate|stop_forced_kill (a pure membership test on the
+    # RESOLVED event — upstream_journal_sweep.py:924) and that line carries
+    # `recovery = … ARM-INTACT-ONLY`. WAKE == halt above satisfies the gate,
+    # so the line IS rendered for this journal (source-pinned here because
+    # instantiating the sweep service needs the full daemon stack).
+    sweep="$REPO_ROOT/daemon/services/upgrade_journal_sweep.py"
+    if grep -q 'terminal_outcome in ("halt", "restart_gate", "stop_forced_kill")' "$sweep" \
+       && grep -q 'recovery = ' "$sweep" && grep -q 'ARM-INTACT-ONLY' "$sweep"; then
+        _pass
+    else
+        _fail "T8 the sweep's recovery-line gate/literals are present (halt => recovery line rendered)" \
+            "gate + 'recovery = ' + ARM-INTACT-ONLY" "missing in $sweep"
+    fi
+    if [ ! -d "$inst/releases/rollback.lock.d" ]; then _pass; else
+        _fail "T8 the pipeline lock was released on the fault exit"
+    fi
+    # structural: the wrapper covers ALL THREE emitters by the same prefix
+    # (systemd + both launchd twins), so the untestable-here launchd arms are
+    # covered by the identical code path.
+    if grep -q "'supervision DUAL_FIGHT ('\*" "$UPGRADE_DIR/restart.sh" \
+       && [ "$(grep -c 'journal_history_append halt "supervision DUAL_FIGHT (' "$UPGRADE_DIR/lib.sh")" = "3" ]; then
+        _pass
+    else
+        _fail "T8 the DUAL_FIGHT prefix wrapper covers all 3 lib.sh emitters" \
+            "1 prefix branch + 3 emitters" \
+            "branch=$(grep -c "supervision DUAL_FIGHT ('" "$UPGRADE_DIR/restart.sh") emitters=$(grep -c 'journal_history_append halt "supervision DUAL_FIGHT (' "$UPGRADE_DIR/lib.sh")"
+    fi
+
+    return 0
+}
+
+if [ "${RJ_ONLY:-}" = "restart-executor" ]; then
+    _rj_restart_executor_sections
+    printf '\n== summary: %d passed, %d failed ==\n' "$PASS" "$FAIL"
+    if [ "$FAIL" -gt 0 ]; then
+        printf 'failed:%s\n' "$FAILED_TESTS"
+        exit 1
+    fi
+    exit 0
+fi
+
 # ─── 1. syntax gates ────────────────────────────────────────────────────────
 section "syntax gates"
 # Batch C doc fix: this used to read `bash -n … || [ "$s" = lib ]` — the
@@ -3412,6 +4242,11 @@ assert_not_re_d5 "LD-1h in_flight remains OPEN (no close before a green disposit
 assert_not_re_d5 "LD-1i NO 8a writes this tick (current stays at the pre-flip value)" "\"current\": ?\"$D5RJ_T3\"" "$D5RJ_SWEEP_J"
 assert_not_contains "LD-1j no sweep_rollback (the closer's bar — not a weaker absent-class trigger)" '"event":"sweep_rollback"' "$D5RJ_SWEEP_J"
 assert_contains "LD-1k the closer path remains reachable (the defer is the reachable state)" '"event":"sweep_deferred"' "$D5RJ_SWEEP_J"
+
+# ─── 20. restart-executor poison row / bounded retry / self-journal ─────────
+# (definition + selective entrypoint live near the top, after the helpers;
+# invoked here in the normal flow)
+_rj_restart_executor_sections
 
 # ─── summary ────────────────────────────────────────────────────────────────
 printf '\n== summary: %d passed, %d failed ==\n' "$PASS" "$FAIL"

@@ -7,8 +7,11 @@
 **The one-line contract this runbook exists to protect:**
 
 > The public namespace is **exactly `PathPrefix /views/public`** — nothing narrower
-> and nothing wider, in BOTH deployment states. The canonical passcode gate is
-> **daemon-side**; proxies are **pure passthrough**. Never exempt `/views` or `/api`.
+> and nothing wider, in **every** deployment placement. The canonical passcode gate is
+> **daemon-side** (in whichever process serves the lane); proxies are **pure
+> passthrough**. Never exempt `/views` or `/api`.
+
+**The two axes, and they compose.** State A / State B below are the **auth-front** axis (oauth2-proxy vs the in-house module). The **third placement** — ENSEMBLE-53's standalone public surface — moves the lane to its own process/port (`192.168.1.151:9850`); the namespace, the gate and the prefix discipline are UNCHANGED, only the address the edge routes to (and therefore the process the probe reads) differs. See `docs/runbooks/live-views-standalone.md` for the install/enable/flip acts; this runbook's drills still hold, with one substitution: wherever a probe reads `:9797`, the standalone placement's probe reads `:9850`.
 
 ---
 
@@ -71,6 +74,27 @@ oauth2-proxy (State A), in-house OAuth2/OIDC module (State B), or direct — the
 `/views/public/*` is the daemon: per-IP token bucket → 10-strike durable lock → Fernet
 verify → grant cookie → audit. Any proposal to re-authenticate or broaden this prefix
 at a proxy must revisit the canonical-gate contract first.
+
+### 0.1 The standalone placement (ENSEMBLE-53) — what changes and what does NOT
+
+When the public surface runs as its OWN process (the same promoted binary under
+`ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE=public-surface`, bound to `192.168.1.151:9850`):
+
+- **Changes:** the edge's `PathPrefix /views/public` rule points at **`192.168.1.151:9850`**
+  (not the main's `9797`); the per-node `ufw` allow rules move to `9850`; the health probe
+  becomes a DIRECT LAN probe of `http://192.168.1.151:9850/views/livez` (it answers the
+  standalone's five-key body, `roots` dropped).
+- **Does NOT change:** the namespace (still exactly `PathPrefix /views/public` and the
+  same four things riding it), the daemon-side gate (the passcode tables are the same DB
+  rows; the public process registers no auth middleware, so there is no exemption to
+  apply), the `/views/assets/**` default-deny, and the direct lane's OAuth guard.
+- **The role and the bind come from the ENVIRONMENT (the unit), never the shared
+  `config.yaml`** — a yaml `standalone_role` / `standalone_bind_*` is IGNORED and
+  reported loudly at boot. The `live_views.external_base_url` flip still uses the shared
+  yaml key (the standalone runbook §4).
+- **The main's 410 fence is PHASE B and is NOT mounted in this release** — until it
+  lands, the main also serves `/views/public`; the split is a routing split, not yet a
+  refusal.
 
 ---
 
@@ -332,8 +356,10 @@ The exemption is **exactly** `PathPrefix /views/public` — **nothing wider, eve
 - **Correct public entry point:** `https://www.ensem.dev/views/public/<root>/<path>` —
   HTTPS at the edge, so the grant cookie (`HttpOnly; Secure; SameSite=Lax`, 24h) is
   stored normally.
-- **Caveat — direct plain-HTTP LAN access:** hitting the daemon directly at
-  `http://192.168.1.151:9797/views/public/...` is a **non-secure context**; the browser
+- **Caveat — direct plain-HTTP LAN access:** hitting the serving process directly at
+  `http://192.168.1.151:9797/views/public/...` (the main, single-port placement) or
+  `http://192.168.1.151:9850/views/public/...` (the standalone placement) is a
+  **non-secure context**; the browser
   will **refuse to store the `Secure` grant cookie**, so verification appears to
   "not stick" and the interstitial re-renders on each request. This is **expected**
   behavior, not a bug.
@@ -625,6 +651,9 @@ never by assumption.**
   (branch `feature/ensemble-views-public-exemption`, data-center-scripts repo —
   NOT applied until the §1.3 ceremony).
 - Subsystem summary + operator smoke: `docs/runbooks/live-views.md` §9.
+- The standalone placement (own process / own port, install → flip → rollback):
+  `docs/runbooks/live-views-standalone.md`; doctrine:
+  `docs/guidelines/guideline-live-views-standalone.md`.
 - Code anchors (verified at HEAD `b683a545e`): `PUBLIC_NAMESPACE`
   (`daemon/services/live_views.py:155`); prefix tag call
   (`daemon/api.py:4205`, after `include_router` `:4180`); PUBLIC exact-tag loop

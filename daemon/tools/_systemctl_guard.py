@@ -204,6 +204,7 @@ LIVE_NAME_PATTERNS: tuple[str, ...] = (
     "ensemble-daemon",
     "ensemble-main",
     "ensemble-demo",
+    "ensemble-views",
     "agents-ensemble",
 )
 
@@ -212,6 +213,7 @@ MEANINGFUL_PATH_PATTERNS: tuple[tuple[str, str], ...] = (
     ("9797", r"\b9797\b"),
     ("9798", r"\b9798\b"),
     ("7979", r"\b7979\b"),
+    ("9850", r"\b9850\b"),
 )
 
 #: Read-only ``systemctl`` verbs — ALLOWED against any unit, including the
@@ -676,7 +678,7 @@ _MUTATING_VERB_RE = re.compile(
 #: semantics, exactly as that guard matched it — the shape must never be
 #: WEAKER than the guard it replaces).
 _ENSEMBLE_TOKEN_RE = re.compile(
-    r"(?:ensemble-prod|ensemble-daemon|ensemble-main|ensemble-demo|agents-ensemble)"
+    r"(?:ensemble-prod|ensemble-daemon|ensemble-main|ensemble-demo|ensemble-views|agents-ensemble)"
 )
 
 #: Refusal token for the laundering family (payload handed to an executor).
