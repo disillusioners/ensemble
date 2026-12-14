@@ -105,6 +105,7 @@ class Actuator:
         fences: Any,
         job_queue_service_provider: Callable[[], Any] | None = None,
         agent_exists: Callable[[str], bool] | None = None,
+        alert_emitter: Callable[..., Any] | None = None,
     ) -> None:
         self._engine = engine
         self._config = config
@@ -112,6 +113,9 @@ class Actuator:
         self._fences = fences
         self._job_queue_service_provider = job_queue_service_provider
         self._agent_exists = agent_exists
+        # ND-2: the DISPATCHED receipt emitter for a lane that landed while
+        # its dispatch was cancelled (rule 5 — never unannounced).
+        self._alert_emitter = alert_emitter
         # C1 (fix-round 2): the IN-PROCESS reservation lock. The rule-6
         # read (``pre_dispatch``) and the anchor RESERVATION must be one
         # atomic step, otherwise two concurrent ticks can both read
@@ -350,6 +354,10 @@ class Actuator:
         finally:
             self._dispatch_lock.release()
 
+        # ND-2: the OUTCOME GATE — flips the moment a REAL lane is known
+        # to have landed (the settle below), so no later handler ever
+        # compensates (voids) a live 24 h bar.
+        lane_landed = False
         try:
             # ── 3. the commission ──────────────────────────────────────────────
             message = self.build_commission(verdict, kind, reason=reason)
@@ -370,11 +378,17 @@ class Actuator:
                         "not possible (fail-closed; the reservation was voided)"
                     ),
                 )
-            try:
-                # C1: enqueue is ``async def`` on the real JobQueueService —
-                # it MUST be awaited, otherwise the coroutine is dropped, no
-                # job exists, and the receipt would name a phantom lane.
-                job = await job_queue_service.enqueue(
+            # ND-2: SETTLE BY OUTCOME, NOT BY CANCELLATION. ``enqueue``
+            # commits its JobItem in a worker thread (asyncio.to_thread) —
+            # cancelling the await does NOT stop that thread, so the job can
+            # LAND while the handler compensates. The shield keeps the
+            # coroutine alive so the REAL outcome decides: a lane that
+            # landed KEEPS its rule-6 bar (stamped), keeps the token burned
+            # and is ANNOUNCED (rule 5); only a no-lane outcome compensates
+            # (void + release). The idempotency key makes a retry unable to
+            # mint a second job for the same reservation.
+            enqueue_future = asyncio.ensure_future(
+                job_queue_service.enqueue(
                     agent_id=agent_id,
                     message=message,
                     source="disk_watchdog",
@@ -390,7 +404,73 @@ class Actuator:
                         }
                     },
                     job_type="task",
+                    idempotency_key=(
+                        f"disk-watchdog:{reserved_anchor_id}"
+                        if reserved_anchor_id is not None
+                        else None
+                    ),
                 )
+            )
+            try:
+                job = await asyncio.shield(enqueue_future)
+            except asyncio.CancelledError:
+                # Settle by the REAL outcome BEFORE compensating.
+                job = None
+                settle_error = None
+                if enqueue_future.done():
+                    if not enqueue_future.cancelled():
+                        try:
+                            job = enqueue_future.result()
+                        except Exception as exc:  # noqa: BLE001 — the REAL error
+                            settle_error = exc
+                else:
+                    try:
+                        job = await enqueue_future
+                    except asyncio.CancelledError:
+                        job = None
+                    except Exception as exc:  # noqa: BLE001
+                        settle_error = exc
+                lane_ref = (
+                    str(getattr(job, "job_id", "") or "")
+                    if job is not None
+                    else ""
+                )
+                if lane_ref:
+                    # A REAL lane landed — NEVER compensate it, whatever
+                    # happens next (a cancel during the announce included).
+                    lane_landed = True
+                if lane_ref and reserved_anchor_id is not None:
+                    # A REAL lane landed: claim the bar, ANNOUNCE it, then
+                    # let the cancellation propagate (never swallowed).
+                    try:
+                        self._fences.stamp_anchor(reserved_anchor_id, lane_ref)
+                    except Exception:  # noqa: BLE001 — the lane IS real
+                        logger.exception(
+                            "[disk-watchdog] settle STAMP failed — the lane "
+                            "landed but its anchor is unstamped; inspect "
+                            "disk_watchdog_lane_anchor id=%s",
+                            reserved_anchor_id,
+                        )
+                    await self._announce_dispatched(
+                        job,
+                        verdict,
+                        kind=kind,
+                        reason=reason,
+                        agent_id=agent_id,
+                        requester=requester,
+                    )
+                    raise
+                if settle_error is not None:
+                    logger.warning(
+                        "[disk-watchdog] dispatch failed during the "
+                        "cancelled settle (%s: %s) — no lane landed",
+                        type(settle_error).__name__,
+                        settle_error,
+                    )
+                # No lane landed → compensate, then re-raise the
+                # cancellation.
+                self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
+                raise
             except Exception as exc:  # noqa: BLE001 — fail-closed, said via alert
                 # W3 + C1: VOID the reservation — no live anchor survives a
                 # failed dispatch (rule 6 would otherwise bar the population
@@ -448,14 +528,19 @@ class Actuator:
             )
 
         except asyncio.CancelledError:
-            # B1/R1: cancellation-safe compensation, then RE-RAISE
-            # (the cancellation is never swallowed).
-            self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
+            # B1/R1 + ND-2: compensate ONLY when NO lane landed — the
+            # settle above has already stamped + announced a real lane
+            # (compensating it would void a live 24 h bar). Then
+            # RE-RAISE (the cancellation is never swallowed).
+            if not lane_landed:
+                self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
             raise
         except BaseException:
-            # Any other BaseException (SystemExit/KeyboardInterrupt):
-            # the same compensation; the original is never swallowed.
-            self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
+            # Any other BaseException (SystemExit/KeyboardInterrupt): the
+            # same OUTCOME-GATED compensation; the original is never
+            # swallowed.
+            if not lane_landed:
+                self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
             raise
 
     def _compensate_cancelled_dispatch(self, reserved_anchor_id, verdict) -> None:
@@ -492,6 +577,58 @@ class Actuator:
                     "[disk-watchdog] cancellation compensation: token "
                     "RELEASE failed"
                 )
+
+    async def _announce_dispatched(
+        self,
+        job: Any,
+        verdict: ReclaimVerdict,
+        *,
+        kind: str,
+        reason: str,
+        agent_id: str,
+        requester: str | None,
+    ) -> None:
+        """ND-2 / rule 5: the DISPATCHED receipt for a lane that LANDED
+        while its dispatch was being cancelled.
+
+        ``follow_through``'s own receipt never runs in that case (the
+        cancellation propagates), so THIS is the only announcement — a
+        real lane is never unannounced.
+        """
+        lane_ref = str(getattr(job, "job_id", "") or "")
+        severity = (
+            "critical" if getattr(verdict, "relay", False) else "caution"
+        )
+        text = (
+            "disk watchdog sustained breach — reclaim lane DISPATCHED "
+            f"(settled by outcome after cancellation): kind={kind} "
+            f"agent={agent_id} lane_ref={lane_ref}"
+        )
+        emitter = self._alert_emitter
+        if emitter is None:
+            logger.warning(
+                "[disk-watchdog] %s (no alert emitter wired)", text
+            )
+            return
+        try:
+            await emitter(
+                severity=severity,
+                text=text,
+                payload={
+                    "lane_ref": lane_ref,
+                    "agent": agent_id,
+                    "kind": kind,
+                    "reason": reason,
+                    "requester": requester or "scheduled-fire",
+                    "settled": "cancelled-dispatch",
+                },
+            )
+        except Exception:  # noqa: BLE001 — the lane is real; best-effort
+            logger.exception(
+                "[disk-watchdog] dispatched-lane ANNOUNCE failed "
+                "(lane_ref=%s)",
+                lane_ref,
+            )
 
     # ── helpers ─────────────────────────────────────────────────────────
 

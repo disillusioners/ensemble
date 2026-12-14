@@ -98,21 +98,22 @@ def publish(
 ) -> None:
     """Set + publish all three gauges (unconditional — no flag gate).
 
-    ``last_sample_age_s`` None (never sampled) publishes 0.0 so the
-    gauge exists from arm time; a missing series would make the
-    backstop reader report ``metric_never_published`` — a LEGAL
-    on_no_data=closed skip, but a series that exists and reads 0 is
-    kinder to operators.
+    ``last_sample_age_s`` None (never sampled) publishes NOTHING for
+    the age gauge — a false 0.0 would read as "fresh/healthy" (the
+    liveness lie). The series stays absent until a REAL sample lands;
+    the backstop reader then reports ``metric_never_published`` — an
+    HONEST skip, not a lie.
     """
     gauges = register_gauges()
     try:
         gauges[GAUGE_UP].set(1.0 if up else 0.0)
-        gauges[GAUGE_LAST_AGE].set(
-            float(last_sample_age_s) if last_sample_age_s is not None else 0.0
-        )
         gauges[GAUGE_SUSTAINED].set(1.0 if sustained else 0.0)
-        for metric in gauges.values():
-            metric.publish(force=True)
+        if last_sample_age_s is not None:
+            # A REAL sample age — the only case the age gauge is set.
+            gauges[GAUGE_LAST_AGE].set(float(last_sample_age_s))
+            gauges[GAUGE_LAST_AGE].publish(force=True)
+        gauges[GAUGE_UP].publish(force=True)
+        gauges[GAUGE_SUSTAINED].publish(force=True)
     except Exception:  # noqa: BLE001 — a metrics substrate failure
         # must never kill the watchdog (liveness is advisory here)
         logger.warning(

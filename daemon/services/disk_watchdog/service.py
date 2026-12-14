@@ -142,6 +142,9 @@ class DiskWatchdogService:
             job_queue_service_provider=lambda: getattr(
                 manager, "_job_queue_service", None
             ),
+            # ND-2: the DISPATCHED receipt for a lane that landed while
+            # its dispatch was cancelled (rule 5 — never unannounced).
+            alert_emitter=self._emit_dispatch_receipt,
         )
         self.alerter = alerter or Alerter(engine, manager=manager)
         self._ensure_backstop = ensure_backstop
@@ -221,23 +224,26 @@ class DiskWatchdogService:
         thread = self.sampler.stop()
         drained = 0
         # W-3: drain tracked on-loop hand-off tasks (and any alert tasks
-        # they spawned). Bounded; a leftover is REPORTED, never silently
-        # dropped.
-        for _ in range(3):
+        # they spawned) under ONE deadline — never N×timeout. A leftover
+        # is REPORTED, never silently dropped.
+        drain_loop = asyncio.get_running_loop()
+        deadline = drain_loop.time() + HANDOFF_DRAIN_TIMEOUT_S
+        while True:
             pending = [t for t in list(self._onloop_tasks) if not t.done()]
             if not pending:
                 break
-            try:
-                done, still = await asyncio.wait(
-                    pending, timeout=HANDOFF_DRAIN_TIMEOUT_S
-                )
-                drained += len(done)
-                for _leftover in still:
+            remaining = deadline - drain_loop.time()
+            if remaining <= 0:
+                for _leftover in pending:
                     logger.warning(
                         "[disk-watchdog] on-loop hand-off still pending at "
                         "disarm after %.0fs — abandoning (tracked task)",
                         HANDOFF_DRAIN_TIMEOUT_S,
                     )
+                break
+            try:
+                done, _still = await asyncio.wait(pending, timeout=remaining)
+                drained += len(done)
             except Exception:  # noqa: BLE001 — disarm never raises on drain
                 logger.exception(
                     "[disk-watchdog] on-loop hand-off DRAIN failed"
@@ -339,6 +345,43 @@ class DiskWatchdogService:
         if not task.cancelled():
             task.exception()  # retrieve — never leave an unretrieved exc
 
+    async def _emit_dispatch_receipt(
+        self, *, severity: str, text: str, payload: dict
+    ) -> None:
+        """ND-2: the DISPATCHED alert for a lane that landed while its
+        dispatch was cancelled — the only receipt in that case."""
+        await self._alert_once(
+            key=("dispatched_settled",),
+            severity=severity,
+            state="firing",
+            text=text,
+            used_ratio=0.0,
+            avail_bytes=0,
+            payload=payload,
+            cfg=self.config,
+        )
+
+    def _schedule_handoff_alert(self, loop, exc: BaseException) -> None:
+        """W-3 residual: escalate a BOUND-LOOP hand-off failure to an
+        ALERT (rule 5) — scheduled ON the loop (thread-safe) and TRACKED
+        so ``disarm`` drains it. Best-effort: never raises into the
+        sampler thread."""
+        try:
+            loop.call_soon_threadsafe(self._spawn_handoff_alert, exc)
+        except RuntimeError:  # loop closed — the log stands
+            logger.warning(
+                "[disk-watchdog] hand-off alert could not be scheduled "
+                "(loop closed)"
+            )
+
+    def _spawn_handoff_alert(self, exc: BaseException) -> None:
+        """Runs ON the loop: create + track the hand-off alert task."""
+        task = asyncio.get_running_loop().create_task(
+            self._alert_handoff_failure(exc)
+        )
+        self._onloop_tasks.add(task)
+        task.add_done_callback(self._discard_task)
+
     async def _alert_handoff_failure(self, exc: BaseException) -> None:
         """W-3 / rule 5: SAY an on-loop hand-off failure (alert, not log)."""
         try:
@@ -390,19 +433,33 @@ class DiskWatchdogService:
             future = asyncio.run_coroutine_threadsafe(coro, loop)
             try:
                 future.result(timeout=FOLLOW_THROUGH_TIMEOUT_S)
-            except Exception:  # noqa: BLE001 — never kill the sampler
+            except Exception as exc:  # noqa: BLE001 — never kill the sampler
                 logger.warning(
-                    "[disk-watchdog] handed coroutine failed (bound loop)",
+                    "[disk-watchdog] handed coroutine failed (bound loop) "
+                    "— escalating to an alert",
                     exc_info=True,
                 )
+                # W-3 residual: ALERT (rule 5), tracked for the drain.
+                self._schedule_handoff_alert(loop, exc)
         else:
             try:
                 asyncio.run(coro)
-            except Exception:  # noqa: BLE001 — contained, logged
+            except Exception as exc:  # noqa: BLE001 — contained, ALERTED
                 logger.warning(
-                    "[disk-watchdog] handed coroutine failed (thread loop)",
+                    "[disk-watchdog] handed coroutine failed (thread loop) "
+                    "— escalating to an alert",
                     exc_info=True,
                 )
+                # No bound loop here: the alert runs to completion on a
+                # fresh loop of our own (nothing left to track — it
+                # finishes before we return).
+                try:
+                    asyncio.run(self._alert_handoff_failure(exc))
+                except Exception:  # noqa: BLE001 — alerting is fail-open
+                    logger.exception(
+                        "[disk-watchdog] hand-off failure ALERT failed "
+                        "(thread loop)"
+                    )
 
     def _schedule_follow_through(
         self, verdict: ReclaimVerdict, *, reason: str
@@ -817,42 +874,21 @@ class DiskWatchdogService:
             started = await scheduling_service._rebuild_register_start(
                 self._backstop_source_id, row
             )
-        except Exception as exc:  # noqa: BLE001 — row persists; fires on boot
+        except Exception as exc:  # noqa: BLE001 — durable via status reset
             logger.warning(
                 "[disk-watchdog] backstop adapter start failed (durable: "
                 "status=starting so the next boot starts it): %s",
                 exc,
             )
-        if not started:
-            # W-5: never a silent "ensured" — SAY the degraded start.
-            logger.warning(
-                "[disk-watchdog] backstop adapter NOT running now — row "
-                "status reset to 'starting' (durable across restart)"
+            await self.alert_backstop_start_failed(
+                self._backstop_source_id, context="mint", error=str(exc)
             )
-            try:
-                await self._alert_once(
-                    key=("backstop_start_failed",),
-                    severity="caution",
-                    state="firing",
-                    text=(
-                        "disk watchdog backstop schedule is NOT running now "
-                        f"(source_id={self._backstop_source_id}) — the row "
-                        "is reset to status='starting' so the next boot "
-                        "starts it; the immediate start failed or was "
-                        "skipped."
-                    ),
-                    used_ratio=0.0,
-                    avail_bytes=0,
-                    payload={
-                        "source_id": self._backstop_source_id,
-                        "durable": "status=starting, autostart=True",
-                    },
-                    cfg=self.config,
-                )
-            except Exception:  # noqa: BLE001 — alerting is fail-open
-                logger.exception(
-                    "[disk-watchdog] backstop start-failure alert failed"
-                )
+        if not started:
+            # W-5/ND-1: never a silent "ensured" — ONE alert helper for
+            # BOTH paths (mint + adopt) and BOTH failure shapes.
+            await self.alert_backstop_start_failed(
+                self._backstop_source_id, context="mint", error=None
+            )
         logger.info(
             "[disk-watchdog] backstop schedule ensured: label=%s "
             "source_id=%s (system_owned=True, condition=%s)",
@@ -861,6 +897,46 @@ class DiskWatchdogService:
             condition,
         )
         return self._backstop_source_id
+
+    async def alert_backstop_start_failed(
+        self, source_id: str | None, *, context: str, error: str | None = None
+    ) -> None:
+        """ND-1: ONE alert for a backstop start failure — called from
+        BOTH the mint and adopt paths and BOTH failure shapes (returned
+        False, raised). A start failure is never log-only (rule 5)."""
+        logger.warning(
+            "[disk-watchdog] backstop start FAILED (context=%s, "
+            "source_id=%s, error=%s) — alerting",
+            context,
+            source_id,
+            error,
+        )
+        try:
+            await self._alert_once(
+                key=("backstop_start_failed",),
+                severity="caution",
+                state="firing",
+                text=(
+                    "disk watchdog backstop schedule is NOT running now "
+                    f"(source_id={source_id}, context={context}) — the row "
+                    "is reset to status='starting' so the next boot starts "
+                    "it; the immediate start failed or was skipped. "
+                    f"error={error}"
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={
+                    "source_id": source_id,
+                    "context": context,
+                    "error": error,
+                    "durable": "status=starting, autostart=True",
+                },
+                cfg=self.config,
+            )
+        except Exception:  # noqa: BLE001 — alerting is fail-open
+            logger.exception(
+                "[disk-watchdog] backstop start-failure alert failed"
+            )
 
     async def _reset_backstop_status(self, repo: Any, source_id: str | None) -> None:
         """W-5: persist a non-stopped status so the BOOT FILTER starts
@@ -962,11 +1038,17 @@ class DiskWatchdogService:
                         "row reset to status=starting (durable: the next "
                         "boot starts it)"
                     )
+                    await self.alert_backstop_start_failed(
+                        source_id, context="adopt", error=None
+                    )
             except Exception as exc:  # noqa: BLE001 — durable via status
                 logger.warning(
                     "[disk-watchdog] adopted backstop start failed (durable: "
                     "status=starting so the next boot starts it): %s",
                     exc,
+                )
+                await self.alert_backstop_start_failed(
+                    source_id, context="adopt", error=str(exc)
                 )
         self._backstop_source_id = source_id
         return source_id

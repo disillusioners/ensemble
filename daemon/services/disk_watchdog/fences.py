@@ -263,6 +263,13 @@ class Fences:
         )
         return storage.insert_anchor(self._engine, row)
 
+    def stamp_anchor(self, anchor_id: int, lane_ref: str) -> None:
+        """ND-2: stamp the REAL lane reference onto a reservation whose
+        dispatch LANDED while its caller was cancelled (the outcome
+        settle). Same write as ``update_anchor``; named for the settle.
+        """
+        self.update_anchor(anchor_id, lane_ref)
+
     def update_anchor(self, anchor_id: int, lane_ref: str) -> None:
         """Stamp the REAL lane reference onto a reserved anchor (C1)."""
         storage.update_anchor_lane_ref(self._engine, anchor_id, lane_ref)
