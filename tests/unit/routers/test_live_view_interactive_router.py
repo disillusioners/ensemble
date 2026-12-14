@@ -1204,8 +1204,9 @@ def _notify_spy_manager(
 ):
     """A manager double whose spawn lane is a recording AsyncMock.
 
-    ``status`` is the creator session's liveness (RUNNING / IDLE) —
-    the message lane does not consult it, so both values must behave
+    ``status`` is the creator session's state datum (RUNNING / IDLE,
+    plus the terminal COMPLETED / TERMINATED / ERROR / FAILED) — the
+    message lane does not consult it, so every value must behave
     identically (REGRESSION 1). ``absent=True`` makes the enqueue
     raise the exact real-manager ValueError (REGRESSION 2).
     ``enqueue_error`` raises a NON-ValueError from the message lane
@@ -1282,15 +1283,26 @@ def _assert_router_no_fresh_spawn(manager, jobs, creator_instance_id):
     )
 
 
-@pytest.mark.parametrize("creator_status", ["RUNNING", "IDLE"])
+# The creator-session status is an INPUT DATUM to the double: the
+# message lane never consults it, so a LIVE session (RUNNING / IDLE)
+# and a TERMINAL one (COMPLETED / TERMINATED / ERROR / FAILED — the
+# statuses a send_message would revive) must behave IDENTICALLY: the
+# enqueue lands on the SAME creator instance id EXACTLY once and
+# nothing is ever spawned.
+@pytest.mark.parametrize(
+    "creator_status",
+    ["RUNNING", "IDLE", "COMPLETED", "TERMINATED", "ERROR", "FAILED"],
+)
 def test_notify_regression_live_session_delivery(
     service: _FakeInteractiveService,
     job_service: _FakeJobService,
     creator_status: str,
 ):
-    """REGRESSION 1 — a LIVE creator session (RUNNING or IDLE) is
-    delivered to IN PLACE via the message lane: same instance id,
-    zero spawns, zero new instance rows, zero task-type job rows.
+    """REGRESSION 1 — a LIVE or TERMINAL creator session (RUNNING /
+    IDLE / COMPLETED / TERMINATED / ERROR / FAILED) is delivered to
+    IN PLACE via the message lane: same instance id, exactly ONE
+    enqueue, zero spawns, zero new instance rows, zero task-type job
+    rows.
     """
     manager = _notify_spy_manager(status=creator_status)
     app = _build_app(
@@ -1314,6 +1326,10 @@ def test_notify_regression_live_session_delivery(
     assert payload["creator_instance_id"] == "inst-designer-1"
     assert service.notified == [_VIEW_ID]
     _assert_router_no_fresh_spawn(manager, job_service, "inst-designer-1")
+    # (v) the message job is enqueued EXACTLY once — no duplicate
+    # creator signal, no retry storm, no second lane.
+    manager.enqueue_message_job.assert_awaited_once()
+    assert len(manager.message_calls) == 1
 
 
 def test_notify_regression_absent_instance_503_no_spawn(

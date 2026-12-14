@@ -116,6 +116,7 @@ OPEN on internal error, the passcode limiter's posture.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -1152,7 +1153,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         if not callable(read):
             return _uniform_404()
         try:
-            row = read(view_id, ordinal_int)
+            row = await asyncio.to_thread(read, view_id, ordinal_int)
         except Exception as exc:  # noqa: BLE001 — fail closed
             # Q1.3: log the PREFIX + exception TYPE only — never the
             # full view id and never the exception text (a DB error
@@ -1177,7 +1178,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         question_text = ""
         if callable(question):
             try:
-                for q in question(view_id):
+                for q in await asyncio.to_thread(question, view_id):
                     if str(getattr(q, "ordinal", "")) == str(ordinal_int):
                         question_text = str(getattr(q, "question_text", "") or "")
                         break
@@ -1243,7 +1244,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         if not callable(read):
             return _uniform_404()
         try:
-            row = read(view_id, ordinal_int, index_int)
+            row = await asyncio.to_thread(read, view_id, ordinal_int, index_int)
         except Exception as exc:  # noqa: BLE001 — fail closed
             # Q1.3: the PREFIX + exception TYPE only — never the full
             # view id and never the exception text.
@@ -1310,7 +1311,9 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
             return limited
         service, token, view = guard
         try:
-            result = service.commit(view_id, write_token=token)
+            result = await asyncio.to_thread(
+                service.commit, view_id, write_token=token
+            )
         except Exception as exc:  # noqa: BLE001 — mapped to the vocabulary
             return _service_error(exc)
         if isinstance(result, dict) and result.get("error"):
@@ -1320,7 +1323,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         committed_hash = payload.get("answer_set_hash")
         state_for_dedup = None
         try:
-            state_for_dedup = service.read_state(view_id)
+            state_for_dedup = await asyncio.to_thread(service.read_state, view_id)
         except Exception:  # noqa: BLE001
             state_for_dedup = None
         last_notified = None
@@ -1347,8 +1350,10 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 # SECOND creator signal for the SAME answer set (the
                 # "no duplicate creator signals" rule).
                 try:
-                    service.mark_notified(
-                        view_id, last_notified_hash=committed_hash
+                    await asyncio.to_thread(
+                        service.mark_notified,
+                        view_id,
+                        last_notified_hash=committed_hash,
                     )
                 except Exception as exc:  # noqa: BLE001 — best effort
                     logger.warning(
@@ -1397,7 +1402,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         # missing ids/ordinals — no commit row is inserted before the
         # raise). The router maps that error via ``_service_error`` below.
         try:
-            state = service.read_state(view_id)
+            state = await asyncio.to_thread(service.read_state, view_id)
         except Exception as exc:  # noqa: BLE001
             return _service_error(exc)
         if not isinstance(state, dict):
@@ -1416,11 +1421,13 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
             )
             return _uniform_404()
         try:
-            gate(view_id)
+            await asyncio.to_thread(gate, view_id)
         except Exception as exc:  # noqa: BLE001
             return _service_error(exc)
         try:
-            current = service.compute_answer_set_hash(view_id)
+            current = await asyncio.to_thread(
+                service.compute_answer_set_hash, view_id
+            )
         except Exception as exc:  # noqa: BLE001 — mapped to the vocabulary
             return _service_error(exc)
         last_notified = state.get("last_notified_hash")
@@ -1438,7 +1445,9 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
             )
         # insert commit row
         try:
-            commit_result = service.commit(view_id, write_token=token)
+            commit_result = await asyncio.to_thread(
+                service.commit, view_id, write_token=token
+            )
         except Exception as exc:  # noqa: BLE001
             return _service_error(exc)
         if isinstance(commit_result, dict) and commit_result.get("error"):
@@ -1486,7 +1495,11 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         # success: write last_notified (the COMMITTED hash — the hash the
         # commit row carries, not the pre-commit one).
         try:
-            service.mark_notified(view_id, last_notified_hash=answer_set_hash)
+            await asyncio.to_thread(
+                service.mark_notified,
+                view_id,
+                last_notified_hash=answer_set_hash,
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "[LiveViewInteractive] mark_notified failed for %s: %s: %s",
@@ -1495,7 +1508,7 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 exc,
             )
         try:
-            state2 = service.read_state(view_id)
+            state2 = await asyncio.to_thread(service.read_state, view_id)
             notified_at = (
                 state2.get("last_notified_at")
                 if isinstance(state2, dict)
