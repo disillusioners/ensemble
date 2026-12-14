@@ -1,0 +1,8 @@
+=== DELIVERABLE 4: PER-AGENT CENSUS ===
+total scanned: 55
+changed count: 1
+changed: ['agents/developer[v2]/meta.json']
+DIFFS:
+agents/developer[v2]/meta.json:
+  BASE:  {"allow": ["instance", "bash", "proc", "filesystem", "time", "self", "help", "image", "image-gen", "knowledge", "mcp", "context", "shared_meta_kv", "service", "pok", "nest-report", "project_future"], "deny": ["edit_file", "write_file"]}
+  CUR:   {"allow": ["instance", "bash", "proc", "filesystem", "time", "self", "help", "image", "image-gen", "knowledge", "mcp", "context", "shared_meta_kv", "service", "pok", "nest-report", "project_future"], "deny": []}

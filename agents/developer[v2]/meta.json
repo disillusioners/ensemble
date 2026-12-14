@@ -14,7 +14,7 @@
   },
   "tools": {
     "allow": ["instance", "bash", "proc", "filesystem", "time", "self", "help", "image", "image-gen", "knowledge", "mcp", "context", "shared_meta_kv", "service", "pok", "nest-report", "project_future"],
-    "deny": ["edit_file", "write_file"]
+    "deny": []
   },
   "team_members": ["coder", "worker"],
   "recursion_limit_multiplier": 7
