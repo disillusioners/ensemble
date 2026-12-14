@@ -145,6 +145,9 @@ class DiskWatchdogService:
             # ND-2: the DISPATCHED receipt for a lane that landed while
             # its dispatch was cancelled (rule 5 — never unannounced).
             alert_emitter=self._emit_dispatch_receipt,
+            # D4: settlement-spawned tasks are TRACKED so disarm drains
+            # them (a further cancel cannot strand a receipt).
+            task_tracker=self._track_onloop_task,
         )
         self.alerter = alerter or Alerter(engine, manager=manager)
         self._ensure_backstop = ensure_backstop
@@ -223,6 +226,7 @@ class DiskWatchdogService:
         """Stop/join the sampler thread; DRAIN on-loop hand-offs; up=0."""
         thread = self.sampler.stop()
         drained = 0
+        drain_error: BaseException | None = None
         # W-3: drain tracked on-loop hand-off tasks (and any alert tasks
         # they spawned) under ONE deadline — never N×timeout. A leftover
         # is REPORTED, never silently dropped.
@@ -244,9 +248,14 @@ class DiskWatchdogService:
             try:
                 done, _still = await asyncio.wait(pending, timeout=remaining)
                 drained += len(done)
-            except Exception:  # noqa: BLE001 — disarm never raises on drain
-                logger.exception(
-                    "[disk-watchdog] on-loop hand-off DRAIN failed"
+            except BaseException as exc:  # noqa: BLE001 — incl. CancelledError
+                # A CANCELLED shutdown must still clear the set + publish
+                # up=0; the cancellation is re-raised AFTER the cleanup.
+                drain_error = exc
+                logger.warning(
+                    "[disk-watchdog] on-loop hand-off DRAIN interrupted "
+                    "(%s) — cleaning up",
+                    type(exc).__name__,
                 )
                 break
         self._onloop_tasks.clear()
@@ -255,6 +264,9 @@ class DiskWatchdogService:
             last_sample_age_s=self.sampler.last_sample_age_seconds(),
             sustained=False,
         )
+        if drain_error is not None:
+            # Cleanup ran; the interruption (cancellation) still propagates.
+            raise drain_error
         return {
             "stopped": True,
             "thread_joined": thread is not None,
@@ -344,6 +356,11 @@ class DiskWatchdogService:
         self._onloop_tasks.discard(task)
         if not task.cancelled():
             task.exception()  # retrieve — never leave an unretrieved exc
+
+    def _track_onloop_task(self, task: Any) -> None:
+        """D4: track an actuator-spawned announce/alert task for the drain."""
+        self._onloop_tasks.add(task)
+        task.add_done_callback(self._discard_task)
 
     async def _emit_dispatch_receipt(
         self, *, severity: str, text: str, payload: dict
@@ -874,6 +891,14 @@ class DiskWatchdogService:
             started = await scheduling_service._rebuild_register_start(
                 self._backstop_source_id, row
             )
+            if not started:
+                # W-5/ND-1: never a silent "ensured" — ONE alert helper
+                # for BOTH paths (mint + adopt) and BOTH failure shapes.
+                # INSIDE the try: the raise path cannot double-alert
+                # (dedupe-masked before this fix).
+                await self.alert_backstop_start_failed(
+                    self._backstop_source_id, context="mint", error=None
+                )
         except Exception as exc:  # noqa: BLE001 — durable via status reset
             logger.warning(
                 "[disk-watchdog] backstop adapter start failed (durable: "
@@ -882,12 +907,6 @@ class DiskWatchdogService:
             )
             await self.alert_backstop_start_failed(
                 self._backstop_source_id, context="mint", error=str(exc)
-            )
-        if not started:
-            # W-5/ND-1: never a silent "ensured" — ONE alert helper for
-            # BOTH paths (mint + adopt) and BOTH failure shapes.
-            await self.alert_backstop_start_failed(
-                self._backstop_source_id, context="mint", error=None
             )
         logger.info(
             "[disk-watchdog] backstop schedule ensured: label=%s "

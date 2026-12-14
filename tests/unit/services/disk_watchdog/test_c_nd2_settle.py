@@ -96,6 +96,13 @@ async def test_nd2_cancelled_settle_keeps_the_real_lane(engine):
     with pytest.raises(asyncio.CancelledError):
         await task
 
+    # Settlement is COMPLETION-DRIVEN (D1): poll for the stamp + announce.
+    for _ in range(300):
+        anchor = storage.latest_anchor(engine, fences.population())
+        if anchor is not None and anchor.lane_ref and alerts:
+            break
+        await asyncio.sleep(0.01)
+
     # The reservation was NOT voided — the lane is REAL and STAMPED.
     anchor = storage.latest_anchor(engine, fences.population())
     assert anchor is not None, "the reservation was voided although the lane landed"
@@ -270,3 +277,52 @@ def test_liveness_none_age_publishes_no_false_zero(gauge_roster_isolated):
     liveness.publish(up=True, last_sample_age_s=12.5, sustained=False)
     assert spy.sets == [12.5]
     assert spy.publishes == 1
+
+
+@pytest.mark.asyncio
+async def test_nd1_mint_raise_alerts_once(engine, monkeypatch):
+    """ND-1 path×shape cell: mint + RAISED — exactly ONE alert (the
+    raise path must not double-alert through the shared helper)."""
+    import daemon.services.scheduling_service as scheduling_service
+
+    async def _boom(_sid, _row):
+        raise RuntimeError("mint boom")
+
+    monkeypatch.setattr(scheduling_service, "_rebuild_register_start", _boom)
+    repo = _Repo(engine)
+    svc, alerter = _service(engine, repo)
+
+    sid = await svc.ensure_backstop_schedule()
+    assert sid
+    hits = [
+        call
+        for call in alerter.calls
+        if "NOT running now" in str(call.get("text", ""))
+    ]
+    assert len(hits) == 1, f"mint-raise alerted {len(hits)} times"
+    assert hits[0]["payload"]["context"] == "mint"
+    assert "mint boom" in str(hits[0]["payload"]["error"])
+
+
+@pytest.mark.asyncio
+async def test_nd1_adopt_return_false_alerts(engine, monkeypatch):
+    """ND-1 path×shape cell: adopt + returned False."""
+    import daemon.services.scheduling_service as scheduling_service
+
+    async def _no(_sid, _row):
+        return False
+
+    monkeypatch.setattr(scheduling_service, "_rebuild_register_start", _no)
+    repo = _Repo(engine)
+    _make_drifted_protected(repo)
+    svc, alerter = _service(engine, repo)
+
+    sid = await svc.ensure_backstop_schedule()
+    assert sid == "dw-drifted-1"
+    hits = [
+        call
+        for call in alerter.calls
+        if "NOT running now" in str(call.get("text", ""))
+    ]
+    assert len(hits) == 1
+    assert hits[0]["payload"]["context"] == "adopt"

@@ -21,6 +21,7 @@ import asyncio
 import pytest
 
 from daemon.services.disk_watchdog import storage
+from daemon.services.disk_watchdog.actuation import Actuator
 from daemon.services.disk_watchdog.evaluator import (
     KIND_DISK_CLEANUP,
     Evaluator,
@@ -43,36 +44,49 @@ class _CancellingQueue:
 
 
 @pytest.mark.asyncio
-async def test_cancelled_dispatch_voids_reservation_and_rearms_token(engine):
+async def test_cancelled_dispatch_after_entry_is_unknown_and_reserved(engine):
+    """D1 (SUPERSEDES the B1 blanket-compensation pin): a cancellation
+    AFTER the enqueue was ENTERED is UNKNOWN — the to_thread worker may
+    have committed the row. FAIL-CLOSED: the anchor stays RESERVED (the
+    24 h bar stands), the token stays burned, and a CRITICAL alert says
+    so. (The provably-no-job case — cancelled BEFORE entry — still
+    compensates; pinned in ``test_d1_settle_by_future.py``.)"""
     ev = Evaluator(_cfg())
     fences = Fences(engine, _cfg())
     queue = _CancellingQueue()
-    act = _actuator(engine, queue, evaluator=ev, fences=fences)
+    alerts: list[dict] = []
+
+    async def emitter(*, severity, text, payload):
+        alerts.append({"severity": severity, "text": text, "payload": payload})
+
+    act = Actuator(
+        engine,
+        _cfg(),
+        evaluator=ev,
+        fences=fences,
+        job_queue_service_provider=lambda: queue,
+        agent_exists=lambda _a: True,
+        alert_emitter=emitter,
+    )
     verdict = _sustained(ev)
     assert verdict.sustained and verdict.token
 
     with pytest.raises(asyncio.CancelledError):
         await act.dispatch_reclaim_lane(verdict)
+    await asyncio.sleep(0.1)  # let the tracked alert task run
 
-    # (a) the RESERVATION is VOIDED — rule 6 is admissible again (NOT +24 h).
-    assert storage.latest_anchor(engine, fences.population()) is None
+    anchor = storage.latest_anchor(engine, fences.population())
+    assert anchor is not None, "UNKNOWN outcome voided the reservation"
+    assert anchor.lane_ref == ""
     ok, _next_allowed, view = fences.check_lane_window(KIND_DISK_CLEANUP)
-    assert ok is True, f"rule-6 window still barred after cancellation: {view}"
-    # no lane exists from the cancelled attempt.
+    assert ok is False, f"the 24 h bar must stand on UNKNOWN: {view}"
     assert queue.calls == 1
-
-    # (b) the burned TOKEN was RE-ARMED — the retry is not blocked.
+    # the token is NOT released — the lane may exist.
     assert (
         ev.verify_token(
             verdict.token, kind=verdict.kind, population=verdict.population
         )
-        is True
+        is False
     )
-
-    # ...and the SAME verdict now dispatches for real (exactly one lane).
-    jobs = FakeJobQueueService()
-    act2 = _actuator(engine, jobs, evaluator=ev, fences=fences)
-    again = await act2.dispatch_reclaim_lane(verdict)
-    assert again.dispatched is True
-    assert again.lane_ref == "job-0001"
-    assert len(jobs.calls) == 1
+    assert alerts and alerts[0]["severity"] == "critical"
+    assert alerts[0]["payload"]["action"] == "reserved-unknown"

@@ -106,6 +106,7 @@ class Actuator:
         job_queue_service_provider: Callable[[], Any] | None = None,
         agent_exists: Callable[[str], bool] | None = None,
         alert_emitter: Callable[..., Any] | None = None,
+        task_tracker: Callable[[Any], None] | None = None,
     ) -> None:
         self._engine = engine
         self._config = config
@@ -116,6 +117,9 @@ class Actuator:
         # ND-2: the DISPATCHED receipt emitter for a lane that landed while
         # its dispatch was cancelled (rule 5 — never unannounced).
         self._alert_emitter = alert_emitter
+        # D4: registers settlement-spawned tasks with the service's drain
+        # tracker (a further cancel cannot strand a stamped lane's receipt).
+        self._task_tracker = task_tracker
         # C1 (fix-round 2): the IN-PROCESS reservation lock. The rule-6
         # read (``pre_dispatch``) and the anchor RESERVATION must be one
         # atomic step, otherwise two concurrent ticks can both read
@@ -354,10 +358,11 @@ class Actuator:
         finally:
             self._dispatch_lock.release()
 
-        # ND-2: the OUTCOME GATE — flips the moment a REAL lane is known
-        # to have landed (the settle below), so no later handler ever
-        # compensates (voids) a live 24 h bar.
-        lane_landed = False
+        # D1: SETTLEMENT IS DELEGATED to the inner future's done-callback
+        # (registered below). The outer handlers compensate ONLY when no
+        # enqueue future was ever created — otherwise the callback owns the
+        # outcome and a double compensation is forbidden (D2).
+        settlement_delegated = False
         try:
             # ── 3. the commission ──────────────────────────────────────────────
             message = self.build_commission(verdict, kind, reason=reason)
@@ -378,17 +383,25 @@ class Actuator:
                         "not possible (fail-closed; the reservation was voided)"
                     ),
                 )
-            # ND-2: SETTLE BY OUTCOME, NOT BY CANCELLATION. ``enqueue``
-            # commits its JobItem in a worker thread (asyncio.to_thread) —
-            # cancelling the await does NOT stop that thread, so the job can
-            # LAND while the handler compensates. The shield keeps the
-            # coroutine alive so the REAL outcome decides: a lane that
-            # landed KEEPS its rule-6 bar (stamped), keeps the token burned
-            # and is ANNOUNCED (rule 5); only a no-lane outcome compensates
-            # (void + release). The idempotency key makes a retry unable to
-            # mint a second job for the same reservation.
-            enqueue_future = asyncio.ensure_future(
-                job_queue_service.enqueue(
+            # D1 — THE TERMINAL SETTLE. ``enqueue`` commits its JobItem in
+            # a worker thread (asyncio.to_thread) — cancelling the await does
+            # NOT stop that thread, and at shutdown ONE ``_cancel_all_tasks``
+            # pass can cancel BOTH the dispatch task and the inner enqueue
+            # task while the row has already committed. Settlement therefore
+            # runs in a SYNCHRONOUS done-callback on the INNER future —
+            # driven by its OWN completion, so the cancellation count stops
+            # mattering:
+            #   * real job                → stamp the bar + announce (D4);
+            #   * real exception          → compensate (void + release) + alert;
+            #   * cancelled AFTER entry   → UNKNOWN → FAIL-CLOSED (reservation
+            #     LEFT STANDING, token stays burned, CRITICAL alert — D3);
+            #   * cancelled WITHOUT entry → provably no job → compensate.
+            started = False
+
+            async def _run_enqueue():
+                nonlocal started
+                started = True
+                return await job_queue_service.enqueue(
                     agent_id=agent_id,
                     message=message,
                     source="disk_watchdog",
@@ -410,73 +423,48 @@ class Actuator:
                         else None
                     ),
                 )
-            )
+
+            enqueue_future = asyncio.ensure_future(_run_enqueue())
+            settlement = {"settled": False, "compensated": False}
+
+            def _on_enqueue_done(fut: Any) -> None:
+                self._settle_dispatch_by_outcome(
+                    fut,
+                    anchor_id=reserved_anchor_id,
+                    verdict=verdict,
+                    entered=started,
+                    settlement=settlement,
+                    agent_id=agent_id,
+                    kind=kind,
+                    reason=reason,
+                    requester=requester,
+                )
+
+            enqueue_future.add_done_callback(_on_enqueue_done)
+            settlement_delegated = True
+
             try:
                 job = await asyncio.shield(enqueue_future)
             except asyncio.CancelledError:
-                # Settle by the REAL outcome BEFORE compensating.
-                job = None
-                settle_error = None
-                if enqueue_future.done():
-                    if not enqueue_future.cancelled():
-                        try:
-                            job = enqueue_future.result()
-                        except Exception as exc:  # noqa: BLE001 — the REAL error
-                            settle_error = exc
-                else:
-                    try:
-                        job = await enqueue_future
-                    except asyncio.CancelledError:
-                        job = None
-                    except Exception as exc:  # noqa: BLE001
-                        settle_error = exc
-                lane_ref = (
-                    str(getattr(job, "job_id", "") or "")
-                    if job is not None
-                    else ""
-                )
-                if lane_ref:
-                    # A REAL lane landed — NEVER compensate it, whatever
-                    # happens next (a cancel during the announce included).
-                    lane_landed = True
-                if lane_ref and reserved_anchor_id is not None:
-                    # A REAL lane landed: claim the bar, ANNOUNCE it, then
-                    # let the cancellation propagate (never swallowed).
-                    try:
-                        self._fences.stamp_anchor(reserved_anchor_id, lane_ref)
-                    except Exception:  # noqa: BLE001 — the lane IS real
-                        logger.exception(
-                            "[disk-watchdog] settle STAMP failed — the lane "
-                            "landed but its anchor is unstamped; inspect "
-                            "disk_watchdog_lane_anchor id=%s",
-                            reserved_anchor_id,
-                        )
-                    await self._announce_dispatched(
-                        job,
-                        verdict,
-                        kind=kind,
-                        reason=reason,
-                        agent_id=agent_id,
-                        requester=requester,
-                    )
-                    raise
-                if settle_error is not None:
-                    logger.warning(
-                        "[disk-watchdog] dispatch failed during the "
-                        "cancelled settle (%s: %s) — no lane landed",
-                        type(settle_error).__name__,
-                        settle_error,
-                    )
-                # No lane landed → compensate, then re-raise the
-                # cancellation.
-                self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
+                # D1: settlement belongs to the done-callback — NEVER
+                # compensate here (a further cancel cannot strand the
+                # outcome; the callback fires on the future's completion).
                 raise
             except Exception as exc:  # noqa: BLE001 — fail-closed, said via alert
-                # W3 + C1: VOID the reservation — no live anchor survives a
-                # failed dispatch (rule 6 would otherwise bar the population
-                # for 24 h on a lane that never existed).
-                if reserved_anchor_id is not None:
-                    self._fences.void_anchor(reserved_anchor_id)
+                # The done-callback settles (void + release). Apply it
+                # idempotently BEFORE returning the refusal (whichever of
+                # callback/handler runs first, exactly ONE compensation).
+                self._settle_dispatch_by_outcome(
+                    enqueue_future,
+                    anchor_id=reserved_anchor_id,
+                    verdict=verdict,
+                    entered=started,
+                    settlement=settlement,
+                    agent_id=agent_id,
+                    kind=kind,
+                    reason=reason,
+                    requester=requester,
+                )
                 logger.warning(
                     "[disk-watchdog] dispatch failed (%s: %s) — reservation "
                     "voided (fail-closed)",
@@ -491,13 +479,22 @@ class Actuator:
                     ),
                 )
 
+            # Settlement is idempotent: apply it before building the receipt
+            # (the done-callback may already have run, or runs right after).
+            self._settle_dispatch_by_outcome(
+                enqueue_future,
+                anchor_id=reserved_anchor_id,
+                verdict=verdict,
+                entered=started,
+                settlement=settlement,
+                agent_id=agent_id,
+                kind=kind,
+                reason=reason,
+                requester=requester,
+            )
             lane_ref = str(getattr(job, "job_id", "") or "")
             if not lane_ref:
-                # A job object with no id cannot be referenced: the lane would
-                # be a PHANTOM (dispatched=True, lane_ref="") — exactly the C1
-                # defect. Void and refuse instead.
-                if reserved_anchor_id is not None:
-                    self._fences.void_anchor(reserved_anchor_id)
+                # Phantom: the settle compensated (void + release).
                 return DispatchResult(
                     dispatched=False,
                     refused_reason=(
@@ -506,40 +503,26 @@ class Actuator:
                         "reservation was voided)"
                     ),
                 )
-
-            anchor_id = reserved_anchor_id
-            if anchor_id is not None:
-                # Stamp the REAL reference onto the reservation. The row is
-                # the window claim; the stamp is the record.
-                try:
-                    self._fences.update_anchor(anchor_id, lane_ref)
-                except Exception:  # noqa: BLE001 — the lane IS dispatched
-                    logger.exception(
-                        "[disk-watchdog] anchor STAMP failed AFTER dispatch — "
-                        "the reservation stands (window claimed) but its "
-                        "lane_ref is empty; inspect disk_watchdog_lane_anchor"
-                    )
             return DispatchResult(
                 dispatched=True,
                 lane_ref=lane_ref,
                 agent_id=agent_id,
-                anchor_id=anchor_id,
+                anchor_id=reserved_anchor_id,
                 detail={"census": decision.census},
             )
 
         except asyncio.CancelledError:
-            # B1/R1 + ND-2: compensate ONLY when NO lane landed — the
-            # settle above has already stamped + announced a real lane
-            # (compensating it would void a live 24 h bar). Then
-            # RE-RAISE (the cancellation is never swallowed).
-            if not lane_landed:
+            # D1: when the enqueue future exists its done-callback OWNS
+            # settlement — never compensate here (that IS the defect: one
+            # cancel-all pass voided a landed lane's anchor). The
+            # cancellation is never swallowed.
+            if not settlement_delegated:
                 self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
             raise
         except BaseException:
-            # Any other BaseException (SystemExit/KeyboardInterrupt): the
-            # same OUTCOME-GATED compensation; the original is never
-            # swallowed.
-            if not lane_landed:
+            # Any other BaseException: the same delegation rule; the
+            # original is never swallowed.
+            if not settlement_delegated:
                 self._compensate_cancelled_dispatch(reserved_anchor_id, verdict)
             raise
 
@@ -577,6 +560,242 @@ class Actuator:
                     "[disk-watchdog] cancellation compensation: token "
                     "RELEASE failed"
                 )
+
+    def _settle_dispatch_by_outcome(
+        self,
+        fut: Any,
+        *,
+        anchor_id: int | None,
+        verdict: Any,
+        entered: bool,
+        settlement: dict,
+        agent_id: str,
+        kind: str,
+        reason: str,
+        requester: str | None,
+    ) -> None:
+        """D1/D2/D3/D4 — THE settlement: a SYNCHRONOUS done-callback on
+        the INNER enqueue future, driven by its OWN completion.
+
+        Idempotent per reservation (the ``settlement`` ledger): at most ONE
+        void + ONE release, NEVER a double compensation (D2 — a second
+        ``void_anchor(old_id)`` could delete a DIFFERENT, newly-reserved
+        anchor on SQLite rowid reuse).
+        """
+        if settlement.get("settled"):
+            return
+        settlement["settled"] = True
+        try:
+            if fut.cancelled():
+                if entered:
+                    # D1/D3: the enqueue coroutine ENTERED — the to_thread
+                    # worker may have committed the row. UNKNOWN is never
+                    # "no job": FAIL-CLOSED — leave the reservation standing
+                    # (rule 6 stays barred) and the token burned.
+                    logger.error(
+                        "[disk-watchdog] dispatch outcome UNKNOWN — the inner "
+                        "enqueue was cancelled AFTER entry (anchor id=%s may "
+                        "correspond to a COMMITTED job); the reservation is "
+                        "LEFT STANDING (rule 6 barred) and the token stays "
+                        "burned; MANUAL VERIFICATION REQUIRED",
+                        anchor_id,
+                    )
+                    self._emit_settle_alert(
+                        severity="critical",
+                        text=(
+                            "disk watchdog dispatch outcome UNKNOWN — the "
+                            "enqueue was cancelled after entry; anchor "
+                            f"{anchor_id} may correspond to a COMMITTED job. "
+                            "The anchor is left RESERVED (the 24 h bar "
+                            "stands) and the token stays burned; MANUAL "
+                            "VERIFICATION REQUIRED."
+                        ),
+                        payload={
+                            "anchor_id": anchor_id,
+                            "started": True,
+                            "action": "reserved-unknown",
+                        },
+                    )
+                    return
+                self._compensate_and_alert(
+                    anchor_id,
+                    verdict,
+                    settlement,
+                    text=(
+                        "disk watchdog dispatch cancelled BEFORE the enqueue "
+                        f"entered — no job exists; anchor {anchor_id} voided "
+                        "and the token re-armed for a clean retry."
+                    ),
+                    payload={
+                        "anchor_id": anchor_id,
+                        "started": False,
+                        "action": "compensated",
+                    },
+                )
+                return
+            exc = fut.exception()
+            if exc is not None:
+                logger.warning(
+                    "[disk-watchdog] dispatch failed (%s: %s) — reservation "
+                    "voided",
+                    type(exc).__name__,
+                    exc,
+                )
+                self._compensate_and_alert(
+                    anchor_id,
+                    verdict,
+                    settlement,
+                    text=(
+                        "disk watchdog dispatch FAILED "
+                        f"({type(exc).__name__}: {exc}) — anchor {anchor_id} "
+                        "voided and the token re-armed."
+                    ),
+                    payload={
+                        "anchor_id": anchor_id,
+                        "error": f"{type(exc).__name__}: {exc}",
+                        "action": "compensated",
+                    },
+                )
+                return
+            job = fut.result()
+            lane_ref = str(getattr(job, "job_id", "") or "")
+            if not lane_ref:
+                logger.warning(
+                    "[disk-watchdog] enqueue returned a job with NO id — a "
+                    "PHANTOM lane; compensating"
+                )
+                self._compensate_and_alert(
+                    anchor_id,
+                    verdict,
+                    settlement,
+                    text=(
+                        "disk watchdog dispatch returned an id-less job "
+                        f"(phantom) — anchor {anchor_id} voided and the token "
+                        "re-armed."
+                    ),
+                    payload={"anchor_id": anchor_id, "action": "compensated"},
+                )
+                return
+            # A REAL lane: claim the bar, then ANNOUNCE (D4 — tracked task).
+            if anchor_id is not None:
+                try:
+                    self._fences.stamp_anchor(anchor_id, lane_ref)
+                except Exception:  # noqa: BLE001 — the lane IS real
+                    logger.exception(
+                        "[disk-watchdog] settle STAMP failed — the lane "
+                        "landed but its anchor is unstamped; inspect "
+                        "disk_watchdog_lane_anchor id=%s",
+                        anchor_id,
+                    )
+            self._spawn_announce(
+                job,
+                verdict,
+                kind=kind,
+                reason=reason,
+                agent_id=agent_id,
+                requester=requester,
+            )
+        except Exception:  # noqa: BLE001 — a callback must never raise
+            logger.exception(
+                "[disk-watchdog] dispatch SETTLEMENT failed (anchor id=%s)",
+                anchor_id,
+            )
+
+    def _compensate_and_alert(
+        self,
+        anchor_id: int | None,
+        verdict: Any,
+        settlement: dict,
+        *,
+        text: str,
+        payload: dict,
+    ) -> None:
+        """D2: at most ONE void + ONE release per reservation, then SAY it."""
+        if settlement.get("compensated"):
+            return
+        settlement["compensated"] = True
+        self._compensate_cancelled_dispatch(anchor_id, verdict)
+        self._emit_settle_alert(severity="caution", text=text, payload=payload)
+
+    def _emit_settle_alert(
+        self, *, severity: str, text: str, payload: dict
+    ) -> None:
+        """D3: SAY every settle outcome (a callback cannot await — the
+        emitter runs on a TRACKED task)."""
+        emitter = self._alert_emitter
+        if emitter is None:
+            logger.warning(
+                "[disk-watchdog] %s (no alert emitter wired)", text
+            )
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # loop gone — the log stands
+            logger.error("[disk-watchdog] %s", text)
+            return
+        try:
+            task = loop.create_task(
+                emitter(severity=severity, text=text, payload=payload)
+            )
+        except Exception:  # noqa: BLE001 — scheduling is best-effort
+            logger.exception("[disk-watchdog] settle-alert scheduling failed")
+            return
+        self._track_spawned_task(task)
+
+    def _spawn_announce(
+        self,
+        job: Any,
+        verdict: Any,
+        *,
+        kind: str,
+        reason: str,
+        agent_id: str,
+        requester: str | None,
+    ) -> None:
+        """D4: the DISPATCHED announce runs on a TRACKED task — a further
+        cancellation cannot leave a stamped lane unannounced (disarm
+        drains it)."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            logger.error(
+                "[disk-watchdog] dispatched lane NOT announced (no running "
+                "loop): lane_ref=%s",
+                getattr(job, "job_id", "?"),
+            )
+            return
+        try:
+            task = loop.create_task(
+                self._announce_dispatched(
+                    job,
+                    verdict,
+                    kind=kind,
+                    reason=reason,
+                    agent_id=agent_id,
+                    requester=requester,
+                )
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "[disk-watchdog] dispatched-lane announce scheduling failed"
+            )
+            return
+        self._track_spawned_task(task)
+
+    def _track_spawned_task(self, task: Any) -> None:
+        """D4: register a spawned task with the service's drain tracker."""
+        if self._task_tracker is not None:
+            try:
+                self._task_tracker(task)
+                return
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "[disk-watchdog] task tracking failed — the task runs "
+                    "untracked"
+                )
+        task.add_done_callback(
+            lambda t: t.exception() if not t.cancelled() else None
+        )
 
     async def _announce_dispatched(
         self,
