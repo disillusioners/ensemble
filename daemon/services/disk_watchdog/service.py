@@ -964,6 +964,20 @@ class DiskWatchdogService:
                 "not ensured"
             )
             return None
+        # H1: the scheduling module is a LAZY mount — its ``configure(...)``
+        # runs on FIRST access of ``manager.scheduling_service``. The
+        # watchdog arms BEFORE anything else touches that seam, so on a
+        # FIRST boot the backstop's start failed with "scheduling_service is
+        # not configured: source_registry missing" and the row stayed
+        # ``status=starting`` (retry next boot). Touch the seam HERE
+        # (idempotent, manager-owned wiring) so the FIRST boot starts it.
+        try:
+            getattr(self.manager, "scheduling_service", None)
+        except Exception:  # noqa: BLE001 — never blocks the ensure
+            logger.warning(
+                "[disk-watchdog] scheduling-service seam touch failed "
+                "(the backstop retries next boot)", exc_info=True
+            )
         from daemon.services.scheduling_service import SCHEDULER_SOURCE_TYPE
 
         condition = {
