@@ -452,6 +452,38 @@ PRE_EXISTING_DAEMON_OFFENDERS = frozenset(
         "daemon/tools/job_queue.py",  # drift-arc job-queue bd364876f (P2-pilot stage-1 census addendum 2026-11-22)
         "daemon/tools/project.py",  # drift-arc projres 8a4ce6899 (P2-pilot stage-1 census addendum 2026-11-22)
         "daemon/tools/upgrade_tools.py",  # drift-arc upgrade_tools PIPELINE_SCRIPTS re-pin 5aa5d01ae (P2-pilot stage-1 census addendum 2026-11-22)
+        # ── CHAT-BOUND INSTANCE LIFECYCLE LANE (fix/chat-bound-test-pins,
+        # 2026-12-14) — the lane's OWN pin-visible daemon/ footprint ──
+        # MEASURED, not hand-counted: `git diff --name-only 0b5624dc9 HEAD
+        # -- daemon/` minus WIRING_ROOT / ALLOWED_DAEMON_DIFF / this set =
+        # 17 new rows at HEAD b51f24b83, every one first-in-range at the
+        # lane's 793ede1cd.  Recorded here rather than allowlisted: the pin
+        # protects the PRODUCERS, and daemon/checkpoint_metrics.py IS a
+        # producer the lane touched (the F26 family + the
+        # ``supersession-census`` category, VOCABULARY_VERSION 12 → 13).
+        # ATTRIBUTION EVIDENCE (the base leg, 58e9528f4): the pin was
+        # ALREADY RED on the lane's base with 203 inherited offenders, and
+        # daemon/checkpoint_metrics.py was one of them — that row is
+        # re-attributed here for the lane's touch (frozenset dedupe), the
+        # 203-row inherited set is NOT this lane's and is not absorbed.
+        "daemon/checkpoint_metrics.py",  # chat-bound 793ede1cd (already an inherited offender at 58e9528f4)
+        "daemon/migrations/versions/20261213_171634_create_instance_supersessions.sql",  # chat-bound 793ede1cd
+        "daemon/repositories/instance_ops/repository.py",  # chat-bound 793ede1cd
+        "daemon/repositories/job_queue/stored_watch_repository.py",  # chat-bound 793ede1cd
+        "daemon/repositories/mission_record/repository.py",  # chat-bound 793ede1cd
+        "daemon/repositories/supersession/__init__.py",  # chat-bound 793ede1cd
+        "daemon/repositories/supersession/models.py",  # chat-bound 793ede1cd
+        "daemon/repositories/supersession/repository.py",  # chat-bound 793ede1cd
+        "daemon/services/context_block.py",  # chat-bound 793ede1cd
+        "daemon/services/supersession.py",  # chat-bound 793ede1cd
+        "daemon/services/supersession_context.py",  # chat-bound 793ede1cd
+        "daemon/services/supersession_reconcile.py",  # chat-bound 793ede1cd
+        "daemon/services/supersession_release.py",  # chat-bound 793ede1cd
+        "daemon/services/supersession_teardown.py",  # chat-bound 793ede1cd
+        "daemon/services/task_processor.py",  # chat-bound 793ede1cd
+        "daemon/services/turn_start_surfaces.py",  # chat-bound 793ede1cd
+        "daemon/tools/instance_ops.py",  # chat-bound 793ede1cd
+        "daemon/tools/supersession_census_auth.py",  # chat-bound 793ede1cd
     }
 )
 

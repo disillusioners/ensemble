@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import ast
 import logging
+import re
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -698,6 +700,613 @@ class TestP8FenceIndependence:
             assert entry.fence_class in registry.FENCE_CLASSES
             assert entry.source_class in registry.SOURCE_CLASSES
             assert entry.reason.strip()
+
+
+# ═════════════════════════════════════════════════════════════════════════
+# P-8 (ii) — THE SHADOW-TERMINAL-SET CENSUS  (F-1 / P-TERMINAL-SET-UNTOUCHED)
+# ═════════════════════════════════════════════════════════════════════════
+#
+# Plan §10.2 P-8 (ii): "NO terminal set is edited by this lane … the shadow
+# sets doc 04 B2–B36 (TS-2…TS-36) enumerate are UNCHANGED".  The pins above
+# cover only the CANONICAL 4-member set (constants.py) and the fence's
+# independence from it; the 35 shadow copies themselves were UNENUMERATED, so
+# the §10.3 mutation P-TERMINAL-SET-UNTOUCHED (add ``superseded`` to any
+# shadow set) could not go RED.  This census closes that.
+#
+# THE COUNTING RULE (doc 04 §3.0, applied MECHANICALLY — structure, never
+# line numbers): a site is a hand-written instance-status member set that
+# carries ≥ 2 of the four canonical terminal members, in one of three shapes:
+#   A  a bare container literal whose EVERY member is an InstanceStatus value
+#      OR ``superseded`` — the one status the rejected status-value design
+#      would add, so an ALTERED copy that gains it still surfaces
+#      (``frozenset({...})`` / ``{...}`` / ``(...)`` / ``[...]``; strings or
+#      ``InstanceStatus.X.value``; a container mixing terminal members with
+#      a task/job/mission vocabulary — ``cancelled``, ``settled`` … — is NOT
+#      an instance terminal-set copy and is outside the rule);
+#   B  an instance-status membership test — ``<x>.status (not) in <literal>``
+#      or ``<x>.status.in_(<literal>)`` / ``.notin_(<literal>)`` — ANY
+#      vocabulary (this is what catches a DIVERGENT copy, e.g. the husk
+#      lane's ``cancelled`` member, which the instance-vocabulary rule cannot
+#      see);
+#   C  a raw-SQL ``status (NOT) IN ('…')`` list inside a NON-docstring string
+#      constant.
+# Every discovered site must be claimed by exactly one row of
+# ``SHADOW_TERMINAL_SETS`` (the census: doc 04 §3.1 B2–B36 PLUS the
+# post-census copies the sweep found at HEAD b51f24b83 — doc 04 missed them)
+# or of ``NON_CENSUS_STATUS_SETS`` (a NAMED non-instance entity whose
+# vocabulary collides with the instance one — a task / message / schedule-
+# execution / mission status set).  Three directions, each RED-able:
+#   ADDED    — a discovered site no row claims           → the sweep REDs;
+#   REMOVED  — a census row that resolves to no site     → the row REDs;
+#   ALTERED  — a census row whose members moved          → the row REDs
+#              (and the altered literal surfaces in the sweep as unclaimed).
+# Not visible to the three rules and pinned by their OWN tests below:
+#   B1  the canonical definition (constants.py) — the object every CLASS A
+#       importer follows (also pinned by the four-members test above);
+#   B7  the claim gate's PARAMETERIZED SQL (``:status_paused``,
+#       ``:status_terminated``) — pinned through its parameter bindings;
+#   B34 the frontend copy (``isTerminalInstanceStatus``) — pinned by regex.
+# Sites whose members are a strict instance-status SUBSET (e.g. the
+# ``(ERROR, FAILED)`` failure class) are registered when they carry ≥ 2
+# terminal members; a 0/1-terminal-member subset (``(PAUSED, TERMINATED)``,
+# ``{TERMINATED}``) is outside the rule — adding ``superseded`` to those
+# cannot re-animate a fenced row through a TERMINAL classification.
+
+CANONICAL_TERMINAL_MEMBERS = frozenset({"completed", "terminated", "error", "failed"})
+
+#: Every ``InstanceStatus`` enum value (daemon/repositories/instance/models.py).
+#: Rule A admits only containers whose members are ALL in
+#: ``_RULE_A_VOCABULARY`` (this set plus ``superseded``).
+_INSTANCE_STATUS_VALUES = frozenset(
+    {
+        "idle",
+        "running",
+        "waiting",
+        "paused",
+        "completed",
+        "error",
+        "terminated",
+        "queued",
+        "waiting_children",
+        "failed",
+    }
+)
+
+#: Rule A's admitted vocabulary: the instance enum PLUS ``superseded`` — the
+#: one status value the rejected status-value design (and the §10.3 mutation)
+#: would add.  A bare container mixing terminal members with a task/job/
+#: mission vocabulary (``cancelled``, ``settled``, ``dead_letter`` …) is NOT an
+#: instance terminal-set copy and is outside the rule; a bare container that
+#: gains ``superseded`` IS one (an altered copy) and must surface.
+_RULE_A_VOCABULARY = _INSTANCE_STATUS_VALUES | frozenset({"superseded"})
+
+_ENUM_VALUE_RE = re.compile(r"^(?:InstanceStatus|TaskStatus)\.([A-Z_]+)\.value$")
+_SQL_STATUS_IN_RE = re.compile(
+    r"\bstatus\s+(?:NOT\s+)?IN\s*\(\s*((?:['\"][a-z_-]+['\"]\s*,\s*)*['\"][a-z_-]+['\"])\s*\)",
+    re.IGNORECASE,
+)
+_QUOTED_LITERAL_RE = re.compile(r"['\"]([a-z_-]+)['\"]")
+_CONTAINER_CALLS = frozenset({"frozenset", "set", "tuple"})
+_STATUS_SUBJECT_NAMES = frozenset(
+    {
+        "status",
+        "instance_status",
+        "inst_status",
+        "asker_status",
+        "previous_status",
+        "previous_instance_status",
+        "live_status",
+    }
+)
+
+
+class _Site(NamedTuple):
+    """One discovered literal site (the census's unit)."""
+
+    shape: str  # "A" | "B" | "C"
+    relpath: str
+    scope: str  # enclosing function name, or "<module>"
+    lineno: int
+    members: frozenset[str]
+    text: str  # the normalized literal text (rule C keys on it)
+    name: str = ""  # the assignment target when the literal is a named constant
+
+    def where(self) -> str:
+        return f"{self.relpath}:{self.lineno} [{self.scope}] {sorted(self.members)} ({self.shape})"
+
+
+def _census_source(relpath: str) -> str:
+    return (REPO_ROOT / relpath).read_text(encoding="utf-8")
+
+
+def _status_value(el: ast.AST) -> str | None:
+    if isinstance(el, ast.Constant) and isinstance(el.value, str):
+        return el.value
+    match = _ENUM_VALUE_RE.match(ast.unparse(el))
+    return match.group(1).lower() if match else None
+
+
+def _container_elts(node: ast.AST) -> list[ast.AST] | None:
+    if isinstance(node, (ast.Set, ast.List, ast.Tuple)):
+        return list(node.elts)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in _CONTAINER_CALLS
+        and not node.keywords
+        and len(node.args) == 1
+        and isinstance(node.args[0], (ast.Set, ast.List, ast.Tuple))
+    ):
+        return list(node.args[0].elts)
+    return None
+
+
+def _literal_members(node: ast.AST) -> frozenset[str] | None:
+    """The member set when ``node`` is a literal of status constants, else None."""
+    elts = _container_elts(node)
+    if not elts:
+        return None
+    values = [_status_value(e) for e in elts]
+    if any(v is None for v in values):
+        return None
+    return frozenset(values)
+
+
+def _is_status_subject(node: ast.AST) -> bool:
+    if isinstance(node, ast.Attribute) and node.attr in {"status", "instance_status"}:
+        return True
+    if isinstance(node, ast.Name) and node.id in _STATUS_SUBJECT_NAMES:
+        return True
+    if isinstance(node, ast.Subscript):
+        return _is_status_subject(node.value)
+    return False
+
+
+def _enclosing_scope(tree: ast.AST, lineno: int) -> str:
+    best: ast.AST | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.lineno <= lineno <= node.end_lineno:
+            if best is None or node.lineno > best.lineno:
+                best = node
+    return getattr(best, "name", "<module>")
+
+
+def _docstring_ids(tree: ast.AST) -> set[int]:
+    out: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            body = getattr(node, "body", [])
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+                out.add(id(body[0].value))
+    return out
+
+
+def _discover_sites(relpath: str, source: str) -> list[_Site]:
+    """Walk ONE module and return every site the counting rule admits."""
+    tree = ast.parse(source)
+    functions = [
+        node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    docstrings = _docstring_ids(tree)
+    # the inner literal of a frozenset({...}) / set([...]) call is reported
+    # through the CALL — collected in the same pass, no parent map needed
+    inner_of_call: set[int] = set()
+    assigned_names: dict[int, str] = {}
+    membership_tests: list[tuple[ast.AST, list[ast.AST]]] = []
+    containers: list[ast.AST] = []
+    sql_constants: list[ast.Constant] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, (ast.Name, ast.Attribute)):
+                    assigned_names.setdefault(id(node.value), getattr(target, "id", None) or getattr(target, "attr", None))
+            continue
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _CONTAINER_CALLS:
+            if node.args and isinstance(node.args[0], (ast.Set, ast.List, ast.Tuple)):
+                inner_of_call.add(id(node.args[0]))
+            containers.append(node)
+            continue
+        if isinstance(node, (ast.Set, ast.List, ast.Tuple)):
+            containers.append(node)
+            continue
+        if isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
+            if _is_status_subject(node.left):
+                membership_tests.append((node, list(node.comparators)))
+            continue
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"in_", "notin_"}
+            and _is_status_subject(node.func.value)
+        ):
+            membership_tests.append((node, list(node.args)))
+            continue
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+            sql_constants.append(node)
+
+    def scope_of(lineno: int) -> str:
+        best = None
+        for function in functions:
+            if function.lineno <= lineno <= function.end_lineno and (best is None or function.lineno > best.lineno):
+                best = function
+        return getattr(best, "name", "<module>")
+
+    sites: list[_Site] = []
+
+    def admit(shape: str, node: ast.AST, members: frozenset[str], text: str, literal: ast.AST | None = None) -> None:
+        name = assigned_names.get(id(literal if literal is not None else node), "")
+        sites.append(_Site(shape, relpath, scope_of(node.lineno), node.lineno, members, text, name))
+
+    # ── Rule B — instance-status membership tests (any vocabulary) ──
+    claimed_container_ids: set[int] = set()
+    for test, comparators in membership_tests:
+        for comparator in comparators:
+            members = _literal_members(comparator)
+            if members is None or len(members & CANONICAL_TERMINAL_MEMBERS) < 2:
+                continue
+            claimed_container_ids.add(id(comparator))
+            admit("B", test, members, "", comparator)
+
+    # ── Rule A — bare container literals (the fence vocabulary) ──
+    for node in containers:
+        if id(node) in claimed_container_ids or id(node) in inner_of_call:
+            continue
+        members = _literal_members(node)
+        if members is None or not members <= _RULE_A_VOCABULARY:
+            continue
+        if len(members & CANONICAL_TERMINAL_MEMBERS) < 2:
+            continue
+        admit("A", node, members, "")
+
+    # ── Rule C — raw-SQL status IN / NOT IN lists (never docstrings) ──
+    for node in sql_constants:
+        for match in _SQL_STATUS_IN_RE.finditer(node.value):
+            members = frozenset(_QUOTED_LITERAL_RE.findall(match.group(1)))
+            if len(members & CANONICAL_TERMINAL_MEMBERS) < 2:
+                continue
+            admit("C", node, members, " ".join(match.group(0).split()))
+
+    return sites
+
+
+def _daemon_modules() -> list[str]:
+    return sorted(
+        str(path.relative_to(REPO_ROOT)) for path in (REPO_ROOT / "daemon").rglob("*.py")
+    )
+
+
+_DISCOVERY_CACHE: list[_Site] | None = None
+
+
+def _discover_daemon(source_reader=None) -> list[_Site]:
+    """Every site under ``daemon/``.  The default-reader result is cached
+    per process (the tree does not move under a test run; a custom reader —
+    the in-process mutation proofs — is never cached)."""
+    global _DISCOVERY_CACHE
+    if source_reader is None and _DISCOVERY_CACHE is not None:
+        return _DISCOVERY_CACHE
+    reader = source_reader or _census_source
+    sites: list[_Site] = []
+    for relpath in _daemon_modules():
+        sites.extend(_discover_sites(relpath, reader(relpath)))
+    if source_reader is None:
+        _DISCOVERY_CACHE = sites
+    return sites
+
+
+#: A ledger row: ``(site_id, relpath, scope, members, ordinal[, name])``.
+#: ``scope`` and ``members`` are the KEY (never a line number); the optional
+#: ``name`` is the assignment target of a named constant (it disambiguates
+#: same-keyed siblings — B2/B3/B4 — so an altered copy is named, not its
+#: neighbour); ``ordinal`` selects the n-th site (by line) when one function
+#: carries several same-shaped inline copies (B15's guard and write).
+LedgerRow = tuple
+
+#: THE CENSUS — doc 04 §3.1 B2–B36 (TS-2…TS-36), each with its members as the
+#: lane FOUND them (the "unchanged" baseline), PLUS the post-census rows the
+#: mechanical sweep found at HEAD b51f24b83: ``PC1..PC14`` are FULL terminal
+#: copies (the canonical four, one of them 5-member with ``paused``) and
+#: ``PC15..PC29`` are instance-status SUBSETS carrying ≥ 2 terminal members —
+#: none of them listed in doc 04.  B15 carries TWO rows (doc 04's one site is
+#: two literals: the guard and the write).  MEASURED, never hand-typed: the
+#: rows are the dump of ``_discover_daemon`` keyed by (scope, members, ordinal).
+#: A row's members are the EXACT set — adding ``superseded`` (the §10.3
+#: mutation P-TERMINAL-SET-UNTOUCHED) or any other member, or dropping one,
+#: REDs the row AND surfaces the altered literal in the sweep.
+SHADOW_TERMINAL_SETS: tuple[LedgerRow, ...] = (
+    # ── doc 04 §3.1 — the 35 shadow/divergent sites ──
+    ("B2", "daemon/repositories/instance/repository.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0, "TERMINAL_INSTANCE_STATUSES"),
+    ("B3", "daemon/repositories/instance/repository.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0, "_TERMINAL_STATUSES_FOR_ZOMBIE_SCAN"),
+    ("B4", "daemon/repositories/instance/repository.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0, "_WAITING_CHILDREN_HUNG_TERMINAL_SET"),
+    ("B5", "daemon/repositories/task/repository.py", "find_work_ids_on_active_jobs_with_alive_instances", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B6", "daemon/repositories/task/repository.py", "find_auto_continue_candidates", frozenset({"completed", "error", "failed", "paused", "terminated", "waiting_children"}), 0),
+    ("B8", "daemon/repositories/report_injection/repository.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B9", "daemon/repositories/report_injection/repository.py", "count_pending_for_parent_with_terminal_child", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B10", "daemon/repositories/room/models.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B11", "daemon/services/job_recovery_service.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B12", "daemon/services/job_feedback_observer.py", "<module>", frozenset({"completed", "error", "failed", "paused", "terminated"}), 0),
+    ("B13", "daemon/services/stale_task_recovery.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B14", "daemon/services/snapshot_executor.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B15", "daemon/manager.py", "_revive_terminal_instance", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B15", "daemon/manager.py", "_revive_terminal_instance", frozenset({"completed", "error", "failed", "terminated"}), 1),
+    ("B16", "daemon/manager.py", "_is_parent_terminal", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B17", "daemon/manager.py", "_cleanup_cached_instances", frozenset({"completed", "error", "failed", "paused", "terminated"}), 0),
+    ("B18", "daemon/manager.py", "_count_descendants_busy_and_live", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B19", "daemon/manager.py", "resume_processing_job", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B20", "daemon/services/instance_messaging.py", "_prepare_enqueued_message", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B21", "daemon/services/instance_messaging.py", "_prepare_enqueued_message", frozenset({"completed", "error", "failed", "terminated"}), 1),
+    ("B22", "daemon/services/child_reports.py", "<module>", frozenset({"completed", "error", "failed"}), 0),
+    ("B23", "daemon/services/scheduled_fire_supervisor.py", "<module>", frozenset({"error", "failed", "terminated"}), 0),
+    ("B24", "daemon/services/command_dispatcher.py", "<module>", frozenset({"error", "failed", "terminated"}), 0),
+    ("B25", "daemon/services/task_processor.py", "process", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B26", "daemon/services/midflight_qa.py", "<module>", frozenset({"completed", "terminated"}), 0),
+    ("B27", "daemon/services/midflight_qa.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B28", "daemon/services/message_processing_pipeline.py", "<module>", frozenset({"error", "failed", "terminated"}), 0),
+    ("B29", "daemon/services/report_delivery_recovery.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B30", "daemon/services/job_queue_service.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("B31", "daemon/services/husk_recovery.py", "classify", frozenset({"cancelled", "error", "failed", "terminated"}), 0),
+    # ── post-census FULL copies (not in doc 04) ──
+    ("PC1", "daemon/services/child_reports.py", "_process_child_completion_db_sync", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC2", "daemon/services/child_reports.py", "_process_child_completion_db_sync", frozenset({"completed", "error", "failed", "terminated"}), 1),
+    ("PC3", "daemon/services/job_recovery_service.py", "recover_on_startup", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC4", "daemon/services/mission_record_service.py", "backfill_advisory_nudge_commissions", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC5", "daemon/services/resource_traceback.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC6", "daemon/services/stale_running_sweep.py", "_drive", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC7", "daemon/services/upgrade_journal_sweep.py", "_resolve_fallback_target", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    # THIS LANE's own read-only projection (daemon/tools/instance_ops.py — the
+    # retire act's idempotence set).  Registered, never allowlisted: the fence
+    # consults no terminal set, so this copy is a projection the lane ADDED
+    # to the census, not a dependency of the fence.
+    ("PC8", "daemon/tools/instance_ops.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC9", "daemon/tools/instance_ops.py", "_descendant_is_live", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC10", "daemon/tools/instance_ops.py", "instance_reclaim", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC11", "daemon/tools/instance_ops.py", "instance_nudge", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC12", "daemon/tools/job_queue.py", "job_tree", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC13", "daemon/tools/job_queue.py", "job_progress", frozenset({"completed", "error", "failed", "terminated"}), 0),
+    ("PC14", "daemon/tools/chart_tools.py", "<module>", frozenset({"completed", "error", "failed", "paused", "terminated"}), 0),
+    # ── post-census instance-status SUBSETS (≥ 2 terminal members) ──
+    ("PC15", "daemon/manager.py", "note_agent_tool_revive", frozenset({"error", "failed"}), 0),
+    ("PC16", "daemon/routers/answer_helper.py", "_load_asker", frozenset({"error", "failed"}), 0),
+    ("PC17", "daemon/services/child_reports.py", "_process_child_completion_db_sync", frozenset({"completed", "error"}), 0),
+    ("PC18", "daemon/services/child_reports.py", "_process_child_completion_db_sync", frozenset({"completed", "error", "paused"}), 0),
+    ("PC19", "daemon/services/child_reports.py", "_process_child_completion_db_sync", frozenset({"completed", "error", "paused"}), 1),
+    ("PC20", "daemon/services/child_reports.py", "_process_child_completion_db_sync", frozenset({"completed", "error", "paused", "waiting_children"}), 0),
+    ("PC21", "daemon/services/job_feedback_observer.py", "_process_event", frozenset({"failed", "terminated"}), 0),
+    ("PC22", "daemon/services/job_feedback_observer.py", "_process_event", frozenset({"completed", "error"}), 0),
+    ("PC23", "daemon/services/job_queue_service.py", "_derive_terminal_status_from_instance", frozenset({"error", "failed"}), 0),
+    ("PC24", "daemon/tools/chart_tools.py", "_reuse_charter", frozenset({"error", "failed"}), 0),
+    ("PC25", "daemon/tools/chart_tools.py", "generate_chart", frozenset({"error", "failed"}), 0),
+    ("PC26", "daemon/tools/compare_tools.py", "_reuse_comparator", frozenset({"error", "failed"}), 0),
+    ("PC27", "daemon/tools/compare_tools.py", "compare_images", frozenset({"error", "failed"}), 0),
+    ("PC28", "daemon/tools/instance_read.py", "_build_health_report", frozenset({"error", "failed"}), 0),
+    ("PC29", "daemon/tools/job_queue.py", "job_continue", frozenset({"error", "terminated"}), 0),
+)
+
+#: Rule-C rows: ``(site_id, relpath, scope, normalized_sql_fragment)``.
+SqlRow = tuple[str, str, str, str]
+SHADOW_SQL_SETS: tuple[SqlRow, ...] = (
+    ("B35", "daemon/repositories/task/repository.py", "find_terminal_task_on_non_terminal_instances", "status NOT IN ('completed','error','terminated','failed')"),
+    ("B36", "daemon/repositories/task/repository.py", "reconcile_turn_mirror", "status NOT IN ( 'completed', 'error', 'terminated', 'failed' )"),
+)
+
+#: NAMED non-instance entities whose status vocabulary collides with the
+#: instance one — the counting rule's §3.0 scope boundary, NOT terminal-set
+#: copies.  Same row shapes; every exemption carries its reason so a reader
+#: can tell a message-status set from a shadow copy without opening the file.
+NON_CENSUS_STATUS_SETS: tuple[LedgerRow, ...] = (
+    ("X1-canonical", "daemon/constants.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),  # B1 — THE canonical definition (pinned by the four-members test)
+    ("X2-vocabulary", "daemon/checkpoint_metrics.py", "<module>", frozenset({"completed", "error", "failed", "idle", "paused", "queued", "running", "terminated", "waiting", "waiting_children"}), 0),  # INSTANCE_STATUS_VOCABULARY — the whole-enum registry, classifies nothing
+    ("X3-message", "daemon/services/stale_running_sweep.py", "<module>", frozenset({"completed", "failed"}), 0),  # _TERMINAL_MESSAGE_STATUSES — MessageStatus
+    ("X4-task", "daemon/services/stale_task_recovery.py", "recover_stale_tasks", frozenset({"completed", "failed"}), 0),  # current.status in (TaskStatus.COMPLETED, TaskStatus.FAILED)
+    ("X5-message", "daemon/services/waiting_children_watchdog.py", "_queued_completion_report_id", frozenset({"completed", "failed"}), 0),  # completion_report row statuses (MessageStatus)
+    ("X6-schedule-execution", "daemon/sources/registry.py", "_safe_sync_callback", frozenset({"completed", "dispatched", "executed", "failed", "failed-to-dispatch", "never-started", "queued", "skipped", "suppressed"}), 0),  # schedule-execution statuses
+)
+NON_CENSUS_SQL_SETS: tuple[SqlRow, ...] = (
+    ("X7-task-sql", "daemon/repositories/task/repository.py", "find_terminal_task_on_non_terminal_instances", "status IN ('completed','failed','cancelled')"),  # t.status — TaskStatus
+)
+
+#: Liveness / active-shape sets (0 terminal members — the counting rule
+#: cannot see them); pinned by key so the census's "every doc 04 site is
+#: registered" claim is literal.  ``(site_id, relpath, scope, members)``.
+LIVENESS_SETS: tuple[tuple[str, str, str, frozenset[str]], ...] = (
+    ("B32", "daemon/repositories/project/repository.py", "delete", frozenset({"running", "paused", "queued", "waiting_children"})),
+    ("B33", "daemon/sources/adapters/scheduler.py", "_is_instance_active", frozenset({"running", "waiting", "waiting_children"})),
+)
+
+
+def _resolve_rows(rows: tuple, sites: list[_Site]) -> tuple[dict[int, str], list[str]]:
+    """Claim one site per row by KEY — ``(relpath, scope, members)`` for a
+    literal row, ``(relpath, scope, sql fragment)`` for an SQL row — and by
+    ``ordinal`` (the n-th match by line) when one scope carries several
+    same-keyed copies (B15's guard and write).
+
+    Returns ``(claimed site-id → site_id, failures)``.  A row whose key
+    matches no site is a REMOVAL — or an ALTERATION (the members moved).
+    """
+    claimed: dict[int, str] = {}
+    failures: list[str] = []
+    for row in rows:
+        site_id, relpath, scope, key = row[0], row[1], row[2], row[3]
+        ordinal = row[4] if len(row) > 4 else 0
+        name = row[5] if len(row) > 5 else ""
+        matches = [
+            site
+            for site in sites
+            if site.relpath == relpath
+            and site.scope == scope
+            and (not name or site.name == name)
+            and (
+                site.text == key
+                if isinstance(key, str)
+                else site.shape in {"A", "B"} and site.members == key
+            )
+        ]
+        if not matches:
+            failures.append(
+                f"{site_id}: no site at {relpath} [{scope}] keyed {key!r} — REMOVED, or ALTERED"
+            )
+            continue
+        matches.sort(key=lambda site: site.lineno)
+        if ordinal >= len(matches):
+            failures.append(
+                f"{site_id}: ordinal {ordinal} exceeds the {len(matches)} matching site(s) at {relpath} [{scope}]"
+            )
+            continue
+        chosen = matches[ordinal]
+        if id(chosen) in claimed:
+            failures.append(f"{site_id}: {chosen.where()} is claimed twice (also {claimed[id(chosen)]})")
+            continue
+        claimed[id(chosen)] = site_id
+    return claimed, failures
+
+
+# ── the liveness-row resolver (B32/B33 carry no terminal member) ────────
+def _find_literal_sites(relpath: str, scope: str, members: frozenset[str]) -> list[tuple[int, str]]:
+    """Every container literal in ``relpath``/``scope`` whose members are
+    EXACTLY ``members`` — with no terminal-member threshold (the liveness
+    rows B32/B33 carry none, so the counting rule cannot discover them)."""
+    tree = ast.parse(_census_source(relpath))
+    found = []
+    for node in ast.walk(tree):
+        if _literal_members(node) == members and _enclosing_scope(tree, node.lineno) == scope:
+            found.append((node.lineno, ast.unparse(node)))
+    return sorted(found)
+
+
+#: every ledger row, concatenated — the sweep's claim set.
+_ALL_ROWS = SHADOW_TERMINAL_SETS + SHADOW_SQL_SETS + NON_CENSUS_STATUS_SETS + NON_CENSUS_SQL_SETS
+
+#: doc 04 sites the three discovery rules cannot see; each has its OWN test.
+SPECIAL_SITES = frozenset({"B7", "B34"})
+
+
+class TestP8iiShadowTerminalSetCensus:
+    """F-1 — the EXACT set of shadow terminal-status copies (P-8 (ii)).
+
+    Named mutation (§10.3 ``P-TERMINAL-SET-UNTOUCHED``): add ``superseded``
+    to any of the doc 04 B2–B36 shadow sets.  Expected RED:
+    ``test_every_census_row_resolves_with_its_exact_members`` (the row's key
+    no longer matches a site) AND ``test_no_unregistered_shadow_copy_exists``
+    (the altered literal is unclaimed).  A REMOVED copy REDs its row; an
+    ADDED copy REDs the sweep; B7/B32/B33/B34 RED their own tests.
+    """
+
+    def test_every_census_row_resolves_with_its_exact_members(self):
+        sites = _discover_daemon()
+        _claimed, failures = _resolve_rows(SHADOW_TERMINAL_SETS + SHADOW_SQL_SETS, sites)
+        assert failures == [], "\n".join(failures)
+
+    def test_every_doc04_site_b2_to_b36_is_registered(self):
+        registered = {row[0] for row in SHADOW_TERMINAL_SETS + SHADOW_SQL_SETS + LIVENESS_SETS}
+        expected = {f"B{n}" for n in range(2, 37)}
+        assert expected <= registered | SPECIAL_SITES, sorted(expected - registered)
+        post_census = {f"PC{n}" for n in range(1, 30)}
+        assert registered <= expected | post_census, sorted(registered - expected - post_census)
+
+    def test_no_unregistered_shadow_copy_exists(self):
+        sites = _discover_daemon()
+        claimed, failures = _resolve_rows(_ALL_ROWS, sites)
+        assert failures == [], "\n".join(failures)
+        unclaimed = [site for site in sites if id(site) not in claimed]
+        assert unclaimed == [], (
+            "UNREGISTERED instance-status literal site(s) — a NEW or ALTERED shadow "
+            "copy.  Register the row (SHADOW_TERMINAL_SETS / SHADOW_SQL_SETS) or the "
+            "NAMED non-instance exemption (NON_CENSUS_*); never widen the sweep:\n"
+            + "\n".join(site.where() for site in unclaimed)
+        )
+
+    def test_the_liveness_rows_b32_b33_resolve_with_their_exact_members(self):
+        for site_id, relpath, scope, members in LIVENESS_SETS:
+            found = _find_literal_sites(relpath, scope, members)
+            assert len(found) == 1, (site_id, relpath, scope, sorted(members), found)
+
+    def test_b7_the_claim_gate_parameterized_sql_set_is_unchanged(self):
+        """B7 — ``status IN (:status_paused, :status_terminated)``: the set
+        lives in the PARAMETER BINDINGS, which no literal-list rule sees."""
+        module = _parse("daemon/repositories/task/repository.py")
+        func = _function(module, "claim_pending_task")
+        sql_hits = [
+            node
+            for node in ast.walk(func)
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and "status IN (:status_paused, :status_terminated)" in node.value
+        ]
+        assert len(sql_hits) == 1, "B7's parameterized claim gate moved — re-read the row"
+        bindings: dict[str, str | None] = {}
+        for node in ast.walk(func):
+            if isinstance(node, ast.Dict):
+                for key, value in zip(node.keys, node.values):
+                    if (
+                        isinstance(key, ast.Constant)
+                        and key.value in {"status_paused", "status_terminated"}
+                        and key.value not in bindings
+                    ):
+                        bindings[key.value] = _status_value(value)
+        assert bindings == {"status_paused": "paused", "status_terminated": "terminated"}
+
+    def test_b34_the_frontend_terminal_copy_is_unchanged(self):
+        """B34 — ``isTerminalInstanceStatus`` (frontend/src/app/models/instance-node.model.ts)."""
+        text = (REPO_ROOT / "frontend/src/app/models/instance-node.model.ts").read_text(
+            encoding="utf-8"
+        )
+        match = re.search(
+            r"export function isTerminalInstanceStatus\([^)]*\)[^{]*\{(.*?)\n\}", text, re.S
+        )
+        assert match, "B34's isTerminalInstanceStatus moved — re-read the row"
+        literals = set(re.findall(r"status === '([a-z_]+)'", match.group(1)))
+        assert literals == set(CANONICAL_TERMINAL_MEMBERS), literals
+
+    def test_the_census_pin_is_discriminating(self):
+        """The three directions, proven IN-PROCESS through the source reader
+        (the B-4 discipline: a pin that cannot fail proves nothing).  Each leg
+        discovers ONE file and resolves the rows keyed to it — the full-tree
+        sweep is the two tests above; this is the non-vacuity proof."""
+        b24_file = "daemon/services/command_dispatcher.py"
+        b24 = '{"terminated", "error", "failed"}'
+        assert _census_source(b24_file).count(b24) == 1, "B24's literal moved — re-read the row"
+
+        def discover_file(relpath: str, transform=None) -> list[_Site]:
+            text = _census_source(relpath)
+            return _discover_sites(relpath, transform(text) if transform else text)
+
+        def rows_for(relpath: str) -> tuple:
+            return tuple(row for row in _ALL_ROWS if row[1] == relpath)
+
+        def unclaimed_in(sites: list[_Site]) -> list[_Site]:
+            # row FAILURES are expected in the ALTERED/REMOVED legs — this
+            # helper reports only what the SWEEP sees (the unclaimed sites).
+            claimed, _failures = _resolve_rows(rows_for(sites[0].relpath), sites)
+            return [site for site in sites if id(site) not in claimed]
+
+        # ALTERED — B24 gains "superseded": the row no longer resolves …
+        altered = discover_file(b24_file, lambda text: text.replace(b24, '{"terminated", "error", "failed", "superseded"}'))
+        _claimed, failures = _resolve_rows(rows_for(b24_file), altered)
+        assert any(failure.startswith("B24:") for failure in failures), failures
+        # … and the altered literal is an unclaimed site in the sweep
+        # (the frozenset({...}) CALL is the site — never its inner literal).
+        unclaimed = unclaimed_in(altered)
+        assert [(site.relpath, site.scope, site.shape, site.members) for site in unclaimed] == [
+            (b24_file, "<module>", "A", frozenset({"error", "failed", "superseded", "terminated"}))
+        ], [site.where() for site in unclaimed]
+
+        # REMOVED — B24's literal deleted: the row REDs.
+        removed = discover_file(b24_file, lambda text: text.replace(b24, "set()"))
+        _claimed, failures = _resolve_rows(rows_for(b24_file), removed)
+        assert any(failure.startswith("B24:") for failure in failures), failures
+
+        # ADDED — a brand-new full copy in an unrelated module: the sweep REDs.
+        utils = "daemon/utils.py"
+        added = discover_file(
+            utils,
+            lambda text: text
+            + '\n_TERMINAL_INSTANCE_STATUSES = frozenset({"completed", "terminated", "error", "failed"})\n',
+        )
+        unclaimed = unclaimed_in(added)
+        assert [site.members for site in unclaimed] == [frozenset(CANONICAL_TERMINAL_MEMBERS)], [
+            site.where() for site in unclaimed
+        ]
 
 
 # ═════════════════════════════════════════════════════════════════════════
