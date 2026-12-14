@@ -251,6 +251,84 @@ class _ManagerDouble:
         )
 
 
+# ─────────────────────────────────────────────────────────────────
+# No-fresh-spawn spies (Emperor regression contract, P6)
+# ─────────────────────────────────────────────────────────────────
+# FOUR explicit, mock-backed observations per regression test — never
+# ``dir(manager)``:
+#   (i)   ``spawn_instance_with_mcp`` is NEVER awaited (a spy would
+#         record the call AND populate the instance-row log);
+#   (ii)  NO new instance row (the row log stays empty);
+#   (iii) NO job row with ``job_type == "task"`` (the job double
+#         records every enqueue's job_type; the message lane never
+#         writes one);
+#   (iv)  the enqueue lands on the SAME ``creator_instance_id`` (the
+#         enqueue spy records the awaited kwargs).
+
+
+def _attach_no_spawn_spies(manager, *, absent_instance: bool = False):
+    """Wrap a ``_ManagerDouble`` with explicit spies for the contract.
+
+    ``absent_instance=True`` makes the message lane raise the exact
+    ValueError the REAL manager raises for an unknown instance id
+    (the REGRESSION 2 shape) — the caller still gets the spy records.
+    """
+    from unittest.mock import AsyncMock
+
+    manager.instance_rows = []
+
+    async def _would_spawn(**kwargs):  # pragma: no cover — must not run
+        # IF the buggy lane ever spawned, this is the row it would
+        # have created — assertion (ii) has teeth because this spy
+        # POPULATES the row log.
+        manager.instance_rows.append(
+            {
+                "instance_id": kwargs.get("instance_id"),
+                "agent_id": kwargs.get("agent_id"),
+                "mcp_servers": kwargs.get("mcp_servers"),
+            }
+        )
+        return SimpleNamespace(
+            instance_id=kwargs.get("instance_id"), status="RUNNING"
+        )
+
+    manager.spawn_instance_with_mcp = AsyncMock(side_effect=_would_spawn)
+
+    original = manager.enqueue_message_job
+
+    async def _enqueue_recording(**kwargs):
+        manager.last_enqueue_kwargs = dict(kwargs)
+        if absent_instance:
+            raise ValueError(
+                f"ERROR: instance '{kwargs.get('instance_id')}' not found. "
+                "Message not enqueued — no MessageQueue row was written."
+            )
+        return await original(**kwargs)
+
+    manager.enqueue_message_job = AsyncMock(side_effect=_enqueue_recording)
+    return manager
+
+
+def _assert_no_fresh_spawn(manager, jobs, creator_instance_id):
+    """The FOUR explicit Emperor assertions, shared by both regressions."""
+    # (i) the spawn lane was never touched
+    manager.spawn_instance_with_mcp.assert_not_awaited()
+    # (ii) no new instance row exists
+    assert manager.instance_rows == [], (
+        f"a fresh instance row was created: {manager.instance_rows}"
+    )
+    # (iii) no job row carries job_type == "task"
+    task_rows = [c for c in jobs.calls if c.get("job_type") == "task"]
+    assert task_rows == [], f"task-type job rows were created: {task_rows}"
+    # (iv) the enqueue landed on the SAME creator instance id
+    kwargs = getattr(manager, "last_enqueue_kwargs", None)
+    assert kwargs is not None, "the message lane was never awaited"
+    assert kwargs.get("instance_id") == creator_instance_id, (
+        f"enqueue landed on {kwargs.get('instance_id')!r}, "
+        f"not the creator {creator_instance_id!r}"
+    )
+
+
 @pytest.fixture
 def reports_dir(tmp_path):
     p = tmp_path / "reports"
@@ -587,6 +665,7 @@ def test_f6_notify_enqueues_the_creator_job(
     manager = _ManagerDouble(
         live_views_service, passcode_service, service, job_queue_service=jobs
     )
+    _attach_no_spawn_spies(manager)
     publish, _answers, notify, _rotate = _tools(manager)
     out = _call(publish, path="n.html", title="Notify me", questions=[_Q_REQUIRED])
     view_id = _field(out, "View ID")
@@ -612,7 +691,46 @@ def test_f6_notify_enqueues_the_creator_job(
     # REGRESSION 1 — the tool drove the MESSAGE lane on the SAME instance id
     assert getattr(manager, "message_job_calls", 0) == 1
     assert call["instance_id"] == "inst-creator"
-    assert "spawn_instance_with_mcp" not in dir(manager)
+    # Emperor regression contract — FOUR explicit spy-backed assertions
+    # (the old `dir(manager)` grep proved nothing): the creator session
+    # is delivered to IN PLACE, never via a fresh context-free spawn.
+    _assert_no_fresh_spawn(manager, jobs, "inst-creator")
+
+
+def test_f6_notify_absent_creator_instance_never_spawns(
+    live_views_service, passcode_service, fake_interactive_service_module
+):
+    """REGRESSION 2 — an ABSENT creator instance answers NO, honestly.
+
+    The message lane raises the exact ValueError the real manager
+    raises for an unknown instance id; the tool surfaces
+    ``Notified: NO — creator instance not found`` and ZERO spawns,
+    ZERO new instance rows and ZERO task-type job rows are written.
+    """
+    service = FakeService()
+    jobs = FakeJobService()
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, service, job_queue_service=jobs
+    )
+    _attach_no_spawn_spies(manager, absent_instance=True)
+    publish, _answers, notify, _rotate = _tools(manager)
+    view_id = _field(
+        _call(publish, path="n-absent.html", title="t", questions=[_Q_REQUIRED]),
+        "View ID",
+    )
+    service._views[view_id]["creator_agent_id"] = "ari"
+    service._views[view_id]["creator_instance_id"] = "inst-gone"
+
+    res = _call(notify, view_id=view_id)
+
+    assert "Notified: NO — creator instance not found" in res
+    assert "Reason: creator_instance_not_found" in res
+    assert "inst-gone" in res  # the Detail line names the id
+    assert service.mark_notified_calls == []
+    # the FOUR explicit assertions — the failure path spawns nothing
+    _assert_no_fresh_spawn(manager, jobs, "inst-gone")
+    # and the enqueue ATTEMPT carried the SAME creator instance id
+    assert len(jobs.calls) == 0
 
 
 def test_f6_notify_without_a_job_service_never_claims_success(

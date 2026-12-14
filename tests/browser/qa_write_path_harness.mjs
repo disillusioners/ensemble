@@ -238,6 +238,7 @@ function newEvents() {
     requests: [],
     failed: [],
     responses: [],
+    executionContexts: [],
     requestUrlById: new Map(),
     requestHeadersById: new Map(),
   };
@@ -296,6 +297,194 @@ async function poll(cdp, sessionId, expression, predicate, timeoutMs, label) {
     return { __pollError: lastError, __pollLabel: label };
   }
   return last;
+}
+
+// ── detail-document leg helpers (P6) ────────────────────────────────
+//
+// The 16 test-plan §4 legs drive the DETAIL documents
+// (/views/public/interactive/<view_id>/detail/<ordinal>) plus the
+// page-level interactions (custom answers, notify, hash rule). Every
+// leg is a number / DOM fact / response body / header string — never
+// a log line.
+
+/**
+ * The §4.4 detail-document CSP, parametrized on the OBSERVED nonce
+ * (full-string equality with the live response header — the nonce is
+ * minted per request, so the literal carries the nonce the document
+ * itself was served with).
+ */
+function detailCspLiteral(nonce) {
+  return (
+    "default-src 'self'; " +
+    `script-src 'self' https://cdn.jsdelivr.net 'nonce-${nonce}'; ` +
+    "style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data:; " +
+    "object-src 'none'; " +
+    "base-uri 'self'; " +
+    "form-action 'self'; " +
+    "frame-ancestors 'none'; " +
+    "frame-src 'self'"
+  );
+}
+
+/**
+ * The Q&A page's expected CSP (ZERO delta, test-plan §6): no
+ * frame-src, no unsafe-inline, no sandbox. The nonce is substituted
+ * from the page's own response header.
+ */
+function qaCspLiteral(nonce) {
+  return (
+    "default-src 'none'; " +
+    `script-src 'nonce-${nonce}'; ` +
+    `style-src 'nonce-${nonce}'; ` +
+    "connect-src 'self'; " +
+    "form-action 'none'; " +
+    "base-uri 'none'; " +
+    "frame-ancestors 'none'"
+  );
+}
+
+/** Every console entry naming a CSP refusal (violation evidence). */
+function cspViolations(events) {
+  const out = [];
+  for (const entry of events.console) {
+    if (/Content Security Policy/i.test(entry.text || "")) {
+      out.push({ kind: "console", text: (entry.text || "").slice(0, 300) });
+    }
+  }
+  for (const entry of events.exceptions) {
+    if (/Content Security Policy/i.test(entry.text || "")) {
+      out.push({ kind: "exception", text: (entry.text || "").slice(0, 300) });
+    }
+  }
+  for (const entry of events.failed) {
+    if (/Content Security Policy/i.test(entry.errorText || "")) {
+      out.push({ kind: "loadingFailed", text: `${entry.errorText} ${entry.url}`.slice(0, 300) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Open a NEW top-level target, arm the observers, navigate it, and
+ * wait for the document to settle. Returns the handle the leg uses.
+ */
+async function openObservedTarget(cdp, url, { settleMs = 1200 } = {}) {
+  const created = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const targetId = created.targetId;
+  const attached = await cdp.send("Target.attachToTarget", {
+    targetId,
+    flatten: true,
+  });
+  const sid = attached.sessionId;
+  const events = newEvents();
+  const off = cdp.on((msg) => {
+    if (msg.sessionId !== sid) return;
+    const params = msg.params || {};
+    switch (msg.method) {
+      case "Runtime.executionContextCreated": {
+        const ctx = params.context || {};
+        events.executionContexts.push({
+          id: ctx.id,
+          frameId: (ctx.auxData && ctx.auxData.frameId) || null,
+          isDefault: !!(ctx.auxData && ctx.auxData.isDefault),
+        });
+        break;
+      }
+      case "Runtime.consoleAPICalled":
+        events.console.push({
+          type: params.type || "log",
+          text: formatArgs(params.args),
+          url: params.url || null,
+        });
+        break;
+      case "Runtime.exceptionThrown": {
+        const details = params.exceptionDetails || {};
+        events.exceptions.push({
+          text:
+            (details.exception &&
+              (details.exception.description || details.exception.value)) ||
+            details.text ||
+            "",
+        });
+        break;
+      }
+      case "Log.entryAdded": {
+        const entry = params.entry || {};
+        events.console.push({
+          type: entry.level || "info",
+          text: entry.text || "",
+          url: entry.url || null,
+        });
+        break;
+      }
+      case "Network.requestWillBeSent": {
+        const request = params.request || {};
+        events.requests.push({ url: request.url, method: request.method });
+        events.requestUrlById.set(params.requestId, request.url);
+        break;
+      }
+      case "Network.loadingFailed":
+        events.failed.push({
+          url: events.requestUrlById.get(params.requestId) || null,
+          errorText: params.errorText || "",
+        });
+        break;
+      case "Network.responseReceived": {
+        const response = params.response || {};
+        events.responses.push({
+          url: response.url,
+          status: response.status,
+          type: params.type || null,
+          headers: response.headers || {},
+        });
+        break;
+      }
+      default:
+        break;
+    }
+  });
+  await cdp.send("Page.enable", {}, sid);
+  await cdp.send("Runtime.enable", {}, sid);
+  await cdp.send("Log.enable", {}, sid);
+  await cdp.send("Network.enable", {}, sid);
+  await cdp.send("Page.navigate", { url }, sid);
+  await poll(
+    cdp,
+    sid,
+    "document.readyState",
+    (v) => v === "complete",
+    QA_TIMEOUT_MS,
+    "document-ready",
+  ).catch(() => null);
+  // External CDN scripts (marked/DOMPurify/mermaid) execute before the
+  // inline bootstrap; a short settle keeps slow-CDN flakiness out of
+  // the legs that assert the RENDERED shape.
+  if (settleMs > 0) await sleep(settleMs);
+  return { targetId, sid, events, off };
+}
+
+/** Close a leg target and detach its observer. */
+async function closeObservedTarget(cdp, handle) {
+  if (!handle) return;
+  try {
+    if (handle.off) handle.off();
+    await cdp.send("Target.closeTarget", { targetId: handle.targetId });
+  } catch {
+    /* already gone */
+  }
+}
+
+/** The document response of a leg target (its CSP rides the headers). */
+function documentResponseOf(events, url) {
+  const documents = events.responses.filter(
+    (r) => (r.type === "Document" || !r.type) && (url ? r.url === url : true),
+  );
+  return (
+    documents[documents.length - 1] ||
+    events.responses.filter((r) => (url ? r.url === url : true)).slice(-1)[0] ||
+    null
+  );
 }
 
 // ── the harness ────────────────────────────────────────────────────
@@ -678,11 +867,14 @@ async function main() {
     // (capturedAnswer placeholder — see writeCredential block below)
     observed.saveStates = await evaluate(cdp, sessionId, saveStateExpr).catch(() => []);
 
-    observed.commitDisabled = await evaluate(
+    // Contract D: the ONLY primary action is #notify-btn (there is
+    // no #commit-btn on the page). Its disabled state is the §8.7
+    // hash rule, not a commit gate.
+    observed.notifyDisabled = await evaluate(
       cdp,
       sessionId,
       `(() => {
-         const btn = document.getElementById('commit-btn');
+         const btn = document.getElementById('notify-btn');
          return btn ? !!btn.disabled : null;
        })()`,
     ).catch(() => null);
@@ -1096,7 +1288,7 @@ async function main() {
           bHits.push({ kind: "loadingFailed", type: "network", source: "loadingFailed", text: `${f.errorText} ${f.url}` });
         }
       }
-      const bCommitDisabled = await evaluate(cdp, bSid, `(() => { const b = document.getElementById('commit-btn'); return b ? !!b.disabled : null; })()`).catch(() => null);
+      const bNotifyDisabled = await evaluate(cdp, bSid, `(() => { const b = document.getElementById('notify-btn'); return b ? !!b.disabled : null; })()`).catch(() => null);
 
       cspBlockLeg = {
         ran: true,
@@ -1108,7 +1300,7 @@ async function main() {
         blockedHits: bHits,
         saveState: saveAfter && saveAfter.state ? saveAfter.state : null,
         answerLanded: !!(saveAfter && saveAfter.state === "saved"),
-        commitDisabled: bCommitDisabled,
+        notifyDisabled: bNotifyDisabled,
         shape: (bHits.length > 0 && !(saveAfter && saveAfter.state === "saved")) ? "csp-block" : "unknown",
       };
       offB();
@@ -1117,6 +1309,1227 @@ async function main() {
       cspBlockLeg = { ran: true, url: cspBlockUrl, error: String(error.message), shape: "unknown" };
     }
     observed.cspBlockLeg = cspBlockLeg;
+
+    // ══════════════════════════════════════════════════════════════
+    // P6 browser legs (test-plan §4) — detail / custom / notify / CSP
+    // ══════════════════════════════════════════════════════════════
+    // Each leg records an `observed.<leg>` object with `ran`, `pass`
+    // and its deciding DOM / header / response facts. Legs are
+    // independent: a leg error is recorded, never thrown past the
+    // block, so the final report shows EVERY leg's verdict.
+
+    /** The detail-link href of the question whose text has `marker`. */
+    const legDetailUrl = async (marker) =>
+      evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
+           const q = qs.find((el) => (el.textContent || '').includes(${JSON.stringify(marker)}));
+           if (!q) return null;
+           const a = q.querySelector('a.detail-link');
+           return a ? a.getAttribute('href') : null;
+         })()`,
+      ).catch(() => null);
+
+    /** The collapsed excerpt of the marker question on the Q&A page. */
+    const legExcerpt = async (marker) =>
+      evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
+           const q = qs.find((el) => (el.textContent || '').includes(${JSON.stringify(marker)}));
+           if (!q) return null;
+           const e = q.querySelector('.detail-excerpt');
+           return e ? { text: e.textContent || '', html: e.innerHTML || '' } : null;
+         })()`,
+      ).catch(() => null);
+
+    /** Install a window.open stub on the Q&A page, then click the link. */
+    const legStubOpenAndClick = async (marker) => {
+      await evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           window.__openedUrls = [];
+           window.open = function (u) {
+             window.__openedUrls.push(String(u));
+             return { closed: false, close() { this.closed = true; }, focus() {} };
+           };
+           return true;
+         })()`,
+      ).catch(() => null);
+      const href = await legDetailUrl(marker);
+      const clicked = await evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
+           const q = qs.find((el) => (el.textContent || '').includes(${JSON.stringify(marker)}));
+           const a = q && q.querySelector('a.detail-link');
+           if (!a) return false;
+           a.click();
+           return true;
+         })()`,
+      ).catch(() => false);
+      const opened = await evaluate(
+        cdp,
+        sessionId,
+        `window.__openedUrls || []`,
+      ).catch(() => []);
+      return { href, clicked: clicked === true, opened: Array.isArray(opened) ? opened : [] };
+    };
+
+    /** Runtime fetch wrapper: capture /answer bodies + /notify responses. */
+    await evaluate(
+      cdp,
+      sessionId,
+      `(() => {
+         if (window.__QA_BODY_CAPTURE) return true;
+         window.__QA_BODY_CAPTURE = true;
+         window.__QA_BODIES = [];
+         window.__QA_RESPONSES = [];
+         const orig = window.fetch;
+         window.fetch = function (input, init) {
+           try {
+             const url = String(typeof input === 'string' ? input : (input && input.url));
+             const body = (init && init.body) ? String(init.body) : null;
+             window.__QA_BODIES.push({ url, body });
+             const p = orig.apply(this, arguments);
+             if (url.indexOf('/notify') !== -1) {
+               p.then(function (r) {
+                 try {
+                   const c = r.clone();
+                   c.text().then(function (t) {
+                     window.__QA_RESPONSES.push({ url, status: r.status, body: t });
+                   }).catch(function () {});
+                 } catch (e) {}
+                 return r;
+               }).catch(function () {});
+             }
+             return p;
+           } catch (e) {
+             return orig.apply(this, arguments);
+           }
+         };
+         return true;
+       })()`,
+    ).catch(() => null);
+
+    const legBodies = async () =>
+      evaluate(cdp, sessionId, `window.__QA_BODIES || []`).catch(() => []);
+    const legNotifyResponses = async () =>
+      evaluate(cdp, sessionId, `window.__QA_RESPONSES || []`).catch(() => []);
+    const legNotifyState = async () =>
+      evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const s = document.getElementById('notify-state');
+           const r = document.getElementById('notify-reason');
+           const b = document.getElementById('notify-btn');
+           return {
+             state: s ? { state: s.getAttribute('data-save-state'), text: s.textContent, hidden: !!s.hidden } : null,
+             reason: r ? { text: r.textContent, code: r.getAttribute('data-disabled-reason') } : null,
+             disabled: b ? !!b.disabled : null,
+           };
+         })()`,
+      ).catch(() => null);
+
+    // ── 1. detailMarkdownLeg ─────────────────────────────────────
+    let detailMarkdownLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const href = await legDetailUrl("detail:markdown");
+      const excerpt = await legExcerpt("detail:markdown");
+      const open = await legStubOpenAndClick("detail:markdown");
+      let handle = null;
+      if (href) {
+        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
+        const rendered = await poll(
+          cdp,
+          handle.sid,
+          `(() => { const a = document.getElementById('rendered');
+             return a && a.querySelector('h1')
+               ? { h1: a.querySelector('h1').textContent, text: (a.textContent || '').slice(0, 400),
+                   scripts: a.querySelectorAll('script').length }
+               : null; })()`,
+          (v) => !!v && v.h1 === "Title",
+          QA_TIMEOUT_MS,
+          "markdown-h1",
+        );
+        const violations = cspViolations(handle.events);
+        detailMarkdownLeg = {
+          ran: true,
+          href,
+          excerptLen: excerpt ? excerpt.text.length : null,
+          excerptNoScript: !!(excerpt && !/<script/i.test(excerpt.html)),
+          renderedH1: rendered && rendered.h1 ? rendered.h1 : null,
+          renderedHasBody: !!(rendered && rendered.text && rendered.text.includes("body")),
+          renderedScripts: rendered && typeof rendered.scripts === "number" ? rendered.scripts : null,
+          openedUrls: open.opened,
+          openUrlMatches: open.opened.length > 0 && open.opened[0] === href,
+          cspViolations: violations.length,
+        };
+        detailMarkdownLeg.pass =
+          detailMarkdownLeg.excerptLen !== null &&
+          detailMarkdownLeg.excerptLen <= 200 &&
+          detailMarkdownLeg.excerptNoScript &&
+          detailMarkdownLeg.renderedH1 === "Title" &&
+          detailMarkdownLeg.renderedHasBody &&
+          detailMarkdownLeg.renderedScripts === 0 &&
+          detailMarkdownLeg.openUrlMatches &&
+          detailMarkdownLeg.cspViolations === 0;
+      } else {
+        detailMarkdownLeg.reason = "no detail link for the markdown question";
+      }
+      await closeObservedTarget(cdp, handle);
+    } catch (error) {
+      detailMarkdownLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.detailMarkdownLeg = detailMarkdownLeg;
+
+    // ── 2. detailMermaidLeg ──────────────────────────────────────
+    let detailMermaidLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const href = await legDetailUrl("detail:mermaid");
+      const excerpt = await legExcerpt("detail:mermaid");
+      let handle = null;
+      if (href) {
+        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
+        const rendered = await poll(
+          cdp,
+          handle.sid,
+          `(() => { const a = document.getElementById('rendered');
+             return a && a.querySelector('svg')
+               ? { containers: a.querySelectorAll('pre.mermaid').length,
+                   svgs: a.querySelectorAll('svg').length,
+                   rawSource: (a.textContent || '').includes('graph TD') }
+               : null; })()`,
+          (v) => !!v && v.svgs >= 1,
+          QA_TIMEOUT_MS,
+          "mermaid-svg",
+        );
+        detailMermaidLeg = {
+          ran: true,
+          href,
+          excerpt: excerpt ? excerpt.text : null,
+          excerptHasPlaceholder: !!(excerpt && excerpt.text.includes("diagram — expand to view")),
+          excerptNoRawSource: !!(excerpt && !excerpt.text.includes("graph TD")),
+          containers: rendered && rendered.containers ? rendered.containers : 0,
+          svgs: rendered && rendered.svgs ? rendered.svgs : 0,
+          cspViolations: cspViolations(handle.events).length,
+        };
+        detailMermaidLeg.pass =
+          detailMermaidLeg.excerptHasPlaceholder &&
+          detailMermaidLeg.excerptNoRawSource &&
+          detailMermaidLeg.containers >= 1 &&
+          detailMermaidLeg.svgs >= 1 &&
+          detailMermaidLeg.cspViolations === 0;
+      } else {
+        detailMermaidLeg.reason = "no detail link for the mermaid question";
+      }
+      await closeObservedTarget(cdp, handle);
+    } catch (error) {
+      detailMermaidLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.detailMermaidLeg = detailMermaidLeg;
+
+    // ── 3. detailImageLeg ────────────────────────────────────────
+    let detailImageLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const href = await legDetailUrl("detail:image");
+      const excerpt = await legExcerpt("detail:image");
+      let handle = null;
+      if (href) {
+        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
+        const rendered = await poll(
+          cdp,
+          handle.sid,
+          `(() => { const a = document.getElementById('rendered');
+             const img = a && a.querySelector('img');
+             return img ? { count: a.querySelectorAll('img').length, alt: img.getAttribute('alt'),
+                            srcIsData: (img.getAttribute('src') || '').startsWith('data:image/') }
+                        : null; })()`,
+          (v) => !!v && v.count >= 1,
+          QA_TIMEOUT_MS,
+          "detail-img",
+        );
+        detailImageLeg = {
+          ran: true,
+          href,
+          excerpt: excerpt ? excerpt.text : null,
+          excerptHasCap: !!(excerpt && excerpt.text.includes("cap")),
+          imgCount: rendered && rendered.count ? rendered.count : 0,
+          imgAlt: rendered && rendered.alt ? rendered.alt : null,
+          srcIsData: !!(rendered && rendered.srcIsData),
+          cspViolations: cspViolations(handle.events).length,
+        };
+        detailImageLeg.pass =
+          detailImageLeg.excerptHasCap &&
+          detailImageLeg.imgCount >= 1 &&
+          detailImageLeg.imgAlt === "cap" &&
+          detailImageLeg.srcIsData &&
+          detailImageLeg.cspViolations === 0;
+      } else {
+        detailImageLeg.reason = "no detail link for the image question";
+      }
+      await closeObservedTarget(cdp, handle);
+    } catch (error) {
+      detailImageLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.detailImageLeg = detailImageLeg;
+
+    // ── 4. detailIframeLeg ───────────────────────────────────────
+    // (a) materialized embed src == embed route + sandbox attr
+    // (b) passcode-gated / (c) external / cross-project / oversize /
+    //     non-self-contained targets => link card, never a frame
+    // (d) NO iframe src outside the embed route, in ANY branch.
+    let detailIframeLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const href = await legDetailUrl("detail:iframe");
+      const viewId = href
+        ? (href.match(/\/interactive\/([0-9a-fA-F]{32})\/detail\//) || [])[1] || null
+        : null;
+      const embedRouteRe = viewId
+        ? new RegExp("^/views/public/interactive/" + viewId + "/embed/\\d+/\\d+$")
+        : null;
+      const iframeBranches = [
+        { key: "materialized", marker: "detail:iframe", expect: "embed" },
+        { key: "gated", marker: "detail:iframe-gated", expect: "link", hrefHas: "mockup-gated.html" },
+        { key: "external", marker: "detail:iframe-external", expect: "link", hrefHas: "https://allow.example/x.html" },
+        { key: "foreign", marker: "detail:iframe-foreign", expect: "link", hrefHas: "other-project" },
+        { key: "oversize", marker: "detail:iframe-oversize", expect: "link", hrefHas: "mockup-oversize.html" },
+        { key: "nonself", marker: "detail:iframe-nonself", expect: "link", hrefHas: "mockup-nonself.html" },
+      ];
+      const branches = {};
+      let allOutsideEmpty = true;
+      for (const branch of iframeBranches) {
+        const bHref = await legDetailUrl(branch.marker);
+        let handle = null;
+        if (!bHref) {
+          branches[branch.key] = { ran: false, pass: false, reason: "no detail link" };
+          allOutsideEmpty = false;
+          continue;
+        }
+        try {
+          handle = await openObservedTarget(cdp, new URL(bHref, QA_URL).href);
+          const frames = await evaluate(
+            cdp,
+            handle.sid,
+            `(() => { const a = document.getElementById('rendered');
+               return {
+                 iframes: a ? Array.prototype.slice.call(a.querySelectorAll('iframe')).map(function (f) {
+                   return { src: f.getAttribute('src') || '', sandbox: f.getAttribute('sandbox') };
+                 }) : [],
+                 links: a ? Array.prototype.slice.call(a.querySelectorAll('a.qa-embed-link')).map(function (x) {
+                   return x.getAttribute('href') || '';
+                 }) : [],
+               }; })()`,
+          ).catch(() => ({ iframes: [], links: [] }));
+          const outside = frames.iframes.filter(
+            (f) => !embedRouteRe || !embedRouteRe.test(f.src),
+          );
+          if (outside.length) allOutsideEmpty = false;
+          let branchPass = false;
+          if (branch.expect === "embed") {
+            branchPass =
+              frames.iframes.length === 1 &&
+              embedRouteRe !== null &&
+              embedRouteRe.test(frames.iframes[0].src) &&
+              frames.iframes[0].sandbox === "allow-scripts" &&
+              frames.links.length === 0;
+          } else {
+            branchPass =
+              frames.iframes.length === 0 &&
+              frames.links.some((h) => h.includes(branch.hrefHas));
+          }
+          branches[branch.key] = {
+            ran: true,
+            pass: branchPass,
+            href: bHref,
+            iframes: frames.iframes,
+            links: frames.links,
+            outsideEmbedRoute: outside.length,
+          };
+        } catch (error) {
+          branches[branch.key] = { ran: true, pass: false, error: String(error.message) };
+          allOutsideEmpty = false;
+        }
+        await closeObservedTarget(cdp, handle);
+      }
+      detailIframeLeg = {
+        ran: true,
+        branches,
+        noIframeOutsideEmbedRoute: allOutsideEmpty,
+      };
+      detailIframeLeg.pass =
+        Object.values(branches).every((b) => b.ran && b.pass) &&
+        allOutsideEmpty;
+    } catch (error) {
+      detailIframeLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.detailIframeLeg = detailIframeLeg;
+
+    // ── 5. detailScriptLeg ───────────────────────────────────────
+    let detailScriptLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const href = await legDetailUrl("detail:script");
+      let handle = null;
+      if (href) {
+        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
+        const rendered = await evaluate(
+          cdp,
+          handle.sid,
+          `(() => { const a = document.getElementById('rendered');
+             return a ? { scripts: a.querySelectorAll('script').length,
+                          text: (a.textContent || '').slice(0, 200) } : null; })()`,
+        ).catch(() => null);
+        const violations = cspViolations(handle.events);
+        const saveBefore = observed.saveStateAfter && observed.saveStateAfter.state;
+        detailScriptLeg = {
+          ran: true,
+          href,
+          scriptElements: rendered && typeof rendered.scripts === "number" ? rendered.scripts : null,
+          cspViolations: violations.length,
+          violationEvidence: violations.length ? violations[0].text : null,
+          pageSaveStateUnchanged: saveBefore === "saved",
+        };
+        detailScriptLeg.pass =
+          detailScriptLeg.scriptElements === 0 &&
+          detailScriptLeg.cspViolations === 0 &&
+          detailScriptLeg.pageSaveStateUnchanged;
+      } else {
+        detailScriptLeg.reason = "no detail link for the script question";
+      }
+      await closeObservedTarget(cdp, handle);
+    } catch (error) {
+      detailScriptLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.detailScriptLeg = detailScriptLeg;
+
+    // ── 6. detailJavascriptUrlLeg ────────────────────────────────
+    let detailJavascriptUrlLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const href = await legDetailUrl("detail:jsurl");
+      let handle = null;
+      if (href) {
+        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
+        const rendered = await evaluate(
+          cdp,
+          handle.sid,
+          `(() => { const a = document.getElementById('rendered');
+             return a ? { html: a.innerHTML || '',
+                          jsHrefs: a.querySelectorAll('a[href^="javascript:"]').length } : null; })()`,
+        ).catch(() => null);
+        detailJavascriptUrlLeg = {
+          ran: true,
+          href,
+          javascriptHrefElements: rendered && typeof rendered.jsHrefs === "number" ? rendered.jsHrefs : null,
+          javascriptTextPresent: !!(rendered && /javascript:/i.test(rendered.html)),
+        };
+        detailJavascriptUrlLeg.pass =
+          detailJavascriptUrlLeg.javascriptHrefElements === 0 &&
+          detailJavascriptUrlLeg.javascriptTextPresent === false;
+      } else {
+        detailJavascriptUrlLeg.reason = "no detail link for the javascript-url question";
+      }
+      await closeObservedTarget(cdp, handle);
+    } catch (error) {
+      detailJavascriptUrlLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.detailJavascriptUrlLeg = detailJavascriptUrlLeg;
+
+    // ── interaction helpers ──────────────────────────────────────
+    const legQuestionState = async (marker) =>
+      evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
+           const q = qs.find((el) => (el.textContent || '').includes(${JSON.stringify(marker)}));
+           if (!q) return null;
+           const toggle = q.querySelector('[data-custom-toggle]');
+           const ta = q.querySelector('[data-custom-input]');
+           const marker = q.querySelector('[data-save-state]');
+           const inputs = Array.prototype.slice.call(q.querySelectorAll('input[type="radio"], input[type="checkbox"]'));
+           return {
+             qid: q.getAttribute('data-question-id'),
+             answerType: q.getAttribute('data-answer-type'),
+             toggleText: toggle ? (toggle.textContent || '') : null,
+             customHidden: ta ? !!ta.hidden : null,
+             customValue: ta ? ta.value : null,
+             saveState: marker ? marker.getAttribute('data-save-state') : null,
+             checked: inputs.filter(function (i) { return !!i.checked; }).map(function (i) { return i.value; }),
+           };
+         })()`,
+      ).catch(() => null);
+
+    const legCustomType = async (marker, text) => {
+      const state = await legQuestionState(marker);
+      if (!state || !state.qid) return { ok: false, reason: "no question", state };
+      const applied = await evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
+           const q = qs.find((el) => (el.getAttribute('data-question-id') === ${JSON.stringify(state.qid)}));
+           if (!q) return false;
+           const toggle = q.querySelector('[data-custom-toggle]');
+           const ta = q.querySelector('[data-custom-input]');
+           if (!toggle || !ta) return false;
+           if (ta.hidden) toggle.click();
+           ta.value = ${JSON.stringify(text)};
+           ta.dispatchEvent(new Event('input', { bubbles: true }));
+           ta.dispatchEvent(new Event('change', { bubbles: true }));
+           return true;
+         })()`,
+      ).catch(() => false);
+      // Wait for the flushed save to land (data-save-state == saved).
+      await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const q = document.querySelector('.question[data-question-id="${state.qid}"]');
+           const m = q && q.querySelector('[data-save-state]');
+           return m ? m.getAttribute('data-save-state') : null;
+         })()`,
+        (v) => v === "saved" || v === "error",
+        QA_TIMEOUT_MS,
+        "custom-save",
+      ).catch(() => null);
+      return { ok: applied === true, state: await legQuestionState(marker) };
+    };
+
+    const legSelectOption = async (marker, value) => {
+      const state = await legQuestionState(marker);
+      if (!state || !state.qid) return { ok: false, reason: "no question" };
+      const applied = await evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const q = document.querySelector('.question[data-question-id="${state.qid}"]');
+           if (!q) return false;
+           const inputs = Array.prototype.slice.call(q.querySelectorAll('input[type="radio"], input[type="checkbox"]'));
+           const target = inputs.find(function (i) { return i.value === ${JSON.stringify(value)}; });
+           if (!target) return false;
+           target.click();
+           return true;
+         })()`,
+      ).catch(() => false);
+      await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const q = document.querySelector('.question[data-question-id="${state.qid}"]');
+           const m = q && q.querySelector('[data-save-state]');
+           return m ? m.getAttribute('data-save-state') : null;
+         })()`,
+        (v) => v === "saved" || v === "error",
+        QA_TIMEOUT_MS,
+        "option-save",
+      ).catch(() => null);
+      return { ok: applied === true, state: await legQuestionState(marker) };
+    };
+
+    const legLastAnswerBody = async (qid) => {
+      const bodies = await legBodies();
+      const found = [];
+      for (const entry of bodies) {
+        if (!entry || !entry.body || String(entry.url).indexOf("/answer") === -1) continue;
+        try {
+          const parsed = JSON.parse(entry.body);
+          if (parsed && parsed.question_id === qid) found.push(parsed);
+        } catch (e) {
+          /* not JSON */
+        }
+      }
+      return found.length ? found[found.length - 1] : null;
+    };
+
+    // ── 7. customCollapsedByDefaultLeg ───────────────────────────
+    let customCollapsedByDefaultLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const state = await legQuestionState("detail:custom");
+      customCollapsedByDefaultLeg = {
+        ran: !!state,
+        toggleText: state ? state.toggleText : null,
+        customHidden: state ? state.customHidden : null,
+        answerType: state ? state.answerType : null,
+      };
+      customCollapsedByDefaultLeg.pass =
+        !!state &&
+        (state.toggleText || "").includes("Other / custom answer") &&
+        state.customHidden === true &&
+        state.answerType === "single";
+    } catch (error) {
+      customCollapsedByDefaultLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.customCollapsedByDefaultLeg = customCollapsedByDefaultLeg;
+
+    // ── 8. customExpandTypeCountLeg ──────────────────────────────
+    let customExpandTypeCountLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const before = await legQuestionState("detail:excl-single");
+      const applied = await legCustomType("detail:excl-single", "my answer");
+      const body = before && before.qid ? await legLastAnswerBody(before.qid) : null;
+      customExpandTypeCountLeg = {
+        ran: before && applied.ok,
+        qid: before ? before.qid : null,
+        customHiddenAfter: applied.state ? applied.state.customHidden : null,
+        customValueAfter: applied.state ? applied.state.customValue : null,
+        saveState: applied.state ? applied.state.saveState : null,
+        answerBody: body,
+      };
+      customExpandTypeCountLeg.pass =
+        customExpandTypeCountLeg.ran &&
+        applied.state.customHidden === false &&
+        applied.state.customValue === "my answer" &&
+        applied.state.saveState === "saved" &&
+        !!body &&
+        body.value && body.value.mode === "custom" &&
+        body.value.text === "my answer";
+    } catch (error) {
+      customExpandTypeCountLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.customExpandTypeCountLeg = customExpandTypeCountLeg;
+
+    // ── 9. requiredSatisfiedByCustomLeg ──────────────────────────
+    // The page has TWO required choice questions (the base q1, already
+    // answered by the main drive; the detail markdown single; and the
+    // custom question). Answer the markdown single, then satisfy the
+    // required CUSTOM question via its custom textbox.
+    let requiredSatisfiedByCustomLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const markdown = await legQuestionState("detail:markdown");
+      if (markdown && markdown.qid && markdown.checked.length === 0) {
+        await legSelectOption("detail:markdown", "Title B");
+      }
+      const markdownAfter = await legQuestionState("detail:markdown");
+      const custom = await legCustomType("detail:custom", "custom required answer");
+      const notify = await legNotifyState();
+      requiredSatisfiedByCustomLeg = {
+        ran: !!custom.ok,
+        markdownAnswered: markdownAfter ? markdownAfter.checked.length > 0 : false,
+        customSaveState: custom.state ? custom.state.saveState : null,
+        customValue: custom.state ? custom.state.customValue : null,
+        notifyDisabled: notify ? notify.disabled : null,
+        notifyReason: notify && notify.reason ? notify.reason.text : null,
+      };
+      requiredSatisfiedByCustomLeg.pass =
+        requiredSatisfiedByCustomLeg.ran &&
+        requiredSatisfiedByCustomLeg.markdownAnswered &&
+        requiredSatisfiedByCustomLeg.customSaveState === "saved" &&
+        requiredSatisfiedByCustomLeg.notifyDisabled === false;
+    } catch (error) {
+      requiredSatisfiedByCustomLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.requiredSatisfiedByCustomLeg = requiredSatisfiedByCustomLeg;
+
+    // ── 10. exclusivityLeg ───────────────────────────────────────
+    // Both directions on a single AND a multi question: selecting an
+    // option clears the custom textbox and vice versa, with the POST
+    // body carrying the winning mode.
+    let exclusivityLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const directions = {};
+      for (const [key, marker, kind, first, second] of [
+        ["single", "detail:excl-single", "single", "a", "b"],
+        ["multi", "detail:excl-multi", "multi", "a", "a"],
+      ]) {
+        const before = await legQuestionState(marker);
+        if (!before || !before.qid) {
+          directions[key] = { ran: false, pass: false, reason: "no question" };
+          continue;
+        }
+        // direction 1: option -> custom
+        await legSelectOption(marker, first);
+        const afterSelect = await legQuestionState(marker);
+        await legCustomType(marker, "exclusive custom " + key);
+        const afterCustom = await legQuestionState(marker);
+        const customBody = await legLastAnswerBody(before.qid);
+        const selectionClearedByCustom = afterCustom.checked.length === 0;
+        const customWon =
+          !!customBody && customBody.value && customBody.value.mode === "custom";
+        // direction 2: custom -> option
+        await legSelectOption(marker, second);
+        const afterReverse = await legQuestionState(marker);
+        const optionBody = await legLastAnswerBody(before.qid);
+        const customClearedBySelection =
+          afterReverse.customValue === "" && afterReverse.customHidden === true;
+        const optionWon = !!optionBody && (
+          kind === "single"
+            ? optionBody.value === second
+            : Array.isArray(optionBody.value) && optionBody.value.indexOf(second) !== -1
+        );
+        directions[key] = {
+          ran: true,
+          kind,
+          selectionClearedByCustom,
+          customWon,
+          customBody,
+          customClearedBySelection,
+          optionWon,
+          optionBody,
+          pass:
+            afterSelect.checked.indexOf(first) !== -1 &&
+            selectionClearedByCustom && customWon &&
+            customClearedBySelection && optionWon,
+        };
+      }
+      exclusivityLeg = { ran: true, directions };
+      exclusivityLeg.pass = Object.values(directions).every((d) => d.ran && d.pass);
+    } catch (error) {
+      exclusivityLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.exclusivityLeg = exclusivityLeg;
+
+    // ── 13. saveNotifyWithDetailsAndCustomLeg ────────────────────
+    // A page WITH details and WITH a custom answer: click the ONE
+    // primary button and assert /answer + /notify both 200 with the
+    // committed envelope. (Run BEFORE the feedback/hash legs — it is
+    // the notify click they observe.)
+    let saveNotifyWithDetailsAndCustomLeg = { ran: false, pass: false, reason: "not run" };
+    let notifyClickObserved = { ran: false };
+    try {
+      const detailCount = await evaluate(
+        cdp,
+        sessionId,
+        `document.querySelectorAll('.question .detail').length`,
+      ).catch(() => 0);
+      const customState = await legQuestionState("detail:custom");
+      const notify = await legNotifyState();
+      const bodiesBefore = await legBodies();
+      const answerBodies = bodiesBefore.filter(
+        (b) => b && b.body && String(b.url).indexOf("/answer") !== -1,
+      );
+      if (notify && notify.disabled === false) {
+        await evaluate(
+          cdp,
+          sessionId,
+          `(() => { const b = document.getElementById('notify-btn'); if (b) b.click(); return !!b; })()`,
+        ).catch(() => false);
+      }
+      await poll(
+        cdp,
+        sessionId,
+        `(() => { const s = document.getElementById('notify-state');
+           return s ? s.getAttribute('data-save-state') : null; })()`,
+        (v) => v === "saved" || v === "error",
+        QA_TIMEOUT_MS,
+        "notify-state",
+      ).catch(() => null);
+      const responses = await legNotifyResponses();
+      const notifyResponse = responses.length ? responses[responses.length - 1] : null;
+      let parsed = null;
+      try {
+        parsed = notifyResponse && notifyResponse.body ? JSON.parse(notifyResponse.body) : null;
+      } catch (e) {
+        /* not JSON */
+      }
+      notifyClickObserved = {
+        ran: true,
+        status: notifyResponse ? notifyResponse.status : null,
+        body: parsed,
+        notifyStateAfter: await legNotifyState(),
+      };
+      saveNotifyWithDetailsAndCustomLeg = {
+        ran: true,
+        detailCount: typeof detailCount === "number" ? detailCount : 0,
+        customSaveState: customState ? customState.saveState : null,
+        customValue: customState ? customState.customValue : null,
+        answerPostCount: answerBodies.length,
+        notifyStatus: notifyClickObserved.status,
+        committed: !!(parsed && parsed.committed === true),
+        answerSetHash: parsed && parsed.answer_set_hash ? parsed.answer_set_hash : null,
+        jobId: parsed && parsed.job_id ? parsed.job_id : null,
+      };
+      saveNotifyWithDetailsAndCustomLeg.pass =
+        saveNotifyWithDetailsAndCustomLeg.detailCount >= 1 &&
+        saveNotifyWithDetailsAndCustomLeg.customSaveState === "saved" &&
+        saveNotifyWithDetailsAndCustomLeg.answerPostCount >= 1 &&
+        saveNotifyWithDetailsAndCustomLeg.notifyStatus === 200 &&
+        saveNotifyWithDetailsAndCustomLeg.committed &&
+        !!saveNotifyWithDetailsAndCustomLeg.answerSetHash &&
+        !!saveNotifyWithDetailsAndCustomLeg.jobId;
+    } catch (error) {
+      saveNotifyWithDetailsAndCustomLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.saveNotifyWithDetailsAndCustomLeg = saveNotifyWithDetailsAndCustomLeg;
+    observed.notifyClickObserved = notifyClickObserved;
+
+    // ── 12. notifyFeedbackLeg ────────────────────────────────────
+    // The SAME notify click must have produced a 200 with a job_id and
+    // a TIMESTAMPED success element on the page.
+    let notifyFeedbackLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const state = notifyClickObserved.notifyStateAfter || (await legNotifyState());
+      notifyFeedbackLeg = {
+        ran: notifyClickObserved.ran,
+        notifyStatus: notifyClickObserved.status,
+        jobId: notifyClickObserved.body && notifyClickObserved.body.job_id
+          ? notifyClickObserved.body.job_id
+          : null,
+        state: state && state.state ? state.state.state : null,
+        text: state && state.state ? state.state.text : null,
+      };
+      notifyFeedbackLeg.pass =
+        notifyFeedbackLeg.ran &&
+        notifyFeedbackLeg.notifyStatus === 200 &&
+        !!notifyFeedbackLeg.jobId &&
+        notifyFeedbackLeg.state === "saved" &&
+        /Notified\s+\d{2}:\d{2}:\d{2}/.test(notifyFeedbackLeg.text || "");
+    } catch (error) {
+      notifyFeedbackLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.notifyFeedbackLeg = notifyFeedbackLeg;
+
+    // ── 11. notifyHashDisabledLeg ────────────────────────────────
+    // After the notify: hash == last_notified AND no local edits ⇒
+    // disabled with "no changes since last notify". A local edit
+    // (before debounce) re-enables with "unsaved changes"; after the
+    // save adopts a new hash it stays enabled with "changes not yet
+    // notified".
+    let notifyHashDisabledLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const afterNotify = await legNotifyState();
+      const disabledAfterNotify =
+        afterNotify && afterNotify.disabled === true &&
+        afterNotify.reason && afterNotify.reason.text === "no changes since last notify";
+      // Edit the optional text question WITHOUT blurring (unsaved).
+      const textState = await legQuestionState("Anything else we should know?");
+      let unsaved = null;
+      if (textState && textState.qid) {
+        await evaluate(
+          cdp,
+          sessionId,
+          `(() => {
+             const q = document.querySelector('.question[data-question-id="${textState.qid}"]');
+             const ta = q && q.querySelector('textarea');
+             if (!ta) return false;
+             ta.value = 'hash-rule edit';
+             ta.dispatchEvent(new Event('input', { bubbles: true }));
+             return true;
+           })()`,
+        ).catch(() => false);
+        unsaved = await legNotifyState();
+      }
+      const unsavedEnabled =
+        unsaved && unsaved.disabled === false &&
+        unsaved.reason && unsaved.reason.text === "unsaved changes";
+      // Flush the save (change/blur) — the /answer response carries the
+      // new hash, which must keep the button ENABLED (hash now differs).
+      if (textState && textState.qid) {
+        await evaluate(
+          cdp,
+          sessionId,
+          `(() => {
+             const q = document.querySelector('.question[data-question-id="${textState.qid}"]');
+             const ta = q && q.querySelector('textarea');
+             if (!ta) return false;
+             ta.dispatchEvent(new Event('change', { bubbles: true }));
+             return true;
+           })()`,
+        ).catch(() => false);
+      }
+      await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const r = document.getElementById('notify-reason');
+           return r ? r.textContent : null;
+         })()`,
+        (v) => v === "changes not yet notified",
+        Math.min(QA_TIMEOUT_MS, 8000),
+        "notify-reason-after-save",
+      ).catch(() => null);
+      const afterSave = await legNotifyState();
+      const enabledAfterSave =
+        afterSave && afterSave.disabled === false &&
+        afterSave.reason && afterSave.reason.text === "changes not yet notified";
+      notifyHashDisabledLeg = {
+        ran: !!afterNotify && !!unsaved && !!afterSave,
+        afterNotify,
+        unsaved,
+        afterSave,
+        disabledAfterNotify,
+        unsavedEnabled,
+        enabledAfterSave,
+      };
+      notifyHashDisabledLeg.pass =
+        notifyHashDisabledLeg.ran &&
+        disabledAfterNotify && unsavedEnabled && enabledAfterSave;
+    } catch (error) {
+      notifyHashDisabledLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.notifyHashDisabledLeg = notifyHashDisabledLeg;
+
+    // ── 14. cspDeltaLeg ──────────────────────────────────────────
+    // DETAIL document CSP == §4.4 full string (nonce substituted),
+    // no 'unsafe-inline' in script-src; Q&A page ZERO delta; CSP
+    // violation count 0 on a detail-bearing page (CDP console events).
+    let cspDeltaLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      // The Q&A page's own CSP, computed HERE (the legs block runs
+      // before the shared `const csp` further down in main()).
+      const qaDocuments = events.responses.filter(
+        (r) => (r.type === "Document" || !r.type) && r.url === QA_URL,
+      );
+      const qaDocumentResponse =
+        (qaDocuments.length ? qaDocuments[qaDocuments.length - 1] : null) ||
+        events.responses.filter((r) => r.url === QA_URL).slice(-1)[0] ||
+        null;
+      const qaCsp = qaDocumentResponse
+        ? headerOf(qaDocumentResponse.headers, "content-security-policy")
+        : null;
+      const href = await legDetailUrl("detail:script");
+      let handle = null;
+      if (href) {
+        const absolute = new URL(href, QA_URL).href;
+        handle = await openObservedTarget(cdp, absolute);
+        const detailDoc = documentResponseOf(handle.events, absolute);
+        const detailCsp = detailDoc ? headerOf(detailDoc.headers, "content-security-policy") : null;
+        const detailNonceMatch = detailCsp ? detailCsp.match(/'nonce-([^']+)'/) : null;
+        const detailNonce = detailNonceMatch ? detailNonceMatch[1] : null;
+        const expectedDetail = detailNonce ? detailCspLiteral(detailNonce) : null;
+        const detailScriptSrc = detailCsp
+          ? (detailCsp.match(/script-src\s+([^;]+)/) || [])[1] || ""
+          : "";
+        const qaNonceMatch = qaCsp ? qaCsp.match(/'nonce-([^']+)'/) : null;
+        const qaNonce = qaNonceMatch ? qaNonceMatch[1] : null;
+        const expectedQa = qaNonce ? qaCspLiteral(qaNonce) : null;
+        const detailViolations = cspViolations(handle.events);
+        cspDeltaLeg = {
+          ran: true,
+          detailCsp,
+          detailNonce,
+          expectedDetail,
+          detailCspExact: !!expectedDetail && detailCsp === expectedDetail,
+          detailScriptSrc,
+          detailNoUnsafeInline: !/unsafe-inline/i.test(detailScriptSrc),
+          qaCsp,
+          expectedQa,
+          qaCspExact: !!expectedQa && qaCsp === expectedQa,
+          qaHasFrameSrc: /frame-src/i.test(qaCsp || ""),
+          detailViolations: detailViolations.length,
+          detailViolationEvidence: detailViolations.length ? detailViolations[0].text : null,
+          qaViolations: cspViolations(events).length,
+        };
+        cspDeltaLeg.pass =
+          cspDeltaLeg.detailCspExact &&
+          cspDeltaLeg.detailNoUnsafeInline &&
+          cspDeltaLeg.qaCspExact &&
+          cspDeltaLeg.qaHasFrameSrc === false &&
+          cspDeltaLeg.detailViolations === 0 &&
+          cspDeltaLeg.qaViolations === 0;
+      } else {
+        cspDeltaLeg.reason = "no detail link for the CSP leg";
+      }
+      await closeObservedTarget(cdp, handle);
+    } catch (error) {
+      cspDeltaLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.cspDeltaLeg = cspDeltaLeg;
+
+    // ── 15. detailCloseLeg ───────────────────────────────────────
+    // window.open URL == /detail/{ordinal}; Esc closes (script-opened
+    // window.close OR history.back fallback); every rich item sits in
+    // the max-height:90vh / overflow-y:auto container.
+    let detailCloseLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const open = await legStubOpenAndClick("detail:markdown");
+      const href = open.href;
+      let handle = null;
+      if (href) {
+        const absolute = new URL(href, QA_URL).href;
+        handle = await openObservedTarget(cdp, absolute, { settleMs: 400 });
+        await evaluate(
+          cdp,
+          handle.sid,
+          `(() => {
+             window.__backCalled = false;
+             try { window.history.back = function () { window.__backCalled = true; }; } catch (e) {}
+             return true;
+           })()`,
+        ).catch(() => null);
+        await evaluate(
+          cdp,
+          handle.sid,
+          `(() => {
+             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+             return true;
+           })()`,
+        ).catch(() => null);
+        // closeDetail() falls back to history.back() on a 50 ms timer
+        // (script-opened windows close via window.close(); a CDP-opened
+        // top-level document is NOT script-opened, so the fallback is
+        // the observable path). Wait past the timer before reading.
+        await sleep(600);
+        const closed = await evaluate(
+          cdp,
+          handle.sid,
+          `(() => ({ windowClosed: window.closed === true, backCalled: window.__backCalled === true }))()`,
+        ).catch(() => null);
+        const overlay = await evaluate(
+          cdp,
+          handle.sid,
+          `(() => {
+             const body = document.getElementById('detail-body');
+             const article = document.getElementById('rendered');
+             const style = document.querySelector('style');
+             const css = style ? style.textContent || '' : '';
+             return {
+               hasBody: !!body,
+               articleInsideBody: !!(body && article && body.contains(article)),
+               maxHeight90vh: /max-height:\\s*90vh/.test(css),
+               overflowYAuto: /overflow-y:\\s*auto/.test(css),
+               hasClose: !!document.getElementById('detail-close'),
+             };
+           })()`,
+        ).catch(() => null);
+        detailCloseLeg = {
+          ran: true,
+          href,
+          openedUrls: open.opened,
+          openUrlMatches: open.opened.length > 0 && open.opened[0] === href,
+          detailOrdinalPath: /\/detail\/\d+$/.test(href || ""),
+          closed: closed || null,
+          escClosed: !!(closed && (closed.windowClosed || closed.backCalled)),
+          overlay: overlay || null,
+        };
+        detailCloseLeg.pass =
+          detailCloseLeg.openUrlMatches &&
+          detailCloseLeg.detailOrdinalPath &&
+          detailCloseLeg.escClosed &&
+          !!(overlay && overlay.hasBody && overlay.articleInsideBody &&
+             overlay.maxHeight90vh && overlay.overflowYAuto && overlay.hasClose);
+      } else {
+        detailCloseLeg.reason = "no detail link for the close leg";
+      }
+      await closeObservedTarget(cdp, handle);
+    } catch (error) {
+      detailCloseLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.detailCloseLeg = detailCloseLeg;
+
+    // ── 16. embedRendersLeg ──────────────────────────────────────
+    // Attach via the CDP FRAME TARGET (not contentWindow): the embed
+    // document's <body> must be NON-EMPTY under sandbox="allow-scripts"
+    // + frame-ancestors 'self'. If refused, record the explicit
+    // drop-frame-ancestors decision — BOTH branches are recorded.
+    let embedRendersLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const href = await legDetailUrl("detail:iframe");
+      let handle = null;
+      if (href) {
+        const absolute = new URL(href, QA_URL).href;
+        handle = await openObservedTarget(cdp, absolute);
+        const iframeInfo = await evaluate(
+          cdp,
+          handle.sid,
+          `(() => { const f = document.querySelector('#rendered iframe.qa-embed');
+             return f ? { src: f.getAttribute('src') || '', sandbox: f.getAttribute('sandbox') } : null; })()`,
+        ).catch(() => null);
+        // The FRAME TARGET for the /embed/{ordinal}/{n} document.
+        const tree = await cdp.send("Page.getFrameTree", {}, handle.sid).catch(() => null);
+        const findEmbedFrame = (node) => {
+          if (!node) return null;
+          if (node.frame && /\/embed\/\d+\/\d+$/.test(node.frame.url || "")) return node.frame;
+          for (const child of node.childFrames || []) {
+            const found = findEmbedFrame(child);
+            if (found) return found;
+          }
+          return null;
+        };
+        const embedFrame = tree && tree.frameTree
+          ? findEmbedFrame(tree.frameTree)
+          : null;
+        let attachment = { mode: null, error: null, sessionId: null, contextId: null };
+        let bodyFacts = null;
+        if (embedFrame) {
+          // Preferred: attach to the frame target and evaluate in ITS
+          // session. Same-process frames are not addressable as
+          // targets in every Chromium build — fall back to the
+          // frame's execution context (still NOT contentWindow).
+          try {
+            const attached = await cdp.send("Target.attachToTarget", {
+              targetId: embedFrame.id,
+              flatten: true,
+            });
+            attachment.mode = "frame-target";
+            attachment.sessionId = attached.sessionId;
+            await cdp.send("Runtime.enable", {}, attached.sessionId);
+            bodyFacts = await evaluate(
+              cdp,
+              attached.sessionId,
+              `(() => ({ bodyChildren: document.body ? document.body.children.length : -1,
+                          bodyTextLen: (document.body && document.body.textContent || '').trim().length,
+                          title: document.querySelector('#mockup-title') ? document.querySelector('#mockup-title').textContent : null }))()`,
+            ).catch(() => null);
+          } catch (error) {
+            attachment.error = String(error.message);
+            const ctx = (handle.events.executionContexts || []).find(
+              (c) => c.frameId === embedFrame.id,
+            );
+            if (ctx) {
+              attachment.mode = "frame-context";
+              attachment.contextId = ctx.id;
+              const raw = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => ({ bodyChildren: document.body ? document.body.children.length : -1,
+                               bodyTextLen: (document.body && document.body.textContent || '').trim().length,
+                               title: document.querySelector('#mockup-title') ? document.querySelector('#mockup-title').textContent : null }))()`,
+                  contextId: ctx.id,
+                  returnByValue: true,
+                },
+                handle.sid,
+              ).catch(() => null);
+              bodyFacts = raw && raw.result ? raw.result.value : null;
+            }
+          }
+        }
+        // The embed RESPONSE's CSP (captured in the detail session —
+        // the embed is a same-origin subframe of this document).
+        const embedResponse = (handle.events.responses || []).find(
+          (r) => /\/embed\/\d+\/\d+$/.test(r.url || ""),
+        );
+        const embedCsp = embedResponse ? headerOf(embedResponse.headers, "content-security-policy") : null;
+        const hasFrameAncestors = /frame-ancestors\s+'self'/.test(embedCsp || "");
+        const noResponseSandbox = !/(?:^|;)\s*sandbox\b/i.test(embedCsp || "");
+        const nonEmptyBody = !!(
+          bodyFacts &&
+          ((bodyFacts.bodyChildren || 0) > 0 || (bodyFacts.bodyTextLen || 0) > 0)
+        );
+        // BOTH branches are RECORDED explicitly.
+        //  - rendered: the embed committed a child frame (attach via
+        //    the frame target / frame execution context) and its <body>
+        //    is NON-EMPTY — under sandbox="allow-scripts" +
+        //    frame-ancestors 'self'.
+        //  - refused: NO child frame committed while the response
+        //    carried `frame-ancestors 'self'` (Chromium evaluates the
+        //    directive against the sandboxed iframe's OPAQUE origin, so
+        //    'self' matches nothing). The security-design §4.3 decision
+        //    for this outcome is to DROP the directive — recorded, not
+        //    silently absorbed.
+        const decision = nonEmptyBody
+          ? { branch: "rendered", frameAncestors: hasFrameAncestors, dropFrameAncestors: false }
+          : {
+              branch: "refused",
+              frameAncestors: hasFrameAncestors,
+              frameCommitted: !!embedFrame,
+              dropFrameAncestors: true,
+              note: "frame body not renderable under frame-ancestors 'self' — the §4.3 decision is to drop the directive (the Q&A page has no frame-src, so only the detail document can frame the embed route)",
+            };
+        embedRendersLeg = {
+          ran: true,
+          href,
+          iframe: iframeInfo || null,
+          frameUrl: embedFrame ? embedFrame.url : null,
+          attachment,
+          bodyFacts,
+          nonEmptyBody,
+          embedCsp,
+          hasFrameAncestors,
+          noResponseSandbox,
+          decision,
+        };
+        // Pass rule per branch. RENDERED: iframe markup correct + the
+        // frame target attached + non-empty body + directive present.
+        // REFUSED: iframe markup correct + the response WAS served 200
+        // with frame-ancestors 'self' + NO child frame committed + the
+        // drop-`frame-ancestors` decision explicitly recorded.
+        embedRendersLeg.pass =
+          !!iframeInfo &&
+          /\/embed\/\d+\/\d+$/.test(iframeInfo.src) &&
+          iframeInfo.sandbox === "allow-scripts" &&
+          noResponseSandbox &&
+          (nonEmptyBody
+            ? !!embedFrame &&
+              attachment.mode !== null &&
+              hasFrameAncestors
+            : embedResponse && (embedResponse.status === 200 || embedResponse.status === undefined) &&
+              !embedFrame &&
+              decision.dropFrameAncestors === true);
+        if (attachment.sessionId) {
+          await cdp.send("Target.detachFromTarget", { sessionId: attachment.sessionId }).catch(() => {});
+        }
+      } else {
+        embedRendersLeg.reason = "no detail link for the embed leg";
+      }
+      await closeObservedTarget(cdp, handle);
+    } catch (error) {
+      embedRendersLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.embedRendersLeg = embedRendersLeg;
+
+    // ── 17. inlineHandlerLeg (Emperor Q1 — explicit E2E) ─────────
+    // A detail containing onerror=/onclick= payloads renders with
+    // NO inline-handler attributes, window.__xss undefined, ZERO CSP
+    // violations, and a script-src with NO 'unsafe-inline' (backstop).
+    let inlineHandlerLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const href = await legDetailUrl("detail:inline-handler");
+      let handle = null;
+      if (href) {
+        const absolute = new URL(href, QA_URL).href;
+        handle = await openObservedTarget(cdp, absolute);
+        const rendered = await evaluate(
+          cdp,
+          handle.sid,
+          `(() => {
+             const a = document.getElementById('rendered');
+             const all = a ? Array.prototype.slice.call(a.querySelectorAll('*')) : [];
+             const handlers = [];
+             for (const el of all) {
+               for (const attr of Array.prototype.slice.call(el.attributes || [])) {
+                 if (/^on/i.test(attr.name)) handlers.push({ tag: el.tagName, attr: attr.name });
+               }
+             }
+             return {
+               renderedText: (a && a.textContent || '').slice(0, 200),
+               handlerAttributes: handlers,
+               globalHandlerAttributes: document.querySelectorAll('[onerror], [onclick]').length,
+               xss: (function () { try { return window.__xss; } catch (e) { return 'throw'; } })(),
+               xssType: typeof window.__xss,
+             };
+           })()`,
+        ).catch(() => null);
+        const detailDoc = documentResponseOf(handle.events, absolute);
+        const detailCsp = detailDoc ? headerOf(detailDoc.headers, "content-security-policy") : null;
+        const scriptSrc = detailCsp
+          ? (detailCsp.match(/script-src\s+([^;]+)/) || [])[1] || ""
+          : "";
+        const violations = cspViolations(handle.events);
+        inlineHandlerLeg = {
+          ran: true,
+          href,
+          handlerAttributes: rendered ? rendered.handlerAttributes : null,
+          globalHandlerAttributes: rendered ? rendered.globalHandlerAttributes : null,
+          xssValue: rendered ? rendered.xss : "no-evaluation",
+          xssType: rendered ? rendered.xssType : null,
+          cspViolations: violations.length,
+          violationEvidence: violations.length ? violations[0].text : null,
+          detailScriptSrc: scriptSrc,
+          scriptSrcNoUnsafeInline: !/unsafe-inline/i.test(scriptSrc),
+        };
+        inlineHandlerLeg.pass =
+          !!rendered &&
+          rendered.handlerAttributes.length === 0 &&
+          rendered.globalHandlerAttributes === 0 &&
+          rendered.xss === undefined &&
+          inlineHandlerLeg.cspViolations === 0 &&
+          inlineHandlerLeg.scriptSrcNoUnsafeInline;
+      } else {
+        inlineHandlerLeg.reason = "no detail link for the inline-handler question";
+      }
+      await closeObservedTarget(cdp, handle);
+    } catch (error) {
+      inlineHandlerLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.inlineHandlerLeg = inlineHandlerLeg;
+
+    // END P6 browser legs.
 
     // ── write credential (browser network evidence) ───────────────
     // Now that all drives are done, events.console has every console
@@ -1302,8 +2715,35 @@ async function main() {
       loadPromiseSettled: !!(observed.loadPromise && observed.loadPromise.present && observed.loadPromise.resolved),
       nothingBlocked: hits.length === 0,
       answerSaved: !!(observed.saveStateAfter && observed.saveStateAfter.state === "saved"),
-      commitEnabled: observed.commitDisabled === false,
+      // Contract D: the ONLY primary action is #notify-btn; its
+      // disabled state is the hash rule (never a commit gate).
+      notifyEnabled: observed.notifyDisabled === false,
     };
+    // P6 browser legs (test-plan §4) — each leg is an independent
+    // pass/fail gate on the overall pass shape.
+    const LEG_KEYS = [
+      "detailMarkdownLeg",
+      "detailMermaidLeg",
+      "detailImageLeg",
+      "detailIframeLeg",
+      "detailScriptLeg",
+      "detailJavascriptUrlLeg",
+      "customCollapsedByDefaultLeg",
+      "customExpandTypeCountLeg",
+      "requiredSatisfiedByCustomLeg",
+      "exclusivityLeg",
+      "notifyHashDisabledLeg",
+      "notifyFeedbackLeg",
+      "saveNotifyWithDetailsAndCustomLeg",
+      "cspDeltaLeg",
+      "detailCloseLeg",
+      "embedRendersLeg",
+      "inlineHandlerLeg",
+    ];
+    for (const key of LEG_KEYS) {
+      const leg = observed[key] || {};
+      passConditions[key] = leg.ran === true && leg.pass === true;
+    }
     // CSP shape (live reality): connect-src 'self' present, no
     // unsafe-inline, no sandbox.
     const cspText = csp || "";
@@ -1403,6 +2843,17 @@ async function main() {
       cspBlock: cspBlockLeg,
     };
 
+    // The 17 P6 legs — full per-leg observations in the report, so
+    // every leg's pass/fail is auditable from the single JSON summary.
+    const legs = {};
+    for (const key of LEG_KEYS) {
+      legs[key] = observed[key] || { ran: false, pass: false, reason: "not recorded" };
+    }
+    const legVerdicts = {};
+    for (const key of LEG_KEYS) {
+      legVerdicts[key] = passConditions[key] === true;
+    }
+
     const summary = {
       url: QA_URL,
       expected: QA_EXPECT,
@@ -1423,6 +2874,8 @@ async function main() {
         negativeControl,
         controls,
         cspBlockLeg,
+        legs,
+        legVerdicts,
       },
       csp: csp || null,
       cspOverride: /connect-src\s+'none'/.test(csp || "") ? "omit-connect-self" : false,
@@ -1440,7 +2893,9 @@ async function main() {
         text: entry.text,
       })),
       saveStates: observed.saveStates || [],
-      commitDisabled: observed.commitDisabled,
+      notifyDisabled: observed.notifyDisabled,
+      legs,
+      legVerdicts,
       screenshot,
     };
 

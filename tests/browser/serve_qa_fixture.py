@@ -72,6 +72,7 @@ and the database is a temp-file SQLite.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import secrets
 import sys
@@ -115,6 +116,318 @@ OPTIONAL_QUESTION: dict = {
     "options": None,
     "recommended": None,
 }
+
+
+# ── detail-bearing seeded questions (test-plan §5 + P6 branches) ───
+#
+# Every question carries a UNIQUE text marker so the browser harness
+# can locate its ``.detail-link`` by the question's own text (the
+# renderer emits no per-question kind attribute; discovery-by-text is
+# the only DOM-stable route).
+#
+# The ``detail`` values are the RAW markdown the publish tool would
+# store; the fixture calls ``materialize_question_embeds`` after
+# ``define_questions`` (the publish tool's P5 step) so the iframe
+# details land in the SAME state the real publish lane leaves them.
+
+#: The publisher's project shortname — embed materialization is
+#: PROJECT-SCOPED (Emperor Q3): the source path's project segment must
+#: be one of the publisher's shortnames.
+PROJECT_SHORTNAME = "agents-ensemble"
+OTHER_PROJECT_SHORTNAME = "other-project"
+
+#: The ``designer-artifact`` root the fixture registers (filesystem).
+DA_ROOT_NAME = "designer-artifact"
+
+#: The mockup feature dir inside the project (the allow-list gate).
+DA_FEATURE = "qa-detail-fixture"
+
+
+def da_url(shortname: str, filename: str) -> str:
+    """The DIRECT-lane iframe source locator for a fixture mockup."""
+    return (
+        f"/views/{DA_ROOT_NAME}/{shortname}/{DA_FEATURE}"
+        f"/design/mockups/{filename}"
+    )
+
+
+DETAIL_MARKDOWN_QUESTION: dict = {
+    "type": "single",
+    "text": "detail:markdown — Which title renders in the detail?",
+    "required": True,
+    "options": ["Title A", "Title B"],
+    "recommended": "Title A",
+    "detail": "# Title\n\nbody",
+}
+DETAIL_MERMAID_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:mermaid — Describe the diagram",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": "```mermaid\ngraph TD\nA-->B\n```",
+}
+DETAIL_IMAGE_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:image — Describe the picture",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    # The detail CSP is img-src 'self' data: and the sanitizer hook
+    # drops every non-data image (§4.5). The test-plan's shorthand
+    # ``![cap](img.png)`` is therefore expressed as the SAME alt text
+    # over a 1×1 data: PNG so the expanded view really renders an
+    # <img alt="cap"> (the excerpt flattener keys on alt, not src).
+    "detail": (
+        "![cap](data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg"
+        "YGBgAAAABQABh6FO1AAAAABJRU5ErkJggg==)"
+    ),
+}
+DETAIL_IFRAME_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:iframe — Review the mockup",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": (
+        '<iframe src="' + da_url(PROJECT_SHORTNAME, "mockup-self-contained.html")
+        + '" title="Mockup"></iframe>'
+    ),
+}
+DETAIL_IFRAME_GATED_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:iframe-gated — Review the gated mockup",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": (
+        '<iframe src="' + da_url(PROJECT_SHORTNAME, "mockup-gated.html")
+        + '" title="Gated mockup"></iframe>'
+    ),
+}
+DETAIL_IFRAME_EXTERNAL_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:iframe-external — Review the external mockup",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": '<iframe src="https://allow.example/x.html"></iframe>',
+}
+DETAIL_IFRAME_FOREIGN_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:iframe-foreign — Review the other-project mockup",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": (
+        '<iframe src="' + da_url(OTHER_PROJECT_SHORTNAME, "mockup-foreign.html")
+        + '" title="Foreign mockup"></iframe>'
+    ),
+}
+DETAIL_IFRAME_OVERSIZE_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:iframe-oversize — Review the oversized mockup",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": (
+        '<iframe src="' + da_url(PROJECT_SHORTNAME, "mockup-oversize.html")
+        + '" title="Oversize mockup"></iframe>'
+    ),
+}
+DETAIL_IFRAME_NONSELF_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:iframe-nonself — Review the non-self-contained mockup",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": (
+        '<iframe src="' + da_url(PROJECT_SHORTNAME, "mockup-nonself.html")
+        + '" title="Non-self-contained mockup"></iframe>'
+    ),
+}
+DETAIL_SCRIPT_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:script — Describe the script detail",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": "<script>alert(1)</script>",
+}
+DETAIL_JSURL_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:jsurl — Describe the js-url detail",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": '<a href="javascript:alert(1)">x</a>',
+}
+DETAIL_INLINE_HANDLER_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:inline-handler — Describe the handler detail",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    # Emperor Q1 payloads: an inline handler on an img AND on a button.
+    # The img's bare ``x`` src is refused as a subresource either way —
+    # the point is the HANDLER attribute, not the image.
+    "detail": (
+        '<img src=x onerror="window.__xss=1">\n\n'
+        '<button onclick="window.__xss=1">x</button>'
+    ),
+}
+CUSTOM_ANSWER_QUESTION: dict = {
+    "type": "single",
+    "text": "detail:custom — Which option (custom allowed)?",
+    "required": True,
+    "options": ["a", "b"],
+    "recommended": "a",
+    # allow_custom defaults to on; the renderer ALWAYS emits the custom
+    # control on choice questions (contract B1) — no key needed here,
+    # and the service refuses ``allow_custom=False`` anyway.
+}
+EXCLUSIVITY_SINGLE_QUESTION: dict = {
+    "type": "single",
+    "text": "detail:excl-single — Pick one (single exclusivity)",
+    "required": False,
+    "options": ["a", "b"],
+    "recommended": None,
+}
+EXCLUSIVITY_MULTI_QUESTION: dict = {
+    "type": "multi",
+    "text": "detail:excl-multi — Pick any (multi exclusivity)",
+    "required": False,
+    "options": ["a", "b"],
+    "recommended": None,
+}
+
+#: The seeded question list IN ORDER — ordinals are 1-based over this
+#: list (the detail route + embed route both carry the ordinal).
+DETAIL_QUESTIONS: list[dict] = [
+    DETAIL_MARKDOWN_QUESTION,
+    DETAIL_MERMAID_QUESTION,
+    DETAIL_IMAGE_QUESTION,
+    DETAIL_IFRAME_QUESTION,
+    DETAIL_IFRAME_GATED_QUESTION,
+    DETAIL_IFRAME_EXTERNAL_QUESTION,
+    DETAIL_IFRAME_FOREIGN_QUESTION,
+    DETAIL_IFRAME_OVERSIZE_QUESTION,
+    DETAIL_IFRAME_NONSELF_QUESTION,
+    DETAIL_SCRIPT_QUESTION,
+    DETAIL_JSURL_QUESTION,
+    DETAIL_INLINE_HANDLER_QUESTION,
+    CUSTOM_ANSWER_QUESTION,
+    EXCLUSIVITY_SINGLE_QUESTION,
+    EXCLUSIVITY_MULTI_QUESTION,
+]
+
+#: Every question (base + detail) in seed order.
+ALL_QUESTIONS: list[dict] = [
+    REQUIRED_QUESTION,
+    OPTIONAL_QUESTION,
+] + DETAIL_QUESTIONS
+
+
+def _mockup_self_contained() -> str:
+    """A STRUCTURALLY SELF-CONTAINED mockup (materializable).
+
+    No ``<base>``, no meta refresh, no ``javascript:`` anywhere, and
+    EVERY ``src``/``srcset``/``url()`` subresource is ``data:`` or a
+    fragment (§4.1 rule 6 — the transform gate, not a sanitizer).
+    Inline script + inline style are the point of an embed.
+    """
+    return (
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n'
+        "<title>Self-contained mockup</title>\n"
+        "<style>body { background: #f6f8fa; color: #222; }</style>\n"
+        "</head>\n<body>\n"
+        '<h1 id="mockup-title">Mockup: self-contained</h1>\n'
+        '<p id="mockup-body">This mockup renders inside the embed lane.</p>\n'
+        '<img alt="dot" src="data:image/png;base64,'
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg"
+        'YGBgAAAABQABh6FO1AAAAABJRU5ErkJggg==">\n'
+        "<script>window.__MOCKUP_RAN = true;</script>\n"
+        "</body>\n</html>\n"
+    )
+
+
+def _mockup_foreign() -> str:
+    """The OTHER project's mockup — same shape, different shortname."""
+    return (
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n<title>Foreign mockup</title>\n'
+        "</head>\n<body>\n<h1>Mockup: other project</h1>\n</body>\n</html>\n"
+    )
+
+
+def _mockup_gated() -> str:
+    """A mockup whose target is PASSCODE-GATED (⇒ link card)."""
+    return (
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n<title>Gated mockup</title>\n'
+        "</head>\n<body>\n<h1>Mockup: passcode-gated</h1>\n</body>\n</html>\n"
+    )
+
+
+def _mockup_oversize() -> bytes:
+    """A mockup OVER the 256 KiB embed cap (⇒ link card)."""
+    filler = "x" * 1024
+    chunk = "<p>" + filler + "</p>\n"
+    body = chunk * 300  # ≈ 300 KiB of payload
+    return (
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n<title>Oversize mockup</title>\n'
+        "</head>\n<body>\n" + body + "</body>\n</html>\n"
+    ).encode("utf-8")
+
+
+def _mockup_nonself() -> str:
+    """A mockup that is NOT self-contained (⇒ link card).
+
+    Carries a ``<base>`` tag, a meta refresh, AND an external
+    subresource — any ONE of them is a structural violation.
+    """
+    return (
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n'
+        '<base href="https://cdn.example/">\n'
+        '<meta http-equiv="refresh" content="5">\n'
+        "<title>Non-self-contained mockup</title>\n"
+        "</head>\n<body>\n"
+        "<h1>Mockup: non-self-contained</h1>\n"
+        '<img src="assets/logo.png" alt="logo">\n'
+        "</body>\n</html>\n"
+    )
+
+
+def _stage_mockups(da_dir: Path) -> dict[str, str]:
+    """Write the owned mockup fixtures into the designer-artifact root.
+
+    Returns ``{filename: rel_path}`` — the SAME rel each detail
+    question's iframe locator names.
+    """
+    rels: dict[str, str] = {}
+    specs = [
+        ("mockup-self-contained.html", _mockup_self_contained().encode("utf-8")),
+        ("mockup-gated.html", _mockup_gated().encode("utf-8")),
+        ("mockup-foreign.html", _mockup_foreign().encode("utf-8")),
+        ("mockup-oversize.html", _mockup_oversize()),
+        ("mockup-nonself.html", _mockup_nonself().encode("utf-8")),
+    ]
+    for filename, payload in specs:
+        shortname = (
+            OTHER_PROJECT_SHORTNAME
+            if filename == "mockup-foreign.html"
+            else PROJECT_SHORTNAME
+        )
+        mockup_dir = da_dir / shortname / DA_FEATURE / "design" / "mockups"
+        mockup_dir.mkdir(parents=True, exist_ok=True)
+        target = mockup_dir / filename
+        target.write_bytes(payload)
+        rels[filename] = f"{shortname}/{DA_FEATURE}/design/mockups/{filename}"
+    return rels
 
 
 def _assert_tree() -> dict:
@@ -207,6 +520,9 @@ def build_fixture(
     # ── storage ───────────────────────────────────────────────────
     reports_dir = workdir / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
+    da_dir = workdir / DA_ROOT_NAME
+    da_dir.mkdir(parents=True, exist_ok=True)
+    mockup_rels = _stage_mockups(da_dir)
     db_path = workdir / "fixture.db"
     engine = create_engine(f"sqlite:///{db_path}")
     # Importing the model modules above registers the tables on the
@@ -229,7 +545,13 @@ def build_fixture(
                 path=str(reports_dir.resolve()),
                 allowed_extensions=["html"],
                 description="qa-fixture reports root (temp dir)",
-            )
+            ),
+            DA_ROOT_NAME: LiveViewsRootConfig(
+                type="filesystem",
+                path=str(da_dir.resolve()),
+                allowed_extensions=["html"],
+                description="qa-fixture designer-artifact root (temp dir)",
+            ),
         },
     )
     live_views_service = LiveViewsService(
@@ -259,6 +581,36 @@ def build_fixture(
     )
     app.state.live_view_interactive_service = interactive_service
     app.state.omit_connect_self = bool(omit_connect_self)
+
+    # The MESSAGE LANE (contract C): /notify enqueues via
+    # ``app.state.manager.enqueue_message_job``. A minimal double —
+    # the fixture never spawns a fresh instance and never writes a
+    # task job; it just returns a message-shaped result so the
+    # notify feedback legs can assert the 200 envelope. The REAL
+    # router + service still run; only the daemon's manager (absent
+    # in this standalone fixture) is stood in.
+    class _FixtureManager:
+        def __init__(self) -> None:
+            self.message_calls: list[dict] = []
+
+        async def enqueue_message_job(
+            self, instance_id, message, source="live-view-interactive", priority=5, **kw
+        ):
+            from types import SimpleNamespace
+
+            self.message_calls.append(
+                {"instance_id": instance_id, "message": message, "priority": priority}
+            )
+            mid = f"msg-{len(self.message_calls)}"
+            return SimpleNamespace(
+                message_id=mid,
+                instance_id=instance_id,
+                status="queued",
+                job_id=f"job-{len(self.message_calls)}",
+            )
+
+    fixture_manager = _FixtureManager()
+    app.state.manager = fixture_manager
 
     # OPT-IN CSP override: only active when --omit-connect-self (or the
     # QA_OMIT_CONNECT_SELF=1 env / ?omit_connect_self=1 query param).
@@ -308,11 +660,9 @@ def build_fixture(
         creator_agent_id="qa-fixture",
         creator_instance_id="qa-fixture",
     )
-    question_ids = interactive_service.define_questions(
-        view_id, [REQUIRED_QUESTION, OPTIONAL_QUESTION]
-    )
+    question_ids = interactive_service.define_questions(view_id, ALL_QUESTIONS)
     specs = []
-    for qid, question in zip(question_ids, [REQUIRED_QUESTION, OPTIONAL_QUESTION]):
+    for qid, question in zip(question_ids, ALL_QUESTIONS):
         specs.append(
             {
                 "id": qid,
@@ -321,7 +671,45 @@ def build_fixture(
                 "required": bool(question["required"]),
                 "options": question["options"],
                 "recommended": question["recommended"],
+                "detail": question.get("detail"),
+                "detail_visibility": question.get("detail_visibility", "collapsed"),
             }
+        )
+
+    # ── P5 materialization (the publish tool's step, replayed here) ──
+    # The publish lane rewrites every iframe detail AFTER the page is
+    # promoted: same-project, non-gated, resolvable, ≤256 KiB,
+    # self-contained targets become embed-route frames; EVERYTHING
+    # else becomes a link card; dangerous schemes are dropped. The
+    # stored detail (what the /detail route serves) is the REWRITTEN
+    # text, so the browser legs see exactly the publish state.
+    # The PASSCODE-GATED target: minting a row for (designer-artifact,
+    # rel) is exactly what makes the materializer REFUSE it (link card).
+    # This MUST precede materialization — the gate is read from the
+    # passcode row at publish time.
+    gated_rel = mockup_rels["mockup-gated.html"]
+    passcode_service.mint(DA_ROOT_NAME, gated_rel, None)
+
+    materialize = getattr(
+        interactive_service, "materialize_question_embeds", None
+    )
+    if not callable(materialize):
+        raise SystemExit(
+            "fixture: the interactive service predates "
+            "materialize_question_embeds — the P5 step is missing"
+        )
+    materialize_summary = materialize(
+        view_id,
+        live_views_service=live_views_service,
+        passcode_service=passcode_service,
+        project_shortnames=[PROJECT_SHORTNAME],
+    )
+    if materialize_summary.get("materialized") != 1:
+        raise SystemExit(
+            "fixture: expected EXACTLY ONE materialized embed (the "
+            "self-contained same-project mockup); gated/external/"
+            "foreign/oversize/non-self-contained must all be link "
+            f"cards — summary={materialize_summary}"
         )
     html_doc = render_interactive_page(
         view_id=view_id,
@@ -389,6 +777,11 @@ def build_fixture(
         "reports_dir": str(reports_dir),
         "db_path": str(db_path),
         "question_ids": list(question_ids),
+        "detail_base": f"/views/public/interactive/{view_id}/detail/",
+        "embed_base": f"/views/public/interactive/{view_id}/embed/",
+        "materialize_summary": dict(materialize_summary),
+        "mockup_rels": dict(mockup_rels),
+        "question_texts": [q["text"] for q in ALL_QUESTIONS],
     }
     return app, info
 
@@ -457,6 +850,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"QA_URL={info['url']}", flush=True)
     print(f"QA_PASSCODE={info['passcode']}", flush=True)
     print(f"QA_VIEW_ID={info['view_id']}", flush=True)
+    print(f"QA_DETAIL_BASE={info['detail_base']}", flush=True)
+    print(f"QA_EMBED_BASE={info['embed_base']}", flush=True)
+    print(
+        "QA_MATERIALIZE_SUMMARY=" + json.dumps(info["materialize_summary"]),
+        flush=True,
+    )
     print(f"QA_ORDINARY_URL={info['ordinary_url']}", flush=True)
     print(f"QA_FIXTURE_WORKDIR={workdir}", flush=True)
     print(

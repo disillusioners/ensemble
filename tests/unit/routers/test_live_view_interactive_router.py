@@ -818,6 +818,157 @@ def test_the_commit_also_signals_the_creator(client, job_service):
 
 
 # ─────────────────────────────────────────────────────────────────
+# Emperor notify regressions (P6) — FOUR explicit spy-backed asserts
+# ─────────────────────────────────────────────────────────────────
+# Both call sites (router here, tool in test_live_view_qa_tool.py)
+# must prove: (i) no spawn_instance_with_mcp call, (ii) no new
+# instance row, (iii) no job_type=="task" row, (iv) the enqueue lands
+# on the SAME creator_instance_id. Spies, NOT ``dir(manager)``.
+
+
+def _notify_spy_manager(*, status: str = "RUNNING", absent: bool = False):
+    """A manager double whose spawn lane is a recording AsyncMock.
+
+    ``status`` is the creator session's liveness (RUNNING / IDLE) —
+    the message lane does not consult it, so both values must behave
+    identically (REGRESSION 1). ``absent=True`` makes the enqueue
+    raise the exact real-manager ValueError (REGRESSION 2).
+    """
+    from unittest.mock import AsyncMock
+
+    state = SimpleNamespace(
+        status=status,
+        instance_rows=[],
+        message_calls=[],
+        last_enqueue_kwargs=None,
+    )
+
+    async def _would_spawn(**kwargs):  # pragma: no cover — must not run
+        state.instance_rows.append(
+            {
+                "instance_id": kwargs.get("instance_id"),
+                "agent_id": kwargs.get("agent_id"),
+                "mcp_servers": kwargs.get("mcp_servers"),
+            }
+        )
+        return SimpleNamespace(instance_id=kwargs.get("instance_id"))
+
+    async def _enqueue(instance_id, message, **kwargs):
+        state.last_enqueue_kwargs = {
+            "instance_id": instance_id,
+            "message": message,
+            **kwargs,
+        }
+        state.message_calls.append(state.last_enqueue_kwargs)
+        if absent:
+            raise ValueError(
+                f"ERROR: instance '{instance_id}' not found. "
+                "Message not enqueued — no MessageQueue row was written."
+            )
+        return SimpleNamespace(
+            message_id="msg-regression",
+            instance_id=instance_id,
+            status="queued",
+            job_id="job-regression",
+        )
+
+    manager = SimpleNamespace(
+        status=status,
+        instance_rows=state.instance_rows,
+        message_calls=state.message_calls,
+        spawn_instance_with_mcp=AsyncMock(side_effect=_would_spawn),
+        enqueue_message_job=AsyncMock(side_effect=_enqueue),
+        _state=state,
+    )
+    return manager
+
+
+def _assert_router_no_fresh_spawn(manager, jobs, creator_instance_id):
+    """The FOUR explicit Emperor assertions, shared by both regressions."""
+    # (i) the spawn lane was never awaited
+    manager.spawn_instance_with_mcp.assert_not_awaited()
+    # (ii) no new instance row exists
+    assert manager.instance_rows == [], (
+        f"a fresh instance row was created: {manager.instance_rows}"
+    )
+    # (iii) no job row carries job_type == "task"
+    task_rows = [c for c in jobs.calls if c.get("job_type") == "task"]
+    assert task_rows == [], f"task-type job rows were created: {task_rows}"
+    # (iv) the enqueue landed on the SAME creator instance id
+    state = manager._state
+    assert state.last_enqueue_kwargs is not None, "the message lane was never awaited"
+    assert state.last_enqueue_kwargs["instance_id"] == creator_instance_id, (
+        f"enqueue landed on {state.last_enqueue_kwargs['instance_id']!r}, "
+        f"not the creator {creator_instance_id!r}"
+    )
+
+
+@pytest.mark.parametrize("creator_status", ["RUNNING", "IDLE"])
+def test_notify_regression_live_session_delivery(
+    service: _FakeInteractiveService,
+    job_service: _FakeJobService,
+    creator_status: str,
+):
+    """REGRESSION 1 — a LIVE creator session (RUNNING or IDLE) is
+    delivered to IN PLACE via the message lane: same instance id,
+    zero spawns, zero new instance rows, zero task-type job rows.
+    """
+    manager = _notify_spy_manager(status=creator_status)
+    app = _build_app(
+        interactive_service=service, jobs=job_service, manager=manager
+    )
+    with TestClient(app) as client:
+        client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+            headers=_auth(),
+            json={"question_id": "q1", "value": "A"},
+        )
+        response = client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify",
+            headers=_auth(),
+            json={"message": "look"},
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["notified"] is True
+    assert payload["job_id"] == "job-regression"
+    assert payload["creator_instance_id"] == "inst-designer-1"
+    assert service.notified == [_VIEW_ID]
+    _assert_router_no_fresh_spawn(manager, job_service, "inst-designer-1")
+
+
+def test_notify_regression_absent_instance_503_no_spawn(
+    service: _FakeInteractiveService,
+    job_service: _FakeJobService,
+):
+    """REGRESSION 2 — an ABSENT creator instance answers an explicit
+    503 ``creator_instance_not_found`` and writes ZERO spawns / rows.
+    The enqueue ATTEMPT still carries the SAME creator instance id.
+    """
+    manager = _notify_spy_manager(absent=True)
+    app = _build_app(
+        interactive_service=service, jobs=job_service, manager=manager
+    )
+    with TestClient(app) as client:
+        client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+            headers=_auth(),
+            json={"question_id": "q1", "value": "A"},
+        )
+        response = client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify", headers=_auth()
+        )
+    assert response.status_code == 503
+    body = response.json()
+    assert body["error"] == "job_service_unavailable"
+    assert body["reason"] == "creator_instance_not_found"
+    assert body["creator_instance_id"] == "inst-designer-1"
+    assert body["creator_instance_status"] == "not_found"
+    assert service.notified == []
+    _assert_router_no_fresh_spawn(manager, job_service, "inst-designer-1")
+
+
+# ─────────────────────────────────────────────────────────────────
 # Group F — the method-surface contract survives
 # ─────────────────────────────────────────────────────────────────
 
