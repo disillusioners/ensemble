@@ -5,10 +5,14 @@ reconciler.  M-TRIP-1: break the trigger (an `.agents` shape stops
 firing) ⇒ the two trigger legs RED.  The inverse mutation (fire on
 EVERYTHING) is caught by ``test_unmatched_command_pays_nothing``.
 
-ROSTER legs (design §2.8 R1'): exactly 12 bash-only writers; the 3
+ROSTER legs (design §2.8 R1'): exactly 11 bash-only writers; the 3
 no-write-path agents present and OUT of the matrix. (RE-PINNED 2026-12-14,
 sonic-team/devv2-write-grant: developer[v2] left this class when its
-tools.deny was emptied per the Emperor decision 2026-12-14T02:12Z.)
+tools.deny was emptied per the Emperor decision 2026-12-14T02:12Z.
+RE-PINNED AGAIN 2026-12-14, v2-parity-image-gen: the base `developer`
+left this class too — its tools.deny was emptied in the same
+consolidation (Emperor decision 2026-12-14 via Ari front door), so the
+twins are identical write-capable agents.)
 """
 from __future__ import annotations
 
@@ -152,10 +156,13 @@ WRITE_TOOLS = {"write_file", "edit_file"}
 #: developer[v2] left this class when its tools.deny was emptied per the
 #: Emperor decision 2026-12-14T02:12Z ("Give it write tools (edit_file +
 #: write_file)") — it is now a write-capable agent, not a bash-only writer.
-#: 12 remain.
+#: RE-PINNED AGAIN 2026-12-14 (v2-parity-image-gen, Emperor decision via Ari
+#: front door): the base `developer` left this class too — its tools.deny was
+#: emptied in the same twins-consolidation, so it is write-capable as well.
+#: 11 remain.
 DESIGN_BASH_ONLY = [
     "aegis", "approver", "approver[v2]", "ari", "canary", "cracker",
-    "developer", "hacker", "sonic-developer",
+    "hacker", "sonic-developer",
     "sonic-leader", "sonic-reviewer", "sweeper",
 ]
 #: design §2.8 R1' — the 3 that deny bash as well: NO write path at all.
@@ -177,14 +184,17 @@ def _effective_tools(agent: str) -> set:
 
 
 class TestWriterRoster:
-    def test_exactly_12_bash_only_writers(self):
+    def test_exactly_11_bash_only_writers(self):
         """M-ROSTER-1: the bash write-side matrix is EXACTLY the re-pinned
-        12 — agents with bash and WITHOUT an effective write_file/edit_file
-        grant.  RED signature: a 13th agent gains the bash-only write
-        path, or one of the 12 gains an FS write grant.
+        11 — agents with bash and WITHOUT an effective write_file/edit_file
+        grant.  RED signature: a 12th agent gains the bash-only write
+        path, or one of the 11 gains an FS write grant.
         (RE-PINNED 2026-12-14, sonic-team/devv2-write-grant: developer[v2]
         left this class when its tools.deny was emptied per the Emperor
-        decision 2026-12-14T02:12Z.)"""
+        decision 2026-12-14T02:12Z. RE-PINNED AGAIN 2026-12-14,
+        v2-parity-image-gen: the base `developer` left the class too when
+        its tools.deny was emptied in the same twins-consolidation,
+        Emperor decision 2026-12-14 via Ari front door — 12 -> 11.)"""
         bash_only = []
         for meta in sorted(AGENTS_DIR.glob("*/meta.json")):
             agent = meta.parent.name

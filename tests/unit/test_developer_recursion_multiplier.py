@@ -113,16 +113,28 @@ class TestMetaJsonShape:
                 f"{path}: an absolute recursion_limit would silently override the multiplier"
             )
 
-    def test_the_two_metas_differ_only_in_tools_allow(self) -> None:
-        """developer[v2] must stay parallel to developer except for image-gen."""
+    def test_the_two_metas_are_identical(self) -> None:
+        """developer[v2] stays parallel to developer — now byte-identical.
+
+        v2-parity-image-gen (Emperor decision 2026-12-14 via Ari front
+        door): the last delta closed — BOTH twins carry the ``image-gen``
+        grant (immediately adjacent to ``image``) and an empty ``deny``,
+        so the metas are equal. This pin is STRONGER than the prior
+        differ-only-in-tools pin (exact equality over the whole meta).
+        """
         base = _load(DEVELOPER_META_PATH)
         v2 = _load(DEVELOPER_V2_META_PATH)
         differing = {k for k in set(base) | set(v2) if base.get(k) != v2.get(k)}
-        assert differing == {"tools"}, (
-            f"the two metas must differ only in 'tools', differ in {sorted(differing)}"
+        assert not differing, (
+            "the developer twins must be identical after the "
+            f"v2-parity-image-gen consolidation; differing keys: {sorted(differing)}"
         )
-        added = [t for t in v2["tools"]["allow"] if t not in base["tools"]["allow"]]
-        assert added == ["image-gen"], f"unexpected tools.allow delta: {added}"
+        assert base == v2
+        allow = base["tools"]["allow"]
+        assert allow.index("image-gen") == allow.index("image") + 1, (
+            "image-gen must stay ADJACENT to image (plan AM12)"
+        )
+        assert base["tools"]["deny"] == []
 
 
 class TestResolutionThroughRealResolver:

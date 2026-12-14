@@ -1021,7 +1021,12 @@ class TestAm6CapsPlacement:
 # ─── 9. Registry + allowlist resolution ────────────────────────────────────────
 
 
-CONSUMER_AGENTS = ["ari", "leader", "developer[v2]", "reviewer", "tester", "worker"]
+#: image-gen consumers, RE-PINNED 2026-12-14 (v2-parity-image-gen, Emperor
+#: decision 2026-12-14 via Ari front door): the developer twins were
+#: consolidated (base gained ``image-gen``; both now carry it) and the
+#: reviewer twins became byte-identical (reviewer[v2] gained the token) —
+#: 6 consumers became 8.
+CONSUMER_AGENTS = ["ari", "leader", "developer", "developer[v2]", "reviewer", "reviewer[v2]", "tester", "worker"]
 EXCLUDED_AGENTS = ["critic", "sketcher", "designer", "jober"]
 
 
