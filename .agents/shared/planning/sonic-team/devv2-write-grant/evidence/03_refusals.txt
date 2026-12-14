@@ -1,0 +1,3 @@
+=== DELIVERABLE 3: REFUSALS ===
+out-of-scope: ERROR: Path escapes workdir boundary: ../../tmp/escape.txt
+prompt artifact: ERROR: REFUSED — rule.md is an immutable prompt artifact for agent 'developer[v2]'; submit a prompt-version draft via the prompt-versions API instead. (file_path=/home/nea/ensemble-src-wt-devv2-grant-mod/agents/developer[v2]/rule.md)

@@ -1646,8 +1646,8 @@ CATEGORY_MODULES: dict[str, str | list[str]] = {
     # the ensemble LLM lane's /image_generation endpoint; no agent
     # spawn behind it, so TOOL_REQUIRED_AGENTS does not apply).
     # NON-privileged: per-agent visibility is the uniform tools.allow
-    # gate — the 6 consumer agents (ari, leader, developer[v2],
-    # reviewer, tester, worker) carry the explicit ``"image-gen"``
+    # gate — the 8 consumer agents (ari, leader, developer, developer[v2],
+    # reviewer, reviewer[v2], tester, worker) carry the explicit ``"image-gen"``
     # allow token. Deliberately a SEPARATE category from "image" so
     # critic (allow ['read_file','image','design'] + per-tool
     # image_save deny) can never reach generation (decisions.md D3).

@@ -1,0 +1,11 @@
+........................................................................ [ 32%]
+...................F.........................F.......................... [ 65%]
+....................................s.s...........................FF.... [ 97%]
+....F                                                                    [100%]
+=========================== short test summary info ============================
+FAILED tests/integration/test_maintenancer_spawn_resolves_tools.py::TestRealMaintenancerMetaShape::test_real_meta_allow_is_exact_category_set
+FAILED tests/unit/test_anomaly_report_grant_pins.py::TestTheSealMapAfterTheGrant::test_the_seal_map_is_zero_stale
+FAILED tests/unit/test_filesystem_absolute_path.py::test_absolute_path_no_workdir[glob_files]
+FAILED tests/unit/test_filesystem_absolute_path.py::test_absolute_path_no_workdir[grep_files]
+FAILED tests/test_chart_image_delivery_e2e.py::TestPhaseDDoesNotModifySealedArtifacts::test_phase_d_does_not_modify_sealed_artifacts
+5 failed, 214 passed, 2 skipped in 10.31s

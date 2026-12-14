@@ -1,0 +1,9 @@
+=== DELIVERABLE 5: PROMPT-ARTIFACT BASELINE ===
+regenerate: python3 scripts/protection/generate_prompt_artifact_baseline.py
+  -> PROMPT-BASELINE: GENERATED — .../agents/.prompt-artifacts.sha256 (217 artifact(s))
+check: python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree .
+  -> PROMPT-BASELINE: OK — 217 versioned artifact(s) match .prompt-artifacts.sha256
+current sha256:  1ea783c9fca1e3b14db7682aec8b479da201f11be1c08073749662125c76b5bf  agents/.prompt-artifacts.sha256
+base sha256:     1ea783c9fca1e3b14db7682aec8b479da201f11be1c08073749662125c76b5bf  -
+porcelain (agents/.prompt-artifacts.sha256): (empty — no change)
+result: IDENTICAL; no baseline change committed.

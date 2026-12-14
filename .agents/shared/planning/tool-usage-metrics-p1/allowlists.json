@@ -362,6 +362,7 @@
         "filesystem",
         "help",
         "image",
+        "image-gen",
         "instance",
         "knowledge",
         "mcp",
@@ -374,10 +375,7 @@
         "shared_meta_kv",
         "time"
       ],
-      "deny": [
-        "edit_file",
-        "write_file"
-      ],
+      "deny": [],
       "innate": [
         "chart",
         "dynamic-skill",
@@ -404,10 +402,7 @@
         "shared_meta_kv",
         "time"
       ],
-      "deny": [
-        "edit_file",
-        "write_file"
-      ],
+      "deny": [],
       "innate": [
         "chart",
         "dynamic-skill",
@@ -914,6 +909,7 @@
         "filesystem",
         "help",
         "image",
+        "image-gen",
         "instance",
         "knowledge",
         "mcp",
@@ -2114,15 +2110,15 @@
     "generator_version": 2,
     "inputs": {
       "agents": {
-        "content_sha256": "575f95a2e3829794f19a6cfceaa817dc3eb61b60047be0afe0aacb148402f746",
-        "last_commit": "c095dd96abe0f5b3f6fd69adfdabc04037af272c"
+        "content_sha256": "0ce1f1394b320676ec9a4e3b44c87b90f8c93a20ac6a74a740be4084492e7319",
+        "last_commit": "ec8234f5f0c77846232f142529298868bb4c014b"
       },
       "taxonomy": {
         "content_sha256": "cf1888cb27ce0d96789eb67c71956a1311a48a1c7d3804a752adcc16fe20885e",
-        "last_commit": "673e6a2729acb0940a708dbec5128701458a7c4a"
+        "last_commit": "0e359bba5c1a54e12d804cab45ea66c9347a91a8"
       }
     },
-    "tree_commit": "7b1f08c91030f9b9d96f4bf8a9da80e403cc711e"
+    "tree_commit": "b155a733ebc21e1d7f4a31c6006751461bad9c84"
   },
   "runtime_only_categories": [
     "mcp",

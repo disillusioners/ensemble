@@ -31,8 +31,8 @@ Coverage map (plan DoD item 1 + reviewer notes):
    a live ~17s generation).
 8. AM6 placement — hanging transports isolate the POST-phase cap vs the
    fetch-phase caps.
-9. Registry + allowlist — category resolves; 6/6 consumer agents granted;
-   critic NOT granted; all 6 meta.json parse.
+9. Registry + allowlist — category resolves; 8/8 consumer agents granted;
+   critic NOT granted; all 8 meta.json parse.
 """
 
 import asyncio
@@ -1021,7 +1021,12 @@ class TestAm6CapsPlacement:
 # ─── 9. Registry + allowlist resolution ────────────────────────────────────────
 
 
-CONSUMER_AGENTS = ["ari", "leader", "developer[v2]", "reviewer", "tester", "worker"]
+#: image-gen consumers, RE-PINNED 2026-12-14 (v2-parity-image-gen, Emperor
+#: decision 2026-12-14 via Ari front door): the developer twins were
+#: consolidated (base gained ``image-gen``; both now carry it) and the
+#: reviewer twins became byte-identical (reviewer[v2] gained the token) —
+#: 6 consumers became 8.
+CONSUMER_AGENTS = ["ari", "leader", "developer", "developer[v2]", "reviewer", "reviewer[v2]", "tester", "worker"]
 EXCLUDED_AGENTS = ["critic", "sketcher", "designer", "jober"]
 
 

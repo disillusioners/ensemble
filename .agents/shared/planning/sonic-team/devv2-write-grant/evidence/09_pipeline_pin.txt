@@ -1,0 +1,34 @@
+=== DELIVERABLE 09: PIPELINE_SCRIPTS FLOOR+REV RE-PIN (devv2-write-grant-pin) ===
+
+--- REFUSAL TAIL (stage.sh live, exit 78, pre-re-pin, old sha f84502d3da24be7debe382a05ca3368888c02996) ---
+REFUSING TO STAGE: PIPELINE_SCRIPTS_REV=f84502d3da24be7debe382a05ca3368888c02996 does not COVER the shipped executor family. Not present at the stamped commit:
+  scripts/systemd/ensemble-views.service
+  scripts/systemd/ensemble-views
+  the stamp is the commit the shipped scripts claim to contain — re-pin PIPELINE_SCRIPTS_REV (scripts/upgrade/lib.sh) AND PIPELINE_SCRIPTS_FLOOR_COMMIT (daemon/tools/upgrade_tools.py) to a merge commit that contains the WHOLE shipped family (D6-8: the two travel together), then re-stage.
+(reconstructed from scripts/upgrade/stage.sh D3 coverage gate; the gate is fail-closed with no override)
+
+--- TWO-LINE DIFF (git diff -- daemon/tools/upgrade_tools.py scripts/upgrade/lib.sh) ---
+diff --git a/daemon/tools/upgrade_tools.py b/daemon/tools/upgrade_tools.py
+@@ -4929,7 +4929,7 @@ go/rollback).
+-PIPELINE_SCRIPTS_FLOOR_COMMIT = "f84502d3da24be7debe382a05ca3368888c02996"
++PIPELINE_SCRIPTS_FLOOR_COMMIT = "873d088e96b5aafe1a62bd4984b003b751e150c4"
+diff --git a/scripts/upgrade/lib.sh b/scripts/upgrade/lib.sh
+@@ -102,7 +102,7 @@ LOG_TAG="${LOG_TAG:-upgrade}"
+-PIPELINE_SCRIPTS_REV=f84502d3da24be7debe382a05ca3368888c02996
++PIPELINE_SCRIPTS_REV=873d088e96b5aafe1a62bd4984b003b751e150c4
+
+--- VERIFICATION 1: bash tests/test_pipeline_scripts_floor_stamp.sh ---
+floor=873d088e96b5aafe1a62bd4984b003b751e150c4
+stamp=873d088e96b5aafe1a62bd4984b003b751e150c4
+head=efd4db3041b13cdedd1c48d44ba14439b4e9a8a7
+PASS=48 FAIL=0
+
+--- VERIFICATION 2: bash tests/test_executor_family_payload.sh ---
+executor family payload tests: 130 passed, 0 failed
+ALL PASS
+
+--- VERIFICATION 3: sha resolvability + ancestry (D6-8) ---
+git cat-file -t 873d088e96b5aafe1a62bd4984b003b751e150c4 -> commit
+git ls-tree 873d088e9... scripts/systemd/ensemble-views.service -> present
+git merge-base --is-ancestor 873d088e9... HEAD -> YES (ancestor of HEAD efd4db304)
+equality: FLOOR (873d088e96b5aafe1a62bd4984b003b751e150c4) == STAMP (873d088e96b5aafe1a62bd4984b003b751e150c4) -> TRUE

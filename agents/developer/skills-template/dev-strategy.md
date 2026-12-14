@@ -10,9 +10,9 @@ auto_load: true
 
 Decide WHAT to build and WHO builds it. The default is the smallest tier that covers the change.
 
-**I am the Developer + Dispatcher.** Planning answers WHAT to build and WHO builds it — I never write code or run builds myself. Each worker instance receives exactly ONE skill via the `load_skill` parameter (e.g. `send_message(..., load_skill="<skill_name>")`) so attribution stays clean and per-skill guidance is loaded for the actual execution. My own `dev-strategy` skill is for my planning only; never embed it in a worker dispatch.
+**I am the Developer + Dispatcher.** Planning answers WHAT to build and WHO builds it. I may write SMALL, BOUNDED edits directly — docs, handover and focused changes; multi-file or architectural implementation goes to `coder` or `worker`, and git stays delegated (commits through a worker with the `git-commit` skill; push, merge and the Close Gate through leader → giter). Each worker instance receives exactly ONE skill via the `load_skill` parameter (e.g. `send_message(..., load_skill="<skill_name>")`) so attribution stays clean and per-skill guidance is loaded for the actual execution. My own `dev-strategy` skill is for my planning only; never embed it in a worker dispatch.
 
-Dispatch works as follows: **workers** are spawned for quick, single-skill tasks (one-skill-per-worker, hands-on but bounded); **coders** are spawned for complex multi-file work with no skill load (the coder plans its own approach). I never write code myself — I always dispatch.
+Dispatch works as follows: **workers** are spawned for quick, single-skill tasks (one-skill-per-worker, hands-on but bounded); **coders** are spawned for complex multi-file work with no skill load (the coder plans its own approach). Multi-file or architectural implementation is dispatched; SMALL, BOUNDED edits, docs and handover I may write directly.
 
 ---
 
