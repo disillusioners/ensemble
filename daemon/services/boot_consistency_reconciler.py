@@ -188,6 +188,10 @@ class ReconcileResult:
     skipped_disposition_refused: int = 0
     #: N2 — later-family rows for an already-dispositioned instance.
     skipped_multi_family_overlap: int = 0
+    #: B12 sibling (chat-bound instance lifecycle) — candidates EXCLUDED
+    #: because the instance carries a supersession record (a crash-window
+    #: RUNNING-but-fenced row is otherwise a boot-recovery candidate).
+    skipped_superseded: int = 0
     skipped_kill_switch: int = 0
     skipped_no_boot_epoch: int = 0
     errors: int = 0
@@ -338,6 +342,19 @@ async def _drive_resume(
 # ---------------------------------------------------------------------------
 
 
+def _instance_is_superseded(manager: Any, instance_id: str) -> bool:
+    """B12 sibling — TRUE iff the instance carries a supersession record.
+
+    Fail-open on a read error (the boot lane must never wedge; G2 still
+    refuses the turn). Mirrors the auto-continue pass's helper.
+    """
+    from daemon.services.supersession import predecessor_is_fenced
+
+    return predecessor_is_fenced(
+        instance_id, engine=getattr(manager, "engine", None)
+    )
+
+
 async def reconcile_boot_consistency(
     manager: "InstanceManager",
     boot_epoch: datetime | None,
@@ -430,6 +447,21 @@ async def reconcile_boot_consistency(
                     family = candidate.get("family")
                     instance_id = candidate.get("instance_id")
                     if not instance_id:
+                        continue
+                    # B12 sibling (chat-bound instance lifecycle) — exclude a
+                    # superseded instance from the boot-recovery candidate
+                    # set (a crash between the tombstone and P's status write
+                    # leaves P RUNNING, which this selector would otherwise
+                    # re-drive). Additive, caller-side; fail-open on a read
+                    # error (G2 still refuses the turn).
+                    if _instance_is_superseded(manager, instance_id):
+                        result.skipped_superseded += 1
+                        logger.info(
+                            "[BOOT_RECOVERY] SKIPPED superseded instance=%s "
+                            "family=%s (fenced — not a boot-recovery candidate)",
+                            str(instance_id)[:8],
+                            family,
+                        )
                         continue
                     if instance_id in dispositioned_instances:
                         result.skipped_multi_family_overlap += 1

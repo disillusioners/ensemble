@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.15, pytest-9.0.2, pluggy-1.6.0
+rootdir: /home/nea/ensemble-src-wt-devv2-grant-mod
+configfile: pyproject.toml
+plugins: anyio-4.12.1, hypothesis-6.165.10, asyncio-1.3.0, mock-3.15.1, xdist-3.8.0, langsmith-0.7.7, timeout-2.4.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 30.0s
+timeout method: thread
+timeout func_only: False
+collected 1 item
+
+tests/test_chart_image_delivery_e2e.py F                                 [100%]
+
+=================================== FAILURES ===================================
+_ TestPhaseDDoesNotModifySealedArtifacts.test_phase_d_does_not_modify_sealed_artifacts _
+tests/test_chart_image_delivery_e2e.py:1665: in test_phase_d_does_not_modify_sealed_artifacts
+    pytest.fail(
+E   Failed: Phase D modified sealed Phase A/B/C artifacts:
+E     - daemon/sources/registry.py: baseline=6eb223368e8f... current=5fb44e4b8e0b...
+E     - daemon/sources/adapters/discord/adapter.py: baseline=a9f3a711fc79... current=b89917fab3a0...
+E     - daemon/constants.py: baseline=5ce5a4198596... current=6a43a0e33e60...
+E     - agents/leader/rule.md: baseline=6a225b9f0bec... current=78eb31a64ad9...
+=========================== short test summary info ============================
+FAILED tests/test_chart_image_delivery_e2e.py::TestPhaseDDoesNotModifySealedArtifacts::test_phase_d_does_not_modify_sealed_artifacts
+============================== 1 failed in 0.59s ===============================

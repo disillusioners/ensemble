@@ -366,6 +366,123 @@ def tool_usage_categories() -> tuple[str, ...]:
     return tuple(sorted(tool_category_vocabulary()))
 
 
+# ── F26 — the supersession family (chat-bound instance lifecycle, P7) ─────
+# The five label vocabularies of the supersession counters (plan §6.2
+# M1–M5). Each set is DERIVED BY REFERENCE from the module that OWNS the
+# normative list (plan §6.2.1: "§6 declares the ceiling; §4/§3 own the
+# normative lists"):
+#
+# * SUPERSEDE_OUTCOMES — the five ``instance_ops_audit`` ledger outcomes,
+#   IMPORTED from the repository (plan §6.2 M1: "not a hand-copied
+#   tuple"; the ``outcome`` column is plain TEXT with NO CHECK, so a
+#   second hand-copied list would be a second truth).
+# * SUPERSEDE_HANDLE_KINDS — the M2/M5 ``handle_kind`` set, DERIVED from
+#   the fence module's ``RELEASE_REGISTRY`` (the §4 release set; P5's
+#   17th handle ``instance_metadata`` included). A handle the release set
+#   grows must grow this vocabulary with it, or the emit folds to the
+#   reserved ``other`` and counts an invalid label (the house drift
+#   signal, §6.2.1).
+# * SUPERSEDE_REFUSAL_SURFACES — the M3 ``surface`` set: ONE label = one
+#   §3.6-registry surface unit (plan §6.2.1's mapping rule). THREE are
+#   the shared GATE ids P3 wired (its recorded gate-scoped deviation,
+#   resolved here: the gates are the shared choke points every entry
+#   surface converges on, so the gate carries the label); EIGHT are the
+#   SITE-fenced entry surfaces whose Phase-4b fence calls pass their
+#   registry ``surface_id``. G1/G2/G3-INHERITING entry surfaces
+#   (job_event, boot auto-continue, retry, watchdog, ...) are labelled
+#   by the GATE that refused them — they never emit their own id, so
+#   declaring them here would be an over-promise (the F7 defect class).
+#   Reconciled against ``daemon.services.turn_start_surfaces`` AT IMPORT.
+# * SUPERSEDE_SKIP_REASONS — the M4 label: §5's standing-duty reason. The
+#   durable RECORD token is ``supersede_skipped_standing_duty``
+#   (underscore) while the LABEL is ``standing_duty`` (plan §6.2's name
+#   layering).
+# * SUPERSEDE_NOT_RELEASED_REASONS — the M5 ``reason`` label: §4.5's
+#   decided-non-release record token, imported from the fence module.
+def _supersede_outcomes() -> tuple[str, ...]:
+    from daemon.repositories.instance_ops.repository import (
+        OUTCOME_COMMITTED,
+        OUTCOME_ERROR,
+        OUTCOME_PENDING,
+        OUTCOME_PREVIEWED,
+        OUTCOME_REFUSED,
+    )
+
+    return (
+        OUTCOME_PREVIEWED,
+        OUTCOME_PENDING,
+        OUTCOME_COMMITTED,
+        OUTCOME_REFUSED,
+        OUTCOME_ERROR,
+    )
+
+
+def _supersede_handle_kinds() -> tuple[str, ...]:
+    from daemon.services.supersession import RELEASE_REGISTRY
+
+    return tuple(RELEASE_REGISTRY)
+
+
+def _supersede_not_released_reasons() -> tuple[str, ...]:
+    from daemon.services.supersession import (
+        SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN,
+    )
+
+    return (SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN,)
+
+
+SUPERSEDE_OUTCOMES: tuple[str, ...] = _supersede_outcomes()
+SUPERSEDE_HANDLE_KINDS: tuple[str, ...] = _supersede_handle_kinds()
+SUPERSEDE_REFUSAL_SURFACES: tuple[str, ...] = (
+    # The three shared gates (P3 — the resolved gate-scoped deviation).
+    "G1",
+    "G2",
+    "G3",
+    # The SITE-fenced entry surfaces (P4b — each passes its §3.6
+    # registry surface_id as the M3 label).
+    "B2",   # instance_nudge
+    "B3",   # instance_reclaim
+    "B6",   # the answer route (HTTP 410)
+    "B8",   # job_continue
+    "B9",   # resume_instance
+    "B10",  # POST /messages (HTTP 410)
+    "B11",  # agent send_message
+    "B34",  # set_injection
+)
+SUPERSEDE_SKIP_REASONS: tuple[str, ...] = ("standing_duty",)
+SUPERSEDE_NOT_RELEASED_REASONS: tuple[str, ...] = (
+    _supersede_not_released_reasons()
+)
+
+
+def _reconcile_refusal_surfaces() -> None:
+    """Fail LOUD at import when a surface label is not a registry unit.
+
+    The vocabulary's own drift guard (plan §6.2.1: the M3 labels are the
+    §3.6 registry's units). A gate id must be a ``FENCE_CLASSES`` member
+    and any other value must be a registered ``surface_id`` — a typo
+    would otherwise silently fold every refusal on that surface to
+    ``other`` and count it as an invalid label.
+    """
+    from daemon.services.turn_start_surfaces import FENCE_CLASSES, surface_ids
+
+    registered = set(surface_ids())
+    unknown = [
+        value
+        for value in SUPERSEDE_REFUSAL_SURFACES
+        if value not in registered and value not in FENCE_CLASSES
+    ]
+    if unknown:
+        raise ValueError(
+            "SUPERSEDE_REFUSAL_SURFACES carries values that are neither "
+            "gate ids nor registered surface ids: "
+            f"{unknown}"
+        )
+
+
+_reconcile_refusal_surfaces()
+
+
 # The lazily-resolved vocabularies are exposed through FUNCTIONS (the
 # import-time evaluation of the enum-derived sets would drag the
 # repository models into every importer of this module).
@@ -403,6 +520,11 @@ __all__ = [
     "RELEASE_VERSIONS",
     "RESERVED",
     "SPINE_TABLES",
+    "SUPERSEDE_HANDLE_KINDS",
+    "SUPERSEDE_NOT_RELEASED_REASONS",
+    "SUPERSEDE_OUTCOMES",
+    "SUPERSEDE_REFUSAL_SURFACES",
+    "SUPERSEDE_SKIP_REASONS",
     "SWEEP_LANES",
     "SWEEP_ROW_OUTCOMES",
     "TOOL_USAGE_RESULTS",

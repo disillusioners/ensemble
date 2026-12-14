@@ -204,9 +204,11 @@ def test_no_bridge_pending_kind_is_actually_bridged():
     }
     # The declared-silent set is empty after L-11 retirement.
     assert DECLARED_SILENT_KINDS == set()
-    # Terminal-state contract: 24 kinds = 23 bridged + 0 declared-silent
-    # + 1 deferred_v2 (L-11 retirement).
-    assert len(CATALOG) == 24
+    # Terminal-state contract: 26 kinds = 25 bridged + 0 declared-silent
+    # + 1 deferred_v2 (L-11 retirement; the two chat-bound-lifecycle
+    # supersession kinds joined the catalog WITH their P7 bridges
+    # 2026-12-13 — plan §6.4).
+    assert len(CATALOG) == 26
     assert len(BRIDGE_PENDING) == 0
     assert len(DEFERRED_V2_KINDS) == 1
 

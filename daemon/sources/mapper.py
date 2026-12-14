@@ -7,6 +7,7 @@ validating input, and preventing duplicate message processing.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -36,6 +37,7 @@ __all__ = [
     "DISCORD_ID_PATTERN",
     "ValidationError",
     "BoundCallerRefusal",
+    "SupersededBindingRefusal",
     "validate_external_user_id",
     "InstanceMapper",
 ]
@@ -128,6 +130,60 @@ class BoundCallerRefusal(Exception):
         self.reason = reason
         self.source_id = source_id
         self.dead_agent_instance_id = dead_agent_instance_id
+
+
+class SupersededBindingRefusal(Exception):
+    """The §3.7 loud path — the binding's current instance is superseded.
+
+    Raised at the mapper's target-resolution seam when the supersede
+    record bites and the re-point CANNOT be completed in band (the
+    successor's row is hard-deleted, the CAS lost to a foreign target,
+    or — under the operator's ``fail_closed`` lever — the fence read
+    itself failed). The registry catches this BY TYPE, explicitly,
+    BEFORE its generic ``except Exception`` arm, translates it into the
+    §2.10(b)/D-47 product string via an explicit ``adapter.send(...)``,
+    and marks the spool row ``enqueued`` so a redelivery is a dedup.
+
+    NEVER silence. NEVER a mapping delete. House precedent:
+    :class:`BoundCallerRefusal` above.
+    """
+
+    #: The refusal reason (also the exception message).
+    reason: str
+    #: The structural reason token (mirror of the fence's tokens).
+    token: str
+    #: ``chat`` or ``machine`` (the §2.10(a) source-class dimension).
+    source_class: str
+    #: The binding key being resolved.
+    source_id: str
+    external_user_id: str
+    #: The superseded (fenced) target the binding named.
+    predecessor_instance_id: str
+    #: The successor from the record, when one was known.
+    successor_instance_id: str | None
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        token: str = "superseded-target-refused",
+        source_class: str = "chat",
+        source_id: str = "",
+        external_user_id: str = "",
+        predecessor_instance_id: str = "",
+        successor_instance_id: str | None = None,
+    ) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        # The token literal mirrors daemon.services.supersession's
+        # SUPERSEDED_TOKEN / SUPERSESSION_READ_FAILED_TOKEN (imported
+        # lazily at the raise sites so this module stays import-light).
+        self.token = token
+        self.source_class = source_class
+        self.source_id = source_id
+        self.external_user_id = external_user_id
+        self.predecessor_instance_id = predecessor_instance_id
+        self.successor_instance_id = successor_instance_id
 
 
 #: Self-alarm binding keys, stamped into ``instance_mappings.mapping_metadata``
@@ -292,6 +348,233 @@ class InstanceMapper:
                 e,
             )
             return True
+
+    async def _resolve_superseded_binding(
+        self,
+        mapping: dict,
+        source_id: str,
+        external_user_id: str,
+    ) -> str:
+        """The §3.7 mapper auto-heal — a NAMED fence-adjacent behaviour.
+
+        Called at the target RESOLUTION (after the existence check, never
+        inside ``_mapping_instance_exists``). Reads the supersede record
+        for the resolved instance:
+
+        1. no record → return the resolved target unchanged (the hot
+           path for every non-superseded instance — zero side effects);
+        2. record AND the record's BINDING KEY MATCHES the
+           ``(source_id, external_user_id)`` being resolved AND the
+           successor exists → COMPLETE the re-point via the in-place CAS
+           (:meth:`~daemon.repositories.source.repository.SQLModelSourceRepository.repoint_instance_mapping`,
+           NEVER the wholesale upsert) and route to the successor. The
+           binding-key guard is MANDATORY — without it a self-alarm
+           mapping row ``(schedule_id, schedule_id)`` would be re-pointed
+           to a chat successor;
+        3. record AND the successor CANNOT be resolved (its row
+           hard-deleted) → raise the typed
+           :class:`SupersededBindingRefusal` (loud; NO mapping delete);
+        4. the record READ fails → the READ-ERROR LEVER (§7.6):
+           ``fail_open`` (DEFAULT) routes as today (logged + counted);
+           ``fail_closed`` (operator OPT-IN) raises the typed refusal
+           with the distinct ``supersession-read-failed`` token.
+
+        A CAS loser (0 rows — Phase 2 already re-pointed) re-reads the
+        mapping and routes to the current target; it never overwrites.
+        """
+        resolved_id = mapping.get("agent_instance_id")
+        manager = self.manager
+        engine = getattr(manager, "_engine", None)
+        if engine is None:
+            # No engine in this context (unit fakes) — today's behaviour.
+            return resolved_id
+        from daemon.repositories.supersession.repository import (
+            InstanceSupersessionRepository,
+        )
+        from daemon.services.supersession import (
+            READ_ERROR_MODE_FAIL_CLOSED,
+            SUPERSEDED_TOKEN,
+            SUPERSESSION_READ_FAILED_TOKEN,
+            supersession_read_error_mode,
+        )
+
+        repo = InstanceSupersessionRepository(engine)
+        try:
+            record = repo.get_for_predecessor(predecessor_instance_id=resolved_id)
+        except Exception as exc:
+            mode = supersession_read_error_mode(
+                getattr(manager, "_settings_service", None)
+            )
+            detail = (
+                "supersession fence read failed while resolving binding "
+                f"({source_id}, {external_user_id}) → {resolved_id[:8]}... "
+                f"({type(exc).__name__})"
+            )
+            logger.warning(detail)
+            if mode == READ_ERROR_MODE_FAIL_CLOSED:
+                raise SupersededBindingRefusal(
+                    detail,
+                    token=SUPERSESSION_READ_FAILED_TOKEN,
+                    source_id=source_id,
+                    external_user_id=external_user_id,
+                    predecessor_instance_id=resolved_id,
+                ) from exc
+            # DEFAULT fail_open: NEUTRAL — route as today.
+            return resolved_id
+
+        if record is None:
+            return resolved_id
+
+        # ── The binding-key match guard (§3.7 item 2, MANDATORY) ─────
+        if (
+            getattr(record, "binding_source_id", None) != source_id
+            or getattr(record, "binding_external_user_id", None)
+            != external_user_id
+        ):
+            # A DIFFERENT binding (e.g. the self-alarm row) names this
+            # superseded instance — never re-point it from here. The
+            # fence (G1/G3) handles that surface's refusal.
+            logger.debug(
+                "supersession: superseded target %s... named by a "
+                "different binding — no auto-heal for (%s, %s)",
+                str(resolved_id)[:8],
+                source_id,
+                external_user_id,
+            )
+            return resolved_id
+
+        successor_id = getattr(record, "successor_instance_id", None)
+        if not successor_id:
+            raise SupersededBindingRefusal(
+                "superseded binding has no successor to route to",
+                token=SUPERSEDED_TOKEN,
+                source_id=source_id,
+                external_user_id=external_user_id,
+                predecessor_instance_id=resolved_id,
+            )
+
+        instance_repo = getattr(manager, "_instance_repository", None)
+        if instance_repo is not None:
+            try:
+                successor_row = instance_repo.get(successor_id)
+            except SupersededBindingRefusal:
+                raise
+            except Exception as exc:
+                # An indeterminate successor read must NOT re-open the
+                # delete door: fail open ONLY to the LOUD path (never a
+                # silent route, never a mapping delete).
+                raise SupersededBindingRefusal(
+                    "superseded binding's successor could not be verified "
+                    f"({type(exc).__name__}) — refusing silently to route",
+                    source_id=source_id,
+                    external_user_id=external_user_id,
+                    predecessor_instance_id=resolved_id,
+                    successor_instance_id=successor_id,
+                ) from exc
+            if successor_row is None:
+                # S16: the ONLY real no-successor case under Shape A —
+                # the successor's row was hard-deleted.
+                raise SupersededBindingRefusal(
+                    "superseded binding's successor row is gone — routing "
+                    "refused loudly (no mapping delete)",
+                    source_id=source_id,
+                    external_user_id=external_user_id,
+                    predecessor_instance_id=resolved_id,
+                    successor_instance_id=successor_id,
+                )
+
+        try:
+            repointed = await asyncio.to_thread(
+                self.source_repo.repoint_instance_mapping,
+                source_id,
+                external_user_id,
+                successor_id,
+                resolved_id,
+            )
+        except SupersededBindingRefusal:
+            raise
+        except Exception as exc:
+            raise SupersededBindingRefusal(
+                "supersession CAS re-point failed at routing time "
+                f"({type(exc).__name__}) — refusing silently to route",
+                source_id=source_id,
+                external_user_id=external_user_id,
+                predecessor_instance_id=resolved_id,
+                successor_instance_id=successor_id,
+            ) from exc
+        if repointed:
+            logger.info(
+                "supersession: auto-heal re-pointed binding (%s, %s) "
+                "%s... → successor %s...",
+                source_id,
+                external_user_id,
+                str(resolved_id)[:8],
+                str(successor_id)[:8],
+            )
+            return successor_id
+        # CAS loser: the binding already moved — re-read, never overwrite.
+        current = await asyncio.to_thread(
+            self.source_repo.get_instance_mapping, source_id, external_user_id
+        )
+        if current is None or not current.agent_instance_id:
+            raise SupersededBindingRefusal(
+                "superseded binding vanished during the CAS re-read",
+                source_id=source_id,
+                external_user_id=external_user_id,
+                predecessor_instance_id=resolved_id,
+                successor_instance_id=successor_id,
+            )
+        return current.agent_instance_id
+
+    async def spawn_unbound_instance(
+        self,
+        *,
+        source_id: str,
+        external_user_id: str,
+        agent_id: str,
+        source_type: str | None = None,
+        dispatch_intent: dict | None = None,
+        instance_id: str | None = None,
+    ) -> str:
+        """Spawn a successor instance WITHOUT writing any mapping row.
+
+        The Shape-A S4 split (plan §2.3): the mint precedes the
+        tombstone, so the successor's id exists before the record is
+        written — the mapping is written LATER by
+        :meth:`get_or_create_instance` (the normal path) or by the CAS
+        re-point (the supersession path). The FORBIDDEN alternative —
+        spawn then DELETE the mapping — is never taken here.
+        """
+        registry = get_registry()
+        resolved_id = registry.resolve_to_id(agent_id)
+        effective_agent_id = resolved_id if resolved_id else agent_id
+        agent_meta = registry.get(effective_agent_id)
+        if agent_meta is None:
+            raise ValueError(f"Agent not found: {effective_agent_id}")
+
+        mint_id = instance_id or str(uuid.uuid4())
+        try:
+            return await self.manager.spawn_instance_with_mcp(
+                instance_id=mint_id,
+                agent_id=effective_agent_id,
+                source_type=source_type,
+                dispatch_intent=dispatch_intent,
+            )
+        except Exception as e:
+            # Seam A4 — id-bearing: the pre-generated instance_id is
+            # minted above, so the loss point can be joined back to the
+            # inbound even when the spawn itself failed. Exception TEXT
+            # is never logged (it can embed user content); class only.
+            logger.error(
+                "[husk-recovery] intake loss at mapper mint: "
+                "instance_id=%s source_id=%s external_user_id=%s "
+                "error_class=%s",
+                mint_id,
+                source_id,
+                external_user_id,
+                type(e).__name__,
+            )
+            raise
 
     def get_mapping(
         self,
@@ -460,6 +743,17 @@ class InstanceMapper:
                             source_id=source_id,
                             dead_agent_instance_id=dead_agent_instance_id,
                         )
+                    # §3.7 belt-and-braces — a superseded binding is
+                    # NEVER deleted on the stale-target path: the
+                    # auto-heal (or the loud refusal) owns it. The
+                    # primary seam is the RESOLUTION RETURN below; this
+                    # guard closes the case where the predecessor's row
+                    # was hard-deleted out-of-band.
+                    healed = await self._resolve_superseded_binding(
+                        mapping, source_id, external_user_id
+                    )
+                    if healed != mapping["agent_instance_id"]:
+                        return healed
                     logger.warning(
                         f"Stale instance mapping detected: source_id={source_id}, "
                         f"external_user_id={external_user_id}, "
@@ -474,7 +768,13 @@ class InstanceMapper:
                         f"external_user_id={external_user_id}, "
                         f"agent_instance_id={mapping['agent_instance_id']}"
                     )
-                    return mapping["agent_instance_id"]
+                    # THE §3.7 AUTO-HEAL SEAM — the RESOLUTION RETURN,
+                    # AFTER the existence check (NOT inside
+                    # ``_mapping_instance_exists``). Non-superseded →
+                    # returns the same id with zero side effects.
+                    return await self._resolve_superseded_binding(
+                        mapping, source_id, external_user_id
+                    )
         
         # No valid mapping exists - create new instance
         logger.info(
@@ -483,15 +783,19 @@ class InstanceMapper:
         )
         
         try:
-            # Spawn new instance via InstanceManager
+            # Spawn new instance via InstanceManager — the S4 split:
+            # ``spawn_unbound_instance`` mints the instance; the mapping
+            # write below is the ONLY place this path binds it.
             instance_id = str(uuid.uuid4())
-            agent_instance_id = await self.manager.spawn_instance_with_mcp(
-                instance_id=instance_id,
+            agent_instance_id = await self.spawn_unbound_instance(
+                source_id=source_id,
+                external_user_id=external_user_id,
                 agent_id=effective_agent_id,
                 source_type=source_type,
                 dispatch_intent=dispatch_intent,
+                instance_id=instance_id,
             )
-            
+
             # Create mapping
             mapping_id = str(uuid.uuid4())
             metadata = {

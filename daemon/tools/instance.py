@@ -306,7 +306,7 @@ from .shared_meta_kv_tools import create_shared_meta_kv_tools
 from .board_tools import create_board_tools
 from .self_alarm import create_self_alarm_tools
 from .instance_read import create_instance_read_tools
-from .instance_ops import create_instance_ops_tools
+from .instance_ops import create_instance_ops_tools, create_instance_retire_tools
 from .view_write import create_view_write_tools
 from .live_view_qa import create_live_view_qa_tools, create_view_qa_tools
 from .board_link import create_board_link_tools
@@ -4997,6 +4997,32 @@ Returns:
 
         routed_via, prior_status = route_result
 
+        # ── B11 (chat-bound instance lifecycle) — the supersession fence ──
+        # Refuse a superseded target BEFORE either dispatch branch (the
+        # pure status->route helper stays pure; this is a call-site guard
+        # like the enqueue-only override below). The result text is the
+        # house refusal envelope; this tool surface writes ONE refusal row.
+        from daemon.services.supersession import (
+            SupersededTargetRefused,
+            arefuse_if_superseded,
+        )
+
+        try:
+            await arefuse_if_superseded(
+                instance_id=instance_id,
+                site="send_message",
+                surface="B11",
+                engine=getattr(manager, "engine", None),
+                source=f"internal_agent:{current_instance_id}",
+                label="SEND_MESSAGE",
+                settings_service=getattr(manager, "_settings_service", None),
+                audit=True,
+                audit_action="send_message_refusal",
+                actor_instance_id=current_instance_id,
+            )
+        except SupersededTargetRefused as exc:
+            return str(exc)
+
         # ── Enqueue-only parameter override (review 377b0a8f, fix 1 + 2) ──
         # ``load_skill`` and ``context`` only work on the ENQUEUE pipeline:
         #   * ``load_skill``: the ``<meta>`` tag parser
@@ -6669,6 +6695,36 @@ Caveats:
             await manager.get_instance(instance_id)
         except KeyError:
             return {"error": f"Instance not found: {instance_id}", "resumed": False}
+        # ── B9 (chat-bound instance lifecycle) — the supersession fence ──
+        # A superseded instance is TERMINATED (not PAUSED), so this path is
+        # mostly inert — but the crash window can leave a RUNNING-but-fenced
+        # row and the deferred-leg revive is reachable from here. Refuse the
+        # target; ONE refusal row.
+        from daemon.services.supersession import (
+            SupersededTargetRefused,
+            arefuse_if_superseded,
+        )
+
+        try:
+            await arefuse_if_superseded(
+                instance_id=instance_id,
+                site="resume_instance",
+                surface="B9",
+                engine=getattr(manager, "engine", None),
+                source="agent:resume_instance",
+                label="RESUME_INSTANCE",
+                settings_service=getattr(manager, "_settings_service", None),
+                audit=True,
+                audit_action="resume_instance_refusal",
+                actor_instance_id=current_instance_id,
+            )
+        except SupersededTargetRefused as exc:
+            return {
+                "error": str(exc),
+                "reason": exc.token,
+                "resumed": False,
+                "instance_id": instance_id,
+            }
         # Access control: project-scoped check (same pattern as job_messages /
         # job_inject — see _check_instance_project_access above).
         deny = _check_instance_project_access(manager, current_instance_id, instance_id)
@@ -7135,6 +7191,22 @@ Returns:
     )
     tools.extend(
         create_instance_ops_tools(
+            manager,
+            current_instance_id=current_instance_id,
+            agent_id=agent_id,
+            agent_tag=version_tag,
+        )
+    )
+
+    # ── The D13 census retire act (chat-bound instance lifecycle §12) ──
+    # The SAME three-step registration seam (decorator + registry entries
+    # + this construction): the act registers under the NEW PRIVILEGED
+    # category ``supersession-census`` (D-46, ari-EXACTLY). A SEPARATE
+    # factory, so the ``instance_ops`` six-body set is untouched. This
+    # extend MUST precede ``create_help_tool`` / ``scan_tools_for_full_docs``
+    # / ``_apply_tool_filter`` (the privileged-category strip).
+    tools.extend(
+        create_instance_retire_tools(
             manager,
             current_instance_id=current_instance_id,
             agent_id=agent_id,

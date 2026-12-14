@@ -557,10 +557,10 @@ def _closed_label_space(metrics: list[cm.Metric]) -> int:
 class TestTheAdjudicationTable:
     def test_every_catalog_family_carries_exactly_one_verdict(self) -> None:
         verdicts = adjudication.CATALOG_FAMILY_VERDICTS
-        assert len(verdicts) == 30
+        assert len(verdicts) == 31
         expected = (
             {"F0.1", "F0.2", "F0.3", "F0.4"}
-            | {f"F{n}" for n in range(1, 26)}
+            | {f"F{n}" for n in range(1, 27)}
             | {"decision_overlay"}
         )
         assert set(verdicts) == expected
@@ -572,7 +572,7 @@ class TestTheAdjudicationTable:
         verdicts = adjudication.CATALOG_FAMILY_VERDICTS
         full = [f for f, (v, _s) in verdicts.items() if v == "IN"]
         partial = [f for f, (v, _s) in verdicts.items() if v == "PARTIAL"]
-        assert len(full) == 14
+        assert len(full) == 15
         assert len(partial) == 6
         assert tuple(sorted(full + partial)) == tuple(sorted(adjudication.REGISTERED_FAMILIES))
 

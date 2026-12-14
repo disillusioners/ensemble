@@ -103,6 +103,8 @@ INSTRUMENT NAMED (§4).
 | 13 | `ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST` | NEUTRAL — the public role falls back to `config.daemon.host` | NEUTRAL | `daemon/config.py` (token-pinned at the field anchor `standalone_bind_host: str \| None = Field(`) | the Field description + the new guideline §4 (`docs/guidelines/guideline-live-views-standalone.md`) |
 | 14 | `ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT` | NEUTRAL — the public role falls back to `config.daemon.port` (the unit sets 9850 explicitly) | NEUTRAL | `daemon/config.py` (token-pinned at the field anchor `standalone_bind_port: int \| None = Field(`) | the Field description + the new guideline §4 (`docs/guidelines/guideline-live-views-standalone.md`) |
 | 15 | `ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT` | NEUTRAL — no front declared ⇒ the forwarded-scheme chain behaves exactly as today (the blind read) | NEUTRAL (the ANCHOR's absence is the no-op; the tightening is opt-in) | `daemon/config.py` (token-pinned at the field anchor `trusted_front: bool = Field(`) + `daemon/services/standalone_mode.py` (token-pinned at `STANDALONE_ROLE_ENV_VAR` and at `def evaluate_mint_base(`) | the Field description + the new guideline §4 (`docs/guidelines/guideline-live-views-standalone.md`) |
+| 16 | `INSTANCE_SUPERSESSION_ENABLED` | ON (True) — the supersession ACT is ARMED: a `/new` predecessor is superseded, its wake handles are released and its turns are fenced | **PROTECTIVE** — absent, the Emperor's cost defect (the hidden predecessor keeps consuming event/watch/schedule work) persists; the row is the exposure of that deliberate default. NOT a behaviour change by itself: the row DECLARES the shipped default, it does not introduce one (the chat-bound-instance-lifecycle lane, plan §7.3) | `daemon/services/settings_service.py` — **TOKEN-pinned** at the stable text `key="instance_supersession_enabled"` (this file is edited by sibling modules in this merge, so a LINE/RANGE pin would rot) · the read site `daemon/services/supersession.py` — **TOKEN-pinned** at its stable function anchor | the `ManagedKeySpec.description` itself (the "DEFAULT ON: the absence of the key means supersession is performed" sentence) — token-pinned; this table. OFF is WHOLESALE legacy (`/new` = delete binding → terminate predecessor → mint successor, NO record, NO fence, NO orphan successor); an ALREADY-WRITTEN record keeps fencing its target (the fence reads the RECORD, never the switch) |
+| 17 | `INSTANCE_SUPERSESSION_READ_ERROR_MODE` | `fail_open` (NEUTRAL — today's behaviour: a DB read failure must not start refusing turns that used to run); the `fail_closed` OPT-IN is the declared deviation | **NEUTRAL by default**; the OPT-IN deviation is PROTECTIVE (refusing is the safer posture for a superseded target), audited + counted | `daemon/services/settings_service.py` — **TOKEN-pinned** at the stable text `key="instance_supersession_read_error_mode"` (sibling-edited in this merge) · the fence's read site `daemon/services/supersession.py` — **TOKEN-pinned** at its stable function anchor | the `ManagedKeySpec.description` itself (the "DEFAULT fail_open: the absence of the key means the fence fails open" sentence) — token-pinned; this table. The row DECLARES the lever and its `fail_closed` OPT-IN (audited via the `POST /api/settings` write path, counted by the `supersession-read-failed` counter) — it does not introduce the deviation; the deviation exists only when the operator opts in |
 
 Row 10 is a document-standard row, not a measured knob: it states the rule that a
 measurement's source must be named (tier, sample time, instrument), which is the lesson
@@ -305,11 +307,17 @@ docs/guidelines/guideline-absent-config-neutral.md :: EVERY ABSENT CONFIGURATION
 docs/guidelines/guideline-absent-config-neutral.md :: the carve-out is documented here; the behaviour change awaits the
 docs/guidelines/guideline-absent-config-neutral.md :: ruling on the admission rule
 docs/guidelines/guideline-absent-config-neutral.md :: Open items, known risks, and the re-stamp obligation
+# --- row 16: the supersession act switch (chat-bound-instance-lifecycle Phase 2; TOKEN-pinned — settings_service.py is sibling-edited in this merge, supersession.py is new in this merge so its line numbers are not yet stable) ---
+daemon/services/settings_service.py :: key="instance_supersession_enabled"
+daemon/services/supersession.py :: DEFAULT ON: the absence of the key means supersession is performed
+# --- row 17: the supersession read-error lever (TOKEN-pinned — same reason; the fail_closed OPT-IN is the declared deviation) ---
+daemon/services/settings_service.py :: key="instance_supersession_read_error_mode"
+daemon/services/supersession.py :: DEFAULT fail_open: the absence of the key means the fence fails open
 <!-- pin-register: end -->
 
-The register ships EXACTLY 43 pins = 4 line/range pins + 39 token pins. `EXPECTED_PIN_COUNT`
-in the test is 43 and is asserted with `==`: deleting any pin REDs, adding any pin REDs.
-If the count legitimately changes, the constant changes WITH the register — never
+The register ships EXACTLY 47 pins = 4 line/range pins + 43 token pins. `EXPECTED_PIN_COUNT`
+in the test is 47 (36 shipped + 7 live-views rows 12–15 + 4 chat-bound rows 16 and 17) and is asserted with `==`: deleting any pin REDs, adding any
+pin REDs. If the count legitimately changes, the constant changes WITH the register — never
 silently loosened.
 
 ## 8. Open items, known risks, and the re-stamp obligation

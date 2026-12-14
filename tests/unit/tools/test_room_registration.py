@@ -113,6 +113,7 @@ EXPECTED_PRIVILEGED_SET: frozenset[str] = frozenset({
     "guidelines",
     # room (2026-11-16, agent group chat P5): privileged entry #23.
     "room",
+    "supersession-census",
 })
 
 
@@ -268,7 +269,7 @@ class TestPrivilegedCategory:
         in the SAME commit, so the set never goes red between two
         commits). This literal is ALSO the mutation matrix's find
         string for the room category (MT-R01)."""
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 25
 
     def test_room_is_the_trailing_entry_of_the_registry_literal(self) -> None:
         """The registry's literal appends the new entry at the END (the
@@ -285,7 +286,13 @@ class TestPrivilegedCategory:
             for line in literal.splitlines()
             if line.strip().startswith('"')
         ]
-        assert entries[-1] == CATEGORY, entries[-3:]
+        # the chat-bound-instance-lifecycle D13 lane (2026-12-13)
+        # appended "supersession-census" AFTER room — room is now the
+        # PENULTIMATE literal entry; the relative append discipline is
+        # unchanged.
+        i = entries.index(CATEGORY)
+        assert entries[i + 1] == "supersession-census", entries[-3:]
+        assert i == len(entries) - 2
 
 
 # ── C. the allow-lists ─────────────────────────────────────────────────
@@ -321,9 +328,14 @@ class TestAllowLists:
         """The trailing-order pin — ari's allow array's LAST entry is
         the newest lane's category."""
         allow = _allow("ari")
-        assert allow[-3] == CATEGORY, allow[-5:]
-        assert allow[-2] == "view-qa"
-        assert allow[-1] == "dynamic-skill"
+        # RELATIVE (not a negative index): the D13 lane appended
+        # "supersession-census" after "dynamic-skill" (2026-12-13); the
+        # trailing-append discipline is unchanged.
+        i = allow.index(CATEGORY)
+        assert allow[i + 1] == "view-qa", allow[i:]
+        assert allow[i + 2] == "dynamic-skill"
+        assert allow[i + 3] == "supersession-census"
+        assert i == len(allow) - 4
 
 
 # ── D. the in-body membership gate ─────────────────────────────────────

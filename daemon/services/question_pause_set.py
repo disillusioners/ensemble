@@ -163,6 +163,11 @@ OUTCOME_ERROR = "error"
 #: pause (the pause-cause MARKER is cleared by it); this outcome makes
 #: the RELEASE path agree.
 OUTCOME_DELIBERATE_PAUSE = "deliberate_pause"
+#: B32 (chat-bound instance lifecycle): the instance is SUPERSEDED — its
+#: park tombstone is CLEARED and the instance is NOT released (no flip, no
+#: wake). A release would ENQUEUE A WAKE (the very turn the fence forbids);
+#: the durable supersession record owns the instance's terminal disposition.
+OUTCOME_SUPERSEDED_CLEARED = "superseded_cleared"
 
 #: Suspension reasons that mean "a DELIBERATE pause owns this turn".
 #: These are the two reasons a deliberate pause writes onto the turn it
@@ -904,6 +909,32 @@ async def unpause_instance_after_question_pause(
     if row is None:
         return OUTCOME_MISSING
 
+    # ── B32 (chat-bound instance lifecycle) — CLEAR, never RELEASE ──────
+    # The release path can ENQUEUE A WAKE (the very turn the fence forbids).
+    # A SUPERSEDED instance is owned by the durable record; here we only
+    # CLEAR the stale park tombstone marker and return a non-wake outcome.
+    # A read error FAILS OPEN (the release then runs as today; G2 / the
+    # record still refuse any turn on the row).
+    engine = getattr(manager, "engine", None)
+    _superseded = False
+    if engine is not None:
+        try:
+            from daemon.services.supersession import predecessor_is_fenced
+
+            _superseded = await asyncio.to_thread(
+                predecessor_is_fenced, instance_id, engine=engine
+            )
+        except Exception:  # noqa: BLE001 — fail open
+            _superseded = False
+    if _superseded:
+        logger.info(
+            "question_pause_set: instance=%s is SUPERSEDED — CLEARING the "
+            "park tombstone, NOT releasing (no flip, no wake)",
+            instance_id[:8],
+        )
+        await clear_question_pause_marker(manager, instance_id)
+        return OUTCOME_SUPERSEDED_CLEARED
+
     current = getattr(row, "status", None)
     if current not in ("paused", "running"):
         # Terminal / idle / waiting_children — not a parked instance.
@@ -1326,6 +1357,11 @@ async def release_question_paused_set(
         elif outcome in (OUTCOME_MISSING, OUTCOME_SKIPPED_STATUS):
             # The instance is gone / terminal — nothing left to release.
             summary["skipped"] += 1
+        elif outcome == OUTCOME_SUPERSEDED_CLEARED:
+            # B32: a superseded instance is CLEARED, never RELEASED (no
+            # flip, no wake). Counts as skipped (nothing was released and
+            # nothing must be retried).
+            summary["skipped"] += 1
         elif outcome == OUTCOME_DELIBERATE_PAUSE:
             # A LATER DELIBERATE pause owns the instance — it stays
             # parked on purpose and its turn is NOT re-armed. Nothing was
@@ -1353,6 +1389,7 @@ async def release_question_paused_set(
             OUTCOME_WC_PARKED,
             OUTCOME_MISSING,
             OUTCOME_SKIPPED_STATUS,
+            OUTCOME_SUPERSEDED_CLEARED,
         ):
             await clear_question_pause_marker(manager, instance_id)
 

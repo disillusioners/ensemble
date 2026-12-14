@@ -1288,6 +1288,17 @@ class InstanceManager:
             LiveViewInteractiveView,
         )
 
+        # chat-bound-instance-lifecycle P1: register the supersession
+        # record table BEFORE create_all so the PG boot path
+        # materializes it on existing PG databases. Precedent: the
+        # husk-recovery ledger import above — same pattern, one
+        # explicit import here because the record has its own module.
+        # Brand-new table ⇒ NO ``_ensure_postgres_columns`` mirror; the
+        # SQLite path is 20261213_171634_create_instance_supersessions.sql.
+        from .repositories.supersession.models import (  # noqa: F401  # chat-bound P1: register before create_all
+            InstanceSupersession,
+        )
+
         SQLModel.metadata.create_all(self._engine)
 
         # Run file-based migrations using MigrationRunner
@@ -5687,6 +5698,43 @@ class InstanceManager:
             "content": content,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
+        # ── B34 (chat-bound instance lifecycle) — the injection gate ──────
+        # The live-injection lane feeds a RUNNING target inside its current
+        # turn. The only RUNNING gate (INJECTION_ELIGIBLE_STATUSES) lets a
+        # RUNNING-but-fenced predecessor pass in the crash-before-cancel
+        # window, so the RECORD is consulted here and the injection is
+        # REFUSED (no append). This is ONE indexed point read; a read error
+        # FAILS OPEN (the Phase-3 G2 turn funnel remains the authoritative
+        # backstop). A refusal returns a dict carrying `refused`/`reason` so
+        # no caller mistakes it for an appended entry.
+        try:
+            from daemon.services.supersession import (
+                SupersededTargetRefused,
+                refuse_if_superseded,
+            )
+
+            refuse_if_superseded(
+                instance_id=instance_id,
+                site="set_injection",
+                surface="B34",
+                engine=getattr(self, "engine", None),
+                source=source,
+                audit=False,
+                settings_service=getattr(self, "_settings_service", None),
+            )
+        except SupersededTargetRefused as exc:
+            entry["refused"] = True
+            entry["reason"] = exc.token
+            entry["detail"] = str(exc)
+            entry["content"] = None
+            logger.warning(
+                "set_injection REFUSED for superseded instance %s (%s)",
+                instance_id[:8],
+                exc.token,
+            )
+            return entry
+        except Exception:  # noqa: BLE001 — fail open on any non-refusal error
+            pass
         if source is not None:
             # Quick-win #1: provenance marker. Conditionally attached so
             # the entry dict stays byte-identical to the pre-quick-win
@@ -13215,6 +13263,29 @@ class InstanceManager:
             # caller's busy-check will skip the recovery. Treat as
             # success — no revival needed.
             return True
+        # ── PHASE 3 — G3: the supersession fence (plan §3.2/§3.4) ──
+        # A SEPARATE predicate evaluated BEFORE the guarded
+        # ``inst_row.status = InstanceStatus.RUNNING.value`` write below:
+        # the DEDICATED record by ROW EXISTENCE, never a terminal-set
+        # membership (§3.1.1). The terminal test above is UNCHANGED, and
+        # the row write's shape is unchanged (doc 01 C9: no SSE, no audit
+        # row, no pool notify). This manager seam also covers the two
+        # enqueue-bypass families (RDRS parent revive, deferred leg).
+        # Internal/machine origin: no audit row; log coalesced.
+        from daemon.services.supersession import (
+            SOURCE_CLASS_MACHINE,
+            arefuse_if_superseded,
+        )
+
+        await arefuse_if_superseded(
+            instance_id=instance_id,
+            site="G3:_revive_terminal_instance",
+            surface="G3",
+            engine=getattr(self, "engine", None),
+            source_class=SOURCE_CLASS_MACHINE,
+            settings_service=getattr(self, "_settings_service", None),
+            label="terminal revival",
+        )
         # Auto-transition terminal → RUNNING. Mirrors the
         # ``send_message`` revival block at
         # ``instance_messaging.py:1486-1510`` (the

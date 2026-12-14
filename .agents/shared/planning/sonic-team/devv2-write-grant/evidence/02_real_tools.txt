@@ -1,0 +1,8 @@
+=== DELIVERABLE 2: REAL write_file + edit_file ===
+scratch path: /home/nea/ensemble-src-wt-devv2-grant-mod/scratch_probe.txt
+before: ABSENT
+write_file result: SUCCESS: Written to /home/nea/ensemble-src-wt-devv2-grant-mod/scratch_probe.txt
+after write_file content: 'before-write-content\n'
+edit_file result: SUCCESS: Replaced 1 occurrence in /home/nea/ensemble-src-wt-devv2-grant-mod/scratch_probe.txt
+after edit_file content: 'after-edit-content\n'
+after delete: ABSENT

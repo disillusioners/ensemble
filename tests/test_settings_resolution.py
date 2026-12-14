@@ -713,11 +713,19 @@ class TestManagedKeysConsistency:
         # BACKGROUND lane's admission threshold; config_path=None, so
         # there is NO backing Config field and the yaml tier is absent).
         # Plain registry-tracker update.
-        assert len(MANAGED_KEYS) == 27
+        # RE-BASELINED 27 → 29 (chat-bound instance lifecycle, Phase 2,
+        # 2026-12-13): TWO new DB/ENV-ONLY ManagedKeySpecs —
+        # instance_supersession_enabled (the act switch) and
+        # instance_supersession_read_error_mode (the read-error lever),
+        # both config_path=None (no backing Config field, no yaml tier).
+        # Plain registry-tracker update — the census follows the registry.
+        assert len(MANAGED_KEYS) == 29
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
             "decision_seam_snapshot_l3_selection_stage",
+            "instance_supersession_enabled",
+            "instance_supersession_read_error_mode",
             "limits.background_admission_bound",
             "limits.chart_render_concurrency",
             "limits.chat_worker_pool_size",

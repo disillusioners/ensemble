@@ -1554,6 +1554,21 @@ Original scheduled task:
         
         return is_active, mapping.agent_instance_id, instance.status
 
+    def _instance_is_superseded(self, instance_id: str | None) -> bool:
+        """B28/B41 — TRUE iff the instance carries a supersession record.
+
+        A read error (or an absent engine) FAILS OPEN: the G1 enqueue gate
+        is the authoritative fence, so a fail-open here is only a missed
+        optimisation, never an un-fenced turn. A fenced target is NOT
+        reusable and must never receive a scheduled fire (the crash window
+        can leave the row RUNNING).
+        """
+        from daemon.services.supersession import predecessor_is_fenced
+
+        return predecessor_is_fenced(
+            instance_id, engine=getattr(self._instance_repo, "engine", None)
+        )
+
     # ------------------------------------------------------------------
     # Scheduler deferred delivery (commission
     # ``scheduler-deferred-alarm-delivery``).
@@ -3416,6 +3431,16 @@ Original scheduled task:
         defer_target = self._resolve_deferrable_target()
         if defer_target is not None:
             target_instance_id, target_status = defer_target
+            # B41 — the re-drive must never deliver onto a superseded target.
+            if self._instance_is_superseded(target_instance_id):
+                logger.warning(
+                    "Scheduler %s: the re-drive of %s is REFUSED — the "
+                    "pinned caller %s is superseded",
+                    self.source_id,
+                    execution_id,
+                    target_instance_id[:8],
+                )
+                return {"status": "refused", "error": "superseded_target"}
             if target_status in (
                 InstanceStatus.RUNNING.value,
                 InstanceStatus.WAITING.value,
@@ -4068,6 +4093,35 @@ Original scheduled task:
             # Check if mapped instance is still active (for reuse_instance mode)
             if self._instance_mode == SchedulerInstanceMode.REUSE_INSTANCE:
                 is_active, instance_id, instance_status = self._is_instance_active()
+                # B28/B41 — a superseded target is NOT reusable. Refuse the
+                # fire PERMANENTLY (never None=RE-ARM, never defer) before
+                # _execute_run, so no turn lands on the superseded row. This
+                # also covers the crash-window RUNNING-but-fenced row that
+                # would otherwise be treated as busy and deferred.
+                if instance_id and self._instance_is_superseded(instance_id):
+                    self._fire_outcome = self.FIRE_OUTCOME_REFUSED_PERMANENT
+                    logger.warning(
+                        "Scheduler %s: scheduled fire %s REFUSED — the bound "
+                        "instance %s is superseded (outcome=%s)",
+                        self.source_id,
+                        execution_id,
+                        instance_id[:8],
+                        self._fire_outcome,
+                    )
+                    if self._execution_callback:
+                        try:
+                            self._execution_callback(
+                                execution_id=execution_id,
+                                schedule_id=self.source_id,
+                                status=ExecutionStatus.FAILED.value,
+                                instance_id=instance_id,
+                                error_message="superseded_target",
+                            )
+                        except Exception as e:
+                            logger.warning(
+                                f"Execution callback error: {e}"
+                            )
+                    return
                 if is_active and instance_id:
                     if self._source_repo is not None and self._manager is not None:
                         # DEFERRAL (R1..R7): the busy caller RECEIVES the
@@ -4187,6 +4241,30 @@ Original scheduled task:
             # Check if mapped instance is still active (for reuse_instance mode)
             if self._instance_mode == SchedulerInstanceMode.REUSE_INSTANCE:
                 is_active, instance_id, instance_status = self._is_instance_active()
+                # B28/B41 — a superseded MANUAL target is refused permanently
+                # (same rule as the scheduled fire): no turn, no re-arm.
+                if instance_id and self._instance_is_superseded(instance_id):
+                    self._fire_outcome = self.FIRE_OUTCOME_REFUSED_PERMANENT
+                    logger.warning(
+                        "Scheduler %s: manual trigger %s REFUSED — the bound "
+                        "instance %s is superseded (outcome=%s)",
+                        self.source_id,
+                        execution_id,
+                        instance_id[:8],
+                        self._fire_outcome,
+                    )
+                    if self._execution_callback:
+                        try:
+                            self._execution_callback(
+                                execution_id=execution_id,
+                                schedule_id=self.source_id,
+                                status=ExecutionStatus.FAILED.value,
+                                instance_id=instance_id,
+                                error_message="superseded_target",
+                            )
+                        except Exception as e:
+                            logger.warning(f"Execution callback error: {e}")
+                    return
                 if is_active and instance_id:
                     logger.info(
                         f"Skipping manual trigger {execution_id}: instance {instance_id} "

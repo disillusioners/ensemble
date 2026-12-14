@@ -46,9 +46,15 @@ decision_overlay
 F24        IN            the tool-usage family (the phase-1 observation
                          tap's write-time sink; daemon/services/
                          metrics_query/wiring/w5.py)
+F25        IN            the host-resource family (16 pull-fed gauges;
+                         daemon/services/metrics_query/wiring/w6.py)
+F26        IN            the supersession family (five write-time
+                         counters, M1–M5; daemon/services/metrics_query/
+                         wiring/w7.py; seams daemon/services/
+                         supersession.py::emit_*)
 =========  ===========  =================================================
 
-**14 full + 6 partial = 20 of 30** — the plan's binding subset.
+**15 full + 6 partial = 21 of 31** — the plan's binding subset.
 
 The ``decision_overlay`` family joined the census on 2026-11-09 (the
 Decision Module P1 lane): it is registered through the WIRING registrar
@@ -119,6 +125,17 @@ CATALOG_FAMILY_VERDICTS: dict[str, tuple[str, str]] = {
         "daemon/services/metrics_query/wiring/w6.py::adapt_f25 "
         "(host resources — the daemon data-dir volume)",
     ),
+    # The chat-bound-instance-lifecycle lane (P7) — F26, cluster W7: the
+    # five WRITE-TIME supersession counters (M1–M5) the supersession act,
+    # its three fence gates and the reconcile emit through
+    # daemon/services/supersession.py's lazy emit seams. No pull adapter.
+    "F26": (
+        "IN",
+        "daemon/services/metrics_query/wiring/w7.py (M1–M5) — seams "
+        "daemon/services/supersession.py::emit_supersession_outcome / "
+        "emit_handles_released / emit_refusal / emit_standing_duty_skip / "
+        "emit_not_released",
+    ),
 }
 
 #: The verdicts the table may carry.
@@ -149,6 +166,9 @@ REGISTERED_FAMILIES: tuple[str, ...] = (
     "F24",
     # The host-resource-metrics-alerts lane (PART A, 2026-12-10).
     "F25",
+    # The chat-bound-instance-lifecycle lane (P7, 2026-12-13) — the five
+    # write-time supersession counters.
+    "F26",
 )
 
 #: The canonical names of every metric that must be ABSENT from the
@@ -253,6 +273,16 @@ FAMILY_SERIES_BANDS: dict[str, int] = {
     # gauges (disk 4 + mem 3 + swap 2 + load 3 + cpu 1 + PSI 3) = 16
     # series, unlabelled ⇒ 1 each.
     "F25": 16,
+    # F26 — the supersession family (chat-bound-instance-lifecycle P7,
+    # 2026-12-13): M1 outcome 5 + M2 handle_kind 17 + M3 surface 11 +
+    # M4 reason 1 + M5 (handle_kind 17 × reason 1) 17 = **51 measured**.
+    # The band carries deliberate headroom: the M3 refusal-surface
+    # vocabulary is the growth axis — a new SITE-fenced entry surface
+    # adds one value, and §6.2.1 REQUIRES this band to be re-declared in
+    # the SAME change as the vocab growth. Not zero-headroom (F23 and
+    # decision_overlay are zero-headroom BY DESIGN and must not be
+    # copied).
+    "F26": 256,
 }
 
 #: The registered baseline (the catalog convention, F7c-inclusive).

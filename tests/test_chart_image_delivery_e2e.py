@@ -1536,8 +1536,27 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # Prior value d4f8c671e354da079ec16bdaf9d25fd558d7601bb97fcc055d7b8d4bd22cc9ca.
     # Prior re-pin note: nest-anomaly-report phase 5 / C8 (duty
     # section appended).
-    "agents/developer/rule.md": "c615d2a03dcc361f7c97fcf984cfcdde732732e68ec0a05b0f86da59534cd492",
-    "agents/developer[v2]/tools_note.md": "62882063ca109e7829c097201e110a0edb872ade000415372ab7ca016bee5748",
+    # agents/developer/rule.md re-pinned 2026-12-14 (v2-parity-image-gen,
+    # Emperor decision 2026-12-14 via Ari front door): the developer twins
+    # are consolidated byte-identical — Cardinal #1, the Direct Tool
+    # Discipline heading/#14 and #15 were reframed so the developer MAY
+    # edit_file/write_file directly for SMALL, BOUNDED tasks, docs and
+    # handover (multi-file/architectural work and ALL git operations stay
+    # delegated). Prior value
+    # c615d2a03dcc361f7c97fcf984cfcdde732732e68ec0a05b0f86da59534cd492.
+    "agents/developer/rule.md": "7b3fe31f011b53891b6aca4f08f41fbc2e8b49ee9f88422d189e4d1864e253a9",
+    # agents/developer[v2]/tools_note.md re-pinned 2026-12-14
+    # (v2-parity-image-gen, Emperor decision 2026-12-14 via Ari front door):
+    # the twins became byte-identical — the read-only allow-list was
+    # reframed to a bounded direct-use list (SMALL, BOUNDED edits granted;
+    # git stays diff-only) and the delegation rows mirror base. Prior value
+    # 62882063ca109e7829c097201e110a0edb872ade000415372ab7ca016bee5748.
+    # re-pinned AGAIN 2026-12-14 (v2-parity-image-gen review fix): the
+    # dropped `explain_image` paragraph was RESTORED to BOTH twins (base
+    # paragraph + v2 Image Generation section, byte-identical), so the
+    # content-sha moved again. Prior value
+    # 31557356ee3b3737fd129763b59b6e2168aec6c3aec4d99077ff9958f372cdac.
+    "agents/developer[v2]/tools_note.md": "09a8888b00aea125e21f67d063941367455f401d3556957f987555a3e81609de",
     # agents/devops/rule.md re-pinned 2026-11-05 (nest-anomaly-report phase 5 /
     # C8): the duty section was APPENDED to this file by the phase-5 duty
     # ceremony, so the pinned content-sha256 moved with the real bytes.

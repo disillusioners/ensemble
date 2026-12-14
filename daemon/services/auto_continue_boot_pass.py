@@ -285,6 +285,11 @@ class ContinueResult:
     skipped_kill_switch: int = 0
     skipped_no_boot_epoch: int = 0
     skipped_multi_task_instance: int = 0
+    #: B12 (chat-bound instance lifecycle) — candidates EXCLUDED because the
+    #: instance carries a supersession record (RUNNING-but-fenced crash
+    #: window). The exclusion is additive to the repository's status set; the
+    #: repository stays read-only.
+    skipped_superseded: int = 0
     errors: int = 0
     duration_seconds: float = 0.0
     # ── wedge-capture carrier fields (additive; default "unknown") ──
@@ -303,6 +308,22 @@ class ContinueResult:
 # ---------------------------------------------------------------------------
 # Stagger cadence (Δ5 / D22)
 # ---------------------------------------------------------------------------
+
+async def _instance_is_superseded(manager, instance_id: str) -> bool:
+    """B12 — TRUE iff the instance carries a supersession record.
+
+    A read error FAILS OPEN (the boot pass must never wedge); the G2 turn
+    funnel still refuses a superseded target, so fail-open here is only a
+    missed optimisation, never an un-fenced turn.
+    """
+    from daemon.services.supersession import predecessor_is_fenced
+
+    return await asyncio.to_thread(
+        predecessor_is_fenced,
+        instance_id,
+        engine=getattr(manager, "engine", None),
+    )
+
 
 #: After every ``STAGGER_EVERY`` resumes scheduled, the loop sleeps
 #: ``STAGGER_SLEEP_SECONDS`` to bound boot-time LLM-stampede. Observed
@@ -632,7 +653,20 @@ async def continue_running_instances_after_restart(
                     instance_id[:8], len(group), task_ids,
                 )
             else:
-                eligible.extend(group)
+                # B12 — an ADDITIVE supersession exclusion on the candidate
+                # set. A crash between the tombstone and P's status write
+                # leaves P RUNNING, which this selector would otherwise
+                # re-drive. The repository stays read-only (the exclusion
+                # lands here, in the caller).
+                if await _instance_is_superseded(manager, instance_id):
+                    result.skipped_superseded += len(group)
+                    logger.info(
+                        "[BOOT_CONTINUE] SKIPPED instance=%s: superseded "
+                        "target (fenced) — not auto-continued",
+                        instance_id[:8],
+                    )
+                else:
+                    eligible.extend(group)
 
         # (5) Per-candidate loop with per-instance try/except (Layer 1).
         for idx, task in enumerate(eligible):

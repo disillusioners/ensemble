@@ -123,6 +123,7 @@ EXPECTED_PRIVILEGED_SET: frozenset[str] = frozenset({
     # the room tool category (room_create / room_post / room_read /
     # room_task_decision); see daemon/tools/_tool_registry.py.
     "room",
+    "supersession-census",
 })
 
 
@@ -289,7 +290,7 @@ class TestPrivilegedCategory:
         assert PRIVILEGED_TOOL_CATEGORIES == EXPECTED_PRIVILEGED_SET
 
     def test_the_set_has_twenty_three_members(self) -> None:
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 25
 
 
 class TestTheFourAgentAllowList:
@@ -324,18 +325,22 @@ class TestTheFourAgentAllowList:
         underwent)."""
         allow = self._allow("ari")
         # group-chat P5 (2026-11-16) appended "room" AFTER the
-        # instance_read/instance_ops pair — the guidelines entry is now
-        # FOURTH-to-last; the relative trailing discipline is unchanged
-        # (a later lane may append after it).
-        assert allow[-6] == CATEGORY, (
+        # instance_read/instance_ops pair; the chat-bound-instance-
+        # lifecycle D13 lane (2026-12-13) appended "supersession-census"
+        # at the tail. The pin is RELATIVE to the guidelines entry (not a
+        # negative index) so a later legitimate append cannot stale it —
+        # the trailing discipline is unchanged.
+        i = allow.index(CATEGORY)
+        assert allow[i + 1] == "instance_read", (
             f"ari: guidelines must sit immediately before the "
-            f"instance_read/instance_ops pair, got tail {allow[-6:]}"
+            f"instance_read/instance_ops pair, got tail {allow[i:]}"
         )
-        assert allow[-5] == "instance_read"
-        assert allow[-4] == "instance_ops"
-        assert allow[-3] == "room"
-        assert allow[-2] == "view-qa"
-        assert allow[-1] == "dynamic-skill"
+        assert allow[i + 2] == "instance_ops"
+        assert allow[i + 3] == "room"
+        assert allow[i + 4] == "view-qa"
+        assert allow[i + 5] == "dynamic-skill"
+        assert allow[i + 6] == "supersession-census"
+        assert i == len(allow) - 7
 
     def test_sonic_leader_deny_array_is_untouched(self) -> None:
         """The sonic-leader deny array carries exactly its three

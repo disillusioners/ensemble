@@ -297,6 +297,7 @@ class TestStaticRegistrationChecklist:
     # the room tool category (room_create / room_post / room_read /
     # room_task_decision); see daemon/tools/_tool_registry.py.
     "room",
+    "supersession-census",
 })
 
 

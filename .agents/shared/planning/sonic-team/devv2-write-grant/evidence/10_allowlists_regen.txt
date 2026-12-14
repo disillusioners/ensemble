@@ -1,0 +1,64 @@
+=== DELIVERABLE 10: ALLOWLISTS REGEN + PIN (devv2-write-grant-fix) ===
+
+--- SHA256 ---
+BEFORE: 5c0ccf4f12e821d78a260768503dd3af1ab0b814fc27d9a455680cad7ac3dd88  .agents/shared/planning/tool-usage-metrics-p1/allowlists.json
+AFTER:  f66d8b360680928c43867cb332abb5e72b6d50446a7e9c7fb993d606986074e5  .agents/shared/planning/tool-usage-metrics-p1/allowlists.json
+
+--- REGEN COMMAND (the artifact's own recorded command) ---
+python3 scripts/gen_tool_usage_allowlists.py --agents-dir agents/ --out .agents/shared/planning/tool-usage-metrics-p1/allowlists.json
+-> wrote .agents/shared/planning/tool-usage-metrics-p1/allowlists.json (55 agents)
+
+--- POST-REGEN DENY ASSERTIONS (printed) ---
+developer[v2] deny: []
+developer    deny: ['edit_file', 'write_file']   (base NOT granted — orchestrator, unchanged)
+
+--- GIT DIFF --STAT ---
+ .agents/shared/planning/tool-usage-metrics-p1/allowlists.json   | 13 +++++--------
+ 1 file changed, 5 insertions(+), 8 deletions(-)
+
+--- DENY-LINE HUNKS ---
+developer[v2] (the regenerated change; allowlists.json lines 387-413):
+@@ -405,8 +405,5 @@
+         "time"
+       ],
+-      "deny": [
+-        "edit_file",
+-        "write_file"
+-      ],
++      "deny": [],
+
+developer (UNCHANGED — no diff hunk; deny stays, lines 358-386):
+      "deny": [
+        "edit_file",
+        "write_file"
+      ],
+
+Provenance fields regenerated alongside (generator-internal, not hand-edited):
+@@ -2115,13 +2112,13 @@
+     "inputs": {
+       "agents": {
+-        "content_sha256": "575f95a2e3829794f19a6cfceaa817dc3eb61b60047be0afe0aacb148402f746",
+-        "last_commit": "c095dd96abe0f5b3f6fd69adfdabc04037af272c"
++        "content_sha256": "249abf9f6519426a9b24db66f2ea5be90a47f1e67a76bf72163ef427a07c58d7",
++        "last_commit": "d8a00955ea562f11a1914bb906f35654ab8348b6"
+       },
+-        "last_commit": "673e6a2729acb0940a708dbec5128701458a7c4a"
++        "last_commit": "0e359bba5c1a54e12d804cab45ea66c9347a91a8"
+-    "tree_commit": "7b1f08c91030f9b9d96f4bf8a9da80e403cc711e"
++    "tree_commit": "e957d1c7e9d6da3737fd183f145cd420cb7743a3"
+
+--- F6 GATE (green) ---
+./scripts/run_tests_scrubbed.sh -q tests/unit/tools/test_tool_usage_digest_registration.py
+-> 24 passed in 6.27s
+Specific node:
+./scripts/run_tests_scrubbed.sh -q "tests/unit/tools/test_tool_usage_digest_registration.py::test_committed_bundle_equals_generator_output"
+-> 1 passed in 3.35s
+
+--- PIN TEST (green) ---
+./scripts/run_tests_scrubbed.sh -q tests/unit/tools/test_developer_v2_write_grant_pin.py
+-> 4 passed in 0.72s
+
+--- AUTHORITY (recorded deviation) ---
+Emperor decision 2026-12-14T02:12Z, verbatim: "Give it write tools (edit_file + write_file)".
+The v2/base deny divergence is AUTHORIZED; agents-01 ("[v2] is a clone of base; any tool/config
+difference is drift") is superseded by this pin for the tools.deny field ONLY.

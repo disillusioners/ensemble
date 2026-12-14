@@ -1822,6 +1822,20 @@ class ReportDeliveryRecoveryService:
                 ).result(timeout=8.0)
             )
         except Exception as exc:
+            # B4 (chat-bound instance lifecycle) — the manager revive seam
+            # (G3) raises the typed refusal for a superseded parent. That is
+            # NOT a generic revival failure: the row is held DEFERRED (the
+            # house's existing orphan-disposition), never revived. Branch on
+            # the TYPE so the log line is truthful (no false "failed").
+            from daemon.services.supersession import SupersededTargetRefused
+
+            if isinstance(exc, SupersededTargetRefused):
+                logger.warning(
+                    f"sweep revival refused: parent={parent_id[:8]}... is a "
+                    f"superseded target ({exc.token}: {exc}) — row held "
+                    f"DEFERRED (no revive, no dead-letter)"
+                )
+                return False
             logger.warning(
                 f"sweep revival failed parent={parent_id[:8]}...: "
                 f"{type(exc).__name__}: {exc}"

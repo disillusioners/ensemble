@@ -273,6 +273,38 @@ async def arm_creator_watch(
                 reason="watch_cap_reached",
             )
 
+        # 4b — B29 (chat-bound instance lifecycle): a superseded CREATOR gets
+        # NO new watch row. The fence is consulted BETWEEN the cap check and
+        # add_watch; purely additive for non-superseded creators (the fire is
+        # never failed by arming). A read error fails open — the G1 fence
+        # still refuses the eventual delivery.
+        engine = getattr(manager, "engine", None)
+        if engine is not None:
+            _superseded_creator = False
+            try:
+                from daemon.services.supersession import (
+                    predecessor_is_fenced,
+                )
+
+                _superseded_creator = await asyncio.to_thread(
+                    predecessor_is_fenced, creator, engine=engine
+                )
+            except Exception:  # noqa: BLE001 — fail open
+                _superseded_creator = False
+            if _superseded_creator:
+                _bump("superseded_creator")
+                logger.info(
+                    "schedule_fire_watch: creator %s is superseded -> not "
+                    "armed (the fire is unaffected)",
+                    creator[:8],
+                )
+                return FireWatchArming(
+                    armed=False,
+                    job_id=None,
+                    creator_instance_id=creator,
+                    reason="superseded_creator",
+                )
+
         # 5 — the arm (terminal events only).
         job_id = str(uuid.uuid4())
         await _call_repo(
