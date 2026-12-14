@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from sqlalchemy import Boolean, Column, Integer, Text, UniqueConstraint, text
-from sqlmodel import Field, SQLModel
+from sqlmodel import Field, PrimaryKeyConstraint, SQLModel
 
 from daemon.repositories.infra.types import JSONBType
 
@@ -201,4 +201,96 @@ class LiveViewInteractiveCommit(SQLModel, table=True):
     )
     answer_count: int = Field(
         sa_column=Column("answer_count", Integer, nullable=False),
+    )
+
+
+# =============================================================================
+# LiveViewInteractiveQuestionDetail
+# =============================================================================
+
+
+class LiveViewInteractiveQuestionDetail(SQLModel, table=True):
+    """Per-question detail payload (sidecar of LiveViewInteractiveQuestion)."""
+
+    __tablename__ = "live_view_interactive_question_details"
+    __table_args__ = (
+        PrimaryKeyConstraint("view_id", "question_id", name="pk_live_view_interactive_question_details"),
+    )
+
+    view_id: str = Field(
+        sa_column=Column("view_id", Text, nullable=False),
+    )
+    question_id: str = Field(
+        sa_column=Column("question_id", Text, nullable=False),
+    )
+    detail: Optional[str] = Field(
+        default=None,
+        sa_column=Column("detail", Text, nullable=True),
+    )
+    detail_visibility: str = Field(
+        default="collapsed",
+        sa_column=Column("detail_visibility", Text, nullable=False, server_default="collapsed"),
+    )
+
+
+# =============================================================================
+# LiveViewInteractiveViewNotifyState
+# =============================================================================
+
+
+class LiveViewInteractiveViewNotifyState(SQLModel, table=True):
+    """Per-view notify dedup state (sidecar of LiveViewInteractiveView)."""
+
+    __tablename__ = "live_view_interactive_view_notify_state"
+
+    view_id: str = Field(
+        sa_column=Column("view_id", Text, primary_key=True),
+    )
+    last_notified_hash: Optional[str] = Field(
+        default=None,
+        sa_column=Column("last_notified_hash", Text, nullable=True),
+    )
+    last_notified_at: Optional[str] = Field(
+        default=None,
+        sa_column=Column("last_notified_at", Text, nullable=True),
+    )
+
+
+# =============================================================================
+# LiveViewInteractiveQuestionEmbed
+# =============================================================================
+
+
+class LiveViewInteractiveQuestionEmbed(SQLModel, table=True):
+    """Materialized embed bytes for a question detail (sidecar)."""
+
+    __tablename__ = "live_view_interactive_question_embeds"
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "view_id", "question_id", "embed_index",
+            name="pk_live_view_interactive_question_embeds",
+        ),
+    )
+
+    view_id: str = Field(
+        sa_column=Column("view_id", Text, nullable=False),
+    )
+    question_id: str = Field(
+        sa_column=Column("question_id", Text, nullable=False),
+    )
+    embed_index: int = Field(
+        sa_column=Column("embed_index", Integer, nullable=False),
+    )
+    html: str = Field(
+        sa_column=Column("html", Text, nullable=False),
+    )
+    sha256: str = Field(
+        sa_column=Column("sha256", Text, nullable=False),
+    )
+    byte_len: int = Field(
+        sa_column=Column("byte_len", Integer, nullable=False),
+    )
+    created_at: str = Field(
+        default_factory=_now_iso,
+        sa_column=Column("created_at", Text, nullable=False),
     )
