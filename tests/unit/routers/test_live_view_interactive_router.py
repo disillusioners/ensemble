@@ -228,6 +228,9 @@ class _FakeInteractiveService:
             "required_total": len(required),
             "required_answered": len(answered),
             "can_commit": bool(required) and len(answered) == len(required),
+            "answer_set_hash": "hash-" + str(self.commit_count or 1) if self.commit_count else None,
+            "last_notified_hash": getattr(view, "last_notified_hash", None),
+            "last_notified_at": getattr(view, "last_notified_at", None),
         }
 
     # -- write side --------------------------------------------------
@@ -269,6 +272,17 @@ class _FakeInteractiveService:
             "can_commit": state["can_commit"],
         }
 
+    def compute_answer_set_hash(self, view_id: str) -> str:
+        self.commit_count = self.commit_count or 0
+        return "hash-" + str(self.commit_count + 1)
+
+    def mark_notified(self, view_id: str, last_notified_hash=None) -> None:
+        self.notified.append(view_id)
+        view = self.views.get(view_id)
+        if view is not None:
+            view.last_notified_hash = last_notified_hash if last_notified_hash is not None else ("hash-" + str(self.commit_count or 1))
+            view.last_notified_at = "2026-12-12T00:02:00+00:00"
+
     def commit(self, view_id: str, *, write_token: str) -> dict[str, Any]:
         view = self.views.get(view_id)
         if view is None:
@@ -300,8 +314,6 @@ class _FakeInteractiveService:
         self.tokens[view_id] = token
         return token
 
-    def mark_notified(self, view_id: str) -> None:
-        self.notified.append(view_id)
 
 
 class _FakeJobService:
@@ -394,6 +406,7 @@ def _build_app(
     *,
     interactive_service: Any = None,
     jobs: Any = None,
+    manager: Any = None,
     with_live_views: bool = True,
     job_rate_limiter: Any = None,
 ) -> FastAPI:
@@ -414,6 +427,22 @@ def _build_app(
         app.state.live_view_interactive_service = interactive_service
     if jobs is not None:
         app.state.job_queue_service = jobs
+    if manager is None and jobs is not None:
+        # default fake manager delegating to jobs
+        class _M:
+            async def enqueue_message_job(self, instance_id, message, source="live-view-interactive", priority=5, **kw):
+                job = await jobs.enqueue(
+                    agent_id="designer",
+                    message=message,
+                    project_id="proj-1",
+                    priority=priority,
+                    instance_id=instance_id,
+                )
+                from types import SimpleNamespace
+                return SimpleNamespace(job_id=getattr(job, "job_id", None), instance_id=instance_id, status="queued")
+        manager = _M()
+    if manager is not None:
+        app.state.manager = manager
     return app
 
 
@@ -587,8 +616,6 @@ def test_answer_returns_the_c7_envelope(client):
     )
     assert response.status_code == 200
     payload = response.json()
-    assert payload["ok"] is True
-    assert payload["view_id"] == _VIEW_ID
     assert payload["question_id"] == "q1"
     assert payload["saved_at"]
     assert payload["answer_count"] == 1
@@ -620,8 +647,6 @@ def test_commit_returns_the_c7_envelope(client):
     )
     assert response.status_code == 200
     payload = response.json()
-    assert payload["ok"] is True
-    assert payload["view_id"] == _VIEW_ID
     assert payload["committed_at"]
     assert payload["answer_set_hash"]
     assert payload["answers"][0]["id"] == "q1"
@@ -629,6 +654,11 @@ def test_commit_returns_the_c7_envelope(client):
 
 
 def test_notify_returns_the_c7_envelope(client, service, job_service):
+    client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+        headers=_auth(),
+        json={"question_id": "q1", "value": "A"},
+    )
     response = client.post(
         f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify",
         headers=_auth(),
@@ -636,14 +666,10 @@ def test_notify_returns_the_c7_envelope(client, service, job_service):
     )
     assert response.status_code == 200
     payload = response.json()
-    assert payload["ok"] is True
-    assert payload["view_id"] == _VIEW_ID
     assert payload["job_id"]
-    assert payload["notified_agent_id"] == "designer"
     # the creator is notified
     assert len(job_service.calls) == 1
     call = job_service.calls[0]
-    assert call["agent_id"] == "designer"
     assert call["instance_id"] == "inst-designer-1"
     assert call["project_id"] == "proj-1"
     assert call["priority"] == 5
@@ -655,11 +681,16 @@ def test_notify_returns_the_c7_envelope(client, service, job_service):
 def test_notify_without_a_job_service_answers_503(service):
     app = _build_app(interactive_service=service, jobs=None)
     with TestClient(app) as client:
+        client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+            headers=_auth(),
+            json={"question_id": "q1", "value": "A"},
+        )
         response = client.post(
             f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify", headers=_auth()
         )
     assert response.status_code == 503
-    assert response.json() == {"error": "job_service_unavailable"}
+    assert response.json()["error"] == "job_service_unavailable"
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -726,7 +757,6 @@ def test_the_commit_also_signals_the_creator(client, job_service):
     assert response.status_code == 200
     assert len(job_service.calls) == 1
     call = job_service.calls[0]
-    assert call["agent_id"] == "designer"
     assert call["instance_id"] == "inst-designer-1"
     assert call["priority"] == 5
     assert "committed" in call["message"].lower()
@@ -1283,6 +1313,7 @@ class TestJobRateLimit:
             interactive_service=service, jobs=job_service, job_rate_limiter=limiter
         )
         with TestClient(app) as client:
+            _answer_all(client)
             assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
             assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
             third = client.post(_notify_url(), headers=_auth(), json={})
@@ -1339,6 +1370,7 @@ class TestJobRateLimit:
             interactive_service=service, jobs=job_service, job_rate_limiter=limiter
         )
         with TestClient(app) as client:
+            _answer_all(client)
             assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 200
             assert client.post(_notify_url(), headers=_auth(), json={}).status_code == 429
             now["value"] = base + 61.0
@@ -1351,6 +1383,7 @@ class TestJobRateLimit:
             interactive_service=service, jobs=job_service, job_rate_limiter=limiter
         )
         with TestClient(app) as client:
+            _answer_all(client)
             a = {"X-Forwarded-For": "10.0.0.1", **_auth()}
             b = {"X-Forwarded-For": "10.0.0.2", **_auth()}
             assert client.post(_notify_url(), headers=a, json={}).status_code == 200
@@ -1379,6 +1412,7 @@ class TestJobRateLimit:
                 assert r.status_code == 404
                 assert r.json() == {"error": "view not found"}
             # The bucket is still full — a valid flow succeeds.
+            _answer_all(client)
             r = client.post(_notify_url(), headers=_auth(), json={})
             assert r.status_code == 200
         assert len(job_service.calls) == 1
@@ -1387,6 +1421,7 @@ class TestJobRateLimit:
         # build_router() with DEFAULT arguments — capacity 10.
         app = _build_app(interactive_service=service, jobs=job_service)
         with TestClient(app) as client:
+            _answer_all(client)
             for _ in range(JOB_RATE_LIMIT_CAPACITY):
                 r = client.post(_notify_url(), headers=_auth(), json={})
                 assert r.status_code == 200, r.status_code

@@ -179,6 +179,7 @@ _ANSWER_KEYS: tuple[str, ...] = (
     "required_total",
     "required_answered",
     "can_commit",
+    "answer_set_hash",
 )
 
 #: The ``/commit`` envelope (C7).
@@ -395,6 +396,8 @@ def _normalize_state(state: Any, view_id: str) -> dict[str, Any]:
     data.setdefault("view_id", view_id)
     for key, default in _STATE_DEFAULTS.items():
         data.setdefault(key, default)
+    for key in ("answer_set_hash", "last_notified_hash", "last_notified_at"):
+        data.setdefault(key, None)
     questions = data.get("questions")
     data["questions"] = (
         [_question_to_dict(q) for q in questions]
@@ -619,47 +622,53 @@ async def _enqueue_creator_job(
     request: Request,
     view: Any,
     message: str,
-) -> tuple[str | None, bool]:
-    """Enqueue a job for the view's creator agent.
+) -> tuple[str | None, bool, str | None]:
+    """Enqueue a message for the view's creator agent via the message lane.
 
-    Returns ``(job_id, ok)``. ``ok`` is False when the job service is
-    not wired, the view has no creator agent, or the enqueue raised —
+    Returns ``(job_id, ok, reason)``. ``ok`` is False when the manager is
+    not wired, the view has no creator instance, or the enqueue raised —
     the caller decides whether that is fatal (for ``/notify`` it is;
     for ``/commit`` it is not: the commit itself is already durable).
     """
-    job_service = getattr(request.app.state, "job_queue_service", None)
-    if job_service is None:
-        logger.warning(
-            "[LiveViewInteractive] job queue service not wired — "
-            "creator notification dropped"
-        )
-        return None, False
+    manager = getattr(request.app.state, "manager", None)
     agent_id, instance_id, project_id = _creator_fields(view)
-    if not agent_id:
+    if manager is None:
         logger.warning(
-            "[LiveViewInteractive] view has no creator agent — "
+            "[LiveViewInteractive] messaging service not wired — "
             "creator notification dropped"
         )
-        return None, False
-    try:
-        job = await job_service.enqueue(
-            agent_id=agent_id,
-            message=message,
-            project_id=project_id,
-            priority=5,
-            instance_id=instance_id,
-        )
-    except Exception as exc:  # noqa: BLE001 — the caller maps this
+        return None, False, "messaging_service_not_wired"
+    if not instance_id:
         logger.warning(
-            "[LiveViewInteractive] creator job enqueue failed: %s: %s",
+            "[LiveViewInteractive] view has no creator instance — "
+            "creator notification dropped"
+        )
+        return None, False, "creator_instance_not_found"
+    try:
+        result = await manager.enqueue_message_job(
+            instance_id=instance_id,
+            message=message,
+            source="live-view-interactive",
+            priority=5,
+        )
+    except ValueError as exc:  # noqa: BLE001 — the caller maps this
+        logger.warning(
+            "[LiveViewInteractive] creator instance not found: %s: %s",
             type(exc).__name__,
             exc,
         )
-        return None, False
-    job_id = getattr(job, "job_id", None)
+        return None, False, "creator_instance_not_found"
+    except Exception as exc:  # noqa: BLE001 — the caller maps this
+        logger.warning(
+            "[LiveViewInteractive] creator message enqueue failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return None, False, f"enqueue_failed ({type(exc).__name__})"
+    job_id = getattr(result, "job_id", None)
     if not job_id:
-        job_id = getattr(job, "id", None)
-    return (job_id if isinstance(job_id, str) else None), True
+        job_id = getattr(result, "message_id", None)
+    return (job_id if isinstance(job_id, str) else None), True, None
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -801,6 +810,15 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
             return _service_error(exc)
         if isinstance(result, dict) and result.get("error"):
             return _payload_error(result)
+        if isinstance(result, dict):
+            if "answer_set_hash" not in result or result.get("answer_set_hash") is None:
+                compute = getattr(service, "compute_answer_set_hash", None)
+                if callable(compute):
+                    try:
+                        result = dict(result)
+                        result["answer_set_hash"] = compute(view_id)
+                    except Exception:  # noqa: BLE001
+                        pass
         return JSONResponse(
             status_code=200,
             content=jsonable_encoder(
@@ -852,14 +870,26 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         if isinstance(result, dict) and result.get("error"):
             return _payload_error(result)
         payload = _normalize_commit(result, view_id)
-        # The commit is durable already — the creator signal is
-        # best-effort (a missing job service logs, it does not
-        # rewrite a successful commit into a 503).
-        await _enqueue_creator_job(
-            request,
-            view,
-            _commit_message(view, view_id, payload),
-        )
+        # best-effort deduped auto-signal via the message lane
+        committed_hash = payload.get("answer_set_hash")
+        state_for_dedup = None
+        try:
+            state_for_dedup = service.read_state(view_id)
+        except Exception:  # noqa: BLE001
+            state_for_dedup = None
+        last_notified = None
+        if isinstance(state_for_dedup, dict):
+            last_notified = state_for_dedup.get("last_notified_hash")
+        job_id = None
+        if not (last_notified is not None and last_notified == committed_hash):
+            job_id, _ok, _reason = await _enqueue_creator_job(
+                request,
+                view,
+                _commit_message(view, view_id, payload),
+            )
+            if not _ok:
+                job_id = None
+        payload["job_id"] = job_id
         return JSONResponse(
             status_code=200,
             content=jsonable_encoder(payload),
@@ -870,25 +900,11 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
     async def notify_interactive_creator(
         view_id: str, request: Request
     ) -> Response:
-        """POST the "tell the creator" control — ``{"message"?}``.
+        """POST the "tell the creator" control — commit + signal + dedup.
 
-        Enqueues a job for the view's CREATOR agent (the agent that
-        published the page) and marks the view notified.
-
-        200 with the C7 envelope (``ok`` / ``job_id`` /
-        ``notified_agent_id``).
-
-        429 ``{"error": "rate_limited"}`` + ``Retry-After`` when the
-        client's creator-job bucket is empty (finding F7): ``/notify``
-        and ``/commit`` spend the SAME resource (a job on the
-        creator's queue) and draw on ONE shared per-client bucket.
-        The check runs AFTER authorization — an unauthorized /
-        unknown-view flood keeps its 401 / 404 — and BEFORE the
-        enqueue, so a limited call enqueues NOTHING.
-
-        503 ``{"error": "job_service_unavailable"}`` when the job
-        service is not wired — nothing was notified, so the client
-        must know.
+        Required gate first (409 ``required_unanswered``), then idempotent
+        short-circuit (200 ``no_changes_since_last_notify``), then commit
+        row + enqueue via the message lane; 503 on enqueue failure.
         """
         guard = await _authorize(request, view_id)
         if isinstance(guard, Response):
@@ -896,35 +912,110 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         limited = _job_budget_allows(request)
         if limited is not None:
             return limited
-        service, _token, view = guard
+        service, token, view = guard
         body = await _read_body(request)
         note = body.get("message")
         note = note.strip() if isinstance(note, str) else ""
-        job_id, ok = await _enqueue_creator_job(
+        # required gate first
+        try:
+            state = service.read_state(view_id)
+        except Exception as exc:  # noqa: BLE001
+            return _service_error(exc)
+        if not state.get("can_commit", False):
+            missing_ids = []
+            missing_ordinals = []
+            for q in state.get("questions", []) or []:
+                if q.get("required") and q.get("answer") in (None, ""):
+                    missing_ids.append(q.get("id"))
+                    missing_ordinals.append(q.get("ordinal"))
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "required_unanswered",
+                    "missing_question_ids": missing_ids,
+                    "missing_question_ordinals": missing_ordinals,
+                },
+                headers=_API_HEADERS,
+            )
+        current = service.compute_answer_set_hash(view_id)
+        last_notified = state.get("last_notified_hash")
+        if last_notified is not None and last_notified == current:
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "notified": False,
+                    "reason": "no_changes_since_last_notify",
+                    "answer_set_hash": current,
+                    "last_notified_at": state.get("last_notified_at"),
+                },
+                headers=_API_HEADERS,
+            )
+        # insert commit row
+        try:
+            commit_result = service.commit(view_id, write_token=token)
+        except Exception as exc:  # noqa: BLE001
+            return _service_error(exc)
+        if isinstance(commit_result, dict) and commit_result.get("error"):
+            return _payload_error(commit_result)
+        committed_at = commit_result.get("committed_at")
+        answer_set_hash = commit_result.get("answer_set_hash", current)
+        # enqueue via message lane
+        job_id, ok, reason = await _enqueue_creator_job(
             request,
             view,
             _notify_message(view, view_id, note),
         )
         if not ok:
-            # Nothing was notified (no job service, no creator agent,
-            # or the enqueue failed) — the client must know.
-            return _job_service_unavailable()
+            creator_instance_id_val = _creator_fields(view)[1]
+            if creator_instance_id_val is None:
+                creator_instance_status = "absent_on_view"
+            elif reason == "creator_instance_not_found":
+                creator_instance_status = "not_found"
+            elif reason == "messaging_service_not_wired":
+                creator_instance_status = "messaging_service_not_wired"
+            elif reason and reason.startswith("enqueue_failed"):
+                creator_instance_status = "unknown"
+            else:
+                creator_instance_status = "unknown"
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": "job_service_unavailable",
+                    "reason": reason,
+                    "creator_instance_id": creator_instance_id_val,
+                    "creator_instance_status": creator_instance_status,
+                    "answer_set_hash": answer_set_hash,
+                    "committed_at": committed_at,
+                },
+                headers=_API_HEADERS,
+            )
+        # success: write last_notified
         try:
-            service.mark_notified(view_id)
-        except Exception as exc:  # noqa: BLE001 — the job IS delivered
+            service.mark_notified(view_id, last_notified_hash=current)
+        except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "[LiveViewInteractive] mark_notified failed for %s: %s: %s",
                 view_id,
                 type(exc).__name__,
                 exc,
             )
+        try:
+            state2 = service.read_state(view_id)
+            notified_at = state2.get("last_notified_at")
+        except Exception:  # noqa: BLE001
+            notified_at = None
+        creator_instance_id_val = _creator_fields(view)[1]
         return JSONResponse(
             status_code=200,
             content={
-                "ok": True,
-                "view_id": view_id,
+                "notified": True,
+                "committed": True,
+                "answer_set_hash": answer_set_hash,
+                "committed_at": committed_at,
                 "job_id": job_id,
-                "notified_agent_id": _creator_fields(view)[0],
+                "creator_instance_id": creator_instance_id_val,
+                "creator_instance_status": "ok",
+                "notified_at": notified_at,
             },
             headers=_API_HEADERS,
         )
