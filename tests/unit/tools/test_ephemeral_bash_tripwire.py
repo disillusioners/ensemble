@@ -5,8 +5,10 @@ reconciler.  M-TRIP-1: break the trigger (an `.agents` shape stops
 firing) ⇒ the two trigger legs RED.  The inverse mutation (fire on
 EVERYTHING) is caught by ``test_unmatched_command_pays_nothing``.
 
-ROSTER legs (design §2.8 R1'): exactly 13 bash-only writers; the 3
-no-write-path agents present and OUT of the matrix.
+ROSTER legs (design §2.8 R1'): exactly 12 bash-only writers; the 3
+no-write-path agents present and OUT of the matrix. (RE-PINNED 2026-12-14,
+sonic-team/devv2-write-grant: developer[v2] left this class when its
+tools.deny was emptied per the Emperor decision 2026-12-14T02:12Z.)
 """
 from __future__ import annotations
 
@@ -146,10 +148,14 @@ AGENTS_DIR = Path(__file__).resolve().parents[3] / "agents"
 FS_TOOLS = {"list_directory", "read_file", "glob_files", "grep_files",
             "write_file", "edit_file"}
 WRITE_TOOLS = {"write_file", "edit_file"}
-#: design §2.8 R1' — the 13 bash-only writers, verbatim.
-DESIGN_13 = [
+#: design §2.8 R1' roster, RE-PINNED 2026-12-14 (sonic-team/devv2-write-grant):
+#: developer[v2] left this class when its tools.deny was emptied per the
+#: Emperor decision 2026-12-14T02:12Z ("Give it write tools (edit_file +
+#: write_file)") — it is now a write-capable agent, not a bash-only writer.
+#: 12 remain.
+DESIGN_BASH_ONLY = [
     "aegis", "approver", "approver[v2]", "ari", "canary", "cracker",
-    "developer", "developer[v2]", "hacker", "sonic-developer",
+    "developer", "hacker", "sonic-developer",
     "sonic-leader", "sonic-reviewer", "sweeper",
 ]
 #: design §2.8 R1' — the 3 that deny bash as well: NO write path at all.
@@ -171,11 +177,14 @@ def _effective_tools(agent: str) -> set:
 
 
 class TestWriterRoster:
-    def test_exactly_13_bash_only_writers(self):
-        """M-ROSTER-1: the bash write-side matrix is EXACTLY the design's
-        13 — agents with bash and WITHOUT an effective write_file/edit_file
-        grant.  RED signature: a 14th agent gains the bash-only write
-        path, or one of the 13 gains an FS write grant."""
+    def test_exactly_12_bash_only_writers(self):
+        """M-ROSTER-1: the bash write-side matrix is EXACTLY the re-pinned
+        12 — agents with bash and WITHOUT an effective write_file/edit_file
+        grant.  RED signature: a 13th agent gains the bash-only write
+        path, or one of the 12 gains an FS write grant.
+        (RE-PINNED 2026-12-14, sonic-team/devv2-write-grant: developer[v2]
+        left this class when its tools.deny was emptied per the Emperor
+        decision 2026-12-14T02:12Z.)"""
         bash_only = []
         for meta in sorted(AGENTS_DIR.glob("*/meta.json")):
             agent = meta.parent.name
@@ -184,7 +193,7 @@ class TestWriterRoster:
             eff = _effective_tools(agent)
             if "bash" in eff and not (WRITE_TOOLS & eff):
                 bash_only.append(agent)
-        assert sorted(bash_only) == sorted(DESIGN_13), (
+        assert sorted(bash_only) == sorted(DESIGN_BASH_ONLY), (
             f"the bash-only writer roster drifted: got {sorted(bash_only)}"
         )
 
