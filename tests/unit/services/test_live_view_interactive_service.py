@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import re
 
 import pytest
 from sqlalchemy import create_engine, event as sa_event
@@ -1487,3 +1489,67 @@ def test_get_question_embed_read_helper(tmp_path, svc, engine):
     assert svc.get_question_embed(view_id, "x", 0) is None
     assert svc.get_question_embed(view_id, 1, "x") is None
     assert svc.get_question_embed("0" * 32, 1, 0) is None
+
+
+# ─────────────────────────────────────────────────────────────────
+# Q1.3-EXTENSION — the service's lookup-failure WARN site
+# ─────────────────────────────────────────────────────────────────
+#
+# The same discipline as the tool lane: a log line carries the
+# exception TYPE — never the exception TEXT and never a traceback.
+# ``find_view_by_path`` is the SERVE-path lookup: a database failure
+# degrades to "not an interactive view" (fail-closed — never a 500,
+# never a stack trace). The degradation itself is UNCHANGED; only
+# the log line changes.
+
+_SVC_LOGGER_NAME = "daemon.services.live_view_interactive_service"
+
+#: A full 128-bit view id is 32 lowercase hex characters.
+_SVC_HEX32_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def test_find_view_by_path_lookup_failure_logs_type_only(svc, engine, caplog):
+    """The lookup-failure WARN is TYPE-only — no traceback, no text.
+
+    The forced failure's TEXT carries a 32-hex string (the shape of a
+    bound identifier); the log line must carry neither it nor a
+    traceback. The lookup still degrades to a MISS.
+    """
+    hex32 = "0123456789abcdef0123456789abcdef"
+
+    @sa_event.listens_for(engine, "before_cursor_execute")
+    def _boom(_conn, _cursor, _statement, _params, _ctx, _executemany):
+        raise RuntimeError(f"driver failure embedding {hex32}")
+
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=_SVC_LOGGER_NAME):
+        row = svc.find_view_by_path(root_name="r", rel_path="p.html")
+
+    # the failure still degrades to a MISS (no behaviour change)
+    assert row is None
+
+    records = [
+        record
+        for record in caplog.records
+        if record.levelname == "WARNING"
+        and "interactive view lookup failed" in record.getMessage()
+    ]
+    assert records, (
+        "the lookup-failure warning never fired — the leg is VACUOUS; "
+        f"captured={[r.getMessage() for r in caplog.records]!r}"
+    )
+    # the exception TYPE is logged …
+    assert all("RuntimeError" in r.getMessage() for r in records)
+    # … the exception TEXT and the traceback are NOT
+    for record in caplog.records:
+        formatted = logging.Formatter().format(record)
+        assert not _SVC_HEX32_RE.search(formatted), (
+            f"a 32-hex string leaked into a logged record: {formatted!r}"
+        )
+        assert not record.exc_info, (
+            "the record must not carry exception info (a traceback): "
+            f"{record.exc_info!r}"
+        )
+        assert not record.exc_text, (
+            f"the record must not carry exception text: {record.exc_text!r}"
+        )

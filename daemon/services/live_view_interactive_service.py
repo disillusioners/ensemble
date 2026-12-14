@@ -636,13 +636,13 @@ class LiveViewInteractiveService:
                     return None
                 session.expunge(row)
                 return row
-        except Exception:  # noqa: BLE001 — a lookup failure IS a miss
+        except Exception as exc:  # noqa: BLE001 — a lookup failure IS a miss
             logger.warning(
                 "[LiveViews] interactive view lookup failed for "
-                "(%s, %s); treating the path as a non-interactive view",
+                "(%s, %s): %s; treating the path as a non-interactive view",
                 root_name,
                 rel_path,
-                exc_info=True,
+                type(exc).__name__,
             )
             return None
 

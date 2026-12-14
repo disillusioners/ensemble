@@ -291,18 +291,16 @@ def _discard_view_rows(service, view_id: str) -> str | None:
         logger.error(
             "[view_qa_publish] view %s rows ORPHANED: the interactive "
             "service exposes no discard_view",
-            view_id,
+            _view_log_prefix(view_id),
         )
         return "view rows orphaned (service exposes no discard_view)"
     try:
         discard(view_id)
     except Exception as exc:  # noqa: BLE001 — reported, never raised
         logger.error(
-            "[view_qa_publish] view %s rows ORPHANED: discard_view raised "
-            "%s: %s",
-            view_id,
+            "[view_qa_publish] view %s rows ORPHANED: discard_view raised %s",
+            _view_log_prefix(view_id),
             type(exc).__name__,
-            exc,
         )
         return f"view rows orphaned (discard_view raised {type(exc).__name__})"
     return None

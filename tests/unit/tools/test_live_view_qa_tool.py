@@ -12,6 +12,7 @@ row-level invariants for the interactive Q&A publishing lane.
 import asyncio
 import importlib
 import inspect
+import logging
 import os
 import re
 import sys
@@ -25,7 +26,10 @@ import yaml
 from daemon.config import LiveViewsConfig, LiveViewsRootConfig
 from daemon.services.live_views import LiveViewsService
 from daemon.services.view_passcode_service import ViewPasscodeCipher, ViewPasscodeService
-from daemon.tools.live_view_qa import create_live_view_qa_tools
+from daemon.tools.live_view_qa import (
+    _discard_view_rows,
+    create_live_view_qa_tools,
+)
 from daemon.tools.views_auth import VIEW_QA_AGENTS, _is_views_authorized
 
 #: The module the tool lazily imports (``daemon/tools/live_view_qa.py``
@@ -1819,15 +1823,15 @@ _TOOL_LOGGER_NAME = "daemon.tools.live_view_qa"
 _TOOL_HEX32_RE = re.compile(r"[0-9a-f]{32}")
 
 
-def _tool_site_records(caplog, marker):
-    """The WARNING records of ONE tool log site — the NON-VACUITY proof."""
+def _tool_site_records(caplog, marker, level="WARNING"):
+    """The records of ONE tool log site — the NON-VACUITY proof."""
     records = [
         record
         for record in caplog.records
-        if record.levelname == "WARNING" and marker in record.getMessage()
+        if record.levelname == level and marker in record.getMessage()
     ]
     assert records, (
-        f"the {marker!r} warning never fired — the leg is VACUOUS; "
+        f"the {marker!r} {level} never fired — the leg is VACUOUS; "
         f"captured={[record.getMessage() for record in caplog.records]!r}"
     )
     return records
@@ -1989,3 +1993,99 @@ def test_notify_mark_notified_warning_is_prefix_and_type_only(
     records = _tool_site_records(caplog, "mark_notified failed")
     assert all("RuntimeError" in r.getMessage() for r in records)
     _assert_tool_logs_carry_no_full_id(caplog, [view_id])
+
+
+# ─────────────────────────────────────────────────────────────────
+# Q1.3-EXTENSION — the tool's two view_qa_publish ERROR sites
+# ─────────────────────────────────────────────────────────────────
+#
+# The publish lane's COMPENSATION failures are ERROR-level. They
+# follow the same discipline as the three notify WARN sites: the log
+# line carries the 8-char view-id PREFIX (and, where the failure has
+# a type, the exception TYPE) — never the FULL id, never the
+# exception TEXT.
+#
+# The RETURN VALUE is RESULT TEXT, not a log line: the orphan report
+# stays byte-identical and the tool's envelope / status / control
+# flow are untouched (log lines only — no behaviour change).
+
+
+def _assert_tool_error_logs_carry_no_full_id(caplog, view_ids):
+    """The ERROR records of the publish sites are PREFIX-ONLY too.
+
+    * the FULL view id is absent from every captured message,
+    * NO 32-hex string appears (the injected failure TEXT packs one),
+    * every ERROR carries the 8-char PREFIX (diagnostics stay
+      correlatable).
+    """
+    prefixes = {vid[:8] for vid in view_ids}
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages, "no records captured at all — the path was not driven"
+    errors = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelname == "ERROR"
+    ]
+    assert errors, "no ERROR captured — the path was not driven"
+    for message in messages:
+        for vid in view_ids:
+            assert vid not in message, f"the full view id leaked: {message}"
+        assert not _TOOL_HEX32_RE.search(message), (
+            f"a 32-hex string leaked into a log line: {message}"
+        )
+    for record in caplog.records:
+        formatted = logging.Formatter().format(record)
+        assert not _TOOL_HEX32_RE.search(formatted), (
+            f"a 32-hex string leaked into a logged record: {formatted!r}"
+        )
+    for message in errors:
+        assert any(prefix in message for prefix in prefixes), (
+            f"the 8-char prefix must survive the error: {message}"
+        )
+
+
+def test_discard_view_rows_without_discard_view_logs_prefix_only(caplog):
+    """Site 4 — the ``no discard_view`` ERROR: PREFIX only.
+
+    A service that predates ``discard_view`` degrades to an HONEST
+    report instead of a crash. The ERROR line carries the 8-char
+    prefix — never the full id.
+    """
+    view_id = "0123456789abcdef0123456789abcdef"
+    service = SimpleNamespace()  # no ``discard_view`` attribute at all
+
+    caplog.clear()
+    with caplog.at_level("ERROR", logger=_TOOL_LOGGER_NAME):
+        result = _discard_view_rows(service, view_id)
+
+    # the RESULT text is unchanged — byte-identical to the pre-change
+    # string (the rule is about LOGS, not results)
+    assert result == "view rows orphaned (service exposes no discard_view)"
+    records = _tool_site_records(caplog, "exposes no discard_view", level="ERROR")
+    assert all(view_id[:8] in r.getMessage() for r in records)
+    _assert_tool_error_logs_carry_no_full_id(caplog, [view_id])
+
+
+def test_discard_view_rows_discard_raises_logs_prefix_and_type_only(caplog):
+    """Site 5 — the ``discard_view raised`` ERROR: PREFIX + TYPE only.
+
+    The raising exception's TEXT carries the FULL view id; the log
+    line must carry neither it nor the full id. The RESULT text stays
+    byte-identical to the pre-change string.
+    """
+    view_id = "fedcba9876543210fedcba9876543210"
+
+    class _RaisingService:
+        def discard_view(self, _view_id):
+            raise RuntimeError(f"delete failed for view {view_id}")
+
+    caplog.clear()
+    with caplog.at_level("ERROR", logger=_TOOL_LOGGER_NAME):
+        result = _discard_view_rows(_RaisingService(), view_id)
+
+    # the RESULT text is unchanged — byte-identical to the pre-change
+    # string (the rule is about LOGS, not results)
+    assert result == "view rows orphaned (discard_view raised RuntimeError)"
+    records = _tool_site_records(caplog, "discard_view raised", level="ERROR")
+    assert all("RuntimeError" in r.getMessage() for r in records)
+    _assert_tool_error_logs_carry_no_full_id(caplog, [view_id])
