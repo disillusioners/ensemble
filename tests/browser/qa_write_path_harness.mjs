@@ -239,6 +239,7 @@ function newEvents() {
     failed: [],
     responses: [],
     executionContexts: [],
+    frameSessions: [],
     requestUrlById: new Map(),
     requestHeadersById: new Map(),
   };
@@ -368,8 +369,13 @@ function cspViolations(events) {
 /**
  * Open a NEW top-level target, arm the observers, navigate it, and
  * wait for the document to settle. Returns the handle the leg uses.
+ *
+ * `armAutoAttach` enables `Target.setAutoAttach` (flatten) BEFORE the
+ * navigation, so OUT-OF-PROCESS IFRAME child targets (the sandboxed
+ * opaque-origin embed frame) are captured in `events.frameSessions`
+ * as they commit. Arming after the load misses them.
  */
-async function openObservedTarget(cdp, url, { settleMs = 1200 } = {}) {
+async function openObservedTarget(cdp, url, { settleMs = 1200, armAutoAttach = false } = {}) {
   const created = await cdp.send("Target.createTarget", { url: "about:blank" });
   const targetId = created.targetId;
   const attached = await cdp.send("Target.attachToTarget", {
@@ -382,6 +388,17 @@ async function openObservedTarget(cdp, url, { settleMs = 1200 } = {}) {
     if (msg.sessionId !== sid) return;
     const params = msg.params || {};
     switch (msg.method) {
+      case "Target.attachedToTarget": {
+        const ti = params.targetInfo || {};
+        if (ti.type === "iframe") {
+          events.frameSessions.push({
+            sid: msg.params.sessionId,
+            targetId: ti.targetId,
+            attachedUrl: ti.url || "",
+          });
+        }
+        break;
+      }
       case "Runtime.executionContextCreated": {
         const ctx = params.context || {};
         events.executionContexts.push({
@@ -448,6 +465,17 @@ async function openObservedTarget(cdp, url, { settleMs = 1200 } = {}) {
   await cdp.send("Runtime.enable", {}, sid);
   await cdp.send("Log.enable", {}, sid);
   await cdp.send("Network.enable", {}, sid);
+  if (armAutoAttach) {
+    // Arm BEFORE the navigation: the sandboxed (opaque-origin) embed
+    // subframe commits as an `iframe`-type target (an OOPIF) and
+    // auto-attaches here. `events.frameSessions` collects them; the
+    // attach event routes on the PARENT session id.
+    await cdp.send(
+      "Target.setAutoAttach",
+      { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
+      sid,
+    ).catch(() => null);
+  }
   await cdp.send("Page.navigate", { url }, sid);
   await poll(
     cdp,
@@ -2313,24 +2341,32 @@ async function main() {
     observed.detailCloseLeg = detailCloseLeg;
 
     // ── 16. embedRendersLeg ──────────────────────────────────────
-    // Attach via the CDP FRAME TARGET (not contentWindow): the embed
-    // document's <body> must be NON-EMPTY under sandbox="allow-scripts"
-    // + frame-ancestors 'self'. If refused, record the explicit
-    // drop-frame-ancestors decision — BOTH branches are recorded.
+    // Attach via the CDP FRAME TARGET (NOT contentWindow): the embed
+    // document's <body> must be NON-EMPTY inside the frame's
+    // execution context under sandbox="allow-scripts" and the §4.3
+    // C5-fallback embed CSP (frame-ancestors DROPPED — see the
+    // router's _EMBED_DOCUMENT_CSP comment). BOTH decision branches
+    // are recorded.
     let embedRendersLeg = { ran: false, pass: false, reason: "not run" };
     try {
       const href = await legDetailUrl("detail:iframe");
       let handle = null;
       if (href) {
         const absolute = new URL(href, QA_URL).href;
-        handle = await openObservedTarget(cdp, absolute);
+        // armAutoAttach arms Target.setAutoAttach BEFORE the navigation,
+        // so the sandboxed (opaque-origin) embed subframe is captured
+        // when it commits as an `iframe`-type target (an OOPIF).
+        handle = await openObservedTarget(cdp, absolute, { armAutoAttach: true });
         const iframeInfo = await evaluate(
           cdp,
           handle.sid,
           `(() => { const f = document.querySelector('#rendered iframe.qa-embed');
              return f ? { src: f.getAttribute('src') || '', sandbox: f.getAttribute('sandbox') } : null; })()`,
         ).catch(() => null);
-        // The FRAME TARGET for the /embed/{ordinal}/{n} document.
+        // Secondary observation: the parent's frame tree (some builds
+        // list the subframe here; the sandboxed opaque-origin frame
+        // usually commits as a separate OUT-OF-PROCESS IFRAME target
+        // instead, which getFrameTree does NOT list).
         const tree = await cdp.send("Page.getFrameTree", {}, handle.sid).catch(() => null);
         const findEmbedFrame = (node) => {
           if (!node) return null;
@@ -2344,50 +2380,72 @@ async function main() {
         const embedFrame = tree && tree.frameTree
           ? findEmbedFrame(tree.frameTree)
           : null;
-        let attachment = { mode: null, error: null, sessionId: null, contextId: null };
+        // PRIMARY route: the FRAME TARGET captured by auto-attach (its
+        // session IS the frame's execution context; Runtime.evaluate
+        // runs INSIDE the frame — never contentWindow).
+        const frameDeadline = Date.now() + QA_TIMEOUT_MS;
+        while (
+          Date.now() < frameDeadline &&
+          !(handle.events.frameSessions || []).length
+        ) {
+          await sleep(200);
+        }
+        const frameSessions = handle.events.frameSessions || [];
+        let attachment = { mode: null, error: null, sessionId: null, contextId: null, frameHref: null };
         let bodyFacts = null;
-        if (embedFrame) {
-          // Preferred: attach to the frame target and evaluate in ITS
-          // session. Same-process frames are not addressable as
-          // targets in every Chromium build — fall back to the
-          // frame's execution context (still NOT contentWindow).
+        if (frameSessions.length) {
+          const frameSession = frameSessions[0];
           try {
-            const attached = await cdp.send("Target.attachToTarget", {
-              targetId: embedFrame.id,
-              flatten: true,
-            });
-            attachment.mode = "frame-target";
-            attachment.sessionId = attached.sessionId;
-            await cdp.send("Runtime.enable", {}, attached.sessionId);
+            await cdp.send("Runtime.enable", {}, frameSession.sid);
+            await poll(
+              cdp,
+              frameSession.sid,
+              "document.readyState",
+              (v) => v === "complete",
+              QA_TIMEOUT_MS,
+              "embed-frame-ready",
+            ).catch(() => null);
+            await sleep(500);
+            const loc = await evaluate(cdp, frameSession.sid, "document.location.href").catch(() => null);
+            attachment.frameHref = typeof loc === "string" ? loc : null;
             bodyFacts = await evaluate(
               cdp,
-              attached.sessionId,
+              frameSession.sid,
               `(() => ({ bodyChildren: document.body ? document.body.children.length : -1,
                           bodyTextLen: (document.body && document.body.textContent || '').trim().length,
-                          title: document.querySelector('#mockup-title') ? document.querySelector('#mockup-title').textContent : null }))()`,
-            ).catch(() => null);
+                          title: document.querySelector('#mockup-title') ? document.querySelector('#mockup-title').textContent : null,
+                          mockupRan: window.__MOCKUP_RAN === true }))()`,
+            );
+            attachment.mode = "frame-target";
+            attachment.sessionId = frameSession.sid;
           } catch (error) {
             attachment.error = String(error.message);
-            const ctx = (handle.events.executionContexts || []).find(
-              (c) => c.frameId === embedFrame.id,
-            );
-            if (ctx) {
-              attachment.mode = "frame-context";
-              attachment.contextId = ctx.id;
-              const raw = await cdp.send(
-                "Runtime.evaluate",
-                {
-                  expression: `(() => ({ bodyChildren: document.body ? document.body.children.length : -1,
-                               bodyTextLen: (document.body && document.body.textContent || '').trim().length,
-                               title: document.querySelector('#mockup-title') ? document.querySelector('#mockup-title').textContent : null }))()`,
-                  contextId: ctx.id,
-                  returnByValue: true,
-                },
-                handle.sid,
-              ).catch(() => null);
-              bodyFacts = raw && raw.result ? raw.result.value : null;
-            }
           }
+        } else if (embedFrame) {
+          // Fallback: a same-process frame reachable only through its
+          // execution context (still NOT contentWindow).
+          const ctx = (handle.events.executionContexts || []).find(
+            (c) => c.frameId === embedFrame.id,
+          );
+          if (ctx) {
+            attachment.mode = "frame-context";
+            attachment.contextId = ctx.id;
+            const raw = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `(() => ({ bodyChildren: document.body ? document.body.children.length : -1,
+                             bodyTextLen: (document.body && document.body.textContent || '').trim().length,
+                             title: document.querySelector('#mockup-title') ? document.querySelector('#mockup-title').textContent : null,
+                             mockupRan: window.__MOCKUP_RAN === true }))()`,
+                contextId: ctx.id,
+                returnByValue: true,
+              },
+              handle.sid,
+            ).catch(() => null);
+            bodyFacts = raw && raw.result ? raw.result.value : null;
+          }
+        } else {
+          attachment.error = "no frame target auto-attached and no frame in the frame tree";
         }
         // The embed RESPONSE's CSP (captured in the detail session —
         // the embed is a same-origin subframe of this document).
@@ -2396,30 +2454,51 @@ async function main() {
         );
         const embedCsp = embedResponse ? headerOf(embedResponse.headers, "content-security-policy") : null;
         const hasFrameAncestors = /frame-ancestors\s+'self'/.test(embedCsp || "");
+        const frameAncestorsDropped = !/frame-ancestors/i.test(embedCsp || "");
         const noResponseSandbox = !/(?:^|;)\s*sandbox\b/i.test(embedCsp || "");
         const nonEmptyBody = !!(
           bodyFacts &&
           ((bodyFacts.bodyChildren || 0) > 0 || (bodyFacts.bodyTextLen || 0) > 0)
         );
         // BOTH branches are RECORDED explicitly.
-        //  - rendered: the embed committed a child frame (attach via
-        //    the frame target / frame execution context) and its <body>
-        //    is NON-EMPTY — under sandbox="allow-scripts" +
-        //    frame-ancestors 'self'.
-        //  - refused: NO child frame committed while the response
-        //    carried `frame-ancestors 'self'` (Chromium evaluates the
-        //    directive against the sandboxed iframe's OPAQUE origin, so
-        //    'self' matches nothing). The security-design §4.3 decision
-        //    for this outcome is to DROP the directive — recorded, not
-        //    silently absorbed.
+        //  - dropped-frame-ancestors (the SPEC-SANCTIONED C5 FALLBACK,
+        //    applied in the router): the embed CSP omits
+        //    `frame-ancestors` entirely; the child frame COMMITS (as an
+        //    out-of-process iframe target caught by Target.setAutoAttach)
+        //    and its <body> is NON-EMPTY in the frame's execution
+        //    context. Framing authority is bounded by frame-src: only
+        //    the owned detail document carries `frame-src 'self'`; the
+        //    Q&A page has none.
+        //  - refused (the BEFORE shape, kept as the decision record):
+        //    NO child frame committed while the response carried
+        //    `frame-ancestors 'self'` — the iframe-attribute sandbox
+        //    makes the frame's origin opaque, so 'self' matches nothing.
+        const frameCommitted = !!(embedFrame || attachment.sessionId);
+        const frameHrefIsEmbedRoute = !!(
+          attachment.frameHref && /\/embed\/\d+\/\d+$/.test(attachment.frameHref)
+        );
         const decision = nonEmptyBody
-          ? { branch: "rendered", frameAncestors: hasFrameAncestors, dropFrameAncestors: false }
+          ? {
+              branch: frameAncestorsDropped ? "dropped-frame-ancestors" : "rendered",
+              frameAncestors: hasFrameAncestors,
+              frameAncestorsDropped,
+              frameCommitted,
+              frameHrefIsEmbedRoute,
+              bodyChildren: bodyFacts ? bodyFacts.bodyChildren : null,
+              bodyTextLen: bodyFacts ? bodyFacts.bodyTextLen : null,
+              note: frameAncestorsDropped
+                ? "frame-ancestors dropped per §4.3 C5 fallback: the child frame commits and renders a non-empty body under sandbox='allow-scripts'; only the detail document has frame-src 'self'"
+                : null,
+            }
           : {
               branch: "refused",
               frameAncestors: hasFrameAncestors,
-              frameCommitted: !!embedFrame,
-              dropFrameAncestors: true,
-              note: "frame body not renderable under frame-ancestors 'self' — the §4.3 decision is to drop the directive (the Q&A page has no frame-src, so only the detail document can frame the embed route)",
+              frameAncestorsDropped,
+              frameCommitted,
+              frameHrefIsEmbedRoute,
+              note: frameAncestorsDropped
+                ? "the directive IS dropped but no frame committed and the body never rendered — investigate before treating the embed as renderable"
+                : "frame body not renderable under frame-ancestors 'self' — the §4.3 decision is to drop the directive (the Q&A page has no frame-src, so only the detail document can frame the embed route)",
             };
         embedRendersLeg = {
           ran: true,
@@ -2431,26 +2510,26 @@ async function main() {
           nonEmptyBody,
           embedCsp,
           hasFrameAncestors,
+          frameAncestorsDropped,
           noResponseSandbox,
           decision,
         };
-        // Pass rule per branch. RENDERED: iframe markup correct + the
-        // frame target attached + non-empty body + directive present.
-        // REFUSED: iframe markup correct + the response WAS served 200
-        // with frame-ancestors 'self' + NO child frame committed + the
-        // drop-`frame-ancestors` decision explicitly recorded.
+        // Pass rule: iframe markup correct + NO response-level sandbox
+        // + the C5 fallback applied (frame-ancestors absent) + the child
+        // frame COMMITTED as a frame target + the frame's own document
+        // IS the embed route + the body is NON-EMPTY inside the frame's
+        // execution context.
         embedRendersLeg.pass =
           !!iframeInfo &&
           /\/embed\/\d+\/\d+$/.test(iframeInfo.src) &&
           iframeInfo.sandbox === "allow-scripts" &&
           noResponseSandbox &&
-          (nonEmptyBody
-            ? !!embedFrame &&
-              attachment.mode !== null &&
-              hasFrameAncestors
-            : embedResponse && (embedResponse.status === 200 || embedResponse.status === undefined) &&
-              !embedFrame &&
-              decision.dropFrameAncestors === true);
+          frameAncestorsDropped &&
+          attachment.mode !== null &&
+          frameHrefIsEmbedRoute &&
+          nonEmptyBody &&
+          decision.branch === "dropped-frame-ancestors" &&
+          decision.frameCommitted === true;
         if (attachment.sessionId) {
           await cdp.send("Target.detachFromTarget", { sessionId: attachment.sessionId }).catch(() => {});
         }

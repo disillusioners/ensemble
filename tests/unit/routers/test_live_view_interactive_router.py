@@ -1962,9 +1962,15 @@ _EMBED_ROUTE_CSP = (
     "connect-src 'none'; "
     "object-src 'none'; "
     "base-uri 'none'; "
-    "form-action 'none'; "
-    "frame-ancestors 'self'"
+    "form-action 'none'"
 )
+# RECORDED C5 FALLBACK (security-design §4.3 invariant): the originally
+# specified ``frame-ancestors 'self'`` was REFUSED by the real-browser
+# leg — the iframe-attribute ``sandbox="allow-scripts"`` gives the
+# frame an opaque origin, so 'self' matches nothing and the embed never
+# commits a child frame. The residual is bounded by ``frame-src``: only
+# the detail document's CSP carries ``frame-src 'self'`` (the Q&A page
+# has none), so only a same-origin detail document can frame this route.
 
 _EMBED_MOCKUP = (
     "<!DOCTYPE html><html><head><title>Mock</title></head><body>"

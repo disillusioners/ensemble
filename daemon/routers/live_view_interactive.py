@@ -161,13 +161,40 @@ _API_HEADERS: dict[str, str] = {
 #: ``style-src 'unsafe-inline'`` (its inline CSS), ``img/font/media
 #: data:`` (self-contained assets only), ``connect-src 'none'`` (no
 #: exfiltration, no daemon API calls), ``form-action 'none'`` (the
-#: mockup's forms are inert), ``frame-ancestors 'self'`` (only a
-#: same-origin document may frame it).
+#: mockup's forms are inert).
+#:
+#: NO ``frame-ancestors`` DIRECTIVE — the recorded C5 fallback
+#: (security-design §4.3 invariant, test-plan §4 leg 16). BOTH
+#: branches of the real-browser decision:
+#:
+#: AS SPECIFIED, the directive was ``frame-ancestors 'self'`` — only
+#: a same-origin document may frame the embed. The real-browser leg
+#: (tests/browser/qa_write_path_harness.mjs ``embedRendersLeg``,
+#: chromium-1223) REFUSED it: the materialized iframe carries the
+#: IFRAME ATTRIBUTE ``sandbox="allow-scripts"`` (no allow-same-origin),
+#: which gives the FRAME an opaque origin, and Chromium evaluates
+#: ``frame-ancestors 'self'`` against that opaque origin — 'self'
+#: matches NOTHING, so the embed document never commits a child frame
+#: (response 200, headers served, no frame in the frame tree; the
+#: same refusal reproduces without the attribute only under an
+#: opaque-origin parent). That is the exact refusal condition the
+#: spec's invariant anticipates, and its sanctioned fallback is to
+#: DROP the directive and record the swap.
+#:
+#: THE RESIDUAL IS BOUNDED BY FRAME-SRC, NOT BY THIS DIRECTIVE: the
+#: Q&A interactive page's CSP has NO ``frame-src`` (its zero-delta
+#: contract forbids one), so a top-level attacker page CANNOT frame
+#: the embed route from any origin; the ONLY document in the daemon
+#: that can frame it is the owned detail document, whose CSP carries
+#: exactly ``frame-src 'self'``. Framing authority is therefore
+#: origin-scoped same-origin, enforced where the browser actually
+#: evaluates it — at the PARENT, before this response's own origin
+#: is even consulted.
 #:
 #: NO response-level ``sandbox`` DIRECTIVE: a CSP ``sandbox`` forces
-#: an OPAQUE ORIGIN, which makes ``frame-ancestors 'self'`` match
-#: nothing and blocks the framing entirely. The opaque origin comes
-#: from the IFRAME ATTRIBUTE ``sandbox="allow-scripts"`` (the markup,
+#: an OPAQUE ORIGIN, which would defeat any frame-ancestors check and
+#: block the framing entirely. The opaque origin comes from the
+#: IFRAME ATTRIBUTE ``sandbox="allow-scripts"`` (the markup,
 #: materialized at publish time).
 _EMBED_DOCUMENT_CSP = (
     "default-src 'none'; "
@@ -179,8 +206,7 @@ _EMBED_DOCUMENT_CSP = (
     "connect-src 'none'; "
     "object-src 'none'; "
     "base-uri 'none'; "
-    "form-action 'none'; "
-    "frame-ancestors 'self'"
+    "form-action 'none'"
 )
 
 #: The embed document's response headers (§4.7: the shared wrapper's

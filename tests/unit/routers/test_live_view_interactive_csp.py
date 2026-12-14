@@ -600,6 +600,15 @@ from daemon.routers.live_view_interactive import (  # noqa: E402
 )
 
 #: The embed document's CSP — FULL STRING EQUALITY (§4.3 / A1.4).
+#: The RECORDED C5 FALLBACK form: NO ``frame-ancestors`` directive.
+#: The originally specified ``frame-ancestors 'self'`` was REFUSED by
+#: the real-browser leg (the iframe-attribute ``sandbox="allow-scripts"``
+#: gives the frame an opaque origin, so 'self' matches nothing and the
+#: embed never commits a child frame); the spec's sanctioned fallback
+#: drops the directive, and the residual is bounded by ``frame-src``:
+#: only the owned detail document's CSP carries ``frame-src 'self'``
+#: (the Q&A page has none), so only a same-origin detail document can
+#: frame the embed route.
 _EMBED_CSP = (
     "default-src 'none'; "
     "script-src 'unsafe-inline'; "
@@ -610,8 +619,7 @@ _EMBED_CSP = (
     "connect-src 'none'; "
     "object-src 'none'; "
     "base-uri 'none'; "
-    "form-action 'none'; "
-    "frame-ancestors 'self'"
+    "form-action 'none'"
 )
 
 #: The materialized mockup's bytes — served verbatim (NOT sanitized).
@@ -669,11 +677,18 @@ class TestEmbedDocumentCsp:
         assert resp.headers.get("Content-Type", "").startswith("text/html")
 
     def test_embed_response_has_no_sandbox_directive(self, embed_app: FastAPI):
-        """NO response-level ``sandbox`` — it would make the opaque
-        origin match ``frame-ancestors 'self'`` against NOTHING.
+        """NO response-level ``sandbox`` — it would force an opaque
+        origin on the document itself and block framing entirely.
 
         The opaque origin comes from the IFRAME ATTRIBUTE
         (``sandbox="allow-scripts"``), not from the response.
+
+        The RECORDED C5 FALLBACK: ``frame-ancestors`` is ABSENT. The
+        originally specified ``frame-ancestors 'self'`` was refused by
+        the real-browser leg (the iframe attribute's opaque origin
+        defeats 'self'); the residual is bounded by ``frame-src`` —
+        only the detail document's CSP carries ``frame-src 'self'``,
+        the Q&A page has none.
         """
         resp = TestClient(embed_app).get(_embed_url())
         assert resp.status_code == 200
@@ -681,8 +696,9 @@ class TestEmbedDocumentCsp:
         assert "sandbox" not in csp
         # no header may smuggle one either
         assert "sandbox" not in {k.lower() for k in resp.headers}
-        # the CSP keeps the frame-ancestors clause
-        assert "frame-ancestors 'self'" in csp
+        # the C5 fallback: the directive is DROPPED (both the 'self'
+        # form and any frame-ancestors at all)
+        assert "frame-ancestors" not in csp
 
     def test_embed_bytes_are_served_byte_for_byte(self, embed_app: FastAPI):
         """The stored bytes are served VERBATIM (the embed is not
