@@ -256,6 +256,7 @@ class TestStaticRegistrationChecklist:
     # the room tool category (room_create / room_post / room_read /
     # room_task_decision); see daemon/tools/_tool_registry.py.
     "room",
+    "supersession-census",
 })
 
     def test_checklist_comment_block_present_in_module(self) -> None:

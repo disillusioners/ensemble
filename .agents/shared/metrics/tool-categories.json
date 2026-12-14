@@ -58,6 +58,7 @@
     "shared_meta_kv",
     "skill-evolution",
     "snapshot",
+    "supersession-census",
     "system",
     "system-log",
     "system_upgrade",
@@ -68,8 +69,8 @@
     "view-write",
     "wedge-capture"
   ],
-  "count": 67,
+  "count": 68,
   "reserved": "other",
   "source": "daemon/tools/_tool_registry.py CATEGORY_MODULES + @register_tool_category call sites",
-  "vocabulary_version": 12
+  "vocabulary_version": 13
 }

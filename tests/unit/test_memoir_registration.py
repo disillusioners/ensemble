@@ -150,13 +150,13 @@ class TestTheCategory:
 
     def test_the_set_has_twenty_three_members(self) -> None:
         # guidelines (2026-11-13) entered as #22 after prompt-assent.
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 25
 
     def test_the_derived_set_is_exactly_the_twenty_three_entries(self) -> None:
         """The expected set is DERIVED (the registry's own literal), never
         hardcoded from a prose census."""
         derived = _registry_literal_members()
-        assert len(derived) == 24, sorted(derived)
+        assert len(derived) == 25, sorted(derived)
         assert CATEGORY in derived
         assert PRIVILEGED_TOOL_CATEGORIES == derived
 
@@ -183,11 +183,15 @@ class TestTheCategory:
         # group-chat P5 room lane (2026-11-16) appended "room" after
         # that — memoir is now fifth-to-last; the relative discipline
         # is unchanged (the newer lanes follow memoir).
-        assert entries[-5] == CATEGORY, entries[-5:]
-        assert entries[-4] == "prompt-reload", entries[-5:]
-        assert entries[-3] == "prompt-assent", entries[-5:]
-        assert entries[-2] == "guidelines", entries[-5:]
-        assert entries[-1] == "room", entries[-5:]
+        # RELATIVE (not a negative index): the D13 lane appended
+        # "supersession-census" after "room" (2026-12-13) — the relative
+        # append discipline is unchanged.
+        i = entries.index(CATEGORY)
+        assert entries[i + 1] == "prompt-reload", entries[i:]
+        assert entries[i + 2] == "prompt-assent", entries[i:]
+        assert entries[i + 3] == "guidelines", entries[i:]
+        assert entries[i + 4] == "room", entries[i:]
+        assert entries[i + 5] == "supersession-census", entries[i:]
 
     def test_the_category_module_resolves_to_a_daemon_tools_path(self) -> None:
         assert CATEGORY_MODULES.get(CATEGORY) == MODULE
@@ -342,17 +346,22 @@ class TestTheAriOnlyAllowList:
         # prompt-assent — the relative tail discipline is unchanged; the
         # 2026-11-14 ari nest-ops fleet grant then appended
         # "instance_read", "instance_ops" after "guidelines".
-        assert allow[-7] == "prompt-assent", (
+        # RELATIVE to prompt-assent (not a negative index): the
+        # chat-bound-instance-lifecycle D13 lane (2026-12-13) appended
+        # "supersession-census" at the tail; the trailing discipline is
+        # unchanged.
+        i = allow.index("prompt-assent")
+        assert allow[i + 1] == "guidelines", (
             "the prompt-assent entry must sit IMMEDIATELY BEFORE the "
             "guidelines entry in ari's allow array (the trailing-entry "
             "discipline)"
         )
-        assert allow[-6] == "guidelines"
-        assert allow[-5] == "instance_read"
-        assert allow[-4] == "instance_ops"
-        assert allow[-3] == "room"
-        assert allow[-2] == "view-qa"
-        assert allow[-1] == "dynamic-skill"
+        assert allow[i + 2] == "instance_read"
+        assert allow[i + 3] == "instance_ops"
+        assert allow[i + 4] == "room"
+        assert allow[i + 5] == "view-qa"
+        assert allow[i + 6] == "dynamic-skill"
+        assert allow[i + 7] == "supersession-census"
 
     def test_no_other_agent_carries_the_category(self) -> None:
         offenders: list[str] = []
@@ -378,7 +387,7 @@ class TestTheAriOnlyAllowList:
         source = (REPO_ROOT / "tests/unit/test_board_registration.py").read_text(
             encoding="utf-8"
         )
-        assert '"prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill"]' in source, (
+        assert '"prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census"]' in source, (
             "the board trailing pin must end with prompt-assent + "
             "guidelines + instance_read + instance_ops + room (the ari "
             "nest-ops fleet grant, 2026-11-14, appended after "
@@ -396,10 +405,14 @@ class TestTheCeremonySelfVerification:
     count, every exact-set literal agrees with the registry's own, and
     the standing mutation instrument is lockstepped."""
 
-    def test_every_count_pin_says_twenty_four(self) -> None:
+    def test_every_count_pin_says_twenty_five(self) -> None:
         for rel in COUNT_PIN_FILES:
             source = (REPO_ROOT / rel).read_text(encoding="utf-8")
-            assert "assert len(PRIVILEGED_TOOL_CATEGORIES) == 24" in source, rel
+            assert "assert len(PRIVILEGED_TOOL_CATEGORIES) == 25" in source, rel
+            assert "assert len(PRIVILEGED_TOOL_CATEGORIES) == 24" not in source, (
+                f"{rel}: a stale 24-flavored count pin survived the "
+                f"chat-bound-instance-lifecycle D13 ceremony"
+            )
             assert "assert len(PRIVILEGED_TOOL_CATEGORIES) == 20" not in source, (
                 f"{rel}: a stale 20-flavored count pin survived the "
                 f"prompt-assent ceremony"
@@ -479,6 +492,7 @@ class TestTheCeremonySelfVerification:
         # at every ceremony and is never a frozen literal).
         assert "DERIVE THE PIN SET BY GREPPING THE TREE" in source
         # The derivation note is re-dated at every lane ceremony; the
-        # current stamp is the 2026-12-12 interactive-qa-live-views
-        # derivation.
-        assert "2026-12-12 interactive-qa-live-views derivation" in source
+        # current stamp is the 2026-12-13 chat-bound-instance-lifecycle
+        # (D13 census) derivation.
+        assert "2026-12-13 chat-bound-instance-lifecycle census derivation" in source
+        assert "2026-12-12 interactive-qa-live-views derivation" not in source

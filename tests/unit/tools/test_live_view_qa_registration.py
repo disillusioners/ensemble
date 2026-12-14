@@ -91,7 +91,7 @@ def test_view_qa_in_privileged_set() -> None:
 
 
 def test_view_qa_count_pin() -> None:
-    assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
+    assert len(PRIVILEGED_TOOL_CATEGORIES) == 25
 
 
 def test_view_qa_granted_only_to_ari() -> None:

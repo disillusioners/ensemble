@@ -964,6 +964,65 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "tick — the registry key alone is void)."
         ),
     ),
+    # ── chat-bound instance lifecycle (Phase 2) — the act switch + the
+    # read-error lever (plan §7.1 / §7.6; both DB/ENV-ONLY, config_path=None,
+    # so no daemon/config.py field and no yaml tier — the registry default is
+    # the source of truth). Both are read PER ACT via get_overrides() (the
+    # wedge precedent), never at boot; the registry key alone is void. ──
+    "instance_supersession_enabled": ManagedKeySpec(
+        key="instance_supersession_enabled",
+        config_path=None,  # DB/ENV-ONLY — no backing Config field (consumed per-act via get_overrides())
+        env_var="INSTANCE_SUPERSESSION_ENABLED",
+        value_type="bool",
+        # D14 ships default-ON: the absence of the key means supersession
+        # is performed (the Emperor's cost defect stays closed).
+        default=True,
+        requires_restart=False,
+        sensitive=False,
+        description=(
+            "Supersession kill-switch (chat-bound instance lifecycle). OFF "
+            "selects the LEGACY `/new` path WHOLESALE — the supersession "
+            "machinery is bypassed entirely: the binding is deleted, the "
+            "predecessor is terminated, the successor is minted — with NO "
+            "supersession record and NO fence (B9 ruling; stated ONCE in "
+            "§2.3 and here; §13.5 agrees). OFF NEVER mints an orphan S. The "
+            "switch is read at S0, BEFORE the successor's mint (§2.3's S0). "
+            "Detection and the fence's READ path are untouched: an "
+            "already-written supersession record keeps fencing its target. "
+            "DEFAULT ON: the absence of the key means supersession is "
+            "performed. Takes effect on the next `/new` WITHOUT a restart "
+            "(the read happens per act — the registry key alone is void)."
+        ),
+    ),
+    "instance_supersession_read_error_mode": ManagedKeySpec(
+        key="instance_supersession_read_error_mode",
+        config_path=None,  # DB/ENV-ONLY — no backing Config field (consumed per-act via get_overrides())
+        env_var="INSTANCE_SUPERSESSION_READ_ERROR_MODE",
+        value_type="str",
+        # §7.6: ABSENT resolves NEUTRAL = fail_open (today's behaviour — a
+        # DB read failure must not start refusing turns that used to run).
+        # fail_closed is the audited operator OPT-IN (D-52/O-1).
+        default="fail_open",
+        requires_restart=False,
+        sensitive=False,
+        description=(
+            "Supersession fence READ-ERROR lever (chat-bound instance "
+            "lifecycle). Governs ONLY what the fence does when the "
+            "supersession-record read itself FAILS — never the act switch "
+            "(§7.6). `fail_open` (DEFAULT, NEUTRAL = today's behaviour): a "
+            "database read failure must not start refusing turns that used "
+            "to run — the read error is logged, counted "
+            "(`supersession-read-failed`) and audited, and the turn "
+            "proceeds. `fail_closed`: the AUDITED OPERATOR OPT-IN (D-52/O-1) "
+            "— the same read failure refuses the turn with the typed reason "
+            "`supersession-read-failed`, knowingly trading availability for "
+            "the invariant; PROTECTIVE, bounded to the superseded check "
+            "only. DEFAULT fail_open: the absence of the key means the "
+            "fence fails open. DB/ENV-ONLY (no backing Config field); takes "
+            "effect on the next read WITHOUT a restart (the registry key "
+            "alone is void)."
+        ),
+    ),
     # ── Background admission THRESHOLD (bg-claim-gate-parity, 2026-12-08) ──
     # The BACKGROUND lane's admission bound ``B``. The atomic claim path
     # admits a background candidate when the FLEET-WIDE count of live

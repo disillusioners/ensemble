@@ -156,6 +156,21 @@ MUTATIONS: list[tuple[str, str, str, str, str, str]] = [
         "tests/unit/tools/test_live_view_qa_registration.py",
         "test_the_count_is_twenty_four",
     ),
+    # ── MT-SC01 (chat-bound instance lifecycle D13, 2026-12-13): the
+    #    supersession-census category's MUTATION TARGET — "a category
+    #    with no mutation target is not covered by the matrix". Same
+    #    derived find/replace shape as MT-01/MT-G01/MT-R01/MT-VQ01,
+    #    aimed at the census registration pin file: planting the count
+    #    minus one must redden the census pack via its count-pin leg,
+    #    and the restore must return it GREEN byte-identically.
+    (
+        "MT-SC01-supersession-census-count-pin",
+        "tests/unit/tools/test_supersession_census.py",
+        _COUNT_FIND,
+        _COUNT_REPLACE,
+        "tests/unit/tools/test_supersession_census.py",
+        "test_the_count_is_twenty_five",
+    ),
     (
         "MT-02-availability-re-derived",
         "daemon/tools/metrics_read.py",

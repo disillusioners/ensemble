@@ -78,6 +78,34 @@ class StoredWatchRepository:
             ).all()
             return [self._row_to_model(r) for r in rows]
 
+    def list_armed_for_watcher_instance(
+        self,
+        watcher_instance_id: str,
+        *,
+        limit: int = 256,
+    ) -> list[StoredWatch]:
+        """Phase 5 (chat-bound instance lifecycle) — R12's per-instance list.
+
+        Every still-``armed`` quarantine row whose ``watcher_instance_id``
+        is the instance (the release sweeps them to ``released`` so the
+        GC can never re-arm a fenced watcher into a fresh ``job_watchers``
+        row). Oldest first, bounded.
+        """
+        with SQLModelSession(self.engine) as session:
+            rows = session.execute(
+                text(
+                    "SELECT * FROM stored_watches "
+                    "WHERE watcher_instance_id = :wid AND status = :armed "
+                    "ORDER BY created_at ASC LIMIT :lim"
+                ),
+                {
+                    "wid": watcher_instance_id,
+                    "armed": STORED_WATCH_STATUS_ARMED,
+                    "lim": int(limit),
+                },
+            ).all()
+            return [self._row_to_model(r) for r in rows]
+
     def transition_status(
         self,
         stored_watch_id: str,

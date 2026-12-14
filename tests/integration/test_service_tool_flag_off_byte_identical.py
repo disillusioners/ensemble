@@ -955,6 +955,7 @@ def test_privileged_category_set_is_pinned() -> None:
     # tool category (room_create / room_post / room_read /
     # room_task_decision); see daemon/tools/_tool_registry.py.
     "room",
+    "supersession-census",
 }
     ), (
         f"PRIVILEGED_TOOL_CATEGORIES drifted from the post-override "

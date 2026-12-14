@@ -156,20 +156,21 @@ CARVE_OUT_SENTENCE = (
     + "'s ruling on the admission rule"
 )
 
-#: The register's EXACT shipped pin count at the live-views standalone
-#: role revision of the guideline (rows 12-15 landed): 4 line/range pins
-#: + 39 token pins.  Asserted with ``==`` (not ``>=``): DELETING any pin
-#: REDs the suite, and ADDING any pin REDs it too.  If the count ever
+#: The register's EXACT shipped pin count after the live-views standalone
+#: role revision (rows 12-15) AND the chat-bound-instance-lifecycle Phase 2
+#: revision (rows 16-17) of the guideline: 4 line/range pins + 43 token
+#: pins (36 shipped + 7 + 4).  Asserted with ``==`` (not ``>=``): DELETING
+#: any pin REDs the suite, and ADDING any pin REDs it too.  If the count ever
 #: legitimately changes, this constant changes WITH the register — never
 #: silently loosened.
-EXPECTED_PIN_COUNT = 43
+EXPECTED_PIN_COUNT = 47
 
 #: The non-vacuity floor: a register that parses to fewer real pins
 #: than this is a register that silently rotted — fail, never pass.
 #: Held at the same value as :data:`EXPECTED_PIN_COUNT` so a truncated
 #: register trips BOTH the floor and the exact-count control (an empty
 #: or 1-pin register can never pass vacuously).
-MIN_PINS = 43
+MIN_PINS = 47
 
 _BEGIN = "<!-- pin-register: begin -->"
 _END = "<!-- pin-register: end -->"
@@ -748,7 +749,7 @@ class TestRealRegister:
         assert len(pins) >= MIN_PINS
         kinds = sorted(p.kind for p in pins)
         assert kinds.count("line") == 4, kinds
-        assert kinds.count("token") == 39, kinds
+        assert kinds.count("token") == 43, kinds
         assert kinds.count("exists") == 0, kinds
 
     def test_all_pins_resolve_green_against_the_real_tree(self):

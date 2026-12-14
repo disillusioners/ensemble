@@ -370,6 +370,19 @@ class ScheduledFireSupervisor:
             return None
         return getattr(row, "status", None) if row is not None else None
 
+    def _instance_is_superseded(self, instance_id: str) -> bool:
+        """B24 — TRUE iff the instance carries a supersession record.
+
+        A read error FAILS OPEN (the F2 liveness gate + G1/G3 remain the
+        authoritative fences). A fenced row is dead lineage for the
+        re-drive even when its status is RUNNING (the crash window).
+        """
+        from daemon.services.supersession import predecessor_is_fenced
+
+        return predecessor_is_fenced(
+            instance_id, engine=getattr(self._instance_repo, "engine", None)
+        )
+
     def _task_is_processing(self, instance_id: str) -> bool:
         """True iff a RUNNING task exists (slow start — never double-drive)."""
         if self._task_repo is None:
@@ -778,8 +791,18 @@ class ScheduledFireSupervisor:
         #     re-drive veto, never a liveness verdict.
         if instance_id:
             inst_status = self._instance_status(instance_id)
-            if inst_status in _DEAD_INSTANCE_STATUSES:
-                reason = f"dead_lineage: instance {instance_id} is {inst_status}"
+            # B24 (chat-bound instance lifecycle) — a fenced row is dead
+            # lineage even when its status is RUNNING (the crash window);
+            # the settled TERMINATED row is already vetoed by
+            # _DEAD_INSTANCE_STATUSES. ADDITIVE — no other status changes.
+            if inst_status in _DEAD_INSTANCE_STATUSES or self._instance_is_superseded(
+                instance_id
+            ):
+                reason = (
+                    f"dead_lineage: instance {instance_id} is {inst_status}"
+                    if inst_status in _DEAD_INSTANCE_STATUSES
+                    else f"dead_lineage: instance {instance_id} is superseded"
+                )
                 try:
                     _, rowcount = await asyncio.to_thread(
                         self._source_repo.terminalize_execution_redrive_failed,

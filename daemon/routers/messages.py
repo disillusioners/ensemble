@@ -403,6 +403,39 @@ async def send_message(
     # Capture status once — used in the routing decision below.
     current_status = instance_info.get("status")
 
+    # ── B10 (chat-bound instance lifecycle) — the supersession fence ────
+    # Refuse a superseded target with the house's terminal-410 shape BEFORE
+    # the PAUSED auto-resume, the live-injection branch and the enqueue
+    # branch. A superseded row can be RUNNING in the crash window, so the
+    # status-based routing below cannot be trusted to exclude it. One
+    # instance_ops_audit refusal row (HTTP surface).
+    from daemon.services.supersession import (
+        SupersededTargetRefused,
+        arefuse_if_superseded,
+    )
+
+    try:
+        await arefuse_if_superseded(
+            instance_id=instance_id,
+            site="post_message",
+            surface="B10",
+            engine=getattr(manager, "engine", None),
+            source="api",
+            label="POST_MESSAGE",
+            settings_service=getattr(manager, "_settings_service", None),
+            audit=True,
+            audit_action="post_message_refusal",
+        )
+    except SupersededTargetRefused as exc:
+        raise HTTPException(
+            status_code=410,
+            detail=ErrorResponse(
+                code=ErrorCodes.INSTANCE_TERMINATED,
+                message=str(exc),
+                details={"instance_id": instance_id, "reason": exc.token},
+            ).model_dump(),
+        ) from exc
+
     # --- PAUSED INSTANCE: Skip enqueue, go straight to resume ---
     # C4: This branch is intentionally UNCHANGED. The existing auto-resume
     # flow (``resume_instance_cascade`` + ``resume_processing_job``) is a

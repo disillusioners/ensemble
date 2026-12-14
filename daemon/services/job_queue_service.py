@@ -1356,6 +1356,43 @@ class JobQueueService:
 
                 # 3. Loss case — rehydrate a pure mission_terminal
                 #    carrier on the ORIGINAL work_id (see docstring).
+                #
+                # ── R12 (chat-bound instance lifecycle, Phase 5) ──────
+                # A superseded watcher is NEVER re-armed: the carrier
+                # insert below would revive a fenced instance's watch
+                # into a fresh job_watchers row (the exact leak §4.1 R12
+                # names). ADDITIVE exclusion, fail-open: any read issue
+                # or a non-fenced watcher keeps today's rehydrate path
+                # byte-identical.
+                _watcher_fenced = False
+                try:
+                    from daemon.services.supersession import (
+                        predecessor_is_fenced,
+                    )
+
+                    _watcher_fenced = predecessor_is_fenced(
+                        row.watcher_instance_id,
+                        engine=getattr(stored_watch_repo, "engine", None),
+                    )
+                except Exception:  # noqa: BLE001 — additive: fail open
+                    _watcher_fenced = False
+                if _watcher_fenced:
+                    if await asyncio.to_thread(
+                        stored_watch_repo.transition_status,
+                        row.stored_watch_id,
+                        STORED_WATCH_STATUS_RELEASED,
+                    ):
+                        released += 1
+                    logger.warning(
+                        "reconcile_stored_watches: watcher %s is "
+                        "SUPERSEDED — stored watch %s (orig=%s) "
+                        "released instead of rehydrated (no carrier "
+                        "re-arm for a fenced instance)",
+                        row.watcher_instance_id[:8],
+                        row.stored_watch_id[:8],
+                        row.original_work_id[:8],
+                    )
+                    continue
                 await asyncio.to_thread(
                     self._watcher_repo.add_watch,
                     job_id=row.original_work_id,
@@ -2370,7 +2407,38 @@ class JobQueueService:
                 zombie_ids = await asyncio.to_thread(
                     instance_repo.find_zombie_instances
                 )
+                # ── B25 (chat-bound instance lifecycle) — the record belt ──
+                # In the crash window (tombstone written, teardown not done)
+                # the row is RUNNING-but-fenced and passes the scan's
+                # `status NOT IN (terminal)` filter. The Phase-6 reconcile's
+                # P-scoped teardown is the PRIMARY heal; this caller-side
+                # record exclusion is the belt so the reaper never selects a
+                # fenced row (daemon/repositories/instance/** stays NO EDIT).
+                # Fail-open on a read error — the fence still refuses any
+                # turn on the row.
+                engine = getattr(instance_repo, "engine", None)
+                superseded_ids: set[str] = set()
+                if engine is not None and zombie_ids:
+                    try:
+                        from daemon.services.supersession import (
+                            predecessor_is_fenced,
+                        )
+
+                        superseded_ids = {
+                            zid0
+                            for zid0 in zombie_ids
+                            if predecessor_is_fenced(zid0, engine=engine)
+                        }
+                    except Exception:  # noqa: BLE001 — fail open wholesale
+                        superseded_ids = set()
                 for zid in zombie_ids:
+                    if zid in superseded_ids:
+                        logger.info(
+                            "cleanup_non_terminal_jobs: skip zombie %s — "
+                            "superseded target (fenced, never reaped)",
+                            zid[:8],
+                        )
+                        continue
                     try:
                         # C3: TOCTOU re-check — verify the instance still
                         # has no live work right before terminating. A

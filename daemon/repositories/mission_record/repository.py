@@ -886,6 +886,46 @@ class MissionRecordRepository:
             own.commit()
             return (result.rowcount or 0) == 1
 
+    def supersede_outstanding_commissions_for_commissioner(
+        self,
+        commissioner_instance_id: str,
+    ) -> int:
+        """Phase 5 (chat-bound instance lifecycle) — R11 / mission_commissions.
+
+        Neutralise a superseded instance's OPEN commissions: every
+        ``outstanding`` commission whose ``commissioner_instance_id`` is
+        the superseded instance transitions to ``superseded`` (the
+        guarded ``outstanding`` transition shape, with the ``resolved_at``
+        stamp the house's ``transition_commission_state`` owns). The
+        WORKER side is untouched — D8: the commissioned work finishes and
+        its record stays; only the report ROUTING back into the fenced
+        commissioner is neutralised (the report_injections release, R9,
+        is the sibling).
+
+        Idempotent: a second run matches 0 rows.
+
+        Returns:
+            The number of commissions transitioned.
+        """
+        stmt = (
+            update(MissionCommission)
+            .where(
+                MissionCommission.commissioner_instance_id
+                == commissioner_instance_id
+            )
+            .where(
+                MissionCommission.state == CommissionState.OUTSTANDING.value
+            )
+            .values(
+                state=CommissionState.SUPERSEDED.value,
+                resolved_at=_utc_now_iso(),
+            )
+        )
+        with Session(self._engine) as own:
+            result = own.exec(stmt)
+            own.commit()
+            return result.rowcount or 0
+
     def supersede_open_epochs_for_anchor(
         self,
         anchor_instance_id: str,

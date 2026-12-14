@@ -298,7 +298,19 @@ def _cardinality_cap() -> int:
 #: (``ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<path>``) — never
 #: hand-edited. The F7 checkpoint ``op`` enum is UNCHANGED by this bump
 #: (its own vocabulary still reads ``{aget, other}``).
-VOCABULARY_VERSION: int = 12
+#: **13** (chat-bound instance lifecycle D13, 2026-12-13) — the
+#: TOOL-CATEGORY vocabulary gained the ``supersession-census`` PRIVILEGED
+#: category (entry #25, ari-EXACTLY; the ONE audited retire act
+#: ``instance_retire``, whose READ census detector lives beside
+#: never-dispatched-husk in the ``instance_read`` module), so the frozen
+#: artifact label set grew 67 → 68 and the vocabulary version bumps WITH
+#: the regeneration (F-1 trap class: the artifact and this constant move
+#: in the SAME change). The derived artifact
+#: ``.agents/shared/metrics/tool-categories.json`` is REGENERATED from the
+#: registry by the artifact pack's own generator mode
+#: (``ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<path>``) — never
+#: hand-edited. The F7 checkpoint ``op`` enum is UNCHANGED by this bump.
+VOCABULARY_VERSION: int = 13
 
 
 # ─── Registration-time family metadata (AM-3) ───────────────────────────────

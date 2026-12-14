@@ -67,6 +67,15 @@ OUTCOME_ERROR = "error"
 #: rows with THIS action (D-16).
 ACTION_TERMINATE = "instance_terminate"
 
+#: The action name of the supersession act (chat-bound instance
+#: lifecycle P1, plan §8.6). A CONSTANT beside ``ACTION_TERMINATE``,
+#: never an enum — the ``action`` column is free text, so this needs
+#: no schema change. The ``instance_ops_audit`` row with THIS action
+#: is the supersession record's ACT-SIDE MIRROR ONLY (plan §8.2/§8.6):
+#: the fence and the reconcile read the DEDICATED
+#: ``instance_supersessions`` table, never this ledger.
+ACTION_SUPERSEDE = "instance_supersede"
+
 
 class InstanceOpsAuditRepository:
     """Writer + readers for the ``instance_ops_audit`` ledger.
@@ -344,6 +353,45 @@ class InstanceOpsAuditRepository:
             )
             return 0
 
+    def count_committed_supersedes(
+        self, *, actor_instance_id: str | None = None, hours: int = 24
+    ) -> int:
+        """Committed SUPERSEDE acts in the trailing window, by CALLER.
+
+        The D13 per-act cap (plan §12.2): 25 acts / rolling 24 h / caller
+        instance. ``actor_instance_id`` filters the ACTOR (the caller
+        instance id the act row carries); a ``None``/empty value counts
+        ALL committed supersede rows in the window (the fleet-wide view).
+        Keyed on ``ACTION_SUPERSEDE`` — the shared constant the /new
+        choreography's act-side mirror already writes (§8.6) — so the cap
+        and the act read the SAME rows.
+
+        Fails OPEN (returns 0) on a read error — the same posture as the
+        terminate budget rail: an unreadable count must not silently
+        authorise a runaway, but the CALLER refuses on the audit ledger's
+        absence, and the durable ledger is the real rail.
+        """
+        cutoff = self._cutoff_iso(hours)
+        try:
+            with Session(self._engine) as session:
+                stmt = select(func.count()).select_from(InstanceOpsAudit).where(
+                    InstanceOpsAudit.action == ACTION_SUPERSEDE,
+                    InstanceOpsAudit.outcome == OUTCOME_COMMITTED,
+                    InstanceOpsAudit.created_at > cutoff,
+                )
+                if actor_instance_id:
+                    stmt = stmt.where(
+                        InstanceOpsAudit.actor_instance_id == actor_instance_id
+                    )
+                return int(session.exec(stmt).one())
+        except Exception as exc:  # noqa: BLE001 — the rail fails OPEN
+            logger.error(
+                "instance_ops_audit: supersede budget count failed: %s: %s",
+                type(exc).__name__,
+                exc,
+            )
+            return 0
+
     def count_committed_protected_terminates(self, *, hours: int = 24) -> int:
         """Committed PROTECTED-target terminates in the trailing window.
 
@@ -405,6 +453,92 @@ class InstanceOpsAuditRepository:
         if not created_at:
             return None
         return self._age_seconds(created_at)
+
+    # ─────────────────────────────────────────────────────────────────
+    # Readers — the supersession act-side mirror (chat-bound P1, §6.5)
+    # ─────────────────────────────────────────────────────────────────
+    # House reader style: the notify_audit per-target readers — a
+    # select(...) with an explicit predicate, a ``with Session(...)``
+    # block, and ``session.exec(stmt)``. Defensive like the existing
+    # readers above (a read failure logs and returns the safe default).
+    # ⚠ These are the ACT-SIDE MIRROR reads (§6.5): the FENCE's
+    # predicate read goes through the DEDICATED instance_supersessions
+    # table's ``get_for_predecessor`` (plan §8.6) — never through here.
+    def list_pending_for_action(self, *, action: str) -> list[InstanceOpsAudit]:
+        """Rows still at ``outcome="pending"`` for ONE action value.
+
+        The reconcile-side read (plan §9): which supersede acts are
+        still in flight.
+        """
+        try:
+            with Session(self._engine) as session:
+                stmt = (
+                    select(InstanceOpsAudit)
+                    .where(
+                        InstanceOpsAudit.action == action,
+                        InstanceOpsAudit.outcome == OUTCOME_PENDING,
+                    )
+                    .order_by(InstanceOpsAudit.created_at.asc())
+                )
+                return list(session.exec(stmt).all())
+        except Exception as exc:  # noqa: BLE001 — defensive
+            logger.error(
+                "instance_ops_audit: pending-for-action read failed: %s: %s",
+                type(exc).__name__,
+                exc,
+            )
+            return []
+
+    def latest_for_target(
+        self, *, target: str, action: str
+    ) -> InstanceOpsAudit | None:
+        """The newest act row for ``(target, action)``, or ``None``.
+
+        Backs the per-instance audit trail / provenance surface
+        (§6.5.1) — NOT the fence predicate's read (see the block
+        comment above).
+        """
+        try:
+            with Session(self._engine) as session:
+                stmt = (
+                    select(InstanceOpsAudit)
+                    .where(
+                        InstanceOpsAudit.target == target,
+                        InstanceOpsAudit.action == action,
+                    )
+                    .order_by(InstanceOpsAudit.created_at.desc())
+                    .limit(1)
+                )
+                return session.exec(stmt).first()
+        except Exception as exc:  # noqa: BLE001 — defensive
+            logger.error(
+                "instance_ops_audit: latest-for-target read failed: %s: %s",
+                type(exc).__name__,
+                exc,
+            )
+            return None
+
+    def list_for_target(
+        self, *, target: str, limit: int = 50
+    ) -> list[InstanceOpsAudit]:
+        """The full audit trail for one instance (the per-instance read
+        surface, §6.5), newest first."""
+        try:
+            with Session(self._engine) as session:
+                stmt = (
+                    select(InstanceOpsAudit)
+                    .where(InstanceOpsAudit.target == target)
+                    .order_by(InstanceOpsAudit.created_at.desc())
+                    .limit(limit)
+                )
+                return list(session.exec(stmt).all())
+        except Exception as exc:  # noqa: BLE001 — defensive
+            logger.error(
+                "instance_ops_audit: for-target read failed: %s: %s",
+                type(exc).__name__,
+                exc,
+            )
+            return []
 
     # ─────────────────────────────────────────────────────────────────
     # Internals

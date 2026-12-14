@@ -215,7 +215,7 @@ class TestStaticRegistration:
         """Step 4 — the category is PRIVILEGED (entry #21): the
         empty-allow inherit universe must NEVER auto-grant the lane."""
         assert CATEGORY in PRIVILEGED_TOOL_CATEGORIES
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 25
 
 
 class TestTheAriOnlyCensus:
@@ -234,17 +234,20 @@ class TestTheAriOnlyCensus:
         # group-chat P5 (2026-11-16) appended "room" AFTER the
         # instance_read/instance_ops pair — prompt-assent is now
         # fifth-to-last; the relative trailing discipline is unchanged.
-        assert allow[-7] == CATEGORY, (
+        # RELATIVE to prompt-assent (not a negative index): the D13 lane
+        # appended "supersession-census" at the tail (2026-12-13).
+        i = allow.index(CATEGORY)
+        assert allow[i + 1] == "guidelines", (
             "the prompt-assent entry must sit IMMEDIATELY BEFORE the "
             "guidelines entry in ari's allow array (the trailing-entry "
             "discipline — a later lane may append after it)"
         )
-        assert allow[-6] == "guidelines"
-        assert allow[-5] == "instance_read"
-        assert allow[-4] == "instance_ops"
-        assert allow[-3] == "room"
-        assert allow[-2] == "view-qa"
-        assert allow[-1] == "dynamic-skill"
+        assert allow[i + 2] == "instance_read"
+        assert allow[i + 3] == "instance_ops"
+        assert allow[i + 4] == "room"
+        assert allow[i + 5] == "view-qa"
+        assert allow[i + 6] == "dynamic-skill"
+        assert allow[i + 7] == "supersession-census"
 
     def test_no_other_agent_carries_the_category(self) -> None:
         offenders: list[str] = []
@@ -273,7 +276,7 @@ class TestTheAriExactlyPin:
 
     def test_the_privileged_category_still_holds_the_lane(self) -> None:
         assert CATEGORY in PRIVILEGED_TOOL_CATEGORIES
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 25
 
     def test_ari_is_the_only_allow_holder(self) -> None:
         holders: list[str] = []

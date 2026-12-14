@@ -123,6 +123,17 @@ from .pok_context import (
     _read_instance_metadata,
     build_pok_context_message,
 )
+# ── chat-bound-instance-lifecycle P4a: the successor's opening-context
+# block is RE-EXPORTED here so the historical import surface is
+# unchanged (the POK-seam pattern — a move/re-export, not a fork).
+from .supersession_context import (
+    CONTEXT_KIND_SUPERSESSION_NOTE,
+    SUPERSESSION_NOTE_BLOCK_TITLE,
+    SUPERSESSION_NOTE_FLAG,
+    _maybe_supersession_note_message,
+    build_supersession_note_message,
+    supersession_note_block_present,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +160,11 @@ CONTEXT_KIND_PROJECT_SCOPE_GUIDE = "project_scope_guide"
 # filters) key on — phase3-plan.md Risk 4: consumers filter by
 # ``context_kind``, never by index or title.
 CONTEXT_KIND_SHARED_META_KV = "shared_meta_kv"
+
+# chat-bound-instance-lifecycle P4a (plan §2.8): the successor's
+# opening-context line — a typed ``[SYSTEM CONTEXT: Superseded
+# Predecessor]`` block, stable id ``supersession_note:{instance_id}``.
+CONTEXT_KIND_SUPERSESSION_NOTE = "supersession_note"
 
 
 # ── Phase 0 QW3 — blueprint progressive disclosure ──────────────────────────
@@ -2874,6 +2890,19 @@ async def assemble_context_messages(
         )
         if joined_room_msg is not None:
             persistent_after_inject.append(joined_room_msg)
+
+        # ── SUPERSESSION opening-context (chat-bound P4a, §2.8) — the
+        # POK model: the seam runs on EVERY assembly (turn-1 AND this
+        # refresh branch) because the successor's first turn may be an
+        # EVENT, not a user message. The once-flag is read FRESH here;
+        # the CONSUMER writes it after the persistent half lands.
+        supersession_msg = await _maybe_supersession_note_message(
+            instance_id=instance_id,
+            manager=manager,
+            instance_repository=instance_repository,
+        )
+        if supersession_msg is not None:
+            persistent_after_inject.append(supersession_msg)
         return (persistent_after_inject, [])
 
     persistent_msgs: list[HumanMessage] = []
@@ -3264,6 +3293,22 @@ async def assemble_context_messages(
     if joined_room_msg is not None:
         persistent_msgs.append(joined_room_msg)
 
+    # ── 8. SUPERSESSION opening-context (chat-bound P4a, plan §2.8) ──
+    # The successor's first turn carries a typed ``[SYSTEM CONTEXT:
+    # Superseded Predecessor]`` block naming the predecessor, its former
+    # status, the detached/released arms and the binding key — ZERO
+    # extra LLM calls (D9 holds). The seam runs on EVERY assembly (this
+    # turn-1 path AND the refresh branch above); whichever turn comes
+    # first delivers the line. BUILD ONLY — the consumer writes the
+    # once-flag after the persistent half is confirmed to carry it.
+    supersession_msg = await _maybe_supersession_note_message(
+        instance_id=instance_id,
+        manager=manager,
+        instance_repository=instance_repository,
+    )
+    if supersession_msg is not None:
+        persistent_msgs.append(supersession_msg)
+
     return (persistent_msgs, ephemeral_msgs)
 
 
@@ -3279,6 +3324,9 @@ __all__ = [
     "CONTEXT_KIND_BLUEPRINT",
     "CONTEXT_KIND_PROJECT_SCOPE_GUIDE",
     "CONTEXT_KIND_SHARED_META_KV",
+    "CONTEXT_KIND_SUPERSESSION_NOTE",
+    "SUPERSESSION_NOTE_BLOCK_TITLE",
+    "SUPERSESSION_NOTE_FLAG",
     "CONTEXT_KIND_SNAPSHOT_DIGEST",
     "CONTEXT_KIND_MEMOIR",
     "CONTEXT_KIND_MEMOIR_REFRESH",

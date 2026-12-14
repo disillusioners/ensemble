@@ -514,6 +514,7 @@ class TestPrivilegedCategoryRegistryShape:
     # the room tool category (room_create / room_post / room_read /
     # room_task_decision); see daemon/tools/_tool_registry.py.
     "room",
+    "supersession-census",
 })
 
     def test_ens_db_registered_in_category_modules(self) -> None:

@@ -113,6 +113,7 @@ def _stable_id_for(
     ``memoir_refresh``                     ``memoir_refresh:{instance_id}``                     ``instance_id``
     ``joined_room``                        ``joined_room:{instance_id}``                        ``instance_id``
     ``pok``                                ``pok:{project_id}``                                 ``project_id``
+    ``supersession_note``                  ``supersession_note:{instance_id}``                  ``instance_id``
     =====================================  ===================================================  =============
 
     ``context_key`` is the FULL resolved tree-root partition key — the
@@ -259,11 +260,21 @@ def _stable_id_for(
                 "_stable_id_for('pok') requires project_id"
             )
         return f"pok:{project_id}"
+    if kind == "supersession_note":
+        # chat-bound-instance-lifecycle Phase 4a (plan §2.8): the
+        # successor's opening-context line is keyed per INSTANCE — one
+        # block per successor, superseded in place by ``add_messages``
+        # on a re-delivery (the once-flag is written by the CONSUMER).
+        if not instance_id:
+            raise ValueError(
+                "_stable_id_for('supersession_note') requires instance_id"
+            )
+        return f"supersession_note:{instance_id}"
     raise ValueError(
         f"_stable_id_for: unknown kind {kind!r} — C0 mints ids only "
         "for 'project', 'shared_meta_kv', 'attestation_nudge', "
         "'attestation_final_report_reminder', 'memoir', 'memoir_refresh', "
-        "and 'pok' blocks"
+        "'pok', and 'supersession_note' blocks"
     )
 
 
