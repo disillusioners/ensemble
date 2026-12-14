@@ -1289,18 +1289,23 @@ class InstanceManager:
         )
 
         # disk-watchdog (system-disk-metric-alert, DATA lane): register
-        # the 4 new tables BEFORE create_all so the PG boot path lands
+        # the 5 new tables BEFORE create_all so the PG boot path lands
         # them on existing PG databases (the app_settings /
         # resource_monitor / live_view_interactive precedent). Brand-new
-        # tables — NO _ensure_postgres_columns mirror. The SQLite path
-        # is 20261213_161500_create_disk_watchdog.sql.
+        # tables — NO _ensure_postgres_columns mirror. The SQLite path is
+        # 20261213_161500_create_disk_watchdog.sql (+ the K2 backoff
+        # table in 20261214_070000_create_disk_watchdog_backoff.sql).
         from .models.disk_watchdog import (  # noqa: F401
             DiskWatchdogAlert,
+            DiskWatchdogBackoff,
             DiskWatchdogLaneAnchor,
             DiskWatchdogSample,
             DiskWatchdogWatcher,
         )
 
+        # L3: the backoff table is boot-critical (a missing row re-admits
+        # the dispatch storm) — fail the boot loudly if it is not regged.
+        assert "disk_watchdog_backoff" in SQLModel.metadata.tables
         SQLModel.metadata.create_all(self._engine)
 
         # Run file-based migrations using MigrationRunner

@@ -81,6 +81,11 @@ LANE_WINDOW_S = 24 * 3600
 #: ``disk_watchdog_backoff`` row is a table).
 POST_VOID_BACKOFF_S = 15 * 60
 
+#: L3: a reclaim lane wedged ``queued``/``active`` beyond this bound may
+#: never terminalize on its own (a pre-existing silence). A reclaim lane
+#: completes in minutes; 6 h is unambiguous wedging, not slowness.
+LANE_STALL_S = 6 * 3600
+
 #: The typed kind token grammar — FULL MATCH on the FINAL NON-EMPTY
 #: line, NO lstrip. Byte-for-byte the CLI detector's anchor grammar
 #: (scripts/maintenance/disk_inflight_detector.py:748-766); the anchor

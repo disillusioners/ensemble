@@ -39,7 +39,7 @@ from .actuation import Actuator
 from .alerts import Alerter
 from .config import WatchdogConfig, resolve_watchdog_config
 from .evaluator import Evaluator, ReclaimVerdict
-from .fences import LANE_WINDOW_S, POST_VOID_BACKOFF_S, Fences
+from .fences import LANE_STALL_S, LANE_WINDOW_S, POST_VOID_BACKOFF_S, Fences
 from .sampler import DiskSampler, Sample
 
 logger = logging.getLogger(__name__)
@@ -449,37 +449,50 @@ class DiskWatchdogService:
         )
 
     def _lane_error_text(self, job: Any, lane_ref: str) -> str:
-        """K1: the REAL error text is ``Task.error`` (written by
-        ``fail_task``). The DLQ's own ``error_message`` is written EMPTY
-        by BOTH producers (``move_to_dlq`` / ``move_to_dlq_standalone``),
-        and ``Instance`` has no error surface — reading either was a
-        RELOCATED fiction. Read the newest Task row for the job's
-        instance in-process (K4(a)); the DLQ ``reason`` rides along as
-        secondary context. When nothing durable exists (the job died
-        before an Instance/Task), NAME the source — never a bare
+        """K1/L2: the REAL error text is ``Task.error`` (written by
+        ``fail_task``). L2: correlate the task by ``Task.work_id ==
+        job.job_id`` — the documented 1:1 (``get_by_work_id``;
+        ``job_processor.py`` warns against instance-freshest, which a
+        REUSED instance breaks: a later clean task would hide the error).
+        The instance-newest read is only a FALLBACK. The DLQ's
+        ``error_message`` is written EMPTY by both producers; ``reason``
+        rides along as secondary context. The alert distinguishes
+        row-present-no-error / read-failed / row-absent — never a bare
         "unknown".
         """
         instance_id = str(getattr(job, "instance_id", "") or "")
+        job_id = str(getattr(job, "job_id", "") or "") or lane_ref
         task_error = ""
-        if instance_id:
-            try:
-                from sqlmodel import Session, select
+        task_state = "absent"
+        try:
+            from sqlmodel import Session, select
 
-                from daemon.repositories.task.models import Task
+            from daemon.repositories.task.models import Task
 
-                with Session(self.engine) as session:
+            with Session(self.engine) as session:
+                row = session.exec(
+                    select(Task).where(Task.work_id == job_id)
+                ).first()
+                if row is None and instance_id:
+                    # documented WEAKER fallback (reused-instance hazard)
                     row = session.exec(
                         select(Task)
                         .where(Task.instance_id == instance_id)
                         .order_by(Task.id.desc())
                     ).first()
-                if row is not None and getattr(row, "error", None):
-                    task_error = str(row.error)
-            except Exception:  # noqa: BLE001 — the alert still fires
-                logger.warning(
-                    "[disk-watchdog] task error read failed for %s",
-                    instance_id, exc_info=True,
-                )
+            if row is None:
+                task_state = "absent"
+            elif getattr(row, "error", None):
+                task_error = str(row.error)
+                task_state = "present"
+            else:
+                task_state = "present-no-error"
+        except Exception:  # noqa: BLE001 — the alert still fires
+            task_state = "read-failed"
+            logger.warning(
+                "[disk-watchdog] task error read failed for %s",
+                job_id, exc_info=True,
+            )
         dlq_reason = ""
         try:
             from sqlmodel import Session, select
@@ -499,13 +512,17 @@ class DiskWatchdogService:
                 "[disk-watchdog] dead-letter read failed for %s",
                 lane_ref, exc_info=True,
             )
-        if task_error and dlq_reason:
-            return f"{task_error} (dlq reason: {dlq_reason})"
         if task_error:
-            return task_error
+            base = task_error
+        elif task_state == "present-no-error":
+            base = "task row present (no error text)"
+        elif task_state == "read-failed":
+            base = "task read failed"
+        else:
+            base = "no dead-letter text; task row absent"
         if dlq_reason:
-            return f"dlq reason: {dlq_reason} (no task error text)"
-        return "no dead-letter text; task row absent"
+            return f"{base} (dlq reason: {dlq_reason})"
+        return base
 
     def _check_lane_outcome(self) -> None:
         """I2: a DEAD lane must never stay silent behind a 24 h anchor.
@@ -532,15 +549,19 @@ class DiskWatchdogService:
         lane_ref = str(getattr(anchor, "lane_ref", "") or "")
         if not lane_ref:
             return
-        # K5: IN-WINDOW anchors only. After voiding the newest anchor the
-        # next tick must never re-examine (and void) a HISTORICAL one.
+        # K5/L1: IN-WINDOW anchors only — and TZ-SAFE. Both stamps are
+        # the naive-UTC ``now_iso`` format, so compare naive-to-naive
+        # EXACTLY like the rule-6 window. ``.timestamp()`` on a naive
+        # stamp assumes LOCAL time: on UTC+7 the age shifted by 7 h and a
+        # 17–24 h old failed lane was judged out-of-window and NEVER
+        # voided (I2 silence).
         try:
-            dispatched_ts = datetime.fromisoformat(
-                str(anchor.dispatched_at)
-            ).timestamp()
+            dispatched = datetime.fromisoformat(str(anchor.dispatched_at))
+            now = datetime.fromisoformat(storage.now_iso())
+            age_s = (now - dispatched).total_seconds()
         except (TypeError, ValueError):
-            return  # unknown age — never void on it
-        if time.time() - dispatched_ts > LANE_WINDOW_S:
+            return  # unparseable/mixed stamps — never void on unknown age
+        if age_s > LANE_WINDOW_S:
             return
         qs = getattr(self.manager, "_job_queue_service", None)
         repo = getattr(qs, "_repository", None) if qs is not None else None
@@ -576,7 +597,11 @@ class DiskWatchdogService:
         # is only queued|active|done|dead; a FAILED job is stored as
         # ``done`` + ``terminal_reason='failed'`` / ``failed_at``.
         state = str(getattr(job, "admission_state", "") or "").lower()
-        terminal_reason = str(getattr(job, "terminal_reason", "") or "")
+        # L3: normalize the case — a ``Completed`` writer must never void
+        # a completed lane.
+        terminal_reason = str(
+            getattr(job, "terminal_reason", "") or ""
+        ).lower()
         failed_at = getattr(job, "failed_at", None)
         if state == "dead":
             failed, why = True, "dead"
@@ -599,6 +624,32 @@ class DiskWatchdogService:
         else:
             failed, why = False, ""
         if not failed:
+            # L3: a lane stuck queued/active beyond the bound will NEVER
+            # terminalize on its own — a PRE-EXISTING silence. Say it once.
+            if state in ("queued", "active") and age_s > LANE_STALL_S:
+                self._hand_off(
+                    self._alert_once(
+                        key=("lane_outcome_stalled", lane_ref),
+                        severity="caution",
+                        state="firing",
+                        text=(
+                            f"disk watchdog reclaim lane {lane_ref} is "
+                            f"STUCK (state={state}, dispatched "
+                            f"{age_s / 3600:.1f} h ago) — the lane may "
+                            "never terminalize; the rule-6 anchor stands "
+                            "until the window expires. Manual check advised."
+                        ),
+                        used_ratio=0.0,
+                        avail_bytes=0,
+                        payload={
+                            "lane_ref": lane_ref,
+                            "state": state,
+                            "anchor_age_s": age_s,
+                            "stall_s": LANE_STALL_S,
+                        },
+                        cfg=self.config,
+                    )
+                )
             return
         error = self._lane_error_text(job, lane_ref)
         logger.error(

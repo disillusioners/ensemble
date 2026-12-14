@@ -19,7 +19,10 @@ not the earlier "service.py:1000".
 Baseline before each leg: `tests/unit/services/disk_watchdog/` green. After each leg: the
 listed restore blob, green re-run.
 
-| # | Guard | Mutation site (at this tip) | Mutant | RED pin(s) | Restore blob |
+Line numbers below are from the K tip; since Phase L shifted `service.py`, the SNIPPET
+(`if existing is _SCAN_UNREADABLE:` etc.) is the authoritative site locator.
+
+| # | Guard | Mutation site (snippet; line at the K tip) | Mutant | RED pin(s) | Restore blob |
 |---|---|---|---|---|---|
 | 1 | rule-6 24 h bar | `fences.py:225` `if (now - dispatched).total_seconds() < LANE_WINDOW_S:` | `< 0` | `test_fences.py::test_second_lane_inside_24h_refused` (+ 5 downstream) | `fences.py 19fedbc0ed5d2169addf39ad0327692367022979ed3d7a0d9fc7d7346af71986` |
 | 2 | census UNKNOWN silence | `fences.py:407` `if census_view.get("census") == "unknown":` | `and False` | `test_fences.py::test_pre_dispatch_refuses_unknown_census_end_to_end` | `fences.py 19fedbc0…71986` |
@@ -55,6 +58,20 @@ H1 (first-boot backstop) at `1d487a83f`: `test_h1_backstop_starts_on_first_boot`
 | MUT-K4 | only `terminal_reason='failed'` is failure-class | `test_k4_non_completed_terminals_are_failure_class[cancelled|aborted|orphan_retired]` (3) | `service.py 1e258571…664664` |
 | MUT-K5 | in-window anchor bound removed | `test_k5_historical_anchor_is_not_voided` | `service.py 1e258571…664664` |
 
+## Part 4 — Phase L mutants (this tip)
+
+Baseline `test_i_pins.py` 32 passed.
+
+| Leg | Mutant | RED pin(s) | Restore blob |
+|---|---|---|---|
+| MUT-L1 | the TZ-naive age guard restored (`time.time() - fromisoformat(...).timestamp()`), run under `TZ=Asia/Ho_Chi_Minh` | `test_l1_naive_18h_anchor_is_examined_and_voided` (an 18 h-old in-window lane silently skipped) | `service.py 2c87dad7a5272be4dcbe0210fad6d1676f86e5c84aa9bac15f92cef2340e1ec6` |
+| MUT-L2 | the `Task.work_id == job.job_id` read skipped (instance-newest only) | `test_l2_work_id_beats_instance_newest` | `service.py 2c87dad7…0e1ec6` |
+| MUT-L3c | `terminal_reason` not case-normalized | `test_l3_uppercase_completed_keeps_anchor` | `service.py 2c87dad7…0e1ec6` |
+
+MUT-L1 is only deterministically RED under a non-UTC TZ (the bug is a LOCAL-time assumption):
+the leg is run with `TZ=Asia/Ho_Chi_Minh`; the fixed naive-to-naive guard is TZ-independent
+and the pin passes in both TZs.
+
 ## The backoff window: 15 minutes (900 s) — why
 
 `POST_VOID_BACKOFF_S = 15 * 60` (`fences.py`). The anchor row was the ONLY retry backoff;
@@ -65,11 +82,17 @@ lane (missing agent / queue down / team wiring) usually needs an operator fix; t
 noise at ~4/hour per population while auto-retrying soon after a fix. Restart-durable: the
 `disk_watchdog_backoff` row is a table (`20261214_070000_create_disk_watchdog_backoff.sql`).
 
-## The "sources/guard" suite — the exact set (the earlier bare "48" named no paths)
+## The exact sets run — each with its LITERAL count (no set is "55")
 
-`PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider` over exactly:
-`tests/unit/routers/test_sources.py`,
-`tests/unit/routers/test_sources_system_owned_guard.py`,
-`tests/unit/test_system_owned_write_guard.py`,
-`tests/unit/test_sources_pagination_regression_pin.py`,
-`tests/unit/tools/test_scheduling_cancel_system_owned.py` — 48 passed at this tip.
+* `tests/unit/services/disk_watchdog/` — **201 passed** at the L tip (193 at the K tip).
+* The 5-file sources/guard set — **48 passed**, over exactly:
+  `tests/unit/routers/test_sources.py`,
+  `tests/unit/routers/test_sources_system_owned_guard.py`,
+  `tests/unit/test_system_owned_write_guard.py`,
+  `tests/unit/test_sources_pagination_regression_pin.py`,
+  `tests/unit/tools/test_scheduling_cancel_system_owned.py`.
+* The migration-parity run — **55 passed**, over exactly `tests/unit/migrations/` +
+  `tests/unit/test_critical_notes_migrations.py` (the literal output of that command; it is
+  NOT a "sources" figure).
+* The reviewer notes the canonical sources set is **68** — a larger, different set; it is
+  not claimed or run here.

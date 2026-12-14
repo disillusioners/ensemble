@@ -185,15 +185,27 @@ def _real_job(
     )
 
 
-def _seed_task(engine, instance_id, error):
-    """K1: the REAL error home — ``Task.error`` (written by ``fail_task``)."""
+def _seed_task(engine, instance_id, error, *, work_id=None):
+    """K1: the REAL error home — ``Task.error`` (written by ``fail_task``).
+
+    L2: the correlation key is ``Task.work_id == job.job_id`` (the
+    documented 1:1) — seed it explicitly where the pin depends on it.
+    """
+    import uuid
+
     from sqlmodel import Session
 
     from daemon.repositories.task.models import Task
 
     Task.__table__.create(engine, checkfirst=True)
     with Session(engine) as session:
-        session.add(Task(instance_id=instance_id, error=error))
+        session.add(
+            Task(
+                instance_id=instance_id,
+                error=error,
+                work_id=work_id or f"work-{uuid.uuid4().hex[:12]}",
+            )
+        )
         session.commit()
 
 
@@ -255,7 +267,12 @@ async def test_k1_task_error_is_the_primary_source(engine):
     )
     # the producers' REAL shape: DLQ error_message EMPTY, reason present
     _seed_dead_letter(engine, "lane-failed-1")
-    _seed_task(engine, "inst-failed-1", "Agent not found: maintenancer")
+    _seed_task(
+        engine,
+        "inst-failed-1",
+        "Agent not found: maintenancer",
+        work_id="lane-failed-1",
+    )
 
     svc._check_lane_outcome()
     assert await _wait_for(lambda: bool(alerter.calls))
@@ -436,7 +453,7 @@ async def test_k3_completed_with_stale_failed_at_keeps_anchor(engine):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "reason", ["cancelled", "aborted", "orphan_retired"]
+    "reason", ["cancelled", "aborted", "orphan_retired", "watchover_terminated"]
 )
 async def test_k4_non_completed_terminals_are_failure_class(engine, reason):
     """K4 (ruled): ANY discriminated non-completed terminal means the
@@ -540,7 +557,7 @@ async def test_k5_historical_anchor_is_not_voided(engine):
     old_id = svc.fences.record_anchor(KIND_DISK_CLEANUP, "")
     svc.fences.update_anchor(old_id, "lane-historical")
     backdated = (
-        datetime.now(timezone.utc) - timedelta(hours=25)
+        datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=25)
     ).isoformat()
     with Session(engine) as session:
         row = session.get(DiskWatchdogLaneAnchor, old_id)
@@ -570,6 +587,180 @@ async def test_k5_historical_anchor_is_not_voided(engine):
     assert [
         c for c in alerter.calls if "lane-historical" in str(c.get("payload", ""))
     ] == []
+
+
+# ── L1: the lane age guard is TZ-SAFE (naive-to-naive) ─────────────────
+
+
+def _backdate_anchor(engine, anchor_id, *, hours):
+    """Write a PRODUCTION-format (naive-UTC) dispatched_at stamp."""
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
+
+    stamp = (
+        datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+    ).isoformat()
+    with Session(engine) as session:
+        row = session.get(DiskWatchdogLaneAnchor, anchor_id)
+        row.dispatched_at = stamp
+        session.add(row)
+        session.commit()
+    return stamp
+
+
+@pytest.mark.asyncio
+async def test_l1_naive_18h_anchor_is_examined_and_voided(engine):
+    """L1: a naive 18 h-old stamp is IN-WINDOW and a failed lane on it IS
+    voided + alerted (the ``.timestamp()`` bug judged 17–24 h old lanes
+    out-of-window on UTC+7 — a silent I2 hole)."""
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    anchor_id = _arm_lane(svc, "lane-18h")
+    _backdate_anchor(engine, anchor_id, hours=18)
+    now = datetime.now(timezone.utc).isoformat()
+    _lane_fails(
+        svc,
+        _real_job(
+            "lane-18h",
+            admission_state="done",
+            terminal_reason="failed",
+            failed_at=now,
+        ),
+    )
+
+    svc._check_lane_outcome()
+    assert await _wait_for(lambda: bool(alerter.calls)), (
+        "an 18 h-old in-window failed lane was never examined"
+    )
+    assert storage.latest_anchor(engine, svc.fences.population()) is None
+
+
+@pytest.mark.asyncio
+async def test_l1_naive_25h_anchor_stands(engine):
+    """L1: a naive 25 h-old stamp is OUT-of-window — the historical
+    anchor stands and is never voided."""
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    anchor_id = _arm_lane(svc, "lane-25h")
+    _backdate_anchor(engine, anchor_id, hours=25)
+    _lane_fails(
+        svc, _real_job("lane-25h", admission_state="done", terminal_reason="failed")
+    )
+
+    svc._check_lane_outcome()
+    await asyncio.sleep(0.05)
+    assert storage.latest_anchor(engine, svc.fences.population()) is not None
+    assert alerter.calls == []
+
+
+@pytest.mark.asyncio
+async def test_l1_unparseable_dispatched_at_never_voids(engine):
+    """L1: an unparseable/mixed stamp ⇒ UNKNOWN age ⇒ never void."""
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
+
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    anchor_id = _arm_lane(svc, "lane-badts")
+    with Session(engine) as session:
+        row = session.get(DiskWatchdogLaneAnchor, anchor_id)
+        row.dispatched_at = "not-a-timestamp"
+        session.add(row)
+        session.commit()
+    _lane_fails(
+        svc, _real_job("lane-badts", admission_state="done", terminal_reason="failed")
+    )
+
+    svc._check_lane_outcome()
+    await asyncio.sleep(0.05)
+    assert storage.latest_anchor(engine, svc.fences.population()) is not None
+    assert alerter.calls == []
+
+
+# ── L2: work_id task correlation (a reused instance cannot hide it) ────
+
+
+@pytest.mark.asyncio
+async def test_l2_work_id_beats_instance_newest(engine):
+    """L2: the task is correlated by ``work_id == job_id`` — a NEWER
+    clean task on the SAME (reused) instance must not hide the error."""
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    _arm_lane(svc, "lane-reused")
+    now = datetime.now(timezone.utc).isoformat()
+    _lane_fails(
+        svc,
+        _real_job(
+            "lane-reused",
+            admission_state="done",
+            terminal_reason="failed",
+            failed_at=now,
+            instance_id="inst-reused",
+        ),
+    )
+    _seed_task(
+        engine, "inst-reused", "boom: the reclaim agent crashed",
+        work_id="lane-reused",
+    )
+    _seed_task(engine, "inst-reused", None)  # NEWER, clean, other work_id
+
+    svc._check_lane_outcome()
+    assert await _wait_for(lambda: bool(alerter.calls))
+    hits = [c for c in alerter.calls if "TERMINAL" in str(c.get("text", ""))]
+    assert hits
+    assert "boom: the reclaim agent crashed" in str(hits[0]["payload"]["error"])
+
+
+# ── L3: pin strength / cheap fidelity ──────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_l3_uppercase_completed_keeps_anchor(engine):
+    """L3: terminal_reason is CASE-NORMALIZED — ``Completed`` stands."""
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    _arm_lane(svc, "lane-upper")
+    _lane_fails(
+        svc,
+        _real_job("lane-upper", admission_state="done", terminal_reason="Completed"),
+    )
+
+    svc._check_lane_outcome()
+    await asyncio.sleep(0.05)
+    assert storage.latest_anchor(engine, svc.fences.population()) is not None
+    assert alerter.calls == []
+
+
+@pytest.mark.asyncio
+async def test_l3_stalled_lane_alerts_beyond_the_bound(engine):
+    """L3: a lane stuck queued/active beyond LANE_STALL_S says so once."""
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    anchor_id = _arm_lane(svc, "lane-wedged")
+    _backdate_anchor(engine, anchor_id, hours=7)
+    _lane_fails(svc, _real_job("lane-wedged", admission_state="active"))
+
+    svc._check_lane_outcome()
+    assert await _wait_for(lambda: bool(alerter.calls))
+    hits = [c for c in alerter.calls if "STUCK" in str(c.get("text", ""))]
+    assert hits, "a wedged lane emitted no stalled alert"
+    # the anchor is NOT voided (the lane may still terminalize)
+    assert storage.latest_anchor(engine, svc.fences.population()) is not None
+
+
+@pytest.mark.asyncio
+async def test_l3_young_live_lane_does_not_alert(engine):
+    """L3: a healthy young active lane is silent."""
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    _arm_lane(svc, "lane-young")
+    _lane_fails(svc, _real_job("lane-young", admission_state="active"))
+
+    svc._check_lane_outcome()
+    await asyncio.sleep(0.05)
+    assert alerter.calls == []
 
 
 # ── I3: behavioural registration + honest fallback + distinct keys ─────
