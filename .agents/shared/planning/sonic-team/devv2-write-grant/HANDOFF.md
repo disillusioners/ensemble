@@ -1,115 +1,81 @@
-# HANDOFF-v2 — devv2-write-grant
+# HANDOFF-v2 — devv2-write-grant (REVISED after REVIEW: NEEDS-REVISION / TEST: PASS)
 
 HANDOFF_PATH = .agents/shared/planning/sonic-team/devv2-write-grant/HANDOFF.md
-Commission: grant `developer[v2]` its write tools (`edit_file` + `write_file`), STAGE ONLY.
-Authority: Emperor decision 2026-12-14T02:12Z (v2 Q&A page Q1, verbatim): "Give it write tools (edit_file + write_file)".
-Base: `origin/latest c06dedc20` · Integration branch: `sonic/devv2-write-grant` · Release: **v0.32.74** (staged, NOT promoted).
+ABSOLUTE (branch worktree): /home/nea/ensemble-src-wt-devv2-fix/.agents/shared/planning/sonic-team/devv2-write-grant/HANDOFF.md
+Commission: grant `developer[v2]` its write tools (`edit_file` + `write_file`), STAGE ONLY. Authority: Emperor decision 2026-12-14T02:12Z (verbatim): "Give it write tools (edit_file + write_file)".
+Fix tip: `409e874cca3e3de7a6487d80165d2b716b900b9a` · Release remains **v0.32.74** (staged in the previous round, untouched by this fix).
+ALL CITES BELOW WERE RE-READ AT `409e874cc` unless a different sha is named.
 
 ## Files touched across modules
 
-Two modules, disjoint file sets, merged in order:
+**Module 1 `devv2-write-grant`** (`d8a00955e`): `agents/developer[v2]/meta.json` (+1/−1, deny → `[]`); `tests/unit/tools/test_ephemeral_bash_tripwire.py` (+19/−12 roster re-pin); `…/proof/prove_grant.py` (+168 new); `…/evidence/01..08_*.txt` (+8 new).
+**Module 2 `devv2-write-grant-pin`** (`0e359bba5`): `daemon/tools/upgrade_tools.py` (+1/−1), `scripts/upgrade/lib.sh` (+1/−1) — PIPELINE_SCRIPTS FLOOR+REV `f84502d3d…` → `873d088e9…`; `…/evidence/09_pipeline_pin.txt` (+34 new).
+**Module 3 `devv2-write-grant-fix`** (`409e874cc`): `.agents/shared/planning/tool-usage-metrics-p1/allowlists.json` (+5/−8, REGENERATED); `tests/unit/tools/test_developer_v2_write_grant_pin.py` (+81 new); `…/evidence/10_allowlists_regen.txt` (+64 new).
 
-**Module 1 `devv2-write-grant`** (`d8a00955e`, one coder, ONE tracked config file):
-
-| File | Change |
-|---|---|
-| `agents/developer[v2]/meta.json` | +1/−1 — `tools.deny: ["edit_file","write_file"]` → `[]`. `tools.allow` BYTE-IDENTICAL; `recursion_limit_multiplier: 7` untouched; no version bump; no `team_members` change. |
-| `tests/unit/tools/test_ephemeral_bash_tripwire.py` | +19/−12 — ceremony re-pin: `DESIGN_13` → `DESIGN_BASH_ONLY` (12 entries, `developer[v2]` dropped), test renamed `test_exactly_13_…` → `test_exactly_12_bash_only_writers`, attribution in the constant + docstrings. Assertion body unchanged. |
-| `.agents/shared/planning/sonic-team/devv2-write-grant/proof/prove_grant.py` | +168 (new) — in-process proof harness. |
-| `.agents/shared/planning/sonic-team/devv2-write-grant/evidence/01..08_*.txt` | +8 files (new). |
-
-**Module 2 `devv2-write-grant-pin`** (`0e359bba5`) — release-infrastructure obligation exposed by the ENSEMBLE-53 lane, NOT by the grant:
-
-| File | Change |
-|---|---|
-| `daemon/tools/upgrade_tools.py` | +1/−1 — `PIPELINE_SCRIPTS_FLOOR_COMMIT` `f84502d3d…` → `873d088e9…` |
-| `scripts/upgrade/lib.sh` | +1/−1 — `PIPELINE_SCRIPTS_REV` `f84502d3d…` → `873d088e9…` (D6-8: the pair travels together) |
-| `.agents/shared/planning/sonic-team/devv2-write-grant/evidence/09_pipeline_pin.txt` | +34 (new) |
-
-Merge commits: `873d088e9` (module 1), `dc72fc239` (module 2). Both `merge --no-ff`, zero conflicts (merge-base == lane base each time).
+Merges: `873d088e9`, `dc72fc239` (`merge --no-ff`, zero conflicts).
 
 ## What changed
 
-- The operative grant is a **deny-list subtraction**, not an allow-list addition. `filesystem` was already in `allow`; `edit_file`/`write_file` are members of that category (`daemon/tools/filesystem.py`, six `@register_tool_category("filesystem")` tools). `resolve_tool_filter` expands allow categories (`daemon/tools/instance.py:570-577`) and subtracts deny LAST (`:579-587`, "deny wins"). Emptying `deny` makes both tools operative with **zero bytes changed in the allow array** — every allow-array/order pin stays byte-identical.
-- Measured resolved set for the REAL versioned meta (`get_registry().get_version("developer","v2")`): **20 → 22, ADDED exactly `['edit_file','write_file']`, REMOVED `[]`**. Re-measured by the integrator on the merged tip and confirmed independently inside the staged payload: `releases/v0.32.74/tool-usage-artifacts/allowlists.json` carries `developer[v2].deny == []`.
-- `meta.json` is **not** a prompt artifact: `VERSIONED_PROMPT_ARTIFACTS` (`daemon/tools/prompt_artifacts.py:119-140`) = soul/rule/workflow/tools_note/tools/skill/memory/growth only. `agents/.prompt-artifacts.sha256` (217 rows) has **zero** `meta.json` rows; the seal map `SEALED_SHA_BASELINES` (`tests/test_chart_image_delivery_e2e.py:1425`, 35 rows) seals `agents/developer[v2]/tools_note.md`, **not** `meta.json`. No prompt version, no Emperor-assent item, no seal value moves.
-- Ceremony artifact: `developer[v2]` left the "bash-only writer" class (bash allowed, no effective write tool). The roster pin asserted 13; it now asserts **12** with the grant named in the test — re-pinned, never deleted or weakened.
-- **Release-infrastructure re-pin (module 2).** `stage.sh live` refused (exit 78) with the ACTUAL captured text:
-  `REFUSING TO STAGE: PIPELINE_SCRIPTS_REV=f84502d3d… does not COVER the shipped executor family. Not present at the stamped commit: scripts/systemd/ensemble-views / scripts/systemd/ensemble-views.service`
-  Those units were added by the ENSEMBLE-53 lane (`54c43dc53`/`aa262c6c5`) after the floor was last bumped. The gate is fail-closed with no override; its stated remedy is the routine per-release re-pin (precedent: "chore(release): bump … (floor/stamp re-pinned to 96fff16ab)"). Both constants now name `873d088e9` — a merge commit containing the whole shipped family, an ancestor of the tree. Stage then reported: `stamp coverage validated: … contains every shipped executor-family path`.
-- **`rollback_safe` was adjudicated on evidence, not assumed.** The first stage attempt refused to derive it (destructive DDL exists somewhere in the migrations tree). Measured: `v0.32.72` is an ancestor of the tip and `v0.32.72..HEAD` changes **zero** files under `daemon/migrations/versions`. The DDL is pre-existing and was already applied before this release, so the script's own rule makes `ENSEMBLE_ROLLBACK_SAFE=1` correct. Stage recorded `rollback_safe=true source=explicit=true`.
+- **The grant** is a deny-list subtraction: `tools.deny ["edit_file","write_file"]` → `[]`, allow array BYTE-IDENTICAL. Allow expansion is `daemon/tools/instance.py:595-601` and deny-wins is `:603-611` (subtraction at `:611`), both read at `409e874cc`. `write_file` is `daemon/tools/filesystem.py:2258`, `edit_file` is `:2718`, both under one of six `@register_tool_category("filesystem")` registrations (count verified = 6 at `409e874cc`).
+- **`meta.json` is not a prompt artifact.** `VERSIONED_PROMPT_ARTIFACTS` is `daemon/tools/prompt_artifacts.py:119`; the write guard is `check_write` at `prompt_artifacts.py:265`, imported as `_check_prompt_artifact_write` (`filesystem.py:36`) and called at `write_file` `:2281` / `edit_file` `:2772` (all read at `409e874cc`). `agents/.prompt-artifacts.sha256` = 217 rows, **0** `meta.json` rows. Seal map `SEALED_SHA_BASELINES` is `tests/test_chart_image_delivery_e2e.py:1425`, 35 rows, sealing `agents/developer[v2]/tools_note.md` but not `meta.json`.
+- **Roster re-pin** (module 1): `DESIGN_BASH_ONLY` at `tests/unit/tools/test_ephemeral_bash_tripwire.py:156`, test `test_exactly_12_bash_only_writers` at `:180` — 12 entries, `developer[v2]` dropped, assertion body preserved.
+- **B1 — regenerated, never hand-edited.** `.agents/shared/planning/tool-usage-metrics-p1/allowlists.json` was stale (carried `developer[v2].deny == ["edit_file","write_file"]`). Regenerated with the artifact's own recorded command (`scripts/gen_tool_usage_allowlists.py`, `main` at `:366`, `--verify` at `:370`). sha256 **before `5c0ccf4f12e821d78a260768503dd3af1ab0b814fc27d9a455680cad7ac3dd88` → after `f66d8b360680928c43867cb332abb5e72b6d50446a7e9c7fb993d606986074e5`**. Regenerated artifact: `developer[v2].deny == []`, `developer.deny == ["edit_file","write_file"]`. **Integrator-run proof at the tip:** `python3 scripts/gen_tool_usage_allowlists.py --agents-dir agents --verify --out …/allowlists.json` → `verify: OK`, **rc=0**, at `409e874cc`.
+- **B1 framing (do not absorb as the grant's defect):** this committed artifact is the same one `wi-1ca84e44` has been carrying — allow-list artifacts committed but never shipped into the payload. The grant TRIPPED a pre-existing staleness; the gate working is the point, and the mechanism (regeneration + `--verify`) is the cure.
+- **B2 — the divergence is AUTHORIZED and now pinned.** `tests/unit/tools/test_developer_v2_write_grant_pin.py` (4 passed) asserts `developer[v2].tools.deny == []` while base `developer.tools.deny == ["edit_file","write_file"]`, naming the Emperor's decision. Per the caller's ruling, recorded in these words: **base keeps its deny because an orchestrator is not a writer; the grant is scoped to `developer[v2]` by the Emperor's ruling and the commission.** POK was NOT curated (not this lane's authority).
+- **C-CITE correction:** the previous handoff's cites came off the detached `bf4bfde6e` checkout (the leader supplied four of them; I propagated them). Every cite in this revision was re-read at `409e874cc`.
 
 ## What is UNTESTED
 
-- **Live-daemon resolution remains UNVERIFIED** and is unverifiable without the Emperor's promote: the running daemon is v0.32.72 reading `releases/v0.32.72/agents`. All runtime evidence is in-process against the merged tree; the staged payload carries the right meta and the right derived allow-lists, but nothing has *booted* v0.32.74.
-- **No promote was performed** (fenced). Staging never flips `current`: `releases/state.json` still reads `current = v0.32.72`.
-- **Leg A was measured by the integrator, not re-run by the coder** (base `c06dedc20` red set, recorded below).
-- **The re-pin's inverse mutation was not re-planted** (`M-ROSTER-1` signature not exercised); only the positive roster assertion ran.
-- **The 5 pre-existing reds were not investigated** — outside this commission.
-- `create_instance_tools` was never stood up; the filter path was proven directly and the real tools were executed, but no tool factory boot was simulated.
-- Module 2's `evidence/09` refusal fragment is explicitly labelled RECONSTRUCTED in the file (the module did not capture the live run); the actual captured text is quoted above from the integrator's run.
+- **Live-daemon resolution remains UNVERIFIED** — no v0.32.74 boot; the running daemon is v0.32.72. All runtime evidence is in-process.
+- **No promote** (fenced). `state.json current` is still `v0.32.72`.
+- The new B2 pin was **not mutation-proven** (`agents/**` is fenced from editing in this module).
+- `create_instance_tools` was never stood up; `prove_grant.py` resolves the filter directly.
+- The F6 pre-fix RED was measured by the integrator (this round), not only inferred from the reviewer's finding.
+- Module 2's `evidence/09` refusal fragment is labelled RECONSTRUCTED in the file; the actual captured text was quoted in the previous handoff revision.
 
 ## Known risks
 
-1. **Privilege expansion is real and broader than "two tools".** `developer[v2]` can now write any file inside its resolved workdir scope except versioned prompt artifacts (soul/rule/workflow/tools_note/tools/skill/memory/growth → refused by `_check_prompt_artifact_write`). `agents/*/meta.json`, `daemon/**`, `tests/**` are **not** prompt artifacts and are writable. That is the Emperor's decision, but reviewers should weigh it as an authority change.
-2. **Ephemeral routing seam moved.** `developer[v2]` previously reached disk through `bash` (tripwire + post-call reconciler); it now also writes through `write_file`/`edit_file`, which run `_apply_ephemeral_redirect` before the prompt-artifact guard. Both lanes are covered; the router path was not separately exercised for this agent.
-3. **Planning-doc drift is DISCLOSED, NOT FIXED.** `.agents/shared/planning/ephemeral-split/**` still says "13 bash-only writers". Another lane's ruling artifacts, outside this fence; only the executable pin moved.
-4. **`v0.32.73` is a pushed tag with NO release.** It was cut before the executor-family gate fired; `stage.sh` requires `HEAD == tag == origin/latest`, so it can never be staged. It was **not** moved or deleted (`never re-cut an already-pushed tag`) — its disposition belongs to the ceremony lane. No `releases/v0.32.73` directory was ever created (verified absent). `v0.32.74` supersedes it.
-5. **Stage advanced the scripts pin**: `scripts pin advanced: T_old=1fa9a9458 T_new=cb8f147d8 (/home/nea/ensemble-src-wt-scripts-pin/scripts/upgrade)`. The ceremony's pinned scripts dir is now ≥ the new floor, which is what prevents a stale-scripts refusal at arm time.
-6. **5 pre-existing reds at `origin/latest` remain** (identical base vs merged tip, net-new 0): `test_maintenancer_spawn_resolves_tools.py::TestRealMaintenancerMetaShape::test_real_meta_allow_is_exact_category_set` (the `maintenancer` deny entry `git_commit` is neither a known category nor a known tool — the boot warning is the same defect), `test_anomaly_report_grant_pins.py::TestTheSealMapAfterTheGrant::test_the_seal_map_is_zero_stale`, `test_filesystem_absolute_path.py::test_absolute_path_no_workdir[glob_files]`, `…[grep_files]`, `test_chart_image_delivery_e2e.py::TestPhaseDDoesNotModifySealedArtifacts::test_phase_d_does_not_modify_sealed_artifacts`. The seal node's **4 mismatches are byte-identical** to base (`daemon/sources/registry.py`, `daemon/sources/adapters/discord/adapter.py`, `daemon/constants.py`, `agents/leader/rule.md`) — pre-existing drift, no new row.
-7. **Post-stage docs commit.** This HANDOFF refresh is committed after the release tag, so `origin/latest` advances by ONE docs-only file over `v0.32.74`. Disclosed for the ceremony's staleness check (S4 names exactly `.agents/shared/planning/sonic-team/devv2-write-grant/HANDOFF.md`).
+1. **C-MEASURE — `20→22` is a PARTIAL-UNIVERSE count, not a full-universe one.** `proof/prove_grant.py` scans only the filesystem tool objects and calls `resolve_tool_filter` without `all_tool_names` / `expand_allow_for_innate_skills`. The DELTA (+2 / −0) is structurally sound and independently corroborated by the staged payload (`releases/v0.32.74/tool-usage-artifacts/allowlists.json` carries `developer[v2].deny == []`), but the absolute counts are not a whole-daemon count.
+2. **C8 — the write surface is process-permitted, not workdir-confined.** `_resolve_within_workdir` is `daemon/tools/filesystem.py:920`; RELATIVE escapes are refused (`ERROR: Path escapes workdir boundary: …`), but the absolute-path branch (`:~949`) returns the path without a boundary check. The previous revision understated this: `developer[v2]` can write any process-permitted path, with versioned prompt artifacts the only tool-level refusal.
+3. **Privilege expansion**: `agents/*/meta.json`, `daemon/**`, `tests/**` are writable (they are not prompt artifacts). That is the Emperor's decision, but it is an authority change.
+4. **Ephemeral routing seam moved**: this agent now writes through `write_file`/`edit_file` (`_apply_ephemeral_redirect` runs before the prompt-artifact guard) as well as `bash`.
+5. **Planning-doc drift DISCLOSED, NOT FIXED**: `.agents/shared/planning/ephemeral-split/**` still says "13 bash-only writers" (another lane's ruling artifacts).
+6. **`v0.32.73` is a pushed tag with NO release** — superseded by v0.32.74; disposition belongs to the ceremony lane. No `releases/v0.32.73` directory ever existed.
+7. **The regenerated artifact will drift again on the next grant** — its provenance fields now name this lane's commits (agents `d8a00955e`, scripts `0e359bba5`, tree `e957d1c7e`). The B2 pin hard-codes the divergence; a future intentional change to base `developer` would need that pin revisited (by design).
+8. **5 pre-existing reds at `origin/latest`** — see the leg table; unchanged, not investigated.
 
 ## How to verify
 
 ```bash
-git diff c06dedc20 v0.32.74 --stat          # 2 modules: deny line, roster re-pin, 2-line floor/stamp re-pin, proof pack
-git diff c06dedc20 v0.32.74 -- 'agents/developer[v2]/meta.json'   # exactly: deny ["edit_file","write_file"] -> []
-bash tests/test_pipeline_scripts_floor_stamp.sh     # PASS=48 FAIL=0 (floor==stamp==873d088e9, ancestor)
-bash tests/test_executor_family_payload.sh          # 130 passed, 0 failed
-python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree .   # PROMPT-BASELINE: OK, 217
-sha256sum agents/.prompt-artifacts.sha256           # 1ea783c9…b5bf (identical to c06dedc20)
-./scripts/run_tests_scrubbed.sh -q --tb=no \
-  tests/test_tool_filter.py tests/unit/test_mcp_tool_filter.py \
-  tests/unit/test_mcps_gateway_tool_filter.py \
-  tests/integration/test_maintenancer_spawn_resolves_tools.py \
-  tests/unit/test_anomaly_report_grant_pins.py \
-  tests/unit/tools/test_privileged_category_system_log.py \
-  tests/unit/tools/test_ephemeral_bash_tripwire.py \
-  tests/unit/test_filesystem_write_race_fix.py \
-  tests/unit/test_filesystem_absolute_path.py \
-  "tests/test_chart_image_delivery_e2e.py::TestPhaseDDoesNotModifySealedArtifacts::test_phase_d_does_not_modify_sealed_artifacts"
-# 5 failed / 214 passed / 2 skipped — the SAME 5 as base (net-new 0)
+# B1 freshness, proven at the tip (expect: verify: OK / rc=0)
+python3 scripts/gen_tool_usage_allowlists.py --agents-dir agents --verify \
+  --out .agents/shared/planning/tool-usage-metrics-p1/allowlists.json
+sha256sum .agents/shared/planning/tool-usage-metrics-p1/allowlists.json
+# f66d8b360680928c43867cb332abb5e72b6d50446a7e9c7fb993d606986074e5
+./scripts/run_tests_scrubbed.sh -q tests/unit/tools/test_tool_usage_digest_registration.py   # F6
+./scripts/run_tests_scrubbed.sh -q tests/unit/tools/test_developer_v2_write_grant_pin.py    # B2 pin
+bash tests/test_pipeline_scripts_floor_stamp.sh      # PASS=48 FAIL=0
+bash tests/test_executor_family_payload.sh           # 130 passed
+python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree .   # 217 OK
 ```
 
-Gate legs (numbers):
+**Declared leg set (F6 INSIDE the set):** `tests/test_tool_filter.py`, `tests/unit/test_mcp_tool_filter.py`, `tests/unit/test_mcps_gateway_tool_filter.py`, `tests/integration/test_maintenancer_spawn_resolves_tools.py`, `tests/unit/test_anomaly_report_grant_pins.py`, `tests/unit/tools/test_privileged_category_system_log.py`, `tests/unit/tools/test_ephemeral_bash_tripwire.py`, `tests/unit/test_filesystem_write_race_fix.py`, `tests/unit/test_filesystem_absolute_path.py`, `tests/unit/tools/test_tool_usage_digest_registration.py` (**F6**), `tests/test_chart_image_delivery_e2e.py::TestPhaseDDoesNotModifySealedArtifacts::test_phase_d_does_not_modify_sealed_artifacts`.
 
-| Leg | Tree | Reds |
-|---|---|---|
-| A (base) | `c06dedc20` | 5 failed / 214 passed / 2 skipped |
-| B (module) | `d8a00955e` (post re-pin) | 5 failed / 214 passed / 2 skipped |
-| C (merged) | `dc72fc239` then `cb8f147d8` | 5 failed / 214 passed / 2 skipped |
+| Leg | Tree | Result (integrator env, F6 in set) | F6 |
+|---|---|---|---|
+| A base | `c06dedc20` | 5 failed / 238 passed / 2 skipped | GREEN |
+| B pre-fix | `cb8f147d8` | 6 failed / 237 passed / 2 skipped | **RED** |
+| C fix tip | `409e874cc` | 5 failed / 238 passed / 2 skipped | GREEN |
 
-**Net-new reds = 0 on all three legs.**
+**Net-new reds at the fix tip vs base = 0** (set-difference over the red node ids, F6 inside). The pre-fix tree carried exactly ONE net-new red — `tests/unit/tools/test_tool_usage_digest_registration.py::test_committed_bundle_equals_generator_output` — which is the F6 node the reviewer found; it is now green.
 
-Release receipts:
-
-| Item | Value |
-|---|---|
-| Version | `v0.32.74` (derived at stage time from the live census: releases dir max was `v0.32.72`; `v0.32.73` cut then abandoned) |
-| Tag (annotated) | object `3e03ad61f2d9bc21e1acd046c3fc60a2fb252311`, peeled `^{}` = `cb8f147d8295ae528097f8882d6e30ff74d08785` |
-| `origin/latest` after push | `cb8f147d8295ae528097f8882d6e30ff74d08785` (read back via `git ls-remote`) |
-| Staged tree | `/home/nea/agents-ensemble/releases/v0.32.74` (180M) |
-| BE provenance | git_head `cb8f147d8…`, git_dirty `false`, artifact_sha256 `d688d1e7…98cf9`, build_at `2026-12-14T04:16:28Z`, tool `pyinstaller:ensemble.spec` |
-| FE provenance | git_head `cb8f147d8…`, git_dirty `false`, artifact_sha256 `77586ecd…45fa7`, build_at `2026-12-14T04:12:42Z`, tool `npm run build:frontend` |
-| rollback_safe | `true`, `source=explicit=true` (empty migration delta `v0.32.72..v0.32.74`), known_schema_gen `20261212_000004_create_live_view_interactive_commits.sql` |
-| Flip | NONE — `state.json current` still `v0.32.72`; history rows `stage-scripts-advance` + `staged` |
+**Figures / environment caveat (measured figures win):** the tester's environment measured **3 failed / 216 passed / 2 skipped on all three legs** for the pre-F6 10-file set; its red set was `test_maintenancer_spawn_resolves_tools…test_real_meta_allow_is_exact_category_set`, `test_anomaly_report_grant_pins…test_the_seal_map_is_zero_stale`, `test_chart_image_delivery_e2e…test_phase_d_does_not_modify_sealed_artifacts`. The integrator's earlier `5F/214P/2S` was **NOT REPRODUCED**: the two `test_filesystem_absolute_path.py::test_absolute_path_no_workdir[glob_files|grep_files]` nodes are environment-dependent (red here, green there) and are not part of the claim. The red SET is identical across all three legs in both environments; only those two env-dependent nodes differ.
 
 ## Bash-raises used
 
-- Provisional raises on the test legs (tool timeout 1700 s / 700 s; actual wall ≈10 s each).
-- Two background `proc` jobs (FE build, 2× PyInstaller stage builds) — no blocking waits.
-- No force-push, no `git push --tags` (explicit refspecs only), no `git add -A`, no `git stash`.
+- This round: no raise consumed (all commands well under 600 s; legs ran ~15 s each).
+- Prior rounds: two provisional raises on test legs (tool timeout 1700 s / 700 s, actual ≈10 s), two background `proc` jobs for FE build + stage. No force-push, no `git push --tags`, no `git add -A`, no `git stash`.
 
 ## Complexity self-assessment
 
-**medium.** The grant itself is a one-line deny-list subtraction in one config file, with no daemon code, no schema, no migration — but the commission carries real weight: a runtime proof with a live trap (`list_tools_by_category()` is degenerate in a bare process and must be populated through `scan_tools_for_full_docs` on real tool objects), a 3-leg A/B comparison whose base is already RED, baseline/seal identity, a pin that legitimately goes red and must be re-pinned, a release-infrastructure re-pin forced by another lane's files, a `rollback_safe` adjudication, and a full cut/stage cycle. No handover was raised; no override was consumed.
+**medium** (unchanged; no handover raised, no override consumed). A one-line deny subtraction whose weight is proof + ceremony: a runtime proof with a live registry trap, a 3-leg A/B whose base is already RED, baseline/seal identity, a roster re-pin, a release-infrastructure re-pin, a `rollback_safe` adjudication, a full cut/stage, and now a review round that added a regenerated artifact plus a divergence pin.
