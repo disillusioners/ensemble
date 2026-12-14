@@ -798,3 +798,111 @@ class TestP9NegativeControls:
         )
         assert narrow is not None
         assert wide is not None, "the 6-member auto-continue selector must survive"
+
+
+# ═════════════════════════════════════════════════════════════════════════
+# P-FENCE-CLAIM (B31/E17) — the heartbeat claim-gate bypass
+# (code-review D1: the fence was implemented but had NO pin, so the
+#  P-FENCE-CLAIM mutation leg could not go RED)
+# ═════════════════════════════════════════════════════════════════════════
+
+
+class TestPB31ClaimGateHeartbeat:
+    """``TaskProcessor.claim_task`` completes a superseded instance's
+    ``heartbeat_emit_stuck`` Task as a SILENT no-op.
+
+    The repository's type-scoped carve-out (``task.task_type =
+    :heartbeat_emit_stuck`` OR instance not PAUSED/TERMINATED) makes a
+    heartbeat row claimable over a terminal instance — the exact B31/E17
+    bypass. The fence is consulted at the CALLER (``task_processor.py``;
+    ``task/repository.py`` stays NO EDIT). Mutation P-FENCE-CLAIM removes
+    that consult ⇒ the superseded heartbeat is claimed/run ⇒ RED.
+    """
+
+    def _processor(self, engine):
+        from daemon.repositories.task.repository import TaskRepository
+        from daemon.services.task_processor import TaskProcessor
+
+        task_repo = TaskRepository(engine)
+        manager = make_manager(
+            engine,
+            execution_gate=None,
+            _queue_repository=None,
+        )
+        return TaskProcessor(task_repo, manager), task_repo
+
+    def _seed_due_heartbeat(self, repo, instance_id: str):
+        from datetime import datetime, timedelta, timezone
+
+        from daemon.repositories.task.models import TaskType
+
+        due = datetime.now(timezone.utc) - timedelta(seconds=1)
+        return repo.create_one_shot_heartbeat(
+            TaskType.HEARTBEAT_EMIT_STUCK.value, instance_id, due
+        )
+
+    def test_a_superseded_instances_heartbeat_is_completed_as_a_noop(self):
+        import json
+
+        from daemon.repositories.task.models import TaskStatus
+
+        engine = make_engine()
+        superseded = seed_instance(engine, status="terminated")
+        successor = seed_instance(engine, status="idle")
+        write_supersession_row(
+            engine,
+            predecessor_instance_id=superseded,
+            successor_instance_id=successor,
+        )
+        processor, repo = self._processor(engine)
+        task = self._seed_due_heartbeat(repo, superseded)
+
+        claimed = processor.claim_task("worker-b31")
+
+        assert claimed is None, (
+            "a superseded instance's heartbeat must NOT be handed to a worker"
+        )
+        row = repo.get(task.id)
+        assert row.status == TaskStatus.COMPLETED.value, (
+            "the fenced heartbeat is completed as a silent no-op "
+            f"(status={row.status})"
+        )
+        assert json.loads(row.result) == {
+            "success": True,
+            "emission": "no_op",
+            "reason": "superseded_target",
+        }, (
+            "the fenced heartbeat's result payload must name the silent "
+            f"no-op reason (result={row.result!r})"
+        )
+
+    def test_the_negative_control_a_non_superseded_heartbeat_is_claimed(self):
+        """Non-vacuity: the SAME claim path still hands a non-superseded
+        heartbeat to the worker (no supersession row ⇒ no fence)."""
+
+        from daemon.repositories.task.models import TaskStatus
+
+        engine = make_engine()
+        live = seed_instance(engine, status="running")
+        processor, repo = self._processor(engine)
+        task = self._seed_due_heartbeat(repo, live)
+
+        claimed = processor.claim_task("worker-b31")
+
+        assert claimed is not None, "the fence must not swallow a live heartbeat"
+        assert claimed.id == task.id, (
+            f"the live heartbeat must be the row claimed (claimed={claimed.id})"
+        )
+        assert claimed.task_type == "heartbeat_emit_stuck", (
+            f"the claimed row must be the heartbeat (got={claimed.task_type!r})"
+        )
+        # the claim itself: the row is RUNNING under THIS worker, never
+        # completed as the fenced no-op the positive control asserts.
+        row = repo.get(task.id)
+        assert row.status == TaskStatus.RUNNING.value, (
+            "the live heartbeat is CLAIMED (running), not completed as a "
+            f"no-op (status={row.status})"
+        )
+        assert row.worker_id == "worker-b31", (
+            f"the claim must be owned by the claiming worker (got={row.worker_id!r})"
+        )

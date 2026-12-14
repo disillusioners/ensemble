@@ -12,11 +12,13 @@ Design rules (all normative in the plan):
 * **Idempotent** (D11 / §9.10): every releaser is a keyed delete, a
   guarded one-way UPDATE, or an exactly-once CAS — a second run releases
   nothing and reports ``already_absent``.
-* **Non-best-effort**: a releaser NEVER swallows a failure — it raises,
-  the resolver records a ``failed`` receipt, and the tombstone stays
-  ``pending`` for the reconcile (§4.5 / §9.3). The one place a failure
-  is deliberately tolerated is the schedule cancel's already-terminal
-  ``ValueError`` (R5's idempotency contract).
+* **Receipt-returning, failure-visible**: a releaser RETURNS a receipt
+  rather than raising — a genuine failure becomes a ``failed`` receipt
+  (never silently swallowed) and the tombstone stays ``pending`` for the
+  reconcile (§4.5 / §9.3). Two things are DELIBERATELY best-effort: the
+  schedule cancel's already-terminal ``ValueError`` (R5's idempotency
+  contract) and the rebound/metric EMIT (:func:`_emit_rebound`, which
+  never breaks the act).
 * **Never the creator key** (B1): R5/R6/R15 enumerate arms through the
   C1 binding carrier (``instance_mappings`` rows with
   ``mapping_metadata['bound_to_caller']`` and
@@ -190,6 +192,54 @@ def _emit_rebound(handle: str, source_id: str) -> None:
         )
 
 
+def _rebound_receipt(
+    source_id: str,
+    *,
+    noun: str = "arm",
+    action: str = "not cancelled",
+    contract: str = "B1 TOCTOU re-resolve, §4.1 R5/P-18",
+    release_fn: str = "daemon/services/scheduling_service.py::cancel_schedule",
+    storage: str = "instance_mappings",
+) -> ReleaseOutcome:
+    """The §4.5 receipt entry for a ``not_released_rebound_to_other`` row.
+
+    ONE parameterized shape for both decided non-releases — the R5
+    schedule CANCEL and the R13 carrier RESET (P-18 / A2). Each caller
+    keeps its own note verb and storage coordinates, so the audited shape
+    (and the closed-vocabulary status token) renders exactly as before.
+    """
+    return ReleaseOutcome(
+        count=0,
+        status=RECEIPT_REBOUND,
+        note=(
+            f"{noun} {source_id} re-bound to another instance — "
+            f"{action} ({contract})"
+        ),
+        list_fn="daemon/repositories/source/repository.py::"
+        "list_instance_mappings_for_instance",
+        release_fn=release_fn,
+        storage=storage,
+    )
+
+
+def _not_reset_rebound_receipt(source_id: str) -> ReleaseOutcome:
+    """The §4.5 receipt entry for a re-bound arm under R13 (the carrier).
+
+    Thin specialization of :func:`_rebound_receipt` — the action it
+    declined is the CARRIER RESET, not a schedule cancel; the token stays
+    ``not_released_rebound_to_other``.
+    """
+    return _rebound_receipt(
+        source_id,
+        noun="carrier",
+        action="NOT reset",
+        contract="R13 TOCTOU re-resolve, §4.1 R13",
+        release_fn="daemon/repositories/source/repository.py::"
+        "apply_scheduler_defer_state",
+        storage="source_configs.config",
+    )
+
+
 # ─────────────────────────────────────────────────────────────────────
 # R5 / R6 / R15 — armed schedules BOUND to I (the C1 carrier)
 # ─────────────────────────────────────────────────────────────────────
@@ -213,6 +263,8 @@ async def _release_schedule_configs(
 
     cancelled = 0
     already = 0
+    late_rebound: list[str] = []
+    late_unbound: list[str] = []
     outcomes: list[ReleaseOutcome] = []
 
     for mapping in scan.bound:
@@ -224,6 +276,25 @@ async def _release_schedule_configs(
         status_value = getattr(getattr(row, "status", None), "value", row.status)
         if status_value == "cancelled":
             already += 1
+            continue
+        # ── R5 TOCTOU re-resolve, PER-CANCEL (B1, §4.1 R5/P-18) ──────
+        # ``_rescan_arms`` above is a SNAPSHOT. A ``_reuse_alarm`` re-bind
+        # that lands between the scan and THIS cancel moves the arm to
+        # another LIVE caller — cancelling it would silently kill that
+        # caller's standing duty (the B1 over-reach). Re-read the arm's
+        # CURRENT bound instance from its C1 mapping row IMMEDIATELY
+        # before each cancel; a foreign binding is a DECIDED non-release
+        # (receipt entry + counter), never a cancel.
+        current = await asyncio.to_thread(
+            source_repo.get_instance_mapping, source_id, mapping.external_user_id
+        )
+        if current is None:
+            late_unbound.append(source_id)
+            continue
+        if getattr(current, "agent_instance_id", None) != instance_id:
+            late_rebound.append(source_id)
+            _emit_rebound("schedule_configs", source_id)
+            outcomes.append(_rebound_receipt(source_id))
             continue
         try:
             from daemon.services.scheduling_service import cancel_schedule
@@ -242,22 +313,9 @@ async def _release_schedule_configs(
 
     for source_id in scan.rebound:
         _emit_rebound("schedule_configs", source_id)
-        outcomes.append(
-            ReleaseOutcome(
-                count=0,
-                status=RECEIPT_REBOUND,
-                note=(
-                    f"arm {source_id} re-bound to another instance — "
-                    "not cancelled (B1 TOCTOU re-resolve, §4.1 R5/P-18)"
-                ),
-                list_fn="daemon/repositories/source/repository.py::"
-                "list_instance_mappings_for_instance",
-                release_fn="daemon/services/scheduling_service.py::cancel_schedule",
-                storage="instance_mappings",
-            )
-        )
+        outcomes.append(_rebound_receipt(source_id))
 
-    for source_id in scan.unbound:
+    for source_id in scan.unbound + late_unbound:
         outcomes.append(
             ReleaseOutcome(
                 count=0,
@@ -273,15 +331,16 @@ async def _release_schedule_configs(
             )
         )
 
+    all_unbound = len(scan.unbound) + len(late_unbound)
     if cancelled:
         status = RECEIPT_RELEASED
-    elif scan.unbound:
+    elif all_unbound:
         status = RECEIPT_CLASSIFICATION_UNKNOWN
     else:
         status = RECEIPT_ALREADY_ABSENT
     note = (
         f"cancelled={cancelled} already_terminal={already} "
-        f"rebound={len(scan.rebound)} unbound={len(scan.unbound)}"
+        f"rebound={len(scan.rebound) + len(late_rebound)} unbound={all_unbound}"
     )
     outcomes.insert(
         0,
@@ -319,7 +378,12 @@ async def _release_schedule_executions(
 
     SECOND in the release order (§4.2): the carrier is clean before the
     durable delivery rows are deleted. The carrier clear is BINDING-
-    CHECKED (an arm re-bound to Q keeps Q's deferral state).
+    CHECKED: ``_rescan_arms`` classifies each arm, then — per item — the
+    arm's current C1 mapping row is re-read IMMEDIATELY before its reset.
+    An arm re-bound to another instance (Q) is SKIPPED (recorded
+    ``not_released_rebound_to_other``; Q keeps its deferral state) and
+    excluded from ``carriers_cleared``; a vanished binding is recorded
+    ``not_released_classification_unknown`` (never act on doubt, §4.3).
     """
     from daemon.repositories.source.models import (
         ExecutionStatus,
@@ -347,10 +411,32 @@ async def _release_schedule_executions(
     source_repo = SQLModelSourceRepository(engine)
     scan = _rescan_arms(source_repo, instance_id)
     carriers_cleared = 0
+    late_rebound: list[str] = []
+    late_unbound: list[str] = []
+    skip_outcomes: list[ReleaseOutcome] = []
     for mapping in scan.bound:
         source_id = mapping.source_id
         row = await asyncio.to_thread(source_repo.get_source_config, source_id)
         if row is None:
+            continue
+        # ── R13 TOCTOU re-resolve, PER-RESET (mirrors R5/P-18, A2) ─────
+        # ``_rescan_arms`` above is a SNAPSHOT. A ``_reuse_alarm`` re-bind
+        # that lands between the scan and THIS carrier reset moves the arm
+        # to another LIVE caller — resetting the carrier would silently
+        # wipe that caller's deferral state. Re-read the arm's CURRENT
+        # bound instance from its C1 mapping row IMMEDIATELY before each
+        # reset; a foreign binding is a DECIDED non-release (receipt entry
+        # + counter), never a reset.
+        current = await asyncio.to_thread(
+            source_repo.get_instance_mapping, source_id, mapping.external_user_id
+        )
+        if current is None:
+            late_unbound.append(source_id)
+            continue
+        if getattr(current, "agent_instance_id", None) != instance_id:
+            late_rebound.append(source_id)
+            _emit_rebound("schedule_executions", source_id)
+            skip_outcomes.append(_not_reset_rebound_receipt(source_id))
             continue
         config = dict(getattr(row, "config", None) or {})
         had_episode = bool(
@@ -367,23 +453,44 @@ async def _release_schedule_executions(
         if had_episode:
             carriers_cleared += 1
 
-    count = exec_rows + carriers_cleared
-    return [
-        ReleaseOutcome(
-            count=count,
-            status=RECEIPT_RELEASED if count else RECEIPT_ALREADY_ABSENT,
-            note=(
-                f"deferred_execution_rows={exec_rows} "
-                f"carriers_cleared={carriers_cleared} "
-                f"rebound={len(scan.rebound)}"
-            ),
-            list_fn="daemon/repositories/source/repository.py::get_source_config"
-            " + schedule_executions.instance_id",
-            release_fn="daemon/repositories/source/repository.py::"
-            "apply_scheduler_defer_state",
-            storage="schedule_executions + source_configs.config",
+    for source_id in scan.rebound:
+        _emit_rebound("schedule_executions", source_id)
+        skip_outcomes.append(_not_reset_rebound_receipt(source_id))
+
+    for source_id in scan.unbound + late_unbound:
+        skip_outcomes.append(
+            ReleaseOutcome(
+                count=0,
+                status=RECEIPT_CLASSIFICATION_UNKNOWN,
+                note=(
+                    f"carrier {source_id}: the binding row disappeared between "
+                    "the list and the reset — NOT reset on doubt (§4.3)"
+                ),
+                list_fn="daemon/repositories/source/repository.py::"
+                "list_instance_mappings_for_instance",
+                release_fn="daemon/repositories/source/repository.py::"
+                "apply_scheduler_defer_state",
+                storage="source_configs.config",
+            )
         )
-    ]
+
+    count = exec_rows + carriers_cleared
+    summary = ReleaseOutcome(
+        count=count,
+        status=RECEIPT_RELEASED if count else RECEIPT_ALREADY_ABSENT,
+        note=(
+            f"deferred_execution_rows={exec_rows} "
+            f"carriers_cleared={carriers_cleared} "
+            f"rebound={len(scan.rebound) + len(late_rebound)} "
+            f"unbound={len(scan.unbound) + len(late_unbound)}"
+        ),
+        list_fn="daemon/repositories/source/repository.py::get_source_config"
+        " + schedule_executions.instance_id",
+        release_fn="daemon/repositories/source/repository.py::"
+        "apply_scheduler_defer_state",
+        storage="schedule_executions + source_configs.config",
+    )
+    return [summary] + skip_outcomes
 
 
 # ─────────────────────────────────────────────────────────────────────

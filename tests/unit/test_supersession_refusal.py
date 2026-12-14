@@ -432,3 +432,250 @@ class TestPLogBound:
         # with the rate-limit store wiped, the fence still refuses
         self._refuse({"engine": engine}, predecessor, "G1", lambda: 9000.0)
         assert sup._refusal_log_windows, "the store is only a log rate-limiter"
+
+
+# ═════════════════════════════════════════════════════════════════════════
+# A4 (code-review fix pass) — the G1 ``SupersededTargetRefused`` CHAT arm:
+# ZERO silently dropped user messages. The preferred path re-resolves the
+# binding's CURRENT instance and delivers there; the fallback translates
+# LOUDLY (the verbatim product string) — never a 500, never silence.
+# ═════════════════════════════════════════════════════════════════════════
+
+_SID = "telegram"
+_EUID = "u-1"
+
+
+class _SpoolAndMappingRepo:
+    """Spool overrides + the REAL mapping/CAS reads (the auto-heal needs
+    ``repoint_instance_mapping``, so everything but the spool delegates)."""
+
+    def __init__(self, engine):
+        from daemon.repositories.source.repository import SQLModelSourceRepository
+
+        self._real = SQLModelSourceRepository(engine)
+        self.marked: list[tuple] = []
+        self.lost: list[tuple] = []
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def spool_inbound(
+        self, source_id, external_message_id, *, payload=None, edit_token=None
+    ):
+        return "new"
+
+    def mark_enqueued(self, source_id, external_message_id, *, instance_id=None):
+        self.marked.append((source_id, external_message_id, instance_id))
+
+    def mark_lost(
+        self,
+        source_id,
+        external_message_id,
+        *,
+        instance_id=None,
+        error_class=None,
+    ):
+        self.lost.append((source_id, external_message_id, instance_id, error_class))
+
+
+def _seed_binding(engine, *, predecessor, binding_source=_SID, binding_user=_EUID):
+    from daemon.repositories.source.models import InstanceMapping
+    from sqlmodel import Session
+
+    with Session(engine) as session:
+        session.add(
+            InstanceMapping(
+                mapping_id="map-chat-1",
+                source_id=_SID,
+                external_user_id=_EUID,
+                agent_instance_id=predecessor,
+                agent_id="leader",
+                agent_dir="/tmp/leader",
+                mapping_metadata={},
+            )
+        )
+        session.commit()
+
+
+def _chat_registry(engine, monkeypatch, *, predecessor, successor):
+    from types import SimpleNamespace as _NS
+
+    import daemon.sources.registry as registry_module
+    from daemon.services.supersession import SupersededTargetRefused
+    from daemon.sources.mapper import InstanceMapper
+    from daemon.sources.registry import SourceRegistry
+
+    sent: list[object] = []
+    enqueue_calls: list[dict] = []
+
+    async def _send(message):
+        sent.append(message)
+
+    adapter = _NS(source_type="telegram", send=_send)
+
+    async def enqueue_message_job(**kwargs):
+        enqueue_calls.append(kwargs)
+        if kwargs.get("instance_id") == predecessor:
+            raise SupersededTargetRefused(
+                "G1 refusal (test double)",
+                token="superseded-target-refused",
+                source_class="chat",
+                superseded_by=successor,
+            )
+        return _NS(message_id="mq-1")
+
+    manager = make_manager(
+        engine,
+        config=_NS(agents=_NS(directory="/agents")),
+        mission_record_service=None,
+        get_instance_info=lambda _iid: {"status": "idle"},
+        has_live_graph_task=lambda _iid: False,
+        set_injection=lambda *a, **k: None,
+        enqueue_message_job=enqueue_message_job,
+    )
+    repo = _SpoolAndMappingRepo(engine)
+    registry = SourceRegistry.__new__(SourceRegistry)
+    registry._source_repo = repo
+    registry._manager = manager
+    registry.get = lambda _sid: adapter
+
+    # the mapper must resolve to the predecessor (simulating the mapper
+    # record read FAIL-OPENING while G1's own read succeeds — the exact
+    # P-17 edge the A4 arm exists for).
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(
+        InstanceMapper,
+        "get_or_create_instance",
+        AsyncMock(return_value=predecessor),
+    )
+    monkeypatch.setattr(
+        registry_module, "resolve_or_mint_fail_open", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        registry_module, "attach_founding_message_fail_open", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        registry_module, "record_intake_loss", lambda **kwargs: None
+    )
+
+    def _msg():
+        from daemon.sources.base import IncomingMessage
+
+        return IncomingMessage(
+            external_user_id=_EUID,
+            content="hello",
+            source_id=_SID,
+            metadata={"telegram": {"message_id": "ext-1"}},
+        )
+
+    return registry, repo, enqueue_calls, sent, _msg
+
+
+class TestA4TheG1ChatArm:
+    def test_the_g1_typed_arm_also_precedes_the_generic_except(self):
+        """Both typed refusals sit BEFORE the generic ``except Exception``
+        arm — the G1 refusal must never be swallowed as a generic error."""
+        module = _parse("daemon/sources/registry.py")
+        func = _function(module, "_handle_message")
+        handlers = []
+        for node in ast.walk(func):
+            if isinstance(node, ast.Try):
+                for handler in node.handlers:
+                    handlers.append(
+                        ast.unparse(handler.type)
+                        if handler.type is not None
+                        else "BARE"
+                    )
+        assert "SupersededBindingRefusal" in handlers, (
+            "the binding-refusal arm must be present BY TYPE in the handler "
+            f"cascade (handlers={handlers})"
+        )
+        assert "SupersededTargetRefused" in handlers, (
+            "the G1-refusal chat arm is missing — a chat message would be "
+            "silently dropped by the generic arm"
+        )
+        assert handlers.index("SupersededTargetRefused") < handlers.index("Exception"), (
+            "the typed G1 arm must sit BEFORE the generic ``except Exception`` "
+            f"(handlers={handlers})"
+        )
+
+    async def test_a_g1_refused_chat_message_is_delivered_to_the_successor(
+        self, monkeypatch
+    ):
+        """A4 — the zero-drop path: the binding's CURRENT instance is
+        re-resolved (the mapper's §3.7 auto-heal completes the CAS re-point)
+        and the message is re-delivered THERE — never dropped."""
+        from daemon.repositories.source.repository import SQLModelSourceRepository
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="terminated")
+        successor = seed_instance(engine, status="idle")
+        _seed_binding(engine, predecessor=predecessor)
+        write_supersession_row(
+            engine,
+            predecessor_instance_id=predecessor,
+            successor_instance_id=successor,
+            binding_source_id=_SID,
+            binding_external_user_id=_EUID,
+        )
+        registry, repo, enqueue_calls, sent, make_msg = _chat_registry(
+            engine, monkeypatch, predecessor=predecessor, successor=successor
+        )
+
+        await registry._handle_message(_SID, make_msg())
+
+        targets = [call.get("instance_id") for call in enqueue_calls]
+        assert targets == [predecessor, successor], (
+            "the first enqueue is refused at G1; the re-route must deliver "
+            f"to the successor (targets={targets})"
+        )
+        assert repo.marked == [(_SID, "ext-1", successor)], (
+            "the spool row must be marked against the SUCCESSOR delivery"
+        )
+        assert sent == [], "the zero-drop path needs no product-string fallback"
+        # the auto-heal completed the in-place CAS re-point
+        assert (
+            SQLModelSourceRepository(engine)
+            .get_instance_mapping(_SID, _EUID)
+            .agent_instance_id
+            == successor
+        )
+
+    async def test_a_g1_refusal_with_no_live_target_is_translated_loudly(
+        self, monkeypatch
+    ):
+        """A4 fallback: when no DIFFERENT live target can be resolved (here
+        the record names a DIFFERENT binding key — the mapper's binding-key
+        guard refuses the auto-heal), the chat arm sends the verbatim
+        product string — never a 500, never silence."""
+        from daemon.services.supersession import SUPERSEDED_SESSION_PRODUCT_STRING
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="terminated")
+        successor = seed_instance(engine, status="idle")
+        _seed_binding(engine, predecessor=predecessor)
+        write_supersession_row(
+            engine,
+            predecessor_instance_id=predecessor,
+            successor_instance_id=successor,
+            # a DIFFERENT binding key ⇒ the auto-heal must NOT re-point
+            binding_source_id="some-other-src",
+            binding_external_user_id="someone-else",
+        )
+        registry, repo, enqueue_calls, sent, make_msg = _chat_registry(
+            engine, monkeypatch, predecessor=predecessor, successor=successor
+        )
+
+        await registry._handle_message(_SID, make_msg())
+
+        assert [call.get("instance_id") for call in enqueue_calls] == [predecessor], (
+            "with no DIFFERENT live target the message must NOT be re-routed "
+            f"(targets={[call.get('instance_id') for call in enqueue_calls]})"
+        )
+        assert len(sent) == 1, "the user must SEE the refusal — never silence"
+        assert sent[0].content == SUPERSEDED_SESSION_PRODUCT_STRING, (
+            "the fallback must carry the VERBATIM product string "
+            f"(got={sent[0].content!r})"
+        )
+        assert repo.lost, "the intake failure is still recorded (observability)"

@@ -1,8 +1,8 @@
-"""The supersession fence module (chat-bound instance lifecycle, Phase 1 skeleton).
+"""The supersession fence module (chat-bound instance lifecycle — LIVE).
 
 ONE canonical name (plan B-non-blocking-5; the ``supersession_guard.py``
 variant is retired so the kill-switch pin ``P-new-2`` stays valid). This
-module owns, per plan §11.2 PHASE 1:
+module owns:
 
 (a) the **fence predicate** (:func:`is_superseded`) — reads the
     DEDICATED ``instance_supersessions`` record by ROW EXISTENCE,
@@ -59,20 +59,18 @@ module owns, per plan §11.2 PHASE 1:
     write NO ledger row. The gates consult the RECORD, never a terminal
     set (§3.1.1).
 
-PHASE 1 = NO FENCE, NO BEHAVIOUR CHANGE: nothing in the daemon calls
-:func:`is_superseded` or :func:`run_supersession_act` yet. PHASE 2 adds
-the two managed-key reads + the settings registry rows — still NO
-behaviour change: no gate is wired (Phase 3), no ``/new`` choreography
-exists yet (Phase 4), and the readers are uncalled in production. The
-three gates (G1/G2/G3) are Phase 3; the S0 read site is Phase 4; the
-``refuse_if_superseded`` entry point with its audited-refusal write is
-Phase 3's gate work; the reconcile is Phase 6; the metric registration
-(family F26, ``wiring/w7.py``) and the two typed event-registry kinds
-(``instance_superseded`` / ``instance_supersede_skipped``) are
-Phase 7's. Importing this module pulls NO lifecycle/manager module
-(the wired releasers resolve lazily, at act time; the settings reads
-resolve lazily, at read time; the event bridge imports the registry
-lazily, at emit time).
+WIRED IN THE DAEMON — the phase-1 "no fence, no behaviour change" state is
+RETIRED. The fence predicate is LIVE: :func:`refuse_if_superseded` gates the
+enqueue prelude (manager, instance tools, job-queue) and
+:func:`arefuse_if_superseded` gates the turn funnel (instance/messaging/router
+paths) and the manager revive; the ``/new`` supersession choreography is the
+ACT's caller — ``daemon/sources/registry.py::_supersede_chat_binding`` imports
+:func:`run_supersession_act` lazily and awaits it. The reconcile (Phase 6) and
+the metric (family F26, ``wiring/w7.py``) + typed event-registry kinds
+(``instance_superseded`` / ``instance_supersede_skipped``) are wired too.
+Importing this module still pulls NO lifecycle/manager module (the wired
+releasers resolve lazily, at act time; the settings reads resolve lazily, at
+read time; the event bridge imports the registry lazily, at emit time).
 """
 
 from __future__ import annotations
@@ -562,8 +560,10 @@ async def run_supersession_act(
 
 # ─────────────────────────────────────────────────────────────────────
 # (c) The release-set invocation — delegates to the WIRED releasers
-# (imported LAZILY, never at module import); the NOT-WIRED releasers
-# are Phase 5's work and are recorded as seams (plan §11.2 PHASE 1).
+# (imported LAZILY, never at module import). Every releaser is wired:
+# Phase 5 replaced the Phase-1 ``seam(phase5)`` registry entries with the
+# real functions, dispatched in the corrected order R5 → R13 → R2/R14
+# (plan §4.2).
 # ─────────────────────────────────────────────────────────────────────
 
 #: The 17 handle kinds — the M2 label ceiling (plan §6.2; Phase 5 added
@@ -916,8 +916,15 @@ def _read_managed_overrides(
     if close is not None:
         try:
             close()
-        except Exception:  # noqa: BLE001 — never break the caller
-            pass
+        except Exception as exc:  # noqa: BLE001 — never break the caller
+            # Fail-open: a non-dict settings payload is discarded either
+            # way; the close failure is logged (never raised) so the
+            # swallow stays observable. Exception message only — no values.
+            logger.debug(
+                "supersession: settings rows close() failed (%s): %s",
+                type(exc).__name__,
+                exc,
+            )
     return None
 
 

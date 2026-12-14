@@ -30,17 +30,20 @@ from tests.unit._supersession_testkit import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DAEMON = REPO_ROOT / "daemon"
 
-#: The modules allowed to read the two managed keys — every one of them is
-#: a SUPERSESSION branch (the act itself, the `/new` choreography, the
-#: mapper auto-heal). Nothing else in the daemon may read them.
-ALLOWED_SWITCH_READERS = frozenset(
+#: The modules allowed to read the READ-ERROR LEVER — the fence module
+#: itself and the mapper auto-heal (the two call sites; plan §7.6).
+#: (The ACT SWITCH is NOT module-whitelisted: §7.2 scopes it to the
+#: ``/new`` branch — enforced structurally by the AST pin below, code
+#: review A1.)
+ALLOWED_LEVER_READERS = frozenset(
     {
         "daemon/services/supersession.py",
-        "daemon/services/supersession_reconcile.py",
-        "daemon/sources/registry.py",
         "daemon/sources/mapper.py",
     }
 )
+
+#: The module that carries the ONE ``/new`` branch.
+REGISTRY_MODULE = "daemon/sources/registry.py"
 
 
 def _python_files() -> list[Path]:
@@ -51,6 +54,18 @@ def _python_files() -> list[Path]:
             continue
         out.extend(sorted(p for p in base.rglob("*.py") if "__pycache__" not in str(p)))
     return out
+
+
+def _call_name(node: ast.Call) -> str | None:
+    return getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+
+
+def _parents(module: ast.Module) -> dict[int, ast.AST]:
+    table: dict[int, ast.AST] = {}
+    for parent in ast.walk(module):
+        for child in ast.iter_child_nodes(parent):
+            table[id(child)] = parent
+    return table
 
 
 class TestPSwitch:
@@ -108,27 +123,101 @@ class TestPSwitch:
                 ),
             )
 
-    def test_the_switch_is_read_only_inside_the_supersession_branch(self):
-        """The AST/call-graph assertion: no module outside the supersession
-        branch may call the two managed-key readers."""
+    def test_the_act_switch_read_sits_inside_the_force_new_branch(self):
+        """A1 (code-review fix pass) — §7.2's literal scoping.
+
+        The act switch's ONE read in ``registry.py`` sits INSIDE an
+        ``if force_new:`` branch BODY of ``_handle_message`` — never at
+        module level, never in another function, never on the non-`/new`
+        hot path (which must stay byte-identical: no branch, no DB read).
+        """
+        source = (DAEMON / "sources" / "registry.py").read_text()
+        module = ast.parse(source)
+        parents = _parents(module)
+        calls = [
+            node
+            for node in ast.walk(module)
+            if isinstance(node, ast.Call) and _call_name(node) == "supersession_enabled"
+        ]
+        assert len(calls) == 1, (
+            "registry.py must carry EXACTLY ONE supersession_enabled read "
+            f"(found {len(calls)}); a second read is a hot-path regression"
+        )
+        call = calls[0]
+        # (i) the read is nested inside ``_handle_message`` (never module
+        #     level, never another method/function).
+        owner = parents.get(id(call))
+        while owner is not None and not isinstance(
+            owner, (ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            owner = parents.get(id(owner))
+        assert owner is not None and owner.name == "_handle_message", (
+            "the act-switch read escaped _handle_message "
+            f"(owner={getattr(owner, 'name', None)!r})"
+        )
+        # (ii) the read is guarded by ``if force_new:`` — and sits in the
+        #      branch BODY (not its orelse).
+        node: ast.AST | None = call
+        guarded_by_force_new = False
+        while node is not None:
+            parent = parents.get(id(node))
+            if (
+                isinstance(parent, ast.If)
+                and isinstance(parent.test, ast.Name)
+                and parent.test.id == "force_new"
+                and node in parent.body
+            ):
+                guarded_by_force_new = True
+                break
+            node = parent
+        assert guarded_by_force_new, (
+            "the act switch is read OUTSIDE the `if force_new:` branch — "
+            "§7.2 requires the read inside the /new path and nowhere else"
+        )
+
+    def test_no_module_outside_the_new_branch_calls_the_act_switch(self):
+        """Only the defining module + the ONE ``/new`` read may mention
+        ``supersession_enabled``; every other caller is a hot-path leak."""
+        offenders: dict[str, list[int]] = {}
+        for path in _python_files():
+            rel = str(path.relative_to(REPO_ROOT))
+            if rel == "daemon/services/supersession.py":
+                continue  # the definition (no self-call — asserted below)
+            try:
+                module = ast.parse(path.read_text())
+            except SyntaxError:  # pragma: no cover — not a source file
+                continue
+            for node in ast.walk(module):
+                if isinstance(node, ast.Call) and _call_name(node) == "supersession_enabled":
+                    offenders.setdefault(rel, []).append(node.lineno)
+        assert set(offenders) <= {REGISTRY_MODULE}, (
+            "the act switch is read outside the /new branch: "
+            f"{sorted(set(offenders) - {REGISTRY_MODULE})}"
+        )
+        assert offenders.get(REGISTRY_MODULE), (
+            "the ONE /new read disappeared — the pin lost its subject"
+        )
+
+    def test_the_read_error_lever_is_read_only_by_the_fence_and_the_auto_heal(self):
+        """The LEVER (a different key: §7.6) keeps its module whitelist —
+        the fence module and the mapper auto-heal, nothing else."""
         offenders: dict[str, list[str]] = {}
         for path in _python_files():
             rel = str(path.relative_to(REPO_ROOT))
-            if rel in ALLOWED_SWITCH_READERS:
+            if rel in ALLOWED_LEVER_READERS:
                 continue
             try:
                 module = ast.parse(path.read_text())
             except SyntaxError:  # pragma: no cover — not a source file
                 continue
             for node in ast.walk(module):
-                if not isinstance(node, ast.Call):
-                    continue
-                name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-                if name in {"supersession_enabled", "supersession_read_error_mode"}:
-                    offenders.setdefault(rel, []).append(name)
+                if isinstance(node, ast.Call) and _call_name(node) == "supersession_read_error_mode":
+                    offenders.setdefault(rel, []).append(
+                        str(node.lineno)
+                    )
         assert offenders == {}, (
-            "the managed-key readers are reachable outside the supersession "
-            f"branch: {offenders}"
+            "the read-error lever is reachable outside the fence/auto-heal: "
+            f"{offenders}"
         )
 
     def test_the_fence_predicate_never_reads_the_switch(self):

@@ -500,9 +500,373 @@ class TestP18RebindSurvival:
 
         outcomes = await release_handle("schedule_configs", predecessor, engine)
         statuses = {outcome.status for outcome in outcomes}
-        assert "not_released_rebound_to_other" in statuses
+        assert "not_released_rebound_to_other" in statuses, (
+            "a scan-time re-bound arm must be recorded as a DECIDED "
+            f"non-release (statuses={sorted(statuses)})"
+        )
         # the arm is NOT cancelled — Q's standing duty is intact
+        with Session(engine) as session:
+            row = session.get(SourceConfig, "arm-1")
+        assert row.status == SourceStatus.RUNNING.value, (
+            f"the re-bound arm must survive UN-cancelled (status={row.status})"
+        )
+        assert row.enabled is True, (
+            "the re-bound arm must stay ENABLED — Q's standing duty is intact"
+        )
+
+    async def test_an_arm_rebound_between_the_scan_and_its_cancel_survives(
+        self, monkeypatch
+    ):
+        """A2 (code-review fix pass) — the TOCTOU is BETWEEN the scan and
+        the CANCEL, not only at scan time.
+
+        ``_rescan_arms`` sees the arm still bound to P (call #1); a
+        ``_reuse_alarm`` re-bind to another LIVE instance Q lands between
+        that snapshot and the per-cancel re-resolve (call #2). The arm
+        must be SKIPPED (never cancelled), the skip RECORDED as
+        ``not_released_rebound_to_other`` (receipt + counter), and Q's
+        standing duty left intact. Mutation P-REBIND-SKIP removes the
+        per-cancel re-read ⇒ ``cancel_schedule`` fires ⇒ RED.
+        """
+        import daemon.repositories.source.repository as source_repo_module
+        import daemon.services.scheduling_service as scheduling_service_module
+        import daemon.services.supersession as supersession_module
+        from daemon.repositories.source.models import (
+            InstanceMapping,
+            SourceConfig,
+            SourceStatus,
+        )
+        from daemon.services.supersession_release import (
+            SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN,
+            release_handle,
+        )
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="terminated")
+        other_live = seed_instance(engine, status="running")
+        with Session(engine) as session:
+            session.add(
+                SourceConfig(
+                    source_id="arm-1",
+                    name="arm",
+                    source_type="scheduler",
+                    enabled=True,
+                    status=SourceStatus.RUNNING.value,
+                    config={"chain": {"next": "arm-2"}},
+                )
+            )
+            session.add(
+                InstanceMapping(
+                    mapping_id="map-arm-1",
+                    source_id="arm-1",
+                    external_user_id="arm-1",
+                    agent_instance_id=predecessor,
+                    agent_id="leader",
+                    agent_dir="/tmp/leader",
+                    mapping_metadata={
+                        "bound_to_caller": True,
+                        "caller_instance_id": predecessor,
+                    },
+                )
+            )
+            session.commit()
+
+        class _RebindBetweenScanAndCancelRepo(
+            source_repo_module.SQLModelSourceRepository
+        ):
+            """Call #1 (the scan) → still P-bound; call #2 (the per-cancel
+            re-read) → re-bound to the other LIVE instance Q."""
+
+            def __init__(self, eng):
+                super().__init__(eng)
+                self.mapping_reads = 0
+
+            def get_instance_mapping(self, source_id, external_user_id):
+                row = super().get_instance_mapping(source_id, external_user_id)
+                if row is None or source_id != "arm-1":
+                    return row
+                self.mapping_reads += 1
+                if self.mapping_reads == 1:
+                    return row
+                return InstanceMapping(
+                    mapping_id=row.mapping_id,
+                    source_id=source_id,
+                    external_user_id=external_user_id,
+                    agent_instance_id=other_live,
+                    agent_id=row.agent_id,
+                    agent_dir=row.agent_dir,
+                    mapping_metadata=dict(row.mapping_metadata or {}),
+                )
+
+        monkeypatch.setattr(
+            source_repo_module,
+            "SQLModelSourceRepository",
+            _RebindBetweenScanAndCancelRepo,
+        )
+
+        cancelled: list[str] = []
+
+        async def _fake_cancel(source_id):
+            cancelled.append(source_id)
+
+        monkeypatch.setattr(
+            scheduling_service_module, "cancel_schedule", _fake_cancel
+        )
+        emitted: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            supersession_module,
+            "emit_not_released",
+            lambda handle, reason: emitted.append((handle, reason)),
+        )
+
+        outcomes = await release_handle("schedule_configs", predecessor, engine)
+
+        assert "not_released_rebound_to_other" in {
+            outcome.status for outcome in outcomes
+        }, "the per-cancel re-resolve must record the decided non-release"
+        assert cancelled == [], "the live arm (now Q's) must NOT be cancelled"
+        assert emitted == [("schedule_configs", SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN)], (
+            f"the rebound counter must be emitted for the skipped arm: {emitted}"
+        )
+        # Q's standing duty is intact: the arm is still armed.
         with Session(engine) as session:
             row = session.get(SourceConfig, "arm-1")
         assert row.status == SourceStatus.RUNNING.value
         assert row.enabled is True
+
+
+class TestR13CarrierRebind:
+    async def test_a_carrier_rebound_between_the_scan_and_its_reset_survives(
+        self, monkeypatch
+    ):
+        """R13 (fix round 2) — the carrier reset is BINDING-CHECKED, not
+        handle-only.
+
+        ``_release_schedule_executions`` snapshots the bound arms with
+        ``_rescan_arms`` (call #1: still P-bound), then — IMMEDIATELY
+        before each ``apply_scheduler_defer_state`` reset — must re-read
+        the arm's C1 mapping (call #2). A ``_reuse_alarm`` re-bind to the
+        other LIVE instance Q lands between the snapshot and the reset:
+        Q's deferral carrier (``_defer_message_id``/``_defer_since``/
+        ``_defer_count``) must SURVIVE (never reset), the skip recorded as
+        ``not_released_rebound_to_other`` (receipt + counter), and
+        ``carriers_cleared`` must EXCLUDE it.
+
+        Non-vacuous: TWO sequenced mapping reads (scan-time = P,
+        per-reset = Q) — a single mock cannot express the window. Mutation
+        P-R13-CARRIER-REBIND removes the per-reset re-read ⇒ Q's carrier
+        is reset ⇒ RED.
+        """
+        import daemon.repositories.source.repository as source_repo_module
+        import daemon.services.supersession as supersession_module
+        from daemon.repositories.source.models import (
+            InstanceMapping,
+            SourceConfig,
+            SourceStatus,
+        )
+        from daemon.services.supersession_release import (
+            SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN,
+            release_handle,
+        )
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="terminated")
+        other_live = seed_instance(engine, status="running")
+        with Session(engine) as session:
+            session.add(
+                SourceConfig(
+                    source_id="arm-1",
+                    name="arm",
+                    source_type="scheduler",
+                    enabled=True,
+                    status=SourceStatus.RUNNING.value,
+                    config={
+                        "_defer_message_id": "m-deferred",
+                        "_defer_since": "2026-12-13T11:00:00+00:00",
+                        "_defer_count": 3,
+                    },
+                )
+            )
+            session.add(
+                InstanceMapping(
+                    mapping_id="map-arm-1",
+                    source_id="arm-1",
+                    external_user_id="arm-1",
+                    agent_instance_id=predecessor,
+                    agent_id="leader",
+                    agent_dir="/tmp/leader",
+                    mapping_metadata={
+                        "bound_to_caller": True,
+                        "caller_instance_id": predecessor,
+                    },
+                )
+            )
+            session.commit()
+
+        class _RebindBetweenScanAndResetRepo(
+            source_repo_module.SQLModelSourceRepository
+        ):
+            """Call #1 (the scan) → still P-bound; call #2 (the per-reset
+            re-read) → re-bound to the other LIVE instance Q. Every reset
+            write is recorded so the test proves it was SKIPPED."""
+
+            def __init__(self, eng):
+                super().__init__(eng)
+                self.mapping_reads = 0
+                self.reset_calls: list[str] = []
+
+            def get_instance_mapping(self, source_id, external_user_id):
+                row = super().get_instance_mapping(source_id, external_user_id)
+                if row is None or source_id != "arm-1":
+                    return row
+                self.mapping_reads += 1
+                if self.mapping_reads == 1:
+                    return row
+                return InstanceMapping(
+                    mapping_id=row.mapping_id,
+                    source_id=source_id,
+                    external_user_id=external_user_id,
+                    agent_instance_id=other_live,
+                    agent_id=row.agent_id,
+                    agent_dir=row.agent_dir,
+                    mapping_metadata=dict(row.mapping_metadata or {}),
+                )
+
+            def apply_scheduler_defer_state(self, source_id, **kwargs):
+                self.reset_calls.append(source_id)
+                return super().apply_scheduler_defer_state(source_id, **kwargs)
+
+        instantiated: list[_RebindBetweenScanAndResetRepo] = []
+
+        def _make_repo(eng):
+            repo = _RebindBetweenScanAndResetRepo(eng)
+            instantiated.append(repo)
+            return repo
+
+        monkeypatch.setattr(
+            source_repo_module, "SQLModelSourceRepository", _make_repo
+        )
+        emitted: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            supersession_module,
+            "emit_not_released",
+            lambda handle, reason: emitted.append((handle, reason)),
+        )
+
+        outcomes = await release_handle("schedule_executions", predecessor, engine)
+
+        # the skip is recorded, and carriers_cleared EXCLUDES it
+        statuses = {outcome.status for outcome in outcomes}
+        assert "not_released_rebound_to_other" in statuses, (
+            "the per-reset re-resolve must record the decided non-release: "
+            f"{[o.status for o in outcomes]}"
+        )
+        summary = outcomes[0]
+        assert "carriers_cleared=0" in summary.note, summary.note
+        assert "rebound=1" in summary.note, summary.note
+        assert summary.count == 0, summary.count
+        assert emitted == [
+            ("schedule_executions", SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN)
+        ], f"the rebound counter must be emitted for the skipped carrier: {emitted}"
+        # the carrier reset was SKIPPED entirely (never reached the write)
+        assert instantiated, "the repository double was never constructed"
+        assert instantiated[0].reset_calls == [], (
+            f"Q's carrier must NOT be reset: {instantiated[0].reset_calls}"
+        )
+        # Q's deferral carrier survives verbatim
+        with Session(engine) as session:
+            row = session.get(SourceConfig, "arm-1")
+            config = dict(row.config or {})
+        assert config.get("_defer_message_id") == "m-deferred", config
+        assert config.get("_defer_since") == "2026-12-13T11:00:00+00:00", config
+        assert config.get("_defer_count") == 3, config
+
+
+# ═════════════════════════════════════════════════════════════════════════
+# P-S5BPRE-ORDER (§2.3's B6 ruling — code-review D2)
+# The act-level CALL-ORDER pin: tombstone (S5a) → forward (S5b-pre) →
+# teardown's message_queue DELETE (S5b). The forward is strictly before
+# the delete, so a queued chat row can never be destroyed before it is
+# forwarded. Mutation P-S5BPRE-ORDER swaps the two ⇒ RED.
+#
+# NOTE (dispatcher parenthetical vs plan): the brief's aside said
+# "forwarded BEFORE the tombstone is written"; §2.3's normative order is
+# S5a tombstone → S5b-pre forward → S5b delete. THIS pin asserts the
+# PLAN's order (tombstone first), which is what the implementation does.
+# ═════════════════════════════════════════════════════════════════════════
+
+
+async def _no_releases(_predecessor_instance_id: str):
+    return []
+
+
+class TestPS5bpPreOrder:
+    async def test_the_forward_precedes_the_teardowns_message_queue_delete(self):
+        from daemon.repositories.message_queue.models import MessageQueue
+        from daemon.services.supersession import run_supersession_act
+        from daemon.services.supersession_teardown import (
+            BAND_MESSAGE_QUEUE,
+            forward_pre_t_chat_rows,
+            release_band_effect,
+        )
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="running")
+        successor = seed_instance(engine, status="idle")
+        _queue_row(engine, instance_id=predecessor, message_id="chat-1", source="discord:u1")
+        _queue_row(engine, instance_id=predecessor, message_id="sched-1", source="scheduler")
+
+        order: list[str] = []
+        rows_at_teardown_entry: set[str] = set()
+
+        async def _forward():
+            order.append("forward")
+            # S5a precedes S5b-pre: the tombstone is already committed.
+            from tests.unit._supersession_testkit import supersession_row
+
+            assert supersession_row(engine, predecessor) is not None, (
+                "the tombstone (S5a) must be committed BEFORE the forward (S5b-pre)"
+            )
+            return forward_pre_t_chat_rows(
+                engine,
+                predecessor_instance_id=predecessor,
+                successor_instance_id=successor,
+            )
+
+        async def _teardown(_instance_id: str):
+            order.append("teardown")
+            # Capture the queue state AT TEARDOWN ENTRY — before its DELETE.
+            with Session(engine) as session:
+                rows = session.exec(
+                    select(MessageQueue).where(MessageQueue.instance_id == predecessor)
+                ).all()
+            rows_at_teardown_entry.update(row.message_id for row in rows)
+            release_band_effect(engine, predecessor, BAND_MESSAGE_QUEUE)
+
+        await run_supersession_act(
+            predecessor_instance_id=predecessor,
+            successor_instance_id=successor,
+            binding_source_id="src-1",
+            binding_external_user_id="user-1",
+            engine=engine,
+            terminate_fn=_teardown,
+            forward_fn=_forward,
+            release_resolver=_no_releases,
+        )
+
+        assert order == ["forward", "teardown"], (
+            "P-S5BPRE-ORDER: the S5b-pre forward MUST run before the "
+            f"teardown's message_queue DELETE (observed order={order})"
+        )
+        assert "chat-1" not in rows_at_teardown_entry, (
+            "the queued chat row must have ALREADY left the predecessor "
+            "when the teardown's queue delete runs"
+        )
+        with Session(engine) as session:
+            surviving = {row.message_id: row for row in session.exec(select(MessageQueue)).all()}
+        assert surviving["chat-1"].instance_id == successor, (
+            "the forwarded chat row must live on the successor"
+        )
+        assert "sched-1" not in surviving, (
+            "the machine-origin row is dropped by the teardown's delete"
+        )
