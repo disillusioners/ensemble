@@ -71,6 +71,16 @@ logger = logging.getLogger(__name__)
 #: The rule-6 window (seconds) — ONE lane per population per window.
 LANE_WINDOW_S = 24 * 3600
 
+#: K2: the POST-VOID retry backoff. The anchor row was the ONLY retry
+#: backoff; voiding it on failure (so the spurious 24 h bar clears) would
+#: otherwise re-dispatch every tick (~60 s) with a CRITICAL each cycle.
+#: 15 min: a failing lane usually needs an operator fix (agent/queue/team
+#: wiring), the tick is ~60 s, and the sampler poll bounds the natural
+#: retry granularity — 15 min caps the alert noise at ~4/hour per
+#: population while auto-retrying soon after a fix. Restart-durable (the
+#: ``disk_watchdog_backoff`` row is a table).
+POST_VOID_BACKOFF_S = 15 * 60
+
 #: The typed kind token grammar — FULL MATCH on the FINAL NON-EMPTY
 #: line, NO lstrip. Byte-for-byte the CLI detector's anchor grammar
 #: (scripts/maintenance/disk_inflight_detector.py:748-766); the anchor
@@ -406,24 +416,61 @@ class Fences:
             "same-kind in-flight suppresses",
         ), census_view
 
+    def _backoff_reason(self) -> str | None:
+        """K2: refuse a retry while the post-void backoff is live.
+
+        The row PERSISTS across restart by construction (a table). An
+        unreadable backoff NEVER bars forever (fail-open on the read is
+        fine here: rule 6 still governs success lanes; a lost backoff
+        only re-admits the storm, never a wrong dispatch).
+        """
+        try:
+            until = storage.backoff_until(self._engine, self.population())
+        except Exception:  # noqa: BLE001 — a read failure never bars forever
+            logger.warning(
+                "[disk-watchdog] backoff read failed — proceeding",
+                exc_info=True,
+            )
+            return None
+        if not until:
+            return None
+        from datetime import datetime
+
+        try:
+            until_ts = datetime.fromisoformat(str(until)).timestamp()
+        except (TypeError, ValueError):
+            return None
+        if float(self._clock()) < until_ts:
+            return (
+                "post-void backoff: a retry for this population is "
+                f"refused until {until} (a failed lane must not "
+                "re-dispatch every tick)"
+            )
+        return None
+
     def pre_dispatch(
         self,
         kind: str,
         *,
         live_probe: Callable[[], list[Any]] | None = None,
     ) -> FenceDecision:
-        """Both fences in the commission's order: rule 6, then rule 3.
+        """The post-void backoff, then both fences (rule 6, rule 3).
 
         The FIRST refusal wins and its reason is the one the alert
-        says. Both checks are read-only here — the anchor is written
+        says. All checks are read-only here — the anchor is written
         by actuation at the dispatch moment only. ``live_probe`` is
         the census test seam (None = the real in-process ledger read).
         """
+        backoff_reason = self._backoff_reason()
         r6_ok, r6_reasons, _anchor_view = self._rule6_reason(kind)
         r3_ok, r3_reasons, census_view = self._rule3_reason(
             kind, live_probe=live_probe
         )
-        reasons = tuple(r6_reasons) + tuple(r3_reasons)
+        reasons = (
+            ((backoff_reason,) if backoff_reason else ())
+            + tuple(r6_reasons)
+            + tuple(r3_reasons)
+        )
         return FenceDecision(
             admissible=not reasons,
             reasons=reasons,

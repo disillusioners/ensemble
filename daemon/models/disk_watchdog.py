@@ -234,6 +234,22 @@ class DiskWatchdogWatcher(SQLModel, table=True):
 # ── alerts — disk_watchdog_alert ────────────────────────────────────────────
 
 
+class DiskWatchdogBackoff(SQLModel, table=True):
+    """K2: the post-void retry backoff — ONE row per population.
+
+    After a failed reclaim lane's anchor is VOIDED (so the spurious 24 h
+    rule-6 bar clears), a retry is REFUSED until ``until_ts``. Without
+    this, the anchor was the only retry backoff and a persistently
+    failing lane re-dispatched every tick (~60 s) with a CRITICAL each
+    cycle. A TABLE (not memory) — the backoff survives a restart.
+    """
+
+    __tablename__ = "disk_watchdog_backoff"
+
+    population: str = Field(primary_key=True)
+    until_ts: str = Field()
+
+
 class DiskWatchdogAlert(SQLModel, table=True):
     """ONE append-only row per threshold crossing.
 

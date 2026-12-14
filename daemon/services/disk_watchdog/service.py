@@ -30,6 +30,8 @@ import contextvars
 import logging
 import os
 import threading
+import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import liveness, storage
@@ -37,7 +39,7 @@ from .actuation import Actuator
 from .alerts import Alerter
 from .config import WatchdogConfig, resolve_watchdog_config
 from .evaluator import Evaluator, ReclaimVerdict
-from .fences import Fences
+from .fences import LANE_WINDOW_S, POST_VOID_BACKOFF_S, Fences
 from .sampler import DiskSampler, Sample
 
 logger = logging.getLogger(__name__)
@@ -447,9 +449,38 @@ class DiskWatchdogService:
         )
 
     def _lane_error_text(self, job: Any, lane_ref: str) -> str:
-        """B1: the REAL error text lives in ``DeadLetterItem.error_message``
-        (by job_id) — read it in-process through the daemon's own engine
-        (K4(a)); fall back to the instance row's error surface."""
+        """K1: the REAL error text is ``Task.error`` (written by
+        ``fail_task``). The DLQ's own ``error_message`` is written EMPTY
+        by BOTH producers (``move_to_dlq`` / ``move_to_dlq_standalone``),
+        and ``Instance`` has no error surface — reading either was a
+        RELOCATED fiction. Read the newest Task row for the job's
+        instance in-process (K4(a)); the DLQ ``reason`` rides along as
+        secondary context. When nothing durable exists (the job died
+        before an Instance/Task), NAME the source — never a bare
+        "unknown".
+        """
+        instance_id = str(getattr(job, "instance_id", "") or "")
+        task_error = ""
+        if instance_id:
+            try:
+                from sqlmodel import Session, select
+
+                from daemon.repositories.task.models import Task
+
+                with Session(self.engine) as session:
+                    row = session.exec(
+                        select(Task)
+                        .where(Task.instance_id == instance_id)
+                        .order_by(Task.id.desc())
+                    ).first()
+                if row is not None and getattr(row, "error", None):
+                    task_error = str(row.error)
+            except Exception:  # noqa: BLE001 — the alert still fires
+                logger.warning(
+                    "[disk-watchdog] task error read failed for %s",
+                    instance_id, exc_info=True,
+                )
+        dlq_reason = ""
         try:
             from sqlmodel import Session, select
 
@@ -461,38 +492,20 @@ class DiskWatchdogService:
                         DeadLetterItem.job_id == lane_ref
                     )
                 ).first()
-            if row is not None:
-                text = str(getattr(row, "error_message", "") or "")
-                if text:
-                    return text
+            if row is not None and getattr(row, "reason", None):
+                dlq_reason = str(row.reason)
         except Exception:  # noqa: BLE001 — the alert still fires
             logger.warning(
                 "[disk-watchdog] dead-letter read failed for %s",
                 lane_ref, exc_info=True,
             )
-        instance_id = getattr(job, "instance_id", None)
-        if instance_id:
-            try:
-                inst_repo = getattr(
-                    self.manager, "_instance_repository", None
-                )
-                getter = (
-                    getattr(inst_repo, "get", None)
-                    if inst_repo is not None
-                    else None
-                )
-                if callable(getter):
-                    inst = getter(instance_id)
-                    for attr in ("error", "error_message", "last_error"):
-                        value = getattr(inst, attr, None)
-                        if value:
-                            return str(value)
-            except Exception:  # noqa: BLE001
-                logger.warning(
-                    "[disk-watchdog] instance error read failed for %s",
-                    instance_id, exc_info=True,
-                )
-        return ""
+        if task_error and dlq_reason:
+            return f"{task_error} (dlq reason: {dlq_reason})"
+        if task_error:
+            return task_error
+        if dlq_reason:
+            return f"dlq reason: {dlq_reason} (no task error text)"
+        return "no dead-letter text; task row absent"
 
     def _check_lane_outcome(self) -> None:
         """I2: a DEAD lane must never stay silent behind a 24 h anchor.
@@ -518,6 +531,16 @@ class DiskWatchdogService:
             return
         lane_ref = str(getattr(anchor, "lane_ref", "") or "")
         if not lane_ref:
+            return
+        # K5: IN-WINDOW anchors only. After voiding the newest anchor the
+        # next tick must never re-examine (and void) a HISTORICAL one.
+        try:
+            dispatched_ts = datetime.fromisoformat(
+                str(anchor.dispatched_at)
+            ).timestamp()
+        except (TypeError, ValueError):
+            return  # unknown age — never void on it
+        if time.time() - dispatched_ts > LANE_WINDOW_S:
             return
         qs = getattr(self.manager, "_job_queue_service", None)
         repo = getattr(qs, "_repository", None) if qs is not None else None
@@ -551,23 +574,38 @@ class DiskWatchdogService:
             return  # not visible yet — never assume failure
         # B1: the REAL JobItem shape (models.py:317-416): admission_state
         # is only queued|active|done|dead; a FAILED job is stored as
-        # ``done`` + ``terminal_reason='failed'`` / ``failed_at``. The old
-        # predicate read imagined ``failed``/``error_message`` fields and
-        # could never fire for a real failed row.
+        # ``done`` + ``terminal_reason='failed'`` / ``failed_at``.
         state = str(getattr(job, "admission_state", "") or "").lower()
         terminal_reason = str(getattr(job, "terminal_reason", "") or "")
         failed_at = getattr(job, "failed_at", None)
-        failed = state == "dead" or (
-            state == "done"
-            and (terminal_reason == "failed" or failed_at is not None)
-        )
+        if state == "dead":
+            failed, why = True, "dead"
+        elif state == "done":
+            if terminal_reason == "completed":
+                # K3: ``completed`` WINS over a stale failed_at — a rearm
+                # flips done->active without clearing failed_at, so a
+                # later completion must never void on the stale stamp.
+                failed, why = False, ""
+            elif terminal_reason == "":
+                # K3/K4: a legacy row without the discriminator fails
+                # only with an explicit failed_at.
+                failed = failed_at is not None
+                why = "failed_at" if failed else ""
+            else:
+                # K4 (ruled): ANY discriminated non-completed terminal
+                # (failed / cancelled / aborted / orphan_retired / …)
+                # means the reclaim did NOT run — the disk is still full.
+                failed, why = True, terminal_reason
+        else:
+            failed, why = False, ""
         if not failed:
             return
         error = self._lane_error_text(job, lane_ref)
         logger.error(
-            "[disk-watchdog] reclaim lane %s TERMINAL %s: %s — VOIDING "
-            "the rule-6 anchor (a retry becomes admissible)",
-            lane_ref, state or "?", error or "unknown",
+            "[disk-watchdog] reclaim lane %s TERMINAL %s (%s): %s — "
+            "VOIDING the rule-6 anchor + refusing retries for %ss "
+            "(post-void backoff)",
+            lane_ref, state or "?", why or "?", error, POST_VOID_BACKOFF_S,
         )
         try:
             self.fences.void_anchor(int(getattr(anchor, "id")))
@@ -576,24 +614,44 @@ class DiskWatchdogService:
                 "[disk-watchdog] lane-outcome anchor VOID failed "
                 "(anchor id=%s)", getattr(anchor, "id", None),
             )
+        # K2: the void clears the spurious 24 h bar; THIS row is the
+        # retry backoff (the anchor used to be the only one).
+        try:
+            storage.set_backoff(
+                self.engine,
+                self.fences.population(),
+                (
+                    datetime.now(timezone.utc)
+                    + timedelta(seconds=POST_VOID_BACKOFF_S)
+                ).isoformat(),
+            )
+        except Exception:  # noqa: BLE001 — the alert still fires
+            logger.exception(
+                "[disk-watchdog] post-void backoff write FAILED — a "
+                "failing lane may re-dispatch each tick"
+            )
         self._hand_off(
             self._alert_once(
                 key=("lane_start_failed", lane_ref),
                 severity="critical",
                 state="firing",
                 text=(
-                    f"disk watchdog reclaim lane {lane_ref} DIED at start "
-                    f"(state={state}, error={error or 'unknown'}) — the "
-                    "rule-6 anchor was VOIDED so a retry is admissible; "
-                    "the disk problem is NOT being worked."
+                    f"disk watchdog reclaim lane {lane_ref} TERMINAL "
+                    f"(state={state}, reason={why or '?'}, error={error}) "
+                    "— the reclaim did NOT run; the rule-6 anchor was "
+                    f"VOIDED and a retry is refused for "
+                    f"{POST_VOID_BACKOFF_S}s (post-void backoff) so the "
+                    "disk problem is worked once, not every tick."
                 ),
                 used_ratio=0.0,
                 avail_bytes=0,
                 payload={
                     "lane_ref": lane_ref,
                     "state": state,
+                    "terminal_reason": why,
                     "error": error,
                     "anchor_id": getattr(anchor, "id", None),
+                    "backoff_s": POST_VOID_BACKOFF_S,
                 },
                 cfg=self.config,
             )

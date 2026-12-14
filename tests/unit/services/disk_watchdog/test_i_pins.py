@@ -24,7 +24,7 @@ fallback alert NAMES the primary; settle alerts carry a distinct key.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -159,7 +159,10 @@ def _arm_lane(svc, lane_ref="lane-1"):
     return anchor_id
 
 
-def _real_job(job_id, *, admission_state, terminal_reason=None, failed_at=None):
+def _real_job(
+    job_id, *, admission_state, terminal_reason=None, failed_at=None,
+    instance_id=None,
+):
     """A REAL ``JobItem`` row — the shape the repository actually stores
     (no ``error_message`` field exists on it)."""
     from daemon.repositories.job_queue.models import JobItem
@@ -173,18 +176,30 @@ def _real_job(job_id, *, admission_state, terminal_reason=None, failed_at=None):
         source="system",
         project_id="p",
         priority=5,
-        status=terminal_reason or admission_state,
         terminal_reason=terminal_reason,
         admission_state=admission_state,
-        instance_id=None,
+        instance_id=instance_id,
         created_at=now,
         failed_at=failed_at,
         job_metadata={},
     )
 
 
-def _seed_dead_letter(engine, job_id, error_message):
-    """The REAL error home: ``DeadLetterItem.error_message`` by job_id."""
+def _seed_task(engine, instance_id, error):
+    """K1: the REAL error home — ``Task.error`` (written by ``fail_task``)."""
+    from sqlmodel import Session
+
+    from daemon.repositories.task.models import Task
+
+    Task.__table__.create(engine, checkfirst=True)
+    with Session(engine) as session:
+        session.add(Task(instance_id=instance_id, error=error))
+        session.commit()
+
+
+def _seed_dead_letter(engine, job_id, error_message="", reason="MAX_RETRIES"):
+    """K1: BOTH DLQ producers write ``error_message=""`` — the row still
+    carries the ``reason`` (the only usable secondary context)."""
     from sqlmodel import Session
 
     from daemon.repositories.job_queue.models import DeadLetterItem
@@ -207,7 +222,7 @@ def _seed_dead_letter(engine, job_id, error_message):
                 retry_count=0,
                 failed_at=now,
                 moved_to_dlq_at=now,
-                reason="MAX_RETRIES",
+                reason=reason,
             )
         )
         session.commit()
@@ -220,10 +235,10 @@ def _lane_fails(svc, job):
 
 
 @pytest.mark.asyncio
-async def test_i2_failed_lane_real_row_voids_anchor_with_real_error(engine):
-    """J/B1: a REAL failed row (``done`` + ``terminal_reason='failed'``)
-    ⇒ anchor VOIDED + CRITICAL alert carrying the REAL error text from
-    the dead-letter row."""
+async def test_k1_task_error_is_the_primary_source(engine):
+    """K1: a REAL failed row (``done`` + ``terminal_reason='failed'``)
+    ⇒ anchor VOIDED + CRITICAL alert carrying ``Task.error`` (the REAL
+    error home) with the DLQ ``reason`` as secondary context."""
     svc, alerter = _service(engine, _Repo(engine))
     svc.loop = asyncio.get_running_loop()
     _arm_lane(svc, "lane-failed-1")
@@ -235,19 +250,52 @@ async def test_i2_failed_lane_real_row_voids_anchor_with_real_error(engine):
             admission_state="done",
             terminal_reason="failed",
             failed_at=now,
+            instance_id="inst-failed-1",
         ),
     )
-    _seed_dead_letter(engine, "lane-failed-1", "Agent not found: maintenancer")
+    # the producers' REAL shape: DLQ error_message EMPTY, reason present
+    _seed_dead_letter(engine, "lane-failed-1")
+    _seed_task(engine, "inst-failed-1", "Agent not found: maintenancer")
 
     svc._check_lane_outcome()
     assert await _wait_for(lambda: bool(alerter.calls))
-    hits = [c for c in alerter.calls if "DIED at start" in str(c.get("text", ""))]
+    hits = [c for c in alerter.calls if "TERMINAL" in str(c.get("text", ""))]
     assert hits, "a FAILED real row emitted no alert"
     assert hits[0]["severity"] == "critical"
-    assert hits[0]["payload"]["error"] == "Agent not found: maintenancer"
+    err = str(hits[0]["payload"]["error"])
+    assert "Agent not found: maintenancer" in err
+    assert "dlq reason: MAX_RETRIES" in err
     assert hits[0]["payload"]["lane_ref"] == "lane-failed-1"
-    # the rule-6 bar was RELEASED — a retry is admissible
+    assert hits[0]["payload"]["terminal_reason"] == "failed"
+    # the rule-6 bar was RELEASED — a retry is admissible (post-backoff)
     assert storage.latest_anchor(engine, svc.fences.population()) is None
+
+
+@pytest.mark.asyncio
+async def test_k1_no_durable_text_names_the_source(engine):
+    """K1: no Task row and nothing durable ⇒ the alert NAMES the missing
+    source — never a bare 'unknown'."""
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    _arm_lane(svc, "lane-notext-1")
+    now = datetime.now(timezone.utc).isoformat()
+    _lane_fails(
+        svc,
+        _real_job(
+            "lane-notext-1",
+            admission_state="done",
+            terminal_reason="failed",
+            failed_at=now,
+        ),
+    )
+
+    svc._check_lane_outcome()
+    assert await _wait_for(lambda: bool(alerter.calls))
+    hits = [c for c in alerter.calls if "TERMINAL" in str(c.get("text", ""))]
+    assert hits
+    assert (
+        hits[0]["payload"]["error"] == "no dead-letter text; task row absent"
+    )
 
 
 @pytest.mark.asyncio
@@ -266,9 +314,11 @@ async def test_i2_failed_at_lane_real_row_voids_anchor(engine):
 
     svc._check_lane_outcome()
     assert await _wait_for(lambda: bool(alerter.calls))
-    hits = [c for c in alerter.calls if "DIED at start" in str(c.get("text", ""))]
+    hits = [c for c in alerter.calls if "TERMINAL" in str(c.get("text", ""))]
     assert hits, "a done+failed_at real row emitted no alert"
-    assert hits[0]["payload"]["error"] == ""
+    assert (
+        hits[0]["payload"]["error"] == "no dead-letter text; task row absent"
+    )
     assert storage.latest_anchor(engine, svc.fences.population()) is None
 
 
@@ -282,7 +332,7 @@ async def test_i2_dead_lane_real_row_voids_anchor(engine):
 
     svc._check_lane_outcome()
     assert await _wait_for(lambda: bool(alerter.calls))
-    hits = [c for c in alerter.calls if "DIED at start" in str(c.get("text", ""))]
+    hits = [c for c in alerter.calls if "TERMINAL" in str(c.get("text", ""))]
     assert hits, "a DEAD real row emitted no alert"
     assert hits[0]["severity"] == "critical"
     assert storage.latest_anchor(engine, svc.fences.population()) is None
@@ -355,6 +405,171 @@ async def test_i2_unreadable_job_is_unknown_never_assumed(engine):
         "UNKNOWN" in str(c.get("text", "")) for c in alerter.calls
     ), "an unreadable lane row was silently assumed healthy"
     assert storage.latest_anchor(engine, svc.fences.population()) is not None
+
+
+# ── K3/K4: the terminal predicate, decided explicitly ──────────────────
+
+
+@pytest.mark.asyncio
+async def test_k3_completed_with_stale_failed_at_keeps_anchor(engine):
+    """K3: ``completed`` WINS over a stale ``failed_at`` (rearm flips
+    done->active without clearing failed_at) — no false VOID."""
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    _arm_lane(svc, "lane-completed-stale")
+    now = datetime.now(timezone.utc).isoformat()
+    _lane_fails(
+        svc,
+        _real_job(
+            "lane-completed-stale",
+            admission_state="done",
+            terminal_reason="completed",
+            failed_at=now,  # the stale stamp
+        ),
+    )
+
+    svc._check_lane_outcome()
+    await asyncio.sleep(0.05)
+    assert storage.latest_anchor(engine, svc.fences.population()) is not None
+    assert alerter.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason", ["cancelled", "aborted", "orphan_retired"]
+)
+async def test_k4_non_completed_terminals_are_failure_class(engine, reason):
+    """K4 (ruled): ANY discriminated non-completed terminal means the
+    reclaim did NOT run — the disk is still full ⇒ void + alert."""
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    _arm_lane(svc, f"lane-{reason}-1")
+    _lane_fails(
+        svc,
+        _real_job(
+            f"lane-{reason}-1", admission_state="done", terminal_reason=reason
+        ),
+    )
+
+    svc._check_lane_outcome()
+    assert await _wait_for(lambda: bool(alerter.calls))
+    hits = [c for c in alerter.calls if "TERMINAL" in str(c.get("text", ""))]
+    assert hits, f"a done+{reason} lane emitted no alert"
+    assert hits[0]["payload"]["terminal_reason"] == reason
+    assert storage.latest_anchor(engine, svc.fences.population()) is None
+
+
+# ── K2: the post-void backoff (restart-durable) ────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_k2_failed_void_sets_backoff_and_refuses_redispatch(engine):
+    """K2: a failed tick voids the anchor AND sets the backoff; the next
+    dispatch is REFUSED by it (no ~60 s re-dispatch/alert storm); after
+    the window exactly ONE dispatch runs."""
+    from .conftest import FakeJobQueueService
+
+    jobs = FakeJobQueueService()
+    svc, alerter = _service(engine, _Repo(engine), jobs=jobs)
+    svc.loop = asyncio.get_running_loop()
+    _arm_lane(svc, "lane-storm-1")
+    now = datetime.now(timezone.utc).isoformat()
+    _lane_fails(
+        svc,
+        _real_job(
+            "lane-storm-1",
+            admission_state="done",
+            terminal_reason="failed",
+            failed_at=now,
+        ),
+    )
+    svc._check_lane_outcome()  # the failed tick
+    assert await _wait_for(lambda: bool(alerter.calls))
+    until = storage.backoff_until(engine, svc.fences.population())
+    assert until, "a failed lane voided the anchor but set NO backoff"
+    assert len([c for c in alerter.calls if "TERMINAL" in str(c.get("text", ""))]) == 1
+
+    # the real JobQueueService stand-in for the dispatch path
+    svc.manager._job_queue_service = jobs
+    # the next tick's dispatch attempt is REFUSED by the backoff
+    r1 = await svc.actuator.dispatch_reclaim_lane(_sustained(svc.evaluator))
+    assert r1.dispatched is False
+    assert "backoff" in r1.refused_reason.lower()
+    assert jobs.calls == []
+
+    # after the window: exactly ONE dispatch
+    storage.set_backoff(
+        engine,
+        svc.fences.population(),
+        (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat(),
+    )
+    r2 = await svc.actuator.dispatch_reclaim_lane(_sustained(svc.evaluator))
+    assert r2.dispatched is True
+    assert len(jobs.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_k2_backoff_survives_restart(engine):
+    """K2: the backoff is a TABLE row — a FRESH fences instance (a
+    restart proxy) on the same DB still refuses the retry."""
+    svc, _alerter = _service(engine, _Repo(engine))
+    storage.set_backoff(
+        engine,
+        svc.fences.population(),
+        (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(),
+    )
+    fresh = Fences(engine, _cfg())
+    decision = fresh.pre_dispatch(KIND_DISK_CLEANUP)
+    assert decision.admissible is False
+    assert any("backoff" in r.lower() for r in decision.reasons), decision.reasons
+
+
+# ── K5: multi-anchor — a HISTORICAL anchor is never re-examined ────────
+
+
+@pytest.mark.asyncio
+async def test_k5_historical_anchor_is_not_voided(engine):
+    """K5: after voiding the newest anchor the watcher must not fall
+    through to a HISTORICAL (out-of-window) anchor and void it."""
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
+
+    svc, alerter = _service(engine, _Repo(engine))
+    svc.loop = asyncio.get_running_loop()
+    old_id = svc.fences.record_anchor(KIND_DISK_CLEANUP, "")
+    svc.fences.update_anchor(old_id, "lane-historical")
+    backdated = (
+        datetime.now(timezone.utc) - timedelta(hours=25)
+    ).isoformat()
+    with Session(engine) as session:
+        row = session.get(DiskWatchdogLaneAnchor, old_id)
+        row.dispatched_at = backdated
+        session.add(row)
+        session.commit()
+
+    _arm_lane(svc, "lane-new")
+    now = datetime.now(timezone.utc).isoformat()
+    _lane_fails(
+        svc,
+        _real_job(
+            "lane-new",
+            admission_state="done",
+            terminal_reason="failed",
+            failed_at=now,
+        ),
+    )
+    svc._check_lane_outcome()  # voids lane-new
+    assert await _wait_for(lambda: bool(alerter.calls))
+    svc._check_lane_outcome()  # must NOT touch the historical anchor
+    await asyncio.sleep(0.05)
+
+    remaining = storage.latest_anchor(engine, svc.fences.population())
+    assert remaining is not None, "the historical anchor was voided"
+    assert remaining.id == old_id
+    assert [
+        c for c in alerter.calls if "lane-historical" in str(c.get("payload", ""))
+    ] == []
 
 
 # ── I3: behavioural registration + honest fallback + distinct keys ─────

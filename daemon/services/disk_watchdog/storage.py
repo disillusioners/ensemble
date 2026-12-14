@@ -164,6 +164,35 @@ def latest_anchor(engine: Any, population: str) -> Any | None:
         return session.exec(stmt).first()
 
 
+def set_backoff(engine: Any, population: str, until_ts: str) -> None:
+    """K2: upsert the post-void retry backoff for one population."""
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogBackoff
+
+    with Session(engine) as session:
+        row = session.get(DiskWatchdogBackoff, population)
+        if row is None:
+            session.add(
+                DiskWatchdogBackoff(population=population, until_ts=until_ts)
+            )
+        else:
+            row.until_ts = until_ts
+            session.add(row)
+        session.commit()
+
+
+def backoff_until(engine: Any, population: str) -> str | None:
+    """K2: the until-ts of the post-void backoff (None = no backoff)."""
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogBackoff
+
+    with Session(engine) as session:
+        row = session.get(DiskWatchdogBackoff, population)
+    return None if row is None else str(row.until_ts)
+
+
 def load_recent_samples(
     engine: Any, mount: str, limit: int = 64
 ) -> list[Any]:

@@ -1,43 +1,75 @@
-# Disk-watchdog — mutation re-proof receipts at head (3bdefdd23) + Phase J
+# Disk-watchdog — mutation re-proof receipts (corrected at the Phase K tip)
 
 Lane: `feature/system-disk-metric-alert`, worktree `/home/nea/ensemble-src-wt-disk-watchdog`.
 Env: `.venv/bin/python` (3.14.7), pytest 9.0.2, `PYTHONDONTWRITEBYTECODE=1 -p no:cacheprovider`.
 
-Recipe per leg: copy the target file aside → apply ONE mutant → run the pin set
-(`--tb=line`) → **RED required** → restore the copy → sha256 equals the pre-mutant sha →
-re-run GREEN. A leg whose mutant stays GREEN is a claim, not a guard.
+Recipe per leg: copy the target file aside → apply ONE mutant → run the owning pin set →
+**RED required** → restore the copy → sha256 equals the pre-mutant sha → re-run GREEN.
+A leg whose mutant stays GREEN is a claim, not a guard.
 
-## Part 1 — H2: the five guards re-proven at head 3bdefdd23 (files unchanged since 1d48783f)
+**CORRECTION (Phase K5)**: the earlier version of this artifact claimed the restore blobs
+were "unchanged since 1d487a83f". FALSE for two of three files: at `3bdefdd23` the blobs were
+`actuation.py a15443eb…` and `service.py ec092b28…` (only `fences.py b1c6c122…` carried over).
+The table below records BOTH the `3bdefdd23` blob and the ACTUAL re-run restore blob at the
+current (Phase K) tip. M12's true site is `service.py:1272` (`if existing is _SCAN_UNREADABLE:`),
+not the earlier "service.py:1000".
 
-Baseline: `tests/unit/services/disk_watchdog/` 179 passed (pre-J), sources/guard/tools 48 passed.
+## Part 1 — the five guards: re-run at the Phase K tip (all five RED, restores byte-identical)
 
-| # | Guard | Mutated site | Mutant | Pin verdict | Restored sha256 (= `git show 1d48783f:<file>`) |
+Baseline before each leg: `tests/unit/services/disk_watchdog/` green. After each leg: the
+listed restore blob, green re-run.
+
+| # | Guard | Mutation site (at this tip) | Mutant | RED pin(s) | Restore blob |
 |---|---|---|---|---|---|
-| 1 | rule-6 24 h bar | `fences.py:215` | 24 h → 0 h (bar never holds) | RED | `fences.py` `b1c6c122294e52efbb53880285a8853d2d6d080562df4be87862d1108983059a` |
-| 2 | census silence | `fences.py:318` | silence window → 0 (never silent) | RED | `fences.py` `b1c6c122294e52efbb53880285a8853d2d6d080562df4be87862d1108983059a` |
-| 3 | D1 cancelled-after-entry | `actuation.py:741` | compensation on the cancelled leg removed | RED | `actuation.py` `161ef31417532a77bb2a5f73cec7a8e82e565e0b72e36c5e4e97a3e175a2dcf8` |
-| 4 | M12 scan-unreadable | `service.py:1000` | unreadable scan treated as healthy | RED | `service.py` `a25a455dfe67f2f8f3e3094e930275ae1eacc44bcef07fe8b3eb40aa3ed759c9` |
-| 5 | M13 None reservation | `actuation.py:488` | None reservation accepted | RED | `actuation.py` `161ef31417532a77bb2a5f73cec7a8e82e565e0b72e36c5e4e97a3e175a2dcf8` |
+| 1 | rule-6 24 h bar | `fences.py:225` `if (now - dispatched).total_seconds() < LANE_WINDOW_S:` | `< 0` | `test_fences.py::test_second_lane_inside_24h_refused` (+ 5 downstream) | `fences.py 19fedbc0ed5d2169addf39ad0327692367022979ed3d7a0d9fc7d7346af71986` |
+| 2 | census UNKNOWN silence | `fences.py:407` `if census_view.get("census") == "unknown":` | `and False` | `test_fences.py::test_pre_dispatch_refuses_unknown_census_end_to_end` | `fences.py 19fedbc0…71986` |
+| 3 | D1 cancelled-after-entry | `actuation.py` `if not settlement_delegated:` (BOTH except arms) | `if True:` (compensate a landed lane) | `test_b1_cancellation_dispatch.py::test_cancelled_dispatch_after_entry_is_unknown_and_reserved`, `test_c_nd2_settle.py::test_nd2_cancelled_settle_keeps_the_real_lane`, `test_d1_settle_by_future.py::test_d1a_cancel_after_commit_stamps_the_landed_lane`, `::test_d1c_cancelled_after_entry_is_unknown_and_reserved` | `actuation.py a15443eb15c89ab6f8bb75b187ce4e8082f4c1c6dd7371aecc0271ce2daeb8d0` |
+| 4 | M12 scan-unreadable | `service.py:1272` `if existing is _SCAN_UNREADABLE:` | `and False` (mint anyway) | `test_d2_tidier.py::test_m12_unreadable_identity_scan_refuses_to_mint` | `service.py 1e258571c924cbad26f5d38854d5eef00a6bd288439fffb04ba0a2653b664664` |
+| 5 | M13 None reservation | `actuation.py` `if reserved_anchor_id is None:` | `and False` | `test_d2_tidier.py::test_m13_none_reservation_refuses_the_dispatch` | `actuation.py a15443eb…eb8d0` |
 
-Result: **5/5 RED**, every restore byte-identical (shas above = the committed blobs at 1d48783f),
-baseline GREEN re-run after restore.
+For the historical record, the blobs at `3bdefdd23`: `fences.py b1c6c122294e52efbb53880285a8853d2d6d080562df4be87862d1108983059a`,
+`actuation.py a15443eb15c89ab6f8bb75b187ce4e8082f4c1c6dd7371aecc0271ce2daeb8d0`,
+`service.py ec092b28d2f89a9acce28481379cbad970e2ee6d6c7543b1ee5e60d5454a9d1f`. (`3bdefdd23` = the Phase I
+commit; the H commit `1d487a83f`'s `actuation.py` was `161ef314…` — the I/J phases touched actuation/service.)
 
-H1 (first-boot backstop) at 1d48783f: `test_h1_backstop_starts_on_first_boot` — MUT-H1 (the
-`manager.scheduling_service` seam touch removed from `ensure_backstop_schedule`) ⇒ RED
-("the scheduling seam was never touched"); restored GREEN.
+H1 (first-boot backstop) at `1d487a83f`: `test_h1_backstop_starts_on_first_boot` — MUT-H1 (the
+`manager.scheduling_service` seam touch removed) ⇒ RED; restored GREEN.
 
-## Part 2 — Phase J (B1 + corrections) at this commit
+## Part 2 — Phase J (B1) mutants
 
-Baseline pre-J: `test_i_pins.py` 10 passed. Post-J: 16 passed (6 new real-row / hardening pins).
+| Leg | Mutant | RED pin(s) | Restore blob |
+|---|---|---|---|
+| MUT-B1 | the I2 predicate reverted to the imagined shape (`failed`/`dead_letter` states + `error_message`) | `test_i2_failed_lane_real_row_voids_anchor_with_real_error`, `test_i2_failed_at_lane_real_row_voids_anchor` | `service.py 3ae5b952…` (at `419f8a59e`) |
+| MUT-I1h | permissive `getattr(project,"job_queue_paused",False)` restored | `test_i1_missing_flag_raises` | `service.py 3ae5b952…` |
 
-| Leg | Mutant | Pins | Verdict | Restored sha256 |
-|---|---|---|---|---|
-| MUT-B1 | I2 predicate reverted to the IMAGINED shape (`state in {"failed","dead","dead_letter"}` or `done and error_message`) | `test_i2_failed_lane_real_row_voids_anchor_with_real_error`, `test_i2_failed_at_lane_real_row_voids_anchor` | **RED ×2** (the `dead` real row stays green under the mutant — `dead` was in the imagined set; the two `done`-shaped real rows are the discriminating pins) | `service.py` `3ae5b952e68f519331b66f81ef343dc1722a510398f1903ebd398773aa4f9a84` |
-| MUT-I1h | permissive `getattr(project,"job_queue_paused",False)` default restored | `test_i1_missing_flag_raises` | **RED** | `service.py` `3ae5b952e68f519331b66f81ef343dc1722a510398f1903ebd398773aa4f9a84` |
+## Part 3 — Phase K mutants (this tip)
 
-Real-row shape used by the pins: `daemon/repositories/job_queue/models.py` `JobItem`
-(`admission_state` ∈ queued|active|done|dead; `terminal_reason`, `failed_at`, `instance_id`;
-NO error field) and `DeadLetterItem.error_message` by `job_id` — the pins construct these
-models directly, never a `SimpleNamespace` stand-in.
+`test_i_pins.py` baseline 24 passed.
 
-Full suites at this commit: see the commit message (disk_watchdog + sources/guard/tools).
+| Leg | Mutant | RED pin(s) | Restore blob |
+|---|---|---|---|
+| MUT-K2a | backoff check removed from `Fences.pre_dispatch` | `test_k2_failed_void_sets_backoff_and_refuses_redispatch`, `test_k2_backoff_survives_restart` | `fences.py 19fedbc0…71986` |
+| MUT-K2b | watcher never calls `storage.set_backoff` | `test_k2_failed_void_sets_backoff_and_refuses_redispatch` | `service.py 1e258571…664664` |
+| MUT-K1 | the `Task.error` read skipped | `test_k1_task_error_is_the_primary_source` | `service.py 1e258571…664664` |
+| MUT-K3 | `completed` treated as a failure | `test_k3_completed_with_stale_failed_at_keeps_anchor` | `service.py 1e258571…664664` |
+| MUT-K4 | only `terminal_reason='failed'` is failure-class | `test_k4_non_completed_terminals_are_failure_class[cancelled|aborted|orphan_retired]` (3) | `service.py 1e258571…664664` |
+| MUT-K5 | in-window anchor bound removed | `test_k5_historical_anchor_is_not_voided` | `service.py 1e258571…664664` |
+
+## The backoff window: 15 minutes (900 s) — why
+
+`POST_VOID_BACKOFF_S = 15 * 60` (`fences.py`). The anchor row was the ONLY retry backoff;
+voiding it on a failed lane (so the spurious 24 h rule-6 bar clears) would otherwise
+re-dispatch every tick (~60 s) with a CRITICAL each cycle. 15 min: a chronically failing
+lane (missing agent / queue down / team wiring) usually needs an operator fix; the tick is
+~60 s and the sampler poll bounds the natural retry granularity — 15 min caps the alert
+noise at ~4/hour per population while auto-retrying soon after a fix. Restart-durable: the
+`disk_watchdog_backoff` row is a table (`20261214_070000_create_disk_watchdog_backoff.sql`).
+
+## The "sources/guard" suite — the exact set (the earlier bare "48" named no paths)
+
+`PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider` over exactly:
+`tests/unit/routers/test_sources.py`,
+`tests/unit/routers/test_sources_system_owned_guard.py`,
+`tests/unit/test_system_owned_write_guard.py`,
+`tests/unit/test_sources_pagination_regression_pin.py`,
+`tests/unit/tools/test_scheduling_cancel_system_owned.py` — 48 passed at this tip.
