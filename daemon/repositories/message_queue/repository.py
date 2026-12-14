@@ -636,7 +636,26 @@ class SQLModelMessageQueueRepository:
             stmt = select(MessageQueue).where(
                 MessageQueue.status == MessageStatus.RETRYING.value
             ).where(MessageQueue.next_retry_at <= now)
-            return list(session.exec(stmt))
+            rows = list(session.exec(stmt))
+        # ── B13 (chat-bound instance lifecycle) — additive exclusion ────
+        # A retry-ready row for a SUPERSEDED instance is never moved back to
+        # ready (the Phase-5 message_queue release also drops it). ADDITIVE,
+        # never a substitution: every non-superseded row is returned
+        # unchanged. The record read is DEFENSIVE (a missing table in a
+        # minimal harness, a read error, or a mock engine ⇒ not superseded —
+        # the G1 enqueue gate remains the authoritative fence).
+        try:
+            from daemon.services.supersession import predecessor_is_fenced
+
+            return [
+                message
+                for message in rows
+                if not predecessor_is_fenced(
+                    message.instance_id, engine=self.engine
+                )
+            ]
+        except Exception:  # noqa: BLE001 — fail open on any import issue
+            return rows
     
     def move_retry_ready_to_ready(self, message_ids: list[str]) -> int:
         """Move retry-ready messages back to ready status.

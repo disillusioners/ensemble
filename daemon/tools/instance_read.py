@@ -461,6 +461,337 @@ def _lineage_max_activity(manager: Any, instance_id: str) -> str | None:
         return None
 
 
+def _supersession_read(manager: Any, instance_id: str) -> dict[str, Any]:
+    """The D12 per-instance supersession block (plan §6.5.1) — DERIVED.
+
+    NEVER persisted as a second source of truth:
+
+    * ``chat_binding`` — the instance's CURRENT chat binding, derived
+      from its ``instance_mappings`` row(s) (the R10 carrier). A C1
+      self-alarm arm (``mapping_metadata['bound_to_caller']`` truthy on
+      the ``(source_id, source_id)`` key shape — plan §5.2) is NOT a
+      chat binding and is skipped.
+    * ``superseded_by`` / ``superseded_at`` / ``supersession_status`` —
+      from the DEDICATED ``instance_supersessions`` record
+      (``successor_instance_id`` / ``settled_at`` / ``status``). The
+      standing-duty SKIP writes NO dedicated row (§2.7 / U-22), so a
+      live armed instance renders ``superseded_by=None`` — never a
+      fabricated successor.
+    * ``superseded_at`` never null when a record exists: a ``pending``
+      row (settle not yet written) falls back to the row's
+      ``created_at`` (the moment the fence took effect), and BOTH
+      timestamps are surfaced so a caller can tell in-flight
+      (``settled_at`` null) from done.
+    * ``error`` status STILL fences (the record is orthogonal to the
+      status machine) — it is reported, never hidden.
+
+    NEVER raises: a read failure yields the all-null shape + a debug log
+    (the house defensive posture, plan §6.5 — the same posture as the
+    ``audit_pending`` read).
+    """
+    block: dict[str, Any] = {
+        "chat_binding": None,
+        "superseded_by": None,
+        "superseded_at": None,
+        "supersession_status": None,
+        "record_created_at": None,
+        "record_settled_at": None,
+    }
+    engine = getattr(manager, "engine", None) or getattr(manager, "_engine", None)
+    if engine is None:
+        return block
+    try:
+        from ..repositories.source.repository import SQLModelSourceRepository
+
+        source_repo = SQLModelSourceRepository(engine)
+        mappings = source_repo.list_instance_mappings_for_instance(instance_id)
+    except Exception as exc:  # noqa: BLE001 — read-only probe
+        logger.debug(
+            "instance_read: chat-binding read failed for %s: %s", instance_id, exc
+        )
+        mappings = []
+    for mapping in mappings or []:
+        metadata = getattr(mapping, "mapping_metadata", None) or {}
+        source_id = getattr(mapping, "source_id", None)
+        external_user_id = getattr(mapping, "external_user_id", None)
+        if not source_id or not external_user_id:
+            continue
+        if metadata.get("bound_to_caller") and external_user_id == source_id:
+            continue  # the C1 self-alarm arm — not a chat binding (§5.2)
+        block["chat_binding"] = {
+            "source_id": source_id,
+            "external_user_id": external_user_id,
+        }
+        break
+    try:
+        from ..repositories.supersession.repository import (
+            InstanceSupersessionRepository,
+        )
+
+        record = InstanceSupersessionRepository(engine).get_for_predecessor(
+            predecessor_instance_id=instance_id
+        )
+    except Exception as exc:  # noqa: BLE001 — read-only probe
+        logger.debug(
+            "instance_read: supersession record read failed for %s: %s",
+            instance_id,
+            exc,
+        )
+        return block
+    if record is not None:
+        created_at = getattr(record, "created_at", None)
+        settled_at = getattr(record, "settled_at", None)
+        block["superseded_by"] = getattr(record, "successor_instance_id", None)
+        block["superseded_at"] = settled_at or created_at
+        block["supersession_status"] = getattr(record, "status", None)
+        block["record_created_at"] = created_at
+        block["record_settled_at"] = settled_at
+    return block
+
+# ═════════════════════════════════════════════════════════════════════
+# The ONE-TIME CLEANUP CENSUS (chat-bound instance lifecycle, D13 / §12)
+# ═════════════════════════════════════════════════════════════════════
+
+#: The census row cap for one health report — an honest truncation, never
+#: a silent drop (the per-row read set is bounded so the fleet walk's
+#: wall-clock budget is not spent on the census alone).
+SUPERSESSION_CENSUS_MAX_ROWS = 100
+
+#: The chat-origin source types the census treats as chat-created when an
+#: instance carries no ``original_source`` stamp yet. Kept LOCAL (a pure
+#: literal) so this module pulls no registry/tool import for a read.
+_CENSUS_CHAT_SOURCE_TYPES: frozenset[str] = frozenset(
+    {"discord", "telegram", "slack", "whatsapp"}
+)
+
+#: The five-class labels (§5.4). ADVISORY only — never a destructive input.
+_CENSUS_CLASS_SUPERSEDED = "superseded"
+_CENSUS_CLASS_CURRENT = "current"
+_CENSUS_CLASS_STANDING_DUTY = "standing-duty"
+_CENSUS_CLASS_LEGACY_ZOMBIE = "legacy-zombie"
+_CENSUS_CLASS_UNKNOWN = "unknown"
+
+
+
+def _census_arm_view(source_repo: Any, arm: dict[str, Any]) -> dict[str, Any]:
+    """Enrich one classifier arm into the census's ``arms[]`` row (§12.4).
+
+    The classifier returns ``source_id`` / ``status`` / ``liveness`` /
+    ``live_reason`` / ``binding_key``; the census's own surface adds
+    ``label`` / ``recurrence`` / ``next_run_at_utc`` / ``armed``. Every
+    derived value is labelled derived; ``recurrence`` is DISPLAY only —
+    it is NEVER used to infer "recurring" (§5.6.1 — a self-re-arming
+    one-shot stores ``recurrence='once'``).
+    """
+    view: dict[str, Any] = {
+        "source_id": arm.get("source_id"),
+        "label": arm.get("source_id"),
+        "recurrence": None,
+        "next_run_at_utc": None,
+        "armed": True,
+        "status": arm.get("status"),
+        "liveness": arm.get("liveness", "proxy"),
+        "live_reason": arm.get("live_reason"),
+    }
+    try:
+        from daemon.services.scheduling_service import is_armed, row_next_run
+
+        row = (
+            source_repo.get_source_config(arm.get("source_id"))
+            if source_repo
+            else None
+        )
+        if row is not None:
+            config = dict(getattr(row, "config", None) or {})
+            view["label"] = config.get("label") or arm.get("source_id")
+            view["recurrence"] = config.get("recurrence")
+            view["armed"] = bool(is_armed(row.enabled, row.status))
+            _local, utc_iso, _warn = row_next_run(
+                config,
+                enabled=bool(getattr(row, "enabled", False)),
+                status=getattr(row.status, "value", row.status),
+            )
+            view["next_run_at_utc"] = utc_iso
+    except Exception as exc:  # noqa: BLE001 — an arm view is advisory detail
+        logger.debug(
+            "instance_read: census arm view failed for %s: %s",
+            arm.get("source_id"),
+            exc,
+        )
+    return view
+
+
+def _build_supersession_census(
+    manager: Any,
+    candidates: list[dict[str, Any]],
+    *,
+    now: datetime,
+) -> dict[str, Any]:
+    """The ``supersession-census`` detector row (§12.4) — ADVISORY.
+
+    ONE projection of the §5 five-class read surface, plus the owner-level
+    ARMS view the agent-facing schedule listing cannot provide. Read-only:
+    it issues SELECTs only and NEVER repairs anything (the acts are
+    separate tools — ``instance_retire`` in the ``instance_ops`` module).
+    The row's classification is ADVISORY (§12.5): no automatic release,
+    no automatic supersede.
+
+    The detector is reported ONLY for an ``ari`` caller (the body gate in
+    ``instance_health``); every other caller's payload is byte-identical
+    to the fleet wedge report.
+
+    Args:
+        manager: The ``InstanceManager`` (its engine + repositories).
+        candidates: the chat-origin rows collected during the fleet walk
+            (cheap field checks only — no per-row DB reads in the walk).
+        now: the report's wall-clock instant (for ``idle_seconds``).
+
+    Returns:
+        One detector row: ``{detector, instances, count, disagreement_pin,
+        advisory, note}``. ``instances`` rows carry the census's own
+        per-row payload (``class`` / ``binding`` / ``arms`` / ``evidence``
+        / ``advisory`` / ``eligible_act``).
+    """
+    # The canonical terminal set (READ-only: it decides whether a
+    # superseded row is still ALIVE for the one-time cleanup case). The
+    # census never redefines it — one source of truth.
+    from ..constants import TERMINAL_INSTANCE_STATUSES as _terminal_reads
+
+    terminal_statuses = {str(v) for v in _terminal_reads}
+
+    engine = getattr(manager, "engine", None) or getattr(manager, "_engine", None)
+
+    rows: list[dict[str, Any]] = []
+    truncated = False
+    degraded_reason: str | None = None
+
+    if engine is None:
+        degraded_reason = "classification unavailable: no daemon engine"
+
+    source_repo = None
+    if engine is not None:
+        try:
+            from daemon.repositories.source.repository import (
+                SQLModelSourceRepository,
+            )
+
+            source_repo = SQLModelSourceRepository(engine)
+        except Exception as exc:  # noqa: BLE001 — read-only probe
+            degraded_reason = f"classification unavailable: {type(exc).__name__}"
+
+    for info in candidates[:SUPERSESSION_CENSUS_MAX_ROWS]:
+        if degraded_reason:
+            break
+        instance_id = info.get("instance_id") or ""
+        if not instance_id:
+            continue
+        metadata = info.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        status = info.get("status")
+        d12 = _supersession_read(manager, instance_id)
+        binding = d12.get("chat_binding")
+        superseded_by = d12.get("superseded_by")
+        evidence = {
+            "original_source": metadata.get("original_source"),
+            "source_type": metadata.get("source_type"),
+            "supersession_status": d12.get("supersession_status"),
+            "superseded_by": superseded_by,
+        }
+        arms: list[dict[str, Any]] = []
+        if superseded_by:
+            census_class = _CENSUS_CLASS_SUPERSEDED
+        elif binding:
+            census_class = _CENSUS_CLASS_CURRENT
+        else:
+            # Non-current, no record: standing-duty vs legacy-zombie vs
+            # unknown — the classifier never authorizes a release, so an
+            # UNKNOWN result is reported as its own class (no eligible act).
+            from daemon.services.supersession import classify_standing_duty
+
+            classification = classify_standing_duty(
+                instance_id, engine=engine, source_repo=source_repo
+            )
+            if classification.classification_unknown:
+                census_class = _CENSUS_CLASS_UNKNOWN
+            elif classification.standing_duty:
+                census_class = _CENSUS_CLASS_STANDING_DUTY
+                arms = [
+                    _census_arm_view(source_repo, arm)
+                    for arm in classification.arms
+                ]
+            else:
+                census_class = _CENSUS_CLASS_LEGACY_ZOMBIE
+
+        # ``eligible_act`` — which act, if any, the census would permit
+        # (§12.7). Only a DEAD-STOP target qualifies: a legacy zombie, or
+        # a superseded row that is somehow still ALIVE (the one-time
+        # cleanup case). Current sessions are ``/new`` territory; husks
+        # belong to the husk lane (D-15); standing duty / unknown are
+        # never retirable.
+        eligible_act = None
+        if census_class == _CENSUS_CLASS_LEGACY_ZOMBIE:
+            eligible_act = "instance_retire"
+        elif (
+            census_class == _CENSUS_CLASS_SUPERSEDED
+            and status not in terminal_statuses
+        ):
+            eligible_act = "instance_retire"
+
+        row = _flagged_row(
+            info,
+            idle_seconds=_seconds_since(info.get("last_activity_at"), now=now),
+            detail=(
+                f"class={census_class} (advisory); "
+                f"binding={'yes' if binding else 'no'}; "
+                f"arms={len(arms)}; eligible_act={eligible_act or 'none'}"
+            ),
+        )
+        row.update(
+            {
+                "class": census_class,
+                "binding": binding,
+                "arms": arms,
+                "evidence": evidence,
+                "advisory": True,
+                "eligible_act": eligible_act,
+            }
+        )
+        rows.append(row)
+
+    if len(candidates) > SUPERSESSION_CENSUS_MAX_ROWS:
+        truncated = True
+
+    if degraded_reason is not None:
+        note = (
+            f"{degraded_reason} — the census cannot classify; advisory only, "
+            "NO act is authorised"
+        )
+    else:
+        note = (
+            "ADVISORY ONLY (plan §12.5): this census never repairs anything. "
+            "Classes: current / superseded / standing-duty / legacy-zombie / "
+            "unknown (husk is the never-dispatched-husk detector's — out of "
+            "this census's target scope, D-15). The act is separate "
+            "(instance_retire, ari-only, dry-run by default)."
+        )
+    detector_row: dict[str, Any] = {
+        "detector": "supersession-census",
+        "instances": rows,
+        "count": len(rows),
+        # NO observable classify-only counterpart: the census is the only
+        # read surface for the pre-ship superseded class (§12.1) — an
+        # honest gap, declared.
+        "disagreement_pin": None,
+        "advisory": True,
+        "degraded": degraded_reason is not None,
+    }
+    if truncated:
+        detector_row["truncated"] = True
+        note += f" [truncated at {SUPERSESSION_CENSUS_MAX_ROWS} rows]"
+    detector_row["note"] = note
+    return detector_row
+
+
 # ─────────────────────────────────────────────────────────────────────
 # Internal plumbing shared by the tools
 # ─────────────────────────────────────────────────────────────────────
@@ -1127,6 +1458,13 @@ Examples:
         # that exist nowhere in the tree — a permanently-null field.
         # Deleted rather than wired (the smaller fix, review 2026-10-21).
 
+        # D12 (plan §6.5.1): the per-instance supersession surface —
+        # the chat binding + the superseded/successor facts, DERIVED
+        # (never a second source of truth). Defensive + read-only.
+        supersession = await asyncio.to_thread(
+            _supersession_read, manager, instance_id
+        )
+
         payload = {
             "instance_id": info.get("instance_id"),
             "agent_id": info.get("agent_id"),
@@ -1164,6 +1502,11 @@ Examples:
             # M1: no canonical per-instance mission projection exists —
             # the permanently-null probe was deleted; key kept for shape.
             "mission_ref": None,
+            # D12 (plan §6.5.1): chat_binding / superseded_by /
+            # superseded_at / supersession_status (+ both record
+            # timestamps) — DERIVED from the mapping row and the
+            # dedicated supersession record; all-null when neither exists.
+            "supersession": supersession,
         }
         return json.dumps(payload, default=str)
 
@@ -1188,7 +1531,18 @@ Returns:
     `stale`, `paused_at`, `pause_marker`, `pending_question_pack` (the
     pack OBJECT, not just a bool), `current_task`, `last_messages`,
     `spawned_by` (the PARENT's agent id — never the target's own;
-    `note` states why the agent id may be null).
+    `note` states why the agent id may be null), `supersession`.
+
+    `supersession` is the D12 per-instance lifecycle block, DERIVED
+    (never a second source of truth): `chat_binding` (the
+    `(source_id, external_user_id)` of the instance's current chat
+    binding, or null), `superseded_by` (the successor instance id, or
+    null), `superseded_at` (ISO timestamp — the settle time, or the
+    record's creation time while in flight; null when no record),
+    `supersession_status` (`pending` / `committed` / `error`, or null),
+    plus `record_created_at` / `record_settled_at`. The standing-duty
+    SKIP writes no record, so a live armed instance renders
+    `superseded_by=null` — never a fabricated successor.
 
     `pending_question_pack` is `null` after a daemon restart — question
     packs live in memory only, and the honest rendering of that is a
@@ -1224,6 +1578,13 @@ Examples:
             )
 
         threshold_seconds = stale_minutes * 60
+        # The ONE-TIME CLEANUP CENSUS detector (D13 / §12.2) is reported
+        # ONLY for an ari caller — the body layer of the house's two-layer
+        # rule (a literal tool name in an allow list bypasses the category
+        # gate). Every other caller's payload is unchanged.
+        from .supersession_census_auth import _is_supersession_census_authorized
+
+        include_census = _is_supersession_census_authorized(caller_agent_id)
         try:
             (
                 report,
@@ -1231,7 +1592,10 @@ Examples:
                 scan_stop_reason,
                 evidence_legs,
             ) = await asyncio.to_thread(
-                _build_health_report, manager, threshold_seconds
+                _build_health_report,
+                manager,
+                threshold_seconds,
+                include_census=include_census,
             )
         except Exception as exc:  # noqa: BLE001 — tool boundary swallows all
             logger.exception("instance_health failed")
@@ -1282,6 +1646,16 @@ Returns:
     The seven classes: `stale-running`, `waiting-on-a-dead-parent`,
     `question-paused-without-task-row`, `zombie-pending`, `orphans`,
     `failed-with-unreported-result`, `never-dispatched-husk`.
+
+    FOR AN `ari` CALLER ONLY, an EIGHTH, ADVISORY detector row is
+    appended: `supersession-census` (chat-bound instance lifecycle D13,
+    plan §12). It projects the five-class supersession read surface
+    (`current` / `superseded` / `standing-duty` / `legacy-zombie` /
+    `unknown`) with an owner-level `arms[]` view, and it carries NO
+    authority: `advisory: true`, it writes NOTHING, and the only writer
+    remains the separate `instance_retire` act (ari-only, dry-run by
+    default). The census's output carries NO `kind=` token — only an
+    ACT does (§12.3). Every other caller's payload is unchanged.
 
     `never-dispatched-husk` is the SEVENTH detector (added 2026-10-24,
     F3): a row that was SPAWNED but never received any work at all —
@@ -1968,11 +2342,16 @@ def _husk_flagged_rows(
 
 
 def _build_health_report(
-    manager: Any, threshold_seconds: int
+    manager: Any, threshold_seconds: int, *, include_census: bool = False
 ) -> tuple[list[dict[str, Any]], bool, str, str]:
     """Build the detector rows, the scan-truncated flag and the stop reason.
 
     NEVER repairs anything.
+
+    ``include_census`` gates the ONE-TIME CLEANUP CENSUS detector (D13 /
+    §12). It is TRUE only for an ``ari`` caller (the body gate in
+    ``instance_health``); every other caller's payload carries the same
+    seven wedge detectors it always did, byte-identically.
 
     THE SCAN IS AN OFFSET WINDOW LOOP (F4b)
     ---------------------------------------
@@ -2054,6 +2433,9 @@ def _build_health_report(
     # The id list is the ONLY thing that survives the walk — the batched
     # evidence legs are resolved once, after the loop.
     husk_candidates: list[tuple[dict[str, Any], int]] = []
+    # The census's chat-origin candidates (cheap field checks only during
+    # the walk; the per-row classification reads run ONCE after the loop).
+    census_candidates: list[dict[str, Any]] = []
     # Gate-0 exemptions are OBSERVED but never counted as husks (R6):
     # stamped none-by-design vs pre-stamp structural conversation.
     by_design_stamped: list[dict[str, Any]] = []
@@ -2247,6 +2629,17 @@ def _build_health_report(
             )
             if candidate_age is not None:
                 husk_candidates.append((info, candidate_age))
+
+            # ── the CENSUS candidate prefilter (D13) ─────────────────
+            # Cheap ONLY: a chat-origin marker on the row (no per-row DB
+            # read inside the walk). Classification runs post-loop.
+            if include_census:
+                _meta = info.get("metadata")
+                _meta = _meta if isinstance(_meta, dict) else {}
+                if _meta.get("original_source") or (
+                    _meta.get("source_type") in _CENSUS_CHAT_SOURCE_TYPES
+                ):
+                    census_candidates.append(info)
             elif gate[1] != "none":
                 # Only report a by-design row if it would OTHERWISE have
                 # been a husk candidate — the exemption is the only thing
@@ -2405,6 +2798,14 @@ def _build_health_report(
             ),
         }
     )
+
+    # ── 8. supersession-census (D13; ARIs-only, ADVISORY) ───────────
+    # Appended LAST for the same positional-stability reason as the husk
+    # detector, and ONLY for the ari caller (include_census). Read-only.
+    if include_census:
+        detectors.append(
+            _build_supersession_census(manager, census_candidates, now=now)
+        )
 
     # F4b: the flag is TRUE when the walk did NOT cover the fleet —
     # either fewer distinct rows than the count promised, or the walk

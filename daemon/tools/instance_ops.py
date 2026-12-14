@@ -1,6 +1,11 @@
-"""Instance ACT tools — the ``instance_ops`` privileged category (6 tools).
+"""Instance ACT tools — the ``instance_ops`` privileged category (6 tools)
+PLUS the separate ``supersession-census`` retire act (D13, chat-bound
+instance lifecycle §12).
 
 Module-size rationale (band 1000-3000): cohesive single module; not split.
+(The D13 act below pushes the file past the band's top — kept here for
+cohesion with the audited-act family it is modelled on; a split is not
+warranted for one tool.)
 
 Six ACTS over the instance fleet, each one an audited, gated wrapper
 over an EXISTING daemon primitive (D-3 — no new daemon subsystem):
@@ -116,6 +121,9 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
+from daemon.repositories.instance_ops.repository import (
+    ACTION_SUPERSEDE as _ACTION_SUPERSEDE,
+)
 from daemon.services.mission_record_service import (
     mint_commission_fail_open,
     mint_revive_epoch_fail_open,
@@ -124,6 +132,7 @@ from daemon.services.mission_record_service import (
 
 from ._schema_registry import tool
 from .provenance import ProvenanceVerdict, restart_provenance
+from .supersession_census_auth import _is_supersession_census_authorized
 from ._tool_registry import register_tool_category
 
 logger = logging.getLogger(__name__)
@@ -197,6 +206,26 @@ SUSPECT_MARKER_KEY = "instance_ops.suspect"
 #: Valid marker values for ``instance_mark``.
 VALID_MARKERS = ("park", "protect", "suspect")
 
+#: The per-act cap for the supersession retire act (D-46 / plan §12.2):
+#: ``25`` committed retires per rolling 24h per CALLER instance. Exceeded
+#: ⇒ a typed refusal, NO act, ONE audit row, ONE counter fire.
+SUPERSESSION_CENSUS_BUDGET_24H = 25
+
+#: The act's final-line ``kind=`` token (plan §12.3). The census (dry-run)
+#: output carries NO token; the explicit APPLY act carries THIS one as the
+#: FINAL non-empty, unindented line of its output.
+SUPERSESSION_RETIRE_TOKEN = "instance-supersede"
+
+#: The standing-duty SKIP token (plan §12.3): the act NEVER releases a
+#: standing duty; a refused-on-standing-duty apply ends with this token.
+SUPERSESSION_RETIRE_SKIP_TOKEN = "instance-supersede-skip-standing-duty"
+
+#: The terminal statuses the retire act refuses to act on (idempotence:
+#: a genuinely dead row has nothing to retire). READ-only projection.
+_RETIRE_TERMINAL_STATUSES: frozenset[str] = frozenset(
+    {"completed", "terminated", "error", "failed"}
+)
+
 #: The protected-gate refusal tokens, split by what they mean for the
 #: ``dry_run`` fork (F6, D-8).
 #:
@@ -231,10 +260,13 @@ GATE_CONFIRMATION_TOKENS = frozenset({
 def _is_instance_ops_authorized(agent_id: str) -> bool:
     """Is this agent allowed to operate the act surface?
 
-    ONE shared helper, called by ALL SIX tool bodies — the set lives in
-    exactly one place and the six bodies share it (the
+    ONE shared helper, called by ALL SIX ``instance_ops`` tool bodies —
+    the set lives in exactly one place and the six bodies share it (the
     ``daemon/tools/views_auth.py`` / ``daemon/tools/board_tools.py``
-    precedent).
+    precedent). The D13 ``instance_retire`` act is a SEPARATE factory
+    under the ``supersession-census`` category and calls its OWN shared
+    helper (``supersession_census_auth._is_supersession_census_authorized``
+    — ari EXACTLY), not this set.
 
     Fail-closed: a blank or non-``str`` ``agent_id`` is NEVER
     authorized.
@@ -989,6 +1021,52 @@ class InstanceDismissInput(BaseModel):
     ]
 
 
+class InstanceRetireInput(BaseModel):
+    """Input schema for instance_retire (the D13 census's retire act)."""
+
+    id: Annotated[
+        str,
+        Field(
+            description=(
+                "Target instance id (short form accepted). The census's "
+                "``eligible_act`` rows are the intended targets."
+            )
+        ),
+    ]
+    message: Annotated[
+        str,
+        Field(
+            default="",
+            description="Optional operator note carried on the audit row.",
+        ),
+    ]
+    reason: Annotated[
+        str, Field(description="REQUIRED free text; stored verbatim in the ledger.")
+    ]
+    dry_run: Annotated[
+        bool,
+        Field(
+            default=True,
+            description=(
+                "True (default) — the CENSUS preview: it reports the "
+                "target's class/binding/arms and writes NO row. False "
+                "runs the audited retire act (Tier-2 write-ahead)."
+            ),
+        ),
+    ]
+    confirmed_target_id: Annotated[
+        str | None,
+        Field(
+            default=None,
+            description=(
+                "The named-target confirmation for a protected target — "
+                "must equal ``id`` verbatim. A protected apply also "
+                "requires a live user-origin provenance window."
+            ),
+        ),
+    ]
+
+
 def create_instance_ops_tools(
     manager: Any,
     *,
@@ -1467,6 +1545,30 @@ Examples:
         info = await asyncio.to_thread(_target_state, manager, target_id)
         if info is None:
             return _refusal(label, "instance-not-found", f"no instance row for {target_id!r}")
+        # ── B3 (chat-bound instance lifecycle) — the supersession fence ──
+        # A superseded instance is TERMINATED, so the terminal-only gate
+        # below would REVIVE it. The fence refuses BEFORE that gate (and
+        # before the write-ahead act row); ONE audit refused row.
+        from daemon.services.supersession import (
+            SupersededTargetRefused,
+            arefuse_if_superseded,
+        )
+
+        try:
+            await arefuse_if_superseded(
+                instance_id=target_id,
+                site="instance_reclaim",
+                surface="B3",
+                engine=getattr(manager, "engine", None),
+                source=f"instance_ops:{caller_instance_id or 'unknown'}",
+                label=label,
+                settings_service=getattr(manager, "_settings_service", None),
+                audit=True,
+                audit_action="instance_reclaim_refusal",
+                actor_instance_id=caller_instance_id,
+            )
+        except SupersededTargetRefused as exc:
+            return str(exc)
         terminal = {"completed", "terminated", "error", "failed"}
         if info.get("status") not in terminal:
             # F9: the CANONICAL corrected copy (ops-side §6.2 — the single
@@ -1650,6 +1752,33 @@ Examples:
         info = await asyncio.to_thread(_target_state, manager, target_id)
         if info is None:
             return _refusal(label, "instance-not-found", f"no instance row for {target_id!r}")
+        # ── B2 (chat-bound instance lifecycle) — the supersession fence ──
+        # Refuse a superseded target BEFORE the live-graph discriminator
+        # (negative control B: the "no live graph task" discriminator stays
+        # unchanged) and BEFORE the Tier-2 write-ahead act row. A refusal
+        # writes ONE instance_ops_audit refused row on this tool surface
+        # (§3.4 per-surface shape). The DRY-RUN preview path refuses
+        # identically (a preview of a refused act is a refusal).
+        from daemon.services.supersession import (
+            SupersededTargetRefused,
+            arefuse_if_superseded,
+        )
+
+        try:
+            await arefuse_if_superseded(
+                instance_id=target_id,
+                site="instance_nudge",
+                surface="B2",
+                engine=getattr(manager, "engine", None),
+                source=f"instance_ops:{caller_instance_id or 'unknown'}",
+                label=label,
+                settings_service=getattr(manager, "_settings_service", None),
+                audit=True,
+                audit_action="instance_nudge_refusal",
+                actor_instance_id=caller_instance_id,
+            )
+        except SupersededTargetRefused as exc:
+            return str(exc)
         terminal = {"completed", "terminated", "error", "failed"}
         would_revive = info.get("status") in terminal
         if dry_run:
@@ -2389,6 +2518,546 @@ Examples:
         instance_answer,
         instance_dismiss,
     ]
+
+
+# ═════════════════════════════════════════════════════════════════════
+# The D13 census's explicit retire act (chat-bound instance lifecycle §12)
+# ═════════════════════════════════════════════════════════════════════
+
+
+def _emit_one_counter(outcome: str) -> None:
+    """ONE supersession counter fire (M1) for a retire attempt.
+
+    Lazy + fail-safe: the emit seams NEVER break the act and are no-ops
+    until Phase 7's wiring registers the family (plan §6.2).
+    """
+    try:
+        from daemon.services.supersession import emit_supersession_outcome
+
+        emit_supersession_outcome(outcome)
+    except Exception:  # noqa: BLE001 — telemetry never breaks the act
+        logger.debug("instance_retire: outcome counter skipped", exc_info=True)
+
+
+def _emit_handle_counters(receipts: list[dict[str, Any]]) -> None:
+    """M2 — one counter per RELEASED handle (plan §6.2)."""
+    try:
+        from daemon.services.supersession import emit_handles_released
+
+        for entry in receipts:
+            if entry.get("status") == "released":
+                emit_handles_released(
+                    str(entry.get("handle")), int(entry.get("count") or 0)
+                )
+    except Exception:  # noqa: BLE001 — telemetry never breaks the act
+        logger.debug("instance_retire: handle counters skipped", exc_info=True)
+
+
+def create_instance_retire_tools(
+    manager: Any,
+    *,
+    current_instance_id: str = "",
+    agent_id: str = "",
+    agent_tag: str | None = None,
+) -> list:
+    """Build the ONE ``supersession-census`` retire tool.
+
+    A SEPARATE factory (NOT a seventh body inside
+    ``create_instance_ops_tools``) so the ``instance_ops`` category's
+    six-body set — and every pin that counts it — stays intact: this
+    tool registers under the NEW PRIVILEGED category
+    ``supersession-census`` (D-46), held by ``ari`` EXACTLY, and joins the
+    tool list via its own ``tools.extend`` in ``daemon/tools/instance.py``
+    (the live-view-qa construction seam precedent).
+
+    ONE tool, two modes — the family's ``dry_run`` fork:
+
+    * ``dry_run=True`` (DEFAULT) — the CENSUS preview. It reports the
+      target's five-class label (§5), its binding, its owner-level arms
+      and what apply would release/refuse. It writes NOTHING (§12.5 /
+      P2) and its output carries NO ``kind=`` token (§12.3 / P3).
+    * ``dry_run=False`` — the explicit, audited RETIRE act. It is the
+      ONLY way this feature changes state: ONE ``instance_ops_audit``
+      row (Tier-2 write-ahead), the P-scoped teardown (never
+      ``terminate_instance`` — no child cascade, D8), then the release
+      set at T. Its output ends with ``kind=instance-supersede`` as the
+      FINAL non-empty, unindented line (P4).
+
+    Args:
+        manager: The ``InstanceManager``.
+        current_instance_id: The caller's instance id (self-surgery rail).
+        agent_id: The caller's agent id — the body gate's input
+            (``_is_supersession_census_authorized``, ari-only).
+        agent_tag: The caller's version tag (unused; signature parity).
+
+    Returns:
+        A one-element list carrying the ``instance_retire`` callable.
+    """
+    caller_instance_id = current_instance_id or ""
+    caller_agent_id = agent_id or ""
+
+    @register_tool_category("supersession-census")
+    @tool(args_schema=InstanceRetireInput)
+    async def instance_retire(
+        id: str,
+        message: str = "",
+        reason: str = "",
+        dry_run: bool = True,
+        confirmed_target_id: str | None = None,
+    ) -> str:
+        """Retire a legacy-zombie / superseded session (ari-only, audited, dry-run default)."""
+        label = "INSTANCE_RETIRE"
+        # Layer 2 of the house two-layer rule — ari EXACTLY. The category
+        # gate is layer 1; a literal tool name in an allow list bypasses
+        # it, so every body ALSO calls the one shared helper.
+        if not _is_supersession_census_authorized(caller_agent_id):
+            return _error(
+                "supersession-census operation not permitted for this agent"
+            )
+        # This is an ACT in the instance_ops family: the family's kill
+        # switch disables it byte-identically (the READ census stays up).
+        if not _resolve_instance_ops_enabled():
+            return KILL_SWITCH_REFUSAL
+        if _reason_missing(reason):
+            return _refusal(
+                label, "reason-required", "the `reason` argument is required"
+            )
+        try:
+            target_id = await _resolve_target(manager, id)
+        except ValueError as exc:
+            return _refusal(label, "instance-not-found", str(exc))
+        if target_id == caller_instance_id:
+            return _refusal(
+                label,
+                "self-surgery-refused",
+                "an act tool never operates on its own session",
+            )
+        info = await asyncio.to_thread(_target_state, manager, target_id)
+        if info is None:
+            return _refusal(
+                label, "instance-not-found", f"no instance row for {target_id!r}"
+            )
+
+        status = info.get("status")
+        engine = getattr(manager, "engine", None) or getattr(manager, "_engine", None)
+        audit = _audit_repo_for(manager)
+
+        # ── the ADVISORY classification (§5): the SAME predicate the
+        #    census detector renders. It NEVER authorizes a release; the
+        #    act's own gates below are what decide.
+        from daemon.services.supersession import classify_standing_duty
+
+        classification = classify_standing_duty(target_id, engine=engine)
+
+        # ── the D12 binding + supersession record (one read, reused)
+        from .instance_read import _supersession_read
+
+        d12 = await asyncio.to_thread(_supersession_read, manager, target_id)
+        binding = d12.get("chat_binding")
+        superseded_by = d12.get("superseded_by")
+        record_status = d12.get("supersession_status")
+
+        metadata = info.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        arms = [dict(arm) for arm in classification.arms]
+
+        if superseded_by:
+            census_class = "superseded"
+        elif binding:
+            census_class = "current"
+        elif classification.classification_unknown:
+            census_class = "unknown"
+        elif classification.standing_duty:
+            census_class = "standing-duty"
+        else:
+            # The husk class (D-15 — OUT OF SCOPE for the act). The
+            # single-homed never-dispatched expression decides; a husk
+            # belongs to the husk lane's acts, never to this one.
+            husk = False
+            repo = getattr(manager, "_instance_repository", None)
+            if repo is not None and hasattr(repo, "filter_never_dispatched_ids"):
+                try:
+                    husk = target_id in set(
+                        await asyncio.to_thread(
+                            repo.filter_never_dispatched_ids, [target_id]
+                        )
+                    )
+                except Exception:  # noqa: BLE001 — read-only probe
+                    husk = False
+            census_class = "husk" if husk else "legacy-zombie"
+
+        # ── the apply-only determinations (rendered as DATA on preview)
+        protecting: list[str] = []
+        if census_class == "standing-duty":
+            protecting.append("standing-duty-protected")
+        elif census_class == "unknown":
+            protecting.append("classification-unknown")
+        elif census_class == "current":
+            protecting.append("target-is-current-session")
+        elif census_class == "husk":
+            protecting.append("husk-out-of-scope")
+        if status in _RETIRE_TERMINAL_STATUSES:
+            protecting.append("already-terminal")
+
+        protected = _is_protected_target(manager, info)
+        verdict = _provenance_for(manager, caller_instance_id)
+
+        committed = 0
+        if audit is not None:
+            try:
+                committed = audit.count_committed_supersedes(
+                    actor_instance_id=caller_instance_id, hours=24
+                )
+            except Exception:  # noqa: BLE001 — cap read fails OPEN (see repo)
+                committed = 0
+        cap_blocked = committed >= SUPERSESSION_CENSUS_BUDGET_24H
+        budget_block = {
+            "committed_supersedes_24h": committed,
+            "budget": SUPERSESSION_CENSUS_BUDGET_24H,
+            "remaining": max(0, SUPERSESSION_CENSUS_BUDGET_24H - committed),
+            "refuse_token": (
+                "retire-budget-exceeded" if cap_blocked else None
+            ),
+        }
+
+        prov_fields = {
+            "confirmed_target_id": confirmed_target_id,
+            "provenance_class": verdict.pclass or None,
+            "provenance_depth": verdict.depth or None,
+            "root_source": verdict.root_source,
+            "root_message_id": verdict.root_message_id,
+        }
+        evidence = {
+            "original_source": metadata.get("original_source"),
+            "source_type": metadata.get("source_type"),
+            "superseded_by": superseded_by,
+            "supersession_status": record_status,
+        }
+
+        if dry_run:
+            # ── THE CENSUS PREVIEW — NO row, NO token (§12.3 / §12.5) ──
+            # The protected gate is rendered as DATA (never a refusal
+            # here): a census that could not preview a protected chat
+            # session would preview nothing. The operator confirms on
+            # evidence; APPLY enforces the gate.
+            gate_refusal = None
+            gate_token = None
+            if protected:
+                gate_refusal, gate_token = _protected_gate(
+                    target_id=target_id,
+                    confirmed_target_id=confirmed_target_id,
+                    verdict=verdict,
+                    label=label,
+                )
+            payload = {
+                "dry_run": True,
+                "action": "instance_retire",
+                "target": target_id,
+                "agent_id": info.get("agent_id"),
+                "status": status,
+                "class": census_class,
+                "binding": binding,
+                "arms": arms,
+                "evidence": evidence,
+                "advisory": True,
+                "eligible_act": None if protecting else "instance_retire",
+                "would_refuse_with_tokens": list(protecting),
+                "protection": {"protected": protected, "note": message or None},
+                "act_gate": _build_act_gate_payload(
+                    protected=protected,
+                    gate_refusal=gate_refusal,
+                    gate_token=gate_token,
+                ),
+                "act_gate_preview": {
+                    "ok": gate_refusal is None,
+                    "reason_token": gate_token,
+                },
+                "budget": budget_block,
+                "supersession_record": (
+                    {
+                        "successor_instance_id": superseded_by,
+                        "status": record_status,
+                    }
+                    if superseded_by
+                    else None
+                ),
+                "note": "NO mutation happened (dry-run)",
+            }
+            return (
+                json.dumps(payload, default=str)
+                + "\nNO mutation happened (dry-run)"
+            )
+
+        # ── APPLY — the audited retire act ──────────────────────────
+        refusal: str | None = None
+        refusal_token: str | None = None
+        if protecting:
+            refusal_token = protecting[0]
+            refusal = _refusal(
+                label,
+                refusal_token,
+                {
+                    "standing-duty-protected": (
+                        "the target holds an armed, LIVE arm bound to it — a "
+                        "standing duty (or an UNKNOWN classification). This "
+                        "act NEVER releases a standing duty; /new's skip "
+                        "branch leaves it ALIVE, and the census reports it "
+                        "advisory only."
+                    ),
+                    "classification-unknown": (
+                        "the standing-duty predicate could NOT be evaluated "
+                        "(a read failure). An unevaluated predicate never "
+                        "authorises a release."
+                    ),
+                    "target-is-current-session": (
+                        "the target is the binding's CURRENT session — the "
+                        "chat /new choreography owns a current-session "
+                        "replacement, not this cleanup act."
+                    ),
+                    "husk-out-of-scope": (
+                        "the target is a never-dispatched HUSK (idle, "
+                        "version=1, no message, no task) — the husk lane "
+                        "owns husks (D-15)."
+                    ),
+                    "already-terminal": (
+                        f"the target is already {status!r} — there is "
+                        "nothing left to retire (idempotent)."
+                    ),
+                }.get(refusal_token, refusal_token),
+            )
+            if audit is not None:
+                audit.write_refusal(
+                    action=_ACTION_SUPERSEDE,
+                    target=target_id,
+                    reason=reason,
+                    error_message=refusal,
+                    before={"status": status, "class": census_class},
+                    actor_instance_id=caller_instance_id,
+                    actor_agent_id=caller_agent_id,
+                    **prov_fields,
+                )
+            if refusal_token == "standing-duty-protected":
+                return refusal + f"\nkind={SUPERSESSION_RETIRE_SKIP_TOKEN}"
+            return refusal
+
+        if cap_blocked:
+            refusal = _refusal(
+                label,
+                "retire-budget-exceeded",
+                (
+                    f"the supersession-act budget is "
+                    f"{SUPERSESSION_CENSUS_BUDGET_24H}/rolling-24h per caller "
+                    f"instance; this caller has {committed} committed act(s)."
+                ),
+            )
+            if audit is not None:
+                audit.write_refusal(
+                    action=_ACTION_SUPERSEDE,
+                    target=target_id,
+                    reason=reason,
+                    error_message=refusal,
+                    before={"status": status, "class": census_class},
+                    actor_instance_id=caller_instance_id,
+                    actor_agent_id=caller_agent_id,
+                    **prov_fields,
+                )
+            _emit_one_counter("refused")
+            return refusal
+
+        if audit is None:
+            return _error(
+                "instance_retire refused: the audit ledger is unavailable — "
+                "a destructive act that cannot be audited does not happen"
+            )
+
+        # The protected gate — APPLY enforces BOTH conditions.
+        if protected:
+            gate_refusal, _gate_token = _protected_gate(
+                target_id=target_id,
+                confirmed_target_id=confirmed_target_id,
+                verdict=verdict,
+                label=label,
+            )
+            if gate_refusal is not None:
+                _write_gate_refusal(
+                    audit,
+                    action=_ACTION_SUPERSEDE,
+                    target_id=target_id,
+                    reason=reason,
+                    refusal=gate_refusal,
+                    caller_instance_id=caller_instance_id,
+                    caller_agent_id=caller_agent_id,
+                    confirmed_target_id=confirmed_target_id,
+                    verdict=verdict,
+                )
+                return gate_refusal
+
+        before_snapshot = {
+            "status": status,
+            "class": census_class,
+            "binding": binding,
+            "protected": protected,
+            "note": message or None,
+            "successor_instance_id": superseded_by,
+        }
+        # Tier-2 write-ahead: the intent row FIRST, the act, then settle.
+        # ONE row per act (the settle is an UPDATE of this row).
+        row_id = audit.write_audit_ahead(
+            action=_ACTION_SUPERSEDE,
+            target=target_id,
+            reason=reason,
+            before=before_snapshot,
+            actor_instance_id=caller_instance_id,
+            actor_agent_id=caller_agent_id,
+            **prov_fields,
+        )
+        try:
+            from daemon.services.supersession import (
+                _make_default_release_resolver,
+            )
+            from daemon.services.supersession_teardown import p_scoped_teardown
+
+            # The P-scoped teardown — NEVER terminate_instance (D8: no
+            # child cascade).
+            await asyncio.to_thread(
+                p_scoped_teardown, manager, target_id, engine=engine
+            )
+            resolver = _make_default_release_resolver(
+                engine, successor_instance_id=superseded_by
+            )
+            receipts = list(await resolver(target_id))
+            failed = [
+                entry for entry in receipts if entry.get("status") == "failed"
+            ]
+            if failed:
+                audit.settle_audit(
+                    row_id,
+                    "error",
+                    error_message=(
+                        "release set failed: "
+                        + ", ".join(
+                            f"{entry.get('handle')}({entry.get('status')}: "
+                            f"{entry.get('note', '')})"
+                            for entry in failed
+                        )
+                    )[:500],
+                    after={
+                        "class": census_class,
+                        "released_handles": receipts,
+                    },
+                )
+                return _error(
+                    "instance_retire: the release set FAILED for "
+                    f"{len(failed)} handle(s) — the audit row is settled "
+                    "'error' (the reconcile retries the idempotent release). "
+                    "Target is terminated; inspect the row's after_snapshot."
+                )
+        except Exception as exc:  # noqa: BLE001 — tool boundary swallows all
+            logger.exception("instance_retire act failed")
+            audit.settle_audit(
+                row_id,
+                "error",
+                error_message=f"{type(exc).__name__}: {exc}"[:500],
+                after={"class": census_class},
+            )
+            return _error(
+                f"instance_retire failed and the audit row is settled "
+                f"'error' (the fence/reconcile will retry): {type(exc).__name__}"
+            )
+
+        settled_at = datetime.now(timezone.utc).isoformat()
+        audit.settle_audit(
+            row_id,
+            "committed",
+            after={
+                "class": census_class,
+                "released_handles": receipts,
+                "binding": binding,
+                "successor_instance_id": superseded_by,
+                "settled_at": settled_at,
+            },
+        )
+        _emit_one_counter("committed")
+        _emit_handle_counters(receipts)
+        return (
+            json.dumps(
+                {
+                    "retired": True,
+                    "action": "instance_retire",
+                    "target": target_id,
+                    "class": census_class,
+                    "released_handles": receipts,
+                    "audit": "committed (Tier-2 write-ahead, ONE row)",
+                    "settled_at": settled_at,
+                },
+                default=str,
+            )
+            + f"\nkind={SUPERSESSION_RETIRE_TOKEN}"
+        )
+
+    instance_retire._full_doc_ = """Retire a LEGACY-ZOMBIE or superseded chat session — the D13 one-time
+cleanup act (ari-only, audited, dry-run by default).
+
+ONE tool, two modes. `dry_run` defaults to TRUE: the default call is the
+CENSUS — it reports the target's five-class label (`current` /
+`superseded` / `standing-duty` / `legacy-zombie` / `husk` / `unknown`),
+its chat binding, its owner-level `arms[]`, what apply would release, and
+what apply would refuse with. The census writes NO row and its output
+carries NO `kind=` token. Its classification is ADVISORY: it never
+repairs anything.
+
+`dry_run=False` is the explicit, audited RETIRE act — the ONLY way this
+feature changes state. It writes ONE `instance_ops_audit` row (Tier-2
+write-ahead), runs the P-SCOPED teardown (never `terminate_instance` — no
+child cascade), then the release set at T (schedules, deferrals, queue
+rows, watches, room presence, mission epochs, the park tombstone). Its
+output ends with `kind=instance-supersede` as the FINAL non-empty,
+unindented line.
+
+WHAT IT REFUSES (the classification is ADVISORY, never an authorization):
+  * `standing-duty-protected` — the target holds an armed, LIVE arm bound
+    to it (or an UNKNOWN classification). A standing duty is NEVER
+    released here (the `/new` skip branch leaves it ALIVE).
+  * `classification-unknown` — the predicate could not be evaluated; an
+    unevaluated predicate never authorises a release.
+  * `target-is-current-session` — the binding's CURRENT session belongs to
+    the `/new` choreography, not this cleanup act.
+  * `husk-out-of-scope` — never-dispatched husks belong to the husk lane
+    (D-15).
+  * `already-terminal` — a genuinely dead row has nothing to retire.
+  * `retire-budget-exceeded` — the per-act cap: 25 committed retires per
+    rolling 24h per CALLER instance (one audit row, one counter fire).
+
+A PROTECTED target — a user-facing chat session, the leader, a protected
+marker — additionally requires `confirmed_target_id == id` (verbatim) AND
+a live user-origin provenance window on APPLY (the dry-run preview
+REPORTS this requirement instead of demanding it).
+
+Kill switch: `ENSEMBLE_INSTANCE_OPS_ENABLED=0` disables this act (the
+READ census stays available — you diagnose with the reads).
+
+Args:
+    id: Target instance id (short form accepted). Required.
+    message: Optional operator note carried on the audit row.
+    reason: REQUIRED free text; stored verbatim.
+    dry_run: True (default) = the census preview, no mutation.
+    confirmed_target_id: The named-target confirmation for a protected
+        target — must equal `id` verbatim.
+
+Returns:
+    dry_run=True: the census preview (class / binding / arms / evidence /
+    `eligible_act` / `would_refuse_with` / `act_gate`), ending with
+    `NO mutation happened (dry-run)` and NO `kind=` token.
+    dry_run=False: the committed receipt, ending with
+    `kind=instance-supersede`.
+
+Examples:
+    instance_retire(id="abc123", reason="legacy zombie — pre-ship supersession")
+    instance_retire(id="abc123", reason="...", dry_run=False,
+                    confirmed_target_id="abc123")
+"""
+
+    return [instance_retire]
 
 
 def _map_answer_error(label: str, exc: Exception) -> str:

@@ -368,6 +368,16 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     "room_task_decision",
     "room_close",
     "room_set_working_tags",
+    # chat-bound instance lifecycle D13 (2026-12-13): the ONE census
+    # retire act — created by the create_instance_retire_tools() factory
+    # (daemon/tools/instance_ops.py). Factory-built (not import-time
+    # registered), so it belongs in DYNAMIC_TOOL_NAMES and
+    # KNOWN_TOOL_NAMES. The category is PRIVILEGED (entry #25 of
+    # PRIVILEGED_TOOL_CATEGORIES) — opt-in only, never default-granted;
+    # ari-only (SUPERSESSION_CENSUS_AGENTS = {"ari"}, the shared
+    # daemon/tools/supersession_census_auth.py helper); the runtime
+    # agent gate lives in the tool body.
+    "instance_retire",
 })
 
 
@@ -464,8 +474,12 @@ DYNAMIC_TOOL_PREFIXES: frozenset[str] = frozenset({
 # this prose by the guideline-read-tool lane) and
 # ``tests/unit/tools/test_live_view_qa_registration.py`` (the
 # interactive-qa-live-views pin — added 2026-12-12; exact-set AND
-# count; appended to this prose by the same lane).  That is EIGHTEEN pin
-# files, PLUS the mutation-pack find/replace STRING pairs
+# count; appended to this prose by the same lane) and
+# ``tests/unit/tools/test_supersession_census.py`` (the D13 cleanup-
+# census pin — added 2026-12-13 by the chat-bound-instance-lifecycle
+# lane; count + ari-grant + the §12.6 P1–P7 properties; appended to this
+# prose by the same lane).  That is NINETEEN pin files, PLUS the
+# mutation-pack find/replace STRING pairs
 # (``test/packs/metrics_read_mutation_matrix_test.py`` MT-01 — derived
 # from the live constant at pack-import time so a count bump cannot
 # stale it — and the guideline-read-tool lane's MT-G01, the same
@@ -474,10 +488,10 @@ DYNAMIC_TOOL_PREFIXES: frozenset[str] = frozenset({
 # mutation target is not covered by the matrix).  The exact-set pin
 # surface is now THIRTEEN comparison sites (EIGHT
 # ``EXPECTED_PRIVILEGED_SET`` definitions + FIVE inline ``frozenset``
-# literals) and the count-pin surface is FOURTEEN assertion sites.
+# literals) and the count-pin surface is SIXTEEN assertion sites.
 # The site/file census is re-derived BY GREP at every lane ceremony
 # (the three greps at the end of this block) — the numbers below are
-# the 2026-12-12 interactive-qa-live-views derivation, never a frozen
+# the 2026-12-13 chat-bound-instance-lifecycle census derivation, never a frozen
 # literal to copy forward.
 # SEPARATELY, ONE
 # allow-array TRAILING-ENTRY pin (the ari ``tools.allow``
@@ -966,6 +980,23 @@ PRIVILEGED_TOOL_CATEGORIES: frozenset[str] = frozenset({
     # entry ships in the SAME commit as those bumps — the set must
     # never be red between two commits).
     "room",
+    # chat-bound instance lifecycle D13 (2026-12-13): ``supersession-census``
+    # is the ONE-TIME CLEANUP CENSUS (plan §12 / decisions.md D-46) —
+    # privileged entry #25 (twenty-four → twenty-five). The category owns
+    # the ONE audited retire act (``instance_retire``) built by the
+    # create_instance_retire_tools() factory (daemon/tools/instance_ops.py);
+    # the READ census detector lives beside never-dispatched-husk in
+    # daemon/tools/instance_read.py and is gated to the SAME audience.
+    # Why privileged: the census lists every chat-bound instance with its
+    # arms and the act can TERMINATE a chat session + release its wake
+    # handles, so a default-granted surface would hand the cleanup act to
+    # the empty-allow inherit universe. ari-EXACTLY (front-door default);
+    # the ari meta.json ``tools.allow`` tail entry is the only access path,
+    # and the tool body ALSO carries the runtime agent gate (the shared
+    # daemon/tools/supersession_census_auth.py helper). SAME-PR pin updates
+    # at the NINETEEN files listed in the SAME-PR RULE comment above are
+    # mandatory.
+    "supersession-census",
 })
 
 
@@ -1389,6 +1420,9 @@ CATEGORY_MODULES: dict[str, str | list[str]] = {
     # exact-equality drift pin fails at boot.
     "instance_read": "daemon.tools.instance_read",
     "instance_ops": "daemon.tools.instance_ops",
+    # chat-bound instance lifecycle D13 (2026-12-13): the census retire
+    # act (instance_retire) builds from daemon/tools/instance_ops.py.
+    "supersession-census": "daemon.tools.instance_ops",
     "board": "daemon.tools.board_tools",
     # ari-tools Phase 2 (the self-alarm wrapper) — the alarm/timer
     # category. PRIVILEGED category (entry #9 of
@@ -2185,6 +2219,10 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     "view_qa_notify",
     "view_qa_publish",
     "view_qa_rotate_token",
+    # chat-bound instance lifecycle D13 (2026-12-13): the ONE census
+    # retire act — created by the create_instance_retire_tools() factory
+    # (daemon/tools/instance_ops.py). PRIVILEGED (entry #25).
+    "instance_retire",
     "watch_job",
     "watch_jobs",
     "watch_mission",

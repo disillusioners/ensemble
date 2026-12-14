@@ -1595,6 +1595,33 @@ async def notify_work_watchers(
                 if _is_terminal(status):
                     _record_work_delivered(work_id, watcher.instance_id)
             except Exception as enq_err:  # noqa: BLE001
+                # ── S13 (chat-bound instance lifecycle) — refusal-class branch ──
+                # The compensation is CONDITIONAL on the refusal class:
+                # ``superseded + machine`` ⇒ DROP the already-CAS-deleted row
+                # and DO NOT compensate (re-inserting it would re-attempt the
+                # delivery on every sweep and re-open the unbounded
+                # refuse/compensate loop). EVERY other error class (DB error,
+                # shutdown, transient) still reaches the compensation UPSERT
+                # ⇒ at-least-once is preserved for every non-superseded
+                # target (negative control A).
+                from daemon.services.supersession import (
+                    SOURCE_CLASS_MACHINE,
+                    SupersededTargetRefused,
+                )
+
+                if (
+                    isinstance(enq_err, SupersededTargetRefused)
+                    and enq_err.source_class == SOURCE_CLASS_MACHINE
+                ):
+                    logger.warning(
+                        "S13: superseded machine refusal for watcher "
+                        "work_id=%s status=%s to=%s — row DROPPED (no "
+                        "compensation; superseded target)",
+                        work_id[:8] if work_id else "<none>",
+                        status,
+                        watcher.instance_id[:8],
+                    )
+                    continue
                 # Accumulate for compensation; do NOT propagate
                 # (the outer try/except used to catch this and
                 # return 0, which was structurally wrong under the
@@ -1974,6 +2001,47 @@ async def _enqueue_for_watchers(
             )
             notified += 1
         except Exception as enq_err:  # noqa: BLE001
+            # B30 (chat-bound instance lifecycle) — a typed superseded+machine
+            # refusal is a DROP, not a retry: this lane does not compensate,
+            # so the row must be DELETED or it is re-attempted on every
+            # sweep. Every other error class keeps today's "row untouched".
+            from daemon.services.supersession import (
+                SOURCE_CLASS_MACHINE,
+                SupersededTargetRefused,
+            )
+
+            if (
+                isinstance(enq_err, SupersededTargetRefused)
+                and enq_err.source_class == SOURCE_CLASS_MACHINE
+            ):
+                repo = getattr(payload, "watcher_repo", None)
+                deleted = 0
+                if repo is not None:
+                    for row in rows:
+                        try:
+                            await asyncio.to_thread(
+                                repo.remove_watch, row.job_id, instance_id
+                            )
+                            deleted += 1
+                        except Exception as del_err:  # noqa: BLE001
+                            logger.warning(
+                                "notify_mission_qa_watchers: row delete failed "
+                                "for job_id=%s to=%s: %s: %s",
+                                (row.job_id or "")[:8],
+                                instance_id[:8],
+                                type(del_err).__name__,
+                                del_err,
+                            )
+                logger.warning(
+                    "notify_mission_qa_watchers: superseded machine refusal for "
+                    "watcher status=%s key_work_id=%s to=%s — row DELETED "
+                    "(rows_deleted=%d), no compensation",
+                    payload.status,
+                    key_work_id[:8] if key_work_id else "<none>",
+                    instance_id[:8],
+                    deleted,
+                )
+                continue
             logger.warning(
                 "notify_mission_qa_watchers: enqueue failed for watcher "
                 "status=%s key_work_id=%s to=%s (%s: %s) - row untouched "

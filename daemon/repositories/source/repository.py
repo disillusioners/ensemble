@@ -1303,6 +1303,68 @@ class SQLModelSourceRepository:
             )
             return session.exec(stmt).first()
 
+    def list_instance_mappings_for_instance(
+        self,
+        agent_instance_id: str,
+    ) -> list[InstanceMapping]:
+        """ALL mapping rows whose current target is ``agent_instance_id``.
+
+        The standing-duty classifier's C1 carrier (plan §5.2): the
+        self-alarm rows ``(source_id, source_id)`` are distinguished from
+        the chat binding by their ``mapping_metadata`` sub-flags
+        (``bound_to_caller`` / ``caller_instance_id``), which are filtered
+        by the CALLER — this reader deliberately returns every row so it
+        stays a plain, unfiltered read (the single-row
+        ``get_instance_mapping_by_instance`` above is NOT sufficient: an
+        instance with both a chat binding and self-alarm arms is
+        ambiguous under that call).
+        """
+        with Session(self.engine) as session:
+            stmt = select(InstanceMapping).where(
+                InstanceMapping.agent_instance_id == agent_instance_id
+            )
+            return list(session.exec(stmt).all())
+
+    def repoint_instance_mapping(
+        self,
+        source_id: str,
+        external_user_id: str,
+        new_agent_instance_id: str,
+        expected_predecessor_instance_id: str,
+    ) -> bool:
+        """Compare-and-set re-point of a binding (plan §2.2 / §3.7).
+
+        ``UPDATE instance_mappings SET agent_instance_id = :new WHERE
+        source_id = :sid AND external_user_id = :euid AND
+        agent_instance_id = :expected`` — touches NO other column. NEVER
+        the wholesale upsert (:meth:`create_instance_mapping`, whose
+        ``ON CONFLICT`` SET replaces ``mapping_metadata`` wholesale and
+        would drop the self-alarm binding keys / re-open E1) and NEVER a
+        delete. The CAS IS the concurrency guard (no ``SELECT … FOR
+        UPDATE`` exists here): a loser's 0-row result means the binding
+        already moved; the caller re-reads, never overwrites.
+
+        Returns True iff exactly one row was re-pointed.
+        """
+        with Session(self.engine) as session:
+            result = session.execute(
+                text(
+                    "UPDATE instance_mappings "
+                    "SET agent_instance_id = :new "
+                    "WHERE source_id = :sid "
+                    "  AND external_user_id = :euid "
+                    "  AND agent_instance_id = :expected"
+                ),
+                {
+                    "new": new_agent_instance_id,
+                    "sid": source_id,
+                    "euid": external_user_id,
+                    "expected": expected_predecessor_instance_id,
+                },
+            )
+            session.commit()
+            return int(result.rowcount or 0) == 1
+
     def update_mapping_last_message(
         self,
         source_id: str,

@@ -3143,6 +3143,31 @@ class InstanceMessagingService:
                     f"Message not enqueued — no MessageQueue row was written."
                 )
 
+            # ── PHASE 3 — G1: the supersession fence (plan §3.2/§3.4) ──
+            # A SEPARATE predicate evaluated BEFORE the
+            # IDLE/WAITING_CHILDREN/terminal→RUNNING flip (the
+            # ``is_terminal_revival`` branch further down): it reads the
+            # DEDICATED ``instance_supersessions`` record by ROW EXISTENCE,
+            # NEVER a terminal-set membership (§3.1.1). The raise aborts
+            # this WriteGuardSession with NO commit — the clean-abort
+            # precedent of the ``target_instance is None`` guard above —
+            # so a refused message produces ZERO MessageQueue/Task rows,
+            # no status flip and no version/last_activity bump. Internal
+            # fan-out: NO audit row; the log is P-LOG-BOUND-coalesced.
+            from daemon.services.supersession import refuse_if_superseded
+
+            refuse_if_superseded(
+                instance_id=instance_id,
+                site="G1:_prepare_enqueued_message",
+                surface="G1",
+                engine=getattr(self._manager, "engine", None),
+                source=source,
+                settings_service=getattr(
+                    self._manager, "_settings_service", None
+                ),
+                label="message enqueue",
+            )
+
             # 1. Insert the message
             # S3 — agent-secrets P2 defense-in-depth body scrub
             # (design §2.1 site 2 / §2.2, p2-architecture-
@@ -4682,6 +4707,28 @@ class InstanceMessagingService:
         """
         from ..manager import MessageResult
 
+        # ── PHASE 3 — G2: the turn-start supersession fence ──────────
+        # BEFORE the terminal-row reactivation (``_revive_terminal_instance``)
+        # and therefore before the ONLY production ``graph.astream``: a
+        # superseded target aborts the turn here. Separate predicate —
+        # the DEDICATED record by ROW EXISTENCE, never a terminal-set
+        # membership (§3.1.1). DEFAULT read-error posture is fail_open
+        # (NEUTRAL — today's behaviour); only the operator's audited
+        # ``fail_closed`` OPT-IN refuses an unreadable record, with the
+        # DISTINCT ``supersession-read-failed`` token. Internal fan-out:
+        # NO audit row; a P-LOG-BOUND-coalesced log line.
+        from daemon.services.supersession import arefuse_if_superseded
+
+        await arefuse_if_superseded(
+            instance_id=instance_id,
+            site="G2:_process_message_with_tracking",
+            surface="G2",
+            engine=getattr(self._manager, "engine", None),
+            source=message_source,
+            settings_service=getattr(self._manager, "_settings_service", None),
+            label="turn start",
+        )
+
         # ── Terminal-row reactivation (turn-start chokepoint,
         # 2026-10-31 — 9f0ed4f5 incident family) ────────────────────
         # A root whose row reads terminal (COMPLETED / TERMINATED /
@@ -5893,6 +5940,33 @@ class InstanceMessagingService:
                         f"{instance_id[:8]}...: {exc} — the block may "
                         f"re-deliver next turn (the stable id supersedes "
                         f"in place)"
+                    )
+
+                # ── SUPERSESSION opening-context once-flag (P4a, §2.8) ──
+                # The assembler BUILDS ONLY; the WRITE is here, after
+                # the returned persistent half is CONFIRMED to carry the
+                # block (the AM-22 discipline — a builder-written flag
+                # would consume the flag on a graph-discarded half).
+                # Stable id ``supersession_note:{instance_id}`` means a
+                # failed write self-heals (the block supersedes in place).
+                try:
+                    from .supersession_context import (  # noqa: PLC0415
+                        SUPERSESSION_NOTE_FLAG,
+                        supersession_note_block_present,
+                    )
+
+                    if supersession_note_block_present(_persistent_msgs):
+                        await asyncio.to_thread(
+                            self._manager._instance_repository.set_metadata,
+                            instance_id,
+                            SUPERSESSION_NOTE_FLAG,
+                            True,
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "[ContextMessages] supersession-note once-flag "
+                        f"write failed for {instance_id[:8]}...: {exc} — "
+                        "the block may re-deliver next turn"
                     )
 
                 # ── Auto-load REPLACE sweep (C3 leak fix) ────────────────

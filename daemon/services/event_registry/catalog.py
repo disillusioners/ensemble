@@ -332,6 +332,66 @@ CATALOG: tuple[KindSpec, ...] = (
             },
         },
     ),
+    # ── Class 1 — TERMINALIZATION (the chat-bound instance lifecycle, P7) ──
+    # Appended (the catalog tuple is append-only, plan §6.4): the two
+    # supersession kinds the act + the standing-duty skip emit. FAIL_MISS
+    # is the class-1 posture (a missed emission strands the operator's
+    # view of a routing change that already committed).
+    KindSpec(
+        kind_id="instance_superseded",
+        klass=EventClass.TERMINALIZATION,
+        service_tag="supersession",
+        module_info="daemon/services/supersession.py "
+        "(run_supersession_act, the S7 settle — and the reconcile's "
+        "committed heal through the same seam); record() call inside the "
+        "act, AFTER the settle commit",
+        description="A supersession was COMMITTED: the predecessor "
+        "instance I is fenced and S is its successor (the dedicated "
+        "instance_supersessions record settled committed). Observed "
+        "AFTER the settle write returns — never inside it (no second "
+        "write, no parallel probe).",
+        posture=FailurePosture.FAIL_MISS,
+        consumers=("supersession:fence", "supersession:reconcile"),
+        metadata={
+            "substrate": "instance_supersessions table (a committed row "
+            "+ its instance_ops_audit act-row mirror)",
+            "record_status": "committed",
+            "lag": {
+                "measurable": False,
+                "reason": "no consumer-lag concept on this substrate: the "
+                "fence reads ROW EXISTENCE (the record IS the truth) and "
+                "the reconcile reads pending rows — no timestamp pair is "
+                "consumed, so none is fabricated (D5.12 honesty).",
+            },
+        },
+    ),
+    KindSpec(
+        kind_id="instance_supersede_skipped",
+        klass=EventClass.TERMINALIZATION,
+        service_tag="supersession",
+        module_info="daemon/services/supersession.py "
+        "(run_standing_duty_skip — the §2.7 standing-duty SKIP branch); "
+        "record() call inside the skip helper, AFTER the audit row "
+        "commits",
+        description="A supersession was DECIDED and deliberately NOT "
+        "performed: the predecessor is standing-duty (armed), so it "
+        "stays ALIVE and ARMED while the binding still moves to S. One "
+        "committed instance_ops_audit row (action "
+        "instance_supersede_skip); NO instance_supersessions row is "
+        "written — a live armed instance is never rendered superseded.",
+        posture=FailurePosture.FAIL_MISS,
+        consumers=("supersession:read_surface",),
+        metadata={
+            "substrate": "instance_ops_audit (action=instance_supersede_skip, "
+            "outcome=committed)",
+            "lag": {
+                "measurable": False,
+                "reason": "observability-only kind: no consumer lag concept "
+                "(the read surface derives the standing-duty class from "
+                "the ledger row, not from an event stream).",
+            },
+        },
+    ),
 )
 
 # Kind-parameterized family helpers (event_bus:<EventKind>)

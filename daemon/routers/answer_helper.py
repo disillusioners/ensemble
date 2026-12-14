@@ -204,6 +204,39 @@ async def _load_asker(
         )
     asker_status = getattr(instance_row, "status", None)
 
+    # ── B6 (chat-bound instance lifecycle) — the supersession fence ────
+    # A superseded asker must NOT be revived (the ERROR/FAILED carve-out
+    # below) and must not receive an answer even in the crash window
+    # (RUNNING-but-fenced). Refuse with the house's existing terminal-410
+    # shape; the tool/HTTP surface writes ONE instance_ops_audit refusal
+    # row. The check precedes the terminal classification so a
+    # superseded TERMINATED asker is refused by the RECORD (not just its
+    # status) and a superseded RUNNING asker is also refused.
+    from daemon.services.supersession import (
+        SupersededTargetRefused,
+        arefuse_if_superseded,
+    )
+
+    try:
+        await arefuse_if_superseded(
+            instance_id=instance_id,
+            site="answer_questions_via_instance",
+            surface="B6",
+            engine=getattr(manager, "engine", None),
+            source="api_answer",
+            label="QUESTION ANSWER",
+            settings_service=getattr(manager, "_settings_service", None),
+            audit=True,
+            audit_action="answer_refusal",
+        )
+    except SupersededTargetRefused as exc:
+        raise _http(
+            410,
+            ErrorCodes.ANSWER_TARGET_TERMINAL,
+            str(exc),
+            details={"instance_id": instance_id, "reason": exc.token},
+        ) from exc
+
     # ── 2. T3 terminal pre-check (MINOR-14: BEFORE CAS + SSE + events).
     reviving_error_target = False
     if asker_status in ANSWER_TERMINAL_STATUSES:

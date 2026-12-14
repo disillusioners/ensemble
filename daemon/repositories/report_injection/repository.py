@@ -1054,6 +1054,48 @@ class ReportInjectionRepository:
             )
             return session.exec(stmt).first() is not None
 
+    def release_open_obligations_for_parent(
+        self, parent_instance_id: str
+    ) -> int:
+        """Phase 5 (chat-bound instance lifecycle) — R9 release.
+
+        Move a superseded parent's OPEN delivery obligations
+        (``PENDING`` / ``DEFERRED``) to the terminal ``FAILED``
+        dead-letter state so the recovery sweep stops re-delivering
+        into a fenced instance. A CLAIM is NOT a release
+        (``claim_for_injection`` / ``claim_for_task_delivery`` guard on
+        ``PENDING`` and would leave the row claimable again after a
+        failed turn); this guarded UPDATE is the one-way terminal write.
+
+        The record is NOT deleted (plan §4.7 D8: the children's
+        completion records stay recorded) — only the OPEN obligation is
+        neutralised.
+
+        Idempotent: a second run matches 0 rows (both states are gone).
+
+        Args:
+            parent_instance_id: the superseded instance's id.
+
+        Returns:
+            The number of rows transitioned to ``FAILED``.
+        """
+        with Session(self.engine) as session:
+            result = session.execute(
+                sa_update(ReportInjection)
+                .where(
+                    ReportInjection.parent_instance_id == parent_instance_id
+                )
+                .where(
+                    ReportInjection.state.in_(
+                        [_PENDING_STATE, _DEFERRED_STATE]
+                    )
+                )
+                .values(state=_FAILED_STATE)
+            )
+            count = int(result.rowcount or 0)
+            session.commit()
+            return count
+
     def transition_deferred_to_pending(
         self, injection_id: str
     ) -> bool:

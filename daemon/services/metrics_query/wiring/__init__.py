@@ -19,6 +19,12 @@ THE CLUSTERS
 * **W5** — F24 (the tool-usage family — one WRITE-TIME counter the
   phase-1 observation tap feeds through ``w5``'s registered sink;
   NO pull adapter — stat-primary)
+* **W6** — F25 (the host-resource family — 16 pull-fed gauges over
+  disk / memory / swap / load / cpu / PSI, ``w6.py``)
+* **W7** — F26 (the supersession family — five WRITE-TIME counters the
+  chat-bound-lifecycle supersession act, its three fence gates and the
+  reconcile feed through ``supersession.py``'s lazy emit seams;
+  NO pull adapter — stat-primary, ``w7.py``)
 
 F2 is NOT here (the value ruling, AM-25 / LR-2) and neither are the F21
 phase families (AD4(b) / D-4).
@@ -63,6 +69,7 @@ from daemon.services.metrics_query.wiring.w3 import register_w3_adapters
 from daemon.services.metrics_query.wiring.w4 import register_w4_adapters
 from daemon.services.metrics_query.wiring.w5 import register_w5_adapters
 from daemon.services.metrics_query.wiring.w6 import register_w6_adapters
+from daemon.services.metrics_query.wiring.w7 import register_w7_adapters
 
 register_w1_adapters()
 register_w2_adapters()
@@ -70,6 +77,7 @@ register_w3_adapters()
 register_w4_adapters()
 register_w5_adapters()
 register_w6_adapters()
+register_w7_adapters()
 
 try:
     from daemon.services.metrics_query.alerting.adapter import (

@@ -68,11 +68,11 @@ class TestTheCategory:
         assert CATEGORY in PRIVILEGED_TOOL_CATEGORIES
 
     def test_the_set_has_twenty_three_members(self) -> None:
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 25
 
     def test_the_derived_set_is_exactly_the_twenty_three_entries(self) -> None:
         derived = _registry_literal_members()
-        assert len(derived) == 24, sorted(derived)
+        assert len(derived) == 25, sorted(derived)
         assert CATEGORY in derived
         assert PRIVILEGED_TOOL_CATEGORIES == derived
 
@@ -98,10 +98,15 @@ class TestTheCategory:
         # group-chat P5 (2026-11-16) appended "room" after the
         # guidelines entry — prompt-reload is now fourth-to-last; the
         # relative discipline is unchanged.
-        assert entries[-4] == CATEGORY, entries[-5:]
-        assert entries[-3] == "prompt-assent", entries[-5:]
-        assert entries[-2] == "guidelines", entries[-5:]
-        assert entries[-1] == "room", entries[-5:]
+        # RELATIVE (not a negative index): the D13 lane appended
+        # "supersession-census" after "room" (2026-12-13) — the relative
+        # tail discipline is unchanged.
+        i = entries.index(CATEGORY)
+        assert entries[i + 1] == "prompt-assent", entries[i:]
+        assert entries[i + 2] == "guidelines", entries[i:]
+        assert entries[i + 3] == "room", entries[i:]
+        assert entries[i + 4] == "supersession-census", entries[i:]
+        assert i == len(entries) - 5
 
     def test_the_category_module_resolves_to_a_daemon_tools_path(self) -> None:
         value = CATEGORY_MODULES.get(CATEGORY)
@@ -208,19 +213,22 @@ class TestTheAriOnlyAllowList:
         # group-chat P5 (2026-11-16) appended "room" AFTER the
         # instance_read/instance_ops pair — prompt-reload is now
         # sixth-to-last; the array length grew 41 -> 42.
-        assert allow[-8] == CATEGORY, (
+        # RELATIVE to prompt-reload (not a negative index): the D13 lane
+        # appended "supersession-census" at the tail (2026-12-13).
+        i = allow.index(CATEGORY)
+        assert allow[i + 1] == "prompt-assent", (
             "the prompt-reload entry must sit IMMEDIATELY BEFORE the "
             "prompt-assent entry in ari's allow array (the trailing-entry "
             "discipline — a later lane may append after it)"
         )
-        assert allow[-7] == "prompt-assent"
-        assert allow[-6] == "guidelines"
-        assert allow[-5] == "instance_read"
-        assert allow[-4] == "instance_ops"
-        assert allow[-3] == "room"
-        assert allow[-2] == "view-qa"
-        assert allow[-1] == "dynamic-skill"
-        assert len(allow) == 44
+        assert allow[i + 2] == "guidelines"
+        assert allow[i + 3] == "instance_read"
+        assert allow[i + 4] == "instance_ops"
+        assert allow[i + 5] == "room"
+        assert allow[i + 6] == "view-qa"
+        assert allow[i + 7] == "dynamic-skill"
+        assert allow[i + 8] == "supersession-census"
+        assert len(allow) == 45
 
     def test_no_other_agent_carries_the_category(self) -> None:
         offenders: list[str] = []

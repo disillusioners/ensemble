@@ -4414,6 +4414,38 @@ async def lifespan(app: FastAPI):
         f"{upgrade_install_dir or '<none — dev/unresolved>'}"
     )
 
+    # ── Supersession reconcile — the BOOT half (chat-bound instance
+    # lifecycle Phase 6, plan §9.8) ───────────────────────────────────
+    # Heals a crash between the supersession tombstone and its releases:
+    # the RECORD-keyed sweep (``instance_supersessions`` rows still
+    # ``pending``) completes the P-scoped teardown, re-runs the idempotent
+    # CAS re-point from the record, re-runs the release set and settles
+    # the row. A superseded (TERMINATED) predecessor is INVISIBLE to every
+    # status-scoped boot pass above — the record is the only durable thing
+    # that names it, so THIS pass is what makes the fence's release half
+    # hold from the first moment after a crash.
+    #
+    # Placement: AFTER the stale-pause pass and BEFORE the P4 engine block
+    # (the periodic lane starts on an already-healed table). Shape = the
+    # stale-pause precedent: awaited DIRECTLY on the lifespan loop — it
+    # never bridges a coroutine onto the loop it is running on — in its
+    # OWN try/except, and it NEVER raises: a failure here leaves the
+    # pending rows to the periodic tick / the next boot.
+    try:
+        from daemon.services.supersession_reconcile import (
+            sweep_pending_supersessions,
+        )
+
+        supersede_boot_result = await sweep_pending_supersessions(
+            manager, boot_epoch=get_boot_epoch()
+        )
+        logger.info("Supersession reconcile boot sweep: %s", supersede_boot_result)
+    except Exception as supersede_exc:  # noqa: BLE001 — never wedge; the periodic tick retries
+        logger.warning(
+            "Supersession reconcile boot sweep failed (the periodic tick will retry): %s",
+            supersede_exc,
+        )
+
     # ─────────────────────────────────────────────────────────────
     # P4 — central engine boot wiring (Engine Arc Phase 1 / T4.4–T4.6).
     # ONE contiguous try/except-guarded block. DORMANT POSTURE (CS-1): N
@@ -4518,6 +4550,63 @@ async def lifespan(app: FastAPI):
             logger.error("husk-recovery registration failed: %s", _exc)
             _native_specs = []
             _all_specs = _observer_specs
+
+        # Supersession-reconcile lane (engine-native — chat-bound
+        # instance lifecycle Phase 6, plan §9.7). The PERIODIC half of the
+        # reconcile; the boot half is the awaited lifespan block above.
+        # FAIL-SOFT sibling of the husk lane (W-6): a raise leaves the
+        # observer + husk specs and their executors intact — this lane is
+        # simply absent (no half-lane: a partially attached executor is
+        # dropped).
+        _all_specs_before_supersede = _all_specs
+        try:
+            from daemon.services.husk_recovery import compose_boot_specs
+            from daemon.services.supersession_reconcile import (
+                build_supersession_reconcile_executor,
+                build_supersession_reconcile_spec,
+            )
+
+            _supersede_specs = build_supersession_reconcile_spec(config)
+            _all_specs = compose_boot_specs(_all_specs, _supersede_specs)
+
+            async def _supersede_registration_pass():
+                for _spec in _supersede_specs:
+                    await _engine_registry.aregister(_spec)
+
+            await run_boot_pass(
+                _supersede_registration_pass(),
+                float(_engine_cfg.boot_pass_deadline_seconds),
+                "supersession_reconcile_registration",
+            )
+
+            def _get_manager_for_supersede():
+                # LATE-BOUND — the manager is read at tick time, never
+                # captured at wiring time (the husk lane's getter shape).
+                return manager
+
+            _engine_svc.set_executor(
+                "supersession-reconcile",
+                build_supersession_reconcile_executor(
+                    main_loop=asyncio.get_running_loop(),
+                    manager_getter=_get_manager_for_supersede,
+                ),
+            )
+            _engine_svc.set_dependencies(
+                "supersession-reconcile",
+                [DependencyRef(label="manager", getter=_get_manager_for_supersede)],
+            )
+            logger.info(
+                "supersession-reconcile: engine executor registered; "
+                "dependency 'manager' late-bound at tick"
+            )
+        except Exception as _supersede_exc:  # noqa: BLE001 — fail-soft (W-6)
+            logger.error(
+                "supersession-reconcile registration failed: %s", _supersede_exc
+            )
+            _supersede_specs = []
+            _all_specs = _all_specs_before_supersede
+            if _engine_svc is not None:
+                _engine_svc._executors.pop("supersession-reconcile", None)
 
         _engine_gated_t0 = time.perf_counter()
 

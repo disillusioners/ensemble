@@ -2250,6 +2250,38 @@ def create_job_tools(
             instance_meta = manager._instance_repository.get(instance_id)
             if instance_meta is None:
                 return {"error": f"Instance {instance_id} not found"}
+            # ── B8 (chat-bound instance lifecycle) — the supersession fence ──
+            # The COMPLETED-continue branch is a FREE revive (deliberately
+            # exempt from the revive-once guard) and the crash window can
+            # leave a RUNNING-but-fenced row; both must be refused. The
+            # typed token is returned structurally (never regex-recovered);
+            # this tool surface writes ONE refusal row.
+            from daemon.services.supersession import (
+                SupersededTargetRefused,
+                arefuse_if_superseded,
+            )
+
+            try:
+                await arefuse_if_superseded(
+                    instance_id=instance_id,
+                    site="job_continue",
+                    surface="B8",
+                    engine=getattr(manager, "engine", None),
+                    source=(
+                        f"agent:{caller_agent_id}"
+                        if caller_agent_id
+                        else "internal_agent:unknown"
+                    ),
+                    label="JOB_CONTINUE",
+                    settings_service=getattr(
+                        manager, "_settings_service", None
+                    ),
+                    audit=True,
+                    audit_action="job_continue_refusal",
+                    actor_instance_id=current_instance_id,
+                )
+            except SupersededTargetRefused as exc:
+                return {"error": str(exc), "reason": exc.token}
             if instance_meta.status in (
                 InstanceStatus.TERMINATED.value,
                 InstanceStatus.ERROR.value,

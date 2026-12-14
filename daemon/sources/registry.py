@@ -36,6 +36,11 @@ from daemon.services.mission_record_service import (
     attach_founding_message_fail_open,
     resolve_or_mint_fail_open,
 )
+from daemon.services.supersession import (  # noqa: E402 — lazy-safe module
+    SUPERSEDED_SESSION_PRODUCT_STRING,
+    supersession_enabled,
+)
+from daemon.sources.mapper import SupersededBindingRefusal
 
 from .base import (
     IncomingMessage,
@@ -1248,8 +1253,50 @@ class SourceRegistry:
             # Check for force_new_instance flag (e.g., /new command)
             force_new = msg.metadata.get("force_new_instance", False) if msg.metadata else False
             command = msg.metadata.get("command") if msg.metadata else None
-            
-            if force_new:
+
+            # Mint intent (Seam A1): the mapper's spawn is the mint
+            # point; the shared helper owns the three inbound shapes.
+            # HOISTED above the force_new block (Phase 4a): the Shape-A
+            # choreography mints the successor BEFORE the tombstone, so
+            # S needs the same intent the mapper mint would have used
+            # (``none-by-design`` for a typed /new — never a husk).
+            _mint_intent = build_inbound_intent(
+                source_id=source_id,
+                external_msg_id=external_msg_id,
+                force_new=force_new,
+                command=command,
+                scheduler_meta=(msg.metadata or {}).get("scheduler"),
+            )
+
+            # PHASE 4a — S0: read the act kill-switch BEFORE any mint
+            # (B9 ruling; §7). OFF ⇒ the LEGACY path runs WHOLESALE,
+            # byte-identical to today (delete binding → terminate →
+            # mint → upsert; NO tombstone, NO fence, NO release).
+            _supersede_enabled = supersession_enabled(
+                settings_service=getattr(self._manager, "_settings_service", None)
+            )
+            superseded_via_choreography = False
+            if force_new and _supersede_enabled:
+                existing_mapping = await asyncio.to_thread(self._source_repo.get_instance_mapping, source_id, msg.external_user_id)
+                if existing_mapping:
+                    # ── The Shape-A choreography (plan §2.3) replaces the
+                    # legacy delete→terminate wholesale. NO mapping
+                    # delete: the binding moves to S by the in-place CAS
+                    # re-point only.
+                    _successor_id = await self._supersede_chat_binding(
+                        source_id=source_id,
+                        external_user_id=msg.external_user_id,
+                        predecessor_id=existing_mapping.agent_instance_id,
+                        agent_dir=agent_dir,
+                        dispatch_intent=_mint_intent,
+                    )
+                    if _successor_id:
+                        instance_id = _successor_id
+                        envelope["instance_id"] = instance_id
+                        envelope["stage"] = "post"  # every await below is now bounded
+                        superseded_via_choreography = True
+            elif force_new:
+                # S0 OFF — the LEGACY path, byte-identical (§2.3 S0 row).
                 # Delete existing mapping if exists
                 existing_mapping = await asyncio.to_thread(self._source_repo.get_instance_mapping, source_id, msg.external_user_id)
                 if existing_mapping:
@@ -1317,17 +1364,31 @@ class SourceRegistry:
             # F3: the mint commit itself is PRE-resolution — never wrapped.
             envelope["stage"] = "mint"
 
-            # Get or create the instance
-            instance_id = await mapper.get_or_create_instance(
-                source_id=source_id,
-                external_user_id=msg.external_user_id,
-                agent_id=agent_dir,
-                force_new=force_new,
-                extra_mapping_metadata=extra_mapping_metadata,
-                source_type=source_type,
-                dispatch_intent=_mint_intent,
-            )
-            
+            if superseded_via_choreography:
+                # The Shape-A choreography already minted + bound the
+                # successor (S4 + the CAS re-point). The mapper mint is
+                # SKIPPED — calling ``get_or_create_instance`` here with
+                # force_new=True would DELETE the fresh binding and
+                # spawn a second successor (the §2.4 second-/new hazard).
+                logger.debug(
+                    "Supersession choreography bound successor: "
+                    "source_id=%s, user=%s, instance_id=%s",
+                    source_id,
+                    msg.external_user_id,
+                    instance_id,
+                )
+            else:
+                # Get or create the instance
+                instance_id = await mapper.get_or_create_instance(
+                    source_id=source_id,
+                    external_user_id=msg.external_user_id,
+                    agent_id=agent_dir,
+                    force_new=force_new,
+                    extra_mapping_metadata=extra_mapping_metadata,
+                    source_type=source_type,
+                    dispatch_intent=_mint_intent,
+                )
+
             envelope["instance_id"] = instance_id
             envelope["stage"] = "post"  # every await below is now bounded
 
@@ -1675,9 +1736,363 @@ class SourceRegistry:
             # keeps working. No payload / raw exception text in the log.
             await _record_intake_failure(envelope, exc, self._source_repo)
             raise
+        except SupersededBindingRefusal as exc:
+            # ── §2.10(b) / D-47 — the chat path TRANSLATES the typed
+            # refusal; it NEVER swallows it. This arm sits EXPLICITLY
+            # and BY TYPE before the generic ``except Exception`` arm
+            # below, which would otherwise swallow the refusal and
+            # silently drop a user message (the pin P-17: silently
+            # dropped user messages == 0). The translation is an
+            # explicit ``adapter.send(...)`` carrying the VERBATIM
+            # product string, then the spool row is marked ``enqueued``
+            # so a redelivery is a dedup, not a repeated error. NEVER
+            # silence; NEVER a mapping delete.
+            await _record_intake_failure(envelope, exc, self._source_repo)
+            await self._translate_superseded_refusal(
+                source_id, msg.external_user_id, external_msg_id, exc
+            )
+            return
         except Exception as exc:
             await _record_intake_failure(envelope, exc, self._source_repo)
             if envelope["stage"] == "inject" or isinstance(exc, TimeoutError):
                 # A4.3 / A4.7: a bounded wait that EXPIRED is a loud
                 # failure — never report it as a handled message.
                 raise
+
+    # ─────────────────────────────────────────────────────────────────
+    # PHASE 4a — the Shape-A `/new` choreography (plan §2.3), invoked
+    # from the ``force_new`` block when the S0 switch reads ON. The
+    # steps, in order: S3 classify → S4 mint S unbound → (skip branch |
+    # S5a tombstone+ledger+stamp → S5b-pre forward → S5b P-scoped
+    # teardown → S5c CAS re-point → S6 releases → S7 settle, via
+    # ``run_supersession_act``). The typed-refusal translation (§2.10(b)
+    # / D-47) lives in the ``except SupersededBindingRefusal`` arm of
+    # ``_handle_message`` — BY TYPE, BEFORE the generic ``except``.
+    # ─────────────────────────────────────────────────────────────────
+    async def _supersede_chat_binding(
+        self,
+        *,
+        source_id: str,
+        external_user_id: str,
+        predecessor_id: str,
+        agent_dir: str,
+        dispatch_intent: dict | None,
+    ) -> str | None:
+        """Run the supersession choreography for a chat `/new`.
+
+        Returns the successor instance id, or ``None`` when there is
+        nothing to supersede (the caller falls through to the normal
+        mint). Raises the typed ``SupersededBindingRefusal`` ONLY on the
+        loud no-successor path; other failures propagate (the caller's
+        intake-failure machinery records them loudly — never silence).
+        """
+        from daemon.services.supersession import (
+            SUPERSEDED_TOKEN,
+            SUPERSESSION_OPENING_CONTEXT_KEY,
+            classify_standing_duty,
+            run_standing_duty_skip,
+            run_supersession_act,
+        )
+        from daemon.services.supersession_teardown import (
+            forward_pre_t_chat_rows,
+            p_scoped_teardown,
+        )
+        from daemon.repositories.supersession.repository import (
+            InstanceSupersessionRepository,
+        )
+
+        manager = self._manager
+        engine = getattr(manager, "engine", None)
+        mapper = InstanceMapper(self._source_repo, manager)
+
+        # ── S4 pre-check: a pending/committed tombstone for P means a
+        # previous act is in flight (§2.4) — the CAS loser JOINS it
+        # (re-point to the record's successor), never mints a second S.
+        if engine is not None:
+            existing_record = await asyncio.to_thread(
+                InstanceSupersessionRepository(
+                    engine
+                ).get_for_predecessor,
+                predecessor_instance_id=predecessor_id,
+            )
+            if existing_record is not None:
+                record_successor = getattr(
+                    existing_record, "successor_instance_id", None
+                )
+                record_status = getattr(existing_record, "status", None)
+                logger.warning(
+                    "supersession: /new raced an in-flight act — record "
+                    "status=%s for predecessor %s... (join, never mint)",
+                    record_status,
+                    str(predecessor_id)[:8],
+                )
+                if record_successor:
+                    instance_repo = getattr(
+                        manager, "_instance_repository", None
+                    )
+                    successor_row = None
+                    if instance_repo is not None:
+                        successor_row = await asyncio.to_thread(
+                            instance_repo.get, record_successor
+                        )
+                    if successor_row is not None:
+                        repointed = await asyncio.to_thread(
+                            self._source_repo.repoint_instance_mapping,
+                            source_id,
+                            external_user_id,
+                            record_successor,
+                            predecessor_id,
+                        )
+                        current = await asyncio.to_thread(
+                            self._source_repo.get_instance_mapping,
+                            source_id,
+                            external_user_id,
+                        )
+                        if repointed or (
+                            current is not None
+                            and current.agent_instance_id == record_successor
+                        ):
+                            return record_successor
+                raise SupersededBindingRefusal(
+                    "an in-flight supersession act names this binding and "
+                    "its successor could not be joined",
+                    token=SUPERSEDED_TOKEN,
+                    source_id=source_id,
+                    external_user_id=external_user_id,
+                    predecessor_instance_id=predecessor_id,
+                    successor_instance_id=record_successor,
+                )
+
+        # ── S3: classify P (§5; advisory-only) ────────────────────────
+        classification = classify_standing_duty(
+            predecessor_id, engine=engine, source_repo=self._source_repo
+        )
+
+        # ── S4: mint S UNBOUND (BEFORE the tombstone — Shape A) ───────
+        adapter = self.get(source_id)
+        source_type = adapter.source_type if adapter else None
+        successor_id = await mapper.spawn_unbound_instance(
+            source_id=source_id,
+            external_user_id=external_user_id,
+            agent_id=agent_dir,
+            source_type=source_type,
+            dispatch_intent=dispatch_intent,
+        )
+
+        binding_key = f"{source_id}:{external_user_id}"
+        former_status = "unknown"
+
+        if classification.standing_duty or classification.classification_unknown:
+            # ── The SKIP branch (§2.7): NO tombstone, NO release, NO
+            # terminate. The binding still moves to S; P stays ALIVE
+            # and ARMED as a detached standing duty. classification
+            # UNKNOWN takes the SAME conservative branch (never
+            # terminate on an unevaluated predicate — §5.3).
+            logger.warning(
+                "supersession: standing-duty SKIP for predecessor %s... "
+                "(unknown=%s, arms=%d) — binding moves to %s...",
+                str(predecessor_id)[:8],
+                classification.classification_unknown,
+                len(classification.arms),
+                str(successor_id)[:8],
+            )
+            run_standing_duty_skip(
+                predecessor_instance_id=predecessor_id,
+                arms=classification.arms,
+                binding_source_id=source_id,
+                binding_external_user_id=external_user_id,
+                engine=engine,
+            )
+            await asyncio.to_thread(
+                self._stamp_opening_context,
+                successor_id,
+                {
+                    SUPERSESSION_OPENING_CONTEXT_KEY: {
+                        "predecessor_instance_id": predecessor_id,
+                        "predecessor_former_status": "live-armed",
+                        "arms_detached": list(classification.arms),
+                        "arms_released": [],
+                        "binding_key": binding_key,
+                        "skip": True,
+                    }
+                },
+            )
+            await self._repoint_with_loser_reread(
+                source_id, external_user_id, successor_id, predecessor_id
+            )
+            return successor_id
+
+        # ── The RELEASE branch (S5a → S5b-pre → S5b → S5c → S6 → S7) ──
+        former_status = "running"
+        instance_repo = getattr(manager, "_instance_repository", None)
+        if instance_repo is not None:
+            try:
+                row = await asyncio.to_thread(instance_repo.get, predecessor_id)
+                if row is not None:
+                    former_status = getattr(row, "status", "unknown") or "unknown"
+            except Exception:  # noqa: BLE001 — snapshot is advisory
+                pass
+
+        def _forward_sync() -> int:
+            if engine is None:
+                return 0
+            return forward_pre_t_chat_rows(
+                engine,
+                predecessor_instance_id=predecessor_id,
+                successor_instance_id=successor_id,
+            )
+
+        async def _forward() -> int:
+            return await asyncio.to_thread(_forward_sync)
+
+        async def _teardown(_: str) -> None:
+            await asyncio.to_thread(
+                p_scoped_teardown, manager, predecessor_id, engine=engine
+            )
+
+        async def _repoint() -> bool:
+            return await self._repoint_with_loser_reread(
+                source_id, external_user_id, successor_id, predecessor_id
+            )
+
+        await run_supersession_act(
+            predecessor_instance_id=predecessor_id,
+            successor_instance_id=successor_id,
+            binding_source_id=source_id,
+            binding_external_user_id=external_user_id,
+            engine=engine,
+            terminate_fn=_teardown,
+            forward_fn=_forward,
+            repoint_fn=_repoint,
+            metadata_stamp={
+                SUPERSESSION_OPENING_CONTEXT_KEY: {
+                    "predecessor_instance_id": predecessor_id,
+                    "predecessor_former_status": former_status,
+                    "arms_detached": [],
+                    "arms_released": [
+                        arm.get("source_id") for arm in classification.arms
+                    ],
+                    "binding_key": binding_key,
+                    "skip": False,
+                }
+            },
+            reason="chat /new supersession",
+            before_snapshot={
+                "status": former_status,
+                "binding": {
+                    "source_id": source_id,
+                    "external_user_id": external_user_id,
+                },
+                "arms": list(classification.arms),
+                "successor_instance_id": successor_id,
+            },
+        )
+        return successor_id
+
+    async def _repoint_with_loser_reread(
+        self,
+        source_id: str,
+        external_user_id: str,
+        successor_id: str,
+        predecessor_id: str,
+    ) -> bool:
+        """S5c — the in-place CAS re-point; the loser re-reads (§2.11).
+
+        True on success OR when the binding ALREADY names the successor
+        (another actor re-pointed first — joining the in-flight act is
+        success). False only on a genuine foreign-target conflict (the
+        act refuses to overwrite — the loser re-reads, never overwrites).
+        """
+        repointed = await asyncio.to_thread(
+            self._source_repo.repoint_instance_mapping,
+            source_id,
+            external_user_id,
+            successor_id,
+            predecessor_id,
+        )
+        if repointed:
+            return True
+        current = await asyncio.to_thread(
+            self._source_repo.get_instance_mapping, source_id, external_user_id
+        )
+        if current is not None and current.agent_instance_id == successor_id:
+            logger.info(
+                "supersession: CAS re-point already done for (%s, %s) — "
+                "binding names the successor",
+                source_id,
+                external_user_id,
+            )
+            return True
+        logger.error(
+            "supersession: CAS re-point lost for (%s, %s) — binding "
+            "names a foreign target; refusing to overwrite",
+            source_id,
+            external_user_id,
+        )
+        return False
+
+    def _stamp_opening_context(self, instance_id: str, updates: dict) -> None:
+        """Stamp the §2.8 opening-context payload onto S's metadata."""
+        repo = getattr(self._manager, "_instance_repository", None)
+        if repo is None:
+            raise RuntimeError(
+                "supersession: no instance repository — cannot stamp the "
+                "opening-context payload"
+            )
+        repo.set_metadata_many(instance_id, updates)
+
+    async def _translate_superseded_refusal(
+        self,
+        source_id: str,
+        external_user_id: str,
+        external_msg_id: str | None,
+        exc: "SupersededBindingRefusal",
+    ) -> None:
+        """§2.10(b)/D-47 — the chat path TRANSLATES the typed refusal.
+
+        An explicit ``adapter.send(...)`` carrying the VERBATIM product
+        string (the /new-confirmation shape), then the spool row is
+        marked ``enqueued`` so a redelivery is a dedup, not a repeated
+        error. NEVER silence; NEVER a mapping delete.
+        """
+        logger.warning(
+            "supersession: translating typed refusal for (%s, %s): "
+            "token=%s predecessor=%s...",
+            source_id,
+            external_user_id,
+            getattr(exc, "token", "unknown"),
+            str(getattr(exc, "predecessor_instance_id", ""))[:8],
+        )
+        adapter = self.get(source_id)
+        if adapter is not None:
+            from .base import OutgoingMessage
+
+            await _bounded_intake(
+                adapter.send(
+                    OutgoingMessage(
+                        external_user_id=external_user_id,
+                        content=SUPERSEDED_SESSION_PRODUCT_STRING,
+                        source_id=source_id,
+                    )
+                )
+            )
+        if external_msg_id:
+            try:
+                await _bounded_intake(
+                    asyncio.to_thread(
+                        self._source_repo.mark_enqueued,
+                        source_id,
+                        external_msg_id,
+                        instance_id=getattr(exc, "successor_instance_id", None)
+                        or "",
+                    )
+                )
+            except Exception as _mark_err:  # noqa: BLE001 — best-effort
+                logger.warning(
+                    "Spool mark_enqueued failed after supersession refusal: "
+                    "source_id=%s, external_message_id=%s, error=%s",
+                    source_id,
+                    external_msg_id,
+                    type(_mark_err).__name__,
+                )
+

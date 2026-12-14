@@ -137,6 +137,7 @@ EXPECTED_PRIVILEGED_SET: frozenset[str] = frozenset({
     # the room tool category (room_create / room_post / room_read /
     # room_task_decision); see daemon/tools/_tool_registry.py.
     "room",
+    "supersession-census",
 })
 
 #: The ONLY agent allowed to hold the self-alarm category.
@@ -237,7 +238,7 @@ class TestPrivilegedCategory:
         assert PRIVILEGED_TOOL_CATEGORIES == EXPECTED_PRIVILEGED_SET
 
     def test_the_set_has_twenty_members(self) -> None:
-        assert len(PRIVILEGED_TOOL_CATEGORIES) == 24
+        assert len(PRIVILEGED_TOOL_CATEGORIES) == 25
 
 
 # ── the allow-lists ──────────────────────────────────────────────────────

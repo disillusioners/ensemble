@@ -1852,7 +1852,55 @@ class TaskProcessor:
         Returns:
             The claimed task, or None if no tasks available.
         """
-        return self._task_repo.claim_pending_task(worker_id, lane=lane)
+        task = self._task_repo.claim_pending_task(worker_id, lane=lane)
+        # ── B31 (chat-bound instance lifecycle) — the heartbeat fence ──────
+        # The heartbeat_emit_stuck disjunct in claim_pending_task bypasses
+        # the PAUSED/TERMINATED status exclusion entirely, so a superseded
+        # row's heartbeat Task is claimable through it. Consult the fence IN
+        # THE CALLER (task/repository.py stays NO EDIT) and complete the row
+        # as a SILENT no-op — no emit, no successor, no turn.
+        if (
+            task is not None
+            and getattr(task, "task_type", None) == "heartbeat_emit_stuck"
+            and self._instance_is_superseded(getattr(task, "instance_id", None))
+        ):
+            logger.info(
+                "claim_task: heartbeat_emit_stuck task %s for superseded "
+                "instance %s — completed as a silent no-op (fenced)",
+                getattr(task, "id", "?"),
+                (getattr(task, "instance_id", "") or "")[:8],
+            )
+            try:
+                self._task_repo.complete_task(
+                    task.id,
+                    {
+                        "success": True,
+                        "emission": "no_op",
+                        "reason": "superseded_target",
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 — never wedge the claim loop
+                logger.warning(
+                    "claim_task: completing superseded heartbeat task %s "
+                    "failed: %s: %s",
+                    getattr(task, "id", "?"),
+                    type(exc).__name__,
+                    exc,
+                )
+            return None
+        return task
+
+    def _instance_is_superseded(self, instance_id: str | None) -> bool:
+        """B31 — TRUE iff the instance carries a supersession record.
+
+        Synchronous (the claim runs on a worker thread). A read error FAILS
+        OPEN — the G1/G3 fences remain authoritative.
+        """
+        from daemon.services.supersession import predecessor_is_fenced
+
+        return predecessor_is_fenced(
+            instance_id, engine=getattr(self._instance_manager, "engine", None)
+        )
 
     def run_task(self, task: "Task", cancellation_token: "CancellationToken | None" = None) -> None:
         """Run a task asynchronously via the main event loop.
