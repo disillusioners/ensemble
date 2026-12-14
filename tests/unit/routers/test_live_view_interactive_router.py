@@ -289,14 +289,28 @@ class _FakeInteractiveService:
             raise _FakeServiceError("view_not_found")
         if not self.verify_token(view_id, write_token):
             raise _FakeServiceError("write_token_invalid")
-        missing = [
-            q.id
-            for q in self.questions.get(view_id, [])
-            if q.required and q.answer in (None, "")
-        ]
+        missing = []
+        missing_ordinals = []
+        for q in self.questions.get(view_id, []):
+            if not q.required:
+                continue
+            val = q.answer
+            valid = True
+            if val in (None, "", []):
+                valid = False
+            if isinstance(val, dict) and val.get("mode") == "custom":
+                t = val.get("text")
+                valid = isinstance(t, str) and t.strip() != ""
+            if not valid:
+                missing.append(q.id)
+                missing_ordinals.append(q.ordinal)
         if missing:
             raise _FakeServiceError(
-                "required_unanswered", {"missing_question_ids": missing}
+                "required_unanswered",
+                {
+                    "missing_question_ids": missing,
+                    "missing_question_ordinals": missing_ordinals,
+                },
             )
         self.commit_count += 1
         view.committed_at = "2026-12-12T00:01:00+00:00"
@@ -725,6 +739,47 @@ def test_commit_is_refused_even_when_the_client_claims_all_is_answered(client):
     payload = response.json()
     assert payload["error"] == "required_unanswered"
     assert payload["missing_question_ids"] == ["q1"]
+
+
+def test_notify_required_multi_answered_empty_list_is_409_with_ordinal(service):
+    """A required multi answered ``[]`` is NOT answered — the 409 body
+    carries that question's ordinal (agrees with the service's
+    validity gate, not a naive ``in (None, "")`` check)."""
+    service.define_questions(
+        _VIEW_ID,
+        [
+            {
+                "id": "q3",
+                "text": "Pick all that apply",
+                "answer_type": "multi_choice",
+                "required": True,
+                "options": ["A", "B", "C"],
+            }
+        ],
+    )
+    app = _build_app(interactive_service=service, jobs=_FakeJobService())
+    with TestClient(app) as client:
+        saved = client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+            headers=_auth(),
+            json={"question_id": "q3", "value": []},
+        )
+        assert saved.status_code == 200
+        # q1 is also required — satisfy it so ONLY q3's empty list is missing
+        q1_saved = client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+            headers=_auth(),
+            json={"question_id": "q1", "value": "A"},
+        )
+        assert q1_saved.status_code == 200
+        response = client.post(
+            f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify", headers=_auth()
+        )
+    assert response.status_code == 409
+    payload = response.json()
+    assert payload["error"] == "required_unanswered"
+    assert payload["missing_question_ids"] == ["q3"]
+    assert payload["missing_question_ordinals"] == [1]
 
 
 def test_commit_succeeds_once_every_required_question_has_an_answer(client):

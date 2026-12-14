@@ -679,15 +679,19 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             getattr(view, "creator_instance_id", None)
         )
         mgr = manager
-        if mgr is None:
+        if mgr is None or not (hasattr(mgr, "enqueue_message_job") and callable(getattr(mgr, "enqueue_message_job", None))):
             job_service = getattr(manager, "job_queue_service", None)
             if job_service is None:
                 reason = "messaging_service_not_wired"
+                _human = "messaging service not wired"
             else:
                 reason = "job_service_unavailable"
+                _human = "job service unavailable"
         elif creator_instance_id is None:
             reason = "absent_on_view"
+            _human = "creator instance absent on view"
         else:
+            _human = None
             try:
                 result = await mgr.enqueue_message_job(
                     instance_id=creator_instance_id,
@@ -703,8 +707,8 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
                     exc,
                 )
                 reason = "creator_instance_not_found"
-                # surface the real manager text in the result
-                reason = f"creator_instance_not_found ({exc})"
+                _human = "creator instance not found"
+                _detail = str(exc)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "[view_qa_notify] enqueue failed for view %s: %s: %s",
@@ -713,6 +717,8 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
                     exc,
                 )
                 reason = f"enqueue_failed ({type(exc).__name__})"
+                _human = f"enqueue failed ({type(exc).__name__})"
+                _detail = str(exc)
             else:
                 job_id = getattr(result, "job_id", None)
                 if not job_id:
@@ -720,7 +726,11 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
                 if not isinstance(job_id, str):
                     job_id = None
         if reason is not None:
-            return f"Notified: NO — {reason}\nView ID: {view_id}"
+            lines = [f"Notified: NO — {_human}", f"Reason: {reason}"]
+            if "_detail" in locals() and _detail:
+                lines.append(f"Detail: {_detail}")
+            lines.append(f"View ID: {view_id}")
+            return "\n".join(lines)
         try:
             service.mark_notified(view_id)
         except Exception as exc:  # noqa: BLE001

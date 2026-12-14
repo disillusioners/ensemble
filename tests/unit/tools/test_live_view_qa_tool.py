@@ -225,6 +225,7 @@ class _ManagerDouble:
         self.engine = None
 
     async def enqueue_message_job(self, instance_id, message, source="live-view-interactive", priority=5, **kw):
+        self.message_job_calls = getattr(self, "message_job_calls", 0) + 1
         jobs = self.job_queue_service
         if jobs is None:
             raise ValueError(
@@ -607,6 +608,10 @@ def test_f6_notify_enqueues_the_creator_job(
     # ORDER: the job is enqueued BEFORE the counter is bumped
     assert events == ["enqueue", "mark_notified"]
     assert service.mark_notified_calls == [view_id]
+    # REGRESSION 1 — the tool drove the MESSAGE lane on the SAME instance id
+    assert getattr(manager, "message_job_calls", 0) == 1
+    assert call["instance_id"] == "inst-creator"
+    assert "spawn_instance_with_mcp" not in dir(manager)
 
 
 def test_f6_notify_without_a_job_service_never_claims_success(
@@ -621,8 +626,8 @@ def test_f6_notify_without_a_job_service_never_claims_success(
         _call(publish, path="n2.html", title="t", questions=[_Q_REQUIRED]), "View ID"
     )
     res = _call(notify, view_id=view_id)
-    assert res.startswith("Notified: NO")
-    assert ("absent_on_view" in res) or ("messaging_service_not_wired" in res) or ("job_service_unavailable" in res) or ("creator_instance_not_found" in res)
+    assert "Notified: NO — creator instance not found" in res
+    assert "Reason: creator_instance_not_found" in res
     assert service.mark_notified_calls == []
 
 
@@ -640,8 +645,8 @@ def test_f6_notify_without_a_creator_agent_never_claims_success(
     )
     service._views[view_id]["creator_instance_id"] = ""
     res = _call(notify, view_id=view_id)
-    assert res.startswith("Notified: NO")
-    assert "absent_on_view" in res
+    assert "Notified: NO — creator instance absent on view" in res
+    assert "Reason: absent_on_view" in res
     assert jobs.calls == []
     assert service.mark_notified_calls == []
 
@@ -661,8 +666,8 @@ def test_f6_notify_reports_an_enqueue_failure(
     service._views[view_id]["creator_agent_id"] = "ari"
     service._views[view_id]["creator_instance_id"] = "inst-creator"
     res = _call(notify, view_id=view_id)
-    assert res.startswith("Notified: NO")
-    assert "enqueue_failed (RuntimeError)" in res
+    assert "Notified: NO — enqueue failed (RuntimeError)" in res
+    assert "Reason: enqueue_failed (RuntimeError)" in res
     assert service.mark_notified_calls == []
 
 

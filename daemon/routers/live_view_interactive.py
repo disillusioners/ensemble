@@ -233,7 +233,7 @@ def _invalid_answer(reason: str) -> Response:
     )
 
 
-def _required_unanswered(missing: list[Any]) -> Response:
+def _required_unanswered(missing: list[Any], ordinals: list[Any] | None = None) -> Response:
     """409 — a required question has no answer yet.
 
     The gate is SERVER-SIDE: the service decides which required
@@ -245,6 +245,7 @@ def _required_unanswered(missing: list[Any]) -> Response:
         content={
             "error": "required_unanswered",
             "missing_question_ids": list(missing),
+            "missing_question_ordinals": list(ordinals) if ordinals is not None else [],
         },
         headers=_API_HEADERS,
     )
@@ -506,7 +507,9 @@ def _service_error(exc: Exception) -> Response:
     if code == "write_token_invalid":
         return _write_token_invalid()
     if code == "required_unanswered":
-        return _required_unanswered(_missing_ids(details))
+        return _required_unanswered(
+            _missing_ids(details), _missing_ordinals(details)
+        )
     if code == "invalid_answer":
         reason = details.get("reason")
         return _invalid_answer(
@@ -535,6 +538,14 @@ def _missing_ids(details: dict[str, Any]) -> list[Any]:
             return list(value)
     return []
 
+def _missing_ordinals(details: dict[str, Any]) -> list[Any]:
+    """Pull the unanswered question ordinals out of an error's details."""
+    for key in ("missing_question_ordinals", "missing_ordinals", "ordinals"):
+        value = details.get(key)
+        if isinstance(value, (list, tuple)):
+            return list(value)
+    return []
+
 
 def _payload_error(payload: dict[str, Any]) -> Response:
     """Map a service result that REPORTS an error instead of raising."""
@@ -543,7 +554,9 @@ def _payload_error(payload: dict[str, Any]) -> Response:
     if not isinstance(details, dict):
         details = payload
     if code == "required_unanswered":
-        return _required_unanswered(_missing_ids(details))
+        return _required_unanswered(
+            _missing_ids(details), _missing_ordinals(details)
+        )
     if code == "invalid_answer":
         reason = details.get("reason")
         return _invalid_answer(
@@ -916,27 +929,14 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         body = await _read_body(request)
         note = body.get("message")
         note = note.strip() if isinstance(note, str) else ""
-        # required gate first
+        # required gate: the SERVICE owns validity (its commit raises
+        # ``required_unanswered`` with the exact missing ids/ordinals —
+        # no commit row is inserted before the raise). The router maps
+        # that error via ``_service_error`` below.
         try:
             state = service.read_state(view_id)
         except Exception as exc:  # noqa: BLE001
             return _service_error(exc)
-        if not state.get("can_commit", False):
-            missing_ids = []
-            missing_ordinals = []
-            for q in state.get("questions", []) or []:
-                if q.get("required") and q.get("answer") in (None, ""):
-                    missing_ids.append(q.get("id"))
-                    missing_ordinals.append(q.get("ordinal"))
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "error": "required_unanswered",
-                    "missing_question_ids": missing_ids,
-                    "missing_question_ordinals": missing_ordinals,
-                },
-                headers=_API_HEADERS,
-            )
         current = service.compute_answer_set_hash(view_id)
         last_notified = state.get("last_notified_hash")
         if last_notified is not None and last_notified == current:
