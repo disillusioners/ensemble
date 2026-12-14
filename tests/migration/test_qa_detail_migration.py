@@ -97,9 +97,32 @@ def test_q2_schema_model_equivalence():
         cols_a = insp_a.get_columns(table)
         cols_b = insp_b.get_columns(table)
 
-        # compare name, type string, nullable
+        # compare name, type string, nullable — and D5: the column
+        # DEFAULT (normalized), so a ``detail_visibility DEFAULT
+        # 'collapsed'`` drift between the model and the owned .sql
+        # cannot pass.
+        def _norm_default(raw):
+            """Normalized ``c["default"]``: strip whitespace and the DDL
+            quoting, so ``'0'`` (create_all's rendering of
+            ``server_default="0"``) and ``0`` (a hand-written .sql
+            DEFAULT) compare equal while a real drift cannot."""
+            if raw is None:
+                return None
+            s = str(raw).strip()
+            if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+                s = s[1:-1]
+            return s
+
         def _norm(cols):
-            return [(c["name"], str(c["type"]), bool(c["nullable"])) for c in cols]
+            return [
+                (
+                    c["name"],
+                    str(c["type"]),
+                    bool(c["nullable"]),
+                    _norm_default(c.get("default")),
+                )
+                for c in cols
+            ]
         assert _norm(cols_a) == _norm(cols_b), (
             f"column mismatch for {table}: {_norm(cols_a)} vs {_norm(cols_b)}"
         )
