@@ -27,7 +27,10 @@ from daemon.repositories.live_view_interactive.models import (
     LiveViewInteractiveAnswer,
     LiveViewInteractiveCommit,
     LiveViewInteractiveQuestion,
+    LiveViewInteractiveQuestionDetail,
+    LiveViewInteractiveQuestionEmbed,
     LiveViewInteractiveView,
+    LiveViewInteractiveViewNotifyState,
 )
 
 
@@ -221,6 +224,9 @@ class LiveViewInteractiveService:
                 LiveViewInteractiveAnswer,
                 LiveViewInteractiveCommit,
                 LiveViewInteractiveQuestion,
+                LiveViewInteractiveQuestionDetail,
+                LiveViewInteractiveViewNotifyState,
+                LiveViewInteractiveQuestionEmbed,
             ):
                 session.exec(delete(model).where(model.view_id == view_id))
             session.delete(row)
@@ -250,6 +256,32 @@ class LiveViewInteractiveService:
                     raise LiveViewInteractiveError(
                         "invalid_answer", {"reason": "recommended_not_in_options"}
                     )
+                # detail handling
+                detail = q.get("detail", None)
+                has_detail_key = "detail" in q
+                if has_detail_key and detail is not None:
+                    if not isinstance(detail, str):
+                        raise LiveViewInteractiveError(
+                            "invalid_question",
+                            {"reason": "detail must be str"},
+                        )
+                    if len(detail) > 20000:
+                        raise LiveViewInteractiveError(
+                            "invalid_question",
+                            {"reason": "detail too long (max 20000)"},
+                        )
+                # visibility
+                if "detail_visibility" in q:
+                    detail_visibility = q.get("detail_visibility")
+                else:
+                    detail_visibility = "collapsed"
+                if detail_visibility is None:
+                    detail_visibility = "collapsed"
+                if detail_visibility not in ("collapsed", "expanded"):
+                    raise LiveViewInteractiveError(
+                        "invalid_question",
+                        {"reason": "detail_visibility must be 'collapsed' or 'expanded'"},
+                    )
                 qid = secrets.token_hex(16)
                 question = LiveViewInteractiveQuestion(
                     id=qid,
@@ -263,6 +295,15 @@ class LiveViewInteractiveService:
                     created_at=self._now(),
                 )
                 session.add(question)
+                # persist detail into sidecar only if detail present (non-None)
+                if has_detail_key and detail is not None and isinstance(detail, str):
+                    sd = LiveViewInteractiveQuestionDetail(
+                        view_id=view_id,
+                        question_id=qid,
+                        detail=detail,
+                        detail_visibility=detail_visibility,
+                    )
+                    session.add(sd)
                 ids.append(qid)
             session.commit()
         return ids
@@ -378,6 +419,36 @@ class LiveViewInteractiveService:
     def _validate_answer(self, question, value):
         atype = question.answer_type
         options = question.options_json
+        # custom answer encoding: dict {"mode":"custom","text":str}
+        if isinstance(value, dict):
+            if value.get("mode") != "custom":
+                raise LiveViewInteractiveError(
+                    "invalid_answer", {"reason": "invalid_custom_shape"}
+                )
+            if set(value.keys()) != {"mode", "text"}:
+                raise LiveViewInteractiveError(
+                    "invalid_answer", {"reason": "invalid_custom_shape"}
+                )
+            text_val = value.get("text")
+            if not isinstance(text_val, str):
+                raise LiveViewInteractiveError(
+                    "invalid_answer", {"reason": "invalid_custom_shape"}
+                )
+            if text_val.strip() == "":
+                raise LiveViewInteractiveError(
+                    "invalid_answer", {"reason": "custom_text_empty"}
+                )
+            if len(text_val) > 4000:
+                raise LiveViewInteractiveError(
+                    "invalid_answer", {"reason": "custom_text_too_long"}
+                )
+            # custom allowed on single/multi (and text? text answers are bare str; custom on text not needed)
+            if atype not in ("single", "multi"):
+                # text questions: value must be str; a dict is invalid
+                raise LiveViewInteractiveError(
+                    "invalid_answer", {"reason": "invalid_custom_shape"}
+                )
+            return
         if atype == "single":
             if not isinstance(value, str):
                 raise LiveViewInteractiveError(
@@ -426,20 +497,42 @@ class LiveViewInteractiveService:
                 "invalid_answer", {"reason": "unknown answer type"}
             )
 
+    def _is_valid_answer(self, question, value) -> bool:
+        try:
+            self._validate_answer(question, value)
+        except LiveViewInteractiveError:
+            return False
+        # for custom, text must be non-blank (already validated); for text mode ensure non-blank
+        if isinstance(value, dict) and value.get("mode") == "custom":
+            t = value.get("text")
+            return isinstance(t, str) and t.strip() != "" and len(t) <= 4000
+        if isinstance(value, str):
+            # text answer type requires non-blank; selection single is a valid option string (already validated)
+            if question.answer_type == "text":
+                return value.strip() != ""
+            return True
+        if isinstance(value, list):
+            return len(value) > 0
+        return value is not None
+
     def _required_counts(self, view_id):
         questions = self.list_questions(view_id)
         required_total = sum(1 for q in questions if q.required)
-        # count required with answer
-        answered_ids = set()
+        answers_map = {}
         with Session(self._engine) as session:
-            stmt = select(LiveViewInteractiveAnswer.question_id).where(
+            stmt = select(LiveViewInteractiveAnswer).where(
                 LiveViewInteractiveAnswer.view_id == view_id
             )
             for row in session.exec(stmt).all():
-                answered_ids.add(row)
-        required_answered = sum(
-            1 for q in questions if q.required and q.id in answered_ids
-        )
+                answers_map[row.question_id] = row.answer_json
+                session.expunge(row)
+        required_answered = 0
+        for q in questions:
+            if not q.required:
+                continue
+            val = answers_map.get(q.id, None)
+            if q.id in answers_map and self._is_valid_answer(q, val):
+                required_answered += 1
         return required_total, required_answered
 
     def _answer_count(self, view_id):
@@ -466,8 +559,36 @@ class LiveViewInteractiveService:
             q = qmap.get(r.question_id)
             ordinal = q.ordinal if q is not None else 0
             result.append((ordinal, r.question_id, r.answer_json))
-        result.sort(key=lambda x: x[0])
+        result.sort(key=lambda x: (x[0], x[1]))
         return result, qmap
+
+    def _normalize_answer_for_hash(self, question, raw):
+        if raw is None:
+            return None
+        if question is not None and getattr(question, "answer_type", None) == "text" and isinstance(raw, str):
+            return ("text", raw)
+        if isinstance(raw, str):
+            return ("selection", raw)
+        if isinstance(raw, list):
+            return ("selection", sorted(raw))
+        if isinstance(raw, dict) and raw.get("mode") == "custom":
+            return ("custom", raw.get("text"))
+        return ("unknown", repr(raw))
+
+    def compute_answer_set_hash(self, view_id) -> str:
+        pairs, qmap = self._answers_by_ordinal(view_id)
+        items = []
+        for ordinal, qid, raw in pairs:
+            question = qmap.get(qid)
+            normalized = self._normalize_answer_for_hash(question, raw)
+            if normalized is None:
+                continue
+            mode, value = normalized
+            items.append({"question_id": qid, "mode": mode, "value": value})
+        canonical = json.dumps(
+            items, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     def commit(self, view_id, *, write_token) -> dict:
         if not self.verify_token(view_id, write_token):
@@ -478,17 +599,21 @@ class LiveViewInteractiveService:
         if view is None:
             raise LiveViewInteractiveError("view_not_found", {})
         questions = self.list_questions(view_id)
-        # missing required
-        answered_ids = set()
+        # missing required (considering validity)
+        answers_map = {}
         with Session(self._engine) as session:
-            stmt = select(LiveViewInteractiveAnswer.question_id).where(
+            stmt = select(LiveViewInteractiveAnswer).where(
                 LiveViewInteractiveAnswer.view_id == view_id
             )
             for row in session.exec(stmt).all():
-                answered_ids.add(row)
-        missing_ids = [
-            q.id for q in questions if q.required and q.id not in answered_ids
-        ]
+                answers_map[row.question_id] = row.answer_json
+        missing_ids = []
+        for q in questions:
+            if not q.required:
+                continue
+            val = answers_map.get(q.id, None)
+            if not (q.id in answers_map and self._is_valid_answer(q, val)):
+                missing_ids.append(q.id)
         if missing_ids:
             missing_ordinals = [
                 q.ordinal for q in questions if q.id in missing_ids
@@ -501,11 +626,9 @@ class LiveViewInteractiveService:
                 },
             )
         # compute answer_set_hash
-        pairs, qmap = self._answers_by_ordinal(view_id)
-        answer_list = [{"question_id": qid, "value": val} for (_o, qid, val) in pairs]
-        canonical = json.dumps(answer_list, sort_keys=True)
-        answer_set_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        answer_set_hash = self.compute_answer_set_hash(view_id)
         committed_at = self._now()
+        pairs, qmap = self._answers_by_ordinal(view_id)
         answer_count = len(pairs)
         # build answers list for response (question dicts with answer)
         answers_for_response = []
@@ -601,8 +724,22 @@ class LiveViewInteractiveService:
                 committed_at = row.committed_at
                 answer_set_hash = row.answer_set_hash
                 session.expunge(row)
+        # notify state sidecar
+        last_notified_hash = None
+        last_notified_at = None
+        with Session(self._engine) as session:
+            ns = session.exec(
+                select(LiveViewInteractiveViewNotifyState).where(
+                    LiveViewInteractiveViewNotifyState.view_id == view_id
+                )
+            ).first()
+            if ns is not None:
+                last_notified_hash = ns.last_notified_hash
+                last_notified_at = ns.last_notified_at
+                session.expunge(ns)
         required_total, required_answered = self._required_counts(view_id)
         can_commit = _can_commit(required_total, required_answered)
+        top_answer_set_hash = self.compute_answer_set_hash(view_id)
         return {
             "view_id": view_id,
             "title": view.title,
@@ -616,12 +753,21 @@ class LiveViewInteractiveService:
             "required_total": required_total,
             "required_answered": required_answered,
             "can_commit": can_commit,
+            "answer_set_hash": top_answer_set_hash,
+            "last_notified_hash": last_notified_hash,
+            "last_notified_at": last_notified_at,
         }
 
-    def mark_notified(self, view_id) -> None:
+    def mark_notified(self, view_id, last_notified_hash=None) -> None:
         view = self.get_view(view_id)
         if view is None:
             raise LiveViewInteractiveError("view_not_found", {})
+        if last_notified_hash is None:
+            try:
+                last_notified_hash = self.compute_answer_set_hash(view_id)
+            except Exception:
+                last_notified_hash = None
+        now = self._now()
         with Session(self._engine) as session:
             stmt = select(LiveViewInteractiveView).where(
                 LiveViewInteractiveView.id == view_id
@@ -629,7 +775,23 @@ class LiveViewInteractiveService:
             row = session.exec(stmt).first()
             if row is None:
                 raise LiveViewInteractiveError("view_not_found", {})
-            row.notified_at = self._now()
+            row.notified_at = now
             row.notify_count = (row.notify_count or 0) + 1
             session.add(row)
+            # sidecar upsert
+            ns = session.exec(
+                select(LiveViewInteractiveViewNotifyState).where(
+                    LiveViewInteractiveViewNotifyState.view_id == view_id
+                )
+            ).first()
+            if ns is None:
+                ns = LiveViewInteractiveViewNotifyState(
+                    view_id=view_id,
+                    last_notified_hash=last_notified_hash,
+                    last_notified_at=now,
+                )
+            else:
+                ns.last_notified_hash = last_notified_hash
+                ns.last_notified_at = now
+            session.add(ns)
             session.commit()

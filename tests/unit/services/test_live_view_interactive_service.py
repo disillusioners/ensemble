@@ -234,6 +234,7 @@ def test_read_state_shape(svc):
     assert set(state.keys()) == {
         "view_id", "title", "creator_agent_id", "questions", "commit",
         "required_total", "required_answered", "can_commit",
+        "answer_set_hash", "last_notified_hash", "last_notified_at",
     }
     assert state["title"] == "MyTitle"
     assert state["creator_agent_id"] == "agentX"
