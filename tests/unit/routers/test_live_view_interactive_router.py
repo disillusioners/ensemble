@@ -39,6 +39,16 @@ Test inventory:
 * Group H — FAIL-CLOSED config gate: with ``live_views.enabled``
   False the production boot seam wires NO interactive service and
   every endpoint answers the uniform 404 (never 401/200).
+
+SIZE RATIONALE
+--------------
+This module is large because it pins the router's WHOLE contract:
+eight endpoint groups, the closed error vocabulary, the C7 wire shapes,
+the CSP posture and the real-service integration leg. The endpoint
+groups are DELIBERATELY kept in ONE module (each group is a slice of
+the same contract, and the shared doubles are the point of the
+collectivity); the shared conftest fixtures and the ``_q()`` helpers
+are recorded follow-up debt, not part of this pass.
 """
 
 from __future__ import annotations
@@ -2392,9 +2402,15 @@ _EMBED_ROUTE_CSP = (
 # specified ``frame-ancestors 'self'`` was REFUSED by the real-browser
 # leg — the iframe-attribute ``sandbox="allow-scripts"`` gives the
 # frame an opaque origin, so 'self' matches nothing and the embed never
-# commits a child frame. The residual is bounded by ``frame-src``: only
-# the detail document's CSP carries ``frame-src 'self'`` (the Q&A page
-# has none), so only a same-origin detail document can frame this route.
+# commits a child frame. The residual is bounded by the EMBED's OWN
+# policy, not by a frame directive: the LOCKED embed CSP above
+# (default-src 'none', connect-src 'none', object-src 'none',
+# form-action 'none', data:-only assets) plus the
+# ``sandbox="allow-scripts"`` OUR markup puts on the iframe (no
+# allow-same-origin ⇒ opaque origin). ``frame-src`` is a PARENT-side
+# directive — it constrains what a DOCUMENT may frame, and the parent
+# here is whoever embeds the iframe — so it is NOT a bound on this
+# route (see the router's own position on the C5 fallback).
 
 _EMBED_MOCKUP = (
     "<!DOCTYPE html><html><head><title>Mock</title></head><body>"

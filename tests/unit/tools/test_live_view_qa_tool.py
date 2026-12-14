@@ -183,10 +183,21 @@ def _build_fake_service_module() -> types.ModuleType:
     live-view service module unavailable"). On a tree where the service
     module has not landed yet, the fake makes that lazy import resolve
     so the tool's behaviour can be exercised.
+
+    The fake also carries the module's SHARED CAPS (``QA_DETAIL_MAX_CHARS``
+    / ``QA_DETAIL_VISIBILITY_REFUSAL``) — the tool's validator imports
+    them from the service module, so a fake that lacked them would
+    fail the import for the wrong reason (and the tool's gate would
+    never run). Their values mirror the real module's: the fake is a
+    stand-in for the module's SURFACE, not for its implementation.
     """
     fake_mod = types.ModuleType(_SERVICE_MODULE_NAME)
     fake_mod.LiveViewInteractiveService = FakeService
     fake_mod.LiveViewInteractiveError = FakeInteractiveError
+    fake_mod.QA_DETAIL_MAX_CHARS = 20_000
+    fake_mod.QA_DETAIL_VISIBILITY_REFUSAL = (
+        "detail_visibility must be 'collapsed' or 'expanded'"
+    )
     return fake_mod
 
 

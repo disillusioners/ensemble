@@ -1,3 +1,13 @@
+"""Unit tests for ``daemon.services.live_view_qa_render`` — the page
+template, the detail document and the excerpt flattener.
+
+The renderer owns the SERVED bytes of the interactive page: the typed
+controls (radio / checkbox / textarea), the per-question detail
+control, the ONE notify action and the detail document's CSP. These
+tests pin the rendered OUTPUT (the markup the browser receives), not
+the renderer's internals.
+"""
+
 import asyncio
 import json
 import re

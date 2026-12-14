@@ -9,6 +9,16 @@ TOKEN (mint / verify / rotate).
 The SQL store lives here (``_Sql...`` style inline sessions); the
 repository package under ``daemon/repositories/live_view_interactive/``
 holds the SQLModel tables only.
+
+SIZE RATIONALE
+--------------
+This module is large because it owns the lane's WHOLE domain layer —
+views, questions, answers, commits, the notify sidecar, the embed
+materialization rule and the write token. The embed helpers are
+DELIBERATELY not extracted (the materialize-or-link rule is ONE
+decision that must stay readable in one file), and the shared
+answer-map / missing-id helpers are recorded follow-up debt, not part
+of a behaviour-preserving pass.
 """
 
 from __future__ import annotations
@@ -22,7 +32,7 @@ import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 from urllib.parse import urljoin, urlsplit
 
 from sqlmodel import Session, SQLModel, delete, select
@@ -39,6 +49,36 @@ from daemon.repositories.live_view_interactive.models import (
 
 
 VALID_ANSWER_TYPES = {"single", "multi", "text"}
+
+#: The per-question DETAIL cap (chars). ONE constant for the rule: the
+#: service gate below and the tool-lane validator
+#: (``daemon/tools/live_view_qa.py``) import THIS one, so the two gates
+#: cannot drift apart.
+QA_DETAIL_MAX_CHARS = 20_000
+
+#: The per-answer TEXT cap (chars) — the bound for a free-form custom
+#: answer text and for a plain ``text`` answer alike.
+QA_MAX_ANSWER_TEXT_CHARS = 4_000
+
+#: The refusal text for a bad ``detail_visibility`` — ONE string for
+#: the service gate and the tool gate (the tool prefixes it with the
+#: question index; the suffix itself is identical).
+QA_DETAIL_VISIBILITY_REFUSAL = (
+    "detail_visibility must be 'collapsed' or 'expanded'"
+)
+
+
+def _view_log_prefix(view_id: str) -> str:
+    """The log-safe view-id prefix (Q1.3).
+
+    The FULL view id never appears in a diagnostic line: at most the
+    first 8 hex characters — enough to correlate a log trail, not
+    enough to reconstruct the 128-bit address. The same rule (and the
+    same helper shape) lives in the router and the tool lane; it is
+    copied, not imported, because this module must not depend on
+    either of them.
+    """
+    return (view_id or "")[:8]
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +225,7 @@ def _qa_attr_value(tag: str, name: str) -> Optional[str]:
     return None
 
 
-def _qa_attr_values(text: str, pattern: re.Pattern) -> list[str]:
+def _qa_attr_values(text: str, pattern: re.Pattern[str]) -> list[str]:
     """Every value captured by a document-wide attribute pattern."""
     out: list[str] = []
     for match in pattern.finditer(text or ""):
@@ -268,7 +308,7 @@ def _qa_structural_violation(html_text: str) -> Optional[str]:
     return None
 
 
-def _qa_absolute_href(value: str, base_url: str) -> str:
+def _qa_absolute_href(value: str, base_url: str, *, view_id: str) -> str:
     """Rewrite a relative ``href`` to an absolute one.
 
     A relative hyperlink in the mockup resolves against the MOCKUP's
@@ -276,6 +316,10 @@ def _qa_absolute_href(value: str, base_url: str) -> str:
     owned embed route). Rewriting it against
     ``build_public_url(root, rel)`` keeps the link meaningful (it may
     gate on click — a link, never a frame).
+
+    ``view_id`` is carried ONLY for the diagnostic line (the PREFIX +
+    exception TYPE — never the full id, never the exception text): a
+    malformed URL must not fail SILENTLY.
     """
     candidate = (value or "").strip()
     if not candidate:
@@ -287,11 +331,17 @@ def _qa_absolute_href(value: str, base_url: str) -> str:
         return value
     try:
         return urljoin(base_url, candidate)
-    except Exception:  # noqa: BLE001 — a malformed URL keeps its source
+    except Exception as exc:  # noqa: BLE001 — a malformed URL keeps its source
+        logger.warning(
+            "[LiveViews] interactive embed href rewrite failed for view "
+            "%s: %s",
+            _view_log_prefix(view_id),
+            type(exc).__name__,
+        )
         return value
 
 
-def _qa_rewrite_hrefs(html_text: str, base_url: str) -> str:
+def _qa_rewrite_hrefs(html_text: str, base_url: str, *, view_id: str) -> str:
     """Rewrite every relative ``href`` in the document (see above)."""
 
     def _sub(match: re.Match) -> str:
@@ -304,7 +354,7 @@ def _qa_rewrite_hrefs(html_text: str, base_url: str) -> str:
         else:
             value = match.group("uq") or ""
             quote = ""
-        new_value = _qa_absolute_href(value, base_url)
+        new_value = _qa_absolute_href(value, base_url, view_id=view_id)
         if new_value == value:
             return match.group(0)
         head = match.group("head")
@@ -340,7 +390,7 @@ def _materialize_embeds_in_detail(
     *,
     view_id: str,
     ordinal: int,
-    project_shortnames: Optional[list[str]],
+    project_shortnames: Optional[Sequence[str]],
     passcode_gated: Callable[[str, str], bool],
     resolve_html: Callable[[str, str], Optional[tuple[str, bytes]]],
     public_url_for: Callable[[str, str], Optional[str]],
@@ -407,14 +457,25 @@ def _materialize_embeds_in_detail(
         # Not passcode-gated.
         try:
             gated = passcode_gated(QA_EMBED_ROOT, rel)
-        except Exception:  # noqa: BLE001 — fail closed
+        except Exception as exc:  # noqa: BLE001 — fail closed
+            logger.warning(
+                "[LiveViews] interactive embed passcode lookup failed for "
+                "view %s: %s",
+                _view_log_prefix(view_id),
+                type(exc).__name__,
+            )
             return ("link", None)
         if gated:
             return ("link", None)
         # Resolvable ``text/html`` within the byte cap.
         try:
             resolved = resolve_html(QA_EMBED_ROOT, rel)
-        except Exception:  # noqa: BLE001 — fail closed
+        except Exception as exc:  # noqa: BLE001 — fail closed
+            logger.warning(
+                "[LiveViews] interactive embed resolve failed for view %s: %s",
+                _view_log_prefix(view_id),
+                type(exc).__name__,
+            )
             return ("link", None)
         if not resolved:
             return ("link", None)
@@ -437,11 +498,22 @@ def _materialize_embeds_in_detail(
         # rewritten against it (``None`` ⇒ link card).
         try:
             public_url = public_url_for(QA_EMBED_ROOT, rel)
-        except Exception:  # noqa: BLE001 — fail closed
+        except Exception as exc:  # noqa: BLE001 — fail closed
+            logger.warning(
+                "[LiveViews] interactive embed public-url lookup failed for "
+                "view %s: %s",
+                _view_log_prefix(view_id),
+                type(exc).__name__,
+            )
             return ("link", None)
         if not public_url:
             return ("link", None)
-        return ("embed", _qa_rewrite_hrefs(text, public_url).encode("utf-8"))
+        return (
+            "embed",
+            _qa_rewrite_hrefs(text, public_url, view_id=view_id).encode(
+                "utf-8"
+            ),
+        )
 
     def _replace(match: re.Match) -> str:
         tag = match.group(0)
@@ -676,10 +748,14 @@ class LiveViewInteractiveService:
                             "invalid_question",
                             {"reason": "detail must be str"},
                         )
-                    if len(detail) > 20000:
+                    if len(detail) > QA_DETAIL_MAX_CHARS:
                         raise LiveViewInteractiveError(
                             "invalid_question",
-                            {"reason": "detail too long (max 20000)"},
+                            {
+                                "reason": (
+                                    f"detail too long (max {QA_DETAIL_MAX_CHARS})"
+                                )
+                            },
                         )
                 # visibility
                 if "detail_visibility" in q:
@@ -691,7 +767,7 @@ class LiveViewInteractiveService:
                 if detail_visibility not in ("collapsed", "expanded"):
                     raise LiveViewInteractiveError(
                         "invalid_question",
-                        {"reason": "detail_visibility must be 'collapsed' or 'expanded'"},
+                        {"reason": QA_DETAIL_VISIBILITY_REFUSAL},
                     )
                 qid = secrets.token_hex(16)
                 question = LiveViewInteractiveQuestion(
@@ -731,7 +807,9 @@ class LiveViewInteractiveService:
                 session.expunge(r)
             return list(rows)
 
-    def get_question_detail(self, view_id, ordinal) -> Optional[LiveViewInteractiveQuestionDetail]:
+    def get_question_detail(
+        self, view_id: str, ordinal: int | str
+    ) -> Optional[LiveViewInteractiveQuestionDetail]:
         """Return the DETAIL sidecar row for ``(view_id, ordinal)``.
 
         P4 read helper for the detail-document route (Variant T).
@@ -777,7 +855,7 @@ class LiveViewInteractiveService:
         *,
         live_views_service: Any,
         passcode_service: Any,
-        project_shortnames: Optional[list[str]] = None,
+        project_shortnames: Optional[Sequence[str]] = None,
     ) -> dict:
         """Apply the materialize-or-link rule to EVERY detail of a view.
 
@@ -844,7 +922,13 @@ class LiveViewInteractiveService:
         if callable(base_getter):
             try:
                 public_base = base_getter() or ""
-            except Exception:  # noqa: BLE001 — a base failure is not fatal
+            except Exception as exc:  # noqa: BLE001 — a base failure is not fatal
+                logger.warning(
+                    "[LiveViews] interactive public-base lookup failed for "
+                    "view %s: %s",
+                    _view_log_prefix(view_id),
+                    type(exc).__name__,
+                )
                 public_base = ""
 
         totals = {
@@ -949,7 +1033,7 @@ class LiveViewInteractiveService:
         return count
 
     def get_question_embed(
-        self, view_id, ordinal, embed_index
+        self, view_id: str, ordinal: int | str, embed_index: int | str
     ) -> Optional[LiveViewInteractiveQuestionEmbed]:
         """Return the embed row for ``(view_id, ordinal, embed_index)``.
 
@@ -1107,7 +1191,7 @@ class LiveViewInteractiveService:
                 raise LiveViewInteractiveError(
                     "invalid_answer", {"reason": "custom_text_empty"}
                 )
-            if len(text_val) > 4000:
+            if len(text_val) > QA_MAX_ANSWER_TEXT_CHARS:
                 raise LiveViewInteractiveError(
                     "invalid_answer", {"reason": "custom_text_too_long"}
                 )
@@ -1163,7 +1247,7 @@ class LiveViewInteractiveService:
                 raise LiveViewInteractiveError(
                     "invalid_answer", {"reason": "empty text"}
                 )
-            if len(value) > 4000:
+            if len(value) > QA_MAX_ANSWER_TEXT_CHARS:
                 raise LiveViewInteractiveError(
                     "invalid_answer", {"reason": "too long"}
                 )
@@ -1180,7 +1264,11 @@ class LiveViewInteractiveService:
         # for custom, text must be non-blank (already validated); for text mode ensure non-blank
         if isinstance(value, dict) and value.get("mode") == "custom":
             t = value.get("text")
-            return isinstance(t, str) and t.strip() != "" and len(t) <= 4000
+            return (
+                isinstance(t, str)
+                and t.strip() != ""
+                and len(t) <= QA_MAX_ANSWER_TEXT_CHARS
+            )
         if isinstance(value, str):
             # text answer type requires non-blank; selection single is a valid option string (already validated)
             if question.answer_type == "text":
@@ -1250,7 +1338,13 @@ class LiveViewInteractiveService:
             return ("custom", raw.get("text"))
         return ("unknown", repr(raw))
 
-    def compute_answer_set_hash(self, view_id) -> str:
+    def compute_answer_set_hash(self, view_id: str) -> str:
+        """The canonical hash of the view's answer set (§8.7 dedup key).
+
+        The hash is computed over the answers in ORDINAL order with a
+        canonical JSON form, so the same answer set always yields the
+        same hash — whatever the order the answers arrived in.
+        """
         pairs, qmap = self._answers_by_ordinal(view_id)
         items = []
         for ordinal, qid, raw in pairs:
@@ -1265,7 +1359,7 @@ class LiveViewInteractiveService:
         )
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-    def assert_required_answered(self, view_id) -> None:
+    def assert_required_answered(self, view_id: str) -> None:
         """Raise ``required_unanswered`` when a required question is unanswered.
 
         The SERVER-SIDE required gate, extracted as a SERVICE HELPER so
@@ -1457,14 +1551,32 @@ class LiveViewInteractiveService:
             "last_notified_at": last_notified_at,
         }
 
-    def mark_notified(self, view_id, last_notified_hash=None) -> None:
+    def mark_notified(
+        self, view_id: str, last_notified_hash: Optional[str] = None
+    ) -> None:
+        """Record the notified hash (and the notify count) for a view.
+
+        ``last_notified_hash`` defaults to the CURRENT answer-set hash
+        when the caller passes none — the dedup sidecar's whole job is
+        to remember WHICH answer set was already signalled.
+        """
         view = self.get_view(view_id)
         if view is None:
             raise LiveViewInteractiveError("view_not_found", {})
         if last_notified_hash is None:
             try:
                 last_notified_hash = self.compute_answer_set_hash(view_id)
-            except Exception:
+            except Exception as exc:
+                # The hash is a BEST-EFFORT default (the caller usually
+                # passes the committed hash). Log the PREFIX +
+                # exception TYPE only — never the full view id, never
+                # the exception text.
+                logger.warning(
+                    "[LiveViews] interactive notified-hash compute failed "
+                    "for view %s: %s",
+                    _view_log_prefix(view_id),
+                    type(exc).__name__,
+                )
                 last_notified_hash = None
         now = self._now()
         with Session(self._engine) as session:

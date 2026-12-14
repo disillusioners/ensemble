@@ -64,6 +64,16 @@ The UX contract the page implements:
   ``required questions unanswered``).  The FE NEVER computes a hash:
   both hashes arrive from the server (top-level ``/state`` fields and
   the refreshed ``answer_set_hash`` on every ``/answer`` response).
+
+SIZE RATIONALE
+--------------
+This module is large because it holds the WHOLE rendered page in one
+place: the interactive page template, the detail-document template and
+the excerpt flattener, plus the CSP the served copies carry. The
+templates are DELIBERATELY not extracted into separate files (a frozen
+binary must serve them with no data file), and the flattener's helpers
+are private by design — they are the sanitizer's innards, not a
+public surface.
 """
 
 from __future__ import annotations
@@ -939,19 +949,6 @@ def _render_options(qid: str, qtype: str, options, recommended) -> str:
     return "\n".join(rows)
 
 
-def _detail_present(q: dict) -> bool:
-    """Whether the RAW detail is present (security-design §2.4).
-
-    The detail control is gated on RAW-detail presence — NEVER on the
-    flattened excerpt's non-emptiness (a detail whose content
-    flattens to nothing still renders the control region).  ``None``,
-    empty, and whitespace-only details are ABSENT: the renderer emits
-    ZERO bytes for them (no element, no attribute, no data attribute).
-    """
-    detail = q.get("detail")
-    return detail is not None and str(detail).strip() != ""
-
-
 def _detail_block(q: dict, idx: int, view_id: str) -> str:
     """Render the per-question detail control (collapsed excerpt + link).
 
@@ -1480,9 +1477,5 @@ __all__ = [
     "render_html",
     "render_interactive_view",
     "render_view",
-    "_QA_DETAIL_CSP_TEMPLATE",
     "render_qa_detail_document",
-    "_flatten_detail_excerpt",
-    "_DETAIL_EXCERPT_MAX_CHARS",
-    "_DETAIL_EXCERPT_MAX_LINES",
 ]

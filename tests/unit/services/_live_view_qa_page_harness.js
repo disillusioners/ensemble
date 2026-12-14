@@ -4,8 +4,8 @@
 //
 // The DOM below MIRRORS the served page (daemon/services/live_view_qa_render.py):
 //   <fieldset class="question" data-question-id data-required data-answer-type>
-//     <legend class="q-text">…</legend>
-//     <div class="opts">… radio / checkbox / textarea …</div>
+//     <legend class="question-text">…</legend>
+//     <div class="options">… radio / checkbox / textarea …</div>
 //     <div class="custom-answer">… toggle + hidden textarea …</div>   (choice types)
 //     <div class="detail">… excerpt + "More detail" link …</div>      (detail questions)
 //     <div class="save-state" data-save-state>Not saved</div>
@@ -19,6 +19,15 @@
 // §8.7 notify-disable rule (server hashes only — the FE never computes
 // a hash), the "More detail" window.open path, and the ONE-notify-POST
 // contract.
+//
+// SIZE RATIONALE
+// This harness is large because it MIRRORS the served page's whole
+// client-side contract: a minimal DOM, the fetch double, the save-state
+// machine, the custom-answer control and the notify rule — each with
+// its own expectation. The DOM mirror and the fetch double are
+// DELIBERATELY not extracted into shared helpers: the mirror must
+// stay a literal picture of the served page, and the double's state
+// is per-scenario.
 
 const fs = require("fs");
 

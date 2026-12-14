@@ -1,3 +1,13 @@
+"""Unit tests for ``daemon.services.live_view_interactive_service`` — the
+interactive live-view DOMAIN layer.
+
+The service owns every semantic rule of the lane: the views and their
+questions, the per-question answer saves, the server-side required
+gate, the canonical answer-set hash and the write token. These tests
+drive it against a FILE-BACKED SQLite engine — the same engine shape
+the production seam uses.
+"""
+
 from __future__ import annotations
 
 import hashlib

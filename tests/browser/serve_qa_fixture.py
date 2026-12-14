@@ -101,7 +101,7 @@ REL_PATH = "qa-fixture.html"
 
 #: The seeded questions — ONE required ``single`` (with a recommended
 #: option) and ONE optional ``text``. The required one drives the
-#: harness's save-state + commit-button observations.
+#: harness's save-state + notify-button observations.
 REQUIRED_QUESTION: dict = {
     "type": "single",
     "text": "Which layout should we ship?",

@@ -1,3 +1,11 @@
+"""Unit tests for ``daemon.repositories.live_view_interactive.models``.
+
+The repository package holds the SEVEN SQLModel tables of the
+interactive live-view substrate. These tests pin the schema surface:
+the tables are registered on the metadata, and a SQLite ``create_all``
+materializes all of them.
+"""
+
 from __future__ import annotations
 
 import pytest

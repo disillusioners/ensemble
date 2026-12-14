@@ -1,6 +1,6 @@
 """SQLModel tables for the interactive live-view feature (core layer).
 
-Four tables back the interactive live-view substrate:
+Seven tables back the interactive live-view substrate:
 
 * :class:`LiveViewInteractiveView` — one row per interactive view
   (records the creator's ``creator_agent_id`` + ``creator_instance_id``,
@@ -11,6 +11,15 @@ Four tables back the interactive live-view substrate:
   saves (upsert on ``(view_id, question_id)``).
 * :class:`LiveViewInteractiveCommit` — append-only commit log; the
   LATEST row for a view is its commit state.
+* :class:`LiveViewInteractiveQuestionDetail` — the per-question DETAIL
+  payload (the raw markdown + its visibility), a sidecar of the
+  question row.
+* :class:`LiveViewInteractiveViewNotifyState` — the per-view NOTIFY
+  dedup state (the last notified hash + its timestamp), a sidecar of
+  the view row.
+* :class:`LiveViewInteractiveQuestionEmbed` — the MATERIALIZED embed
+  bytes of a question detail (the mockup's own HTML + its digest),
+  a sidecar of the question row.
 
 House conventions (copied from
 ``daemon/repositories/view_passcodes/models.py``): TEXT primary keys,

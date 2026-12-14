@@ -1,12 +1,23 @@
 """``view_qa_*`` tools — publish + read an interactive Q&A live view.
 
 The agent supplies STRUCTURED QUESTIONS; the daemon renders the page.
+
+SIZE RATIONALE
+--------------
+This module is large because it carries the WHOLE agent-facing lane:
+four tools, the publish pipeline (validate → rows → render → stage →
+promote → materialize), the creator-job message framing and the
+compensation path. The publish pipeline's steps are DELIBERATELY not
+extracted into helpers: each step's failure has its OWN compensation
+and its own honest report, and folding them into one helper would hide
+that.
 """
 
 from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import logging
 import os
 import secrets
@@ -85,7 +96,9 @@ def _view_log_prefix(view_id: str) -> str:
     return (view_id or "")[:8]
 
 
-def _resolve_caller_project(manager, instance_id: str):
+def _resolve_caller_project(
+    manager: Any, instance_id: str
+) -> tuple[str | None, tuple[str, ...] | None]:
     """Return ``(project_id, shortnames)`` for the publishing instance.
 
     The project SCOPE of a publish (Emperor condition Q3): the
@@ -112,7 +125,14 @@ def _resolve_caller_project(manager, instance_id: str):
         return None, None
     try:
         instance = instance_repo.get(instance_id)
-    except Exception:  # noqa: BLE001 — an unreadable scope is NO scope
+    except Exception as exc:  # noqa: BLE001 — an unreadable scope is NO scope
+        # NO view id exists yet at publish time (the view is created
+        # later in the flow), so there is NO id to log — the hop and
+        # the exception TYPE only, never the exception text.
+        logger.warning(
+            "[view_qa_publish] instance scope lookup failed: %s",
+            type(exc).__name__,
+        )
         return None, None
     if instance is None:
         return None, None
@@ -126,7 +146,14 @@ def _resolve_caller_project(manager, instance_id: str):
         return project_id, None
     try:
         project = project_repo.get(project_id)
-    except Exception:  # noqa: BLE001 — an unreadable scope is NO scope
+    except Exception as exc:  # noqa: BLE001 — an unreadable scope is NO scope
+        # The project id is KNOWN here, but the id is not the view's
+        # credential — the hop and the exception TYPE only, never the
+        # exception text.
+        logger.warning(
+            "[view_qa_publish] project scope lookup failed: %s",
+            type(exc).__name__,
+        )
         return project_id, None
     if project is None:
         return project_id, None
@@ -140,6 +167,16 @@ def _resolve_caller_project(manager, instance_id: str):
 
 
 def _validate_questions(questions: Any) -> str | None:
+    # The detail cap and the ``detail_visibility`` refusal live in the
+    # SERVICE module — ONE rule, ONE constant, so the tool gate and the
+    # service gate cannot drift apart. The import is HERE, not at
+    # module scope, to honour this module's lazy-import contract (the
+    # tool module must import even when the service module is absent).
+    from daemon.services.live_view_interactive_service import (
+        QA_DETAIL_MAX_CHARS,
+        QA_DETAIL_VISIBILITY_REFUSAL,
+    )
+
     if not isinstance(questions, list) or not questions:
         return "questions must be a non-empty list"
     for i, q in enumerate(questions):
@@ -175,31 +212,30 @@ def _validate_questions(questions: Any) -> str | None:
             if detail is not None:
                 if not isinstance(detail, str):
                     return f"question {i} detail must be str"
-                if len(detail) > 20000:
-                    return f"question {i} detail too long (max 20000)"
+                if len(detail) > QA_DETAIL_MAX_CHARS:
+                    return (
+                        f"question {i} detail too long (max {QA_DETAIL_MAX_CHARS})"
+                    )
         # detail_visibility (optional, collapsed|expanded, default collapsed)
         if "detail_visibility" in q:
             dv = q.get("detail_visibility")
             if dv is None:
                 dv = "collapsed"
             if dv not in ("collapsed", "expanded"):
-                return f"question {i} detail_visibility must be 'collapsed' or 'expanded'"
+                return f"question {i} {QA_DETAIL_VISIBILITY_REFUSAL}"
         # allow_custom policy (explicitly inspected)
         if "allow_custom" in q:
             ac = q.get("allow_custom")
-            if ac is True:
-                # accept; note echoed via return value below
-                pass
-            elif ac is False:
+            if ac is False:
                 return (
                     f"question {i} allow_custom=false is not supported: "
                     "custom answers are always available; remove the key "
                     "or set it to true"
                 )
-            else:
-                # absent handled by `in` check; explicit None / non-bool refused
-                if not isinstance(ac, bool):
-                    return f"question {i} allow_custom must be a boolean"
+            if ac is not True:
+                # absent handled by the `in` check; an explicit None /
+                # a non-bool is refused
+                return f"question {i} allow_custom must be a boolean"
     # echo note if any question opts into allow_custom
     for q in questions:
         if isinstance(q, dict) and q.get("allow_custom") is True:
@@ -415,8 +451,6 @@ def _format_answer(answer_type: Any, value: Any) -> str:
     ``answer=selection:["A","B"]``, ``answer=text:"…"`` and
     ``answer=custom:"…"``.
     """
-    import json
-
     if value is None:
         return "None"
     if isinstance(value, dict) and value.get("mode") == "custom":
@@ -428,10 +462,8 @@ def _format_answer(answer_type: Any, value: Any) -> str:
         return "text:" + json.dumps(
             value, ensure_ascii=False, separators=(",", ":")
         )
-    if isinstance(value, list):
-        return "selection:" + json.dumps(
-            value, ensure_ascii=False, separators=(",", ":")
-        )
+    # Every remaining value (a selection string OR a selection list)
+    # takes the SAME form — the list needs no branch of its own.
     return "selection:" + json.dumps(
         value, ensure_ascii=False, separators=(",", ":")
     )
@@ -452,7 +484,7 @@ class ViewQaPublishInput(BaseModel):
     ]
     title: Annotated[str, Field(description="Human label (1-200 chars).")]
     questions: Annotated[
-        list,
+        list[dict],
         Field(
             description=(
                 "List of question dicts. Each question may include optional "
@@ -507,10 +539,11 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         ("text" | "single" | "multi"), ``required`` (bool), ``options``
         (a non-empty list of strings for "single"/"multi", null for
         "text") and ``recommended`` (one of the options, or null). The user
-        saves each answer on the page and then commits the set; the write
-        token carried by the page gates those writes. Read the answers back
-        with ``view_qa_answers``. The shipped skill qa-live-view-publishing
-        carries the full flow.
+        saves each answer on the page; the page has exactly ONE action,
+        "Notify the creator", which commits the set AND signals the
+        creator in ONE request; the write token carried by the page gates
+        those writes. Read the answers back with ``view_qa_answers``. The
+        shipped skill qa-live-view-publishing carries the full flow.
         """
         if not _is_views_authorized(caller_agent_id, VIEW_QA_AGENTS):
             return _error(
@@ -864,7 +897,7 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
                     source="live-view-interactive",
                     priority=5,
                 )
-            except ValueError as exc:  # noqa: BLE001
+            except ValueError as exc:
                 logger.warning(
                     "[view_qa_notify] creator instance not found for view "
                     "%s: %s",

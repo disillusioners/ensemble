@@ -38,7 +38,7 @@
  * The PASS shape: the page rendered its questions, the load promise
  * settled, NOTHING console-blocked the page's own endpoint, a
  * required single-choice answer flipped its save-state to `saved`,
- * and the commit button became enabled.
+ * and the notify button became enabled.
  *
  * The FAIL shape: the page's error div says "Failed to load state"
  * and/or the console carries a CORS / preflight / CSP error naming

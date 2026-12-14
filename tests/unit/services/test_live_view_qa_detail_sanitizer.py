@@ -217,6 +217,15 @@ def test_bounds_constants_pinned():
 )
 def test_excerpt_is_single_line_and_bounded(detail):
     out = _flatten_detail_excerpt(detail)
+    # The script payload NEVER survives into an excerpt: either there
+    # is NO excerpt at all (the strongest form), or the excerpt
+    # carries neither the tag nor the payload. Asserting only "not
+    # None" here would make the ``<script>`` case VACUOUS — it is
+    # exactly the case that MUST assert something.
+    if "<script" in detail:
+        assert out is None or (
+            "<script" not in out and "alert(1)" not in out
+        )
     if out is None:
         return
     assert "\n" not in out

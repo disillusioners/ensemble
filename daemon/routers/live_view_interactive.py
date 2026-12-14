@@ -112,6 +112,14 @@ drained bucket answers 429 ``{"error": "rate_limited"}`` with
 vocabulary (401 / 404 / 400 / 409 / 429 / 503). ``/answer`` and
 ``/state`` enqueue nothing and are NOT limited. The limiter fails
 OPEN on internal error, the passcode limiter's posture.
+
+SIZE RATIONALE
+--------------
+This module carries the lane's WHOLE wire contract in one place — the
+six endpoints, the closed error vocabulary, the §7 message framing and
+the rate-limit posture. The notify handler and the shared response
+helpers are DELIBERATELY not extracted: splitting them would scatter
+one contract across several modules.
 """
 
 from __future__ import annotations
@@ -139,9 +147,9 @@ INTERACTIVE_PREFIX = "/views/public/interactive"
 WRITE_TOKEN_HEADER = "X-View-Write-Token"
 
 #: A view id's shape: 128-bit lowercase hex (``secrets.token_hex(16)``).
-#: The detail route (and only it — the token-gated endpoints keep
-#: their authorize-first order) refuses anything else with the uniform
-#: 404 before touching the service.
+#: BOTH anonymous read routes (the DETAIL route AND the EMBED route)
+#: refuse anything else with the uniform 404 before touching the
+#: service; the token-gated endpoints keep their authorize-first order.
 _VIEW_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -571,6 +579,12 @@ _ANSWER_TEXT_BOUND = 200
 #: untrusted datum under the same bound.
 _NOTE_TEXT_BOUND = 200
 
+#: §7 — the WHOLE-SUMMARY bound: the assembled ``qid=value`` summary is
+#: truncated to this many chars (plus the ellipsis) BEFORE it is framed
+#: in the §7 fence — a pack with MANY answers can never flood the
+#: creator's message.
+_SUMMARY_TEXT_BOUND = 800
+
 #: §7 — the provenance statement above the fence: what the daemon
 #: generated vs what the viewer supplied.
 _PROVENANCE_LINE = (
@@ -594,6 +608,8 @@ def _summarize_answers(answers: list[Any]) -> str:
     ``repr()`` quoting, and each custom answer's text is truncated to
     ``_ANSWER_TEXT_BOUND`` chars with an ellipsis BEFORE quoting — a
     long custom answer can never flood the creator's message. The
+    ASSEMBLED summary is truncated to ``_SUMMARY_TEXT_BOUND`` chars
+    (plus an ellipsis) — many answers cannot flood it either. The
     whole summary is wrapped in the §7 fence by ``_commit_message``.
     """
     parts: list[str] = []
@@ -611,8 +627,8 @@ def _summarize_answers(answers: list[Any]) -> str:
                 value["text"] = text[:_ANSWER_TEXT_BOUND] + "…"
         parts.append(f"{qid}={value!r}")
     summary = "; ".join(parts)
-    if len(summary) > 800:
-        summary = summary[:800] + "…"
+    if len(summary) > _SUMMARY_TEXT_BOUND:
+        summary = summary[:_SUMMARY_TEXT_BOUND] + "…"
     return summary
 
 
@@ -911,7 +927,7 @@ async def _enqueue_creator_job(
             priority=5,
             **enqueue_kwargs,
         )
-    except ValueError as exc:  # noqa: BLE001 — the caller maps this
+    except ValueError as exc:  # the caller maps this
         logger.warning(
             "[LiveViewInteractive] creator instance not found: %s: %s",
             type(exc).__name__,
@@ -1082,9 +1098,27 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 if callable(compute):
                     try:
                         result = dict(result)
-                        result["answer_set_hash"] = compute(view_id)
-                    except Exception:  # noqa: BLE001
-                        pass
+                        # The service call is SYNC (it opens its own
+                        # session) — it runs in a worker thread so the
+                        # event loop is never blocked by a DB round
+                        # trip. The file's idiom: ``await
+                        # asyncio.to_thread(callable, *args)``.
+                        result["answer_set_hash"] = await asyncio.to_thread(
+                            compute, view_id
+                        )
+                    except Exception as exc:  # noqa: BLE001 — best effort
+                        # The hash is a BEST-EFFORT backstop (the
+                        # service normally returns it): a failure
+                        # leaves the answer saved but the hash
+                        # absent. Log the PREFIX + exception TYPE
+                        # only — never the full view id, never the
+                        # exception text.
+                        logger.warning(
+                            "[LiveViewInteractive] answer_set_hash compute "
+                            "failed for view %s: %s",
+                            _view_id_log_prefix(view_id),
+                            type(exc).__name__,
+                        )
         return JSONResponse(
             status_code=200,
             content=jsonable_encoder(
@@ -1182,7 +1216,17 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                     if str(getattr(q, "ordinal", "")) == str(ordinal_int):
                         question_text = str(getattr(q, "question_text", "") or "")
                         break
-            except Exception:  # noqa: BLE001 — the heading is optional
+            except Exception as exc:  # noqa: BLE001 — the heading is optional
+                # The heading is OPTIONAL (the document renders without
+                # it) — but the failure must be VISIBLE. The PREFIX +
+                # exception TYPE only — never the full view id, never
+                # the exception text.
+                logger.warning(
+                    "[LiveViewInteractive] question heading lookup failed "
+                    "for view %s: %s",
+                    _view_id_log_prefix(view_id),
+                    type(exc).__name__,
+                )
                 question_text = ""
         body, headers = render_qa_detail_document(
             ordinal=ordinal_int,
@@ -1324,7 +1368,17 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         state_for_dedup = None
         try:
             state_for_dedup = await asyncio.to_thread(service.read_state, view_id)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 — best effort
+            # The dedup READ is best effort (the commit itself is
+            # already durable): a failure degrades to "never
+            # notified" — i.e. a POSSIBLE duplicate signal, never a
+            # lost commit. Log the PREFIX + exception TYPE only —
+            # never the full view id, never the exception text.
+            logger.warning(
+                "[LiveViewInteractive] dedup state read failed for view %s: %s",
+                _view_id_log_prefix(view_id),
+                type(exc).__name__,
+            )
             state_for_dedup = None
         last_notified = None
         if isinstance(state_for_dedup, dict):
@@ -1514,7 +1568,15 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 if isinstance(state2, dict)
                 else None
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 — best effort
+            # The TIMESTAMP is best effort (the notify itself already
+            # succeeded). Log the PREFIX + exception TYPE only — never
+            # the full view id, never the exception text.
+            logger.warning(
+                "[LiveViewInteractive] notified_at read failed for view %s: %s",
+                _view_id_log_prefix(view_id),
+                type(exc).__name__,
+            )
             notified_at = None
         creator_instance_id_val = _creator_fields(view)[1]
         return JSONResponse(
