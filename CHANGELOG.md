@@ -5,6 +5,20 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added — the disk watchdog: a two-sample disk-metric + alert + reclaim-trigger service
+
+- **THE SERVICE.** A lifecycle-owned disk watchdog (sampler -> two-sample evaluator -> fences -> actuation -> alerts -> liveness) arms at daemon startup. The sampler ticks statvfs every ``limits.disk_watchdog_sample_interval_s`` and persists each sample; the evaluator fires ONLY on a sustained (two-sample, span >= ``sustain_s``) breach — one spike never dispatches. Retention prunes samples older than 7 days on a daily tick cadence.
+- **THE RECLAIM TRIGGER (K4(a) binding).** THE DAEMON EVALUATOR IS THE ONLY AUTHORISER of a reclaim dispatch. A sustained verdict mints a one-shot capability token; the actuator verifies AND burns it, reserves a rule-6 anchor (at most ONE lane per 24 h per population, kind-agnostic) BEFORE the enqueue await, and dispatches through the daemon's own in-process JobQueueService (``kind=disk-cleanup`` -> maintenancer, ari fallback). The CLI detector is suppress-only: it may refuse a run, it may never authorise one.
+- **DISPATCH SETTLEMENT IS OUTCOME-DRIVEN.** Enqueue is shielded and settled by the inner future's own completion: a landed lane is stamped and announced EXACTLY ONCE; a provably failed enqueue voids the reservation and re-arms the token; an enqueue cancelled AFTER entry is UNKNOWN — the reservation is LEFT STANDING (the 24 h bar holds), the token stays burned, and a CRITICAL alert demands manual verification. Enqueue carries ``idempotency_key=disk-watchdog:{anchor}``; the dispatch receipt carries the REAL used_ratio/avail telemetry.
+- **FENCES.** Rule 6 (24 h/population, kind-agnostic) + rule 3 (kind-filtered in-process census read via the daemon's own repositories + pool — no DSN, no --allow-db, no subprocess census). An UNKNOWN census REFUSES (silence is never "none"); an UNREADABLE backstop identity scan REFUSES to mint a second row.
+- **THE BACKSTOP SCHEDULE (system-owned).** An hourly system-owned schedule row — identity by ``config.system_key``, never the label; a label squatter is reported, never adopted — reads the published sustained-breach gauge. System-owned rows refuse agent cancel AND generic ``/api/sources`` writes (name/config/autostart) through the SAME service-layer guard; the only override is the daemon env. Adoption RE-ASSERTS the canonical contract, repairs drift, and resets a stopped row to ``starting`` so the boot filter never skips an "ensured" row.
+- **LIVENESS + ALERTS.** Three gauges publish unconditionally (up, last-sample-age, sustained-breach). A blind sampler (bad mount, no sample) publishes up=0 and ALERTS at boot and per tick; a missing sample age never reads as a healthy 0.0. A degraded config is NEUTRAL (destructive trigger fail-closed, alerting fail-open) and SAYS so. Every alert persists a ``disk_watchdog_alert`` row and reaches the anomaly ledger, the global room and watchers.
+- **MIGRATIONS (ADDITIVE).** ``20261213_161500_create_disk_watchdog.sql`` (4 new tables + 4 indexes; DOWN drops only those) and ``20261213_171500_add_source_configs_system_owned.sql`` (ADD COLUMN ``source_configs.system_owned``; DOWN drops only that column). No pre-existing object is dropped, renamed or destructively altered.
+- **SETTINGS.** Six operator-only managed knobs (``limits.disk_watchdog_*``), boot-applied; ``cap_ratio < relay_ratio <= 1.0`` is enforced as config validity, and a nonexistent mount degrades NEUTRAL with a loud reason.
+- **TESTS.** 162 unit tests in ``tests/unit/services/disk_watchdog/`` plus the sources/system-owned guard suites (48) green; per-ID A/B against the base tree: net-new reds = 0.
+
 ## [v0.32.70] — 2026-12-12
 
 ### Fixed — the interactive Q&A write fence is hardened against path aliases and fails closed
