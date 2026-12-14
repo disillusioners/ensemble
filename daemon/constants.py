@@ -327,6 +327,10 @@ MANAGER_POOL_SIZE_DEFAULT: int = 15
 # These are the DEFAULT tiers ONLY (house 4-tier ladder, same shape as
 # WORKER_POOL_SIZE / MANAGER_POOL_SIZE_DEFAULT above): the runtime value
 # resolves DB > env > yaml > this default at boot via the managed keys
+# OPERATOR-ONLY KNOBS (N2): the six ``limits.disk_watchdog_*`` keys are
+# operator settings — agents may read them (settings_get), but a change is
+# an OPERATOR action (every key is boot-applied; the watchdog re-arms on
+# restart). No agent write path may mutate them silently.
 # ``limits.disk_watchdog_mount`` (env ``LIMITS_DISK_WATCHDOG_MOUNT``),
 # ``limits.disk_watchdog_cap_ratio`` (env ``LIMITS_DISK_WATCHDOG_CAP_RATIO``),
 # ``limits.disk_watchdog_caution_bytes`` (env

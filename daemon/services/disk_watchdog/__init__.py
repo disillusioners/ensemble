@@ -28,8 +28,9 @@ startup and never mediated by an agent, a shell, or an LLM:
   (``disk-cleanup`` → maintenancer, fallback ari; ``worktree-reclaim``
   → giter). The commission carries the class-admissibility fence text
   VERBATIM and ENDS with the bare typed token as the final non-empty
-  line. The anchor row is written at the dispatch moment; a failed
-  dispatch never leaves a live anchor.
+  line. The anchor row is written at the dispatch moment; a PROVABLY
+  failed enqueue voids the reservation, while an enqueue cancelled
+  after entry is UNKNOWN and the reservation is LEFT STANDING (D3).
 * **alerts** — anomaly ledger (``emit_lane_anomaly`` → the anomaly
   service) + room post (the global system room) + every subscribed
   watcher; each emission persists a ``disk_watchdog_alert`` row.

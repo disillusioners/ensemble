@@ -222,8 +222,10 @@ class Actuator:
         the fence read, BEFORE the enqueue await, so a concurrent tick
         can never see a clear window while this dispatch is suspended.
         After the awaited enqueue the reservation is stamped with the
-        REAL ``lane_ref = job.job_id``; a failed enqueue VOIDS the
-        reservation — no live anchor survives a failed dispatch.
+        REAL ``lane_ref = job.job_id``; a PROVABLY failed enqueue VOIDS
+        the reservation; an enqueue CANCELLED AFTER ENTRY is UNKNOWN and
+        the reservation is LEFT STANDING (D3 — never void a lane that may
+        have committed).
         """
         kind = verdict.kind if verdict is not None else ""
 
@@ -435,6 +437,7 @@ class Actuator:
                     ),
                 )
 
+            dispatch_task = asyncio.current_task()
             enqueue_future = asyncio.ensure_future(_run_enqueue())
             settlement = {"settled": False, "compensated": False}
 
@@ -449,6 +452,12 @@ class Actuator:
                     kind=kind,
                     reason=reason,
                     requester=requester,
+                    # NEW-1: announce here ONLY when the dispatch coroutine
+                    # was cancelled (nobody else will); a live coroutine's
+                    # follow_through owns the receipt.
+                    announce=(
+                        dispatch_task is None or dispatch_task.cancelled()
+                    ),
                 )
 
             enqueue_future.add_done_callback(_on_enqueue_done)
@@ -475,6 +484,7 @@ class Actuator:
                     kind=kind,
                     reason=reason,
                     requester=requester,
+                    announce=False,
                 )
                 logger.warning(
                     "[disk-watchdog] dispatch failed (%s: %s) — reservation "
@@ -502,6 +512,7 @@ class Actuator:
                 kind=kind,
                 reason=reason,
                 requester=requester,
+                announce=False,
             )
             lane_ref = str(getattr(job, "job_id", "") or "")
             if not lane_ref:
@@ -584,6 +595,7 @@ class Actuator:
         kind: str,
         reason: str,
         requester: str | None,
+        announce: bool = True,
     ) -> None:
         """D1/D2/D3/D4 — THE settlement: a SYNCHRONOUS done-callback on
         the INNER enqueue future, driven by its OWN completion.
@@ -698,14 +710,18 @@ class Actuator:
                         "disk_watchdog_lane_anchor id=%s",
                         anchor_id,
                     )
-            self._spawn_announce(
-                job,
-                verdict,
-                kind=kind,
-                reason=reason,
-                agent_id=agent_id,
-                requester=requester,
-            )
+            if announce:
+                # NEW-1: ONLY the cancellation path announces here — on a
+                # normal dispatch ``follow_through`` emits the (same-keyed)
+                # receipt, so a lane is announced EXACTLY ONCE.
+                self._spawn_announce(
+                    job,
+                    verdict,
+                    kind=kind,
+                    reason=reason,
+                    agent_id=agent_id,
+                    requester=requester,
+                )
         except Exception:  # noqa: BLE001 — a callback must never raise
             logger.exception(
                 "[disk-watchdog] dispatch SETTLEMENT failed (anchor id=%s)",
@@ -852,6 +868,9 @@ class Actuator:
                     "requester": requester or "scheduled-fire",
                     "settled": "cancelled-dispatch",
                 },
+                # NEW-1: the REAL telemetry (never 0.0 / 0 B).
+                used_ratio=float(getattr(verdict, "used_ratio", 0.0) or 0.0),
+                avail_bytes=int(getattr(verdict, "avail_bytes", 0) or 0),
             )
         except Exception:  # noqa: BLE001 — the lane is real; best-effort
             logger.exception(

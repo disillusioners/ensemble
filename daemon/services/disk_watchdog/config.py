@@ -145,11 +145,16 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
     # Semantic ordering: the relay threshold must sit ABOVE the cap
     # threshold for a meaningful severity ladder (the constants prose
     # pins this; the schema cannot).
-    if not (cap_ratio < relay_ratio <= 1.0):
+    if relay_ratio > 1.0:
+        reason = f"config INVALID: relay_ratio {relay_ratio!r} must be <= 1.0"
+    elif not (cap_ratio < relay_ratio):
         reason = (
             "config INVALID: relay_ratio "
             f"{relay_ratio!r} must be > cap_ratio {cap_ratio!r}"
         )
+    else:
+        reason = ""
+    if reason:
         logger.warning(
             "[disk-watchdog] %s — degraded NEUTRAL: dispatch "
             "fail-closed, alert fail-open",

@@ -217,7 +217,8 @@ class DiskWatchdogService:
                     exc_info=True,
                 )
         liveness.publish(
-            up=True,
+            # N1: never publish up=1 before a REAL sample exists.
+            up=bool(self.sampler.last_sample is not None),
             last_sample_age_s=self.sampler.last_sample_age_seconds(),
             sustained=bool(
                 self.evaluator.last_verdict.sustained
@@ -361,7 +362,10 @@ class DiskWatchdogService:
             return
         try:
             liveness.publish(
-                up=self.sampler.running,
+                up=bool(
+                    self.sampler.running
+                    and self.sampler.last_sample is not None
+                ),
                 last_sample_age_s=self.sampler.last_sample_age_seconds(),
                 sustained=bool(verdict.sustained),
             )
@@ -422,17 +426,24 @@ class DiskWatchdogService:
         task.add_done_callback(self._discard_task)
 
     async def _emit_dispatch_receipt(
-        self, *, severity: str, text: str, payload: dict
+        self,
+        *,
+        severity: str,
+        text: str,
+        payload: dict,
+        used_ratio: float = 0.0,
+        avail_bytes: int = 0,
     ) -> None:
-        """ND-2: the DISPATCHED alert for a lane that landed while its
-        dispatch was cancelled — the only receipt in that case."""
+        """NEW-1: the SAME receipt key as ``follow_through``'s DISPATCHED
+        alert — a lane is announced EXACTLY ONCE whichever path fires,
+        with the REAL telemetry."""
         await self._alert_once(
-            key=("dispatched_settled",),
+            key=("dispatched_lane", str(payload.get("lane_ref", ""))),
             severity=severity,
             state="firing",
             text=text,
-            used_ratio=0.0,
-            avail_bytes=0,
+            used_ratio=used_ratio,
+            avail_bytes=avail_bytes,
             payload=payload,
             cfg=self.config,
         )
@@ -506,16 +517,21 @@ class DiskWatchdogService:
                 self._onloop_tasks.add(task)
                 task.add_done_callback(self._on_handed_task_done)
                 return
+            future = None
             try:
                 future = asyncio.run_coroutine_threadsafe(coro, loop)
                 future.result(timeout=FOLLOW_THROUGH_TIMEOUT_S)
             except Exception as exc:  # noqa: BLE001 — never kill the sampler
-                try:
-                    coro.close()  # M11: never leave an unawaited coroutine
-                except Exception:  # noqa: BLE001
-                    logger.exception(
-                        "[disk-watchdog] hand-off coroutine close failed"
-                    )
+                # M11: close ONLY when the coroutine can never run (the
+                # hand-off never registered, or the loop is gone) — a
+                # still-pending follow-through must NOT be killed.
+                if future is None or future.done() or loop.is_closed():
+                    try:
+                        coro.close()
+                    except Exception:  # noqa: BLE001
+                        logger.exception(
+                            "[disk-watchdog] hand-off coroutine close failed"
+                        )
                 logger.warning(
                     "[disk-watchdog] handed coroutine failed (bound loop) "
                     "— escalating to an alert",
@@ -598,7 +614,7 @@ class DiskWatchdogService:
         if sample is not None:
             return
         age = self.sampler.last_sample_age_seconds()
-        threshold = 3.0 * float(self.sampler.interval_s)
+        threshold = STALE_GAP_FACTOR * float(self.sampler.interval_s)
         if age is not None and age <= threshold:
             return
         self._hand_off(
@@ -712,7 +728,11 @@ class DiskWatchdogService:
         )
         outcome["dispatched"] = result.dispatched
         if result.dispatched:
-            await self.alerter.emit(
+            # NEW-1: ONE DISPATCHED alert per lane — the same key the
+            # settlement receipt uses (the dedupe makes it exactly one),
+            # carrying the REAL telemetry from the verdict.
+            await self._alert_once(
+                key=("dispatched_lane", result.lane_ref),
                 severity=severity,
                 state="firing",
                 text=(
@@ -776,7 +796,10 @@ class DiskWatchdogService:
         samples = self.sampler.ring_snapshot()
         verdict = self.evaluator.evaluate(samples)
         liveness.publish(
-            up=self.sampler.running,
+            up=bool(
+                self.sampler.running
+                and self.sampler.last_sample is not None
+            ),
             last_sample_age_s=self.sampler.last_sample_age_seconds(),
             sustained=bool(verdict.sustained),
         )

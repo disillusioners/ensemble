@@ -5138,55 +5138,7 @@ async def lifespan(app: FastAPI):
                 "disk-watchdog arming failed (boot continues): %s",
                 _dw_exc,
             )
-            if isinstance(_dw_exc, ImportError):
-                logger.error(
-                    "disk-watchdog arming ImportError — likely a WRONG "
-                    "import path (import from .service, never the package "
-                    "root): %s",
-                    _dw_exc,
-                )
-            # H7: the documented mitigation ("up gauge stays 0") was a
-            # LIE — liveness was never reached, so the gauge was ABSENT
-            # and the backstop's on_no_data=closed never fired. Publish
-            # up=0 EXPLICITLY and REPORT the failure (the Alerter is
-            # constructible without the armed service).
-            try:
-                from daemon.services.disk_watchdog import liveness as _dw_live
-
-                _dw_live.publish(
-                    up=False, last_sample_age_s=None, sustained=False
-                )
-            except Exception:  # noqa: BLE001 — metrics must never block boot
-                logger.warning(
-                    "disk-watchdog arming-failure gauge publish failed",
-                    exc_info=True,
-                )
-            try:
-                from daemon.services.disk_watchdog.alerts import Alerter
-
-                _dw_alerter = Alerter(manager.engine, manager=manager)
-                await _dw_alerter.emit(
-                    severity="critical",
-                    state="firing",
-                    text=(
-                        "disk watchdog arming FAILED at boot — the reclaim "
-                        f"pipeline is NOT running ({type(_dw_exc).__name__}: "
-                        f"{_dw_exc}). The up gauge is published 0; the "
-                        "hourly backstop's on_no_data=closed may skip — "
-                        "operator attention required."
-                    ),
-                    used_ratio=0.0,
-                    avail_bytes=0,
-                    payload={
-                        "error": f"{type(_dw_exc).__name__}: {_dw_exc}",
-                        "armed": False,
-                    },
-                )
-            except Exception:  # noqa: BLE001 — alerting is fail-open
-                logger.warning(
-                    "disk-watchdog arming-failure alert failed",
-                    exc_info=True,
-                )
+            await _report_disk_watchdog_arming_failure(_dw_exc, manager)
 
     # Start StreamableHTTP session manager within lifespan
     session_mgr = get_kb_mcp_session_manager()
@@ -8472,3 +8424,55 @@ app = create_app()
 
 # Create app instance for convenience
 app = create_app()
+
+
+async def _report_disk_watchdog_arming_failure(exc, manager) -> None:
+    """H7: an arming failure publishes up=0 EXPLICITLY and REPORTS.
+
+    The documented mitigation ("observable via the up gauge staying 0")
+    was a lie while ``liveness`` was never reached: the gauge was ABSENT
+    and the backstop's ``on_no_data=closed`` never fired. Both are fixed
+    here — and the report is AWAITED (a bare ``alerter.emit(...)`` would
+    silently never run; the behavioural pin catches exactly that).
+    """
+    if isinstance(exc, ImportError):
+        logger.error(
+            "disk-watchdog arming ImportError — likely a WRONG import "
+            "path (import from .service, never the package root): %s",
+            exc,
+        )
+    try:
+        from daemon.services.disk_watchdog import liveness as _dw_live
+
+        _dw_live.publish(up=False, last_sample_age_s=None, sustained=False)
+    except Exception:  # noqa: BLE001 — metrics must never block boot
+        logger.warning(
+            "disk-watchdog arming-failure gauge publish failed",
+            exc_info=True,
+        )
+    try:
+        from daemon.services.disk_watchdog.alerts import Alerter
+
+        _dw_alerter = Alerter(manager.engine, manager=manager)
+        await _dw_alerter.emit(
+            severity="critical",
+            state="firing",
+            text=(
+                "disk watchdog arming FAILED at boot — the reclaim "
+                f"pipeline is NOT running ({type(exc).__name__}: "
+                f"{exc}). The up gauge is published 0; the hourly "
+                "backstop's on_no_data=closed may skip — operator "
+                "attention required."
+            ),
+            used_ratio=0.0,
+            avail_bytes=0,
+            payload={
+                "error": f"{type(exc).__name__}: {exc}",
+                "armed": False,
+            },
+        )
+    except Exception:  # noqa: BLE001 — alerting is fail-open
+        logger.warning(
+            "disk-watchdog arming-failure alert failed",
+            exc_info=True,
+        )

@@ -56,7 +56,7 @@ async def test_cancelled_dispatch_after_entry_is_unknown_and_reserved(engine):
     queue = _CancellingQueue()
     alerts: list[dict] = []
 
-    async def emitter(*, severity, text, payload):
+    async def emitter(*, severity, text, payload, **_extra):
         alerts.append({"severity": severity, "text": text, "payload": payload})
 
     act = Actuator(

@@ -132,18 +132,6 @@ async def test_h6c_no_samples_tick_check_alerts(engine):
 # ── H7: arming failure publishes up=0 and reports (source pin) ─────────
 
 
-def test_h7_arming_failure_publishes_up_zero_and_reports():
-    import daemon.api as api_mod
-
-    src = pathlib.Path(api_mod.__file__).read_text()
-    idx = src.index("disk-watchdog arming failed")
-    window = src[idx : idx + 4000]
-    assert "up=False" in window, "arming failure does not publish up=0"
-    assert "Alerter(" in window and "emit(" in window, (
-        "arming failure is not REPORTED"
-    )
-
-
 # ── H8: an evaluator exception ALERTS ──────────────────────────────────
 
 

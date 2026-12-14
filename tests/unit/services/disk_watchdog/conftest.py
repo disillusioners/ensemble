@@ -63,6 +63,14 @@ def gauge_roster_isolated():
     from daemon.services.disk_watchdog import liveness
 
     liveness._GAUGES.clear()
+    # D3: also drop STALE metric objects at SETUP — a test that published
+    # without this fixture leaves its objects in the registry, and
+    # ``_gauge()`` (first-name match) would read the stale object while
+    # ``publish`` writes the freshly registered one.
+    with cm._METRICS_LOCK:
+        cm._METRICS[:] = [
+            m for m in cm._METRICS if m.name not in liveness.GAUGE_ROSTER
+        ]
     yield
     with cm._METRICS_LOCK:
         cm._METRICS[:] = [

@@ -74,7 +74,7 @@ async def test_nd2_cancelled_settle_keeps_the_real_lane(engine):
     queue = _CommitsThenWaits()
     alerts: list[dict] = []
 
-    async def emitter(*, severity, text, payload):
+    async def emitter(*, severity, text, payload, **_extra):
         alerts.append({"severity": severity, "text": text, "payload": payload})
 
     act = Actuator(

@@ -67,7 +67,7 @@ class _EntersThenCancels:
 
 
 def _mk_act(engine, queue, alerts, tracked=None):
-    async def emitter(*, severity, text, payload):
+    async def emitter(*, severity, text, payload, **_extra):
         alerts.append({"severity": severity, "text": text, "payload": payload})
 
     ev = Evaluator(_cfg())
