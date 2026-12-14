@@ -106,6 +106,41 @@ def _validate_questions(questions: Any) -> str | None:
                 return f"question {i} recommended must be str"
             if not (isinstance(options, list) and recommended in options):
                 return f"question {i} recommended not in options"
+        # detail (optional str, <= 20000 chars)
+        if "detail" in q:
+            detail = q.get("detail")
+            if detail is not None:
+                if not isinstance(detail, str):
+                    return f"question {i} detail must be str"
+                if len(detail) > 20000:
+                    return f"question {i} detail too long (max 20000)"
+        # detail_visibility (optional, collapsed|expanded, default collapsed)
+        if "detail_visibility" in q:
+            dv = q.get("detail_visibility")
+            if dv is None:
+                dv = "collapsed"
+            if dv not in ("collapsed", "expanded"):
+                return f"question {i} detail_visibility must be 'collapsed' or 'expanded'"
+        # allow_custom policy (explicitly inspected)
+        if "allow_custom" in q:
+            ac = q.get("allow_custom")
+            if ac is True:
+                # accept; note echoed via return value below
+                pass
+            elif ac is False:
+                return (
+                    f"question {i} allow_custom=false is not supported: "
+                    "custom answers are always available; remove the key "
+                    "or set it to true"
+                )
+            else:
+                # absent handled by `in` check; explicit None / non-bool refused
+                if not isinstance(ac, bool):
+                    return f"question {i} allow_custom must be a boolean"
+    # echo note if any question opts into allow_custom
+    for q in questions:
+        if isinstance(q, dict) and q.get("allow_custom") is True:
+            return "note: allow_custom ignored — custom answers are always available"
     return None
 
 
@@ -198,6 +233,8 @@ def _renderer_question_specs(questions) -> list[dict]:
                 "required": bool(get("required", False)),
                 "options": get("options", get("options_json")),
                 "recommended": get("recommended", get("recommended_option")),
+                "detail": get("detail"),
+                "detail_visibility": get("detail_visibility", "collapsed"),
             }
         )
     return specs
@@ -277,6 +314,35 @@ def _creator_field(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _format_answer(answer_type: Any, value: Any) -> str:
+    """Canonical answer rendering for ``view_qa_answers``.
+
+    Five forms: ``answer=None``, ``answer=selection:"A"``,
+    ``answer=selection:["A","B"]``, ``answer=text:"…"`` and
+    ``answer=custom:"…"``.
+    """
+    import json
+
+    if value is None:
+        return "None"
+    if isinstance(value, dict) and value.get("mode") == "custom":
+        text = value.get("text")
+        return "custom:" + json.dumps(
+            text, ensure_ascii=False, separators=(",", ":")
+        )
+    if answer_type == "text":
+        return "text:" + json.dumps(
+            value, ensure_ascii=False, separators=(",", ":")
+        )
+    if isinstance(value, list):
+        return "selection:" + json.dumps(
+            value, ensure_ascii=False, separators=(",", ":")
+        )
+    return "selection:" + json.dumps(
+        value, ensure_ascii=False, separators=(",", ":")
+    )
+
+
 class ViewQaPublishInput(BaseModel):
     path: Annotated[
         str,
@@ -291,7 +357,17 @@ class ViewQaPublishInput(BaseModel):
         ),
     ]
     title: Annotated[str, Field(description="Human label (1-200 chars).")]
-    questions: Annotated[list, Field(description="List of question dicts.")]
+    questions: Annotated[
+        list,
+        Field(
+            description=(
+                "List of question dicts. Each question may include optional "
+                "'detail' (str, <=20000 chars) and 'detail_visibility' "
+                "('collapsed' (default) or 'expanded'). 'allow_custom' is "
+                "accepted only when true."
+            )
+        ),
+    ]
     overwrite: Annotated[bool, Field(default=False)] = False
 
 
@@ -380,6 +456,10 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         if len(title) > MAX_TITLE_LENGTH:
             return _error(f"title too long (max {MAX_TITLE_LENGTH})")
         qerr = _validate_questions(questions)
+        _validation_note = None
+        if isinstance(qerr, str) and qerr.startswith("note:"):
+            _validation_note = qerr
+            qerr = None
         if qerr:
             return _error(qerr)
 
@@ -530,6 +610,8 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             f"Questions: {len(questions)}\n"
             f"Title: {title}"
         )
+        if _validation_note:
+            out = out + "\n" + _validation_note
         return out
 
     @register_tool_category("view-qa")
@@ -557,7 +639,8 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             lines.append(
                 f"Q{q.get('ordinal')}: {q.get('text')} "
                 f"[{q.get('answer_type')}] required={q.get('required')} "
-                f"answer={q.get('answer')!r} saved_at={q.get('saved_at')}"
+                f"answer={_format_answer(q.get('answer_type'), q.get('answer'))} "
+                f"saved_at={q.get('saved_at')}"
             )
         commit = state.get("commit", {})
         lines.append(f"Commit: {commit.get('state')} committed_at={commit.get('committed_at')}")
@@ -587,53 +670,60 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         if view is None:
             return _error("view_not_found")
 
-        # ── F6 (iqlv-fix60) — "Notified: yes" means a job was ENQUEUED ──
-        # The old body only bumped the ``notify_count`` counter
-        # (``mark_notified``) and still answered "Notified: yes" — a
-        # false claim to the agent: nobody was ever told. Now a creator
-        # job is enqueued first (the same job shape the HTTP lane's
-        # ``_enqueue_creator_job`` uses), ``mark_notified`` records it,
-        # and the answer states exactly what happened.
+        # ── P2: message lane (revive-in-place), never spawn ──
         reason: str | None = None
         job_id: str | None = None
-        job_service = getattr(manager, "job_queue_service", None)
-        creator_agent_id = _creator_field(getattr(view, "creator_agent_id", None))
-        if job_service is None:
-            reason = "job queue service not wired"
-        elif not creator_agent_id:
-            reason = "view has no creator agent"
+        note = message.strip() if isinstance(message, str) else ""
+        msg = _notify_job_message(view, view_id, note)
+        creator_instance_id = _creator_field(
+            getattr(view, "creator_instance_id", None)
+        )
+        mgr = manager
+        if mgr is None:
+            job_service = getattr(manager, "job_queue_service", None)
+            if job_service is None:
+                reason = "messaging_service_not_wired"
+            else:
+                reason = "job_service_unavailable"
+        elif creator_instance_id is None:
+            reason = "absent_on_view"
         else:
-            note = message.strip() if isinstance(message, str) else ""
             try:
-                job = await job_service.enqueue(
-                    agent_id=creator_agent_id,
-                    message=_notify_job_message(view, view_id, note),
-                    project_id=_creator_field(getattr(view, "project_id", None)),
+                result = await mgr.enqueue_message_job(
+                    instance_id=creator_instance_id,
+                    message=msg,
+                    source="live-view-interactive",
                     priority=5,
-                    instance_id=_creator_field(
-                        getattr(view, "creator_instance_id", None)
-                    ),
                 )
-            except Exception as exc:  # noqa: BLE001 — reported to the caller
+            except ValueError as exc:  # noqa: BLE001
                 logger.warning(
-                    "[view_qa_notify] creator job enqueue failed for view "
-                    "%s: %s: %s",
+                    "[view_qa_notify] creator instance not found for view "
+                    "%s: %s",
+                    view_id,
+                    exc,
+                )
+                reason = "creator_instance_not_found"
+                # surface the real manager text in the result
+                reason = f"creator_instance_not_found ({exc})"
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "[view_qa_notify] enqueue failed for view %s: %s: %s",
                     view_id,
                     type(exc).__name__,
                     exc,
                 )
-                reason = f"enqueue failed ({type(exc).__name__})"
+                reason = f"enqueue_failed ({type(exc).__name__})"
             else:
-                job_id = getattr(job, "job_id", None)
+                job_id = getattr(result, "job_id", None)
                 if not job_id:
-                    job_id = getattr(job, "id", None)
+                    job_id = getattr(result, "message_id", None)
                 if not isinstance(job_id, str):
                     job_id = None
         if reason is not None:
             return f"Notified: NO — {reason}\nView ID: {view_id}"
         try:
             service.mark_notified(view_id)
-        except Exception as exc:  # noqa: BLE001 — the job IS enqueued
+        except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "[view_qa_notify] mark_notified failed for %s: %s: %s — the "
                 "creator job IS enqueued",

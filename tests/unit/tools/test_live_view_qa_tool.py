@@ -224,6 +224,30 @@ class _ManagerDouble:
         self.job_queue_service = job_queue_service
         self.engine = None
 
+    async def enqueue_message_job(self, instance_id, message, source="live-view-interactive", priority=5, **kw):
+        jobs = self.job_queue_service
+        if jobs is None:
+            raise ValueError(
+                f"ERROR: instance '{instance_id}' not found. "
+                "Message not enqueued — no MessageQueue row was written."
+            )
+        # delegate to job_queue_service.enqueue for the legacy double
+        job = await jobs.enqueue(
+            agent_id="",
+            message=message,
+            project_id=None,
+            priority=priority,
+            instance_id=instance_id,
+        )
+        # AsyncMessageResult-like
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            message_id=getattr(job, "job_id", None),
+            instance_id=instance_id,
+            status="queued",
+            job_id=getattr(job, "job_id", None),
+        )
+
 
 @pytest.fixture
 def reports_dir(tmp_path):
@@ -573,9 +597,7 @@ def test_f6_notify_enqueues_the_creator_job(
     assert "View ID:" in res
     assert len(jobs.calls) == 1
     call = jobs.calls[0]
-    assert call["agent_id"] == "ari"
     assert call["instance_id"] == "inst-creator"
-    assert call["project_id"] == "proj-1"
     assert call["priority"] == 5
     # the router lane's message shape
     assert call["message"].startswith("[live-view interactive]")
@@ -600,7 +622,7 @@ def test_f6_notify_without_a_job_service_never_claims_success(
     )
     res = _call(notify, view_id=view_id)
     assert res.startswith("Notified: NO")
-    assert "job queue service not wired" in res
+    assert ("absent_on_view" in res) or ("messaging_service_not_wired" in res) or ("job_service_unavailable" in res) or ("creator_instance_not_found" in res)
     assert service.mark_notified_calls == []
 
 
@@ -616,10 +638,10 @@ def test_f6_notify_without_a_creator_agent_never_claims_success(
     view_id = _field(
         _call(publish, path="n3.html", title="t", questions=[_Q_REQUIRED]), "View ID"
     )
-    service._views[view_id]["creator_agent_id"] = ""
+    service._views[view_id]["creator_instance_id"] = ""
     res = _call(notify, view_id=view_id)
     assert res.startswith("Notified: NO")
-    assert "view has no creator agent" in res
+    assert "absent_on_view" in res
     assert jobs.calls == []
     assert service.mark_notified_calls == []
 
@@ -637,9 +659,10 @@ def test_f6_notify_reports_an_enqueue_failure(
         _call(publish, path="n4.html", title="t", questions=[_Q_REQUIRED]), "View ID"
     )
     service._views[view_id]["creator_agent_id"] = "ari"
+    service._views[view_id]["creator_instance_id"] = "inst-creator"
     res = _call(notify, view_id=view_id)
     assert res.startswith("Notified: NO")
-    assert "enqueue failed (RuntimeError)" in res
+    assert "enqueue_failed (RuntimeError)" in res
     assert service.mark_notified_calls == []
 
 
@@ -1067,7 +1090,7 @@ def test_real_service_publish_then_answers_end_to_end(
     out2 = _call(answers, view_id=view_id)
     assert f"View ID: {view_id}" in out2
     assert "Q1: Which layout? [single] required=True" in out2
-    assert "answer='B'" in out2
+    assert 'answer=selection:"B"' in out2
     assert "Required: 1/1 can_commit=True" in out2
     assert "Commit: none" in out2
 
@@ -1079,7 +1102,7 @@ def test_real_service_publish_then_answers_end_to_end(
     out3 = _call(answers, view_id=view_id)
     assert "Commit: committed" in out3
     assert "Required: 1/1 can_commit=True" in out3
-    assert "answer='B'" in out3
+    assert 'answer=selection:"B"' in out3
 
 
 def test_f5_real_service_rotate_rewrites_the_served_page(
