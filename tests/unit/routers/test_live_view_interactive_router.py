@@ -423,6 +423,12 @@ def service() -> _FakeInteractiveService:
     svc.views[_VIEW_ID] = svc.views.pop(view_id)
     svc.questions[_VIEW_ID] = svc.questions.pop(view_id)
     svc.tokens[_VIEW_ID] = _TOKEN
+    # The REAL service's view always carries the REQUESTED id as its
+    # ``.id``/``.view_id`` — pin the double's attributes too, or any
+    # log site that derives its 8-char prefix from ``view.id`` (the
+    # enqueue WARN sites) would emit the double's STALE creation id.
+    svc.views[_VIEW_ID].id = _VIEW_ID
+    svc.views[_VIEW_ID].view_id = _VIEW_ID
     svc.tokens[_UNKNOWN_VIEW_ID] = "tok-unknown"
     svc.define_questions(
         _VIEW_ID,
@@ -2936,3 +2942,129 @@ def test_all_four_type_only_sites_fire_and_stay_prefix_only(caplog, job_service)
     _assert_logs_are_prefix_only(
         caplog, [get_view_id, verify_id, commit_id, notify_id]
     )
+
+
+# ─────────────────────────────────────────────────────────────────
+# Q1.3-EXTENSION — the three ENQUEUE-path WARN sites
+# ─────────────────────────────────────────────────────────────────
+#
+# The Emperor's condition applied to the creator-job lane: the FULL
+# view id must NEVER reach a log line — 8-char PREFIX + exception TYPE
+# only, never the exception TEXT. Three sites:
+#
+#   4. ``creator instance not found``     (``_enqueue_creator_job``, ValueError)
+#   5. ``creator message enqueue failed`` (``_enqueue_creator_job``, Exception)
+#   6. ``job rate limiter raised``        (``_job_budget_allows`` —
+#      NO view id in scope ⇒ TYPE only; never a fabricated id)
+#
+# Each leg's injected failure TEXT carries the FULL 32-hex view id
+# (the bound-parameter echo shape); site 6's limiter text carries a
+# 32-hex string even though no view id is in scope — the line must
+# stay clean either way.
+
+
+class _ViewEchoExplodingLimiter:
+    """A limiter whose internal error TEXT carries a 32-hex string."""
+
+    def __init__(self, hex32: str) -> None:
+        self._hex32 = hex32
+
+    def check(self, _ip: str) -> bool:
+        raise RuntimeError(f"{_BOOM_TEXT} {self._hex32}")
+
+
+def test_creator_not_found_warning_carries_prefix_and_type_only(
+    caplog, service, job_service
+):
+    """Site 4 — the ``ValueError`` enqueue failure: PREFIX + TYPE only.
+
+    The ValueError's TEXT carries the full view id; the leg passes
+    only because the site logs the TYPE and the 8-char PREFIX.
+    """
+    manager = _notify_spy_manager(
+        enqueue_error=ValueError(f"{_BOOM_TEXT} {_VIEW_ID}")
+    )
+    client = TestClient(
+        _build_app(interactive_service=service, jobs=job_service, manager=manager)
+    )
+    _answer_all(client)
+    # the pre-window request spins the TestClient's FIRST event loop —
+    # its DEBUG ``Using selector`` record lands in caplog.records (the
+    # item handler sits at level 0 outside the WARNING window). Clear
+    # the capture so the leg's assertions see EXACTLY its own window.
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.post(_notify_url(), headers=_auth())
+    assert resp.status_code == 503
+    assert resp.json()["error"] == "creator_instance_not_found"
+    _assert_logs_are_prefix_only(caplog, [_VIEW_ID])
+    records = _site_records(
+        caplog, "creator instance not found", func_name="_enqueue_creator_job"
+    )
+    assert all("ValueError" in r.getMessage() for r in records)
+
+
+def test_creator_enqueue_failed_warning_carries_prefix_and_type_only(
+    caplog, service, job_service
+):
+    """Site 5 — the generic ``Exception`` enqueue failure: PREFIX + TYPE.
+
+    The RuntimeError's TEXT carries the full view id; the 503 envelope
+    is unchanged (log lines only — no behaviour change).
+    """
+    manager = _notify_spy_manager(
+        enqueue_error=RuntimeError(f"{_BOOM_TEXT} {_VIEW_ID}")
+    )
+    client = TestClient(
+        _build_app(interactive_service=service, jobs=job_service, manager=manager)
+    )
+    _answer_all(client)
+    # the pre-window request spins the TestClient's FIRST event loop —
+    # its DEBUG ``Using selector`` record lands in caplog.records (the
+    # item handler sits at level 0 outside the WARNING window). Clear
+    # the capture so the leg's assertions see EXACTLY its own window.
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.post(_notify_url(), headers=_auth())
+    assert resp.status_code == 503
+    assert resp.json()["error"] == "enqueue_failed"
+    _assert_logs_are_prefix_only(caplog, [_VIEW_ID])
+    records = _site_records(
+        caplog, "creator message enqueue failed", func_name="_enqueue_creator_job"
+    )
+    assert all("RuntimeError" in r.getMessage() for r in records)
+
+
+def test_rate_limiter_warning_logs_type_only(caplog, service, job_service):
+    """Site 6 — the limiter's fail-OPEN warning: TYPE only, NO id.
+
+    NO view id is in scope at this site, so the line carries the
+    exception TYPE alone — and the injected limiter error's TEXT (which
+    packs a full 32-hex id) must never reach it. The PREFIX rule does
+    not apply here, so the site is asserted directly rather than via
+    ``_assert_logs_are_prefix_only`` (which demands a prefix on every
+    record).
+    """
+    client = TestClient(
+        _build_app(
+            interactive_service=service,
+            jobs=job_service,
+            job_rate_limiter=_ViewEchoExplodingLimiter(_VIEW_ID),
+        )
+    )
+    _answer_all(client)
+    # pre-window capture clear (see the 503 legs above)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=_LOGGER_NAME):
+        resp = client.post(_notify_url(), headers=_auth())
+    assert resp.status_code == 200  # fail OPEN — the enqueue proceeded
+    records = _site_records(
+        caplog, "job rate limiter raised", func_name="_job_budget_allows"
+    )
+    # the TYPE is logged …
+    assert all("RuntimeError" in r.getMessage() for r in records)
+    # … and NO captured record carries the injected TEXT or ANY 32-hex
+    # string — the id must not sneak back in through the limiter line.
+    messages = [r.getMessage() for r in caplog.records]
+    assert not any(_HEX32_RE.search(m) for m in messages)
+    assert not any(_BOOM_TEXT in m for m in messages)

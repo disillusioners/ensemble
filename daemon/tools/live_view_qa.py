@@ -901,18 +901,17 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
                 logger.warning(
                     "[view_qa_notify] creator instance not found for view "
                     "%s: %s",
-                    view_id,
-                    exc,
+                    _view_log_prefix(view_id),
+                    type(exc).__name__,
                 )
                 reason = "creator_instance_not_found"
                 _human = "creator instance not found"
                 _detail = str(exc)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
-                    "[view_qa_notify] enqueue failed for view %s: %s: %s",
-                    view_id,
+                    "[view_qa_notify] enqueue failed for view %s: %s",
+                    _view_log_prefix(view_id),
                     type(exc).__name__,
-                    exc,
                 )
                 reason = f"enqueue_failed ({type(exc).__name__})"
                 _human = f"enqueue failed ({type(exc).__name__})"
@@ -933,11 +932,10 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             service.mark_notified(view_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "[view_qa_notify] mark_notified failed for %s: %s: %s — the "
+                "[view_qa_notify] mark_notified failed for %s: %s — the "
                 "creator job IS enqueued",
-                view_id,
+                _view_log_prefix(view_id),
                 type(exc).__name__,
-                exc,
             )
         return f"Notified: yes (job {job_id or 'id unavailable'})\nView ID: {view_id}"
 

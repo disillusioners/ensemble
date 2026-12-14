@@ -1798,3 +1798,194 @@ def test_overwrite_publish_leaves_no_stale_embeds(
     rows = _embed_rows(real_engine, second_view)
     assert len(rows) == 1
     assert rows[0].embed_index == 0
+
+
+# ─────────────────────────────────────────────────────────────────
+# Q1.3-EXTENSION — the tool's three view_qa_notify WARN sites
+# ─────────────────────────────────────────────────────────────────
+#
+# The Emperor's condition: the FULL view id must NEVER reach a LOG
+# line — 8-char PREFIX + exception TYPE only, never the exception
+# TEXT. The tool's RETURN VALUE is RESULT TEXT, not a log line: the
+# ``Detail:`` / ``View ID:`` lines still carry the full id ON PURPOSE
+# — that is the classification this group pins (the rule is about
+# LOGS, not results). Every leg's injected failure TEXT carries the
+# FULL 32-hex view id; the leg passes only because the logger never
+# copies it.
+
+_TOOL_LOGGER_NAME = "daemon.tools.live_view_qa"
+
+#: A full 128-bit view id is 32 lowercase hex characters.
+_TOOL_HEX32_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def _tool_site_records(caplog, marker):
+    """The WARNING records of ONE tool log site — the NON-VACUITY proof."""
+    records = [
+        record
+        for record in caplog.records
+        if record.levelname == "WARNING" and marker in record.getMessage()
+    ]
+    assert records, (
+        f"the {marker!r} warning never fired — the leg is VACUOUS; "
+        f"captured={[record.getMessage() for record in caplog.records]!r}"
+    )
+    return records
+
+
+def _assert_tool_logs_carry_no_full_id(caplog, view_ids):
+    """Every captured record is PREFIX-ONLY — for EVERY view in play.
+
+    * the FULL view id is absent from every captured message,
+    * NO 32-hex string appears (the injected failure TEXT packs one),
+    * every WARNING carries the 8-char PREFIX (diagnostics stay
+      correlatable).
+    """
+    prefixes = {vid[:8] for vid in view_ids}
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages, "no records captured at all — the path was not driven"
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelname == "WARNING"
+    ]
+    assert warnings, "no WARNING captured — the path was not driven"
+    for message in messages:
+        for vid in view_ids:
+            assert vid not in message, f"the full view id leaked: {message}"
+        assert not _TOOL_HEX32_RE.search(message), (
+            f"a 32-hex string leaked into a log line: {message}"
+        )
+    for message in warnings:
+        assert any(prefix in message for prefix in prefixes), (
+            f"the 8-char prefix must survive the warning: {message}"
+        )
+
+
+def _notify_manager_with(live_views_service, passcode_service, service, *, job_id):
+    """The standard notify-shaped double, ready for an enqueue override."""
+    jobs = FakeJobService(job_id=job_id)
+    manager = _ManagerDouble(
+        live_views_service, passcode_service, service, job_queue_service=jobs
+    )
+    return manager
+
+
+def test_notify_creator_not_found_warning_is_prefix_and_type_only(
+    live_views_service, passcode_service, fake_interactive_service_module, caplog
+):
+    """Site 1 — the ``ValueError`` enqueue failure: PREFIX + TYPE only.
+
+    The exception TEXT carries the FULL view id. The tool's RESULT
+    still carries it too (the ``Detail:`` / ``View ID:`` lines are
+    result text, not log lines) — but NO log record does.
+    """
+    service = FakeService()
+    manager = _notify_manager_with(
+        live_views_service, passcode_service, service, job_id="job-log1"
+    )
+    publish, _answers, notify, _rotate = _tools(manager)
+    view_id = _field(
+        _call(publish, path="nlog1.html", title="t", questions=[_Q_REQUIRED]),
+        "View ID",
+    )
+    service._views[view_id]["creator_agent_id"] = "ari"
+    service._views[view_id]["creator_instance_id"] = "inst-creator"
+
+    async def _boom(*_args, **_kwargs):
+        raise ValueError(f"ERROR: instance gone — echo view {view_id}")
+
+    manager.enqueue_message_job = _boom
+    # pre-window capture clear — the leg's assertions see EXACTLY its
+    # own window (publish ran outside it)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=_TOOL_LOGGER_NAME):
+        res = _call(notify, view_id=view_id)
+    # the RESULT still carries the full id — the rule is about LOGS
+    assert "Notified: NO — creator instance not found" in res
+    assert "Reason: creator_instance_not_found" in res
+    assert f"View ID: {view_id}" in res
+    assert view_id in res
+    # the site FIRED (non-vacuous) and carries PREFIX + TYPE only
+    records = _tool_site_records(caplog, "creator instance not found for view")
+    assert all("ValueError" in r.getMessage() for r in records)
+    _assert_tool_logs_carry_no_full_id(caplog, [view_id])
+
+
+def test_notify_enqueue_failed_warning_is_prefix_and_type_only(
+    live_views_service, passcode_service, fake_interactive_service_module, caplog
+):
+    """Site 2 — the generic ``Exception`` enqueue failure: PREFIX + TYPE.
+
+    Same loaded gun: the RuntimeError's TEXT carries the full view id;
+    the ``Notified: NO — enqueue failed (RuntimeError)`` result line is
+    unchanged (log lines only — no behaviour change).
+    """
+    service = FakeService()
+    manager = _notify_manager_with(
+        live_views_service, passcode_service, service, job_id="job-log2"
+    )
+    publish, _answers, notify, _rotate = _tools(manager)
+    view_id = _field(
+        _call(publish, path="nlog2.html", title="t", questions=[_Q_REQUIRED]),
+        "View ID",
+    )
+    service._views[view_id]["creator_agent_id"] = "ari"
+    service._views[view_id]["creator_instance_id"] = "inst-creator"
+
+    async def _boom(*_args, **_kwargs):
+        raise RuntimeError(f"queue down — echo view {view_id}")
+
+    manager.enqueue_message_job = _boom
+    # pre-window capture clear — the leg's assertions see EXACTLY its
+    # own window (publish ran outside it)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=_TOOL_LOGGER_NAME):
+        res = _call(notify, view_id=view_id)
+    assert "Notified: NO — enqueue failed (RuntimeError)" in res
+    assert "Reason: enqueue_failed (RuntimeError)" in res
+    assert f"View ID: {view_id}" in res
+    assert view_id in res
+    records = _tool_site_records(caplog, "enqueue failed for view")
+    assert all("RuntimeError" in r.getMessage() for r in records)
+    _assert_tool_logs_carry_no_full_id(caplog, [view_id])
+
+
+def test_notify_mark_notified_warning_is_prefix_and_type_only(
+    live_views_service, passcode_service, fake_interactive_service_module, caplog
+):
+    """Site 3 — the ``mark_notified`` failure: PREFIX + TYPE only.
+
+    The creator job IS enqueued and the tool STILL answers
+    ``Notified: yes`` with the full ``View ID:`` line — result text is
+    not a log line. The failing ``mark_notified`` call's TEXT carries
+    the full view id and must never reach the log.
+    """
+    service = FakeService()
+    manager = _notify_manager_with(
+        live_views_service, passcode_service, service, job_id="job-log3"
+    )
+    publish, _answers, notify, _rotate = _tools(manager)
+    view_id = _field(
+        _call(publish, path="nlog3.html", title="t", questions=[_Q_REQUIRED]),
+        "View ID",
+    )
+    service._views[view_id]["creator_agent_id"] = "ari"
+    service._views[view_id]["creator_instance_id"] = "inst-creator"
+
+    def _boom_mark(_vid):
+        raise RuntimeError(f"db echo for view {view_id}")
+
+    service.mark_notified = _boom_mark
+    # pre-window capture clear — the leg's assertions see EXACTLY its
+    # own window (publish ran outside it)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=_TOOL_LOGGER_NAME):
+        res = _call(notify, view_id=view_id)
+    # the RESULT still carries the full id — the rule is about LOGS
+    assert res.startswith("Notified: yes (job job-log3)")
+    assert f"View ID: {view_id}" in res
+    assert view_id in res
+    records = _tool_site_records(caplog, "mark_notified failed")
+    assert all("RuntimeError" in r.getMessage() for r in records)
+    _assert_tool_logs_carry_no_full_id(caplog, [view_id])

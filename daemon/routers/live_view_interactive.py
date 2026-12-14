@@ -945,16 +945,17 @@ async def _enqueue_creator_job(
         )
     except ValueError as exc:  # the caller maps this
         logger.warning(
-            "[LiveViewInteractive] creator instance not found: %s: %s",
+            "[LiveViewInteractive] creator instance not found (view %s): %s",
+            _view_id_log_prefix(str(getattr(view, "id", "") or "")) or "unknown",
             type(exc).__name__,
-            exc,
         )
         return None, None, False, "creator_instance_not_found"
     except Exception as exc:  # noqa: BLE001 — the caller maps this
         logger.warning(
-            "[LiveViewInteractive] creator message enqueue failed: %s: %s",
+            "[LiveViewInteractive] creator message enqueue failed "
+            "(view %s): %s",
+            _view_id_log_prefix(str(getattr(view, "id", "") or "")) or "unknown",
             type(exc).__name__,
-            exc,
         )
         return None, None, False, f"enqueue_failed ({type(exc).__name__})"
     job_id = getattr(result, "job_id", None)
@@ -1034,10 +1035,9 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
             allowed = job_rate_limiter.check(client_key)
         except Exception as exc:  # noqa: BLE001 — fail OPEN on limiter error
             logger.warning(
-                "[LiveViewInteractive] job rate limiter raised; failing OPEN: "
-                "%s: %s",
+                "[LiveViewInteractive] job rate limiter raised; failing "
+                "OPEN: %s",
                 type(exc).__name__,
-                exc,
             )
             return None
         if allowed:
