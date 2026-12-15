@@ -744,23 +744,48 @@ CLEANUP_KIND_TOKENS = frozenset({KIND_TOKEN_RECLAIM, KIND_TOKEN_DISK})
 # copy of the pattern is a second place for the grammar to drift (deep review
 # F13: the old ``KIND_TOKEN_PATTERNS`` tuple was never referenced).
 
+#: The CONTROL-PLANE trailer a dispatch may carry AFTER its typed token line.
+#: ``send_message(load_skill=...)`` appends ``<meta>{"load_skill": ...}</meta>``
+#: to the message it dispatches (daemon/tools/instance.py), so a load_skill
+#: dispatch can NEVER end on its token line.  The trailer is stripped before
+#: the final-line test; the token must still be the final non-empty line of
+#: WHAT REMAINS, standing alone (anchored) there.
+_TRAILER_META_LINE_RE = re.compile(r"^<meta>.*</meta>$", re.DOTALL)
+
+
+def _drop_trailer_lines(lines: list[str]) -> list[str]:
+    """Drop trailing blank / ``<meta>…</meta>`` lines (the control trailer).
+
+    Only WHOLE ``<meta>…</meta>`` lines are dropped, and only from the TAIL:
+    a ``<meta>`` mention inside the prose body is never touched, and no
+    non-trailer line is ever skipped.  After this, the final line is the
+    last line of the human-visible commission.
+    """
+    while lines:
+        stripped = lines[-1].strip()
+        if not stripped or _TRAILER_META_LINE_RE.match(stripped):
+            lines.pop()
+            continue
+        break
+    return lines
+
 
 def extract_kind_token(text: str | None) -> str | None:
     """Extract the typed kind token from a dispatch instruction (or None).
 
     AMENDMENT ROUND 5 (Ari's tightened grammar): the token is recognised
     ONLY in the FINAL NON-EMPTY LINE of the instruction.  Trailing
-    whitespace and trailing blank lines are stripped first; the final line
-    must match ``^kind=[a-z][a-z-]*$`` EXACTLY - nothing before it, nothing
-    after it.  A ``kind=`` mention anywhere else (mid-message, mid-line, or
-    alone on a line that is NOT the final one) DOES NOT COUNT.  The token
-    is lowercase letters and hyphens ONLY (no digits, no underscores).
+    whitespace, trailing blank lines and a trailing control-plane
+    ``<meta>…</meta>`` line (appended by ``send_message(load_skill=...)``)
+    are stripped first; the final line must match ``^kind=[a-z][a-z-]*$``
+    EXACTLY - nothing before it, nothing after it.  A ``kind=`` mention
+    anywhere else (mid-message, mid-line, or alone on a line that is NOT
+    the final one) DOES NOT COUNT.  The token is lowercase letters and
+    hyphens ONLY (no digits, no underscores).
     """
     if not text:
         return None
-    lines = text.rstrip().splitlines()
-    while lines and not lines[-1].strip():
-        lines.pop()
+    lines = _drop_trailer_lines(text.rstrip().splitlines())
     if not lines:
         return None
     final = lines[-1].rstrip()

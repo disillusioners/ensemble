@@ -1,0 +1,47 @@
+{
+  "_provenance": "Captured READ-ONLY on 2026-12-15 from the LIVE database ensemble_prod (postgresql, 10.44.0.2:5432) with a read-only transaction (SET default_transaction_read_only=on). SELECT only; no write of any kind. Secrets are not reproduced: each message is embedded with its FIRST 2 and LAST 2 lines kept verbatim (the token-bearing region) and the middle elided by a named marker with the original line count. The typed-token line and the trailing <meta> line are the bytes that matter for the detector and both are verbatim.",
+  "_capture": {
+    "date": "2026-12-15",
+    "database": "ensemble_prod",
+    "route": "psql read-only session (default_transaction_read_only=on), SELECT only",
+    "anomaly_id": "6c7690f6-86bc-4fbf-aefd-db684a970ff7"
+  },
+  "rows": [
+    {
+      "name": "job_a8122194",
+      "source_table": "job_queue_items",
+      "work_id": "a8122194-be86-4fea-852c-9c1f7128acc2",
+      "agent_id": "maintenancer",
+      "instance_id": "45fad377-0bd8-4a8d-a290-0972be921ff0",
+      "admission_state": "done",
+      "created_at": "2026-12-15T10:19:44.706943+00:00",
+      "orig_line_count": 19,
+      "expected_kind": "disk-cleanup",
+      "message": [
+        "DISK RECLAIM — class-d (`/tmp/tmp.*`), ONE fenced lane, front-door commission (Ari `de5a9be1`). Authority: the Emperor's standing disk order plus his \"you can decide\" of 2026-12-15 ~09:45Z.",
+        "[[... 16 middle lines elided at capture (prose: situation, class, fences 1-10, report line) ...]]",
+        "REPORT (≤300 words): the class total (one `du -c`, with its timestamp and whether real or apparent); removed count + bytes; the `df` delta; every refusal with its reason (counts by reason, plus named paths for the protected and pointer cases); anything surprising; the manifest path. Final line: `kind=disk-cleanup`."
+      ]
+    },
+    {
+      "name": "message_queue_d1519538",
+      "source_table": "message_queue",
+      "message_id": "d1519538-095d-4fec-b8df-289ba81b9911",
+      "instance_id": "384d868a-6c83-4142-a06c-1c32202a62ae",
+      "status": "completed",
+      "enqueued_at": "2026-12-15 10:24:57.760172",
+      "orig_line_count": 61,
+      "expected_kind": "disk-cleanup",
+      "message": [
+        "DISK RECLAIM — class-d (`/tmp/tmp.*`), ONE fenced lane. Front-door commission (Ari `de5a9be1-767d-4857-b2af-68f8a55c7fe5`), dispatched by maintenancer `45fad377`. kind=disk-cleanup",
+        "[[... 56 middle lines elided at capture (prose: authority, fences, report line) ...]]",
+        "TIME BOX: the next hourly DISK BACKSTOP fires ~11:07Z and can dispatch a SECOND kind=disk-cleanup lane if the breach persists — that would violate RULE 6. Complete and report before then.",
+        "",
+        "Your report is adjudicated on evidence: a report with no tool-call traces and no concrete output artifact is treated as INTERIM, not completion. Cite the commands you ran.",
+        "",
+        "kind=disk-cleanup",
+        "<meta>{\"load_skill\": \"guarded-tmp-reclaim-lane\"}</meta>"
+      ]
+    }
+  ]
+}

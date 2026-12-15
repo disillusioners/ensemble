@@ -40,6 +40,26 @@ grammar ``^kind=[a-z][a-z-]*$`` FULL MATCH — NO lstrip, trailing
 whitespace tolerated (mirror of
 ``scripts/maintenance/disk_inflight_detector.py::extract_kind_token``).
 
+TWO LEDGERS, ONE DISPATCH (anomaly 6c7690f6, 2026-12-15): a dispatch
+lives in BOTH tables — the parent-facing ``job_queue_items`` row AND
+the child-facing ``message_queue`` row. The census reads BOTH:
+
+* ``message_queue`` carries the CHILD dispatch
+  (``source = "internal_agent:<parent_instance_id>"``); its text is the
+  SAME commission the transport delivered — including the
+  ``<meta>{"load_skill": ...}</meta>`` control trailer
+  ``send_message(load_skill=...)`` appends AFTER the typed token line.
+  The trailer is stripped before the final-line test (the census parses
+  the text the recipient saw), so a load_skill dispatch is no longer
+  invisible.
+* a child dispatch's typed kind is ATTRIBUTED to the live job row whose
+  ``instance_id`` the child's ``source`` names (the dispatching parent)
+  — the lane is the job row, and a lane whose OWN text carries no bare
+  token but whose child dispatch does is still a lane of that kind.
+* a ``message_queue`` row that MIRRORS a job row's own dispatch (same
+  instance + identical text) is the SAME dispatch recorded twice and is
+  DE-DUPLICATED (never counted twice).
+
 A census that cannot be read AT ALL is **UNKNOWN — never "none"**:
 UNKNOWN ⇒ REFUSE to dispatch and SAY SO (alert). Silence is not
 evidence of absence.
@@ -92,6 +112,16 @@ LANE_STALL_S = 6 * 3600
 #: lives ONCE per module, here, for the in-process side.
 _KIND_TOKEN_RE = re.compile(r"kind=([a-z][a-z-]*)")
 
+#: The CONTROL-PLANE trailer a dispatch may carry AFTER its typed token
+#: line: ``send_message(load_skill=...)`` appends
+#: ``\n<meta>{"load_skill": ...}</meta>`` to the message it dispatches
+#: (daemon/tools/instance.py), so a load_skill dispatch can NEVER end on
+#: its token line. Only a WHOLE ``<meta>…</meta>`` trailer at the TAIL is
+#: stripped — prose inside the body is never touched, and the token must
+#: still be the final non-empty line of WHAT REMAINS, standing ALONE
+#: there (anchored; a mid-line or backticked token does NOT match).
+_TRAILING_META_RE = re.compile(r"(?s)(?:\s*<meta>.*?</meta>)+\s*$")
+
 #: The never-reclaimable set + fence text — CARRIED VERBATIM in every
 #: commission (the class-admissibility contract the agent must honor).
 NEVER_RECLAIMABLE: tuple[str, ...] = (
@@ -137,16 +167,21 @@ def extract_kind_token(text: str | None) -> str | None:
     """Extract the typed kind token from a commission (or None).
 
     The token is recognised ONLY in the FINAL NON-EMPTY line of the
-    commission. Trailing whitespace and trailing blank lines are
-    stripped first; the final line must match ``^kind=[a-z][a-z-]*$``
-    EXACTLY (full match — nothing before or after it on that line).
-    A ``kind=`` mention anywhere else does NOT count. NO lstrip: a
-    line with leading whitespace is NOT a token line. Lowercase
-    letters and hyphens only.
+    commission. Trailing whitespace, trailing blank lines and a trailing
+    control-plane ``<meta>…</meta>`` line (appended by
+    ``send_message(load_skill=...)`` AFTER the token — the transport's
+    own trailer, never part of the commission prose) are stripped first;
+    the final line must match ``^kind=[a-z][a-z-]*$`` EXACTLY (full
+    match — nothing before or after it on that line). A ``kind=``
+    mention anywhere else does NOT count — in particular a MID-SENTENCE
+    or BACKTICKED token (``Final line: `kind=disk-cleanup`.``) is NOT a
+    token. NO lstrip: a line with leading whitespace is NOT a token
+    line. Lowercase letters and hyphens only.
     """
     if not text:
         return None
-    lines = text.rstrip().splitlines()
+    stripped = _TRAILING_META_RE.sub("", text.rstrip())
+    lines = stripped.splitlines()
     while lines and not lines[-1].strip():
         lines.pop()
     if not lines:
@@ -156,6 +191,125 @@ def extract_kind_token(text: str | None) -> str | None:
     if match:
         return match.group(1)
     return None
+
+
+@dataclass(frozen=True)
+class CensusClassification:
+    """The rule-3 census verdict over ONE read's carriers.
+
+    ``counts``       — kind → live dispatch count (the fence's input).
+    ``kind_by_carrier`` — carrier_id → the kind that carrier CARRIES (its
+                        own parse, or the inherited kind for a job row
+                        whose own text carries no bare token).
+    ``inherited_from``  — carrier_id → the child-dispatch carrier that
+                        supplied an inherited kind (a job row whose OWN
+                        text carries no bare token but whose child
+                        dispatch does — the anomaly 6c7690f6 shape).
+    """
+
+    counts: dict[str, int]
+    kind_by_carrier: dict[str, str]
+    inherited_from: dict[str, str]
+
+
+def classify_census_carriers(carriers: list[Any]) -> CensusClassification:
+    """Pair the two dispatch ledgers and count the typed kinds.
+
+    Pure (no engine, no I/O) so the pairing rules are unit-testable
+    without a database:
+
+    1. A ``message_queue`` row that MIRRORS a job row's own dispatch
+       (same instance_id + identical text) is THE SAME DISPATCH recorded
+       in both ledgers — dropped, never counted twice.
+    2. A child dispatch (``source = internal_agent:<parent>``) belongs to
+       the dispatch family of the live job row whose ``instance_id`` the
+       source names. A child carrying a typed kind makes the job row a
+       lane of that kind (the load_skill dispatch shape: the child's text
+       ends ``kind=<token>`` + the ``<meta>`` trailer).
+    3. A child is counted SEPARATELY only when its kind is a DIFFERENT
+       kind from the job row's own — one lane, one count per kind.
+    4. A message_queue row with no live job-row parent (a direct
+       send_message dispatch) counts on its own.
+    """
+    job_carriers = [
+        c for c in carriers or []
+        if getattr(c, "source_table", "job_queue_items") == "job_queue_items"
+    ]
+    mq_carriers = [
+        c for c in carriers or []
+        if getattr(c, "source_table", "") == "message_queue"
+    ]
+
+    def _text(carrier: Any) -> str:
+        return getattr(carrier, "message", None) or ""
+
+    # (1) de-duplicate the mirrored dispatch
+    job_dispatch_keys = {
+        (getattr(c, "instance_id", None), _text(c)) for c in job_carriers
+    }
+    mq_carriers = [
+        m for m in mq_carriers
+        if (getattr(m, "instance_id", None), _text(m)) not in job_dispatch_keys
+    ]
+
+    children_by_parent: dict[Any, list[Any]] = {}
+    for m in mq_carriers:
+        parent = getattr(m, "parent_instance_id", None)
+        if parent:
+            children_by_parent.setdefault(parent, []).append(m)
+
+    kind_by_carrier: dict[str, str] = {}
+    inherited_from: dict[str, str] = {}
+    consumed: set[str] = set()
+
+    def _carrier_id(carrier: Any) -> str:
+        return str(getattr(carrier, "carrier_id", "") or id(carrier))
+
+    for job in job_carriers:
+        job_id = _carrier_id(job)
+        own_kind = extract_kind_token(_text(job)) or ""
+        if own_kind:
+            kind_by_carrier[job_id] = own_kind
+        for child in children_by_parent.get(getattr(job, "instance_id", None), ()):
+            child_id = _carrier_id(child)
+            child_kind = extract_kind_token(_text(child)) or ""
+            if not child_kind:
+                continue
+            kind_by_carrier[child_id] = child_kind
+            if not own_kind and job_id not in inherited_from:
+                # (2) the lane's kind arrives on its child dispatch
+                kind_by_carrier[job_id] = child_kind
+                inherited_from[job_id] = child_id
+                consumed.add(child_id)
+            elif child_kind == own_kind:
+                # (3) same kind — one lane, one count
+                consumed.add(child_id)
+        # children of OTHER kinds stay counted separately (they are a
+        # genuinely different destructive pass of this lane)
+
+    for m in mq_carriers:
+        m_id = _carrier_id(m)
+        if m_id in consumed:
+            continue
+        kind = extract_kind_token(_text(m)) or ""
+        if kind:
+            kind_by_carrier[m_id] = kind
+
+    counts: dict[str, int] = {}
+    for job in job_carriers:
+        kind = kind_by_carrier.get(_carrier_id(job))
+        if kind:
+            counts[kind] = counts.get(kind, 0) + 1
+    for m in mq_carriers:
+        if _carrier_id(m) in consumed:
+            continue
+        kind = kind_by_carrier.get(_carrier_id(m))
+        if kind:
+            counts[kind] = counts.get(kind, 0) + 1
+    return CensusClassification(
+        counts=counts, kind_by_carrier=kind_by_carrier,
+        inherited_from=inherited_from,
+    )
 
 
 class Fences:
@@ -311,16 +465,19 @@ class Fences:
 
         Reads the dispatch ledger IN-PROCESS (the daemon's own
         repositories + pool — K4(a) term 1; ``live_probe`` is the
-        test seam that swaps the storage read). Parses each live/active
-        row's OWN commission FINAL NON-EMPTY LINE with the frozen
-        grammar (NO lstrip — see ``extract_kind_token``).
+        test seam that swaps the storage read). Parses each live
+        carrier's OWN commission FINAL NON-EMPTY LINE with the frozen
+        grammar (NO lstrip — see ``extract_kind_token``), attributes the
+        child dispatches (``message_queue``) to the live job rows their
+        ``source`` names, and de-duplicates a dispatch that appears in
+        both ledgers.
 
         Returns ``(counts_by_kind, error)`` — ``error`` non-None means
         the census is **UNKNOWN** (the read failed): UNKNOWN is NEVER
         "none" and the caller REFUSES to dispatch.
         """
         try:
-            rows = live_probe() if live_probe is not None else (
+            carriers = live_probe() if live_probe is not None else (
                 storage.census_live_kind_rows(self._engine)
             )
         except Exception as exc:  # noqa: BLE001 — UNKNOWN, never "none"
@@ -333,15 +490,8 @@ class Fences:
             return {}, f"census read failed: {type(exc).__name__}: {exc}"
 
         try:
-            counts: dict[str, int] = {}
-            for row in rows or []:
-                message = getattr(row, "message", None)
-                kind = extract_kind_token(
-                    message if isinstance(message, str) else None
-                )
-                if kind:
-                    counts[kind] = counts.get(kind, 0) + 1
-            return counts, None
+            classification = classify_census_carriers(carriers)
+            return classification.counts, None
         except Exception as exc:  # noqa: BLE001 — an unreadable census
             # (even mid-parse) is UNKNOWN — never "none" (fail-closed)
             logger.warning(
@@ -361,16 +511,26 @@ class Fences:
         """Rule 3 read, KIND-FILTERED: is ``kind`` clear of in-flight lanes?
 
         * census UNKNOWN (read failed) ⇒ ``(False, {"census": "unknown",
-          error})`` — REFUSE and SAY SO (silence is never "none").
+          "measurement": "degraded", error})`` — REFUSE and SAY SO
+          (silence is never "none"; the degraded state is LOUD: a blind
+          census must never read as a clean empty count).
         * a live SAME-kind lane (cross-project) ⇒ ``(False, {...})`` —
           suppressed. A DIFFERENT kind does NOT suppress (a live
           ``worktree-reclaim`` lane does not bar ``disk-cleanup``).
         """
         counts, error = self.census_live_by_kind(live_probe=live_probe)
         if error is not None:
-            return False, {"census": "unknown", "error": error}
+            return False, {
+                "census": "unknown",
+                "measurement": "degraded",
+                "error": error,
+            }
         same_kind = counts.get(kind, 0)
-        view = {"census": counts, "same_kind_live": same_kind}
+        view = {
+            "census": counts,
+            "measurement": "ok",
+            "same_kind_live": same_kind,
+        }
         if same_kind > 0:
             return False, view
         return True, view

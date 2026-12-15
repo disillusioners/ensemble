@@ -1,0 +1,359 @@
+"""ITEM 1 (anomaly 6c7690f6-86bc-4fbf-aefd-db684a970ff7) — the typed-`kind=`
+census detector sees the load_skill dispatch shape.
+
+The defect, measured 2026-12-15: ``send_message(load_skill=...)`` appends a
+``<meta>{"load_skill": ...}</meta>`` control line AFTER the typed kind token,
+so the token was never the final non-empty line and the RULE-3 census returned
+None for every load_skill dispatch — and the child dispatch lived in
+``message_queue``, the table the census did not read. Rows created after the
+legacy boundary (2026-12-01T05:52:43.970991Z) have no fallback, so such lanes
+were invisible FOREVER.
+
+The fix, pinned here:
+
+(a)  the transport's trailing ``<meta>…</meta>`` control line is stripped
+     before the final-line test — the census parses the text the recipient
+     saw. The token must still be the WHOLE final line (anchored): a
+     mid-sentence or backticked token does NOT match.
+(b)  the census reads BOTH ledgers — ``job_queue_items`` AND
+     ``message_queue`` — attributes a child dispatch (``source =
+     internal_agent:<parent>``) to the live job row it belongs to, and
+     de-duplicates a dispatch mirrored into both tables.
+(c)  the REAL 2026-12-15 rows (job ``a8122194…`` + child ``message_queue``
+     ``d1519538…``) are detected as ``kind=disk-cleanup``.
+(d)  a census that cannot read its sources is LOUD — ``measurement:
+     degraded``, never a clean ``[]``.
+
+HERMETIC: no database connection — the engine legs run on the in-memory
+SQLite fixture; the real-row legs replay the captured texts from the fixture
+JSON.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from sqlmodel import Session
+
+from daemon.repositories.job_queue.models import JobItem
+from daemon.repositories.message_queue.models import MessageQueue
+from daemon.services.disk_watchdog.fences import (
+    CensusClassification,
+    classify_census_carriers,
+    extract_kind_token,
+)
+from daemon.services.disk_watchdog.storage import CensusCarrier
+
+from .conftest import watchdog_config
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+REAL_ROWS_FIXTURE = (
+    REPO_ROOT / "tests" / "fixtures" / "disk_inflight_detector"
+    / "real_rows_20261215.json"
+)
+CLI_DETECTOR = REPO_ROOT / "scripts" / "maintenance" / "disk_inflight_detector.py"
+
+PARENT_INSTANCE = "45fad377-0bd8-4a8d-a290-0972be921ff0"
+CHILD_INSTANCE = "384d868a-6c83-4142-a06c-1c32202a62ae"
+CHILD_SOURCE = f"internal_agent:{PARENT_INSTANCE}"
+
+
+def _cfg():
+    return watchdog_config()
+
+
+@pytest.fixture(scope="module")
+def real_rows() -> dict:
+    """The REAL 2026-12-15 rows, captured READ-ONLY (see the fixture's
+    _provenance): job a8122194 (job_queue_items) and child dispatch
+    message_queue d1519538."""
+    with open(REAL_ROWS_FIXTURE, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _row(real_rows: dict, name: str) -> dict:
+    matches = [r for r in real_rows["rows"] if r["name"] == name]
+    assert len(matches) == 1, name
+    return matches[0]
+
+
+def _message(row: dict) -> str:
+    return "\n".join(row["message"])
+
+
+# ── (a) the grammar: trailing whitespace + the load_skill meta trailer ─────
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # (a) trailing whitespace is tolerated (rstrip)
+        ("run the lane\nkind=disk-cleanup ", "disk-cleanup"),
+        ("run the lane\nkind=disk-cleanup\t", "disk-cleanup"),
+        # (a) THE DEFECT SHAPE: the load_skill meta tag on its own final
+        # line AFTER the token line — detected.
+        (
+            'run the lane\nkind=disk-cleanup\n<meta>{"load_skill": '
+            '"guarded-tmp-reclaim-lane"}</meta>',
+            "disk-cleanup",
+        ),
+        # the real child dispatch's exact tail: token line, blank line, meta
+        (
+            'report\n\nkind=disk-cleanup\n\n<meta>{"load_skill": "x"}</meta>\n',
+            "disk-cleanup",
+        ),
+        # a meta block appended on the SAME line as the token is also the
+        # transport's trailer, not commission prose
+        (
+            'kind=disk-cleanup <meta>{"load_skill": "x"}</meta>',
+            "disk-cleanup",
+        ),
+        # (b) a MID-SENTENCE token is NOT a token
+        ("COMMISSION — kind=disk-cleanup — run the lane", None),
+        ("please run kind=disk-cleanup now", None),
+        # (b) a BACKTICKED token is NOT a token (the real parent row's shape:
+        # "Final line: `kind=disk-cleanup`.")
+        ("REPORT: the manifest path. Final line: `kind=disk-cleanup`.", None),
+        ("the token `kind=disk-cleanup` is required", None),
+        # (b) the colon form, uppercase, underscores, digits stay refusals
+        ("kind: disk-cleanup", None),
+        ("kind=Disk-Cleanup", None),
+        ("kind=disk_cleanup", None),
+        ("kind=lane-2", None),
+        # a meta tag quoted mid-prose is NOT a token line either
+        ("send_message appends <meta>{\"load_skill\": \"x\"}</meta>", None),
+        # a token on a non-final line does not count
+        ("kind=disk-cleanup\nthen trailing prose", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_extract_kind_token_grammar_meta_trailer(text, expected):
+    assert extract_kind_token(text) == expected
+
+
+def test_cli_mirror_grammar_agrees():
+    """The CLI detector's anchor grammar is the MIRROR of the daemon's —
+    the two must classify the load_skill dispatch shape identically."""
+    spec = importlib.util.spec_from_file_location(
+        "disk_inflight_detector_mirror_pin", CLI_DETECTOR
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    cli_extract = module.extract_kind_token
+    for text, expected in [
+        ("run the lane\nkind=disk-cleanup ", "disk-cleanup"),
+        (
+            'run\nkind=disk-cleanup\n<meta>{"load_skill": "x"}</meta>',
+            "disk-cleanup",
+        ),
+        ("Final line: `kind=disk-cleanup`.", None),
+        ("COMMISSION — kind=disk-cleanup — rest", None),
+        ("kind=disk-cleanup\nmore prose", None),
+    ]:
+        assert cli_extract(text) == expected == extract_kind_token(text), text
+
+
+# ── (b)+(c) the classifier: two ledgers, attribution, de-duplication ───────
+
+
+def test_child_dispatch_with_meta_trailer_is_attributed_to_its_job_row():
+    """The anomaly shape: the job row's own text has NO bare token (the
+    token is mid-sentence in backticks) but its CHILD dispatch (message_queue,
+    source=internal_agent:<parent>) ends with the token + the meta trailer —
+    the job row IS a disk-cleanup lane."""
+    job = CensusCarrier(
+        carrier_id="job:a8122194-be86",
+        source_table="job_queue_items",
+        instance_id=PARENT_INSTANCE,
+        message=(
+            "DISK RECLAIM — class-d (`/tmp/tmp.*`), ONE fenced lane.\n"
+            "REPORT: ... the manifest path. Final line: `kind=disk-cleanup`."
+        ),
+    )
+    child = CensusCarrier(
+        carrier_id="mq:d1519538-095d",
+        source_table="message_queue",
+        instance_id=CHILD_INSTANCE,
+        message=(
+            "DISK RECLAIM — class-d (`/tmp/tmp.*`), ONE fenced lane.\n"
+            "kind=disk-cleanup\n"
+            '<meta>{"load_skill": "guarded-tmp-reclaim-lane"}</meta>'
+        ),
+        parent_instance_id=PARENT_INSTANCE,
+    )
+    got = classify_census_carriers([job, child])
+    assert got.counts == {"disk-cleanup": 1}
+    assert got.kind_by_carrier["job:a8122194-be86"] == "disk-cleanup"
+    assert got.inherited_from["job:a8122194-be86"] == "mq:d1519538-095d"
+    # the child is consumed by the attribution: ONE lane, ONE count
+    assert got.kind_by_carrier.get("mq:d1519538-095d", "") in ("", "disk-cleanup")
+    assert list(got.counts.values()) == [1]
+
+
+def test_mirrored_dispatch_is_not_counted_twice():
+    """The SAME dispatch recorded in both ledgers (same instance + identical
+    text) is ONE dispatch."""
+    text = "run it\nkind=disk-cleanup"
+    job = CensusCarrier(
+        carrier_id="job:1", source_table="job_queue_items",
+        instance_id=PARENT_INSTANCE, message=text,
+    )
+    mirror = CensusCarrier(
+        carrier_id="mq:1", source_table="message_queue",
+        instance_id=PARENT_INSTANCE, message=text,
+        parent_instance_id=None,  # the front-door enqueue, not a child dispatch
+    )
+    got = classify_census_carriers([job, mirror])
+    assert got.counts == {"disk-cleanup": 1}
+
+
+def test_child_of_a_different_kind_counts_separately():
+    """A lane's child dispatch of a DIFFERENT kind is a different destructive
+    pass and keeps its own count."""
+    job = CensusCarrier(
+        carrier_id="job:1", source_table="job_queue_items",
+        instance_id=PARENT_INSTANCE, message="run it\nkind=disk-cleanup",
+    )
+    child = CensusCarrier(
+        carrier_id="mq:1", source_table="message_queue",
+        instance_id=CHILD_INSTANCE, message="reclaim\nkind=worktree-reclaim",
+        parent_instance_id=PARENT_INSTANCE,
+    )
+    got = classify_census_carriers([job, child])
+    assert got.counts == {"disk-cleanup": 1, "worktree-reclaim": 1}
+
+
+def test_unparented_message_queue_dispatch_counts_on_its_own():
+    """A direct send_message dispatch with no live job row still counts."""
+    child = CensusCarrier(
+        carrier_id="mq:1", source_table="message_queue",
+        instance_id=CHILD_INSTANCE,
+        message="run\nkind=disk-cleanup\n<meta>{\"load_skill\": \"x\"}</meta>",
+        parent_instance_id=PARENT_INSTANCE,  # no live job row for this parent
+    )
+    got = classify_census_carriers([child])
+    assert got.counts == {"disk-cleanup": 1}
+
+
+# ── (c) the REAL 2026-12-15 rows, verbatim ──────────────────────────────────
+
+
+def test_real_rows_20261215_both_detected_disk_cleanup(real_rows):
+    """The two REAL rows the anomaly names — job a8122194 (job_queue_items)
+    and child message_queue d1519538 — are detected as kind=disk-cleanup."""
+    job_row = _row(real_rows, "job_a8122194")
+    mq_row = _row(real_rows, "message_queue_d1519538")
+    job = CensusCarrier(
+        carrier_id=f"job:{job_row['work_id']}",
+        source_table="job_queue_items",
+        instance_id=job_row["instance_id"],
+        message=_message(job_row),
+    )
+    child = CensusCarrier(
+        carrier_id=f"mq:{mq_row['message_id']}",
+        source_table="message_queue",
+        instance_id=mq_row["instance_id"],
+        message=_message(mq_row),
+        parent_instance_id=PARENT_INSTANCE,
+    )
+    got = classify_census_carriers([job, child])
+    # BOTH rows are detected as kind=disk-cleanup
+    assert got.kind_by_carrier[f"job:{job_row['work_id']}"] == "disk-cleanup"
+    assert got.kind_by_carrier[f"mq:{mq_row['message_id']}"] == "disk-cleanup"
+    assert got.counts == {"disk-cleanup": 1}
+
+
+def test_real_rows_through_the_engine_census(real_rows, engine):
+    """End-to-end on the census read: the real texts inserted as LIVE rows
+    (the job row queued, the child dispatch enqueued) are counted."""
+    job_row = _row(real_rows, "job_a8122194")
+    mq_row = _row(real_rows, "message_queue_d1519538")
+    with Session(engine) as session:
+        session.add(JobItem(
+            job_id="11111111-1111-4111-8111-111111111111",
+            agent_id="maintenancer",
+            agent_dir="/agents/maintenancer",
+            instance_id=job_row["instance_id"],
+            message=_message(job_row),
+            admission_state="active",
+        ))
+        session.add(MessageQueue(
+            message_id=mq_row["message_id"],
+            instance_id=mq_row["instance_id"],
+            content=_message(mq_row),
+            source=CHILD_SOURCE,
+            status="ready",
+        ))
+        session.commit()
+
+    from daemon.services.disk_watchdog import storage
+
+    carriers = storage.census_live_kind_rows(engine)
+    assert {c.source_table for c in carriers} == {
+        "job_queue_items", "message_queue"}
+    got = classify_census_carriers(carriers)
+    assert got.counts == {"disk-cleanup": 1}
+
+    from daemon.services.disk_watchdog.config import WatchdogConfig
+    from daemon.services.disk_watchdog.fences import Fences
+
+    fences = Fences(engine, WatchdogConfig(mount="/", cap_ratio=0.91,
+                                           caution_bytes=100, relay_ratio=0.95,
+                                           sample_interval_s=60, sustain_s=300,
+                                           valid=True, invalid_reason=""))
+    counts, error = fences.census_live_by_kind()
+    assert error is None
+    assert counts == {"disk-cleanup": 1}
+    ok, view = fences.check_census("disk-cleanup")
+    assert ok is False  # a same-kind lane is in flight → suppressed
+    assert view["measurement"] == "ok"
+    assert view["same_kind_live"] == 1
+
+
+# ── (d) degraded state is LOUD — never a clean [] ───────────────────────────
+
+
+def test_degraded_census_reports_measurement_degraded(engine, monkeypatch):
+    """A census that cannot read its sources reports ``measurement:
+    degraded`` — never a clean empty count."""
+    from daemon.services.disk_watchdog import fences as fences_mod
+
+    fences = fences_mod.Fences(engine, _cfg())
+
+    def _boom(_engine):
+        raise RuntimeError("ledger silence")
+
+    monkeypatch.setattr(fences_mod.storage, "census_live_kind_rows", _boom)
+    counts, error = fences.census_live_by_kind()
+    assert counts == {}
+    assert error is not None
+    ok, view = fences.check_census("disk-cleanup")
+    assert ok is False
+    assert view["census"] == "unknown"
+    assert view["measurement"] == "degraded"
+    assert "ledger silence" in view["error"]
+    # and the composite pre-dispatch refusal carries the same loudness
+    decision = fences.pre_dispatch("disk-cleanup", live_probe=_boom)
+    assert decision.admissible is False
+    assert decision.census.get("measurement") == "degraded"
+
+
+def test_empty_read_is_ok_shaped_only_when_the_read_succeeded(engine):
+    """An EMPTY census (no live rows at all) is a real ``ok`` measurement —
+    the read succeeded and found nothing; it is never confused with the
+    degraded path."""
+    from daemon.services.disk_watchdog.fences import Fences
+
+    fences = Fences(engine, _cfg())
+    counts, error = fences.census_live_by_kind()
+    assert error is None and counts == {}
+    ok, view = fences.check_census("disk-cleanup")
+    assert ok is True
+    assert view["measurement"] == "ok"
