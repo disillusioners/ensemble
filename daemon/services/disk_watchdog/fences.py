@@ -108,8 +108,11 @@ LANE_STALL_S = 6 * 3600
 
 #: The typed kind token grammar — FULL MATCH on the FINAL NON-EMPTY
 #: line, NO lstrip. Byte-for-byte the CLI detector's anchor grammar
-#: (scripts/maintenance/disk_inflight_detector.py:748-766); the anchor
-#: lives ONCE per module, here, for the in-process side.
+#: (scripts/maintenance/disk_inflight_detector.py::extract_kind_token —
+#: the detector runs ALONE from a pinned blob and stays import-free, so
+#: the grammar is replicated there and the parity is pinned by
+#: test_cli_mirror_grammar_agrees); the anchor lives ONCE per module,
+#: here, for the in-process side.
 _KIND_TOKEN_RE = re.compile(r"kind=([a-z][a-z-]*)")
 
 #: The CONTROL-PLANE trailer a dispatch may carry AFTER its typed token
@@ -227,7 +230,9 @@ def classify_census_carriers(carriers: list[Any]) -> CensusClassification:
        lane of that kind (the load_skill dispatch shape: the child's text
        ends ``kind=<token>`` + the ``<meta>`` trailer).
     3. A child is counted SEPARATELY only when its kind is a DIFFERENT
-       kind from the job row's own — one lane, one count per kind.
+       kind from the LANE's — the job row's own token, or the kind its
+       first kinded child supplies (rule 2) — one lane, one count per
+       kind.
     4. A message_queue row with no live job-row parent (a direct
        send_message dispatch) counts on its own.
     """
@@ -268,6 +273,12 @@ def classify_census_carriers(carriers: list[Any]) -> CensusClassification:
     for job in job_carriers:
         job_id = _carrier_id(job)
         own_kind = extract_kind_token(_text(job)) or ""
+        # The LANE kind: the job row's own token, or — when the row's own
+        # text carries none — the kind its FIRST kinded child supplies
+        # (rule 2).  Every later child whose kind equals the lane kind is
+        # the same lane pass and is consumed (rule 3: comparison is against
+        # the lane kind, NEVER against the possibly-empty original own).
+        lane_kind = own_kind
         if own_kind:
             kind_by_carrier[job_id] = own_kind
         for child in children_by_parent.get(getattr(job, "instance_id", None), ()):
@@ -276,12 +287,13 @@ def classify_census_carriers(carriers: list[Any]) -> CensusClassification:
             if not child_kind:
                 continue
             kind_by_carrier[child_id] = child_kind
-            if not own_kind and job_id not in inherited_from:
+            if not lane_kind:
                 # (2) the lane's kind arrives on its child dispatch
                 kind_by_carrier[job_id] = child_kind
                 inherited_from[job_id] = child_id
+                lane_kind = child_kind
                 consumed.add(child_id)
-            elif child_kind == own_kind:
+            elif child_kind == lane_kind:
                 # (3) same kind — one lane, one count
                 consumed.add(child_id)
         # children of OTHER kinds stay counted separately (they are a

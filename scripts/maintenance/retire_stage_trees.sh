@@ -105,10 +105,14 @@
 #   (stable across runs); the DECISION-time timestamp is deliberately NOT
 #   on stdout (byte-identity leg).
 #
-# STDOUT BYTE-IDENTITY (D7 leg d/e, 2026-12-15): the VOLATILE census
-#   counters (proc inspected/of/unreadable numbers) are printed to STDERR,
-#   never stdout — two runs over the same input print byte-identical
-#   stdout (the summary counts are the verdict's own counters and stay).
+# STDOUT BYTE-IDENTITY (D7 leg d/e, 2026-12-15): in the DEFAULT TEXT mode
+#   the VOLATILE census counters (proc inspected/of/unreadable numbers) go
+#   to STDERR, never stdout — two runs over the same input print
+#   byte-identical stdout (the summary counts are the verdict's own
+#   counters and stay).  --json mode is the MACHINE CONTRACT and carries
+#   those SAME counters INSIDE the JSON payload on stdout BY DESIGN
+#   (proc_census.inspected/present/unreadable — test-pinned); a
+#   structured field in the payload is not a byte-identity violation.
 #
 # PER-TREE VERIFICATION, all axes recorded per candidate:
 #   clean/dirty  (git status --porcelain)   — dirty is REPORTED and REFUSED

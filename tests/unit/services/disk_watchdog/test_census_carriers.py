@@ -138,7 +138,13 @@ def test_extract_kind_token_grammar_meta_trailer(text, expected):
 
 def test_cli_mirror_grammar_agrees():
     """The CLI detector's anchor grammar is the MIRROR of the daemon's —
-    the two must classify the load_skill dispatch shape identically."""
+    the two must classify the load_skill dispatch shape identically.
+
+    Parity covers the WHOLE-TAIL trailer grammar (one or more
+    ``<meta>…</meta>`` tags, whitespace-tolerant, same-line OR multi-line)
+    and the anchored refusals: the detector replicates the daemon's
+    ``_TRAILING_META_RE`` locally because the production envelope runs it
+    ALONE from a pinned commit blob (it must stay import-free)."""
     spec = importlib.util.spec_from_file_location(
         "disk_inflight_detector_mirror_pin", CLI_DETECTOR
     )
@@ -153,8 +159,23 @@ def test_cli_mirror_grammar_agrees():
             'run\nkind=disk-cleanup\n<meta>{"load_skill": "x"}</meta>',
             "disk-cleanup",
         ),
+        # trailing whitespace on a BARE token line
+        ("kind=disk-cleanup ", "disk-cleanup"),
+        # the SAME-LINE trailer: the meta tag rides the token's own line
+        ('kind=disk-cleanup <meta>{"load_skill": "x"}</meta>', "disk-cleanup"),
+        # token line + blank + meta line
+        ('run\nkind=disk-cleanup\n\n<meta>{"load_skill": "x"}</meta>\n',
+         "disk-cleanup"),
+        # token line + TWO CONSECUTIVE meta lines (the whole-tail block)
+        (
+            'run\nkind=disk-cleanup\n<meta>{"a": 1}</meta>'
+            '\n<meta>{"load_skill": "x"}</meta>',
+            "disk-cleanup",
+        ),
+        # the anchored refusals
         ("Final line: `kind=disk-cleanup`.", None),
         ("COMMISSION — kind=disk-cleanup — rest", None),
+        ("please run kind=disk-cleanup now", None),
         ("kind=disk-cleanup\nmore prose", None),
     ]:
         assert cli_extract(text) == expected == extract_kind_token(text), text
@@ -227,6 +248,54 @@ def test_child_of_a_different_kind_counts_separately():
         parent_instance_id=PARENT_INSTANCE,
     )
     got = classify_census_carriers([job, child])
+    assert got.counts == {"disk-cleanup": 1, "worktree-reclaim": 1}
+
+
+def test_no_own_token_two_same_kind_children_count_once():
+    """Rule 3 with the inherited lane kind: a job row whose own text carries
+    NO token inherits the lane kind from its FIRST kinded child (rule 2);
+    every LATER child of the SAME kind is the same lane pass and is
+    consumed — one lane, one count per kind."""
+    job = CensusCarrier(
+        carrier_id="job:1", source_table="job_queue_items",
+        instance_id=PARENT_INSTANCE,
+        message="DISK RECLAIM — class-d. Final line: `kind=disk-cleanup`.",
+    )
+    first = CensusCarrier(
+        carrier_id="mq:1", source_table="message_queue",
+        instance_id=CHILD_INSTANCE, message="run\nkind=disk-cleanup",
+        parent_instance_id=PARENT_INSTANCE,
+    )
+    second = CensusCarrier(
+        carrier_id="mq:2", source_table="message_queue",
+        instance_id=CHILD_INSTANCE + "-2", message="run\nkind=disk-cleanup",
+        parent_instance_id=PARENT_INSTANCE,
+    )
+    got = classify_census_carriers([job, first, second])
+    assert got.counts == {"disk-cleanup": 1}
+    assert got.inherited_from["job:1"] == "mq:1"
+
+
+def test_no_own_token_children_of_two_kinds_each_count_once():
+    """A job row without its own token + children of TWO kinds: the lane
+    kind comes from the first kinded child; a child of a DIFFERENT kind is
+    a genuinely different destructive pass and keeps its own count."""
+    job = CensusCarrier(
+        carrier_id="job:1", source_table="job_queue_items",
+        instance_id=PARENT_INSTANCE, message="DISK RECLAIM — no token here.",
+    )
+    first = CensusCarrier(
+        carrier_id="mq:1", source_table="message_queue",
+        instance_id=CHILD_INSTANCE, message="run\nkind=disk-cleanup",
+        parent_instance_id=PARENT_INSTANCE,
+    )
+    second = CensusCarrier(
+        carrier_id="mq:2", source_table="message_queue",
+        instance_id=CHILD_INSTANCE + "-2",
+        message="reclaim\nkind=worktree-reclaim",
+        parent_instance_id=PARENT_INSTANCE,
+    )
+    got = classify_census_carriers([job, first, second])
     assert got.counts == {"disk-cleanup": 1, "worktree-reclaim": 1}
 
 

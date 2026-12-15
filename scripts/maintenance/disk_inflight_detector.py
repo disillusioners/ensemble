@@ -747,27 +747,18 @@ CLEANUP_KIND_TOKENS = frozenset({KIND_TOKEN_RECLAIM, KIND_TOKEN_DISK})
 #: The CONTROL-PLANE trailer a dispatch may carry AFTER its typed token line.
 #: ``send_message(load_skill=...)`` appends ``<meta>{"load_skill": ...}</meta>``
 #: to the message it dispatches (daemon/tools/instance.py), so a load_skill
-#: dispatch can NEVER end on its token line.  The trailer is stripped before
-#: the final-line test; the token must still be the final non-empty line of
-#: WHAT REMAINS, standing alone (anchored) there.
-_TRAILER_META_LINE_RE = re.compile(r"^<meta>.*</meta>$", re.DOTALL)
-
-
-def _drop_trailer_lines(lines: list[str]) -> list[str]:
-    """Drop trailing blank / ``<meta>…</meta>`` lines (the control trailer).
-
-    Only WHOLE ``<meta>…</meta>`` lines are dropped, and only from the TAIL:
-    a ``<meta>`` mention inside the prose body is never touched, and no
-    non-trailer line is ever skipped.  After this, the final line is the
-    last line of the human-visible commission.
-    """
-    while lines:
-        stripped = lines[-1].strip()
-        if not stripped or _TRAILER_META_LINE_RE.match(stripped):
-            lines.pop()
-            continue
-        break
-    return lines
+#: dispatch can NEVER end on its token line.  A WHOLE ``<meta>…</meta>``
+#: trailer block at the TAIL is stripped — one or more tags, whitespace-
+#: tolerant, on the token's own line OR on separate lines — before the
+#: final-line test; the token must still be the final non-empty line of
+#: WHAT REMAINS, standing alone (anchored) there.  Byte-for-byte the
+#: daemon's ``_TRAILING_META_RE`` (daemon/services/disk_watchdog/fences.py):
+#: the production envelope runs this script ALONE from a pinned commit
+#: blob, so it MUST stay import-free — the regex is replicated here and
+#: the parity is pinned by
+#: tests/unit/services/disk_watchdog/test_census_carriers.py::
+#: test_cli_mirror_grammar_agrees.
+_TRAILING_META_RE = re.compile(r"(?s)(?:\s*<meta>.*?</meta>)+\s*$")
 
 
 def extract_kind_token(text: str | None) -> str | None:
@@ -776,7 +767,8 @@ def extract_kind_token(text: str | None) -> str | None:
     AMENDMENT ROUND 5 (Ari's tightened grammar): the token is recognised
     ONLY in the FINAL NON-EMPTY LINE of the instruction.  Trailing
     whitespace, trailing blank lines and a trailing control-plane
-    ``<meta>…</meta>`` line (appended by ``send_message(load_skill=...)``)
+    ``<meta>…</meta>`` block — one or more tags, on the token's own line
+    OR on separate lines (appended by ``send_message(load_skill=...)``) —
     are stripped first; the final line must match ``^kind=[a-z][a-z-]*$``
     EXACTLY - nothing before it, nothing after it.  A ``kind=`` mention
     anywhere else (mid-message, mid-line, or alone on a line that is NOT
@@ -785,7 +777,10 @@ def extract_kind_token(text: str | None) -> str | None:
     """
     if not text:
         return None
-    lines = _drop_trailer_lines(text.rstrip().splitlines())
+    stripped = _TRAILING_META_RE.sub("", text.rstrip())
+    lines = stripped.splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
     if not lines:
         return None
     final = lines[-1].rstrip()

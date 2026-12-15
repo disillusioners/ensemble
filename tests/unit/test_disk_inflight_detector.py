@@ -1593,6 +1593,20 @@ def test_kind_token_extraction_anchoring_and_false_positives():
     assert extract("kind=worktree2") is None
     # underscores are not allowed
     assert extract("kind=worktree_reclaim") is None
+    # the WHOLE-TAIL <meta> trailer (parity with the daemon's
+    # _TRAILING_META_RE — one or more tags, whitespace-tolerant, same-line
+    # OR multi-line; cross-pinned by test_census_carriers.py::
+    # test_cli_mirror_grammar_agrees):
+    assert extract("kind=disk-cleanup ") == "disk-cleanup"
+    assert extract('kind=disk-cleanup <meta>{"a": 1}</meta>') == "disk-cleanup"
+    assert extract('run\n\nkind=disk-cleanup\n\n<meta>{"a": 1}</meta>\n') == "disk-cleanup"
+    assert extract(
+        'run\nkind=disk-cleanup\n<meta>{"a": 1}</meta>\n<meta>{"b": 2}</meta>'
+    ) == "disk-cleanup"
+    # ... and the trailer never rescues a NON-token tail
+    assert extract('kind=disk-cleanup\n<meta>{"a": 1}</meta>\ntrailing') is None
+    # a BACKTICKED token is not a token
+    assert extract("Final line: `kind=disk-cleanup`.") is None
     # the OLD dispatch header form is NOT a token under the new contract
     assert extract("COMMISSION \u2014 kind=worktree-reclaim \u2014 Threshold trigger") is None
     assert extract("COMMISSION - kind=disk-cleanup - run the disk lane") is None
