@@ -30,7 +30,13 @@ Real, from the landed wave-1/wave-2 code:
     the REST router), asserted by TYPED reason code (never by prose);
   * the REAL shipped agent payload (``agents/maintenancer`` + its
     ``lane-disk-sweep`` skill) and a REAL graph assembly from it with a
-    MOCKED LLM (the daemon's own ``build_instance_graph`` path).
+    MOCKED LLM (the daemon's own ``build_instance_graph`` path);
+  * the REAL CENTRAL scheduler adapter — built by the production factory
+    (``SourceRegistry._create_adapter_from_config``) over the SAME engine and
+    driven through its OWN fire entry (``_emit_scheduled_message``, the body
+    of the central core's tick), for rule 5's schedule-fire leg: a
+    ``schedule_executions`` row + report on the FIRE **and** on the
+    nothing-reclaimed CONDITION SKIP.
 
 Simulated (inside temp fixtures only — NO destructive disk action):
   * the *breach reading*: ``disk_watchdog.sampler.statvfs_sample`` is
@@ -307,6 +313,66 @@ def _disk_jobitems(job_repo) -> list:
     """JobItems the watchdog dispatched (``source='disk_watchdog'``)."""
     jobs, _total = job_repo.list(job_types=["task"], limit=200)
     return [job for job in jobs if job.source == "disk_watchdog"]
+
+
+def _message_jobs(job_repo) -> list:
+    """Message-type JobItems (the scheduler's delivery shape)."""
+    jobs, _total = job_repo.list(job_types=["message"], limit=200)
+    return list(jobs)
+
+
+def _exec_rows(engine, schedule_id: str) -> list:
+    """The ``schedule_executions`` LEDGER rows for ONE schedule (rule 5)."""
+    from daemon.repositories.source.models import ScheduleExecution
+
+    with Session(engine) as session:
+        return list(
+            session.exec(
+                select(ScheduleExecution)
+                .where(ScheduleExecution.schedule_id == schedule_id)
+                .order_by(ScheduleExecution.triggered_at)
+            )
+        )
+
+
+def _seed_instance(engine, instance_id: str, agent_id: str, project_id: str) -> None:
+    """One live Instance row (the fire's new-instance dispatch target)."""
+    from daemon.repositories.instance.models import Instance
+
+    with Session(engine) as session:
+        session.add(
+            Instance(
+                instance_id=instance_id,
+                agent_id=agent_id,
+                agent_dir=f"/agents/{agent_id}",
+                status="running",
+                project_id=project_id,
+            )
+        )
+        session.commit()
+
+
+async def _build_central_scheduler_adapter(env, row):
+    """Build the scheduler adapter the CENTRAL core builds.
+
+    ``SourceRegistry._create_adapter_from_config`` is the SAME construction
+    the central core uses (``daemon/sources/registry.py:786``) — it injects
+    the real source repo, instance repo, manager and job service. The node
+    then drives the adapter's OWN fire entry
+    (``_emit_scheduled_message``, the body of the core's tick at
+    ``daemon/sources/adapters/scheduler.py:1054``), so NO daemon boot and NO
+    live DB are involved.
+    """
+    adapter = await env.manager.source_registry._create_adapter_from_config(row)
+    assert adapter is not None, "the production factory refused the seeded row"
+    assert adapter.source_id == row.source_id
+    # ``start()`` is the ONLY place the execution semaphore is minted
+    # (scheduler.py:826-828). This node simulates the TICK, not the loop, so
+    # it mirrors that ONE line rather than starting a polling loop (a live
+    # loop could fire on its own cadence and blur the evidence).
+    adapter._execution_semaphore = asyncio.Semaphore(adapter._max_concurrent)
+    return adapter
+
 
 
 def _final_nonempty_line(text: str) -> str:
@@ -989,6 +1055,126 @@ async def test_iv_gc_and_retention_leave_the_system_row_untouched(env):
     assert still.status == before_status != "cancelled"
     assert still.enabled is True and still.autostart is True
     assert still.system_owned is True
+
+
+# ===========================================================================
+# (v) RULE 5 ON THE SCHEDULE-FIRE LEG — an execution row + a report for EVERY
+#     fire, INCLUDING the fire where NOTHING is reclaimed
+# ===========================================================================
+
+
+async def test_v_every_schedule_fire_records_an_execution_row_and_a_report(env):
+    """Rule 5 ("report-never-silence") on the CENTRAL core's own fire path.
+
+    Two REAL ticks of the REAL scheduler adapter, built by the production
+    factory for the SEEDED system row:
+
+      * the gauge is CLEAR -> the metric-condition gate SKIPS the fire
+        (nothing is reclaimed) — the run STILL leaves one terminal
+        ``schedule_executions`` row carrying the decision report, and mints
+        NO delivery;
+      * the gauge is SUSTAINED -> the gate passes -> the fire dispatches a
+        message JobItem — and the run leaves one ``schedule_executions`` row
+        carrying the condition report AND the durable JobItem handle whose
+        message is the report instruction.
+
+    ONE documented stub only: the manager's ``spawn_instance_with_mcp`` (the
+    graph-stack spawn), the same seam ``tests/integration/
+    test_scheduled_tasks_e2e.py`` stubs — the mapping row, the enqueue and
+    everything downstream of it are real.
+    """
+    from unittest.mock import AsyncMock
+
+    from daemon.services.disk_watchdog import liveness
+    from daemon.services.system_schedules.registry import DISK_WATCHDOG_BACKSTOP
+
+    # The agent the SEEDED row is configured to wake (its payload's agent —
+    # the row shape itself is pinned by node (i)).
+    expected_agent = DISK_WATCHDOG_BACKSTOP.payload["agent"]
+
+    job_repo, mgmt, system_project_id = _wire_job_stack(env.engine, env.manager)
+    await _provision_queues(mgmt, system_project_id)
+    seeded_instance = f"inst-fire-{uuid.uuid4().hex[:10]}"
+    _seed_instance(env.engine, seeded_instance, expected_agent, system_project_id)
+    env.manager.spawn_instance_with_mcp = AsyncMock(return_value=seeded_instance)
+
+    row = await _seeded_row(env)
+    adapter = await _build_central_scheduler_adapter(env, row)
+    assert adapter._condition is not None, (
+        "the seeded row's metric condition did not parse into the adapter"
+    )
+
+    liveness.register_metrics()
+
+    # ── leg A: THE GATE SKIPS — "even when nothing is reclaimed" ────────
+    liveness.publish(up=True, last_sample_age_s=0.0, sustained=False)
+    jobs_before = len(_message_jobs(job_repo))
+    await adapter._emit_scheduled_message()
+    await _await_until(
+        lambda: len(_exec_rows(env.engine, row.source_id)) == 1, timeout=15.0
+    )
+    rows = _exec_rows(env.engine, row.source_id)
+    assert len(rows) == 1, f"a skipped fire must leave exactly ONE row: {rows}"
+    skip_row = rows[0]
+    assert skip_row.status == "skipped_by_condition", skip_row.status
+    assert skip_row.completed_at is not None, (
+        "the skip row is TERMINAL — a closed report, not an open one"
+    )
+    skip_report = json.loads(skip_row.error_message)["condition"]
+    assert skip_report["decision"] == "skipped"
+    assert skip_report["metric"] == GAUGE_SUSTAINED
+    assert skip_report["op"] == "gte"
+    assert skip_report["threshold"] == 1
+    assert skip_report["observed"] == 0.0
+    assert skip_report["resolution"] == "skipped"
+    # "Nothing is reclaimed" is LITERAL: no delivery was minted at all.
+    assert len(_message_jobs(job_repo)) == jobs_before
+    assert skip_row.job_item_id is None
+
+    # ── leg B: THE GATE PASSES — the fire dispatches ────────────────────
+    liveness.publish(up=True, last_sample_age_s=0.0, sustained=True)
+    await adapter._emit_scheduled_message()
+    awaited = await _await_until(
+        lambda: any(
+            exec_row.execution_id != skip_row.execution_id
+            and exec_row.job_item_id
+            for exec_row in _exec_rows(env.engine, row.source_id)
+        ),
+        timeout=25.0,
+    )
+    rows = _exec_rows(env.engine, row.source_id)
+    assert awaited, (
+        "the fire leg left no dispatched receipt: "
+        f"{[(r.status, r.job_item_id) for r in rows]}"
+    )
+    assert len(rows) == 2, [(r.execution_id, r.status) for r in rows]
+    fire_row = [r for r in rows if r.execution_id != skip_row.execution_id][0]
+    assert fire_row.status in ("triggered", "dispatched"), fire_row.status
+    assert fire_row.instance_id == seeded_instance, fire_row.instance_id
+    assert fire_row.job_item_id, "the fire's row carries the durable JobItem handle"
+
+    # the report INSTRUCTION the row's handle points at
+    delivered = [j for j in _message_jobs(job_repo) if j.job_id == fire_row.job_item_id]
+    assert delivered, "the receipt's job_item_id must resolve to a real JobItem"
+    # The fire lands on the row's OWN configured agent (the payload's agent),
+    # via the instance the mapper resolved — not on some harness default.
+    assert delivered[0].agent_id == expected_agent, delivered[0].agent_id
+    assert delivered[0].source == "scheduler"
+    message = delivered[0].message
+    assert "disk_watchdog_status" in message
+    assert "disk_watchdog_run_now" in message
+
+    # and the fire's own condition report rides its row (written at INSERT
+    # from the gate's detail — "why did this fire?")
+    fire_report = json.loads(fire_row.error_message)["condition"]
+    assert fire_report["decision"] == "fired"
+    assert fire_report["observed"] == 1.0
+    assert fire_report["resolution"] == "fired"
+
+    # RULE 5, stated as a contract: two fires (one skipped, one dispatched)
+    # -> two execution rows, each with a report. Never zero, never silent.
+    assert [r.status for r in rows] == ["skipped_by_condition", fire_row.status]
+    assert all(r.error_message for r in rows), "every row carries its report"
 
 
 # ===========================================================================
