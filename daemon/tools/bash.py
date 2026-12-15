@@ -1261,10 +1261,25 @@ def _ram_lane_release(
         return grant_released
     try:
         record = _read_ram_verdict(tracking_id)
+        # NF-1: the identity-matched, stop-confirmed, service-contained
+        # FORWARD for a sub-tick contained exec.  The never-sampled early
+        # return below stands for EVERY other shape; only this one named
+        # gate lets a ``samples == 0`` call reach the guard's fast path.
+        subtick_fast_path = (
+            record is not None
+            and not record.is_terminal
+            and getattr(record, "samples", 0) <= 0
+            and bool(unit_stopped)
+            and bool(stopped_unit)
+            and str(getattr(record, "containment", "") or "")
+            in ("service", "linux-cgroup")
+            and str(getattr(record, "unit", "") or "") == stopped_unit
+        )
         if (
             record is not None
             and not record.is_terminal
             and record.samples <= 0
+            and not subtick_fast_path
         ):
             return grant_released
         if unit_stopped and stopped_unit and record is not None:

@@ -2531,14 +2531,31 @@ class RamGuard:
                 and getattr(record, "group_scan_complete", True)
             ]
         # ── PHASE 2 — the dir-presence probe, OUTSIDE the lock ──
+        # The probe can FORK (``systemctl show`` — the cgroup cache's TTL
+        # is one tick and the sweep runs every 25) ⇒ a fork must NEVER
+        # happen under the guard lock.
+        #
+        # NF-6: ONLY the candidates that could actually be SKIPPED are
+        # probed.  A candidate that already fails one of the predicate's
+        # CHEAP conditions (1: service-contained, 2: unit named, 4: never
+        # observed non-empty) can never be skipped, so it is not probed at
+        # all.  The filter uses ONLY the predicate's own cheap conditions
+        # (never something else, e.g. ``samples``), and the gate
+        # re-checks them itself ⇒ a non-probed candidate can never
+        # produce a skip.
         dir_present = {
             tracking_id: self._unit_dir_present(record)
             for tracking_id, record in candidates
+            if self._sweep_skippable_candidate(record)
         }
         # ── PHASE 3 — the authoritative gates + the retire (locked) ──
         with self._lock:
             for tracking_id, record in candidates:
                 if tracking_id not in self._registry:
+                    continue
+                if self._registry.get(tracking_id) is not record:
+                    # the id was re-registered with a DIFFERENT record
+                    # while we probed ⇒ never retire the wrong one
                     continue
                 if record.claim_token is not None:
                     continue
@@ -2556,6 +2573,27 @@ class RamGuard:
                     )
                     continue
                 self._retire_record(tracking_id, record)
+
+    def _sweep_skippable_candidate(self, record) -> bool:
+        """Could this record be SKIPPED by the F7 gate?  (the probe filter)
+
+        The three CHEAP conditions of the four-condition conjunction: the
+        service containment (1), the unit name (2) and the
+        never-observed-non-empty evidence (4).  A record that fails one
+        of them can never be skipped, so the sweep does not PROBE it (the
+        probe can fork).
+
+        **The filter uses ONLY the predicate's own cheap conditions** —
+        never anything else (e.g. ``samples``) — and the gate re-checks
+        them itself, so a NON-PROBED candidate can never produce a skip.
+        """
+        if not self._is_service_contained(record):
+            return False
+        if not str(getattr(record, "unit", "") or ""):
+            return False
+        if getattr(record, "unit_seen_non_empty", False):
+            return False
+        return True
 
     def _sweep_skip_persistent_unit(self, record, dir_present: bool) -> bool:
         """F7's gate — a contained unit that never ran is NOT swept.
