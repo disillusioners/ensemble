@@ -384,14 +384,18 @@ class TestTheRepinnedAllowArrayConstants:
         (``disk-watchdog``, 2026-12-13 — the system-disk-metric-alert
         commission: ari is the ``disk_watchdog_run_now`` holder; the
         category is NON-privileged and the ari-only restriction is the
-        RUNTIME layer-3 gate in the tool body)."""
+        RUNTIME layer-3 gate in the tool body).
+        MERGE NOTE (2026-12-15, -> latest merge candidate): → 19 — the
+        chat-bound lane's ``supersession-census`` (landed on latest
+        first) sits BETWEEN ``dynamic-skill`` and ``disk-watchdog``;
+        the pinned literal mirrors that landing order."""
         source = (REPO_ROOT / "tests/unit/test_board_registration.py").read_text(
             encoding="utf-8"
         )
         assert (
             '"ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", '
             '"wedge-capture", "notify-user", "pok", "nest-report", '
-            '"memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "disk-watchdog"],'
+            '"memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census", "disk-watchdog"],'
             in source
         ), (
             "the ari trailing set must carry pok inserted BEFORE "

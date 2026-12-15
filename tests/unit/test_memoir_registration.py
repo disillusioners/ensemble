@@ -383,11 +383,15 @@ class TestTheAriOnlyAllowList:
         lineage's ``nest-report`` entry between ``notify-user`` and
         ``memoir``, so the assertion is on the SLICE END (memoir last),
         not on an adjacency that the merge legitimately rewrote.
+        MERGE NOTE (2026-12-15, system-disk-metric-alert -> latest merge
+        candidate): the slice end now carries ``disk-watchdog`` appended
+        AFTER ``supersession-census`` (landing order — the lane appended
+        at the same tail on its own base); same slice-end rule.
         """
         source = (REPO_ROOT / "tests/unit/test_board_registration.py").read_text(
             encoding="utf-8"
         )
-        assert '"prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census"]' in source, (
+        assert '"prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census", "disk-watchdog"]' in source, (
             "the board trailing pin must end with prompt-assent + "
             "guidelines + instance_read + instance_ops + room (the ari "
             "nest-ops fleet grant, 2026-11-14, appended after "
