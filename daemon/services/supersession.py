@@ -789,6 +789,22 @@ M4_METRIC_NAME = "ensemble_instance_supersede_skipped_total"
 M5_METRIC_NAME = "ensemble_instance_supersede_not_released_total"
 #: The M5 label VALUE the record uses for a re-bound arm (§4.5).
 SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN = "supersede_not_released_rebound_to_other"
+#: The M5 label VALUE the record uses for a SYSTEM-OWNED skip (the
+#: Emperor's protection — the disk-watchdog merge composition,
+#: 2026-12-15). The token is DEFINED in
+#: ``daemon/services/supersession_release.py`` (the emitting module);
+#: it is MIRRORED here (the §6.2 name-layering pattern, the same shape
+#: as the rebound token above) so the M5 label VOCABULARY can carry it
+#: without importing the release module at wiring-import time.
+#:
+#: WHY IT MUST BE IN THE VOCABULARY: the M5 ``reason`` label is a
+#: CLOSED set (AM-2). A value outside it folds to the reserved
+#: ``other`` and counts an invalid label — the skipped-protected
+#: decision would be invisible in the counter (it would read as
+#: ``other``), i.e. the counter would UNDER-report a decided
+#: non-release. The vocabulary is the fix; this constant is the token
+#: the emitter and the vocabulary share.
+SUPERSEDE_SKIPPED_PROTECTED_TOKEN = "supersede_not_released_skipped_protected"
 
 
 def _emit_counter(metric_name: str, value: int = 1, **labels: str) -> None:

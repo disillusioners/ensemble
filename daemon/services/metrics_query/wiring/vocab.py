@@ -426,9 +426,18 @@ def _supersede_handle_kinds() -> tuple[str, ...]:
 def _supersede_not_released_reasons() -> tuple[str, ...]:
     from daemon.services.supersession import (
         SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN,
+        SUPERSEDE_SKIPPED_PROTECTED_TOKEN,
     )
 
-    return (SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN,)
+    return (
+        SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN,
+        # The SYSTEM-OWNED skip (the disk-watchdog merge composition):
+        # the decision MUST be a label VALUE of its own — a value
+        # outside the closed set folds to the reserved ``other`` and
+        # counts an invalid label, so the counter would under-report
+        # the decision (it would read as a generic ``other``).
+        SUPERSEDE_SKIPPED_PROTECTED_TOKEN,
+    )
 
 
 SUPERSEDE_OUTCOMES: tuple[str, ...] = _supersede_outcomes()

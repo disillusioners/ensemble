@@ -4949,6 +4949,51 @@ class InstanceManager:
             asyncio.create_task(self._eager_warm_loader_caches())
         )
 
+        # ── SYSTEM SCHEDULE rows — the code-owned registry's BOOT SEEDER
+        # (feature/system-schedule-row-class, 2026-12-15) ────────────────
+        # The daemon owns a class of schedule rows (the "system schedule"
+        # rows): minted by the daemon, ``system_owned=True`` (agent
+        # cancel refuses them; the supersede release skips them), bound to
+        # NO instance, and fired by the CENTRAL polling/event core. Their
+        # SHAPE is the code-owned registry
+        # (``daemon/services/system_schedules/registry.py``); this pass
+        # ENSURES every registered row exists and matches that shape —
+        # on ANY install (fresh or existing), with ZERO operator
+        # configuration. An existing row is CONVERGED in place (never a
+        # second row).
+        #
+        # The pass does NOT start the rows: the row is written enabled +
+        # autostart with a non-stopped status, so the CENTRAL boot filter
+        # (``source_registry.start_all()``) starts it — the seeder never
+        # hand-wires an ``asyncio.create_task`` sweep and never uses
+        # ``MaintenanceService.register``.
+        #
+        # FAIL-SOFT (boot continues): the seeder never raises; a failure
+        # is LOGGED (loudly) and the row is retried on the next boot.
+        try:
+            from .services.system_schedules.seeder import (
+                ensure_all_system_schedules,
+            )
+
+            _system_schedule_outcomes = await ensure_all_system_schedules(
+                self, start=False
+            )
+            logger.info(
+                "[system-schedules] boot seed complete: %s member(s) — %s",
+                len(_system_schedule_outcomes),
+                ", ".join(
+                    outcome.as_log()
+                    for outcome in _system_schedule_outcomes.values()
+                ),
+            )
+        except Exception as _system_schedule_exc:  # noqa: BLE001 — fail-soft
+            logger.error(
+                "[system-schedules] boot seed FAILED (boot continues; the "
+                "rows are retried on the next boot): %s: %s",
+                type(_system_schedule_exc).__name__,
+                _system_schedule_exc,
+            )
+
         # Mid-flight QA channel (§5.4 durability, 2026-09-21): the
         # boot-time question-pack rehydration pass lives in
         # ``daemon.api._boot_rehydrate_question_packs`` and runs AFTER

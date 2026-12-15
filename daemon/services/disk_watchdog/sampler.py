@@ -327,6 +327,19 @@ class DiskSampler:
                     "disk-watchdog sampler: on_sample consumer failed",
                     exc_info=True,
                 )
+        if sample is not None:
+            # ONE REAL sample = ONE counter increment (the sampler's own
+            # accounting — the liveness surface must not depend on the
+            # consumer hook, which a manual tick mutes).
+            try:
+                from . import liveness
+
+                liveness.record_sample()
+            except Exception:  # noqa: BLE001 — metrics never kill the tick
+                logger.warning(
+                    "disk-watchdog sampler: sample counter increment failed",
+                    exc_info=True,
+                )
         return sample
 
     def _persist(self, sample: Sample) -> None:

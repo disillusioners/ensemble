@@ -17,10 +17,10 @@ metric                                                            kind      labe
 ``ensemble_instance_supersede_handles_released_total``             counter  handle_kind (17)               17
 ``ensemble_instance_supersede_refusals_total``                     counter  surface (11)                   11
 ``ensemble_instance_supersede_skipped_total``                      counter  reason (1)                      1
-``ensemble_instance_supersede_not_released_total``                 counter  handle_kind (17) × reason (1)  17
+``ensemble_instance_supersede_not_released_total``                 counter  handle_kind (17) × reason (2)  34
 ===========  ===================================================  =======  =============================  ============
 
-Closed space **51** ≤ the declared band **256** (plan §6.2). The band
+Closed space **68** ≤ the declared band **256** (plan §6.2). The band
 carries deliberate headroom: the M3 refusal-surface vocabulary is the
 growth axis (every new SITE-fenced entry surface adds one value —
 §6.2.1 REQUIRES the band to be re-declared in the same change as a
@@ -40,10 +40,22 @@ NAME LAYERING (plan §6.2 M4 — do not conflate)
 The M4 durable RECORD token is ``supersede_skipped_standing_duty``
 (underscore, §6.3's durable-record surface); the EXPORTED metric is
 ``ensemble_instance_supersede_skipped_total{reason="standing_duty"}``.
-The M5 record token (``supersede_not_released_rebound_to_other``) is
-its label value; the metric is
-``ensemble_instance_supersede_not_released_total``. Pins assert the
-METRIC names, never the record tokens.
+The M5 record tokens (``supersede_not_released_rebound_to_other`` and
+``supersede_not_released_skipped_protected``) are its label VALUES; the
+metric is ``ensemble_instance_supersede_not_released_total``. Pins assert
+the METRIC names, never the record tokens.
+
+VOCABULARY GROWTH (2026-12-15 — the disk-watchdog merge composition)
+--------------------------------------------------------------------
+The M5 ``reason`` label grew from ONE value to TWO: the system-owned
+skip decision (``supersede_not_released_skipped_protected``) joins the
+re-bound value. The label space is CLOSED (AM-2): a value outside it
+folds to the reserved ``other`` and counts an invalid label — the
+skipped-protected decision would have been INVISIBLE in the counter.
+The growth re-declares the closed space in the SAME change (§6.2.1's
+rule): 51 → 68 (the M5 series space doubles with the second reason
+value). The BAND stays 256 — it is a declared ceiling, not a
+measurement.
 
 THE MODULE'S IMPORT IS THE REGISTRATION
 ---------------------------------------
@@ -207,7 +219,9 @@ not_released_total = register_family_metric(
         "The number of DECIDED non-releases during a supersession, by "
         "handle kind and reason (supersede_not_released_rebound_to_other: "
         "the arm/watch was re-bound to another live instance by the "
-        "time the release set ran — a TOCTOU outcome, never an error)."
+        "time the release set ran — a TOCTOU outcome, never an error; "
+        "supersede_not_released_skipped_protected: the arm/watch is "
+        "system-owned, so the release SKIPPED it and left it armed)."
     ),
     source_idiom="registry",
     durability="process",

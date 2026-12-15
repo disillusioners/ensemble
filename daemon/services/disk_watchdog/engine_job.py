@@ -76,6 +76,7 @@ def build_disk_watchdog_spec():
                 "ensemble_disk_watchdog_up",
                 "ensemble_disk_watchdog_last_sample_age_seconds",
                 "ensemble_disk_watchdog_sustained_breach",
+                "ensemble_disk_watchdog_samples_total",
             ],
             "authoriser_rule": (
                 "THE DAEMON EVALUATOR IS THE ONLY AUTHORISER of a "

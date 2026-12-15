@@ -105,11 +105,43 @@ class TestF26Registration:
                 series_space *= len(metric.allowed_values[key])
             closed_space += series_space
         assert closed_space <= band
-        assert closed_space == 51, (
+        assert closed_space == 68, (
             "5 outcomes + 17 kinds + 11 surfaces + 1 reason + (17 M5 kinds "
-            "x 1 M5 reason)"
+            "x 2 M5 reasons) — the M5 reason label grew from 1 to 2 on "
+            "2026-12-15 (the system-owned skip decision joins the re-bound "
+            "value); the band stays 256 (a declared ceiling, not a "
+            "measurement)"
         )
         assert len(vocab.SUPERSEDE_OUTCOMES) == 5
+
+    def test_the_m5_vocabulary_carries_the_skipped_protected_decision(self):
+        """The system-owned skip MUST be a label VALUE of its own.
+
+        The M5 ``reason`` label is a CLOSED set (AM-2): a value outside
+        it folds to the reserved ``other`` and counts an invalid label —
+        the skipped-protected decision would be INVISIBLE in the counter.
+        """
+        from daemon.services.metrics_query.wiring import vocab, w7
+        from daemon.services.supersession import (
+            SUPERSEDE_SKIPPED_PROTECTED_TOKEN,
+        )
+        from daemon.services.supersession_release import (
+            SUPERSEDE_SKIPPED_PROTECTED_TOKEN as RELEASE_TOKEN,
+        )
+
+        assert RELEASE_TOKEN == SUPERSEDE_SKIPPED_PROTECTED_TOKEN
+        assert SUPERSEDE_SKIPPED_PROTECTED_TOKEN in (
+            vocab.SUPERSEDE_NOT_RELEASED_REASONS
+        )
+        assert len(vocab.SUPERSEDE_NOT_RELEASED_REASONS) == 2
+        # The registered metric carries the SAME vocabulary (the door
+        # serves whatever the registration declares).
+        registered = {
+            m.name: m for m in w7.registered_family_metrics()
+        }
+        assert set(
+            registered[w7.M5_METRIC_NAME].allowed_values["reason"]
+        ) == set(vocab.SUPERSEDE_NOT_RELEASED_REASONS)
 
     def test_the_cluster_and_seam_anchor_are_recorded(self, wiring):
         from daemon.services.metrics_query.wiring import w7

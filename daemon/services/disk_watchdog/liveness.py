@@ -1,9 +1,10 @@
-"""``disk_watchdog.liveness`` — the three published gauges.
+"""``disk_watchdog.liveness`` — the published liveness surface.
 
 * ``ensemble_disk_watchdog_up``                     — 1/0
 * ``ensemble_disk_watchdog_last_sample_age_seconds`` — monotonic age
 * ``ensemble_disk_watchdog_sustained_breach``       — 0/1 (the
   evaluator's TWO-SAMPLE verdict)
+* ``ensemble_disk_watchdog_samples_total``           — the sample counter
 
 Registration goes through the SANCTIONED path —
 ``daemon.checkpoint_metrics.register_gauge`` (the same substrate the
@@ -23,6 +24,15 @@ substrate). The gauges are therefore set + published on every sampler
 tick and at every evaluation regardless of that flag; no gate exists
 in this module. (Verified: ``register_gauge`` has no flag gate; the
 reader path has none either.)
+
+QUERYABLE FROM BOOT: the whole surface (three gauges + the counter) is
+REGISTERED EAGERLY — ``register_metrics()`` is called at arm time, so
+the metrics query door (``RegistryMetricsQueryProvider`` reads
+``checkpoint_metrics.registered_metrics()``) can list the watchdog's
+metrics from the first boot, not only after the first sample tick. The
+registration is idempotent per process (the handles are cached in the
+module globals; the substrate's ``_register`` APPENDS, so a second
+registration would create a DUPLICATE metric object — hence the cache).
 """
 
 from __future__ import annotations
@@ -37,8 +47,18 @@ GAUGE_UP = "ensemble_disk_watchdog_up"
 GAUGE_LAST_AGE = "ensemble_disk_watchdog_last_sample_age_seconds"
 GAUGE_SUSTAINED = "ensemble_disk_watchdog_sustained_breach"
 
+#: The sample COUNTER — how many REAL samples the sampler has taken.
+#: It answers "is the watchdog actually sampling?" without reading the
+#: age gauge (a fresh-but-idle watchdog and a sampling watchdog differ
+#: exactly here).
+COUNTER_SAMPLES = "ensemble_disk_watchdog_samples_total"
+
 #: The roster pin test reads this tuple (the liveness surface).
 GAUGE_ROSTER: tuple[str, ...] = (GAUGE_UP, GAUGE_LAST_AGE, GAUGE_SUSTAINED)
+
+#: The WHOLE published surface (the three gauges + the counter) — the
+#: "is it queryable?" roster.
+METRIC_ROSTER: tuple[str, ...] = GAUGE_ROSTER + (COUNTER_SAMPLES,)
 
 FAMILY = "disk_watchdog"
 
@@ -87,7 +107,60 @@ def register_gauges() -> dict[str, cm.Metric]:
     return dict(_GAUGES)
 
 
+def register_counters() -> dict[str, cm.Metric]:
+    """Register the sample COUNTER ONCE (idempotent per process).
+
+    Same caching contract as ``register_gauges`` — the substrate's
+    ``_register`` APPENDS, so a second registration of the same name
+    would leave a DUPLICATE metric object in the registry.
+    """
+    global _COUNTERS
+    if _COUNTERS:
+        return dict(_COUNTERS)
+    _COUNTERS = {
+        COUNTER_SAMPLES: cm.register_counter(
+            COUNTER_SAMPLES,
+            help=(
+                "The number of REAL disk samples the watchdog's sampler "
+                "has taken (one per successful statvfs tick, including "
+                "the manual run_now tick). A rising counter with a "
+                "growing last-sample age means the sampler is "
+                "STALLED, not idle."
+            ),
+            family=FAMILY,
+        ),
+    }
+    return dict(_COUNTERS)
+
+
+def register_metrics() -> dict[str, cm.Metric]:
+    """Register the WHOLE surface (three gauges + the counter).
+
+    Called at ARM time so the metrics query door can list the
+    watchdog's metrics from the first boot (queryable = registered in
+    the substrate, not "published once a sample lands").
+    """
+    metrics = dict(register_gauges())
+    metrics.update(register_counters())
+    return metrics
+
+
+def record_sample(count: int = 1) -> None:
+    """Count ONE real sample (the sampler's per-tick increment).
+
+    Fail-soft: a metrics failure must never kill the sampler thread.
+    """
+    try:
+        counters = register_counters()
+        counters[COUNTER_SAMPLES].inc(count)
+    except Exception:  # noqa: BLE001 — metrics are advisory here
+        logger.warning(
+            "[disk-watchdog] sample counter increment failed", exc_info=True
+        )
+
+
 _GAUGES: dict[str, cm.Metric] = {}
+_COUNTERS: dict[str, cm.Metric] = {}
 
 
 def publish(
@@ -125,3 +198,9 @@ def registered_roster() -> tuple[str, ...]:
     """The names actually registered (the pin test's read surface)."""
     gauges = register_gauges()
     return tuple(gauges.keys())
+
+
+def registered_metric_roster() -> tuple[str, ...]:
+    """The WHOLE registered surface (the three gauges + the counter)."""
+    metrics = register_metrics()
+    return tuple(metrics.keys())

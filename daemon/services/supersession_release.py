@@ -504,7 +504,9 @@ async def _release_schedule_executions(
     ``not_released_classification_unknown`` (never act on doubt, §4.3);
     a SYSTEM-OWNED row is SKIPPED too (recorded
     ``not_released_skipped_protected`` — the Emperor's protection: the
-    row is left exactly as the system wrote it).
+    row's deferral CARRIER is left as the system wrote it. The gate
+    covers the CARRIER only — the UNGATED bulk UPDATE above still
+    terminalizes the terminated predecessor's DEFERRED execution rows).
     """
     from daemon.repositories.source.models import (
         ExecutionStatus,
@@ -542,12 +544,22 @@ async def _release_schedule_executions(
         if row is None:
             continue
         # ── THE PROTECTION GATE (composed 2026-12-15 — the disk-watchdog
-        # merge): a SYSTEM-OWNED row's deferral carrier is NOT reset —
-        # the protected row is left exactly as the system wrote it (the
-        # Emperor's ruling; R5 leaves the row armed, so resetting its
-        # pending-delivery markers here would corrupt a STILL-LIVE
-        # protected schedule). Recorded as the same DECIDED non-release
-        # receipt as R5's skip.
+        # merge): a SYSTEM-OWNED row's deferral CARRIER is NOT reset —
+        # the CARRIER is left as written (the Emperor's ruling; R5 leaves
+        # the row armed, so resetting its pending-delivery markers here
+        # would corrupt a STILL-LIVE protected schedule). Recorded as the
+        # same DECIDED non-release receipt as R5's skip.
+        #
+        # NARROW SCOPE (reviewer 2.4 — the earlier wording OVERSTATED
+        # what this gate protects): the gate covers the CARRIER ONLY —
+        # the deferral bookkeeping on the schedule row
+        # (``source_configs.config``). It does NOT protect the
+        # predecessor's DEFERRED EXECUTION rows: the UNGATED bulk
+        # UPDATE above terminalizes every DEFERRED ``schedule_executions``
+        # row of the terminated predecessor P, system-owned or not. That
+        # is correct by construction — P is TERMINATED, so its deferred
+        # deliveries must not fire; the protected schedule row itself
+        # stays armed and keeps its own (future) deliveries.
         if getattr(row, "system_owned", None) is True:
             logger.warning(
                 "supersede release SKIPPED system-owned schedule carrier: "

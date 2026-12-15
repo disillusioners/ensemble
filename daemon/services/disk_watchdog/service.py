@@ -42,6 +42,35 @@ from .evaluator import Evaluator, ReclaimVerdict
 from .fences import LANE_STALL_S, LANE_WINDOW_S, POST_VOID_BACKOFF_S, Fences
 from .sampler import DiskSampler, Sample
 
+#: MEMBER #1 of the code-owned SYSTEM SCHEDULE registry — the disk
+#: cleanup backstop's definition (its label, system key, condition and
+#: payload are DEFINED in the registry; this module only owns the
+#: SERVICE that backs it and the ALERTING path). The import is at module
+#: level on purpose: the registry is import-safe (it resolves its
+#: owner's gauge name lazily) and the registry must never be a SECOND
+#: truth beside this service.
+from daemon.services.system_schedules.registry import (
+    DISK_WATCHDOG_BACKSTOP as _SYSTEM_SCHEDULE_MEMBER,
+)
+from daemon.services.system_schedules.seeder import (
+    ACTION_REFUSED_UNREADABLE as _SEEDER_ACTION_REFUSED_UNREADABLE,
+)
+from daemon.services.system_schedules.seeder import (
+    SCAN_UNREADABLE as _SEEDER_SCAN_UNREADABLE,
+)
+from daemon.services.system_schedules.seeder import (
+    ensure_system_schedule as _ensure_system_schedule,
+)
+from daemon.services.system_schedules.seeder import (
+    find_label_holder as _find_label_holder,
+)
+from daemon.services.system_schedules.seeder import (
+    find_system_row as _find_system_row_by_key,
+)
+from daemon.services.system_schedules.seeder import (
+    reset_seeded_status as _seed_reset_status,
+)
+
 logger = logging.getLogger(__name__)
 
 #: The arm env (default ON — the service is critical; disabling
@@ -56,12 +85,17 @@ _MANUAL_TICK: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 #: The backstop schedule label (idempotent upsert key).
-BACKSTOP_LABEL = "disk-watchdog-backstop"
+#:
+#: MEMBER #1 of the code-owned SYSTEM SCHEDULE registry
+#: (``daemon.services.system_schedules.registry``): the label and the
+#: system key are DEFINED there — this module reads them from the
+#: registry (ONE truth; the registry never restates the row's shape).
+BACKSTOP_LABEL = _SYSTEM_SCHEDULE_MEMBER.label
 
 #: The backstop's SYSTEM IDENTITY (C2 fix-round 2). Stored in the row's
 #: config as ``system_key``; the idempotent upsert matches THIS, never the
 #: human label — a rename cannot shadow or duplicate the protected row.
-BACKSTOP_SYSTEM_KEY = "disk_watchdog_backstop_v1"
+BACKSTOP_SYSTEM_KEY = _SYSTEM_SCHEDULE_MEMBER.key
 
 #: Refusal-report dedupe window (seconds) — a REPEATED identical
 #: refusal (rule 6 / census-UNKNOWN) alerts at most once per window
@@ -95,7 +129,9 @@ _SERVICE_LOCK = threading.Lock()
 #: M12: the identity scan could not be READ — distinct from "not found".
 #: ``ensure_backstop_schedule`` must REFUSE to mint on this (a second
 #: hourly row could fire), the same UNKNOWN⇒refuse posture the census uses.
-_SCAN_UNREADABLE: object = object()
+#: The sentinel is the SEEDER's (ONE object — the generic seeder and this
+#: service compare the same value).
+_SCAN_UNREADABLE: object = _SEEDER_SCAN_UNREADABLE
 
 
 def get_disk_watchdog() -> "DiskWatchdogService | None":
@@ -193,6 +229,17 @@ class DiskWatchdogService:
         publish up=1. Fail-soft: a degraded arm still runs the sampler
         (the NEUTRAL posture holds via the invalid config)."""
         self._armed_at = storage.now_iso()
+        # REGISTER the whole liveness surface EAGERLY (the three gauges +
+        # the sample counter): the metrics query door reads the substrate
+        # registry, so a metric that is only registered on the first
+        # publish is invisible until the first tick. Queryable from boot.
+        try:
+            liveness.register_metrics()
+        except Exception:  # noqa: BLE001 — liveness is advisory here
+            logger.warning(
+                "[disk-watchdog] liveness metric registration failed",
+                exc_info=True,
+            )
         # Preload the ring from the ledger (the two-sample rule must
         # survive restarts — the persisted spine is the truth).
         try:
@@ -1265,162 +1312,61 @@ class DiskWatchdogService:
         the upsert below; a label squatter is never adopted. The row is
         created enabled + autostart (the boot filter honours
         status/enabled).
-        """
-        repo = getattr(self.manager, "_source_repository", None)
-        if repo is None:
-            logger.warning(
-                "[disk-watchdog] no source repository — backstop schedule "
-                "not ensured"
-            )
-            return None
-        # H1: the scheduling module is a LAZY mount — its ``configure(...)``
-        # runs on FIRST access of ``manager.scheduling_service``. The
-        # watchdog arms BEFORE anything else touches that seam, so on a
-        # FIRST boot the backstop's start failed with "scheduling_service is
-        # not configured: source_registry missing" and the row stayed
-        # ``status=starting`` (retry next boot). Touch the seam HERE
-        # (idempotent, manager-owned wiring) so the FIRST boot starts it.
-        try:
-            getattr(self.manager, "scheduling_service", None)
-        except Exception:  # noqa: BLE001 — never blocks the ensure
-            logger.warning(
-                "[disk-watchdog] scheduling-service seam touch failed "
-                "(the backstop retries next boot)", exc_info=True
-            )
-        from daemon.services.scheduling_service import SCHEDULER_SOURCE_TYPE
 
-        condition = {
-            "type": "metric",
-            "metric": liveness.GAUGE_SUSTAINED,
-            "op": "gte",
-            "threshold": 1,
-            "on_no_data": "closed",
-        }
-        config_json = {
-            "agent": "ari",
-            "message": (
-                "Hourly disk-watchdog backstop: run disk_watchdog_status. "
-                "If the sustained-breach verdict is firing and NO reclaim "
-                "lane is in flight (check the anchors + the census), "
-                "request disk_watchdog_run_now with the observed evidence. "
-                "The watchdog service owns the two-sample decision — this "
-                "schedule is a backstop, not the mechanism."
-            ),
-            "timezone": "UTC",
-            "recurrence": "cron",
-            "local_time": "",
-            "instance_mode": "new_instance",
-            "schedule": "0 * * * *",
-            "condition": condition,
-            # The SYSTEM IDENTITY — the upsert key (never the label).
-            "system_key": BACKSTOP_SYSTEM_KEY,
-        }
-        # Idempotent by SYSTEM IDENTITY (C2 fix-round 2): the row's config
-        # carries ``system_key`` and the upsert matches THAT — never the
-        # human label. A rename (or a foreign row squatting the label)
-        # can no longer shadow, duplicate, or hijack the backstop.
-        existing = await asyncio.to_thread(self._find_system_row, repo)
-        if existing is _SCAN_UNREADABLE:
+        THE SHAPE IS THE REGISTRY'S (member #1)
+        ----------------------------------------
+        The row's label, system key, condition and payload are DEFINED
+        in the code-owned SYSTEM SCHEDULE registry
+        (``daemon/services/system_schedules/registry.py`` — the
+        ``disk_watchdog_backstop_v1`` member); the ENSURE mechanics live
+        in its boot seeder (``.../seeder.py``). This method is the
+        watchdog's thin DELEGATION: it asks the seeder to ensure member
+        #1 and then applies the ALERTING posture the watchdog owns
+        (rule 5 — a refused mint or a failed start is REPORTED, never
+        log-only). The boot seeder runs the SAME ensure for EVERY
+        member on ANY install, so the row converges whether or not the
+        watchdog is armed.
+        """
+        outcome = await _ensure_system_schedule(
+            self.manager, _SYSTEM_SCHEDULE_MEMBER, start=True
+        )
+        self._backstop_source_id = outcome.source_id
+
+        if outcome.action == _SEEDER_ACTION_REFUSED_UNREADABLE:
             # M12: UNREADABLE is NOT "no backstop" — minting now could
-            # produce TWO hourly rows. REFUSE to mint and SAY it.
+            # produce TWO hourly rows. The seeder refused; SAY it.
             logger.error(
                 "[disk-watchdog] backstop identity scan UNREADABLE — "
                 "REFUSING to mint a second row (the existing backstop is "
                 "presumed live)"
             )
-            try:
-                await self._alert_once(
-                    key=("backstop_scan_unreadable",),
-                    severity="critical",
-                    state="firing",
-                    text=(
-                        "disk watchdog backstop identity scan FAILED — "
-                        "refusing to mint (a second hourly row could fire); "
-                        "the existing protected row (if any) is untouched. "
-                        "Operator verification required."
-                    ),
-                    used_ratio=0.0,
-                    avail_bytes=0,
-                    payload={"action": "mint-refused-scan-unreadable"},
-                    cfg=self.config,
-                )
-            except Exception:  # noqa: BLE001 — alerting is fail-open
-                logger.exception(
-                    "[disk-watchdog] scan-unreadable alert failed"
-                )
+            await self._alert_once(
+                key=("backstop_scan_unreadable",),
+                severity="critical",
+                state="firing",
+                text=(
+                    "disk watchdog backstop identity scan FAILED — "
+                    "refusing to mint (a second hourly row could fire); "
+                    "the existing protected row (if any) is untouched. "
+                    "Operator verification required."
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={"action": "mint-refused-scan-unreadable"},
+                cfg=self.config,
+            )
             return self._backstop_source_id
-        if existing is not None:
-            # R3/W-5: adopt only after RE-ASSERTING + repairing the
-            # canonical contract and RESETTING a stopped row (the boot
-            # filter skips status=stopped — "ensured" must mean "fires").
-            return await self._adopt_backstop_row(repo, existing, condition)
 
-        label = BACKSTOP_LABEL
-        squatter = await asyncio.to_thread(self._find_live_row, repo, label)
-        if squatter is not None:
-            # A live row owns our label but is NOT the backstop (no
-            # system_key): mint under a distinct, deterministic label so
-            # the two rows never share a name the operator cannot tell
-            # apart. The squatter is reported, never adopted.
-            logger.warning(
-                "[disk-watchdog] label %r is held by a NON-backstop row "
-                "(source_id=%s) — minting the backstop as %r (system "
-                "identity is the config key, not the name)",
-                label,
-                getattr(squatter, "source_id", "?"),
-                f"{label}-system",
-            )
-            label = f"{label}-system"
-
-        row = await asyncio.to_thread(
-            repo.create_source_config,
-            SCHEDULER_SOURCE_TYPE,
-            label,
-            config_json,
-            None,
-            True,   # enabled
-            True,   # autostart — boot filter honours status/enabled
-            None,   # source_id (minted)
-            True,   # system_owned — THE PROTECTION FLAG
-        )
-        self._backstop_source_id = getattr(row, "source_id", None)
-        # W-5: the repository MINTS with status='stopped' and the boot
-        # filter SKIPS stopped rows — reset to 'starting' FIRST so a
-        # failed immediate start still fires on the next boot (durable).
-        await self._reset_backstop_status(repo, self._backstop_source_id)
-        started = False
-        try:
-            from daemon.services import scheduling_service
-
-            started = await scheduling_service._rebuild_register_start(
-                self._backstop_source_id, row
-            )
-            if not started:
-                # W-5/ND-1: never a silent "ensured" — ONE alert helper
-                # for BOTH paths (mint + adopt) and BOTH failure shapes.
-                # INSIDE the try: the raise path cannot double-alert
-                # (dedupe-masked before this fix).
-                await self.alert_backstop_start_failed(
-                    self._backstop_source_id, context="mint", error=None
-                )
-        except Exception as exc:  # noqa: BLE001 — durable via status reset
-            logger.warning(
-                "[disk-watchdog] backstop adapter start failed (durable: "
-                "status=starting so the next boot starts it): %s",
-                exc,
-            )
+        if outcome.source_id and not outcome.started:
+            # The row exists and is durable (status='starting' — the next
+            # boot starts it), but it is NOT running now: say so (the
+            # ONE alert helper for both failure shapes).
             await self.alert_backstop_start_failed(
-                self._backstop_source_id, context="mint", error=str(exc)
+                outcome.source_id,
+                context=outcome.context or outcome.action,
+                error=outcome.detail or None,
             )
-        logger.info(
-            "[disk-watchdog] backstop schedule ensured: label=%s "
-            "source_id=%s (system_owned=True, condition=%s)",
-            BACKSTOP_LABEL,
-            self._backstop_source_id,
-            condition,
-        )
         return self._backstop_source_id
-
     async def alert_backstop_start_failed(
         self, source_id: str | None, *, context: str, error: str | None = None
     ) -> None:
@@ -1465,116 +1411,12 @@ class DiskWatchdogService:
         """W-5: persist a non-stopped status so the BOOT FILTER starts
         the row. The repository mints ``status='stopped'`` and the boot
         filter skips stopped rows — a failed immediate start would
-        otherwise make "ensured" durable-false."""
-        updater = getattr(repo, "update_source_status", None)
-        if not callable(updater) or not source_id:
-            return
-        try:
-            await asyncio.to_thread(updater, source_id, "starting")
-        except Exception:  # noqa: BLE001 — repair is best-effort, LOUD
-            logger.exception(
-                "[disk-watchdog] backstop status RESET failed for %s — the "
-                "boot filter may skip the row (operator attention required)",
-                source_id,
-            )
+        otherwise make "ensured" durable-false.
 
-    async def _adopt_backstop_row(
-        self, repo: Any, row: Any, condition: dict
-    ) -> str | None:
-        """R3/W-5: adopt ONLY a PROTECTED row after re-asserting the
-        canonical contract.
-
-        ``_find_system_row`` already requires ``system_owned is True`` (a
-        POST-planted keyed row is never adopted). On adopt:
-        * RE-ASSERT schedule/agent/condition/timezone/enabled/autostart
-          via the daemon-internal write path (repair, NAMING the drift);
-        * RESET a stopped row to 'starting' and START it — the boot
-          filter skips status=stopped rows, so "ensured" must mean "will
-          actually fire", not merely "a row exists".
-
-        Identity stays the ID/system_key; no name-match.
+        The mechanics now live in the SYSTEM SCHEDULE seeder (the generic
+        class); this thin delegate keeps the service's own call shape.
         """
-        source_id = getattr(row, "source_id", None)
-        cfg = dict(getattr(row, "config", None) or {})
-        expected = {
-            "agent": "ari",
-            "recurrence": "cron",
-            "schedule": "0 * * * *",
-            "timezone": "UTC",
-            "system_key": BACKSTOP_SYSTEM_KEY,
-            "condition": condition,
-        }
-        drift = [key for key, want in expected.items() if cfg.get(key) != want]
-        if getattr(row, "enabled", None) is not True:
-            drift.append("enabled")
-        if getattr(row, "autostart", None) is not True:
-            drift.append("autostart")
-        stopped = getattr(row, "status", None) in (None, "stopped")
-        if drift:
-            logger.warning(
-                "[disk-watchdog] backstop row %s DRIFT (%s) — REPAIRING via "
-                "the daemon-internal write path",
-                source_id,
-                ", ".join(drift),
-            )
-            updater = getattr(repo, "update_source_config", None)
-            if callable(updater):
-                try:
-                    repaired = await asyncio.to_thread(
-                        updater,
-                        source_id=source_id,
-                        source_type=getattr(row, "source_type", "scheduler"),
-                        name=getattr(row, "name", BACKSTOP_LABEL),
-                        config={**cfg, **expected},
-                        enabled=True,
-                        autostart=True,
-                    )
-                    if repaired is not None:
-                        row = repaired
-                except Exception:  # noqa: BLE001 — repair failure is LOUD
-                    logger.exception(
-                        "[disk-watchdog] backstop DRIFT REPAIR FAILED for %s "
-                        "(drift=%s) — the protected row remains non-canonical; "
-                        "operator attention required",
-                        source_id,
-                        ", ".join(drift),
-                    )
-            else:
-                logger.warning(
-                    "[disk-watchdog] backstop DRIFT (%s) on %s cannot be "
-                    "repaired (repository has no update path) — OPERATOR "
-                    "ATTENTION REQUIRED",
-                    ", ".join(drift),
-                    source_id,
-                )
-        if stopped or drift:
-            await self._reset_backstop_status(repo, source_id)
-            try:
-                from daemon.services import scheduling_service
-
-                started = await scheduling_service._rebuild_register_start(
-                    source_id, row
-                )
-                if not started:
-                    logger.warning(
-                        "[disk-watchdog] adopted backstop not started NOW — "
-                        "row reset to status=starting (durable: the next "
-                        "boot starts it)"
-                    )
-                    await self.alert_backstop_start_failed(
-                        source_id, context="adopt", error=None
-                    )
-            except Exception as exc:  # noqa: BLE001 — durable via status
-                logger.warning(
-                    "[disk-watchdog] adopted backstop start failed (durable: "
-                    "status=starting so the next boot starts it): %s",
-                    exc,
-                )
-                await self.alert_backstop_start_failed(
-                    source_id, context="adopt", error=str(exc)
-                )
-        self._backstop_source_id = source_id
-        return source_id
+        await _seed_reset_status(repo, source_id)
 
     def _find_system_row(self, repo: Any) -> Any | None:
         """The LIVE backstop row by SYSTEM IDENTITY (config ``system_key``).
@@ -1582,39 +1424,12 @@ class DiskWatchdogService:
         C2: identity is the config key, NEVER the human label — a rename
         (or a foreign row squatting the label) must not be able to
         shadow, duplicate, or hijack the protected backstop.
+
+        The scan itself is the SEEDER's generic identity scan (one
+        implementation for every system schedule member); this delegate
+        keeps the service's own call shape.
         """
-        try:
-            page_size = 200
-            offset = 0
-            while True:
-                page = list(
-                    repo.list_source_configs(None, None, page_size, offset)
-                    or []
-                )
-                for row in page:
-                    config = getattr(row, "config", None) or {}
-                    if not isinstance(config, dict):
-                        continue
-                    if config.get("system_key") != BACKSTOP_SYSTEM_KEY:
-                        continue
-                    if getattr(row, "status", None) in (None, "cancelled"):
-                        continue
-                    # R3: identity ALSO requires the PROTECTION FLAG — a
-                    # POST-planted keyed row (system_owned != True) must
-                    # NEVER be adopted as the protected backstop.
-                    if getattr(row, "system_owned", None) is not True:
-                        continue
-                    return row
-                if len(page) != page_size:
-                    return None
-                offset += page_size
-        except Exception as exc:  # noqa: BLE001 — M12: UNREADABLE ≠ absent
-            logger.warning(
-                "[disk-watchdog] backstop system-key scan failed (%s) — "
-                "UNREADABLE (mint must refuse; never treat as absent)",
-                exc,
-            )
-            return _SCAN_UNREADABLE
+        return _find_system_row_by_key(repo, BACKSTOP_SYSTEM_KEY)
 
     def _find_live_row(self, repo: Any, label: str) -> Any | None:
         """The live row owning ``label`` (the namespace scan, paged).
@@ -1622,32 +1437,7 @@ class DiskWatchdogService:
         USED ONLY to detect a LABEL SQUATTER before minting (C2) — the
         backstop identity itself is ``_find_system_row``.
         """
-        try:
-            page_size = 200
-            offset = 0
-            while True:
-                page = list(
-                    repo.list_source_configs(None, None, page_size, offset)
-                    or []
-                )
-                for row in page:
-                    if getattr(row, "name", None) == label and getattr(
-                        row, "status", None
-                    ) not in (None, "cancelled"):
-                        return row
-                if len(page) != page_size:
-                    return None
-                offset += page_size
-        except Exception as exc:  # noqa: BLE001 — an unreadable namespace
-            # degrades to "not found" for the UPSERT only; the row-write
-            # below is still unique-by-luck-safe (a duplicate label is a
-            # warning, not a fork of the mechanism)
-            logger.warning(
-                "[disk-watchdog] backstop label scan failed (%s) — "
-                "treating as absent",
-                exc,
-            )
-            return None
+        return _find_label_holder(repo, label)
 
     # ── alerts helper ───────────────────────────────────────────────────
 
