@@ -1074,73 +1074,81 @@ class MemoirPersonaGateService:
         return self._house_llm_call(prompt)
 
     def _house_llm_call(self, prompt: str) -> str:
-        """House failover caller using invoke_raw_with_failover.
+        """House caller: the shared STREAMING helper + a hard total cap.
 
-        THE ARGUMENT ORDER IS ``invoke_raw_with_failover(factory,
-        llm_config)`` (F1) — the reversed order raised
-        ``AttributeError: 'function' object has no attribute 'get'`` at
-        the first real call.
+        THE SEAM IS :func:`daemon.services.embedded_llm_stream.stream_text`
+        — the ONE helper every embedded (non-graph) LLM caller uses.  It
+        puts ``"stream": true`` on the wire, so llm-supervisor-proxy
+        emits ``: connected`` and a ``: heartbeat`` SSE comment every
+        5 s and Cloudflare's ~125 s read window can never kill the call
+        (a NON-streamed request sends zero bytes until the generation
+        completes and dies with HTTP 524).
 
-        The per-call timeout RIDES ``self._call_timeout_s`` (the
-        reflection service's ``call_timeout_s`` knob — F2), and the
-        helper's signature is ``httpx_timeout(timeout_s)`` — the
-        ``connect=`` keyword does not exist there.
+        THE GATE'S DELIBERATE SEMANTICS ARE UNCHANGED — only the
+        MECHANICS moved:
+
+        * the per-call timeout still RIDES ``self._call_timeout_s`` (the
+          reflection service's ``call_timeout_s`` knob — F2), and the cap
+          moves WITH it;
+        * the retry discipline is still THIN: ``transient_max=1`` /
+          ``timeout_max=1`` = ONE attempt per endpoint — the 180 s
+          per-call timeout is never multiplied by the ladder;
+        * the TOTAL worst case is still ``T + backoff + T`` =
+          180 + ~1-2 + 180 = 362 s at the shipped baseline (and it is now
+          ENFORCED: the helper's ``total_cap_s`` is a HARD mid-flight
+          cut, where the facade's ``wall_clock_cap_s`` was only a
+          BETWEEN-attempts stop).  The cap is DERIVED from the gate's own
+          timeout so a non-default knob rides with it;
+        * the empty-response guard and its error strings are unchanged.
         """
-        import openai
-
-        from daemon.services.llm_failover import (
-            current_failover_url,
-            invoke_raw_with_failover,
+        from daemon.services.embedded_llm_stream import stream_text
+        from daemon.services.memoir_reflection_service import (
+            MEMOIR_LLM_CALL_BACKOFF_MAX_S,
         )
-        from daemon.services.memoir_reflection_service import httpx_timeout
 
         config = self._llm_config
         model = str(config.get("model") or "quick")
-        api_key = str(config.get("api_key") or "")
-        base_url = config.get("base_url")
         timeout_s = float(self._call_timeout_s)
 
-        def _factory() -> str:
-            url = current_failover_url() or base_url
-            client = openai.OpenAI(
-                api_key=api_key,
-                base_url=url or None,
-                timeout=httpx_timeout(timeout_s),
-                max_retries=0,
-            )
-            response = client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.2,
-            )
-            choices = getattr(response, "choices", None) or []
-            if not choices:
-                raise ValueError("persona_gate_response_empty: no choices")
-            message = getattr(choices[0], "message", None)
-            content = getattr(message, "content", None)
-            if not content:
-                raise ValueError("persona_gate_response_empty: empty content")
-            return str(content)
+        # THE TOTAL CAP IS THE GATE'S DOCUMENTED WORST CASE:
+        #   180 s (the primary attempt)
+        # + ~1-2 s of backoff (``wait_exponential_jitter()``)
+        # + 180 s (the swap attempt)
+        # = 362 s.
+        #
+        # IT IS DERIVED, NOT HARD-CODED, so the cap RIDES the gate's own
+        # timeout knob exactly like the per-attempt deadline does (a
+        # hard-coded 362.0 would widen the bound at any smaller knob).
+        # At the SHIPPED baseline (the reflection knob = 180 s) it IS
+        # 362.0 s.
+        total_cap_s = timeout_s + MEMOIR_LLM_CALL_BACKOFF_MAX_S + timeout_s
 
-        # WHY these kwargs (per-call timeout treatment, sibling lane):
-        #   - wall_clock_cap_s=timeout_s: the gate's per-call timeout RIDES
-        #     the reflection lane's call_timeout_s knob (handed to the gate
-        #     by MemoirReflectionService, the F2 wiring), so the cap moves
-        #     with it.
-        #   - transient_max=1 / timeout_max=1: the facade's convention is
-        #     transient_max=N allows N-1 retries, so a 180 s per-call
-        #     timeout is never multiplied by the retry ladder.
-        #   - the facade's stop_after_delay fires BETWEEN attempts, so the
-        #     per-attempt httpx timeout is the real mid-call cut.
-        return str(
-            invoke_raw_with_failover(
-                _factory,
-                config,
-                transient_max=1,
-                timeout_max=1,
-                wall_clock_cap_s=timeout_s,
-            )
+        text = stream_text(
+            llm_config=config,
+            messages=[{"role": "user", "content": prompt}],
+            model=model,
+            temperature=0.2,
+            per_attempt_timeout_s=timeout_s,
+            total_cap_s=total_cap_s,
+            transient_max=1,
+            timeout_max=1,
+            sdk_max_retries=0,
         )
+        # THE EMPTY-RESPONSE GUARD (the gate's own — the shared facade
+        # runs its own guard INSIDE its retry scope, so it usually fires
+        # FIRST; this is the gate's own last line).
+        #
+        # THE LEGACY PAIR, APPLIED TO THE STREAMED TEXT: the helper
+        # aggregates the provider's turn into ONE string, so the legacy
+        # "no choices" (the provider returned no choice at all) and
+        # "empty content" (a choice whose text was empty) conditions
+        # COLLAPSE into the single empty-text case.  Both legacy error
+        # strings are kept VERBATIM.
+        if text is None:
+            raise ValueError("persona_gate_response_empty: no choices")
+        if not text:
+            raise ValueError("persona_gate_response_empty: empty content")
+        return str(text)
 
 
 __all__ = [

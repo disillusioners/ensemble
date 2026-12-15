@@ -353,56 +353,25 @@ def test_the_scored_episode_reports_the_score(repo):
     assert outcome.score == 6
     assert outcome.prompt_tokens > 0
 
-
 # ── the house LLM call ───────────────────────────────────────────────────
 
 
-#: The fake client's construction kwargs (module-level so the fake class
-#: — defined at module scope — can reach the recorder).
-_CLIENT_KWARGS: dict = {}
-
-
-class _FakeCompletions:
-    """The fake SDK's ``chat.completions`` surface."""
-
-    def create(self, **kwargs):
-        class _Message:
-            content = "5"
-
-        class _Choice:
-            message = _Message()
-
-        class _Response:
-            choices = [_Choice()]
-
-        return _Response()
-
-
-class _FakeClient:
-    """The fake SDK client — it records the construction kwargs."""
-
-    def __init__(self, **kwargs):
-        _CLIENT_KWARGS.update(kwargs)
-        self.chat = type("_Chat", (), {"completions": _FakeCompletions()})()
-
-
-def test_the_house_client_disables_the_sdk_retry_and_keeps_the_backup_url(
+def test_the_house_call_disables_the_sdk_retry_and_keeps_the_backup_url(
     repo, monkeypatch
 ):
     """THE HTTP-REQUEST CEILING depends on this.
 
-    * ``max_retries=0`` — the SDK's own retry is OFF, so the facade's
-      6-attempt ladder (3 without a backup) is the ONLY ladder and one
-      attempt is exactly ONE HTTP request;
-    * ``base_url_backup`` — the raw dict keeps it, so the HA facade can
-      actually swap to the backup URL.
+    * ``sdk_max_retries=0`` — the SDK's own retry is OFF, so the facade's
+      ladder is the ONLY ladder and one attempt is exactly ONE HTTP
+      request;
+    * ``base_url_backup`` — the handed ``llm_config`` keeps it, so the HA
+      facade can actually swap to the backup URL;
+    * the lane hands the helper a PER-CALL budget (its own
+      ``call_timeout_s`` knob, 30 s) and the documented HARD TOTAL
+      (30 + 2 + 30 = 62 s) — never the helper's 180 s defaults.
     """
-    captured: dict = {}
-    _CLIENT_KWARGS.clear()
-
-    # THE TRUE CEILING, read from the live code (not from memory) — and
-    # read BEFORE the facade is patched, so the signature is the REAL
-    # one and not the test double's.
+    # THE TRUE CEILING, read from the live code (not from memory) — the
+    # facade's shared defaults are UNCHANGED by this migration.
     import inspect
 
     from daemon.llm_error_classifier import derive_ha_attempt_ceiling
@@ -414,19 +383,15 @@ def test_the_house_client_disables_the_sdk_retry_and_keeps_the_backup_url(
     assert derive_ha_attempt_ceiling(3, 2, failover_active=False) == 3
     assert derive_ha_attempt_ceiling(3, 2, failover_active=True) == 6
 
-    import openai
+    captured: dict = {}
 
-    monkeypatch.setattr(openai, "OpenAI", _FakeClient)
+    def _fake_stream_text(**kwargs):
+        captured.update(kwargs)
+        return "5"
 
-    def _fake_invoke(factory, llm_config, **kwargs):
-        captured["llm_config"] = dict(llm_config)
-        captured["factory_kwargs"] = kwargs
-        return factory()
-
-    import daemon.services.llm_failover as failover
-
-    monkeypatch.setattr(failover, "invoke_raw_with_failover", _fake_invoke)
-    monkeypatch.setattr(failover, "current_failover_url", lambda: None)
+    monkeypatch.setattr(
+        "daemon.services.embedded_llm_stream.stream_text", _fake_stream_text
+    )
 
     service = MemoirPoignancyService(
         repository=repo,
@@ -440,16 +405,19 @@ def test_the_house_client_disables_the_sdk_retry_and_keeps_the_backup_url(
     )
     assert service._house_llm_call("hello") == "5"
 
-    assert _CLIENT_KWARGS["max_retries"] == 0
+    # THE SDK'S OWN RETRY IS OFF — the facade owns the retry discipline.
+    assert captured["sdk_max_retries"] == 0
+    # THE BACKUP VALUE SURVIVES TO THE HELPER (which hands the ORIGINAL
+    # dict to the facade) — a strip here would silently disable the swap.
     assert captured["llm_config"].get("base_url_backup") == (
         "http://backup.invalid/v1"
     )
-    # The lane now hands the facade a PER-CALL budget instead of inheriting
-    # the shared 45.0 s default: the budget rides the poignancy lane's own
-    # call_timeout_s knob (30.0 s).
-    assert captured["factory_kwargs"]["transient_max"] == 1
-    assert captured["factory_kwargs"]["timeout_max"] == 1
-    assert captured["factory_kwargs"]["wall_clock_cap_s"] == 30.0
+    # THE LANE'S OWN BUDGET — not the helper's 180 s / 180 s defaults.
+    assert captured["per_attempt_timeout_s"] == 30.0
+    assert captured["total_cap_s"] == 62.0
+    # THE RETRY DISCIPLINE IS THIN: one attempt per endpoint.
+    assert captured["transient_max"] == 1
+    assert captured["timeout_max"] == 1
 
 
 # ── the knob truth table (AC4 / V2-D 4.7 / 4.9) ─────────────────────────

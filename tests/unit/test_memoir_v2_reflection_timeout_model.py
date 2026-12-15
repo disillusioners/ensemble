@@ -1,23 +1,26 @@
 """Memoir Store v2 — the REFLECTION LANE's timeout budget + model lane.
 
-What this suite pins (the two live defects of the reflection lane):
+What this suite pins (the lane's two live defects, now carried through the
+shared STREAMING helper):
 
-* **THE OUTER BUDGET** — the reflection call's WHOLE budget is the
-  per-call timeout (180 s), and it must reach the house facade as
-  ``wall_clock_cap_s``.  The facade's SHARED default is 45.0 s, so a
-  service that raised only its own constant and did NOT pass the
-  per-call keyword form would still be cut at 45 s: the call died with
-  an ``APITimeoutError`` after ~48 s, every pass, forever (live
-  journal: ``syntheses=0 llm_calls=1``).  T1 is the pin that FAILS on
-  exactly that mutation;
+* **THE OUTER BUDGET** — the lane's per-attempt deadline (its own
+  ``call_timeout_s``, 180 s) and its HARD TOTAL cap (the documented
+  ``T + backoff + T`` = 362 s) must reach
+  :func:`daemon.services.embedded_llm_stream.stream_text` PER SITE.  The
+  helper's defaults are 180 s / 180 s / 3 / 2 — a site that passes
+  nothing inherits them, and the facade's SHARED wall-clock default is
+  45.0 s, so a service that stopped passing its budget would have the
+  call cut far short of its documented window.  T1 is the pin that
+  FAILS on exactly that mutation;
 * **THE TOTAL WALL CLOCK** — the facade's ``wall_clock_cap_s`` is an
   INPUT to tenacity's stop predicate, NOT a hard total: it is checked
-  BETWEEN attempts, after the wait is computed.  The TOTAL of one
-  reflection call is therefore ``C + backoff + T`` = 180 + ≤2 + 180 =
-  362 s — which now OUTLIVES the 180 s tick budget (the tick budget is
-  a PRE-DISPATCH check BETWEEN chunks and NEVER aborts an in-flight
-  call).  T8 MEASURES that shape (with ``time.monotonic``)
-  through the REAL facade — never the network;
+  BETWEEN attempts, after the wait is computed, so a primary that fails
+  just under it still buys a SECOND attempt with a FRESH per-attempt
+  read timeout and the total is ``T + backoff + T`` = 362 s.  The helper
+  now ENFORCES that total with its own hard mid-flight cap
+  (``total_cap_s``), and T8 MEASURES the ladder through the REAL helper
+  (the fake engine client plays a per-attempt SCRIPT) — never the
+  network;
 * **THE MODEL LANE** — the reflection lane asks for the cheap
   ``quick`` lane, NOT the global ``OPENAI_MODEL`` (= ``agentic`` on
   live).  A measured live call of the REAL reflection prompt took
@@ -28,12 +31,13 @@ What this suite pins (the two live defects of the reflection lane):
   backup endpoint, 2 with one) — the ladder must not multiply the
   180 s budget.
 
-NO network, NO provider contact, NO database: the ``openai`` client is
-a local fake and the facade is driven in-process.
+NO network, NO provider contact, NO database: the shared helper is
+either a recording FAKE (T1/T3 — the call-args pin) or driven end to end
+with a fake ENGINE CLIENT (T2/T8), and the facade is the real one.
 
 Precedent: ``tests/unit/test_memoir_v2_reflection_service.py`` (the
 SQLite in-memory lane) and ``tests/unit/test_memoir_v2_jev_classifier.py``
-(the fake-``openai`` helper).
+(the persona-gate lane).
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ import pytest
 from daemon.config import MemoirReflectionConfig
 from daemon.services import llm_failover
 from daemon.services.memoir_reflection_service import (
+    MEMOIR_LLM_CALL_BACKOFF_MAX_S,
     MEMOIR_REFLECTION_CALL_TIMEOUT_S,
     MEMOIR_REFLECTION_MODEL,
     MemoirReflectionService,
@@ -94,42 +99,105 @@ def _clean_lane_env(monkeypatch):
 # ── the helpers ───────────────────────────────────────────────────────────
 
 
-def _install_fake_openai(monkeypatch, content: str = "OK"):
-    """Install a fake ``openai.OpenAI`` — NO network, NO provider contact."""
-    import openai
+def _install_fake_stream_text(monkeypatch, text: str = "OK"):
+    """Install a fake ``stream_text`` — NO network, NO provider contact.
 
+    THE SEAM IS THE HELPER: the three memoir lanes import
+    ``stream_text`` INSIDE the call (a call-time import), so patching
+    the helper's OWN module attribute is load-bearing.  The fake records
+    the CALL ARGS (the per-site budget) and returns a canned text.
+    """
     calls: list[dict] = []
+
+    def _fake_stream_text(**kwargs):
+        calls.append(kwargs)
+        return text
+
+    monkeypatch.setattr(
+        "daemon.services.embedded_llm_stream.stream_text", _fake_stream_text
+    )
+    return calls
+
+
+def _install_scripted_client(monkeypatch, script):
+    """Install a fake ENGINE client driven by a per-attempt SCRIPT.
+
+    ``script`` is a list of behaviours, ONE PER ATTEMPT, in order:
+
+    * ``("ok", sleep_s, text)`` — sleep, then answer with ``text``;
+    * ``("timeout", sleep_s)`` — sleep, then raise
+      ``openai.APITimeoutError`` (what the ``httpx`` READ timeout raises
+      when a peer stops answering);
+    * ``("status", sleep_s, code)`` — sleep, then raise an
+      ``openai.InternalServerError`` with that status (503 is the
+      retryable-status shape the facade swaps on).
+
+    The fake stands in for ``daemon.graph.ThinkingChatOpenAI`` (the
+    helper imports it at call time), so the WHOLE real stack runs —
+    the helper, the real ``clean_llm_config`` choke point, the real HA
+    facade — with no network and no provider contact.  It records the
+    CONSTRUCTION kwargs (the wire-level contract) and every attempt
+    (the endpoint the FailoverController had pointed the client at).
+
+    ``root_client`` / ``root_async_client`` carry a plain settable
+    ``base_url``: that is exactly the attribute the facade's
+    ``FailoverController`` rewrites on a swap.
+    """
+    import httpx
+    import openai
+    from langchain_core.messages import AIMessage
+
+    attempts: list[dict] = []
     created: list[object] = []
 
-    class _FakeMessage:
-        def __init__(self, text: str) -> None:
-            self.content = text
+    # The REAL class supplies the class-level defaults ``clean_llm_config``
+    # reads (``default_streaming`` / ``default_request_timeout`` /
+    # ``default_request_gzip``) — the fake only overrides CONSTRUCTION and
+    # ``invoke``, so the choke point runs against the production defaults.
+    import daemon.graph as graph_mod
 
-    class _FakeChoice:
-        def __init__(self, text: str) -> None:
-            self.message = _FakeMessage(text)
+    class _RootClient:
+        def __init__(self, base_url) -> None:
+            self.base_url = base_url
 
-    class _FakeResponse:
-        def __init__(self, text: str) -> None:
-            self.choices = [_FakeChoice(text)]
+    class _FakeThinkingClient:
+        # The class-level defaults ``clean_llm_config`` reads — copied
+        # from the REAL class so the choke point runs against the
+        # production values.
+        default_streaming = graph_mod.ThinkingChatOpenAI.default_streaming
+        default_request_gzip = graph_mod.ThinkingChatOpenAI.default_request_gzip
+        default_request_timeout = graph_mod.ThinkingChatOpenAI.default_request_timeout
 
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            calls.append(kwargs)
-            return _FakeResponse(content)
-
-    class _FakeChat:
-        def __init__(self) -> None:
-            self.completions = _FakeCompletions()
-
-    class _FakeOpenAI:
         def __init__(self, **kwargs) -> None:
             self.kwargs = kwargs
-            self.chat = _FakeChat()
+            self.root_client = _RootClient(kwargs.get("base_url"))
+            self.root_async_client = self.root_client
             created.append(self)
 
-    monkeypatch.setattr(openai, "OpenAI", _FakeOpenAI)
-    return calls, created
+        def invoke(self, messages, **kwargs):
+            index = len(attempts)
+            behaviour = script[index] if index < len(script) else script[-1]
+            kind = behaviour[0]
+            sleep_s = float(behaviour[1])
+            if sleep_s > 0:
+                time.sleep(sleep_s)
+            endpoint = self.root_client.base_url
+            attempts.append(
+                {"index": index, "kind": kind, "endpoint": endpoint}
+            )
+            request = httpx.Request("POST", endpoint or "http://127.0.0.1:9/v1")
+            if kind == "ok":
+                return AIMessage(content=behaviour[2])
+            if kind == "timeout":
+                raise openai.APITimeoutError(request=request)
+            # "status" — a retryable HTTP status (503).
+            response = httpx.Response(int(behaviour[2]), request=request)
+            raise openai.InternalServerError(
+                "the peer is unwell", response=response, body=None
+            )
+
+    monkeypatch.setattr(graph_mod, "ThinkingChatOpenAI", _FakeThinkingClient)
+    return attempts, created
 
 
 def _service(
@@ -168,48 +236,45 @@ def _service(
 # ── T1: the OUTER-BUDGET pin ──────────────────────────────────────────────
 
 
-def test_the_facade_receives_the_outer_budget(monkeypatch):
-    """T1: the per-call timeout reaches the facade as ``wall_clock_cap_s``.
+def test_the_site_hands_the_outer_budget_to_the_shared_helper(monkeypatch):
+    """T1: the lane's budget reaches the shared helper — PER SITE.
 
-    THE POINT OF THIS PIN: the facade's SHARED default is 45.0 s, so
-    raising the memoir-side constant ALONE is NOT enough — the facade
-    would still cut the call at 45 s.  The fake facade below mirrors the
-    REAL facade's signature (including its 45.0 shared default), so a
-    service that stops passing the keyword receives 45.0 here and this
-    test goes RED.
+    THE POINT OF THIS PIN: the helper's DEFAULTS are 180 s / 180 s / 3 / 2
+    and the facade's SHARED wall-clock default is 45.0 s, so a service
+    that passed NOTHING would inherit a budget that is not this lane's —
+    the call would be cut far short of its documented window.  The fake
+    helper records the call args, so a service that stops passing the
+    per-site budget lands on the helper's defaults here and this test
+    goes RED.
+
+    THE TWO NUMBERS ARE SEPARATE CLAIMS: ``per_attempt_timeout_s`` is
+    the lane's OWN per-attempt read deadline (180 s), while
+    ``total_cap_s`` is the lane's DOCUMENTED TOTAL worst case
+    (180 + backoff + 180 = 362 s — the helper's HARD mid-flight cap).
     """
-    captured: dict = {}
-
-    def _fake_invoke(
-        factory,
-        llm_config,
-        *,
-        transient_max: int = 3,
-        timeout_max: int = 2,
-        wall_clock_cap_s: float = 45.0,
-    ):
-        captured.update(
-            transient_max=transient_max,
-            timeout_max=timeout_max,
-            wall_clock_cap_s=wall_clock_cap_s,
-        )
-        return factory()
-
-    monkeypatch.setattr(llm_failover, "invoke_raw_with_failover", _fake_invoke)
-    _install_fake_openai(monkeypatch)
+    calls = _install_fake_stream_text(monkeypatch)
 
     service = _service()
     service._house_llm_call("hello")
 
-    # THE PER-CALL WIRING: the facade receives the lane's OWN number —
-    # 180 s, the per-attempt read timeout AND the between-attempts cap.
-    assert captured["wall_clock_cap_s"] == LANE_TIMEOUT_S
-    # ... AND IT IS NOT THE SHARED 45.0 DEFAULT: a service that stopped
-    # passing the keyword form would land on 45.0 here and go RED.
-    assert captured["wall_clock_cap_s"] != 45.0
+    assert len(calls) == 1
+    call = calls[0]
+    # THE PER-ATTEMPT DEADLINE IS THE LANE'S OWN NUMBER — 180 s.
+    assert call["per_attempt_timeout_s"] == LANE_TIMEOUT_S
+    # THE HARD TOTAL CAP IS THE DOCUMENTED WORST CASE — 362 s.  It is
+    # NOT the helper's 180 s default: that would silently HALVE the
+    # lane's documented failover window.
+    assert call["total_cap_s"] == LANE_TOTAL_BOUND_S
+    assert call["total_cap_s"] != 180.0
     # THE RETRY DISCIPLINE IS THIN: one attempt per endpoint.
-    assert captured["transient_max"] == 1
-    assert captured["timeout_max"] == 1
+    assert call["transient_max"] == 1
+    assert call["timeout_max"] == 1
+    # THE SDK'S OWN RETRY IS OFF — the facade owns the retry discipline.
+    assert call["sdk_max_retries"] == 0
+    # THE OTHER PER-SITE PARAMETERS ARE THIS LANE'S — not the helper's.
+    assert call["temperature"] == 0.2
+    assert call["messages"] == [{"role": "user", "content": "hello"}]
+    assert call["llm_config"] == service._llm_config
 
 
 def test_the_facades_shared_default_is_untouched():
@@ -223,44 +288,61 @@ def test_the_facades_shared_default_is_untouched():
     assert signature.parameters["wall_clock_cap_s"].default == 45.0
 
 
-# ── T2: the client's own timeout ──────────────────────────────────────────
+# ── T2: the client's own deadline + the wire flag ─────────────────────────
 
 
-def test_the_client_timeout_is_the_lane_budget(monkeypatch):
-    """T2: the constructed client's read timeout is the lane's budget."""
-    _calls, created = _install_fake_openai(monkeypatch)
+def test_the_client_is_streaming_with_the_lane_budget(monkeypatch):
+    """T2: the constructed client's deadline is the lane's budget.
+
+    MEASURED THROUGH THE REAL HELPER (only the engine client is faked):
+    the helper hands ``clean_llm_config`` the lane's per-attempt timeout
+    as ``request_timeout``, keeps the SDK's own retry OFF, and the
+    streaming default puts ``"stream": true`` on the wire — the whole
+    point of the migration (a non-streamed POST dies at Cloudflare's
+    ~125 s read window).
+    """
+    _attempts, created = _install_scripted_client(
+        monkeypatch, [("ok", 0.0, "OK")]
+    )
 
     service = _service()
     service._house_llm_call("hello")
 
-    assert created, "the house lane must construct the OpenAI client"
-    timeout = created[0].kwargs["timeout"]
-    # THE READ AXIS IS THE PER-ATTEMPT TIMEOUT: 180 s (the same number
-    # the facade receives as its between-attempts cap).
-    assert float(timeout.read) == LANE_TIMEOUT_S
-    # THE CONNECT AXIS IS A DIFFERENT AXIS — it stays at 5 s.
-    assert float(timeout.connect) == 5.0
+    assert created, "the house lane must construct the engine client"
+    kwargs = created[0].kwargs
+    # THE READ AXIS IS THE PER-ATTEMPT TIMEOUT: 180 s.
+    assert kwargs["request_timeout"] == LANE_TIMEOUT_S
     # THE SDK'S OWN RETRY IS OFF — the facade owns the retry discipline.
-    assert created[0].kwargs["max_retries"] == 0
+    assert kwargs["max_retries"] == 0
+    # THE WIRE IS STREAMED — the proxy's heartbeats keep it alive.
+    assert kwargs["streaming"] is True
+    # THE LANE'S PURPOSE-BOUND MODEL AND TEMPERATURE REACH THE WIRE.
+    assert kwargs["model"] == LANE_MODEL
+    assert kwargs["temperature"] == 0.2
+    # THE PROXY IDENTITY PAIR + THE BUFFERING HEADER.
+    headers = kwargs["default_headers"]
+    assert headers["x-proxy-app"] == "ensemble"
+    assert headers["x-proxy-interleaved-thinking"] == "True"
+    assert headers["X-LLMProxy-Buffer-Response"] == "true"
 
 
 # ── T3: the REFLECTION-PATH model pin ─────────────────────────────────────
 
 
 def test_the_reflection_path_asks_for_the_quick_lane(monkeypatch):
-    """T3: the model that reaches the provider is the lane's ``quick``.
+    """T3: the model handed to the helper is the lane's ``quick``.
 
     This is a PATH pin, not a constant assertion: the boot-time dict
     carries the GLOBAL model (``agentic``) on purpose, so the assertion
-    only passes if the lane's own knob actually wins on the way to
-    ``chat.completions.create``.
+    only passes if the lane's own knob actually wins on the way to the
+    helper (which applies it to the wire config).
     """
-    calls, _created = _install_fake_openai(monkeypatch)
+    calls = _install_fake_stream_text(monkeypatch)
 
     service = _service()
     service._house_llm_call("hello")
 
-    assert calls, "the house lane must reach the provider"
+    assert calls, "the house lane must reach the shared helper"
     assert calls[0]["model"] == LANE_MODEL
     assert calls[0]["model"] != GLOBAL_MODEL
 
@@ -276,7 +358,7 @@ def test_the_env_knob_overrides_the_lane_model(monkeypatch):
     settings = resolve_reflection_settings()
     assert settings.model == GLOBAL_MODEL
 
-    calls, _created = _install_fake_openai(monkeypatch)
+    calls = _install_fake_stream_text(monkeypatch)
     service = _service(settings=settings)
     service._house_llm_call("hello")
 
@@ -446,18 +528,22 @@ def test_the_module_constant_is_the_lane_budget():
 
 # ── T8: the MEASURED total wall clock ─────────────────────────────────────
 #
-# THE SHAPE (the front door's ruling): the facade's ``wall_clock_cap_s``
-# is an INPUT to tenacity's stop predicate, NOT a hard total —
-# ``stop_after_delay(C)`` is checked BETWEEN attempts, and only AFTER the
-# wait has been computed.  A primary that fails JUST UNDER the cap
-# therefore still buys a SECOND attempt with a FRESH per-attempt
-# timeout, and the TOTAL of one reflection call is
+# THE SHAPE (unchanged by the migration): the facade's
+# ``wall_clock_cap_s`` is an INPUT to tenacity's stop predicate, NOT a
+# hard total — ``stop_after_delay`` is checked BETWEEN attempts, so a
+# primary that fails JUST UNDER the attempt deadline still buys a SECOND
+# attempt with a FRESH per-attempt read timeout, and the TOTAL of one
+# reflection call is
 #
-#     C (the cap) + backoff (≤ 2 s) + T (the per-attempt timeout).
+#     T (the per-attempt deadline) + backoff (≤ 2 s) + T.
 #
-# THE LEGS BELOW MEASURE that shape through the REAL facade
-# (:func:`daemon.services.llm_failover.invoke_raw_with_failover`) with a
-# monkeypatched ``openai.OpenAI`` — never the network.
+# WHAT THE MIGRATION ADDED: the helper's ``total_cap_s`` is a HARD
+# mid-flight cut at exactly that documented total (362 s at the shipped
+# 180 s baseline), so the total is now ENFORCED as well as derived.
+#
+# THE LEGS BELOW MEASURE the ladder end to end through the REAL helper
+# + the REAL facade (only the ENGINE CLIENT is a per-attempt script) —
+# never the network.
 
 #: The per-attempt timeout the measuring legs run at.  It is SMALL on
 #: purpose: the SHAPE of the bound is scale-invariant, and 0.3 s keeps
@@ -475,85 +561,10 @@ BACKOFF_MAX_S = 2.0
 SCHED_TOL_S = 0.35
 
 #: The endpoints the measuring legs use (the fake client records which
-#: one each attempt was built against — that is how a leg proves the
-#: ladder reached the backup).
+#: one each attempt was pointed at — that is how a leg proves the ladder
+#: reached the backup).
 PRIMARY_URL = "http://127.0.0.1:9/v1"
 BACKUP_URL = "http://127.0.0.1:10/v1"
-
-
-def _install_scripted_openai(monkeypatch, script):
-    """Install a fake ``openai.OpenAI`` driven by a per-attempt SCRIPT.
-
-    ``script`` is a list of behaviours, ONE PER ATTEMPT, in order:
-
-    * ``("ok", sleep_s, text)`` — sleep, then answer with ``text``;
-    * ``("timeout", sleep_s)`` — sleep, then raise
-      ``openai.APITimeoutError`` (what the ``httpx`` READ timeout
-      raises when a peer stops answering);
-    * ``("status", sleep_s, code)`` — sleep, then raise an
-      ``openai.APIStatusError`` with that status (503 is the
-      retryable-status shape the facade swaps on).
-
-    The fake RECORDS every attempt — the endpoint the client was built
-    against and the behaviour it played.  NO network, NO provider
-    contact.
-    """
-    import httpx
-    import openai
-
-    attempts: list[dict] = []
-
-    class _FakeMessage:
-        def __init__(self, text: str) -> None:
-            self.content = text
-
-    class _FakeChoice:
-        def __init__(self, text: str) -> None:
-            self.message = _FakeMessage(text)
-
-    class _FakeResponse:
-        def __init__(self, text: str) -> None:
-            self.choices = [_FakeChoice(text)]
-
-    class _FakeCompletions:
-        def __init__(self, endpoint: str | None) -> None:
-            self._endpoint = endpoint
-
-        def create(self, **kwargs):
-            index = len(attempts)
-            behaviour = script[index] if index < len(script) else script[-1]
-            kind = behaviour[0]
-            sleep_s = float(behaviour[1])
-            if sleep_s > 0:
-                time.sleep(sleep_s)
-            attempts.append(
-                {"index": index, "kind": kind, "endpoint": self._endpoint}
-            )
-            request = httpx.Request(
-                "POST", self._endpoint or "http://127.0.0.1:9/v1"
-            )
-            if kind == "ok":
-                return _FakeResponse(behaviour[2])
-            if kind == "timeout":
-                raise openai.APITimeoutError(request=request)
-            # "status" — a retryable HTTP status (503).
-            response = httpx.Response(int(behaviour[2]), request=request)
-            raise openai.InternalServerError(
-                "the peer is unwell", response=response, body=None
-            )
-
-    class _FakeChat:
-        def __init__(self, endpoint: str | None) -> None:
-            self.completions = _FakeCompletions(endpoint)
-
-    class _FakeOpenAI:
-        def __init__(self, **kwargs) -> None:
-            self.kwargs = kwargs
-            self.endpoint = kwargs.get("base_url")
-            self.chat = _FakeChat(self.endpoint)
-
-    monkeypatch.setattr(openai, "OpenAI", _FakeOpenAI)
-    return attempts
 
 
 def _measuring_service(timeout_s: float = MEASURE_TIMEOUT_S):
@@ -569,15 +580,24 @@ def _measuring_service(timeout_s: float = MEASURE_TIMEOUT_S):
     )
 
 
+def _measuring_total_cap(timeout_s: float = MEASURE_TIMEOUT_S) -> float:
+    """The HARD total cap the lane derives for a given per-call timeout.
+
+    The site derives it as ``T + backoff + T`` — the documented worst
+    case — so at the measurement scale it is ``0.3 + 2.0 + 0.3 = 2.6``.
+    """
+    return timeout_s + MEMOIR_LLM_CALL_BACKOFF_MAX_S + timeout_s
+
+
 def _neutralise_the_wait(monkeypatch):
     """Zero the tenacity backoff for a STRUCTURAL measurement.
 
     ``wait_exponential_jitter()`` is a CONSTANT 1-2 s — it does NOT
     scale with the per-attempt timeout, so at the measurement scale it
     would DOMINATE the timing and mask the structure the leg exists to
-    prove (C + T).  The constant is added back ANALYTICALLY in the
-    bound assertion, and the SECOND leg measures the production shape
-    (with the REAL wait) end to end.
+    prove (T + T).  The constant is added back ANALYTICALLY in the
+    bound assertion, and the OTHER leg measures the real shape (with
+    the REAL wait) end to end.
     """
     monkeypatch.setattr(
         llm_failover,
@@ -586,35 +606,31 @@ def _neutralise_the_wait(monkeypatch):
     )
 
 
-def test_the_total_wall_clock_is_cap_plus_attempt(monkeypatch):
-    """T8 (LEG 1): the TOTAL wall clock is C + backoff + T — MEASURED.
+def test_the_slow_primary_still_buys_the_backup_attempt(monkeypatch):
+    """T8 (LEG 1): a primary just under the deadline still buys the swap.
 
     THE SHAPE: the facade's ``wall_clock_cap_s`` is an INPUT to
     tenacity's stop predicate, NOT a hard total, so a primary that
-    fails JUST UNDER the cap still buys a SECOND attempt with a FRESH
-    per-attempt timeout.
+    fails JUST UNDER the per-attempt deadline still buys a SECOND
+    attempt with a FRESH per-attempt read timeout.
 
-    THE MEASUREMENT: the primary sleeps just under the cap and raises
-    a timeout (what the ``httpx`` READ timeout raises); the backup
-    sleeps the FULL per-attempt timeout and raises the same way.  The
-    measured total must stay inside the derived bound — and it must be
-    measurably BELOW the old doubled (~362 s) shape.
+    THE MEASUREMENT runs through the REAL helper + the REAL facade
+    (only the ENGINE CLIENT is a per-attempt script): the primary
+    sleeps just under the deadline and raises a timeout (what the
+    ``httpx`` READ timeout raises); the backup sleeps the FULL deadline
+    and raises the same way.
 
-    THE WAIT IS NEUTRALISED HERE (see :func:`_neutralise_the_wait`): the
-    backoff is a CONSTANT 1-2 s, so at this scale it would mask the
-    structure.  The constant is added back in the bound assertion.
+    THE WAIT IS NEUTRALISED HERE (see :func:`_neutralise_the_wait`) so
+    the structural claim (T + T) is not masked by the constant backoff;
+    the backoff is added back in the bound assertion and PAID FOR REAL
+    in the next leg.
     """
-    from daemon.services import memoir_reflection_service as svc_mod
-
-    monkeypatch.setattr(
-        svc_mod, "MEMOIR_REFLECTION_CALL_CONNECT_TIMEOUT_S", MEASURE_TIMEOUT_S
-    )
     _neutralise_the_wait(monkeypatch)
 
-    attempts = _install_scripted_openai(
+    attempts, _created = _install_scripted_client(
         monkeypatch,
         [
-            # the primary: JUST UNDER the cap — so the ladder survives
+            # the primary: JUST UNDER the per-attempt deadline
             ("timeout", MEASURE_TIMEOUT_S * 0.9),
             # the backup: a FULL per-attempt attempt
             ("timeout", MEASURE_TIMEOUT_S),
@@ -634,82 +650,35 @@ def test_the_total_wall_clock_is_cap_plus_attempt(monkeypatch):
 
     # THE MEASUREMENT IS REAL: both sleeps actually happened.
     assert elapsed >= 1.9 * MEASURE_TIMEOUT_S - 0.1
-    # THE STRUCTURAL BOUND: C + T (the backoff is zeroed in this leg).
+    # THE STRUCTURAL BOUND: T + T (the backoff is zeroed in this leg).
     assert elapsed <= 2 * MEASURE_TIMEOUT_S + SCHED_TOL_S
     # ... AND THE TOTAL IS MEASURABLY BELOW THE OLD DOUBLED SHAPE.
     assert elapsed < 3 * MEASURE_TIMEOUT_S + SCHED_TOL_S
     # THE DERIVED BOUND WITH THE BACKOFF ADDED BACK (the production
-    # shape: cap + backoff + attempt).
+    # shape: T + backoff + T — which IS the hard cap the lane passes).
     assert elapsed <= (
         MEASURE_TIMEOUT_S + BACKOFF_MAX_S + MEASURE_TIMEOUT_S + SCHED_TOL_S
     )
+    # THE HARD CAP DID NOT CUT THE LADDER: the total stayed inside it.
+    assert elapsed < _measuring_total_cap()
     print(
         "[memoir-t8] LEG 1 (structural, wait neutralised): "
-        f"T={MEASURE_TIMEOUT_S}s C={MEASURE_TIMEOUT_S}s "
+        f"T={MEASURE_TIMEOUT_S}s cap={_measuring_total_cap():.3f}s "
         f"elapsed={elapsed:.3f}s "
         f"bound={2 * MEASURE_TIMEOUT_S + SCHED_TOL_S:.3f}s"
     )
 
 
-def test_the_total_wall_clock_with_the_real_backoff_stays_inside_the_bound(
-    monkeypatch,
-):
+def test_the_real_backoff_is_paid_inside_the_documented_bound(monkeypatch):
     """T8 (LEG 1b): the PRODUCTION shape, with the REAL tenacity wait.
 
-    The same two slow failures, but with tenacity's own backoff
+    A primary that fails FAST (an immediate retryable status) buys the
+    backup attempt, with tenacity's own backoff
     (``wait_exponential_jitter()`` = 1 s + U(0, 1)) in play: the total
-    must be the DERIVED BOUND — ``C + backoff + T`` — and it must
-    really have paid the backoff (the elapsed time proves the wait was
-    NOT skipped).
+    is the DERIVED BOUND — ``T + backoff + T`` — and the elapsed time
+    proves the wait was NOT skipped AND that the hard cap did not fire.
     """
-    from daemon.services import memoir_reflection_service as svc_mod
-
-    monkeypatch.setattr(
-        svc_mod, "MEMOIR_REFLECTION_CALL_CONNECT_TIMEOUT_S", MEASURE_TIMEOUT_S
-    )
-
-    attempts = _install_scripted_openai(
-        monkeypatch,
-        [
-            ("timeout", MEASURE_TIMEOUT_S * 0.9),
-            ("timeout", MEASURE_TIMEOUT_S),
-        ],
-    )
-
-    service = _measuring_service()
-    started = time.monotonic()
-    with pytest.raises(Exception):
-        service._house_llm_call("hello")
-    elapsed = time.monotonic() - started
-
-    assert len(attempts) == 2
-    assert attempts[0]["endpoint"] == PRIMARY_URL
-    assert attempts[1]["endpoint"] == BACKUP_URL
-
-    # THE BACKOFF WAS REALLY PAID (tenacity waits >= 1 s before the
-    # second attempt).
-    assert elapsed >= MEASURE_TIMEOUT_S * 0.9 + 1.0
-    # THE DERIVED BOUND: C + backoff + T.
-    assert elapsed <= (
-        MEASURE_TIMEOUT_S + BACKOFF_MAX_S + MEASURE_TIMEOUT_S + SCHED_TOL_S
-    )
-    print(
-        "[memoir-t8] LEG 1b (real tenacity wait): "
-        f"T={MEASURE_TIMEOUT_S}s C={MEASURE_TIMEOUT_S}s "
-        f"elapsed={elapsed:.3f}s "
-        f"bound={MEASURE_TIMEOUT_S + BACKOFF_MAX_S + MEASURE_TIMEOUT_S + SCHED_TOL_S:.3f}s"
-    )
-
-
-def test_a_fast_primary_failure_still_reaches_the_backup(monkeypatch):
-    """T8 (LEG 2): a FAST primary failure still reaches the backup.
-
-    THE LADDER IS KEPT: the cap is a stop-predicate input, not a hard
-    total, so a primary that fails FAST (a 503, well under the cap)
-    buys the backup attempt — and the whole call still finishes inside
-    the derived bound.
-    """
-    attempts = _install_scripted_openai(
+    attempts, _created = _install_scripted_client(
         monkeypatch,
         [
             # the primary: an immediate retryable status
@@ -730,23 +699,30 @@ def test_a_fast_primary_failure_still_reaches_the_backup(monkeypatch):
     assert len(attempts) == 2
     assert attempts[0]["endpoint"] == PRIMARY_URL
     assert attempts[1]["endpoint"] == BACKUP_URL
-    # ... AND THE TOTAL IS INSIDE THE DERIVED BOUND.
+
+    # THE BACKOFF WAS REALLY PAID (tenacity waits >= 1 s before the
+    # second attempt).
+    assert elapsed >= 1.0
+    # THE DERIVED BOUND: T + backoff + T.
     assert elapsed <= (
         MEASURE_TIMEOUT_S + BACKOFF_MAX_S + MEASURE_TIMEOUT_S + SCHED_TOL_S
     )
+    # THE HARD CAP DID NOT FIRE.
+    assert elapsed < _measuring_total_cap()
     print(
-        "[memoir-t8] LEG 2 (fast primary -> backup succeeds): "
-        f"T={MEASURE_TIMEOUT_S}s C={MEASURE_TIMEOUT_S}s "
+        "[memoir-t8] LEG 1b (real tenacity wait): "
+        f"T={MEASURE_TIMEOUT_S}s cap={_measuring_total_cap():.3f}s "
         f"elapsed={elapsed:.3f}s "
         f"bound={MEASURE_TIMEOUT_S + BACKOFF_MAX_S + MEASURE_TIMEOUT_S + SCHED_TOL_S:.3f}s"
     )
 
 
-def test_the_production_sizing_documents_the_total_bound():
+def test_the_production_sizing_documents_the_total_bound(monkeypatch):
     """T8 (the production scale): 180 + 2 + 180 = 362 s.
 
     The measured legs prove the SHAPE at a small scale; this pins the
-    production arithmetic the shape buys.
+    production arithmetic the shape buys — AS THE PARAMETERS THE SITE
+    HANDS THE HELPER.
 
     THE NEW TRUTH (the 88 s -> 180 s raise): the TOTAL worst case per
     call (362 s) now OUTLIVES the 180 s tick budget.  That is BY
@@ -754,14 +730,22 @@ def test_the_production_sizing_documents_the_total_bound():
     bounds how much of the pass is LEFT TO DISPATCH and NEVER aborts an
     in-flight call.  The PRE-raise contract (``LANE_TOTAL_BOUND_S <=
     TOTAL_BUDGET_S``) held at 88 s and is DELIBERATELY no longer
-    asserted: this pin now records the HONEST relation (the per-call
-    total EXCEEDS the tick budget) instead of hiding it.
+    asserted: this pin records the HONEST relation (the per-call total
+    EXCEEDS the tick budget) instead of hiding it.
     """
+    calls = _install_fake_stream_text(monkeypatch)
+    _service()._house_llm_call("hello")
+
     assert MEMOIR_REFLECTION_CALL_TIMEOUT_S == LANE_TIMEOUT_S == 180.0
+    assert MEMOIR_LLM_CALL_BACKOFF_MAX_S == BACKOFF_MAX_S
     assert (
         LANE_TIMEOUT_S + BACKOFF_MAX_S + LANE_TIMEOUT_S == LANE_TOTAL_BOUND_S
     )
     assert LANE_TOTAL_BOUND_S == 362.0
+    # THE SITE SPENDS EXACTLY THAT ARITHMETIC — the per-attempt deadline
+    # AND the hard total cap it hands the helper.
+    assert calls[0]["per_attempt_timeout_s"] == LANE_TIMEOUT_S
+    assert calls[0]["total_cap_s"] == LANE_TOTAL_BOUND_S
     # THE TICK BUDGET IS A SEPARATE KNOB AND IT IS UNCHANGED.
     assert MemoirReflectionConfig().tick_budget_s == TOTAL_BUDGET_S == 180.0
     # THE HONEST NEW SHAPE: the per-call worst case now OUTLIVES the

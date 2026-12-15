@@ -71,11 +71,16 @@ THE 1000-CHARACTER BOUND REJECTS, NEVER TRUNCATES: a truncated claim is
 a FALSE proposition — it says something the model did not say, and it
 says it with the authority of a citation.
 
-THE LLM LANE is the house pattern and only the house pattern:
-:func:`daemon.services.llm_failover.invoke_raw_with_failover` with a
-re-entrant factory, the client built with
-``httpx.Timeout(180.0, connect=5.0)``, and the token cost metered with
-:func:`daemon.loader.estimate_tokens`.
+THE LLM LANE is the house pattern and only the house pattern: the shared
+STREAMING helper :func:`daemon.services.embedded_llm_stream.stream_text`
+(ONE seam for every embedded caller — it puts ``"stream": true`` on the
+wire, so llm-supervisor-proxy's ``: connected`` / ``: heartbeat`` SSE
+comments keep the connection alive across Cloudflare's ~125 s read
+window, which the old non-streamed raw-SDK shape could never survive),
+the per-attempt read deadline at the lane's own ``call_timeout_s``
+(180 s), the HA facade's thin retry ladder (one attempt per endpoint),
+a HARD total cap of 362 s (``T + backoff + T``), and the token cost
+metered with :func:`daemon.loader.estimate_tokens`.
 
 THE LANE'S MODEL IS PURPOSE-BOUND: the reflection engine asks for the
 cheap ``quick`` lane (:data:`MEMOIR_REFLECTION_MODEL`), NOT the global
@@ -205,6 +210,21 @@ MEMOIR_REFLECTION_TICK_BUDGET_S = 180.0
 #: but ALIVE peer must be allowed to finish.
 MEMOIR_REFLECTION_CALL_TIMEOUT_S = 180.0
 MEMOIR_REFLECTION_CALL_CONNECT_TIMEOUT_S = 5.0
+
+#: The tenacity backoff BETWEEN two attempts of the shared HA facade
+#: (``wait_exponential_jitter()`` = ``initial * 2**(n-1) + U(0, jitter)``
+#: = 1 s + U(0, 1) for the FIRST retry, so the first retry waits
+#: BETWEEN 1.0 s AND 2.0 s).  It is a CONSTANT — it does NOT scale with
+#: the per-call timeout.
+#:
+#: It is the MIDDLE TERM of the memoir lane family's documented TOTAL
+#: worst case (``T + backoff + T``): the reflection lane's
+#: 180 + 2 + 180 = 362 s, the persona gate's (it rides the reflection
+#: knob) 362 s, the poignancy lane's 30 + 2 + 30 = 62 s.  ONE copy for
+#: all three: the number is a property of the SHARED facade's wait, not
+#: of any one lane's knob — so it lives here, in the lane family's home
+#: module, and the sibling lanes import it.
+MEMOIR_LLM_CALL_BACKOFF_MAX_S = 2.0
 
 #: The reflection lane's PURPOSE-BOUND model (the cheap ``quick``
 #: lane).  The global ``OPENAI_MODEL`` (= ``agentic`` on live) is the
@@ -1418,17 +1438,43 @@ class MemoirReflectionService:
     # ── the house LLM lane ──────────────────────────────────────────────
 
     def _house_llm_call(self, prompt: str) -> str:
-        """The house LLM call: failover + a bounded client.
+        """The house LLM call: the shared STREAMING helper + a hard total cap.
 
-        :func:`daemon.services.llm_failover.invoke_raw_with_failover` is
-        the ONLY entry point (the house pattern); the factory is
-        re-entrant so every retry attempt reads the CURRENT failover
-        URL.
+        THE SEAM IS :func:`daemon.services.embedded_llm_stream.stream_text`
+        — the ONE helper every embedded (non-graph) LLM caller uses.  It
+        puts ``"stream": true`` on the wire, so llm-supervisor-proxy
+        emits ``: connected`` and a ``: heartbeat`` SSE comment every
+        5 s: a NON-streamed request sends ZERO bytes until the
+        generation completes and dies at Cloudflare's ~125 s read
+        window (HTTP 524) — the reflection lane's 180 s read deadline is
+        ABOVE that window, so the old raw-SDK shape could never survive
+        a slow-but-healthy call.
+
+        THE LANE'S DELIBERATE SEMANTICS ARE UNCHANGED — only the
+        MECHANICS moved:
+
+        * the purpose-bound model still wins (the per-tick knob, then the
+          boot-time dict, then the module constant);
+        * the per-attempt read deadline is still the lane's own
+          ``call_timeout_s`` (180 s);
+        * the SDK's own retry ladder is still OFF
+          (``sdk_max_retries=0`` — the facade owns the retry
+          discipline; the SDK's default 2 would turn one call into up
+          to 18 HTTP requests);
+        * the retry discipline is still THIN: ``transient_max=1`` /
+          ``timeout_max=1`` = ONE attempt per endpoint (two with a
+          backup) — the 180 s budget is never multiplied by the ladder;
+        * the TOTAL worst case is still ``T + backoff + T`` =
+          180 + ~1-2 + 180 = 362 s — and it is now ENFORCED: the
+          helper's ``total_cap_s`` is a HARD mid-flight cut, where the
+          facade's ``wall_clock_cap_s`` was only a BETWEEN-attempts
+          stop (tenacity's ``stop_after_delay`` never cuts a call that
+          is already in flight).  The cap is DERIVED from the lane's
+          own timeout so it rides the knob with the per-call deadline
+          (180 + 2 + 180 = 362 s at the shipped baseline);
+        * the empty-response guard and its error strings are unchanged.
         """
-        from daemon.services.llm_failover import (
-            current_failover_url,
-            invoke_raw_with_failover,
-        )
+        from daemon.services.embedded_llm_stream import stream_text
 
         config = self._llm_config
         # THE LANE'S PURPOSE-BOUND MODEL WINS: the per-tick knob (the
@@ -1439,96 +1485,53 @@ class MemoirReflectionService:
         # global ``OPENAI_MODEL`` (= ``agentic`` on live) is the
         # AGENT-CHAT lane's model, not this lane's.
         model = str(self._settings.model or config.get("model") or MEMOIR_REFLECTION_MODEL)
-        api_key = str(config.get("api_key") or "")
-        base_url = config.get("base_url")
         timeout_s = float(self._settings.call_timeout_s)
 
-        def _factory() -> str:
-            import openai
-
-            url = current_failover_url() or base_url
-            client = openai.OpenAI(
-                api_key=api_key,
-                base_url=url or None,
-                timeout=httpx_timeout(timeout_s),
-                # THE SDK'S OWN RETRY IS OFF — the house lane (see
-                # ``daemon/plugin_subsystem/opendesign/generate.py``):
-                # the SDK's default ``max_retries=2`` issues up to THREE
-                # HTTP requests per facade attempt, so the facade's
-                # 6-attempt ladder would silently become up to 18 HTTP
-                # requests per LLM call and inflate the failure window.
-                # THE FACADE OWNS THE RETRY DISCIPLINE; the SDK must not
-                # add a second, invisible ladder on top of it.
-                max_retries=0,
-            )
-            response = client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.2,
-            )
-            choices = getattr(response, "choices", None) or []
-            if not choices:
-                raise ValueError("reflection_response_empty: no choices")
-            message = getattr(choices[0], "message", None)
-            content = getattr(message, "content", None)
-            if not content:
-                raise ValueError("reflection_response_empty: no content")
-            return str(content)
-
-        # THE PER-CALL TIMEOUT IS THIS CALL'S WHOLE BUDGET, so the
-        # facade's shared wall-clock cap MUST NOT govern it: the
-        # facade's SHARED default is 45.0 s (see
-        # ``daemon/services/llm_failover.py``) and the call inherited it,
-        # so a healthy long call (180 s of wall clock) was cut at 45 s and
-        # died with an ``APITimeoutError`` on EVERY pass.  The per-call
-        # keyword form is used instead of widening the shared default —
-        # widening that would make EVERY other raw-SDK call site slower
-        # to fail over.
-        #
-        # THE RETRY DISCIPLINE IS DELIBERATELY THIN: the facade's
-        # convention is ``transient_max=N`` allows ``N-1`` retries, so
-        # 1/1 means ONE attempt per endpoint — measured through the
-        # REAL facade: 1 attempt with no backup endpoint, 2 with one
-        # (the primary plus a single swap to the backup).  A wide
-        # ladder would multiply the 180 s budget (6 x 180 s = 18 min
-        # for a single reflection call) and the pass would never
-        # finish inside its own tick budget.  THAT IS THE ATTEMPT-COUNT
-        # BOUND — the ladder multiplies the budget BY THE NUMBER OF
-        # ATTEMPTS — AND IT IS NOT THE WALL-CLOCK BOUND; see below.
-        #
-        # THE WALL-CLOCK BOUND IS C + BACKOFF + T = 362 s: the
-        # cap (``wall_clock_cap_s`` = ``timeout_s`` = 180 s) is an INPUT
-        # to tenacity's stop predicate — ``stop_after_delay`` is checked
-        # BETWEEN attempts, AFTER the wait is computed, and it NEVER cuts
-        # a call MID-FLIGHT (the per-attempt ``httpx`` timeout does
-        # that) — so a primary that fails JUST UNDER the cap still buys
-        # a SECOND attempt with a FRESH 180 s read timeout, and the
-        # TOTAL is:
-        #
+        # THE TOTAL CAP IS THE LANE'S DOCUMENTED WORST CASE:
         #   180 s (the primary attempt, just under the cap)
         # + ~1-2 s of backoff (``wait_exponential_jitter()``)
         # + 180 s (the swap attempt)
         # = 362 s.
         #
-        # 362 s NOW OUTLIVES THE 180 s TICK BUDGET (the Emperor's
-        # number) — BY DESIGN: the tick budget is a PRE-DISPATCH check
-        # BETWEEN chunks; it bounds how much of the pass is LEFT TO
-        # DISPATCH and NEVER aborts an in-flight call.
+        # IT IS DERIVED, NOT HARD-CODED, so the cap RIDES the lane's own
+        # ``call_timeout_s`` knob exactly like the per-attempt deadline
+        # does (a hard-coded 362.0 would widen the bound at any smaller
+        # knob — e.g. 45 s — and the brief forbids widening a bound).
+        # At the SHIPPED baseline (180 s) it IS 362.0 s.
         #
-        # THE TWO BOUNDS ARE SEPARATE CLAIMS AND MUST NEVER BE
-        # CONFLATED: the ATTEMPT-COUNT bound is AT MOST 2 attempts (the
-        # primary plus ONE swap — the 180 s is NEVER multiplied by the
-        # attempt count), while the WALL-CLOCK bound is 362 s (the 180 s
-        # CAN be doubled, ONCE — and only by the backoff that the cap
-        # does not cover).
-        result = invoke_raw_with_failover(
-            _factory,
-            config,
+        # THE HELPER'S ``total_cap_s`` IS A HARD MID-FLIGHT CUT, where
+        # the facade's ``wall_clock_cap_s`` was only a BETWEEN-attempts
+        # stop — so passing the helper's 180 s DEFAULT would silently
+        # HALVE this lane's documented failover window (a healthy 180 s
+        # call plus its swap would be cut at 180 s).
+        total_cap_s = timeout_s + MEMOIR_LLM_CALL_BACKOFF_MAX_S + timeout_s
+
+        text = stream_text(
+            llm_config=config,
+            messages=[{"role": "user", "content": prompt}],
+            model=model,
+            temperature=0.2,
+            per_attempt_timeout_s=timeout_s,
+            total_cap_s=total_cap_s,
             transient_max=1,
             timeout_max=1,
-            wall_clock_cap_s=timeout_s,
+            sdk_max_retries=0,
         )
-        return str(result)
+        # THE EMPTY-RESPONSE GUARD (the lane's own — the shared facade
+        # runs its own guard INSIDE its retry scope, so it usually fires
+        # FIRST; this is the lane's own last line).
+        #
+        # THE LEGACY PAIR, APPLIED TO THE STREAMED TEXT: the helper
+        # aggregates the provider's turn into ONE string, so the legacy
+        # "no choices" (the provider returned no choice at all) and "no
+        # content" (a choice whose text was empty) conditions COLLAPSE
+        # into the single empty-text case.  Both legacy error strings
+        # are kept VERBATIM.
+        if text is None:
+            raise ValueError("reflection_response_empty: no choices")
+        if not text:
+            raise ValueError("reflection_response_empty: no content")
+        return str(text)
 
 
 # ── the settings resolver (the ONE per-tick reader) ───────────────────────
@@ -1706,6 +1709,14 @@ def httpx_timeout(timeout_s: float) -> Any:
     The READ axis is the per-call timeout (180 s — the reflection
     lane's call budget); the CONNECT axis stays at 5.0 s (TCP/TLS
     establishment to a LAN peer — a dead peer must fail fast).
+
+    THE MEMOIR LANES NO LONGER BUILD THEIR OWN CLIENT: the reflection
+    engine, the persona gate and the poignancy scorer all route their
+    chat-LLM call through the shared streaming helper
+    (:func:`daemon.services.embedded_llm_stream.stream_text`), which
+    owns the per-attempt deadline and the hard total cap.  This helper
+    is KEPT (the brief forbids deleting it — other callers may use it),
+    but the three memoir lanes are no longer among them.
     """
     import httpx
     import httpx
@@ -1883,6 +1894,7 @@ def _with_marked(outcome: PassOutcome, marked: int) -> PassOutcome:
 
 __all__ = [
     "MEMOIR_CONSTELLATION_MAX_LLM_CALLS_PER_PASS",
+    "MEMOIR_LLM_CALL_BACKOFF_MAX_S",
     "MEMOIR_REFLECTION_CALL_CONNECT_TIMEOUT_S",
     "MEMOIR_REFLECTION_CALL_TIMEOUT_S",
     "MEMOIR_REFLECTION_DEBOUNCE_BASE_S",
