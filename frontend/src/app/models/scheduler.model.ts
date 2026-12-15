@@ -12,6 +12,11 @@ export type ScheduleType = 'cron' | 'interval' | 'one-time';
 // Schedule execution status type
 export type ExecutionStatus = 'pending' | 'running' | 'completed' | 'failed';
 
+// Who owns a schedule row.
+// 'system' — minted by a daemon service (system-owned ⇒ read-only);
+// 'user'  — created by an agent/operator.
+export type ScheduleOwner = 'system' | 'user';
+
 // Session mode type
 export type SessionMode = 'new_session' | 'reuse_session';
 
@@ -27,6 +32,10 @@ export interface ScheduleConfiguration {
   project?: string;               // Optional project context
   session_mode?: SessionMode;     // new_session | reuse_session (default: new_session)
   metadata?: Record<string, any>; // Optional metadata
+  // The OPTIONAL fire condition block (the frozen metric-only condition
+  // language). A row that carries one is EVENT-DRIVEN: it fires on a
+  // condition, not on a clock.
+  condition?: Record<string, unknown>;
 }
 
 // Main Schedule entity
@@ -39,6 +48,17 @@ export interface Schedule {
   updated_at: string;
   last_run_at?: string;
   next_run_at?: string;
+
+  // ── Row class (the "system schedule row class" contract) ─────────────
+  // Who owns the row. 'system' ⇒ the row is read-only (the daemon refuses
+  // every write to it) — the FE renders it accordingly.
+  owner?: ScheduleOwner;
+  // The system IDENTITY key of a system-owned row (never the label).
+  system_key?: string | null;
+  // The PROTECTION flag: the row is system-owned ⇒ read-only.
+  system_owned?: boolean;
+  // Human summary of the row's fire CONDITION (condition-driven rows).
+  condition_summary?: string;
 }
 
 // Schedule execution record

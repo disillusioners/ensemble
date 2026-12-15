@@ -19,6 +19,14 @@
         <mat-icon class="badge-icon status-icon-{{ schedule().status }}">{{ statusIcon() }}</mat-icon>
         {{ statusLabel() }}
       </span>
+
+      <!-- Owner Badge: a system-owned row is read-only -->
+      @if (isSystem()) {
+        <span class="owner-badge system-owner-badge" [attr.data-owner]="ownerLabel()">
+          <mat-icon class="badge-icon">shield</mat-icon>
+          {{ ownerLabel() }}
+        </span>
+      }
     </div>
   </div>
 
@@ -35,7 +43,15 @@
 
     <!-- Timing Information -->
     <div class="timing-info">
-      @if (nextRunDisplay()) {
+      <!-- Event-driven row: the row fires on a CONDITION, not on a clock.
+           There is NO next-fire instant to show, so NO timestamp is
+           rendered — the event-driven line carries the truth instead. -->
+      @if (eventDriven()) {
+        <div class="timing-row event-driven-row">
+          <mat-icon class="timing-icon event-driven-icon">bolt</mat-icon>
+          <span class="timing-value event-driven-value">{{ eventDriven() }}</span>
+        </div>
+      } @else if (nextRunDisplay()) {
         <div class="timing-row">
           <mat-icon class="timing-icon next-run">play_arrow</mat-icon>
           <span class="timing-label">Next run:</span>
@@ -55,7 +71,7 @@
         </div>
       }
 
-      @if (!nextRunDisplay() && !lastRunDisplay()) {
+      @if (!nextRunDisplay() && !lastRunDisplay() && !eventDriven()) {
         <div class="timing-row no-timing">
           <mat-icon class="timing-icon">event_busy</mat-icon>
           <span class="timing-value">Not scheduled</span>
@@ -90,36 +106,45 @@
 
     <span class="action-divider"></span>
 
-    <!-- Trigger Manual Execution -->
+    <!-- Trigger Manual Execution (RUN NOW) -->
     <span
-      [matTooltip]="schedule().status !== 'running' ? 'To use the trigger feature you need to start the schedule first.' : ''"
-      [matTooltipDisabled]="schedule().status === 'running'"
+      [matTooltip]="triggerDisabledReason() || 'Run now'"
       matTooltipPosition="above">
       <button
         mat-icon-button
         class="action-btn trigger-btn"
-        [disabled]="schedule().status !== 'running'"
+        aria-label="Run now"
+        [disabled]="triggerDisabled()"
         (click)="onTrigger(); $event.stopPropagation()">
         <mat-icon>bolt</mat-icon>
       </button>
     </span>
 
-    <!-- Edit -->
-    <button 
-      mat-icon-button 
-      matTooltip="Edit schedule"
-      class="action-btn edit-btn"
-      (click)="onEdit(); $event.stopPropagation()">
-      <mat-icon>edit</mat-icon>
-    </button>
+    <!-- Edit (read-only on a system-owned row: the typed reason rides the
+         tooltip, the owner marker rides the badge) -->
+    <span
+      [matTooltip]="isSystem() ? readOnlyReason() : 'Edit schedule'"
+      matTooltipPosition="above">
+      <button
+        mat-icon-button
+        class="action-btn edit-btn"
+        [disabled]="isSystem()"
+        (click)="onEdit(); $event.stopPropagation()">
+        <mat-icon>edit</mat-icon>
+      </button>
+    </span>
 
-    <!-- Delete -->
-    <button 
-      mat-icon-button 
-      matTooltip="Delete schedule"
-      class="action-btn delete-btn"
-      (click)="onDelete(); $event.stopPropagation()">
-      <mat-icon>delete</mat-icon>
-    </button>
+    <!-- Delete (read-only on a system-owned row) -->
+    <span
+      [matTooltip]="isSystem() ? readOnlyReason() : 'Delete schedule'"
+      matTooltipPosition="above">
+      <button
+        mat-icon-button
+        class="action-btn delete-btn"
+        [disabled]="isSystem()"
+        (click)="onDelete(); $event.stopPropagation()">
+        <mat-icon>delete</mat-icon>
+      </button>
+    </span>
   </mat-card-actions>
 </mat-card>

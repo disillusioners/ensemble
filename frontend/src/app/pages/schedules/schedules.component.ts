@@ -18,6 +18,11 @@ import { ScheduleCreateDialogComponent, ScheduleCreateDialogResult } from '../..
 import { SearchableSelectComponent, SearchableSelectOption } from '../../components';
 import { Schedule, ScheduleStatus, ScheduleType } from '../../models/scheduler.model';
 import {
+  formatApiRefusal,
+  isSystemSchedule,
+  systemScheduleReadOnlyReason,
+} from '../../models/system-schedule.model';
+import {
   readShowTerminalPreference,
   splitByTerminalVisibility,
   writeShowTerminalPreference,
@@ -347,7 +352,29 @@ export class SchedulesComponent implements OnInit, OnDestroy {
     });
   }
 
+  /**
+   * REFUSE a write to a system-owned row, client-side.
+   *
+   * The daemon is the authority (HTTP 403 + SCHEDULE_SYSTEM_OWNED), but the
+   * FE must never ISSUE a write it already knows will be refused — the
+   * refusal is stated to the operator with its typed reason (owner marker +
+   * API refusal code).
+   */
+  private refuseSystemOwnedWrite(schedule: Schedule): boolean {
+    if (!isSystemSchedule(schedule)) return false;
+    this.snackBar.open(
+      systemScheduleReadOnlyReason(schedule),
+      'Dismiss',
+      {
+        duration: 5000,
+        panelClass: 'error-snackbar'
+      }
+    );
+    return true;
+  }
+
   protected onEditSchedule(schedule: Schedule): void {
+    if (this.refuseSystemOwnedWrite(schedule)) return;
     const dialogRef = this.dialog.open(ScheduleCreateDialogComponent, {
       width: '600px',
       panelClass: 'dark-modal-panel',
@@ -417,6 +444,7 @@ export class SchedulesComponent implements OnInit, OnDestroy {
   }
 
   protected onDeleteSchedule(schedule: Schedule): void {
+    if (this.refuseSystemOwnedWrite(schedule)) return;
     if (!confirm(`Are you sure you want to delete "${schedule.name}"?`)) {
       return;
     }
@@ -461,7 +489,8 @@ export class SchedulesComponent implements OnInit, OnDestroy {
       error: (err: Error) => {
         console.error('Failed to trigger schedule:', err);
         this.snackBar.open(
-          err.message || 'Failed to trigger schedule',
+          // The daemon's TYPED refusal (code + message) when it refused.
+          formatApiRefusal(err) || err.message || 'Failed to trigger schedule',
           'Dismiss',
           {
             duration: 5000,
@@ -474,7 +503,8 @@ export class SchedulesComponent implements OnInit, OnDestroy {
 
   protected onToggleScheduleStatus(event: { schedule: Schedule; action: ActionType }): void {
     const { schedule, action } = event;
-    
+    if (this.refuseSystemOwnedWrite(schedule)) return;
+
     if (action === 'start') {
       this.schedulerService.startSchedule(schedule.id).subscribe({
         next: () => {

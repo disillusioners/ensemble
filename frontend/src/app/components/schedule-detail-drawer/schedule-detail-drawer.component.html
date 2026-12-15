@@ -6,6 +6,12 @@
         <mat-chip [class]="'status-' + sched.status">
           {{ statusLabel() }}
         </mat-chip>
+        <!-- Owner marker: a system-owned row is read-only -->
+        @if (isSystem()) {
+          <mat-chip class="owner-chip system-owner-chip" [attr.data-owner]="ownerLabel()">
+            {{ ownerLabel() }}
+          </mat-chip>
+        }
         <div class="header-actions">
           <button mat-icon-button
                   matTooltip="Copy Schedule ID"
@@ -42,17 +48,31 @@
 
     <mat-divider></mat-divider>
 
+    <!-- The TYPED refusal of the last refused write (code + message). -->
+    @if (actionError(); as refusal) {
+      <div class="action-error" role="alert">
+        <mat-icon>lock</mat-icon>
+        <span class="action-error-text">{{ refusal }}</span>
+      </div>
+    }
+
     <!-- Configuration Panel -->
     <section class="detail-section">
       <div class="section-header">
         <h3 class="section-title">Configuration</h3>
         @if (!isEditing()) {
-          <button mat-stroked-button
-                  color="primary"
-                  (click)="onStartEdit()">
-            <mat-icon>edit</mat-icon>
-            Edit
-          </button>
+          <span
+            [matTooltip]="readOnlyReason()"
+            [matTooltipDisabled]="!isSystem()"
+            matTooltipPosition="above">
+            <button mat-stroked-button
+                    color="primary"
+                    [disabled]="isSystem()"
+                    (click)="onStartEdit()">
+              <mat-icon>edit</mat-icon>
+              Edit
+            </button>
+          </span>
         }
       </div>
 
@@ -225,6 +245,14 @@
             <span class="value">{{ scheduleTypeLabel() }}</span>
           </div>
 
+          <!-- The CONDITION the row fires on (event-driven rows) -->
+          @if (conditionText()) {
+            <div class="detail-item">
+              <span class="label">Fires when</span>
+              <span class="value condition-value">{{ conditionText() }}</span>
+            </div>
+          }
+
           @if (sched.config.expression) {
             <div class="detail-item">
               <span class="label">Cron Expression</span>
@@ -365,7 +393,14 @@
             <span class="value">{{ formatDate(sched.last_run_at) }}</span>
           </div>
         }
-        @if (sched.next_run_at) {
+        <!-- An event-driven row has NO next-fire instant: the honest row
+             states the condition instead of a timestamp. -->
+        @if (eventDriven()) {
+          <div class="detail-item">
+            <span class="label">Fires when</span>
+            <span class="value event-driven-value">{{ eventDriven() }}</span>
+          </div>
+        } @else if (sched.next_run_at) {
           <div class="detail-item">
             <span class="label">Next Run</span>
             <span class="value">{{ formatDate(sched.next_run_at) }}</span>
@@ -398,8 +433,7 @@
           </button>
         }
         <span
-          [matTooltip]="schedule()?.status !== 'running' ? 'To use the trigger feature you need to start the schedule first.' : ''"
-          [matTooltipDisabled]="schedule()?.status === 'running'"
+          [matTooltip]="triggerDisabledReason() || 'Run now'"
           matTooltipPosition="above">
           <button mat-stroked-button
                   (click)="onTrigger()"
@@ -409,13 +443,18 @@
           </button>
         </span>
         @if (!showDeleteConfirm()) {
-          <button mat-stroked-button
-                  color="warn"
-                  (click)="showDeleteConfirm.set(true)"
-                  [disabled]="actionLoading()">
-            <mat-icon>delete</mat-icon>
-            Delete
-          </button>
+          <span
+            [matTooltip]="readOnlyReason()"
+            [matTooltipDisabled]="!isSystem()"
+            matTooltipPosition="above">
+            <button mat-stroked-button
+                    color="warn"
+                    (click)="showDeleteConfirm.set(true)"
+                    [disabled]="actionLoading() || isSystem()">
+              <mat-icon>delete</mat-icon>
+              Delete
+            </button>
+          </span>
         } @else {
           <div class="delete-confirm">
             <span>Delete this schedule?</span>

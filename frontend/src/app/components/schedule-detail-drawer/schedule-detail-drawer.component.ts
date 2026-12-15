@@ -1,4 +1,4 @@
-import { Component, input, output, computed, inject, signal, effect } from '@angular/core';
+import { Component, input, output, computed, inject, signal, effect, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -20,6 +20,13 @@ import type {
   ScheduleType,
   SessionMode,
 } from '../../models/scheduler.model';
+import {
+  conditionSummaryFor,
+  eventDrivenLabel,
+  formatApiRefusal,
+  isSystemSchedule,
+  systemScheduleReadOnlyReason,
+} from '../../models/system-schedule.model';
 
 @Component({
   selector: 'app-schedule-detail-drawer',
@@ -67,6 +74,22 @@ export class ScheduleDetailDrawerComponent {
   isEditing = signal(false);
   showDeleteConfirm = signal(false);
   actionLoading = signal(false);
+  // The TYPED refusal of the last refused write — the daemon's code and
+  // message, verbatim (e.g. "SCHEDULE_SYSTEM_OWNED: REFUSED — ...").
+  readonly actionError = signal<string | null>(null);
+
+  /**
+   * REFUSE a write to a system-owned row client-side.
+   *
+   * The daemon is the authority (HTTP 403 + SCHEDULE_SYSTEM_OWNED), but the
+   * FE must never ISSUE a write it already knows will be refused — the
+   * refusal is stated locally, with the typed reason.
+   */
+  private refuseIfSystemOwned(): boolean {
+    if (!this.isSystem()) return false;
+    this.actionError.set(this.readOnlyReason());
+    return true;
+  }
 
   // Computed properties
   statusColor = computed(() => {
@@ -93,12 +116,46 @@ export class ScheduleDetailDrawerComponent {
 
   canStart = computed(() => {
     const schedule = this.schedule();
-    return schedule?.status === 'stopped';
+    // A system-owned row offers NO pause/resume affordance: the daemon
+    // refuses both, so the buttons are ABSENT rather than dead.
+    return !this.isSystem() && schedule?.status === 'stopped';
   });
 
   canStop = computed(() => {
     const schedule = this.schedule();
-    return schedule?.status === 'running';
+    return !this.isSystem() && schedule?.status === 'running';
+  });
+
+  // ── Row class: system-owned ⇒ read-only, no fake next run ────────────
+  // The daemon refuses every write to a system-owned row (HTTP 403 +
+  // SCHEDULE_SYSTEM_OWNED), so the drawer renders it READ-ONLY and says
+  // WHY on every disabled control.
+  readonly isSystem = computed(() => isSystemSchedule(this.schedule()));
+
+  /** The owner marker badge ('system'). */
+  readonly ownerLabel = computed(() => (this.isSystem() ? 'system' : 'user'));
+
+  /** The typed reason: owner marker + the API refusal code. */
+  readonly readOnlyReason = computed(() => systemScheduleReadOnlyReason(this.schedule()));
+
+  /** The event-driven line of a condition-driven row — NEVER a timestamp. */
+  readonly eventDriven = computed(() => eventDrivenLabel(this.schedule()));
+
+  /** The condition the row fires on (human summary). */
+  readonly conditionText = computed(() => conditionSummaryFor(this.schedule()));
+
+  /**
+   * Why RUN NOW is unavailable (empty ⇒ it is available).
+   *
+   * A system row that is not armed must NOT point at "start the schedule
+   * first" — a system row cannot be started by hand (that is a dead end).
+   */
+  readonly triggerDisabledReason = computed(() => {
+    if (this.schedule()?.status === 'running') return '';
+    if (this.isSystem()) {
+      return `${this.readOnlyReason()} A system-owned row cannot be started by hand.`;
+    }
+    return 'To use the trigger feature you need to start the schedule first.';
   });
 
   hasChanges = computed(() => {
@@ -166,19 +223,31 @@ export class ScheduleDetailDrawerComponent {
         this.executionsOffset.set(0);
         this.hasMoreExecutions.set(true);
         this.isEditing.set(false);
+        this.actionError.set(null);
+        // The EXECUTION HISTORY of the opened row must be populated — the
+        // read-only (system-owned) path included: RUN NOW is the only write
+        // a system row accepts, and the operator must SEE the past fires.
+        this.fetchExecutions(0);
       }
     });
   }
 
-  loadExecutions(): void {
+  /**
+   * Fetch ONE page of executions for the opened row.
+   *
+   * Reads NO signal that the constructor effect depends on (the offset is
+   * an argument, the in-flight flag is only written) — so the effect can
+   * not re-trigger itself through the load it starts.
+   */
+  private fetchExecutions(offset: number): void {
     const schedule = this.schedule();
-    if (!schedule || this.loadingExecutions()) return;
+    if (!schedule) return;
 
     this.loadingExecutions.set(true);
-    this.schedulerService.getExecutions(schedule.id, this.executionsLimit, this.executionsOffset()).subscribe({
+    this.schedulerService.getExecutions(schedule.id, this.executionsLimit, offset).subscribe({
       next: (execs) => {
         this.executions.update((current) =>
-          this.executionsOffset() === 0 ? execs : [...current, ...execs]
+          offset === 0 ? execs : [...current, ...execs]
         );
         this.hasMoreExecutions.set(execs.length === this.executionsLimit);
         this.loadingExecutions.set(false);
@@ -187,6 +256,13 @@ export class ScheduleDetailDrawerComponent {
         this.loadingExecutions.set(false);
       },
     });
+  }
+
+  loadExecutions(): void {
+    const schedule = this.schedule();
+    if (!schedule) return;
+    if (untracked(() => this.loadingExecutions())) return;
+    this.fetchExecutions(untracked(() => this.executionsOffset()));
   }
 
   loadMoreExecutions(): void {
@@ -203,6 +279,7 @@ export class ScheduleDetailDrawerComponent {
   }
 
   onStartEdit(): void {
+    if (this.refuseIfSystemOwned()) return;
     const schedule = this.schedule();
     if (schedule) {
       this.editingName.set(schedule.name);
@@ -225,6 +302,7 @@ export class ScheduleDetailDrawerComponent {
     const schedule = this.schedule();
     const config = this.editingConfig();
     if (!schedule || !config) return;
+    if (this.refuseIfSystemOwned()) return;
 
     this.actionLoading.set(true);
 
@@ -243,7 +321,9 @@ export class ScheduleDetailDrawerComponent {
         this.isEditing.set(false);
         this.actionLoading.set(false);
       },
-      error: () => {
+      error: (err: unknown) => {
+        // Surface the daemon's TYPED refusal (code + message) verbatim.
+        this.actionError.set(formatApiRefusal(err) ?? 'Failed to update schedule');
         this.actionLoading.set(false);
       },
     });
@@ -252,6 +332,7 @@ export class ScheduleDetailDrawerComponent {
   onStart(): void {
     const schedule = this.schedule();
     if (!schedule) return;
+    if (this.refuseIfSystemOwned()) return;
 
     this.actionLoading.set(true);
     this.schedulerService.startSchedule(schedule.id).subscribe({
@@ -259,7 +340,8 @@ export class ScheduleDetailDrawerComponent {
         this.saved.emit(updated);
         this.actionLoading.set(false);
       },
-      error: () => {
+      error: (err: unknown) => {
+        this.actionError.set(formatApiRefusal(err) ?? 'Failed to start schedule');
         this.actionLoading.set(false);
       },
     });
@@ -268,6 +350,7 @@ export class ScheduleDetailDrawerComponent {
   onStop(): void {
     const schedule = this.schedule();
     if (!schedule) return;
+    if (this.refuseIfSystemOwned()) return;
 
     this.actionLoading.set(true);
     this.schedulerService.stopSchedule(schedule.id).subscribe({
@@ -275,7 +358,8 @@ export class ScheduleDetailDrawerComponent {
         this.saved.emit(updated);
         this.actionLoading.set(false);
       },
-      error: () => {
+      error: (err: unknown) => {
+        this.actionError.set(formatApiRefusal(err) ?? 'Failed to stop schedule');
         this.actionLoading.set(false);
       },
     });
@@ -294,7 +378,8 @@ export class ScheduleDetailDrawerComponent {
         this.loadExecutions();
         this.actionLoading.set(false);
       },
-      error: () => {
+      error: (err: unknown) => {
+        this.actionError.set(formatApiRefusal(err) ?? 'Failed to trigger schedule');
         this.actionLoading.set(false);
       },
     });
@@ -303,6 +388,7 @@ export class ScheduleDetailDrawerComponent {
   onDelete(): void {
     const schedule = this.schedule();
     if (!schedule) return;
+    if (this.refuseIfSystemOwned()) return;
 
     this.actionLoading.set(true);
     this.schedulerService.deleteSchedule(schedule.id).subscribe({
@@ -311,7 +397,8 @@ export class ScheduleDetailDrawerComponent {
         this.showDeleteConfirm.set(false);
         this.actionLoading.set(false);
       },
-      error: () => {
+      error: (err: unknown) => {
+        this.actionError.set(formatApiRefusal(err) ?? 'Failed to delete schedule');
         this.actionLoading.set(false);
       },
     });

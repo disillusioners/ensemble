@@ -1,0 +1,274 @@
+// SchedulesComponent — the SYSTEM-OWNED row at the page level.
+//
+// The daemon refuses every write to a system-owned row (HTTP 403 +
+// SCHEDULE_SYSTEM_OWNED). The PAGE therefore never issues such a write: the
+// refusal is stated locally, with the typed reason (owner marker + API
+// refusal code), and no request leaves the browser.
+//
+// Exercised through the REAL component against HttpTestingController
+// (house style — the precedent is schedules.terminal-followup.spec.ts),
+// plus source-grep pins for the wire contract (house style — the precedent
+// is schedules.terminal-pins.spec.ts).
+
+// Stub ngx-markdown (transitive dep of the barrel → chat-interface) so
+// jest can transform the heavy component graph under test without the
+// marked ESM export problem. The stubs are minimal Angular-shaped —
+// the house precedent is schedules.terminal-followup.spec.ts.
+jest.mock('ngx-markdown', () => {
+  const { Component, NgModule } = require('@angular/core');
+  @Component({ selector: 'markdown', template: '' })
+  class MarkdownComponent {}
+  @NgModule({ declarations: [MarkdownComponent], exports: [MarkdownComponent] })
+  class MarkdownModule {}
+  return { MarkdownModule, MarkdownComponent };
+});
+
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { TestBed } from '@angular/core/testing';
+import { provideNoopAnimations } from '@angular/platform-browser/animations';
+import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { of } from 'rxjs';
+import { SchedulesComponent } from './schedules.component';
+import { ApiService } from '../../services/api.service';
+import type { Schedule, ScheduleListResponse } from '../../models/scheduler.model';
+import {
+  SYSTEM_SCHEDULE_REFUSAL_CODE,
+  eventDrivenLabel,
+  formatApiRefusal,
+  isEventDrivenSchedule,
+  isSystemSchedule,
+} from '../../models/system-schedule.model';
+
+// ── Fixtures ───────────────────────────────────────────────────────────
+
+/** A system-owned, condition-driven row. */
+const SYSTEM_ROW: Schedule = {
+  id: 'sys-1',
+  name: 'Disk watchdog backstop',
+  status: 'running',
+  created_at: '2026-12-01T00:00:00Z',
+  updated_at: '2026-12-01T00:00:00Z',
+  config: { type: 'cron', agent: 'ari', message: 'run the watchdog' },
+  owner: 'system',
+  system_owned: true,
+  system_key: 'disk-watchdog-backstop',
+  condition_summary: 'disk.used_ratio ≥ 0.9',
+};
+
+/** An ordinary user-owned row. */
+const USER_ROW: Schedule = {
+  id: 'usr-1',
+  name: 'Morning briefing',
+  status: 'running',
+  created_at: '2026-12-01T00:00:00Z',
+  updated_at: '2026-12-01T00:00:00Z',
+  config: { type: 'cron', agent: 'ari', message: 'brief me' },
+  owner: 'user',
+  system_owned: false,
+  next_run_at: '2026-12-15T19:00:00Z',
+};
+
+const PAGE: ScheduleListResponse = { schedules: [SYSTEM_ROW, USER_ROW] };
+
+/** The protected handlers the template binds; exposed for direct invocation. */
+type HandledComponent = SchedulesComponent & {
+  onEditSchedule(schedule: Schedule): void;
+  onDeleteSchedule(schedule: Schedule): void;
+  onTriggerSchedule(schedule: Schedule): void;
+  onToggleScheduleStatus(event: { schedule: Schedule; action: 'start' | 'stop' }): void;
+};
+
+// ── Wire-contract pins (source greps — house style) ────────────────────
+
+const modelSrc = readFileSync(
+  join(__dirname, '..', '..', 'models', 'scheduler.model.ts'),
+  'utf-8',
+);
+const systemModelSrc = readFileSync(
+  join(__dirname, '..', '..', 'models', 'system-schedule.model.ts'),
+  'utf-8',
+);
+const pageSrc = readFileSync(join(__dirname, '.', 'schedules.component.ts'), 'utf-8');
+
+describe('SchedulesComponent — system-owned row', () => {
+  let fixture: ReturnType<typeof TestBed.createComponent<SchedulesComponent>>;
+  let component: HandledComponent;
+  let httpMock: HttpTestingController;
+  let snackBar: MatSnackBar;
+
+  beforeEach(async () => {
+    window.localStorage.clear();
+    await TestBed.configureTestingModule({
+      imports: [SchedulesComponent],
+      providers: [
+        provideNoopAnimations(),
+        provideHttpClient(withInterceptorsFromDi()),
+        provideHttpClientTesting(),
+        {
+          provide: ApiService,
+          useValue: { listAgents: () => of({ agents: [] }) },
+        },
+      ],
+    }).compileComponents();
+
+    httpMock = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(SchedulesComponent);
+    component = fixture.componentInstance as HandledComponent;
+    // The component's MatSnackBar is its OWN instance (a standalone
+    // component's NgModule imports register their providers in the
+    // COMPONENT's injector, shadowing the TestBed root) — the spy must
+    // therefore be installed on THAT instance.
+    snackBar = (component as unknown as { snackBar: MatSnackBar }).snackBar;
+    jest.spyOn(snackBar, 'open').mockImplementation(() => undefined as never);
+  });
+
+  afterEach(() => {
+    fixture.destroy();
+    httpMock.verify();
+    window.localStorage.clear();
+    jest.restoreAllMocks();
+  });
+
+  function mount(): HandledComponent {
+    fixture.detectChanges();
+    httpMock.expectOne('/api/schedules').flush(PAGE);
+    fixture.detectChanges();
+    return component;
+  }
+
+  /** A write that must never leave the browser for a system-owned row. */
+  function expectNoWrite(): void {
+    httpMock.expectNone(
+      (r) => r.method === 'PUT' || r.method === 'POST' || r.method === 'DELETE',
+    );
+  }
+
+  // ── The page never writes to a system-owned row ──────────────────────
+  describe('writes to a system-owned row are refused client-side', () => {
+    it('EDIT issues no request and states the typed reason', () => {
+      mount();
+      component.onEditSchedule(SYSTEM_ROW);
+      expectNoWrite();
+      const message = (snackBar.open as jest.Mock).mock.calls[0][0] as string;
+      expect(message).toContain('owner=system');
+      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+    });
+
+    it('DELETE issues no request and states the typed reason', () => {
+      mount();
+      const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+      component.onDeleteSchedule(SYSTEM_ROW);
+      expectNoWrite();
+      expect(confirmSpy).not.toHaveBeenCalled();
+      const message = (snackBar.open as jest.Mock).mock.calls[0][0] as string;
+      expect(message).toContain('owner=system');
+      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+    });
+
+    it('PAUSE/RESUME issues no request and states the typed reason', () => {
+      mount();
+      component.onToggleScheduleStatus({ schedule: SYSTEM_ROW, action: 'stop' });
+      expectNoWrite();
+      const message = (snackBar.open as jest.Mock).mock.calls[0][0] as string;
+      expect(message).toContain('owner=system');
+      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+    });
+
+    it('a USER row is NOT refused (the guard is scoped to system-owned rows)', () => {
+      mount();
+      component.onToggleScheduleStatus({ schedule: USER_ROW, action: 'stop' });
+      const req = httpMock.expectOne('/api/schedules/usr-1/stop');
+      expect(req.request.method).toBe('POST');
+      req.flush(USER_ROW);
+    });
+  });
+
+  // ── RUN NOW stays available, and its refusal is typed ───────────────
+  describe('RUN NOW', () => {
+    it('ISSUES the trigger for a system-owned row (it is the one accepted write)', () => {
+      mount();
+      component.onTriggerSchedule(SYSTEM_ROW);
+      const req = httpMock.expectOne('/api/schedules/sys-1/trigger');
+      expect(req.request.method).toBe('POST');
+      req.flush({ execution_id: 'exec-1' });
+      // A successful trigger reloads the list.
+      httpMock.expectOne('/api/schedules').flush(PAGE);
+    });
+
+    it('surfaces the daemon refusal code + message when the trigger is refused', () => {
+      mount();
+      component.onTriggerSchedule(SYSTEM_ROW);
+      const req = httpMock.expectOne('/api/schedules/sys-1/trigger');
+      req.flush(
+        {
+          detail: {
+            code: SYSTEM_SCHEDULE_REFUSAL_CODE,
+            message: 'REFUSED — schedule is SYSTEM-OWNED (protected)',
+          },
+        },
+        { status: 403, statusText: 'Forbidden' },
+      );
+      const message = (snackBar.open as jest.Mock).mock.calls[0][0] as string;
+      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+      expect(message).toContain('REFUSED');
+    });
+  });
+
+  // ── The wire contract ────────────────────────────────────────────────
+  describe('wire contract (model pins)', () => {
+    it('the Schedule row carries the row-class fields', () => {
+      expect(modelSrc).toContain('owner?: ScheduleOwner');
+      expect(modelSrc).toContain('system_key?: string | null');
+      expect(modelSrc).toContain('system_owned?: boolean');
+      expect(modelSrc).toContain('condition_summary?: string');
+    });
+
+    it('the refusal code mirrors the daemon REST mapping', () => {
+      expect(SYSTEM_SCHEDULE_REFUSAL_CODE).toBe('SCHEDULE_SYSTEM_OWNED');
+      expect(systemModelSrc).toContain("export const SYSTEM_SCHEDULE_REFUSAL_CODE = 'SCHEDULE_SYSTEM_OWNED'");
+    });
+
+    it('the page binds the typed reason to every write handler', () => {
+      expect(pageSrc).toContain('private refuseSystemOwnedWrite(schedule: Schedule): boolean');
+      expect(pageSrc).toContain('if (this.refuseSystemOwnedWrite(schedule)) return;');
+    });
+  });
+
+  // ── The model helpers (pure) ─────────────────────────────────────────
+  describe('model helpers', () => {
+    it('owner === "system" decides read-only on its own', () => {
+      expect(isSystemSchedule({ owner: 'system' } as Schedule)).toBe(true);
+      expect(isSystemSchedule({ owner: 'user' } as Schedule)).toBe(false);
+    });
+
+    it('the system identity key in the config marks a system row (the key rides in the config)', () => {
+      expect(
+        isSystemSchedule({
+          config: { type: 'cron', agent: 'ari', message: 'm', system_key: 'disk-watchdog-backstop' },
+        } as unknown as Schedule),
+      ).toBe(true);
+    });
+
+    it('a system-owned row is event-driven and never shows a next run', () => {
+      expect(isEventDrivenSchedule(SYSTEM_ROW)).toBe(true);
+      expect(eventDrivenLabel(SYSTEM_ROW)).toContain('event-driven');
+      expect(eventDrivenLabel(SYSTEM_ROW)).toContain('disk.used_ratio');
+    });
+
+    it('a time-driven user row carries no event-driven label', () => {
+      expect(isEventDrivenSchedule(USER_ROW)).toBe(false);
+      expect(eventDrivenLabel(USER_ROW)).toBeNull();
+    });
+
+    it('the refusal is rendered as code + message', () => {
+      const refusal = formatApiRefusal({
+        error: { detail: { code: SYSTEM_SCHEDULE_REFUSAL_CODE, message: 'REFUSED — protected' } },
+      });
+      expect(refusal).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+      expect(refusal).toContain('REFUSED');
+    });
+  });
+});

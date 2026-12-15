@@ -103,6 +103,38 @@ mat-chip {
     background: rgba(244, 67, 54, 0.2);
     color: #f44336;
   }
+
+  // The OWNER MARKER of a system-owned row (read-only, daemon-protected).
+  &.system-owner-chip {
+    background: rgba(139, 92, 246, 0.2);
+    color: #a78bfa;
+  }
+}
+
+// The condition a row fires on (event-driven rows).
+.condition-value,
+.event-driven-value {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 13px;
+  color: var(--text-color, #e0e0e0);
+}
+
+// The TYPED refusal banner (the daemon's code + message).
+.action-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 20px 0 20px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 152, 0, 0.4);
+  border-radius: 6px;
+  background: rgba(255, 152, 0, 0.1);
+  color: #ff9800;
+  font-size: 12px;
+
+  .action-error-text {
+    word-break: break-word;
+  }
 }
 
 // Section Styles

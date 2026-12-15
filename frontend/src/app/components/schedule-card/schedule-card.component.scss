@@ -45,7 +45,8 @@ $accent-red: #EF4444;
 }
 
 .type-badge,
-.status-badge {
+.status-badge,
+.owner-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -53,6 +54,13 @@ $accent-red: #EF4444;
   border-radius: 16px;
   font-size: 12px;
   font-weight: 500;
+}
+
+// The OWNER MARKER of a system-owned row (read-only, daemon-protected).
+.owner-badge {
+  background-color: rgba($accent-purple, 0.12);
+  color: $accent-purple;
+  border: 1px solid rgba($accent-purple, 0.35);
 }
 
 .badge-icon {
@@ -137,6 +145,17 @@ $accent-red: #EF4444;
   &.last-run {
     color: $accent-blue;
   }
+
+  // The event-driven row fires on a CONDITION, not on a clock.
+  &.event-driven-icon {
+    color: $accent-purple;
+  }
+}
+
+// The event-driven line — the honest stand-in for a next-run timestamp.
+.event-driven-value {
+  color: $text-primary;
+  font-weight: 500;
 }
 
 .timing-label {

@@ -12,6 +12,11 @@ import {
   ScheduleType,
   getScheduleStatusColor
 } from '../../models/scheduler.model';
+import {
+  eventDrivenLabel,
+  isSystemSchedule,
+  systemScheduleReadOnlyReason,
+} from '../../models/system-schedule.model';
 
 type ActionType = 'start' | 'stop';
 
@@ -90,12 +95,49 @@ export class ScheduleCardComponent {
     }
   });
 
+  // ── Row class: system-owned ⇒ read-only, no fake next run ──────────
+  // The daemon refuses every write to a system-owned row (HTTP 403 +
+  // SCHEDULE_SYSTEM_OWNED), so the FE renders such a row READ-ONLY and
+  // says WHY on every disabled control.
+  readonly isSystem = computed(() => isSystemSchedule(this.schedule()));
+
+  /** The owner marker badge ('system'). */
+  readonly ownerLabel = computed(() => (this.isSystem() ? 'system' : 'user'));
+
+  /** The typed reason: owner marker + the API refusal code. */
+  readonly readOnlyReason = computed(() => systemScheduleReadOnlyReason(this.schedule()));
+
+  /**
+   * The event-driven line of a condition-driven row — NEVER a timestamp.
+   * ``null`` for a time-driven row (the ordinary "Next run" value applies).
+   */
+  readonly eventDriven = computed(() => eventDrivenLabel(this.schedule()));
+
+  // A system-owned row offers NO pause/resume affordance: the daemon
+  // refuses both, so the buttons are ABSENT rather than dead.
   canStart = computed(() => {
     const status = this.schedule().status;
-    return status === 'stopped';
+    return !this.isSystem() && status === 'stopped';
   });
 
-  canStop = computed(() => this.schedule().status === 'running');
+  canStop = computed(() => !this.isSystem() && this.schedule().status === 'running');
+
+  /**
+   * Why RUN NOW is unavailable (empty ⇒ it is available).
+   *
+   * A system row that is not armed must NOT point at "start the schedule
+   * first" — a system row cannot be started by hand (that is a dead end).
+   */
+  readonly triggerDisabledReason = computed(() => {
+    if (this.schedule().status === 'running') return '';
+    if (this.isSystem()) {
+      return `${this.readOnlyReason()} A system-owned row cannot be started by hand.`;
+    }
+    return 'To use the trigger feature you need to start the schedule first.';
+  });
+
+  /** RUN NOW is available only while the row is armed. */
+  readonly triggerDisabled = computed(() => this.schedule().status !== 'running');
 
   nextRunDisplay = computed(() => {
     const nextRun = this.schedule().next_run_at;
