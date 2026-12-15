@@ -1299,7 +1299,7 @@ def _mutated_copy(tmp_path: Path, name: str, old: str, new: str) -> Path:
     """Copy the detector into tmp_path and mutate THE COPY.
 
     THE PINNED BLOB IS NEVER TOUCHED: its sha256 is pinned by the wrapper
-    (5193e6df...), so an in-place edit would break the wrapper's pin chain
+    (57ea6f41...), so an in-place edit would break the wrapper's pin chain
     and every wrapper test.  The copy is mutated instead — and the caller
     re-verifies the original's sha256 afterwards.
 
@@ -1476,7 +1476,7 @@ def test_the_control_catches_a_shape_revert_and_a_token_lie(
 
     # ── THE PINNED BLOB IS UNTOUCHED ────────────────────────────────────────
     digest = hashlib.sha256(SCRIPT_PATH.read_bytes()).hexdigest()
-    assert digest == "5193e6dfc0484f7388b5f50d22b0a125cdb149b4b3b1fabe370702d01a4b9f32", (
+    assert digest == "57ea6f41158f16960bcb4989c8131042bc84b8da41a5040383057e538ffa51f6", (
         f"the detector blob was modified ({digest}) — the mutation must happen "
         "on the COPY, never on the pinned original")
 
