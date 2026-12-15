@@ -542,16 +542,32 @@ def _ram_lane_release(
 ) -> bool:
     """The lane's release — LEDGER-FIRST (by id), then conditional.
 
-    Mirrors the bash lane's ``_ram_lane_release`` (arch §15 B21): a lane
-    exit is a NOTIFICATION, not the end of the watch.  The admission's
-    in-flight ledger entry is released FIRST and UNCONDITIONALLY (by
-    ``reservation_id``, v0.32.49) — the register-never-called shape (the
-    spawn failed before registration) can no longer strand a grant.  The
-    RECORD-side release stays CONDITIONAL: a record that was NEVER
-    sampled is left alone (its group membership is UNKNOWN, and
-    releasing it could drop a live watch — the ``cmd &`` shape); the
-    guard's own release API refuses a CLAIMED record (deferred to the
-    lane) and a record whose WATCH IS STILL LIVE.  Idempotent.
+    This docstring is mirrored WORD-FOR-WORD in the sibling lane's
+    ``_ram_lane_release`` (``daemon.tools.bash`` /
+    ``daemon.tools.proc_tools``) — keep them in lockstep.  A lane exit
+    is a NOTIFICATION, not the end of the watch (arch §15 B21).  The
+    admission's in-flight ledger entry is released FIRST and
+    UNCONDITIONALLY (by ``reservation_id``, v0.32.49) — the
+    register-never-called shape (the spawn failed before registration)
+    can no longer strand a grant; the TTL safety net is the backstop
+    for an entry whose release never ran at all.
+
+    The RECORD-side release stays CONDITIONAL, and the condition is the
+    DELIVERED contract (C1 / NF-1): the lane forwards
+    ``unit_stopped=True`` to the guard ONLY on the identity-matched,
+    stop-confirmed, service / linux-cgroup path — the record's own
+    unit equals ``stopped_unit``, the lane actually stopped that unit,
+    and the record's containment is ``service`` or ``linux-cgroup``.
+    That forward INCLUDES ``samples == 0`` via ``subtick_fast_path``:
+    a contained exec that finishes inside one tick still reaches the
+    guard's fast path (NF-1).  The guard's contract is enforced on its
+    side — the claim gate stays first (a CLAIMED record's release is
+    deferred to the lane) and the liveness sweep owns the release while
+    the watch is live.  EVERY other path keeps the never-sampled early
+    return: a record with ``samples <= 0`` that does NOT match the
+    fast-path gate is left alone — its group membership is UNKNOWN, and
+    releasing it could drop a live watch (the ``cmd &`` shape).
+    Idempotent.
     """
     grant_released = False
     if reservation_id:

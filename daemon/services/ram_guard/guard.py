@@ -36,6 +36,17 @@ the rule this module implements:
     starttime gate applies to the leader only while alive
     the watch is released only at group member count 0
     group_member_count == 0
+    group_member_count == 0
+
+Module size rationale (band 1000-3000; the >3000 band obligation applies):
+this module crossed the 3000-line band during the contained-retirement
+commission (2750 -> 3198 lines).  The Leader's ruling for this lane is
+NO structural refactor now: the new helpers are methods over self._lock
+/ self._registry / self._enforcer, so there is no pure-move seam, and
+splitting the concurrency core after four verified rounds would be
+disproportionate risk.  The follow-up (liveness / retire helpers ->
+their own module) is filed separately.  This note keeps the crossing
+findable until the split lands.
 """
 
 from __future__ import annotations
@@ -992,9 +1003,11 @@ class RamGuard:
                 reserved_bytes=0,
                 reservation_id=reservation_id,
             )
-        # The registry view the ledger admits against — HELD here so the
-        # refusal's holder view (C2) is the SAME view the decision was
-        # made on (zero new I/O: the records are already in memory).
+        # The registry view the ledger admits against — captured ONCE
+        # here as a SNAPSHOT (the view's own read takes the guard lock)
+        # and then HELD, so the refusal's holder view (C2) is the SAME
+        # view the decision was made on (zero new I/O).  Per NF-4 the
+        # ROWS are derived from that snapshot OUTSIDE the lock.
         registry_view = self._registry_view()
         result: AdmissionResult = self._budget.admit(
             lane_key=lane_key,
@@ -1113,7 +1126,8 @@ class RamGuard:
         because that is what saturates the fleet.
 
         **ZERO new I/O:** the records are the admission's OWN registry
-        view (already in memory, already under the lock), and the
+        view — a SNAPSHOT taken UNDER the guard lock, with the rows here
+        derived from it OUTSIDE the lock (NF-4) — and the
         ``measured`` value is read by the LEDGER's own reader so the
         diagnostic can never disagree with the pricing.
 
@@ -2665,6 +2679,17 @@ class RamGuard:
         guard is leak-safe over fleet-safe (a stranded paper is a leak;
         a swept record whose payload is still starting is the lesser
         risk, and the F7 skip's own evidence is re-checked by the gate).
+
+        **THE SAFETY CLAUSE — the backstop while it lives.**  A TRANSIENT
+        probe failure (an unreadable cgroup path, a vanished mount, any
+        ``Exception`` on the seam) reads exactly like a genuinely gone
+        directory: ``False`` ⇒ the record is SWEPT and the paper returns
+        to the fleet budget.  That is accepted because the swept-but-
+        still-live unit is never unbounded — the unit's OWN ``MemoryMax``
+        remains the backstop for as long as the unit lives: the kernel
+        enforces the unit's ceiling regardless of this watch, so a
+        transient probe failure can release a PAPER but never an
+        unbounded payload.
         """
         if not self._is_service_contained(record):
             return False
