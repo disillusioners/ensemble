@@ -65,6 +65,50 @@
 #   completeness: entries present vs entries inspectable; a PARTIAL census
 #   refuses every non-keep tree, exactly as the decision core refuses on a
 #   partial ProcessTable.  --proc-root exists ONLY as a test seam.
+#   (D7 leg a, 2026-12-15): the PRIVILEGED /proc scan is NOT granted — on
+#   this host most /proc/<pid> cwd links are unreadable to the executing
+#   user, PERMANENTLY.  A PARTIAL census therefore degrades LOUDLY (the
+#   classification token + the per-tree payload say so) WITHOUT refusing:
+#   a census that refused forever would make the class permanent mass and
+#   the D7 bars unreachable.  It is never PASS-SHAPED: the record carries
+#   held=unknown(census-partial), never "no holders".  A census that could
+#   not be READ AT ALL (proc_err) still refuses (fail closed — zero
+#   evidence), and a VISIBLE holder refuses as before.
+#
+# RELEASE JOURNAL — LIVE WINDOW + ROTATED ARCHIVES (D7 leg c, 2026-12-15):
+#   the promote events rotate OUT of releases/state.json's live history into
+#   releases/journal-history/*.json (the `history_rotated` events); a
+#   journal walk that reads only the live window finds NO successful promote
+#   and refuses everything (`successor-unproven(no-successful-promotion-in-
+#   journal)` measured on the real install).  The walk now covers the live
+#   history PLUS every readable archive (sorted; unreadable archives are
+#   counted loudly, never silently dropped).  A `staged` row whose tag is
+#   OLDER than a successful promote is STALE — it no longer grants the
+#   staged-release keep role (the successor proof supersedes the pin; the
+#   tree falls to the normal ladder, which then proves the successor).
+#
+# POINTER-COPY GUARD (D14, 2026-12-15): a tree whose own `.git` is a FILE
+#   naming a DIFFERENT registered worktree's admin dir is a second door
+#   into a protected tree (the /tmp/tmp.YdAEIwlEMC class: a copied stage
+#   tree whose .git still points at the ORIGINAL worktree's gitdir).  Its
+#   tag/role identity resolved through a FOREIGN gitdir is untrusted, so
+#   the tree gets NO keep role and is REFUSED outright —
+#   pointer-copy(.git-points-elsewhere:<target>) — never removed, never
+#   trusted.
+#
+# RETIRE-LINE PAYLOAD (D7 leg c, 2026-12-15): a RETIRE verdict carries the
+#   evidence the D7 bars evaluate — the proving promote EVENT (name +
+#   successor tag + ts + journal detail), the journal SOURCE FILE it was
+#   read from, and the git ancestry (the tree's full HEAD sha + its tag) —
+#   on the RETIRE line (`retire-proof=...`) and in the JSON record
+#   (`retire_proof`).  All payload fields are journal/registry facts
+#   (stable across runs); the DECISION-time timestamp is deliberately NOT
+#   on stdout (byte-identity leg).
+#
+# STDOUT BYTE-IDENTITY (D7 leg d/e, 2026-12-15): the VOLATILE census
+#   counters (proc inspected/of/unreadable numbers) are printed to STDERR,
+#   never stdout — two runs over the same input print byte-identical
+#   stdout (the summary counts are the verdict's own counters and stay).
 #
 # PER-TREE VERIFICATION, all axes recorded per candidate:
 #   clean/dirty  (git status --porcelain)   — dirty is REPORTED and REFUSED
@@ -226,42 +270,139 @@ _SUCCESS_EVENT_NAMES = frozenset({
     "completed", "complete", "done", "finished", "finish",
 })
 
+#: The rotated-journal directory (releases/journal-history/): the
+#: `history_rotated` events move aged-out rows here, one JSON array (or a
+#: {"history": [...]} object) per rotation. The promote events LIVE here
+#: once rotated — a journal walk that reads only the live state.json window
+#: finds no successful promote at all (measured on the real install).
+_JOURNAL_ARCHIVE_DIR = "journal-history"
 
-def parse_journal(state):
-    """Walk the journal IN ORDER.
+#: per-process cache for the archive walk: --apply re-decides every retire
+#: tree with a FRESH Ctx, and re-reading ~3k archive files per pass is
+#: pointless work for identical bytes.
+_ARCHIVE_CACHE: dict = {}
 
-    Returns (staged_tags, promoted_tags): a `staged` event adds its tag to
-    the staged set; a SUCCESSFUL promote event names a tag, records it as
-    promoted, and REMOVES it from the staged set (a staged release that was
-    successfully promoted is no longer staged — it is current).  A rollback,
-    abort or failure event proves nothing and is ignored.
+
+def load_journal_fragments(root):
+    """The rotated journal archives, sorted, with loud unreadable counts.
+
+    Returns (fragments, errors): fragments is a list of
+    (source_file, events) in filename order (rotation order ≈ event
+    order); errors is a list of named unreadable-archive strings.
+    Never raises: a missing/unreadable archive DIRECTORY is an empty
+    fragment list with the error named.
+    """
+    archive_dir = os.path.join(root, "releases", _JOURNAL_ARCHIVE_DIR)
+    cached = _ARCHIVE_CACHE.get(archive_dir)
+    if cached is not None:
+        return cached
+    fragments, errors = [], []
+    if not os.path.isdir(archive_dir):
+        out = ([], [f"no-journal-archive-dir:{archive_dir}"])
+        _ARCHIVE_CACHE[archive_dir] = out
+        return out
+    try:
+        names = sorted(os.listdir(archive_dir))
+    except OSError as exc:
+        out = ([], [f"journal-archives-unreadable:{type(exc).__name__}"])
+        _ARCHIVE_CACHE[archive_dir] = out
+        return out
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(archive_dir, name)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                loaded = json.load(fh)
+        except Exception as exc:  # noqa: BLE001 — one bad archive is NAMED
+            errors.append(f"journal-archive-unreadable:{name}:{type(exc).__name__}")
+            continue
+        if isinstance(loaded, dict):
+            loaded = loaded.get("history") or []
+        if not isinstance(loaded, list):
+            errors.append(f"journal-archive-not-a-list:{name}")
+            continue
+        events = [ev for ev in loaded if isinstance(ev, dict)]
+        if events:
+            fragments.append((path, events))
+    out = (fragments, errors)
+    _ARCHIVE_CACHE[archive_dir] = out
+    return out
+
+
+def parse_journal(state, fragments=()):
+    """Walk the journal IN ORDER — the live history FIRST, then the rotated
+    archives (filename order = rotation order).
+
+    Returns (staged_tags, promoted_tags, promote_events):
+      promoted_tags   — every tag a SUCCESSFUL promote event names;
+      promote_events  — tag -> the event dict proving it, annotated with
+                        `ts` / `detail` / `source_file` (the journal file
+                        the event was read from).  Duplicates resolve
+                        deterministically: latest ts wins, ties break to
+                        the lexicographically FIRST source file — so the
+                        RETIRE payload is stable across runs even when a
+                        rotation duplicates an event.
+    A `staged` event adds its tag to the staged set; a SUCCESSFUL promote
+    event names a tag, records it as promoted, and REMOVES it from the
+    staged set (a staged release that was successfully promoted is no
+    longer staged — it is current).  A rollback, abort or failure event
+    proves nothing and is ignored.
     """
     staged_seen, promoted = [], []
-    if not isinstance(state, dict):
-        return staged_seen, promoted
-    history = state.get("history")
-    if not isinstance(history, list):
-        return staged_seen, promoted
-    for ev in history:
-        if not isinstance(ev, dict):
-            continue
-        name = str(ev.get("event", "")).strip().lower()
-        detail = str(ev.get("detail", ""))
-        if name == "staged":
-            m = _STAGED_RE.search(detail)
-            if m:
-                staged_seen.append(m.group(1))
-            continue
-        if name in _SUCCESS_EVENT_NAMES:
-            for rx in _PROMOTED_RES:
-                m = rx.search(detail)
+    promote_events: dict = {}
+    fragments = [
+        ("releases/state.json", [ev for ev in (state or {}).get("history") or []
+                                 if isinstance(ev, dict)])
+    ] + list(fragments or [])
+    for source_file, events in fragments:
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            name = str(ev.get("event", "")).strip().lower()
+            detail = str(ev.get("detail", ""))
+            if name == "staged":
+                m = _STAGED_RE.search(detail)
                 if m:
-                    tag = m.group(1)
-                    promoted.append(tag)
-                    if tag in staged_seen:
-                        staged_seen.remove(tag)
-                    break
-    return staged_seen, promoted
+                    staged_seen.append(m.group(1))
+                continue
+            if name in _SUCCESS_EVENT_NAMES:
+                for rx in _PROMOTED_RES:
+                    m = rx.search(detail)
+                    if m:
+                        tag = m.group(1)
+                        promoted.append(tag)
+                        if tag in staged_seen:
+                            staged_seen.remove(tag)
+                        prev = promote_events.get(tag)
+                        ts = str(ev.get("ts", ""))
+                        better = (
+                            prev is None
+                            or ts > str(prev.get("ts", ""))
+                            or (ts == str(prev.get("ts", ""))
+                                and source_file < str(prev.get("source_file", "")))
+                        )
+                        if better:
+                            promote_events[tag] = {
+                                "event": name, "detail": detail, "ts": ts,
+                                "source_file": source_file,
+                            }
+                        break
+    return staged_seen, promoted, promote_events
+
+
+def superseded_staged_rows(staged_seen, promoted):
+    """The STALE staged pins: rows whose tag is OLDER than a successful
+    promote.  A staged row is the pin for the STAGED, NOT-YET-PROMOTED
+    release; once a LATER release is promoted the row is history — it must
+    not resurrect a keep role over a superseded tree (measured on the real
+    install: the rotated archives carry ~70 staged rows, most of them long
+    superseded)."""
+    out = []
+    for tag in staged_seen:
+        if any(version_newer(p, tag) for p in promoted):
+            out.append(tag)
+    return out
 
 
 def parse_version(tag):
@@ -285,22 +426,32 @@ def version_newer(a, b):
     return va > vb
 
 
-def successor_gate(tag, state_present, promoted):
+def successor_gate(tag, state_present, promoted, promote_events=None):
     """THE SUCCESSOR-PROMOTED PROOF.
 
     A tree may be retired only when the journal PROVES a successful promote
-    of a release NEWER than the tree's tag.  Returns (proven, refusal_reason).
+    of a release NEWER than the tree's tag.  Returns
+    (proven, refusal_reason, proof) — proof is the payload dict naming the
+    proving promote event (successor tag, event name, ts, journal detail,
+    source file) or None.
     """
     if not state_present:
-        return False, "successor-unproven(no-release-journal)"
+        return False, "successor-unproven(no-release-journal)", None
     if parse_version(tag) is None:
-        return False, f"successor-unproven(tag-not-version-comparable:{tag or 'untagged'})"
+        return False, (
+            f"successor-unproven(tag-not-version-comparable:{tag or 'untagged'})"
+        ), None
     newer = [p for p in promoted if version_newer(p, tag)]
     if newer:
-        return True, None
+        newest = newer[0]
+        for p in newer[1:]:
+            if version_newer(p, newest):
+                newest = p
+        event = (promote_events or {}).get(newest)
+        return True, None, {"successor": newest, "event": event}
     if not promoted:
-        return False, "successor-unproven(no-successful-promotion-in-journal)"
-    return False, f"successor-unproven(no-promoted-release-newer-than:{tag or 'untagged'})"
+        return False, "successor-unproven(no-successful-promotion-in-journal)", None
+    return False, f"successor-unproven(no-promoted-release-newer-than:{tag or 'untagged'})", None
 
 
 def read_census(census_path):
@@ -337,8 +488,20 @@ class Ctx:
     def __init__(self):
         state, state_err = load_release_state(install_root)
         self.state, self.state_err = state, state_err
-        self.staged_journal, self.promoted = parse_journal(state)
+        self.fragments, self.archive_errors = load_journal_fragments(install_root)
+        self.staged_journal, self.promoted, self.promote_events = parse_journal(
+            state, self.fragments)
+        # a `staged` row superseded by a LATER successful promote is STALE —
+        # it no longer grants the staged-release keep role (the successor
+        # proof outranks the pin); the tag stays in staged_set so the (D)
+        # void record can still fire, and the staleness is visible as
+        # staged_journal minus staged.
+        self.stale_staged = superseded_staged_rows(self.staged_journal, self.promoted)
         self.staged_set = set(self.staged_journal) | set(cli_staged)
+        # the EFFECTIVE staged set — what actually pins a tree now (the
+        # stale rows stay in staged_set only so the (D) void record can
+        # still fire on them)
+        self.staged_effective = self.staged_set - set(self.stale_staged)
         if cli_staged and self.staged_journal:
             self.staged_source = "cli+journal"
         elif cli_staged:
@@ -363,13 +526,22 @@ class Ctx:
                 | set(self.proc_table.unreadable_cmdline_pids))
         else:
             self.proc_complete, self.proc_inspected, self.proc_unreadable = False, 0, []
+        # THE PROC-CENSUS STATE (D7 leg a): unavailable (nothing was read —
+        # fail closed) / partial (the scan ran, some entries blind — LOUD
+        # UNKNOWN, never a refusal) / complete.
+        if self.proc_err or self.proc_table is None:
+            self.proc_state = "unavailable"
+        elif not self.proc_complete:
+            self.proc_state = "partial"
+        else:
+            self.proc_state = "complete"
 
     def held_pids(self, real_path):
         """Live pids whose cwd is under the tree; None when unknowable.
 
         An UNREADABLE /proc/<pid>/cwd is UNKNOWN-HELD, never unheld — it is
-        carried by the completeness gate (partial ⇒ refuse) and named via the
-        unreadable count; a process you cannot inspect may hold the tree.
+        carried by the completeness gate and named via the unreadable count;
+        a process you cannot inspect may hold the tree.
         """
         if self.proc_table is None:
             return None
@@ -379,13 +551,15 @@ class Ctx:
                 out.append(row.pid)
         return sorted(out)
 
-    def proc_reason(self):
-        """The named refusal for an incomplete / unavailable proc census."""
-        if self.proc_err:
-            return self.proc_err
-        unread = len(self.proc_unreadable)
-        return (f"proc-census-partial(inspected={self.proc_inspected}"
-                f"/of={self.proc_present},unreadable={unread})+unknown-held")
+    def proc_unavailable_reason(self):
+        """The named refusal for an UNAVAILABLE proc census (nothing read).
+
+        Fail closed: zero evidence is not "no holders".  A PARTIAL census
+        (some entries blind) is NOT a refusal — it degrades LOUDLY to
+        held=unknown(census-partial) on the record (D7 leg a) — but a census
+        that could not be read AT ALL still refuses.
+        """
+        return f"held=unknown(proc-census-unavailable:{self.proc_err})"
 
     def ownership_reason(self, path):
         """Named refusal for the ownership gate, or None when permissive."""
@@ -417,6 +591,45 @@ class Ctx:
         except OSError:
             return False, False  # unreadable install root -> keep
         return os.path.isdir(os.path.join(releases_root, tag)), True
+
+
+def gitdir_roundtrip_error(path):
+    """THE POINTER-COPY GUARD (D14).
+
+    A registered worktree's `.git` is a FILE naming ITS OWN admin dir, and
+    that admin's `gitdir` file names the tree's own `.git` back.  A pointer
+    COPY of a stage tree (the /tmp/tmp.YdAEIwlEMC class: a directory copy
+    whose `.git` still points at the ORIGINAL tree's admin dir) fails that
+    round trip: its git identity resolves through a FOREIGN gitdir, so its
+    tag/role — and any `git -C <copy>` verb — would act on the tree it
+    points at.  Returns None when the pointer round-trips to THIS tree, a
+    named refusal otherwise.
+    """
+    dotgit = os.path.join(path, ".git")
+    if not os.path.exists(dotgit):
+        return "pointer-copy(.git-missing)"
+    if not os.path.isfile(dotgit):
+        return "pointer-copy(.git-not-a-file)"
+    try:
+        with open(dotgit, encoding="utf-8") as fh:
+            first = fh.readline().strip()
+    except OSError as exc:
+        return f"pointer-copy(.git-unreadable:{type(exc).__name__})"
+    if not first.startswith("gitdir:"):
+        return "pointer-copy(.git-not-a-git-pointer)"
+    target = first[len("gitdir:"):].strip()
+    if not target:
+        return "pointer-copy(.git-empty-pointer)"
+    admin_gitdir = os.path.join(target, "gitdir")
+    try:
+        with open(admin_gitdir, encoding="utf-8") as fh:
+            back = fh.readline().strip()
+    except OSError:
+        return f"pointer-copy(.git-points-elsewhere:{target})"
+    back_path = back[len("gitdir:"):].strip() if back.startswith("gitdir:") else back
+    if os.path.realpath(back_path) != os.path.realpath(dotgit):
+        return f"pointer-copy(.git-points-elsewhere:{target})"
+    return None
 
 
 def evaluate_tree(block, ctx):
@@ -466,37 +679,60 @@ def evaluate_tree(block, ctx):
     #   and that the predicate was NOT widened.
     if not block.get("detached"):
         return None  # branch-attached -> not in the class
-    try:
-        tag = git("describe", "--tags", "--exact-match", cwd=path, check=False) or ""
-    except Exception:
-        tag = ""
+    #
+    # ── THE POINTER-COPY GUARD (D14) — before ANY identity is trusted ─────
+    # A tree whose `.git` pointer does not round-trip to ITSELF has no
+    # trustworthy tag/role: `git -C <tree>` resolves through a FOREIGN
+    # gitdir (the /tmp/tmp.YdAEIwlEMC class).  The tree gets NO keep role
+    # and is REFUSED outright below — never removed, never trusted.  No git
+    # verb runs through the foreign gitdir at all.
+    pointer_err = gitdir_roundtrip_error(path)
+    tag = ""
+    if not pointer_err:
+        try:
+            tag = git("describe", "--tags", "--exact-match", cwd=path,
+                      check=False) or ""
+        except Exception:
+            tag = ""
     head = block.get("head", "") or git("rev-parse", "HEAD", cwd=path, check=False)
     real = os.path.realpath(path).rstrip("/")
     # AXIS 1: clean/dirty
-    dirty = len(git("status", "--porcelain", cwd=path).splitlines())
+    dirty = len(git("status", "--porcelain", cwd=path).splitlines()) if not pointer_err else 0
     # AXIS 2: pushed/unpushed — PER-TREE, never repo-global
-    if subprocess.run(["git", "-C", path, "rev-parse", "--verify",
-                       "refs/remotes/origin/latest"],
-                      capture_output=True).returncode != 0:
+    if pointer_err:
+        unpushed = None
+    elif subprocess.run(["git", "-C", path, "rev-parse", "--verify",
+                         "refs/remotes/origin/latest"],
+                        capture_output=True).returncode != 0:
         unpushed = None
     else:
         unpushed = int(git("rev-list", "--count", "origin/latest..HEAD", cwd=path))
     # AXIS 3: held/unheld (+ census completeness)
-    held = ctx.held_pids(real)
+    held = ctx.held_pids(real) if not pointer_err else []
     # AXIS 4: D4 — content exists elsewhere?
     d4_count = int(git("rev-list", "--count", head,
-                       "--not", "--branches", "--tags", "--remotes", cwd=path))
+                       "--not", "--branches", "--tags", "--remotes", cwd=path)) \
+        if not pointer_err else 0
     d4_elsewhere = d4_count == 0
 
     # ---- role (THREE keep roles) -------------------------------------------
     role = None
     staged_void = False
-    if current and tag and tag == current:
+    if pointer_err:
+        # the identity was resolved through a foreign gitdir — NO keep role
+        # (the pointer-copy refusal below is absolute)
+        pass
+    elif current and tag and tag == current:
         role = "current-release"
     elif rollback and tag and tag == rollback:
         role = "rollback-target"
     elif tag and tag in ctx.staged_set:
         # ── (D) THE KEEP-RULE CROSS-CHECK — the staged pin vs the release dir
+        # ... (and, 2026-12-15: a `staged` row whose tag is OLDER than a
+        #     successful promote is STALE — the pin no longer keeps the
+        #     tree; it falls to the normal ladder, which proves the
+        #     successor.  The void RECORD still fires when the release dir
+        #     is absent, exactly as before.)
         # QUESTION: may a `staged` journal row pin a stage tree FOREVER once
         #   the staged release's OWN directory is gone?
         # DEFAULT KEPT (what THIS code applies): the `staged-release` keep
@@ -527,14 +763,27 @@ def evaluate_tree(block, ctx):
         # RULING: the Emperor/leader's; this code states the default it
         #   applies and that the keep rule was NOT widened.
         _present, _known = ctx.staged_release_dir(tag)
-        if _present or not _known:
+        if tag in ctx.stale_staged:
+            # STALE PIN — a LATER successful promote exists: no keep role.
+            # The void RECORD still fires when the release dir is absent.
+            if not _present and _known:
+                role = "staged-release-void"
+                staged_void = True
+        elif _present or not _known:
             role = "staged-release"
         else:
             role = "staged-release-void"
             staged_void = True
 
     reasons = []
-    if role and not staged_void:
+    retire_proof = None
+    if pointer_err:
+        # ABSOLUTE (D14): a tree whose git identity points elsewhere is
+        # never removed and never trusted — the refusal fires regardless of
+        # any axis.
+        reasons.append(pointer_err)
+        verdict = "REFUSE"
+    elif role and not staged_void:
         verdict = "KEEP"
         reasons.append(role)
     else:
@@ -547,21 +796,35 @@ def evaluate_tree(block, ctx):
             reasons.append(f"unpushed={unpushed}")
         if dirty > 0:
             reasons.append(f"dirty={dirty}")
-        # held: unknown when the census is unavailable; holders named when seen
-        if held is None:
-            reasons.append("held=unknown(proc-census-unavailable)")
+        # held: a VISIBLE holder refuses (pid named); an UNAVAILABLE census
+        # refuses (fail closed — zero evidence); a PARTIAL census is LOUD
+        # UNKNOWN on the record and never a refusal (D7 leg a — the
+        # privileged scan is not granted on this host, permanently).
+        if held is None or ctx.proc_state == "unavailable":
+            reasons.append(ctx.proc_unavailable_reason())
         elif held:
             reasons.append("held=pids:" + ",".join(map(str, held)))
-        if not ctx.proc_complete:
-            reasons.append(ctx.proc_reason())  # partial census ==> unknown-held
-        # ownership census gate
+        # ownership census gate (a census we cannot read REFUSES — the
+        # ownership vocabulary's OWN fail-closed rule, never relaxed here)
         own_reason = ctx.ownership_reason(path)
         if own_reason:
             reasons.append(own_reason)
-        # successor-promoted proof
-        proven, unproven = successor_gate(tag, ctx.state is not None, ctx.promoted)
+        # successor-promoted proof (+ the payload the D7 bars evaluate)
+        proven, unproven, proof = successor_gate(
+            tag, ctx.state is not None, ctx.promoted, ctx.promote_events)
         if not proven:
             reasons.append(unproven)
+        elif proof is not None:
+            event = proof.get("event") or {}
+            retire_proof = {
+                "successor": proof.get("successor"),
+                "event": event.get("event"),
+                "ts": event.get("ts"),
+                "detail": event.get("detail"),
+                "source_file": event.get("source_file"),
+                "head": head,
+                "tag": tag or None,
+            }
         verdict = "REFUSE" if reasons else "RETIRE"
         if staged_void:
             # THE VOIDED PIN IS RECORDED, never an axis failure: the verdict
@@ -578,14 +841,27 @@ def evaluate_tree(block, ctx):
             path, ctx.ownerships, census_complete=ctx.census_complete)
         ownership_display = decision.verdict
 
+    if pointer_err:
+        held_state = "unknown(pointer-copy)"
+    elif held is None or ctx.proc_state == "unavailable":
+        held_state = "unknown(census-unavailable)"
+    elif held:
+        held_state = "yes"
+    elif ctx.proc_state == "partial":
+        # LOUD UNKNOWN — never read as "no holders" (D7 leg a)
+        held_state = "unknown(census-partial)"
+    else:
+        held_state = "no"
+
     return {
         "path": path, "tag": tag or None, "head": head[:12],
         "detached": bool(block.get("detached")), "locked": bool(block.get("locked")),
         "dirty": dirty, "unpushed": unpushed, "held_pids": held if held else [],
-        "held_unknown": held is None or not ctx.proc_complete,
+        "held_state": held_state,
         "d4_elsewhere": d4_elsewhere, "d4_uncovered": d4_count,
         "ownership": ownership_display,
         "verdict": verdict, "reasons": reasons, "role": role,
+        "retire_proof": retire_proof if verdict == "RETIRE" else None,
     }
 
 
@@ -630,22 +906,41 @@ retire = [c for c in candidates if c["verdict"] == "RETIRE"]
 
 
 def fmt(c):
-    held_disp = ("unknown" if c["held_unknown"] else
-                 ("yes:" + ",".join(map(str, c["held_pids"])) if c["held_pids"] else "no"))
-    return (f"{c['verdict']:<6} {c['path']} role={c['role'] or '-'} "
+    if c["held_state"] == "yes":
+        held_disp = "yes:" + ",".join(map(str, c["held_pids"]))
+    else:
+        held_disp = c["held_state"]
+    line = (f"{c['verdict']:<6} {c['path']} role={c['role'] or '-'} "
             f"tag={c['tag'] or '-'} head={c['head']} "
             f"dirty={c['dirty']} unpushed={c['unpushed'] if c['unpushed'] is not None else 'unknown'} "
             f"held={held_disp} "
             f"d4={'elsewhere' if c['d4_elsewhere'] else 'nowhere-else'} "
             f"ownership={c['ownership']} "
             f"reasons={','.join(c['reasons']) or '-'}")
+    proof = c.get("retire_proof")
+    if proof:
+        # THE D7 PAYLOAD, on the RETIRE line itself: the proving promote
+        # EVENT (name + successor tag + ts), the journal SOURCE FILE, and
+        # the git ancestry (full HEAD sha + tag).  All facts are journal/
+        # registry reads — stable across runs (byte-identity leg).
+        line += (f" retire-proof=successor={proof.get('successor') or '-'}"
+                 f";event={proof.get('event') or '-'}"
+                 f";ts={proof.get('ts') or '-'}"
+                 f";source={proof.get('source_file') or '-'}"
+                 f";head={proof.get('head') or '-'}"
+                 f";tag={proof.get('tag') or '-'}")
+    return line
 
 
-proc_disp = (f"partial(inspected={ctx.proc_inspected}/of={ctx.proc_present},"
-             f"unreadable={len(ctx.proc_unreadable)})"
-             if not ctx.proc_complete else "complete")
-if ctx.proc_err:
-    proc_disp = ctx.proc_err
+# ── census DISPLAY: stdout carries STABLE classification tokens; the
+# VOLATILE numbers (proc inspected/of/unreadable) go to STDERR — two runs
+# over the same input print byte-identical stdout (D7 leg d/e).
+if ctx.proc_state == "unavailable":
+    proc_disp = f"unavailable({ctx.proc_err})"
+elif ctx.proc_state == "partial":
+    proc_disp = "partial"
+else:
+    proc_disp = "complete"
 if ctx.census_rows is None:
     census_disp = f"unavailable({ctx.census_err})"
 elif ctx.census_complete:
@@ -653,13 +948,26 @@ elif ctx.census_complete:
 else:
     census_disp = "incomplete(empty-read)"
 
+# stderr telemetry (never stdout): the volatile counters + the journal
+# archive scan's own loud record.
+proc_detail = (f"proc-census telemetry: state={ctx.proc_state} "
+               f"inspected={ctx.proc_inspected} of={ctx.proc_present} "
+               f"unreadable={len(ctx.proc_unreadable)}"
+               + (f" error={ctx.proc_err}" if ctx.proc_err else ""))
+archive_note = (f"journal-archives: fragments={len(ctx.fragments)} "
+                f"promoted-known={len(ctx.promoted)} "
+                f"errors={';'.join(ctx.archive_errors) or 'none'}")
+sys.stderr.write(proc_detail + "\n")
+sys.stderr.write(archive_note + "\n")
+
 if json_mode:
     print(json.dumps({
         "current": current, "rollback": rollback,
-        "staged": sorted(ctx.staged_set), "staged_source": ctx.staged_source,
+        "staged": sorted(ctx.staged_effective), "staged_source": ctx.staged_source,
         "staged_journal": ctx.staged_journal, "promoted_journal": ctx.promoted,
         "release_journal": {"present": ctx.state is not None, "error": ctx.state_err},
         "proc_census": {"complete": ctx.proc_complete,
+                        "state": ctx.proc_state,
                         "inspected": ctx.proc_inspected,
                         "present": ctx.proc_present,
                         "unreadable": len(ctx.proc_unreadable),
@@ -675,7 +983,7 @@ if json_mode:
     }, indent=2))
 else:
     print(f"current={current or '-'} rollback={rollback or '-'} "
-          f"staged={','.join(sorted(ctx.staged_set)) or '-'} "
+          f"staged={','.join(sorted(ctx.staged_effective)) or '-'} "
           f"staged-source={ctx.staged_source} apply={apply_mode} "
           f"candidates={len(candidates)} keep={len(keep)} refuse={len(refuse)} "
           f"retire={len(retire)}")
