@@ -17,10 +17,11 @@ Test layers:
   ``SkillLineageRepository``, and ``SkillEmbeddingRepository`` are
   constructed against that engine so the SQL queries actually
   execute.
-* **Mocked OpenAI client only.** The :class:`SkillEmbeddingService`
-  uses the synchronous ``openai.OpenAI`` client under the hood —
-  every test that touches it patches
-  ``daemon.services.skill_embedding_service.openai.OpenAI`` so no
+* **Mocked LLM surfaces only.** The :class:`SkillEmbeddingService`
+  embeds through the synchronous ``openai.OpenAI`` client and chats
+  through the shared streaming helper; every test that touches it
+  patches ``daemon.services.skill_embedding_service.openai.OpenAI``
+  and ``daemon.services.skill_embedding_service.stream_text`` so no
   network traffic is produced.
 * **Tool factories are real.** The integration tests instantiate
   ``create_skill_tools`` and ``create_skill_evolution_tools`` and
@@ -39,6 +40,7 @@ What this suite is *not* testing:
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -104,9 +106,10 @@ def _patch_openai_with_vectors(
             out of the box.
 
     Returns:
-        A :class:`unittest.mock.patch` context manager that the
-        caller can ``with`` (or that the test uses
-        ``patch(...) as ...``).
+        An :class:`contextlib.ExitStack` context manager that patches
+        BOTH the embeddings client (``openai.OpenAI``) and the chat
+        seam (``stream_text``, returning ``chat_response_text``), so
+        the full generate → embed pipeline stays network-free.
     """
     default_chat_response = chat_response_text or json.dumps([
         "trigger-query-1",
@@ -156,10 +159,22 @@ def _patch_openai_with_vectors(
                 completions=_FakeChatCompletionsAPI()
             )
 
-    return patch(
-        "daemon.services.skill_embedding_service.openai.OpenAI",
-        _FakeOpenAIClient,
+    # BOTH seams: the embeddings endpoint (raw SDK) and the chat path
+    # (the shared streaming helper, which is network-free here).
+    stack = ExitStack()
+    stack.enter_context(
+        patch(
+            "daemon.services.skill_embedding_service.openai.OpenAI",
+            _FakeOpenAIClient,
+        )
     )
+    stack.enter_context(
+        patch(
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value=default_chat_response,
+        )
+    )
+    return stack
 
 
 # ============================================================

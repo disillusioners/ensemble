@@ -133,13 +133,13 @@ def _make_tools(file_source):
 async def test_broken_file_source_never_surfaces_the_error_string(
     monkeypatch, mode
 ):
-    def _invoke(fn, cfg):
-        return _chat_response(
-            json.dumps({"selected": [{"name": "alpha-db-skill", "score": 0.9}]})
+    def _stream(**kwargs):
+        return json.dumps(
+            {"selected": [{"name": "alpha-db-skill", "score": 0.9}]}
         )
 
     monkeypatch.setattr(
-        sss_module, "invoke_raw_with_failover", _invoke, raising=True
+        sss_module, "stream_text", _stream, raising=True
     )
 
     tools, service = _make_tools(_ExplodingFileSource(mode=mode))
@@ -164,13 +164,13 @@ async def test_outer_a8_seam_direct_pin(monkeypatch):
     (never the raw error string), and ``file_corpus_stats()``
     records ``last_error`` with the exception class name.
     """
-    def _invoke(fn, cfg):
-        return _chat_response(
-            json.dumps({"selected": [{"name": "alpha-db-skill", "score": 0.9}]})
+    def _stream(**kwargs):
+        return json.dumps(
+            {"selected": [{"name": "alpha-db-skill", "score": 0.9}]}
         )
 
     monkeypatch.setattr(
-        sss_module, "invoke_raw_with_failover", _invoke, raising=True
+        sss_module, "stream_text", _stream, raising=True
     )
 
     healthy = SimpleNamespace()

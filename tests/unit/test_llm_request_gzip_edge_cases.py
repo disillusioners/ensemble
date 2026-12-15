@@ -92,10 +92,12 @@ All tests construct through the REAL production seam:
 
   * httpx wire tests: ``GzipRequestTransport(httpx.HTTPTransport())``.
   * LangChain tests: ``clean_llm_config(...)`` + ``ThinkingChatOpenAI(**cleaned)``.
-  * Raw-SDK plumbing audit: the production ``_do_chat_call`` /
-    ``_do_embed_call`` helpers + ``invoke_raw_with_failover`` are mocked
-    ONLY to short-circuit before any real HTTP is attempted; the seam
-    call ``resolve_gzip_client(...)`` itself is the real
+  * Seam audit: the production chat seam
+    ``daemon.services.embedded_llm_stream.stream_text`` and the
+    embeddings helper ``_do_embed_call`` +
+    ``invoke_raw_with_failover`` are mocked ONLY to short-circuit
+    before any real HTTP is attempted; the seam call
+    ``resolve_gzip_client(...)`` itself is the real
     ``daemon.services.llm_gzip.resolve_gzip_client`` (re-bound to a
     recording mock).
 """
@@ -984,8 +986,8 @@ def _make_resolve_gzip_recorder() -> tuple[Any, list[bool]]:
 
     Records every call's ``enabled`` argument (as a bool). Returns a
     sentinel ``httpx.Client``-like MagicMock so the calling code path
-    proceeds through the inner ``_do_chat_call`` / ``_do_embed_call``
-    stubs without crashing.
+    proceeds through the inner chat/embed seam stubs (``stream_text`` /
+    ``_do_embed_call``) without crashing.
 
     Use as:
 
@@ -1012,23 +1014,24 @@ class TestEdgeCaseResolveGzipClientPlumbing:
     mock and drive each call site to verify the boolean
     argument correctly reflects the service's ``llm_config['request_gzip']``:
 
-      * ``daemon/services/skill_search_service.py:797-801``
-        inside ``SkillSearchService._llm_select`` (line 706)
+      * ``daemon/services/skill_search_service.py`` inside
+        ``SkillSearchService._llm_select`` (production path)
       * ``daemon/services/skill_embedding_service.py`` inside
-        ``SkillEmbeddingService.generate_trigger_queries`` (line 282)
+        ``SkillEmbeddingService.generate_trigger_queries``
       * ``SkillEmbeddingService.embed_text`` — EXEMPTED 2026-09-26
         (bugfix ``fix/embedding-gzip-exemption``): the call site was
         REMOVED; the direct OpenAI ``/embeddings`` endpoint rejects
         gzip request bodies with HTTP 400. Pinned no-call by
         ``test_skill_embedding_service_embed_text`` below.
-      * ``daemon/services/skill_evolution_service.py:1550-1558``
-        inside ``SkillEvolutionService._call_llm`` (line 1507)
+      * ``daemon/services/skill_evolution_service.py`` inside
+        ``SkillEvolutionService._call_llm``
 
-    Unit-level — no real LLM / socket needed. The deeper layers
-    (``invoke_raw_with_failover`` + ``_do_chat_call`` / ``_do_embed_call``)
-    are mocked to short-circuit BEFORE any HTTP is attempted; the seam
-    call happens BEFORE the inner HTTP call so the recording mock fires
-    unconditionally.
+    Unit-level — no real LLM / socket needed. The deeper layers are
+    mocked to short-circuit BEFORE any HTTP is attempted: the chat seam
+    (``stream_text``, which receives the resolved gzip client as
+    ``http_client=``) and the embeddings seam (``_do_embed_call`` +
+    ``invoke_raw_with_failover``). The seam call happens BEFORE the
+    inner HTTP call so the recording mock fires unconditionally.
     """
 
     def test_skill_search_service_llm_select_calls_resolve_gzip_client(self):
@@ -1061,14 +1064,9 @@ class TestEdgeCaseResolveGzipClientPlumbing:
         with patch(
             "daemon.services.llm_gzip.resolve_gzip_client", recorder_true
         ), patch(
-            "daemon.services.skill_search_service.invoke_raw_with_failover"
-        ) as mock_failover, patch(
-            "daemon.services.skill_search_service._do_chat_call"
+            "daemon.services.skill_search_service.stream_text",
+            return_value="{}",
         ):
-            # Return a fake response that satisfies the parser.
-            fake = MagicMock()
-            fake.choices = [MagicMock(message=MagicMock(content="{}"))]
-            mock_failover.return_value = fake
             try:
                 asyncio.run(
                     skill_search_true._llm_select(
@@ -1109,13 +1107,9 @@ class TestEdgeCaseResolveGzipClientPlumbing:
         with patch(
             "daemon.services.llm_gzip.resolve_gzip_client", recorder_false
         ), patch(
-            "daemon.services.skill_search_service.invoke_raw_with_failover"
-        ) as mock_failover, patch(
-            "daemon.services.skill_search_service._do_chat_call"
+            "daemon.services.skill_search_service.stream_text",
+            return_value="{}",
         ):
-            fake = MagicMock()
-            fake.choices = [MagicMock(message=MagicMock(content="{}"))]
-            mock_failover.return_value = fake
             try:
                 asyncio.run(
                     skill_search_false._llm_select(
@@ -1168,13 +1162,9 @@ class TestEdgeCaseResolveGzipClientPlumbing:
         with patch(
             "daemon.services.llm_gzip.resolve_gzip_client", recorder_true
         ), patch(
-            "daemon.services.skill_embedding_service.invoke_raw_with_failover"
-        ) as mock_failover, patch(
-            "daemon.services.skill_embedding_service._do_chat_call"
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value='["q1","q2","q3"]',
         ):
-            fake = MagicMock()
-            fake.choices = [MagicMock(message=MagicMock(content='["q1","q2","q3"]'))]
-            mock_failover.return_value = fake
             try:
                 asyncio.run(svc_true.generate_trigger_queries(skill))
             except (ValueError, Exception):
@@ -1205,13 +1195,9 @@ class TestEdgeCaseResolveGzipClientPlumbing:
         with patch(
             "daemon.services.llm_gzip.resolve_gzip_client", recorder_false
         ), patch(
-            "daemon.services.skill_embedding_service.invoke_raw_with_failover"
-        ) as mock_failover, patch(
-            "daemon.services.skill_embedding_service._do_chat_call"
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value='["q1","q2","q3"]',
         ):
-            fake = MagicMock()
-            fake.choices = [MagicMock(message=MagicMock(content='["q1","q2","q3"]'))]
-            mock_failover.return_value = fake
             try:
                 asyncio.run(svc_false.generate_trigger_queries(skill))
             except (ValueError, Exception):
@@ -1343,13 +1329,9 @@ class TestEdgeCaseResolveGzipClientPlumbing:
         with patch(
             "daemon.services.llm_gzip.resolve_gzip_client", recorder_true
         ), patch(
-            "daemon.services.skill_evolution_service.invoke_raw_with_failover"
-        ) as mock_failover, patch(
-            "daemon.services.skill_evolution_service._do_chat_call"
+            "daemon.services.skill_evolution_service.stream_text",
+            return_value="ok",
         ):
-            fake = MagicMock()
-            fake.choices = [MagicMock(message=MagicMock(content="ok"))]
-            mock_failover.return_value = fake
             try:
                 asyncio.run(svc_true._call_llm("test prompt"))
             except (ValueError, Exception):
@@ -1385,13 +1367,9 @@ class TestEdgeCaseResolveGzipClientPlumbing:
         with patch(
             "daemon.services.llm_gzip.resolve_gzip_client", recorder_false
         ), patch(
-            "daemon.services.skill_evolution_service.invoke_raw_with_failover"
-        ) as mock_failover, patch(
-            "daemon.services.skill_evolution_service._do_chat_call"
+            "daemon.services.skill_evolution_service.stream_text",
+            return_value="ok",
         ):
-            fake = MagicMock()
-            fake.choices = [MagicMock(message=MagicMock(content="ok"))]
-            mock_failover.return_value = fake
             try:
                 asyncio.run(svc_false._call_llm("test prompt"))
             except (ValueError, Exception):

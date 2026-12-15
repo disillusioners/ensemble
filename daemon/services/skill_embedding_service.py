@@ -23,11 +23,14 @@ Design notes
   Embeddings are stored as plain JSON arrays of floats via
   :class:`~daemon.repositories.infra.types.JSONBType` — NOT BYTEA,
   NOT pickle.
-* **OpenAI-compatible client.** Both the chat model (for generating
-  trigger queries) and the embedding endpoint use the standard
-  ``openai.OpenAI(api_key=..., base_url=...)`` client so the same
-  code path works against OpenAI, vLLM, Ollama's OpenAI-compatible
-  surface, or any drop-in OpenAI-compatible provider.
+* **OpenAI-compatible client.** The chat model (for generating
+  trigger queries) routes through the shared embedded-LLM streaming
+  helper (:func:`daemon.services.embedded_llm_stream.stream_text`),
+  and the embedding endpoint uses the standard
+  ``openai.OpenAI(api_key=..., base_url=...)`` client — both speak
+  the OpenAI-compatible surface, so the same configuration works
+  against OpenAI, vLLM, Ollama's OpenAI-compatible surface, or any
+  drop-in OpenAI-compatible provider.
 * **Endpoints fall back independently.** ``embedding_base_url`` /
   ``embedding_api_key`` override the LLM defaults only when set —
   the chat-client values come from the caller's ``llm_config``
@@ -61,6 +64,7 @@ from urllib.parse import urlsplit
 
 import openai
 
+from .embedded_llm_stream import stream_text
 from .llm_failover import current_failover_url, invoke_raw_with_failover
 
 logger = logging.getLogger(__name__)
@@ -125,56 +129,6 @@ def _normalize_endpoint_url(url: str | None) -> str:
     return f"{netloc}{path}" if netloc else path
 
 
-def _do_chat_call(
-    chat_model: str,
-    chat_base_url: str | None,
-    chat_api_key: str | None,
-    system_prompt: str,
-    user_prompt: str,
-    *,
-    http_client: Any | None = None,
-) -> Any:
-    """Construct a fresh ``openai.OpenAI`` client and run a chat-completion.
-
-    Module-level helper (NOT a nested closure) so the HA facade can
-    re-enter it on every retry attempt — the closure-pattern with
-    late-bound defaults would risk capturing the wrong URL across
-    retries. The URL is read at call time from
-    :func:`current_failover_url` (a thread-local the facade
-    updates per attempt) so each retry constructs the client
-    against the correct endpoint.
-
-    When failover is inactive, ``current_failover_url()`` returns
-    ``None`` and we fall back to ``chat_base_url`` (the chat
-    endpoint) — same behavior as pre-v2 (zero behavior change).
-
-    The ``http_client`` kwarg is the seam for outbound request-body
-    gzip compression (``OPENAI_REQUEST_GZIP=true``). When None
-    (default), the openai client uses its built-in default httpx
-    client — byte-identical to the pre-feature wire format. When
-    a gzip-enabled client is provided (built by
-    ``daemon.services.llm_gzip.make_gzip_httpx_client``), every
-    request body the client sends is gzip-compressed and
-    ``Content-Encoding: gzip`` is stamped on the wire.
-    """
-    url = current_failover_url() or chat_base_url
-    client_kwargs: dict[str, Any] = {
-        "api_key": chat_api_key or "",
-        "base_url": url or None,
-    }
-    if http_client is not None:
-        client_kwargs["http_client"] = http_client
-    client = openai.OpenAI(**client_kwargs)
-    return client.chat.completions.create(
-        model=chat_model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=0.7,
-    )
-
-
 def _do_embed_call(
     embed_model: str,
     embed_base_url: str | None,
@@ -185,20 +139,20 @@ def _do_embed_call(
 ) -> Any:
     """Construct a fresh ``openai.OpenAI`` client and run an embedding call.
 
-    Module-level helper for the embeddings path. Mirror of
-    :func:`_do_chat_call`; same per-attempt URL re-read pattern via
-    :func:`current_failover_url`. See the embedding-endpoint guard in
-    ``daemon.services.llm_failover.invoke_raw_with_failover``:
+    Module-level helper for the embeddings path. Follows the same
+    per-attempt URL re-read pattern via :func:`current_failover_url`
+    that the historical chat helper used. See the embedding-endpoint
+    guard in ``daemon.services.llm_failover.invoke_raw_with_failover``:
     embedding failover is only correct when ``embed_base_url`` is the
     chat endpoint (i.e. ``config.embedding_base_url`` is unset and
     the chat ``base_url`` is used). Sites configure this via
     ``llm_config["base_url_backup"]`` plumbed through from
     ``daemon/manager.py``.
 
-    The ``http_client`` kwarg is retained for signature symmetry with
-    :func:`_do_chat_call`, but the embedding path must always leave it
-    ``None``. When None (default), the openai client constructs its
-    own built-in default httpx client (the openai SDK's
+    The ``http_client`` kwarg keeps signature symmetry with the chat
+    helper historically mirrored here, but the embedding path must
+    always leave it ``None``. When None (default), the openai client
+    constructs its own built-in default httpx client (the openai SDK's
     ``DefaultHttpxClient``) — no gzip wrapping, no ``Content-Encoding``
     header, no transport mutation. This is NOT a size optimization:
     the direct OpenAI ``/embeddings`` endpoint REJECTS gzip-compressed
@@ -346,16 +300,15 @@ class SkillEmbeddingService:
             chat_base_url = self._resolve_chat_base_url()
             chat_api_key = self._resolve_chat_api_key()
 
-            # v2 HA: wrap the raw ``openai.OpenAI`` SDK call in the
-            # shared HA facade. ``invoke_raw_with_failover`` builds a
-            # tenacity retry pipeline with the v1 budget-split
-            # predicate (transient + timeout + IndexError-gated-on-backup).
-            # When ``base_url_backup`` is unset the facade is a no-op over
-            # the same shape the LangChain facade uses — zero behavior
-            # change. The factory is re-entered on every retry attempt;
-            # each entry reads the current target URL via
-            # ``current_failover_url()`` so a swap is observable as a
-            # change in the URL passed to ``openai.OpenAI(...)``.
+            # HA + retry + streaming are owned by the shared embedded-LLM
+            # helper: it composes ``clean_llm_config`` +
+            # ``ThinkingChatOpenAI`` + the LangChain failover facade
+            # (``wrap_langchain_failover``) with the
+            # ``base_url_backup`` plumbed through ``llm_config``. The
+            # request streams on the wire, so proxy SSE heartbeats keep
+            # the connection alive past Cloudflare's ~125 s read
+            # window; the SDK's own retry ladder is OFF
+            # (``sdk_max_retries=0``) because the facade owns it.
             #
             # Opt-in outbound request-body gzip compression — see
             # ``daemon.services.llm_gzip.resolve_gzip_client`` for the
@@ -372,18 +325,21 @@ class SkillEmbeddingService:
             gzip_http_client = resolve_gzip_client(
                 bool(self.llm_config.get("request_gzip"))
             )
-            chat_callable = lambda: _do_chat_call(
-                chat_model=chat_model,
-                chat_base_url=chat_base_url,
-                chat_api_key=chat_api_key,
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                http_client=gzip_http_client,
-            )
             response = await asyncio.to_thread(
-                invoke_raw_with_failover,
-                chat_callable,
-                chat_failover_config,
+                stream_text,
+                llm_config=chat_failover_config,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                model=chat_model,
+                temperature=0.7,
+                per_attempt_timeout_s=180.0,
+                total_cap_s=180.0,
+                transient_max=3,
+                timeout_max=2,
+                sdk_max_retries=0,
+                http_client=gzip_http_client,
             )
             raw_text = self._extract_chat_content(response)
             queries = self._parse_trigger_queries(raw_text)
@@ -755,27 +711,34 @@ class SkillEmbeddingService:
     def _extract_chat_content(response: Any) -> str:
         """Extract the textual content from a chat-completion response.
 
-        Handles both the common ``response.choices[0].message.content``
-        shape and the less common ``response.choices[0].text`` shape
-        (legacy / proxy surfaces). Strips ``<think>...</think>`` blocks
-        from chat-tuned models (DeepSeek, Qwen, GLM) so they don't
+        Accepts a plain ``str`` (the shape the production path
+        produces — the shared embedded-LLM helper :func:`stream_text`
+        aggregates the SSE chunks into the final text before handing
+        it back), as well as the common
+        ``response.choices[0].message.content`` shape and the less
+        common ``response.choices[0].text`` shape (legacy / proxy
+        surfaces). Strips ``<think>...</think>`` blocks from
+        chat-tuned models (DeepSeek, Qwen, GLM) so they don't
         pollute the JSON parser.
         """
         content = ""
-        try:
-            choices = getattr(response, "choices", None) or []
-            if not choices:
+        if isinstance(response, str):
+            content = response
+        else:
+            try:
+                choices = getattr(response, "choices", None) or []
+                if not choices:
+                    return ""
+                first = choices[0]
+                # Standard ChatCompletion shape.
+                message = getattr(first, "message", None)
+                if message is not None:
+                    content = getattr(message, "content", "") or ""
+                else:
+                    # Legacy / proxy shape.
+                    content = getattr(first, "text", "") or ""
+            except Exception:
                 return ""
-            first = choices[0]
-            # Standard ChatCompletion shape.
-            message = getattr(first, "message", None)
-            if message is not None:
-                content = getattr(message, "content", "") or ""
-            else:
-                # Legacy / proxy shape.
-                content = getattr(first, "text", "") or ""
-        except Exception:
-            return ""
 
         if isinstance(content, list):
             # Some providers return a list of content blocks

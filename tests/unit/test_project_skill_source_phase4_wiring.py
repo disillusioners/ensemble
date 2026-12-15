@@ -395,14 +395,10 @@ class TestKnobMatrix:
         )
         selector_payload = {"selected": [], "low_match": []}
 
-        async def _invoke(fn, cfg):
-            resp = MagicMock()
-            choice = MagicMock()
-            choice.message.content = json.dumps(selector_payload)
-            resp.choices = [choice]
-            return resp
+        def _stream(**kwargs):
+            return json.dumps(selector_payload)
 
-        with patch.object(sss_module, "invoke_raw_with_failover", _invoke):
+        with patch.object(sss_module, "stream_text", _stream):
             result = await search.search(
                 "alpha demo",
                 project_id=TEST_PROJECT_ID,
@@ -470,14 +466,10 @@ class TestKnobMatrix:
         )
         selector_payload = {"selected": [], "low_match": []}
 
-        async def _invoke(fn, cfg):
-            resp = MagicMock()
-            choice = MagicMock()
-            choice.message.content = json.dumps(selector_payload)
-            resp.choices = [choice]
-            return resp
+        def _stream(**kwargs):
+            return json.dumps(selector_payload)
 
-        with patch.object(sss_module, "invoke_raw_with_failover", _invoke):
+        with patch.object(sss_module, "stream_text", _stream):
             off_result = await off_search.search(
                 "code review", project_id=TEST_PROJECT_ID, max_results=5
             )

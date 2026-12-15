@@ -228,20 +228,20 @@ def _chat_response(content: str) -> MagicMock:
 
 
 def install_selector(monkeypatch, payload: dict | Exception) -> None:
-    """Patch the stage-3 LLM transport.
+    """Patch the stage-3 LLM transport (the shared streaming helper).
 
-    ``payload`` is the JSON dict the model "returns" (the REAL
+    ``payload`` is the JSON dict the model "returns" as text (the REAL
     ``_llm_select`` mapping runs), or an Exception to force the
     ``_degraded_select`` branch.
     """
 
-    def _invoke(fn, cfg):
+    def _stream(**kwargs):
         if isinstance(payload, Exception):
             raise payload
-        return _chat_response(json.dumps(payload))
+        return json.dumps(payload)
 
     monkeypatch.setattr(
-        sss_module, "invoke_raw_with_failover", _invoke, raising=True
+        sss_module, "stream_text", _stream, raising=True
     )
 
 

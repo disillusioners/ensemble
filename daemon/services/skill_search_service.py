@@ -61,11 +61,13 @@ Design notes
   expected method names.
 * **LLM client injection.** :meth:`_llm_select` accepts an
   optional ``client`` parameter so unit tests can supply a
-  ``MagicMock`` without monkeypatching ``openai.OpenAI``. The
-  production call path constructs the client from
-  ``self._llm_config`` (``api_key``, ``base_url``, ``model``)
-  using the same OpenAI-compatible surface as the embedding
-  pipeline.
+  ``MagicMock`` client directly. The production call path
+  routes through the shared embedded-LLM streaming helper
+  (:func:`daemon.services.embedded_llm_stream.stream_text`):
+  the request goes out with ``"stream": true`` (so the proxy's
+  SSE heartbeats keep it alive past Cloudflare's ~125 s read
+  window), the HA facade is owned by the helper, and the
+  returned text feeds the same parser as before.
 * **Defensive JSON parsing.** The LLM is asked to return JSON;
   the parser tolerates markdown code fences (``\`\`\`json ...
   \`\`\``), surrounding prose, and malformed JSON by falling
@@ -83,9 +85,7 @@ import re
 from collections import Counter
 from typing import Any
 
-import openai
-
-from .llm_failover import current_failover_url, invoke_raw_with_failover
+from .embedded_llm_stream import stream_text
 from .project_skill_source.model import ADDRESS_PREFIX, SOURCE_PROJECT_FILE
 
 logger = logging.getLogger(__name__)
@@ -139,63 +139,6 @@ def _is_project_file_skill(skill: Any) -> bool:
 # ============================================================
 # Module-level helpers
 # ============================================================
-
-
-def _do_chat_call(
-    model: str,
-    base_url: str | None,
-    api_key: str | None,
-    system_prompt: str,
-    user_prompt: str,
-    temperature: float,
-    *,
-    http_client: Any | None = None,
-) -> Any:
-    """Construct a fresh ``openai.OpenAI`` client and run a chat-completion.
-
-    Module-level helper (NOT a nested closure) so the HA facade can
-    re-enter it on every retry attempt — the closure-pattern with
-    late-bound defaults would risk capturing the wrong URL across
-    retries. The URL is read at call time from
-    :func:`current_failover_url` (a thread-local the facade
-    updates per attempt) so each retry constructs the client
-    against the correct endpoint.
-
-    When failover is inactive, ``current_failover_url()`` returns
-    ``None`` and we fall back to ``base_url`` (the chat
-    endpoint) — same behavior as pre-v2 (zero behavior change).
-
-    The ``http_client`` kwarg is the seam for outbound request-body
-    gzip compression (``OPENAI_REQUEST_GZIP=true``). When None
-    (default), the openai client constructs its own built-in
-    default httpx client (the openai SDK's ``DefaultHttpxClient``)
-    — no gzip wrapping, no ``Content-Encoding`` header, no
-    transport mutation; the wire is uncompressed and matches what
-    pre-feature callers observed. When a gzip-enabled client is
-    provided (the module singleton from
-    ``daemon.services.llm_gzip.get_or_build_gzip_clients``), every
-    request body the client sends is gzip-compressed and
-    ``Content-Encoding: gzip`` is stamped on the wire — the gzip
-    wrapping is the ONLY behavioral change on top of the SDK
-    defaults (Limits + Timeout are also pinned to match the SDK
-    defaults — see ``make_gzip_httpx_client``).
-    """
-    url = current_failover_url() or base_url
-    client_kwargs: dict[str, Any] = {
-        "api_key": api_key or "",
-        "base_url": url or None,
-    }
-    if http_client is not None:
-        client_kwargs["http_client"] = http_client
-    client = openai.OpenAI(**client_kwargs)
-    return client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=temperature,
-    )
 
 
 def _tokenize(text: str) -> list[str]:
@@ -1483,9 +1426,10 @@ class SkillSearchService:
         arrays.
 
         The ``client`` parameter is optional so tests can supply
-        a pre-built :class:`MagicMock` instead of patching
-        ``openai.OpenAI``. In production it defaults to a fresh
-        client constructed from ``self._llm_config``.
+        a pre-built :class:`MagicMock` client. In production it
+        defaults to ``None`` and the call routes through the shared
+        embedded-LLM streaming helper (:func:`stream_text`) with the
+        failover config derived from ``self._llm_config``.
 
         Args:
             query: The original user message. Echoed back to the
@@ -1552,8 +1496,13 @@ class SkillSearchService:
         model = self._llm_config.get("selector_model") or "quick"
 
         if client is None:
-            # v2 HA: route through the shared raw-SDK facade. See
-            # ``daemon.services.llm_failover``.
+            # Production path: the shared embedded-LLM streaming helper.
+            # See ``daemon.services.embedded_llm_stream`` — it composes
+            # ``clean_llm_config`` + ``ThinkingChatOpenAI`` + the
+            # LangChain HA facade, sends ``"stream": true`` on the wire
+            # (proxy SSE heartbeats keep the connection alive past
+            # Cloudflare's ~125 s read window), and owns the retry
+            # budget (SDK retries are OFF: ``sdk_max_retries=0``).
             primary_url = self._llm_config.get("base_url")
             backup_url = self._llm_config.get("base_url_backup")
             failover_config = {
@@ -1571,22 +1520,25 @@ class SkillSearchService:
             )
 
             response = await asyncio.to_thread(
-                invoke_raw_with_failover,
-                lambda: _do_chat_call(
-                    model=model,
-                    base_url=primary_url,
-                    api_key=self._llm_config.get("api_key"),
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                    temperature=0.2,
-                    http_client=gzip_http_client,
-                ),
-                failover_config,
+                stream_text,
+                llm_config=failover_config,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                model=model,
+                temperature=0.2,
+                per_attempt_timeout_s=180.0,
+                total_cap_s=180.0,
+                transient_max=3,
+                timeout_max=2,
+                sdk_max_retries=0,
+                http_client=gzip_http_client,
             )
         else:
             # Test path: a ``MagicMock`` client was injected — bypass
-            # the facade entirely. The injection pattern is preserved
-            # for unit tests that patch ``openai.OpenAI``.
+            # the helper entirely. The injection pattern is preserved
+            # for unit tests that hand the service a fake client.
             response = await asyncio.to_thread(
                 client.chat.completions.create,
                 model=model,
@@ -1707,13 +1659,22 @@ class SkillSearchService:
         usable comes back so the JSON parser can fail
         gracefully.
 
+        A plain ``str`` is accepted and returned verbatim: that is
+        the shape the production path produces — the shared
+        embedded-LLM helper (:func:`stream_text`) aggregates the SSE
+        chunks into the final text before handing it back, so there
+        is no response object to unwrap. The injected-``client`` test
+        path still passes a response object.
+
         Args:
             response: A chat-completion response object (real
-                or mock).
+                or mock), or the already-extracted text string.
 
         Returns:
             The model's text. May be empty.
         """
+        if isinstance(response, str):
+            return response
         try:
             choices = getattr(response, "choices", None) or []
             if not choices:

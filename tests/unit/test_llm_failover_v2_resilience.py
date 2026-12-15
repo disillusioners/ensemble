@@ -858,10 +858,6 @@ class TestFallbackComposition:
         from daemon.services import skill_embedding_service as ses
         from daemon.services.skill_embedding_service import SkillEmbeddingService
 
-        fake_invoke = _patched_invoke_raw_raises_factory(
-            RuntimeError("simulated facade exhaustion")
-        )
-
         cfg = SimpleNamespace(
             embedding_model="text-embedding-test",
             embedding_base_url=None,  # unset → use chat endpoint
@@ -881,7 +877,11 @@ class TestFallbackComposition:
             id="skill-1", name="TestSkill", description="Test", content="body"
         )
 
-        with patch.object(ses, "invoke_raw_with_failover", side_effect=fake_invoke):
+        with patch.object(
+            ses,
+            "stream_text",
+            side_effect=RuntimeError("simulated facade exhaustion"),
+        ):
             result = asyncio.run(svc.generate_trigger_queries(skill))
 
         assert result == [], (
@@ -898,10 +898,6 @@ class TestFallbackComposition:
         from daemon.services import skill_evolution_service as evo
         from daemon.services.skill_evolution_service import SkillEvolutionService
 
-        fake_invoke = _patched_invoke_raw_raises_factory(
-            RuntimeError("simulated facade exhaustion")
-        )
-
         # We don't drive the full constructor — patch the resolution
         # helpers to return deterministic values, then drive _call_llm
         # directly. Pass ``model=`` explicitly to skip
@@ -917,7 +913,11 @@ class TestFallbackComposition:
         # ``_llm_config`` via ``_resolve_chat_base_url`` /
         # ``_resolve_chat_api_key`` — those work without ``_config``.
 
-        with patch.object(evo, "invoke_raw_with_failover", side_effect=fake_invoke):
+        with patch.object(
+            evo,
+            "stream_text",
+            side_effect=RuntimeError("simulated facade exhaustion"),
+        ):
             result = asyncio.run(svc._call_llm("Test prompt", model="gpt-test"))
 
         assert result == "", (

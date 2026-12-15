@@ -58,11 +58,11 @@ def _chat_response(content: str) -> MagicMock:
 def install_selector(monkeypatch, payload: dict) -> None:
     import json
 
-    def _invoke(fn, cfg):
-        return _chat_response(json.dumps(payload))
+    def _stream(**kwargs):
+        return json.dumps(payload)
 
     monkeypatch.setattr(
-        sss_module, "invoke_raw_with_failover", _invoke, raising=True
+        sss_module, "stream_text", _stream, raising=True
     )
 
 
