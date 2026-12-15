@@ -5310,9 +5310,12 @@ class MemoirReflectionConfig(BaseSettings):
                     "pass that would exceed it defers the remainder. This "
                     "is a PRE-DISPATCH check BETWEEN chunks — it is NOT a "
                     "mid-call abort; the per-call timeout bounds an "
-                    "in-flight call. It must not sit BELOW the per-call "
-                    "timeout, or the pass budget would expire while a "
-                    "call inside its own timeout is still running. "
+                    "in-flight call. It must not sit BELOW the per-ATTEMPT "
+                    "call timeout (call_timeout_s); the multi-attempt "
+                    "worst case per call OUTLIVES this budget BY DESIGN "
+                    "(see call_timeout_s) — a slow in-flight call is never "
+                    "aborted, the remainder of the pass defers to the next "
+                    "tick. "
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_TICK_BUDGET_S.",
     )
     call_timeout_s: float = Field(
