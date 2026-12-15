@@ -572,7 +572,7 @@ def _ram_lane_release(
             and getattr(record, "samples", 0) <= 0
         ):
             return grant_released
-        if unit_stopped and stopped_unit:
+        if unit_stopped and stopped_unit and record is not None:
             # C1 — the stop confirmation is honoured ONLY for THIS
             # record's own unit (the lane stopped the unit it armed).
             unit_stopped = (

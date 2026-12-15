@@ -198,6 +198,8 @@ class _RecordingGuard:
         self.released: list[str] = []
         self.release_calls: list[str] = []
         self.release_refusals: list[str] = []
+        #: The stop confirmations the lane carried into each release.
+        self.release_confirmations: list[bool] = []
         self._reads = 0
 
     # ── the 2026-12-08 ADMISSION + ARMING seam ────────────────────────────
@@ -275,17 +277,24 @@ class _RecordingGuard:
             self.events.append(("publication",))
         return self.record
 
-    def release(self, tracking_id: str, *, force: bool = False) -> bool:
+    def release(
+        self, tracking_id: str, *, force: bool = False, unit_stopped: bool = False
+    ) -> bool:
         self.events.append(("release", tracking_id))
         self.release_calls.append(tracking_id)
+        self.release_confirmations.append(bool(unit_stopped))
         # The guard's OWN release rules (arch §15 B21): a CLAIMED
         # record's release is deferred to the lane; a LIVE watch (a
         # non-empty group) is the liveness sweep's to release.
+        #
+        # C1: the contained-exec FAST PATH — the CALLER's stop
+        # confirmation (``unit_stopped``) retires a record whose liveness
+        # gates would refuse it (the claim gate still stands).
         if self.record is not None and not force:
             if self.record.claim_token is not None:
                 self.release_refusals.append(tracking_id)
                 return False
-            if self.record.group_member_count > 0:
+            if not unit_stopped and self.record.group_member_count > 0:
                 self.release_refusals.append(tracking_id)
                 return False
         self.released.append(tracking_id)
@@ -2092,3 +2101,73 @@ class TestEnsemble32BashAbsentSpawn:
         assert guard.health()['registry_depth'] == 0
         assert 'ram_kill_refused:' not in out
         assert 'ram_breach_observed:' not in out
+
+
+# ── C1 — the lane carries the STOP CONFIRMATION into the guard's release ─────
+
+
+class TestTheContainedExecFastPath:
+    """C1 — the lane's stop confirmation reaches the guard's release API.
+
+    The plumb: the lane's unit cleanup CONFIRMS the stop ⇒ the lane's
+    release tells the guard that the contained execution is really gone ⇒
+    the guard's release may retire the record AT ONCE (instead of waiting
+    for the 25-tick sweep, which skipped the record for as long as the
+    unit's cgroup DIRECTORY existed).
+    """
+
+    def test_the_confirmation_reaches_the_guard_release(self, fake_guard):
+        """The lane's confirmation rides into ``guard.release``."""
+        fake_guard.record = _make_record(
+            samples=1,
+            group_member_count=1,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        assert (
+            bash_module._ram_lane_release(
+                "tracking-1",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-tracking-1.service",
+            )
+            is True
+        )
+        assert fake_guard.release_confirmations[-1] is True
+        assert fake_guard.released == ["tracking-1"]
+
+    def test_a_confirmation_for_another_unit_is_not_honoured(self, fake_guard):
+        """A confirmation about a DIFFERENT unit is dropped.
+
+        The confirmation is only evidence about the record's OWN unit — a
+        unit the lane armed for another execution proves nothing here.
+        """
+        fake_guard.record = _make_record(
+            samples=1,
+            group_member_count=1,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        assert (
+            bash_module._ram_lane_release(
+                "tracking-1",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-somebody-else.service",
+            )
+            is True
+        )
+        assert fake_guard.release_confirmations[-1] is False
+        assert fake_guard.released == []
+
+    def test_without_a_confirmation_the_release_is_unchanged(self, fake_guard):
+        """No confirmation ⇒ the guard's own rules apply, unchanged."""
+        fake_guard.record = _make_record(
+            samples=1,
+            group_member_count=1,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        bash_module._ram_lane_release("tracking-1", "r-1")
+        assert fake_guard.release_confirmations[-1] is False
+        assert fake_guard.released == []

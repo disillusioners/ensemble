@@ -30,6 +30,7 @@ runs over a synthetic procfs tree (the house ``make_guard`` fixture).
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -1080,14 +1081,29 @@ class _ScriptedUnitState:
 
     The reader answers the guard's ONE unit read with a FIXED shape ⇒ the
     tests are deterministic and never touch systemd.
+
+    **The liveness seams (C1's complement).**  The reader also answers the
+    two liveness questions the guard asks the platform:
+
+    * ``unit_alive`` — the unit's cgroup DIRECTORY is present;
+    * ``unit_cgroup_empty`` — the unit's ``cgroup.procs`` is EMPTY.
+
+    Both default to ``None`` ⇒ UNKNOWN ⇒ the pre-C1 behaviour is
+    unchanged for every test that does not set them.
     """
 
-    def __init__(self, state, usage_result=None):
+    def __init__(self, state, usage_result=None, alive=None, cgroup_empty=None):
         self.name = "linux-cgroup"
         self.state = state
         self.usage_result = usage_result
+        #: ``None`` ⇒ the question does not apply (the default).
+        self.alive = alive
+        #: ``None`` ⇒ UNKNOWN (the default).
+        self.cgroup_empty = cgroup_empty
         self.unit_state_calls = 0
         self.usage_calls = 0
+        self.unit_alive_calls = 0
+        self.cgroup_empty_calls = 0
 
     def unit_state(self, handle):
         self.unit_state_calls += 1
@@ -1099,6 +1115,14 @@ class _ScriptedUnitState:
     def usage(self, handle):
         self.usage_calls += 1
         return self.usage_result
+
+    def unit_alive(self, handle):
+        self.unit_alive_calls += 1
+        return self.alive
+
+    def unit_cgroup_empty(self, handle):
+        self.cgroup_empty_calls += 1
+        return self.cgroup_empty
 
 
 def _unit_state(**kwargs):
@@ -1145,7 +1169,15 @@ UNIT_NAME = "ensemble-exec-t-1.service"
 
 
 def _service_guard(
-    tmp_path, monkeypatch, *, fence=True, state=None, usage_result=None, samples=True
+    tmp_path,
+    monkeypatch,
+    *,
+    fence=True,
+    state=None,
+    usage_result=None,
+    samples=True,
+    alive=None,
+    cgroup_empty=None,
 ):
     """A guard with a SERVICE-CONTAINED record and a scripted reader."""
     from daemon.services.ram_guard.guard import RamGuard
@@ -1158,7 +1190,10 @@ def _service_guard(
     )
     monkeypatch.setattr(guard, "_available_bytes", lambda: AVAILABLE)
     reader = _ScriptedUnitState(
-        state if state is not None else _unit_state(**N01_VANISHED), usage_result
+        state if state is not None else _unit_state(**N01_VANISHED),
+        usage_result,
+        alive=alive,
+        cgroup_empty=cgroup_empty,
     )
     monkeypatch.setattr(guard, "_enforcer", reader)
     # The payload's LIVENESS is the ENV-STAMP index's business (R6's free
@@ -1365,6 +1400,17 @@ class TestTheUnitVanishRetirement:
         The production default: the deny fence is OFF ⇒ the escape cannot
         be excluded ⇒ the GONE predicate is UNKNOWN ⇒ the paper is KEPT and
         the record STAYS in the registry (both shapes).
+
+        **THE DISTINCTION (C1 — a DELIBERATE re-pin).**  This node pins
+        the FENCE-OFF GATE — the declared deferral on the *GONE* leg (the
+        tick-rate retire that infers "the payload is dead" from the unit's
+        cgroup being GONE).  It does **NOT** pin RC1's ``release()``
+        refusal (the lane-exit refusal of a record whose unit's cgroup
+        DIRECTORY still exists) — that refusal is C1's subject, and its
+        fix is the contained-exec fast path, which needs a POSITIVE
+        confirmation (the caller stopped the unit), never the fence.
+        ``test_the_fence_off_gate_is_not_the_release_refusal`` (below)
+        keeps the two apart.
         """
         for samples in (True, False):
             guard, reader, record = _service_guard(
@@ -1388,6 +1434,41 @@ class TestTheUnitVanishRetirement:
             # the retire leg NEVER fired (the fence is OFF ⇒ the GONE
             # predicate is UNKNOWN ⇒ the reservation is KEPT)
             assert guard._retire_vanished_units() == 0
+
+    def test_the_fence_off_gate_is_not_the_release_refusal(
+        self, tmp_path, monkeypatch
+    ):
+        """T5 — the fence-OFF gate and RC1's release refusal are DIFFERENT.
+
+        The node above keeps the paper because the GONE leg cannot infer
+        "the payload is dead" without the deny fence (a DECLARED
+        deferral).  RC1's refusal was a DIFFERENT thing: the lane exit
+        could not retire a record whose unit's cgroup DIRECTORY still
+        existed, and the sweep skipped it for the same reason.
+
+        C1 fixes THAT one — and only with a POSITIVE confirmation (the
+        caller stopped the unit and the stop succeeded).  With the fence
+        OFF:
+
+        * the release WITHOUT the confirmation is still REFUSED (the
+          conservative gates stand — the fence-OFF deferral is intact);
+        * the release WITH the confirmation retires the record (the fast
+          path does not consult the fence: a successful stop IS the
+          proof — the same proof class the 25-tick sweep already retires
+          a contained record on, at a lower cadence).
+        """
+        guard, _reader, record = _service_guard(tmp_path, monkeypatch, fence=False)
+        record.samples = 1
+        record.group_member_count = 1
+        before = _fleet_reserved(guard)
+        # NO confirmation ⇒ the conservative gates apply (unchanged).
+        assert guard.release("t-1") is False
+        assert "t-1" in guard._registry
+        assert _fleet_reserved(guard) == before, _fleet_reserved(guard)
+        # THE POSITIVE confirmation ⇒ the record is retired.
+        assert guard.release("t-1", unit_stopped=True) is True
+        assert "t-1" not in guard._registry
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
 
     def test_the_ledger_anchor_is_measured_when_the_cgroup_is_readable(
         self, tmp_path, monkeypatch
@@ -1719,3 +1800,313 @@ class TestTheReleaseOrderDiscipline:
         assert guard.release(record.tracking_id) is False
         assert calls["n"] == 2, calls
         assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+
+
+# ── C1 — the contained-exec retirement (RC1) ─────────────────────────────────
+
+
+class TestTheContainedExecRetirement:
+    """T1/T2/T3/T6 — the RC1 fix: a finished contained exec gives its paper back.
+
+    **RC1 (measured on live v0.32.72).**  ``release()`` REFUSED a
+    contained record whose unit's cgroup DIRECTORY still existed (systemd
+    removes it lazily) ⇒ the lane exit could not retire it, and only the
+    25-tick sweep could — and the sweep skipped it for exactly the same
+    reason.  The paper (``measured + 256 MiB``) then sat against the fleet
+    for as long as the unit's directory did, and the fleet's reservation
+    reached its limit while the RUNNING concurrency was under three.
+
+    **C1.**  The lane KNOWS when it stopped the unit ⇒ the release API
+    grows a ``unit_stopped`` confirmation that retires the record AT ONCE.
+    The complement judges the contained liveness by the unit's
+    ``cgroup.procs`` EMPTINESS (two consecutive empty ticks), never by the
+    directory's existence.
+    """
+
+    def test_a_finished_contained_exec_is_retired_at_lane_exit(
+        self, tmp_path, monkeypatch
+    ):
+        """T1 — the lane's stop confirmation retires the record AT ONCE.
+
+        The RC1 shape: a contained execution whose unit's cgroup
+        DIRECTORY still exists (systemd removes it lazily) ⇒ the liveness
+        gates refuse the release ⇒ the paper stays.  The lane stopped the
+        unit (``systemctl stop`` succeeded) ⇒ the payload inside it is
+        dead ⇒ the release is no longer a guess.
+        """
+        guard, _reader, record = _service_guard(tmp_path, monkeypatch)
+        # the CACHED state of a finished-but-lingering unit: sampled once
+        # and the unit's cgroup directory still present.
+        record.samples = 1
+        record.group_member_count = 1
+        before = _fleet_reserved(guard)
+        assert before > 0, before
+
+        # NEGATIVE — without the confirmation the release is still
+        # REFUSED (the liveness gates are untouched).
+        assert guard.release("t-1") is False
+        assert "t-1" in guard._registry
+        assert _fleet_reserved(guard) == before, _fleet_reserved(guard)
+
+        # THE FIX — the confirmation retires the record IN THE SAME CALL:
+        # the paper is back, with no tick and no wait for the sweep.
+        assert guard.release("t-1", unit_stopped=True) is True
+        assert "t-1" not in guard._registry
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+
+    def test_a_claimed_record_is_still_refused_with_the_stop_confirmation(
+        self, tmp_path, monkeypatch
+    ):
+        """T1 (negative) — the CLAIM gate is NOT bypassed by the fast path.
+
+        A claimed record's release belongs to the lane that owns the
+        claim; the stop confirmation says the PAYLOAD is gone, not that
+        the lane may publish over a claim.
+        """
+        guard, _reader, record = _service_guard(tmp_path, monkeypatch)
+        record.samples = 1
+        record.group_member_count = 1
+        record.claim_token = 7
+        before = _fleet_reserved(guard)
+        assert guard.release("t-1", unit_stopped=True) is False
+        assert "t-1" in guard._registry
+        assert _fleet_reserved(guard) == before, _fleet_reserved(guard)
+
+    def test_a_tracked_record_does_not_take_the_contained_fast_path(
+        self, tmp_path, monkeypatch
+    ):
+        """T1 (negative) — a TRACKED record has no unit to stop.
+
+        The ``cmd &`` shape: the client group is the watch.  There is no
+        unit, so there is nothing to confirm ⇒ the conservative gates
+        stand.
+        """
+        guard, _root = make_guard(
+            tmp_path,
+            platform="linux",
+            daemon_footprint=_FixedFootprint(256 * MIB),
+        )
+        monkeypatch.setattr(guard, "_available_bytes", lambda: AVAILABLE)
+        outcome = _admit(guard, tracking_id="t-2", instance_id="i-2")
+        record = guard.register(
+            tracking_id="t-2",
+            instance_id="i-2",
+            lane="bash",
+            pid=4242,
+            pgid=4242,
+            start_time_jiffies=1,
+            ceiling_bytes=512 * MIB,
+            containment="tracked",
+            reserved_bytes=outcome.reserved_bytes,
+        )
+        record.samples = 1
+        record.group_member_count = 1
+        before = _fleet_reserved(guard)
+        assert guard.release("t-2", unit_stopped=True) is False
+        assert "t-2" in guard._registry
+        assert _fleet_reserved(guard) == before, _fleet_reserved(guard)
+
+    def test_an_empty_cgroup_retires_the_record_within_two_ticks(
+        self, tmp_path, monkeypatch
+    ):
+        """T2 — the liveness complement + the PRODUCTION cadence.
+
+        The unit's cgroup DIRECTORY is present, but its ``cgroup.procs``
+        is EMPTY ⇒ the unit holds nothing ⇒ the contained liveness flips
+        to "not alive".  TWO CONSECUTIVE empty observations are required
+        (a just-created unit's ``cgroup.procs`` can be transiently empty
+        before the payload execs) ⇒ the flip lands on the SECOND tick.
+
+        **The sweep cadence is UNCHANGED**: the sweep still runs every
+        ``RAM_GUARD_SWEEP_EVERY_TICKS`` (25) ticks — the record is retired
+        at the flip, NOT after a wait for the sweep.
+        """
+        from daemon.services.ram_guard.guard import RAM_GUARD_SWEEP_EVERY_TICKS
+
+        # the DEFAULT cadence is 25 — no existing node pinned it.
+        assert RAM_GUARD_SWEEP_EVERY_TICKS == 25
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, alive=True, cgroup_empty=True
+        )
+        assert guard._sweep_every_ticks == RAM_GUARD_SWEEP_EVERY_TICKS
+        reader.state = _unit_state(**ALIVE)
+
+        # TICK 1 — the first empty observation is NOT enough.
+        guard._tick_once()
+        assert record.group_member_count == 1, record.group_member_count
+        assert record.unit_empty_ticks == 1, record.unit_empty_ticks
+
+        # TICK 2 — the second consecutive empty observation flips the
+        # liveness: the record is retirable now.
+        guard._tick_once()
+        assert record.unit_empty_ticks == 2, record.unit_empty_ticks
+        assert record.group_member_count == 0, record.group_member_count
+
+        # …and it IS retired at that point — the release gates pass and
+        # the paper comes back without waiting for the 25-tick sweep.
+        before = _fleet_reserved(guard)
+        assert before > 0, before
+        assert guard.release("t-1") is True
+        assert "t-1" not in guard._registry
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+
+    def test_the_sweep_retires_the_empty_cgroup_record_at_its_own_cadence(
+        self, tmp_path, monkeypatch
+    ):
+        """T2 (the fallback) — the SWEEP retires it too.
+
+        The lane's fast path (T1) is the immediate production path; the
+        sweep is the fallback for a record whose lane exit never
+        confirmed.  Both must retire the record once the liveness flips.
+        """
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, alive=True, cgroup_empty=True
+        )
+        reader.state = _unit_state(**ALIVE)
+        for _ in range(2):
+            guard._tick_once()
+        assert record.group_member_count == 0, record.group_member_count
+        before = _fleet_reserved(guard)
+        guard._liveness_sweep()
+        assert "t-1" not in guard._registry
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+        assert before > 0, before
+
+    def test_the_refusal_line_carries_the_holders(self, tmp_path, monkeypatch, caplog):
+        """T3 — the refusal says WHO is holding the fleet (C2).
+
+        Two holders: a SAMPLED one (2 GiB of paper) and a VANISHED one
+        (the small floor paper, 64 MiB).  The refusal names BOTH, the
+        biggest paper FIRST, and the envelope carries the same view.
+        """
+        import logging
+
+        from daemon.services.ram_guard.errors import (
+            ENVELOPE_KEYS,
+            build_refusal_envelope,
+        )
+
+        guard, _root = make_guard(
+            tmp_path,
+            platform="linux",
+            daemon_footprint=_FixedFootprint(256 * MIB),
+        )
+        # a host with 2 GiB available ⇒ the fleet limit is ~1.2 GiB ⇒ the
+        # 2 GiB holder saturates it.
+        monkeypatch.setattr(guard, "_available_bytes", lambda: 2 * 1024 * MIB)
+        big = guard.register(
+            tracking_id="t-big",
+            instance_id="i-1",
+            lane="bash",
+            pid=4242,
+            pgid=4242,
+            start_time_jiffies=1,
+            ceiling_bytes=2 * 1024 * MIB,
+            unit="ensemble-exec-t-big.service",
+            containment="service",
+        )
+        big.ledger_anchor_state = "measured"
+        big.ledger_measured_bytes = 1792 * MIB
+        small = guard.register(
+            tracking_id="t-small",
+            instance_id="i-2",
+            lane="bash",
+            pid=4243,
+            pgid=4243,
+            start_time_jiffies=1,
+            ceiling_bytes=512 * MIB,
+            unit="ensemble-exec-t-small.service",
+            containment="service",
+        )
+        small.ledger_anchor_state = "vanished"
+
+        with caplog.at_level(
+            logging.ERROR, logger="daemon.services.ram_guard.guard"
+        ):
+            outcome = guard.admit(tracking_id="t-new", instance_id="i-3", lane="bash")
+
+        assert outcome.admitted is False
+        assert outcome.holders_total == 2, outcome.holders_total
+        # the holders are ordered by the PAPER, DESCENDING
+        entries = outcome.holders.split(",")
+        assert len(entries) == 2, outcome.holders
+        first = entries[0].split(":")
+        second = entries[1].split(":")
+        assert first[0] == "t-big", outcome.holders
+        assert second[0] == "t-small", outcome.holders
+        assert int(first[3]) == 2 * 1024 * MIB, outcome.holders
+        assert int(second[3]) == 64 * MIB, outcome.holders
+        assert int(first[4]) == 1792 * MIB, outcome.holders
+
+        # THE LINE carries the holders and the two fleet inputs (A and D).
+        message = "\n".join(record.getMessage() for record in caplog.records)
+        assert "admission REFUSED" in message
+        assert "holders_total=2" in message, message
+        assert "holders=%s" % outcome.holders in message, message
+        assert "mem_available_bytes=%d" % (2 * 1024 * MIB) in message, message
+        assert "daemon_anon_bytes=%d" % (256 * MIB) in message, message
+
+        # THE ENVELOPE carries the same view, and its key set is the
+        # pinned one (the 36 → 38 growth is deliberate).
+        raw = build_refusal_envelope(
+            outcome.reason or "refused",
+            surface="bash.exec",
+            budget=outcome.budget,
+            containment="none",
+            holders_total=outcome.holders_total,
+            holders=outcome.holders,
+        )
+        payload = json.loads(raw)
+        assert list(payload.keys()) == list(ENVELOPE_KEYS)
+        assert payload["holders_total"] == 2
+        assert payload["holders"] == outcome.holders
+
+    def test_a_zero_fleet_limit_refuses_with_budget_exhausted(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """T6 — ``fleet_limit=0`` ⇒ ``budget-exhausted``, and the line names A and D.
+
+        The starved-host shape (the 31-refusal ``fleet_limit=0`` class on
+        live v0.32.72): the operator must see the two INPUTS of the fleet
+        formula — the MemAvailable and the daemon's own anonymous
+        footprint — or the refusal is unactionable.
+        """
+        import logging
+
+        guard, _root = make_guard(
+            tmp_path,
+            platform="linux",
+            daemon_footprint=_FixedFootprint(256 * MIB),
+        )
+        # a STARVED host: no MemAvailable ⇒ the fleet limit is 0 ⇒ every
+        # admission is refused (the fail-closed direction).
+        monkeypatch.setattr(guard, "_available_bytes", lambda: 0)
+        # a MEASURED holder ⇒ the MEASURED usage alone exhausted the
+        # (zero) fleet budget ⇒ the genuine shortage code
+        # (``budget-exhausted``), not the projection-bound one.
+        holder = guard.register(
+            tracking_id="t-holder",
+            instance_id="i-1",
+            lane="bash",
+            pid=4242,
+            pgid=4242,
+            start_time_jiffies=1,
+            ceiling_bytes=512 * MIB,
+            unit="ensemble-exec-t-holder.service",
+            containment="service",
+        )
+        holder.ledger_anchor_state = "measured"
+        holder.ledger_measured_bytes = 8 * MIB
+        with caplog.at_level(
+            logging.ERROR, logger="daemon.services.ram_guard.guard"
+        ):
+            outcome = guard.admit(tracking_id="t-1", instance_id="i-2", lane="bash")
+
+        assert outcome.admitted is False
+        assert outcome.reason == "budget-exhausted", outcome.reason
+        assert outcome.budget["fleet_limit_bytes"] == 0, outcome.budget
+        message = "\n".join(record.getMessage() for record in caplog.records)
+        assert "admission REFUSED" in message
+        assert "fleet_limit=0" in message, message
+        assert "mem_available_bytes=0" in message, message
+        assert "daemon_anon_bytes=%d" % (256 * MIB) in message, message

@@ -16,6 +16,7 @@ import logging
 import os
 import subprocess
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -26,6 +27,8 @@ from daemon.services.ram_guard.guard import (
     DURABLE_KIND_CONTAINMENT_KILL,
     DURABLE_KIND_CONTAINMENT_KILL_UNSUCCEEDED,
 )
+from daemon.services.ram_guard.platform.base import ArmedExecution
+from daemon.services.ram_guard.platform import linux_cgroup
 from daemon.services.ram_guard.platform.linux_cgroup import (
     ControlGroupCache,
     _cgroup_dir_for,
@@ -294,3 +297,127 @@ def test_a_miss_is_cached_so_a_lingering_record_cannot_log_per_second(tmp_path):
     assert _cgroup_dir_for("gone.service", tmp_path, runner=runner, cache=cache) is None
     assert _cgroup_dir_for("gone.service", tmp_path, runner=runner, cache=cache) is None
     assert len(calls) == 1, calls
+
+
+# ── C1/C3 — the liveness complement + the NO-ControlGroup latch ─────────────
+
+
+def _no_controlgroup_runner(argv, timeout=None):
+    """A runner whose unit reports NO ControlGroup (the vanished shape)."""
+    return subprocess.CompletedProcess(
+        argv,
+        0,
+        stdout=(
+            "ControlGroup=\n"
+            "ActiveState=inactive\n"
+            "SubState=dead\n"
+            "LoadState=not-found\n"
+            "Result=success\n"
+        ),
+        stderr="",
+    )
+
+
+def test_a_lingering_unit_warns_about_no_controlgroup_once(tmp_path, caplog):
+    """T4 — the NO-ControlGroup WARNING is LATCHED per unit.
+
+    The miss is re-read once per tick (the cache's TTL is one tick
+    interval), so a lingering unit produced ONE WARNING PER SECOND — the
+    daemon's WARNING volume was dominated by this single line (151,003
+    lines in 24 h).  With the latch: the FIRST occurrence warns, every
+    later one is a DEBUG line (one line per unit, never one per second).
+
+    The node asserts LOG LINES (the fork-count node above pins the
+    forks) — the two are different observations.
+    """
+    unit = "ensemble-exec-t-latch-%s.service" % uuid4().hex[:8]
+
+    # a ZERO TTL ⇒ every read re-reads (the production shape: the entry
+    # expires between two 1 Hz ticks).
+    cache = ControlGroupCache(ttl_seconds=0.0)
+    with caplog.at_level(
+        logging.DEBUG, logger="daemon.services.ram_guard.platform.linux_cgroup"
+    ):
+        for _ in range(5):
+            assert (
+                _cgroup_dir_for(
+                    unit, tmp_path, runner=_no_controlgroup_runner, cache=cache
+                )
+                is None
+            )
+
+    warned = [
+        record
+        for record in caplog.records
+        if record.levelno >= logging.WARNING
+        and "reports NO ControlGroup" in record.getMessage()
+    ]
+    assert len(warned) == 1, [record.getMessage() for record in caplog.records]
+    debugged = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.DEBUG and "NO ControlGroup" in record.getMessage()
+    ]
+    assert len(debugged) == 4, [record.getMessage() for record in caplog.records]
+
+
+def test_the_no_controlgroup_latch_is_bounded():
+    """The latch never grows without bound.
+
+    The unit names are UNIQUE per execution, so an unbounded set would
+    grow for the whole daemon lifetime — a leak of its own.  The latch
+    is an LRU with a hard cap.
+    """
+    linux_cgroup._no_controlgroup_warned.clear()
+    try:
+        for index in range(linux_cgroup.NO_CONTROLGROUP_LATCH_MAX + 5):
+            linux_cgroup.note_no_controlgroup("unit-%d.service" % index)
+        assert (
+            len(linux_cgroup._no_controlgroup_warned)
+            == linux_cgroup.NO_CONTROLGROUP_LATCH_MAX
+        ), len(linux_cgroup._no_controlgroup_warned)
+    finally:
+        linux_cgroup._no_controlgroup_warned.clear()
+
+
+def test_the_cgroup_procs_emptiness_is_the_liveness_complement(
+    tmp_path, monkeypatch
+):
+    """C1's complement — the unit's ``cgroup.procs`` EMPTINESS.
+
+    The unit's cgroup DIRECTORY can outlive its payload (systemd removes
+    it lazily), so the directory's existence is not liveness.  An EMPTY
+    ``cgroup.procs`` is the positive proof that the unit holds nothing.
+
+    ``True`` ⇒ empty · ``False`` ⇒ at least one process · ``None`` ⇒
+    UNKNOWN (no unit, no path, no readable file) — NEVER "empty".
+    """
+    unit = "ensemble-exec-t-probe.service"
+    directory = tmp_path / "system.slice" / unit
+    directory.mkdir(parents=True, exist_ok=True)
+    procs = directory / "cgroup.procs"
+
+    enforcer = linux_cgroup.LinuxCgroupEnforcer(cgroup_root=tmp_path)
+    handle = ArmedExecution(kind="linux-cgroup", unit=unit, tracking_id="t-1")
+
+    # the path resolver is stubbed (NO host read): the probe reads the
+    # cgroup tree, never systemd.
+    monkeypatch.setattr(
+        linux_cgroup, "_cgroup_dir_for", lambda *a, **k: directory
+    )
+
+    # a MISSING cgroup.procs ⇒ UNKNOWN (never "empty")
+    assert enforcer.unit_cgroup_empty(handle) is None
+
+    # an EMPTY cgroup.procs ⇒ the unit holds nothing
+    procs.write_text("")
+    assert enforcer.unit_cgroup_empty(handle) is True
+
+    # a populated cgroup.procs ⇒ the unit holds a process
+    procs.write_text("4242\n4243\n")
+    assert enforcer.unit_cgroup_empty(handle) is False
+
+    # no unit ⇒ the question does not apply
+    assert enforcer.unit_cgroup_empty(
+        ArmedExecution(kind="linux-cgroup", unit=None, tracking_id="t-2")
+    ) is None
