@@ -62,6 +62,7 @@ Zero-behavior-change invariants
 """
 
 import asyncio
+import json
 import os
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -1353,30 +1354,30 @@ class TestChildReportsIsFailoverWired:
 
 
 class TestSkillEmbeddingServiceIsFailoverWired:
-    """``SkillEmbeddingService.generate_trigger_queries`` and
-    ``embed_text`` must each route through ``invoke_raw_with_failover``.
-    Behavior-driven: patch the facade symbol on the target module,
-    drive the real call path, assert the recording was called.
+    """``SkillEmbeddingService.generate_trigger_queries`` must route
+    through the shared embedded-LLM streaming helper (``stream_text``,
+    which owns the LangChain HA facade and the hard total cap), and
+    ``embed_text`` must route through ``invoke_raw_with_failover``.
+    Behavior-driven: patch the seam symbol on the target module, drive
+    the real call path, assert the recording was called.
     """
 
-    def test_chat_call_uses_invoke_raw_with_failover(self):
+    def test_chat_call_uses_stream_text(self):
         """``generate_trigger_queries`` (chat-completion path) must
-        route through the facade. Drive a real call against a
-        minimal ``SkillEmbeddingService`` and assert the facade was
+        route through ``stream_text``. Drive a real call against a
+        minimal ``SkillEmbeddingService`` and assert the helper was
         entered exactly once.
         """
         from daemon.services import skill_embedding_service as ses
 
-        calls = {"invoke": 0}
+        calls = {"stream": 0}
+        captured = {}
 
-        def _fake_invoke(factory, cfg, **kw):
-            calls["invoke"] += 1
-            # Don't drive the real facade (it would need httpx
-            # transport). Return a canned chat-completion shape so
-            # ``_extract_chat_content`` downstream can parse it.
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content='["q1","q2","q3"]'))]
-            )
+        def _fake_stream(**kwargs):
+            calls["stream"] += 1
+            captured.update(kwargs)
+            # The helper returns aggregated TEXT, not a response object.
+            return '["q1","q2","q3"]'
 
         cfg = SimpleNamespace(
             embedding_model="text-embedding-test",
@@ -1396,25 +1397,30 @@ class TestSkillEmbeddingServiceIsFailoverWired:
 
         skill = SimpleNamespace(id="skill-1", name="test-skill", description="desc")
 
-        with patch.object(ses, "invoke_raw_with_failover", side_effect=_fake_invoke):
+        with patch.object(ses, "stream_text", side_effect=_fake_stream):
             result = asyncio.run(svc.generate_trigger_queries(skill))
 
-        assert calls["invoke"] == 1, (
+        assert calls["stream"] == 1, (
             f"skill_embedding_service.generate_trigger_queries must route "
-            f"through invoke_raw_with_failover exactly once; got {calls['invoke']}"
+            f"through stream_text exactly once; got {calls['stream']}"
         )
         # Sanity: the fake returned a parseable JSON list.
         assert isinstance(result, list)
 
-        # Import-line pin (a future careless refactor that removes
-        # the import while leaving a comment reference would pass
-        # the call-count check above, so we double-pin statically).
+        # Import-line pins (a future careless refactor that removes the
+        # import while leaving a comment reference would pass the
+        # call-count check above, so we double-pin statically). The
+        # chat path uses the helper; the embeddings path keeps the
+        # raw-SDK facade.
         import inspect
         source = inspect.getsource(ses)
         assert (
+            "from .embedded_llm_stream import stream_text" in source
+        ), "skill_embedding_service must import stream_text"
+        assert (
             "from .llm_failover import current_failover_url, invoke_raw_with_failover"
             in source
-        ), "skill_embedding_service must import invoke_raw_with_failover"
+        ), "skill_embedding_service must keep the raw-SDK facade import (embed path)"
 
     def test_embedding_call_uses_invoke_raw_with_failover(self):
         """``embed_text`` (embeddings path) must route through the
@@ -1468,22 +1474,20 @@ class TestSkillEmbeddingServiceIsFailoverWired:
 
 
 class TestSkillEvolutionServiceIsFailoverWired:
-    """``SkillEvolutionService._call_llm`` must route through
-    ``invoke_raw_with_failover``. Behavior-driven: drive a real
-    call against a minimal service stub and assert the facade was
-    entered exactly once.
+    """``SkillEvolutionService._call_llm`` must route through the shared
+    embedded-LLM streaming helper (``stream_text``). Behavior-driven:
+    drive a real call against a minimal service stub and assert the
+    helper was entered exactly once.
     """
 
-    def test_skill_evolution_uses_facade(self):
+    def test_skill_evolution_routes_through_stream_text(self):
         from daemon.services import skill_evolution_service as ses
 
-        calls = {"invoke": 0}
+        calls = {"stream": 0}
 
-        def _fake_invoke(factory, cfg, **kw):
-            calls["invoke"] += 1
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content="analyzed"))]
-            )
+        def _fake_stream(**kwargs):
+            calls["stream"] += 1
+            return "analyzed"
 
         # Bypass ``__init__`` and set the minimum attributes the
         # production ``_call_llm`` body reads:
@@ -1500,12 +1504,12 @@ class TestSkillEvolutionServiceIsFailoverWired:
             "model": "gpt-test",
         }
 
-        with patch.object(ses, "invoke_raw_with_failover", side_effect=_fake_invoke):
+        with patch.object(ses, "stream_text", side_effect=_fake_stream):
             result = asyncio.run(svc._call_llm("Test prompt"))
 
-        assert calls["invoke"] == 1, (
+        assert calls["stream"] == 1, (
             f"skill_evolution_service._call_llm must route through "
-            f"invoke_raw_with_failover exactly once; got {calls['invoke']}"
+            f"stream_text exactly once; got {calls['stream']}"
         )
         # Sanity: the fake returned a parseable string.
         assert result == "analyzed"
@@ -1513,35 +1517,31 @@ class TestSkillEvolutionServiceIsFailoverWired:
         # Import-line pin.
         import inspect
         source = inspect.getsource(ses)
-        assert "invoke_raw_with_failover" in source, (
-            "skill_evolution_service must import invoke_raw_with_failover"
+        assert "from .embedded_llm_stream import stream_text" in source, (
+            "skill_evolution_service must import stream_text"
         )
 
 
 class TestSkillSearchServiceIsFailoverWired:
-    """``SkillSearchService._llm_select`` must route through
-    ``invoke_raw_with_failover`` for the production path (test-injected
-    ``client`` arg bypasses the facade). Behavior-driven: drive a
-    real call with ``client=None`` and assert the facade was entered
-    exactly once.
+    """``SkillSearchService._llm_select`` must route through the shared
+    embedded-LLM streaming helper (``stream_text``) for the production
+    path (test-injected ``client`` arg bypasses the helper).
+    Behavior-driven: drive a real call with ``client=None`` and assert
+    the helper was entered exactly once.
     """
 
-    def test_skill_search_uses_facade(self):
+    def test_skill_search_uses_stream_text(self):
         from daemon.services import skill_search_service as sss
 
-        calls = {"invoke": 0}
+        calls = {"stream": 0}
 
-        def _fake_invoke(factory, cfg, **kw):
-            calls["invoke"] += 1
-            # The LLM returns a JSON selection. ``_parse_llm_selection``
+        def _fake_stream(**kwargs):
+            calls["stream"] += 1
+            # The helper returns the aggregated TEXT; the JSON parser
             # is tolerant of markdown fences and surrounding prose.
-            return SimpleNamespace(
-                choices=[SimpleNamespace(
-                    message=SimpleNamespace(
-                        content='{"selected": [{"name": "test_skill", "score": 0.9}], '
-                                '"low_match": []}'
-                    )
-                )]
+            return (
+                '{"selected": [{"name": "test_skill", "score": 0.9}], '
+                '"low_match": []}'
             )
 
         # Bypass ``__init__`` and set the minimum attributes the
@@ -1560,7 +1560,7 @@ class TestSkillSearchServiceIsFailoverWired:
         )
         candidates = [(candidate_skill, 0.9)]
 
-        with patch.object(sss, "invoke_raw_with_failover", side_effect=_fake_invoke):
+        with patch.object(sss, "stream_text", side_effect=_fake_stream):
             result = asyncio.run(
                 svc._llm_select(
                     query="test query",
@@ -1569,9 +1569,9 @@ class TestSkillSearchServiceIsFailoverWired:
                 )
             )
 
-        assert calls["invoke"] == 1, (
+        assert calls["stream"] == 1, (
             f"skill_search_service._llm_select (production path) must route "
-            f"through invoke_raw_with_failover exactly once; got {calls['invoke']}"
+            f"through stream_text exactly once; got {calls['stream']}"
         )
         # Sanity: the LLM selected the candidate → result is non-empty.
         assert "injected" in result
@@ -1581,8 +1581,8 @@ class TestSkillSearchServiceIsFailoverWired:
         # Import-line pin.
         import inspect
         source = inspect.getsource(sss)
-        assert "invoke_raw_with_failover" in source, (
-            "skill_search_service must import invoke_raw_with_failover"
+        assert "from .embedded_llm_stream import stream_text" in source, (
+            "skill_search_service must import stream_text"
         )
 
 
@@ -2238,24 +2238,56 @@ class TestTitleGenerationRealPathWithMockTransport:
 
 
 class TestSkillSearchRealPathWithMockTransport:
-    """End-to-end: ``SkillSearchService._llm_select`` drives through
-    ``invoke_raw_with_failover`` with a real ``openai.OpenAI`` client
-    + ``httpx.MockTransport``. Confirms the raw-SDK callable-rebuild
-    pattern really swaps the URL on the wire."""
+    """End-to-end: ``SkillSearchService._llm_select`` drives the REAL
+    shared streaming helper (``stream_text`` →
+    ``wrap_langchain_failover``) with a real ``httpx.MockTransport``.
+
+    Confirms the facade's primary→backup swap really happens on the
+    wire for the search chat call after the streaming migration. The
+    transport is injected through the helper's ``http_client=`` seam
+    (the same seam the production gzip client rides), so the real
+    LangChain client construction and the real HA facade both run.
+    """
 
     def test_skill_search_drives_facade_end_to_end(self):
         from daemon.services.skill_search_service import SkillSearchService
 
         captured: list[httpx.URL] = []
 
+        def _sse_body(content: str) -> str:
+            base = {
+                "id": "chatcmpl-test",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": "gpt-test",
+            }
+
+            def _chunk(delta: dict, finish: str | None = None) -> str:
+                payload = dict(base)
+                payload["choices"] = [
+                    {"index": 0, "delta": delta, "finish_reason": finish}
+                ]
+                return f"data: {json.dumps(payload)}\n\n"
+
+            return "".join(
+                [
+                    _chunk({"role": "assistant", "content": ""}),
+                    _chunk({"content": content}),
+                    _chunk({}, "stop"),
+                    "data: [DONE]\n\n",
+                ]
+            )
+
         def handler(request: httpx.Request) -> httpx.Response:
             captured.append(request.url)
             if request.url.host == "backup.test":
                 return httpx.Response(
-                    200, json=_completion_body(
+                    200,
+                    text=_sse_body(
                         '{"selected": [{"name": "test_skill", "score": 0.9}], '
                         '"low_match": []}'
-                    )
+                    ),
+                    headers={"Content-Type": "text/event-stream"},
                 )
             return httpx.Response(
                 500,
@@ -2289,6 +2321,9 @@ class TestSkillSearchRealPathWithMockTransport:
                 "base_url_backup": BACKUP,
                 "api_key": "test",
                 "model": "gpt-test",
+                # Route the MockTransport in through the gzip seam the
+                # production call always passes to stream_text.
+                "request_gzip": True,
             },
             config=cfg,
         )
@@ -2305,24 +2340,16 @@ class TestSkillSearchRealPathWithMockTransport:
                 max_results=2,
             )
 
-        # Drive with an http_client monkey-patch only at the openai
-        # call site. The skill_search code constructs
-        # ``openai.OpenAI(base_url=url, ...)`` — we override the
-        # module-level openai.OpenAI to use our http_client.
-        #
-        # Honesty note (constructor-wrap disclosure): the constructor
-        # is wrapped ONLY to inject ``http_client`` + ``max_retries=0``
-        # into the kwargs; the wrapper preserves the call shape and
-        # forwards ALL production kwargs to the REAL
-        # ``openai.OpenAI`` constructor, which still executes
-        # unmodified. This is transport injection, not a constructor
-        # shape patch — the real construction path still runs.
-        import daemon.services.skill_search_service as sss_mod
+        # The gzip resolver is imported lazily inside ``_llm_select``;
+        # patching the llm_gzip module attribute intercepts it and
+        # hands the MockTransport client to ``stream_text(http_client=)``
+        # — the REAL helper, facade and LangChain client still run.
+        import asyncio
 
-        with patch.object(
-            sss_mod.openai, "OpenAI", side_effect=_patched_openai_with_transport(http_client)
+        with patch(
+            "daemon.services.llm_gzip.resolve_gzip_client",
+            return_value=http_client,
         ):
-            import asyncio
             result = asyncio.run(_drive())
 
         # The selected skill should match the stub.
@@ -2332,8 +2359,8 @@ class TestSkillSearchRealPathWithMockTransport:
 
         hosts = [u.host for u in captured]
         assert hosts.count("primary.test") == PRIMARY_TRANSIENT_MAX, (
-            f"raw-SDK primary slice exhausted; got hosts={hosts}"
+            f"facade primary slice exhausted; got hosts={hosts}"
         )
         assert hosts.count("backup.test") >= 1, (
-            f"raw-SDK swap to backup must reach the wire; got hosts={hosts}"
+            f"facade swap to backup must reach the wire; got hosts={hosts}"
         )

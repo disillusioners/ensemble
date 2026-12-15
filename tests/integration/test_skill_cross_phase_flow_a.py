@@ -32,7 +32,8 @@ Per the project guideline, only **external LLM endpoints** are mocked:
   (``update_skill_embeddings``, ``embed_user_message``,
   ``cosine_similarity``) return deterministic stand-ins.
 * The chat-completion endpoint in stage 3 of search is intercepted by
-  monkeypatching :data:`daemon.services.skill_search_service.openai.OpenAI`
+  monkeypatching the search LLM seam
+  (``daemon.services.skill_search_service.stream_text``)
   to return a mock client whose ``chat.completions.create`` returns a
   parseable JSON ``{"selected": [...], "low_match": [...]}``.
 
@@ -374,23 +375,30 @@ def make_openai_client_with_json(json_payload: dict[str, Any]) -> MagicMock:
 
 def patch_openai_for_skill_search(monkeypatch: pytest.MonkeyPatch,
                                   client: MagicMock) -> None:
-    """Patch the OpenAI constructor used by :class:`SkillSearchService`.
+    """Patch the stage-3 LLM seam used by :class:`SkillSearchService`.
 
-    The skill search service constructs its own OpenAI client via
-    ``daemon.services.skill_search_service.openai.OpenAI``. To avoid
-    hitting the real API we monkeypatch that constructor to return
-    our mock client.
+    The skill search service chats through the shared embedded-LLM
+    streaming helper (``stream_text``), which returns aggregated TEXT.
+    To avoid hitting the real API we monkeypatch that helper; the
+    canned response text is read back out of the mock client built by
+    :func:`make_openai_client_with_json` so every call site keeps its
+    existing "build a mock LLM, then patch" shape.
 
     Args:
         monkeypatch: The pytest fixture used to set/restore
             attributes.
-        client: The mock client to return from the patched
-            constructor.
+        client: The mock client whose canned chat response carries
+            the JSON selection text.
     """
     import daemon.services.skill_search_service as svc_mod
 
-    factory = MagicMock(return_value=client)
-    monkeypatch.setattr(svc_mod.openai, "OpenAI", factory)
+    canned = client.chat.completions.create.return_value
+    response_text = canned.choices[0].message.content
+
+    def _stream(**kwargs):
+        return response_text
+
+    monkeypatch.setattr(svc_mod, "stream_text", _stream, raising=True)
 
 
 # =============================================================================

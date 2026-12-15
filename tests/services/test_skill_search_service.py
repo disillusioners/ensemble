@@ -21,7 +21,7 @@ Tests the three-stage skill search pipeline:
   degradation at every stage boundary.
 
 All OpenAI calls are mocked via an injected ``client`` argument
-on :meth:`_llm_select` — no monkeypatching of ``openai.OpenAI``
+on :meth:`_llm_select` — no monkeypatching of the LLM seam
 required, no network traffic produced.
 """
 
@@ -834,18 +834,20 @@ class TestEmbeddingRerank:
         embedding_service = make_embedding_service(
             embed_side_effect=RuntimeError("API down")
         )
-        # LLM mock returns a valid (empty) JSON.
-        client = make_openai_client(
-            response=make_chat_response('{"selected": [], "low_match": []}')
-        )
-
         service = make_service(
             skill_repo=skill_repo,
             embedding_repo=embedding_repo,
             embedding_service=embedding_service,
         )
 
-        with caplog.at_level("WARNING"):
+        # LLM seam returns a valid (empty) selection JSON — the chat
+        # path is network-free in this suite.
+        from unittest.mock import patch as _patch
+
+        with caplog.at_level("WARNING"), _patch(
+            "daemon.services.skill_search_service.stream_text",
+            return_value='{"selected": [], "low_match": []}',
+        ):
             result = await service.search(
                 "alpha", project_id=None, max_results=2
             )
@@ -1094,33 +1096,24 @@ class TestLlmFailure:
             embed_return=[1.0, 0.0, 0.0]
         )
 
-        # OpenAI client raises on every call.
-        client = make_openai_client(
-            side_effect=RuntimeError("LLM is down")
+        # The production chat seam raises on every call. Patching
+        # ``stream_text`` (not the SDK constructor) is the accurate
+        # model of "the LLM is down" after the streaming migration:
+        # the service routes its chat call through the shared helper.
+        from unittest.mock import patch as _patch
+
+        service = make_service(
+            skill_repo=skill_repo,
+            embedding_repo=embedding_repo,
+            embedding_service=embedding_service,
         )
-
-        # Trick: service constructs its own client by default.
-        # Override by passing our broken one to ``_llm_select``
-        # — but the public ``search`` path constructs the
-        # client itself. Monkeypatch the module-level
-        # ``openai.OpenAI`` to make ``search`` see the broken
-        # client.
-        import daemon.services.skill_search_service as svc_mod
-
-        broken_client_factory = MagicMock(return_value=client)
-        original_openai = svc_mod.openai.OpenAI
-        svc_mod.openai.OpenAI = broken_client_factory
-        try:
-            service = make_service(
-                skill_repo=skill_repo,
-                embedding_repo=embedding_repo,
-                embedding_service=embedding_service,
-            )
+        with _patch(
+            "daemon.services.skill_search_service.stream_text",
+            side_effect=RuntimeError("LLM is down"),
+        ):
             result = await service.search(
                 "alpha help", project_id=None, max_results=2
             )
-        finally:
-            svc_mod.openai.OpenAI = original_openai
 
         # In degraded mode, the top 2 from BM25/embedding pass
         # to ``injected``, and the next (up to 3) to ``low_match``.
@@ -1174,7 +1167,7 @@ class TestFullPipeline:
             embed_return=[1.0, 0.0, 0.0]
         )
 
-        llm_response = make_chat_response(
+        llm_text = (
             '{"selected": ['
             '{"name": "alpha-skill", "score": 0.95},'
             '{"name": "beta-skill", "score": 0.7}],'
@@ -1182,25 +1175,23 @@ class TestFullPipeline:
             '{"name": "gamma-skill", "score": 0.25,'
             ' "description": "Gamma description."}]}'
         )
-        client = make_openai_client(response=llm_response)
+        # The production chat seam returns the JSON selection text —
+        # the shape the shared streaming helper produces (aggregated
+        # text, not a response object).
+        from unittest.mock import patch as _patch
 
-        # Monkeypatch the OpenAI constructor to return our
-        # mock client so the search path picks it up.
-        import daemon.services.skill_search_service as svc_mod
-
-        original = svc_mod.openai.OpenAI
-        svc_mod.openai.OpenAI = MagicMock(return_value=client)
-        try:
-            service = make_service(
-                skill_repo=skill_repo,
-                embedding_repo=embedding_repo,
-                embedding_service=embedding_service,
-            )
+        service = make_service(
+            skill_repo=skill_repo,
+            embedding_repo=embedding_repo,
+            embedding_service=embedding_service,
+        )
+        with _patch(
+            "daemon.services.skill_search_service.stream_text",
+            return_value=llm_text,
+        ):
             result = await service.search(
                 "alpha beta gamma", project_id=None, max_results=2
             )
-        finally:
-            svc_mod.openai.OpenAI = original
 
         # ``max_results=2`` → up to 2 injected.
         assert isinstance(result, dict)

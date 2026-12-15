@@ -81,6 +81,39 @@ def _embeddings_response_json(model: str) -> dict:
     }
 
 
+def _chat_completion_sse(content: str) -> bytes:
+    """Minimal valid STREAMING chat-completion body (SSE).
+
+    The production chat path now streams on the wire (the shared
+    embedded-LLM helper sends ``"stream": true``), so the socket-level
+    harness must answer with the chunked SSE shape LangChain's
+    ``invoke()`` aggregation consumes: a role delta, the content
+    delta, a finish chunk, then ``[DONE]``.
+    """
+    base = {
+        "id": "chatcmpl-gzip-exempt-test",
+        "object": "chat.completion.chunk",
+        "created": 1735689600,
+        "model": "test-model",
+    }
+
+    def _chunk(delta: dict, finish: str | None = None) -> str:
+        payload = dict(base)
+        payload["choices"] = [
+            {"index": 0, "delta": delta, "finish_reason": finish}
+        ]
+        return f"data: {json.dumps(payload)}\n\n"
+
+    return "".join(
+        [
+            _chunk({"role": "assistant", "content": ""}),
+            _chunk({"content": content}),
+            _chunk({}, "stop"),
+            "data: [DONE]\n\n",
+        ]
+    ).encode("utf-8")
+
+
 def _chat_completion_response_json(content: str) -> dict:
     """Minimal valid non-streaming chat-completion response body."""
     return {
@@ -142,15 +175,31 @@ class _DualPathServer:
                     }
                 )
                 if self.path.endswith("/chat/completions"):
-                    resp = json.dumps(
-                        _chat_completion_response_json('["q1","q2","q3"]')
-                    ).encode("utf-8")
+                    # The production chat path requests streaming. Answer
+                    # the SSE shape the streaming client parses; keep the
+                    # non-streaming reply for any legacy caller.
+                    plain = body
+                    if self.headers.get("Content-Encoding") == "gzip":
+                        plain = gzip.decompress(body)
+                    try:
+                        wants_stream = bool(json.loads(plain).get("stream"))
+                    except Exception:
+                        wants_stream = False
+                    if wants_stream:
+                        resp = _chat_completion_sse('["q1","q2","q3"]')
+                        content_type = "text/event-stream"
+                    else:
+                        resp = json.dumps(
+                            _chat_completion_response_json('["q1","q2","q3"]')
+                        ).encode("utf-8")
+                        content_type = "application/json"
                 else:  # /embeddings (default)
                     resp = json.dumps(
                         _embeddings_response_json(_EMBED_MODEL)
                     ).encode("utf-8")
+                    content_type = "application/json"
                 self.send_response(200)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(resp)))
                 self.end_headers()
                 self.wfile.write(resp)
@@ -404,6 +453,13 @@ class TestChatPathGzipStillActive:
             decoded = gzip.decompress(wire["body"])
             payload = json.loads(decoded)
             assert payload["messages"]  # gunzip → valid chat request body
+            # The migration's point: the chat request now STREAMS on the
+            # wire (the proxy heartbeats that defeat Cloudflare's ~125 s
+            # read window are gated on this flag).
+            assert payload["stream"] is True, (
+                "chat path must request streaming on the wire; observed "
+                f"payload['stream']={payload.get('stream')!r}"
+            )
         finally:
             server.close()
 
@@ -421,23 +477,20 @@ class TestChatPathGzipStillActive:
             }
         )
         calls: list[bool] = []
+        stubs: list[Any] = []
 
         def recorder(enabled: bool):
             calls.append(bool(enabled))
-            return MagicMock(name="gzip-client-stub")
+            stub = MagicMock(name="gzip-client-stub")
+            stubs.append(stub)
+            return stub
 
         with patch(
             "daemon.services.llm_gzip.resolve_gzip_client", recorder
         ), patch(
-            "daemon.services.skill_embedding_service.invoke_raw_with_failover"
-        ) as mock_failover, patch(
-            "daemon.services.skill_embedding_service._do_chat_call"
-        ):
-            fake = MagicMock()
-            fake.choices = [
-                MagicMock(message=MagicMock(content='["q1","q2","q3"]'))
-            ]
-            mock_failover.return_value = fake
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value='["q1","q2","q3"]',
+        ) as mock_stream:
             asyncio.run(service.generate_trigger_queries(MagicMock()))
 
         assert len(calls) >= 1, (
@@ -447,4 +500,8 @@ class TestChatPathGzipStillActive:
         assert all(c is True for c in calls), (
             f"chat path must invoke resolve_gzip_client(True); "
             f"observed calls={calls}"
+        )
+        assert mock_stream.call_args.kwargs["http_client"] is stubs[0], (
+            "generate_trigger_queries must hand the resolved gzip client "
+            "to stream_text as http_client= (the chat gzip passthrough)"
         )
