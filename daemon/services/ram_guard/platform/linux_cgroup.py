@@ -75,6 +75,7 @@ import subprocess
 import sys
 import time
 import tempfile
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -485,6 +486,47 @@ class UnitOutcome:
 _CACHE_ABSENT = object()
 
 
+# ── The NO-ControlGroup WARNING latch (C3) ─────────────────────────────────
+
+#: The latch's HARD CAP — the number of units whose first miss is
+#: remembered.
+#:
+#: **BOUNDED ON PURPOSE.**  The unit names are UNIQUE per execution
+#: (``ensemble-exec-<tracking_id>.service``), so an unbounded set would
+#: grow for the whole daemon lifetime — a leak of its own.  The latch is
+#: an LRU: past the cap the OLDEST entry is evicted, so an evicted unit
+#: may warn once more (its "first" warning is forgotten with it).
+NO_CONTROLGROUP_LATCH_MAX = 512
+
+#: The latch itself — the units whose first NO-ControlGroup miss has
+#: ALREADY been warned about.  Module-level on purpose: the discipline
+#: is about LOG VOLUME (one line per unit, not one per second), and the
+#: volume is a property of the process, not of one enforcer.
+_no_controlgroup_warned: "OrderedDict[str, bool]" = OrderedDict()
+
+
+def note_no_controlgroup(unit: str) -> bool:
+    """Latch the NO-ControlGroup warning for ``unit``.
+
+    ``True`` ⇒ this is the FIRST occurrence for this unit ⇒ the caller
+    logs it at WARNING.  ``False`` ⇒ the unit has already been warned
+    about ⇒ the caller logs it at DEBUG (one line per unit, never one
+    per second — the lingering-unit volume that dominated the daemon's
+    WARNING stream).
+
+    The latch is BOUNDED (``NO_CONTROLGROUP_LATCH_MAX``) — see the
+    constant's docstring for why an unbounded set is not acceptable.
+    """
+    key = str(unit)
+    if key in _no_controlgroup_warned:
+        _no_controlgroup_warned.move_to_end(key)
+        return False
+    _no_controlgroup_warned[key] = True
+    while len(_no_controlgroup_warned) > NO_CONTROLGROUP_LATCH_MAX:
+        _no_controlgroup_warned.popitem(last=False)
+    return True
+
+
 class ControlGroupCache:
     """The unit → cgroup-path cache (fix cluster G, M2).
 
@@ -688,11 +730,24 @@ def _cgroup_dir_for(
         return None
     raw = state.control_group
     if not raw or raw == "/":
-        logger.warning(
-            "ram-guard: the unit %s reports NO ControlGroup — the cgroup path "
-            "is UNKNOWN (the unit may have vanished)",
-            unit,
-        )
+        # ── C3 — the WARNING is LATCHED per unit ──
+        # The first miss for this unit is a WARNING (the operator sees
+        # it once); every later miss is a DEBUG line (the unit's cgroup
+        # path is still UNKNOWN — a fact, not a new fault).  Without the
+        # latch a lingering unit produced ONE WARNING PER SECOND (the
+        # daemon's WARNING volume was dominated by this one line).
+        if note_no_controlgroup(unit):
+            logger.warning(
+                "ram-guard: the unit %s reports NO ControlGroup — the cgroup path "
+                "is UNKNOWN (the unit may have vanished)",
+                unit,
+            )
+        else:
+            logger.debug(
+                "ram-guard: the unit %s still reports NO ControlGroup — the "
+                "cgroup path is UNKNOWN (already warned about)",
+                unit,
+            )
         if cache is not None:
             cache.misses += 1
             cache.put(key, _CachedRead(state=state, path=None))
