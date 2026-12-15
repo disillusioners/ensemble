@@ -72,6 +72,10 @@ def test_envelope_key_set_is_the_exact_ordered_list():
     ``budget`` and BEFORE ``capability`` (the 2026-12-08 D4 group stays
     contiguous; the 3-key prefix and the message tail stay in place).
     Order-preserved append/insert; nothing was removed.
+
+    **C2 (the refusal's holder view):** 36 → 38 — ``holders_total`` and
+    ``holders`` are inserted AFTER ``capability`` and BEFORE ``message``
+    (the message stays LAST).
     """
     assert ENVELOPE_KEYS == (
         "ok",
@@ -112,9 +116,12 @@ def test_envelope_key_set_is_the_exact_ordered_list():
         "admission_floor_bytes",
         "budget_kind",
         "capability",
+        # ── C2 — the refusal's HOLDER view (the TOP holders by paper) ──
+        "holders_total",
+        "holders",
         "message",
     )
-    assert len(ENVELOPE_KEYS) == 36
+    assert len(ENVELOPE_KEYS) == 38
 
 
 def test_rearm_threshold_sits_immediately_after_limit_bytes():
@@ -305,6 +312,10 @@ def test_negative_space_is_enforced_at_the_producer():
         "capability",
         "ts_iso",
         "budget_kind",
+        # ── C2 — the refusal's HOLDER view ──
+        # One rendered token (ids + numbers, comma-separated): the shape
+        # checks below police it like every other string in the envelope.
+        "holders",
     }
     assert payload["containment"] in (
         "",
@@ -460,7 +471,7 @@ def test_refusal_envelope_tells_the_budget_truth():
     )
     payload = _json.loads(raw)
     assert tuple(payload.keys()) == ENVELOPE_KEYS
-    assert len(ENVELOPE_KEYS) == 36
+    assert len(ENVELOPE_KEYS) == 38
     assert payload["reason"] == "budget-reservation-saturated"
     # The refusal arms NO watch — 0, never a copy of the ceiling.
     assert payload["rearm_threshold_bytes"] == 0

@@ -768,6 +768,14 @@ class PreparedSpawn:
     #: Returns that reservation to the ledger.  ``None`` ⇒ nothing to
     #: return (already returned, or nothing was reserved).
     release_fn: Optional[Callable[[], None]] = None
+    #: The number of records holding paper when the admission was
+    #: refused (C2's diagnostic) — ``0`` on an admitted spawn.
+    holders_total: int = 0
+    #: The TOP holders by paper (C2's diagnostic) — ONE rendered token
+    #: (``tracking_id:lane:unit:reservation_bytes:measured_bytes:age_s``
+    #: per holder, comma-separated, biggest paper first), empty on an
+    #: admitted spawn.
+    holders: str = ""
 
 
 def command_to_argv(command: Any) -> List[str]:
@@ -951,6 +959,10 @@ def prepare_spawn(
             lane_key=outcome.lane_key,
             containment=CONTAINMENT_NONE,
             reservation_id=getattr(outcome, "reservation_id", "") or "",
+            # C2 — WHO was holding the fleet when this admission was
+            # refused.  The refusal envelope carries them.
+            holders_total=int(getattr(outcome, "holders_total", 0) or 0),
+            holders=str(getattr(outcome, "holders", "") or ""),
         )
 
     # ── 3. THE ENFORCER (the platform seam) ──

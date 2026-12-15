@@ -61,6 +61,7 @@ from .budget import (
     AdmissionResult,
     BudgetLedger,
     BudgetSnapshot,
+    item_measured_bytes,
 )
 from .ceiling import (
     CEILING_SOURCE_EXPLICIT,
@@ -151,6 +152,14 @@ RAM_GUARD_SWEEP_EVERY_TICKS = 25
 #: ``cgroup.procs`` can be transiently empty before the payload execs —
 #: one empty observation is never enough.
 RAM_GUARD_UNIT_EMPTY_TICKS = 2
+
+#: How many holders the refusal's diagnostic carries (C2) — the TOP by
+#: PAPER (the biggest paper first: that is what saturates the fleet).
+RAM_GUARD_HOLDERS_TOP_N = 8
+
+#: The rendered holders string's HARD CAP — a refusal line stays bounded
+#: no matter how many holders the fleet has.
+RAM_GUARD_HOLDERS_LINE_MAX_CHARS = 1024
 
 #: Bounded backoff for transient refusals (§18.5) — runtime transients
 #: re-arm after this many ticks.
@@ -274,6 +283,14 @@ class AdmissionOutcome:
     #: The lane's release and the registration hand-off both pop the
     #: entry by THIS id — amounts are never matched.
     reservation_id: str = ""
+    #: The number of records that were HOLDING paper when this admission
+    #: was decided (C2's diagnostic — the fleet's own holder count).
+    holders_total: int = 0
+    #: The TOP holders by paper (C2's diagnostic) — ONE rendered token:
+    #: ``tracking_id:lane:unit:reservation_bytes:measured_bytes:age_s``
+    #: per holder, comma-separated, biggest paper first.  Empty on an
+    #: admitted outcome.
+    holders: str = ""
 
 
 class GuardCounters:
@@ -975,6 +992,10 @@ class RamGuard:
                 reserved_bytes=0,
                 reservation_id=reservation_id,
             )
+        # The registry view the ledger admits against — HELD here so the
+        # refusal's holder view (C2) is the SAME view the decision was
+        # made on (zero new I/O: the records are already in memory).
+        registry_view = self._registry_view()
         result: AdmissionResult = self._budget.admit(
             lane_key=lane_key,
             requested_ceiling_bytes=requested_ceiling,
@@ -982,16 +1003,25 @@ class RamGuard:
             daemon_anon_bytes=footprint,
             reserve_bytes=self._fleet_reserve_bytes,
             floor_bytes=floor_bytes,
-            registry_view=self._registry_view(),
+            registry_view=registry_view,
             reservation_id=reservation_id,
         )
         self._flush_budget_reclaims()
         if not result.admitted:
             snapshot = result.budget.as_dict()
+            # ── C2 — the refusal says WHO is holding the fleet ──
+            # The holders are the TOP records by PAPER (the biggest paper
+            # first — that is what saturates the fleet).  The line also
+            # carries the two INPUTS of the fleet formula (``A`` and
+            # ``D``), so an operator can see the headroom that was left.
+            holder_rows, holders_total = self._holders_view(registry_view)
+            holders = self._render_holders(holder_rows)
             logger.error(
                 "ram-guard: admission REFUSED (tracking_id=%s lane=%s "
                 "reason=%s fleet_limit=%d reserved=%d measured=%d "
-                "unmeasured=%d floor=%d) — the execution is never started",
+                "unmeasured=%d floor=%d mem_available_bytes=%d "
+                "daemon_anon_bytes=%d holders_total=%d holders=%s) — the "
+                "execution is never started",
                 tracking_id,
                 lane_key,
                 result.reason,
@@ -1000,6 +1030,10 @@ class RamGuard:
                 snapshot.get("fleet_measured_bytes", 0),
                 snapshot.get("fleet_unmeasured_bytes", 0),
                 snapshot.get("admission_floor_bytes", 0),
+                available,
+                0 if footprint is None else int(footprint),
+                holders_total,
+                holders,
             )
             return AdmissionOutcome(
                 admitted=False,
@@ -1014,6 +1048,8 @@ class RamGuard:
                 mem_available_bytes=available,
                 reserved_bytes=0,
                 reservation_id=reservation_id,
+                holders_total=holders_total,
+                holders=holders,
             )
         with self._lock:
             # ── fix cluster C2 ──
@@ -1067,6 +1103,75 @@ class RamGuard:
                 for record in self._registry.values()
                 if not getattr(record, "reservation_returned", False)
             ]
+
+    def _holders_view(self, view, limit: int = RAM_GUARD_HOLDERS_TOP_N) -> tuple:
+        """The TOP holders by PAPER — the refusal's diagnostic (C2).
+
+        One dict per holder: ``tracking_id`` · ``lane`` · ``unit`` ·
+        ``reservation_bytes`` · ``measured_bytes`` · ``age_s``.  The list
+        is sorted by the paper, DESCENDING — the biggest paper first,
+        because that is what saturates the fleet.
+
+        **ZERO new I/O:** the records are the admission's OWN registry
+        view (already in memory, already under the lock), and the
+        ``measured`` value is read by the LEDGER's own reader so the
+        diagnostic can never disagree with the pricing.
+
+        Returns ``(holders, holders_total)`` — the TOP ``limit`` holders
+        and the TOTAL number of records that were holding paper.
+        """
+        now = time.time()
+        rows = []
+        for record in view:
+            started = getattr(record, "started_at", None)
+            age = 0
+            if started:
+                try:
+                    age = int(max(0.0, now - float(started)))
+                except (TypeError, ValueError):
+                    age = 0
+            rows.append(
+                {
+                    "tracking_id": str(getattr(record, "tracking_id", "") or ""),
+                    "lane": str(getattr(record, "lane", "") or ""),
+                    "unit": str(getattr(record, "unit", "") or ""),
+                    "reservation_bytes": int(
+                        getattr(record, "reservation_bytes", 0) or 0
+                    ),
+                    "measured_bytes": item_measured_bytes(record),
+                    "age_s": age,
+                }
+            )
+        rows.sort(key=lambda row: int(row["reservation_bytes"]), reverse=True)
+        return tuple(rows[: max(0, int(limit))]), len(rows)
+
+    def _render_holders(self, holders) -> str:
+        """The holders as ONE bounded line (C2).
+
+        ``tracking_id:lane:unit:reservation_bytes:measured_bytes:age_s``
+        per holder, comma-separated, capped at
+        ``RAM_GUARD_HOLDERS_LINE_MAX_CHARS`` — a refusal line never grows
+        without bound, whatever the fleet's holder count is.
+        """
+        parts = []
+        for row in holders:
+            parts.append(
+                "%s:%s:%s:%d:%d:%d"
+                % (
+                    row.get("tracking_id", ""),
+                    row.get("lane", ""),
+                    row.get("unit", "") or "-",
+                    int(row.get("reservation_bytes", 0) or 0),
+                    int(row.get("measured_bytes", 0) or 0),
+                    int(row.get("age_s", 0) or 0),
+                )
+            )
+        rendered = ",".join(parts)
+        if len(rendered) > RAM_GUARD_HOLDERS_LINE_MAX_CHARS:
+            rendered = (
+                rendered[: RAM_GUARD_HOLDERS_LINE_MAX_CHARS - 3] + "..."
+            )
+        return rendered
 
     def _flush_budget_reclaims(self) -> int:
         """Surface the ledger's TTL-net reclaims into the guard counter.

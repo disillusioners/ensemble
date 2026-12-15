@@ -1713,6 +1713,10 @@ async def bash(
                     unit=prepared.unit,
                     capability_reason=prepared.capability_reason,
                     capability=prepared.capability_reason,
+                    # C2 — WHO was holding the fleet when this admission
+                    # was refused (the TOP holders by paper).
+                    holders_total=int(getattr(prepared, "holders_total", 0) or 0),
+                    holders=str(getattr(prepared, "holders", "") or ""),
                 )
             if prepared.enforcer is not None:
                 # The CONTAINED path — the platform's enforcer launches
