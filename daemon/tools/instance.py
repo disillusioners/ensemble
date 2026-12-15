@@ -130,6 +130,19 @@ After delegating, END YOUR TURN (produce your final response / stop calling tool
 _TASK_CONTEXT_MAX_CHARS = 4000
 
 
+def _audit_repo_for(manager: Any):
+    """Delegating accessor for the instance-ops audit ledger.
+
+    Defined here (in addition to ``daemon.tools.instance_ops``) so callers
+    and tests can patch ``daemon.tools.instance._audit_repo_for`` directly;
+    the implementation lives in ``instance_ops`` and is resolved lazily so a
+    patch applied to ``instance_ops._audit_repo_for`` is also honoured.
+    """
+    from .instance_ops import _audit_repo_for as _impl
+
+    return _impl(manager)
+
+
 def _format_task_context(context: dict[str, Any]) -> str:
     """Format a context dict into a ``[SYSTEM CONTEXT: Task Context]`` block.
 
@@ -6625,7 +6638,7 @@ Returns:
     @tool
     async def pause_instance(
         instance_id: Annotated[str, Field(description="The ID of the instance to pause (its whole lineage pauses with it)")],
-        reason: Annotated[str | None, Field(description="Optional free-text reason; persisted on the suspended task turns as the suspension reason")] = None,
+        reason: Annotated[str | None, Field(description="Optional free-text reason; persisted in the instance-ops audit ledger for audit")] = None,
     ) -> dict:
         """Pause an instance and cascade to its lineage (resumable). Use tool_help("pause_instance") for details."""
         # Mirror the HTTP endpoint's write-paused migration gate
@@ -6642,11 +6655,53 @@ Returns:
         deny = _check_instance_project_access(manager, current_instance_id, instance_id)
         if deny is not None:
             return deny
-        # Default kwargs ONLY (cascade_to_root=True, suspension_reason
-        # default) — mirrors the endpoint; no new flags invented here.
-        result = await manager.pause_instance_cascade(
-            instance_id, suspension_reason=reason,
-        )
+        # FIX: do NOT forward the free-text reason into the graph-level
+        # SuspensionReason enum (SuspendTurn validates against that enum and
+        # raises ValueError on any non-enum value). The suspension itself
+        # always uses the service default (paused_external). The operator's
+        # free text is persisted in the audit channel instead.
+        audit = None
+        try:
+            audit = _audit_repo_for(manager)
+        except Exception:  # noqa: BLE001 — audit is best-effort here
+            audit = None
+
+        # GAP-2: gate the audit write on a NON-EMPTY reason. With reason
+        # absent the behaviour must be byte-identical to today (no audit row).
+        row_id = None
+        if audit is not None and reason:
+            try:
+                row_id = audit.write_audit_ahead(
+                    action="pause_instance",
+                    target=instance_id,
+                    reason=reason,
+                    actor_instance_id=current_instance_id,
+                    actor_agent_id=agent_id,
+                )
+            except Exception:  # noqa: BLE001 — never block the pause on audit
+                row_id = None
+
+        try:
+            result = await manager.pause_instance_cascade(
+                instance_id, suspension_reason=None,
+            )
+        except Exception:
+            if audit is not None and row_id:
+                try:
+                    audit.settle_audit(row_id, "error", error_message="pause failed")
+                except Exception:  # noqa: BLE001
+                    pass
+            raise
+
+        if audit is not None and row_id:
+            try:
+                audit.settle_audit(
+                    row_id, "committed",
+                    after={"paused_ids": result.get("paused_ids")},
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
         return {
             "paused": True,
             "paused_ids": result["paused_ids"],
@@ -6663,9 +6718,9 @@ history all survive. Use resume_instance to bring the lineage back.
 Args:
     instance_id: The ID of the instance to pause. Its whole lineage pauses
         with it (pausing a child also pauses its waiting ancestors).
-    reason: Optional free-text reason, persisted on the suspended task turns
-        (suspension_reason). Purely informational/audit — does not change
-        routing.
+    reason: Optional free-text reason, persisted in the instance-ops audit
+        ledger (reason verbatim) for audit. Does not change routing or the
+        graph-level suspension reason (which is always paused_external).
 
 Returns:
     dict: {"paused": True, "paused_ids": [...], "skipped_ids": [...]} on

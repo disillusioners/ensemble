@@ -5383,20 +5383,26 @@ class MemoirReflectionConfig(BaseSettings):
                     "pass that would exceed it defers the remainder. This "
                     "is a PRE-DISPATCH check BETWEEN chunks — it is NOT a "
                     "mid-call abort; the per-call timeout bounds an "
-                    "in-flight call. It must not sit BELOW the per-call "
-                    "timeout, or the pass budget would expire while a "
-                    "call inside its own timeout is still running. "
+                    "in-flight call. It must not sit BELOW the per-ATTEMPT "
+                    "call timeout (call_timeout_s); the multi-attempt "
+                    "worst case per call OUTLIVES this budget BY DESIGN "
+                    "(see call_timeout_s) — a slow in-flight call is never "
+                    "aborted, the remainder of the pass defers to the next "
+                    "tick. "
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_TICK_BUDGET_S.",
     )
     call_timeout_s: float = Field(
-        default=88.0,
+        default=180.0,
         description="The per-LLM-call timeout in seconds (§3.2). It is ONE "
                     "ATTEMPT's httpx READ timeout AND the facade's "
                     "between-attempts wall-clock cap (the cap is an INPUT "
                     "to tenacity's stop predicate, NOT a hard total — it "
                     "fires BETWEEN attempts, after the wait is computed), "
                     "so the TOTAL worst case per call is "
-                    "C + backoff + T = 88 + ≤2 + 88 = 178 s ≤ 180 s. The "
+                    "C + backoff + T = 180 + ≤2 + 180 = 362 s — which now "
+                    "OUTLIVES the 180 s tick budget; that is BY DESIGN "
+                    "(the tick budget is a PRE-DISPATCH check BETWEEN "
+                    "chunks and NEVER aborts an in-flight call). The "
                     "old 45 s default cut a healthy call mid-flight with "
                     "an APITimeoutError on every pass. "
                     "Env: ENSEMBLE_MEMOIR_REFLECTION_CALL_TIMEOUT_S.",
