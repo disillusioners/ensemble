@@ -2507,19 +2507,124 @@ class RamGuard:
         A dead pid ⇒ the entry is dropped.  A live-but-unreleased entry
         is KEPT WATCHING — the safe direction: the runaway stays
         guarded.
+
+        **F7 — the persistent-unit gate.**  A service-contained record
+        that names a unit whose payload was NEVER observed in its cgroup
+        is NOT retired while that unit's cgroup DIRECTORY is still
+        present: the payload may still exec.  The gate is a PURE SKIP —
+        only the retire is withheld (no ``mark_released``, no
+        ``_remember_released``, no paper return, no partial retire).
+
+        **The leak safety.**  A record whose unit directory is GONE stays
+        sweep-reachable whatever the prior-non-empty evidence says: a
+        never-exec'd orphan whose directory vanished is exactly the
+        last-resort paper the sweep exists to reclaim.
         """
+        # ── PHASE 1 — the candidate snapshot (under the lock) ──
         with self._lock:
-            for tracking_id, record in list(self._registry.items()):
+            candidates = [
+                (tracking_id, record)
+                for tracking_id, record in list(self._registry.items())
+                if record.claim_token is None
+                and record.samples > 0
+                and record.group_member_count <= 0
+                and getattr(record, "group_scan_complete", True)
+            ]
+        # ── PHASE 2 — the dir-presence probe, OUTSIDE the lock ──
+        dir_present = {
+            tracking_id: self._unit_dir_present(record)
+            for tracking_id, record in candidates
+        }
+        # ── PHASE 3 — the authoritative gates + the retire (locked) ──
+        with self._lock:
+            for tracking_id, record in candidates:
+                if tracking_id not in self._registry:
+                    continue
                 if record.claim_token is not None:
-                    # A CLAIMED record's release is deferred to the lane.
                     continue
                 if record.samples <= 0:
-                    # Never sampled yet — the sweep does not judge it.
                     continue
                 if record.group_member_count > 0 or not getattr(record, "group_scan_complete", True):
                     continue
-                # THE ONE retire path (the sweep's share of it).
+                if self._sweep_skip_persistent_unit(
+                    record, dir_present.get(tracking_id, False)
+                ):
+                    logger.debug(
+                        "ram-guard: the sweep SKIPS a contained unit whose payload "
+                        "was never observed (tracking_id=%s)",
+                        tracking_id,
+                    )
+                    continue
                 self._retire_record(tracking_id, record)
+
+    def _sweep_skip_persistent_unit(self, record, dir_present: bool) -> bool:
+        """F7's gate — a contained unit that never ran is NOT swept.
+
+        **THE CONJUNCTION — all four must hold to SKIP the retire:**
+
+        1. the record is SERVICE-CONTAINED;
+        2. it names a UNIT;
+        3. that unit's cgroup DIRECTORY is STILL PRESENT;
+        4. the unit's cgroup was NEVER observed NON-EMPTY (the payload was
+           never seen in it).
+
+        **THE LEAK SAFETY.**  Condition 3 is what keeps a dir-gone
+        orphan sweep-reachable: a never-exec'd orphan whose directory
+        vanished is exactly the last-resort paper the sweep exists to
+        reclaim, so the skip must NOT apply to it, whatever the
+        prior-non-empty evidence says.  Everything else sweeps exactly
+        as it did before (a tracked record is never skipped).
+        """
+        if not self._is_service_contained(record):
+            return False
+        if not str(getattr(record, "unit", "") or ""):
+            return False
+        if not dir_present:
+            return False
+        if getattr(record, "unit_seen_non_empty", False):
+            return False
+        return True
+
+    def _unit_dir_present(self, record) -> bool:
+        """Is the record's unit's cgroup DIRECTORY still present?
+
+        **THE PRECISE DIRECTORY-EXISTENCE SIGNAL** — the platform seam's
+        ``unit_alive`` (``linux_cgroup.py``'s ``LinuxCgroupEnforcer
+        .unit_alive`` ⇒ ``_cgroup_dir_for(...) is not None``), i.e. the
+        SAME signal the pre-complement ``group_member_count`` stamping
+        used ("= 1 iff the unit's cgroup dir exists").
+
+        It is deliberately NOT ``_unit_cgroup_empty``: that probe answers
+        ``None`` for BOTH "no unit" and "cgroup.procs missing /
+        unreadable" — reading ``None`` as "the dir is gone" would sweep a
+        record whose directory is present but whose procs read failed, and
+        reading it as "the dir is present" would strand a dir-gone orphan
+        forever (the RC1 leak class).
+
+        ``False`` ⇒ UNKNOWN or GONE ⇒ the caller treats the record as
+        sweep-reachable: the paper comes back (the leak-safe direction).
+        """
+        if not self._is_service_contained(record):
+            return False
+        enforcer = self._enforcer
+        if enforcer is None:
+            return False
+        checker = getattr(enforcer, "unit_alive", None)
+        if not callable(checker):
+            return False
+        unit = getattr(record, "unit", None)
+        if not unit:
+            return False
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            unit=str(unit),
+            tracking_id=str(record.tracking_id),
+            metadata={"lane": record.lane},
+        )
+        try:
+            return bool(checker(handle))
+        except Exception:  # noqa: BLE001 — the probe never raises into the sweep
+            return False
 
     # ── The execution-lane thread ──────────────────────────────────────────
 

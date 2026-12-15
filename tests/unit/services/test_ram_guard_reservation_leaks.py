@@ -2112,16 +2112,51 @@ class TestTheContainedExecRetirement:
         )
         assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
 
-    def test_the_sweep_retires_the_empty_cgroup_record_at_its_own_cadence(
+    def test_a_never_exec_d_unit_with_a_present_dir_survives_the_sweep(
         self, tmp_path, monkeypatch
     ):
-        """T2 (companion) — the SWEEP retires it too, at its own cadence.
+        """F7 — the sweep must NOT retire a contained unit that never ran.
 
-        The lane's fast path (T1) is the immediate production path; the
-        sweep is the fallback for a record whose lane exit never
-        confirmed.  This record's unit was never observed NON-EMPTY (the
-        slow-start guard) ⇒ the tick-path leg does NOT take it ⇒ the
-        sweep owns it, exactly as before.
+        The unit's cgroup DIRECTORY is still present ⇒ the payload may
+        still exec ⇒ the sweep withholds the retire: the record stays and
+        the paper stays.  The gate is a PURE SKIP — nothing is released.
+        """
+        from daemon.services.ram_guard.verdict import STATE_RELEASED
+
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, alive=True, cgroup_empty=True
+        )
+        reader.state = _unit_state(**ALIVE)
+        for _ in range(2):
+            guard._tick_once()
+        assert record.group_member_count == 0, record.group_member_count
+        # the payload was NEVER observed in the unit's cgroup
+        assert record.unit_seen_non_empty is False
+        # the leg did not take it either (the slow-start guard)
+        assert "t-1" in guard._registry
+        before = _fleet_reserved(guard)
+        assert before > 0, before
+
+        guard._liveness_sweep()
+
+        assert "t-1" in guard._registry, (
+            "the sweep retired a contained unit that never ran"
+        )
+        assert _fleet_reserved(guard) == before, _fleet_reserved(guard)
+        # the skip is a PURE SKIP: no mark_released, no paper return
+        assert record.reservation_returned is False
+        assert record.state != STATE_RELEASED
+
+    def test_a_dir_gone_orphan_is_still_sweep_reachable(
+        self, tmp_path, monkeypatch
+    ):
+        """F7 (the LEAK SAFETY) — a dir-gone orphan is STILL reclaimed.
+
+        A never-exec'd orphan whose unit directory VANISHED is exactly
+        the last-resort paper the sweep exists to reclaim: the F7 skip
+        must NOT apply to it (the dir-presence condition fails),
+        whatever the prior-non-empty evidence says.  Gating this subset
+        would re-open the RC1 leak class.
         """
         guard, reader, record = _service_guard(
             tmp_path, monkeypatch, alive=True, cgroup_empty=True
@@ -2132,11 +2167,18 @@ class TestTheContainedExecRetirement:
         assert record.group_member_count == 0, record.group_member_count
         # the leg did NOT take it (the unit was never observed non-empty)
         assert "t-1" in guard._registry
+        # the unit's cgroup DIRECTORY is GONE (the vanished shape)
+        _vanish(guard, reader)
+        reader.alive = False
         before = _fleet_reserved(guard)
-        guard._liveness_sweep()
-        assert "t-1" not in guard._registry
-        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
         assert before > 0, before
+
+        guard._liveness_sweep()
+
+        assert "t-1" not in guard._registry, (
+            "a dir-gone orphan was NOT reclaimed by the sweep"
+        )
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
 
     def test_the_refusal_line_carries_the_holders(self, tmp_path, monkeypatch, caplog):
         """T3 — the refusal says WHO is holding the fleet (C2).
