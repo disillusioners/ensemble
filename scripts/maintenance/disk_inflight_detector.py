@@ -2500,6 +2500,69 @@ _MQ_SQL_PSQL = (
 _MQ_COLUMNS = ("message_id", "instance_id", "source", "content")
 
 
+_POSTGRES_CANDIDATE_SQL = """
+            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
+                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
+                   i.status, i.last_activity_at,
+                   p.job_queue_paused, j.queue_id, q.is_paused
+            FROM job_queue_items j
+            LEFT JOIN instances i ON i.instance_id = j.instance_id
+            LEFT JOIN projects p ON p.project_id = j.project_id
+            LEFT JOIN job_queues q ON q.queue_id = j.queue_id
+            WHERE j.project_id = %s AND j.agent_id = ANY(%s)
+            ORDER BY j.created_at, j.job_id
+        """
+
+_POSTGRES_EVENT_MESSAGES_SQL = """
+            SELECT e.data::jsonb->>'role', e.data::jsonb->>'content', e.id, e.created_at
+            FROM event e
+            WHERE e.instance_id = %s AND e.kind = 'message_received'
+            ORDER BY e.created_at, e.id
+        """
+
+_POSTGRES_DUMP_SQL = """
+            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
+                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
+                   i.status, i.last_activity_at,
+                   (SELECT t.status FROM task t WHERE t.work_id = j.job_id
+                     ORDER BY t.created_at DESC LIMIT 1)
+            FROM job_queue_items j
+            LEFT JOIN instances i ON i.instance_id = j.instance_id
+            WHERE (
+                    (j.project_id = %s
+                     AND ((j.agent_id = ANY(%s) AND j.created_at >= %s)
+                          OR j.admission_state IN ('queued', 'active')))
+                    OR j.job_id = ANY(%s)   -- explicitly requested rows (any project)
+                  )
+            ORDER BY j.created_at, j.job_id
+        """
+
+
+def psycopg_bind_sites(scope: "Scope", *,
+                       instance_id: str = "00000000-0000-4000-8000-000000000000",
+                       cutoff: str = "2026-01-01T00:00:00+00:00",
+                       include_job_ids: Sequence[str] = ()) -> list[tuple[str, str, tuple]]:
+    """EVERY psycopg SQL/param pair the adapter can build, as (name, sql,
+    params).
+
+    THE BIND-PARITY SURFACE (round-2 review finding 1): the placeholder count
+    of each SQL text and the arity of the params tuple are two numbers that
+    MUST agree — a mismatch is a ProgrammingError at run time (``the query
+    has 4 placeholders but 1 parameters were passed``), which on the default
+    transport degraded the whole census.  The hermetic test walks THIS list
+    through psycopg's own converter, so the adapter cannot build a pair the
+    test does not see.
+    """
+    return [
+        ("candidate_list_rows", _POSTGRES_CANDIDATE_SQL,
+         (scope.project_id, scope.sql_agents())),
+        ("message_queue_live_rows", _mq_sql_psycopg(), tuple(MQ_LIVE_STATUSES)),
+        ("event_message_received", _POSTGRES_EVENT_MESSAGES_SQL, (instance_id,)),
+        ("dump_rows", _POSTGRES_DUMP_SQL,
+         (scope.project_id, scope.sql_agents(), cutoff, list(include_job_ids))),
+    ]
+
+
 def _mq_sql_psycopg():
     """The psycopg second-ledger fetch (parameterized, same status set)."""
     placeholders = ",".join("%s" for _ in MQ_LIVE_STATUSES)
@@ -2715,19 +2778,8 @@ class PostgresAdapter:
         never feed the liveness verdict (leader ruling, 2026-12-01).  The
         fixture capture (``dump_rows``) still reads it, as EVIDENCE only.
         """
-        sql = """
-            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
-                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
-                   i.status, i.last_activity_at,
-                   p.job_queue_paused, j.queue_id, q.is_paused
-            FROM job_queue_items j
-            LEFT JOIN instances i ON i.instance_id = j.instance_id
-            LEFT JOIN projects p ON p.project_id = j.project_id
-            LEFT JOIN job_queues q ON q.queue_id = j.queue_id
-            WHERE j.project_id = %s AND j.agent_id = ANY(%s)
-            ORDER BY j.created_at, j.job_id
-        """
-        rows = self._fetchall(sql, (scope.project_id, scope.sql_agents()))
+        rows = self._fetchall(
+            _POSTGRES_CANDIDATE_SQL, (scope.project_id, scope.sql_agents()))
         out: list[CandidateRow] = []
         for row in rows:
             out.append(
@@ -2779,13 +2831,7 @@ class PostgresAdapter:
         return messages
 
     def _fetch_event_messages(self, instance_id: str) -> list[tuple]:
-        sql = """
-            SELECT e.data::jsonb->>'role', e.data::jsonb->>'content', e.id, e.created_at
-            FROM event e
-            WHERE e.instance_id = %s AND e.kind = 'message_received'
-            ORDER BY e.created_at, e.id
-        """
-        return self._fetchall(sql, (instance_id,))
+        return self._fetchall(_POSTGRES_EVENT_MESSAGES_SQL, (instance_id,))
 
     def fetch_mq_rows(self) -> list[dict]:
         """THE SECOND LEDGER (anomaly 6c7690f6): live ``message_queue`` rows.
@@ -2797,7 +2843,18 @@ class PostgresAdapter:
         whole run degrades) — a census that cannot read one of its two
         ledgers is UNKNOWN, never a clean "nothing in flight".
         """
-        rows = self._fetchall(_mq_sql_psycopg(), (list(MQ_LIVE_STATUSES),))
+        # PARAM SHAPE (round-2 review finding 1): the SQL carries ONE ``%s``
+        # per status (four placeholders); psycopg expands a SEQUENCE of
+        # params positionally.  Passing ``([...4 statuses...],)`` bound a
+        # SINGLE param to four placeholders and psycopg raised
+        # ProgrammingError ("the query has 4 placeholders but 1 parameters
+        # were passed") — the fetch failed on the DEFAULT transport and the
+        # whole run degraded.  Four SCALARS is the correct shape (an
+        # ``ANY(%s)`` form with one list param is NOT: psycopg adapts a
+        # Python list to a composite, not a text[]).  Pinned (hermetically,
+        # no DB) by tests/unit/test_disk_inflight_detector.py::
+        # test_psycopg_bind_parity_every_adapter_site and its two siblings.
+        rows = self._fetchall(_mq_sql_psycopg(), tuple(MQ_LIVE_STATUSES))
         return [dict(zip(_MQ_COLUMNS, row)) for row in rows]
 
     # -- fixture capture ---------------------------------------------------
@@ -2814,25 +2871,9 @@ class PostgresAdapter:
         * every NON-TERMINAL row (queued/active) regardless of age — that is
           the set the liveness predicate could ever consider live.
         """
-        sql = """
-            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
-                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
-                   i.status, i.last_activity_at,
-                   (SELECT t.status FROM task t WHERE t.work_id = j.job_id
-                     ORDER BY t.created_at DESC LIMIT 1)
-            FROM job_queue_items j
-            LEFT JOIN instances i ON i.instance_id = j.instance_id
-            WHERE (
-                    (j.project_id = %s
-                     AND ((j.agent_id = ANY(%s) AND j.created_at >= %s)
-                          OR j.admission_state IN ('queued', 'active')))
-                    OR j.job_id = ANY(%s)   -- explicitly requested rows (any project)
-                  )
-            ORDER BY j.created_at, j.job_id
-        """
         cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=window_hours)).isoformat()
         rows = self._fetchall(
-            sql,
+            _POSTGRES_DUMP_SQL,
             (scope.project_id, scope.sql_agents(), cutoff, list(include_job_ids)),
         )
         out: list[CandidateRow] = []

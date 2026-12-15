@@ -91,21 +91,26 @@
 #   refuses (retire=0) — that is correct: a missing census is an incomplete
 #   read, and it is why retire>0 requires the file above.
 #
-# PROCESS CENSUS COMPLETENESS (fail closed):
+# PROCESS CENSUS — THE RULED TRI-STATE (D7 leg a; leader ruling 2026-12-15):
 #   an UNREADABLE /proc/<pid>/cwd is UNKNOWN-HELD — never unheld (a process
-#   you cannot inspect may be holding the tree).  The scan is gated on
-#   completeness: entries present vs entries inspectable; a PARTIAL census
-#   refuses every non-keep tree, exactly as the decision core refuses on a
-#   partial ProcessTable.  --proc-root exists ONLY as a test seam.
-#   (D7 leg a, 2026-12-15): the PRIVILEGED /proc scan is NOT granted — on
-#   this host most /proc/<pid> cwd links are unreadable to the executing
-#   user, PERMANENTLY.  A PARTIAL census therefore degrades LOUDLY (the
-#   classification token + the per-tree payload say so) WITHOUT refusing:
-#   a census that refused forever would make the class permanent mass and
-#   the D7 bars unreachable.  It is never PASS-SHAPED: the record carries
-#   held=unknown(census-partial), never "no holders".  A census that could
-#   not be READ AT ALL (proc_err) still refuses (fail closed — zero
-#   evidence), and a VISIBLE holder refuses as before.
+#   you cannot inspect may be holding the tree).  The scan is classified
+#   into exactly THREE states (entries present vs entries inspectable, via
+#   the decision core's read_process_table / ProcessTable.complete):
+#     * COMPLETE   -> held=no, or held=yes:<pids> when a holder is seen;
+#     * PARTIAL    -> the scan RAN but some entries are blind (the NORMAL
+#                     state on this host: the privileged /proc scan is not
+#                     granted, permanently).  Degrades LOUDLY and does NOT
+#                     refuse by itself: the verdict line carries
+#                     held=unknown(census-partial) and every RETIRE payload
+#                     carries ;census=partial.  NEVER pass-shaped — it must
+#                     never read as "no holders".  (PRE-2026-12-15 the
+#                     partial state refused every non-keep tree; that
+#                     retired nothing forever, which is the state this
+#                     instrument exists to fix.)
+#     * UNAVAILABLE-> the census could not be read AT ALL: REFUSE, fail
+#                     closed (held=unknown(proc-census-unavailable:<err>)).
+#   A VISIBLE holder always REFUSES (held=pids:<pids>).
+#   --proc-root exists ONLY as a test seam.
 #
 # RELEASE JOURNAL — LIVE WINDOW + ROTATED ARCHIVES (D7 leg c, 2026-12-15):
 #   the promote events rotate OUT of releases/state.json's live history into

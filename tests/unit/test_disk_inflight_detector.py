@@ -2511,15 +2511,14 @@ def test_candidate_sql_carries_the_scope_filter_and_no_status_filter():
 
 
 def _candidate_sql() -> str:
-    """Extract the candidate query from the adapter source."""
-    source = SCRIPT_PATH.read_text(encoding="utf-8")
-    # the ADAPTER's list_rows (the Protocol's is a bare signature)
-    start = source.index("class PostgresAdapter")
-    start = source.index("def list_rows(self, scope: Scope)", start)
-    chunk = source[start:start + 4000]
-    begin = chunk.index('sql = """') + len('sql = """')
-    end = chunk.index('"""', begin)
-    return chunk[begin:end]
+    """The candidate query the psycopg adapter executes.
+
+    ROUND-2: the adapter's SQL texts moved to module-level constants so the
+    hermetic bind-parity test can walk the SAME objects the adapter passes
+    to ``_fetchall`` (no copies, no drift).  The guard reads the constant —
+    still one source, and now exactly what executes.
+    """
+    return detector._POSTGRES_CANDIDATE_SQL
 
 
 def test_model_vocabulary_matches_the_daemon():
@@ -2694,14 +2693,9 @@ def test_the_verdict_path_never_consults_task_status():
 
 
 def _fixture_capture_sql() -> str:
-    """Extract the fixture-capture query from the adapter source."""
-    source = SCRIPT_PATH.read_text(encoding="utf-8")
-    start = source.index("class PostgresAdapter")
-    start = source.index("def dump_rows(", start)
-    chunk = source[start:start + 4000]
-    begin = chunk.index('sql = """') + len('sql = """')
-    end = chunk.index('"""', begin)
-    return chunk[begin:end]
+    """The fixture-capture query the psycopg adapter executes (ROUND-2: the
+    module-level constant the adapter passes to ``_fetchall``)."""
+    return detector._POSTGRES_DUMP_SQL
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -3758,3 +3752,95 @@ def test_packs_md_row_count_matches_the_collect_only_census():
             f"PACKS.md row records {recorded} nodes but the --collect-only census "
             f"of {path} is {census}"
         )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ROUND-2 REVIEW FINDING 1 — the psycopg BIND-PARITY surface
+#
+# The psycopg adapter's SQL texts carry ``%s`` placeholders and its call
+# sites pass a params tuple; the two arities MUST agree or psycopg raises
+# ``ProgrammingError: the query has 4 placeholders but 1 parameters were
+# passed`` at run time.  The shipped defect was exactly that: the
+# message_queue fetch built FOUR placeholders and passed ONE wrapped list —
+# on the DEFAULT transport (psycopg is importable in the venv, and the
+# wrapper sets no --transport) the census raised, main() degraded, and
+# ``in_flight`` went null.  Fail-closed, but the CLI census was unusable on
+# the operational path.
+#
+# These tests run EVERY SQL/param pair the adapter can build through
+# psycopg's own converter — no database, no connection.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _psycopg_converter():
+    """psycopg's query converter bound to the postgres adapters map.
+
+    Private modules are the converter's only entry point in psycopg 3.3.x;
+    a version that moves them SKIPS (with this named reason) rather than
+    faking a pass.
+    """
+    psycopg = pytest.importorskip(
+        "psycopg", reason="psycopg is not importable in this test env")
+    try:
+        import psycopg.postgres as pg
+        from psycopg.adapt import AdaptersMap, Transformer
+        from psycopg._queries import PostgresQuery
+    except Exception as exc:  # noqa: BLE001 — a moved private module
+        pytest.skip(
+            f"psycopg {psycopg.__version__} exposes no converter at the "
+            f"expected path ({type(exc).__name__}: {exc})")
+    transformer = Transformer(AdaptersMap(pg.adapters))
+    return lambda sql, params: PostgresQuery(transformer).convert(sql, params)
+
+
+def test_psycopg_bind_parity_every_adapter_site():
+    """EVERY psycopg SQL/param pair the adapter can build converts cleanly.
+
+    The list comes from the adapter's own ``psycopg_bind_sites`` — the SQL
+    texts the production methods execute are the SAME objects — so a site
+    cannot drift out of the test's sight.
+    """
+    convert = _psycopg_converter()
+    scope = detector.Scope(project_id=PROJECT, agents=("leader", "maintenancer"))
+    sites = detector.psycopg_bind_sites(scope)
+    assert {name for name, _sql, _params in sites} == {
+        "candidate_list_rows", "message_queue_live_rows",
+        "event_message_received", "dump_rows",
+    }
+    for name, sql, params in sites:
+        # the assertion IS the absence of an exception (placeholder/param
+        # arity is validated by the converter itself)
+        convert(sql, params)
+
+
+def test_psycopg_mq_site_binds_four_scalars():
+    """The message_queue site passes the FOUR status scalars.
+
+    The ``ANY(%s)`` alternative is NOT equivalent: psycopg adapts a Python
+    list to a composite (``{"(a,b)"}``), not a ``text[]``, so the IN-list
+    must take one scalar per placeholder.
+    """
+    scope = detector.Scope(project_id=PROJECT, agents=("leader", "maintenancer"))
+    sites = {name: (sql, params)
+             for name, sql, params in detector.psycopg_bind_sites(scope)}
+    sql, params = sites["message_queue_live_rows"]
+    assert sql.count("%s") == 4
+    assert params == tuple(detector.MQ_LIVE_STATUSES)
+    assert len(params) == 4
+    assert all(isinstance(p, str) for p in params)
+    _psycopg_converter()(sql, params)  # binds cleanly
+
+
+def test_psycopg_bind_parity_old_mq_shape_still_raises():
+    """THE REGRESSION PIN: the shipped defect shape must keep raising.
+
+    ``([..4 statuses..],)`` binds ONE param to FOUR placeholders.  If a
+    future edit re-introduces it, THIS test goes red instead of the census
+    silently degrading on the default transport.
+    """
+    convert = _psycopg_converter()
+    psycopg = pytest.importorskip("psycopg")
+    with pytest.raises(psycopg.ProgrammingError) as excinfo:
+        convert(detector._mq_sql_psycopg(), ([list(detector.MQ_LIVE_STATUSES)],))
+    assert "placeholders" in str(excinfo.value)
+    assert "1 parameters" in str(excinfo.value)
