@@ -6,18 +6,19 @@ Tests cover the full Phase 2 surface:
 * :meth:`embed_text` / :meth:`embed_user_message` — OpenAI
   ``/embeddings`` endpoint, with the configurable base_url/api_key
   fallback chain.
-* :meth:`generate_trigger_queries` — OpenAI chat-completions call,
-  parsed into a clean list of strings; defensive against the
-  common LLM failure modes (markdown fences, prose lists, quoted
-  terms).
+* :meth:`generate_trigger_queries` — chat call through the shared
+  embedded-LLM streaming helper (``stream_text``), parsed into a
+  clean list of strings; defensive against the common LLM failure
+  modes (markdown fences, prose lists, quoted terms).
 * :meth:`update_skill_embeddings` — full refresh pipeline
   (clear → generate → embed → persist) end-to-end with mocks.
 * Graceful error handling — every OpenAI call is wrapped so a
   transient API failure doesn't crash the daemon; per-query
   embedding failures are skipped without aborting the batch.
 
-All OpenAI SDK calls are mocked at the :mod:`openai` module
-boundary via ``unittest.mock.patch`` so no network traffic is
+OpenAI SDK calls are mocked at the :mod:`openai` module boundary
+and chat calls at the ``stream_text`` seam via ``unittest.mock.patch``
+so no network traffic is
 produced. The tests construct in-memory ``config`` and
 ``embedding_repo`` mocks (no SQLite database required).
 """
@@ -496,8 +497,8 @@ class TestEmbedUserMessage:
 
 
 class TestGenerateTriggerQueries:
-    """``generate_trigger_queries`` calls the chat completions endpoint
-    and parses the response."""
+    """``generate_trigger_queries`` calls the shared streaming chat
+    helper and parses the returned text."""
 
     @pytest.mark.asyncio
     async def test_parses_json_array(self):
@@ -508,16 +509,10 @@ class TestGenerateTriggerQueries:
             '["review my code", "is this code correct", "lint check"]'
         )
 
-        mock_openai_cls = MagicMock()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(response_text)
-        )
-        mock_openai_cls.return_value = mock_client
-
         skill = make_skill()
         with patch(
-            "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value=response_text,
         ):
             result = await service.generate_trigger_queries(skill)
 
@@ -533,16 +528,10 @@ class TestGenerateTriggerQueries:
             '["deploy my app", "push to staging"]\n'
             "```"
         )
-        mock_openai_cls = MagicMock()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(response_text)
-        )
-        mock_openai_cls.return_value = mock_client
-
         skill = make_skill()
         with patch(
-            "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value=response_text,
         ):
             result = await service.generate_trigger_queries(skill)
 
@@ -558,16 +547,10 @@ class TestGenerateTriggerQueries:
             "2. is this code correct\n"
             "3. lint check"
         )
-        mock_openai_cls = MagicMock()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(response_text)
-        )
-        mock_openai_cls.return_value = mock_client
-
         skill = make_skill()
         with patch(
-            "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value=response_text,
         ):
             result = await service.generate_trigger_queries(skill)
 
@@ -586,16 +569,10 @@ class TestGenerateTriggerQueries:
             "<think>Let me think about this skill...</think>"
             '["deploy", "ship"]'
         )
-        mock_openai_cls = MagicMock()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(response_text)
-        )
-        mock_openai_cls.return_value = mock_client
-
         skill = make_skill()
         with patch(
-            "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value=response_text,
         ):
             result = await service.generate_trigger_queries(skill)
 
@@ -608,16 +585,10 @@ class TestGenerateTriggerQueries:
         queries = [f"query {i}" for i in range(20)]
         response_text = "[" + ", ".join(f'"{q}"' for q in queries) + "]"
 
-        mock_openai_cls = MagicMock()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(response_text)
-        )
-        mock_openai_cls.return_value = mock_client
-
         skill = make_skill()
         with patch(
-            "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value=response_text,
         ):
             result = await service.generate_trigger_queries(skill)
 
@@ -630,16 +601,10 @@ class TestGenerateTriggerQueries:
         service = make_service()
         response_text = '["Review", "review", "REVIEW", "check"]'
 
-        mock_openai_cls = MagicMock()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(response_text)
-        )
-        mock_openai_cls.return_value = mock_client
-
         skill = make_skill()
         with patch(
-            "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value=response_text,
         ):
             result = await service.generate_trigger_queries(skill)
 
@@ -650,16 +615,10 @@ class TestGenerateTriggerQueries:
     async def test_returns_empty_on_api_failure(self):
         """An OpenAI error gracefully returns ``[]`` (no cache)."""
         service = make_service()
-        mock_openai_cls = MagicMock()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            side_effect=RuntimeError("API down")
-        )
-        mock_openai_cls.return_value = mock_client
-
         skill = make_skill()
         with patch(
-            "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
+            "daemon.services.skill_embedding_service.stream_text",
+            side_effect=RuntimeError("API down"),
         ):
             result = await service.generate_trigger_queries(skill)
 
@@ -676,16 +635,10 @@ class TestGenerateTriggerQueries:
             "want a code review. Another common phrasing involves asking "
             "to lint or audit the changes."
         )
-        mock_openai_cls = MagicMock()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(response_text)
-        )
-        mock_openai_cls.return_value = mock_client
-
         skill = make_skill()
         with patch(
-            "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value=response_text,
         ):
             result = await service.generate_trigger_queries(skill)
 
@@ -699,7 +652,14 @@ class TestGenerateTriggerQueries:
 
     @pytest.mark.asyncio
     async def test_uses_llm_config_for_chat(self):
-        """The chat client uses ``llm_config['base_url']`` and ``['api_key']``."""
+        """The chat call uses ``llm_config['base_url']`` and
+        ``['api_key']`` and the resolved chat model.
+
+        Re-pointed by the embedded-LLM streaming migration: the endpoint
+        provenance now rides ``stream_text``'s ``llm_config=`` kwarg
+        (the helper builds the client), and the model rides its
+        ``model=`` kwarg — same three values, same strength.
+        """
         llm_config = make_llm_config(
             base_url="https://custom-llm.example/v1",
             api_key="sk-llm-key",
@@ -707,24 +667,19 @@ class TestGenerateTriggerQueries:
         )
         service = make_service(llm_config=llm_config)
 
-        mock_openai_cls = MagicMock()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response('["one", "two", "three"]')
-        )
-        mock_openai_cls.return_value = mock_client
-
         skill = make_skill()
         with patch(
-            "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
-        ):
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value='["one", "two", "three"]',
+        ) as mock_stream:
             await service.generate_trigger_queries(skill)
 
-        init_kwargs = mock_openai_cls.call_args.kwargs
-        call_kwargs = mock_client.chat.completions.create.call_args.kwargs
-        assert init_kwargs["base_url"] == "https://custom-llm.example/v1"
-        assert init_kwargs["api_key"] == "sk-llm-key"
-        assert call_kwargs["model"] == "claude-3-5-sonnet"
+        stream_kwargs = mock_stream.call_args.kwargs
+        assert stream_kwargs["llm_config"]["base_url"] == (
+            "https://custom-llm.example/v1"
+        )
+        assert stream_kwargs["llm_config"]["api_key"] == "sk-llm-key"
+        assert stream_kwargs["model"] == "claude-3-5-sonnet"
 
 
 # ============================================================
@@ -747,11 +702,6 @@ class TestUpdateSkillEmbeddings:
         vector = [0.1] * 4
         mock_openai_cls = MagicMock()
         mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(
-                '["review code", "lint it", "check correctness"]'
-            )
-        )
         # ``embeddings.create`` is called per query.
         mock_client.embeddings.create = MagicMock(
             return_value=make_embedding_response(vector)
@@ -761,6 +711,9 @@ class TestUpdateSkillEmbeddings:
         skill = make_skill(skill_id="skill-xyz")
 
         with patch(
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value='["review code", "lint it", "check correctness"]',
+        ), patch(
             "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
         ):
             written = await service.update_skill_embeddings(skill)
@@ -784,9 +737,6 @@ class TestUpdateSkillEmbeddings:
         vector = [0.1, 0.2]
         mock_openai_cls = MagicMock()
         mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response('["a", "b", "c"]')
-        )
         mock_client.embeddings.create = MagicMock(
             return_value=make_embedding_response(vector)
         )
@@ -795,6 +745,9 @@ class TestUpdateSkillEmbeddings:
         skill = make_skill()
 
         with patch(
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value='["a", "b", "c"]',
+        ), patch(
             "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
         ):
             await service.update_skill_embeddings(skill)
@@ -811,16 +764,14 @@ class TestUpdateSkillEmbeddings:
 
         mock_openai_cls = MagicMock()
         mock_client = MagicMock()
-        # Chat returns garbage the parser can't handle (no quoted, no JSON, no list).
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(
-                "I cannot help with that request."
-            )
-        )
         mock_openai_cls.return_value = mock_client
 
         skill = make_skill()
+        # Chat returns garbage the parser can't handle (no quoted, no JSON, no list).
         with patch(
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value="I cannot help with that request.",
+        ), patch(
             "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
         ):
             written = await service.update_skill_embeddings(skill)
@@ -857,11 +808,6 @@ class TestUpdateSkillEmbeddings:
         # Three queries generated: query 2 will fail at embedding time.
         mock_openai_cls = MagicMock()
         mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response(
-                '["q1", "q2 will fail", "q3"]'
-            )
-        )
 
         call_count = {"n": 0}
 
@@ -876,6 +822,9 @@ class TestUpdateSkillEmbeddings:
 
         skill = make_skill()
         with patch(
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value='["q1", "q2 will fail", "q3"]',
+        ), patch(
             "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
         ):
             written = await service.update_skill_embeddings(skill)
@@ -906,9 +855,6 @@ class TestUpdateSkillEmbeddings:
         vector = [0.1, 0.2]
         mock_openai_cls = MagicMock()
         mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response('["q1", "q2", "q3"]')
-        )
         mock_client.embeddings.create = MagicMock(
             return_value=make_embedding_response(vector)
         )
@@ -916,6 +862,9 @@ class TestUpdateSkillEmbeddings:
 
         skill = make_skill()
         with patch(
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value='["q1", "q2", "q3"]',
+        ), patch(
             "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
         ):
             written = await service.update_skill_embeddings(skill)
@@ -942,9 +891,6 @@ class TestUpdateSkillEmbeddings:
 
         mock_openai_cls = MagicMock()
         mock_client = MagicMock()
-        mock_client.chat.completions.create = MagicMock(
-            return_value=make_chat_response('["a", "b", "c"]')
-        )
         mock_client.embeddings.create = MagicMock(
             return_value=make_embedding_response([0.1])
         )
@@ -952,19 +898,30 @@ class TestUpdateSkillEmbeddings:
 
         skill = make_skill()
         with patch(
+            "daemon.services.skill_embedding_service.stream_text",
+            return_value='["a", "b", "c"]',
+        ) as mock_stream, patch(
             "daemon.services.skill_embedding_service.openai.OpenAI", mock_openai_cls
         ):
             await service.update_skill_embeddings(skill)
 
-        # Two OpenAI() instantiations — one for chat (llm), one for
-        # embeddings (custom). Confirm we created clients with
-        # both base_urls.
+        # Endpoint separation survives the streaming migration: the CHAT
+        # call carries the llm_config base_url (via the helper's
+        # llm_config= kwarg) and the EMBEDDINGS client is constructed
+        # against config.embedding_base_url — never the chat endpoint.
+        assert (
+            mock_stream.call_args.kwargs["llm_config"]["base_url"]
+            == "https://api.openai.com/v1"
+        )
         base_urls = [
             call.kwargs["base_url"]
             for call in mock_openai_cls.call_args_list
         ]
-        assert "https://api.openai.com/v1" in base_urls
         assert "https://custom-embeddings.example/v1" in base_urls
+        assert "https://api.openai.com/v1" not in base_urls, (
+            "the chat endpoint must no longer be constructed through "
+            f"openai.OpenAI; observed base_urls={base_urls}"
+        )
 
 
 # ============================================================

@@ -12,10 +12,14 @@ Design highlights
   are synchronous; every DB call hops to a worker thread so the
   async caller never blocks the event loop.
 
-* **LLM calls via openai.OpenAI sync client behind asyncio.to_thread.**
-  Same pattern as skill_embedding_service. ``analysis_model`` /
-  ``evolution_model`` come from ``SkillEvolutionConfig`` with
-  fallback to ``llm_config['model']``.
+* **LLM calls via the shared embedded-LLM streaming helper behind
+  ``asyncio.to_thread``.** The
+  ``daemon.services.embedded_llm_stream.stream_text`` helper owns
+  client construction, the HA failover facade and the hard total
+  deadline; the request streams on the wire (proxy SSE heartbeats keep
+  it alive past Cloudflare's ~125 s read window). ``analysis_model`` /
+  ``evolution_model`` come from ``SkillEvolutionConfig`` with fallback
+  to ``llm_config['model']``.
 
 * **Defensive response parsing.** Tier 2 analysis prompt asks the
   LLM for structured JSON; the parser handles fenced JSON, bare
@@ -55,71 +59,17 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-import openai
 from sqlalchemy.exc import IntegrityError
 
+from .embedded_llm_stream import stream_text
 from .skill_job_dispatcher import (
     EVOLUTION_TYPE_FIX,
     SkillGenerationAllocationExhausted,
     SkillGenerationHelperMissing,
 )
 from . import skill_capture_observability as observability
-from .llm_failover import current_failover_url, invoke_raw_with_failover
 
 logger = logging.getLogger(__name__)
-
-
-def _do_chat_call(
-    model: str,
-    base_url: str | None,
-    api_key: str | None,
-    messages: list[dict[str, str]],
-    temperature: float,
-    *,
-    http_client: Any | None = None,
-) -> Any:
-    """Construct a fresh ``openai.OpenAI`` client and run a chat-completion.
-
-    Module-level helper (NOT a nested closure) so the HA facade can
-    re-enter it on every retry attempt — the closure-pattern with
-    late-bound defaults would risk capturing the wrong URL across
-    retries. The URL is read at call time from
-    :func:`current_failover_url` (a thread-local the facade
-    updates per attempt) so each retry constructs the client
-    against the correct endpoint.
-
-    When failover is inactive, ``current_failover_url()`` returns
-    ``None`` and we fall back to ``base_url`` (the chat
-    endpoint) — same behavior as pre-v2 (zero behavior change).
-
-    The ``http_client`` kwarg is the seam for outbound request-body
-    gzip compression (``OPENAI_REQUEST_GZIP=true``). When None
-    (default), the openai client constructs its own built-in
-    default httpx client (the openai SDK's ``DefaultHttpxClient``)
-    — no gzip wrapping, no ``Content-Encoding`` header, no
-    transport mutation; the wire is uncompressed and matches what
-    pre-feature callers observed. When a gzip-enabled client is
-    provided (the module singleton from
-    ``daemon.services.llm_gzip.get_or_build_gzip_clients``), every
-    request body the client sends is gzip-compressed and
-    ``Content-Encoding: gzip`` is stamped on the wire — the gzip
-    wrapping is the ONLY behavioral change on top of the SDK
-    defaults (Limits + Timeout are also pinned to match the SDK
-    defaults — see ``make_gzip_httpx_client``).
-    """
-    url = current_failover_url() or base_url
-    client_kwargs: dict[str, Any] = {
-        "api_key": api_key or "",
-        "base_url": url or None,
-    }
-    if http_client is not None:
-        client_kwargs["http_client"] = http_client
-    client = openai.OpenAI(**client_kwargs)
-    return client.chat.completions.create(
-        model=model,
-        messages=messages,  # type: ignore[arg-type]
-        temperature=temperature,
-    )
 
 
 # ============================================================
@@ -3347,15 +3297,17 @@ class SkillEvolutionService:
     async def _call_llm(self, prompt: str, model: str | None = None) -> str:
         """Make a single chat-completion call behind ``asyncio.to_thread``.
 
-        Same pattern as
-        :meth:`SkillEmbeddingService.generate_trigger_queries`:
-        the OpenAI Python SDK is sync-only, so we wrap the
-        client construction + ``chat.completions.create`` in a
-        thread. The response is then flattened through the
-        defensive ``_extract_chat_content`` helper that handles
-        both the standard ``message.content`` shape and the
-        less common ``choices[0].text`` / list-of-content-blocks
-        shapes (some proxy surfaces), plus strips
+        Routed through the shared embedded-LLM streaming helper
+        (:func:`daemon.services.embedded_llm_stream.stream_text`): the
+        request carries ``"stream": true`` on the wire (proxy SSE
+        heartbeats keep it alive past Cloudflare's ~125 s read window),
+        the helper owns the HA facade and the retry budget (SDK retries
+        OFF), and a hard total cap bounds the whole call. The helper is
+        sync-only, so the call runs in a thread. The returned text is
+        flattened through the defensive ``_extract_chat_content`` helper
+        that handles both a plain string (the helper's shape) and the
+        response-object shapes ``message.content`` /
+        ``choices[0].text`` / list-of-content-blocks, plus strips
         ``<think>...</think>`` reasoning blocks from chat-tuned
         models.
 
@@ -3378,11 +3330,12 @@ class SkillEvolutionService:
         messages = [{"role": "user", "content": prompt}]
 
         try:
-            # v2 HA: route through the shared raw-SDK facade. The
-            # ``base_url_backup`` plumbed through ``_llm_config`` by
-            # ``daemon/manager.py`` participates in the same
-            # HA budget-split predicate as the LangChain sites.
-            # See ``daemon.services.llm_failover``.
+            # HA + retry + streaming are owned by the shared helper: it
+            # composes ``clean_llm_config`` + ``ThinkingChatOpenAI`` +
+            # the LangChain failover facade (``wrap_langchain_failover``)
+            # with the ``base_url_backup`` plumbed through
+            # ``_llm_config`` by ``daemon/manager.py``. See
+            # ``daemon.services.embedded_llm_stream``.
             #
             # Opt-in outbound request-body gzip compression — see
             # ``daemon.services.llm_gzip.resolve_gzip_client`` for the
@@ -3398,16 +3351,17 @@ class SkillEvolutionService:
                 bool(self._llm_config.get("request_gzip"))
             )
             response = await asyncio.to_thread(
-                invoke_raw_with_failover,
-                lambda: _do_chat_call(
-                    model=resolved_model,
-                    base_url=base_url,
-                    api_key=api_key,
-                    messages=messages,
-                    temperature=0.7,
-                    http_client=gzip_http_client,
-                ),
-                failover_config,
+                stream_text,
+                llm_config=failover_config,
+                messages=messages,
+                model=resolved_model,
+                temperature=0.7,
+                per_attempt_timeout_s=180.0,
+                total_cap_s=180.0,
+                transient_max=3,
+                timeout_max=2,
+                sdk_max_retries=0,
+                http_client=gzip_http_client,
             )
         except Exception as e:
             logger.warning(
@@ -3422,9 +3376,13 @@ class SkillEvolutionService:
 
         Handles the three shapes we see in practice:
 
+        * a plain ``str`` — the shape the production path produces:
+          the shared embedded-LLM helper (:func:`stream_text`)
+          aggregates the SSE chunks into the final text before
+          handing it back;
         * ``response.choices[0].message.content`` — standard
-          OpenAI shape.
-        * ``response.choices[0].text`` — legacy / proxy shape.
+          OpenAI shape;
+        * ``response.choices[0].text`` — legacy / proxy shape;
         * ``content`` itself as a list of content blocks
           (``[{"type": "text", "text": "..."}]``).
 
@@ -3435,18 +3393,21 @@ class SkillEvolutionService:
         can fall through to its empty-result branch.
         """
         content = ""
-        try:
-            choices = getattr(response, "choices", None) or []
-            if not choices:
+        if isinstance(response, str):
+            content = response
+        else:
+            try:
+                choices = getattr(response, "choices", None) or []
+                if not choices:
+                    return ""
+                first = choices[0]
+                message = getattr(first, "message", None)
+                if message is not None:
+                    content = getattr(message, "content", "") or ""
+                else:
+                    content = getattr(first, "text", "") or ""
+            except Exception:
                 return ""
-            first = choices[0]
-            message = getattr(first, "message", None)
-            if message is not None:
-                content = getattr(message, "content", "") or ""
-            else:
-                content = getattr(first, "text", "") or ""
-        except Exception:
-            return ""
 
         if isinstance(content, list):
             parts: list[str] = []

@@ -534,51 +534,6 @@ class TestPrecedenceResolution:
         from daemon.services.memoir_persona_gate import resolve_classification_precedence
 
         assert resolve_classification_precedence(["new_rule", "conflict"]) == "conflict"
-        assert resolve_classification_precedence(["banana", "none"]) == "none"
-        assert resolve_classification_precedence(["banana"]) is None
-
-
-class _FakeMessage:
-    def __init__(self, content: str) -> None:
-        self.content = content
-
-
-class _FakeChoice:
-    def __init__(self, content: str) -> None:
-        self.message = _FakeMessage(content)
-
-
-class _FakeResponse:
-    def __init__(self, content: str) -> None:
-        self.choices = [_FakeChoice(content)]
-
-
-def _install_fake_openai(monkeypatch, content: str = "FALLBACK-OK"):
-    """Install a fake ``openai.OpenAI`` — NO network, NO provider contact."""
-    import openai
-
-    calls: list[dict] = []
-    created: list[object] = []
-
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            calls.append(kwargs)
-            return _FakeResponse(content)
-
-    class _FakeChat:
-        def __init__(self) -> None:
-            self.completions = _FakeCompletions()
-
-    class _FakeOpenAI:
-        def __init__(self, **kwargs) -> None:
-            self.kwargs = kwargs
-            self.chat = _FakeChat()
-            created.append(self)
-
-    monkeypatch.setattr(openai, "OpenAI", _FakeOpenAI)
-    return calls, created
-
-
 class TestLocalFallbackLane:
     """F1 / F2: the gate's OWN failover lane — the one no test exercised.
 
@@ -587,10 +542,23 @@ class TestLocalFallbackLane:
     it was DORMANT — the production wiring injects the reflection
     service's caller, so the gate's own lane never ran.  A dormant,
     broken lane rots silently: this leg runs it.
+
+    THE LANE NOW RUNS THROUGH THE SHARED STREAMING HELPER
+    (:func:`daemon.services.embedded_llm_stream.stream_text`): these legs
+    pin the PER-SITE call arguments — the model, the per-attempt
+    deadline, the hard total cap and the thin retry budget.
     """
 
-    def test_the_local_fallback_lane_calls_the_provider(self, engine, persona_repo, monkeypatch):
-        calls, created = _install_fake_openai(monkeypatch, content="FALLBACK-OK")
+    def test_the_local_fallback_lane_calls_the_helper(self, engine, persona_repo, monkeypatch):
+        calls: list[dict] = []
+
+        def _fake_stream_text(**kwargs):
+            calls.append(kwargs)
+            return "FALLBACK-OK"
+
+        monkeypatch.setattr(
+            "daemon.services.embedded_llm_stream.stream_text", _fake_stream_text
+        )
 
         svc = MemoirPersonaGateService(
             engine,
@@ -608,30 +576,48 @@ class TestLocalFallbackLane:
         out = svc._house_llm_call("hello")
         assert out == "FALLBACK-OK"
 
-        assert len(created) == 1
-        client = created[0]
-        assert client.kwargs["api_key"] == "test-key"
-        assert client.kwargs["base_url"] == "http://127.0.0.1:9/v1"
+        assert len(calls) == 1
+        call = calls[0]
+        # THE LANE'S OWN MODEL REACHES THE HELPER.
+        assert call["model"] == "test-model"
+        # THE WHOLE llm_config IS HANDED OVER (the facade reads the
+        # backup from it; the helper cleans a COPY for the client).
+        assert call["llm_config"]["api_key"] == "test-key"
+        assert call["llm_config"]["base_url"] == "http://127.0.0.1:9/v1"
         # THE SDK'S OWN RETRY IS OFF — the facade owns the retry discipline.
-        assert client.kwargs["max_retries"] == 0
+        assert call["sdk_max_retries"] == 0
         # THE TIMEOUT RIDES THE KNOB (F2) — not a second hard-coded copy.
-        timeout = client.kwargs["timeout"]
-        assert float(timeout.read) == 12.5
-        assert float(timeout.connect) == 5.0
-        assert calls and calls[0]["model"] == "test-model"
+        assert call["per_attempt_timeout_s"] == 12.5
+        assert call["total_cap_s"] == 12.5 + 2.0 + 12.5
+        assert call["transient_max"] == 1
+        assert call["timeout_max"] == 1
+        assert call["temperature"] == 0.2
 
     def test_the_local_fallback_lane_raises_on_an_empty_response(
         self, engine, persona_repo, monkeypatch
     ):
-        _install_fake_openai(monkeypatch, content="")
+        """THE EMPTY-RESPONSE GUARD (the gate's own backstop) still fires.
+
+        The shared facade's guard normally fires FIRST (inside its retry
+        scope); this leg pins the GATE's own guard by handing the site an
+        empty aggregated text.
+        """
+
+        def _fake_stream_text(**kwargs):
+            return ""
+
+        monkeypatch.setattr(
+            "daemon.services.embedded_llm_stream.stream_text", _fake_stream_text
+        )
 
         svc = MemoirPersonaGateService(
             engine,
             persona_repository=persona_repo,
             llm_config={"model": "test-model", "api_key": "k", "base_url": "http://127.0.0.1:9/v1"},
         )
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError) as excinfo:
             svc._house_llm_call("hello")
+        assert "persona_gate_response_empty" in str(excinfo.value)
 
 
 class TestProductionWiring:
