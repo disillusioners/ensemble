@@ -1906,10 +1906,10 @@ class TestTheContainedExecRetirement:
         assert "t-2" in guard._registry
         assert _fleet_reserved(guard) == before, _fleet_reserved(guard)
 
-    def test_an_empty_cgroup_retires_the_record_within_two_ticks(
+    def test_the_empty_cgroup_flips_the_liveness_at_two_ticks(
         self, tmp_path, monkeypatch
     ):
-        """T2 — the liveness complement + the PRODUCTION cadence.
+        """The liveness complement — the flip, and the release gates.
 
         The unit's cgroup DIRECTORY is present, but its ``cgroup.procs``
         is EMPTY ⇒ the unit holds nothing ⇒ the contained liveness flips
@@ -1917,9 +1917,13 @@ class TestTheContainedExecRetirement:
         (a just-created unit's ``cgroup.procs`` can be transiently empty
         before the payload execs) ⇒ the flip lands on the SECOND tick.
 
+        **The tick-path leg does NOT take this record** — its unit was
+        never observed NON-EMPTY (the slow-start guard: a unit whose
+        payload has not started yet is empty too) ⇒ the leg leaves it
+        alone and the 25-tick sweep owns it (the companion node below).
+
         **The sweep cadence is UNCHANGED**: the sweep still runs every
-        ``RAM_GUARD_SWEEP_EVERY_TICKS`` (25) ticks — the record is retired
-        at the flip, NOT after a wait for the sweep.
+        ``RAM_GUARD_SWEEP_EVERY_TICKS`` (25) ticks.
         """
         from daemon.services.ram_guard.guard import RAM_GUARD_SWEEP_EVERY_TICKS
 
@@ -1941,23 +1945,183 @@ class TestTheContainedExecRetirement:
         guard._tick_once()
         assert record.unit_empty_ticks == 2, record.unit_empty_ticks
         assert record.group_member_count == 0, record.group_member_count
+        # …and the tick-path leg did NOT take it (the slow-start guard:
+        # this unit was never observed holding a process).
+        assert "t-1" in guard._registry, (
+            "the leg retired a unit that was never observed non-empty"
+        )
 
-        # …and it IS retired at that point — the release gates pass and
-        # the paper comes back without waiting for the 25-tick sweep.
+        # The release gates pass (the liveness flip's own effect).
         before = _fleet_reserved(guard)
         assert before > 0, before
         assert guard.release("t-1") is True
         assert "t-1" not in guard._registry
         assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
 
+    def test_an_empty_cgroup_is_retired_by_the_tick_path(self, tmp_path, monkeypatch):
+        """T2 — the AUTONOMOUS retire: the tick path, with NO release().
+
+        The Leader's literal bound: the DEFAULT cadence (25 — pinned
+        here) plus "retired within <= 2 ticks of cgroup.procs emptiness".
+        The record is retired BY THE SYSTEM: this test calls NO
+        ``release()`` anywhere — the tick path does it.
+
+        The proof the leg needs: the unit was observed RUNNING once (its
+        cgroup really held a process) and then EMPTY twice in a row.  The
+        window is THREE ticks — one to establish the proof plus the two
+        empty observations — and it is FAR below the 25-tick sweep, so
+        the sweep cannot be what retires the record.
+        """
+        from daemon.services.ram_guard.guard import RAM_GUARD_SWEEP_EVERY_TICKS
+
+        assert RAM_GUARD_SWEEP_EVERY_TICKS == 25
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, alive=True, cgroup_empty=True
+        )
+        assert guard._sweep_every_ticks == RAM_GUARD_SWEEP_EVERY_TICKS
+        reader.state = _unit_state(**ALIVE)
+
+        # TICK 1 — the unit really held a process (the proof's evidence).
+        reader.cgroup_empty = False
+        guard._tick_once()
+        assert record.unit_seen_non_empty is True
+        assert "t-1" in guard._registry
+
+        # TICK 2 — the FIRST empty observation is not enough.
+        reader.cgroup_empty = True
+        guard._tick_once()
+        assert record.unit_empty_ticks == 1, record.unit_empty_ticks
+        assert "t-1" in guard._registry, (
+            "the record was retired on ONE empty observation"
+        )
+
+        # TICK 3 — the SECOND consecutive empty observation ⇒ the tick
+        # path retires the record (no release() call anywhere in this
+        # test) and the paper goes back with it.
+        guard._tick_once()
+        assert "t-1" not in guard._registry, (
+            "the tick path did NOT retire the proven-empty unit"
+        )
+        assert record.reservation_returned is True
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+        # the window never reached the sweep's cadence.
+        assert guard._ticks < RAM_GUARD_SWEEP_EVERY_TICKS
+
+    def test_a_slow_start_payload_keeps_its_reservation(self, tmp_path, monkeypatch):
+        """The SLOW-START guard — a payload that execs LATE keeps its paper.
+
+        A unit whose payload has not exec'd YET also has an EMPTY
+        ``cgroup.procs``.  If the leg retired on emptiness alone, a
+        payload that execs after MORE than two ticks would lose its
+        reservation (and its watch) to the leg.  The guard: the unit's
+        cgroup must have been observed NON-EMPTY at least once — the
+        evidence that the execution really ran in that cgroup.
+        """
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, alive=True, cgroup_empty=True
+        )
+        reader.state = _unit_state(**ALIVE)
+        # the first tick samples the record (the paper settles at its
+        # measured value) — this is the paper the record HOLDS from here on
+        guard._tick_once()
+        held = _fleet_reserved(guard)
+        assert held > 0, held
+        # three empty ticks — the unit has NEVER held a process
+        for _ in range(3):
+            guard._tick_once()
+        assert "t-1" in guard._registry, (
+            "the leg retired a unit that never ran (the slow-start hazard)"
+        )
+        assert _fleet_reserved(guard) == held, _fleet_reserved(guard)
+        # …and now the payload execs (the cgroup is populated): the
+        # record is still watched and still holds its paper.
+        reader.cgroup_empty = False
+        guard._tick_once()
+        assert "t-1" in guard._registry
+        assert _fleet_reserved(guard) == held, _fleet_reserved(guard)
+
+    def test_the_tick_path_leg_drops_the_paper_exactly_once(
+        self, tmp_path, monkeypatch
+    ):
+        """The leg's retire is IDEMPOTENT — the paper drops exactly once.
+
+        The leg retires the record (the paper is back).  A later
+        ``release()`` finds NOTHING to retire — a well-defined non-retire
+        outcome — and the fleet's reservation is UNCHANGED: the paper was
+        returned exactly once, with no accounting drift.
+        """
+        guard, reader, record = _service_guard(
+            tmp_path, monkeypatch, alive=True, cgroup_empty=True
+        )
+        reader.state = _unit_state(**ALIVE)
+        reader.cgroup_empty = False
+        guard._tick_once()
+        reader.cgroup_empty = True
+        guard._tick_once()
+        guard._tick_once()
+        assert "t-1" not in guard._registry
+        assert record.reservation_returned is True
+        after = _fleet_reserved(guard)
+        assert after == 0, after
+
+        # a later release finds NOTHING to retire and moves NO paper
+        assert guard.release("t-1") is False
+        assert guard.release("t-1", unit_stopped=True) is False
+        assert _fleet_reserved(guard) == after, _fleet_reserved(guard)
+
+        # …and the tick does not re-retire it (the record is gone from
+        # the registry, so the leg never sees it again).
+        for _ in range(3):
+            guard._tick_once()
+        assert _fleet_reserved(guard) == after, _fleet_reserved(guard)
+
+    def test_the_sweep_still_retires_a_record_the_leg_does_not_take(
+        self, tmp_path, monkeypatch
+    ):
+        """T2 (companion) — the SWEEP's own-cadence path is UNCHANGED.
+
+        A TRACKED record (the complement's domain is the service-
+        contained one) is never touched by the tick-path leg ⇒ the
+        25-tick liveness sweep retires it, exactly as before.
+        """
+        from daemon.services.ram_guard.guard import RAM_GUARD_SWEEP_EVERY_TICKS
+
+        guard, _root = make_guard(
+            tmp_path,
+            platform="linux",
+            daemon_footprint=_FixedFootprint(256 * MIB),
+        )
+        monkeypatch.setattr(guard, "_available_bytes", lambda: AVAILABLE)
+        outcome = _admit(guard, tracking_id="t-2", instance_id="i-2")
+        record = guard.register(
+            tracking_id="t-2",
+            instance_id="i-2",
+            lane="bash",
+            pid=4242,
+            pgid=4242,
+            start_time_jiffies=1,
+            ceiling_bytes=512 * MIB,
+            containment="tracked",
+            reserved_bytes=outcome.reserved_bytes,
+        )
+        assert record is not None
+        for _ in range(RAM_GUARD_SWEEP_EVERY_TICKS):
+            guard._tick_once()
+        assert "t-2" not in guard._registry, (
+            "the sweep did NOT retire the tracked record"
+        )
+        assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+
     def test_the_sweep_retires_the_empty_cgroup_record_at_its_own_cadence(
         self, tmp_path, monkeypatch
     ):
-        """T2 (the fallback) — the SWEEP retires it too.
+        """T2 (companion) — the SWEEP retires it too, at its own cadence.
 
         The lane's fast path (T1) is the immediate production path; the
         sweep is the fallback for a record whose lane exit never
-        confirmed.  Both must retire the record once the liveness flips.
+        confirmed.  This record's unit was never observed NON-EMPTY (the
+        slow-start guard) ⇒ the tick-path leg does NOT take it ⇒ the
+        sweep owns it, exactly as before.
         """
         guard, reader, record = _service_guard(
             tmp_path, monkeypatch, alive=True, cgroup_empty=True
@@ -1966,6 +2130,8 @@ class TestTheContainedExecRetirement:
         for _ in range(2):
             guard._tick_once()
         assert record.group_member_count == 0, record.group_member_count
+        # the leg did NOT take it (the unit was never observed non-empty)
+        assert "t-1" in guard._registry
         before = _fleet_reserved(guard)
         guard._liveness_sweep()
         assert "t-1" not in guard._registry
