@@ -36,11 +36,10 @@ the rule this module implements:
     starttime gate applies to the leader only while alive
     the watch is released only at group member count 0
     group_member_count == 0
-    group_member_count == 0
 
 Module size rationale (band 1000-3000; the >3000 band obligation applies):
 this module crossed the 3000-line band during the contained-retirement
-commission (2750 -> 3198 lines).  The Leader's ruling for this lane is
+commission (2750 -> 3198 at the commission endpoint; 3222 after this note).  The Leader's ruling for this lane is
 NO structural refactor now: the new helpers are methods over self._lock
 / self._registry / self._enforcer, so there is no pure-move seam, and
 splitting the concurrency core after four verified rounds would be
