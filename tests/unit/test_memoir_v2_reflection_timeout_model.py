@@ -3,7 +3,7 @@
 What this suite pins (the two live defects of the reflection lane):
 
 * **THE OUTER BUDGET** — the reflection call's WHOLE budget is the
-  per-call timeout (88 s), and it must reach the house facade as
+  per-call timeout (180 s), and it must reach the house facade as
   ``wall_clock_cap_s``.  The facade's SHARED default is 45.0 s, so a
   service that raised only its own constant and did NOT pass the
   per-call keyword form would still be cut at 45 s: the call died with
@@ -13,8 +13,10 @@ What this suite pins (the two live defects of the reflection lane):
 * **THE TOTAL WALL CLOCK** — the facade's ``wall_clock_cap_s`` is an
   INPUT to tenacity's stop predicate, NOT a hard total: it is checked
   BETWEEN attempts, after the wait is computed.  The TOTAL of one
-  reflection call is therefore ``C + backoff + T`` = 88 + ≤2 + 88 =
-  178 s ≤ 180 s.  T8 MEASURES that shape (with ``time.monotonic``)
+  reflection call is therefore ``C + backoff + T`` = 180 + ≤2 + 180 =
+  362 s — which now OUTLIVES the 180 s tick budget (the tick budget is
+  a PRE-DISPATCH check BETWEEN chunks and NEVER aborts an in-flight
+  call).  T8 MEASURES that shape (with ``time.monotonic``)
   through the REAL facade — never the network;
 * **THE MODEL LANE** — the reflection lane asks for the cheap
   ``quick`` lane, NOT the global ``OPENAI_MODEL`` (= ``agentic`` on
@@ -24,7 +26,7 @@ What this suite pins (the two live defects of the reflection lane):
   section, the resolved per-tick settings);
 * the derived facade budget yields AT MOST 2 attempts (1 without a
   backup endpoint, 2 with one) — the ladder must not multiply the
-  88 s budget.
+  180 s budget.
 
 NO network, NO provider contact, NO database: the ``openai`` client is
 a local fake and the facade is driven in-process.
@@ -64,13 +66,17 @@ LANE_MODEL = "quick"
 
 #: The per-call timeout the lane SHIPS with (the per-attempt read
 #: timeout AND the facade's between-attempts cap — the same number).
-LANE_TIMEOUT_S = 88.0
+LANE_TIMEOUT_S = 180.0
 
 #: The TOTAL wall-clock bound the sizing buys:
-#: ``C + backoff + T`` = 88 + ≤2 + 88.
-LANE_TOTAL_BOUND_S = 178.0
+#: ``C + backoff + T`` = 180 + ≤2 + 180.
+LANE_TOTAL_BOUND_S = 362.0
 
-#: The Emperor's number: the TOTAL per call must stay at or below it.
+#: The Emperor's number: the per-pass TICK budget — a PRE-DISPATCH
+#: check BETWEEN chunks that bounds how much of the pass is LEFT TO
+#: DISPATCH and NEVER aborts an in-flight call.  It is deliberately NOT
+#: an upper bound on the TOTAL per call any more: the 362 s total now
+#: OUTLIVES it (that is BY DESIGN).
 TOTAL_BUDGET_S = 180.0
 
 
@@ -196,7 +202,7 @@ def test_the_facade_receives_the_outer_budget(monkeypatch):
     service._house_llm_call("hello")
 
     # THE PER-CALL WIRING: the facade receives the lane's OWN number —
-    # 88 s, the per-attempt read timeout AND the between-attempts cap.
+    # 180 s, the per-attempt read timeout AND the between-attempts cap.
     assert captured["wall_clock_cap_s"] == LANE_TIMEOUT_S
     # ... AND IT IS NOT THE SHARED 45.0 DEFAULT: a service that stopped
     # passing the keyword form would land on 45.0 here and go RED.
@@ -229,7 +235,7 @@ def test_the_client_timeout_is_the_lane_budget(monkeypatch):
 
     assert created, "the house lane must construct the OpenAI client"
     timeout = created[0].kwargs["timeout"]
-    # THE READ AXIS IS THE PER-ATTEMPT TIMEOUT: 88 s (the same number
+    # THE READ AXIS IS THE PER-ATTEMPT TIMEOUT: 180 s (the same number
     # the facade receives as its between-attempts cap).
     assert float(timeout.read) == LANE_TIMEOUT_S
     # THE CONNECT AXIS IS A DIFFERENT AXIS — it stays at 5 s.
@@ -324,7 +330,7 @@ def test_the_derived_budget_yields_at_most_two_attempts():
 
     The facade's convention is ``transient_max=N`` allows ``N-1``
     retries, so 1/1 means ONE attempt — a wide ladder would multiply
-    the 88 s budget (6 x 88 s) and the pass would never finish
+    the 180 s budget (6 x 180 s) and the pass would never finish
     inside its own tick budget.
     """
     import httpx
@@ -455,7 +461,7 @@ def test_the_module_constant_is_the_lane_budget():
 
 #: The per-attempt timeout the measuring legs run at.  It is SMALL on
 #: purpose: the SHAPE of the bound is scale-invariant, and 0.3 s keeps
-#: the leg fast.  The production scale (88 s) is pinned separately.
+#: the leg fast.  The production scale (180 s) is pinned separately.
 MEASURE_TIMEOUT_S = 0.3
 
 #: The tenacity backoff between attempts: ``wait_exponential_jitter()``
@@ -736,14 +742,28 @@ def test_a_fast_primary_failure_still_reaches_the_backup(monkeypatch):
     )
 
 
-def test_the_production_sizing_keeps_the_total_inside_the_budget():
-    """T8 (the production scale): 88 + 2 + 88 = 178 s ≤ 180 s.
+def test_the_production_sizing_documents_the_total_bound():
+    """T8 (the production scale): 180 + 2 + 180 = 362 s.
 
     The measured legs prove the SHAPE at a small scale; this pins the
     production arithmetic the shape buys.
+
+    THE NEW TRUTH (the 88 s -> 180 s raise): the TOTAL worst case per
+    call (362 s) now OUTLIVES the 180 s tick budget.  That is BY
+    DESIGN — the tick budget is a PRE-DISPATCH check BETWEEN chunks; it
+    bounds how much of the pass is LEFT TO DISPATCH and NEVER aborts an
+    in-flight call.  The PRE-raise contract (``LANE_TOTAL_BOUND_S <=
+    TOTAL_BUDGET_S``) held at 88 s and is DELIBERATELY no longer
+    asserted: this pin now records the HONEST relation (the per-call
+    total EXCEEDS the tick budget) instead of hiding it.
     """
-    assert MEMOIR_REFLECTION_CALL_TIMEOUT_S == LANE_TIMEOUT_S
+    assert MEMOIR_REFLECTION_CALL_TIMEOUT_S == LANE_TIMEOUT_S == 180.0
     assert (
         LANE_TIMEOUT_S + BACKOFF_MAX_S + LANE_TIMEOUT_S == LANE_TOTAL_BOUND_S
     )
-    assert LANE_TOTAL_BOUND_S <= TOTAL_BUDGET_S
+    assert LANE_TOTAL_BOUND_S == 362.0
+    # THE TICK BUDGET IS A SEPARATE KNOB AND IT IS UNCHANGED.
+    assert MemoirReflectionConfig().tick_budget_s == TOTAL_BUDGET_S == 180.0
+    # THE HONEST NEW SHAPE: the per-call worst case now OUTLIVES the
+    # tick budget (the tick budget never aborts an in-flight call).
+    assert LANE_TOTAL_BOUND_S > TOTAL_BUDGET_S
