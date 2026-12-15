@@ -418,3 +418,92 @@ def test_the_cgroup_procs_emptiness_is_the_liveness_complement(
     assert enforcer.unit_cgroup_empty(
         ArmedExecution(kind="linux-cgroup", unit=None, tracking_id="t-2")
     ) is None
+
+
+# ── NF-2 — the STOP-CONFIRMATION seam (the plumb C1 depends on) ───────────
+
+
+class TestTheStopConfirmationSeam:
+    """The platform's release returns the STOP CONFIRMATION.
+
+    ``cleanup_unit`` used to return the ``reset-failed`` code and DISCARD
+    the stop's code, so no caller could learn that the unit had actually
+    stopped — and the contained-exec fast path (C1) depends on exactly
+    that answer.  The seam was unasserted; these nodes pin it with a
+    FAKE RUNNER (no host interaction, no systemctl).
+    """
+
+    @staticmethod
+    def _fake_runner(calls, *, stop_rc):
+        def runner(argv, timeout=None):
+            calls.append(list(argv))
+            rc = stop_rc if argv[:2] == ["systemctl", "stop"] else 0
+            return subprocess.CompletedProcess(argv, rc, stdout="", stderr="")
+
+        return runner
+
+    def test_a_failed_stop_confirms_nothing(self, monkeypatch):
+        """stop rc != 0 (with reset-failed rc == 0) ⇒ the confirmation is False.
+
+        The reset's success does NOT make the stop successful: the unit
+        was never confirmed stopped, so no caller may treat its payload
+        as dead.
+        """
+        from daemon.services.ram_guard.spawn import release_armed
+
+        calls = []
+        monkeypatch.setattr(
+            linux_cgroup, "run", self._fake_runner(calls, stop_rc=1)
+        )
+        enforcer = linux_cgroup.LinuxCgroupEnforcer()
+        armed = ArmedExecution(
+            kind="linux-cgroup",
+            unit="u.service",
+            tracking_id="t-1",
+            enforcer=enforcer,
+        )
+        assert release_armed(armed) is False
+        assert ["systemctl", "stop", "u.service"] in calls, calls
+        assert ["systemctl", "reset-failed", "u.service"] in calls, calls
+
+    def test_a_successful_stop_confirms_the_unit(self, monkeypatch):
+        """stop rc == 0 ⇒ the confirmation is True."""
+        from daemon.services.ram_guard.spawn import release_armed
+
+        calls = []
+        monkeypatch.setattr(
+            linux_cgroup, "run", self._fake_runner(calls, stop_rc=0)
+        )
+        enforcer = linux_cgroup.LinuxCgroupEnforcer()
+        armed = ArmedExecution(
+            kind="linux-cgroup",
+            unit="u.service",
+            tracking_id="t-1",
+            enforcer=enforcer,
+        )
+        assert release_armed(armed) is True
+        assert ["systemctl", "stop", "u.service"] in calls, calls
+
+    def test_the_stop_argv_reaches_the_injected_runner(self, monkeypatch):
+        """The stop's argv reaches the INJECTED runner, not module ``run``.
+
+        The stop used to ignore the injected runner and always shell out
+        to the module-global ``run`` (a live-host hazard in the tests).
+        """
+        calls = []
+
+        def injected(argv, timeout=None):
+            calls.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        def module_run(argv, timeout=None):
+            raise AssertionError("the module-global run was used")
+
+        monkeypatch.setattr(linux_cgroup, "run", module_run)
+        assert linux_cgroup.cleanup_unit("u.service", runner=injected) is True
+        assert calls[0][:3] == ["systemctl", "stop", "u.service"], calls
+        assert calls[1][:3] == [
+            "systemctl",
+            "reset-failed",
+            "u.service",
+        ], calls

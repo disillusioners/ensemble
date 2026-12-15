@@ -2318,3 +2318,83 @@ class TestTheContainedExecRetirement:
         assert "fleet_limit=0" in message, message
         assert "mem_available_bytes=0" in message, message
         assert "daemon_anon_bytes=%d" % (256 * MIB) in message, message
+
+
+# ── NF-3 — the holder view's BOUNDS (the top-N cut + the char cap) ─────────
+
+
+class TestTheHoldersViewBounds:
+    """NF-3 — the refusal's holder view is BOUNDED, and both bounds bite.
+
+    Two independent bounds keep the refusal line bounded: the TOP-N cut
+    (how many holders are carried) and the CHARACTER cap (how long the
+    rendered line may be).  Each node isolates one of them, so removing
+    either bound REDs exactly one node.
+    """
+
+    @staticmethod
+    def _holders_guard(
+        tmp_path, monkeypatch, *, count=10, unit_prefix="ensemble-exec-h"
+    ):
+        """A guard with ``count`` holders whose papers DESCEND."""
+        guard, _root = make_guard(
+            tmp_path,
+            platform="linux",
+            daemon_footprint=_FixedFootprint(256 * MIB),
+        )
+        # a host with 2 GiB available ⇒ the fleet limit is ~1.2 GiB ⇒ the
+        # holders saturate it and the next admission is refused.
+        monkeypatch.setattr(guard, "_available_bytes", lambda: 2 * 1024 * MIB)
+        for index in range(count):
+            record = guard.register(
+                tracking_id="t-holder-%02d" % index,
+                instance_id="i-h-%02d" % index,
+                lane="bash",
+                pid=4242 + index,
+                pgid=4242 + index,
+                start_time_jiffies=1,
+                ceiling_bytes=2 * 1024 * MIB,
+                unit="%s%02d.service" % (unit_prefix, index),
+                containment="service",
+            )
+            record.ledger_anchor_state = "measured"
+            record.ledger_measured_bytes = (count - index) * 128 * MIB
+        return guard
+
+    def test_the_holders_view_is_cut_to_the_top_n(self, tmp_path, monkeypatch):
+        """TEN holders ⇒ the view carries the TOP EIGHT (by paper, first).
+
+        Without the cut the refusal line would carry every holder — its
+        length would then be unbounded.
+        """
+        from daemon.services.ram_guard.guard import RAM_GUARD_HOLDERS_TOP_N
+
+        guard = self._holders_guard(tmp_path, monkeypatch)
+        outcome = guard.admit(tracking_id="t-new", instance_id="i-new", lane="bash")
+
+        assert outcome.admitted is False
+        assert outcome.holders_total == 10, outcome.holders_total
+        entries = outcome.holders.split(",")
+        assert len(entries) == RAM_GUARD_HOLDERS_TOP_N, entries
+        # the biggest paper first (the holders are registered in that order)
+        papers = [int(entry.split(":")[3]) for entry in entries]
+        assert papers == sorted(papers, reverse=True), papers
+        # the top-N cut ⇒ the smallest holder (the last registered) is absent
+        assert "t-holder-09" not in outcome.holders
+
+    def test_the_holders_line_is_capped(self, tmp_path, monkeypatch):
+        """A long holder view is CAPPED — the refusal line stays bounded."""
+        from daemon.services.ram_guard.guard import RAM_GUARD_HOLDERS_LINE_MAX_CHARS
+
+        guard = self._holders_guard(
+            tmp_path,
+            monkeypatch,
+            unit_prefix="ensemble-exec-" + "x" * 120 + "-",
+        )
+        outcome = guard.admit(tracking_id="t-new", instance_id="i-new", lane="bash")
+
+        assert outcome.admitted is False
+        assert outcome.holders_total == 10, outcome.holders_total
+        assert (
+            len(outcome.holders) <= RAM_GUARD_HOLDERS_LINE_MAX_CHARS
+        ), len(outcome.holders)

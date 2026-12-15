@@ -2171,3 +2171,109 @@ class TestTheContainedExecFastPath:
         bash_module._ram_lane_release("tracking-1", "r-1")
         assert fake_guard.release_confirmations[-1] is False
         assert fake_guard.released == []
+
+    def test_a_subtick_contained_exec_is_retired_on_the_stop_confirmation(
+        self, fake_guard
+    ):
+        """NF-1 — a sub-tick contained exec reaches the guard's fast path.
+
+        The headline contract — "retire a contained exec's reservation
+        when its unit is stopped" — must hold for the fast ``--wait``
+        shape too: a contained exec that finished BEFORE the guard's
+        first tick has ``samples == 0``, and without the forward its
+        paper would wait for the sweep.
+        """
+        fake_guard.record = _make_record(
+            samples=0,
+            group_member_count=0,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        assert (
+            bash_module._ram_lane_release(
+                "tracking-1",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-tracking-1.service",
+            )
+            is True
+        )
+        assert fake_guard.release_confirmations[-1] is True
+        assert fake_guard.released == ["tracking-1"]
+
+    def test_a_subtick_mismatched_identity_still_refuses(self, fake_guard):
+        """NF-1 (negative) — the identity mismatch at ``samples == 0``.
+
+        The forward is narrow: it needs the identity match AND the stop
+        confirmation AND the service containment.  Without the identity
+        match the never-sampled early return stands and the guard is
+        NEVER reached.
+        """
+        fake_guard.record = _make_record(
+            samples=0,
+            group_member_count=0,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        assert (
+            bash_module._ram_lane_release(
+                "tracking-1",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-somebody-else.service",
+            )
+            is True
+        )
+        # the RECORD-side release never happened: the guard was NEVER
+        # reached (the never-sampled early return stands).
+        assert fake_guard.release_calls == [], fake_guard.release_calls
+        assert fake_guard.released == []
+
+
+# ── NF-3 — the refusal ENVELOPE carries the holder view ─────────────────────
+
+
+class TestTheRefusalEnvelopeHolders:
+    """NF-3 — the lane's refusal envelope carries ``holders_total``/``holders``.
+
+    The holder view is what an operator (and the agent) reads on a
+    refusal line: WHICH records were holding the fleet.  Dropping either
+    key from the lane's envelope plumb must RED this node.
+    """
+
+    async def test_the_refusal_envelope_carries_the_holders(self, monkeypatch):
+        """The refusal envelope carries the holder view verbatim."""
+        from daemon.services.ram_guard.guard import AdmissionOutcome
+
+        holders = (
+            "t-1:bash:ensemble-exec-t-1.service:268435456:134217728:7,"
+            "t-2:bash:ensemble-exec-t-2.service:67108864:0:3"
+        )
+        outcome = AdmissionOutcome(
+            admitted=False,
+            ceiling_bytes=0,
+            ceiling_source="fleet-budget",
+            budget={},
+            reason="budget-exhausted",
+            lane_key="i-1",
+            mem_available_bytes=1024,
+            reserved_bytes=0,
+            reservation_id="",
+            holders_total=2,
+            holders=holders,
+        )
+        guard = _RecordingGuard()
+        monkeypatch.setattr(guard, "admit", lambda **kwargs: outcome)
+        set_ram_guard(guard)
+        try:
+            out = await bash_module.bash.coroutine(
+                command="echo hi", instance_id=INSTANCE
+            )
+        finally:
+            set_ram_guard(None)
+
+        payload = json.loads(out)
+        assert payload["ok"] is False
+        assert payload["reason"] == "budget-exhausted"
+        assert payload["holders_total"] == 2
+        assert payload["holders"] == holders
