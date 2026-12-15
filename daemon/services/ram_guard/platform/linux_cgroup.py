@@ -829,11 +829,24 @@ def stop_unit(unit: str, *, runner=None) -> bool:
 
 
 def cleanup_unit(unit: str, *, runner=None) -> bool:
-    """Clean the unit up so no unit rows leak: stop + ``reset-failed``."""
-    stop_unit(unit, runner=None)
+    """Clean the unit up so no unit rows leak: stop + ``reset-failed``.
+
+    **Returns the STOP CONFIRMATION (C1):** ``True`` iff
+    ``systemctl stop`` succeeded — i.e. the unit was STOPPED, so the
+    payload that lived in its cgroup is gone and the caller may retire
+    the execution's reservation.  The stop's return code was previously
+    DISCARDED (the ``reset-failed``'s return code was returned instead),
+    so NO caller could tell whether the unit had actually stopped.
+
+    The stop now runs through the INJECTED ``runner`` (it used to
+    ignore it and always shell out to the module-global ``run``): the
+    production path is unchanged (``runner`` is ``run`` there), and the
+    test path stops hitting the host's real ``systemctl``.
+    """
     runner = runner or run
+    stopped = stop_unit(unit, runner=runner)
     completed = runner(["systemctl", "reset-failed", unit], timeout=10.0)
-    return completed.returncode == 0
+    return bool(stopped)
 
 
 def list_exec_units(
@@ -1122,6 +1135,30 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             is not None
         )
 
+    def unit_cgroup_empty(self, handle: ArmedExecution) -> Optional[bool]:
+        """Is the unit's cgroup EMPTY (no process lives in it)?
+
+        **C1's liveness COMPLEMENT.**  The unit's cgroup DIRECTORY
+        outliving its payload is not liveness: the directory is removed
+        lazily by systemd, so a finished execution's unit can keep its
+        directory for a long time.  An EMPTY ``cgroup.procs`` is the
+        positive proof that the unit holds nothing — the unit's
+        ``MemoryMax`` is held by nobody.
+
+        ``True`` ⇒ ``cgroup.procs`` exists and is EMPTY.  ``False`` ⇒ at
+        least one process is in the cgroup.  ``None`` ⇒ UNKNOWN (no
+        unit, no resolvable cgroup path, unreadable file) — NEVER
+        "empty".
+        """
+        if not handle.unit:
+            return None
+        directory = _cgroup_dir_for(
+            handle.unit, self._cgroup_root, cache=self._cgroup_cache
+        )
+        if directory is None:
+            return None
+        return _cgroup_procs_empty(directory)
+
     def unit_state(self, handle: ArmedExecution) -> Optional[UnitState]:
         """The unit's OWN state — the SAME cached read (NO extra fork).
 
@@ -1210,15 +1247,25 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             peak_bytes=outcome.peak_bytes,
         )
 
-    def release(self, handle: ArmedExecution) -> None:
-        """Clean the unit up so no unit rows leak."""
-        if handle.unit:
-            try:
-                cleanup_unit(handle.unit)
-            except Exception:  # noqa: BLE001 — the cleanup never raises
-                logger.warning(
-                    "ram-guard: unit cleanup failed (unit=%s)", handle.unit
-                )
+    def release(self, handle: ArmedExecution) -> bool:
+        """Clean the unit up so no unit rows leak.
+
+        **Returns the STOP CONFIRMATION (C1):** ``True`` iff the unit
+        was stopped (its cgroup is empty ⇒ its payload is dead).  The
+        confirmation was DISCARDED before — the caller (the lane) had no
+        way to learn that the contained execution was really gone, and
+        the guard's release therefore stayed REFUSED until the 25-tick
+        sweep.
+        """
+        if not handle.unit:
+            return False
+        try:
+            return bool(cleanup_unit(handle.unit))
+        except Exception:  # noqa: BLE001 — the cleanup never raises
+            logger.warning(
+                "ram-guard: unit cleanup failed (unit=%s)", handle.unit
+            )
+            return False
 
 
 def _read_int_file(path: Path) -> Optional[int]:
@@ -1229,6 +1276,21 @@ def _read_int_file(path: Path) -> Optional[int]:
     if not raw.isdigit():
         return None
     return int(raw)
+
+
+def _cgroup_procs_empty(directory: Path) -> Optional[bool]:
+    """Is the cgroup's ``cgroup.procs`` EMPTY?  ``None`` ⇒ UNKNOWN.
+
+    The file carries one pid per line ⇒ an empty (or whitespace-only)
+    file means NO PROCESS lives in the cgroup.  A MISSING file is
+    UNKNOWN, never "empty" (a threaded cgroup has no ``cgroup.procs``,
+    and a failed read must never read as "the unit is empty").
+    """
+    try:
+        raw = (directory / "cgroup.procs").read_text()
+    except (OSError, ValueError):
+        return None
+    return not raw.split()
 
 
 __all__ = [

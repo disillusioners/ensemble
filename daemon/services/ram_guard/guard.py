@@ -145,6 +145,13 @@ RAM_GUARD_PENDING_MAX = 2
 #: is ~25 s (was ~5 s at the prior 200 ms poll).
 RAM_GUARD_SWEEP_EVERY_TICKS = 25
 
+#: How many CONSECUTIVE ticks must observe the unit's ``cgroup.procs`` as
+#: EMPTY before the contained execution is judged NOT ALIVE (C1's
+#: liveness complement).  Two, because a just-created unit's
+#: ``cgroup.procs`` can be transiently empty before the payload execs —
+#: one empty observation is never enough.
+RAM_GUARD_UNIT_EMPTY_TICKS = 2
+
 #: Bounded backoff for transient refusals (§18.5) — runtime transients
 #: re-arm after this many ticks.
 RAM_GUARD_TRANSIENT_BACKOFF_TICKS = 5
@@ -1500,7 +1507,9 @@ class RamGuard:
             # one reservation per retire.
             self._release_reservation_once(record)
 
-    def release(self, tracking_id: str, *, force: bool = False) -> bool:
+    def release(
+        self, tracking_id: str, *, force: bool = False, unit_stopped: bool = False
+    ) -> bool:
         """The guard-side release API.
 
         A release of a **CLAIMED** record is DEFERRED TO THE LANE (the
@@ -1508,6 +1517,24 @@ class RamGuard:
         WATCH IS STILL LIVE is refused — the liveness sweep owns the
         release at ``group_member_count == 0``.  ``force=True`` is the
         LANE's own terminal path (and the sweep's).
+
+        **C1 — the CONTAINED-EXEC FAST PATH.**  ``unit_stopped=True`` is
+        the CALLER's confirmation that the record's OWN unit was STOPPED
+        (``systemctl stop`` succeeded ⇒ the unit's cgroup is empty ⇒ the
+        payload inside it is dead).  For a SERVICE-CONTAINED record that
+        confirmation is STRONGER than the evidence the liveness sweep
+        waits for (the unit's cgroup DIRECTORY can outlive the payload
+        for a long time — that is exactly what stranded the paper), so
+        the two LIVENESS gates (``group_member_count`` /
+        ``group_scan_complete``) are bypassed and the record is retired
+        AT ONCE: the paper goes back in the SAME call, with no tick and
+        no wait for the 25-tick sweep.
+
+        The CLAIM gate is NOT bypassed — a claimed record's release
+        stays deferred to the lane.  The confirmation is honoured ONLY
+        for a record that is service-contained AND names a unit: a
+        tracked record (the ``cmd &`` shape) has no unit to stop, so it
+        keeps the conservative gates.
         """
         with self._lock:
             record = self._registry.get(tracking_id)
@@ -1516,12 +1543,13 @@ class RamGuard:
             if not force:
                 if record.claim_token is not None:
                     return False
-                if record.group_member_count > 0:
-                    return False
-                if not getattr(record, "group_scan_complete", True):
-                    # The scan-completeness gate (leader ruling, P1):
-                    # emptiness is unprovable on an incomplete scan.
-                    return False
+                if not self._contained_stop_confirmed(record, unit_stopped):
+                    if record.group_member_count > 0:
+                        return False
+                    if not getattr(record, "group_scan_complete", True):
+                        # The scan-completeness gate (leader ruling, P1):
+                        # emptiness is unprovable on an incomplete scan.
+                        return False
             # The ONE retire path (pop → mark_released → _remember_released →
             # _release_reservation_once) — called INSIDE the gate's lock scope
             # (review MAJOR-1): "check + pop" is ONE atomic step, so a claim
@@ -1532,6 +1560,21 @@ class RamGuard:
             # RLock ⇒ re-entering it here is safe.
             self._retire_record(tracking_id, record)
             return True
+
+    def _contained_stop_confirmed(self, record, unit_stopped: bool) -> bool:
+        """Is the record's OWN unit confirmed STOPPED?  (C1's gate.)
+
+        The confirmation counts ONLY for a SERVICE-CONTAINED record that
+        names a unit: a tracked record (the ``cmd &`` shape) has no unit
+        to stop, so it keeps the conservative liveness gates.  The
+        caller is the lane that stopped the unit — the lane knows the
+        unit it armed, and that unit is the record's own.
+        """
+        if not unit_stopped:
+            return False
+        if not self._is_service_contained(record):
+            return False
+        return bool(str(getattr(record, "unit", "") or ""))
 
     def _remember_released(self, record: SpawnRecord) -> None:
         self._released[record.tracking_id] = record
@@ -1684,6 +1727,10 @@ class RamGuard:
         members, group_count, killable = self._resolve_members(
             record, table, stamp_index
         )
+        # ── C1's liveness COMPLEMENT — the cgroup.procs EMPTINESS probe ──
+        # The probe is I/O ⇒ it runs OUTSIDE the guard lock; the counter
+        # and the gate decision are applied under it (below).
+        unit_empty = self._unit_cgroup_empty(record)
         # The HARDENED accounting metric: RSS + VmSwap (the Dec-7 fleet
         # exhausted 8 GiB of swap BEFORE the kernel OOM killed it, and a
         # pure-RSS accounting is blind to that).
@@ -1708,6 +1755,22 @@ class RamGuard:
             record.ever_members = tuple(sorted(ever))
             record.members = members
             record.group_member_count = group_count
+            # ── C1 — the EMPTY-CGROUP liveness (TWO consecutive ticks) ──
+            # The unit's cgroup DIRECTORY can outlive its payload, so the
+            # directory's existence is not liveness; an EMPTY
+            # ``cgroup.procs`` is the positive proof that the unit holds
+            # nothing.  TWO CONSECUTIVE empty observations are required: a
+            # just-created unit's ``cgroup.procs`` can be transiently
+            # empty before the payload execs, and one empty observation is
+            # never enough.
+            if unit_empty is True:
+                record.unit_empty_ticks = (
+                    int(getattr(record, "unit_empty_ticks", 0) or 0) + 1
+                )
+                if record.unit_empty_ticks >= RAM_GUARD_UNIT_EMPTY_TICKS:
+                    record.group_member_count = 0
+            else:
+                record.unit_empty_ticks = 0
             record.group_scan_complete = (
                 bool(table.scan_complete) and not unreadable_members
             )
@@ -1894,6 +1957,41 @@ class RamGuard:
         unreadable = set(table.unreadable_pids)
         killable = sum(1 for pid in members if pid not in unreadable)
         return members, group_count, killable
+
+    def _unit_cgroup_empty(self, record) -> Optional[bool]:
+        """Is the record's unit cgroup EMPTY (no process lives in it)?
+
+        **C1's liveness COMPLEMENT.**  The unit's cgroup DIRECTORY can
+        outlive its payload (systemd removes it lazily) — the directory's
+        existence is therefore NOT liveness.  An EMPTY ``cgroup.procs``
+        is the positive proof that the unit holds nothing.
+
+        The PLATFORM seam owns the read; the core never touches the
+        cgroup tree.  ``None`` ⇒ the question does not apply (a tracked
+        record, no enforcer, no unit) or the read failed — NEVER
+        "empty".
+        """
+        if not self._is_service_contained(record):
+            return None
+        enforcer = self._enforcer
+        if enforcer is None:
+            return None
+        checker = getattr(enforcer, "unit_cgroup_empty", None)
+        if not callable(checker):
+            return None
+        unit = getattr(record, "unit", None)
+        if not unit:
+            return None
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            unit=str(unit),
+            tracking_id=str(record.tracking_id),
+            metadata={"lane": record.lane},
+        )
+        try:
+            return checker(handle)
+        except Exception:  # noqa: BLE001 — the liveness question never raises
+            return None
 
     def _descendant_closure(self, table, seeds) -> set[int]:
         """The bounded descendant closure from the already-observed members."""

@@ -222,6 +222,11 @@ class SpawnRecord:
     #: Scan completeness of the LAST sample (False when unreadable pids
     #: were present) — gates the release on incomplete scans.
     group_scan_complete: bool = True
+    #: The CONSECUTIVE ticks whose unit cgroup was observed EMPTY (C1's
+    #: liveness complement).  At ``RAM_GUARD_UNIT_EMPTY_TICKS`` the
+    #: contained execution is judged NOT ALIVE even though the unit's
+    #: cgroup DIRECTORY still exists.  Operational (never published).
+    unit_empty_ticks: int = 0
     #: The EPISODE-scoped claim token (§17.6) — ``None`` when unclaimed.
     claim_token: Optional[int] = None
     #: Whether this record has EVER been claimed (§18.5 slot reservation).

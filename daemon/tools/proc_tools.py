@@ -535,7 +535,10 @@ def _ram_wait_deadline_ms(guard) -> int:
 
 
 def _ram_lane_release(
-    tracking_id: str | None, reservation_id: str | None = None
+    tracking_id: str | None,
+    reservation_id: str | None = None,
+    unit_stopped: bool = False,
+    stopped_unit: str = "",
 ) -> bool:
     """The lane's release — LEDGER-FIRST (by id), then conditional.
 
@@ -569,7 +572,15 @@ def _ram_lane_release(
             and getattr(record, "samples", 0) <= 0
         ):
             return grant_released
-        released = bool(_ram_guard_release(tracking_id))
+        if unit_stopped and stopped_unit:
+            # C1 — the stop confirmation is honoured ONLY for THIS
+            # record's own unit (the lane stopped the unit it armed).
+            unit_stopped = (
+                str(getattr(record, "unit", "") or "") == stopped_unit
+            )
+        released = bool(
+            _ram_guard_release(tracking_id, unit_stopped=unit_stopped)
+        )
         return released or grant_released
     except Exception as exc:
         logger.warning(
@@ -1433,6 +1444,11 @@ class BackgroundProcessManager:
         # The unit's Result / memory.events are read AFTER the client
         # exited but BEFORE the unit is cleaned up (no --collect on the
         # spawn path ⇒ the unit is still there).
+        # C1 — the STOP CONFIRMATION of the lane's own contained unit (the
+        # evidence that the payload inside it is gone) and the unit it
+        # belongs to.  Empty until the unit cleanup runs below.
+        unit_stopped = False
+        stopped_unit = ""
         if getattr(info, "ram_armed", None) is not None:
             _exit_class = _classify_armed(info.ram_armed, info.proc.returncode)
             if _exit_class is not None and getattr(_exit_class, "enforcer_oom", False):
@@ -1445,14 +1461,25 @@ class BackgroundProcessManager:
                             int(_exit_class.peak_bytes),
                         )
                     info.ram_killed = True
-            _release_armed(info.ram_armed)
+            # C1 — the cleanup CONFIRMS the stop: the unit was stopped ⇒
+            # its cgroup is empty ⇒ the payload inside it is dead.  The
+            # confirmation rides to the lane's release below (the
+            # contained-exec fast path: the record is retired at once,
+            # no tick and no wait for the 25-tick sweep).
+            unit_stopped = bool(_release_armed(info.ram_armed))
+            stopped_unit = str(getattr(info.ram_armed, "unit", "") or "")
         # M1: the gate is the RESERVATION id, not the tracking id — the
         # ledger release must run even when the registration never ran
         # (``ram_tracking_id`` stays ""; the record-side release inside
         # ``_ram_lane_release`` stays conditional on the tracking id).
         if getattr(info, "ram_reservation_id", ""):
             try:
-                _ram_lane_release(info.ram_tracking_id, info.ram_reservation_id)
+                _ram_lane_release(
+                    info.ram_tracking_id,
+                    info.ram_reservation_id,
+                    unit_stopped,
+                    stopped_unit,
+                )
             except Exception as exc:  # pragma: no cover — defensive
                 logger.warning(
                     "proc: ram-guard release (exit) failed: %s: %s",

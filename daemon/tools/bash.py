@@ -1219,7 +1219,10 @@ def _ram_breach_observed(record: "_RamSpawnRecord | None") -> bool:
 
 
 def _ram_lane_release(
-    tracking_id: str | None, reservation_id: str | None = None
+    tracking_id: str | None,
+    reservation_id: str | None = None,
+    unit_stopped: bool = False,
+    stopped_unit: str = "",
 ) -> bool:
     """The lane's finally-shaped release — LEDGER-FIRST, then conditional.
 
@@ -1264,7 +1267,15 @@ def _ram_lane_release(
             and record.samples <= 0
         ):
             return grant_released
-        released = bool(_ram_guard_release(tracking_id))
+        if unit_stopped and stopped_unit:
+            # C1 — the stop confirmation is honoured ONLY for THIS
+            # record's own unit (the lane stopped the unit it armed).
+            unit_stopped = (
+                str(getattr(record, "unit", "") or "") == stopped_unit
+            )
+        released = bool(
+            _ram_guard_release(tracking_id, unit_stopped=unit_stopped)
+        )
         return released or grant_released
     except Exception as exc:
         logger.warning(
@@ -1483,6 +1494,12 @@ async def bash(
     # admit; the lane's finally releases it LEDGER-FIRST).  Empty until
     # the admission ran; empty when the guard/gate was OFF (no entry).
     reservation_id: str = ""
+    # C1 — the STOP CONFIRMATION of the lane's own contained unit (the
+    # evidence that the payload inside it is gone) and the unit it
+    # belongs to.  The confirmation is what lets the lane's release
+    # retire the record AT ONCE instead of waiting for the 25-tick sweep.
+    ram_unit_stopped: bool = False
+    ram_stopped_unit: str = ""
     # rogue-containment pkill overlay guard (adjudication 1): refuse
     # kill-like commands targeting live ensemble processes/ports/install
     # roots unless a fenced test context marker is present.
@@ -1947,7 +1964,13 @@ async def bash(
                     ram_kill = True
                     ram_breach = True
             # The enforcer's resources are released (the unit cleanup).
-            _release_armed(_armed)
+            # C1 — the cleanup CONFIRMS the stop: the unit was stopped ⇒
+            # its cgroup is empty ⇒ the payload inside it is dead.  The
+            # confirmation rides to the lane's release below (the
+            # contained-exec fast path: the record is retired at once,
+            # no tick and no wait for the 25-tick sweep).
+            ram_unit_stopped = bool(_release_armed(_armed))
+            ram_stopped_unit = str(getattr(_armed, "unit", "") or "")
 
         if timed_out and timeout_kill_deferred and not ram_kill:
             # The guard REFUSED the kill (it never signalled) — the
@@ -2187,7 +2210,9 @@ async def bash(
         # record's release stays deferred to the lane (arch §15 B21).
         # (The finally-shaped release below is the general backstop for
         # all six exit paths; this is the arm's own bookkeeping.)
-        _ram_lane_release(tracking_id, reservation_id)
+        _ram_lane_release(
+            tracking_id, reservation_id, ram_unit_stopped, ram_stopped_unit
+        )
         return f"ERROR: {str(e)}"
     finally:
         # ── The lane's finally-shaped guard release (T8) ──
@@ -2201,7 +2226,9 @@ async def bash(
         # of a live watch, and a CLAIMED record's release is deferred
         # to the lane (arch §4.3.1 item 4 / §15 B21).  Best-effort: it
         # can never break the return path.
-        _ram_lane_release(tracking_id, reservation_id)
+        _ram_lane_release(
+            tracking_id, reservation_id, ram_unit_stopped, ram_stopped_unit
+        )
         # Clean up temp files.
         for f in (stdout_file, stderr_file, stdin_file):
             if f is None:
