@@ -56,8 +56,8 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WRAPPER = REPO_ROOT / "scripts" / "maintenance" / "run_disk_inflight_detector.sh"
-PINNED_SHA = "00fda63df21fe2df0a99791eebf921cb6635ab82"
-PINNED_BLOB = "5193e6dfc0484f7388b5f50d22b0a125cdb149b4b3b1fabe370702d01a4b9f32"
+PINNED_SHA = "c0d9fd0dcd8708b4d8e02c2243c9e07e3b4f4f02"
+PINNED_BLOB = "57ea6f41158f16960bcb4989c8131042bc84b8da41a5040383057e538ffa51f6"
 ENSEMBLE_PINNED_PATH = "scripts/maintenance/disk_inflight_detector.py"
 
 # The ONLY db name the default (non-opt-in) suite may name.  It cannot exist.
@@ -713,10 +713,10 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
 def test_pinned_constants_are_real_and_verifiable():
     """The pinned values must match the committed detector blob (sanity).
 
-    The pinned commit (00fda63df) is the blob-carrying LANDING commit — an
-    ancestor of HEAD; the follow-up commit re-pointed the COMMIT pin to it
-    (a sha cannot name the commit that carries it) without touching the
-    detector blob.  The drift guard is
+    The pinned commit (c0d9fd0dc) IS the blob-carrying commit — at this
+    round-3 re-pin it is HEAD itself, so it is trivially an ancestor of
+    HEAD, and the blob AT it is exactly the blob the wrapper executes (the
+    message_queue-capable detector).  The drift guard is
     test_pinned_blob_is_the_blob_head_actually_runs (blob@HEAD == pin).
     """
     import subprocess as sp
@@ -730,6 +730,60 @@ def test_pinned_constants_are_real_and_verifiable():
                   env=_git_child_env()).stdout
     import hashlib
     assert hashlib.sha256(blob.encode()).hexdigest() == PINNED_BLOB
+
+
+def test_round3_repin_resolves_to_the_message_queue_capable_detector():
+    """ROUND-3 RE-PIN PROOF — the MOVED pin RESOLVES (hermetic, read-only git).
+
+    A pin is a CLAIM about a blob; this test is the executable form of that
+    claim, and it is the only leg that proves the OPERATIONAL path: the blob
+    the wrapper will execute carries the message_queue carrier code
+    (``MQ_LIVE_STATUSES`` + the ``message_queue`` second-ledger fetch) AND
+    the control-plane trailer grammar (``_TRAILING_META_RE`` /
+    ``extract_kind_token``) — the C1 carrier fix this re-pin exists for.
+
+    Three legs, all read-only git against THIS checkout (no DB, no daemon,
+    no detector subprocess — the detector is never executed here):
+      (a) the pinned commit is an ANCESTOR of HEAD (guard (a) can resolve
+          the object at all);
+      (b) the blob AT the pinned commit hashes to the pinned sha256 (guard
+          (b) verifies exactly these bytes — a commit that does NOT carry
+          the blob makes the whole envelope NON-FUNCTIONAL);
+      (c) that blob carries the message_queue carrier + trailer grammar —
+          the operational proof the re-pin exists for.
+    """
+    import hashlib, subprocess as sp
+    # Leg (a) — the pinned commit is an ancestor of HEAD.
+    anc = sp.run(["git", "merge-base", "--is-ancestor", PINNED_SHA, "HEAD"],
+                 capture_output=True, text=True, cwd=str(REPO_ROOT),
+                 env=_git_child_env())
+    assert anc.returncode == 0, (
+        f"the pinned commit {PINNED_SHA} is not an ancestor of HEAD — the "
+        "wrapper's guard (a) could not resolve it in this checkout"
+    )
+    # Leg (b) — the blob AT the pinned commit IS the pinned blob.
+    blob = sp.run(
+        ["git", "show", f"{PINNED_SHA}:{ENSEMBLE_PINNED_PATH}"],
+        capture_output=True, cwd=str(REPO_ROOT), env=_git_child_env(),
+    )
+    assert blob.returncode == 0, blob.stderr
+    blob_sha = hashlib.sha256(blob.stdout).hexdigest()
+    assert blob_sha == PINNED_BLOB, (
+        f"PIN DRIFT (round-3 re-pin): the detector blob AT {PINNED_SHA} "
+        f"hashes {blob_sha[:12]}… but the wrapper pins {PINNED_BLOB[:12]}… — "
+        "the wrapper's own blob guard would refuse (it verifies the blob AT "
+        "the pinned commit), so the envelope would be NON-FUNCTIONAL"
+    )
+    # Leg (c) — the executed blob carries the message_queue carrier code and
+    # the trailer grammar (the C1 fix this re-pin exists for).
+    executed = blob.stdout.decode("utf-8")
+    for needle in ("message_queue", "MQ_LIVE_STATUSES", "_TRAILING_META_RE",
+                   "extract_kind_token"):
+        assert needle in executed, (
+            f"the pinned blob does not carry {needle!r} — the pin names a "
+            "detector WITHOUT the message_queue carrier / trailer grammar, "
+            "so the operational path would NOT carry the C1 fix"
+        )
 
 
 def test_the_git_children_inherit_no_secret_shaped_env():

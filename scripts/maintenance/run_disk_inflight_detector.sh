@@ -40,8 +40,18 @@
 # ============================================================================
 
 # --- pinned values (re-pin whenever the detector changes) -------------------
-: "${ENSEMBLE_PINNED_COMMIT_SHA:=00fda63df21fe2df0a99791eebf921cb6635ab82}"
-: "${ENSEMBLE_PINNED_BLOB_SHA256:=5193e6dfc0484f7388b5f50d22b0a125cdb149b4b3b1fabe370702d01a4b9f32}"
+# WHAT THIS PIN COVERS (round-3 re-pin, 2026-12-15): the detector blob at
+# commit c0d9fd0dc — the MESSAGE_QUEUE-CAPABLE build: the message_queue
+# second-ledger carrier (``_mq_sql_psycopg`` / ``MQ_LIVE_STATUSES``) AND the
+# control-plane TRAILER GRAMMAR (``_TRAILING_META_RE`` /
+# ``extract_kind_token``).
+# Both values MUST move together: the pinned commit MUST CARRY the blob
+# (guard (a): ``cat-file -e <sha>:<path>``) and the sha256 MUST be the blob AT
+# that commit (guard (b)) — a pin naming a commit that does NOT carry the blob
+# makes the whole envelope NON-FUNCTIONAL (its own blob guard refuses before
+# anything runs).
+: "${ENSEMBLE_PINNED_COMMIT_SHA:=c0d9fd0dcd8708b4d8e02c2243c9e07e3b4f4f02}"
+: "${ENSEMBLE_PINNED_BLOB_SHA256:=57ea6f41158f16960bcb4989c8131042bc84b8da41a5040383057e538ffa51f6}"
 : "${ENSEMBLE_PINNED_PATH:=scripts/maintenance/disk_inflight_detector.py}"
 
 # --- arguments --------------------------------------------------------------
