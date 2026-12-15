@@ -1117,6 +1117,16 @@ class RamGuard:
         ``measured`` value is read by the LEDGER's own reader so the
         diagnostic can never disagree with the pricing.
 
+        **THE SCOPE (NF-4).**  The view is the registry SNAPSHOT taken
+        under the guard lock; the rows are derived from it OUTSIDE the
+        lock.  The view does NOT include the ledger's IN-FLIGHT entries
+        — the admission's own entry, and any other admitted-but-not-yet-
+        registered execution — so during the admit→register hand-off the
+        holders can UNDERCOUNT against ``fleet_reserved_bytes`` (the
+        envelope's ``reservation_bytes`` is the ledger's own number and
+        stays truthful).  Read the holders as "the records that were
+        holding paper", never as "the fleet's whole paper".
+
         Returns ``(holders, holders_total)`` — the TOP ``limit`` holders
         and the TOTAL number of records that were holding paper.
         """
@@ -2519,6 +2529,13 @@ class RamGuard:
         sweep-reachable whatever the prior-non-empty evidence says: a
         never-exec'd orphan whose directory vanished is exactly the
         last-resort paper the sweep exists to reclaim.
+
+        **The design sentence (F9).**  A never-exec'd unit whose dir is
+        present is skipped on EVERY pass: it holds its paper until the
+        dir goes away, the payload execs, the lane releases it with a
+        stop confirmation, or the record is claimed/killed.  There is no
+        third outcome — the skip is a pure skip, and the paper is
+        deliberately held while the payload may still start.
         """
         # ── PHASE 1 — the candidate snapshot (under the lock) ──
         with self._lock:
@@ -2641,6 +2658,13 @@ class RamGuard:
 
         ``False`` ⇒ UNKNOWN or GONE ⇒ the caller treats the record as
         sweep-reachable: the paper comes back (the leak-safe direction).
+
+        **AN EXCEPTION HERE READS AS "DIR GONE" (NF-7)** — the opposite
+        of ``_unit_alive``, whose failure is "ALIVE" (the watch is kept).
+        A failed probe therefore makes the record SWEEP-REACHABLE: the
+        guard is leak-safe over fleet-safe (a stranded paper is a leak;
+        a swept record whose payload is still starting is the lesser
+        risk, and the F7 skip's own evidence is re-checked by the gate).
         """
         if not self._is_service_contained(record):
             return False

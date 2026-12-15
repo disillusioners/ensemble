@@ -494,8 +494,11 @@ _CACHE_ABSENT = object()
 #: **BOUNDED ON PURPOSE.**  The unit names are UNIQUE per execution
 #: (``ensemble-exec-<tracking_id>.service``), so an unbounded set would
 #: grow for the whole daemon lifetime — a leak of its own.  The latch is
-#: an LRU: past the cap the OLDEST entry is evicted, so an evicted unit
-#: may warn once more (its "first" warning is forgotten with it).
+#: a TRUE LRU: a re-latched unit is moved to the END (its
+#: ``move_to_end``), and past the cap the LEAST RECENTLY LATCHED entry
+#: is evicted — so a unit that keeps missing stays latched, and an
+#: evicted unit may warn once more (its "first" warning is forgotten
+#: with it).
 NO_CONTROLGROUP_LATCH_MAX = 512
 
 #: The latch itself — the units whose first NO-ControlGroup miss has

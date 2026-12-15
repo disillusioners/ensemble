@@ -358,6 +358,13 @@ commission report), never as an assertion.
 `RAM_GUARD_PENDING_MAX = 2` · `RAM_GUARD_GRACE_POLL_SLICE_SECONDS = 0.025` · `WAIT_SLACK_MS = 250` ·
 reader caps `RAM_GUARD_MAX_TREE_DEPTH = 32` / `RAM_GUARD_MAX_TREE_NODES = 256` ·
 `RAM_GUARD_SWEEP_EVERY_TICKS = 25` · `RAM_GUARD_RELEASED_CACHE_MAX = 256` ·
+the contained-liveness + refusal-view constants (v0.32.75):
+`RAM_GUARD_UNIT_EMPTY_TICKS = 2` (the two CONSECUTIVE empty-cgroup observations a contained
+execution needs before its liveness flips) ·
+`RAM_GUARD_HOLDERS_TOP_N = 8` · `RAM_GUARD_HOLDERS_LINE_MAX_CHARS = 1024` (the refusal's
+holder-view bounds — how many holders the refusal carries, and how long the rendered line may be) ·
+`NO_CONTROLGROUP_LATCH_MAX = 512` (the NO-ControlGroup WARNING latch's cap — one warning per
+unit, not one per second) ·
 the in-flight TTL net `INFLIGHT_TTL_S = 5.0` (v0.32.49 — the never-registered
 admission's paper is reclaimed by the tick's reconciliation, counted in
 `ram_budget_inflight_reclaimed`) ·
@@ -1017,7 +1024,9 @@ cannot double-release):
 | Exit path | What it does |
 |---|---|
 | `release()` | the normal end — pops the record and returns the grant |
-| the **liveness sweep** | a dead pid ⇒ the record is dropped **and** the grant returned |
+| `release(..., unit_stopped=True)` | the **stop-confirmed fast path** — the lane confirms ITS OWN unit was stopped ⇒ the contained record is retired at once: the grant returns in the SAME call, with no tick and no sweep |
+| the **tick-path leg** | the unit's cgroup was seen running and is now EMPTY for two consecutive ticks ⇒ the contained record is retired on the tick (the sweep is not what frees it) |
+| the **liveness sweep** | a dead pid ⇒ the record is dropped **and** the grant returned — EXCEPT a never-exec'd contained unit whose cgroup directory is still present: that one is **skipped** (the payload may still exec) and holds its paper until the directory goes away |
 | the **lane's terminal pop** | the kill path's release — the grant returns with it |
 | a **`register()` overwrite** | the overwritten watch's grant goes back — the overwrite drops the only reference to it |
 | the **step-3 refusal** (no enforcer could be armed) | the grant returns **before** the typed refusal is returned — so a `containment-unavailable` refusal is **never masked** as `budget-exhausted` |
@@ -1034,10 +1043,21 @@ nothing"*. The `MemoryMax` still capped that execution individually; what was un
 **SUM** across concurrent executions, which is the thing the aggregate budget exists to bound.
 
 The liveness question is now **containment-aware**: for a service-contained record the **unit's**
-liveness decides (the unit's cgroup directory exists ⇒ the payload may still be running ⇒ the
-reservation is KEPT); the pgid/sid/union predicate still answers it for the `tracked` lane, which has
-no unit. Both release gates (the explicit release and the liveness sweep) read the same field, so
-they follow together.
+liveness decides, and it is judged by the unit's cgroup **procs EMPTINESS** — not by the cgroup
+directory's existence (systemd removes the directory lazily, so a finished execution's unit can keep
+it for a long time, and that lingering directory used to strand the reservation until the sweep).
+Two consecutive empty observations flip the liveness (`RAM_GUARD_UNIT_EMPTY_TICKS = 2` — a
+just-created unit's `cgroup.procs` can be transiently empty before the payload execs), and the
+contained execution must also have been seen **running** at least once: a unit that never ran is
+skipped on every sweep pass and holds its paper until its directory goes away. The pgid/sid/union
+predicate still answers the question for the `tracked` lane, which has no unit.
+
+**A refusal names its holders.** The refusal line and the refusal envelope carry `holders_total`
+and `holders` — the TOP holders by paper (descending, `tracking_id:lane:unit:reservation_bytes:
+measured_bytes:age_s`), bounded by `RAM_GUARD_HOLDERS_TOP_N` and `RAM_GUARD_HOLDERS_LINE_MAX_CHARS`.
+Read them as "the records that were holding paper": they come from the registry view and do NOT
+include the ledger's in-flight entries, so during an admit→register hand-off they can undercount
+against `fleet_reserved_bytes`.
 
 #### K.3.g The fence — its exact scope, and the probes behind it
 
