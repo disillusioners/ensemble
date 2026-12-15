@@ -1,23 +1,30 @@
 """Sibling-lane per-call timeout treatment (memoir-reflect-siblings).
 
 Pins that the two SIBLING memoir lanes that share the reflection engine's
-LLM facade — the PERSONA GATE and the POIGNANCY scorer — carry the same
-per-call timeout treatment as the reflection engine's own cut:
+LLM lane — the PERSONA GATE and the POIGNANCY scorer — carry the same
+per-call timeout treatment as the reflection engine's own cut, THROUGH
+THE SHARED STREAMING HELPER
+(:func:`daemon.services.embedded_llm_stream.stream_text`) that is now the
+one seam every embedded caller uses:
 
-* the facade is invoked with ``transient_max=1``, ``timeout_max=1`` and
-  ``wall_clock_cap_s == <the lane's own call timeout>``;
-* the constructed ``openai.OpenAI`` client's ``httpx`` timeout equals that
-  same value;
+* the helper is called with ``transient_max=1``, ``timeout_max=1``,
+  ``per_attempt_timeout_s == <the lane's own call timeout>`` and
+  ``total_cap_s == T + backoff + T`` (the documented total worst case,
+  which is now the helper's HARD mid-flight cap);
+* the engine client the helper constructs carries that same value as its
+  ``request_timeout``, keeps the SDK's own retry OFF
+  (``max_retries=0``) and is a STREAMING client (``streaming=True``);
 * the persona gate's model fallback literal agrees with the lane family's
   default (``"quick"``).
+
+NO network: the helper is either a recording FAKE (the call-args pins) or
+driven end to end with a fake ENGINE CLIENT (the client-level pins).
 """
 
 from __future__ import annotations
 
-import pathlib
 from unittest.mock import MagicMock
 
-import openai
 import pytest
 from sqlmodel import SQLModel, create_engine
 
@@ -28,6 +35,7 @@ from daemon.services.memoir_poignancy_service import (
     MEMOIR_POIGNANCY_CALL_TIMEOUT_S,
     MemoirPoignancyService,
 )
+from daemon.services.memoir_reflection_service import MEMOIR_LLM_CALL_BACKOFF_MAX_S
 
 pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
 
@@ -81,80 +89,68 @@ def persona_repo(engine):
     return repo
 
 
-def _fake_response(content="OK"):
-    class _Msg:
-        pass
+def _install_fake_stream_text(monkeypatch, text: str = "OK"):
+    """Install a fake ``stream_text`` — records the per-site call args."""
+    calls: list[dict] = []
 
-    _Msg.content = content
+    def _fake_stream_text(**kwargs):
+        calls.append(kwargs)
+        return text
 
-    class _Choice:
-        message = _Msg()
-
-    class _Resp:
-        choices = [_Choice()]
-
-    return _Resp()
+    monkeypatch.setattr(
+        "daemon.services.embedded_llm_stream.stream_text", _fake_stream_text
+    )
+    return calls
 
 
-def _install_fake_openai(created, calls):
-    """Patch openai.OpenAI with a fake that records construction + calls."""
+def _install_recording_client(monkeypatch, text: str = "OK"):
+    """Patch the ENGINE client so the REAL helper + facade run offline.
 
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            calls.append(kwargs)
-            return _fake_response("OK")
+    The fake records every construction (the wire-level contract: the
+    request deadline, the SDK retry, the streaming flag) and answers
+    ``text`` on every attempt.  The class-level defaults
+    ``clean_llm_config`` reads are copied from the REAL class.
+    """
+    import daemon.graph as graph_mod
+    from langchain_core.messages import AIMessage
 
-    class _FakeChat:
-        def __init__(self):
-            self.completions = _FakeCompletions()
+    created: list[object] = []
 
-    class _FakeClient:
+    class _RootClient:
+        def __init__(self, base_url):
+            self.base_url = base_url
+
+    class _FakeThinkingClient:
+        default_streaming = graph_mod.ThinkingChatOpenAI.default_streaming
+        default_request_gzip = graph_mod.ThinkingChatOpenAI.default_request_gzip
+        default_request_timeout = graph_mod.ThinkingChatOpenAI.default_request_timeout
+
         def __init__(self, **kwargs):
             self.kwargs = kwargs
+            self.root_client = _RootClient(kwargs.get("base_url"))
+            self.root_async_client = self.root_client
             created.append(self)
-            self.chat = _FakeChat()
 
-    import openai as _openai
+        def invoke(self, messages, **kwargs):
+            return AIMessage(content=text)
 
-    return _FakeClient
+    monkeypatch.setattr(graph_mod, "ThinkingChatOpenAI", _FakeThinkingClient)
+    return created
+
+
+def _expected_total_cap(timeout_s: float) -> float:
+    """The documented total the site derives: ``T + backoff + T``."""
+    return timeout_s + MEMOIR_LLM_CALL_BACKOFF_MAX_S + timeout_s
 
 
 # ── Persona gate ─────────────────────────────────────────────────────────────
 
 
-def test_s1_persona_gate_facade_kwargs(engine, persona_repo, monkeypatch):
-    """S1: facade gets wall_clock_cap_s == own timeout + transient/timeout_max==1."""
-    created = []
-    calls = []
-
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            calls.append(kwargs)
-            return _fake_response("OK")
-
-    class _FakeChat:
-        def __init__(self):
-            self.completions = _FakeCompletions()
-
-    class _FakeClient:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-            created.append(self)
-            self.chat = _FakeChat()
-
-    monkeypatch.setattr(openai, "OpenAI", _FakeClient)
-
-    captured = {}
-
-    def _fake_invoke(factory, llm_config, **kwargs):
-        captured["llm_config"] = dict(llm_config)
-        captured["factory_kwargs"] = kwargs
-        return factory()
-
-    import daemon.services.llm_failover as failover
-
-    monkeypatch.setattr(failover, "invoke_raw_with_failover", _fake_invoke)
-    monkeypatch.setattr(failover, "current_failover_url", lambda: None)
+def test_s1_persona_gate_hands_the_lane_budget_to_the_helper(
+    engine, persona_repo, monkeypatch
+):
+    """S1: the helper gets the gate's own timeout + the documented total."""
+    calls = _install_fake_stream_text(monkeypatch, text="OK")
 
     svc = MemoirPersonaGateService(
         engine,
@@ -164,41 +160,31 @@ def test_s1_persona_gate_facade_kwargs(engine, persona_repo, monkeypatch):
     )
     assert svc._house_llm_call("hello") == "OK"
 
-    assert captured["factory_kwargs"].get("transient_max") == 1
-    assert captured["factory_kwargs"].get("timeout_max") == 1
-    assert captured["factory_kwargs"].get("wall_clock_cap_s") == 12.5
-    assert captured["factory_kwargs"].get("wall_clock_cap_s") == svc._call_timeout_s
+    assert len(calls) == 1
+    call = calls[0]
+    # THE PER-ATTEMPT DEADLINE RIDES THE GATE'S OWN KNOB.
+    assert call["per_attempt_timeout_s"] == 12.5
+    assert call["per_attempt_timeout_s"] == svc._call_timeout_s
+    # THE HARD TOTAL CAP RIDES IT TOO: T + backoff + T.
+    assert call["total_cap_s"] == _expected_total_cap(12.5) == 27.0
+    # THE RETRY DISCIPLINE IS THIN: one attempt per endpoint.
+    assert call["transient_max"] == 1
+    assert call["timeout_max"] == 1
+    # THE SDK'S OWN RETRY IS OFF — the facade owns the retry discipline.
+    assert call["sdk_max_retries"] == 0
+    # THE GATE'S OWN TEMPERATURE AND MESSAGES SHAPE.
+    assert call["temperature"] == 0.2
+    assert call["messages"] == [{"role": "user", "content": "hello"}]
 
 
-def test_s2_persona_gate_httpx_timeout(engine, persona_repo, monkeypatch):
-    """S2: constructed client's httpx timeout == gate's own call timeout."""
-    created = []
-    calls = []
+def test_s2_persona_gate_client_deadline(engine, persona_repo, monkeypatch):
+    """S2: the constructed client's request deadline is the gate's timeout.
 
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            calls.append(kwargs)
-            return _fake_response("OK")
-
-    class _FakeChat:
-        def __init__(self):
-            self.completions = _FakeCompletions()
-
-    class _FakeClient:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-            created.append(self)
-            self.chat = _FakeChat()
-
-    monkeypatch.setattr(openai, "OpenAI", _FakeClient)
-
-    def _fake_invoke(factory, llm_config, **kwargs):
-        return factory()
-
-    import daemon.services.llm_failover as failover
-
-    monkeypatch.setattr(failover, "invoke_raw_with_failover", _fake_invoke)
-    monkeypatch.setattr(failover, "current_failover_url", lambda: None)
+    MEASURED through the real helper + the real facade (only the engine
+    client is fake): the helper maps ``per_attempt_timeout_s`` onto the
+    client's ``request_timeout``, keeps the SDK's retry OFF and streams.
+    """
+    created = _install_recording_client(monkeypatch)
 
     svc = MemoirPersonaGateService(
         engine,
@@ -209,40 +195,15 @@ def test_s2_persona_gate_httpx_timeout(engine, persona_repo, monkeypatch):
     assert svc._house_llm_call("hello") == "OK"
 
     assert len(created) == 1
-    timeout = created[0].kwargs["timeout"]
-    assert float(timeout.read) == 12.5
-    assert float(timeout.connect) == 5.0
+    kwargs = created[0].kwargs
+    assert kwargs["request_timeout"] == 12.5
+    assert kwargs["max_retries"] == 0
+    assert kwargs["streaming"] is True
 
 
 def test_s3_persona_gate_model_fallback_quick(engine, persona_repo, monkeypatch):
-    """S3: empty-model config -> model kwarg reaching create is 'quick'."""
-    created = []
-    calls = []
-
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            calls.append(kwargs)
-            return _fake_response("OK")
-
-    class _FakeChat:
-        def __init__(self):
-            self.completions = _FakeCompletions()
-
-    class _FakeClient:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-            created.append(self)
-            self.chat = _FakeChat()
-
-    monkeypatch.setattr(openai, "OpenAI", _FakeClient)
-
-    def _fake_invoke(factory, llm_config, **kwargs):
-        return factory()
-
-    import daemon.services.llm_failover as failover
-
-    monkeypatch.setattr(failover, "invoke_raw_with_failover", _fake_invoke)
-    monkeypatch.setattr(failover, "current_failover_url", lambda: None)
+    """S3: empty-model config -> the model handed to the helper is 'quick'."""
+    calls = _install_fake_stream_text(monkeypatch, text="OK")
 
     # empty model: config has no model key
     svc = MemoirPersonaGateService(
@@ -264,88 +225,32 @@ def test_s4_poignancy_constant():
     assert MEMOIR_POIGNANCY_CALL_TIMEOUT_S == 30.0
 
 
-def test_s5_poignancy_facade_kwargs(engine, monkeypatch):
-    """S5: facade gets wall_clock_cap_s == 30.0 + transient/timeout_max==1."""
-    from sqlmodel import Session
-
+def test_s5_poignancy_hands_the_lane_budget_to_the_helper(engine, monkeypatch):
+    """S5: the helper gets the poignancy lane's own budget + the total."""
     repo = MemoirRepository(engine)
-
-    created = []
-    calls = []
-
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            calls.append(kwargs)
-            return _fake_response("5")
-
-    class _FakeChat:
-        def __init__(self):
-            self.completions = _FakeCompletions()
-
-    class _FakeClient:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-            created.append(self)
-            self.chat = _FakeChat()
-
-    monkeypatch.setattr(openai, "OpenAI", _FakeClient)
-
-    captured = {}
-
-    def _fake_invoke(factory, llm_config, **kwargs):
-        captured["llm_config"] = dict(llm_config)
-        captured["factory_kwargs"] = kwargs
-        return factory()
-
-    import daemon.services.llm_failover as failover
-
-    monkeypatch.setattr(failover, "invoke_raw_with_failover", _fake_invoke)
-    monkeypatch.setattr(failover, "current_failover_url", lambda: None)
+    calls = _install_fake_stream_text(monkeypatch, text="5")
 
     service = MemoirPoignancyService(
         repository=repo,
         config=None,
         llm_config={"base_url": "http://example.invalid/v1", "model": "m", "api_key": "k"},
     )
-    # drive house caller
     assert service._house_llm_call("hello") == "5"
 
-    assert captured["factory_kwargs"].get("transient_max") == 1
-    assert captured["factory_kwargs"].get("timeout_max") == 1
-    assert captured["factory_kwargs"].get("wall_clock_cap_s") == 30.0
+    call = calls[0]
+    assert call["per_attempt_timeout_s"] == 30.0
+    # THE HARD TOTAL CAP: 30 + 2 + 30 = 62 s.
+    assert call["total_cap_s"] == _expected_total_cap(30.0) == 62.0
+    assert call["transient_max"] == 1
+    assert call["timeout_max"] == 1
+    assert call["sdk_max_retries"] == 0
+    assert call["temperature"] == 0.0
 
 
-def test_s6_poignancy_httpx_timeout(engine, monkeypatch):
-    """S6: constructed client's httpx timeout is 30.0."""
+def test_s6_poignancy_client_deadline(engine, monkeypatch):
+    """S6: the constructed client's request deadline is 30.0 — and it streams."""
     repo = MemoirRepository(engine)
-
-    created = []
-    calls = []
-
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            calls.append(kwargs)
-            return _fake_response("5")
-
-    class _FakeChat:
-        def __init__(self):
-            self.completions = _FakeCompletions()
-
-    class _FakeClient:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-            created.append(self)
-            self.chat = _FakeChat()
-
-    monkeypatch.setattr(openai, "OpenAI", _FakeClient)
-
-    def _fake_invoke(factory, llm_config, **kwargs):
-        return factory()
-
-    import daemon.services.llm_failover as failover
-
-    monkeypatch.setattr(failover, "invoke_raw_with_failover", _fake_invoke)
-    monkeypatch.setattr(failover, "current_failover_url", lambda: None)
+    created = _install_recording_client(monkeypatch, text="5")
 
     service = MemoirPoignancyService(
         repository=repo,
@@ -355,6 +260,7 @@ def test_s6_poignancy_httpx_timeout(engine, monkeypatch):
     assert service._house_llm_call("hello") == "5"
 
     assert len(created) == 1
-    timeout = created[0].kwargs["timeout"]
-    assert float(timeout.read) == 30.0
-    assert float(timeout.connect) == 5.0
+    kwargs = created[0].kwargs
+    assert kwargs["request_timeout"] == 30.0
+    assert kwargs["max_retries"] == 0
+    assert kwargs["streaming"] is True

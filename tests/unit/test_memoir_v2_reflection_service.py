@@ -986,29 +986,31 @@ def test_the_failover_path_can_swap_on_the_real_lifespan_dict():
     )
 
 
-def test_the_service_preserves_the_backup_value_to_the_failover_facade(
+def test_the_service_preserves_the_backup_value_to_the_shared_helper(
     monkeypatch,
 ):
-    """THE SERVICE→FACADE HOP: the value survives the service seam.
+    """THE SERVICE→HELPER HOP: the value survives the service seam.
 
-    The helper hands the service a dict; the service stores it and
-    hands it to ``invoke_raw_with_failover``. A strip introduced at
-    EITHER seam (the service's ``__init__`` or ``_house_llm_call``)
-    must turn this RED — the value is dropped between the helper and
-    the facade.
+    The helper hands the service a dict; the service stores it and hands
+    it to ``stream_text`` (which hands the ORIGINAL dict to the HA facade
+    — the facade reads ``base_url_backup`` from it). A strip introduced
+    at EITHER seam (the service's ``__init__`` or ``_house_llm_call``)
+    must turn this RED — the value is dropped between the helper and the
+    facade.
     """
-    from daemon.services import llm_failover as failover_module
     from daemon.services.memoir_reflection_service import (
         MemoirReflectionService,
     )
 
     captured: dict = {}
 
-    def _capture(factory, llm_config, **kwargs):
-        captured["llm_config"] = llm_config
+    def _capture(**kwargs):
+        captured.update(kwargs)
         return "ok"
 
-    monkeypatch.setattr(failover_module, "invoke_raw_with_failover", _capture)
+    monkeypatch.setattr(
+        "daemon.services.embedded_llm_stream.stream_text", _capture
+    )
 
     service = MemoirReflectionService(
         reflection_repository=object(),
@@ -1018,7 +1020,7 @@ def test_the_service_preserves_the_backup_value_to_the_failover_facade(
     service._house_llm_call("a prompt")
 
     assert "llm_config" in captured, (
-        "the house lane MUST route through the failover facade"
+        "the house lane MUST route through the shared streaming helper"
     )
     assert captured["llm_config"].get("base_url_backup") == _LIFESPAN_BACKUP_URL, (
         "the backup VALUE must survive the SERVICE→FACADE hop — a strip "
@@ -1026,7 +1028,7 @@ def test_the_service_preserves_the_backup_value_to_the_failover_facade(
     )
 
 
-def test_the_house_llm_client_disables_the_sdk_retry(monkeypatch):
+def test_the_house_llm_call_disables_the_sdk_retry(monkeypatch):
     """F: the SDK's OWN retry is OFF — the facade owns the discipline.
 
     The openai SDK's default ``max_retries=2`` issues up to THREE HTTP
@@ -1035,26 +1037,19 @@ def test_the_house_llm_client_disables_the_sdk_retry(monkeypatch):
     LLM call into up to 18 HTTP requests. The house lane sets 0 (see
     ``daemon/plugin_subsystem/opendesign/generate.py``).
     """
-    import openai
-
     from daemon.services.memoir_reflection_service import (
         MemoirReflectionService,
     )
 
     captured: dict = {}
 
-    class _FakeCompletions:
-        def create(self, **kwargs):
-            message = type("Message", (), {"content": "ok"})()
-            choice = type("Choice", (), {"message": message})()
-            return type("Response", (), {"choices": [choice]})()
+    def _capture(**kwargs):
+        captured.update(kwargs)
+        return "ok"
 
-    class _FakeClient:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-            self.chat = type("Chat", (), {"completions": _FakeCompletions()})()
-
-    monkeypatch.setattr(openai, "OpenAI", _FakeClient)
+    monkeypatch.setattr(
+        "daemon.services.embedded_llm_stream.stream_text", _capture
+    )
 
     service = MemoirReflectionService(
         reflection_repository=object(),
@@ -1068,9 +1063,9 @@ def test_the_house_llm_client_disables_the_sdk_retry(monkeypatch):
     )
     service._house_llm_call("a prompt")
 
-    assert captured.get("max_retries") == 0, (
-        "the SDK's own retry MUST be OFF (max_retries=0) — the default 2 "
-        "turns the facade's 6-attempt ladder into up to 18 HTTP requests "
+    assert captured.get("sdk_max_retries") == 0, (
+        "the SDK's own retry MUST be OFF (sdk_max_retries=0) — the default "
+        "2 turns the facade's 6-attempt ladder into up to 18 HTTP requests "
         "per LLM call"
     )
 

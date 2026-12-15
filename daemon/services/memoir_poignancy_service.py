@@ -663,82 +663,97 @@ class MemoirPoignancyService:
     # ── the house LLM lane ───────────────────────────────────────────────
 
     def _house_llm_call(self, prompt: str) -> str:
-        """The house LLM call: failover + a bounded client.
+        """The house LLM call: the shared STREAMING helper + a hard total cap.
 
-        :func:`daemon.services.llm_failover.invoke_raw_with_failover` is
-        the ONLY entry point (the house pattern); the factory is
-        re-entrant so every retry attempt reads the CURRENT failover
-        URL.
+        THE SEAM IS :func:`daemon.services.embedded_llm_stream.stream_text`
+        — the ONE helper every embedded (non-graph) LLM caller uses.  It
+        puts ``"stream": true`` on the wire, so llm-supervisor-proxy
+        emits ``: connected`` and a ``: heartbeat`` SSE comment every
+        5 s and Cloudflare's ~125 s read window can never kill the call
+        (a NON-streamed request sends zero bytes until the generation
+        completes and dies with HTTP 524).
 
-        The client construction matches the reflection lane's CORRECTED
-        one: the SDK's own retry is OFF (``max_retries=0`` — the facade
-        owns the retry discipline) and the RAW dict keeps
-        ``base_url_backup`` so the facade can actually swap.
+        THE LANE'S DELIBERATE SEMANTICS ARE UNCHANGED — only the
+        MECHANICS moved:
+
+        * the SDK's own retry is still OFF (``sdk_max_retries=0`` — the
+          facade owns the retry discipline);
+        * the RAW dict still keeps ``base_url_backup`` so the facade can
+          actually swap (the helper hands the ORIGINAL dict to the
+          facade, which reads the backup from it);
+        * the retry discipline is still THIN: ``transient_max=1`` /
+          ``timeout_max=1`` = ONE attempt per endpoint — the 30 s
+          per-call timeout is never multiplied by the ladder;
+        * the per-attempt read deadline is still the lane's own
+          ``call_timeout_s`` (30 s);
+        * the TOTAL worst case is still ``T + backoff + T`` =
+          30 + ~1-2 + 30 = 62 s — and it is now ENFORCED: the helper's
+          ``total_cap_s`` is a HARD mid-flight cut, where the facade's
+          ``wall_clock_cap_s`` was only a BETWEEN-attempts stop.  The
+          cap is DERIVED from the lane's own timeout so it rides the
+          knob with the per-attempt deadline (30 + 2 + 30 = 62 s at the
+          shipped baseline);
+        * the empty-response guard and its error strings are unchanged.
         """
-        from daemon.services.llm_failover import (
-            current_failover_url,
-            invoke_raw_with_failover,
+        from daemon.services.embedded_llm_stream import stream_text
+        from daemon.services.memoir_reflection_service import (
+            MEMOIR_LLM_CALL_BACKOFF_MAX_S,
         )
 
         config = self._llm_config
         model = str(config.get("model") or "gpt-4")
-        api_key = str(config.get("api_key") or "")
-        base_url = config.get("base_url")
         timeout_s = float(self._settings.call_timeout_s)
 
-        def _factory() -> str:
-            import openai
-
-            from daemon.services.memoir_reflection_service import httpx_timeout
-
-            url = current_failover_url() or base_url
-            client = openai.OpenAI(
-                api_key=api_key,
-                base_url=url or None,
-                timeout=httpx_timeout(timeout_s),
-                # THE SDK'S OWN RETRY IS OFF — the house lane's rule: the
-                # facade's 6-attempt ladder (3 without a backup) would
-                # silently become up to 18 HTTP requests per scoring call
-                # and inflate the failure window.
-                max_retries=0,
-            )
-            response = client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.0,
-            )
-            choices = getattr(response, "choices", None) or []
-            if not choices:
-                raise ValueError("poignancy_response_empty: no choices")
-            message = getattr(choices[0], "message", None)
-            content = getattr(message, "content", None)
-            if not content:
-                raise ValueError("poignancy_response_empty: no content")
-            return str(content)
-
-        result = invoke_raw_with_failover(
-            _factory,
-            self._llm_config,
-            transient_max=1,
-            timeout_max=1,
-            wall_clock_cap_s=timeout_s,
-        )
+        # THE TOTAL CAP IS THE LANE'S DOCUMENTED WORST CASE:
+        #   30 s (the first attempt)
+        # + ~1-2 s of backoff (``wait_exponential_jitter()``)
+        # + 30 s (the last attempt)
+        # ≈ 62 s.
+        #
+        # IT IS DERIVED, NOT HARD-CODED, so the cap RIDES the lane's own
+        # ``call_timeout_s`` knob exactly like the per-attempt deadline
+        # does (a hard-coded 62.0 would widen the bound at any smaller
+        # knob).  At the SHIPPED baseline (30 s) it IS 62.0 s.
+        #
         # WHY these kwargs: the poignancy lane keeps its OWN knob (it is
         # a separate lane with its own worker and config section, so it does
         # NOT borrow the reflection lane's knob); the cap moves with it.
         # transient_max=1 / timeout_max=1: the facade's convention is
         # transient_max=N allows N-1 retries, so a 30 s per-call timeout
-        # is never multiplied by the retry ladder.  The facade's
-        # stop_after_delay fires BETWEEN attempts, so the per-attempt
-        # httpx timeout is the real mid-call cut.
-        # The cap TIGHTENS the previously inherited shared cap (the
-        # facade's 45.0 s default, daemon/services/llm_failover.py) down
-        # to the lane's own 30 s.  Because stop_after_delay fires BETWEEN
-        # attempts, the true worst case here is 30 s (the first attempt) +
-        # ~1-2 s backoff + 30 s (the last attempt) ≈ 62 s — and inside a
-        # tick the tick's own asyncio.wait_for
-        # (memoir_poignancy_worker.py) binds first anyway.
-        return str(result)
+        # is never multiplied by the retry ladder.  Because the facade's
+        # stop_after_delay fires BETWEEN attempts, the true worst case
+        # here is 30 s (the first attempt) + ~1-2 s backoff + 30 s (the
+        # last attempt) ≈ 62 s — and inside a tick the tick's own
+        # asyncio.wait_for (memoir_poignancy_worker.py) binds first
+        # anyway.
+        total_cap_s = timeout_s + MEMOIR_LLM_CALL_BACKOFF_MAX_S + timeout_s
+
+        text = stream_text(
+            llm_config=config,
+            messages=[{"role": "user", "content": prompt}],
+            model=model,
+            temperature=0.0,
+            per_attempt_timeout_s=timeout_s,
+            total_cap_s=total_cap_s,
+            transient_max=1,
+            timeout_max=1,
+            sdk_max_retries=0,
+        )
+        # THE EMPTY-RESPONSE GUARD (the lane's own — the shared facade
+        # runs its own guard INSIDE its retry scope, so it usually fires
+        # FIRST; this is the lane's own last line).
+        #
+        # THE LEGACY PAIR, APPLIED TO THE STREAMED TEXT: the helper
+        # aggregates the provider's turn into ONE string, so the legacy
+        # "no choices" (the provider returned no choice at all) and "no
+        # content" (a choice whose text was empty) conditions COLLAPSE
+        # into the single empty-text case.  Both legacy error strings
+        # are kept VERBATIM.
+        if text is None:
+            raise ValueError("poignancy_response_empty: no choices")
+        if not text:
+            raise ValueError("poignancy_response_empty: no content")
+        return str(text)
 
 
 def _estimate_tokens(text: str) -> int:
