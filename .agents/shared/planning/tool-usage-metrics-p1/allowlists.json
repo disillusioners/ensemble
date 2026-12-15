@@ -1687,6 +1687,7 @@
       "task_schedule",
       "task_schedule_cancel",
       "task_schedule_list",
+      "task_schedule_run_now",
       "task_schedule_update",
       "tool_usage_digest"
     ],
@@ -2062,6 +2063,7 @@
     "task_schedule",
     "task_schedule_cancel",
     "task_schedule_list",
+    "task_schedule_run_now",
     "task_schedule_update",
     "terminate_instance",
     "time",
@@ -2129,11 +2131,11 @@
         "last_commit": "d3ff8f33b8e954aedbe57ab13a46550f515785c8"
       },
       "taxonomy": {
-        "content_sha256": "c7d40683013dbed179f0d5baa5f820f7e5d8eb610fe20c694649becab39b1433",
+        "content_sha256": "f6268ab573e469cadb9564b2ed32de44afce734e3479d6ad451faf028296dec8",
         "last_commit": "4d14ee26dfeb256e4e1d399e4fd1bfd9edc2b466"
       }
     },
-    "tree_commit": "a3fc4a230f47bc5caab15fe6a852dd54a3a3d2a2"
+    "tree_commit": "07af82de35ad99c141b36f32389891749c025ba9"
   },
   "runtime_only_categories": [
     "mcp",

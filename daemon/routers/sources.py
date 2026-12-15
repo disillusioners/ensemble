@@ -34,6 +34,12 @@ from daemon.services.scheduling_service import (
     _is_system_owned,
     assert_system_owned_writable,
 )
+from daemon.services.schedule_row_class import (
+    VERB_CONFIG_REPLACE,
+    VERB_ENABLE_DISABLE,
+    VERB_UPDATE,
+    is_system_row,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -415,32 +421,52 @@ async def update_source(source_id: str, source_update: SourceUpdate, request: Re
             }
         )
     
-    # C2/B1-R2: the system_owned guard (service layer; the ONE
-    # operator-only env override is honoured). A daemon-minted protected
-    # row must not be re-targeted through the generic sources API:
-    # name / config / autostart writes are REFUSED. (enabled=false is
-    # already refused above for scheduler rows; DELETE is refused in
-    # delete_source via the scheduler-lifecycle guard.)
-    guarded_fields = [
+    # C2/B1-R2 + A2 (system-schedule-row-class): the row-class guard. A
+    # daemon-minted protected row must not be re-targeted through the
+    # generic sources API: name / config / autostart writes AND the
+    # enable/disable toggle are REFUSED with the TYPED verb-family reason
+    # code (``enabled`` was previously NOT in ``guarded_fields`` — the
+    # ``scheduler`` type check above happens to cover scheduler rows, but a
+    # system row of another type would have slipped through). The legacy
+    # SYSTEM_OWNED string survives as ``legacy_code``; the ONE operator-only
+    # env override is honoured inside the chokepoint.
+    sensitive_fields = {
+        "name": VERB_UPDATE,
+        "config": VERB_CONFIG_REPLACE,
+        "autostart": VERB_UPDATE,
+        "enabled": VERB_ENABLE_DISABLE,
+    }
+    touched_fields = [
         field
         for field, value in (
             ("name", source_update.name),
             ("config", source_update.config),
             ("autostart", source_update.autostart),
+            ("enabled", source_update.enabled),
         )
         if value is not None
     ]
-    if guarded_fields and _is_system_owned(existing):
+    if touched_fields and is_system_row(existing):
+        # config wins the verb when it rides the request (the broader
+        # replace); otherwise the first touched field's verb.
+        verb = (
+            VERB_CONFIG_REPLACE
+            if "config" in touched_fields
+            else sensitive_fields[touched_fields[0]]
+        )
         try:
             assert_system_owned_writable(
                 existing,
-                operation="rest-update:" + ",".join(guarded_fields),
+                operation="rest-update:" + ",".join(touched_fields),
+                verb=verb,
             )
         except SystemOwnedScheduleError as exc:
             raise HTTPException(
                 status_code=403,
                 detail={
-                    "code": "SYSTEM_OWNED_WRITE_REFUSED",
+                    "code": getattr(exc, "code", None) or "SYSTEM_OWNED_WRITE_REFUSED",
+                    "legacy_code": "SYSTEM_OWNED_WRITE_REFUSED",
+                    "verb": getattr(exc, "verb", None),
                     "message": str(exc),
                 },
             )

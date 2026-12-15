@@ -10,7 +10,8 @@ parametrized over the registered agents ``["ari", "leader", "jober"]``
 2. ``test_meta_json_allowlist_subset_of_registry`` — every allow entry is a
    known tool or category (drift pin between meta.json and the registry).
 3. ``test_scheduling_category_resolves_with_four_tools`` — the category
-   module resolves and the four tool names are in the frozen universe.
+   module resolves and every tool name (five, incl. the A4 run-now verb)
+   is in the frozen universe.
 4. ``test_scheduling_section_no_system_internals`` — the ``## Scheduling``
    section of each tools_note carries ZERO system-internals tokens
    (docs/agent-prompt-writing-guide.md §1; update BOTH the guide and
@@ -38,6 +39,7 @@ SCHEDULING_TOOLS = (
     "task_schedule_list",
     "task_schedule_cancel",
     "task_schedule_update",
+    "task_schedule_run_now",
 )
 
 # Forbidden-token closure per docs/agent-prompt-writing-guide.md §1 (:15-28)

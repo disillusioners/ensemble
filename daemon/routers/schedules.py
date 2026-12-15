@@ -34,10 +34,20 @@ from daemon.services.scheduling_service import (
     LabelNamespaceUnavailable,
     SystemOwnedScheduleError,
     assert_system_owned_writable,
+    condition_summary,
     is_armed,
     live_label_conflict,
     listing_view,
     row_next_run,
+)
+from daemon.services.schedule_row_class import (
+    VERB_CONDITION_EDIT,
+    VERB_START,
+    VERB_STOP,
+    VERB_UPDATE,
+    is_system_row,
+    owner_class,
+    system_key_of,
 )
 from daemon.utils import parse_utc_datetime, validate_instance_mode
 from daemon.routers.sources import WEBHOOK_SECRET_MASK, _mask_source_config
@@ -218,6 +228,14 @@ async def list_schedules(request: Request, include_cancelled: bool = False):
                 last_execution_status=last_execution_status,
                 enabled=bool(getattr(src, "enabled", True)),
                 armed=is_armed(getattr(src, "enabled", True), getattr(src, "status", None)),
+                # A3 — the owner-class marker + system identity + condition
+                # summary (closed vocabulary: "system" | "agent").
+                owner=owner_class(src),
+                system_key=system_key_of(src),
+                condition_summary=condition_summary(
+                    (src.config or {}).get("condition"),
+                    metric=(src.config or {}).get("metric"),
+                ),
             ))
     return ScheduleListResponse(schedules=schedules)
 
@@ -394,6 +412,9 @@ async def get_schedule_by_id(schedule_id: str, request: Request):
         armed=detail.armed,
         condition=detail.condition,
         system_owned=detail.system_owned,
+        owner=detail.owner,
+        system_key=detail.system_key,
+        condition_summary=detail.condition_summary,
     )
 
 
@@ -419,12 +440,19 @@ async def cancel_schedule(schedule_id: str, request: Request):
     try:
         cancelled = await manager.scheduling_service.cancel_schedule(schedule_id)
     except SystemOwnedScheduleError as e:
-        # C2: the SERVICE guard refuses a system-owned row; REST inherits
-        # it. Map it to 403 (not the generic 404) so the caller can tell
-        # "protected" from "missing".
+        # C2/A1: the SERVICE row-class guard refuses a system row; REST
+        # inherits it. Map it to 403 (not the generic 404) so the caller can
+        # tell "protected" from "missing". The TYPED per-verb reason code
+        # reaches the wire in ``code``; the historical literal survives as
+        # ``legacy_code`` (alias for older clients/pins).
         raise HTTPException(
             status_code=403,
-            detail={"code": "SCHEDULE_SYSTEM_OWNED", "message": str(e)},
+            detail={
+                "code": getattr(e, "code", None) or "SCHEDULE_SYSTEM_OWNED",
+                "legacy_code": "SCHEDULE_SYSTEM_OWNED",
+                "verb": getattr(e, "verb", None),
+                "message": str(e),
+            },
         )
     except LabelNamespaceUnavailable as e:
         raise HTTPException(
@@ -520,17 +548,31 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
             },
         )
 
-    # C2: SYSTEM-OWNED PROTECTION. The PUT route merges a FREE-FORM config
+    # C2/A1: SYSTEM-OWNED PROTECTION. The PUT route merges a FREE-FORM config
     # (condition / agent / message / paused) and writes the row directly —
     # it does not pass through ``scheduling_service.update_schedule``, so
     # the service guard cannot be inherited implicitly. Read it explicitly
     # here (default-REFUSE; the single operator override is the daemon env).
+    # The VERB family is derived from WHAT the request touches: an incoming
+    # ``condition`` key is the condition-edit family; anything else is the
+    # update family. ``reason_code`` carries the typed code.
+    _put_verb = (
+        VERB_CONDITION_EDIT
+        if isinstance(schedule_update.config, dict)
+        and "condition" in schedule_update.config
+        else VERB_UPDATE
+    )
     try:
-        assert_system_owned_writable(existing, operation="rest-put-config-merge")
+        assert_system_owned_writable(existing, operation=_put_verb, verb=_put_verb)
     except SystemOwnedScheduleError as exc:
         raise HTTPException(
             status_code=403,
-            detail={"code": "SCHEDULE_SYSTEM_OWNED", "message": str(exc)},
+            detail={
+                "code": getattr(exc, "code", None) or "SCHEDULE_SYSTEM_OWNED",
+                "legacy_code": "SCHEDULE_SYSTEM_OWNED",
+                "verb": getattr(exc, "verb", None),
+                "message": str(exc),
+            },
         )
 
     # sched-metric-rest — condition write-boundary validation. When the
@@ -729,6 +771,12 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
         last_execution_status=last_execution_status,
         enabled=bool(row_enabled),
         armed=is_armed(row_enabled, row_status),
+        owner=owner_class(updated),
+        system_key=system_key_of(updated),
+        condition_summary=condition_summary(
+            (updated.config or {}).get("condition"),
+            metric=(updated.config or {}).get("metric"),
+        ),
     )
 
 
@@ -783,6 +831,69 @@ async def trigger_schedule(schedule_id: str, request: Request):
                 "code": "SCHEDULE_ALREADY_CANCELLED",
                 "message": f"Schedule {schedule_id} is cancelled and cannot be triggered (cancel is terminal)",
             },
+        )
+
+    # A4 (system-schedule-row-class): a SYSTEM row's manual trigger is
+    # ALLOWED, but it MUST route through the SAME pre_dispatch fence path an
+    # automatic fire uses — the owning service's ``run_now()`` (fresh tick ->
+    # evaluator -> follow_through -> Fences.pre_dispatch -> dispatch). It is
+    # CALLED, never reimplemented: rule 6 (one lane / 24 h / population),
+    # rule 3 (in-flight census), the post-void backoff, class admissibility
+    # and rule 5's always-report receipt run INSIDE the owner. THE DAEMON
+    # EVALUATOR IS THE ONLY AUTHORISER — a run with no sustained verdict
+    # dispatches nothing.
+    #
+    # EVERY fence refusal reaches the wire as a TYPED code + message in the
+    # same envelope shape the FE parses (``extractApiErrorCode`` /
+    # ``extractApiErrorMessage``): caller-not-permitted -> 403, every other
+    # refusal (lane in flight / 24h window / backoff / not authorised /
+    # degraded / unavailable / generic fence) -> 409. ``legacy_code`` keeps
+    # the historical SYSTEM_OWNED literal as an alias.
+    if is_system_row(source):
+        try:
+            outcome = await manager.scheduling_service.run_schedule_now(
+                schedule_id,
+                caller_instance_id="",
+                caller_agent_id="",  # REST operator path: no agent identity
+                reason="REST /trigger",
+            )
+        except SystemOwnedScheduleError as exc:
+            code = getattr(exc, "code", None) or "SCHEDULE_SYSTEM_OWNED"
+            status = (
+                403
+                if code == "SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED"
+                else 409
+            )
+            raise HTTPException(
+                status_code=status,
+                detail={
+                    "code": code,
+                    "legacy_code": "SCHEDULE_SYSTEM_OWNED",
+                    "verb": getattr(exc, "verb", None),
+                    "message": str(exc),
+                },
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=ErrorResponse(
+                    code=ErrorCodes.INTERNAL_ERROR,
+                    message=f"Failed to trigger schedule: {exc}",
+                ).model_dump(),
+            )
+        return ScheduleTriggerResponse(
+            execution_id=str(
+                (outcome or {}).get("execution_id")
+                or (outcome or {}).get("lane_ref")
+                or ""
+            ),
+            schedule_id=schedule_id,
+            message=(
+                "System schedule run-now dispatched through the owning "
+                "service's fence path"
+                if (outcome or {}).get("dispatched")
+                else "System schedule run-now completed (nothing dispatched)"
+            ),
         )
 
     # Check if registry has the source
@@ -875,6 +986,24 @@ async def start_schedule(schedule_id: str, request: Request):
             detail={
                 "code": "SCHEDULE_ALREADY_CANCELLED",
                 "message": f"Schedule {schedule_id} is cancelled and cannot be started (cancel is terminal)",
+            },
+        )
+
+    # A2 (system-schedule-row-class): a SYSTEM row must NOT be started by an
+    # ordinary caller either — starting/arming a protected lane's adapter is
+    # a lifecycle mutation, refused by the row-class chokepoint (the typed
+    # reason code rides ``reason_code``; default-REFUSE, the operator env is
+    # the only override).
+    try:
+        assert_system_owned_writable(source, operation="rest-start", verb=VERB_START)
+    except SystemOwnedScheduleError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": getattr(exc, "code", None) or "SCHEDULE_SYSTEM_OWNED",
+                "legacy_code": "SCHEDULE_SYSTEM_OWNED",
+                "verb": getattr(exc, "verb", None),
+                "message": str(exc),
             },
         )
 
@@ -989,15 +1118,21 @@ async def stop_schedule(schedule_id: str, request: Request):
             },
         )
 
-    # C2: a SYSTEM-OWNED schedule cannot be stopped by an ordinary caller —
-    # stopping the disk-watchdog backstop silences the protected hourly
-    # lane. Default-REFUSE (the operator override is the daemon env).
+    # C2/A1: a SYSTEM row cannot be stopped by an ordinary caller — stopping
+    # the disk-watchdog backstop silences the protected hourly lane.
+    # Default-REFUSE (the operator override is the daemon env); the typed
+    # reason code rides ``reason_code``.
     try:
-        assert_system_owned_writable(source, operation="rest-stop")
+        assert_system_owned_writable(source, operation="rest-stop", verb=VERB_STOP)
     except SystemOwnedScheduleError as exc:
         raise HTTPException(
             status_code=403,
-            detail={"code": "SCHEDULE_SYSTEM_OWNED", "message": str(exc)},
+            detail={
+                "code": getattr(exc, "code", None) or "SCHEDULE_SYSTEM_OWNED",
+                "legacy_code": "SCHEDULE_SYSTEM_OWNED",
+                "verb": getattr(exc, "verb", None),
+                "message": str(exc),
+            },
         )
 
     # Stop the scheduler adapter

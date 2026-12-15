@@ -172,7 +172,10 @@ async def test_rest_delete_refuses_system_owned(repo, registry):
     with pytest.raises(HTTPException) as ei:
         await delete_route(SOURCE_ID, _request(manager))
     assert ei.value.status_code == 403
-    assert ei.value.detail["code"] == "SCHEDULE_SYSTEM_OWNED"
+    # The TYPED per-verb reason reaches the wire; the historical literal
+    # survives as the ``legacy_code`` alias (system-schedule-row-class A1).
+    assert ei.value.detail["code"] == "SYSTEM_SCHEDULE_CANCEL"
+    assert ei.value.detail["legacy_code"] == "SCHEDULE_SYSTEM_OWNED"
 
 
 @pytest.mark.asyncio
@@ -190,7 +193,9 @@ async def test_rest_put_config_merge_refuses_system_owned():
     with pytest.raises(HTTPException) as ei:
         await put_route(SOURCE_ID, body, _request(manager))
     assert ei.value.status_code == 403
-    assert ei.value.detail["code"] == "SCHEDULE_SYSTEM_OWNED"
+    # A ``condition`` in the incoming config is the CONDITION-EDIT family.
+    assert ei.value.detail["code"] == "SYSTEM_SCHEDULE_CONDITION_EDIT"
+    assert ei.value.detail["legacy_code"] == "SCHEDULE_SYSTEM_OWNED"
 
 
 @pytest.mark.asyncio
@@ -207,7 +212,8 @@ async def test_rest_stop_refuses_system_owned():
     with pytest.raises(HTTPException) as ei:
         await stop_route(SOURCE_ID, _request(manager))
     assert ei.value.status_code == 403
-    assert ei.value.detail["code"] == "SCHEDULE_SYSTEM_OWNED"
+    assert ei.value.detail["code"] == "SYSTEM_SCHEDULE_STOP"
+    assert ei.value.detail["legacy_code"] == "SCHEDULE_SYSTEM_OWNED"
 
 
 @pytest.mark.asyncio

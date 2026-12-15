@@ -12,7 +12,8 @@ input models INSIDE the tool factory bodies::
     daemon/tools/board_link.py    BoardLinkInput
     daemon/tools/scheduling.py    TaskScheduleInput, TaskScheduleListInput,
                                   TaskScheduleCancelInput,
-                                  TaskScheduleUpdateInput
+                                  TaskScheduleUpdateInput,
+                                  TaskScheduleRunNowInput (A4 run-now verb)
     daemon/tools/view_write.py    ViewWriteInput
 
 A ``class X(BaseModel)`` statement inside a function body executes on
@@ -24,7 +25,7 @@ CALLER-supplied ``args_schema``, not a decorator-inferred one.  Hoisting
 the classes to module level makes them build ONCE at import, after which
 the registry serves every assembly from cache.
 
-Four pins, in order of strength:
+Five pins, in order of strength:
 
 * **(a) MODULE-LEVEL** — every one of the fourteen classes is a
   module-level attribute of its module, carries a module-level
@@ -81,7 +82,7 @@ FIXTURE_PATH = (
     Path(__file__).parent / "fixtures" / "module_level_inputs_a_base.json"
 )
 
-#: The fourteen hoisted classes -> (module, class name).
+#: The fifteen hoisted classes -> (module, class name).
 HOISTED_CLASSES: list[tuple[str, str]] = [
     ("daemon.tools.job_queue", "JobCreateInput"),
     ("daemon.tools.job_queue", "JobContinueInput"),
@@ -96,6 +97,7 @@ HOISTED_CLASSES: list[tuple[str, str]] = [
     ("daemon.tools.scheduling", "TaskScheduleListInput"),
     ("daemon.tools.scheduling", "TaskScheduleCancelInput"),
     ("daemon.tools.scheduling", "TaskScheduleUpdateInput"),
+    ("daemon.tools.scheduling", "TaskScheduleRunNowInput"),
     ("daemon.tools.view_write", "ViewWriteInput"),
 ]
 
@@ -114,6 +116,7 @@ TOOL_FOR_CLASS: dict[str, str] = {
     "TaskScheduleListInput": "task_schedule_list",
     "TaskScheduleCancelInput": "task_schedule_cancel",
     "TaskScheduleUpdateInput": "task_schedule_update",
+    "TaskScheduleRunNowInput": "task_schedule_run_now",
     "ViewWriteInput": "view_write",
 }
 
@@ -461,6 +464,7 @@ def test_base_fixture_covers_every_factory_and_tool():
             "task_schedule_list",
             "task_schedule_cancel",
             "task_schedule_update",
+            "task_schedule_run_now",
         ],
         "create_view_write_tools": ["view_write"],
     }

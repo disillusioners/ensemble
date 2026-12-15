@@ -173,3 +173,79 @@ def test_no_enable_disable_managed_key_for_service():
     assert "disk_watchdog_enabled" not in keys
     for key in keys:
         assert "enable" not in key or "watchdog" not in key
+
+
+# ---------------------------------------------------------------------------
+# A4 extension (system-schedule-row-class, 2026-12-15): the SCHEDULING
+# run-now verb routes through the SAME fence path — pinned statically so a
+# future "just call manual_trigger for system rows too" shortcut, or a
+# re-implementation of the fence, goes RED.  In-process only: these are
+# SOURCE pins — no DSN, no subprocess, no live census.
+# ---------------------------------------------------------------------------
+
+_SCHEDULING_SERVICE = (
+    pathlib.Path(__file__).parents[4] / "daemon/services/scheduling_service.py"
+)
+_SCHEDULING_TOOLS = (
+    pathlib.Path(__file__).parents[4] / "daemon/tools/scheduling.py"
+)
+
+
+def _function_code(path: pathlib.Path, func_name: str) -> str:
+    """The ast-unparsed CODE of one top-level function (docstring kept is
+    irrelevant — the tokens pinned here never live in prose)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == func_name:
+            return ast.unparse(node)
+    raise AssertionError(f"{func_name} not found in {path.name}")
+
+
+def test_run_now_delegates_to_the_owner_run_now():
+    """The scheduling service's run-now CALLS the owning service's
+    ``run_now`` — it never reimplements the fence."""
+    code = _function_code(_SCHEDULING_SERVICE, "run_schedule_now")
+    assert ".run_now(" in code, "run_schedule_now must CALL svc.run_now(...)"
+    # The fence + dispatch entry stay OWNED by the watchdog service.
+    assert "pre_dispatch" not in code
+    assert "dispatch_reclaim_lane" not in code
+
+
+def test_run_now_path_carries_no_dsn_or_subprocess_census():
+    """K4(a) discipline on the run-now path: in-process census only — the
+    scheduling service/tools carry NO subprocess call, NO --allow-db flag,
+    NO live DSN token."""
+    forbidden = (
+        "subprocess",
+        "disk_inflight_detector",
+        "--allow-db",
+        "PGPASSWORD",
+        "DATABASE_URL",
+        "POSTGRES_DSN",
+        "psql",
+        "os.system",
+        "os.spawn",
+    )
+    for path in (_SCHEDULING_SERVICE, _SCHEDULING_TOOLS):
+        text = path.read_text(encoding="utf-8")
+        offenders = [token for token in forbidden if token in text]
+        assert not offenders, f"{path.name}: forbidden run-now paths {offenders}"
+
+
+def test_run_now_refusal_taxonomy_is_typed():
+    """Every fence refusal has a TYPED code (the closed run-now taxonomy) —
+    the run-now verb cannot bypass the evaluator to a raw error."""
+    from daemon.services.schedule_row_class import RUN_NOW_REASON_CODES
+
+    assert RUN_NOW_REASON_CODES == frozenset(
+        {
+            "SYSTEM_SCHEDULE_RUN_NOW_FENCE_REFUSED",
+            "SYSTEM_SCHEDULE_RUN_NOW_LANE_IN_FLIGHT",
+            "SYSTEM_SCHEDULE_RUN_NOW_LANE_WINDOW",
+            "SYSTEM_SCHEDULE_RUN_NOW_BACKOFF",
+            "SYSTEM_SCHEDULE_RUN_NOW_NOT_AUTHORISED",
+            "SYSTEM_SCHEDULE_RUN_NOW_CONFIG_DEGRADED",
+            "SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED",
+            "SYSTEM_SCHEDULE_RUN_NOW_UNAVAILABLE",
+        }
+    )

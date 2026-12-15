@@ -121,6 +121,7 @@ def test_base_fixture_covers_the_scheduling_factory_and_roster():
         "task_schedule_list",
         "task_schedule_cancel",
         "task_schedule_update",
+        "task_schedule_run_now",
     ], "the BASE fixture's scheduling tool roster drifted"
 
     # meta provenance must be present and match the captured base commit

@@ -1,4 +1,4 @@
-"""Agent-facing scheduling tools — the ``scheduling`` category (4 tools).
+"""Agent-facing scheduling tools — the ``scheduling`` category (5 tools).
 
 Thin closure layer over ``daemon.services.scheduling_service``. The tools
 inject caller identity (instance id, agent id) and translate user-stated
@@ -33,6 +33,14 @@ from ._schema_registry import tool
 from ._tool_registry import register_tool_category
 from ._truncate import truncate_dict_result
 
+from daemon.services.schedule_row_class import (
+    VERB_CANCEL,
+    VERB_RUN_NOW,
+    SystemScheduleRefused,
+    assert_row_mutable,
+    refusal_code_for,
+)
+
 _GC_DISCLOSURE = (
     "pause (resumable; a schedule left paused past the configured "
     "retention window (default 14d) is garbage-collected — history "
@@ -53,6 +61,9 @@ Tools in this category:
 - ``task_schedule_list``   — list scheduled tasks (cancelled hidden by default)
 - ``task_schedule_cancel`` — cancel a scheduled task (terminal, history preserved)
 - ``task_schedule_update`` — update a scheduled task (reschedule, pause, resume)
+- ``task_schedule_run_now`` — run a scheduled task immediately (system rows
+  route through the owning service's fence path; the daemon evaluator is the
+  only authoriser)
 
 Timezone rule: a user-stated time (``when``) is interpreted in the
 supplied ``timezone``; when omitted, the user timezone setting (the
@@ -117,6 +128,14 @@ class TaskScheduleCancelInput(BaseModel):
     label: Annotated[str | None, Field(default=None, description="Schedule label — alternative to source_id (exact match; resolves to the LIVE row that owns it)")]
 
 
+class TaskScheduleRunNowInput(BaseModel):
+    """Input schema for task_schedule_run_now."""
+
+    source_id: Annotated[str | None, Field(default=None, description="Schedule ID (from task_schedule_list)")]
+    label: Annotated[str | None, Field(default=None, description="Schedule label — alternative to source_id (exact match; resolves to the LIVE row that owns it)")]
+    reason: Annotated[str, Field(default="manual run requested", max_length=500, description="Why the manual run is requested (echoed in the receipt)")]
+
+
 class TaskScheduleUpdateInput(BaseModel):
     """Input schema for task_schedule_update."""
 
@@ -137,7 +156,7 @@ def create_scheduling_tools(
     agent_id: str = "",
     agent_tag: str | None = None,
 ) -> list:
-    """Build the four scheduling tools for one instance/agent.
+    """Build the five scheduling tools for one instance/agent.
 
     Args:
         scheduling_service: The ``daemon.services.scheduling_service``
@@ -157,7 +176,7 @@ def create_scheduling_tools(
             other per-instance factories (``create_job_tools`` et al.).
 
     Returns:
-        A list of the four ``@tool``-decorated callables.
+        A list of the five ``@tool``-decorated callables.
     """
     caller_agent_id = agent_id
     caller_instance_id = current_instance_id
@@ -241,8 +260,8 @@ def create_scheduling_tools(
                     f"(got source_id={source_id!r}, label={label!r})"
                 )
             resolved_id = source_id
-            resolved_system_owned = False
             resolved_name = label if label is not None else source_id
+            resolved_row: Any = None
             if label is not None:
                 if source_repo is None:
                     return _error("label resolution unavailable: source repository not wired")
@@ -263,22 +282,16 @@ def create_scheduling_tools(
                 # ``daemon.services.scheduling_service.resolve_label_row``.
                 from daemon.services.scheduling_service import resolve_label_row
 
-                row = await asyncio.to_thread(
+                resolved_row = await asyncio.to_thread(
                     resolve_label_row, source_repo, label
                 )
-                if row is None:
+                if resolved_row is None:
                     return _error(f"No schedule found with label {label!r}")
-                resolved_id = row.source_id
-                resolved_name = row.name
-                # Strict ``is True``: a test double row (MagicMock)
-                # carries a truthy mock attr that is NOT the protection
-                # flag — only a REAL row with system_owned=True refuses.
-                resolved_system_owned = (
-                    getattr(row, "system_owned", None) is True
-                )
+                resolved_id = resolved_row.source_id
+                resolved_name = resolved_row.name
             else:
-                # source_id path: resolve the row so the SYSTEM-OWNED
-                # protection gate (below) can read the flag before the
+                # source_id path: resolve the row so the row-class
+                # protection gate (below) can read the class before the
                 # terminal cancel lands. Read the row via the source
                 # repository (the SAME configured repo the label path
                 # uses) on a worker thread — no event-loop blocking.
@@ -287,7 +300,6 @@ def create_scheduling_tools(
                 # preserved for non-system rows). The service's
                 # get_schedule is a fallback ONLY when no repo is
                 # wired (partial-init / test doubles).
-                resolved_row = None
                 if source_repo is not None:
                     resolved_row = await asyncio.to_thread(
                         source_repo.get_source_config, source_id
@@ -297,9 +309,7 @@ def create_scheduling_tools(
                         detail = await scheduling_service.get_schedule(source_id)
                         if detail is not None:
                             resolved_name = detail.label
-                            resolved_system_owned = (
-                                getattr(detail, "system_owned", None) is True
-                            )
+                            resolved_row = detail
                     except Exception as fallback_exc:  # noqa: BLE001
                         logger.debug(
                             "cancel protection fallback read failed: %s",
@@ -309,44 +319,31 @@ def create_scheduling_tools(
                     resolved_name = (
                         getattr(resolved_row, "name", None) or source_id
                     )
-                    # Strict ``is True`` (a MagicMock detail must not
-                    # trip the gate — same rationale as the label path).
-                    resolved_system_owned = (
-                        getattr(resolved_row, "system_owned", None) is True
+            # ROW-CLASS PROTECTION (A1/A2 chokepoint): a SYSTEM row
+            # (``system_owned`` OR a non-null ``config["system_key"]``) is
+            # NOT agent-cancellable — the disk-watchdog hourly backstop is
+            # the motivating protected row and "an agent cancels the
+            # critical disk lane in one call" must be impossible.  The
+            # chokepoint raises the TYPED refusal; the tool MAPS it to a
+            # loud terminal error echo (tools never raise). The service
+            # inherits the SAME guard for every non-tool caller (default-
+            # refuse -> REST 403); the ONLY override is the operator
+            # daemon env.
+            if resolved_row is not None:
+                try:
+                    assert_row_mutable(resolved_row, verb=VERB_CANCEL)
+                except SystemScheduleRefused as refusal:
+                    logger.warning(
+                        "task_schedule_cancel refused SYSTEM-OWNED schedule: "
+                        "source_id=%s, label=%r, code=%s, caller_agent_id=%s, "
+                        "caller_instance_id=%s",
+                        resolved_id,
+                        resolved_name,
+                        refusal.code,
+                        caller_agent_id,
+                        caller_instance_id,
                     )
-            if resolved_system_owned:
-                # SYSTEM-OWNED PROTECTION (disk-watchdog commission,
-                # 2026-12-13): the row was minted by a daemon service.
-                # The Emperor's ruling: system-owned schedules are NOT
-                # agent-cancellable — the disk-watchdog hourly backstop
-                # is the motivating protected row, and "an agent cancels
-                # the critical disk lane in one call" must be
-                # impossible. The tool NEVER raises (house rule), so the
-                # refusal is a loud terminal error echo; the operator
-                # path (REST DELETE) inherits the SAME service-layer guard
-                # (default-refuse -> 403); the ONLY override is the daemon
-                # env.
-                logger.warning(
-                    "task_schedule_cancel refused SYSTEM-OWNED schedule: "
-                    "source_id=%s, label=%r, caller_agent_id=%s, "
-                    "caller_instance_id=%s",
-                    resolved_id,
-                    resolved_name,
-                    caller_agent_id,
-                    caller_instance_id,
-                )
-                return _error(
-                    f"REFUSED — schedule {resolved_name!r} "
-                    f"(source_id={resolved_id}) is SYSTEM-OWNED "
-                    "(protected). Emperor's ruling (system-disk-metric-alert "
-                    "commission, 2026-12-13): system-owned schedules are "
-                    "NOT agent-cancellable; the disk-watchdog hourly "
-                    "backstop is the motivating protected row and an agent "
-                    "cancelling the critical disk lane must be impossible. "
-                    "REST DELETE also refuses by default; the ONLY override "
-                    "is the operator daemon env "
-                    "ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE=1."
-                )
+                    return _error(str(refusal))
             result = await scheduling_service.cancel_schedule(resolved_id)
             echo: dict[str, Any] = result.model_dump()
             if label is not None:
@@ -380,6 +377,46 @@ def create_scheduling_tools(
             )
             result = await scheduling_service.update_schedule(source_id, payload)
             return result.model_dump()
+        except Exception as exc:  # noqa: BLE001 — house pattern: error string, never raise
+            return _error(str(exc))
+
+    @register_tool_category("scheduling")
+    @tool(args_schema=TaskScheduleRunNowInput)
+    async def task_schedule_run_now(
+        source_id: Annotated[str | None, Field(default=None, description="Schedule ID")] = None,
+        label: Annotated[str | None, Field(default=None, description="Schedule label — alternative to source_id (exact match; resolves to the LIVE row that owns it)")] = None,
+        reason: Annotated[str, Field(default="manual run requested", max_length=500, description="Why the manual run is requested (echoed in the receipt)")] = "manual run requested",
+    ) -> dict:
+        """Run a scheduled task NOW (system rows route through the owning service's fence path). Use tool_help("task_schedule_run_now") for details."""
+        try:
+            if (source_id is None) == (label is None):
+                return _error(
+                    "Provide exactly one of source_id or label "
+                    f"(got source_id={source_id!r}, label={label!r})"
+                )
+            resolved_id = source_id
+            if label is not None:
+                if source_repo is None:
+                    return _error("label resolution unavailable: source repository not wired")
+                from daemon.services.scheduling_service import resolve_label_row
+
+                row = await asyncio.to_thread(resolve_label_row, source_repo, label)
+                if row is None:
+                    return _error(f"No schedule found with label {label!r}")
+                resolved_id = row.source_id
+            outcome = await scheduling_service.run_schedule_now(
+                resolved_id,
+                caller_instance_id=caller_instance_id,
+                caller_agent_id=caller_agent_id,
+                reason=reason,
+            )
+            if label is not None and isinstance(outcome, dict):
+                outcome = {**outcome, "label": label}
+            return outcome
+        except SystemScheduleRefused as refusal:
+            # TYPED refusal (run-now fence taxonomy / caller gate) — the
+            # house error echo carries the code and names the fence.
+            return _error(str(refusal))
         except Exception as exc:  # noqa: BLE001 — house pattern: error string, never raise
             return _error(str(exc))
 
@@ -522,9 +559,48 @@ updating a CANCELLED schedule (terminal — create a new one instead),
 duplicate new label, invalid when/timezone.
 """
 
+    task_schedule_run_now._full_doc_ = """Run a scheduled task NOW.
+
+For an ordinary (agent-owned) schedule this enqueues the fire immediately
+— the same behaviour as the REST `POST /schedules/{id}/trigger` route.
+
+For a SYSTEM-OWNED schedule (one minted by the daemon, e.g. the hourly
+disk-watchdog backstop) the manual run is bound by the SAME fences an
+automatic fire is: a cleanup lane already in flight, the 24h one-lane
+window, or the post-void backoff REFUSE the run, and a run with no
+sustained breach dispatches nothing — the daemon evaluator remains the
+ONLY authoriser of a reclaim dispatch. A system row can be run-now only
+by the lane owner's permitted callers (ari), and only the daemon env
+override changes that.
+
+Args:
+    source_id: The schedule ID (from task_schedule_list).
+    label: The schedule's human-readable name — alternative to source_id
+        (exact match; resolves to the LIVE row that owns it). Provide
+        exactly one of source_id / label.
+    reason: Why the manual run is requested (echoed in the receipt).
+
+Returns:
+    dict with `owner` ("agent" | "system") and either an `execution_id`
+    (agent row) or the owning service's run-now outcome (system row:
+    `dispatched`, `lane_ref`, verdict/sample views).
+
+Examples:
+    task_schedule_run_now(source_id="3f2a...")
+    task_schedule_run_now(label="morning-briefing", reason="catch up")
+
+Error cases (returned as "ERROR: ..." strings): both/neither of
+source_id+label, unknown label, unknown schedule, cancelled schedule,
+adapter not running, and the TYPED refusal codes
+(SYSTEM_SCHEDULE_RUN_NOW_LANE_IN_FLIGHT / _LANE_WINDOW / _BACKOFF /
+_NOT_AUTHORISED / _CONFIG_DEGRADED / _NOT_PERMITTED / _UNAVAILABLE /
+_FENCE_REFUSED) when the fence or the authoriser refuses.
+"""
+
     return [
         task_schedule,
         task_schedule_list,
         task_schedule_cancel,
         task_schedule_update,
+        task_schedule_run_now,
     ]

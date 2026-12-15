@@ -2,7 +2,7 @@
 
 Explicitly DEFERRED from unit 2 to this commit (unit 4) per the commission
 instructions. Tests ``create_scheduling_tools`` (``daemon/tools/scheduling.py``)
-with a mocked ``scheduling_service`` — the four ``@tool`` callables are driven
+with a mocked ``scheduling_service`` — the five ``@tool`` callables are driven
 via ``await tool.coroutine(...)`` (house convention, mirrors
 ``tests/unit/tools/test_job_pause_resume_tools.py``).
 
@@ -36,14 +36,15 @@ CALLER_AGENT = "worker"
 
 @pytest.fixture
 def tool_env():
-    """The four tools bound to a mocked service + source repo."""
+    """The five tools bound to a mocked service + source repo."""
     service = MagicMock()
-    # Pre-wire ALL four service seams as AsyncMocks so per-test overrides and
+    # Pre-wire ALL five service seams as AsyncMocks so per-test overrides and
     # assert_not_awaited() work uniformly (the tools await every call).
     service.create_schedule = AsyncMock(return_value=None)
     service.list_schedules = AsyncMock(return_value=[])
     service.cancel_schedule = AsyncMock(return_value=None)
     service.update_schedule = AsyncMock(return_value=None)
+    service.run_schedule_now = AsyncMock(return_value={})
     repo = MagicMock()
     tools = create_scheduling_tools(
         service,
@@ -53,7 +54,8 @@ def tool_env():
     )
     by_name = {t.name: t for t in tools}
     assert set(by_name) == {
-        "task_schedule", "task_schedule_list", "task_schedule_cancel", "task_schedule_update",
+        "task_schedule", "task_schedule_list", "task_schedule_cancel",
+        "task_schedule_update", "task_schedule_run_now",
     }
     return by_name, service, repo
 

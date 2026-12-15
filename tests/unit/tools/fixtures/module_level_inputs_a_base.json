@@ -1,6 +1,6 @@
 {
   "meta": {
-    "purpose": "c2r-hoist-a BASE fixture — agent-visible OpenAI tool payloads of the six cohort-A factories, captured PRE-HOIST from the SECOND (warm) build of each factory.",
+    "purpose": "c2r-hoist-a BASE fixture \u2014 agent-visible OpenAI tool payloads of the six cohort-A factories, captured PRE-HOIST from the SECOND (warm) build of each factory.",
     "invariant": "After hoisting the factory-local input models to module level, the warm-build payloads MUST be byte-identical to these entries (json.dumps equality, exact key order, no sort_keys).",
     "captured_utc": "2026-11-20T08:08:40.819476+00:00",
     "python": "3.14.7",
@@ -26,13 +26,31 @@
         "create_view_write_tools"
       ],
       "branch_context": "feature/schedule-listing-truth-phase1 @ 7933bda88382afad9ab4adf22ed1e3030239919f (the parent of this change)",
-      "gate_ref": "house gate sched-p1 merge 46f62eac6 — NOT READY, 1 branch-attributable red",
+      "gate_ref": "house gate sched-p1 merge 46f62eac6 \u2014 NOT READY, 1 branch-attributable red",
       "scope_note": "f3ffcf6bb ALSO rewrote the _full_doc_ extended tool_help documentation of task_schedule / task_schedule_list / task_schedule_update (the window / project_id / last_execution_status / live-preference wording). _full_doc_ is a SEPARATE registry channel (_full_docs in daemon/tools/_tool_registry.py, consumed by tool_help) and is NOT part of the OpenAI tool payload, so those three payloads are byte-identical to the base and are NOT re-baselined here. The ONLY agent-visible movement is the one parameter description named in changed_leaves.",
       "regenerated_under": {
         "python": "3.14.7",
         "pydantic": "2.12.5",
         "langchain_core": "1.2.16"
       }
+    },
+    "rebaseline_2026_12_15": {
+      "timestamp_utc": "2026-12-15T18:59:13.493027+00:00",
+      "reason": "system-schedule-row-class (A4): create_scheduling_tools gained task_schedule_run_now (the run-now verb, granted via the existing scheduling category). The four pre-existing payloads are byte-identical to the previous capture; the roster grew by one.",
+      "factory": "create_scheduling_tools",
+      "changed_tools": [
+        "task_schedule_run_now"
+      ],
+      "changed_leaves": [
+        "factories.create_scheduling_tools[4] (appended roster entry)"
+      ],
+      "unchanged_factories": [
+        "create_board_link_tools",
+        "create_board_tools",
+        "create_job_tools",
+        "create_mission_watch_tools",
+        "create_view_write_tools"
+      ]
     }
   },
   "factories": {
@@ -112,12 +130,12 @@
                 },
                 "source": {
                   "default": "api",
-                  "description": "DEPRECATED and IGNORED (NIT-7, P2.3 review cycle 1): the server derives source UNCONDITIONALLY since B3.5 (agent:<caller> for agent callers, internal_agent:unknown otherwise) — any value passed here has no effect. Param retained purely for schema compat; removal deferred.",
+                  "description": "DEPRECATED and IGNORED (NIT-7, P2.3 review cycle 1): the server derives source UNCONDITIONALLY since B3.5 (agent:<caller> for agent callers, internal_agent:unknown otherwise) \u2014 any value passed here has no effect. Param retained purely for schema compat; removal deferred.",
                   "type": "string"
                 },
                 "watch": {
                   "default": true,
-                  "description": "Watch the job for lifecycle events. Default: True (FP4-PP2 2026-10-03 user-approved flip — agent-lane auto-watches so completions are never lost). Explicit watch=False still wins.",
+                  "description": "Watch the job for lifecycle events. Default: True (FP4-PP2 2026-10-03 user-approved flip \u2014 agent-lane auto-watches so completions are never lost). Explicit watch=False still wins.",
                   "type": "boolean"
                 }
               },
@@ -230,7 +248,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "M2 (mission-class, 2026-09-02): optional JobItem.job_type filter — accepted values are ``task`` and ``message``. Default: BOTH kinds. Additive vs the legacy ``statuses`` filter, which is RETAINED through the M3 window (contract draft §4). On the resolver path the filter is applied client-side (the resolver's ``list_work`` does not narrow by job_type today)."
+                  "description": "M2 (mission-class, 2026-09-02): optional JobItem.job_type filter \u2014 accepted values are ``task`` and ``message``. Default: BOTH kinds. Additive vs the legacy ``statuses`` filter, which is RETAINED through the M3 window (contract draft \u00a74). On the resolver path the filter is applied client-side (the resolver's ``list_work`` does not narrow by job_type today)."
                 }
               },
               "type": "object"
@@ -660,7 +678,7 @@
           "type": "function",
           "function": {
             "name": "watch_job",
-            "description": "Watch a job for lifecycle events. If the job is already in a terminal state, immediate notification is attempted (the reply reflects the held/delivered split — see F-2 fixback).\n\nUse tool_help(\"watch_job\") for details.",
+            "description": "Watch a job for lifecycle events. If the job is already in a terminal state, immediate notification is attempted (the reply reflects the held/delivered split \u2014 see F-2 fixback).\n\nUse tool_help(\"watch_job\") for details.",
             "parameters": {
               "properties": {
                 "job_id": {
@@ -680,7 +698,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Specific events to watch for (default: all terminal states + in_progress). M2 (mission-class): the value ``mission_terminal`` is OPT-IN — when included, the watcher fires ONLY when admission AND mission liveness are BOTH terminal (contract draft §3.5). Default watchers (without ``mission_terminal``) keep transport-only semantics — back-compat preserved."
+                  "description": "Specific events to watch for (default: all terminal states + in_progress). M2 (mission-class): the value ``mission_terminal`` is OPT-IN \u2014 when included, the watcher fires ONLY when admission AND mission liveness are BOTH terminal (contract draft \u00a73.5). Default watchers (without ``mission_terminal``) keep transport-only semantics \u2014 back-compat preserved."
                 }
               },
               "required": [
@@ -697,7 +715,7 @@
           "type": "function",
           "function": {
             "name": "unwatch_job",
-            "description": "Stop watching a job for lifecycle events.\n\nThe handle is tolerant (toolset reshape 2026-09-19, design §7):\nit may be a receipt job_id OR a mission_id — a mission handle\nresolves to every watched receipt of that mission and removes\nthem all.\n\nUse tool_help(\"unwatch_job\") for details.",
+            "description": "Stop watching a job for lifecycle events.\n\nThe handle is tolerant (toolset reshape 2026-09-19, design \u00a77):\nit may be a receipt job_id OR a mission_id \u2014 a mission handle\nresolves to every watched receipt of that mission and removes\nthem all.\n\nUse tool_help(\"unwatch_job\") for details.",
             "parameters": {
               "properties": {
                 "job_id": {
@@ -719,7 +737,7 @@
           "type": "function",
           "function": {
             "name": "list_watched_jobs",
-            "description": "List all jobs the current instance is watching.\n\nRows are labeled by resolving their handles (toolset reshape\n2026-09-19, design §7): ``mission handle`` (the row keys on a\nmission id), ``receipt of mission <id>`` (a receipt-keyed row\nand the mission it belongs to), or unlabeled (unresolvable\nreceipt).\n\nUse tool_help(\"list_watched_jobs\") for details.",
+            "description": "List all jobs the current instance is watching.\n\nRows are labeled by resolving their handles (toolset reshape\n2026-09-19, design \u00a77): ``mission handle`` (the row keys on a\nmission id), ``receipt of mission <id>`` (a receipt-keyed row\nand the mission it belongs to), or unlabeled (unresolvable\nreceipt).\n\nUse tool_help(\"list_watched_jobs\") for details.",
             "parameters": {
               "properties": {},
               "type": "object"
@@ -756,7 +774,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Specific events to watch for (default: all terminal states + in_progress). M2 (mission-class): the value ``mission_terminal`` is OPT-IN — same semantics as ``watch_job`` (contract draft §3.5)."
+                  "description": "Specific events to watch for (default: all terminal states + in_progress). M2 (mission-class): the value ``mission_terminal`` is OPT-IN \u2014 same semantics as ``watch_job`` (contract draft \u00a73.5)."
                 }
               },
               "required": [
@@ -777,18 +795,18 @@
             "parameters": {
               "properties": {
                 "work_id": {
-                  "description": "The work_id whose instance asked the question (matches the work_id on the ``[JOB_EVENT] Job ... question requested ❓`` line that the watcher received — the question event is mission-scoped, so this may be any receipt of the asking mission; resolution to the asker is watcher-independent).",
+                  "description": "The work_id whose instance asked the question (matches the work_id on the ``[JOB_EVENT] Job ... question requested \u2753`` line that the watcher received \u2014 the question event is mission-scoped, so this may be any receipt of the asking mission; resolution to the asker is watcher-independent).",
                   "type": "string"
                 },
                 "answers": {
                   "additionalProperties": {
                     "type": "string"
                   },
-                  "description": "User-supplied answers. Key by question id (the id carried in the pending pack payload) — text-keyed fallbacks are also accepted by the helper.",
+                  "description": "User-supplied answers. Key by question id (the id carried in the pending pack payload) \u2014 text-keyed fallbacks are also accepted by the helper.",
                   "type": "object"
                 },
                 "question_pack_id": {
-                  "description": "The pack id from the pending question payload (``question_pack.id`` echoed in the ``[JOB_EVENT]`` body). Mandatory for the T1″ stale-answers hijack guard; a mismatch is rejected with ``QUESTION_PACK_MISMATCH``.",
+                  "description": "The pack id from the pending question payload (``question_pack.id`` echoed in the ``[JOB_EVENT]`` body). Mandatory for the T1\u2033 stale-answers hijack guard; a mismatch is rejected with ``QUESTION_PACK_MISMATCH``.",
                   "type": "string"
                 }
               },
@@ -854,11 +872,11 @@
           "type": "function",
           "function": {
             "name": "watch_mission",
-            "description": "Watch a MISSION (not a receipt) and be revived at mission-terminal.\n\nAccepts a mission_id or the job_id receipt returned by\njob_create / job_continue, and arms one watcher row per\ncurrently-live receipt (already-settled receipts are skipped —\nno replay of historical receipts). Mid-flight QA events\n(``question requested ❓`` / ``stuck awaiting answer ⏳`` /\nescalation) are MISSION-SCOPED at emission time and\nevents-filter-exempt: armed rows receive them even\n``mission_terminal``-only — but TERMINAL coverage stays\nper-receipt delta-arm (receipts minted after this call need a\nre-call).\n\nUse tool_help(\"watch_mission\") for details.",
+            "description": "Watch a MISSION (not a receipt) and be revived at mission-terminal.\n\nAccepts a mission_id or the job_id receipt returned by\njob_create / job_continue, and arms one watcher row per\ncurrently-live receipt (already-settled receipts are skipped \u2014\nno replay of historical receipts). Mid-flight QA events\n(``question requested \u2753`` / ``stuck awaiting answer \u23f3`` /\nescalation) are MISSION-SCOPED at emission time and\nevents-filter-exempt: armed rows receive them even\n``mission_terminal``-only \u2014 but TERMINAL coverage stays\nper-receipt delta-arm (receipts minted after this call need a\nre-call).\n\nUse tool_help(\"watch_mission\") for details.",
             "parameters": {
               "properties": {
                 "target": {
-                  "description": "What to watch: a mission_id (= instance_id) OR a job reference — the job_id receipt returned by job_create / job_continue. The receipt form works even before the mission is dispatched.",
+                  "description": "What to watch: a mission_id (= instance_id) OR a job reference \u2014 the job_id receipt returned by job_create / job_continue. The receipt form works even before the mission is dispatched.",
                   "type": "string"
                 },
                 "events": {
@@ -874,7 +892,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Watch events. Default (recommended): ['mission_terminal'] — the watch fires ONLY when admission AND mission liveness are both terminal (HOLD semantics). Explicit transport event names are accepted for advanced use."
+                  "description": "Watch events. Default (recommended): ['mission_terminal'] \u2014 the watch fires ONLY when admission AND mission liveness are both terminal (HOLD semantics). Explicit transport event names are accepted for advanced use."
                 }
               },
               "required": [
@@ -1102,7 +1120,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Only items due strictly before this tz-aware ISO-8601 instant. Any UTC offset is accepted; the service normalises it to UTC before the comparison — a raw string never reaches the query."
+                  "description": "Only items due strictly before this tz-aware ISO-8601 instant. Any UTC offset is accepted; the service normalises it to UTC before the comparison \u2014 a raw string never reaches the query."
                 },
                 "limit": {
                   "default": 50,
@@ -1145,7 +1163,7 @@
           "type": "function",
           "function": {
             "name": "board_link",
-            "description": "Mint (or regenerate) the passcode-gated public link for the board.\n\nThe board at ``/views/public/board/index.html`` is rendered FRESH\nFROM THE DATABASE on every request — it always shows the current\nrows, never a stale snapshot. This tool mints the ONE passcode\nrow that authorises reading it.\n\nArgs:\n    refresh: Issue a NEW passcode. The generation is bumped, every\n        outstanding grant cookie is revoked, and a lockout is\n        cleared. This is the only recovery path after 10 wrong\n        attempts. The default (``False``) is IDEMPOTENT — the same\n        passcode and generation come back.\n\nReturns:\n    The five-line labeled shape::\n\n        Public URL: /views/public/board/index.html\n        Passcode: 7KQ2ZM\n        Authenticated URL: /views/board/index.html\n        Generation: 1\n        Locked: no\n\n    The ``Authenticated URL`` line is INFORMATIONAL — the direct\n    lane 404s by design (the board is a DB-rendered public\n    surface). On any rejection, a typed ``\"Error: ...\"`` string.",
+            "description": "Mint (or regenerate) the passcode-gated public link for the board.\n\nThe board at ``/views/public/board/index.html`` is rendered FRESH\nFROM THE DATABASE on every request \u2014 it always shows the current\nrows, never a stale snapshot. This tool mints the ONE passcode\nrow that authorises reading it.\n\nArgs:\n    refresh: Issue a NEW passcode. The generation is bumped, every\n        outstanding grant cookie is revoked, and a lockout is\n        cleared. This is the only recovery path after 10 wrong\n        attempts. The default (``False``) is IDEMPOTENT \u2014 the same\n        passcode and generation come back.\n\nReturns:\n    The five-line labeled shape::\n\n        Public URL: /views/public/board/index.html\n        Passcode: 7KQ2ZM\n        Authenticated URL: /views/board/index.html\n        Generation: 1\n        Locked: no\n\n    The ``Authenticated URL`` line is INFORMATIONAL \u2014 the direct\n    lane 404s by design (the board is a DB-rendered public\n    surface). On any rejection, a typed ``\"Error: ...\"`` string.",
             "parameters": {
               "properties": {
                 "refresh": {
@@ -1334,7 +1352,7 @@
           "type": "function",
           "function": {
             "name": "task_schedule_cancel",
-            "description": "Cancel a scheduled task (TERMINAL — history is preserved). Use tool_help(\"task_schedule_cancel\") for details.",
+            "description": "Cancel a scheduled task (TERMINAL \u2014 history is preserved). Use tool_help(\"task_schedule_cancel\") for details.",
             "parameters": {
               "properties": {
                 "source_id": {
@@ -1359,7 +1377,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Schedule label — alternative to source_id (exact match; resolves to the LIVE row that owns it)"
+                  "description": "Schedule label \u2014 alternative to source_id (exact match; resolves to the LIVE row that owns it)"
                 }
               },
               "type": "object"
@@ -1438,7 +1456,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "true = pause (resumable; a schedule left paused past the configured retention window (default 14d) is garbage-collected — history archived, config removed; resume before then is untouched. To protect a paused schedule, raise SERVICES_SOURCES_GC_TERMINAL_RETENTION_DAYS; recovery after a reap is manual, from the archive.); false = resume"
+                  "description": "true = pause (resumable; a schedule left paused past the configured retention window (default 14d) is garbage-collected \u2014 history archived, config removed; resume before then is untouched. To protect a paused schedule, raise SERVICES_SOURCES_GC_TERMINAL_RETENTION_DAYS; recovery after a reap is manual, from the archive.); false = resume"
                 },
                 "priority": {
                   "anyOf": [
@@ -1462,6 +1480,51 @@
             }
           }
         }
+      ],
+      [
+        "task_schedule_run_now",
+        {
+          "type": "function",
+          "function": {
+            "name": "task_schedule_run_now",
+            "description": "Run a scheduled task NOW (system rows route through the owning service's fence path). Use tool_help(\"task_schedule_run_now\") for details.",
+            "parameters": {
+              "properties": {
+                "source_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Schedule ID (from task_schedule_list)"
+                },
+                "label": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Schedule label \u2014 alternative to source_id (exact match; resolves to the LIVE row that owns it)"
+                },
+                "reason": {
+                  "default": "manual run requested",
+                  "description": "Why the manual run is requested (echoed in the receipt)",
+                  "maxLength": 500,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        }
       ]
     ],
     "create_view_write_tools": [
@@ -1471,7 +1534,7 @@
           "type": "function",
           "function": {
             "name": "view_write",
-            "description": "Publish an HTML page as a passcode-gated public link.\n\nWrites ONE HTML document under the daemon-global ``reports``\nroot and returns the PUBLIC URL + the 6-char passcode in a\nsingle call. The customer opens the public URL, enters the\npasscode, and sees the page.\n\nArgs:\n    path: Relative path under the ``reports`` root. ``.html`` is\n        appended when the path carries no extension; any other\n        extension is refused.\n    html: The full HTML document. Served byte-for-byte — the\n        tool never wraps, mutates or sanitises it.\n    title: Human label (1-200 chars). Echoed only.\n    overwrite: Replace an existing page. Without it, an\n        existing path is an error and the original bytes stay.\n    refresh: Bump the passcode generation — new code, outstanding\n        grants revoked. The lockout-recovery path.\n\nReturns:\n    A stable labeled-line string: ``Public URL`` / ``Passcode``\n    / ``Authenticated URL`` / ``Generation`` / ``Locked`` (the\n    five ``view_link``-compatible lines) followed by ``Title`` /\n    ``Bytes`` / ``Overwrote``. On any rejection, a typed\n    ``\"Error: ...\"`` string — never a partial URL, never a\n    crash.",
+            "description": "Publish an HTML page as a passcode-gated public link.\n\nWrites ONE HTML document under the daemon-global ``reports``\nroot and returns the PUBLIC URL + the 6-char passcode in a\nsingle call. The customer opens the public URL, enters the\npasscode, and sees the page.\n\nArgs:\n    path: Relative path under the ``reports`` root. ``.html`` is\n        appended when the path carries no extension; any other\n        extension is refused.\n    html: The full HTML document. Served byte-for-byte \u2014 the\n        tool never wraps, mutates or sanitises it.\n    title: Human label (1-200 chars). Echoed only.\n    overwrite: Replace an existing page. Without it, an\n        existing path is an error and the original bytes stay.\n    refresh: Bump the passcode generation \u2014 new code, outstanding\n        grants revoked. The lockout-recovery path.\n\nReturns:\n    A stable labeled-line string: ``Public URL`` / ``Passcode``\n    / ``Authenticated URL`` / ``Generation`` / ``Locked`` (the\n    five ``view_link``-compatible lines) followed by ``Title`` /\n    ``Bytes`` / ``Overwrote``. On any rejection, a typed\n    ``\"Error: ...\"`` string \u2014 never a partial URL, never a\n    crash.",
             "parameters": {
               "properties": {
                 "path": {

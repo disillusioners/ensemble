@@ -125,6 +125,20 @@ class ScheduleInfo(BaseModel):
     enabled: bool = Field(default=True, description="Raw enabled flag (pause)")
     #: Derived armed flag: enabled is True AND status not in {cancelled, stopped}.
     armed: bool = Field(default=True, description="Derived armed flag")
+    #: OWNER CLASS (system-schedule-row-class, A3): ``"system"`` for a
+    #: daemon-owned row (``system_owned`` OR non-null ``config.system_key``),
+    #: else ``"agent"``.  CLOSED vocabulary — the FE classifies on
+    #: ``owner === 'system'``.
+    owner: str = Field(default="agent", description="Owner class: system | agent")
+    #: The stable SYSTEM IDENTITY (``config.system_key``) — null for an
+    #: agent-owned row.
+    system_key: str | None = Field(
+        default=None, description="System identity key (null for agent rows)"
+    )
+    #: One-line human-readable condition summary (null when no condition).
+    condition_summary: str | None = Field(
+        default=None, description="Condition summary string (null when none)"
+    )
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -340,6 +354,17 @@ class ScheduleDetailRestResponse(BaseModel):
     #: SYSTEM-OWNED — agent cancel is refused with a loud Emperor-named
     #: error, and the supersede release skips it.
     system_owned: bool = False
+    #: The OWNER CLASS (system-schedule-row-class, A3): ``"system"`` for a
+    #: daemon-owned row (``system_owned`` OR a non-null
+    #: ``config["system_key"]``), else ``"agent"``.  CLOSED vocabulary —
+    #: the FE classifies on ``owner === 'system'``.
+    owner: str = "agent"
+    #: The stable SYSTEM IDENTITY (``config["system_key"]``) — ``None`` for
+    #: every agent-owned row.  Never the human label.
+    system_key: str | None = None
+    #: One-line human-readable CONDITION SUMMARY derived from the stored
+    #: ``config["condition"]`` block — ``None`` when the row carries none.
+    condition_summary: str | None = None
 
 
 class ScheduleCancelRestResponse(BaseModel):

@@ -157,8 +157,9 @@ adds the FIVE disk-watchdog knobs (``limits.disk_watchdog_mount`` /
 ``limits.disk_watchdog_sample_interval_s``) — the registry now carries
 THIRTY-TWO entries. v1.6 (2026-12-13, disk-watchdog CORE-SERVICE lane)
 adds the SIXTH disk-watchdog knob ``limits.disk_watchdog_sustain_s``
-(the evaluator's two-sample sustain window) — the registry now carries
-THIRTY-THREE entries. ``len(MANAGED_KEYS)`` is
+(the evaluator's two-sample sustain window). Later lanes added further
+keys (the supersession and background-admission knobs among them), so
+the registry now carries THIRTY-FIVE entries. ``len(MANAGED_KEYS)`` is
 the authoritative census; this prose is history, not truth.
 """
 
@@ -1685,10 +1686,20 @@ class SettingsService:
         ``updated_by`` is the actor subject, ``None`` when auth is off
         (never the empty string — the empty string is normalized to
         ``None`` here).
+
+        SYSTEM-LOCKED keys (the daemon-owned ``limits.disk_watchdog_*``
+        thresholds) refuse the write with the TYPED
+        :class:`SystemSettingReadOnlyError` (code
+        ``SYSTEM_SETTING_READ_ONLY``) — "can't disable" also means "can't
+        neuter".  Imported LAZILY: this module sits UNDER the lock module,
+        so a top-level import would close the cycle.
         """
+        from daemon.services.system_locked_settings import assert_setting_writable
+
         spec = MANAGED_KEYS.get(key)
         if spec is None:
             raise UnknownManagedKeyError(key)
+        assert_setting_writable(key, verb="set")
         ok, parsed, failure_class, detail = parse_and_validate(spec, value)
         if not ok:
             raise SettingsValidationError(
@@ -1710,10 +1721,18 @@ class SettingsService:
     def clear_override(self, key: str) -> bool:
         """Delete the override row for a registered key (idempotent —
         ``False`` when no row existed). Returns whether a row was
-        removed."""
+        removed.
+
+        SYSTEM-LOCKED keys refuse the CLEAR too — a clear is a write
+        (it drops the DB override back to the env/yaml/default tier).
+        Same typed :class:`SystemSettingReadOnlyError`.
+        """
+        from daemon.services.system_locked_settings import assert_setting_writable
+
         spec = MANAGED_KEYS.get(key)
         if spec is None:
             raise UnknownManagedKeyError(key)
+        assert_setting_writable(key, verb="clear")
         with Session(self._engine) as session:
             row = session.get(AppSetting, spec.key)
             if row is None:

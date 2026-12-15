@@ -251,6 +251,11 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     "task_schedule_list",
     "task_schedule_cancel",
     "task_schedule_update",
+    # A4 (system-schedule-row-class, 2026-12-15): the run-now verb — a
+    # system row routes through the owning service's pre_dispatch fence
+    # path (the evaluator remains the only authoriser); an agent row is
+    # the classic manual trigger.
+    "task_schedule_run_now",
     # Plugin subsystem Port tools (slice ⑤ tier-1 wiring) — created by
     # the build_plugin_tools() factory
     # (daemon/plugin_subsystem/plugin_tool_factory.py) at instance-tool
@@ -2173,6 +2178,7 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     "task_schedule",
     "task_schedule_cancel",
     "task_schedule_list",
+    "task_schedule_run_now",
     "task_schedule_update",
     # agent-secrets P1 (2026-10-17, plan f11965039): six
     # factory-built tools behind the ``secrets`` privileged

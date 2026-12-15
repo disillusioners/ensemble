@@ -127,6 +127,10 @@ from daemon.services.settings_service import (
     get_settings_resolution_snapshot as _svc_get_snapshot,
     resolve,
 )
+from daemon.services.system_locked_settings import (
+    SystemSettingReadOnlyError,
+    lock_indicator,
+)
 from ._schema_registry import tool
 from ._tool_registry import register_tool_category
 
@@ -356,6 +360,11 @@ def _entry_for_key(
         "requires_restart": spec.requires_restart,
         "sensitive": spec.sensitive,
         "divergent": applied != resolution["value"],
+        # A5 — the SYSTEM-LOCK indicator: ``locked: true`` / ``writable:
+        # false`` for the daemon-owned disk-watchdog thresholds (a
+        # settings_set / settings_clear on them is refused with
+        # SYSTEM_SETTING_READ_ONLY).
+        **lock_indicator(key),
     }
 
 
@@ -473,7 +482,11 @@ Use tool_help("settings_get") for details."""
             if key not in MANAGED_KEYS:
                 return _registry_gate_rejection(key)
             return json.dumps(_entry_for_key(key, overrides, snapshot))
-        except (SettingsValidationError, UnknownManagedKeyError) as exc:
+        except (
+            SettingsValidationError,
+            UnknownManagedKeyError,
+            SystemSettingReadOnlyError,
+        ) as exc:
             return f"ERROR: {_typed_error_text(exc)}"
         except Exception as exc:  # noqa: BLE001
             return _format_error_envelope(exc)
@@ -541,7 +554,11 @@ Use tool_help("settings_set") for details."""
                     key, spec, actor, parsed, overrides, snapshot
                 )
             )
-        except (SettingsValidationError, UnknownManagedKeyError) as exc:
+        except (
+            SettingsValidationError,
+            UnknownManagedKeyError,
+            SystemSettingReadOnlyError,
+        ) as exc:
             return f"ERROR: {_typed_error_text(exc)}"
         except Exception as exc:  # noqa: BLE001
             return _format_error_envelope(exc)
@@ -590,7 +607,11 @@ Use tool_help("settings_clear") for details."""
             )
             response["cleared"] = cleared
             return json.dumps(response)
-        except (SettingsValidationError, UnknownManagedKeyError) as exc:
+        except (
+            SettingsValidationError,
+            UnknownManagedKeyError,
+            SystemSettingReadOnlyError,
+        ) as exc:
             return f"ERROR: {_typed_error_text(exc)}"
         except Exception as exc:  # noqa: BLE001
             return _format_error_envelope(exc)

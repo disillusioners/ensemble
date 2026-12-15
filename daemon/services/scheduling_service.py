@@ -124,73 +124,120 @@ _RECURRENCES = (_RECURRENCE_ONCE, _RECURRENCE_DAILY, _RECURRENCE_WEEKLY, _RECURR
 _VALID_INSTANCE_MODES = ("new_instance", "reuse_instance")
 
 # ---------------------------------------------------------------------------
-# SYSTEM-OWNED SCHEDULE PROTECTION (fix-round 2, C2)
+# SYSTEM-OWNED SCHEDULE PROTECTION (A1 chokepoint delegation)
 # ---------------------------------------------------------------------------
-# A daemon service mints "system-owned" schedule rows (``system_owned``
-# TRUE on the source_configs row; the disk-watchdog hourly backstop is
-# the motivating row). The Emperor's ruling: such a row is NOT
-# agent-mutable — no tool and no ordinary REST call may pause, re-message,
-# rename, cancel, stop, or purge it.
+# The CLASSIFICATION + TYPED REFUSAL live in the generic chokepoint
+# ``daemon.services.schedule_row_class`` (owner class "system" iff
+# ``system_owned is True`` OR ``config["system_key"]`` is non-null; a
+# closed-vocabulary reason code per refused verb family).  THIS module is
+# the SERVICE layer where every mutating verb re-asserts the guard, so
+# tools + REST routers inherit it; they only MAP the typed exception
+# (HTTP 403 / house error echo carrying the code).
 #
-# The guard lives HERE, in the SERVICE layer, so EVERY caller inherits it
-# (agent tools, REST routers, internal service paths). Default = REFUSE.
 # The single explicit operator override is the daemon env
-# ``ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE`` (set at daemon start by the
-# host operator; not reachable from any agent tool). It is deliberately
-# NOT a request parameter — a request-shaped flag would be reachable by
-# any caller with bash access to the API.
-SYSTEM_OWNED_WRITE_OVERRIDE_ENV = "ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE"
+# ``ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE`` (set at daemon start by the host
+# operator; not reachable from any agent tool).  It is deliberately NOT a
+# request parameter — a request-shaped flag would be reachable by any
+# caller with bash access to the API.
+from daemon.services.schedule_row_class import (  # noqa: E402,F401  (import block)
+    CODE_RUN_NOW_CONFIG_DEGRADED,
+    CODE_RUN_NOW_FENCE_REFUSED,
+    CODE_RUN_NOW_NOT_AUTHORISED,
+    CODE_RUN_NOW_NOT_PERMITTED,
+    CODE_RUN_NOW_UNAVAILABLE,
+    OWNER_AGENT,
+    OWNER_SYSTEM,
+    SYSTEM_OWNED_WRITE_OVERRIDE_ENV,
+    VERB_CANCEL,
+    VERB_CONFIG_REPLACE,
+    VERB_CONDITION_EDIT,
+    VERB_PAUSE,
+    VERB_RESUME,
+    VERB_RUN_NOW,
+    VERB_START,
+    VERB_STOP,
+    VERB_UPDATE,
+    SystemOwnedScheduleError,
+    SystemScheduleRefused,
+    assert_not_creating_system_row,
+    assert_row_mutable,
+    is_system_owned_flag,
+    is_system_row,
+    owner_class,
+    run_now_refusal_code,
+    system_key_of,
+    system_owned_write_override_enabled,
+)
 
-_TRUTHY = {"1", "true", "yes", "on"}
-
-
-def system_owned_write_override_enabled() -> bool:
-    """True only when the operator armed the override at daemon start."""
-    import os
-
-    raw = os.environ.get(SYSTEM_OWNED_WRITE_OVERRIDE_ENV)
-    if raw is None:
-        return False
-    return raw.strip().lower() in _TRUTHY
-
-
-class SystemOwnedScheduleError(ValueError):
-    """Raised when a write targets a system-owned schedule (default)."""
+#: operation string -> verb family.  The legacy ``operation=`` argument the
+#: original C2 guard used is preserved (pinned by the write-guard tests and
+#: by the router comments that name it), while the VERB decides the typed
+#: reason code.  An unknown operation falls back to ``update``.
+_OPERATION_VERB_MAP: dict[str, str] = {
+    "cancel": VERB_CANCEL,
+    "update": VERB_UPDATE,
+    "rest-put-config-merge": VERB_CONFIG_REPLACE,
+    "rest-stop": VERB_STOP,
+    "rest-start": VERB_START,
+}
 
 
 def _is_system_owned(row: object) -> bool:
-    """Strict ``is True`` — a test-double's truthy attribute is not the flag."""
-    return getattr(row, "system_owned", None) is True
+    """Legacy strict-flag helper (kept for the pinned write-guard tests).
+
+    STRICT ``is True`` on the PROTECTION COLUMN only — a test-double's
+    truthy attribute is not the flag.  The full row-class classifier
+    (flag OR ``config["system_key"]``) is
+    ``schedule_row_class.is_system_row``; every mutating surface uses
+    :func:`assert_system_owned_writable`, which consults the classifier.
+    """
+    return is_system_owned_flag(row)
 
 
-def assert_system_owned_writable(row: object, *, operation: str) -> None:
-    """REFUSE a write to a system-owned schedule (the C2 guard).
+def assert_system_owned_writable(
+    row: object,
+    *,
+    operation: str,
+    verb: str | None = None,
+) -> None:
+    """REFUSE a write to a system-owned schedule (the service chokepoint).
 
     Called by EVERY mutating service entry (update / cancel) and by the
     REST routes that write a schedule row directly (PUT config-merge,
-    POST /stop). Raises ``SystemOwnedScheduleError`` (a ``ValueError``)
-    so the tool layer's house ``except Exception -> error string`` and
-    the routers' ValueError mapping both inherit the refusal.
+    POST /stop, POST /start, sources PUT).  Delegates to the generic
+    chokepoint so the refusal is TYPED (``SystemScheduleRefused``, a
+    ``SystemOwnedScheduleError`` — both a ``ValueError``), carrying the
+    verb family's closed-vocabulary reason code.  The ``operation`` string
+    is echoed verbatim in the message (legacy shape preserved).
     """
-    if row is None or not _is_system_owned(row):
-        return
-    if system_owned_write_override_enabled():
-        logger.warning(
-            "SYSTEM-OWNED schedule write ALLOWED by operator override "
-            "(%s): operation=%s source_id=%s",
-            SYSTEM_OWNED_WRITE_OVERRIDE_ENV,
-            operation,
-            getattr(row, "source_id", "?"),
+    resolved_verb = verb or _OPERATION_VERB_MAP.get(operation, VERB_UPDATE)
+    assert_row_mutable(row, verb=resolved_verb, operation=operation)
+
+
+def _update_verb(payload: "ScheduleUpdatePayload") -> str:
+    """The verb family an update payload expresses.
+
+    ``pause`` / ``resume`` are their OWN families when the payload ONLY
+    toggles ``paused``; a payload that also touches another field is the
+    broader ``update`` family (the dominant mutation).
+    """
+    touched = [
+        value
+        for value in (
+            payload.label,
+            payload.message,
+            payload.when,
+            payload.timezone,
+            payload.priority,
         )
-        return
-    raise SystemOwnedScheduleError(
-        f"REFUSED — schedule {getattr(row, 'name', None)!r} "
-        f"(source_id={getattr(row, 'source_id', '?')}) is SYSTEM-OWNED "
-        f"(protected); operation={operation} is not permitted for "
-        "system-owned schedules (Emperor's ruling, system-disk-metric-alert "
-        "commission 2026-12-13). Operator override: start the daemon with "
-        f"{SYSTEM_OWNED_WRITE_OVERRIDE_ENV}=1."
-    )
+        if value is not None
+    ]
+    if not touched and payload.paused is True:
+        return VERB_PAUSE
+    if not touched and payload.paused is False:
+        return VERB_RESUME
+    return VERB_UPDATE
+
 
 
 # ---------------------------------------------------------------------------
@@ -333,6 +380,20 @@ class ScheduleDetail(BaseModel):
     #: error, and the supersede release skips it.  Echoed so a caller can
     #: SEE why a cancel would be refused before attempting it.
     system_owned: bool = False
+    #: The OWNER CLASS (A3, generic system-schedule-row-class): ``"system"``
+    #: when the row is daemon-owned (``system_owned`` OR a non-null
+    #: ``config["system_key"]``), else ``"agent"``.  The single marker every
+    #: read surface renders so an operator can tell the two classes apart.
+    owner: str = "agent"
+    #: The stable SYSTEM IDENTITY (``config["system_key"]``) — ``None`` for
+    #: every agent-owned row.  Never the human label (a rename cannot move
+    #: the identity).
+    system_key: str | None = None
+    #: A one-line, human-readable CONDITION SUMMARY (A3) derived from the
+    #: stored ``config["condition"]`` block — e.g.
+    #: ``"metric ensemble_disk_watchdog_sustained_breach gte 1
+    #: (on_no_data=closed)"``.  ``None`` when the row carries no condition.
+    condition_summary: str | None = None
 
 
 class ScheduleListItem(ScheduleDetail):
@@ -1098,7 +1159,54 @@ def _row_to_detail(
         armed=is_armed(getattr(row, "enabled", True), getattr(row, "status", None)),
         condition=config.get("condition"),
         system_owned=bool(getattr(row, "system_owned", False)),
+        owner=owner_class(row),
+        system_key=system_key_of(row),
+        condition_summary=condition_summary(
+            config.get("condition"), metric=config.get("metric")
+        ),
     )
+
+
+def condition_summary(condition: Any, *, metric: str | None = None) -> str | None:
+    """One-line human summary of a stored condition block (READ-side only).
+
+    Tolerant: a MALFORMED stored block must still render (the execution
+    ledger owns condition_error truth); the summary is presentation, never
+    validation.  Two shapes are recognized:
+
+    * the canonical metric condition
+      ``{"type": "metric", "metric": <name>, "op": ..., "threshold": ...,
+      "on_no_data": ...}`` → ``"metric <name> <op> <threshold>
+      (on_no_data=<mode>)"``;
+    * anything else → ``json.dumps`` of the block (truncated to a sane
+      length) so an unknown shape is still visible, never hidden.
+
+    ``metric`` is the legacy top-level metric echo some rows carried; it is
+    used only when the condition block itself names no metric.
+    """
+    if condition is None:
+        return None
+    try:
+        if isinstance(condition, dict):
+            ctype = condition.get("type")
+            metric_name = condition.get("metric") or metric
+            if ctype == "metric" or (metric_name and "op" in condition):
+                op = condition.get("op", "?")
+                threshold = condition.get("threshold", "?")
+                on_no_data = condition.get("on_no_data", "closed")
+                return (
+                    f"metric {metric_name or '?'} {op} {threshold} "
+                    f"(on_no_data={on_no_data})"
+                )
+            import json as _json
+
+            text = _json.dumps(condition, sort_keys=True, default=str)
+        else:
+            text = str(condition)
+    except Exception:  # noqa: BLE001 — a summary never raises
+        return str(condition)[:200]
+    return text if len(text) <= 200 else text[:197] + "..."
+
 
 
 # ---------------------------------------------------------------------------
@@ -1247,6 +1355,12 @@ async def create_schedule(
         cron_expression=cron_expression,
         local_time=local_time,
     )
+    # CREATE-AS-SYSTEM refusal (A1/A2 chokepoint): the create interface may
+    # never mint a SYSTEM row — only the daemon-side seeder mints those
+    # (``config.system_key`` is the reserved identity).  Defense in depth:
+    # the typed payload cannot carry it today, so this pin fires only if a
+    # future payload/route leaks the key through.
+    assert_not_creating_system_row(config_json)
     # Creator capture (schedule-fire-notify T1): persist the creating
     # instance id as a config-JSON key. REST passes the audit-only
     # REST_CALLER_ID sentinel, which is SUPPRESSED here so REST-created
@@ -1446,11 +1560,12 @@ async def release_schedules_for_supersede(instance_id: str) -> dict:
                 getattr(row, "enabled", True), getattr(row, "status", None)
             ):
                 continue
-            # THE PROTECTION GATE — system-owned rows are NEVER released
-            # by the supersede path (Emperor's ruling; the disk-watchdog
-            # hourly backstop is the motivating row). Strict ``is True``
-            # (a test-double row's truthy mock attr is not the flag).
-            if getattr(row, "system_owned", None) is True:
+            # THE PROTECTION GATE — system rows are NEVER released by the
+            # supersede path (Emperor's ruling; the disk-watchdog hourly
+            # backstop is the motivating row).  The row-CLASS classifier
+            # (A1 chokepoint): ``system_owned is True`` OR a non-null
+            # ``config["system_key"]`` — EITHER signal protects.
+            if is_system_row(row):
                 logger.warning(
                     "supersede release SKIPPED system-owned schedule: "
                     "source_id=%s, label=%r, predecessor_instance=%s "
@@ -1632,10 +1747,12 @@ async def update_schedule(
         )
         if row is None:
             raise ValueError(f"Schedule not found: {schedule_id}")
-        # C2: SYSTEM-OWNED PROTECTION — the update surface (pause, resume,
-        # rename, re-message, reschedule) is equally a mutation. Default-
-        # REFUSE; every caller (tool + REST) inherits this.
-        assert_system_owned_writable(row, operation="update")
+        # C2/A1: SYSTEM-OWNED PROTECTION — the update surface (pause,
+        # resume, rename, re-message, reschedule) is equally a mutation.
+        # Default-REFUSE with the TYPED verb-family reason code; every
+        # caller (tool + REST) inherits this.
+        _verb = _update_verb(payload)
+        assert_system_owned_writable(row, operation=_verb, verb=_verb)
         if row.status == "cancelled":
             raise ValueError(
                 f"Schedule is cancelled and cannot be updated: {row.source_id}"
@@ -1805,3 +1922,190 @@ async def update_schedule(
         enabled=bool(config_enabled),
         armed=is_armed(config_enabled, status),
     )
+
+
+# ---------------------------------------------------------------------------
+# RUN NOW (A4) — the ONE run-now path, shared by the agent tool + REST
+# ---------------------------------------------------------------------------
+# The run-now verb exists for EVERY schedule row, but its AUTHORITY differs
+# by owner class:
+#
+# * AGENT row — "fire this schedule immediately", exactly the semantics the
+#   REST ``POST /schedules/{id}/trigger`` has always had: the live adapter's
+#   ``manual_trigger()`` enqueues the fire.  No fence applies (an ordinary
+#   schedule fire is not a reclaim lane).
+#
+# * SYSTEM row — the row belongs to a DAEMON-OWNED lane (the disk-watchdog
+#   hourly backstop is member #1).  A run-now here MUST route through the
+#   SAME ``pre_dispatch`` fence path an AUTOMATIC fire uses — the owning
+#   service's ``run_now()`` (fresh tick -> evaluator -> follow_through ->
+#   ``Fences.pre_dispatch`` -> ``dispatch_reclaim_lane``).  It is CALLED,
+#   never reimplemented: rule 6 (one lane / 24 h / population, in-process
+#   census by typed ``kind=``), rule 3 (in-flight census), the post-void
+#   backoff, class admissibility and rule 5's ALWAYS-report receipt all run
+#   INSIDE the owning service.  THE DAEMON EVALUATOR IS THE ONLY AUTHORISER:
+#   a run-now with no sustained verdict dispatches NOTHING (typed refusal
+#   ``SYSTEM_SCHEDULE_RUN_NOW_NOT_AUTHORISED``), and every fence refusal is
+#   mapped onto the closed run-now taxonomy (``run_now_refusal_code``).
+#
+# The owning service's runtime gate mirrors ``disk_watchdog_run_now``: the
+# same ari-only caller set (imported lazily — tools->services direction is
+# clean, services->tools is not) so the scheduling grant can never become a
+# wider door onto a destructive lane than the watchdog's own act tool.
+
+
+async def run_schedule_now(
+    schedule_id: str,
+    *,
+    caller_instance_id: str = "",
+    caller_agent_id: str = "",
+    reason: str = "",
+) -> dict:
+    """Run a schedule NOW through its owner-class-authoritative path (A4).
+
+    Returns a dict receipt:
+      * agent row → ``{"owner": "agent", "execution_id": ..., ...}``;
+      * system row → the owning service's ``run_now`` outcome
+        (``{owner: "system", dispatched: true, lane_ref: ...}``) on success.
+
+    Raises:
+      * ``ValueError`` — unknown reference / adapter not running (the 404 /
+        503 shapes the ``/trigger`` route already maps);
+      * ``SystemScheduleRefused`` — a TYPED run-now refusal: the caller is
+        not permitted (``..._NOT_PERMITTED``), the owning service is not
+        armed (``..._UNAVAILABLE``), or a fence refused the cycle
+        (``..._LANE_IN_FLIGHT`` / ``..._LANE_WINDOW`` / ``..._BACKOFF`` /
+        ``..._NOT_AUTHORISED`` / ``..._CONFIG_DEGRADED`` /
+        ``..._FENCE_REFUSED``).
+    """
+    row, repo = await _resolve_schedule_ref(schedule_id)
+    if row is None:
+        raise ValueError(f"Schedule not found: {schedule_id}")
+    if row.status == "cancelled":
+        raise ValueError(
+            f"Schedule {row.source_id} is cancelled and cannot be run "
+            "(cancel is terminal)"
+        )
+
+    if not is_system_row(row):
+        # AGENT row — the classic manual trigger.  The adapter writes the
+        # schedule_executions receipt through its execution_callback.
+        registry = _require_registry()
+        adapter = registry.get(row.source_id)
+        if adapter is None:
+            raise ValueError(
+                f"Schedule adapter not running: {row.source_id}"
+            )
+        execution_id = await adapter.manual_trigger()
+        return {
+            "owner": OWNER_AGENT,
+            "source_id": row.source_id,
+            "execution_id": execution_id,
+            "message": "Schedule triggered successfully",
+        }
+
+    # SYSTEM row — route through the owner's run_now (the SAME fence path an
+    # automatic fire uses).  Caller gate first (mirrors the watchdog act
+    # tool's runtime gate): the typed refusal is a NOT_PERMITTED receipt.
+    try:
+        from daemon.tools.disk_watchdog import DISK_WATCHDOG_RUN_NOW_AGENTS
+
+        permitted = caller_agent_id in DISK_WATCHDOG_RUN_NOW_AGENTS
+    except Exception:  # noqa: BLE001 — a broken gate is a CLOSED gate
+        permitted = False
+    if not permitted:
+        logger.warning(
+            "run_schedule_now refused non-permitted caller on a SYSTEM row: "
+            "source_id=%s, caller_agent_id=%s, caller_instance_id=%s",
+            row.source_id,
+            caller_agent_id or "unknown",
+            caller_instance_id or "unknown",
+        )
+        raise SystemScheduleRefused(
+            CODE_RUN_NOW_NOT_PERMITTED,
+            VERB_RUN_NOW,
+            system_key=system_key_of(row),
+            source_id=row.source_id,
+            message=(
+                f"REFUSED [SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED] — "
+                f"schedule {getattr(row, 'name', None)!r} belongs to a "
+                "SYSTEM-OWNED lane; run-now may only be requested by the "
+                "lane owner's permitted callers (the daemon evaluator is "
+                "the only authoriser of a reclaim dispatch)"
+            ),
+        )
+
+    try:
+        from daemon.services.disk_watchdog import get_disk_watchdog
+
+        svc = get_disk_watchdog()
+    except Exception as exc:  # noqa: BLE001 — house pattern: typed refusal
+        logger.warning(
+            "run_schedule_now: watchdog service resolution failed (%s)",
+            type(exc).__name__,
+        )
+        svc = None
+    if svc is None:
+        raise SystemScheduleRefused(
+            CODE_RUN_NOW_UNAVAILABLE,
+            VERB_RUN_NOW,
+            system_key=system_key_of(row),
+            source_id=row.source_id,
+            message=(
+                "REFUSED [SYSTEM_SCHEDULE_RUN_NOW_UNAVAILABLE] — the owning "
+                "disk-watchdog service is not armed; run-now cannot dispatch "
+                "on an unarmed owner (the evaluator remains the only "
+                "authoriser)"
+            ),
+        )
+
+    outcome = await svc.run_now(
+        reason=reason or f"manual run of system schedule {row.source_id}",
+        requester_instance_id=caller_instance_id,
+        requester_agent_id=caller_agent_id,
+    )
+    if isinstance(outcome, dict) and outcome.get("dispatched"):
+        return {
+            **outcome,
+            "owner": OWNER_SYSTEM,
+            "source_id": row.source_id,
+        }
+
+    # A refusal receipt — classify it onto the closed run-now taxonomy.
+    refused_text = ""
+    if isinstance(outcome, dict):
+        refused_text = str(
+            outcome.get("refused")
+            or outcome.get("result")
+            or ""
+        )
+    code = _classify_run_now_outcome(outcome, refused_text)
+    raise SystemScheduleRefused(
+        code,
+        VERB_RUN_NOW,
+        system_key=system_key_of(row),
+        source_id=row.source_id,
+        message=(
+            f"REFUSED [{code}] — run-now on system schedule "
+            f"{getattr(row, 'name', None)!r} was refused by the owning "
+            f"service's fence/authoriser: {refused_text or 'no dispatch'}"
+        ),
+    )
+
+
+def _classify_run_now_outcome(outcome: Any, refused_text: str) -> str:
+    """The most specific run-now refusal code for an owner outcome.
+
+    Delegates the fence families to ``run_now_refusal_code`` and adds the
+    evaluator's "not authorised" / "degraded" shapes (the strings the
+    watchdog's ``run_now`` writes into ``result`` / ``refused``).
+    """
+    code = run_now_refusal_code(refused_text)
+    if code != CODE_RUN_NOW_FENCE_REFUSED:
+        return code
+    text = refused_text.lower()
+    if "no sustained" in text or "not authorised" in text:
+        return CODE_RUN_NOW_NOT_AUTHORISED
+    if "degraded" in text:
+        return CODE_RUN_NOW_CONFIG_DEGRADED
+    return code
