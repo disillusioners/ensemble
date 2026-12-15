@@ -499,14 +499,14 @@ _CACHE_ABSENT = object()
 NO_CONTROLGROUP_LATCH_MAX = 512
 
 #: The latch itself — the units whose first NO-ControlGroup miss has
-#: ALREADY been warned about.  Module-level on purpose: the discipline
-#: is about LOG VOLUME (one line per unit, not one per second), and the
-#: volume is a property of the process, not of one enforcer.
-_no_controlgroup_warned: "OrderedDict[str, bool]" = OrderedDict()
-
-
-def note_no_controlgroup(unit: str) -> bool:
-    """Latch the NO-ControlGroup warning for ``unit``.
+#: ALREADY been warned about.  It lives on the
+#: :class:`ControlGroupCache` (the object that owns the per-unit
+#: answers): the latch's scope is then the enforcer's — the daemon's
+#: lifetime — and no state is shared between unrelated readers.
+def _note_no_controlgroup(
+    latch: "OrderedDict[str, bool]", unit: str
+) -> bool:
+    """Latch the NO-ControlGroup warning for ``unit`` in ``latch``.
 
     ``True`` ⇒ this is the FIRST occurrence for this unit ⇒ the caller
     logs it at WARNING.  ``False`` ⇒ the unit has already been warned
@@ -518,12 +518,12 @@ def note_no_controlgroup(unit: str) -> bool:
     constant's docstring for why an unbounded set is not acceptable.
     """
     key = str(unit)
-    if key in _no_controlgroup_warned:
-        _no_controlgroup_warned.move_to_end(key)
+    if key in latch:
+        latch.move_to_end(key)
         return False
-    _no_controlgroup_warned[key] = True
-    while len(_no_controlgroup_warned) > NO_CONTROLGROUP_LATCH_MAX:
-        _no_controlgroup_warned.popitem(last=False)
+    latch[key] = True
+    while len(latch) > NO_CONTROLGROUP_LATCH_MAX:
+        latch.popitem(last=False)
     return True
 
 
@@ -553,6 +553,26 @@ class ControlGroupCache:
         self.hits = 0
         #: The reads whose answer was "the cgroup path is UNKNOWN".
         self.misses = 0
+        #: The NO-ControlGroup WARNING latch (C3) — the units whose first
+        #: miss has ALREADY been warned about.  It lives HERE, on the
+        #: object that owns the per-unit answers: the latch's scope is
+        #: then the enforcer's (the daemon's lifetime), and no state is
+        #: shared between unrelated readers.
+        self._no_controlgroup_warned: "OrderedDict[str, bool]" = OrderedDict()
+
+    def note_no_controlgroup(self, unit: str) -> bool:
+        """Latch the NO-ControlGroup warning for ``unit`` (C3).
+
+        ``True`` ⇒ this is the FIRST occurrence for this unit ⇒ the
+        caller logs it at WARNING.  ``False`` ⇒ the unit has already been
+        warned about ⇒ the caller logs it at DEBUG (one line per unit,
+        never one per second — the lingering-unit volume that dominated
+        the daemon's WARNING stream).
+
+        The latch is BOUNDED (``NO_CONTROLGROUP_LATCH_MAX``) — see the
+        constant's docstring for why an unbounded set is not acceptable.
+        """
+        return _note_no_controlgroup(self._no_controlgroup_warned, unit)
 
     def get(self, key: tuple):
         """The cached answer for ``key`` (``_CACHE_ABSENT`` ⇒ not cached).
@@ -736,7 +756,11 @@ def _cgroup_dir_for(
         # path is still UNKNOWN — a fact, not a new fault).  Without the
         # latch a lingering unit produced ONE WARNING PER SECOND (the
         # daemon's WARNING volume was dominated by this one line).
-        if note_no_controlgroup(unit):
+        #
+        # The latch lives on the CACHE (the enforcer's) — a reader with
+        # no cache has no latch (and no per-tick re-read to dampen).
+        latched = cache.note_no_controlgroup(unit) if cache is not None else True
+        if latched:
             logger.warning(
                 "ram-guard: the unit %s reports NO ControlGroup — the cgroup path "
                 "is UNKNOWN (the unit may have vanished)",

@@ -366,18 +366,15 @@ def test_the_no_controlgroup_latch_is_bounded():
 
     The unit names are UNIQUE per execution, so an unbounded set would
     grow for the whole daemon lifetime — a leak of its own.  The latch
-    is an LRU with a hard cap.
+    is an LRU with a hard cap, and it lives on the CACHE (the enforcer's)
+    — so no state is shared between unrelated readers.
     """
-    linux_cgroup._no_controlgroup_warned.clear()
-    try:
-        for index in range(linux_cgroup.NO_CONTROLGROUP_LATCH_MAX + 5):
-            linux_cgroup.note_no_controlgroup("unit-%d.service" % index)
-        assert (
-            len(linux_cgroup._no_controlgroup_warned)
-            == linux_cgroup.NO_CONTROLGROUP_LATCH_MAX
-        ), len(linux_cgroup._no_controlgroup_warned)
-    finally:
-        linux_cgroup._no_controlgroup_warned.clear()
+    cache = ControlGroupCache(ttl_seconds=0.0)
+    for index in range(linux_cgroup.NO_CONTROLGROUP_LATCH_MAX + 5):
+        cache.note_no_controlgroup("unit-%d.service" % index)
+    assert (
+        len(cache._no_controlgroup_warned) == linux_cgroup.NO_CONTROLGROUP_LATCH_MAX
+    ), len(cache._no_controlgroup_warned)
 
 
 def test_the_cgroup_procs_emptiness_is_the_liveness_complement(
