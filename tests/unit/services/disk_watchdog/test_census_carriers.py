@@ -181,6 +181,144 @@ def test_cli_mirror_grammar_agrees():
         assert cli_extract(text) == expected == extract_kind_token(text), text
 
 
+class _CliFixtureAdapter:
+    """A minimal adapter for the CLI detector's ``detect()`` over given rows.
+
+    The CLI's DB layer is psycopg/psql (real-host only); its CLASSIFICATION
+    is pure — the adapter seam feeds rows directly (round-2 design note:
+    keep the psycopg layer thin, exercise the PURE path in tests).
+    """
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return None
+
+    def list_rows(self, scope):
+        return [r for r in self._rows if r.project_id == scope.project_id
+                and r.agent_id in scope.agents]
+
+    def fetch_messages(self, row):
+        return []
+
+
+def test_cli_and_daemon_classify_the_real_rows_identically(real_rows):
+    """CARRIER-PARITY PIN (round 2, C1): the verbatim 2026-12-15 rows fed
+    through BOTH the daemon classifier and the CLI's row→classification
+    path produce the SAME verdict — job ``a8122194`` (attributed through its
+    child dispatch) and child ``d1519538`` are both ``kind=disk-cleanup``.
+
+    Before C1 the CLI read ``job_queue_items`` only, so on this exact shape
+    it returned ``in_flight: []`` while the daemon detected the lane — and
+    the CLI is the path that actually gates the reclaim (the wrapper and the
+    ari skill act on its output).
+    """
+    job_row = _row(real_rows, "job_a8122194")
+    mq_row = _row(real_rows, "message_queue_d1519538")
+
+    # -- the DAEMON path ---------------------------------------------------
+    job = CensusCarrier(
+        carrier_id=f"job:{job_row['work_id']}",
+        source_table="job_queue_items",
+        instance_id=job_row["instance_id"],
+        message=_message(job_row),
+    )
+    child = CensusCarrier(
+        carrier_id=f"mq:{mq_row['message_id']}",
+        source_table="message_queue",
+        instance_id=mq_row["instance_id"],
+        message=_message(mq_row),
+        parent_instance_id=PARENT_INSTANCE,
+    )
+    daemon = classify_census_carriers([job, child])
+    assert daemon.counts == {"disk-cleanup": 1}
+    assert daemon.kind_by_carrier[f"job:{job_row['work_id']}"] == "disk-cleanup"
+    assert daemon.kind_by_carrier[f"mq:{mq_row['message_id']}"] == "disk-cleanup"
+
+    # -- the CLI path (attribute_child_dispatches + detect) ----------------
+    spec = importlib.util.spec_from_file_location(
+        "disk_inflight_detector_parity", CLI_DETECTOR
+    )
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = cli
+    spec.loader.exec_module(cli)
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 15, 10, 30, 0, tzinfo=timezone.utc)
+    job_row_cli = cli.CandidateRow(
+        work_id=job_row["work_id"],
+        project_id="83da04de-a410-4fb5-9e92-251a99d28a52",
+        agent_id=job_row["agent_id"],
+        admission_state="active",  # the census-visible (live) state
+        instance_id=job_row["instance_id"],
+        job_message=_message(job_row),
+        instance_status="running",
+        instance_last_activity_at=now.isoformat(),
+        created_at=job_row["created_at"],
+    )
+    mq_rows = [{
+        "message_id": mq_row["message_id"],
+        "instance_id": mq_row["instance_id"],
+        "source": CHILD_SOURCE,
+        "content": _message(mq_row),
+        "status": "processing",
+    }]
+    attributed = cli.attribute_child_dispatches([job_row_cli], mq_rows)
+    assert attributed[0].child_messages == (_message(mq_row),)
+    # the anchored grammar still refuses the backticked own text...
+    assert cli.extract_kind_token(attributed[0].job_message) is None
+    # ...but the CHILD dispatch reaches the CLI now
+    assert cli._effective_kind_token(attributed[0]) == "disk-cleanup"
+    assert cli.lane_kind(attributed[0]) == "disk"
+
+    scope = cli.Scope(
+        project_id="83da04de-a410-4fb5-9e92-251a99d28a52",
+        agents=("leader", "maintenancer"),
+    )
+    detections, _warnings, _coverage, _seam = cli.detect(
+        scope, _CliFixtureAdapter(attributed), now=now)
+    mine = [d for d in detections if d.work_id == job_row["work_id"]]
+    assert mine and mine[0].live is True, detections
+    assert mine[0].kind == "disk", detections
+    assert mine[0].kind_token == "disk-cleanup", detections
+    # the verdict the wrapper and the ari skill act on: the lane IS in flight
+    in_flight = [d for d in detections if d.live and d.kind is not None]
+    assert in_flight, "in_flight must reflect the message_queue carrier"
+    assert [d.kind for d in in_flight] == ["disk"]
+
+
+def test_cli_dedupes_the_mirrored_dispatch(real_rows):
+    """A dispatch mirrored into BOTH ledgers (same instance + identical
+    text) is ONE dispatch on the CLI path too — never counted twice."""
+    mq_row = _row(real_rows, "message_queue_d1519538")
+    spec = importlib.util.spec_from_file_location(
+        "disk_inflight_detector_dedupe_pin", CLI_DETECTOR
+    )
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = cli
+    spec.loader.exec_module(cli)
+    job = cli.CandidateRow(
+        work_id="job-1", project_id="p", agent_id="maintenancer",
+        admission_state="active", instance_id=PARENT_INSTANCE,
+        job_message=_message(mq_row),  # the SAME text as the mq row
+    )
+    mirror = [{
+        "message_id": mq_row["message_id"],
+        "instance_id": PARENT_INSTANCE,  # the job row's OWN instance
+        "source": None,                  # the front-door enqueue
+        "content": _message(mq_row),
+        "status": "ready",
+    }]
+    out = cli.attribute_child_dispatches([job], mirror)
+    assert out[0].child_messages == (), "the mirrored dispatch must be dropped"
+
+
 # ── (b)+(c) the classifier: two ledgers, attribution, de-duplication ───────
 
 

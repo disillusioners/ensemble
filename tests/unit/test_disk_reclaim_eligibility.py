@@ -572,6 +572,30 @@ class TestLaneOwnership:
         assert core.census_read_is_complete({}) is False
         assert core.census_read_is_complete({"wt.claim.x": {"path": "/p"}}) is True
 
+    def test_w4_completeness_is_all_rows_parsed_not_non_empty(self) -> None:
+        """W4 (round 2): a NON-EMPTY census of unparseable rows is an
+        INCOMPLETE read — the unparseable row may be the claim that owns
+        the candidate, so it is never permissive."""
+        rows = {
+            "wt.claim.ok": {"path": "/p", "state": "closed"},
+            "wt.claim.scalar": "wt.claim.scalar: {broken json",  # not a mapping
+            "wt.claim.no-path": {"state": "closed"},            # no path
+        }
+        assert core.census_skipped_rows(rows) == 2
+        assert core.census_read_is_complete(rows) is False
+        # the ownership verdict for a candidate under that read: UNKNOWN ⇒
+        # REFUSING, with the core's own reason string
+        decision = core.evaluate_lane_ownership(
+            "/p", core.lane_ownerships_from_kv_rows(rows),
+            census_complete=core.census_read_is_complete(rows),
+        )
+        assert decision.verdict == core.OWNERSHIP_UNKNOWN
+        assert decision.reason == "census_read_incomplete"
+        # a clean census of the same size IS complete
+        clean = {"wt.claim.ok": {"path": "/p", "state": "closed"}}
+        assert core.census_skipped_rows(clean) == 0
+        assert core.census_read_is_complete(clean) is True
+
     def test_a_lane_that_owns_the_container_also_owns_the_candidate(self) -> None:
         decision = core.evaluate_lane_ownership(
             "/home/nea/tree/src",

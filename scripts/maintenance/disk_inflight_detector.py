@@ -486,7 +486,7 @@ import os
 import re
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Protocol, Sequence
 
@@ -790,6 +790,103 @@ def extract_kind_token(text: str | None) -> str | None:
     return None
 
 
+#: The ``message_queue`` statuses that mean a dispatch is IN FLIGHT (the
+#: same set the daemon census uses — daemon/services/disk_watchdog/storage.py
+#: ``MQ_LIVE_STATUSES``): pending/ready are the pre-pickup states,
+#: processing the running turn, retrying the backoff between attempts;
+#: completed/failed are terminal and never in flight.
+MQ_LIVE_STATUSES = ("pending", "ready", "processing", "retrying")
+
+#: The child-dispatch provenance marker (daemon/tools/instance.py:
+#: ``source=f"internal_agent:{caller_instance_id}"``).  A job-event ping
+#: (``internal_agent:job_event:``) is NOT a dispatch.
+_INTERNAL_AGENT_SOURCE = "internal_agent:"
+
+
+def mq_parent_instance(source) -> str | None:
+    """The dispatching parent instance id carried by a message_queue source.
+
+    ``internal_agent:<uuid>`` -> the uuid; ``internal_agent:job_event:…``
+    (a ping, not a dispatch) and every other shape -> None.
+    """
+    if not isinstance(source, str) or not source.startswith(_INTERNAL_AGENT_SOURCE):
+        return None
+    rest = source[len(_INTERNAL_AGENT_SOURCE):]
+    if rest.startswith("job_event:"):
+        return None
+    token = rest.split(":", 1)[0].strip()
+    if len(token) == 36 and token.count("-") == 4:
+        return token
+    return None
+
+
+def attribute_child_dispatches(rows, mq_rows):
+    """Attach the live child dispatches to their parent lane rows (in place
+    of nothing — returns the rows).
+
+    THE SECOND LEDGER (anomaly 6c7690f6): a dispatch lives in BOTH
+    ``job_queue_items`` (the parent-facing row) and ``message_queue`` (the
+    child-facing enqueue).  A child dispatch is attributed to the LIVE job
+    row whose ``instance_id`` the child's ``source`` names
+    (``internal_agent:<parent_instance_id>`` — the dispatching parent), so
+    the lane's typed kind can arrive on its child dispatch.  A message_queue
+    row that MIRRORS a job row's own dispatch (same instance_id + identical
+    text) is THE SAME DISPATCH recorded twice and is DROPPED here — never
+    counted twice.  A child with no live scoped parent row stays
+    unattributed (the CLI is a SCOPED tool; the cross-project guarantee is
+    the daemon fence's job).
+
+    ``rows`` are :class:`CandidateRow`s; ``mq_rows`` are mappings/objects
+    exposing ``instance_id`` / ``content`` / ``source`` (the shape BOTH
+    adapters' ``message_queue`` fetch returns).  Mutates ``rows``
+    (``child_messages``) and returns them for chaining.
+    """
+    def _text(mq):
+        value = mq.get("content") if hasattr(mq, "get") else getattr(mq, "content", None)
+        return value or ""
+
+    def _instance(mq):
+        return mq.get("instance_id") if hasattr(mq, "get") else getattr(mq, "instance_id", None)
+
+    def _source(mq):
+        return mq.get("source") if hasattr(mq, "get") else getattr(mq, "source", None)
+
+    mirror_keys = {(r.instance_id, r.job_message or "") for r in rows}
+    children_by_parent: dict = {}
+    for mq in mq_rows or []:
+        key = (_instance(mq), _text(mq))
+        if key in mirror_keys:
+            continue  # the same dispatch recorded in both ledgers
+        parent = mq_parent_instance(_source(mq))
+        if parent:
+            children_by_parent.setdefault(parent, []).append(_text(mq))
+    if not children_by_parent:
+        return rows
+    out = []
+    for row in rows:
+        children = tuple(children_by_parent.get(row.instance_id, ()))
+        if children and not row.child_messages:
+            out.append(replace(row, child_messages=children))
+        else:
+            out.append(row)
+    return out
+
+
+def _effective_kind_token(row: CandidateRow) -> str | None:
+    """The lane's typed token: the row's OWN commission, or — when the own
+    text carries none — the FIRST kinded child dispatch (anomaly 6c7690f6).
+    The token is read ONLY from the row's own commission and its attributed
+    child dispatches, NEVER from the instance-scoped event stream."""
+    token = extract_kind_token(row.job_message)
+    if token is not None:
+        return token
+    for text in row.child_messages:
+        token = extract_kind_token(text)
+        if token is not None:
+            return token
+    return None
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Small helpers
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1026,6 +1123,19 @@ class CandidateRow:
     created_at: str | None = None
     job_type: str | None = None
     source: str | None = None
+    #: The CHILD DISPATCH texts attributed to this lane (anomaly 6c7690f6
+    #: round 2): live ``message_queue`` rows whose ``source`` names this
+    #: row's own instance (``internal_agent:<parent_instance_id>``).  A
+    #: load_skill dispatch appends the ``<meta>`` control trailer AFTER the
+    #: typed kind token, and the child dispatch lives in ``message_queue`` —
+    #: a lane whose OWN text carries no bare token but whose child dispatch
+    #: does IS a lane of that kind.  Filled by
+    #: :func:`attribute_child_dispatches` after the candidate fetch; the
+    #: mirrored dispatch (same instance + identical text) is de-duplicated
+    #: there.  The token is parsed from these texts with the SAME anchored
+    #: grammar as ``job_message`` — never from the instance-scoped event
+    #: stream.
+    child_messages: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1535,7 +1645,7 @@ def classify(
     """
     if not liveness.live:
         return Detection(row.work_id, None, False, liveness.reason, row.agent_id)
-    token = extract_kind_token(row.job_message)
+    token = _effective_kind_token(row)
     if token is not None:
         if token == KIND_TOKEN_RECLAIM:
             return Detection(
@@ -1602,11 +1712,12 @@ def lane_kind(row: CandidateRow, *, legacy_cutoff: datetime | None = None) -> st
        ``leader`` whose OWN message matches worktree|reclaim -> ``reclaim``
 
     The token and the keyword are read from the row's OWN commission
-    (``job_queue_items.message``) ONLY — never from the instance-scoped
-    event stream.  An UNDETERMINABLE kind (empty own message, no token, no
-    keyword) is None: it is NEVER guessed.
+    (``job_queue_items.message``) and its attributed child dispatches
+    (``message_queue``, anomaly 6c7690f6) ONLY — never from the
+    instance-scoped event stream.  An UNDETERMINABLE kind (empty own
+    message, no token, no keyword) is None: it is NEVER guessed.
     """
-    token = extract_kind_token(row.job_message)
+    token = _effective_kind_token(row)
     if token is not None:
         if token == KIND_TOKEN_RECLAIM:
             return KIND_RECLAIM
@@ -1701,7 +1812,13 @@ def detect(
         if not in_scope(row, scope):
             continue
         total_scoped += 1
-        token = extract_kind_token(row.job_message)
+        # THE LANE'S TYPED TOKEN: the row's own commission, or the kind its
+        # child dispatch carries (message_queue attribution, anomaly
+        # 6c7690f6).  The pre-screen below must see the SAME token classify()
+        # uses — otherwise a post-boundary row whose kind arrives on its
+        # child dispatch is skipped as "not a cleanup lane" before the
+        # attribution can matter.
+        token = _effective_kind_token(row)
         created = _parse_iso(row.created_at)
         in_window = in_legacy_window(row.created_at, legacy_cutoff)
         if in_window:
@@ -2368,6 +2485,31 @@ def _psql_query(pgenv, sql, timeout_s, runner=None, dsn=None):
         raise RuntimeError("psql returned non-JSON output: " + safe_diagnostic(text[:200], dsn)) from exc
 
 
+#: The second-ledger fetch (the psql transport): live ``message_queue``
+#: rows ONLY — the child dispatches (anomaly 6c7690f6).  Status literals are
+#: module constants, never user input, so the inline list is safe (the psql
+#: transport interpolates; the psycopg transport binds).
+_MQ_SQL_PSQL = (
+    "SELECT coalesce(json_agg(t), '[]'::json) FROM ("
+    "SELECT m.message_id, m.instance_id, m.source, m.content "
+    "FROM message_queue m "
+    "WHERE m.status IN ('pending','ready','processing','retrying') "
+    "ORDER BY m.enqueued_at, m.message_id) t;"
+)
+
+_MQ_COLUMNS = ("message_id", "instance_id", "source", "content")
+
+
+def _mq_sql_psycopg():
+    """The psycopg second-ledger fetch (parameterized, same status set)."""
+    placeholders = ",".join("%s" for _ in MQ_LIVE_STATUSES)
+    return (
+        "SELECT m.message_id, m.instance_id, m.source, m.content "
+        f"FROM message_queue m WHERE m.status IN ({placeholders}) "
+        "ORDER BY m.enqueued_at, m.message_id"
+    )
+
+
 class PsqlAdapter:
     """Read-only psql transport (stdlib-only: shells out to the psql client)."""
 
@@ -2400,6 +2542,18 @@ class PsqlAdapter:
 
     def _run(self, sql):
         return _psql_query(self._pgenv, sql, self._timeout_s, runner=self._runner, dsn=self._dsn)
+
+    def fetch_mq_rows(self):
+        """THE SECOND LEDGER (anomaly 6c7690f6): live ``message_queue`` rows.
+
+        Same status set as the daemon census
+        (``daemon/services/disk_watchdog/storage.py::MQ_LIVE_STATUSES``).
+        Read-ONLY.  A database whose ``message_queue`` table is absent
+        fails LOUD (the whole run degrades) — a census that cannot read one
+        of its two ledgers is UNKNOWN, never a clean "nothing in flight".
+        """
+        data = self._run(_MQ_SQL_PSQL)
+        return list(data or [])
 
     def list_rows(self, scope):
         agents_sql = "ARRAY[" + ",".join("'" + a.replace("'", "''") + "'" for a in scope.sql_agents()) + "]"
@@ -2440,7 +2594,7 @@ class PsqlAdapter:
                 queue_id=row.get("queue_id"),
                 queue_paused=row.get("queue_paused"),
             ))
-        return out
+        return attribute_child_dispatches(out, self.fetch_mq_rows())
 
     def fetch_messages(self, row):
         if not row.instance_id or not _is_uuidish(row.instance_id):
@@ -2596,7 +2750,7 @@ class PostgresAdapter:
                     queue_paused=row[15],
                 )
             )
-        return out
+        return attribute_child_dispatches(out, self.fetch_mq_rows())
 
     def fetch_messages(self, row: CandidateRow) -> list[Message]:
         """The instruction carriers for ONE scoped row.
@@ -2632,6 +2786,19 @@ class PostgresAdapter:
             ORDER BY e.created_at, e.id
         """
         return self._fetchall(sql, (instance_id,))
+
+    def fetch_mq_rows(self) -> list[dict]:
+        """THE SECOND LEDGER (anomaly 6c7690f6): live ``message_queue`` rows.
+
+        Same status set as the daemon census
+        (``daemon/services/disk_watchdog/storage.py::MQ_LIVE_STATUSES``).
+        Read-ONLY (the adapter's transaction is already READ ONLY).  A
+        database whose ``message_queue`` table is absent fails LOUD (the
+        whole run degrades) — a census that cannot read one of its two
+        ledgers is UNKNOWN, never a clean "nothing in flight".
+        """
+        rows = self._fetchall(_mq_sql_psycopg(), (list(MQ_LIVE_STATUSES),))
+        return [dict(zip(_MQ_COLUMNS, row)) for row in rows]
 
     # -- fixture capture ---------------------------------------------------
     def dump_rows(self, scope: Scope, *, window_hours: int = DEFAULT_DUMP_WINDOW_HOURS,

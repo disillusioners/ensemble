@@ -58,6 +58,38 @@
 #   object of `wt.active.*` / `wt.claim.*` KV rows.  A MISSING, UNREADABLE or
 #   EMPTY census is an INCOMPLETE read — which is OWNERSHIP_UNKNOWN and a
 #   REFUSAL (an empty census read is not proof that nothing is claimed).
+#   COMPLETENESS IS ALL-ROWS-PARSED (W4, 2026-12-15): a row that is not an
+#   object, or that carries no usable `path`, cannot be evaluated — and it
+#   may BE the claim that owns the candidate.  The census summary prints
+#   complete(rows=N,skipped=0) or incomplete(unparsed-rows=K/of=N), and ANY
+#   skipped row makes the read INCOMPLETE (OWNERSHIP_UNKNOWN ⇒ REFUSE).
+#
+# THE OPERATIONAL CENSUS SOURCE (W3, 2026-12-15): the shared meta KV rows
+#   the git lane's Worktree Mode writes — `wt.active.<branch>.<task-id>` and
+#   `wt.claim.<slug>` (each carries path/slug/state; `active` = a LIVE
+#   claim).  They live in the `shared_context_metadata` table
+#   (context_key / meta_key / meta_value JSONB), one partition per dispatch
+#   tree; the `shared_meta_kv` tool returns the CURRENT context's rows.
+#   Produce the file the script takes with the claim-shape filter —
+#   object-valued rows that carry `path` (the wt.* space also holds SCALAR
+#   sub-keys such as `…head`; those are not claims):
+#
+#     psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
+#       -c "SELECT json_object_agg(meta_key, meta_value)
+#           FROM shared_context_metadata
+#           WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
+#             AND jsonb_typeof(meta_value) = 'object'
+#             AND meta_value ? 'path'" > /tmp/wt-census.json
+#
+#   THE REPRODUCTION COMMAND (read-only, dry-run):
+#     scripts/maintenance/retire_stage_trees.sh --census /tmp/wt-census.json
+#   Measured on the live host 2026-12-15: the CURRENT-context rows (2) give
+#   keep=3 refuse=3 retire=14; the WHOLE-TABLE dump (206 claim rows, 56 still
+#   `state: active` from finished lanes) gives retire=3 — every tree a stale
+#   active row names REFUSES (OWNED_BY_LIVE_LANE).  Without --census the
+#   ownership gate is unavailable(no-census-source) and EVERY non-keep tree
+#   refuses (retire=0) — that is correct: a missing census is an incomplete
+#   read, and it is why retire>0 requires the file above.
 #
 # PROCESS CENSUS COMPLETENESS (fail closed):
 #   an UNREADABLE /proc/<pid>/cwd is UNKNOWN-HELD — never unheld (a process
@@ -233,6 +265,7 @@ try:
         OWNERSHIP_LIVE_LANE,
         OWNERSHIP_UNKNOWN,
         census_read_is_complete,
+        census_skipped_rows,
         evaluate_lane_ownership,
         lane_ownerships_from_kv_rows,
         path_is_within,
@@ -515,8 +548,15 @@ class Ctx:
         else:
             self.staged_source = "none"
         self.census_rows, self.census_err = read_census(census_arg)
+        self.census_skipped = 0
         if VOCAB_OK and self.census_rows is not None:
             self.ownerships = lane_ownerships_from_kv_rows(self.census_rows)
+            # W4: completeness is ALL-ROWS-PARSED, not "non-empty".  A
+            # garbage/truncated row cannot be evaluated and may BE the claim
+            # that owns the candidate — a non-empty unparseable census is an
+            # INCOMPLETE read (OWNERSHIP_UNKNOWN(census_read_incomplete) ⇒
+            # REFUSE), never permissive.
+            self.census_skipped = census_skipped_rows(self.census_rows)
             self.census_complete = census_read_is_complete(self.census_rows)
         else:
             self.ownerships, self.census_complete = (), False
@@ -828,6 +868,7 @@ def evaluate_tree(block, ctx):
                 "source_file": event.get("source_file"),
                 "head": head,
                 "tag": tag or None,
+                "census": ctx.proc_state,
             }
         verdict = "REFUSE" if reasons else "RETIRE"
         if staged_void:
@@ -862,6 +903,10 @@ def evaluate_tree(block, ctx):
         "detached": bool(block.get("detached")), "locked": bool(block.get("locked")),
         "dirty": dirty, "unpushed": unpushed, "held_pids": held if held else [],
         "held_state": held_state,
+        #: the PROC-census state at decision time (complete / partial /
+        #: unavailable) — carried into the retire-proof payload so a RETIRE
+        #: records WHAT the holder census could see (D7 leg a, C2).
+        "census_state": ctx.proc_state,
         "d4_elsewhere": d4_elsewhere, "d4_uncovered": d4_count,
         "ownership": ownership_display,
         "verdict": verdict, "reasons": reasons, "role": role,
@@ -932,7 +977,8 @@ def fmt(c):
                  f";ts={proof.get('ts') or '-'}"
                  f";source={proof.get('source_file') or '-'}"
                  f";head={proof.get('head') or '-'}"
-                 f";tag={proof.get('tag') or '-'}")
+                 f";tag={proof.get('tag') or '-'}"
+                 f";census={c.get('census_state') or '-'}")
     return line
 
 
@@ -948,7 +994,12 @@ else:
 if ctx.census_rows is None:
     census_disp = f"unavailable({ctx.census_err})"
 elif ctx.census_complete:
-    census_disp = f"complete(rows={len(ctx.census_rows)})"
+    census_disp = f"complete(rows={len(ctx.census_rows)},skipped={ctx.census_skipped})"
+elif ctx.census_skipped:
+    # a non-empty census whose rows cannot all be parsed is INCOMPLETE — the
+    # unparseable rows may hold the claim (W4)
+    census_disp = (f"incomplete(unparsed-rows={ctx.census_skipped}"
+                   f"/of={len(ctx.census_rows)})")
 else:
     census_disp = "incomplete(empty-read)"
 
@@ -980,6 +1031,7 @@ if json_mode:
                              "complete": ctx.census_complete,
                              "rows": (len(ctx.census_rows)
                                       if ctx.census_rows is not None else None),
+                             "skipped": ctx.census_skipped,
                              "error": ctx.census_err},
         "ownership_vocabulary": {"imported": VOCAB_OK, "error": VOCAB_ERR},
         "apply": apply_mode,

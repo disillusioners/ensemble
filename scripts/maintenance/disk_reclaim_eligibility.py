@@ -225,6 +225,7 @@ __all__ = [
     "ownership_not_applicable",
     "lane_ownerships_from_kv_rows",
     "census_read_is_complete",
+    "census_skipped_rows",
     "evaluate_unpushed_commits",
     "evaluate_d4_reachability",
     "compute_ceiling_budget",
@@ -1380,15 +1381,41 @@ def ownership_not_applicable(
     return OwnershipDecision(verdict=OWNERSHIP_NOT_APPLICABLE, reason=reason)
 
 
+def census_skipped_rows(rows: Mapping[str, Mapping[str, object]]) -> int:
+    """Count the census rows that could NOT be parsed into an ownership.
+
+    A non-empty census is NOT automatically a complete read: a row that is
+    not a mapping, or that carries no usable ``path``, cannot be evaluated —
+    and a row we cannot evaluate may be the very claim that owns the
+    candidate.  Counting them is what makes the completeness answer honest
+    (W4, 2026-12-15): a garbage/truncated census must not read "complete".
+    """
+    skipped = 0
+    for _key, row in (rows or {}).items():
+        if not isinstance(row, Mapping):
+            skipped += 1
+            continue
+        path = row.get("path")
+        if not isinstance(path, str) or not path.strip():
+            skipped += 1
+    return skipped
+
+
 def census_read_is_complete(rows: Mapping[str, Mapping[str, object]]) -> bool:
-    """True when the ownership census read returned something.
+    """True when the ownership census read returned something AND every row
+    parsed.
 
     WHY: a census read that returned NOTHING is not proof that nothing is
     claimed — it is the documented failure shape (a partition the reader
-    cannot see reads as ``{}``).  The house rule is to SAY SO in the report
-    rather than imply the census covered the lanes it did not.
+    cannot see reads as ``{}``).  The same is true of a NON-EMPTY read whose
+    rows cannot be parsed: the unparseable row may be the claim that owns
+    the candidate, so a garbage row is an INCOMPLETE read, not a permissive
+    one.  The house rule is to SAY SO in the report (and refuse) rather than
+    imply the census covered the lanes it did not.
     """
-    return bool(rows)
+    if not rows:
+        return False
+    return census_skipped_rows(rows) == 0
 
 
 def lane_ownerships_from_kv_rows(rows: Mapping[str, Mapping[str, object]]) -> tuple[LaneOwnership, ...]:

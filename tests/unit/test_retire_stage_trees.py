@@ -72,7 +72,43 @@ _SUCCESS_EVENTS = frozenset({
 })
 
 
-def run(*args, timeout=300):
+#: LIVE-SHAPED roots a SYNTHETIC test must never resolve (W5, round 2).  The
+#: house incident (2026-10-12) is the precedent: an unfenced fixture deleted
+#: the live install twice.  A test that omits `--install-root` silently
+#: inherits the script's real default — the escape guard below makes that a
+#: hard failure instead of a quiet live read.
+LIVE_SHAPED_ROOTS = tuple(
+    os.path.realpath(p) for p in (REAL_REPO, "/home/nea/agents-ensemble")
+)
+
+#: the flags whose NEXT argument is a path the guard inspects
+_PATH_FLAGS = ("--repo", "--install-root", "--proc-root", "--census")
+
+
+def _assert_not_live_shaped(args):
+    """THE ESCAPE GUARD: no path argument may resolve into a live-shaped
+    root (the real repo / the real install root)."""
+    args = list(args)
+    for i, arg in enumerate(args):
+        if arg in _PATH_FLAGS and i + 1 < len(args):
+            value = args[i + 1]
+            resolved = os.path.realpath(value)
+            for root in LIVE_SHAPED_ROOTS:
+                assert not (
+                    resolved == root or resolved.startswith(root + os.sep)
+                ), (
+                    f"ESCAPE GUARD: {arg} resolves to a LIVE-SHAPED path "
+                    f"({resolved}) — synthetic tests must pass a tmp path "
+                    f"(never leave --install-root to the real default)"
+                )
+
+
+def run(*args, timeout=300, fence=True):
+    """Run the script.  ``fence=True`` (the default) enforces the escape
+    guard; ONLY the read-only real-inventory canary opts out (it IS the
+    real dry-run, and it removes nothing)."""
+    if fence:
+        _assert_not_live_shaped(args)
     return subprocess.run([SCRIPT, *args], capture_output=True,
                           text=True, timeout=timeout)
 
@@ -406,7 +442,9 @@ def permissive_args(fr, tmp_path, *, install="install_full", census=None):
 
 def test_dry_run_is_default_and_removes_nothing(fixture_repo):
     fr = fixture_repo
-    r = run("--repo", fr["src"])
+    # W5: an explicit --install-root — omitting it fell through to the REAL
+    # /home/nea/agents-ensemble default (a live read inside a synthetic run).
+    r = run("--repo", fr["src"], "--install-root", fr["install_full"])
     assert r.returncode == 0, r.stderr
     assert "apply=False" in r.stdout
     assert "removing:" not in r.stdout
@@ -768,6 +806,49 @@ def test_missing_census_source_refused(fixture_repo, tmp_path):
     assert "ownership=OWNERSHIP_UNKNOWN" in line, line
 
 
+def test_w4_garbage_census_rows_are_incomplete_and_refuse(fixture_repo, tmp_path):
+    """W4 (round 2): a NON-EMPTY census whose rows cannot all be parsed is
+    an INCOMPLETE read — the unparseable row may be the very claim that owns
+    the candidate.  Skipped rows are counted, printed, and REFUSE."""
+    fr = fixture_repo
+    census = write_census(tmp_path, "census-garbage.json", {
+        "wt.claim.valid-lane": {"path": "/elsewhere/other-tree",
+                                "state": "closed", "slug": "valid-lane"},
+        "wt.claim.truncated": "wt.claim.truncated: {broken json",  # a string
+        "wt.claim.no-path": {"state": "closed", "slug": "no-path"},
+    })
+    r = run(*permissive_args(fr, tmp_path, census=census))
+    assert r.returncode == 0, r.stderr
+    # the summary NAMES the skipped rows
+    assert "ownership-census=incomplete(unparsed-rows=2/of=3)" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line
+    assert "ownership=OWNERSHIP_UNKNOWN" in line and "census_read_incomplete" in line, line
+    # a CLEAN census of the same size is complete (the rule is not blanket)
+    clean = write_census(tmp_path, "census-clean.json", {
+        "wt.claim.valid-lane": {"path": "/elsewhere/other-tree",
+                                "state": "closed", "slug": "valid-lane"},
+    })
+    r2 = run(*permissive_args(fr, tmp_path, census=clean))
+    assert "ownership-census=complete(rows=1,skipped=0)" in r2.stdout, r2.stdout
+    assert "RETIRE" in verdicts(r2.stdout)[fr["wts"]["retire"]]
+
+
+def test_w5_escape_guard_rejects_live_shaped_paths(fixture_repo, tmp_path):
+    """W5 (round 2): the runtime escape guard.  A synthetic test may never
+    resolve a live-shaped path (the real repo / the real install root) —
+    calling the runner with one is a hard failure, not a silent live read.
+    The fixture's own args PASS the guard (they are all tmp paths)."""
+    with pytest.raises(AssertionError):
+        # the W5 defect shape: no --install-root (the script would use the
+        # REAL default) + the REAL repo
+        run("--repo", REAL_REPO, "--install-root", "/home/nea/agents-ensemble")
+    with pytest.raises(AssertionError):
+        run("--repo", REAL_REPO)
+    # and the sanctioned synthetic args pass
+    _assert_not_live_shaped(permissive_args(fixture_repo, tmp_path))
+
+
 # --------------------------------------------------------------------------
 # THE CLASS PREDICATE (runbook §3) — DP-1 (BOTH sidecars) and DP-2
 # (DETACHED at a release tag).  The code was WIDER than the runbook; these
@@ -960,6 +1041,9 @@ def test_retire_line_carries_the_d7_payload(fixture_repo, tmp_path):
     # the ancestry: the tree's FULL head sha (40 hex) + its tag
     assert re.fullmatch(r"[0-9a-f]{40}", parts["head"]), proof
     assert parts["tag"] == "v9.9.6", proof
+    # C2: the payload records WHAT the holder census could see at decision
+    # time — the fixture uses a COMPLETE proc census (--proc-root proc_empty)
+    assert parts["census"] == "complete", proof
     # JSON mode carries the same payload, with the journal detail line
     rj = run(*permissive_args(fr, tmp_path), "--json")
     doc = json.loads(rj.stdout)
@@ -969,6 +1053,24 @@ def test_retire_line_carries_the_d7_payload(fixture_repo, tmp_path):
     assert jp["ts"] == "2026-12-06T08:00:00Z"
     assert "promote v9.9.9 committed" in jp["detail"]
     assert jp["head"] == parts["head"] and jp["tag"] == "v9.9.6"
+    assert jp["census"] == "complete"
+
+
+def test_retire_payload_records_a_partial_census(fixture_repo, tmp_path):
+    """C2: a RETIRE on a host whose /proc scan is PARTIAL records it in the
+    payload (`;census=partial`) — the loud-unknown state travels with the
+    verdict so a D7 reader can see what the holder census could not see."""
+    fr = fixture_repo
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = fr["proc_unreadable"]
+    r = run(*args)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "RETIRE" in line, line
+    proof = fields(line).get("retire-proof", "")
+    parts = dict(p.split("=", 1) for p in proof.split(";") if "=" in p)
+    assert parts["census"] == "partial", proof
+    assert "held=unknown(census-partial)" in line, line
 
 
 def test_successor_proof_reads_the_rotated_journal_archives(fixture_repo, tmp_path):
@@ -1240,7 +1342,9 @@ def test_real_inventory_partition_canary():
     for t in staged_kept:
         role_tags.append(("staged-release", t))
 
-    r = run("--repo", REAL_REPO)
+    # the canary IS the real read-only dry-run: it opts out of the escape
+    # guard explicitly (and it removes nothing)
+    r = run("--repo", REAL_REPO, fence=False)
     assert r.returncode == 0, r.stderr
     v = verdicts(r.stdout)
     assert v, "no candidates parsed — is the real class gone?"
