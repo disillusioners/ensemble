@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.77] — 2026-12-15
+
+### Changed — the memoir reflection LLM-call timeout is raised 88 s -> 180 s
+
+- **BOTH COPIES MOVED.** `MEMOIR_REFLECTION_CALL_TIMEOUT_S` (`daemon/services/memoir_reflection_service.py`) and the operative config default `MemoirReflectionConfig.call_timeout_s` (`daemon/config.py`) move 88.0 -> 180.0. The config Field is the value `resolve_reflection_settings()` reads, so moving the module constant alone would have been inert. The persona gate rides the knob by reference and moves with it; poignancy (its own 30 s lane) and every non-LLM bound are untouched.
+- **WORST CASE PER CALL IS NOW 362 s** (one attempt per endpoint: 180 + <=2 + 180), which OUTLIVES the 180 s reflection tick budget BY DESIGN — the tick budget is a pre-dispatch check between chunks and never aborts an in-flight call. No budget value, retry policy or backoff changed. The `tick_budget_s` description in `daemon/config.py` is corrected to say so.
+- **TESTS.** `tests/unit/test_memoir_v2_reflection_timeout_model.py` is re-specified for the new sizing (per-attempt 180 s; the 362 s total bound is documented as exceeding the tick budget; the `tick_budget_s >= call_timeout_s` invariant is kept at equality).
+
+- **NO NEW MIGRATION.** v0.32.77 adds no migration and no schema change relative to v0.32.76. STAGE ONLY — no promote is performed by this release.
+
 ## [v0.32.70] — 2026-12-12
 
 ### Fixed — the interactive Q&A write fence is hardened against path aliases and fails closed
