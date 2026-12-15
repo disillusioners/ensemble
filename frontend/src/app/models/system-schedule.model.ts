@@ -46,11 +46,24 @@ import type { Schedule } from './scheduler.model';
  *
  * NOTE: the daemon's REFUSAL MESSAGE embeds the code too
  * (``build_refusal_message`` renders ``... is SYSTEM-OWNED (protected)
- * [SYSTEM_SCHEDULE_DELETE]: ...``), so the code is visible even while a
+ * [SYSTEM_SCHEDULE_CANCEL]: ...``), so the code is visible even while a
  * REST route still maps the envelope to the legacy
  * ``SCHEDULE_SYSTEM_OWNED`` alias. Whatever code the daemon answers with
  * is what the FE surfaces (``formatApiRefusal``) — the FE never rewrites
  * it.
+ *
+ * TWO ATTRIBUTION TRAPS the map alone does not capture:
+ *
+ *   * ``delete`` (``SYSTEM_SCHEDULE_DELETE``) exists in the daemon's
+ *     vocabulary but has NO raise site — the REST DELETE route
+ *     (daemon/routers/schedules.py:422) invokes
+ *     ``scheduling_service.cancel_schedule`` which guards with
+ *     ``operation="cancel"``, so the daemon answers the CANCEL code. A
+ *     delete control must therefore use the ``'cancel'`` verb.
+ *   * ``run-now`` (``SYSTEM_SCHEDULE_RUN_NOW_FENCE_REFUSED``) is only the
+ *     generic ANCHOR of a TAXONOMY — see
+ *     ``SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES``; one request answers
+ *     exactly ONE member.
  */
 export const SYSTEM_SCHEDULE_REFUSAL_CODES = {
   'create-as-system': 'SYSTEM_SCHEDULE_CREATE_AS_SYSTEM',
@@ -66,6 +79,27 @@ export const SYSTEM_SCHEDULE_REFUSAL_CODES = {
   'config-replace': 'SYSTEM_SCHEDULE_CONFIG_REPLACE',
   'run-now': 'SYSTEM_SCHEDULE_RUN_NOW_FENCE_REFUSED',
 } as const satisfies Record<string, string>;
+
+/**
+ * The daemon's RUN-NOW refusal TAXONOMY — the FAMILY, not one code.
+ *
+ * The run-now chokepoint maps each refusal shape onto exactly ONE member
+ * (``daemon/services/schedule_row_class.py`` ``run_now_refusal_code``).
+ * ``SYSTEM_SCHEDULE_RUN_NOW_FENCE_REFUSED`` is the generic FENCE anchor,
+ * but a given request answers one of these codes; the FE never presents
+ * the anchor as "the" run-now code. The arriving code + message are
+ * surfaced verbatim by ``formatApiRefusal``.
+ */
+export const SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES = [
+  'SYSTEM_SCHEDULE_RUN_NOW_FENCE_REFUSED',
+  'SYSTEM_SCHEDULE_RUN_NOW_LANE_IN_FLIGHT',
+  'SYSTEM_SCHEDULE_RUN_NOW_LANE_WINDOW',
+  'SYSTEM_SCHEDULE_RUN_NOW_BACKOFF',
+  'SYSTEM_SCHEDULE_RUN_NOW_NOT_AUTHORISED',
+  'SYSTEM_SCHEDULE_RUN_NOW_CONFIG_DEGRADED',
+  'SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED',
+  'SYSTEM_SCHEDULE_RUN_NOW_UNAVAILABLE',
+] as const;
 
 /** The verb families of the daemon's closed refusal vocabulary. */
 export type SystemScheduleVerb = keyof typeof SYSTEM_SCHEDULE_REFUSAL_CODES;
@@ -169,17 +203,15 @@ export function eventDrivenLabel(schedule: Schedule | null | undefined): string 
 }
 
 /**
- * The typed reason rendered on every disabled control of a system row: the
- * OWNER MARKER plus the API REFUSAL CODE the daemon would answer with.
- */
-/**
  * The typed reason rendered on a disabled control of a system row: the
  * OWNER MARKER plus the API REFUSAL CODE the daemon answers that verb
  * with.
  *
- * The verb decides the code (a delete refusal is
- * ``SYSTEM_SCHEDULE_DELETE``, a stop refusal ``SYSTEM_SCHEDULE_STOP``) —
- * the daemon's row class owns ONE code per verb family.
+ * The verb decides the code (a stop refusal is ``SYSTEM_SCHEDULE_STOP``, a
+ * cancel refusal ``SYSTEM_SCHEDULE_CANCEL``) — the daemon's row class owns
+ * ONE code per verb family. The ONE exception is RUN NOW: its refusal is a
+ * TAXONOMY, so the reason names the whole ``SYSTEM_SCHEDULE_RUN_NOW_*``
+ * family rather than pretending the anchor is the answer.
  */
 export function systemScheduleReadOnlyReason(
   schedule: Schedule | null | undefined,
@@ -187,10 +219,15 @@ export function systemScheduleReadOnlyReason(
 ): string {
   const key = readSystemKey(schedule);
   const keyPart = key ? `, key=${key}` : '';
-  const code = SYSTEM_SCHEDULE_REFUSAL_CODES[verb];
+  const codePart =
+    verb === 'run-now'
+      ? 'code=ONE OF the run-now fence codes (' +
+        SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES.join(', ') +
+        ')'
+      : `code=${SYSTEM_SCHEDULE_REFUSAL_CODES[verb]}`;
   return (
     `System-owned schedule — read-only ` +
-    `(owner=system${keyPart}, code=${code}).`
+    `(owner=system${keyPart}, ${codePart}).`
   );
 }
 

@@ -19,7 +19,10 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { ScheduleCardComponent } from './schedule-card.component';
 import type { Schedule } from '../../models/scheduler.model';
-import { SYSTEM_SCHEDULE_REFUSAL_CODES } from '../../models/system-schedule.model';
+import {
+  SYSTEM_SCHEDULE_REFUSAL_CODES,
+  SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES,
+} from '../../models/system-schedule.model';
 
 /** A system-owned, condition-driven row (the disk-watchdog backstop shape). */
 function makeSystemRow(overrides: Partial<Schedule> = {}): Schedule {
@@ -181,19 +184,28 @@ describe('ScheduleCardComponent — system-owned (event-driven) row', () => {
       expect(component.readOnlyReason()).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['update']);
     });
 
-    it('the DELETE control carries its OWN refusal code (one code per verb)', () => {
+    it('the DELETE control names the CANCEL code (REST DELETE == cancel verb)', () => {
       render(makeSystemRow());
-      expect(component.deleteReadOnlyReason()).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['delete']);
+      // The daemon answers a system-owned DELETE with the CANCEL family
+      // code (routers/schedules.py:422 → cancel_schedule → operation="cancel"),
+      // NOT the defined-but-unraised SYSTEM_SCHEDULE_DELETE.
+      expect(component.deleteReadOnlyReason()).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['cancel']);
       expect(component.deleteReadOnlyReason()).not.toContain(
-        SYSTEM_SCHEDULE_REFUSAL_CODES['update'],
+        SYSTEM_SCHEDULE_REFUSAL_CODES['delete'],
       );
     });
 
-    it('the RUN NOW reason carries the run-now refusal code', () => {
+    it('the RUN NOW reason names the whole run-now FENCE family (not one code)', () => {
       render(makeSystemRow({ status: 'stopped' }));
-      expect(component.triggerDisabledReason()).toContain(
-        SYSTEM_SCHEDULE_REFUSAL_CODES['run-now'],
-      );
+      const reason = component.triggerDisabledReason();
+      // It must say the refusal is ONE OF the family, listing the anchor
+      // AND the sibling members — never present the anchor as "the" code.
+      expect(reason).toContain('ONE OF');
+      expect(reason).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['run-now']);
+      for (const code of SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES) {
+        expect(reason).toContain(code);
+      }
+      expect(SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES.length).toBeGreaterThan(1);
     });
 
     it('the typed reason names the system identity when the row carries one', () => {

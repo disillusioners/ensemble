@@ -140,12 +140,26 @@ export class ScheduleDetailDrawerComponent {
   /** The typed reason: owner marker + the API refusal code (edit verb). */
   readonly readOnlyReason = computed(() => systemScheduleReadOnlyReason(this.schedule(), 'update'));
 
-  /** The typed reason for the DELETE control (its own refusal code). */
+  /**
+   * The typed reason for the DELETE control.
+   *
+   * REST DELETE is the CANCEL verb in this daemon
+   * (daemon/routers/schedules.py:422 → scheduling_service.cancel_schedule
+   * → ``operation="cancel"``), so the code the daemon actually answers is
+   * the CANCEL family code — NOT ``SYSTEM_SCHEDULE_DELETE``, which the row
+   * class defines but never raises.
+   */
   readonly deleteReadOnlyReason = computed(() =>
-    systemScheduleReadOnlyReason(this.schedule(), 'delete'),
+    systemScheduleReadOnlyReason(this.schedule(), 'cancel'),
   );
 
-  /** The typed reason for RUN NOW (its own refusal code). */
+  /**
+   * The typed reason for RUN NOW.
+   *
+   * RUN NOW refusal is a TAXONOMY, not one code: the reason names the
+   * ``SYSTEM_SCHEDULE_RUN_NOW_*`` family, and the exact code + message the
+   * API answers with ride the refusal banner verbatim.
+   */
   readonly runNowReadOnlyReason = computed(() =>
     systemScheduleReadOnlyReason(this.schedule(), 'run-now'),
   );
@@ -403,7 +417,8 @@ export class ScheduleDetailDrawerComponent {
   onDelete(): void {
     const schedule = this.schedule();
     if (!schedule) return;
-    if (this.refuseIfSystemOwned('delete')) return;
+    // REST DELETE == the CANCEL verb (daemon answers SYSTEM_SCHEDULE_CANCEL).
+    if (this.refuseIfSystemOwned('cancel')) return;
 
     this.actionLoading.set(true);
     this.schedulerService.deleteSchedule(schedule.id).subscribe({

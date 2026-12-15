@@ -22,7 +22,10 @@ import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ScheduleDetailDrawerComponent } from './schedule-detail-drawer.component';
 import type { Schedule, ScheduleExecution } from '../../models/scheduler.model';
-import { SYSTEM_SCHEDULE_REFUSAL_CODES } from '../../models/system-schedule.model';
+import {
+  SYSTEM_SCHEDULE_REFUSAL_CODES,
+  SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES,
+} from '../../models/system-schedule.model';
 
 /** A system-owned, condition-driven row. */
 const SYSTEM_ROW: Schedule = {
@@ -164,21 +167,27 @@ describe('ScheduleDetailDrawerComponent — system-owned (event-driven) row', ()
       expect(component.readOnlyReason()).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['update']);
     });
 
-    it('the DELETE control carries its OWN refusal code (one code per verb)', () => {
+    it('the DELETE control names the CANCEL code (REST DELETE == cancel verb)', () => {
       render(SYSTEM_ROW);
+      // The daemon answers a system-owned DELETE with the CANCEL family
+      // code (routers/schedules.py:422 → cancel_schedule → operation="cancel"),
+      // NOT the defined-but-unraised SYSTEM_SCHEDULE_DELETE.
       expect(component.deleteReadOnlyReason()).toContain(
+        SYSTEM_SCHEDULE_REFUSAL_CODES['cancel'],
+      );
+      expect(component.deleteReadOnlyReason()).not.toContain(
         SYSTEM_SCHEDULE_REFUSAL_CODES['delete'],
       );
     });
 
-    it('REFUSES a local write without issuing a request', () => {
+    it('REFUSES a local write and names the CANCEL code (REST DELETE == cancel)', () => {
       render(SYSTEM_ROW);
       component.onDelete();
       fixture.detectChanges();
       httpMock.expectNone((r) => r.method === 'DELETE');
       const banner = (fixture.nativeElement as HTMLElement).querySelector('.action-error');
       expect(banner).not.toBeNull();
-      expect(banner!.textContent).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['delete']);
+      expect(banner!.textContent).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['cancel']);
     });
 
     it('REFUSES entering edit mode on a system-owned row', () => {
@@ -191,14 +200,19 @@ describe('ScheduleDetailDrawerComponent — system-owned (event-driven) row', ()
 
   // ── The typed refusal from the daemon ────────────────────────────────
   describe('a refused write surfaces the daemon code + message', () => {
-    it('renders the refusal code and message verbatim', () => {
+    it('surfaces ANY arriving run-now fence code verbatim (never renames to the anchor)', () => {
       render(SYSTEM_ROW);
       component.onTrigger();
       const req = httpMock.expectOne((r) => r.url === '/api/schedules/sys-1/trigger');
+      // A NON-anchor family member: the UI must show THIS code, not the
+      // SYSTEM_SCHEDULE_RUN_NOW_FENCE_REFUSED anchor it might assume.
+      const arrivingCode = SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES.find(
+        (code) => code !== SYSTEM_SCHEDULE_REFUSAL_CODES['run-now'],
+      )!;
       req.flush(
         {
           detail: {
-            code: SYSTEM_SCHEDULE_REFUSAL_CODES['run-now'],
+            code: arrivingCode,
             message: "REFUSED — schedule 'Disk watchdog backstop' is SYSTEM-OWNED (protected)",
           },
         },
@@ -207,7 +221,8 @@ describe('ScheduleDetailDrawerComponent — system-owned (event-driven) row', ()
       fixture.detectChanges();
       const banner = (fixture.nativeElement as HTMLElement).querySelector('.action-error');
       expect(banner).not.toBeNull();
-      expect(banner!.textContent).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['run-now']);
+      expect(banner!.textContent).toContain(arrivingCode);
+      expect(banner!.textContent).not.toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['run-now']);
       expect(banner!.textContent).toContain('REFUSED');
       expect(banner!.textContent).toContain('SYSTEM-OWNED');
     });
