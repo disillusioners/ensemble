@@ -175,9 +175,13 @@ class LaneEnforcer(MemoryEnforcer):
         self.classified.append(exit_code)
         return ExitClass(kind=EXIT_OK)
 
-    def release(self, handle: ArmedExecution) -> None:
+    def release(self, handle: ArmedExecution) -> bool:
         self.released.append(handle.tracking_id)
-        return None
+        # ``False`` ⇒ NO stop confirmation: this double models no unit
+        # stop, so the lanes never claim a confirmation they cannot
+        # prove (the contained-exec fast path stays off in the lane
+        # tests that do not exercise it).
+        return False
 
 
 def guard_double_admission(

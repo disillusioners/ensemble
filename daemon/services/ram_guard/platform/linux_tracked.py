@@ -357,9 +357,14 @@ class LinuxTrackedEnforcer(MemoryEnforcer):
             return ExitClass(kind=EXIT_TIMEOUT, reason="sigterm")
         return ExitClass(kind=EXIT_UNATTRIBUTED, reason=f"exit:{exit_code}")
 
-    def release(self, handle: ArmedExecution) -> None:
-        """The tracked lane holds no resources — nothing to release."""
-        return None
+    def release(self, handle: ArmedExecution) -> bool:
+        """The tracked lane holds no resources — nothing to release.
+
+        ``False`` ⇒ NO stop confirmation: the tracked lane has no unit
+        (the payload lives in the client's group), so there is nothing to
+        stop and nothing to confirm.
+        """
+        return False
 
 
 __all__ = [

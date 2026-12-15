@@ -535,20 +535,39 @@ def _ram_wait_deadline_ms(guard) -> int:
 
 
 def _ram_lane_release(
-    tracking_id: str | None, reservation_id: str | None = None
+    tracking_id: str | None,
+    reservation_id: str | None = None,
+    unit_stopped: bool = False,
+    stopped_unit: str = "",
 ) -> bool:
     """The lane's release — LEDGER-FIRST (by id), then conditional.
 
-    Mirrors the bash lane's ``_ram_lane_release`` (arch §15 B21): a lane
-    exit is a NOTIFICATION, not the end of the watch.  The admission's
-    in-flight ledger entry is released FIRST and UNCONDITIONALLY (by
-    ``reservation_id``, v0.32.49) — the register-never-called shape (the
-    spawn failed before registration) can no longer strand a grant.  The
-    RECORD-side release stays CONDITIONAL: a record that was NEVER
-    sampled is left alone (its group membership is UNKNOWN, and
-    releasing it could drop a live watch — the ``cmd &`` shape); the
-    guard's own release API refuses a CLAIMED record (deferred to the
-    lane) and a record whose WATCH IS STILL LIVE.  Idempotent.
+    This docstring is mirrored WORD-FOR-WORD in the sibling lane's
+    ``_ram_lane_release`` (``daemon.tools.bash`` /
+    ``daemon.tools.proc_tools``) — keep them in lockstep.  A lane exit
+    is a NOTIFICATION, not the end of the watch (arch §15 B21).  The
+    admission's in-flight ledger entry is released FIRST and
+    UNCONDITIONALLY (by ``reservation_id``, v0.32.49) — the
+    register-never-called shape (the spawn failed before registration)
+    can no longer strand a grant; the TTL safety net is the backstop
+    for an entry whose release never ran at all.
+
+    The RECORD-side release stays CONDITIONAL, and the condition is the
+    DELIVERED contract (C1 / NF-1): the lane forwards
+    ``unit_stopped=True`` to the guard ONLY on the identity-matched,
+    stop-confirmed, service / linux-cgroup path — the record's own
+    unit equals ``stopped_unit``, the lane actually stopped that unit,
+    and the record's containment is ``service`` or ``linux-cgroup``.
+    That forward INCLUDES ``samples == 0`` via ``subtick_fast_path``:
+    a contained exec that finishes inside one tick still reaches the
+    guard's fast path (NF-1).  The guard's contract is enforced on its
+    side — the claim gate stays first (a CLAIMED record's release is
+    deferred to the lane) and the liveness sweep owns the release while
+    the watch is live.  EVERY other path keeps the never-sampled early
+    return: a record with ``samples <= 0`` that does NOT match the
+    fast-path gate is left alone — its group membership is UNKNOWN, and
+    releasing it could drop a live watch (the ``cmd &`` shape).
+    Idempotent.
     """
     grant_released = False
     if reservation_id:
@@ -563,13 +582,36 @@ def _ram_lane_release(
         return grant_released
     try:
         record = _read_ram_verdict(tracking_id)
+        # NF-1: the identity-matched, stop-confirmed, service-contained
+        # FORWARD for a sub-tick contained exec.  The never-sampled early
+        # return below stands for EVERY other shape; only this one named
+        # gate lets a ``samples == 0`` call reach the guard's fast path.
+        subtick_fast_path = (
+            record is not None
+            and not record.is_terminal
+            and getattr(record, "samples", 0) <= 0
+            and bool(unit_stopped)
+            and bool(stopped_unit)
+            and str(getattr(record, "containment", "") or "")
+            in ("service", "linux-cgroup")
+            and str(getattr(record, "unit", "") or "") == stopped_unit
+        )
         if (
             record is not None
             and not record.is_terminal
             and getattr(record, "samples", 0) <= 0
+            and not subtick_fast_path
         ):
             return grant_released
-        released = bool(_ram_guard_release(tracking_id))
+        if unit_stopped and stopped_unit and record is not None:
+            # C1 — the stop confirmation is honoured ONLY for THIS
+            # record's own unit (the lane stopped the unit it armed).
+            unit_stopped = (
+                str(getattr(record, "unit", "") or "") == stopped_unit
+            )
+        released = bool(
+            _ram_guard_release(tracking_id, unit_stopped=unit_stopped)
+        )
         return released or grant_released
     except Exception as exc:
         logger.warning(
@@ -1433,6 +1475,11 @@ class BackgroundProcessManager:
         # The unit's Result / memory.events are read AFTER the client
         # exited but BEFORE the unit is cleaned up (no --collect on the
         # spawn path ⇒ the unit is still there).
+        # C1 — the STOP CONFIRMATION of the lane's own contained unit (the
+        # evidence that the payload inside it is gone) and the unit it
+        # belongs to.  Empty until the unit cleanup runs below.
+        unit_stopped = False
+        stopped_unit = ""
         if getattr(info, "ram_armed", None) is not None:
             _exit_class = _classify_armed(info.ram_armed, info.proc.returncode)
             if _exit_class is not None and getattr(_exit_class, "enforcer_oom", False):
@@ -1445,14 +1492,25 @@ class BackgroundProcessManager:
                             int(_exit_class.peak_bytes),
                         )
                     info.ram_killed = True
-            _release_armed(info.ram_armed)
+            # C1 — the cleanup CONFIRMS the stop: the unit was stopped ⇒
+            # its cgroup is empty ⇒ the payload inside it is dead.  The
+            # confirmation rides to the lane's release below (the
+            # contained-exec fast path: the record is retired at once,
+            # no tick and no wait for the 25-tick sweep).
+            unit_stopped = bool(_release_armed(info.ram_armed))
+            stopped_unit = str(getattr(info.ram_armed, "unit", "") or "")
         # M1: the gate is the RESERVATION id, not the tracking id — the
         # ledger release must run even when the registration never ran
         # (``ram_tracking_id`` stays ""; the record-side release inside
         # ``_ram_lane_release`` stays conditional on the tracking id).
         if getattr(info, "ram_reservation_id", ""):
             try:
-                _ram_lane_release(info.ram_tracking_id, info.ram_reservation_id)
+                _ram_lane_release(
+                    info.ram_tracking_id,
+                    info.ram_reservation_id,
+                    unit_stopped,
+                    stopped_unit,
+                )
             except Exception as exc:  # pragma: no cover — defensive
                 logger.warning(
                     "proc: ram-guard release (exit) failed: %s: %s",
@@ -1872,6 +1930,10 @@ class BackgroundProcessManager:
                 unit=prepared.unit,
                 capability_reason=prepared.capability_reason,
                 capability=prepared.capability_reason,
+                # C2 — WHO was holding the fleet when this admission was
+                # refused (the TOP holders by paper).
+                holders_total=int(getattr(prepared, "holders_total", 0) or 0),
+                holders=str(getattr(prepared, "holders", "") or ""),
             )
         try:
             if prepared.enforcer is not None:

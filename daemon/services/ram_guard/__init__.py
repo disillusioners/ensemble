@@ -78,12 +78,21 @@ def read_verdict(tracking_id: str) -> Optional[SpawnRecord]:
     return guard.read_verdict(tracking_id)
 
 
-def release(tracking_id: str, *, force: bool = False) -> bool:
-    """Release a watched spawn (no-op when no guard is installed)."""
+def release(
+    tracking_id: str, *, force: bool = False, unit_stopped: bool = False
+) -> bool:
+    """Release a watched spawn (no-op when no guard is installed).
+
+    ``unit_stopped`` is the CALLER's confirmation that the record's OWN
+    unit was stopped (C1's contained-exec fast path) — the facade passes
+    it straight through to the guard.
+    """
     guard = get_ram_guard()
     if guard is None:
         return False
-    return guard.release(tracking_id, force=force)
+    return guard.release(
+        tracking_id, force=force, unit_stopped=unit_stopped
+    )
 
 
 def release_grant(reservation_id: str) -> bool:

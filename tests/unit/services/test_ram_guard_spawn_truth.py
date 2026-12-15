@@ -31,7 +31,7 @@ as "the projection term produced this refusal" — FALSE.  A non-budget
 refusal NEVER claims a budget term.
 
 **The kill envelope is UNTOUCHED** — the C-5 legs are a BOTH-GREEN
-fence: the kill's kind stays ``measured`` and the 36-key envelope set
+fence: the kill's kind stays ``measured`` and the 38-key envelope set
 and its ORDER are unchanged.
 
 House fences: no subprocesses, no signals, no host mutation — the guard
@@ -314,9 +314,9 @@ def test_a_budget_refusal_with_a_garbage_kind_claims_nothing():
 
 
 def test_the_kill_envelope_is_untouched():
-    """The kill's kind stays ``measured`` and the 36-key set is unchanged."""
+    """The kill's kind stays ``measured`` and the 38-key set is unchanged."""
     record = make_record()
     payload = build_ram_envelope_payload(record)
     assert payload["budget_kind"] == "measured"
     assert tuple(payload.keys()) == ENVELOPE_KEYS
-    assert len(ENVELOPE_KEYS) == 36
+    assert len(ENVELOPE_KEYS) == 38

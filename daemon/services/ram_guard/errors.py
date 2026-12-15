@@ -85,6 +85,12 @@ ENVELOPE_KEYS: tuple[str, ...] = (
     "budget_kind",
     # ── addendum 3 — the refusal's capability classification + platform ──
     "capability",
+    # ── C2 — the refusal's HOLDER view: WHO was holding the fleet when
+    # this admission was refused (the TOP holders by paper, descending).
+    # The kill envelope carries the SAME keys (empty — a kill has no
+    # fleet-wide view); the shape stays uniform.  36 → 38 keys. ──
+    "holders_total",
+    "holders",
     "message",
 )
 
@@ -337,6 +343,12 @@ def build_ram_envelope_payload(
         ),
         "budget_kind": BUDGET_KIND_MEASURED,
         "capability": getattr(record, "capability", ""),
+        # ── C2 — the holder view ──
+        # The KILL envelope has no fleet-wide holder view (the guard's
+        # per-record projection is all it has) ⇒ the keys are present and
+        # EMPTY.  The shape stays uniform across the two envelopes.
+        "holders_total": 0,
+        "holders": "",
         "message": message if message is not None else build_message(record),
     }
     assert tuple(payload.keys()) == ENVELOPE_KEYS, "envelope key set drifted"
@@ -415,8 +427,10 @@ def build_refusal_envelope(
     capability_reason: str = "",
     capability: str = "",
     ts: Optional[float] = None,
+    holders_total: int = 0,
+    holders: str = "",
 ) -> str:
-    """The typed envelope for a PRE-SPAWN refusal — the same 36-key shape.
+    """The typed envelope for a PRE-SPAWN refusal — the same 38-key shape.
 
     A refusal before the execution exists has no :class:`SpawnRecord` to
     project, but the agent's parser must not have to learn a second
@@ -496,6 +510,13 @@ def build_refusal_envelope(
         ),
         "budget_kind": budget_kind,
         "capability": capability or capability_reason,
+        # ── C2 — the HOLDER view (who was holding the fleet) ──
+        # ``holders_total`` is the fleet's holder COUNT at the decision;
+        # ``holders`` carries the TOP holders by paper (descending) as ONE
+        # token: ``tracking_id:lane:unit:reservation_bytes:measured_bytes``
+        # ``:age_s`` per holder, comma-separated.
+        "holders_total": int(holders_total or 0),
+        "holders": str(holders or ""),
         # The MESSAGE is LAST — the house shape (the 3-key prefix, then
         # the numerics, then the message tail).
         "message": (

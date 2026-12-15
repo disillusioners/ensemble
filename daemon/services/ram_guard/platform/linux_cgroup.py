@@ -75,6 +75,7 @@ import subprocess
 import sys
 import time
 import tempfile
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -485,6 +486,50 @@ class UnitOutcome:
 _CACHE_ABSENT = object()
 
 
+# ── The NO-ControlGroup WARNING latch (C3) ─────────────────────────────────
+
+#: The latch's HARD CAP — the number of units whose first miss is
+#: remembered.
+#:
+#: **BOUNDED ON PURPOSE.**  The unit names are UNIQUE per execution
+#: (``ensemble-exec-<tracking_id>.service``), so an unbounded set would
+#: grow for the whole daemon lifetime — a leak of its own.  The latch is
+#: a TRUE LRU: a re-latched unit is moved to the END (its
+#: ``move_to_end``), and past the cap the LEAST RECENTLY LATCHED entry
+#: is evicted — so a unit that keeps missing stays latched, and an
+#: evicted unit may warn once more (its "first" warning is forgotten
+#: with it).
+NO_CONTROLGROUP_LATCH_MAX = 512
+
+#: The latch itself — the units whose first NO-ControlGroup miss has
+#: ALREADY been warned about.  It lives on the
+#: :class:`ControlGroupCache` (the object that owns the per-unit
+#: answers): the latch's scope is then the enforcer's — the daemon's
+#: lifetime — and no state is shared between unrelated readers.
+def _note_no_controlgroup(
+    latch: "OrderedDict[str, bool]", unit: str
+) -> bool:
+    """Latch the NO-ControlGroup warning for ``unit`` in ``latch``.
+
+    ``True`` ⇒ this is the FIRST occurrence for this unit ⇒ the caller
+    logs it at WARNING.  ``False`` ⇒ the unit has already been warned
+    about ⇒ the caller logs it at DEBUG (one line per unit, never one
+    per second — the lingering-unit volume that dominated the daemon's
+    WARNING stream).
+
+    The latch is BOUNDED (``NO_CONTROLGROUP_LATCH_MAX``) — see the
+    constant's docstring for why an unbounded set is not acceptable.
+    """
+    key = str(unit)
+    if key in latch:
+        latch.move_to_end(key)
+        return False
+    latch[key] = True
+    while len(latch) > NO_CONTROLGROUP_LATCH_MAX:
+        latch.popitem(last=False)
+    return True
+
+
 class ControlGroupCache:
     """The unit → cgroup-path cache (fix cluster G, M2).
 
@@ -511,6 +556,26 @@ class ControlGroupCache:
         self.hits = 0
         #: The reads whose answer was "the cgroup path is UNKNOWN".
         self.misses = 0
+        #: The NO-ControlGroup WARNING latch (C3) — the units whose first
+        #: miss has ALREADY been warned about.  It lives HERE, on the
+        #: object that owns the per-unit answers: the latch's scope is
+        #: then the enforcer's (the daemon's lifetime), and no state is
+        #: shared between unrelated readers.
+        self._no_controlgroup_warned: "OrderedDict[str, bool]" = OrderedDict()
+
+    def note_no_controlgroup(self, unit: str) -> bool:
+        """Latch the NO-ControlGroup warning for ``unit`` (C3).
+
+        ``True`` ⇒ this is the FIRST occurrence for this unit ⇒ the
+        caller logs it at WARNING.  ``False`` ⇒ the unit has already been
+        warned about ⇒ the caller logs it at DEBUG (one line per unit,
+        never one per second — the lingering-unit volume that dominated
+        the daemon's WARNING stream).
+
+        The latch is BOUNDED (``NO_CONTROLGROUP_LATCH_MAX``) — see the
+        constant's docstring for why an unbounded set is not acceptable.
+        """
+        return _note_no_controlgroup(self._no_controlgroup_warned, unit)
 
     def get(self, key: tuple):
         """The cached answer for ``key`` (``_CACHE_ABSENT`` ⇒ not cached).
@@ -688,11 +753,28 @@ def _cgroup_dir_for(
         return None
     raw = state.control_group
     if not raw or raw == "/":
-        logger.warning(
-            "ram-guard: the unit %s reports NO ControlGroup — the cgroup path "
-            "is UNKNOWN (the unit may have vanished)",
-            unit,
-        )
+        # ── C3 — the WARNING is LATCHED per unit ──
+        # The first miss for this unit is a WARNING (the operator sees
+        # it once); every later miss is a DEBUG line (the unit's cgroup
+        # path is still UNKNOWN — a fact, not a new fault).  Without the
+        # latch a lingering unit produced ONE WARNING PER SECOND (the
+        # daemon's WARNING volume was dominated by this one line).
+        #
+        # The latch lives on the CACHE (the enforcer's) — a reader with
+        # no cache has no latch (and no per-tick re-read to dampen).
+        latched = cache.note_no_controlgroup(unit) if cache is not None else True
+        if latched:
+            logger.warning(
+                "ram-guard: the unit %s reports NO ControlGroup — the cgroup path "
+                "is UNKNOWN (the unit may have vanished)",
+                unit,
+            )
+        else:
+            logger.debug(
+                "ram-guard: the unit %s still reports NO ControlGroup — the "
+                "cgroup path is UNKNOWN (already warned about)",
+                unit,
+            )
         if cache is not None:
             cache.misses += 1
             cache.put(key, _CachedRead(state=state, path=None))
@@ -829,11 +911,24 @@ def stop_unit(unit: str, *, runner=None) -> bool:
 
 
 def cleanup_unit(unit: str, *, runner=None) -> bool:
-    """Clean the unit up so no unit rows leak: stop + ``reset-failed``."""
-    stop_unit(unit, runner=None)
+    """Clean the unit up so no unit rows leak: stop + ``reset-failed``.
+
+    **Returns the STOP CONFIRMATION (C1):** ``True`` iff
+    ``systemctl stop`` succeeded — i.e. the unit was STOPPED, so the
+    payload that lived in its cgroup is gone and the caller may retire
+    the execution's reservation.  The stop's return code was previously
+    DISCARDED (the ``reset-failed``'s return code was returned instead),
+    so NO caller could tell whether the unit had actually stopped.
+
+    The stop now runs through the INJECTED ``runner`` (it used to
+    ignore it and always shell out to the module-global ``run``): the
+    production path is unchanged (``runner`` is ``run`` there), and the
+    test path stops hitting the host's real ``systemctl``.
+    """
     runner = runner or run
+    stopped = stop_unit(unit, runner=runner)
     completed = runner(["systemctl", "reset-failed", unit], timeout=10.0)
-    return completed.returncode == 0
+    return bool(stopped)
 
 
 def list_exec_units(
@@ -1122,6 +1217,30 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             is not None
         )
 
+    def unit_cgroup_empty(self, handle: ArmedExecution) -> Optional[bool]:
+        """Is the unit's cgroup EMPTY (no process lives in it)?
+
+        **C1's liveness COMPLEMENT.**  The unit's cgroup DIRECTORY
+        outliving its payload is not liveness: the directory is removed
+        lazily by systemd, so a finished execution's unit can keep its
+        directory for a long time.  An EMPTY ``cgroup.procs`` is the
+        positive proof that the unit holds nothing — the unit's
+        ``MemoryMax`` is held by nobody.
+
+        ``True`` ⇒ ``cgroup.procs`` exists and is EMPTY.  ``False`` ⇒ at
+        least one process is in the cgroup.  ``None`` ⇒ UNKNOWN (no
+        unit, no resolvable cgroup path, unreadable file) — NEVER
+        "empty".
+        """
+        if not handle.unit:
+            return None
+        directory = _cgroup_dir_for(
+            handle.unit, self._cgroup_root, cache=self._cgroup_cache
+        )
+        if directory is None:
+            return None
+        return _cgroup_procs_empty(directory)
+
     def unit_state(self, handle: ArmedExecution) -> Optional[UnitState]:
         """The unit's OWN state — the SAME cached read (NO extra fork).
 
@@ -1210,15 +1329,25 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             peak_bytes=outcome.peak_bytes,
         )
 
-    def release(self, handle: ArmedExecution) -> None:
-        """Clean the unit up so no unit rows leak."""
-        if handle.unit:
-            try:
-                cleanup_unit(handle.unit)
-            except Exception:  # noqa: BLE001 — the cleanup never raises
-                logger.warning(
-                    "ram-guard: unit cleanup failed (unit=%s)", handle.unit
-                )
+    def release(self, handle: ArmedExecution) -> bool:
+        """Clean the unit up so no unit rows leak.
+
+        **Returns the STOP CONFIRMATION (C1):** ``True`` iff the unit
+        was stopped (its cgroup is empty ⇒ its payload is dead).  The
+        confirmation was DISCARDED before — the caller (the lane) had no
+        way to learn that the contained execution was really gone, and
+        the guard's release therefore stayed REFUSED until the 25-tick
+        sweep.
+        """
+        if not handle.unit:
+            return False
+        try:
+            return bool(cleanup_unit(handle.unit))
+        except Exception:  # noqa: BLE001 — the cleanup never raises
+            logger.warning(
+                "ram-guard: unit cleanup failed (unit=%s)", handle.unit
+            )
+            return False
 
 
 def _read_int_file(path: Path) -> Optional[int]:
@@ -1229,6 +1358,21 @@ def _read_int_file(path: Path) -> Optional[int]:
     if not raw.isdigit():
         return None
     return int(raw)
+
+
+def _cgroup_procs_empty(directory: Path) -> Optional[bool]:
+    """Is the cgroup's ``cgroup.procs`` EMPTY?  ``None`` ⇒ UNKNOWN.
+
+    The file carries one pid per line ⇒ an empty (or whitespace-only)
+    file means NO PROCESS lives in the cgroup.  A MISSING file is
+    UNKNOWN, never "empty" (a threaded cgroup has no ``cgroup.procs``,
+    and a failed read must never read as "the unit is empty").
+    """
+    try:
+        raw = (directory / "cgroup.procs").read_text()
+    except (OSError, ValueError):
+        return None
+    return not raw.split()
 
 
 __all__ = [

@@ -36,6 +36,16 @@ the rule this module implements:
     starttime gate applies to the leader only while alive
     the watch is released only at group member count 0
     group_member_count == 0
+
+Module size rationale (band 1000-3000; the >3000 band obligation applies):
+this module crossed the 3000-line band during the contained-retirement
+commission (2750 -> 3198 at the commission endpoint; 3222 after this note).  The Leader's ruling for this lane is
+NO structural refactor now: the new helpers are methods over self._lock
+/ self._registry / self._enforcer, so there is no pure-move seam, and
+splitting the concurrency core after four verified rounds would be
+disproportionate risk.  The follow-up (liveness / retire helpers ->
+their own module) is filed separately.  This note keeps the crossing
+findable until the split lands.
 """
 
 from __future__ import annotations
@@ -61,6 +71,7 @@ from .budget import (
     AdmissionResult,
     BudgetLedger,
     BudgetSnapshot,
+    item_measured_bytes,
 )
 from .ceiling import (
     CEILING_SOURCE_EXPLICIT,
@@ -144,6 +155,21 @@ RAM_GUARD_PENDING_MAX = 2
 #: The liveness sweep's cadence (in ticks).  ~25 ticks at a 1000 ms poll
 #: is ~25 s (was ~5 s at the prior 200 ms poll).
 RAM_GUARD_SWEEP_EVERY_TICKS = 25
+
+#: How many CONSECUTIVE ticks must observe the unit's ``cgroup.procs`` as
+#: EMPTY before the contained execution is judged NOT ALIVE (C1's
+#: liveness complement).  Two, because a just-created unit's
+#: ``cgroup.procs`` can be transiently empty before the payload execs —
+#: one empty observation is never enough.
+RAM_GUARD_UNIT_EMPTY_TICKS = 2
+
+#: How many holders the refusal's diagnostic carries (C2) — the TOP by
+#: PAPER (the biggest paper first: that is what saturates the fleet).
+RAM_GUARD_HOLDERS_TOP_N = 8
+
+#: The rendered holders string's HARD CAP — a refusal line stays bounded
+#: no matter how many holders the fleet has.
+RAM_GUARD_HOLDERS_LINE_MAX_CHARS = 1024
 
 #: Bounded backoff for transient refusals (§18.5) — runtime transients
 #: re-arm after this many ticks.
@@ -267,6 +293,14 @@ class AdmissionOutcome:
     #: The lane's release and the registration hand-off both pop the
     #: entry by THIS id — amounts are never matched.
     reservation_id: str = ""
+    #: The number of records that were HOLDING paper when this admission
+    #: was decided (C2's diagnostic — the fleet's own holder count).
+    holders_total: int = 0
+    #: The TOP holders by paper (C2's diagnostic) — ONE rendered token:
+    #: ``tracking_id:lane:unit:reservation_bytes:measured_bytes:age_s``
+    #: per holder, comma-separated, biggest paper first.  Empty on an
+    #: admitted outcome.
+    holders: str = ""
 
 
 class GuardCounters:
@@ -968,6 +1002,12 @@ class RamGuard:
                 reserved_bytes=0,
                 reservation_id=reservation_id,
             )
+        # The registry view the ledger admits against — captured ONCE
+        # here as a SNAPSHOT (the view's own read takes the guard lock)
+        # and then HELD, so the refusal's holder view (C2) is the SAME
+        # view the decision was made on (zero new I/O).  Per NF-4 the
+        # ROWS are derived from that snapshot OUTSIDE the lock.
+        registry_view = self._registry_view()
         result: AdmissionResult = self._budget.admit(
             lane_key=lane_key,
             requested_ceiling_bytes=requested_ceiling,
@@ -975,16 +1015,25 @@ class RamGuard:
             daemon_anon_bytes=footprint,
             reserve_bytes=self._fleet_reserve_bytes,
             floor_bytes=floor_bytes,
-            registry_view=self._registry_view(),
+            registry_view=registry_view,
             reservation_id=reservation_id,
         )
         self._flush_budget_reclaims()
         if not result.admitted:
             snapshot = result.budget.as_dict()
+            # ── C2 — the refusal says WHO is holding the fleet ──
+            # The holders are the TOP records by PAPER (the biggest paper
+            # first — that is what saturates the fleet).  The line also
+            # carries the two INPUTS of the fleet formula (``A`` and
+            # ``D``), so an operator can see the headroom that was left.
+            holder_rows, holders_total = self._holders_view(registry_view)
+            holders = self._render_holders(holder_rows)
             logger.error(
                 "ram-guard: admission REFUSED (tracking_id=%s lane=%s "
                 "reason=%s fleet_limit=%d reserved=%d measured=%d "
-                "unmeasured=%d floor=%d) — the execution is never started",
+                "unmeasured=%d floor=%d mem_available_bytes=%d "
+                "daemon_anon_bytes=%d holders_total=%d holders=%s) — the "
+                "execution is never started",
                 tracking_id,
                 lane_key,
                 result.reason,
@@ -993,6 +1042,10 @@ class RamGuard:
                 snapshot.get("fleet_measured_bytes", 0),
                 snapshot.get("fleet_unmeasured_bytes", 0),
                 snapshot.get("admission_floor_bytes", 0),
+                available,
+                0 if footprint is None else int(footprint),
+                holders_total,
+                holders,
             )
             return AdmissionOutcome(
                 admitted=False,
@@ -1007,6 +1060,8 @@ class RamGuard:
                 mem_available_bytes=available,
                 reserved_bytes=0,
                 reservation_id=reservation_id,
+                holders_total=holders_total,
+                holders=holders,
             )
         with self._lock:
             # ── fix cluster C2 ──
@@ -1060,6 +1115,86 @@ class RamGuard:
                 for record in self._registry.values()
                 if not getattr(record, "reservation_returned", False)
             ]
+
+    def _holders_view(self, view, limit: int = RAM_GUARD_HOLDERS_TOP_N) -> tuple:
+        """The TOP holders by PAPER — the refusal's diagnostic (C2).
+
+        One dict per holder: ``tracking_id`` · ``lane`` · ``unit`` ·
+        ``reservation_bytes`` · ``measured_bytes`` · ``age_s``.  The list
+        is sorted by the paper, DESCENDING — the biggest paper first,
+        because that is what saturates the fleet.
+
+        **ZERO new I/O:** the records are the admission's OWN registry
+        view — a SNAPSHOT taken UNDER the guard lock, with the rows here
+        derived from it OUTSIDE the lock (NF-4) — and the
+        ``measured`` value is read by the LEDGER's own reader so the
+        diagnostic can never disagree with the pricing.
+
+        **THE SCOPE (NF-4).**  The view is the registry SNAPSHOT taken
+        under the guard lock; the rows are derived from it OUTSIDE the
+        lock.  The view does NOT include the ledger's IN-FLIGHT entries
+        — the admission's own entry, and any other admitted-but-not-yet-
+        registered execution — so during the admit→register hand-off the
+        holders can UNDERCOUNT against ``fleet_reserved_bytes`` (the
+        envelope's ``reservation_bytes`` is the ledger's own number and
+        stays truthful).  Read the holders as "the records that were
+        holding paper", never as "the fleet's whole paper".
+
+        Returns ``(holders, holders_total)`` — the TOP ``limit`` holders
+        and the TOTAL number of records that were holding paper.
+        """
+        now = time.time()
+        rows = []
+        for record in view:
+            started = getattr(record, "started_at", None)
+            age = 0
+            if started:
+                try:
+                    age = int(max(0.0, now - float(started)))
+                except (TypeError, ValueError):
+                    age = 0
+            rows.append(
+                {
+                    "tracking_id": str(getattr(record, "tracking_id", "") or ""),
+                    "lane": str(getattr(record, "lane", "") or ""),
+                    "unit": str(getattr(record, "unit", "") or ""),
+                    "reservation_bytes": int(
+                        getattr(record, "reservation_bytes", 0) or 0
+                    ),
+                    "measured_bytes": item_measured_bytes(record),
+                    "age_s": age,
+                }
+            )
+        rows.sort(key=lambda row: int(row["reservation_bytes"]), reverse=True)
+        return tuple(rows[: max(0, int(limit))]), len(rows)
+
+    def _render_holders(self, holders) -> str:
+        """The holders as ONE bounded line (C2).
+
+        ``tracking_id:lane:unit:reservation_bytes:measured_bytes:age_s``
+        per holder, comma-separated, capped at
+        ``RAM_GUARD_HOLDERS_LINE_MAX_CHARS`` — a refusal line never grows
+        without bound, whatever the fleet's holder count is.
+        """
+        parts = []
+        for row in holders:
+            parts.append(
+                "%s:%s:%s:%d:%d:%d"
+                % (
+                    row.get("tracking_id", ""),
+                    row.get("lane", ""),
+                    row.get("unit", "") or "-",
+                    int(row.get("reservation_bytes", 0) or 0),
+                    int(row.get("measured_bytes", 0) or 0),
+                    int(row.get("age_s", 0) or 0),
+                )
+            )
+        rendered = ",".join(parts)
+        if len(rendered) > RAM_GUARD_HOLDERS_LINE_MAX_CHARS:
+            rendered = (
+                rendered[: RAM_GUARD_HOLDERS_LINE_MAX_CHARS - 3] + "..."
+            )
+        return rendered
 
     def _flush_budget_reclaims(self) -> int:
         """Surface the ledger's TTL-net reclaims into the guard counter.
@@ -1500,7 +1635,9 @@ class RamGuard:
             # one reservation per retire.
             self._release_reservation_once(record)
 
-    def release(self, tracking_id: str, *, force: bool = False) -> bool:
+    def release(
+        self, tracking_id: str, *, force: bool = False, unit_stopped: bool = False
+    ) -> bool:
         """The guard-side release API.
 
         A release of a **CLAIMED** record is DEFERRED TO THE LANE (the
@@ -1508,6 +1645,36 @@ class RamGuard:
         WATCH IS STILL LIVE is refused — the liveness sweep owns the
         release at ``group_member_count == 0``.  ``force=True`` is the
         LANE's own terminal path (and the sweep's).
+
+        **C1 — the CONTAINED-EXEC FAST PATH.**  ``unit_stopped=True`` is
+        the CALLER's confirmation that the record's OWN unit was STOPPED
+        (``systemctl stop`` succeeded ⇒ the unit's cgroup is empty ⇒ the
+        payload inside it is dead).  For a SERVICE-CONTAINED record that
+        confirmation is STRONGER than the evidence the liveness sweep
+        waits for (the unit's cgroup DIRECTORY can outlive the payload
+        for a long time — that is exactly what stranded the paper), so
+        the two LIVENESS gates (``group_member_count`` /
+        ``group_scan_complete``) are bypassed and the record is retired
+        AT ONCE: the paper goes back in the SAME call, with no tick and
+        no wait for the 25-tick sweep.
+
+        The CLAIM gate is NOT bypassed — a claimed record's release
+        stays deferred to the lane.  The confirmation is honoured ONLY
+        for a record that is service-contained AND names a unit: a
+        tracked record (the ``cmd &`` shape) has no unit to stop, so it
+        keeps the conservative gates.
+
+        **THE IDENTITY CONTRACT IS THE CALLER'S.**  The guard checks
+        only three things: ``unit_stopped=True``, a service-contained
+        record, and a non-empty ``record.unit``.  It CANNOT verify that
+        the unit the caller stopped IS this record's own unit — the
+        guard never sees the stopped unit's name.  A caller that passes
+        ``unit_stopped=True`` MUST therefore have confirmed that
+        identity itself (the bash and proc lanes do: they compare the
+        unit they stopped against ``record.unit`` before passing the
+        confirmation on).  A third caller that omits that cross-check
+        would bypass the liveness gates for a record whose unit it never
+        stopped.
         """
         with self._lock:
             record = self._registry.get(tracking_id)
@@ -1516,12 +1683,13 @@ class RamGuard:
             if not force:
                 if record.claim_token is not None:
                     return False
-                if record.group_member_count > 0:
-                    return False
-                if not getattr(record, "group_scan_complete", True):
-                    # The scan-completeness gate (leader ruling, P1):
-                    # emptiness is unprovable on an incomplete scan.
-                    return False
+                if not self._contained_stop_confirmed(record, unit_stopped):
+                    if record.group_member_count > 0:
+                        return False
+                    if not getattr(record, "group_scan_complete", True):
+                        # The scan-completeness gate (leader ruling, P1):
+                        # emptiness is unprovable on an incomplete scan.
+                        return False
             # The ONE retire path (pop → mark_released → _remember_released →
             # _release_reservation_once) — called INSIDE the gate's lock scope
             # (review MAJOR-1): "check + pop" is ONE atomic step, so a claim
@@ -1532,6 +1700,27 @@ class RamGuard:
             # RLock ⇒ re-entering it here is safe.
             self._retire_record(tracking_id, record)
             return True
+
+    def _contained_stop_confirmed(self, record, unit_stopped: bool) -> bool:
+        """Is the record's OWN unit confirmed STOPPED?  (C1's gate.)
+
+        The confirmation counts ONLY for a SERVICE-CONTAINED record that
+        names a unit: a tracked record (the ``cmd &`` shape) has no unit
+        to stop, so it keeps the conservative liveness gates.
+
+        **THE UNIT IDENTITY IS NOT CHECKED HERE** — this gate sees only
+        the boolean.  It is the CALLER's duty to have confirmed that the
+        unit it stopped IS the record's own unit (the bash and proc
+        lanes compare the stopped unit against ``record.unit`` before
+        they pass the confirmation on); a caller that omits that
+        cross-check would have its confirmation honoured for a record
+        whose unit it never stopped.
+        """
+        if not unit_stopped:
+            return False
+        if not self._is_service_contained(record):
+            return False
+        return bool(str(getattr(record, "unit", "") or ""))
 
     def _remember_released(self, record: SpawnRecord) -> None:
         self._released[record.tracking_id] = record
@@ -1684,6 +1873,10 @@ class RamGuard:
         members, group_count, killable = self._resolve_members(
             record, table, stamp_index
         )
+        # ── C1's liveness COMPLEMENT — the cgroup.procs EMPTINESS probe ──
+        # The probe is I/O ⇒ it runs OUTSIDE the guard lock; the counter
+        # and the gate decision are applied under it (below).
+        unit_empty = self._unit_cgroup_empty(record)
         # The HARDENED accounting metric: RSS + VmSwap (the Dec-7 fleet
         # exhausted 8 GiB of swap BEFORE the kernel OOM killed it, and a
         # pure-RSS accounting is blind to that).
@@ -1708,6 +1901,33 @@ class RamGuard:
             record.ever_members = tuple(sorted(ever))
             record.members = members
             record.group_member_count = group_count
+            # ── C1 — the EMPTY-CGROUP liveness (TWO consecutive ticks) ──
+            # The unit's cgroup DIRECTORY can outlive its payload, so the
+            # directory's existence is not liveness; an EMPTY
+            # ``cgroup.procs`` is the positive proof that the unit holds
+            # nothing.  TWO CONSECUTIVE empty observations are required: a
+            # just-created unit's ``cgroup.procs`` can be transiently
+            # empty before the payload execs, and one empty observation is
+            # never enough.
+            #
+            # ``unit_seen_non_empty`` records the OTHER answer of the SAME
+            # probe: the unit really held a process at least once.  It is
+            # the slow-start guard's evidence (an execution that has not
+            # started yet also has an empty cgroup.procs) — see
+            # ``_empty_unit_retire_ready``.
+            empty_retire = False
+            if unit_empty is True:
+                record.unit_empty_ticks = (
+                    int(getattr(record, "unit_empty_ticks", 0) or 0) + 1
+                )
+                if record.unit_empty_ticks >= RAM_GUARD_UNIT_EMPTY_TICKS:
+                    record.group_member_count = 0
+                    empty_retire = True
+            else:
+                record.unit_empty_ticks = 0
+                if unit_empty is False:
+                    # the cgroup.procs EXISTS and carries at least one pid
+                    record.unit_seen_non_empty = True
             record.group_scan_complete = (
                 bool(table.scan_complete) and not unreadable_members
             )
@@ -1723,6 +1943,19 @@ class RamGuard:
             record.metric = reading.metric
             record.trigger_metric = reading.metric
             record.record_sample(reading.total_bytes, now)
+
+            # ── C1 — the bounded TICK-PATH retire leg ──
+            # The emptiness proof is TWO CONSECUTIVE observations of an
+            # EMPTY unit cgroup ⇒ the contained execution is over ⇒ the
+            # record is retired HERE, on the tick, with no sweep and no
+            # lane exit.  The probe's I/O ran OUTSIDE the lock (above);
+            # the retire runs INSIDE it, through the ONE retire path.
+            #
+            # The gates (claim, kill-failed, slow-start, domain) are in
+            # ``_empty_unit_retire_ready``.
+            if empty_retire and self._empty_unit_retire_ready(record):
+                self._retire_record(record.tracking_id, record)
+                return
 
             # REFUSED-but-watching (Ruling A): RSS-only, no PSS, no
             # ladder, no pending slot — cheap by construction.
@@ -1894,6 +2127,77 @@ class RamGuard:
         unreadable = set(table.unreadable_pids)
         killable = sum(1 for pid in members if pid not in unreadable)
         return members, group_count, killable
+
+    def _empty_unit_retire_ready(self, record) -> bool:
+        """MAY the tick-path leg retire this record?  (the leg's gates)
+
+        The leg retires a record whose unit's cgroup has been observed
+        EMPTY for ``RAM_GUARD_UNIT_EMPTY_TICKS`` consecutive ticks.  The
+        gates:
+
+        * **the CLAIM gate** — a claimed record's release belongs to the
+          lane that owns the claim (the kill arm publishes through it).
+          A claimed record is NEVER auto-retired;
+        * **the kill-failed rule** (the GONE leg's rule, T-B3): a record
+          whose kill FAILED keeps its paper — the survivors may still
+          hold their memory;
+        * **the SLOW-START guard** — the unit's cgroup must have been
+          observed NON-EMPTY at least once (``unit_seen_non_empty``).  A
+          unit whose payload has not exec'd YET also has an empty
+          ``cgroup.procs``, so emptiness alone cannot tell "the execution
+          is over" from "the execution has not started"; the non-empty
+          observation is the evidence that the execution really RAN in
+          that cgroup before it emptied.  Without it, a payload that
+          execs after more than two ticks would lose its reservation to
+          this leg;
+        * **the domain** — service-contained records only (the
+          complement's domain).  A tracked record (the ``cmd &`` shape)
+          is never touched by this leg.
+        """
+        if record.claim_token is not None:
+            return False
+        if getattr(record, "state", "") == STATE_KILL_FAILED:
+            return False
+        if not self._is_service_contained(record):
+            return False
+        if not getattr(record, "unit_seen_non_empty", False):
+            return False
+        return True
+
+    def _unit_cgroup_empty(self, record) -> Optional[bool]:
+        """Is the record's unit cgroup EMPTY (no process lives in it)?
+
+        **C1's liveness COMPLEMENT.**  The unit's cgroup DIRECTORY can
+        outlive its payload (systemd removes it lazily) — the directory's
+        existence is therefore NOT liveness.  An EMPTY ``cgroup.procs``
+        is the positive proof that the unit holds nothing.
+
+        The PLATFORM seam owns the read; the core never touches the
+        cgroup tree.  ``None`` ⇒ the question does not apply (a tracked
+        record, no enforcer, no unit) or the read failed — NEVER
+        "empty".
+        """
+        if not self._is_service_contained(record):
+            return None
+        enforcer = self._enforcer
+        if enforcer is None:
+            return None
+        checker = getattr(enforcer, "unit_cgroup_empty", None)
+        if not callable(checker):
+            return None
+        unit = getattr(record, "unit", None)
+        if not unit:
+            return None
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            unit=str(unit),
+            tracking_id=str(record.tracking_id),
+            metadata={"lane": record.lane},
+        )
+        try:
+            return checker(handle)
+        except Exception:  # noqa: BLE001 — the liveness question never raises
+            return None
 
     def _descendant_closure(self, table, seeds) -> set[int]:
         """The bounded descendant closure from the already-observed members."""
@@ -2226,19 +2530,187 @@ class RamGuard:
         A dead pid ⇒ the entry is dropped.  A live-but-unreleased entry
         is KEPT WATCHING — the safe direction: the runaway stays
         guarded.
+
+        **F7 — the persistent-unit gate.**  A service-contained record
+        that names a unit whose payload was NEVER observed in its cgroup
+        is NOT retired while that unit's cgroup DIRECTORY is still
+        present: the payload may still exec.  The gate is a PURE SKIP —
+        only the retire is withheld (no ``mark_released``, no
+        ``_remember_released``, no paper return, no partial retire).
+
+        **The leak safety.**  A record whose unit directory is GONE stays
+        sweep-reachable whatever the prior-non-empty evidence says: a
+        never-exec'd orphan whose directory vanished is exactly the
+        last-resort paper the sweep exists to reclaim.
+
+        **The design sentence (F9).**  A never-exec'd unit whose dir is
+        present is skipped on EVERY pass: it holds its paper until the
+        dir goes away, the payload execs, the lane releases it with a
+        stop confirmation, or the record is claimed/killed.  There is no
+        third outcome — the skip is a pure skip, and the paper is
+        deliberately held while the payload may still start.
         """
+        # ── PHASE 1 — the candidate snapshot (under the lock) ──
         with self._lock:
-            for tracking_id, record in list(self._registry.items()):
+            candidates = [
+                (tracking_id, record)
+                for tracking_id, record in list(self._registry.items())
+                if record.claim_token is None
+                and record.samples > 0
+                and record.group_member_count <= 0
+                and getattr(record, "group_scan_complete", True)
+            ]
+        # ── PHASE 2 — the dir-presence probe, OUTSIDE the lock ──
+        # The probe can FORK (``systemctl show`` — the cgroup cache's TTL
+        # is one tick and the sweep runs every 25) ⇒ a fork must NEVER
+        # happen under the guard lock.
+        #
+        # NF-6: ONLY the candidates that could actually be SKIPPED are
+        # probed.  A candidate that already fails one of the predicate's
+        # CHEAP conditions (1: service-contained, 2: unit named, 4: never
+        # observed non-empty) can never be skipped, so it is not probed at
+        # all.  The filter uses ONLY the predicate's own cheap conditions
+        # (never something else, e.g. ``samples``), and the gate
+        # re-checks them itself ⇒ a non-probed candidate can never
+        # produce a skip.
+        dir_present = {
+            tracking_id: self._unit_dir_present(record)
+            for tracking_id, record in candidates
+            if self._sweep_skippable_candidate(record)
+        }
+        # ── PHASE 3 — the authoritative gates + the retire (locked) ──
+        with self._lock:
+            for tracking_id, record in candidates:
+                if tracking_id not in self._registry:
+                    continue
+                if self._registry.get(tracking_id) is not record:
+                    # the id was re-registered with a DIFFERENT record
+                    # while we probed ⇒ never retire the wrong one
+                    continue
                 if record.claim_token is not None:
-                    # A CLAIMED record's release is deferred to the lane.
                     continue
                 if record.samples <= 0:
-                    # Never sampled yet — the sweep does not judge it.
                     continue
                 if record.group_member_count > 0 or not getattr(record, "group_scan_complete", True):
                     continue
-                # THE ONE retire path (the sweep's share of it).
+                if self._sweep_skip_persistent_unit(
+                    record, dir_present.get(tracking_id, False)
+                ):
+                    logger.debug(
+                        "ram-guard: the sweep SKIPS a contained unit whose payload "
+                        "was never observed (tracking_id=%s)",
+                        tracking_id,
+                    )
+                    continue
                 self._retire_record(tracking_id, record)
+
+    def _sweep_skippable_candidate(self, record) -> bool:
+        """Could this record be SKIPPED by the F7 gate?  (the probe filter)
+
+        The three CHEAP conditions of the four-condition conjunction: the
+        service containment (1), the unit name (2) and the
+        never-observed-non-empty evidence (4).  A record that fails one
+        of them can never be skipped, so the sweep does not PROBE it (the
+        probe can fork).
+
+        **The filter uses ONLY the predicate's own cheap conditions** —
+        never anything else (e.g. ``samples``) — and the gate re-checks
+        them itself, so a NON-PROBED candidate can never produce a skip.
+        """
+        if not self._is_service_contained(record):
+            return False
+        if not str(getattr(record, "unit", "") or ""):
+            return False
+        if getattr(record, "unit_seen_non_empty", False):
+            return False
+        return True
+
+    def _sweep_skip_persistent_unit(self, record, dir_present: bool) -> bool:
+        """F7's gate — a contained unit that never ran is NOT swept.
+
+        **THE CONJUNCTION — all four must hold to SKIP the retire:**
+
+        1. the record is SERVICE-CONTAINED;
+        2. it names a UNIT;
+        3. that unit's cgroup DIRECTORY is STILL PRESENT;
+        4. the unit's cgroup was NEVER observed NON-EMPTY (the payload was
+           never seen in it).
+
+        **THE LEAK SAFETY.**  Condition 3 is what keeps a dir-gone
+        orphan sweep-reachable: a never-exec'd orphan whose directory
+        vanished is exactly the last-resort paper the sweep exists to
+        reclaim, so the skip must NOT apply to it, whatever the
+        prior-non-empty evidence says.  Everything else sweeps exactly
+        as it did before (a tracked record is never skipped).
+        """
+        if not self._is_service_contained(record):
+            return False
+        if not str(getattr(record, "unit", "") or ""):
+            return False
+        if not dir_present:
+            return False
+        if getattr(record, "unit_seen_non_empty", False):
+            return False
+        return True
+
+    def _unit_dir_present(self, record) -> bool:
+        """Is the record's unit's cgroup DIRECTORY still present?
+
+        **THE PRECISE DIRECTORY-EXISTENCE SIGNAL** — the platform seam's
+        ``unit_alive`` (``linux_cgroup.py``'s ``LinuxCgroupEnforcer
+        .unit_alive`` ⇒ ``_cgroup_dir_for(...) is not None``), i.e. the
+        SAME signal the pre-complement ``group_member_count`` stamping
+        used ("= 1 iff the unit's cgroup dir exists").
+
+        It is deliberately NOT ``_unit_cgroup_empty``: that probe answers
+        ``None`` for BOTH "no unit" and "cgroup.procs missing /
+        unreadable" — reading ``None`` as "the dir is gone" would sweep a
+        record whose directory is present but whose procs read failed, and
+        reading it as "the dir is present" would strand a dir-gone orphan
+        forever (the RC1 leak class).
+
+        ``False`` ⇒ UNKNOWN or GONE ⇒ the caller treats the record as
+        sweep-reachable: the paper comes back (the leak-safe direction).
+
+        **AN EXCEPTION HERE READS AS "DIR GONE" (NF-7)** — the opposite
+        of ``_unit_alive``, whose failure is "ALIVE" (the watch is kept).
+        A failed probe therefore makes the record SWEEP-REACHABLE: the
+        guard is leak-safe over fleet-safe (a stranded paper is a leak;
+        a swept record whose payload is still starting is the lesser
+        risk, and the F7 skip's own evidence is re-checked by the gate).
+
+        **THE SAFETY CLAUSE — the backstop while it lives.**  A TRANSIENT
+        probe failure (an unreadable cgroup path, a vanished mount, any
+        ``Exception`` on the seam) reads exactly like a genuinely gone
+        directory: ``False`` ⇒ the record is SWEPT and the paper returns
+        to the fleet budget.  That is accepted because the swept-but-
+        still-live unit is never unbounded — the unit's OWN ``MemoryMax``
+        remains the backstop for as long as the unit lives: the kernel
+        enforces the unit's ceiling regardless of this watch, so a
+        transient probe failure can release a PAPER but never an
+        unbounded payload.
+        """
+        if not self._is_service_contained(record):
+            return False
+        enforcer = self._enforcer
+        if enforcer is None:
+            return False
+        checker = getattr(enforcer, "unit_alive", None)
+        if not callable(checker):
+            return False
+        unit = getattr(record, "unit", None)
+        if not unit:
+            return False
+        handle = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "?")),
+            unit=str(unit),
+            tracking_id=str(record.tracking_id),
+            metadata={"lane": record.lane},
+        )
+        try:
+            return bool(checker(handle))
+        except Exception:  # noqa: BLE001 — the probe never raises into the sweep
+            return False
 
     # ── The execution-lane thread ──────────────────────────────────────────
 

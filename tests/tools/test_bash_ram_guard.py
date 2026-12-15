@@ -198,6 +198,8 @@ class _RecordingGuard:
         self.released: list[str] = []
         self.release_calls: list[str] = []
         self.release_refusals: list[str] = []
+        #: The stop confirmations the lane carried into each release.
+        self.release_confirmations: list[bool] = []
         self._reads = 0
 
     # ── the 2026-12-08 ADMISSION + ARMING seam ────────────────────────────
@@ -275,17 +277,24 @@ class _RecordingGuard:
             self.events.append(("publication",))
         return self.record
 
-    def release(self, tracking_id: str, *, force: bool = False) -> bool:
+    def release(
+        self, tracking_id: str, *, force: bool = False, unit_stopped: bool = False
+    ) -> bool:
         self.events.append(("release", tracking_id))
         self.release_calls.append(tracking_id)
+        self.release_confirmations.append(bool(unit_stopped))
         # The guard's OWN release rules (arch §15 B21): a CLAIMED
         # record's release is deferred to the lane; a LIVE watch (a
         # non-empty group) is the liveness sweep's to release.
+        #
+        # C1: the contained-exec FAST PATH — the CALLER's stop
+        # confirmation (``unit_stopped``) retires a record whose liveness
+        # gates would refuse it (the claim gate still stands).
         if self.record is not None and not force:
             if self.record.claim_token is not None:
                 self.release_refusals.append(tracking_id)
                 return False
-            if self.record.group_member_count > 0:
+            if not unit_stopped and self.record.group_member_count > 0:
                 self.release_refusals.append(tracking_id)
                 return False
         self.released.append(tracking_id)
@@ -2092,3 +2101,181 @@ class TestEnsemble32BashAbsentSpawn:
         assert guard.health()['registry_depth'] == 0
         assert 'ram_kill_refused:' not in out
         assert 'ram_breach_observed:' not in out
+
+
+# ── C1 — the lane carries the STOP CONFIRMATION into the guard's release ─────
+
+
+class TestTheContainedExecFastPath:
+    """C1 — the lane's stop confirmation reaches the guard's release API.
+
+    The plumb: the lane's unit cleanup CONFIRMS the stop ⇒ the lane's
+    release tells the guard that the contained execution is really gone ⇒
+    the guard's release may retire the record AT ONCE (instead of waiting
+    for the 25-tick sweep, which skipped the record for as long as the
+    unit's cgroup DIRECTORY existed).
+    """
+
+    def test_the_confirmation_reaches_the_guard_release(self, fake_guard):
+        """The lane's confirmation rides into ``guard.release``."""
+        fake_guard.record = _make_record(
+            samples=1,
+            group_member_count=1,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        assert (
+            bash_module._ram_lane_release(
+                "tracking-1",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-tracking-1.service",
+            )
+            is True
+        )
+        assert fake_guard.release_confirmations[-1] is True
+        assert fake_guard.released == ["tracking-1"]
+
+    def test_a_confirmation_for_another_unit_is_not_honoured(self, fake_guard):
+        """A confirmation about a DIFFERENT unit is dropped.
+
+        The confirmation is only evidence about the record's OWN unit — a
+        unit the lane armed for another execution proves nothing here.
+        """
+        fake_guard.record = _make_record(
+            samples=1,
+            group_member_count=1,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        assert (
+            bash_module._ram_lane_release(
+                "tracking-1",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-somebody-else.service",
+            )
+            is True
+        )
+        assert fake_guard.release_confirmations[-1] is False
+        assert fake_guard.released == []
+
+    def test_without_a_confirmation_the_release_is_unchanged(self, fake_guard):
+        """No confirmation ⇒ the guard's own rules apply, unchanged."""
+        fake_guard.record = _make_record(
+            samples=1,
+            group_member_count=1,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        bash_module._ram_lane_release("tracking-1", "r-1")
+        assert fake_guard.release_confirmations[-1] is False
+        assert fake_guard.released == []
+
+    def test_a_subtick_contained_exec_is_retired_on_the_stop_confirmation(
+        self, fake_guard
+    ):
+        """NF-1 — a sub-tick contained exec reaches the guard's fast path.
+
+        The headline contract — "retire a contained exec's reservation
+        when its unit is stopped" — must hold for the fast ``--wait``
+        shape too: a contained exec that finished BEFORE the guard's
+        first tick has ``samples == 0``, and without the forward its
+        paper would wait for the sweep.
+        """
+        fake_guard.record = _make_record(
+            samples=0,
+            group_member_count=0,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        assert (
+            bash_module._ram_lane_release(
+                "tracking-1",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-tracking-1.service",
+            )
+            is True
+        )
+        # the guard WAS reached, with the confirmation
+        assert fake_guard.release_calls == ["tracking-1"], fake_guard.release_calls
+        assert fake_guard.release_confirmations[-1] is True
+        assert fake_guard.released == ["tracking-1"]
+
+    def test_a_subtick_mismatched_identity_still_refuses(self, fake_guard):
+        """NF-1 (negative) — the identity mismatch at ``samples == 0``.
+
+        The forward is narrow: it needs the identity match AND the stop
+        confirmation AND the service containment.  Without the identity
+        match the never-sampled early return stands and the guard is
+        NEVER reached.
+        """
+        fake_guard.record = _make_record(
+            samples=0,
+            group_member_count=0,
+            containment="service",
+            unit="ensemble-exec-tracking-1.service",
+        )
+        assert (
+            bash_module._ram_lane_release(
+                "tracking-1",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-somebody-else.service",
+            )
+            is True
+        )
+        # the RECORD-side release never happened: the guard was NEVER
+        # reached (the never-sampled early return stands).
+        assert fake_guard.release_calls == [], fake_guard.release_calls
+        assert fake_guard.released == []
+
+
+# ── NF-3 — the refusal ENVELOPE carries the holder view ─────────────────────
+
+
+class TestTheRefusalEnvelopeHolders:
+    """NF-3 — the lane's refusal envelope carries ``holders_total``/``holders``.
+
+    The holder view is what an operator (and the agent) reads on a
+    refusal line: WHICH records were holding the fleet.  Dropping either
+    key from the lane's envelope plumb must RED this node.
+    """
+
+    async def test_the_refusal_envelope_carries_the_holders(self, monkeypatch):
+        """The refusal envelope carries the holder view verbatim."""
+        from daemon.services.ram_guard.guard import AdmissionOutcome
+
+        holders = (
+            "t-1:bash:ensemble-exec-t-1.service:268435456:134217728:7,"
+            "t-2:bash:ensemble-exec-t-2.service:67108864:0:3"
+        )
+        outcome = AdmissionOutcome(
+            admitted=False,
+            ceiling_bytes=0,
+            ceiling_source="fleet-budget",
+            budget={},
+            reason="budget-exhausted",
+            lane_key="i-1",
+            mem_available_bytes=1024,
+            reserved_bytes=0,
+            reservation_id="",
+            holders_total=2,
+            holders=holders,
+        )
+        guard = _RecordingGuard()
+        monkeypatch.setattr(guard, "admit", lambda **kwargs: outcome)
+        set_ram_guard(guard)
+        try:
+            out = await bash_module.bash.coroutine(
+                command="echo hi", instance_id=INSTANCE
+            )
+        finally:
+            set_ram_guard(None)
+
+        payload = json.loads(out)
+        assert payload["ok"] is False
+        assert payload["reason"] == "budget-exhausted"
+        assert payload["holders_total"] == 2
+        assert payload["holders"] == holders

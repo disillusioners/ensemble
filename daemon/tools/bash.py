@@ -1219,31 +1219,39 @@ def _ram_breach_observed(record: "_RamSpawnRecord | None") -> bool:
 
 
 def _ram_lane_release(
-    tracking_id: str | None, reservation_id: str | None = None
+    tracking_id: str | None,
+    reservation_id: str | None = None,
+    unit_stopped: bool = False,
+    stopped_unit: str = "",
 ) -> bool:
-    """The lane's finally-shaped release — LEDGER-FIRST, then conditional.
+    """The lane's release — LEDGER-FIRST (by id), then conditional.
 
-    **v0.32.49 (§6):** the admission's in-flight ledger entry is
-    released FIRST and UNCONDITIONALLY (by ``reservation_id``) — this is
-    what closes the three register shapes:
+    This docstring is mirrored WORD-FOR-WORD in the sibling lane's
+    ``_ram_lane_release`` (``daemon.tools.bash`` /
+    ``daemon.tools.proc_tools``) — keep them in lockstep.  A lane exit
+    is a NOTIFICATION, not the end of the watch (arch §15 B21).  The
+    admission's in-flight ledger entry is released FIRST and
+    UNCONDITIONALLY (by ``reservation_id``, v0.32.49) — the
+    register-never-called shape (the spawn failed before registration)
+    can no longer strand a grant; the TTL safety net is the backstop
+    for an entry whose release never ran at all.
 
-    * ``register`` returned ``None`` (guard inactive / missing ids /
-      absent leader) — the helper released it too; this repeat is
-      idempotent;
-    * ``register`` raised — the helper released it; idempotent;
-    * ``register`` was NEVER CALLED (``instance_id is None`` at the
-      registration gate) — WITHOUT the ledger-first release the grant
-      stranded until the daemon restart; now the finally returns it.
-
-    arch §4.3.1 item 4 / §15 B21 (UNCHANGED): the RECORD-side release
-    stays CONDITIONAL on the watch.  A lane exit is a NOTIFICATION, not
-    the end of the watch: the guard's own release API refuses a CLAIMED
-    record (its release is deferred to the lane) and refuses a record
-    whose GROUP is still live (the liveness sweep owns that release) —
-    the lane simply ASKS.  A record that was NEVER sampled is left
-    alone: its group membership is UNKNOWN, and releasing it could drop
-    a live watch (the ``cmd &`` shape).  The TTL safety net (5 s) is the
-    backstop for an entry whose release never ran at all.
+    The RECORD-side release stays CONDITIONAL, and the condition is the
+    DELIVERED contract (C1 / NF-1): the lane forwards
+    ``unit_stopped=True`` to the guard ONLY on the identity-matched,
+    stop-confirmed, service / linux-cgroup path — the record's own
+    unit equals ``stopped_unit``, the lane actually stopped that unit,
+    and the record's containment is ``service`` or ``linux-cgroup``.
+    That forward INCLUDES ``samples == 0`` via ``subtick_fast_path``:
+    a contained exec that finishes inside one tick still reaches the
+    guard's fast path (NF-1).  The guard's contract is enforced on its
+    side — the claim gate stays first (a CLAIMED record's release is
+    deferred to the lane) and the liveness sweep owns the release while
+    the watch is live.  EVERY other path keeps the never-sampled early
+    return: a record with ``samples <= 0`` that does NOT match the
+    fast-path gate is left alone — its group membership is UNKNOWN, and
+    releasing it could drop a live watch (the ``cmd &`` shape).
+    Idempotent.
     """
     grant_released = False
     if reservation_id:
@@ -1258,13 +1266,36 @@ def _ram_lane_release(
         return grant_released
     try:
         record = _read_ram_verdict(tracking_id)
+        # NF-1: the identity-matched, stop-confirmed, service-contained
+        # FORWARD for a sub-tick contained exec.  The never-sampled early
+        # return below stands for EVERY other shape; only this one named
+        # gate lets a ``samples == 0`` call reach the guard's fast path.
+        subtick_fast_path = (
+            record is not None
+            and not record.is_terminal
+            and getattr(record, "samples", 0) <= 0
+            and bool(unit_stopped)
+            and bool(stopped_unit)
+            and str(getattr(record, "containment", "") or "")
+            in ("service", "linux-cgroup")
+            and str(getattr(record, "unit", "") or "") == stopped_unit
+        )
         if (
             record is not None
             and not record.is_terminal
             and record.samples <= 0
+            and not subtick_fast_path
         ):
             return grant_released
-        released = bool(_ram_guard_release(tracking_id))
+        if unit_stopped and stopped_unit and record is not None:
+            # C1 — the stop confirmation is honoured ONLY for THIS
+            # record's own unit (the lane stopped the unit it armed).
+            unit_stopped = (
+                str(getattr(record, "unit", "") or "") == stopped_unit
+            )
+        released = bool(
+            _ram_guard_release(tracking_id, unit_stopped=unit_stopped)
+        )
         return released or grant_released
     except Exception as exc:
         logger.warning(
@@ -1483,6 +1514,12 @@ async def bash(
     # admit; the lane's finally releases it LEDGER-FIRST).  Empty until
     # the admission ran; empty when the guard/gate was OFF (no entry).
     reservation_id: str = ""
+    # C1 — the STOP CONFIRMATION of the lane's own contained unit (the
+    # evidence that the payload inside it is gone) and the unit it
+    # belongs to.  The confirmation is what lets the lane's release
+    # retire the record AT ONCE instead of waiting for the 25-tick sweep.
+    ram_unit_stopped: bool = False
+    ram_stopped_unit: str = ""
     # rogue-containment pkill overlay guard (adjudication 1): refuse
     # kill-like commands targeting live ensemble processes/ports/install
     # roots unless a fenced test context marker is present.
@@ -1696,6 +1733,10 @@ async def bash(
                     unit=prepared.unit,
                     capability_reason=prepared.capability_reason,
                     capability=prepared.capability_reason,
+                    # C2 — WHO was holding the fleet when this admission
+                    # was refused (the TOP holders by paper).
+                    holders_total=int(getattr(prepared, "holders_total", 0) or 0),
+                    holders=str(getattr(prepared, "holders", "") or ""),
                 )
             if prepared.enforcer is not None:
                 # The CONTAINED path — the platform's enforcer launches
@@ -1947,7 +1988,13 @@ async def bash(
                     ram_kill = True
                     ram_breach = True
             # The enforcer's resources are released (the unit cleanup).
-            _release_armed(_armed)
+            # C1 — the cleanup CONFIRMS the stop: the unit was stopped ⇒
+            # its cgroup is empty ⇒ the payload inside it is dead.  The
+            # confirmation rides to the lane's release below (the
+            # contained-exec fast path: the record is retired at once,
+            # no tick and no wait for the 25-tick sweep).
+            ram_unit_stopped = bool(_release_armed(_armed))
+            ram_stopped_unit = str(getattr(_armed, "unit", "") or "")
 
         if timed_out and timeout_kill_deferred and not ram_kill:
             # The guard REFUSED the kill (it never signalled) — the
@@ -2187,7 +2234,9 @@ async def bash(
         # record's release stays deferred to the lane (arch §15 B21).
         # (The finally-shaped release below is the general backstop for
         # all six exit paths; this is the arm's own bookkeeping.)
-        _ram_lane_release(tracking_id, reservation_id)
+        _ram_lane_release(
+            tracking_id, reservation_id, ram_unit_stopped, ram_stopped_unit
+        )
         return f"ERROR: {str(e)}"
     finally:
         # ── The lane's finally-shaped guard release (T8) ──
@@ -2201,7 +2250,9 @@ async def bash(
         # of a live watch, and a CLAIMED record's release is deferred
         # to the lane (arch §4.3.1 item 4 / §15 B21).  Best-effort: it
         # can never break the return path.
-        _ram_lane_release(tracking_id, reservation_id)
+        _ram_lane_release(
+            tracking_id, reservation_id, ram_unit_stopped, ram_stopped_unit
+        )
         # Clean up temp files.
         for f in (stdout_file, stderr_file, stdin_file):
             if f is None:

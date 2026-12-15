@@ -321,7 +321,13 @@ class MemoryEnforcer:
     ) -> ExitClass:  # pragma: no cover
         raise NotImplementedError
 
-    def release(self, handle: ArmedExecution) -> None:  # pragma: no cover
+    def release(self, handle: ArmedExecution) -> bool:  # pragma: no cover
+        """Release the execution's resources.
+
+        Returns the STOP CONFIRMATION (``True`` iff the unit was stopped
+        and its payload is dead) — the caller's evidence that the
+        contained execution is really gone.
+        """
         raise NotImplementedError
 
 

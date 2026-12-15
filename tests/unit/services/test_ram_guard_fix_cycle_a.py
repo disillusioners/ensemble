@@ -255,7 +255,11 @@ async def test_classify_armed_really_reads_the_unit_outcome(monkeypatch):
 
 @pytest.mark.parametrize(
     ("helper", "expected"),
-    [(terminate_armed, False), (classify_armed, None), (release_armed, None)],
+    # ``release_armed`` returns the STOP CONFIRMATION since C1 (the
+    # contained-exec fast path needs the caller's evidence that the unit
+    # was stopped) ⇒ a handle with no enforcer confirms NOTHING ⇒
+    # ``False``.  The pin's INTENT (the refusal is LOUD) is unchanged.
+    [(terminate_armed, False), (classify_armed, None), (release_armed, False)],
 )
 def test_a_handle_with_no_enforcer_is_loud(helper, expected, caplog):
     """The silent ``False``/``None`` is what made C1 invisible. It is LOUD now."""

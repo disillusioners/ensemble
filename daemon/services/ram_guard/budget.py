@@ -315,6 +315,18 @@ def _view_fields(item: Any) -> tuple[str, str, int, int, int]:
     return item_id, lane_key, ceiling, measured, samples
 
 
+def item_measured_bytes(item: Any) -> int:
+    """The MEASURED bytes the LEDGER reads for ``item``.
+
+    The ONE reader of the tri-state anchor (``measured`` / ``vanished``
+    / the ``/proc`` view).  The guard's holder view (C2) uses it so the
+    refusal's diagnostic can NEVER disagree with the pricing that
+    saturated the fleet.
+    """
+    _item_id, _lane_key, _ceiling, measured, _samples = _view_fields(item)
+    return int(measured)
+
+
 class BudgetLedger:
     """The fleet / lane reservation ledger — lock-serialized, DERIVED.
 

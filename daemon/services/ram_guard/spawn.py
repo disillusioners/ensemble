@@ -768,6 +768,14 @@ class PreparedSpawn:
     #: Returns that reservation to the ledger.  ``None`` ⇒ nothing to
     #: return (already returned, or nothing was reserved).
     release_fn: Optional[Callable[[], None]] = None
+    #: The number of records holding paper when the admission was
+    #: refused (C2's diagnostic) — ``0`` on an admitted spawn.
+    holders_total: int = 0
+    #: The TOP holders by paper (C2's diagnostic) — ONE rendered token
+    #: (``tracking_id:lane:unit:reservation_bytes:measured_bytes:age_s``
+    #: per holder, comma-separated, biggest paper first), empty on an
+    #: admitted spawn.
+    holders: str = ""
 
 
 def command_to_argv(command: Any) -> List[str]:
@@ -951,6 +959,10 @@ def prepare_spawn(
             lane_key=outcome.lane_key,
             containment=CONTAINMENT_NONE,
             reservation_id=getattr(outcome, "reservation_id", "") or "",
+            # C2 — WHO was holding the fleet when this admission was
+            # refused.  The refusal envelope carries them.
+            holders_total=int(getattr(outcome, "holders_total", 0) or 0),
+            holders=str(getattr(outcome, "holders", "") or ""),
         )
 
     # ── 3. THE ENFORCER (the platform seam) ──
@@ -1091,10 +1103,21 @@ def classify_armed(
         return None
 
 
-def release_armed(armed: Optional[ArmedExecution]) -> None:
-    """Release the execution's resources (the unit cleanup)."""
+def release_armed(armed: Optional[ArmedExecution]) -> bool:
+    """Release the execution's resources (the unit cleanup).
+
+    **Returns the STOP CONFIRMATION (C1):** ``True`` iff the unit was
+    stopped (its cgroup is empty ⇒ its payload is dead).  The boolean
+    was previously DISCARDED here — the platform's ``release`` returned
+    ``None`` — so no caller could learn that the contained execution was
+    really gone, and the guard's release therefore stayed REFUSED until
+    the 25-tick sweep could retire the record.
+
+    ``False`` ⇒ nothing was released (no handle, no enforcer, a failed
+    cleanup) — the caller must then treat the execution as still alive.
+    """
     if armed is None:
-        return
+        return False
     enforcer = getattr(armed, "enforcer", None)
     if enforcer is None:
         # C1 (fix cycle): without this every execution leaked a unit row
@@ -1105,13 +1128,14 @@ def release_armed(armed: Optional[ArmedExecution]) -> None:
             getattr(armed, "unit", None),
             getattr(armed, "tracking_id", None),
         )
-        return
+        return False
     try:
-        enforcer.release(armed)
+        return bool(enforcer.release(armed))
     except Exception:  # noqa: BLE001 — the release never raises into the tool
         logger.warning(
             "ram-guard: enforcer release failed (unit=%s)", armed.unit, exc_info=True
         )
+        return False
 
 
 __all__ = [

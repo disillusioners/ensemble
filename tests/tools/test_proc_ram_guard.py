@@ -127,6 +127,8 @@ class _RecordingGuard:
         self.released_grants: list[str] = []
         self.released: list[str] = []
         self.release_calls: list[str] = []
+        #: The stop confirmations the lane carried into each release.
+        self.release_confirmations: list[bool] = []
         self.events: list = []
         self._reads = 0
 
@@ -216,9 +218,12 @@ class _RecordingGuard:
             self.events.append(("publication",))
         return self.record
 
-    def release(self, tracking_id: str, *, force: bool = False) -> bool:
+    def release(
+        self, tracking_id: str, *, force: bool = False, unit_stopped: bool = False
+    ) -> bool:
         self.events.append(("release", tracking_id))
         self.release_calls.append(tracking_id)
+        self.release_confirmations.append(bool(unit_stopped))
         self.released.append(tracking_id)
         return True
 
@@ -1607,3 +1612,125 @@ class TestEnsemble32ProcClassifyParity:
         assert guard.counters_snapshot()["ram_kill_refusals_p0"] == 1
         assert guard.counters_snapshot()["ram_kill_refusals_p5"] == 0
         assert guard.health()["registry_depth"] == 1
+
+
+# ── C1 — the lane carries the STOP CONFIRMATION into the guard's release ─────
+
+
+class TestTheContainedExecFastPath:
+    """C1 — the proc lane's stop confirmation reaches the guard's release.
+
+    The MIRROR of the bash lane's plumb: the lane's unit cleanup confirms
+    the stop ⇒ the lane's release tells the guard that the contained
+    execution is really gone ⇒ the guard's release may retire the record
+    AT ONCE (instead of waiting for the 25-tick sweep).
+    """
+
+    def test_the_confirmation_reaches_the_guard_release(self, recording_guard):
+        """The lane's confirmation rides into ``guard.release``."""
+        recording_guard.record = _make_record(
+            samples=1,
+            group_member_count=1,
+            containment="service",
+            unit="ensemble-exec-t-recording.service",
+        )
+        assert (
+            proc_tools_module._ram_lane_release(
+                "t-recording",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-t-recording.service",
+            )
+            is True
+        )
+        assert recording_guard.release_confirmations[-1] is True
+        assert recording_guard.released == ["t-recording"]
+
+    def test_a_confirmation_for_another_unit_is_not_honoured(self, recording_guard):
+        """A confirmation about a DIFFERENT unit is dropped."""
+        recording_guard.record = _make_record(
+            samples=1,
+            group_member_count=1,
+            containment="service",
+            unit="ensemble-exec-t-recording.service",
+        )
+        assert (
+            proc_tools_module._ram_lane_release(
+                "t-recording",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-somebody-else.service",
+            )
+            is True
+        )
+        assert recording_guard.release_confirmations[-1] is False
+
+    def test_without_a_confirmation_the_release_is_unchanged(self, recording_guard):
+        """No confirmation ⇒ the guard is told nothing new."""
+        recording_guard.record = _make_record(
+            samples=1,
+            group_member_count=1,
+            containment="service",
+            unit="ensemble-exec-t-recording.service",
+        )
+        proc_tools_module._ram_lane_release("t-recording", "r-1")
+        assert recording_guard.release_confirmations[-1] is False
+
+    def test_a_subtick_contained_exec_is_retired_on_the_stop_confirmation(
+        self, recording_guard
+    ):
+        """NF-1 — a sub-tick contained exec reaches the guard's fast path.
+
+        The MIRROR of the bash lane's NF-1 node: a contained exec that
+        finished BEFORE the guard's first tick has ``samples == 0``, and
+        without the forward its paper would wait for the sweep.
+        """
+        recording_guard.record = _make_record(
+            samples=0,
+            group_member_count=0,
+            containment="service",
+            unit="ensemble-exec-t-recording.service",
+        )
+        assert (
+            proc_tools_module._ram_lane_release(
+                "t-recording",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-t-recording.service",
+            )
+            is True
+        )
+        # the guard WAS reached, with the confirmation
+        assert recording_guard.release_calls == [
+            "t-recording"
+        ], recording_guard.release_calls
+        assert recording_guard.release_confirmations[-1] is True
+        assert recording_guard.released == ["t-recording"]
+
+    def test_a_subtick_mismatched_identity_still_refuses(self, recording_guard):
+        """NF-1 (negative) — the identity mismatch at ``samples == 0``.
+
+        The forward needs the identity match AND the stop confirmation
+        AND the service containment; without the identity match the
+        never-sampled early return stands and the guard is NEVER
+        reached.
+        """
+        recording_guard.record = _make_record(
+            samples=0,
+            group_member_count=0,
+            containment="service",
+            unit="ensemble-exec-t-recording.service",
+        )
+        assert (
+            proc_tools_module._ram_lane_release(
+                "t-recording",
+                "r-1",
+                unit_stopped=True,
+                stopped_unit="ensemble-exec-somebody-else.service",
+            )
+            is True
+        )
+        # the RECORD-side release never happened: the guard was NEVER
+        # reached (the never-sampled early return stands).
+        assert recording_guard.release_calls == [], recording_guard.release_calls
+        assert recording_guard.released == []
