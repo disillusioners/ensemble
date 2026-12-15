@@ -61,6 +61,7 @@ __all__ = [
     "RECEIPT_FAILED",
     "RECEIPT_REBOUND",
     "RECEIPT_RELEASED",
+    "RECEIPT_SKIPPED_PROTECTED",
     "RECEIPT_SUPPRESSED",
     "ReleaseOutcome",
     "list_bound_arms",
@@ -85,11 +86,31 @@ RECEIPT_FAILED = "failed"
 #: we could not classify; ``already_absent`` would falsely claim there was
 #: nothing.
 RECEIPT_SUPPRESSED = "not_released_suppressed"
+#: ADDITIVE (documented deviation — the disk-watchdog merge composition,
+#: 2026-12-15): a DELIBERATE non-release of rows that still exist and
+#: MUST NOT be touched because they are SYSTEM-OWNED. The Emperor's
+#: ruling: a system-owned schedule is NEVER supersede-releasable — the
+#: disk-watchdog hourly backstop is the motivating protected row. The
+#: legacy-path release wrapper
+#: (``daemon/services/scheduling_service.py::release_schedules_for_supersede``)
+#: carries the same decision as a ``skipped_protected`` receipt entry;
+#: here the closed-vocabulary shape carries it as a ``not_released_*``
+#: DECIDED non-release (a skip is a decision, not a failure). Before
+#: this composition the row fell through to ``cancel_schedule``, whose
+#: C2 guard raised ``SystemOwnedScheduleError`` — an UNCLASSIFIED failure
+#: that recorded ``failed`` and wedged the tombstone ``pending`` forever
+#: (the reconcile re-hit the same refusal on every pass).
+RECEIPT_SKIPPED_PROTECTED = "not_released_skipped_protected"
 
 #: The record-token name of the rebound counter (§4.5): the §6.2 M4
 #: naming layer. Phase 7 registers the family; until then the emit is a
 #: lazy no-op.
 SUPERSEDE_NOT_RELEASED_REBOUND_TOKEN = "supersede_not_released_rebound_to_other"
+
+#: The M5 label VALUE the record uses for a system-owned skip (the
+#: ``skipped_protected`` decision; the same §6.2 name-layering pattern as
+#: the rebound token above).
+SUPERSEDE_SKIPPED_PROTECTED_TOKEN = "supersede_not_released_skipped_protected"
 
 #: The working-tags key on the INSTANCE row's metadata (R16 — the tags
 #: are instance-global, not room-scoped; ``daemon/repositories/room/service.py``
@@ -240,6 +261,56 @@ def _not_reset_rebound_receipt(source_id: str) -> ReleaseOutcome:
     )
 
 
+def _emit_skipped_protected(handle: str, source_id: str) -> None:
+    """Counter hook for the system-owned DECIDED non-release (§4.5).
+
+    Same lazy + never-raising shape as :func:`_emit_rebound` — metrics
+    NEVER break the act.
+    """
+    try:
+        from daemon.services.supersession import emit_not_released
+
+        emit_not_released(handle, SUPERSEDE_SKIPPED_PROTECTED_TOKEN)
+    except Exception:  # noqa: BLE001 — metrics NEVER break the act
+        logger.debug(
+            "supersession_release: skipped-protected counter emit skipped "
+            "for %s",
+            source_id,
+        )
+
+
+def _skipped_protected_receipt(
+    source_id: str,
+    *,
+    noun: str,
+    action: str,
+    contract: str,
+    release_fn: str,
+    storage: str,
+) -> ReleaseOutcome:
+    """The §4.5 receipt entry for a SYSTEM-OWNED DECIDED non-release.
+
+    ONE parameterized shape for both decided skips — the R5 schedule
+    CANCEL (the arm is left ARMED) and the R13 carrier RESET (the
+    deferral markers are left as the system wrote them). The note names
+    the ruling so the audited receipt explains WHY the row was not
+    released (the Emperor's system-owned protection), mirroring the
+    ``skipped_protected`` receipt entry of the legacy-path wrapper.
+    """
+    return ReleaseOutcome(
+        count=0,
+        status=RECEIPT_SKIPPED_PROTECTED,
+        note=(
+            f"{noun} {source_id} is SYSTEM-OWNED — {action} "
+            f"({contract})"
+        ),
+        list_fn="daemon/repositories/source/repository.py::"
+        "list_instance_mappings_for_instance",
+        release_fn=release_fn,
+        storage=storage,
+    )
+
+
 # ─────────────────────────────────────────────────────────────────────
 # R5 / R6 / R15 — armed schedules BOUND to I (the C1 carrier)
 # ─────────────────────────────────────────────────────────────────────
@@ -255,6 +326,17 @@ async def _release_schedule_configs(
     BEFORE each cancel; a re-bound arm is SKIPPED + counted + recorded
     (R5/P-18). The already-cancelled ``ValueError`` is the idempotent
     success shape (§4.1 R5's "treat that exact ValueError as success").
+
+    THE PROTECTION GATE (composed 2026-12-15 — the disk-watchdog merge):
+    a ``system_owned`` row is NEVER cancelled here — it is skipped
+    LOUDLY (warning + receipt entry ``not_released_skipped_protected``)
+    and left armed (the Emperor's ruling). This is the same decision the
+    legacy-path wrapper
+    (``scheduling_service.release_schedules_for_supersede``) records as
+    ``skipped_protected``; composing it HERE means every caller of the
+    R5 handle — the chat ``/new`` act, the reconcile's re-run — inherits
+    the protection, and a protected row can no longer wedge the tombstone
+    with an unclassified ``SystemOwnedScheduleError``.
     """
     from daemon.repositories.source.repository import SQLModelSourceRepository
 
@@ -263,6 +345,7 @@ async def _release_schedule_configs(
 
     cancelled = 0
     already = 0
+    protected = 0
     late_rebound: list[str] = []
     late_unbound: list[str] = []
     outcomes: list[ReleaseOutcome] = []
@@ -276,6 +359,40 @@ async def _release_schedule_configs(
         status_value = getattr(getattr(row, "status", None), "value", row.status)
         if status_value == "cancelled":
             already += 1
+            continue
+        # ── THE PROTECTION GATE (composed 2026-12-15 — the disk-watchdog
+        # merge): a SYSTEM-OWNED row is NEVER supersede-releasable
+        # (the Emperor's ruling; the disk-watchdog hourly backstop is the
+        # motivating protected row). Skip it LOUDLY as a DECIDED
+        # non-release and leave it ARMED — BEFORE the TOCTOU re-resolve,
+        # matching the legacy wrapper's gate order. Without this gate the
+        # row reached ``cancel_schedule``, whose C2 guard raised
+        # ``SystemOwnedScheduleError`` — an unclassified failure that
+        # recorded ``failed`` and wedged the tombstone ``pending``
+        # forever (the reconcile re-hit the same refusal on every pass).
+        if getattr(row, "system_owned", None) is True:
+            logger.warning(
+                "supersede release SKIPPED system-owned schedule: "
+                "source_id=%s, label=%r, predecessor_instance=%s "
+                "(system-owned/protected schedule — not "
+                "supersede-releasable; disk-watchdog merge composition)",
+                source_id,
+                getattr(row, "name", None),
+                instance_id,
+            )
+            _emit_skipped_protected("schedule_configs", source_id)
+            outcomes.append(
+                _skipped_protected_receipt(
+                    source_id,
+                    noun="arm",
+                    action="NOT cancelled",
+                    contract="system-owned protection (Emperor's ruling)",
+                    release_fn="daemon/services/scheduling_service.py::"
+                    "cancel_schedule",
+                    storage="source_configs",
+                )
+            )
+            protected += 1
             continue
         # ── R5 TOCTOU re-resolve, PER-CANCEL (B1, §4.1 R5/P-18) ──────
         # ``_rescan_arms`` above is a SNAPSHOT. A ``_reuse_alarm`` re-bind
@@ -340,7 +457,8 @@ async def _release_schedule_configs(
         status = RECEIPT_ALREADY_ABSENT
     note = (
         f"cancelled={cancelled} already_terminal={already} "
-        f"rebound={len(scan.rebound) + len(late_rebound)} unbound={all_unbound}"
+        f"rebound={len(scan.rebound) + len(late_rebound)} "
+        f"unbound={all_unbound} skipped_protected={protected}"
     )
     outcomes.insert(
         0,
@@ -383,7 +501,10 @@ async def _release_schedule_executions(
     An arm re-bound to another instance (Q) is SKIPPED (recorded
     ``not_released_rebound_to_other``; Q keeps its deferral state) and
     excluded from ``carriers_cleared``; a vanished binding is recorded
-    ``not_released_classification_unknown`` (never act on doubt, §4.3).
+    ``not_released_classification_unknown`` (never act on doubt, §4.3);
+    a SYSTEM-OWNED row is SKIPPED too (recorded
+    ``not_released_skipped_protected`` — the Emperor's protection: the
+    row is left exactly as the system wrote it).
     """
     from daemon.repositories.source.models import (
         ExecutionStatus,
@@ -411,6 +532,7 @@ async def _release_schedule_executions(
     source_repo = SQLModelSourceRepository(engine)
     scan = _rescan_arms(source_repo, instance_id)
     carriers_cleared = 0
+    protected = 0
     late_rebound: list[str] = []
     late_unbound: list[str] = []
     skip_outcomes: list[ReleaseOutcome] = []
@@ -418,6 +540,37 @@ async def _release_schedule_executions(
         source_id = mapping.source_id
         row = await asyncio.to_thread(source_repo.get_source_config, source_id)
         if row is None:
+            continue
+        # ── THE PROTECTION GATE (composed 2026-12-15 — the disk-watchdog
+        # merge): a SYSTEM-OWNED row's deferral carrier is NOT reset —
+        # the protected row is left exactly as the system wrote it (the
+        # Emperor's ruling; R5 leaves the row armed, so resetting its
+        # pending-delivery markers here would corrupt a STILL-LIVE
+        # protected schedule). Recorded as the same DECIDED non-release
+        # receipt as R5's skip.
+        if getattr(row, "system_owned", None) is True:
+            logger.warning(
+                "supersede release SKIPPED system-owned schedule carrier: "
+                "source_id=%s, label=%r, predecessor_instance=%s "
+                "(system-owned/protected — carrier NOT reset; "
+                "disk-watchdog merge composition)",
+                source_id,
+                getattr(row, "name", None),
+                instance_id,
+            )
+            _emit_skipped_protected("schedule_executions", source_id)
+            skip_outcomes.append(
+                _skipped_protected_receipt(
+                    source_id,
+                    noun="carrier",
+                    action="NOT reset",
+                    contract="system-owned protection (Emperor's ruling)",
+                    release_fn="daemon/repositories/source/repository.py::"
+                    "apply_scheduler_defer_state",
+                    storage="source_configs.config",
+                )
+            )
+            protected += 1
             continue
         # ── R13 TOCTOU re-resolve, PER-RESET (mirrors R5/P-18, A2) ─────
         # ``_rescan_arms`` above is a SNAPSHOT. A ``_reuse_alarm`` re-bind
@@ -482,7 +635,8 @@ async def _release_schedule_executions(
             f"deferred_execution_rows={exec_rows} "
             f"carriers_cleared={carriers_cleared} "
             f"rebound={len(scan.rebound) + len(late_rebound)} "
-            f"unbound={len(scan.unbound) + len(late_unbound)}"
+            f"unbound={len(scan.unbound) + len(late_unbound)} "
+            f"skipped_protected={protected}"
         ),
         list_fn="daemon/repositories/source/repository.py::get_source_config"
         " + schedule_executions.instance_id",

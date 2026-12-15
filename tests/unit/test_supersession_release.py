@@ -75,6 +75,7 @@ class TestTheReleaseRegistry:
             RECEIPT_FAILED,
             RECEIPT_REBOUND,
             RECEIPT_RELEASED,
+            RECEIPT_SKIPPED_PROTECTED,
             RECEIPT_SUPPRESSED,
             release_handle,
         )
@@ -86,6 +87,10 @@ class TestTheReleaseRegistry:
             RECEIPT_REBOUND,
             RECEIPT_FAILED,
             RECEIPT_SUPPRESSED,
+            # ADDITIVE (the disk-watchdog merge composition, 2026-12-15):
+            # the system-owned DECIDED non-release — documented in the
+            # module next to the other additive token.
+            RECEIPT_SKIPPED_PROTECTED,
         }
         engine = make_engine()
         predecessor = seed_instance(engine, status="terminated")

@@ -855,6 +855,12 @@ class TestEdgeCases:
 
         mock_source_repo = MagicMock()
         mock_source_repo.check_and_mark_processed = MagicMock(return_value=False)
+        # Phase-5 spool contract (eea92b0d9): the registry's spool read is
+        # tri-state ("new" / "redrive" / "dedup") and FAILS CLOSED on an
+        # unknown decision — a bare MagicMock return would be a loud
+        # intake loss. This message carries a message_id, so the spool is
+        # consulted; stub the durable-write branch.
+        mock_source_repo.spool_inbound = MagicMock(return_value="new")
 
         registry = SourceRegistry(mock_source_repo, manager)
 

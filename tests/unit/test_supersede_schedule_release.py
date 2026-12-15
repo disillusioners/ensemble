@@ -253,14 +253,30 @@ class TestSupersedeHook:
 
     @pytest.mark.asyncio
     async def test_new_flow_releases_then_terminates(self, monkeypatch) -> None:
-        """The REAL /new flow: a chat-bound supersede releases the bound
-        schedules (normal released, system-owned skipped) and proceeds
-        to terminate."""
+        """The S0-OFF LEGACY /new flow: the chat-bound supersede releases
+        the bound schedules (normal released, system-owned skipped) and
+        proceeds to terminate — the PRE-FENCE ordering (release BEFORE
+        the mapping delete + terminate) that closes the fire window when
+        no supersession fence exists.
+
+        The DEFAULT (Shape-A) path releases through the act's R5/R13
+        handles instead — covered by
+        ``test_shape_a_default_path_skips_system_owned_and_settles``
+        below; the two paths keep DIFFERENT deliberate orders (see the
+        SCHEDULE RELEASE note in ``daemon/sources/registry.py``).
+        """
         from unittest.mock import patch
 
         import sqlite3
         import tempfile
         import os
+
+        # S0 OFF — pin the LEGACY branch explicitly: this test exercises
+        # the pre-fence release ordering, which only exists there.
+        monkeypatch.setattr(
+            "daemon.sources.registry.supersession_enabled",
+            lambda settings_service=None, overrides=None: False,
+        )
 
         fd, path = tempfile.mkstemp(suffix=".db")
         os.close(fd)
@@ -363,3 +379,227 @@ class TestSupersedeHook:
 
         conn.close()
         os.unlink(path)
+
+    @pytest.mark.asyncio
+    async def test_shape_a_default_path_skips_system_owned_and_settles(
+        self, monkeypatch
+    ) -> None:
+        """THE MERGE COMPOSITION (2026-12-15): on the DEFAULT path
+        (S0 ON → Shape-A), a chat ``/new`` supersession releases the
+        predecessor's NON-system bound schedule through the act's R5
+        handle and SKIPS a SYSTEM-OWNED row with a
+        ``not_released_skipped_protected`` receipt — the tombstone
+        SETTLES ``committed``; no unclassified
+        ``SystemOwnedScheduleError``, no tombstone wedge.
+
+        Real engine + real repos + the REAL ``run_supersession_act``
+        with its DEFAULT release resolver: this is the exact release
+        machinery the default path runs at S6. The arms carry an EMPTY
+        config so the standing-duty liveness proxy reads "no re-fire
+        carrier" and the RELEASE branch runs (an ARMED+LIVE arm would
+        take the §2.7 SKIP branch and never reach the release at all).
+        The teardown callable is stubbed — it is Phase-4a-tested
+        elsewhere (``tests/unit/test_supersession_fence.py``); the act,
+        the repos and the release set stay real.
+        """
+        from unittest.mock import patch
+
+        from sqlmodel import Session
+
+        import daemon.services.scheduling_service as scheduling_service
+        import daemon.services.supersession_teardown as teardown_module
+        from tests.unit._supersession_testkit import (
+            make_engine,
+            make_manager,
+            seed_instance,
+            supersession_row,
+        )
+        from daemon.repositories.source.models import (
+            InstanceMapping,
+            SourceConfig,
+            SourceStatus,
+        )
+        from daemon.repositories.source.repository import (
+            SQLModelSourceRepository,
+        )
+        from daemon.services.supersession import STATUS_COMMITTED
+        from daemon.services.supersession_release import (
+            RECEIPT_SKIPPED_PROTECTED,
+        )
+
+        engine = make_engine()
+        predecessor = seed_instance(engine, status="running")
+        successor = seed_instance(engine, status="idle")
+
+        with Session(engine) as session:
+            # The PROTECTED row — system-owned, armed, bound to P via the
+            # C1 self-alarm binding shape (sid, sid). The config carries a
+            # live deferral episode so R13's carrier RESET has something
+            # to (correctly) refuse: the protected row's pending-delivery
+            # markers must survive the supersede untouched.
+            session.add(
+                SourceConfig(
+                    source_id="backstop-1",
+                    name="disk-watchdog-backstop",
+                    source_type="scheduler",
+                    enabled=True,
+                    status=SourceStatus.RUNNING.value,
+                    system_owned=True,
+                    config={
+                        "_defer_message_id": "m-defer-1",
+                        "_defer_since": "2026-12-15T00:00:00+00:00",
+                        "_defer_count": 2,
+                    },
+                )
+            )
+            # The NORMAL bound arm — non-system, armed.
+            session.add(
+                SourceConfig(
+                    source_id="alarm-1",
+                    name="user-alarm",
+                    source_type="scheduler",
+                    enabled=True,
+                    status=SourceStatus.RUNNING.value,
+                    system_owned=False,
+                    config={},
+                )
+            )
+            for sid in ("backstop-1", "alarm-1"):
+                session.add(
+                    InstanceMapping(
+                        mapping_id=f"map-{sid}",
+                        source_id=sid,
+                        external_user_id=sid,
+                        agent_instance_id=predecessor,
+                        agent_id="leader",
+                        agent_dir="/tmp/leader",
+                        mapping_metadata={
+                            "bound_to_caller": True,
+                            "caller_instance_id": predecessor,
+                        },
+                    )
+                )
+            # The CHAT binding the /new supersedes.
+            session.add(
+                InstanceMapping(
+                    mapping_id="map-chat",
+                    source_id="discord",
+                    external_user_id="user-7",
+                    agent_instance_id=predecessor,
+                    agent_id="leader",
+                    agent_dir="/tmp/leader",
+                )
+            )
+            session.commit()
+
+        real_repo = SQLModelSourceRepository(engine)
+        # Wire the scheduling service so the REAL cancel can run (the
+        # registry stub's get() returns None ⇒ the adapter-evict no-ops).
+        monkeypatch.setattr(scheduling_service._deps, "source_repo", real_repo)
+        monkeypatch.setattr(
+            scheduling_service._deps,
+            "source_registry",
+            SimpleNamespace(get=lambda source_id: None),
+        )
+
+        def _noop_teardown(manager, predecessor_id, engine=None) -> None:
+            # p_scoped_teardown is SYNC (the registry wraps it in
+            # asyncio.to_thread) — the stub keeps that shape.
+            return None
+
+        monkeypatch.setattr(teardown_module, "p_scoped_teardown", _noop_teardown)
+
+        # The manager double: REAL engine + REAL instance repository (the
+        # act's advisory status snapshot must read a REAL row so the
+        # metadata stamp stays JSON-serializable).
+        manager = make_manager(engine)
+        manager.config = SimpleNamespace(
+            agents=SimpleNamespace(directory="/default/agents")
+        )
+
+        from daemon.sources.base import IncomingMessage
+        from daemon.sources.registry import SourceRegistry
+
+        registry = SourceRegistry(real_repo, manager)
+        msg = IncomingMessage(
+            external_user_id="user-7",
+            content="/new",
+            source_id="discord",
+            metadata={
+                "message_id": "msg-shape-a-1",
+                "command": "/new",
+                "force_new_instance": True,
+            },
+        )
+
+        with patch("daemon.sources.registry.InstanceMapper") as MockMapper:
+            mapper_instance = MagicMock()
+            mapper_instance.spawn_unbound_instance = AsyncMock(
+                return_value=successor
+            )
+            MockMapper.return_value = mapper_instance
+
+            await registry._handle_message("discord", msg)
+
+        # 1. The tombstone SETTLED — no wedge.
+        record = supersession_row(engine, predecessor)
+        assert record is not None, "the act must have written the tombstone"
+        assert record.status == STATUS_COMMITTED, (
+            f"the tombstone must settle committed, got {record.status!r}"
+        )
+        assert not record.released_handles or all(
+            entry.get("status") != "failed"
+            for entry in (record.released_handles or [])
+        ), "no receipt entry may be failed (the anti-wedge pin)"
+
+        # 2. The receipt: the system-owned arm SKIPPED with the
+        # skipped_protected receipt; the normal arm RELEASED.
+        statuses = [entry.get("status") for entry in record.released_handles or []]
+        assert RECEIPT_SKIPPED_PROTECTED in statuses, (
+            f"the system-owned arm must be recorded "
+            f"{RECEIPT_SKIPPED_PROTECTED!r} (statuses={statuses})"
+        )
+        protected_entries = [
+            entry
+            for entry in record.released_handles or []
+            if entry.get("status") == RECEIPT_SKIPPED_PROTECTED
+        ]
+        assert any(
+            "backstop-1" in (entry.get("note") or "")
+            for entry in protected_entries
+        ), "the skip receipt must name the protected arm"
+        released_entries = [
+            entry
+            for entry in record.released_handles or []
+            if entry.get("status") == "released" and (entry.get("count") or 0) > 0
+        ]
+        assert released_entries, (
+            f"the normal bound arm must be RELEASED (statuses={statuses})"
+        )
+
+        # 3. The protected row stays ARMED — untouched by the supersede.
+        with Session(engine) as session:
+            backstop = session.get(SourceConfig, "backstop-1")
+            alarm = session.get(SourceConfig, "alarm-1")
+        assert backstop.system_owned is True
+        assert backstop.status == SourceStatus.RUNNING.value, (
+            f"the system-owned row must stay armed, got {backstop.status!r}"
+        )
+        assert backstop.enabled is True
+        # 3b. The protected row's deferral carriers survive R13's reset —
+        # the row is left exactly as the system wrote it.
+        assert backstop.config.get("_defer_message_id") == "m-defer-1", (
+            "the system-owned row's deferral markers must NOT be reset by "
+            f"R13 (config={backstop.config!r})"
+        )
+        assert backstop.config.get("_defer_count") == 2
+        # 4. The normal arm was cancelled by the real cancel path.
+        assert alarm.status == SourceStatus.CANCELLED.value, (
+            f"the normal bound arm must be cancelled, got {alarm.status!r}"
+        )
+        # 5. The chat binding moved to the successor by the CAS re-point
+        # (NO mapping delete on the Shape-A path).
+        chat = real_repo.get_instance_mapping("discord", "user-7")
+        assert chat is not None and chat.agent_instance_id == successor, (
+            "the binding must be re-pointed to the successor"
+        )

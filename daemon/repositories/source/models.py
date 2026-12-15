@@ -118,7 +118,10 @@ class SourceConfig(SQLModel, table=True):
     #  cancel it (the loud refusal names the Emperor's ruling in
     #  ``daemon/tools/scheduling.py::task_schedule_cancel``), and the
     #  chat-bound-instance supersede release must SKIP it (the release
-    #  wrapper in ``daemon/services/scheduling_service.py``). The
+    #  wrapper in ``daemon/services/scheduling_service.py``, AND — since
+    #  the 2026-12-15 disk-watchdog merge composition — the act's R5/R13
+    #  release handles in ``daemon/services/supersession_release.py``,
+    #  which record the skip as ``not_released_skipped_protected``). The
     #  column is server-defaulted FALSE so every pre-existing row reads
     #  as unprotected; only a daemon-side write path sets it TRUE.
     system_owned: bool = Field(

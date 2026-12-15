@@ -1283,8 +1283,11 @@ class SourceRegistry:
                 # the pre-Shape-A shape (delete binding → terminate →
                 # mint → upsert; NO tombstone, NO fence, NO supersession
                 # release). MERGE 2026-12-15 (keep-both): the disk-watchdog
-                # lane's system-owned schedule release is composed into this
-                # branch (see the S0 note below).
+                # schedule release is composed into BOTH branches — the
+                # lane's wrapper in the LEGACY branch below, the act's
+                # R5/R13 handles (with the system-owned skip) in THIS
+                # branch — each in the order its path requires (see the
+                # SCHEDULE RELEASE note below).
                 #
                 # §7.2 — the read is INSIDE the /new path and NOWHERE else
                 # (code-review A1): a non-/new message performs ZERO
@@ -1292,6 +1295,28 @@ class SourceRegistry:
                 # no DB read, no counter. The AST pin in
                 # ``tests/unit/test_supersession_kill_switch.py`` asserts
                 # this exact scoping.
+                #
+                # SCHEDULE RELEASE (composed 2026-12-15 — the
+                # disk-watchdog merge): BOTH branches below release the
+                # predecessor's bound schedules, each in the order its
+                # path requires —
+                # * THIS (Shape-A, default) branch: the act's S6 runs the
+                #   R5/R13 release handles over the DEFAULT resolver
+                #   (``supersession_release.release_handle``); those
+                #   handles carry the system-owned skip (Emperor's
+                #   ruling — a system-owned schedule is never
+                #   supersede-releasable: it is skipped LOUDLY as the
+                #   decided non-release receipt
+                #   ``not_released_skipped_protected`` and left armed).
+                #   The release deliberately runs AFTER the teardown
+                #   (normative §2.3 order): the tombstone commit at S5a
+                #   IS the fence, so from S5a onward no new fire resolves
+                #   to P (the delivery surfaces consult the RECORD) —
+                #   there is no fire window to close by disarming first.
+                # * The LEGACY (S0-OFF) ``else`` branch below: NO fence —
+                #   hence the lane's release wrapper runs BEFORE the
+                #   mapping delete + terminate (the pre-fence ordering
+                #   that closes the fire window by disarming first).
                 _supersede_enabled = supersession_enabled(
                     settings_service=getattr(self._manager, "_settings_service", None)
                 )
@@ -1316,10 +1341,20 @@ class SourceRegistry:
                             superseded_via_choreography = True
                 else:
                     # S0 OFF — the LEGACY path (§2.3 S0 row). MERGE NOTE
-                    # (2026-12-15, keep-both): the disk-watchdog schedule
-                    # release below was written against this pre-Shape-A
-                    # block and is composed in here. The Shape-A branch
-                    # above does NOT release schedules (reviewer flag).
+                    # (2026-12-15, keep-both — CORRECTED): the
+                    # disk-watchdog schedule release below is THIS
+                    # branch's composition, and this is the ONLY branch
+                    # that runs it — but the Shape-A branch above DOES
+                    # release schedules too, through the act's R5/R13
+                    # handles with the same system-owned skip composed
+                    # (see the SCHEDULE RELEASE note above). The earlier
+                    # "Shape-A does NOT release schedules" claim was
+                    # wrong. What is DELIBERATELY different here is the
+                    # ORDER: this path has NO fence, so the release
+                    # precedes the mapping delete + terminate to close
+                    # the fire window by disarming first; the Shape-A
+                    # path releases at S6, after the fence-bearing
+                    # tombstone commit makes that safe.
                     # Delete existing mapping if exists
                     existing_mapping = await asyncio.to_thread(self._source_repo.get_instance_mapping, source_id, msg.external_user_id)
                     if existing_mapping:
