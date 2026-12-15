@@ -95,7 +95,10 @@ def test_b1_put_autostart_refused_on_system_owned(client, repo):
         f"/sources/{SYSTEM_SOURCE_ID}", json={"autostart": False}
     )
     assert resp.status_code == 403, resp.text
-    assert resp.json()["detail"]["code"] == "SYSTEM_OWNED_WRITE_REFUSED"
+    # The TYPED per-verb code is the wire ``code`` (system-schedule-row-class
+    # A1); the historical literal survives as ``legacy_code``.
+    assert resp.json()["detail"]["code"] == "SYSTEM_SCHEDULE_UPDATE"
+    assert resp.json()["detail"]["legacy_code"] == "SYSTEM_OWNED_WRITE_REFUSED"
     # The row was NOT mutated (the guard fired before the write).
     assert _row(repo).autostart is True
 
@@ -116,7 +119,8 @@ def test_b2_put_config_replace_refused(client, repo):
         },
     )
     assert resp.status_code == 403, resp.text
-    assert resp.json()["detail"]["code"] == "SYSTEM_OWNED_WRITE_REFUSED"
+    assert resp.json()["detail"]["code"] == "SYSTEM_SCHEDULE_CONFIG_REPLACE"
+    assert resp.json()["detail"]["legacy_code"] == "SYSTEM_OWNED_WRITE_REFUSED"
     assert _row(repo).config["schedule"] == "0 * * * *"
     assert _row(repo).config["system_key"] == BACKSTOP_KEY
 
@@ -129,7 +133,8 @@ def test_b3_put_rename_refused(client, repo):
         f"/sources/{SYSTEM_SOURCE_ID}", json={"name": "hijacked-name"}
     )
     assert resp.status_code == 403, resp.text
-    assert resp.json()["detail"]["code"] == "SYSTEM_OWNED_WRITE_REFUSED"
+    assert resp.json()["detail"]["code"] == "SYSTEM_SCHEDULE_UPDATE"
+    assert resp.json()["detail"]["legacy_code"] == "SYSTEM_OWNED_WRITE_REFUSED"
     assert _row(repo).name == "disk-watchdog-backstop"
 
 

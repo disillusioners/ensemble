@@ -64,8 +64,8 @@ override is the daemon env `ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE=1`
 | `DELETE /api/schedules/{id}` (cancel) | **REFUSED** (terminal) | `SYSTEM_SCHEDULE_CANCEL` |
 | `POST /api/schedules/{id}/stop` | **REFUSED** ("can't disable") | `SYSTEM_SCHEDULE_STOP` |
 | `POST /api/schedules/{id}/start` | **REFUSED** ("can't re-arm") | `SYSTEM_SCHEDULE_START` |
-| `POST /api/schedules/{id}/trigger` | **ALLOWED through the fence path** (§4) | `SYSTEM_SCHEDULE_RUN_NOW_*` (§4) |
-| `PUT /api/sources/{id}` — `enabled` toggle | **REFUSED** | `SYSTEM_SCHEDULE_ENABLE_DISABLE` |
+| `POST /api/schedules/{id}/trigger` | **ALLOWED by the row class, but the REST caller carries no agent identity** (`caller_agent_id=""`, hardcoded in the router) and the run-now caller gate is ari-only → REST trigger on a system row ALWAYS answers **403** `SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED` (the router's success branch is unreachable for system rows). The live run-now path is the agent verb `task_schedule_run_now` (§4). | `SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED` |
+| `PUT /api/sources/{id}` — `enabled` toggle | **REFUSED** (PRECEDENCE: for a SCHEDULER-typed row the scheduler type-guard fires FIRST → **400** `SCHEDULER_SOURCE_UPDATE_NOT_ALLOWED`; the 403 `SYSTEM_SCHEDULE_ENABLE_DISABLE` is reachable only for a system row of ANOTHER source type) | `SYSTEM_SCHEDULE_ENABLE_DISABLE` |
 | `PUT /api/sources/{id}` — `config` | **REFUSED** | `SYSTEM_SCHEDULE_CONFIG_REPLACE` |
 | `PUT /api/sources/{id}` — `name` / `autostart` | **REFUSED** | `SYSTEM_SCHEDULE_UPDATE` |
 | `DELETE /api/sources/{id}` | **REFUSED** (scheduler rows are never purgeable here: `SCHEDULER_SOURCE_UPDATE_NOT_ALLOWED`) | — |
@@ -100,7 +100,9 @@ registry (a future watchdog knob extends the lock by construction).
 
 * `settings_set` / `settings_clear` (the agent tools) and the HTTP settings
   `PUT`/`DELETE` are **REFUSED** with `SYSTEM_SETTING_READ_ONLY` — flipping a
-  threshold so the lane never fires is the same act as cancelling it.
+  threshold so the lane never fires is the same act as cancelling it. On the
+  HTTP surface the refusal is a typed **403** with
+  `{"code": "SYSTEM_SETTING_READ_ONLY", "key": …, "message": …}` (never a 500).
 * `settings_get` reports `locked: true` / `writable: false` for those keys.
 * Operator changes go through the daemon control surface (env / yaml at
   boot), never a managed-key write. `len(MANAGED_KEYS)` stays 35 (this lane

@@ -34,12 +34,19 @@ AGENTS_DIR = REPO_ROOT / "agents"
 
 REGISTERED_AGENTS = ["ari", "leader", "jober"]
 
+#: The BASE roster.  ``task_schedule_run_now`` (the A4 run-now verb) is
+#: deliberately NOT parametrized here: this module's
+#: ``test_scheduling_category_resolves_with_four_tools`` is ALREADY RED at
+#: base on its CATEGORY_MODULES string-vs-list assertion (the registry maps
+#: ``"scheduling"`` to a LIST since the tool-usage lane), so an extra param
+#: would only add noise to a known-red test.  The run-now registration
+#: contract is pinned GREEN in
+#: ``tests/unit/tools/test_scheduling_system_row.py::test_run_now_is_registered_in_both_frozen_name_sets``.
 SCHEDULING_TOOLS = (
     "task_schedule",
     "task_schedule_list",
     "task_schedule_cancel",
     "task_schedule_update",
-    "task_schedule_run_now",
 )
 
 # Forbidden-token closure per docs/agent-prompt-writing-guide.md §1 (:15-28)

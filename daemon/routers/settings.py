@@ -49,6 +49,7 @@ from daemon.services.settings_service import (
     resolve,
     set_settings_resolution_snapshot as _svc_set_snapshot,
 )
+from daemon.services.system_locked_settings import SystemSettingReadOnlyError
 from daemon.routers.snapshots import _proxy_to_snapshots_metrics
 from .schemas import (
     LanguagePreferenceResponse,
@@ -1026,7 +1027,23 @@ async def put_daemon_setting(
             },
         )
     subject = _actor_subject_from_request(request)
-    await asyncio.to_thread(service.set_override, key, parsed, updated_by=subject)
+    try:
+        await asyncio.to_thread(service.set_override, key, parsed, updated_by=subject)
+    except SystemSettingReadOnlyError as exc:
+        # SYSTEM-LOCKED key (the daemon-owned disk-watchdog thresholds):
+        # the service refuses the write. Answer a TYPED 403 instead of
+        # letting the ValueError subclass reach the global handler as a
+        # 500. 403 = authorisation-class refusal (the caller may read the
+        # key but not write it), matching the schedule row-class refusals'
+        # 403 for protected daemon-owned rows.
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": exc.code,
+                "key": key,
+                "message": str(exc),
+            },
+        )
     # Audit (ruling O2): ONE INFO line per PUT carrying subject + key
     # ("auth-off" for NULL updated_by rows). Sensitive keys log the
     # literal "<redacted>" in place of the value (sensitive=True
@@ -1061,7 +1078,19 @@ async def delete_daemon_setting(key: str, request: Request):
         )
     service = get_settings_service()  # raises 503 if not initialized
     subject = _actor_subject_from_request(request)
-    await asyncio.to_thread(service.clear_override, key)
+    try:
+        await asyncio.to_thread(service.clear_override, key)
+    except SystemSettingReadOnlyError as exc:
+        # A CLEAR is a settings write too (it drops the DB override back
+        # to env/yaml/default) — the same typed 403 as the PUT route.
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": exc.code,
+                "key": key,
+                "message": str(exc),
+            },
+        )
     # Audit (ruling O2): ONE INFO line per DELETE carrying subject +
     # key ("auth-off" for NULL updated_by rows).
     logger.info(
