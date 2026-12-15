@@ -111,7 +111,9 @@
 #
 # EXIT CODES: 0 staged (or idempotently re-staged) · 1 stage failure ·
 # 78 config refuse (missing VERSION / tag mismatch / missing binary / unknown
-# target / unconfirmed live / pipeline-busy).
+# target / unconfirmed live / pipeline-busy / disk-headroom refusal — the
+# stage headroom gate, below, refuses when the fs that will hold the staged
+# release has less than the minimum avail, default 12 GiB).
 # ============================================================================
 
 set -u
@@ -229,6 +231,23 @@ if [ -n "$_TRACKED_EPHEMERAL" ]; then
     printf '%s\n' "$_TRACKED_EPHEMERAL" >&2
     exit 78
 fi
+
+# ── Stage headroom gate (MECHANISM, not procedure — 2026-12-15 incident) ────
+# On 2026-12-15 a release was staged at ~11.0 GiB free and nothing could
+# refuse it: the 12 GiB disk gate existed only as lane procedure. This is
+# the MECHANISM. ENTRY placement, deliberately EARLY:
+#   * BEFORE the freshness guard below (whose --allow-stale-stage path
+#     JOURNALS on the install dir) — a refusal here is side-effect free;
+#   * BEFORE any build/frontend work, before the lock, before ANY mkdir and
+#     before any journal write;
+#   * after the tracked-.ephemeral leg above, which is read-only (its
+#     refusal semantics are pinned by tests/unit/test_stage_ephemeral_tracked_leg.py).
+# Measurement derives the fs from the stage/releases TARGET PATH (no
+# hardcoded device); threshold default 12 GiB; overrides are documented on
+# _stage_disk_headroom_gate in lib.sh. The measured avail is exported for
+# the `staged` journal row (additive field root_avail_bytes).
+_stage_disk_headroom_gate "$INSTALL_DIR/releases" || exit 78
+export STAGE_ROOT_AVAIL_BYTES
 
 # ── Stage freshness guard — L1: tip-identity (cn 0472b31f; 2026-10-04) ──────
 # Computed ONCE here, after the VERSION discipline, so both the tip-identity
@@ -1598,10 +1617,29 @@ _log "staged release $VERSION at $REL (rollback_safe=$ROLLBACK_SAFE source=$ROLL
 # healthy promote"). The stage seat performs NO flip (promote.sh owns
 # `current`), so that wording would misdescribe this seat. The equivalent
 # fail-loud contract is spelled out inline instead: warn loudly + exit 1.
-if ! journal_history_append staged "release $VERSION staged at $REL (rollback_safe=$ROLLBACK_SAFE source=$ROLLBACK_SAFE_SRC) — awaiting ceremony (promote.sh owns current)"; then
-    _warn "journal append FAILED (staged row for $VERSION at $REL) — the staged release is NOT durably recorded and the retention sweep may evict a staged release that carries no 'staged' row. REFUSING to report a successful stage: re-stage to retry (stage.sh $UP_TARGET --version $VERSION)."
-    exit 1
-fi
+#
+# ADDITIVE FIELD (2026-12-15 stage headroom lane): the measured entry-gate
+# avail rides this row as `root_avail_bytes` — an ADDITIVE per-entry field
+# via the journal writer's optional extra-fields argument. The FORMAT IS
+# FROZEN contract above is untouched: the event token and the detail prefix
+# are byte-identical, and the retention sweep's grep (event token + detail
+# prefix) matches unchanged. The field is OMITTED when no measurement
+# exists (only possible on the loud measurement-failure bypass).
+_STAGED_DETAIL="release $VERSION staged at $REL (rollback_safe=$ROLLBACK_SAFE source=$ROLLBACK_SAFE_SRC) — awaiting ceremony (promote.sh owns current)"
+case "${STAGE_ROOT_AVAIL_BYTES:-}" in
+    ''|*[!0-9]*)
+        if ! journal_history_append staged "$_STAGED_DETAIL"; then
+            _warn "journal append FAILED (staged row for $VERSION at $REL) — the staged release is NOT durably recorded and the retention sweep may evict a staged release that carries no 'staged' row. REFUSING to report a successful stage: re-stage to retry (stage.sh $UP_TARGET --version $VERSION)."
+            exit 1
+        fi
+        ;;
+    *)
+        if ! journal_history_append staged "$_STAGED_DETAIL" "{\"root_avail_bytes\":$STAGE_ROOT_AVAIL_BYTES}"; then
+            _warn "journal append FAILED (staged row for $VERSION at $REL) — the staged release is NOT durably recorded and the retention sweep may evict a staged release that carries no 'staged' row. REFUSING to report a successful stage: re-stage to retry (stage.sh $UP_TARGET --version $VERSION)."
+            exit 1
+        fi
+        ;;
+esac
 
 # D4(a)/T4.3 (phase 4): EXPLICIT success-path release. The lock's lifetime
 # no longer depends on the EXIT trap surviving (a trap-bypassing death is

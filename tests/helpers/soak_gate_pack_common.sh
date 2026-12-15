@@ -116,6 +116,10 @@ soak_pack_fake_home() {
     export GOMODCACHE=/home/nea/go/pkg/mod
     export GOCACHE=/home/nea/.cache/go-build
     export UV_CACHE_DIR=/home/nea/.cache/uv
+    # stage headroom gate: scratch stages are not headroom tests — the
+    # gate's test-only threshold override (the host may sit below the
+    # 12 GiB default; the 2026-12-15 lane)
+    export ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1
 }
 
 # ── 2. THE PER-VARIABLE ENV SCRUB ───────────────────────────────────

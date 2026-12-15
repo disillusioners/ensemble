@@ -132,7 +132,11 @@ def _run_stage(repo, home, install_dir, version="v0.0.1", extra_args=""):
         f"ENSEMBLE_INSTALL_DEMO=1 GIT_CONFIG_GLOBAL={repo}/.gitconfig "
         f"GIT_CONFIG_SYSTEM=/dev/null GOMODCACHE=/home/nea/go/pkg/mod "
         f"GOCACHE=/home/nea/.cache/go-build UV_CACHE_DIR=/home/nea/.cache/uv "
-        f"ENSEMBLE_FENCED_TEST_CONTEXT=1; "
+        # the receipt legs are under test, NOT the stage headroom gate —
+        # this host sits BELOW the 12 GiB default, so the test-only
+        # threshold override is set explicitly (the gate prints its PASS
+        # line with the measured avail and the test carries on)
+        f"ENSEMBLE_FENCED_TEST_CONTEXT=1 ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1; "
         f"cd {repo} && bash scripts/upgrade/stage.sh sandbox --skip-build {extra_args} "
         f"> {out_path} 2>&1; echo EXIT=$? >> {out_path}; touch {sentinel}"
     )
@@ -204,6 +208,18 @@ def test_receipt_content_byte_for_byte(tmp_path):
                           "frontend" / "dist" / "frontend" / "browser" /
                           "index.html.build-provenance.json")
     assert not fe_payload_sidecar.exists(), "FE sidecar leaked into payload"
+    # stage headroom gate (2026-12-15 lane): the `staged` journal row carries
+    # the ADDITIVE field root_avail_bytes (entry-gate measurement) and the
+    # frozen detail prefix is intact.
+    journal = json.loads((install_dir / "releases" / "state.json").read_text())
+    staged = [e for e in journal["history"] if e.get("event") == "staged"]
+    assert staged, "no staged row in the journal"
+    last = staged[-1]
+    assert last["detail"].startswith("release v0.0.1 staged at ")
+    avail = last.get("root_avail_bytes")
+    assert isinstance(avail, int) and avail > 0, (
+        f"root_avail_bytes missing/invalid on the staged row: {last}"
+    )
 
 
 @pytest.mark.timeout(300)

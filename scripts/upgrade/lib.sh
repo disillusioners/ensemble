@@ -2370,6 +2370,102 @@ journal_in_flight() {
     _json_sub "$json" "in_flight"
 }
 
+# ── Stage headroom gate (MECHANISM, not procedure — 2026-12-15 incident) ────
+#
+# 2026-12-15: a release was staged with ~11.0 GiB free and nothing could
+# refuse it — the "12 GiB disk gate" existed only as lane PROCEDURE (a
+# ceremony-argv note), never as code. These two functions make it a
+# MECHANISM. stage.sh calls _stage_disk_headroom_gate at its ENTRY, before
+# the freshness guard (which journals its own override), before the build /
+# frontend work, before the lock, and before ANY mkdir or journal write —
+# so a refusal has ZERO stage side effects.
+#
+# Measurement: the filesystem that will hold the STAGED RELEASE. The gate
+# derives it from the stage/releases TARGET PATH (never a hardcoded device):
+# the deepest EXISTING ancestor of the target is probed with
+# `df -B1 --output=avail,target` (GNU df), so the number is the avail of the
+# fs that will actually hold the release (on this host that resolves to /).
+#
+# Threshold: default 12884901888 B (12 GiB). TEST-ONLY override
+# ENSEMBLE_STAGE_MIN_AVAIL_BYTES — validated: unset / empty / non-numeric /
+# < 1 (or > 15 digits, past exact integer comparison) ⇒ the DEFAULT, never
+# a silent zero-gate.
+#
+# Override: ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 (explicit) bypasses the refusal
+# LOUDLY — the message names the override verbatim on the bypass path.
+#
+# Stage-only: called from stage.sh's entry; NO existing promote-path
+# behaviour changes.
+_stage_disk_min_avail_bytes() {
+    local raw="${ENSEMBLE_STAGE_MIN_AVAIL_BYTES:-}"
+    case "$raw" in
+        "") printf '%s\n' 12884901888; return 0 ;;
+    esac
+    # digits only, 1..15 digits, and numerically >= 1 — anything else is an
+    # INVALID override and yields the default (never a zero threshold)
+    if printf '%s' "$raw" | grep -Eq '^[0-9]{1,15}$' \
+        && [ "$(awk -v v="$raw" 'BEGIN{print (v + 0 >= 1) ? 1 : 0}')" = "1" ]; then
+        printf '%s\n' "$raw"
+    else
+        printf '%s\n' 12884901888
+    fi
+}
+
+_stage_disk_headroom_gate() {
+    # _stage_disk_headroom_gate <stage-releases-target-dir>
+    # rc 0 → PASS (or loud bypass); the measured avail (bytes) is exported
+    #   as STAGE_ROOT_AVAIL_BYTES for the `staged` journal row. Unset when
+    #   the measurement itself failed (nothing was measured — the additive
+    #   journal field is then omitted).
+    # rc 1 → REFUSE; the caller exits 78 (config/environment refuse).
+    local target="${1:-}"
+    if [ -z "$target" ]; then
+        _warn "stage disk headroom: no target dir given — refusing (fail-closed)"
+        return 1
+    fi
+    local threshold probe df_row avail mount avail_gib min_gib is_low
+    threshold="$(_stage_disk_min_avail_bytes)"
+    probe="$target"
+    while [ ! -d "$probe" ]; do
+        probe="$(dirname "$probe")"
+        [ "$probe" = "/" ] && break
+    done
+    if [ ! -d "$probe" ]; then
+        _warn "stage disk headroom: no existing ancestor of '$target' to measure — refusing (fail-closed; escape: ENSEMBLE_STAGE_ALLOW_LOW_DISK=1)"
+        return 1
+    fi
+    # ONE df call; tab-join so a mount path containing spaces survives.
+    df_row="$(LC_ALL=C df -B1 --output=avail,target "$probe" 2>/dev/null \
+        | awk 'NR==2{printf "%s\t%s", $1, $2}')"
+    avail="${df_row%%$'\t'*}"
+    mount="${df_row#*$'\t'}"
+    case "$avail" in
+        ''|*[!0-9]*)
+            if [ "${ENSEMBLE_STAGE_ALLOW_LOW_DISK:-}" = "1" ]; then
+                _log "stage disk headroom: BYPASSED — measurement UNAVAILABLE (df failed for '$probe') and ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 was set EXPLICITLY: proceeding WITHOUT a headroom verdict (operator-accepted risk)"
+                return 0
+            fi
+            _warn "stage disk headroom: REFUSED — available space could NOT be measured (df failed for '$probe'; GNU df with --output required) — refusing fail-closed (escape: fix df, or set ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 explicitly)"
+            return 1
+            ;;
+    esac
+    is_low="$(awk -v a="$avail" -v t="$threshold" 'BEGIN{print (a + 0 < t + 0) ? 1 : 0}')"
+    avail_gib="$(awk -v b="$avail" 'BEGIN{printf "%.2f", b / 1073741824}')"
+    min_gib="$(awk -v b="$threshold" 'BEGIN{printf "%.2f", b / 1073741824}')"
+    if [ "$is_low" = "0" ]; then
+        STAGE_ROOT_AVAIL_BYTES="$avail"
+        _log "stage disk headroom: PASS — avail=${avail} B (${avail_gib} GiB) >= min=${threshold} B (${min_gib} GiB) on fs '${mount}' holding ${target}"
+        return 0
+    fi
+    if [ "${ENSEMBLE_STAGE_ALLOW_LOW_DISK:-}" = "1" ]; then
+        STAGE_ROOT_AVAIL_BYTES="$avail"
+        _log "stage disk headroom: BYPASSED — ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 was set EXPLICITLY: proceeding BELOW the headroom floor — avail=${avail} B (${avail_gib} GiB) < min=${threshold} B (${min_gib} GiB) on fs '${mount}' holding ${target} (operator-accepted risk)"
+        return 0
+    fi
+    _warn "stage disk headroom: REFUSED — avail=${avail} B (${avail_gib} GiB) < min=${threshold} B (${min_gib} GiB) on fs '${mount}' holding ${target} — free at least ${threshold} B on this fs, or re-run with ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 set explicitly to bypass (not recommended for real releases)"
+    return 1
+}
+
 # journal_history_append <event> <detail> — append to history (newest last).
 # P2 CALL-SITE MIGRATION (this commission): the body is now a single
 # `_splice_journal append-history` call — the O(1) python splice
@@ -2386,8 +2482,26 @@ journal_in_flight() {
 # order preservation, so non-target fields round-trip byte-identical
 # (T2.9 pin, test_journal_splice.sh §7); entries carry the same
 # {ts,event,detail} shape (helper builds them structurally).
+#
+# OPTIONAL 3RD ARGUMENT (2026-12-15 stage headroom lane): a RAW JSON OBJECT
+# literal of ADDITIVE fields merged into the appended entry — e.g.
+# '{"root_avail_bytes":12884901888}'. The 2-arg form (every promote.sh /
+# rollback.sh / restart.sh call site) takes the byte-identical path as
+# before; the helper refuses overrides of ts/event/detail and non-object
+# payloads, so the additive contract cannot rewrite a core field.
 journal_history_append() {
-    _splice_journal append-history "$1" "$2"
+    # argv discipline: exactly 2 or 3 args. Historically the wrapper passed
+    # "$1" "$2" explicitly, silently dropping any surplus args — surplus is
+    # now a LOUD refusal (call sites that overflow are a bug, not noise).
+    if [ "$#" -gt 3 ]; then
+        _warn "journal_history_append: expected 2 or 3 args (event detail [extra-fields-json]); got $# — refusing"
+        return 1
+    fi
+    if [ "$#" -ge 3 ] && [ -n "${3:-}" ]; then
+        _splice_journal append-history "$1" "$2" "$3"
+    else
+        _splice_journal append-history "$1" "$2"
+    fi
 }
 
 # _splice_python_path — resolve the python3 interpreter the splice helper

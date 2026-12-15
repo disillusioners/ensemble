@@ -70,7 +70,13 @@ def _stage(repo: Path, version: str = "v0.0.1") -> subprocess.CompletedProcess:
         text=True,
         # the scratch tree IS the demo target by default — acknowledge it
         # (the guard that refuses the demo target runs before our leg)
-        env={**env, "VERSION": version, "ENSEMBLE_INSTALL_DEMO": "1"},
+        # ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1 — the leg under test is the
+        # tracked-.ephemeral refusal, NOT the stage headroom gate (which
+        # would otherwise refuse this host at ~10 GiB free, below the
+        # 12 GiB default); set explicitly so the arm exercises past the
+        # gate exactly as before the gate existed.
+        env={**env, "VERSION": version, "ENSEMBLE_INSTALL_DEMO": "1",
+             "ENSEMBLE_STAGE_MIN_AVAIL_BYTES": "1"},
         check=False,
         timeout=60,
     )

@@ -281,6 +281,10 @@ make_fixture() { # <dir> [port] — sets up FIX + REPO + HOME + stages vA/vB
     # fixture HOME. The exports are inherited by every HOME="$home" child.
     export GOMODCACHE=/home/nea/go/pkg/mod GOCACHE=/home/nea/.cache/go-build
     export UV_CACHE_DIR=/home/nea/.cache/uv
+    # stage headroom gate: scratch stages are not headroom tests — the
+    # gate's test-only threshold override (the host may sit below the
+    # 12 GiB default; the 2026-12-15 lane). Inherited by the stage child.
+    export ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1
     cp "$UPGRADE_DIR/lib.sh"     "$repo/scripts/upgrade/lib.sh"
 
     # Stub plugins/ payload — stage.sh:275 precondition ([ ! -d $REPO_ROOT/plugins ])

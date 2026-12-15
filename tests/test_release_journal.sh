@@ -92,6 +92,11 @@ FAKE_REPO="$FIXTURE/repo"
 FAKE_HOME="$FIXTURE/home"
 export GOMODCACHE=/home/nea/go/pkg/mod    # hermetic fake-home rule: pin shared Go module cache
 export GOCACHE=/home/nea/.cache/go-build  # hermetic fake-home rule: pin shared Go build cache
+# stage headroom gate: scratch stages are not headroom tests — the gate's
+# test-only threshold override (the host may sit below the 12 GiB default;
+# the 2026-12-15 lane). Inherited by every stage.sh child EXCEPT the
+# `env -i` launches in §18, which carry the assignment inline.
+export ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1
 mkdir -p "$FAKE_REPO/scripts/upgrade" "$FAKE_REPO/agents/leader" \
          "$FAKE_REPO/daemon/migrations/versions" \
          "$FAKE_REPO/frontend/dist/frontend/browser" \
@@ -3971,6 +3976,7 @@ rm -f "$EMPTY_HOME/.local/bin/uv"
 UV_OUT="$(env -i HOME="$EMPTY_HOME" PATH="/nonexistent:/usr/bin:/bin" \
     GOMODCACHE=/home/nea/go/pkg/mod \
     GOCACHE=/home/nea/.cache/go-build \
+    ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1 \
     VERSION="$SBX_V1" TARGET=sandbox INSTALL_DIR="$SBX" PORT="$SBX_PORT" \
     bash "$FAKE_REPO/scripts/upgrade/stage.sh" sandbox 2>&1)"
 UV_RC=$?
@@ -4000,6 +4006,7 @@ if command -v uv >/dev/null 2>&1; then
     SB_OUT="$(env -i HOME="$FAKE_HOME" PATH="$PATH" \
         GOMODCACHE=/home/nea/go/pkg/mod \
         GOCACHE=/home/nea/.cache/go-build \
+        ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1 \
         VERSION="$SBX_V1" TARGET=sandbox INSTALL_DIR="$SBX" PORT="$SBX_PORT" \
         bash "$FAKE_REPO/scripts/upgrade/stage.sh" sandbox --skip-build "$FIXTURE/stub-prod" 2>&1)"
     SB_RC=$?

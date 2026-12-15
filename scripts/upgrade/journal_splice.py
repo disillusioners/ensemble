@@ -11,7 +11,11 @@
 #
 # # Ops (verbatim from arch §3 + C-2 correction; C-13 disambiguation) —
 # # the 9 entries of `_OPS` below, ALL of them:
-#     append-history    <event-kind> <detail-string>
+#     append-history    <event-kind> <detail-string> [extra-fields-json]
+#                       (the optional 3rd arg is a RAW JSON OBJECT literal of
+#                        ADDITIVE fields merged into the new entry — e.g. the
+#                        stage headroom gate threads root_avail_bytes onto the
+#                        `staged` row; ts/event/detail may NOT be overridden)
 #     set-field         <top-level-field> <raw-json-literal>
 #     set-in-flight-field <nested-key>   <raw-json-literal>   # C-2: NESTED
 #     unset-field       <top-level-field>
@@ -979,9 +983,32 @@ def _atomic_write(jp: Path, payload: dict[str, Any], *, live: dict[str, Any] | N
 def _op_append_history(jp: Path, args: list[str]) -> int:
     if len(args) < 2:
         _die_refused("argv", f"append-history needs 2 args (event detail); got {len(args)}")
+    if len(args) > 3:
+        _die_refused("argv", f"append-history takes 2 or 3 args (event detail [extra-fields-json]); got {len(args)}")
     event, detail = args[0], args[1]
     if not isinstance(event, str) or not event:
         _die_refused("argv", "append-history: event must be non-empty string")
+    extra_fields: dict[str, Any] | None = None
+    if len(args) == 3:
+        # Optional ADDITIVE extra fields (2026-12-15 stage headroom lane):
+        # a raw JSON OBJECT literal merged into the new entry — e.g.
+        # root_avail_bytes on the `staged` row. STRICTLY additive: the
+        # core fields (ts/event/detail) may NOT be overridden, the payload
+        # must be an object, and unknown keys ride along as-is (additive,
+        # no schema break for existing readers).
+        try:
+            parsed_extra = json.loads(args[2])
+        except json.JSONDecodeError as exc:
+            _die_refused("argv", f"append-history: extra-fields not valid JSON ({exc})")
+        if not isinstance(parsed_extra, dict):
+            _die_refused("argv", "append-history: extra-fields must be a JSON object")
+        if any(k in ("ts", "event", "detail") for k in parsed_extra):
+            _die_refused(
+                "argv",
+                "append-history: extra-fields may not override the core "
+                "fields ts/event/detail (additive contract)",
+            )
+        extra_fields = parsed_extra
     data = _read_journal(jp)
     _ensure_required_top_level(data, ["history"])
     history = data.get("history")
@@ -994,6 +1021,8 @@ def _op_append_history(jp: Path, args: list[str]) -> int:
     # writer's escape table is conservative — the helper takes the
     # structured path, which is strictly more robust).
     new_entry = {"ts": now_iso, "event": event, "detail": detail}
+    if extra_fields:
+        new_entry.update(extra_fields)
     live = copy.deepcopy(data)
     history.append(new_entry)
     data["history"] = history

@@ -88,6 +88,7 @@ stage_version() { # <sbx> <port> <ver> <mode> <rollback_safe 0|1>
     # drill-only tokens vXx never collide with real release tags)
     tag_with "$ver" || return 1
     dk ENSEMBLE_ROLLBACK_SAFE="$rbs" ENSEMBLE_BINARY_VERSION="$ver" \
+       ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1 \
        VERSION="$ver" TARGET=sandbox INSTALL_DIR="$sbx" PORT="$port" \
        bash "$UP/stage.sh" sandbox --skip-build "$stub" > "$RUN_DIR/stage-$ver.log" 2>&1
     local rc=$?

@@ -108,6 +108,10 @@ FAKE_REPO="$FIXTURE/repo"
 FAKE_HOME="$FIXTURE/home"
 export GOMODCACHE=/home/nea/go/pkg/mod    # hermetic fake-home rule: pin shared Go module cache
 export GOCACHE=/home/nea/.cache/go-build  # hermetic fake-home rule: pin shared Go build cache
+# stage headroom gate: scratch stages are not headroom tests — the gate's
+# test-only threshold override (the host may sit below the 12 GiB default;
+# the 2026-12-15 lane). Inherited by every stage.sh child below.
+export ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1
 mkdir -p "$FAKE_REPO/scripts/upgrade" "$FAKE_REPO/agents/leader" \
          "$FAKE_REPO/daemon/migrations/versions" \
          "$FAKE_REPO/daemon/tools" \
