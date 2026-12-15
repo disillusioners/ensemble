@@ -93,12 +93,37 @@ class TestAdditiveMigration:
             f"missing migration file: {MIGRATION_PATH.name}"
         )
 
+    def _marker_indexes(self, sql: str) -> tuple[int, int]:
+        """The REAL section markers: lines that ARE ``-- UP`` / ``-- DOWN``
+        (stripped-line equality — line-anchored).
+
+        The header prose MENTIONS ``-- DOWN`` mid-line (backticked, line
+        2: "an UP block AND a ``-- DOWN`` block") — a bare
+        ``sql.index("-- DOWN")`` hit that byte-102 prose BEFORE the real
+        ``-- UP`` marker (line 61) and sliced an EMPTY UP section (the
+        start offset landed PAST the stop offset). Line-anchored markers
+        skip prose mentions by construction; the UP-then-DOWN ordering
+        assert keeps the house shape pinned.
+        """
+        up_idx: int | None = None
+        down_idx: int | None = None
+        offset = 0
+        for line in sql.splitlines(keepends=True):
+            stripped = line.strip()
+            if stripped == "-- UP" and up_idx is None:
+                up_idx = offset
+            elif stripped == "-- DOWN" and down_idx is None:
+                down_idx = offset
+            offset += len(line)
+        assert up_idx is not None, "no line-anchored '-- UP' marker found"
+        assert down_idx is not None, "no line-anchored '-- DOWN' marker found"
+        assert up_idx < down_idx, "'-- UP' must precede '-- DOWN'"
+        return up_idx, down_idx
+
     def _up_section(self) -> str:
         sql = MIGRATION_PATH.read_text(encoding="utf-8")
-        marker = "-- UP"
-        idx = sql.index(marker)
-        down_idx = sql.index("-- DOWN")
-        return sql[idx + len(marker) : down_idx]
+        up_idx, down_idx = self._marker_indexes(sql)
+        return sql[up_idx + len("-- UP") : down_idx]
 
     def test_up_is_additive_only_single_add_column(self) -> None:
         up = self._up_section()
@@ -130,9 +155,40 @@ class TestAdditiveMigration:
             "idempotency mechanism)"
         )
 
+    def test_parser_catches_a_non_additive_up(self, monkeypatch, tmp_path) -> None:
+        """NEGATIVE (throwaway file — the committed migration is NOT
+        touched): the line-anchored parser feeds the REAL UP content to
+        the additive-only assertions, so a UP carrying a DROP is still
+        caught. The throwaway ALSO embeds the header-prose ``-- DOWN``
+        mention that defeated the old str.index parser — proving the
+        new parser slices the actual section, not prose."""
+        import pytest as _pytest
+
+        import tests.unit.test_schedules_system_owned_model as _mod
+
+        bad = (
+            "-- APPLY VIA THE MIGRATION RUNNER ONLY: an UP block AND a\n"
+            "-- `-- DOWN` block live here (the prose mention that broke\n"
+            "-- the old bare str.index parser).\n"
+            "-- UP\n"
+            "\n"
+            "ALTER TABLE source_configs ADD COLUMN system_owned "
+            "BOOLEAN NOT NULL DEFAULT false;\n"
+            "ALTER TABLE source_configs DROP COLUMN legacy_col;\n"
+            "\n"
+            "-- DOWN\n"
+            "\n"
+            "ALTER TABLE source_configs DROP COLUMN system_owned;\n"
+        )
+        p = tmp_path / "throwaway_bad_up.sql"
+        p.write_text(bad, encoding="utf-8")
+        monkeypatch.setattr(_mod, "MIGRATION_PATH", p)
+        with _pytest.raises(AssertionError, match="additive-only"):
+            _mod.TestAdditiveMigration().test_up_is_additive_only_single_add_column()
+
     def test_down_is_the_inert_house_shape(self) -> None:
         sql = MIGRATION_PATH.read_text(encoding="utf-8")
-        down_idx = sql.index("-- DOWN")
+        _up_idx, down_idx = self._marker_indexes(sql)
         down = sql[down_idx:]
         assert "ALTER TABLE source_configs DROP COLUMN system_owned;" in down, (
             "the DOWN (house symmetry, never executed — the runner is "
