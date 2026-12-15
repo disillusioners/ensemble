@@ -162,6 +162,7 @@
         "board",
         "board-link",
         "context",
+        "disk-watchdog",
         "dynamic-skill",
         "filesystem",
         "guidelines",
@@ -1428,6 +1429,11 @@
     "design": [
       "compare_images"
     ],
+    "disk-watchdog": [
+      "disk_watchdog_run_now",
+      "disk_watchdog_status",
+      "disk_watchdog_watch"
+    ],
     "dynamic-skill": [
       "skill_create",
       "skill_feedback",
@@ -1837,6 +1843,9 @@
     "db_conn_list",
     "db_conn_test",
     "db_postgres_dml_select",
+    "disk_watchdog_run_now",
+    "disk_watchdog_status",
+    "disk_watchdog_watch",
     "dlq_list",
     "dlq_replay",
     "doc_write",
@@ -2116,15 +2125,15 @@
     "generator_version": 2,
     "inputs": {
       "agents": {
-        "content_sha256": "b25b4acece821775f1a7f6e0506502bcacb010285f5155b07686e20b9da79727",
-        "last_commit": "503311cea052fe7a9fa6f40924793871928211e9"
+        "content_sha256": "9a690af9444a5ef3c9dd797aa83218e40bac37e6e90531d3cbbfa2075ab04e36",
+        "last_commit": "d3ff8f33b8e954aedbe57ab13a46550f515785c8"
       },
       "taxonomy": {
-        "content_sha256": "e52bba3f555b437b4b36bd6c7fe6ddd53ae1d9c803ce13a1955101739de6826a",
-        "last_commit": "503311cea052fe7a9fa6f40924793871928211e9"
+        "content_sha256": "c7d40683013dbed179f0d5baa5f820f7e5d8eb610fe20c694649becab39b1433",
+        "last_commit": "4d14ee26dfeb256e4e1d399e4fd1bfd9edc2b466"
       }
     },
-    "tree_commit": "b51f24b838642a72adc77e3a61f8355cd8bcee6c"
+    "tree_commit": "a3fc4a230f47bc5caab15fe6a852dd54a3a3d2a2"
   },
   "runtime_only_categories": [
     "mcp",
