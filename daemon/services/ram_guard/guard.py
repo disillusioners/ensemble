@@ -1640,6 +1640,18 @@ class RamGuard:
         for a record that is service-contained AND names a unit: a
         tracked record (the ``cmd &`` shape) has no unit to stop, so it
         keeps the conservative gates.
+
+        **THE IDENTITY CONTRACT IS THE CALLER'S.**  The guard checks
+        only three things: ``unit_stopped=True``, a service-contained
+        record, and a non-empty ``record.unit``.  It CANNOT verify that
+        the unit the caller stopped IS this record's own unit — the
+        guard never sees the stopped unit's name.  A caller that passes
+        ``unit_stopped=True`` MUST therefore have confirmed that
+        identity itself (the bash and proc lanes do: they compare the
+        unit they stopped against ``record.unit`` before passing the
+        confirmation on).  A third caller that omits that cross-check
+        would bypass the liveness gates for a record whose unit it never
+        stopped.
         """
         with self._lock:
             record = self._registry.get(tracking_id)
@@ -1671,9 +1683,15 @@ class RamGuard:
 
         The confirmation counts ONLY for a SERVICE-CONTAINED record that
         names a unit: a tracked record (the ``cmd &`` shape) has no unit
-        to stop, so it keeps the conservative liveness gates.  The
-        caller is the lane that stopped the unit — the lane knows the
-        unit it armed, and that unit is the record's own.
+        to stop, so it keeps the conservative liveness gates.
+
+        **THE UNIT IDENTITY IS NOT CHECKED HERE** — this gate sees only
+        the boolean.  It is the CALLER's duty to have confirmed that the
+        unit it stopped IS the record's own unit (the bash and proc
+        lanes compare the stopped unit against ``record.unit`` before
+        they pass the confirmation on); a caller that omits that
+        cross-check would have its confirmation honoured for a record
+        whose unit it never stopped.
         """
         if not unit_stopped:
             return False
