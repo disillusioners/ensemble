@@ -224,7 +224,7 @@ async def test_health_check(client):
     data = response.json()
     assert data["status"] == "healthy"
     assert "uptime_seconds" in data
-    assert data["version"] == "0.32.78"
+    assert data["version"] == "0.32.79"
 
 
 @pytest.mark.asyncio

@@ -55,12 +55,14 @@ objects are affected; production code is untouched.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
+import openai
 import pytest
 from tenacity import wait_fixed
 
@@ -126,6 +128,42 @@ def _embedding_body(text: str) -> dict:
         "model": "text-embedding-test",
         "usage": {"prompt_tokens": 1, "total_tokens": 1},
     }
+
+
+def _sse_stream_body(text: str) -> bytes:
+    """Build a proxy-shaped SSE body a STREAMING chat client can aggregate.
+
+    The migrated sites put ``"stream": true`` on the wire (that is what makes
+    llm-supervisor-proxy emit ``: connected`` + ``: heartbeat`` and keeps the
+    call alive past Cloudflare's ~125 s read window). A streaming client
+    rejects the plain-JSON ``chat.completion`` body ``_completion_body``
+    returns (``No generations found in stream``), so the backup leg of the
+    migrated-path E2E tests must answer with a real chunk stream. The
+    heartbeat comments are interleaved on purpose: they must not corrupt the
+    aggregation.
+    """
+
+    def _chunk(delta: dict, finish: str | None = None) -> bytes:
+        payload = {
+            "id": "chatcmpl-test",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gpt-test",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+        }
+        return b"data: " + json.dumps(payload).encode("utf-8") + b"\n\n"
+
+    return b"".join(
+        [
+            b": connected\n\n",
+            _chunk({"role": "assistant"}),
+            b": heartbeat\n\n",
+            _chunk({"content": text}),
+            b": heartbeat\n\n",
+            _chunk({}, finish="stop"),
+            b"data: [DONE]\n\n",
+        ]
+    )
 
 
 class WireLog:
@@ -201,9 +239,25 @@ def _patch_langchain_constructor(module, wire: WireLog):
 
 
 def _patch_raw_openai(module, wire: WireLog):
-    """Patch a site module's ``openai`` symbol so every constructed raw
-    client carries our MockTransport + ``max_retries=0``."""
-    real_openai = module.openai
+    """Patch the raw ``openai`` client constructor so every constructed
+    client carries our MockTransport + ``max_retries=0``.
+
+    Symbol resolution: the SITE module's ``openai`` symbol is used when it
+    still has one (``skill_embedding_service`` — its embeddings path is out
+    of scope of the streaming migration and keeps its raw-SDK client). The
+    two skill CHAT sites (``skill_search_service`` / ``skill_evolution_service``)
+    were migrated onto ``daemon.services.embedded_llm_stream.stream_text`` and
+    deliberately no longer import the raw SDK at all, so for them the seam is
+    the ``openai`` PACKAGE: it is the single symbol
+    ``langchain_openai``'s ``ThinkingChatOpenAI`` constructs its clients
+    from, i.e. exactly the seam the migrated path itself uses. Patching the
+    package covers both families, so this helper still drives the REAL
+    production path — it just no longer needs a dead module-level import in
+    the migrated modules (which
+    ``test_skill_embedded_stream_migration.py::test_no_raw_sdk_chat_construction_left_on_migrated_modules``
+    forbids).
+    """
+    real_openai = getattr(module, "openai", openai)
     real_ctor = real_openai.OpenAI
 
     def _injected(**kwargs: Any):
@@ -577,6 +631,13 @@ class TestZeroBehaviorChangeAllSitesBackupUnset:
         "compaction": _drive_compaction,
     }
     RAW_DRIVERS = {
+        # ``skill_embedding_*`` still build the raw SDK client themselves
+        # (the embeddings path is out of scope of the streaming migration).
+        # ``skill_evolution_chat`` was MIGRATED onto
+        # ``embedded_llm_stream.stream_text``: its "raw-SDK seam" is now the
+        # ``openai`` package behind ``ThinkingChatOpenAI`` — see
+        # ``_patch_raw_openai``. Its id is kept so existing references
+        # (QUARANTINE / pack rows / node ids) stay stable.
         "skill_embedding_chat": _drive_skill_embedding_chat,
         "skill_embedding_embeddings": _drive_skill_embedding_embeddings,
         "skill_evolution_chat": _drive_skill_evolution_chat,
@@ -945,16 +1006,21 @@ class TestMockTransportFailoverBothFamilies:
     # ---- Raw-SDK family: skill_search E2E ----
 
     def test_raw_skill_search_swaps_on_wire_and_succeeds(self, caplog):
-        """Drive the REAL ``SkillSearchService._llm_select`` with a real
-        ``openai.OpenAI`` + MockTransport. Primary 500s → facade
-        rebuilds the client against the backup → selection parsed from
-        the backup response."""
+        """Drive the REAL ``SkillSearchService._llm_select`` (the MIGRATED
+        path: the site hands the call to
+        ``daemon.services.embedded_llm_stream.stream_text``, which composes
+        ``ThinkingChatOpenAI`` + the LangChain HA facade) with a real
+        ``openai.OpenAI`` + MockTransport behind it. Primary 500s → the
+        facade swaps the client's ``base_url`` to the backup → the
+        backup's SSE chunk stream is aggregated → selection parsed from
+        it."""
         from daemon.services import skill_search_service as sss
 
         wire = WireLog()
         wire.respond["backup.test"] = lambda req: httpx.Response(
             200,
-            json=_completion_body(
+            headers={"Content-Type": "text/event-stream"},
+            content=_sse_stream_body(
                 '{"selected": [{"name": "test_skill", "score": 0.9}], '
                 '"low_match": []}'
             ),
@@ -977,35 +1043,45 @@ class TestMockTransportFailoverBothFamilies:
         )
 
         with caplog.at_level(logging.WARNING):
-            with _patch_raw_openai(sss, wire):
+            with patch.object(
+                sss, "stream_text", wraps=sss.stream_text
+            ) as mock_stream, _patch_raw_openai(sss, wire):
                 result = asyncio.run(
                     svc._llm_select(query="hi", candidates=[(candidate, 0.9)], max_results=2)
                 )
 
+        # The MIGRATED seam is the one under test: exactly one call through
+        # the shared embedded-LLM helper (never a raw-SDK chat POST).
+        assert mock_stream.call_count == 1, (
+            "the migrated site must route the chat call through "
+            f"embedded_llm_stream.stream_text; saw {mock_stream.call_count} call(s)"
+        )
         # LLM-derived selection (not the degraded fallback shape).
         assert len(result["injected"]) == 1
         assert result["injected"][0]["skill"].name == "test_skill"
         hosts = wire.hosts
         assert hosts.count("primary.test") == PRIMARY_TRANSIENT_MAX, (
-            f"raw-SDK primary slice must exhaust before swap; wire hosts={hosts}"
+            f"the primary slice must exhaust before swap; wire hosts={hosts}"
         )
         assert hosts.count("backup.test") >= 1, (
-            f"raw-SDK swap must reach the wire; wire hosts={hosts}"
+            f"the swap must reach the wire; wire hosts={hosts}"
         )
         assert _llm_ha_warnings(caplog.records), (
-            "the raw-SDK swap must emit its [LLM-HA] WARNING "
+            "the swap must emit its [LLM-HA] WARNING "
             "(\"secondary raw-SDK swap\")"
         )
 
     def test_raw_skill_evolution_swaps_and_returns_llm_text(self, caplog):
-        """Second raw-SDK site: ``SkillEvolutionService._call_llm``
-        fails over and returns the backup's LLM text (not the ""-on-
-        failure fallback)."""
+        """Second migrated chat site: ``SkillEvolutionService._call_llm``
+        (routed through ``embedded_llm_stream.stream_text``) fails over and
+        returns the backup's LLM text (not the ""-on-failure fallback)."""
         from daemon.services import skill_evolution_service as sev
 
         wire = WireLog()
         wire.respond["backup.test"] = lambda req: httpx.Response(
-            200, json=_completion_body("VERDICT: NONE")
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=_sse_stream_body("VERDICT: NONE"),
         )
 
         svc = sev.SkillEvolutionService(
@@ -1025,9 +1101,15 @@ class TestMockTransportFailoverBothFamilies:
         )
 
         with caplog.at_level(logging.WARNING):
-            with _patch_raw_openai(sev, wire):
+            with patch.object(
+                sev, "stream_text", wraps=sev.stream_text
+            ) as mock_stream, _patch_raw_openai(sev, wire):
                 out = asyncio.run(svc._call_llm("analyze this skill"))
 
+        assert mock_stream.call_count == 1, (
+            "the migrated site must route the chat call through "
+            f"embedded_llm_stream.stream_text; saw {mock_stream.call_count} call(s)"
+        )
         assert out == "VERDICT: NONE", (
             f"failover must deliver the LLM text, not the ''-on-failure "
             f"fallback; got {out!r}"
