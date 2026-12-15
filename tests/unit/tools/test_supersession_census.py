@@ -27,7 +27,7 @@ lacks the whole surface, so a collection error is the RED):
   act's dry-run preview reports the SAME class it would act on.
 * P6 — the census is ari-only (the body gate refuses a non-ari agent).
 * P7 — the registration seam + the append-only PACKS.md row (+ AC6:
-  ``VOCABULARY_VERSION == 13`` and the artifact ``count == 68``).
+  ``VOCABULARY_VERSION == 13`` and the artifact ``count == 69``).
 
 NO DB, NO NETWORK, NO DAEMON BOOT: every behavioural leg patches the
 service seams and drives the tool through ``ainvoke``.
@@ -459,8 +459,8 @@ def test_vocabulary_version_is_thirteen() -> None:
     assert VOCABULARY_VERSION == 13
 
 
-def test_the_artifact_count_is_sixty_eight() -> None:
+def test_the_artifact_count_is_sixty_nine() -> None:
     payload = json.loads(tool_category_artifact_path().read_text(encoding="utf-8"))
-    assert payload["count"] == 68
+    assert payload["count"] == 69
     assert payload["vocabulary_version"] == 13
     assert CATEGORY in payload["categories"]
