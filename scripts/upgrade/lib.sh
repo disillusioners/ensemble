@@ -2441,6 +2441,10 @@ _stage_disk_headroom_gate() {
     fi
     local threshold probe df_row avail mount avail_gib min_gib is_low
     STAGE_HEADROOM_BYPASSED=""
+    # symmetric reset (round 3): an AMBIENT export of STAGE_ROOT_AVAIL_BYTES
+    # must never stamp an unmeasured avail onto a df-failure bypass row
+    # (stage.sh omits the key only when the var is empty).
+    STAGE_ROOT_AVAIL_BYTES=""
     threshold="$(_stage_disk_min_avail_bytes)"
     probe="$target"
     while [ ! -d "$probe" ]; do
@@ -2453,14 +2457,17 @@ _stage_disk_headroom_gate() {
     fi
     # ONE df call; uname dispatch (round 2) keeps the lib.sh shell contract
     # (Bash 3.2 / BSD tools, macOS included): GNU/Linux keeps the
-    # `df -B1 --output=avail,target` form; Darwin/*BSD use portable `df -k`
-    # (avail = column 4, 1K blocks → ×1024). Both arms are stub-tested in
-    # tests/unit/test_stage_disk_headroom_gate.py.
+    # `df -B1 --output=avail,target` form; Darwin/*BSD use portable
+    # `df -kP` (avail = column 4, 1K blocks → ×1024). -P (POSIX format) is
+    # LOAD-BEARING: without it a long filesystem name WRAPS onto its own
+    # line and NR==2 becomes the name-only row → $4 empty → a fabricated
+    # "avail=0" refusal instead of the honest measurement-unavailable one.
+    # Both arms are stub-tested in tests/unit/test_stage_disk_headroom_gate.py.
     local kernel
     kernel="$(uname -s 2>/dev/null || printf 'unknown')"
     case "$kernel" in
         Darwin|*BSD*)
-            df_row="$(LC_ALL=C df -k "$probe" 2>/dev/null \
+            df_row="$(LC_ALL=C df -kP "$probe" 2>/dev/null \
                 | awk 'NR==2{printf "%s\t%s", $4 * 1024, $NF}')"
             ;;
         *)
@@ -2520,8 +2527,10 @@ _stage_disk_headroom_gate() {
 # literal of ADDITIVE fields merged into the appended entry — e.g.
 # '{"root_avail_bytes":12884901888}'. The 2-arg form (every promote.sh /
 # rollback.sh / restart.sh call site) takes the byte-identical path as
-# before; the helper refuses overrides of ts/event/detail and non-object
-# payloads, so the additive contract cannot rewrite a core field.
+# before; the helper refuses overrides of the reserved entry keys
+# (ts,event,detail,tag,version,release) and non-object payloads, so the
+# additive contract cannot rewrite a core field or poison the retirement
+# census's version evidence.
 journal_history_append() {
     # argv discipline: exactly 2 or 3 args. Historically the wrapper passed
     # "$1" "$2" explicitly, silently dropping any surplus args — surplus is

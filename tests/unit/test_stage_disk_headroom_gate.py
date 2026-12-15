@@ -65,27 +65,52 @@ def _assert_not_live(p: Path) -> Path:
     return p
 
 
-def _write_df_stub(bin_dir: Path, avail: str, *, fail: bool = False) -> None:
+def _write_df_stub(bin_dir: Path, avail: str, *, fail: bool = False,
+                   bsd_wrapped: bool = False) -> None:
     """PATH shim `df` speaking BOTH shapes the gate's uname dispatch can ask
     for: GNU `df -B1 --output=avail,target` (Avail bytes + mount) and BSD
-    `df -k` (column 4 = avail in 1K blocks, mount last). The BSD arm's
+    `df -kP` (column 4 = avail in 1K blocks, mount last). The BSD arm's
     ×1024 round-trip is exact when the caller passes a whole number of 1K
-    blocks (the BSD-arm tests use a 10 GiB multiple)."""
+    blocks (the BSD-arm tests use a 10 GiB multiple).
+
+    bsd_wrapped=True emulates the POSIX LONG-NAME wrap a `df -k` WITHOUT -P
+    produces: the filesystem name spills onto its own line, so the data row
+    is NR==3 and a naive NR==2 read sees the name-only line ($4 empty). The
+    wrap is emitted ONLY for bare `-k` (that is exactly when real df
+    wraps); `-kP` is POSIX format and NEVER wraps, so the shipped -P form
+    stays single-line and sees the true avail. A gate that omits -P
+    therefore fabricates `avail=0` here."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     df = bin_dir / "df"
     body = "#!/bin/bash\n"
     if fail:
         body += "exit 1\n"
     else:
+        blocks = str(int(avail) // 1024)
+        body += 'case "${1-}" in\n'
+        body += '    -kP)\n'
+        body += "        printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
         body += (
-            'if [ "${1-}" = "-k" ]; then\n'
-            "    printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
-            '    printf "/dev/disk1 %s %s %s 80%% /\\n" "$(( ' + str(avail) + ' / 1024 ))" "123" "$(( ' + str(avail) + ' / 1024 ))"\n'
-            "else\n"
-            "    printf 'Avail\\tMounted on\\n'\n"
-            "    printf '%s\\t/\\n' '" + str(avail) + "'\n"
-            "fi\n"
+            '        printf "/dev/disk1 %s %s %s 80%% /\\n" ' + blocks + ' "123" "' + blocks + '"\n'
         )
+        body += "        ;;\n"
+        body += '    -k)\n'
+        body += "        printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
+        if bsd_wrapped:
+            body += (
+                "        printf '/dev/disk1s2-with-a-very-long-filesystem-name\\n'\n"
+                '        printf " %s %s %s 80%% /\\n" ' + blocks + ' "123" "' + blocks + '"\n'
+            )
+        else:
+            body += (
+                '        printf "/dev/disk1 %s %s %s 80%% /\\n" ' + blocks + ' "123" "' + blocks + '"\n'
+            )
+        body += "        ;;\n"
+        body += "    *)\n"
+        body += "        printf 'Avail\\tMounted on\\n'\n"
+        body += "        printf '%s\\t/\\n' '" + str(avail) + "'\n"
+        body += "        ;;\n"
+        body += "esac\n"
     df.write_text(body, encoding="utf-8")
     df.chmod(0o755)
 
@@ -101,7 +126,8 @@ def _write_uname_stub(bin_dir: Path, kernel: str) -> None:
 
 def _run_gate(tmp_path: Path, *args: str, env_extra: dict[str, str] | None = None,
               df_stub: tuple[str, bool] | None = None,
-              uname_kernel: str | None = None) -> subprocess.CompletedProcess:
+              uname_kernel: str | None = None,
+              bsd_wrapped: bool = False) -> subprocess.CompletedProcess:
     """Source lib.sh in a clean bash shell and call the gate function."""
     _assert_not_live(tmp_path)
     probe_dir = _assert_not_live(tmp_path / "probe-target")
@@ -121,7 +147,7 @@ def _run_gate(tmp_path: Path, *args: str, env_extra: dict[str, str] | None = Non
         stub_bin = tmp_path / "df-stub-bin"
         if df_stub is not None:
             avail, fail = df_stub
-            _write_df_stub(stub_bin, avail, fail=fail)
+            _write_df_stub(stub_bin, avail, fail=fail, bsd_wrapped=bsd_wrapped)
         if uname_kernel is not None:
             _write_uname_stub(stub_bin, uname_kernel)
         env["PATH"] = f"{stub_bin}:{env['PATH']}"
@@ -196,7 +222,8 @@ def test_gate_refuses_below_threshold_and_prints_both_numbers(tmp_path):
     assert f"min={DEFAULT_MIN_AVAIL} B" in combined
     assert "12.00 GiB" in combined
     # the refusal exports NOTHING (the journal field is omitted downstream)
-    assert "STAGE_ROOT_AVAIL_BYTES=<unset>" in r.stdout
+    # round 3 (O2): the gate clears the avail to EMPTY (not unset) at start
+    assert "STAGE_ROOT_AVAIL_BYTES=\n" in r.stdout
 
 
 def test_gate_refuses_with_real_df_when_threshold_is_20tb(tmp_path):
@@ -259,7 +286,7 @@ def test_gate_passes_with_explicit_low_disk_override_and_loud_note(tmp_path):
     assert "STAGE_HEADROOM_BYPASSED=1" in r.stdout
 
 
-@pytest.mark.parametrize("bad", ["true", "0", "yes"])
+@pytest.mark.parametrize("bad", ["true", "0", "yes", "01", " 1", "1 "])
 def test_bypass_only_fires_on_exact_1(tmp_path, bad):
     """NEGATIVE arm (round 2, item 2): ENSEMBLE_STAGE_ALLOW_LOW_DISK=true|0|yes
     must NOT bypass — a mutation loosening the gate's `= "1"` check trips this."""
@@ -272,7 +299,8 @@ def test_bypass_only_fires_on_exact_1(tmp_path, bad):
     combined = r.stdout + r.stderr
     assert "REFUSED" in combined
     assert "stage disk headroom: BYPASSED" not in combined
-    assert "STAGE_ROOT_AVAIL_BYTES=<unset>" in r.stdout
+    # round 3 (O2): the gate clears the avail to EMPTY (not unset) at start
+    assert "STAGE_ROOT_AVAIL_BYTES=\n" in r.stdout
     # the gate clears the flag to EMPTY (not unset) at function start
     assert "STAGE_HEADROOM_BYPASSED=\n" in r.stdout
 
@@ -320,7 +348,54 @@ def test_freebsd_df_arm_refuses_below_default_threshold(tmp_path):
         uname_kernel="FreeBSD",
     )
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "REFUSED" in r.stdout + r.stderr
+    combined = r.stdout + r.stderr
+    assert "REFUSED" in combined
+    # the avail print pins that the BSD row was PARSED (a dispatch typo
+    # dropping *BSD* would fall through to the GNU arm, the stub's non-k
+    # branch would return the same 10 GiB, and this assert would catch the
+    # cross-arm misparse only via the row shape) — mirror the Darwin pin
+    assert f"avail={BSD_AVAIL} B" in combined
+    assert f"min={DEFAULT_MIN_AVAIL} B" in combined
+
+
+def test_bsd_df_arm_fail_closed_when_df_fails(tmp_path):
+    """Round 3 (R3): a FAILING df under the BSD arm must refuse cleanly
+    (fail-closed) and export NOTHING — a fail-open mutant of the BSD
+    empty-row branch would otherwise survive, since the existing
+    fail-closed pin runs under real Linux (GNU arm only)."""
+    r = _run_gate(
+        tmp_path,
+        df_stub=("", True),
+        uname_kernel="Darwin",
+    )
+    assert r.returncode == 1, r.stdout + r.stderr
+    combined = r.stdout + r.stderr
+    assert "REFUSED" in combined
+    assert "could NOT be measured" in combined
+    # round 3 (O2): the gate clears the avail to EMPTY (not unset) at start
+    assert "STAGE_ROOT_AVAIL_BYTES=\n" in r.stdout
+    # the gate clears the bypass flag to EMPTY (not unset) at function start
+    assert "STAGE_HEADROOM_BYPASSED=\n" in r.stdout
+
+
+def test_bsd_df_arm_posix_format_survives_wrapped_rows(tmp_path):
+    """Round 3 (R1/O1): a POSIX long-name WRAP (the row a `df -k` WITHOUT -P
+    produces) must not fabricate avail=0. With -P the stub stays single-line
+    and the true avail is recovered; a gate regression to bare -k reads the
+    name-only NR==2 row → $4 empty → the fabricated `avail=0 B` refusal
+    trips the avail assert below."""
+    r = _run_gate(
+        tmp_path,
+        df_stub=(str(BSD_AVAIL), False),
+        uname_kernel="Darwin",
+        bsd_wrapped=True,
+        env_extra={"ENSEMBLE_STAGE_MIN_AVAIL_BYTES": "1"},
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    combined = r.stdout + r.stderr
+    assert "PASS" in combined
+    assert f"avail={BSD_AVAIL} B" in combined
+    assert "avail=0 B" not in combined
 
 
 def test_linux_kernel_keeps_the_gnu_df_arm(tmp_path):
@@ -342,7 +417,8 @@ def test_gate_refuses_fail_closed_when_df_measurement_fails(tmp_path):
     combined = r.stdout + r.stderr
     assert "REFUSED" in combined
     assert "could NOT be measured" in combined
-    assert "STAGE_ROOT_AVAIL_BYTES=<unset>" in r.stdout
+    # round 3 (O2): the gate clears the avail to EMPTY (not unset) at start
+    assert "STAGE_ROOT_AVAIL_BYTES=\n" in r.stdout
 
 
 def test_gate_measurement_failure_bypass_is_loud_and_explicit(tmp_path):
@@ -357,7 +433,8 @@ def test_gate_measurement_failure_bypass_is_loud_and_explicit(tmp_path):
     assert "measurement UNAVAILABLE" in combined
     assert "ENSEMBLE_STAGE_ALLOW_LOW_DISK=1" in combined
     # nothing was measured → the journal field stays unset
-    assert "STAGE_ROOT_AVAIL_BYTES=<unset>" in r.stdout
+    # round 3 (O2): the gate clears the avail to EMPTY (not unset) at start
+    assert "STAGE_ROOT_AVAIL_BYTES=\n" in r.stdout
 
 
 # ── the `staged` journal row carries the ADDITIVE field (criterion 3) ───────
