@@ -401,7 +401,7 @@ class TestTheRepinnedAllowArrayConstants:
             "the ari trailing set must carry pok inserted BEFORE "
             "nest-report with the memoir/prompt-reload/prompt-assent/"
             "guidelines/instance_read/instance_ops/room tail intact "
-            "(the 18-entry re-derived value — the room grant is the "
+            "(the 19-entry re-derived value — the room grant is the "
             "group-chat P5 census, A-P5-2; the disk-watchdog append is "
             "the system-disk-metric-alert commission, 2026-12-13 — ari "
             "is the run_now holder per the ari-only layer-3 gate)"

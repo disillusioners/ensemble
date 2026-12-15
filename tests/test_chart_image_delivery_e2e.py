@@ -1476,17 +1476,34 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # Prior re-pin note: wi-b97ec302 sources-pagination fix (boot auto-start
     # paging past the page cap + stale-running row reconciliation; lane commit
     # 799679a94).
-    # daemon/sources/registry.py re-pinned 2026-12-14 (disk-watchdog
-    # backstop boot filter honours status/enabled, +44 lines). Prior
-    # value 6eb223368e8f0f62470b31133e255b052a824d960c61348962175d6262be7628.
-    "daemon/sources/registry.py": "3d4634ab23d2ec0af16bdb40942bf2f5cb1e019ab953d5338d0ef5dcac63dc77",
+    # daemon/sources/registry.py re-pinned 2026-12-15 (house-gate merge
+    # composition re-pin — the 2026-12-14 pin was taken from the LANE
+    # bytes and did not survive the merge): the merge composed the
+    # disk-watchdog system-owned schedule release into the LEGACY
+    # (S0-OFF) branch alongside latest's Shape-A supersession structure
+    # (audited hunk-by-hunk: upstream imports/actuation hunks + the
+    # lane release block + the Phase-1 MERGE-NOTE comment corrections;
+    # every hunk classified, none unexplained), and the 2026-12-15
+    # Phase-1 fix corrected the MERGE NOTE comments. Prior value
+    # 3d4634ab23d2ec0af16bdb40942bf2f5cb1e019ab953d5338d0ef5dcac63dc77
+    # (the lane-tip bytes).
+    # Prior re-pin note: 2026-12-14 disk-watchdog backstop boot filter
+    # honours status/enabled, +44 lines; before that 6eb223368e8f0f62470b31133e255b052a824d960c61348962175d6262be7628.
+    "daemon/sources/registry.py": "a12d1f95759abf4aaaf9231fd6dfbcd9789d77d1a1c9f71b80be0cd6d14c4fa9",
     "daemon/sources/dispatcher.py": "4282ddc0396f9103ff7e14af9077c721d29e5329fac702ad3dfbfafd7083e53a",
     # prompt-assent Phase 1 (2026-11-10, task 1.12): the K-3 / AR-1 leg-2
     # 1:1-DM discriminator (is_group_dm) was ADDED to the adapter's nested
     # discord_meta (additive metadata, no schema change) — the pinned
     # content-sha256 moved with the real bytes.
     # Prior value 87351d95d35410f8ac507c305ad74efe02bcea566de609a4d423d4979f41ab43.
-    "daemon/sources/adapters/discord/adapter.py": "a9f3a711fc7928ece67472e2f313fa5ddfae173422a02d99c712d0e1ecee4b14",
+    # daemon/sources/adapters/discord/adapter.py re-pinned 2026-12-15
+    # (upstream-drift re-pin — HEAD bytes EQUAL origin/latest ce7ee1ea9
+    # for this file; the merge and the disk-watchdog lane never touched
+    # it): latest's husk-recovery commit d5cb6ea1d (source-aware
+    # external message id resolver) moved the bytes after this row was
+    # pinned at 512519d93. Prior value
+    # a9f3a711fc7928ece67472e2f313fa5ddfae173422a02d99c712d0e1ecee4b14.
+    "daemon/sources/adapters/discord/adapter.py": "b89917fab3a0458bfc6fe6ead7ddb301b25d8560fe1dc5451d018fd7202da164",
     # Phase B — 7 daemon files + slack-setup.md (8).
     # slack/adapter.py re-pinned 2026-10-04: authorized remediation commit
     # (verification CRITICAL #1 — channel= kwarg fix); any FURTHER change
@@ -1586,7 +1603,13 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # Prior value d104cb7fe0be553e2252322de1d5c861f808be503af4f3e428b64055affb2fc7.
     # Prior re-pin note: nest-anomaly-report phase 5 / C8 (duty
     # section appended).
-    "agents/leader/rule.md": "6a225b9f0becdb9b135efcc5b5e42661f48676aba1b65189e2314343ce5ea09d",
+    # agents/leader/rule.md re-pinned 2026-12-15 (upstream-drift re-pin —
+    # HEAD bytes EQUAL origin/latest ce7ee1ea9 for this file; the merge
+    # and the disk-watchdog lane never touched it): latest's Close Gate
+    # v3/v4 commits (03111ecfa -> 86cc63fca -> 4eeebb798) moved the
+    # bytes after this row was pinned at a1f66da38. Prior value
+    # 6a225b9f0becdb9b135efcc5b5e42661f48676aba1b65189e2314343ce5ea09d.
+    "agents/leader/rule.md": "78eb31a64ad9df368a4504d02ca859046df8bac9d3306cdd8270881ef3dde35a",
     # agents/maintenancer/rule.md re-pinned 2026-11-22 (central-maintenance
     # P5A carried cures / the lane's P2 prompt deliverables): the maintenancer
     # seat's rule body was REWRITTEN by the central-maintenance lane's P2
