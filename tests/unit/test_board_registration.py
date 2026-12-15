@@ -330,7 +330,11 @@ class TestAllowLists:
             # "supersession-census" retire category appended AFTER
             # "dynamic-skill" — the SAME-PR trailing discipline holds
             # (only categories appended AFTER the board may follow it).
-            "ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", "wedge-capture", "notify-user", "pok", "nest-report", "memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census"],
+            # system-disk-metric-alert (2026-12-13; merged 2026-12-15,
+            # keep-both): the "disk-watchdog" category appended AFTER
+            # "supersession-census" — landing order == meta.json order.
+            # The pin's INTENT is unchanged.
+            "ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", "wedge-capture", "notify-user", "pok", "nest-report", "memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census", "disk-watchdog"],
         }
         for agent_id in BOARD_ALLOW_AGENTS:
             allow = self._allow(agent_id)

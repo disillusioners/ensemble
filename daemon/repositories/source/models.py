@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import Column, Index, UniqueConstraint
+from sqlalchemy import Column, Index, UniqueConstraint, text
 from sqlmodel import SQLModel, Field
 
 from daemon.repositories.infra.types import JSONBType
@@ -112,6 +112,26 @@ class SourceConfig(SQLModel, table=True):
     credentials: str | None = None
     enabled: bool = Field(default=True)
     autostart: bool = Field(default=True)
+    #: PROTECTION FLAG (system-disk-metric-alert / disk-watchdog commission,
+    #  2026-12-13): the row is SYSTEM-OWNED — minted by a daemon service,
+    #  not by an agent or operator. Agent-facing surfaces MUST refuse to
+    #  cancel it (the loud refusal names the Emperor's ruling in
+    #  ``daemon/tools/scheduling.py::task_schedule_cancel``), and the
+    #  chat-bound-instance supersede release must SKIP it (the release
+    #  wrapper in ``daemon/services/scheduling_service.py``). The
+    #  column is server-defaulted FALSE so every pre-existing row reads
+    #  as unprotected; only a daemon-side write path sets it TRUE.
+    system_owned: bool = Field(
+        default=False,
+        nullable=False,
+        # ``text("false")`` is the dual-driver literal (house form:
+        # task.is_deferred / task.is_background): SQLite 3.23+ and
+        # PostgreSQL both accept the bare FALSE keyword, so fresh
+        # databases created by ``SQLModel.metadata.create_all()`` and
+        # rows inserted by the migration's ADD COLUMN DEFAULT converge
+        # on the same unprotected default.
+        sa_column_kwargs={"server_default": text("false")},
+    )
     status: str = Field(default=SourceStatus.STOPPED.value)
     error_message: str | None = None
     
@@ -128,6 +148,7 @@ class SourceConfig(SQLModel, table=True):
             "credentials": self.credentials,
             "enabled": self.enabled,
             "autostart": self.autostart,
+            "system_owned": bool(self.system_owned),
             "status": self.status,
             "error_message": self.error_message,
             "created_at": self.created_at,

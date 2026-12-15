@@ -52,7 +52,8 @@
       "room",
       "view-qa",
       "dynamic-skill",
-      "supersession-census"
+      "supersession-census",
+      "disk-watchdog"
     ],
     "deny": ["edit_file", "write_file", "watch_job", "watch_jobs"]
   },

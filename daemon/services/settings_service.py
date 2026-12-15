@@ -150,7 +150,15 @@ knobs (``limits.metrics_enabled`` / ``limits.metrics_listener_port`` /
 v1.4 (2026-11-09, decision-module P1) adds the THREE decision switches
 (``decision_global_enabled`` / ``decision_seam_snapshot_l3_selection_enabled``
 / ``decision_seam_snapshot_l3_selection_stage``) — the registry now
-carries EIGHTEEN entries (rogue-containment rider (d) retired limits.metrics_listener_port). ``len(MANAGED_KEYS)`` is
+carries EIGHTEEN entries (rogue-containment rider (d) retired limits.metrics_listener_port). v1.5 (2026-12-13, system-disk-metric-alert DATA lane)
+adds the FIVE disk-watchdog knobs (``limits.disk_watchdog_mount`` /
+``limits.disk_watchdog_cap_ratio`` / ``limits.disk_watchdog_caution_bytes`` /
+``limits.disk_watchdog_relay_ratio`` /
+``limits.disk_watchdog_sample_interval_s``) — the registry now carries
+THIRTY-TWO entries. v1.6 (2026-12-13, disk-watchdog CORE-SERVICE lane)
+adds the SIXTH disk-watchdog knob ``limits.disk_watchdog_sustain_s``
+(the evaluator's two-sample sustain window) — the registry now carries
+THIRTY-THREE entries. ``len(MANAGED_KEYS)`` is
 the authoritative census; this prose is history, not truth.
 """
 
@@ -1087,6 +1095,133 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "is still HONOURED, but every admission receipt "
             "(event=background_admission_decided) shows the pool the "
             "bound was measured against."
+        ),
+    ),
+    # ── Disk watchdog (system-disk-metric-alert, DATA lane) ─────────────────
+    # The FIVE entries below complete the ONE-truth chain:
+    # daemon.constants (canonical default) → LimitsConfig Field
+    # (daemon/config.py, same env name + bounds) → this registry.
+    # Boot-applied (requires_restart=True), mirroring the sibling
+    # interval knob ``limits.metrics_sampler_interval_s``.
+    "limits.disk_watchdog_mount": ManagedKeySpec(
+        key="limits.disk_watchdog_mount",
+        config_path="limits.disk_watchdog_mount",
+        env_var="LIMITS_DISK_WATCHDOG_MOUNT",
+        value_type="str",
+        # Mirrors LimitsConfig.disk_watchdog_mount
+        # Field(default=DISK_WATCHDOG_MOUNT, '/') — daemon/constants.py.
+        default=constants.DISK_WATCHDOG_MOUNT,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Filesystem mount point the disk watchdog samples "
+            "(default '/'). Boot-applied. Effective precedence: DB "
+            "override > env var LIMITS_DISK_WATCHDOG_MOUNT > "
+            "config.yaml literal > default."
+        ),
+    ),
+    "limits.disk_watchdog_cap_ratio": ManagedKeySpec(
+        key="limits.disk_watchdog_cap_ratio",
+        config_path="limits.disk_watchdog_cap_ratio",
+        env_var="LIMITS_DISK_WATCHDOG_CAP_RATIO",
+        value_type="float",
+        # Mirrors LimitsConfig.disk_watchdog_cap_ratio
+        # Field(default=DISK_WATCHDOG_CAP_RATIO, gt=0, le=1) —
+        # daemon/constants.py. ``gt`` (NOT ge=0) mirrors the exclusive
+        # floor so the registry never accepts a value the Field rejects
+        # (Ruling 1 — no second truth of validation).
+        default=constants.DISK_WATCHDOG_CAP_RATIO,
+        gt=0,
+        le=1,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Alert threshold as a used-ratio (used/size, 0.0..1.0, "
+            "exclusive floor 0). Boot-applied. Effective precedence: "
+            "DB override > env var LIMITS_DISK_WATCHDOG_CAP_RATIO > "
+            "config.yaml literal > default."
+        ),
+    ),
+    "limits.disk_watchdog_caution_bytes": ManagedKeySpec(
+        key="limits.disk_watchdog_caution_bytes",
+        config_path="limits.disk_watchdog_caution_bytes",
+        env_var="LIMITS_DISK_WATCHDOG_CAUTION_BYTES",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_caution_bytes
+        # Field(default=DISK_WATCHDOG_CAUTION_BYTES, ge=0) —
+        # daemon/constants.py (12 GiB default).
+        default=constants.DISK_WATCHDOG_CAUTION_BYTES,
+        ge=0,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Caution-band floor in available BYTES (12 GiB default; "
+            "0 disables the band). Boot-applied. Effective precedence: "
+            "DB override > env var LIMITS_DISK_WATCHDOG_CAUTION_BYTES > "
+            "config.yaml literal > default."
+        ),
+    ),
+    "limits.disk_watchdog_relay_ratio": ManagedKeySpec(
+        key="limits.disk_watchdog_relay_ratio",
+        config_path="limits.disk_watchdog_relay_ratio",
+        env_var="LIMITS_DISK_WATCHDOG_RELAY_RATIO",
+        value_type="float",
+        # Mirrors LimitsConfig.disk_watchdog_relay_ratio
+        # Field(default=DISK_WATCHDOG_RELAY_RATIO, gt=0, le=1) —
+        # daemon/constants.py. ``gt`` mirrors the exclusive floor.
+        default=constants.DISK_WATCHDOG_RELAY_RATIO,
+        gt=0,
+        le=1,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Relay/escalation threshold as a used-ratio (0.0..1.0, "
+            "exclusive floor 0). Boot-applied. Effective precedence: "
+            "DB override > env var LIMITS_DISK_WATCHDOG_RELAY_RATIO > "
+            "config.yaml literal > default."
+        ),
+    ),
+    "limits.disk_watchdog_sample_interval_s": ManagedKeySpec(
+        key="limits.disk_watchdog_sample_interval_s",
+        config_path="limits.disk_watchdog_sample_interval_s",
+        env_var="LIMITS_DISK_WATCHDOG_SAMPLE_INTERVAL_S",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_sample_interval_s
+        # Field(default=DISK_WATCHDOG_SAMPLE_INTERVAL_S, ge=10, le=300)
+        # — daemon/constants.py. Sibling interval knob:
+        # limits.metrics_sampler_interval_s.
+        default=constants.DISK_WATCHDOG_SAMPLE_INTERVAL_S,
+        ge=10,
+        le=300,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Disk sampler cadence (seconds) for the watchdog — floor "
+            "10 s, ceiling 300 s. Boot-applied. Effective precedence: "
+            "DB override > env var LIMITS_DISK_WATCHDOG_SAMPLE_INTERVAL_S "
+            "> config.yaml literal > default."
+        ),
+    ),
+    "limits.disk_watchdog_sustain_s": ManagedKeySpec(
+        key="limits.disk_watchdog_sustain_s",
+        config_path="limits.disk_watchdog_sustain_s",
+        env_var="LIMITS_DISK_WATCHDOG_SUSTAIN_S",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_sustain_s
+        # Field(default=DISK_WATCHDOG_SUSTAIN_S, ge=10, le=86400) —
+        # daemon/constants.py. The two-sample anti-spike window.
+        default=constants.DISK_WATCHDOG_SUSTAIN_S,
+        ge=10,
+        le=86400,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Two-sample sustain window (seconds) for the watchdog "
+            "evaluator — a sustained breach requires >= 2 samples ALL "
+            ">= threshold spanning >= this many seconds. Boot-applied. "
+            "Effective precedence: DB override > env var "
+            "LIMITS_DISK_WATCHDOG_SUSTAIN_S > config.yaml literal > "
+            "default."
         ),
     ),
 }

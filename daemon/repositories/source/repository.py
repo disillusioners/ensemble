@@ -337,8 +337,15 @@ class SQLModelSourceRepository:
         enabled: bool = True,
         autostart: bool = True,
         source_id: str | None = None,
+        system_owned: bool = False,
     ) -> SourceConfig:
         """Create a new source configuration.
+
+        ``system_owned`` (disk-watchdog commission, 2026-12-13): the
+        PROTECTION FLAG — only a daemon-side write path (the disk
+        watchdog's hourly backstop) sets it True; every existing caller
+        keeps the default False. Agent-facing create paths never pass
+        it, so agents can never mint a protected row.
 
         Concurrency note (M11):
             This is an INSERT of a brand-new row. The ``config`` JSON/JSONB
@@ -353,7 +360,7 @@ class SQLModelSourceRepository:
         with Session(self.engine) as session:
             now = datetime.now(timezone.utc).isoformat()
             source_id = source_id or str(uuid.uuid4())
-            
+
             source_config = SourceConfig(
                 source_id=source_id,
                 source_type=source_type,
@@ -362,6 +369,7 @@ class SQLModelSourceRepository:
                 credentials=credentials,
                 enabled=enabled,
                 autostart=autostart,
+                system_owned=bool(system_owned),
                 status=SourceStatus.STOPPED.value,
                 error_message=None,
                 created_at=now,
@@ -1364,6 +1372,29 @@ class SQLModelSourceRepository:
             )
             session.commit()
             return int(result.rowcount or 0) == 1
+
+    def list_instance_mappings_by_instance(
+        self,
+        agent_instance_id: str,
+    ) -> list[InstanceMapping]:
+        """List ALL instance mappings bound to one agent instance.
+
+        The singular ``get_instance_mapping_by_instance`` returns
+        ``.first()`` and is UNFILTERED — an instance can hold BOTH a chat
+        mapping and a self-alarm mapping under different unique keys, so
+        a release path that needs the FULL per-instance handle list (the
+        supersede schedule release — the disk-watchdog commission's
+        ``release_schedules_for_supersede`` consumer) needs every row,
+        not the first. Order is deterministic on ``mapping_id`` so a
+        re-run of the release visits the same rows in the same order.
+        """
+        with Session(self.engine) as session:
+            stmt = (
+                select(InstanceMapping)
+                .where(InstanceMapping.agent_instance_id == agent_instance_id)
+                .order_by(col(InstanceMapping.mapping_id))
+            )
+            return list(session.exec(stmt))
 
     def update_mapping_last_message(
         self,

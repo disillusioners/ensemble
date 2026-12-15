@@ -55,6 +55,12 @@ from .constants import (
     CHECKPOINT_MAX_PER_THREAD_FLOOR,
     DB_OFFLOAD_DRAIN_BOUND_S,
     DB_OFFLOAD_MAX_WORKERS_DEFAULT,
+    DISK_WATCHDOG_CAUTION_BYTES,
+    DISK_WATCHDOG_CAP_RATIO,
+    DISK_WATCHDOG_MOUNT,
+    DISK_WATCHDOG_RELAY_RATIO,
+    DISK_WATCHDOG_SAMPLE_INTERVAL_S,
+    DISK_WATCHDOG_SUSTAIN_S,
     ENSEMBLE_KV_AMBIENT_SYSTEM_DEFAULT_ENABLED,
     ENSEMBLE_VSCODE_WEBVIEW_CSP_FIX,
     MAX_INSTANCE_HISTORY,
@@ -1058,6 +1064,73 @@ class LimitsConfig(BaseSettings):
             "beyond the cap are REJECTED (not warned). Read per "
             "observation — no restart needed. Env "
             "LIMITS_METRICS_CARDINALITY_CAP."
+        ),
+    )
+
+    # ── Disk watchdog (system-disk-metric-alert, DATA lane) ─────────────────
+    # DEFAULT tiers imported FROM daemon.constants so the constant stays
+    # the single canonical default; the MANAGED_KEYS specs in
+    # daemon/services/settings_service.py mirror these Fields (same
+    # env names, bounds and requires_restart). Precedence at runtime:
+    # DB override > env > yaml > these defaults. The watchdog service
+    # snapshots the resolved values at boot (boot-applied).
+    disk_watchdog_mount: str = Field(
+        default=DISK_WATCHDOG_MOUNT,
+        description=(
+            "Filesystem mount point the disk watchdog samples "
+            "(default '/'). Boot-applied. Env LIMITS_DISK_WATCHDOG_MOUNT."
+        ),
+    )
+    disk_watchdog_cap_ratio: float = Field(
+        default=DISK_WATCHDOG_CAP_RATIO,
+        gt=0,
+        le=1,
+        description=(
+            "Alert threshold as a used-ratio (used/size, 0.0..1.0, "
+            "exclusive floor 0). Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_CAP_RATIO."
+        ),
+    )
+    disk_watchdog_caution_bytes: int = Field(
+        default=DISK_WATCHDOG_CAUTION_BYTES,
+        ge=0,
+        description=(
+            "Caution-band floor in available BYTES (12 GiB default; "
+            "0 disables the band). Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_CAUTION_BYTES."
+        ),
+    )
+    disk_watchdog_relay_ratio: float = Field(
+        default=DISK_WATCHDOG_RELAY_RATIO,
+        gt=0,
+        le=1,
+        description=(
+            "Relay/escalation threshold as a used-ratio (0.0..1.0, "
+            "exclusive floor 0). Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_RELAY_RATIO."
+        ),
+    )
+    disk_watchdog_sample_interval_s: int = Field(
+        default=DISK_WATCHDOG_SAMPLE_INTERVAL_S,
+        ge=10,
+        le=300,
+        description=(
+            "Disk sampler cadence (seconds) for the watchdog — floor "
+            "10 s (never hammer statvfs), ceiling 300 s (never staler "
+            "than 5 minutes). Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_SAMPLE_INTERVAL_S."
+        ),
+    )
+    disk_watchdog_sustain_s: int = Field(
+        default=DISK_WATCHDOG_SUSTAIN_S,
+        ge=10,
+        le=86400,
+        description=(
+            "Two-sample sustain window (seconds) for the watchdog "
+            "evaluator — a sustained breach requires >= 2 samples ALL "
+            ">= threshold spanning >= this many seconds (anti-spike "
+            "rule). Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_SUSTAIN_S."
         ),
     )
 

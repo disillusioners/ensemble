@@ -58,7 +58,16 @@ from daemon.auth.context import (
     AuthContext,
 )
 from daemon.auth.scopes import SCOPE_TAXONOMY
-from daemon.constants import CHAT_WORKER_POOL_SIZE, WORKER_POOL_SIZE
+from daemon.constants import (
+    CHAT_WORKER_POOL_SIZE,
+    DISK_WATCHDOG_CAP_RATIO,
+    DISK_WATCHDOG_CAUTION_BYTES,
+    DISK_WATCHDOG_MOUNT,
+    DISK_WATCHDOG_RELAY_RATIO,
+    DISK_WATCHDOG_SAMPLE_INTERVAL_S,
+    DISK_WATCHDOG_SUSTAIN_S,
+    WORKER_POOL_SIZE,
+)
 from daemon.models.app_settings import AppSetting
 from daemon.routers import settings as routers_settings
 from daemon.routers.settings import router as daemon_settings_router
@@ -537,6 +546,189 @@ class TestSensitiveMasking:
 # ────────────────────────────────────────────────────────────────────────────
 # PUT / DELETE
 # ────────────────────────────────────────────────────────────────────────────
+
+
+class TestDiskWatchdogRegistryEntryPins:
+    """system-disk-metric-alert (DATA lane) — the FIVE disk-watchdog
+    managed keys ride the SAME registry machinery with ZERO new code
+    (the metrics-knob / worker-slot precedent: registry entry +
+    LimitsConfig Field + constants default, nothing else).
+
+    Pins, in the neighboring style: presence (the KeyError IS the pin),
+    env_var / config_path / value_type / default / bounds
+    (gt | ge | le) / requires_restart / sensitive — plus the ONE-truth
+    chain assert (daemon.constants → LimitsConfig Field default →
+    registry default; the constant is canonical, neither site restates
+    a literal) and a 422 validation check exercising the mirrored
+    exclusive floor (``gt=0``)."""
+
+    _EXPECTED = (
+        # key, env_var, value_type, requires_restart
+        ("limits.disk_watchdog_mount", "LIMITS_DISK_WATCHDOG_MOUNT", "str", True),
+        ("limits.disk_watchdog_cap_ratio", "LIMITS_DISK_WATCHDOG_CAP_RATIO", "float", True),
+        ("limits.disk_watchdog_caution_bytes", "LIMITS_DISK_WATCHDOG_CAUTION_BYTES", "int", True),
+        ("limits.disk_watchdog_relay_ratio", "LIMITS_DISK_WATCHDOG_RELAY_RATIO", "float", True),
+        ("limits.disk_watchdog_sample_interval_s", "LIMITS_DISK_WATCHDOG_SAMPLE_INTERVAL_S", "int", True),
+        ("limits.disk_watchdog_sustain_s", "LIMITS_DISK_WATCHDOG_SUSTAIN_S", "int", True),
+    )
+
+    def test_disk_watchdog_registry_entry_pins(self):
+        for key, env_var, value_type, restart in self._EXPECTED:
+            spec = MANAGED_KEYS[key]  # presence — KeyError fails the pin
+            assert spec.key == key
+            assert spec.env_var == env_var
+            assert spec.config_path == key
+            assert spec.value_type == value_type
+            assert spec.requires_restart is restart
+            assert spec.sensitive is False
+            assert isinstance(spec.description, str) and spec.description
+
+        mount = MANAGED_KEYS["limits.disk_watchdog_mount"]
+        assert mount.default == DISK_WATCHDOG_MOUNT
+        assert mount.gt is None and mount.ge is None and mount.le is None
+
+        cap = MANAGED_KEYS["limits.disk_watchdog_cap_ratio"]
+        assert cap.default == DISK_WATCHDOG_CAP_RATIO
+        assert cap.gt == 0 and cap.le == 1 and cap.ge is None
+
+        caution = MANAGED_KEYS["limits.disk_watchdog_caution_bytes"]
+        assert caution.default == DISK_WATCHDOG_CAUTION_BYTES
+        assert caution.ge == 0 and caution.gt is None and caution.le is None
+
+        relay = MANAGED_KEYS["limits.disk_watchdog_relay_ratio"]
+        assert relay.default == DISK_WATCHDOG_RELAY_RATIO
+        assert relay.gt == 0 and relay.le == 1 and relay.ge is None
+
+        interval = MANAGED_KEYS["limits.disk_watchdog_sample_interval_s"]
+        assert interval.default == DISK_WATCHDOG_SAMPLE_INTERVAL_S
+        assert interval.ge == 10 and interval.le == 300 and interval.gt is None
+
+        sustain = MANAGED_KEYS["limits.disk_watchdog_sustain_s"]
+        assert sustain.default == DISK_WATCHDOG_SUSTAIN_S
+        assert sustain.ge == 10 and sustain.le == 86400 and sustain.gt is None
+
+    def test_disk_watchdog_chain_one_truth(self):
+        """daemon.constants (canonical default) → LimitsConfig Field
+        default → MANAGED_KEYS spec default — the SAME constant at all
+        three sites (the worker_pool_size chain shape; the metrics-knob
+        prose chain note). A restated literal at either downstream site
+        is the drifting-truth defect class this pin exists to catch."""
+        from daemon.config import LimitsConfig
+
+        chain = {
+            "disk_watchdog_mount": DISK_WATCHDOG_MOUNT,
+            "disk_watchdog_cap_ratio": DISK_WATCHDOG_CAP_RATIO,
+            "disk_watchdog_caution_bytes": DISK_WATCHDOG_CAUTION_BYTES,
+            "disk_watchdog_relay_ratio": DISK_WATCHDOG_RELAY_RATIO,
+            "disk_watchdog_sample_interval_s": DISK_WATCHDOG_SAMPLE_INTERVAL_S,
+            "disk_watchdog_sustain_s": DISK_WATCHDOG_SUSTAIN_S,
+        }
+        for field_name, constant in chain.items():
+            field = LimitsConfig.model_fields[field_name]
+            assert field.default == constant, field_name
+            assert MANAGED_KEYS[f"limits.{field_name}"].default == constant, field_name
+
+    def test_disk_watchdog_field_bounds_mirror_registry(self):
+        """The Field's pydantic metadata mirrors the registry bounds
+        exactly (Ruling 1 — no second, drifting truth of validation;
+        the ``gt`` NOT ``ge`` distinction preserved)."""
+        from daemon.config import LimitsConfig
+
+        def _bounds(field_name: str) -> dict[str, int | float]:
+            out: dict[str, int | float] = {}
+            for m in LimitsConfig.model_fields[field_name].metadata:
+                for attr in ("gt", "ge", "le"):
+                    val = getattr(m, attr, None)
+                    if val is not None:
+                        out[attr] = val
+            return out
+
+        assert _bounds("disk_watchdog_mount") == {}
+        assert _bounds("disk_watchdog_cap_ratio") == {"gt": 0, "le": 1}
+        assert _bounds("disk_watchdog_caution_bytes") == {"ge": 0}
+        assert _bounds("disk_watchdog_relay_ratio") == {"gt": 0, "le": 1}
+        assert _bounds("disk_watchdog_sample_interval_s") == {"ge": 10, "le": 300}
+        assert _bounds("disk_watchdog_sustain_s") == {"ge": 10, "le": 86400}
+
+        registry = (
+            ("disk_watchdog_mount", MANAGED_KEYS["limits.disk_watchdog_mount"].gt, MANAGED_KEYS["limits.disk_watchdog_mount"].ge, MANAGED_KEYS["limits.disk_watchdog_mount"].le),
+            ("disk_watchdog_cap_ratio", MANAGED_KEYS["limits.disk_watchdog_cap_ratio"].gt, MANAGED_KEYS["limits.disk_watchdog_cap_ratio"].ge, MANAGED_KEYS["limits.disk_watchdog_cap_ratio"].le),
+            ("disk_watchdog_caution_bytes", MANAGED_KEYS["limits.disk_watchdog_caution_bytes"].gt, MANAGED_KEYS["limits.disk_watchdog_caution_bytes"].ge, MANAGED_KEYS["limits.disk_watchdog_caution_bytes"].le),
+            ("disk_watchdog_relay_ratio", MANAGED_KEYS["limits.disk_watchdog_relay_ratio"].gt, MANAGED_KEYS["limits.disk_watchdog_relay_ratio"].ge, MANAGED_KEYS["limits.disk_watchdog_relay_ratio"].le),
+            ("disk_watchdog_sample_interval_s", MANAGED_KEYS["limits.disk_watchdog_sample_interval_s"].gt, MANAGED_KEYS["limits.disk_watchdog_sample_interval_s"].ge, MANAGED_KEYS["limits.disk_watchdog_sample_interval_s"].le),
+            ("disk_watchdog_sustain_s", MANAGED_KEYS["limits.disk_watchdog_sustain_s"].gt, MANAGED_KEYS["limits.disk_watchdog_sustain_s"].ge, MANAGED_KEYS["limits.disk_watchdog_sustain_s"].le),
+        )
+        for name, gt, ge, le in registry:
+            field_bounds = _bounds(name)
+            assert field_bounds.get("gt") == gt, name
+            assert field_bounds.get("ge") == ge, name
+            assert field_bounds.get("le") == le, name
+
+    @pytest.mark.asyncio
+    async def test_disk_watchdog_get_defaults_resolve(
+        self, client_off, monkeypatch
+    ):
+        """The five keys resolve through the FULL chain via GET: the
+        boot-applied snapshot value IS the constants default, source is
+        the default tier (no env/yaml/db tier in play)."""
+        for var in (
+            "LIMITS_DISK_WATCHDOG_MOUNT",
+            "LIMITS_DISK_WATCHDOG_CAP_RATIO",
+            "LIMITS_DISK_WATCHDOG_CAUTION_BYTES",
+            "LIMITS_DISK_WATCHDOG_RELAY_RATIO",
+            "LIMITS_DISK_WATCHDOG_SAMPLE_INTERVAL_S",
+            "LIMITS_DISK_WATCHDOG_SUSTAIN_S",
+        ):
+            monkeypatch.delenv(var, raising=False)
+        resp = await client_off.get(URL)
+        assert resp.status_code == 200, resp.text
+        by_key = {e["key"]: e for e in resp.json()["settings"]}
+        expected = {
+            "limits.disk_watchdog_mount": DISK_WATCHDOG_MOUNT,
+            "limits.disk_watchdog_cap_ratio": DISK_WATCHDOG_CAP_RATIO,
+            "limits.disk_watchdog_caution_bytes": DISK_WATCHDOG_CAUTION_BYTES,
+            "limits.disk_watchdog_relay_ratio": DISK_WATCHDOG_RELAY_RATIO,
+            "limits.disk_watchdog_sample_interval_s": DISK_WATCHDOG_SAMPLE_INTERVAL_S,
+            "limits.disk_watchdog_sustain_s": DISK_WATCHDOG_SUSTAIN_S,
+        }
+        for key, default in expected.items():
+            assert key in by_key, key  # presence via GET
+            entry = by_key[key]
+            assert entry["source"] == "default", key
+            assert entry["value"] == default, key
+            assert entry["default"] == default, key
+            assert entry["requires_restart"] is True, key
+            assert entry["sensitive"] is False, key
+
+    @pytest.mark.asyncio
+    async def test_disk_watchdog_cap_ratio_zero_422(self, client_off):
+        """The registry's mirrored exclusive floor (``gt=0``) rejects 0
+        on the write path exactly like the Field does (the registry IS
+        the write-time validator — Ruling 1)."""
+        resp = await client_off.put(
+            "/api/settings/daemon/limits.disk_watchdog_cap_ratio",
+            json={"value": 0},
+        )
+        assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert detail.get("failure_class") == "validation"
+        # constraint_desc renders the FULL bound set of the spec
+        # (gt first, then ge, then le) — not just the violated bound
+        # (the llm_concurrency "ge=1" pin reads the same way: that spec
+        # carries exactly one bound).
+        assert detail.get("constraint") == "gt=0,le=1"
+
+    @pytest.mark.asyncio
+    async def test_disk_watchdog_interval_below_floor_422(self, client_off):
+        """ge=10 mirrored: 5 is rejected with the ge=le composite."""
+        resp = await client_off.put(
+            "/api/settings/daemon/limits.disk_watchdog_sample_interval_s",
+            json={"value": 5},
+        )
+        assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert detail.get("failure_class") == "validation"
+        assert detail.get("constraint") == "ge=10,le=300"
 
 
 class TestPutDelete:

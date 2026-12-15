@@ -323,6 +323,56 @@ CHECKPOINT_POOL_TIMEOUT_S_DEFAULT: float = 5.0
 # overflow/recycle/ping knobs.
 MANAGER_POOL_SIZE_DEFAULT: int = 15
 
+# ── Disk watchdog knobs (system-disk-metric-alert, DATA lane) ────────────
+# These are the DEFAULT tiers ONLY (house 4-tier ladder, same shape as
+# WORKER_POOL_SIZE / MANAGER_POOL_SIZE_DEFAULT above): the runtime value
+# resolves DB > env > yaml > this default at boot via the managed keys
+# OPERATOR-ONLY KNOBS (N2): the six ``limits.disk_watchdog_*`` keys are
+# operator settings — agents may read them (settings_get), but a change is
+# an OPERATOR action (every key is boot-applied; the watchdog re-arms on
+# restart). No agent write path may mutate them silently.
+# ``limits.disk_watchdog_mount`` (env ``LIMITS_DISK_WATCHDOG_MOUNT``),
+# ``limits.disk_watchdog_cap_ratio`` (env ``LIMITS_DISK_WATCHDOG_CAP_RATIO``),
+# ``limits.disk_watchdog_caution_bytes`` (env
+# ``LIMITS_DISK_WATCHDOG_CAUTION_BYTES``),
+# ``limits.disk_watchdog_relay_ratio`` (env
+# ``LIMITS_DISK_WATCHDOG_RELAY_RATIO``),
+# ``limits.disk_watchdog_sample_interval_s`` (env
+# ``LIMITS_DISK_WATCHDOG_SAMPLE_INTERVAL_S``) and
+# ``limits.disk_watchdog_sustain_s`` (env
+# ``LIMITS_DISK_WATCHDOG_SUSTAIN_S``). They feed the
+# ``LimitsConfig.disk_watchdog_*`` Field defaults (daemon/config.py) and
+# the ``MANAGED_KEYS`` specs (daemon/services/settings_service.py) — the
+# constant is the single canonical default; the Field and the registry
+# mirror it, neither restates it.
+DISK_WATCHDOG_MOUNT: str = "/"
+# The alert threshold as a used-RATIO (used/size, 0.0..1.0, exclusive
+# floor 0, ceiling 1 — a ratio of exactly 0 means an empty disk and is
+# not an alert). The service crosses it when the sampled
+# ``used_ratio`` reaches this value.
+DISK_WATCHDOG_CAP_RATIO: float = 0.90
+# The caution band floor in BYTES of available space (12 GiB default).
+# Byte counters exceed PG INTEGER on any real volume — the BigInteger
+# precedent (maintenance_runs, incident 2026-09-28). Floor 0 = the
+# caution band can be disabled by setting it to 0.
+DISK_WATCHDOG_CAUTION_BYTES: int = 12884901888
+# The relay (escalation) threshold as a used-RATIO — the band the
+# service relays upward at. Must sit ABOVE ``DISK_WATCHDOG_CAP_RATIO``
+# for a meaningful ladder (the service validates the ordering; the
+# schema cannot).
+DISK_WATCHDOG_RELAY_RATIO: float = 0.95
+# Sampler cadence (seconds). Floor 10 (never hammer statvfs), ceiling
+# 300 (never staler than 5 minutes) — the interval-knob shape of the
+# metrics knobs (``limits.metrics_sampler_interval_s`` sibling).
+DISK_WATCHDOG_SAMPLE_INTERVAL_S: int = 60
+# Two-sample sustain window (seconds): a sustained breach requires >= 2
+# samples ALL >= threshold, SPANNING >= this many seconds — the
+# anti-spike rule of the evaluator. Floor 10 (a sub-10s window cannot
+# meaningfully span two default-cadence samples), ceiling 86400 (a
+# day; beyond that the two-sample rule degenerates into a daily sweep
+# instead of a watchdog). Bounds mirror the Field + registry below.
+DISK_WATCHDOG_SUSTAIN_S: int = 300
+
 # ── Checkpoint readiness sentinel (incident 2026-10-10, W1) ─────────────
 # Fixed, discoverable namespace for the checkpoint-saver readiness
 # probe's sentinel write+read. The sentinel goes through the REAL saver

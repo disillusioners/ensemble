@@ -123,6 +123,75 @@ _RECURRENCES = (_RECURRENCE_ONCE, _RECURRENCE_DAILY, _RECURRENCE_WEEKLY, _RECURR
 
 _VALID_INSTANCE_MODES = ("new_instance", "reuse_instance")
 
+# ---------------------------------------------------------------------------
+# SYSTEM-OWNED SCHEDULE PROTECTION (fix-round 2, C2)
+# ---------------------------------------------------------------------------
+# A daemon service mints "system-owned" schedule rows (``system_owned``
+# TRUE on the source_configs row; the disk-watchdog hourly backstop is
+# the motivating row). The Emperor's ruling: such a row is NOT
+# agent-mutable — no tool and no ordinary REST call may pause, re-message,
+# rename, cancel, stop, or purge it.
+#
+# The guard lives HERE, in the SERVICE layer, so EVERY caller inherits it
+# (agent tools, REST routers, internal service paths). Default = REFUSE.
+# The single explicit operator override is the daemon env
+# ``ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE`` (set at daemon start by the
+# host operator; not reachable from any agent tool). It is deliberately
+# NOT a request parameter — a request-shaped flag would be reachable by
+# any caller with bash access to the API.
+SYSTEM_OWNED_WRITE_OVERRIDE_ENV = "ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE"
+
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def system_owned_write_override_enabled() -> bool:
+    """True only when the operator armed the override at daemon start."""
+    import os
+
+    raw = os.environ.get(SYSTEM_OWNED_WRITE_OVERRIDE_ENV)
+    if raw is None:
+        return False
+    return raw.strip().lower() in _TRUTHY
+
+
+class SystemOwnedScheduleError(ValueError):
+    """Raised when a write targets a system-owned schedule (default)."""
+
+
+def _is_system_owned(row: object) -> bool:
+    """Strict ``is True`` — a test-double's truthy attribute is not the flag."""
+    return getattr(row, "system_owned", None) is True
+
+
+def assert_system_owned_writable(row: object, *, operation: str) -> None:
+    """REFUSE a write to a system-owned schedule (the C2 guard).
+
+    Called by EVERY mutating service entry (update / cancel) and by the
+    REST routes that write a schedule row directly (PUT config-merge,
+    POST /stop). Raises ``SystemOwnedScheduleError`` (a ``ValueError``)
+    so the tool layer's house ``except Exception -> error string`` and
+    the routers' ValueError mapping both inherit the refusal.
+    """
+    if row is None or not _is_system_owned(row):
+        return
+    if system_owned_write_override_enabled():
+        logger.warning(
+            "SYSTEM-OWNED schedule write ALLOWED by operator override "
+            "(%s): operation=%s source_id=%s",
+            SYSTEM_OWNED_WRITE_OVERRIDE_ENV,
+            operation,
+            getattr(row, "source_id", "?"),
+        )
+        return
+    raise SystemOwnedScheduleError(
+        f"REFUSED — schedule {getattr(row, 'name', None)!r} "
+        f"(source_id={getattr(row, 'source_id', '?')}) is SYSTEM-OWNED "
+        f"(protected); operation={operation} is not permitted for "
+        "system-owned schedules (Emperor's ruling, system-disk-metric-alert "
+        "commission 2026-12-13). Operator override: start the daemon with "
+        f"{SYSTEM_OWNED_WRITE_OVERRIDE_ENV}=1."
+    )
+
 
 # ---------------------------------------------------------------------------
 # Payload / response models (canonical home — phase-3 imports these)
@@ -259,6 +328,11 @@ class ScheduleDetail(BaseModel):
     #: Optional fire condition echoed from the stored config
     #: (sched-metric-rest).  ``None`` when the row carries none.
     condition: dict[str, Any] | None = None
+    #: PROTECTION FLAG (disk-watchdog commission, 2026-12-13): the row is
+    #: SYSTEM-OWNED — agent cancel is refused with a loud Emperor-named
+    #: error, and the supersede release skips it.  Echoed so a caller can
+    #: SEE why a cancel would be refused before attempting it.
+    system_owned: bool = False
 
 
 class ScheduleListItem(ScheduleDetail):
@@ -1023,6 +1097,7 @@ def _row_to_detail(
         enabled=bool(getattr(row, "enabled", True)),
         armed=is_armed(getattr(row, "enabled", True), getattr(row, "status", None)),
         condition=config.get("condition"),
+        system_owned=bool(getattr(row, "system_owned", False)),
     )
 
 
@@ -1253,6 +1328,9 @@ async def cancel_schedule(schedule_id: str) -> ScheduleCancelResponse:
         )
         if row is None:
             raise ValueError(f"Schedule not found: {schedule_id}")
+        # C2: SYSTEM-OWNED PROTECTION lives in the SERVICE so every caller
+        # (agent tool, REST DELETE, internal) inherits it. Default-REFUSE.
+        assert_system_owned_writable(row, operation="cancel")
         if row.status == "cancelled":
             raise ValueError(f"Schedule already cancelled: {row.source_id}")
 
@@ -1280,6 +1358,165 @@ async def cancel_schedule(schedule_id: str) -> ScheduleCancelResponse:
         cancelled_at=cancelled_at,
         last_execution_id=execution_id,
     )
+
+
+#: The C1 binding-carrier metadata keys (byte-matched to
+#: ``daemon/sources/mapper.py::_BINDING_METADATA_KEYS`` and the self-alarm
+#: bind write at ``daemon/tools/self_alarm.py:968-982``): a supersede
+#: release lister keys on the BINDING row (``bound_to_caller`` truthy +
+#: ``caller_instance_id == predecessor``), NEVER on the
+#: ``config['creator_instance_id']`` creator key (creator ≠ bound — the
+#: ENSEMBLE-55 B1 ruling the disk-watchdog release composes with).
+_BINDING_METADATA_KEYS_SUPERSEDE: tuple[str, str] = (
+    "bound_to_caller",
+    "caller_instance_id",
+)
+
+_ALREADY_CANCELLED_MARKER = "Schedule already cancelled"
+
+
+async def release_schedules_for_supersede(instance_id: str) -> dict:
+    """Release the ARMED schedules BOUND to a superseded instance.
+
+    The chat-bound-instance supersede composition point (disk-watchdog
+    commission, 2026-12-13 — composes with the ENSEMBLE-55 supersede
+    arc, R5-shape): the chat ``/new`` path calls this BEFORE it
+    terminates the predecessor so no later fire can resolve to a dying
+    instance. Idempotent — a second call sees cancelled rows and skips
+    them.
+
+    THE PROTECTION RULE (Emperor's ruling, the motivating row is the
+    disk-watchdog hourly backstop): a ``system_owned`` schedule row is
+    NEVER released here. It is skipped LOUDLY (warning log + receipt
+    entry) and left armed; the successor inherits nothing from the
+    predecessor's protected rows.
+
+    Per-handle behavior (ENSEMBLE-55 plan §4 R5 contract):
+    * the LIST is keyed on the C1 binding carrier — ``instance_mappings``
+      rows whose metadata carries ``bound_to_caller`` truthy and whose
+      ``caller_instance_id`` equals the predecessor — NEVER the creator
+      key;
+    * TOCTOU re-resolve: immediately before each cancel the arm's
+      CURRENT bound instance is re-read; an arm re-bound to another
+      live instance is skipped (``not_released_rebound_to_other``);
+    * a row already cancelled is tolerated as success (the service
+      raises ``ValueError("Schedule already cancelled: ...")`` — the
+      release wrapper treats that exact ValueError as a no-op);
+    * every other failure is per-row contained (``errors`` receipt
+      entry) — one bad row never blocks the release of the rest.
+
+    Returns a receipt dict: ``{"instance_id", "released", "released_ids",
+    "skipped_protected", "not_released_rebound_to_other",
+    "already_cancelled", "errors"}``.
+    """
+    repo = _require_repo()
+    receipt: dict = {
+        "instance_id": instance_id,
+        "released": [],
+        "released_ids": [],
+        "skipped_protected": [],
+        "not_released_rebound_to_other": [],
+        "already_cancelled": [],
+        "errors": [],
+    }
+    mappings = await asyncio.to_thread(
+        repo.list_instance_mappings_by_instance, instance_id
+    )
+    candidate_ids: list[str] = []
+    for mapping in mappings or []:
+        metadata = getattr(mapping, "mapping_metadata", None) or {}
+        if not isinstance(metadata, dict):
+            continue
+        if not metadata.get(_BINDING_METADATA_KEYS_SUPERSEDE[0]):
+            continue
+        if metadata.get(_BINDING_METADATA_KEYS_SUPERSEDE[1]) != instance_id:
+            continue
+        source_id = getattr(mapping, "source_id", None)
+        if source_id and source_id not in candidate_ids:
+            candidate_ids.append(source_id)
+
+    for source_id in candidate_ids:
+        try:
+            row = _scheduler_row_or_none(
+                await asyncio.to_thread(repo.get_source_config, source_id)
+            )
+            if row is None:
+                continue
+            if not is_armed(
+                getattr(row, "enabled", True), getattr(row, "status", None)
+            ):
+                continue
+            # THE PROTECTION GATE — system-owned rows are NEVER released
+            # by the supersede path (Emperor's ruling; the disk-watchdog
+            # hourly backstop is the motivating row). Strict ``is True``
+            # (a test-double row's truthy mock attr is not the flag).
+            if getattr(row, "system_owned", None) is True:
+                logger.warning(
+                    "supersede release SKIPPED system-owned schedule: "
+                    "source_id=%s, label=%r, predecessor_instance=%s "
+                    "(system-owned/protected schedule — not "
+                    "supersede-releasable; disk-watchdog commission)",
+                    source_id,
+                    getattr(row, "name", None),
+                    instance_id,
+                )
+                receipt["skipped_protected"].append(
+                    {
+                        "source_id": source_id,
+                        "label": getattr(row, "name", None),
+                    }
+                )
+                continue
+            # TOCTOU re-resolve (R5): the arm's CURRENT bound caller must
+            # still be the predecessor — a re-bound arm (``_reuse_alarm``)
+            # belongs to its new owner now.
+            current_mapping = await asyncio.to_thread(
+                repo.get_instance_mapping, source_id, source_id
+            )
+            current_metadata = (
+                getattr(current_mapping, "mapping_metadata", None) or {}
+                if current_mapping is not None
+                else {}
+            )
+            current_caller = (
+                current_metadata.get(_BINDING_METADATA_KEYS_SUPERSEDE[1])
+                if isinstance(current_metadata, dict)
+                else None
+            )
+            if current_caller is not None and current_caller != instance_id:
+                receipt["not_released_rebound_to_other"].append(
+                    {
+                        "source_id": source_id,
+                        "bound_to": current_caller,
+                    }
+                )
+                continue
+            try:
+                await cancel_schedule(source_id)
+                receipt["released"].append(source_id)
+                receipt["released_ids"].append(source_id)
+                logger.info(
+                    "supersede release: cancelled schedule %s bound to "
+                    "superseded instance %s",
+                    source_id,
+                    instance_id,
+                )
+            except ValueError as cancelled_exc:
+                if _ALREADY_CANCELLED_MARKER in str(cancelled_exc):
+                    receipt["already_cancelled"].append(source_id)
+                    continue
+                raise
+        except Exception as exc:  # noqa: BLE001 — per-row containment
+            logger.warning(
+                "supersede release error for schedule %s (instance %s): %s",
+                source_id,
+                instance_id,
+                type(exc).__name__,
+            )
+            receipt["errors"].append(
+                {"source_id": source_id, "error_class": type(exc).__name__}
+            )
+    return receipt
 
 
 async def get_schedule(schedule_id: str) -> ScheduleDetail | None:
@@ -1395,6 +1632,10 @@ async def update_schedule(
         )
         if row is None:
             raise ValueError(f"Schedule not found: {schedule_id}")
+        # C2: SYSTEM-OWNED PROTECTION — the update surface (pause, resume,
+        # rename, re-message, reschedule) is equally a mutation. Default-
+        # REFUSE; every caller (tool + REST) inherits this.
+        assert_system_owned_writable(row, operation="update")
         if row.status == "cancelled":
             raise ValueError(
                 f"Schedule is cancelled and cannot be updated: {row.source_id}"

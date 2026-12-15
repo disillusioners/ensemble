@@ -4608,6 +4608,43 @@ async def lifespan(app: FastAPI):
             if _engine_svc is not None:
                 _engine_svc._executors.pop("supersession-reconcile", None)
 
+        # ── disk-watchdog OBSERVABILITY JobSpec (system-disk-metric-alert
+        # core-service lane, 2026-12-13) ─────────────────────────────────
+        # Self-describing observer (ServiceMeta service_tag="disk_watchdog",
+        # category="disk") — NO executor attached (JobSpec carries no
+        # execute_fn by construction), so the engine can never dispatch
+        # it. THE LIFESPAN SERVICE DOES THE ACTUAL WORK.
+        # DO NOT FLIP ENSEMBLE_ENGINE_SHADOW_MODE: executing a NEW job
+        # through the engine core would require flipping the GLOBAL
+        # shadow mode — which would ALSO activate husk-recovery
+        # (wi-942c1844 gap). The spec stays registered/observable and
+        # the gap is stated in its metadata (execution:
+        # "lifespan_service"). FAIL-SOFT: a registration failure logs
+        # and boot CONTINUES.
+        try:
+            from daemon.services.disk_watchdog.engine_job import (
+                build_disk_watchdog_spec,
+            )
+
+            _disk_watchdog_spec = build_disk_watchdog_spec()
+            _all_specs = _engine_specs_with_disk_watchdog(
+                _all_specs, _disk_watchdog_spec
+            )
+
+            await _register_disk_watchdog_spec(
+                _engine_registry,
+                _disk_watchdog_spec,
+                _engine_cfg.boot_pass_deadline_seconds,
+            )
+            logger.info(
+                "disk-watchdog: engine JobSpec registered (OBSERVABILITY "
+                "only — no executor; the lifespan service owns execution)"
+            )
+        except Exception as _exc:  # noqa: BLE001 — fail-soft, boot continues
+            logger.error("disk-watchdog JobSpec registration failed: %s", _exc)
+            # I3: a registration failure is REPORTED, never log-only.
+            await _report_disk_watchdog_registration_failure(_exc, manager)
+
         _engine_gated_t0 = time.perf_counter()
 
         async def _engine_registration_pass():
@@ -5131,6 +5168,68 @@ async def lifespan(app: FastAPI):
 
     _wire_skills_router_services(manager)
 
+    # ── ARM the system disk watchdog (system-disk-metric-alert
+    # core-service lane, 2026-12-13) ─────────────────────────────────────
+    # ``ENSEMBLE_DISK_WATCHDOG_ENABLED`` (default ON — the service is
+    # critical; disabling requires an operator restart). Fail-soft: an
+    # arming failure logs and boot CONTINUES (the daemon must boot
+    # without its watchdog; the gap is observable via the up gauge
+    # staying 0). NOT an agent-cancellable schedule row; NOT a live
+    # managed off-switch — no enable/disable managed key exists, so a
+    # settings_set can never kill it. The in-process sampler →
+    # evaluator → fences → actuation → alerts pipeline starts HERE;
+    # the hourly backstop schedule is ensured (idempotent,
+    # system-owned) as part of the arm.
+    if getattr(app.state, "disk_watchdog_service", None) is None:
+        try:
+            # NOTE (fix-round 1): import from the ``.service`` SUBMODULE,
+            # never the package root. The package root binds
+            # ``DiskWatchdogService`` only under ``TYPE_CHECKING`` (its
+            # import-safety contract forbids runtime re-exports —
+            # ``.service`` pulls in ``liveness`` → ``checkpoint_metrics``,
+            # which registers metrics at import), so a package-root
+            # import raises ImportError HERE — swallowed by this
+            # fail-soft except — and the watchdog silently never arms.
+            from daemon.services.disk_watchdog.config import (
+                resolve_watchdog_config,
+            )
+            from daemon.services.disk_watchdog.service import (
+                DiskWatchdogService,
+                arm_enabled,
+                set_disk_watchdog,
+            )
+
+            if arm_enabled():
+                _dw_config = resolve_watchdog_config(manager.engine)
+                _dw_service = DiskWatchdogService(
+                    manager=manager,
+                    engine=manager.engine,
+                    config=_dw_config,
+                    loop=asyncio.get_running_loop(),
+                )
+                await _dw_service.arm()
+                set_disk_watchdog(_dw_service)
+                app.state.disk_watchdog_service = _dw_service
+                logger.info(
+                    "[disk-watchdog] ARMED (mount=%s, interval=%ss, "
+                    "config_valid=%s, sustain=%ss)",
+                    _dw_config.mount,
+                    _dw_config.sample_interval_s,
+                    _dw_config.valid,
+                    _dw_config.sustain_s,
+                )
+            else:
+                logger.info(
+                    "[disk-watchdog] DISABLED (%s=0) — not armed",
+                    "ENSEMBLE_DISK_WATCHDOG_ENABLED",
+                )
+        except Exception as _dw_exc:  # noqa: BLE001 — fail-soft, boot continues
+            logger.error(
+                "disk-watchdog arming failed (boot continues): %s",
+                _dw_exc,
+            )
+            await _report_disk_watchdog_arming_failure(_dw_exc, manager)
+
     # Start StreamableHTTP session manager within lifespan
     session_mgr = get_kb_mcp_session_manager()
 
@@ -5149,6 +5248,23 @@ async def lifespan(app: FastAPI):
     # operator cleanup only.
 
     # Shutdown sequence
+    # Stop the disk watchdog FIRST (own thread, bounded join; the
+    # sampler may hold a short DB connection per tick — stop it before
+    # the dependency bus / job processor drain).
+    _dw_service = getattr(app.state, "disk_watchdog_service", None)
+    if _dw_service is not None:
+        try:
+            await _dw_service.disarm()
+        except Exception as e:
+            logger.warning(f"[disk-watchdog] shutdown error: {e}")
+        try:
+            from daemon.services.disk_watchdog import set_disk_watchdog
+
+            set_disk_watchdog(None)
+        except Exception:  # noqa: BLE001 — shutdown hygiene only
+            pass
+        app.state.disk_watchdog_service = None
+
     # Stop RetryScheduler first
     if retry_scheduler is not None:
         await retry_scheduler.stop()
@@ -8398,3 +8514,114 @@ app = create_app()
 
 # Create app instance for convenience
 app = create_app()
+
+
+async def _report_disk_watchdog_arming_failure(exc, manager) -> None:
+    """H7: an arming failure publishes up=0 EXPLICITLY and REPORTS.
+
+    The documented mitigation ("observable via the up gauge staying 0")
+    was a lie while ``liveness`` was never reached: the gauge was ABSENT
+    and the backstop's ``on_no_data=closed`` never fired. Both are fixed
+    here — and the report is AWAITED (a bare ``alerter.emit(...)`` would
+    silently never run; the behavioural pin catches exactly that).
+    """
+    if isinstance(exc, ImportError):
+        logger.error(
+            "disk-watchdog arming ImportError — likely a WRONG import "
+            "path (import from .service, never the package root): %s",
+            exc,
+        )
+    try:
+        from daemon.services.disk_watchdog import liveness as _dw_live
+
+        _dw_live.publish(up=False, last_sample_age_s=None, sustained=False)
+    except Exception:  # noqa: BLE001 — metrics must never block boot
+        logger.warning(
+            "disk-watchdog arming-failure gauge publish failed",
+            exc_info=True,
+        )
+    try:
+        from daemon.services.disk_watchdog.alerts import Alerter
+
+        _dw_alerter = Alerter(manager.engine, manager=manager)
+        await _dw_alerter.emit(
+            severity="critical",
+            state="firing",
+            text=(
+                "disk watchdog arming FAILED at boot — the reclaim "
+                f"pipeline is NOT running ({type(exc).__name__}: "
+                f"{exc}). The up gauge is published 0; the hourly "
+                "backstop's on_no_data=closed may skip — operator "
+                "attention required."
+            ),
+            used_ratio=0.0,
+            avail_bytes=0,
+            payload={
+                "error": f"{type(exc).__name__}: {exc}",
+                "armed": False,
+            },
+        )
+    except Exception:  # noqa: BLE001 — alerting is fail-open
+        logger.warning(
+            "disk-watchdog arming-failure alert failed",
+            exc_info=True,
+        )
+
+
+def _engine_specs_with_disk_watchdog(all_specs, disk_watchdog_spec) -> list:
+    """G1: type-correct engine-spec concat (the boot-concat seam).
+
+    ``all_specs`` is a TUPLE (``build_observer_specs``/``compose_boot_specs``
+    return ``tuple(...)``); the pre-fix ``all_specs + [spec]`` raised
+    ``TypeError: can only concatenate tuple (not \"list\") to tuple`` — swallowed
+    by the fail-soft except, so ``aregister(disk_watchdog_spec)`` NEVER ran
+    and the engine JobSpec row was silently absent. This helper is the ONE
+    concat site; a boot-concat pin drives it directly.
+    """
+    return [*all_specs, disk_watchdog_spec]
+
+
+async def _register_disk_watchdog_spec(registry, spec, deadline_seconds) -> None:
+    """I3: the ONE engine-JobSpec registration path (behaviourally pinned).
+
+    The pre-fix concat TypeError meant this pass NEVER RAN; extracting it
+    lets a test drive a fake registry and assert ``aregister(spec)`` is
+    actually called (a source-literal pin alone would stay green under a
+    re-spelled concat).
+    """
+
+    from daemon.services.engine.boot import run_boot_pass
+
+    async def _pass():
+        await registry.aregister(spec)
+
+    await run_boot_pass(
+        _pass(),
+        float(deadline_seconds),
+        "disk_watchdog_registration",
+    )
+
+
+async def _report_disk_watchdog_registration_failure(exc, manager) -> None:
+    """I3: a JobSpec registration failure is an ALERT, not a log line."""
+    try:
+        from daemon.services.disk_watchdog.alerts import Alerter
+
+        await Alerter(manager.engine, manager=manager).emit(
+            severity="caution",
+            state="firing",
+            text=(
+                "disk watchdog engine JobSpec REGISTRATION failed at boot "
+                f"({type(exc).__name__}: {exc}) — the watchdog mechanism "
+                "still runs (lifespan service); engine-level observability "
+                "is absent until fixed."
+            ),
+            used_ratio=0.0,
+            avail_bytes=0,
+            payload={"error": f"{type(exc).__name__}: {exc}"},
+        )
+    except Exception:  # noqa: BLE001 — alerting is fail-open
+        logger.warning(
+            "disk-watchdog registration-failure alert failed",
+            exc_info=True,
+        )

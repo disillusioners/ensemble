@@ -719,7 +719,21 @@ class TestManagedKeysConsistency:
         # instance_supersession_read_error_mode (the read-error lever),
         # both config_path=None (no backing Config field, no yaml tier).
         # Plain registry-tracker update — the census follows the registry.
-        assert len(MANAGED_KEYS) == 29
+        # RE-BASELINED 27 → 32 (system-disk-metric-alert, disk-watchdog
+        # DATA lane, 2026-12-13): FIVE new config-backed ManagedKeySpecs —
+        # limits.disk_watchdog_mount / _cap_ratio / _caution_bytes /
+        # _relay_ratio / _sample_interval_s (the worker_pool_size
+        # chain shape: daemon.constants default → LimitsConfig Field →
+        # registry spec). Plain registry-tracker update.
+        # RE-BASELINED 32 → 33 (system-disk-metric-alert, disk-watchdog
+        # CORE-SERVICE lane, 2026-12-13): ONE more config-backed
+        # ManagedKeySpec — limits.disk_watchdog_sustain_s (the
+        # evaluator's two-sample sustain window; same chain shape).
+        # Plain registry-tracker update.
+        # MERGE 2026-12-15 (giter, keep-both): both re-baselines compose —
+        # 27 + 2 (supersession) + 6 (disk-watchdog) = 35. Verified by the
+        # ManagedKeySpec( call-site census: latest 29, lane 33, merged 35.
+        assert len(MANAGED_KEYS) == 35
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
@@ -731,6 +745,12 @@ class TestManagedKeysConsistency:
             "limits.chat_worker_pool_size",
             "limits.checkpoint_pool_max_size",
             "limits.checkpoint_pool_timeout_s",
+            "limits.disk_watchdog_cap_ratio",
+            "limits.disk_watchdog_caution_bytes",
+            "limits.disk_watchdog_mount",
+            "limits.disk_watchdog_relay_ratio",
+            "limits.disk_watchdog_sample_interval_s",
+            "limits.disk_watchdog_sustain_s",
             "limits.instance_cache_max_entries",
             "limits.instance_cache_ttl_hours",
             "limits.llm_concurrency",

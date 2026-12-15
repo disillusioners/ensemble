@@ -378,6 +378,23 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     # daemon/tools/supersession_census_auth.py helper); the runtime
     # agent gate lives in the tool body.
     "instance_retire",
+
+    # System disk metric + alert / disk-watchdog commission
+    # (2026-12-13): the three disk-watchdog surfaces — created by the
+    # create_disk_watchdog_tools() factory (daemon/tools/disk_watchdog.py).
+    # Factory-built (not import-time registered), so all three names
+    # belong in DYNAMIC_TOOL_NAMES and KNOWN_TOOL_NAMES. The category
+    # is NON-privileged (default-open universe grants it) — the
+    # read-only status surface is for EVERY agent and the watch tool
+    # has no ownership semantics (watch_mission shape); the ONE act
+    # tool (disk_watchdog_run_now) carries the ari-only RUNTIME gate in
+    # its tool body (notify-user layer-3 precedent) and is bound by the
+    # authoriser rule: the daemon evaluator is the ONLY authoriser of a
+    # reclaim dispatch (rule 6 binds a manual run; the CLI detector is
+    # suppress-only — never in any authorisation path).
+    "disk_watchdog_status",
+    "disk_watchdog_watch",
+    "disk_watchdog_run_now",
 })
 
 
@@ -1407,6 +1424,21 @@ CATEGORY_MODULES: dict[str, str | list[str]] = {
     # PRIVILEGED_TOOL_CATEGORIES untouched). Placed near "job" —
     # scheduling is job-adjacent (the adapter fires JobItems).
     "scheduling": ["daemon.tools.scheduling", "daemon.tools.tool_usage"],
+    # System disk metric + alert / disk-watchdog commission
+    # (2026-12-13) — the three disk-watchdog surfaces over
+    # daemon/services/disk_watchdog.get_disk_watchdog(). NON-privileged
+    # by design: the read-only status surface is for EVERY agent and
+    # the watch tool has no ownership semantics (watch_mission shape),
+    # so the default-open universe grants the category; the ONE act
+    # tool (disk_watchdog_run_now) is ari-only via the RUNTIME gate in
+    # its tool body (notify-user layer-3 precedent), NOT via category
+    # privilege. AUTHORISER RULE (Emperor ruling addendum, K4(a)):
+    # the daemon evaluator is the ONLY authoriser of a reclaim
+    # dispatch — run_now only ever delegates to the service, the CLI
+    # detector is suppress-only and never appears in any
+    # authorisation path. Placed near "scheduling" — the watchdog's
+    # hourly backstop IS a protected schedule row.
+    "disk-watchdog": "daemon.tools.disk_watchdog",
     # ari-tools Phase 1 (the Workbook) — the global, DB-backed work
     # board. PRIVILEGED category (entry #8 of
     # PRIVILEGED_TOOL_CATEGORIES): the board is global and shared, so
@@ -2227,6 +2259,9 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     "watch_jobs",
     "watch_mission",
     "write_file",
+    "disk_watchdog_status",
+    "disk_watchdog_watch",
+    "disk_watchdog_run_now",
     # Factory-built (prompt-reload lane, 2026-11-06) — see
     # DYNAMIC_TOOL_NAMES for the registration note.
     "prompt_reload",

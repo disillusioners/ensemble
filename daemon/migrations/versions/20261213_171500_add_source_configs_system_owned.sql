@@ -1,0 +1,77 @@
+-- APPLY VIA THE MIGRATION RUNNER ONLY. Do NOT `psql -f` this file:
+-- it contains an UP block AND a `-- DOWN` block; a literal psql run
+-- executes BOTH (the additive statements, then the DOWN drops —
+-- add-then-drop in one shot).
+-- Migration: add the system-owned protection flag to source_configs
+--           (schedules-layer protection — system disk metric + alert,
+--           disk-watchdog commission)
+-- Created: 2026-12-13
+-- Commission: system-disk-metric-alert (disk-watchdog, SCHEDULES layer)
+--
+-- WHAT LIVES HERE (ADDITIVE-ONLY — ONE column, no index, no backfill):
+--   * ``source_configs.system_owned`` BOOLEAN NOT NULL DEFAULT FALSE.
+--     The protection flag marking a row as SYSTEM-OWNED — minted by a
+--     daemon service, not by an agent or operator. Agent-facing
+--     surfaces MUST refuse to cancel it (the loud refusal names the
+--     Emperor's ruling in ``daemon/tools/scheduling.py``
+--     ``task_schedule_cancel`` — the disk-watchdog hourly backstop is
+--     the motivating protected row), and the chat-bound-instance
+--     supersede release must SKIP it (the release wrapper in
+--     ``daemon/services/scheduling_service.py``).
+--
+-- WHY NOT NULL + SERVER DEFAULT FALSE (and why NO backfill):
+--   Every row that pre-dates this migration was minted by an agent or
+--   an operator, so it reads as UNPROTECTED — the column's default IS
+--   the backfill. Only a daemon-side write path (the disk-watchdog
+--   service seeding its own rows) ever sets the flag TRUE, so there is
+--   nothing to backfill and no data migration is wanted (additive
+--   ONLY; no UPDATE, no DROP — the migration is rollback-safe by
+--   construction: an old binary neither reads nor writes the column,
+--   unknown columns are ignored by both drivers' SELECT * paths and
+--   the ORM maps only declared fields).
+--
+-- DUAL-DRIVER NOTES (mirrors 20261112_124200_add_snapshot_agent_space_key):
+--   - SQLite (this file): PLAIN ``ADD COLUMN`` — ``IF NOT EXISTS`` is a
+--     hard syntax error for ADD COLUMN in SQLite. The runner treats a
+--     ``duplicate column name`` failure as an idempotent SKIP
+--     (daemon/migrations/runner.py apply_migration), so a database that
+--     already carries the column (fresh boots create it via create_all
+--     BEFORE the runner runs) converges and still records the ledger
+--     row. SQLite 3.23+ accepts the bare FALSE keyword as a boolean
+--     literal (the same dual-driver form the model uses —
+--     ``server_default=text("false")``, house precedent
+--     task.is_deferred / task.is_background), so the column default
+--     and the model default are ONE fact spelled identically.
+--   - PostgreSQL: NOT this file (the runner skips non-SQLite engines).
+--     Fresh PG databases get the column from the model via
+--     ``SQLModel.metadata.create_all()``. EXISTING PG databases need
+--     the idempotent boot-ensure entry — the ONE statement, to be added
+--     to ``InstanceManager._ensure_postgres_columns`` (daemon/manager.py,
+--     the house ensure precedent) in the SAME change that lands this
+--     migration:
+--         ALTER TABLE source_configs
+--             ADD COLUMN IF NOT EXISTS system_owned BOOLEAN NOT NULL DEFAULT FALSE
+--     (the manager file is concurrently owned by the disk-watchdog
+--     core-service lane; the SCHEDULES lane cannot edit it — the entry
+--     is a one-line append to that lane's ensure list).
+--
+-- RUNTIME-SPLITTER NOTE (defensive): semicolons only in full-line
+--   comments (stripped before the runner's split).
+
+-- UP
+
+ALTER TABLE source_configs ADD COLUMN system_owned BOOLEAN NOT NULL DEFAULT false;
+
+-- DOWN
+
+-- ROLLBACK-INERT adjudication (standing rule; recorded per the
+-- 20261112_124200 precedent): the UP is ONE column with a server
+-- default — an old binary neither reads nor writes it (unknown
+-- columns are ignored by both drivers' SELECT * paths and the ORM
+-- maps only declared fields), so rollback safety does NOT depend on
+-- the DOWN statement ever running. The DROP COLUMN needs SQLite >=
+-- 3.35.0 and, like every DOWN in this lane, never executes in
+-- production (the runner is SQLite-only and applies UP-only; PG
+-- evolves via create_all + _ensure_postgres_columns). Kept for house
+-- symmetry.
+ALTER TABLE source_configs DROP COLUMN system_owned;
