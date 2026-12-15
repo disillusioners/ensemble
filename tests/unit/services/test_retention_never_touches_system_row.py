@@ -325,6 +325,155 @@ class TestSupersedeReleaseKeyOnlySystemRow:
             assert row is not None and row.status == SourceStatus.RUNNING.value
 
 
+# ── path: the legacy row-delete helper (daemon/sources/persistence.py) ────
+
+
+class TestLegacyDeleteHelperRefusesSystemRows:
+    """Iteration-2 F1(b): the legacy raw-SQL delete helper
+    (``daemon/sources/persistence.py::delete_source_config``) now consults
+    the ONE canonical classifier before its mapping cascade — a system row
+    (EITHER signal) is refused with NOTHING touched. The boolean contract
+    cannot carry the refusal reason, so a refusal surfaces as ``False``
+    plus a loud warning; agent-row behavior (including not-found) is
+    unchanged. No production caller exists today — the guard is the fence
+    against a future bypass."""
+
+    @pytest.fixture
+    def conn(self, tmp_path):
+        """A legacy-shape sqlite ``source_configs`` table — WITHOUT the
+        ``system_owned`` column, exactly like the pre-2026-12-13 schema the
+        helper was written against."""
+        import sqlite3
+
+        conn = sqlite3.connect(tmp_path / "legacy-persistence.db")
+        conn.execute(
+            """
+            CREATE TABLE source_configs (
+                source_id TEXT PRIMARY KEY,
+                source_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                config JSON NOT NULL,
+                credentials TEXT,
+                enabled BOOLEAN DEFAULT TRUE,
+                status TEXT DEFAULT 'stopped',
+                error_message TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE instance_mappings (
+                mapping_id TEXT PRIMARY KEY,
+                source_id TEXT NOT NULL,
+                external_user_id TEXT NOT NULL,
+                agent_instance_id TEXT NOT NULL,
+                agent_dir TEXT NOT NULL,
+                mapping_metadata JSON,
+                last_message_at TIMESTAMP,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(source_id, external_user_id)
+            )
+            """
+        )
+        conn.commit()
+        yield conn
+        conn.close()
+
+    @staticmethod
+    def _seed(conn, source_id: str, config: dict) -> None:
+        from daemon.sources import persistence
+
+        persistence.save_source_config(
+            conn, source_id, "scheduler", source_id, config, None, enabled=True
+        )
+
+    @staticmethod
+    def _seed_mapping(conn, source_id: str) -> None:
+        from daemon.sources import persistence
+
+        persistence.save_instance_mapping(
+            conn,
+            f"map-{source_id}",
+            source_id,
+            source_id,
+            "inst-bound",
+            "/tmp/agent",
+            {"bound_to_caller": True},
+        )
+
+    def test_key_only_system_row_is_refused_and_loses_nothing(self, conn):
+        """The KEY signal alone refuses: the row AND its binding carrier
+        survive (the guard fires before the mapping cascade)."""
+        from daemon.sources import persistence
+
+        self._seed(conn, "sys-key-legacy", {"system_key": BACKSTOP_KEY})
+        self._seed_mapping(conn, "sys-key-legacy")
+
+        result = persistence.delete_source_config(conn, "sys-key-legacy")
+
+        assert result is False
+        assert persistence.get_source_config(conn, "sys-key-legacy") is not None
+        assert persistence.get_instance_mapping(
+            conn, "sys-key-legacy", "sys-key-legacy"
+        ) is not None
+
+    def test_flag_system_row_is_refused_on_the_migrated_schema(self, conn):
+        """The FLAG signal alone refuses too — proven on the MIGRATED
+        schema (the real 20261213 ADD COLUMN path: the column exists and
+        the row carries ``system_owned=1`` without any key)."""
+        from daemon.sources import persistence
+
+        conn.execute(
+            "ALTER TABLE source_configs ADD COLUMN system_owned BOOLEAN NOT NULL DEFAULT 0"
+        )
+        conn.commit()
+        self._seed(conn, "sys-flag-legacy", {"polling": True})
+        conn.execute(
+            "UPDATE source_configs SET system_owned = 1 WHERE source_id = 'sys-flag-legacy'"
+        )
+        conn.commit()
+
+        result = persistence.delete_source_config(conn, "sys-flag-legacy")
+
+        assert result is False
+        assert persistence.get_source_config(conn, "sys-flag-legacy") is not None
+
+    def test_agent_rows_keep_the_helper_contract(self, conn):
+        """No over-blocking: an agent row deletes as before (True + gone),
+        and the not-found case still answers False."""
+        from daemon.sources import persistence
+
+        self._seed(conn, "agent-row", {"polling": True})
+
+        assert persistence.delete_source_config(conn, "agent-row") is True
+        assert persistence.get_source_config(conn, "agent-row") is None
+        # Not-found: the contract is unchanged.
+        assert persistence.delete_source_config(conn, "never-existed") is False
+
+    def test_an_unparseable_config_row_is_refused_fail_closed(self, conn):
+        """A row whose ``config`` cannot be parsed has an UNPROVABLE row
+        class → refused (the GC's fail-MISS direction: never delete on an
+        unprovable class)."""
+        from daemon.sources import persistence
+
+        self._seed(conn, "sys-broken", {"system_key": BACKSTOP_KEY})
+        conn.execute(
+            "UPDATE source_configs SET config = '{not-json' WHERE source_id = 'sys-broken'"
+        )
+        conn.commit()
+
+        assert persistence.delete_source_config(conn, "sys-broken") is False
+        # The row survives (get_source_config cannot read it back — its own
+        # JSON parse fails on the corrupted config, which is exactly why
+        # the delete path must fail closed).
+        row = conn.execute(
+            "SELECT COUNT(*) FROM source_configs WHERE source_id = 'sys-broken'"
+        ).fetchone()
+        assert row[0] == 1
+
+
 # ── path: the supersession release set (R5 cancel / R13 carrier) ──────────
 
 
@@ -429,14 +578,55 @@ def test_schedule_executions_are_only_purged_as_row_delete_children():
     assert source.count("sql_delete(ScheduleExecution)") == 2
 
 
-def test_source_config_row_deletes_stay_at_the_two_enumerated_sites():
-    """Path: schedule-row deletion. The GC's pinned DELETE (with the
-    system-row exemption leg) and the ``delete_source_config`` primitive
-    (route-guarded: the REST DELETE refuses ALL scheduler rows via
-    ``_reject_scheduler_lifecycle``) are the only row deletes. A new site
-    needs its own exemption."""
-    source = Path("daemon/repositories/source/repository.py").read_text(
-        encoding="utf-8"
+def test_source_configs_row_delete_sites_are_exactly_the_enumerated_three():
+    """Path: schedule-row deletion, TREE SCOPE (iteration-2 F1a). The set
+    of ``source_configs`` row-delete sites in ``daemon/`` is EXACTLY:
+
+      1. ``daemon/repositories/source/repository.py`` —
+         ``sql_delete(SourceConfig)``: the GC's pinned DELETE, carrying the
+         system-row exemption leg (asserted FIRST among the locked-row
+         legs);
+      2. ``daemon/repositories/source/repository.py`` —
+         ``session.delete(source_config)``: the ``delete_source_config``
+         REST primitive, whose only live caller refuses ALL scheduler rows
+         upstream (``daemon/routers/sources.py`` ::
+         ``_reject_scheduler_lifecycle``);
+      3. ``daemon/sources/persistence.py`` — the legacy raw-SQL helper,
+         carrying the component-1.3(b) refusal guard (added 2026-12-15).
+         NOTE: it has NO production caller — only
+         ``tests/test_sources_persistence.py`` exercises it; the guard
+         exists so a future caller cannot bypass the row-class exemption.
+
+    A FOURTH site — anywhere under ``daemon/`` — fails this pin and must
+    carry its own system-row exemption before it merges."""
+    root = Path("daemon")
+    orm_delete = "sql_delete(SourceConfig)"
+    session_delete = "session.delete(source_config)"
+    raw_delete = "delete from source_configs"
+
+    sites: dict[str, dict[str, int]] = {}
+    for path in sorted(root.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        counts = {
+            "orm": text.count(orm_delete),
+            "session": text.count(session_delete),
+            "raw": text.lower().count(raw_delete),
+        }
+        if any(counts.values()):
+            sites[path.as_posix()] = counts
+
+    expected = {
+        "daemon/repositories/source/repository.py": {
+            "orm": 1,
+            "session": 1,
+            "raw": 0,
+        },
+        "daemon/sources/persistence.py": {"orm": 0, "session": 0, "raw": 1},
+    }
+    assert sites == expected, (
+        "the source_configs row-delete site set drifted — every new site "
+        "needs its own system-row exemption (component 1.3(b)); found: "
+        f"{sites}"
     )
-    assert source.count("sql_delete(SourceConfig)") == 1
-    assert source.count("session.delete(source_config)") == 1

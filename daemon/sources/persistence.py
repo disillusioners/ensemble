@@ -98,11 +98,83 @@ def update_source_status(
         logger.warning(f"Source not found for status update: source_id={source_id}")
 
 
+def _classify_source_row(
+    conn: sqlite3.Connection, source_id: str
+) -> tuple[bool, bool]:
+    """``(found, is_system)`` for one ``source_configs`` row.
+
+    Bridge for the ONE canonical row-class classifier
+    (``daemon.services.schedule_row_class.is_system_row`` — a row is
+    SYSTEM iff ``system_owned`` is true OR ``config["system_key"]`` is
+    non-empty, EITHER suffices): the raw sqlite row is adapted onto the
+    classifier's row shape; this is NOT a second classifier. The import is
+    function-local — this module sits beside the source registry in
+    ``daemon/sources/__init__``, where a module-scope services import is a
+    structural cycle risk (see the note in
+    ``daemon/repositories/source/repository.py``).
+
+    The legacy schema may pre-date the ``system_owned`` column (the test
+    schema does): a missing column reads as the unprotected default. An
+    existing row whose ``config`` cannot be parsed is reported SYSTEM —
+    fail-closed, the same direction as the GC's fail-MISS age leg (never
+    delete on an unprovable row class).
+    """
+    from types import SimpleNamespace
+
+    from daemon.services.schedule_row_class import is_system_row
+
+    cursor = conn.execute(
+        "SELECT * FROM source_configs WHERE source_id = ?", (source_id,)
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return False, False
+    values = {
+        description[0]: value
+        for description, value in zip(cursor.description, tuple(row))
+    }
+    flag_raw = values.get("system_owned")
+    try:
+        flag = bool(int(flag_raw)) if flag_raw is not None else False
+    except (TypeError, ValueError):
+        flag = False
+    config_raw = values.get("config")
+    try:
+        config = json.loads(config_raw) if config_raw else {}
+    except (TypeError, ValueError):
+        config = None
+    if not isinstance(config, dict):
+        return True, True
+    probe = SimpleNamespace(system_owned=flag, config=config)
+    return True, is_system_row(probe)
+
+
 def delete_source_config(conn: sqlite3.Connection, source_id: str) -> bool:
     """Delete a source configuration and all associated mappings.
-    
-    Returns True if deleted, False if not found.
+
+    Returns True if deleted, False if not found OR refused — a
+    SYSTEM-OWNED row (component 1.3(b): ``system_owned`` true OR a
+    non-empty ``config["system_key"]``) is NEVER deletable here, legacy
+    path included. The boolean contract cannot carry the refusal reason,
+    so a refusal is logged loudly. An existing row whose config cannot be
+    parsed is refused too (fail-closed).
     """
+    # ── THE SYSTEM-ROW EXEMPTION (component 1.3(b), 2026-12-15) ──────────
+    # Asserted BEFORE the mapping cascade: a protected row loses nothing.
+    # The only live production caller (``daemon/routers/sources.py:603``)
+    # already refuses ALL scheduler rows upstream
+    # (``_reject_scheduler_lifecycle``); this guard closes the raw
+    # primitive so a future caller cannot bypass the row-class exemption.
+    found, is_system = _classify_source_row(conn, source_id)
+    if found and is_system:
+        logger.warning(
+            "source_configs row delete REFUSED — system-owned schedule row "
+            "(component 1.3(b)): source_id=%s (the system-row exemption "
+            "applies to EVERY row-delete path, this legacy helper included)",
+            source_id,
+        )
+        return False
+
     # First delete all mappings for this source (cascade)
     conn.execute(
         "DELETE FROM instance_mappings WHERE source_id = ?",

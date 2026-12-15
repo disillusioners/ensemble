@@ -271,12 +271,16 @@ _GC_TERMINAL_STATUSES = ("stopped", "cancelled")
 # destructive path (the locked re-assert refuses it even when the scan was
 # bypassed — the AM-1 "never trust the earlier SELECT" doctrine).
 #
-# WHY THE IMPORT IS LAZY: the repository layer must not import the services
-# package at module scope — the services package pulls the repository
-# package back in (``daemon.services.__init__`` -> ``instance_lifecycle`` ->
-# ``daemon.repositories``), so a module-scope import here is an import
-# cycle.  The house pattern for exactly this reason is the function-local
-# import (``supersession_release.py`` does the same for every import).
+# WHY THE IMPORT IS LAZY: a module-scope services import from this file is
+# a STRUCTURAL CYCLE RISK, not a demonstrated breakage. The cycle is real
+# in the dependency graph — ``daemon/services/__init__.py`` pulls modules
+# that import ``daemon.repositories`` at module scope
+# (``job_lock_manager.py``, ``context_messages.py``), re-entering the
+# partially initialized repository package — but forcing the module-scope
+# import still resolves in a fresh process today, so the lazy import is
+# DEFENSIVE rather than load-bearing. The house pattern for this class of
+# risk is the function-local import (``supersession_release.py`` does the
+# same for every one of its imports).
 def _is_system_row(row: Any) -> bool:
     """Is ``row`` a SYSTEM-OWNED schedule row?
 
