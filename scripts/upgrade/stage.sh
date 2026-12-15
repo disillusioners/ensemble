@@ -1618,23 +1618,42 @@ _log "staged release $VERSION at $REL (rollback_safe=$ROLLBACK_SAFE source=$ROLL
 # `current`), so that wording would misdescribe this seat. The equivalent
 # fail-loud contract is spelled out inline instead: warn loudly + exit 1.
 #
-# ADDITIVE FIELD (2026-12-15 stage headroom lane): the measured entry-gate
-# avail rides this row as `root_avail_bytes` — an ADDITIVE per-entry field
-# via the journal writer's optional extra-fields argument. The FORMAT IS
-# FROZEN contract above is untouched: the event token and the detail prefix
-# are byte-identical, and the retention sweep's grep (event token + detail
-# prefix) matches unchanged. The field is OMITTED when no measurement
-# exists (only possible on the loud measurement-failure bypass).
+# ADDITIVE FIELDS (2026-12-15 stage headroom lane; round 2): the measured
+# entry-gate avail rides this row as `root_avail_bytes`, and when the
+# ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 override ran the gate exported
+# STAGE_HEADROOM_BYPASSED=1, so the row also carries the additive
+# `headroom_bypassed:true` (house discipline: overrides are journaled,
+# never silent — mirrors stage_freshness_override / plugin_staleness_
+# override operator_accepted=true). The FORMAT IS FROZEN contract above is
+# untouched: the event token and the detail prefix are byte-identical, and
+# the retention sweep's grep (event token + detail prefix) matches
+# unchanged. NON-BYPASS rows keep the ROUND-1 SHAPE EXACTLY (no new key —
+# byte-compatible for existing readers). The fields are OMITTED when no
+# measurement exists (only possible on the loud measurement-failure bypass).
 _STAGED_DETAIL="release $VERSION staged at $REL (rollback_safe=$ROLLBACK_SAFE source=$ROLLBACK_SAFE_SRC) — awaiting ceremony (promote.sh owns current)"
-case "${STAGE_ROOT_AVAIL_BYTES:-}" in
-    ''|*[!0-9]*)
+_STAGE_EXTRA=""
+if [ -n "${STAGE_ROOT_AVAIL_BYTES:-}" ]; then
+    case "$STAGE_ROOT_AVAIL_BYTES" in
+        *[!0-9]*) : ;;   # defensive — the gate only ever sets digits
+        *) _STAGE_EXTRA="\"root_avail_bytes\":$STAGE_ROOT_AVAIL_BYTES" ;;
+    esac
+fi
+if [ "${STAGE_HEADROOM_BYPASSED:-}" = "1" ]; then
+    if [ -n "$_STAGE_EXTRA" ]; then
+        _STAGE_EXTRA="${_STAGE_EXTRA},\"headroom_bypassed\":true"
+    else
+        _STAGE_EXTRA='"headroom_bypassed":true'
+    fi
+fi
+case "$_STAGE_EXTRA" in
+    "")
         if ! journal_history_append staged "$_STAGED_DETAIL"; then
             _warn "journal append FAILED (staged row for $VERSION at $REL) — the staged release is NOT durably recorded and the retention sweep may evict a staged release that carries no 'staged' row. REFUSING to report a successful stage: re-stage to retry (stage.sh $UP_TARGET --version $VERSION)."
             exit 1
         fi
         ;;
     *)
-        if ! journal_history_append staged "$_STAGED_DETAIL" "{\"root_avail_bytes\":$STAGE_ROOT_AVAIL_BYTES}"; then
+        if ! journal_history_append staged "$_STAGED_DETAIL" "{$_STAGE_EXTRA}"; then
             _warn "journal append FAILED (staged row for $VERSION at $REL) — the staged release is NOT durably recorded and the retention sweep may evict a staged release that carries no 'staged' row. REFUSING to report a successful stage: re-stage to retry (stage.sh $UP_TARGET --version $VERSION)."
             exit 1
         fi

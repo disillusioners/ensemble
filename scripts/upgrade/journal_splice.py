@@ -15,7 +15,9 @@
 #                       (the optional 3rd arg is a RAW JSON OBJECT literal of
 #                        ADDITIVE fields merged into the new entry — e.g. the
 #                        stage headroom gate threads root_avail_bytes onto the
-#                        `staged` row; ts/event/detail may NOT be overridden)
+#                        `staged` row; ts/event/detail may NOT be overridden,
+#                        and the reserved keys tag/version/release — the
+#                        retirement census's version evidence — are refused)
 #     set-field         <top-level-field> <raw-json-literal>
 #     set-in-flight-field <nested-key>   <raw-json-literal>   # C-2: NESTED
 #     unset-field       <top-level-field>
@@ -168,6 +170,23 @@ ALLOWED_TOP_LEVEL_WRITES = frozenset({
     "history",        # via append-history op
     "in_flight",      # via set-in-flight-field, clear-in-flight
     "previous",       # via set-previous
+})
+
+# RESERVED ENTRY KEYS on the append-history additive door (round 2):
+# ts/event/detail are the core entry shape; `tag`/`version`/`release` are
+# read as VERSION EVIDENCE by the retirement census
+# (scripts/maintenance/worktree_retire.py — the version blob is
+# `event.get(key) for key in ("tag", "version", "release", "detail")`),
+# so an extra field under those names could poison a future census. The
+# append-history op refuses them LOUDLY (same argv-refusal shape as the
+# core fields).
+RESERVED_APPEND_HISTORY_ENTRY_KEYS = frozenset({
+    "ts",
+    "event",
+    "detail",
+    "tag",
+    "version",
+    "release",
 })
 
 ALLOWED_IN_FLIGHT_KEYS = frozenset({
@@ -1002,11 +1021,13 @@ def _op_append_history(jp: Path, args: list[str]) -> int:
             _die_refused("argv", f"append-history: extra-fields not valid JSON ({exc})")
         if not isinstance(parsed_extra, dict):
             _die_refused("argv", "append-history: extra-fields must be a JSON object")
-        if any(k in ("ts", "event", "detail") for k in parsed_extra):
+        if any(k in RESERVED_APPEND_HISTORY_ENTRY_KEYS for k in parsed_extra):
             _die_refused(
                 "argv",
-                "append-history: extra-fields may not override the core "
-                "fields ts/event/detail (additive contract)",
+                "append-history: extra-fields may not set the reserved "
+                "keys ts/event/detail/tag/version/release (additive "
+                "contract; tag/version/release are the retirement census's "
+                "version evidence)",
             )
         extra_fields = parsed_extra
     data = _read_journal(jp)

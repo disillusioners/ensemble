@@ -51,26 +51,60 @@ DEFAULT_MIN_AVAIL = 12884901888  # 12 GiB
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 
+def _assert_not_live(p: Path) -> Path:
+    """2026-10-12 escape guard, second half (round 2): refuse any path that
+    looks live-shaped — contains `agents-ensemble` or IS the runner's real
+    HOME. Every path a test hands to a stage/fixture surface goes through
+    this; a fixture that escapes the mktemp root must FAIL LOUDLY, never
+    reach the live install."""
+    s = str(p)
+    if "agents-ensemble" in s:
+        raise AssertionError(f"refusing live-shaped fixture path: {s}")
+    if p == Path.home():
+        raise AssertionError(f"refusing the runner's HOME as a fixture path: {s}")
+    return p
+
+
 def _write_df_stub(bin_dir: Path, avail: str, *, fail: bool = False) -> None:
-    """A PATH shim `df` printing one canned `avail<TAB>mount` row."""
+    """PATH shim `df` speaking BOTH shapes the gate's uname dispatch can ask
+    for: GNU `df -B1 --output=avail,target` (Avail bytes + mount) and BSD
+    `df -k` (column 4 = avail in 1K blocks, mount last). The BSD arm's
+    ×1024 round-trip is exact when the caller passes a whole number of 1K
+    blocks (the BSD-arm tests use a 10 GiB multiple)."""
     bin_dir.mkdir(parents=True, exist_ok=True)
-    stub = bin_dir / "df"
+    df = bin_dir / "df"
     body = "#!/bin/bash\n"
     if fail:
         body += "exit 1\n"
     else:
         body += (
-            "printf 'Avail\\tMounted on\\n'\n"
-            f"printf '%s\\t/\\n' '{avail}'\n"
+            'if [ "${1-}" = "-k" ]; then\n'
+            "    printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
+            '    printf "/dev/disk1 %s %s %s 80%% /\\n" "$(( ' + str(avail) + ' / 1024 ))" "123" "$(( ' + str(avail) + ' / 1024 ))"\n'
+            "else\n"
+            "    printf 'Avail\\tMounted on\\n'\n"
+            "    printf '%s\\t/\\n' '" + str(avail) + "'\n"
+            "fi\n"
         )
-    stub.write_text(body, encoding="utf-8")
-    stub.chmod(0o755)
+    df.write_text(body, encoding="utf-8")
+    df.chmod(0o755)
+
+
+def _write_uname_stub(bin_dir: Path, kernel: str) -> None:
+    """PATH shim `uname -s` printing a canned kernel name — feeds the gate's
+    Darwin/*BSD dispatch arm through the same harness as the df stub."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    u = bin_dir / "uname"
+    u.write_text("#!/bin/bash\nprintf '%s\\n' '" + kernel + "'\n", encoding="utf-8")
+    u.chmod(0o755)
 
 
 def _run_gate(tmp_path: Path, *args: str, env_extra: dict[str, str] | None = None,
-              df_stub: tuple[str, bool] | None = None) -> subprocess.CompletedProcess:
+              df_stub: tuple[str, bool] | None = None,
+              uname_kernel: str | None = None) -> subprocess.CompletedProcess:
     """Source lib.sh in a clean bash shell and call the gate function."""
-    probe_dir = tmp_path / "probe-target"
+    _assert_not_live(tmp_path)
+    probe_dir = _assert_not_live(tmp_path / "probe-target")
     probe_dir.mkdir(parents=True, exist_ok=True)
     env = {
         **os.environ,
@@ -79,10 +113,17 @@ def _run_gate(tmp_path: Path, *args: str, env_extra: dict[str, str] | None = Non
         "UP_TARGET": "demo",
         "SPLICE_PYTHON": str(VENV_PYTHON),
     }
-    if df_stub is not None:
-        avail, fail = df_stub
+    # unset arms must NOT inherit an ambient knob (round 2): scrub both
+    # knobs first; env_extra re-arms them explicitly where a test wants them
+    env.pop("ENSEMBLE_STAGE_MIN_AVAIL_BYTES", None)
+    env.pop("ENSEMBLE_STAGE_ALLOW_LOW_DISK", None)
+    if df_stub is not None or uname_kernel is not None:
         stub_bin = tmp_path / "df-stub-bin"
-        _write_df_stub(stub_bin, avail, fail=fail)
+        if df_stub is not None:
+            avail, fail = df_stub
+            _write_df_stub(stub_bin, avail, fail=fail)
+        if uname_kernel is not None:
+            _write_uname_stub(stub_bin, uname_kernel)
         env["PATH"] = f"{stub_bin}:{env['PATH']}"
     if env_extra:
         env.update(env_extra)
@@ -91,6 +132,7 @@ def _run_gate(tmp_path: Path, *args: str, env_extra: dict[str, str] | None = Non
     )
     script += 'rc=$?\n'
     script += 'echo "STAGE_ROOT_AVAIL_BYTES=${STAGE_ROOT_AVAIL_BYTES-<unset>}"\n'
+    script += 'echo "STAGE_HEADROOM_BYPASSED=${STAGE_HEADROOM_BYPASSED-<unset>}"\n'
     # propagate the gate's rc as the script's exit code (the trailing echo
     # would otherwise own it)
     script += 'exit "$rc"\n'
@@ -106,6 +148,9 @@ def _run_resolver(tmp_path: Path, raw: str | None) -> str:
         **os.environ,
         "REPO_ROOT": str(REPO_ROOT),
     }
+    # unset arm must NOT inherit an ambient knob (round 2, item 11)
+    env.pop("ENSEMBLE_STAGE_MIN_AVAIL_BYTES", None)
+    env.pop("ENSEMBLE_STAGE_ALLOW_LOW_DISK", None)
     if raw is not None:
         env["ENSEMBLE_STAGE_MIN_AVAIL_BYTES"] = raw
     return subprocess.run(
@@ -204,12 +249,91 @@ def test_gate_passes_with_explicit_low_disk_override_and_loud_note(tmp_path):
     )
     assert r.returncode == 0, r.stdout + r.stderr
     combined = r.stdout + r.stderr
-    assert "BYPASSED" in combined
+    assert "stage disk headroom: BYPASSED" in combined
     # the loud note names the override VERBATIM
     assert "ENSEMBLE_STAGE_ALLOW_LOW_DISK=1" in combined
     assert "avail=10000000000 B" in combined
     assert f"min={DEFAULT_MIN_AVAIL} B" in combined
     assert "STAGE_ROOT_AVAIL_BYTES=10000000000" in r.stdout
+    # round 2 (item 5): the bypass is EXPORTED so the staged row journals it
+    assert "STAGE_HEADROOM_BYPASSED=1" in r.stdout
+
+
+@pytest.mark.parametrize("bad", ["true", "0", "yes"])
+def test_bypass_only_fires_on_exact_1(tmp_path, bad):
+    """NEGATIVE arm (round 2, item 2): ENSEMBLE_STAGE_ALLOW_LOW_DISK=true|0|yes
+    must NOT bypass — a mutation loosening the gate's `= "1"` check trips this."""
+    r = _run_gate(
+        tmp_path,
+        df_stub=("10000000000", False),
+        env_extra={"ENSEMBLE_STAGE_ALLOW_LOW_DISK": bad},
+    )
+    assert r.returncode == 1, r.stdout + r.stderr
+    combined = r.stdout + r.stderr
+    assert "REFUSED" in combined
+    assert "stage disk headroom: BYPASSED" not in combined
+    assert "STAGE_ROOT_AVAIL_BYTES=<unset>" in r.stdout
+    # the gate clears the flag to EMPTY (not unset) at function start
+    assert "STAGE_HEADROOM_BYPASSED=\n" in r.stdout
+
+
+# ── BSD arm (round 2, item 1): uname-dispatched portable `df -k` ────────────
+
+BSD_AVAIL = 10737418240  # 10 GiB — a whole number of 1K blocks
+
+
+def test_bsd_df_arm_passes_above_threshold(tmp_path):
+    """Darwin + BSD-shaped `df -k`: column 4 (1K blocks) × 1024 recovers the
+    byte avail EXACTLY (the stub avail is a whole number of blocks)."""
+    r = _run_gate(
+        tmp_path,
+        df_stub=(str(BSD_AVAIL), False),
+        uname_kernel="Darwin",
+        env_extra={"ENSEMBLE_STAGE_MIN_AVAIL_BYTES": "1"},
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    combined = r.stdout + r.stderr
+    assert "PASS" in combined
+    assert f"avail={BSD_AVAIL} B" in combined
+    assert "min=1 B" in combined
+
+
+def test_bsd_df_arm_refuses_below_default_threshold(tmp_path):
+    """Darwin + BSD-shaped df, no override: 10 GiB < 12 GiB default ⇒ refuse —
+    a BSD host is MEASURED, never blanket-refused by a GNU-only df call."""
+    r = _run_gate(
+        tmp_path,
+        df_stub=(str(BSD_AVAIL), False),
+        uname_kernel="Darwin",
+    )
+    assert r.returncode == 1, r.stdout + r.stderr
+    combined = r.stdout + r.stderr
+    assert "REFUSED" in combined
+    assert f"avail={BSD_AVAIL} B" in combined
+    assert f"min={DEFAULT_MIN_AVAIL} B" in combined
+
+
+def test_freebsd_df_arm_refuses_below_default_threshold(tmp_path):
+    r = _run_gate(
+        tmp_path,
+        df_stub=(str(BSD_AVAIL), False),
+        uname_kernel="FreeBSD",
+    )
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "REFUSED" in r.stdout + r.stderr
+
+
+def test_linux_kernel_keeps_the_gnu_df_arm(tmp_path):
+    """Sanity: with a Linux uname the gate still speaks GNU df — a BSD row
+    shape would otherwise be misparsed as a measurement failure."""
+    r = _run_gate(
+        tmp_path,
+        df_stub=("20000000000", False),
+        uname_kernel="Linux",
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "PASS" in r.stdout + r.stderr
+    assert "avail=20000000000 B" in r.stdout + r.stderr
 
 
 def test_gate_refuses_fail_closed_when_df_measurement_fails(tmp_path):
@@ -229,7 +353,7 @@ def test_gate_measurement_failure_bypass_is_loud_and_explicit(tmp_path):
     )
     assert r.returncode == 0, r.stdout + r.stderr
     combined = r.stdout + r.stderr
-    assert "BYPASSED" in combined
+    assert "stage disk headroom: BYPASSED" in combined
     assert "measurement UNAVAILABLE" in combined
     assert "ENSEMBLE_STAGE_ALLOW_LOW_DISK=1" in combined
     # nothing was measured → the journal field stays unset
@@ -240,7 +364,7 @@ def test_gate_measurement_failure_bypass_is_loud_and_explicit(tmp_path):
 
 
 def _journal_shell(tmp_path: Path, body: str) -> subprocess.CompletedProcess:
-    install = tmp_path / "sbx"
+    install = _assert_not_live(tmp_path / "sbx")
     install.mkdir(parents=True, exist_ok=True)
     env = {
         **os.environ,
@@ -323,6 +447,63 @@ def test_retention_sweep_grep_still_matches_the_staged_row(tmp_path):
     assert "MATCH" in g.stdout, g.stdout + g.stderr
 
 
+def test_staged_row_bypass_shape_is_additive(tmp_path):
+    """Round 2 (item 5): the BYPASS shape — root_avail_bytes + the additive
+    headroom_bypassed:true — rides the row exactly as stage.sh assembles it;
+    core fields stay intact and the key order keeps the additive key last."""
+    install = tmp_path / "sbx"
+    detail = _STAGED_DETAIL.format(install=install)
+    body = (
+        'journal_history_append staged "{d}" '
+        '\'{{"root_avail_bytes":10071240704,"headroom_bypassed":true}}\'\n'.format(
+            d=detail
+        )
+    )
+    r = _journal_shell(tmp_path, body)
+    assert r.returncode == 0, r.stdout + r.stderr
+    journal = json.loads((install / "releases" / "state.json").read_text())
+    entry = journal["history"][-1]
+    assert entry["event"] == "staged"
+    assert entry["detail"].startswith("release vT staged at ")
+    assert entry["root_avail_bytes"] == 10071240704
+    assert entry["headroom_bypassed"] is True
+
+
+def test_bypass_only_row_shape_without_measurement(tmp_path):
+    """Measurement-unavailable bypass: only headroom_bypassed:true rides the
+    row (root_avail_bytes omitted — nothing was measured)."""
+    install = tmp_path / "sbx"
+    detail = _STAGED_DETAIL.format(install=install)
+    body = (
+        'journal_history_append staged "{d}" '
+        '\'{{"headroom_bypassed":true}}\'\n'.format(d=detail)
+    )
+    r = _journal_shell(tmp_path, body)
+    assert r.returncode == 0, r.stdout + r.stderr
+    entry = json.loads((install / "releases" / "state.json").read_text())["history"][-1]
+    assert entry["headroom_bypassed"] is True
+    assert "root_avail_bytes" not in entry
+
+
+@pytest.mark.parametrize("reserved", ["tag", "version", "release"])
+def test_extra_fields_refuse_reserved_version_evidence_keys(tmp_path, reserved):
+    """Round 2 (item 6): tag/version/release are the retirement census's
+    VERSION EVIDENCE (worktree_retire.py reads them as the version blob) —
+    the additive door must refuse them with the same loud argv refusal."""
+    install = tmp_path / "sbx"
+    detail = _STAGED_DETAIL.format(install=install)
+    extra_json = json.dumps({reserved: "v9.9.9"})
+    body = "journal_history_append staged \"" + detail + "\" '" + extra_json + "'\n"
+    r = _journal_shell(tmp_path, body)
+    assert r.returncode != 0, f"reserved key '{reserved}' was accepted"
+    combined = r.stdout + r.stderr
+    assert "reserved" in combined, combined
+    journal = json.loads((install / "releases" / "state.json").read_text())
+    for entry in journal["history"]:
+        assert list(entry.keys()) == ["ts", "event", "detail"], entry
+        assert reserved not in entry
+
+
 def test_extra_fields_refusals_core_field_and_non_object(tmp_path):
     install = tmp_path / "sbx"
     detail = _STAGED_DETAIL.format(install=install)
@@ -353,7 +534,7 @@ def test_extra_fields_refusals_core_field_and_non_object(tmp_path):
 
 def _scratch_repo(tmp_path: Path) -> Path:
     """Scratch checkout with the stage scripts copied in (REPO_ROOT = it)."""
-    repo = tmp_path / "repo"
+    repo = _assert_not_live(tmp_path / "repo")
     (repo / "scripts" / "upgrade").mkdir(parents=True)
     for name in ("stage.sh", "lib.sh", "executor_family.sh"):
         shutil.copy2(UPGRADE_DIR / name, repo / "scripts" / "upgrade" / name)
@@ -396,7 +577,7 @@ def test_entry_level_refusal_via_full_stage_dry_run(tmp_path):
     AND the threshold, and the install dir is left BYTE-UNCHANGED (no
     releases/ dir, no journal, no .env marker — zero side effects)."""
     repo = _scratch_repo(tmp_path)
-    install = tmp_path / "install"
+    install = _assert_not_live(tmp_path / "install")
     install.mkdir()
     before = _tree_snapshot(install)
     env = {
@@ -447,3 +628,7 @@ def test_static_placement_pin_gate_precedes_build_lock_mkdir_journal():
     # the measured avail is threaded to the journal row
     assert "export STAGE_ROOT_AVAIL_BYTES" in text
     assert "root_avail_bytes" in text
+    # round 2 (item 5): the bypass flag rides the staged row too — and the
+    # NON-bypass assembly must not add keys unconditionally
+    assert "STAGE_HEADROOM_BYPASSED" in text
+    assert "headroom_bypassed" in text

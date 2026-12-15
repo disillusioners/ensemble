@@ -69,6 +69,9 @@
 # the LOCAL checkout; no VCS pull/fetch/clone is ever issued.
 #
 # Bash 3.2 / BSD tools only (macOS). No flock(1).
+# (The stage headroom gate keeps that contract: its df probe dispatches on
+# `uname -s` — portable `df -k` on Darwin/*BSD, `df -B1 --output` on
+# GNU/Linux — see _stage_disk_headroom_gate; both arms are stub-tested.)
 
 # NOTE on patterns: agent dir names contain glob metacharacters (e.g.
 # tidier[v2]) — every ${var#pattern} / ${var%pattern} string op that
@@ -2396,10 +2399,19 @@ journal_in_flight() {
 #
 # Stage-only: called from stage.sh's entry; NO existing promote-path
 # behaviour changes.
+#
+# ONE constant for the floor (round 2): STAGE_DISK_MIN_AVAIL_BYTES_DEFAULT.
+# It mirrors daemon/constants.py DISK_WATCHDOG_CAUTION_BYTES (12884901888,
+# 12 GiB) — a COMMENT cross-reference only, never an import: the executor
+# script family ships as plain bash and cannot read the daemon's Python
+# constants. If the two floors ever diverge, it must be a DELIBERATE edit
+# in both places.
+STAGE_DISK_MIN_AVAIL_BYTES_DEFAULT=12884901888
+
 _stage_disk_min_avail_bytes() {
     local raw="${ENSEMBLE_STAGE_MIN_AVAIL_BYTES:-}"
     case "$raw" in
-        "") printf '%s\n' 12884901888; return 0 ;;
+        "") printf '%s\n' "$STAGE_DISK_MIN_AVAIL_BYTES_DEFAULT"; return 0 ;;
     esac
     # digits only, 1..15 digits, and numerically >= 1 — anything else is an
     # INVALID override and yields the default (never a zero threshold)
@@ -2407,7 +2419,7 @@ _stage_disk_min_avail_bytes() {
         && [ "$(awk -v v="$raw" 'BEGIN{print (v + 0 >= 1) ? 1 : 0}')" = "1" ]; then
         printf '%s\n' "$raw"
     else
-        printf '%s\n' 12884901888
+        printf '%s\n' "$STAGE_DISK_MIN_AVAIL_BYTES_DEFAULT"
     fi
 }
 
@@ -2416,7 +2428,11 @@ _stage_disk_headroom_gate() {
     # rc 0 → PASS (or loud bypass); the measured avail (bytes) is exported
     #   as STAGE_ROOT_AVAIL_BYTES for the `staged` journal row. Unset when
     #   the measurement itself failed (nothing was measured — the additive
-    #   journal field is then omitted).
+    #   journal field is then omitted). STAGE_HEADROOM_BYPASSED=1 is
+    #   exported when the ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 override ran —
+    #   the `staged` row then also carries the additive
+    #   `headroom_bypassed:true` (round 2; house discipline: overrides are
+    #   journaled, never silent).
     # rc 1 → REFUSE; the caller exits 78 (config/environment refuse).
     local target="${1:-}"
     if [ -z "$target" ]; then
@@ -2424,6 +2440,7 @@ _stage_disk_headroom_gate() {
         return 1
     fi
     local threshold probe df_row avail mount avail_gib min_gib is_low
+    STAGE_HEADROOM_BYPASSED=""
     threshold="$(_stage_disk_min_avail_bytes)"
     probe="$target"
     while [ ! -d "$probe" ]; do
@@ -2434,18 +2451,33 @@ _stage_disk_headroom_gate() {
         _warn "stage disk headroom: no existing ancestor of '$target' to measure — refusing (fail-closed; escape: ENSEMBLE_STAGE_ALLOW_LOW_DISK=1)"
         return 1
     fi
-    # ONE df call; tab-join so a mount path containing spaces survives.
-    df_row="$(LC_ALL=C df -B1 --output=avail,target "$probe" 2>/dev/null \
-        | awk 'NR==2{printf "%s\t%s", $1, $2}')"
+    # ONE df call; uname dispatch (round 2) keeps the lib.sh shell contract
+    # (Bash 3.2 / BSD tools, macOS included): GNU/Linux keeps the
+    # `df -B1 --output=avail,target` form; Darwin/*BSD use portable `df -k`
+    # (avail = column 4, 1K blocks → ×1024). Both arms are stub-tested in
+    # tests/unit/test_stage_disk_headroom_gate.py.
+    local kernel
+    kernel="$(uname -s 2>/dev/null || printf 'unknown')"
+    case "$kernel" in
+        Darwin|*BSD*)
+            df_row="$(LC_ALL=C df -k "$probe" 2>/dev/null \
+                | awk 'NR==2{printf "%s\t%s", $4 * 1024, $NF}')"
+            ;;
+        *)
+            df_row="$(LC_ALL=C df -B1 --output=avail,target "$probe" 2>/dev/null \
+                | awk 'NR==2{printf "%s\t%s", $1, $2}')"
+            ;;
+    esac
     avail="${df_row%%$'\t'*}"
     mount="${df_row#*$'\t'}"
     case "$avail" in
         ''|*[!0-9]*)
             if [ "${ENSEMBLE_STAGE_ALLOW_LOW_DISK:-}" = "1" ]; then
+                STAGE_HEADROOM_BYPASSED=1
                 _log "stage disk headroom: BYPASSED — measurement UNAVAILABLE (df failed for '$probe') and ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 was set EXPLICITLY: proceeding WITHOUT a headroom verdict (operator-accepted risk)"
                 return 0
             fi
-            _warn "stage disk headroom: REFUSED — available space could NOT be measured (df failed for '$probe'; GNU df with --output required) — refusing fail-closed (escape: fix df, or set ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 explicitly)"
+            _warn "stage disk headroom: REFUSED — available space could NOT be measured (df failed for '$probe') — refusing fail-closed (escape: fix df, or set ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 explicitly)"
             return 1
             ;;
     esac
@@ -2459,6 +2491,7 @@ _stage_disk_headroom_gate() {
     fi
     if [ "${ENSEMBLE_STAGE_ALLOW_LOW_DISK:-}" = "1" ]; then
         STAGE_ROOT_AVAIL_BYTES="$avail"
+        STAGE_HEADROOM_BYPASSED=1
         _log "stage disk headroom: BYPASSED — ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 was set EXPLICITLY: proceeding BELOW the headroom floor — avail=${avail} B (${avail_gib} GiB) < min=${threshold} B (${min_gib} GiB) on fs '${mount}' holding ${target} (operator-accepted risk)"
         return 0
     fi
