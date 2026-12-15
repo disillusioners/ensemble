@@ -104,8 +104,18 @@ export class ScheduleCardComponent {
   /** The owner marker badge ('system'). */
   readonly ownerLabel = computed(() => (this.isSystem() ? 'system' : 'user'));
 
-  /** The typed reason: owner marker + the API refusal code. */
-  readonly readOnlyReason = computed(() => systemScheduleReadOnlyReason(this.schedule()));
+  /** The typed reason: owner marker + the API refusal code (edit verb). */
+  readonly readOnlyReason = computed(() => systemScheduleReadOnlyReason(this.schedule(), 'update'));
+
+  /** The typed reason for the DELETE control (its own refusal code). */
+  readonly deleteReadOnlyReason = computed(() =>
+    systemScheduleReadOnlyReason(this.schedule(), 'delete'),
+  );
+
+  /** The typed reason for RUN NOW (its own refusal code). */
+  readonly runNowReadOnlyReason = computed(() =>
+    systemScheduleReadOnlyReason(this.schedule(), 'run-now'),
+  );
 
   /**
    * The event-driven line of a condition-driven row — NEVER a timestamp.
@@ -131,7 +141,10 @@ export class ScheduleCardComponent {
   readonly triggerDisabledReason = computed(() => {
     if (this.schedule().status === 'running') return '';
     if (this.isSystem()) {
-      return `${this.readOnlyReason()} A system-owned row cannot be started by hand.`;
+      return (
+        `${this.runNowReadOnlyReason()} RUN NOW needs an armed row, and a ` +
+        'system-owned row cannot be started by hand.'
+      );
     }
     return 'To use the trigger feature you need to start the schedule first.';
   });

@@ -37,10 +37,46 @@
 import type { Schedule } from './scheduler.model';
 
 /**
- * The typed refusal code the daemon returns for a write to a system-owned
- * row (HTTP 403). Mirrors the REST mapping in daemon/routers/schedules.py.
+ * The refusal codes the daemon answers a system-owned write with.
+ *
+ * The daemon's row class (daemon/services/schedule_row_class.py) owns a
+ * CLOSED vocabulary: ONE reason code per refused verb family. The FE
+ * mirrors it so the pre-flight reason it shows names the code the daemon
+ * will answer with.
+ *
+ * NOTE: the daemon's REFUSAL MESSAGE embeds the code too
+ * (``build_refusal_message`` renders ``... is SYSTEM-OWNED (protected)
+ * [SYSTEM_SCHEDULE_DELETE]: ...``), so the code is visible even while a
+ * REST route still maps the envelope to the legacy
+ * ``SCHEDULE_SYSTEM_OWNED`` alias. Whatever code the daemon answers with
+ * is what the FE surfaces (``formatApiRefusal``) — the FE never rewrites
+ * it.
  */
-export const SYSTEM_SCHEDULE_REFUSAL_CODE = 'SCHEDULE_SYSTEM_OWNED';
+export const SYSTEM_SCHEDULE_REFUSAL_CODES = {
+  'create-as-system': 'SYSTEM_SCHEDULE_CREATE_AS_SYSTEM',
+  update: 'SYSTEM_SCHEDULE_UPDATE',
+  'condition-edit': 'SYSTEM_SCHEDULE_CONDITION_EDIT',
+  pause: 'SYSTEM_SCHEDULE_PAUSE',
+  resume: 'SYSTEM_SCHEDULE_RESUME',
+  stop: 'SYSTEM_SCHEDULE_STOP',
+  start: 'SYSTEM_SCHEDULE_START',
+  cancel: 'SYSTEM_SCHEDULE_CANCEL',
+  delete: 'SYSTEM_SCHEDULE_DELETE',
+  'enable-disable-toggle': 'SYSTEM_SCHEDULE_ENABLE_DISABLE',
+  'config-replace': 'SYSTEM_SCHEDULE_CONFIG_REPLACE',
+  'run-now': 'SYSTEM_SCHEDULE_RUN_NOW_FENCE_REFUSED',
+} as const satisfies Record<string, string>;
+
+/** The verb families of the daemon's closed refusal vocabulary. */
+export type SystemScheduleVerb = keyof typeof SYSTEM_SCHEDULE_REFUSAL_CODES;
+
+/**
+ * The LEGACY alias some REST routes still put in the refusal envelope
+ * (``{"code": "SCHEDULE_SYSTEM_OWNED"}``) — the pre-row-class mapping.
+ * The FE surfaces whatever arrives; this constant names the alias for
+ * readers of the code.
+ */
+export const LEGACY_SYSTEM_SCHEDULE_REFUSAL_CODE = 'SCHEDULE_SYSTEM_OWNED';
 
 /**
  * The condition language's operators, rendered readably. The frozen
@@ -136,12 +172,25 @@ export function eventDrivenLabel(schedule: Schedule | null | undefined): string 
  * The typed reason rendered on every disabled control of a system row: the
  * OWNER MARKER plus the API REFUSAL CODE the daemon would answer with.
  */
-export function systemScheduleReadOnlyReason(schedule: Schedule | null | undefined): string {
+/**
+ * The typed reason rendered on a disabled control of a system row: the
+ * OWNER MARKER plus the API REFUSAL CODE the daemon answers that verb
+ * with.
+ *
+ * The verb decides the code (a delete refusal is
+ * ``SYSTEM_SCHEDULE_DELETE``, a stop refusal ``SYSTEM_SCHEDULE_STOP``) —
+ * the daemon's row class owns ONE code per verb family.
+ */
+export function systemScheduleReadOnlyReason(
+  schedule: Schedule | null | undefined,
+  verb: SystemScheduleVerb = 'update',
+): string {
   const key = readSystemKey(schedule);
   const keyPart = key ? `, key=${key}` : '';
+  const code = SYSTEM_SCHEDULE_REFUSAL_CODES[verb];
   return (
     `System-owned schedule — read-only ` +
-    `(owner=system${keyPart}, code=${SYSTEM_SCHEDULE_REFUSAL_CODE}).`
+    `(owner=system${keyPart}, code=${code}).`
   );
 }
 

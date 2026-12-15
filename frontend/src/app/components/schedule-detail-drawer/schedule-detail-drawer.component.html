@@ -444,7 +444,7 @@
         </span>
         @if (!showDeleteConfirm()) {
           <span
-            [matTooltip]="readOnlyReason()"
+            [matTooltip]="deleteReadOnlyReason()"
             [matTooltipDisabled]="!isSystem()"
             matTooltipPosition="above">
             <button mat-stroked-button
@@ -454,8 +454,7 @@
               <mat-icon>delete</mat-icon>
               Delete
             </button>
-          </span>
-        } @else {
+          </span>        } @else {
           <div class="delete-confirm">
             <span>Delete this schedule?</span>
             <button mat-button

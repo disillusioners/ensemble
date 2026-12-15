@@ -21,6 +21,7 @@ import {
   formatApiRefusal,
   isSystemSchedule,
   systemScheduleReadOnlyReason,
+  type SystemScheduleVerb,
 } from '../../models/system-schedule.model';
 import {
   readShowTerminalPreference,
@@ -360,10 +361,13 @@ export class SchedulesComponent implements OnInit, OnDestroy {
    * refusal is stated to the operator with its typed reason (owner marker +
    * API refusal code).
    */
-  private refuseSystemOwnedWrite(schedule: Schedule): boolean {
+  private refuseSystemOwnedWrite(
+    schedule: Schedule,
+    verb: SystemScheduleVerb = 'update',
+  ): boolean {
     if (!isSystemSchedule(schedule)) return false;
     this.snackBar.open(
-      systemScheduleReadOnlyReason(schedule),
+      systemScheduleReadOnlyReason(schedule, verb),
       'Dismiss',
       {
         duration: 5000,
@@ -374,7 +378,7 @@ export class SchedulesComponent implements OnInit, OnDestroy {
   }
 
   protected onEditSchedule(schedule: Schedule): void {
-    if (this.refuseSystemOwnedWrite(schedule)) return;
+    if (this.refuseSystemOwnedWrite(schedule, 'update')) return;
     const dialogRef = this.dialog.open(ScheduleCreateDialogComponent, {
       width: '600px',
       panelClass: 'dark-modal-panel',
@@ -444,7 +448,9 @@ export class SchedulesComponent implements OnInit, OnDestroy {
   }
 
   protected onDeleteSchedule(schedule: Schedule): void {
-    if (this.refuseSystemOwnedWrite(schedule)) return;
+    // The REST DELETE is the CANCEL verb (terminal) — the daemon's cancel
+    // verb family owns the refusal code.
+    if (this.refuseSystemOwnedWrite(schedule, 'cancel')) return;
     if (!confirm(`Are you sure you want to delete "${schedule.name}"?`)) {
       return;
     }
@@ -503,7 +509,7 @@ export class SchedulesComponent implements OnInit, OnDestroy {
 
   protected onToggleScheduleStatus(event: { schedule: Schedule; action: ActionType }): void {
     const { schedule, action } = event;
-    if (this.refuseSystemOwnedWrite(schedule)) return;
+    if (this.refuseSystemOwnedWrite(schedule, action === 'start' ? 'start' : 'stop')) return;
 
     if (action === 'start') {
       this.schedulerService.startSchedule(schedule.id).subscribe({

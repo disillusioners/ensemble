@@ -136,7 +136,7 @@
 
     <!-- Delete (read-only on a system-owned row) -->
     <span
-      [matTooltip]="isSystem() ? readOnlyReason() : 'Delete schedule'"
+      [matTooltip]="isSystem() ? deleteReadOnlyReason() : 'Delete schedule'"
       matTooltipPosition="above">
       <button
         mat-icon-button

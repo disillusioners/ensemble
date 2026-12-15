@@ -14,8 +14,12 @@ export type ExecutionStatus = 'pending' | 'running' | 'completed' | 'failed';
 
 // Who owns a schedule row.
 // 'system' — minted by a daemon service (system-owned ⇒ read-only);
-// 'user'  — created by an agent/operator.
-export type ScheduleOwner = 'system' | 'user';
+// 'agent'/'user' — created by an agent/operator.
+//
+// The daemon's row class owns a CLOSED owner vocabulary of
+// "system" | "agent" (daemon/services/schedule_row_class.py); "user" is
+// accepted as the synonym the row-class contract was written with.
+export type ScheduleOwner = 'system' | 'agent' | 'user';
 
 // Session mode type
 export type SessionMode = 'new_session' | 'reuse_session';
@@ -36,6 +40,9 @@ export interface ScheduleConfiguration {
   // language). A row that carries one is EVENT-DRIVEN: it fires on a
   // condition, not on a clock.
   condition?: Record<string, unknown>;
+  // The SYSTEM IDENTITY key of a system-owned row (never the label). A row
+  // carrying it is a daemon-minted system row ⇒ read-only.
+  system_key?: string;
 }
 
 // Main Schedule entity

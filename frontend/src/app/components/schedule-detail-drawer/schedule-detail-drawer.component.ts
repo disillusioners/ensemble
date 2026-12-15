@@ -26,6 +26,7 @@ import {
   formatApiRefusal,
   isSystemSchedule,
   systemScheduleReadOnlyReason,
+  type SystemScheduleVerb,
 } from '../../models/system-schedule.model';
 
 @Component({
@@ -81,13 +82,14 @@ export class ScheduleDetailDrawerComponent {
   /**
    * REFUSE a write to a system-owned row client-side.
    *
-   * The daemon is the authority (HTTP 403 + SCHEDULE_SYSTEM_OWNED), but the
-   * FE must never ISSUE a write it already knows will be refused — the
-   * refusal is stated locally, with the typed reason.
+   * The daemon is the authority (HTTP 403 + a SYSTEM_SCHEDULE_* refusal
+   * code), but the FE must never ISSUE a write it already knows will be
+   * refused — the refusal is stated locally, with the typed reason of the
+   * verb that was refused.
    */
-  private refuseIfSystemOwned(): boolean {
+  private refuseIfSystemOwned(verb: SystemScheduleVerb = 'update'): boolean {
     if (!this.isSystem()) return false;
-    this.actionError.set(this.readOnlyReason());
+    this.actionError.set(systemScheduleReadOnlyReason(this.schedule(), verb));
     return true;
   }
 
@@ -135,8 +137,18 @@ export class ScheduleDetailDrawerComponent {
   /** The owner marker badge ('system'). */
   readonly ownerLabel = computed(() => (this.isSystem() ? 'system' : 'user'));
 
-  /** The typed reason: owner marker + the API refusal code. */
-  readonly readOnlyReason = computed(() => systemScheduleReadOnlyReason(this.schedule()));
+  /** The typed reason: owner marker + the API refusal code (edit verb). */
+  readonly readOnlyReason = computed(() => systemScheduleReadOnlyReason(this.schedule(), 'update'));
+
+  /** The typed reason for the DELETE control (its own refusal code). */
+  readonly deleteReadOnlyReason = computed(() =>
+    systemScheduleReadOnlyReason(this.schedule(), 'delete'),
+  );
+
+  /** The typed reason for RUN NOW (its own refusal code). */
+  readonly runNowReadOnlyReason = computed(() =>
+    systemScheduleReadOnlyReason(this.schedule(), 'run-now'),
+  );
 
   /** The event-driven line of a condition-driven row — NEVER a timestamp. */
   readonly eventDriven = computed(() => eventDrivenLabel(this.schedule()));
@@ -153,7 +165,10 @@ export class ScheduleDetailDrawerComponent {
   readonly triggerDisabledReason = computed(() => {
     if (this.schedule()?.status === 'running') return '';
     if (this.isSystem()) {
-      return `${this.readOnlyReason()} A system-owned row cannot be started by hand.`;
+      return (
+        `${this.runNowReadOnlyReason()} RUN NOW needs an armed row, and a ` +
+        'system-owned row cannot be started by hand.'
+      );
     }
     return 'To use the trigger feature you need to start the schedule first.';
   });
@@ -279,7 +294,7 @@ export class ScheduleDetailDrawerComponent {
   }
 
   onStartEdit(): void {
-    if (this.refuseIfSystemOwned()) return;
+    if (this.refuseIfSystemOwned('update')) return;
     const schedule = this.schedule();
     if (schedule) {
       this.editingName.set(schedule.name);
@@ -302,7 +317,7 @@ export class ScheduleDetailDrawerComponent {
     const schedule = this.schedule();
     const config = this.editingConfig();
     if (!schedule || !config) return;
-    if (this.refuseIfSystemOwned()) return;
+    if (this.refuseIfSystemOwned('update')) return;
 
     this.actionLoading.set(true);
 
@@ -332,7 +347,7 @@ export class ScheduleDetailDrawerComponent {
   onStart(): void {
     const schedule = this.schedule();
     if (!schedule) return;
-    if (this.refuseIfSystemOwned()) return;
+    if (this.refuseIfSystemOwned('start')) return;
 
     this.actionLoading.set(true);
     this.schedulerService.startSchedule(schedule.id).subscribe({
@@ -350,7 +365,7 @@ export class ScheduleDetailDrawerComponent {
   onStop(): void {
     const schedule = this.schedule();
     if (!schedule) return;
-    if (this.refuseIfSystemOwned()) return;
+    if (this.refuseIfSystemOwned('stop')) return;
 
     this.actionLoading.set(true);
     this.schedulerService.stopSchedule(schedule.id).subscribe({
@@ -388,7 +403,7 @@ export class ScheduleDetailDrawerComponent {
   onDelete(): void {
     const schedule = this.schedule();
     if (!schedule) return;
-    if (this.refuseIfSystemOwned()) return;
+    if (this.refuseIfSystemOwned('delete')) return;
 
     this.actionLoading.set(true);
     this.schedulerService.deleteSchedule(schedule.id).subscribe({

@@ -35,7 +35,7 @@ import { SchedulesComponent } from './schedules.component';
 import { ApiService } from '../../services/api.service';
 import type { Schedule, ScheduleListResponse } from '../../models/scheduler.model';
 import {
-  SYSTEM_SCHEDULE_REFUSAL_CODE,
+  SYSTEM_SCHEDULE_REFUSAL_CODES,
   eventDrivenLabel,
   formatApiRefusal,
   isEventDrivenSchedule,
@@ -154,7 +154,7 @@ describe('SchedulesComponent — system-owned row', () => {
       expectNoWrite();
       const message = (snackBar.open as jest.Mock).mock.calls[0][0] as string;
       expect(message).toContain('owner=system');
-      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['update']);
     });
 
     it('DELETE issues no request and states the typed reason', () => {
@@ -165,7 +165,7 @@ describe('SchedulesComponent — system-owned row', () => {
       expect(confirmSpy).not.toHaveBeenCalled();
       const message = (snackBar.open as jest.Mock).mock.calls[0][0] as string;
       expect(message).toContain('owner=system');
-      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['cancel']);
     });
 
     it('PAUSE/RESUME issues no request and states the typed reason', () => {
@@ -174,7 +174,7 @@ describe('SchedulesComponent — system-owned row', () => {
       expectNoWrite();
       const message = (snackBar.open as jest.Mock).mock.calls[0][0] as string;
       expect(message).toContain('owner=system');
-      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['stop']);
     });
 
     it('a USER row is NOT refused (the guard is scoped to system-owned rows)', () => {
@@ -205,14 +205,14 @@ describe('SchedulesComponent — system-owned row', () => {
       req.flush(
         {
           detail: {
-            code: SYSTEM_SCHEDULE_REFUSAL_CODE,
+            code: SYSTEM_SCHEDULE_REFUSAL_CODES['run-now'],
             message: 'REFUSED — schedule is SYSTEM-OWNED (protected)',
           },
         },
         { status: 403, statusText: 'Forbidden' },
       );
       const message = (snackBar.open as jest.Mock).mock.calls[0][0] as string;
-      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['run-now']);
       expect(message).toContain('REFUSED');
     });
   });
@@ -226,14 +226,20 @@ describe('SchedulesComponent — system-owned row', () => {
       expect(modelSrc).toContain('condition_summary?: string');
     });
 
-    it('the refusal code mirrors the daemon REST mapping', () => {
-      expect(SYSTEM_SCHEDULE_REFUSAL_CODE).toBe('SCHEDULE_SYSTEM_OWNED');
-      expect(systemModelSrc).toContain("export const SYSTEM_SCHEDULE_REFUSAL_CODE = 'SCHEDULE_SYSTEM_OWNED'");
+    it('the refusal vocabulary mirrors the daemon row class (one code per verb)', () => {
+      expect(SYSTEM_SCHEDULE_REFUSAL_CODES['update']).toBe('SYSTEM_SCHEDULE_UPDATE');
+      expect(SYSTEM_SCHEDULE_REFUSAL_CODES['delete']).toBe('SYSTEM_SCHEDULE_DELETE');
+      expect(SYSTEM_SCHEDULE_REFUSAL_CODES['cancel']).toBe('SYSTEM_SCHEDULE_CANCEL');
+      expect(SYSTEM_SCHEDULE_REFUSAL_CODES['stop']).toBe('SYSTEM_SCHEDULE_STOP');
+      expect(SYSTEM_SCHEDULE_REFUSAL_CODES['start']).toBe('SYSTEM_SCHEDULE_START');
+      expect(systemModelSrc).toContain('SYSTEM_SCHEDULE_REFUSAL_CODES');
     });
 
     it('the page binds the typed reason to every write handler', () => {
-      expect(pageSrc).toContain('private refuseSystemOwnedWrite(schedule: Schedule): boolean');
-      expect(pageSrc).toContain('if (this.refuseSystemOwnedWrite(schedule)) return;');
+      expect(pageSrc).toContain('private refuseSystemOwnedWrite(');
+      expect(pageSrc).toContain("refuseSystemOwnedWrite(schedule, 'update')");
+      expect(pageSrc).toContain("refuseSystemOwnedWrite(schedule, 'cancel')");
+      expect(pageSrc).toContain("action === 'start' ? 'start' : 'stop'");
     });
   });
 
@@ -265,9 +271,14 @@ describe('SchedulesComponent — system-owned row', () => {
 
     it('the refusal is rendered as code + message', () => {
       const refusal = formatApiRefusal({
-        error: { detail: { code: SYSTEM_SCHEDULE_REFUSAL_CODE, message: 'REFUSED — protected' } },
+        error: {
+          detail: {
+            code: SYSTEM_SCHEDULE_REFUSAL_CODES['delete'],
+            message: 'REFUSED — protected',
+          },
+        },
       });
-      expect(refusal).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+      expect(refusal).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['delete']);
       expect(refusal).toContain('REFUSED');
     });
   });

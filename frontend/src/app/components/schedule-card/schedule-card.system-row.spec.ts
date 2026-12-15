@@ -19,7 +19,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { ScheduleCardComponent } from './schedule-card.component';
 import type { Schedule } from '../../models/scheduler.model';
-import { SYSTEM_SCHEDULE_REFUSAL_CODE } from '../../models/system-schedule.model';
+import { SYSTEM_SCHEDULE_REFUSAL_CODES } from '../../models/system-schedule.model';
 
 /** A system-owned, condition-driven row (the disk-watchdog backstop shape). */
 function makeSystemRow(overrides: Partial<Schedule> = {}): Schedule {
@@ -178,7 +178,22 @@ describe('ScheduleCardComponent — system-owned (event-driven) row', () => {
     it('the typed reason carries the owner marker AND the API refusal code', () => {
       render(makeSystemRow());
       expect(component.readOnlyReason()).toContain('owner=system');
-      expect(component.readOnlyReason()).toContain(SYSTEM_SCHEDULE_REFUSAL_CODE);
+      expect(component.readOnlyReason()).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['update']);
+    });
+
+    it('the DELETE control carries its OWN refusal code (one code per verb)', () => {
+      render(makeSystemRow());
+      expect(component.deleteReadOnlyReason()).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['delete']);
+      expect(component.deleteReadOnlyReason()).not.toContain(
+        SYSTEM_SCHEDULE_REFUSAL_CODES['update'],
+      );
+    });
+
+    it('the RUN NOW reason carries the run-now refusal code', () => {
+      render(makeSystemRow({ status: 'stopped' }));
+      expect(component.triggerDisabledReason()).toContain(
+        SYSTEM_SCHEDULE_REFUSAL_CODES['run-now'],
+      );
     });
 
     it('the typed reason names the system identity when the row carries one', () => {
