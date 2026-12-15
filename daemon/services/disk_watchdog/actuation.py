@@ -44,15 +44,18 @@ import logging
 import os
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from . import fences as fences_mod
+from . import storage
 from .config import WatchdogConfig
 from .evaluator import (
     KIND_DISK_CLEANUP,
     KIND_WORKTREE_RECLAIM,
     ReclaimVerdict,
 )
+from .fences import POST_VOID_BACKOFF_S
 
 logger = logging.getLogger(__name__)
 
@@ -753,6 +756,49 @@ class Actuator:
                     "RELEASE failed"
                 )
 
+    def _apply_post_void_backoff(self) -> None:
+        """C3 review: the post-void backoff on the DISPATCH-FAILURE path.
+
+        The dispatch-FAILURE settle (``fut.exception()`` / phantom lane)
+        voided the anchor and re-armed the token with NO backoff — so a
+        degraded queue re-dispatched EVERY tick (~60 s, 10 s floor), each
+        attempt reserving a FRESH anchor whose id defeat the settle-alert
+        dedupe. This writes the SAME K2 backoff row the service's
+        lane-outcome path writes (``service._check_lane_outcome`` →
+        ``storage.set_backoff``, ``POST_VOID_BACKOFF_S``) — one store,
+        one semantics: ``Fences.pre_dispatch`` (``_backoff_reason``)
+        refuses retries for the window. Best-effort: a failed write is
+        logged LOUD and the alert still fires (the K2 posture — a lost
+        backoff only re-admits the storm, never a wrong dispatch).
+
+        NOT written on the cancel-BEFORE-entry compensation (a provably
+        jobless dispatch is a CLEAN retry — the documented intent) nor on
+        the reserved-UNKNOWN outcome (the standing reservation already
+        bars rule 6).
+        """
+        try:
+            population = self._fences.population()
+        except Exception:  # noqa: BLE001 — best-effort, logged LOUD
+            logger.exception(
+                "[disk-watchdog] post-void backoff: population read "
+                "FAILED — no backoff row written"
+            )
+            return
+        try:
+            storage.set_backoff(
+                self._engine,
+                population,
+                (
+                    datetime.now(timezone.utc)
+                    + timedelta(seconds=POST_VOID_BACKOFF_S)
+                ).isoformat(),
+            )
+        except Exception:  # noqa: BLE001 — the alert still fires
+            logger.exception(
+                "[disk-watchdog] post-void backoff write FAILED — a "
+                "failing dispatch may re-dispatch each tick"
+            )
+
     def _settle_dispatch_by_outcome(
         self,
         fut: Any,
@@ -841,14 +887,22 @@ class Actuator:
                     text=(
                         "disk watchdog dispatch FAILED "
                         f"({type(exc).__name__}: {exc}) — anchor {anchor_id} "
-                        "voided and the token re-armed."
+                        "voided, the token re-armed and a retry is refused "
+                        f"for {POST_VOID_BACKOFF_S}s (post-void backoff)."
                     ),
                     payload={
                         "anchor_id": anchor_id,
                         "error": f"{type(exc).__name__}: {exc}",
+                        "error_class": type(exc).__name__,
                         "action": "compensated",
                     },
                 )
+                # C3 review: the failure void alone let the NEXT tick
+                # re-dispatch immediately (a degraded queue re-dispatched
+                # every tick). Write the SAME K2 backoff the lane-outcome
+                # path writes so pre_dispatch refuses retries for the
+                # window.
+                self._apply_post_void_backoff()
                 return
             job = fut.result()
             lane_ref = str(getattr(job, "job_id", "") or "")
@@ -863,11 +917,17 @@ class Actuator:
                     settlement,
                     text=(
                         "disk watchdog dispatch returned an id-less job "
-                        f"(phantom) — anchor {anchor_id} voided and the token "
-                        "re-armed."
+                        f"(phantom) — anchor {anchor_id} voided, the token "
+                        f"re-armed and a retry is refused for "
+                        f"{POST_VOID_BACKOFF_S}s (post-void backoff)."
                     ),
-                    payload={"anchor_id": anchor_id, "action": "compensated"},
+                    payload={
+                        "anchor_id": anchor_id,
+                        "error_class": "id-less-job",
+                        "action": "compensated",
+                    },
                 )
+                self._apply_post_void_backoff()
                 return
             # A REAL lane: claim the bar, then ANNOUNCE (D4 — tracked task).
             if anchor_id is not None:
@@ -926,14 +986,27 @@ class Actuator:
             )
             return
         # I3: settle alerts must NOT share one ("dispatched_lane", "")
-        # slot under the 30-min dedupe — key by (action, anchor).
+        # slot under the 30-min dedupe — key by (action, error_class,
+        # population). C3 review: the key was (action, ANCHOR) — but a
+        # persistently failing dispatch reserves a FRESH anchor every
+        # attempt, so the key never repeated and ``_alert_once`` could
+        # not dedupe the storm (~1-2 CRITICAL alerts per tick). The
+        # failure CLASS is the stable per-outcome discriminator (one slot
+        # per action × class × population — different outcomes still
+        # never share); the anchor id stays in the payload/text for
+        # forensics.
+        try:
+            population = str(self._fences.population())
+        except Exception:  # noqa: BLE001 — the key must build
+            population = "unknown-population"
         emit_payload = dict(payload)
         emit_payload.setdefault(
             "alert_key",
             [
                 "settle",
                 str(payload.get("action", "unknown")),
-                str(payload.get("anchor_id", "na")),
+                str(payload.get("error_class", "na")),
+                population,
             ],
         )
         try:

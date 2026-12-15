@@ -839,10 +839,38 @@ async def test_i3_settle_alert_keys_are_distinct(engine):
     act = Actuator(
         engine, _cfg(), evaluator=ev, fences=fences, alert_emitter=emitter
     )
+    # C3 review: the key is (action, error_class, population) —
+    # anchor-INDEPENDENT (a fresh anchor per failed attempt must not
+    # defeat the dedupe); DIFFERENT failure classes still never share a
+    # slot (the I3 intent).
     act._emit_settle_alert(
         severity="caution",
         text="x",
         payload={"action": "compensated", "anchor_id": 7},
     )
-    assert await _wait_for(lambda: bool(alerts))
-    assert alerts[0]["payload"]["alert_key"] == ["settle", "compensated", "7"]
+    act._emit_settle_alert(
+        severity="caution",
+        text="y",
+        payload={
+            "action": "compensated",
+            "anchor_id": 8,
+            "error_class": "ValueError",
+        },
+    )
+    assert await _wait_for(lambda: len(alerts) >= 2)
+    assert alerts[0]["payload"]["alert_key"] == [
+        "settle",
+        "compensated",
+        "na",
+        fences.population(),
+    ]
+    assert alerts[1]["payload"]["alert_key"] == [
+        "settle",
+        "compensated",
+        "ValueError",
+        fences.population(),
+    ]
+    assert (
+        alerts[0]["payload"]["alert_key"]
+        != alerts[1]["payload"]["alert_key"]
+    ), "distinct failure classes must never share a dedupe slot"
