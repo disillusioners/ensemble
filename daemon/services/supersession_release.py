@@ -339,6 +339,7 @@ async def _release_schedule_configs(
     with an unclassified ``SystemOwnedScheduleError``.
     """
     from daemon.repositories.source.repository import SQLModelSourceRepository
+    from daemon.services.schedule_row_class import is_system_row
 
     source_repo = SQLModelSourceRepository(engine)
     scan = _rescan_arms(source_repo, instance_id)
@@ -370,7 +371,17 @@ async def _release_schedule_configs(
         # ``SystemOwnedScheduleError`` — an unclassified failure that
         # recorded ``failed`` and wedged the tombstone ``pending``
         # forever (the reconcile re-hit the same refusal on every pass).
-        if getattr(row, "system_owned", None) is True:
+        #
+        # CANONICAL CLASSIFIER (component 1.3(b), 2026-12-15): the gate is
+        # ``is_system_row`` — flag OR non-empty ``config["system_key"]``,
+        # the ONE row-class rule (same decision the legacy wrapper at
+        # ``scheduling_service.py::release_schedules_for_supersede``
+        # already enforces). A KEY-ONLY system row (a planted
+        # ``config.system_key`` without the flag) was previously passed
+        # straight to ``cancel_schedule`` — whose C2 guard then refused it
+        # as an UNCLASSIFIED ``failed`` receipt that wedged the tombstone.
+        # Now it is a decided non-release, like every other surface.
+        if is_system_row(row):
             logger.warning(
                 "supersede release SKIPPED system-owned schedule: "
                 "source_id=%s, label=%r, predecessor_instance=%s "
@@ -513,6 +524,7 @@ async def _release_schedule_executions(
         ScheduleExecution,
     )
     from daemon.repositories.source.repository import SQLModelSourceRepository
+    from daemon.services.schedule_row_class import is_system_row
     from sqlmodel import Session, update
 
     exec_rows = 0
@@ -560,7 +572,14 @@ async def _release_schedule_executions(
         # is correct by construction — P is TERMINATED, so its deferred
         # deliveries must not fire; the protected schedule row itself
         # stays armed and keeps its own (future) deliveries.
-        if getattr(row, "system_owned", None) is True:
+        #
+        # CANONICAL CLASSIFIER (component 1.3(b), 2026-12-15): the gate is
+        # ``is_system_row`` — flag OR non-empty ``config["system_key"]``.
+        # A KEY-ONLY system row was previously passed straight through
+        # this gate (the carrier reset WOULD have landed on a
+        # system-classified row) — now it is a decided non-release,
+        # matching the R5 gate and the legacy wrapper.
+        if is_system_row(row):
             logger.warning(
                 "supersede release SKIPPED system-owned schedule carrier: "
                 "source_id=%s, label=%r, predecessor_instance=%s "

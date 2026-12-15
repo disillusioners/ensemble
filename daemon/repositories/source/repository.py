@@ -254,6 +254,69 @@ _ARCHIVE_COLLISION_WARNED: set[str] = set()
 _GC_TERMINAL_STATUSES = ("stopped", "cancelled")
 
 
+# ── THE SYSTEM-ROW EXEMPTION (component 1.3(b), system-schedule-row-class,
+#    2026-12-15) ───────────────────────────────────────────────────────────
+#
+# A SYSTEM-OWNED schedule row is NEVER collected by this GC — not while it
+# is live, and NOT after it was cancelled.  The exemption consults the ONE
+# canonical classifier
+# (``daemon.services.schedule_row_class.is_system_row``): a row is SYSTEM
+# iff ``system_owned is True`` OR ``config["system_key"]`` is non-empty —
+# EITHER signal suffices, and the rule is deliberately STATUS-BLIND (a
+# CANCELLED system row still carries its ``system_key``, so it is still a
+# system row — and the row that supersedes it carries the same key).
+#
+# The exemption is asserted at BOTH decision points of the GC: the
+# candidate scan (a system row is never offered as a candidate) and the
+# destructive path (the locked re-assert refuses it even when the scan was
+# bypassed — the AM-1 "never trust the earlier SELECT" doctrine).
+#
+# WHY THE IMPORT IS LAZY: the repository layer must not import the services
+# package at module scope — the services package pulls the repository
+# package back in (``daemon.services.__init__`` -> ``instance_lifecycle`` ->
+# ``daemon.repositories``), so a module-scope import here is an import
+# cycle.  The house pattern for exactly this reason is the function-local
+# import (``supersession_release.py`` does the same for every import).
+def _is_system_row(row: Any) -> bool:
+    """Is ``row`` a SYSTEM-OWNED schedule row?
+
+    A thin delegation to the canonical row-class classifier
+    (``daemon.services.schedule_row_class.is_system_row``) — NOT a second
+    classifier.  The import is function-local (see the block comment above).
+    """
+    from daemon.services.schedule_row_class import is_system_row
+
+    return is_system_row(row)
+
+
+#: Skips are logged ONCE per source_id per process — the sweep runs hourly
+#: and an unbounded WARNING per tick would drown the log (house latch
+#: pattern: ``_ARCHIVE_COLLISION_WARNED`` in this same module).
+_SYSTEM_ROW_SKIP_WARNED: set[str] = set()
+
+
+def _note_system_row_skipped(row: Any, *, site: str) -> None:
+    """Loudly record that the GC deliberately did NOT touch a system row.
+
+    Silent protection is a bug: the operator must be able to see that a
+    system-owned row exists in the GC-eligible shape and was left alone.
+    """
+    source_id = str(getattr(row, "source_id", "?") or "?")
+    if source_id in _SYSTEM_ROW_SKIP_WARNED:
+        return
+    _SYSTEM_ROW_SKIP_WARNED.add(source_id)
+    logger.warning(
+        "[SourcesGC] system-owned schedule row skipped — PROTECTED from "
+        "collection (%s): source_id=%s, label=%r, status=%r "
+        "(the GC never collects a system-owned row in ANY status; it stays "
+        "in place for the daemon to manage)",
+        site,
+        source_id,
+        getattr(row, "name", None),
+        getattr(row, "status", None),
+    )
+
+
 @dataclass
 class GcCandidate:
     """One collectable scheduler row as selected by ``gc_find_candidates``.
@@ -277,7 +340,10 @@ class GcCandidate:
 class GcRowResult:
     """Outcome of ONE ``gc_archive_and_delete`` attempt (per-source).
 
-    ``skipped_reason`` values: ``not_found`` · ``non_scheduler`` ·
+    ``skipped_reason`` values: ``not_found`` · ``system_owned`` (the
+    component-1.3(b) exemption — a SYSTEM-OWNED row is NEVER collected,
+    in ANY status; asserted FIRST among the locked-row legs) ·
+    ``non_scheduler`` ·
     ``enabled`` · ``non_terminal_status`` · ``unparseable_updated_at`` ·
     ``not_old_enough`` · ``raced`` (the advisory-A DELETE matched 0 rows
     — a concurrent resume re-stamped the row) · ``archive_id_collision``
@@ -945,12 +1011,25 @@ class SQLModelSourceRepository:
         Predicate (phase4 §5 — single source of truth, repo layer):
         ``source_type == 'scheduler' AND enabled == False AND status IN
         ('stopped','cancelled') AND age(now - fromisoformat(updated_at))
-        > retention_days``. The type/enabled/status legs prefilter in
-        SQL; the AGE leg evaluates in Python against the parsed
-        ``updated_at`` (103-row scale). Unparseable/missing age →
-        SKIP + count (fail-MISS). ``ORDER BY updated_at ASC`` (AM-2):
+        > retention_days`` — AND the SYSTEM-ROW EXEMPTION leg (component
+        1.3(b)): a row for which ``is_system_row(row)`` is True is NEVER
+        collectable, in ANY status (the rule is deliberately status-blind,
+        so a CANCELLED system row is exempt too). The type/enabled/status
+        legs prefilter in SQL; the SYSTEM-ROW and AGE legs evaluate in
+        Python against the loaded rows (the system leg consults the
+        canonical classifier, which reads the JSON ``config["system_key"]``
+        signal — not expressible portably in the SQL prefilter; the age
+        leg parses ``updated_at`` at 103-row scale). Unparseable/missing
+        age → SKIP + count (fail-MISS). ``ORDER BY updated_at ASC`` (AM-2):
         oldest-first, so the batch cap defers the NEWEST rows
         deterministically.
+
+        NOTE (batch-window nuance): a system row that is itself in the
+        disabled+terminal shape may occupy one slot of the ``limit``
+        window before the Python exclusion drops it — the sweep then
+        returns fewer than ``limit`` collectable rows for that tick.
+        System rows are daemon-minted and few; accepted as fail-safe
+        (fewer deletions, never more).
 
         Args:
             retention_days: Age threshold in days. Re-checked >= 1
@@ -982,6 +1061,16 @@ class SQLModelSourceRepository:
         candidates: list[GcCandidate] = []
         skipped_unparseable = 0
         for row in rows:
+            # ── THE SYSTEM-ROW EXEMPTION LEG (component 1.3(b)) ──────────
+            # A SYSTEM-OWNED row is NEVER collectable — in ANY status.
+            # Status-blind on purpose: the canonical classifier says a row
+            # is SYSTEM iff system_owned is True OR config["system_key"] is
+            # non-empty, so a CANCELLED system row is still a system row.
+            # Evaluated in Python because the key signal lives inside the
+            # JSON ``config`` column (not portable SQL).
+            if _is_system_row(row):
+                _note_system_row_skipped(row, site="candidate scan")
+                continue
             age_seconds = self._gc_parse_age_seconds(row.updated_at, now)
             if age_seconds is None:
                 skipped_unparseable += 1
@@ -1077,14 +1166,24 @@ class SQLModelSourceRepository:
         critical): inside the single transaction the row is re-read
         under ``with_for_update`` (house idiom,
         ``instance/repository.py:1988-1992``; renders no lock on SQLite
-        per :1949-1954) and ALL FOUR predicate legs are re-asserted
-        from the locked row — source_type, ``enabled == False``,
-        terminal status, and the AGE re-parsed from the FRESH
-        ``updated_at``. A resume that landed between candidacy and this
-        call re-stamps ``updated_at`` and/or flips ``enabled``; the
-        re-assert (plus the advisory-A ``updated_at`` pin on the final
+        per :1949-1954) and ALL FIVE predicate legs are re-asserted
+        from the locked row — the SYSTEM-ROW EXEMPTION (component 1.3(b),
+        asserted FIRST: a system-owned row is NEVER collectable in ANY
+        status — live, stopped, or CANCELLED), source_type,
+        ``enabled == False``, terminal status, and the AGE re-parsed from
+        the FRESH ``updated_at``. A resume that landed between candidacy
+        and this call re-stamps ``updated_at`` and/or flips ``enabled``;
+        the re-assert (plus the advisory-A ``updated_at`` pin on the final
         DELETE, whose 0-rowcount ⇒ raced-skip) makes such a row
         skipped+counted instead of silently deleted.
+
+        THE SYSTEM-ROW LEG is the load-bearing protection of component
+        1.3(b) ("retention/GC never touches a system row"): it re-derives
+        the row class from the LOCKED row via the canonical classifier
+        (``daemon.services.schedule_row_class.is_system_row`` — flag OR
+        non-empty ``config["system_key"]``, EITHER suffices), so even a
+        direct call to this method with a system-owned ``source_id``
+        cannot archive+delete the row or purge its ``schedule_executions``.
 
         Archive INSERTs are PLAIN and fail-loud (AM-3 — NEVER
         ``ON CONFLICT``): a colliding id means a STALE archive row for
@@ -1125,7 +1224,20 @@ class SQLModelSourceRepository:
                 result.skipped_reason = "not_found"
                 return result
 
-            # --- AM-1: re-assert ALL FOUR legs from the locked row ---
+            # --- THE SYSTEM-ROW LEG (component 1.3(b)) — asserted FIRST ---
+            # A SYSTEM-OWNED row is NEVER collectable, in ANY status. The
+            # canonical classifier is status-blind by design: a CANCELLED
+            # system row still carries its ``system_key``, so it is still a
+            # system row (and the row that supersedes it carries the same
+            # key). This leg must run BEFORE the archive INSERTs so a
+            # protected row is neither archived nor deleted — even when
+            # this method is called directly, bypassing the candidate scan.
+            if _is_system_row(locked):
+                _note_system_row_skipped(locked, site="archive+delete")
+                result.skipped_reason = "system_owned"
+                return result
+
+            # --- AM-1: re-assert the remaining FOUR legs from the locked row ---
             if locked.source_type != "scheduler":
                 result.skipped_reason = "non_scheduler"
                 return result
