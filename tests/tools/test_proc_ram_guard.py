@@ -1700,6 +1700,10 @@ class TestTheContainedExecFastPath:
             )
             is True
         )
+        # the guard WAS reached, with the confirmation
+        assert recording_guard.release_calls == [
+            "t-recording"
+        ], recording_guard.release_calls
         assert recording_guard.release_confirmations[-1] is True
         assert recording_guard.released == ["t-recording"]
 

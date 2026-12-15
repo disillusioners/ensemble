@@ -2198,6 +2198,8 @@ class TestTheContainedExecFastPath:
             )
             is True
         )
+        # the guard WAS reached, with the confirmation
+        assert fake_guard.release_calls == ["tracking-1"], fake_guard.release_calls
         assert fake_guard.release_confirmations[-1] is True
         assert fake_guard.released == ["tracking-1"]
 
