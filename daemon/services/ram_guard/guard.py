@@ -1886,14 +1886,25 @@ class RamGuard:
             # just-created unit's ``cgroup.procs`` can be transiently
             # empty before the payload execs, and one empty observation is
             # never enough.
+            #
+            # ``unit_seen_non_empty`` records the OTHER answer of the SAME
+            # probe: the unit really held a process at least once.  It is
+            # the slow-start guard's evidence (an execution that has not
+            # started yet also has an empty cgroup.procs) — see
+            # ``_empty_unit_retire_ready``.
+            empty_retire = False
             if unit_empty is True:
                 record.unit_empty_ticks = (
                     int(getattr(record, "unit_empty_ticks", 0) or 0) + 1
                 )
                 if record.unit_empty_ticks >= RAM_GUARD_UNIT_EMPTY_TICKS:
                     record.group_member_count = 0
+                    empty_retire = True
             else:
                 record.unit_empty_ticks = 0
+                if unit_empty is False:
+                    # the cgroup.procs EXISTS and carries at least one pid
+                    record.unit_seen_non_empty = True
             record.group_scan_complete = (
                 bool(table.scan_complete) and not unreadable_members
             )
@@ -1909,6 +1920,19 @@ class RamGuard:
             record.metric = reading.metric
             record.trigger_metric = reading.metric
             record.record_sample(reading.total_bytes, now)
+
+            # ── C1 — the bounded TICK-PATH retire leg ──
+            # The emptiness proof is TWO CONSECUTIVE observations of an
+            # EMPTY unit cgroup ⇒ the contained execution is over ⇒ the
+            # record is retired HERE, on the tick, with no sweep and no
+            # lane exit.  The probe's I/O ran OUTSIDE the lock (above);
+            # the retire runs INSIDE it, through the ONE retire path.
+            #
+            # The gates (claim, kill-failed, slow-start, domain) are in
+            # ``_empty_unit_retire_ready``.
+            if empty_retire and self._empty_unit_retire_ready(record):
+                self._retire_record(record.tracking_id, record)
+                return
 
             # REFUSED-but-watching (Ruling A): RSS-only, no PSS, no
             # ladder, no pending slot — cheap by construction.
@@ -2080,6 +2104,42 @@ class RamGuard:
         unreadable = set(table.unreadable_pids)
         killable = sum(1 for pid in members if pid not in unreadable)
         return members, group_count, killable
+
+    def _empty_unit_retire_ready(self, record) -> bool:
+        """MAY the tick-path leg retire this record?  (the leg's gates)
+
+        The leg retires a record whose unit's cgroup has been observed
+        EMPTY for ``RAM_GUARD_UNIT_EMPTY_TICKS`` consecutive ticks.  The
+        gates:
+
+        * **the CLAIM gate** — a claimed record's release belongs to the
+          lane that owns the claim (the kill arm publishes through it).
+          A claimed record is NEVER auto-retired;
+        * **the kill-failed rule** (the GONE leg's rule, T-B3): a record
+          whose kill FAILED keeps its paper — the survivors may still
+          hold their memory;
+        * **the SLOW-START guard** — the unit's cgroup must have been
+          observed NON-EMPTY at least once (``unit_seen_non_empty``).  A
+          unit whose payload has not exec'd YET also has an empty
+          ``cgroup.procs``, so emptiness alone cannot tell "the execution
+          is over" from "the execution has not started"; the non-empty
+          observation is the evidence that the execution really RAN in
+          that cgroup before it emptied.  Without it, a payload that
+          execs after more than two ticks would lose its reservation to
+          this leg;
+        * **the domain** — service-contained records only (the
+          complement's domain).  A tracked record (the ``cmd &`` shape)
+          is never touched by this leg.
+        """
+        if record.claim_token is not None:
+            return False
+        if getattr(record, "state", "") == STATE_KILL_FAILED:
+            return False
+        if not self._is_service_contained(record):
+            return False
+        if not getattr(record, "unit_seen_non_empty", False):
+            return False
+        return True
 
     def _unit_cgroup_empty(self, record) -> Optional[bool]:
         """Is the record's unit cgroup EMPTY (no process lives in it)?
