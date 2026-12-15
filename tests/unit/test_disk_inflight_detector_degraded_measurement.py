@@ -669,6 +669,14 @@ def test_the_disk_fields_never_read_a_degraded_payload_clean(
     a consumer cannot read ANY degraded payload as clean by ANY combination of
     fields, INCLUDING ``disk_pct`` / ``disk_pct_measured``.
 
+    HERMETIC (2026-12-15): the detector's ONE disk sampler
+    (``disk_usage_pct``) is MONKEYPATCHED to a FIXED measurement, so this
+    test never reads the live host disk and its verdict cannot depend on
+    host state.  The fixed value is BELOW the 90 threshold ON PURPOSE: it
+    is the most adversarial honest value for the S7/S9 legs (the naive
+    measured-key consumer concludes "disk is fine" exactly then) and it
+    is what makes the hazard assertions facts instead of host luck.
+
     HAZARD FACTS pinned here (do not soften) — DOCUMENTATION, NOT THE
     CONTROL (see the module docstring: these predicates are invariant under
     the revert they appear to target, so they cannot detect it):
@@ -679,13 +687,40 @@ def test_the_disk_fields_never_read_a_degraded_payload_clean(
         (the key EXISTS with value None, so ``.get`` returns None, not the
         default, and ``None < 90`` raises).
       * ``naive_measured_get_default`` is TRUE on S7 and S9, where the extra
-        key carries a REAL statvfs number.
+        key carries a REAL statvfs number (here: the fixed one).
     And the load-bearing assertion — THIS is the control: ``sweep_may_proceed``
     is False on EVERY
     degraded payload — including S7 and S9, which carry a real
     ``disk_pct_measured``.  A real disk number riding beside null census
     fields must not read as clean.
     """
+    # HERMETIC SEAM: the detector's own sampler, fixed.  A DiskUsagePct
+    # carries the byte counts of the SAME sample (the one-sampler contract).
+    # The nonexistent path keeps S6 at ITS degraded site (statvfs failed) —
+    # real statvfs raises there, so the stand-in does too (no host read).
+    FIXED_PCT = 42.0
+    FIXED_BYTES = 100_000_000_000
+
+    def _fixed_disk_usage_pct(path: str):
+        if not os.path.isdir(path):
+            raise OSError(f"statvfs on {path!r}: no such directory (fixed)")
+        return detector.DiskUsagePct(
+            FIXED_PCT,
+            free_bytes=FIXED_BYTES,
+            used_bytes=FIXED_BYTES,
+            total_bytes=FIXED_BYTES * 2,
+            avail_bytes=FIXED_BYTES,
+        )
+
+    monkeypatch.setattr(detector, "disk_usage_pct", _fixed_disk_usage_pct)
+    # BELT + BRACES: no live statvfs from this test either.  If the seam
+    # above were ever removed, the detector's real sampler would hit this
+    # and the test would go RED instead of silently reading the host disk.
+    def _no_live_disk(_path: str):
+        raise AssertionError("this unit test must never read the live host disk")
+
+    monkeypatch.setattr(os, "statvfs", _no_live_disk)
+
     degraded_payloads: list[tuple[str, dict[str, Any]]] = []
 
     cases = [
