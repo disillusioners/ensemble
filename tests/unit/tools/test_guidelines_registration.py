@@ -327,9 +327,11 @@ class TestTheFourAgentAllowList:
         # group-chat P5 (2026-11-16) appended "room" AFTER the
         # instance_read/instance_ops pair; the chat-bound-instance-
         # lifecycle D13 lane (2026-12-13) appended "supersession-census"
-        # at the tail. The pin is RELATIVE to the guidelines entry (not a
-        # negative index) so a later legitimate append cannot stale it —
-        # the trailing discipline is unchanged.
+        # at the tail; the disk-watchdog lane (2026-12-13, merged
+        # 2026-12-15) appended "disk-watchdog" after it. The pin is
+        # RELATIVE to the guidelines entry (not a negative index) so a
+        # later legitimate append cannot stale it — the trailing
+        # discipline is unchanged.
         i = allow.index(CATEGORY)
         assert allow[i + 1] == "instance_read", (
             f"ari: guidelines must sit immediately before the "
@@ -340,7 +342,9 @@ class TestTheFourAgentAllowList:
         assert allow[i + 4] == "view-qa"
         assert allow[i + 5] == "dynamic-skill"
         assert allow[i + 6] == "supersession-census"
-        assert i == len(allow) - 7
+        assert allow[i + 7] == "disk-watchdog"
+        assert i == len(allow) - 8
+        assert len(allow) == 46
 
     def test_sonic_leader_deny_array_is_untouched(self) -> None:
         """The sonic-leader deny array carries exactly its three

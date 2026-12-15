@@ -330,12 +330,16 @@ class TestAllowLists:
         allow = _allow("ari")
         # RELATIVE (not a negative index): the D13 lane appended
         # "supersession-census" after "dynamic-skill" (2026-12-13); the
-        # trailing-append discipline is unchanged.
+        # disk-watchdog lane appended "disk-watchdog" after that
+        # (2026-12-13, merged 2026-12-15); the trailing-append
+        # discipline is unchanged.
         i = allow.index(CATEGORY)
         assert allow[i + 1] == "view-qa", allow[i:]
         assert allow[i + 2] == "dynamic-skill"
         assert allow[i + 3] == "supersession-census"
-        assert i == len(allow) - 4
+        assert allow[i + 4] == "disk-watchdog"
+        assert i == len(allow) - 5
+        assert len(allow) == 46
 
 
 # ── D. the in-body membership gate ─────────────────────────────────────

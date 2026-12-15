@@ -11,11 +11,13 @@ from __future__ import annotations
 #: inside an already-hooked file is caught.
 HOOKED: frozenset[tuple[str, int]] = frozenset({
     # hook 1 — the ``spawn_instance`` TOOL (room-locked branch + plain branch)
-    ("daemon/tools/instance.py", 3848),
-    ("daemon/tools/instance.py", 3857),
+    # RE-DERIVED (merge 4d14ee26d onto ce7ee1ea9 + Phase-1 4aa632615):
+    # the sites sit at 3903/3912/4404 on the merged tree.
+    ("daemon/tools/instance.py", 3903),
+    ("daemon/tools/instance.py", 3912),
     # hook 5 — ``spawn_councilor`` (registry-resolved agent id: the helper
     # gate makes the hook free for non-Ari councilors)
-    ("daemon/tools/instance.py", 4349),
+    ("daemon/tools/instance.py", 4404),
     # hook 3 — the mappings router (the human-facing root can originate here)
     ("daemon/routers/mappings.py", 119),
     # hook 4 — the Slack adapter
@@ -34,37 +36,41 @@ FUNNEL: frozenset[tuple[str, int]] = frozenset({
     # RE-DERIVED AGAIN (f1-offloop-route): the async facade
     # (``spawn_instance_async``) is inserted between the sync wrapper and
     # this call ⇒ the site shifts by the facade's length.
-    ("daemon/manager.py", 12563),
+    # RE-DERIVED AGAIN (merge 4d14ee26d onto ce7ee1ea9 + Phase-1
+    # 4aa632615): the site sits at 12816 on the merged tree.
+    ("daemon/manager.py", 12816),
 })
 
 WHITELISTED: frozenset[tuple[str, int]] = frozenset({
     # ``convene_council`` — literal ``agent_id="governor"``: can never
     # create an "ari" instance.
-    ("daemon/tools/instance.py", 4558),
+    ("daemon/tools/instance.py", 4613),
     # ``convene_council_with_skill`` — literal ``agent_id="governor"``:
     # can never create an "ari" instance.
-    ("daemon/tools/instance.py", 4770),
+    ("daemon/tools/instance.py", 4825),
     # ``manager.spawn_instance`` itself — the shared lifecycle delegate
     # (``self._lifecycle_service.spawn_instance``); NOT an entry point of
     # its own (hooking it would double-fire every funnel caller).
     # RE-DERIVED (review follow-up): +21 — see the FUNNEL note above.
     # RE-DERIVED AGAIN (f1-offloop-route): +1 — the sonic_preflight
     # import line added to daemon/manager.py.
-    ("daemon/manager.py", 12322),
+    # RE-DERIVED AGAIN (merge 4d14ee26d onto ce7ee1ea9 + Phase-1
+    # 4aa632615): the site sits at 12575 on the merged tree.
+    ("daemon/manager.py", 12575),
     # ``spawn_instance_async``'s OWN direct forward (the kill-switch /
     # non-sonic branch) — the async facade is not an entry point of its
     # own either; it forwards to the sync spawn, which is classified
     # above.
-    ("daemon/manager.py", 12403),
+    ("daemon/manager.py", 12656),
 })
 
 #: The proven reason for each WHITELISTED site (the one-line reason the
 #: decision record requires).
 WHITELIST_REASONS: dict[tuple[str, int], str] = {
-    ("daemon/tools/instance.py", 4558): "convene_council — literal agent_id='governor'",
-    ("daemon/tools/instance.py", 4770): "convene_council_with_skill — literal agent_id='governor'",
-    ("daemon/manager.py", 12322): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
-    ("daemon/manager.py", 12403): "spawn_instance_async — the async facade's own forward, not an entry point",
+    ("daemon/tools/instance.py", 4613): "convene_council — literal agent_id='governor'",
+    ("daemon/tools/instance.py", 4825): "convene_council_with_skill — literal agent_id='governor'",
+    ("daemon/manager.py", 12575): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
+    ("daemon/manager.py", 12656): "spawn_instance_async — the async facade's own forward, not an entry point",
 }
 
 #: The enclosing function each classified site MUST sit in. The
@@ -73,16 +79,16 @@ WHITELIST_REASONS: dict[tuple[str, int], str] = {
 #: line shifts, the census fails with a NAMED expectation instead of an
 #: anonymous "unclassified" line.
 CLASSIFIED_SITE_FUNCTIONS: dict[tuple[str, int], str] = {
-    ("daemon/tools/instance.py", 3848): "spawn_instance",
-    ("daemon/tools/instance.py", 3857): "spawn_instance",
-    ("daemon/tools/instance.py", 4349): "spawn_councilor",
-    ("daemon/tools/instance.py", 4558): "convene_council",
-    ("daemon/tools/instance.py", 4770): "convene_council_with_skill",
+    ("daemon/tools/instance.py", 3903): "spawn_instance",
+    ("daemon/tools/instance.py", 3912): "spawn_instance",
+    ("daemon/tools/instance.py", 4404): "spawn_councilor",
+    ("daemon/tools/instance.py", 4613): "convene_council",
+    ("daemon/tools/instance.py", 4825): "convene_council_with_skill",
     ("daemon/routers/mappings.py", 119): "create_mapping",
     ("daemon/sources/adapters/slack/thread_manager.py", 222): "get_or_create_instance",
-    ("daemon/manager.py", 12563): "spawn_instance_with_mcp",
-    ("daemon/manager.py", 12322): "spawn_instance",
-    ("daemon/manager.py", 12403): "spawn_instance_async",
+    ("daemon/manager.py", 12816): "spawn_instance_with_mcp",
+    ("daemon/manager.py", 12575): "spawn_instance",
+    ("daemon/manager.py", 12656): "spawn_instance_async",
 }
 
 

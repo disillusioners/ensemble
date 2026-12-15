@@ -214,7 +214,10 @@ class TestTheAriOnlyAllowList:
         # instance_read/instance_ops pair — prompt-reload is now
         # sixth-to-last; the array length grew 41 -> 42.
         # RELATIVE to prompt-reload (not a negative index): the D13 lane
-        # appended "supersession-census" at the tail (2026-12-13).
+        # appended "supersession-census" at the tail (2026-12-13); the
+        # disk-watchdog lane appended "disk-watchdog" after it
+        # (2026-12-13, merged 2026-12-15) — the array length grew
+        # 45 -> 46.
         i = allow.index(CATEGORY)
         assert allow[i + 1] == "prompt-assent", (
             "the prompt-reload entry must sit IMMEDIATELY BEFORE the "
@@ -228,7 +231,8 @@ class TestTheAriOnlyAllowList:
         assert allow[i + 6] == "view-qa"
         assert allow[i + 7] == "dynamic-skill"
         assert allow[i + 8] == "supersession-census"
-        assert len(allow) == 45
+        assert allow[i + 9] == "disk-watchdog"
+        assert len(allow) == 46
 
     def test_no_other_agent_carries_the_category(self) -> None:
         offenders: list[str] = []
