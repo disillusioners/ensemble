@@ -2132,10 +2132,10 @@
       },
       "taxonomy": {
         "content_sha256": "f6268ab573e469cadb9564b2ed32de44afce734e3479d6ad451faf028296dec8",
-        "last_commit": "4d14ee26dfeb256e4e1d399e4fd1bfd9edc2b466"
+        "last_commit": "eb6d0a6fb82f38490cd9e79a7452eb219cd3d829"
       }
     },
-    "tree_commit": "07af82de35ad99c141b36f32389891749c025ba9"
+    "tree_commit": "c815889d36a9d187af8ba8043a3d9647a1298c49"
   },
   "runtime_only_categories": [
     "mcp",
