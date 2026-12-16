@@ -198,9 +198,22 @@ ensure-latest:
 	fi
 
 # Build frontend
+# D4c (qna-angular-spa): corepack + `npm ci --prefer-offline` replace the
+# floating `npm install` — installs EXACTLY package-lock.json under the npm
+# version pinned by package.json `packageManager` (npm@10.9.4; Node pinned by
+# frontend/.nvmrc). `npm run build` itself is UNCHANGED (it is
+# `ng build frontend && npm run build:qa-app`, incl. the qa-app post-build
+# stable-entry step). Both added steps are fatal — an unpinned toolchain is
+# not a reproducible build.
+# D7b/E7: the delivery-time disk re-check (12 GiB floor, fail-closed, exit 78)
+# lives in the release-lane wrapper scripts/upgrade/_build_frontend.sh — the
+# path stage.sh's own refusal text tells the operator to run. It is
+# deliberately NOT duplicated here: this dev target hangs off `ensure-latest`
+# (which would yank a feature branch), and a second copy of the floor
+# constant is the duplicated-machinery shape the plan rules out.
 build: ensure-latest
 	@echo "$(GREEN)Building frontend...$(NC)"
-	cd $(FRONTEND_DIR) && npm install && npm run build
+	cd $(FRONTEND_DIR) && corepack enable && npm ci --prefer-offline && npm run build
 	@echo "$(GREEN)Build complete!$(NC)"
 
 # Install Python dependencies in production directory

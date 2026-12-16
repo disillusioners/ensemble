@@ -378,6 +378,36 @@ if [ ! -d "$REPO_ROOT/frontend/dist/frontend/browser" ]; then
     _warn "no frontend build at frontend/dist/frontend/browser — run 'bash scripts/upgrade/_build_frontend.sh' (wraps 'npm run build' + stamps the provenance sidecar; refusing to stage a UI-less release)"
     exit 78
 fi
+# qa-app bundle (qna-angular-spa; D4=W + R-ASSET-PIN) is a REQUIRED payload
+# source — same exit-78 family as the plugins/ + docs/guidelines/ guards
+# above. The SPA shell is published at PUBLISH time (D5a) with its asset
+# URLs baked absolute under /views/public/qa-app/, and the daemon's runtime
+# discovery resolves <BASE_DIR>/frontend/dist/frontend/browser/qa-app/
+# (daemon/api.py:183-188) — so a release staged WITHOUT the bundle ships a
+# shell whose entry assets 404 at serve time. That is the v0.18.0 plugins/
+# regression class (a payload source whose absence ships a silently-empty
+# tree), not a cosmetic gap: REFUSE rather than stage a broken SPA.
+# The guard keys on the qa-app output's OWN html plus the R-ASSET-PIN stable
+# entry pair. Why all three: `deleteOutputPath` defaults true and the qa-app
+# outputPath sits UNDER the frontend project's output tree (parent/child
+# paths — NOT a shared outputPath), so a clean of the parent can delete the
+# qa-app output with no other symptom; and under outputHashing:"all" the
+# entry files are hashed, so the post-build stable-entry step (hashed entry
+# JS/CSS → unhashed entry.js/entry.css, shell html rewritten to absolute
+# URLs) is what makes a published shell survive a promote. The build gate
+# fails when that step is absent; this is the stage-time half.
+# NO second copy path and NO duplicate tree-hash leg (plan §6.3): the bundle
+# rides the EXISTING FE copy block below (`cp -R .../browser`, which is
+# recursive) and the EXISTING frontend_tree_sha256 / frontend_manifest
+# integrity loop — a second hash over the same bytes would be duplicated
+# machinery.
+_QA_APP_DIR="$REPO_ROOT/frontend/dist/frontend/browser/qa-app"
+for _qa_req in "$_QA_APP_DIR/index.html" "$_QA_APP_DIR/entry.js" "$_QA_APP_DIR/entry.css"; do
+    if [ ! -f "$_qa_req" ]; then
+        _warn "missing qa-app payload source: $_qa_req (the published SPA shell references /views/public/qa-app/ absolute asset URLs and the daemon resolves the bundle at <BASE_DIR>/frontend/dist/frontend/browser/qa-app/ — refusing to stage a release whose SPA bundle is absent or whose R-ASSET-PIN stable entry pair is incomplete; rebuild with 'bash scripts/upgrade/_build_frontend.sh', which runs 'ng build frontend && npm run build:qa-app' incl. the post-build stable-entry step)"
+        exit 78
+    fi
+done
 # Stage freshness guard — L2: verify FE provenance (same trap family; the
 # 2026-10-02 catch was a 21-file v0.16.9-era FE under a v0.16.10 label).
 # The FE provenance sidecar lives NEXT TO the file the verifier hashes:
