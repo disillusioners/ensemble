@@ -68,10 +68,18 @@ def _assert_not_live(p: Path) -> Path:
 def _write_df_stub(bin_dir: Path, avail: str, *, fail: bool = False,
                    bsd_wrapped: bool = False) -> None:
     """PATH shim `df` speaking BOTH shapes the gate's uname dispatch can ask
-    for: GNU `df -B1 --output=avail,target` (Avail bytes + mount) and BSD
-    `df -kP` (column 4 = avail in 1K blocks, mount last). The BSD arm's
-    ×1024 round-trip is exact when the caller passes a whole number of 1K
-    blocks (the BSD-arm tests use a 10 GiB multiple).
+    for: GNU `df -B1 --output=avail,target` and BSD POSIX `df -kP` (column 4
+    = avail in 1K blocks, mount last). The BSD arm's ×1024 round-trip is
+    exact when the caller passes a whole number of 1K blocks (the BSD-arm
+    tests use a 10 GiB multiple).
+
+    ARM IDENTITY (round 4, R2): the two arms carry DISTINCT mounts — the
+    BSD rows mount on `/`, the GNU row mounts on `gnu-shim` — so the gate's
+    printed `on fs '<mount>'` names WHICH arm parsed the row. The BSD
+    round-trip alone cannot (both arms recover the same byte value).
+
+    -P is matched as a flag SET (any dash-argument carrying `P` — `-kP`
+    today, `-k -P` tomorrow), never as the exact glued token.
 
     bsd_wrapped=True emulates the POSIX LONG-NAME wrap a `df -k` WITHOUT -P
     produces: the filesystem name spills onto its own line, so the data row
@@ -87,30 +95,34 @@ def _write_df_stub(bin_dir: Path, avail: str, *, fail: bool = False,
         body += "exit 1\n"
     else:
         blocks = str(int(avail) // 1024)
-        body += 'case "${1-}" in\n'
-        body += '    -kP)\n'
-        body += "        printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
+        body += "posix=0\ngnu=0\n"
+        body += 'for a in "$@"; do\n'
+        body += '    case "$a" in\n'
+        body += '        -*P*) posix=1 ;;\n'
+        body += '        *--output=*|-B*) gnu=1 ;;\n'
+        body += '    esac\n'
+        body += 'done\n'
+        body += 'if [ "$posix" = "1" ]; then\n'
+        body += "    printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
         body += (
-            '        printf "/dev/disk1 %s %s %s 80%% /\\n" ' + blocks + ' "123" "' + blocks + '"\n'
+            '    printf "/dev/disk1 %s %s %s 80%% /\\n" ' + blocks + ' "123" "' + blocks + '"\n'
         )
-        body += "        ;;\n"
-        body += '    -k)\n'
-        body += "        printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
+        body += 'elif [ "$gnu" = "1" ]; then\n'
+        body += "    printf 'Avail\\tMounted on\\n'\n"
+        body += "    printf '%s\\tgnu-shim\\n' '" + str(avail) + "'\n"
+        body += 'else\n'
+        body += "    printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
         if bsd_wrapped:
+            # bare -k ONLY (the gate ships -kP): emulate the long-name wrap
             body += (
-                "        printf '/dev/disk1s2-with-a-very-long-filesystem-name\\n'\n"
-                '        printf " %s %s %s 80%% /\\n" ' + blocks + ' "123" "' + blocks + '"\n'
+                "    printf '/dev/disk1s2-with-a-very-long-filesystem-name\\n'\n"
+                '    printf " %s %s %s 80%% /\\n" ' + blocks + ' "123" "' + blocks + '"\n'
             )
         else:
             body += (
-                '        printf "/dev/disk1 %s %s %s 80%% /\\n" ' + blocks + ' "123" "' + blocks + '"\n'
+                '    printf "/dev/disk1 %s %s %s 80%% /\\n" ' + blocks + ' "123" "' + blocks + '"\n'
             )
-        body += "        ;;\n"
-        body += "    *)\n"
-        body += "        printf 'Avail\\tMounted on\\n'\n"
-        body += "        printf '%s\\t/\\n' '" + str(avail) + "'\n"
-        body += "        ;;\n"
-        body += "esac\n"
+        body += 'fi\n'
     df.write_text(body, encoding="utf-8")
     df.chmod(0o755)
 
@@ -282,7 +294,8 @@ def test_gate_passes_with_explicit_low_disk_override_and_loud_note(tmp_path):
     assert "avail=10000000000 B" in combined
     assert f"min={DEFAULT_MIN_AVAIL} B" in combined
     assert "STAGE_ROOT_AVAIL_BYTES=10000000000" in r.stdout
-    # round 2 (item 5): the bypass is EXPORTED so the staged row journals it
+    # round 2 (item 5): the bypass flag is ASSIGNED (STAGE_HEADROOM_BYPASSED=1)
+    # so the staged row journals it (stage.sh merges headroom_bypassed:true)
     assert "STAGE_HEADROOM_BYPASSED=1" in r.stdout
 
 
@@ -305,13 +318,13 @@ def test_bypass_only_fires_on_exact_1(tmp_path, bad):
     assert "STAGE_HEADROOM_BYPASSED=\n" in r.stdout
 
 
-# ── BSD arm (round 2, item 1): uname-dispatched portable `df -k` ────────────
+# ── BSD arm (round 2, item 1): uname-dispatched portable `df -kP` ───────────
 
 BSD_AVAIL = 10737418240  # 10 GiB — a whole number of 1K blocks
 
 
 def test_bsd_df_arm_passes_above_threshold(tmp_path):
-    """Darwin + BSD-shaped `df -k`: column 4 (1K blocks) × 1024 recovers the
+    """Darwin + BSD-shaped `df -kP`: column 4 (1K blocks) × 1024 recovers the
     byte avail EXACTLY (the stub avail is a whole number of blocks)."""
     r = _run_gate(
         tmp_path,
@@ -324,6 +337,8 @@ def test_bsd_df_arm_passes_above_threshold(tmp_path):
     assert "PASS" in combined
     assert f"avail={BSD_AVAIL} B" in combined
     assert "min=1 B" in combined
+    # arm identity (round 4, R2): the BSD row mounts on '/'
+    assert "on fs '/'" in combined
 
 
 def test_bsd_df_arm_refuses_below_default_threshold(tmp_path):
@@ -339,9 +354,16 @@ def test_bsd_df_arm_refuses_below_default_threshold(tmp_path):
     assert "REFUSED" in combined
     assert f"avail={BSD_AVAIL} B" in combined
     assert f"min={DEFAULT_MIN_AVAIL} B" in combined
+    assert "on fs '/'" in combined
 
 
 def test_freebsd_df_arm_refuses_below_default_threshold(tmp_path):
+    """Round 4 (R2): the avail print ALONE cannot distinguish the arms — both
+    recover the same byte value (the BSD ×1024 round-trips the stub's blocks
+    to exactly the GNU arm's byte row). The MOUNT does: the GNU arm's shim
+    prints mount `gnu-shim`, the BSD arm prints `/`. A dispatch typo dropping
+    `*BSD*` sends FreeBSD through the GNU arm → the refusal says
+    `on fs 'gnu-shim'` → the `on fs '/'` assert FAILS."""
     r = _run_gate(
         tmp_path,
         df_stub=(str(BSD_AVAIL), False),
@@ -350,12 +372,10 @@ def test_freebsd_df_arm_refuses_below_default_threshold(tmp_path):
     assert r.returncode == 1, r.stdout + r.stderr
     combined = r.stdout + r.stderr
     assert "REFUSED" in combined
-    # the avail print pins that the BSD row was PARSED (a dispatch typo
-    # dropping *BSD* would fall through to the GNU arm, the stub's non-k
-    # branch would return the same 10 GiB, and this assert would catch the
-    # cross-arm misparse only via the row shape) — mirror the Darwin pin
     assert f"avail={BSD_AVAIL} B" in combined
     assert f"min={DEFAULT_MIN_AVAIL} B" in combined
+    assert "on fs '/'" in combined
+    assert "gnu-shim" not in combined
 
 
 def test_bsd_df_arm_fail_closed_when_df_fails(tmp_path):
@@ -378,6 +398,44 @@ def test_bsd_df_arm_fail_closed_when_df_fails(tmp_path):
     assert "STAGE_HEADROOM_BYPASSED=\n" in r.stdout
 
 
+def test_bsd_df_arm_measurement_failure_bypass_mirror(tmp_path):
+    """Round 4: the GNU measurement-failure bypass has a Darwin mirror —
+    df fails + ENSEMBLE_STAGE_ALLOW_LOW_DISK=1 ⇒ rc 0, the loud BYPASSED
+    note, flag assigned 1, and NO measured avail (nothing was measured)."""
+    r = _run_gate(
+        tmp_path,
+        df_stub=("", True),
+        uname_kernel="Darwin",
+        env_extra={"ENSEMBLE_STAGE_ALLOW_LOW_DISK": "1"},
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    combined = r.stdout + r.stderr
+    assert "stage disk headroom: BYPASSED" in combined
+    assert "measurement UNAVAILABLE" in combined
+    assert "ENSEMBLE_STAGE_ALLOW_LOW_DISK=1" in combined
+    assert "STAGE_HEADROOM_BYPASSED=1" in r.stdout
+    assert "STAGE_ROOT_AVAIL_BYTES=\n" in r.stdout
+
+
+def test_ambient_avail_is_cleared_at_gate_start(tmp_path):
+    """Round 4: an AMBIENT STAGE_ROOT_AVAIL_BYTES export must be cleared at
+    gate start (lib.sh reset) — a conditional-clear mutant would stamp the
+    ambient 999 onto a df-failure bypass row (where stage.sh's append omits
+    the key only when the var is EMPTY)."""
+    r = _run_gate(
+        tmp_path,
+        df_stub=("", True),
+        env_extra={
+            "ENSEMBLE_STAGE_ALLOW_LOW_DISK": "1",
+            "STAGE_ROOT_AVAIL_BYTES": "999",
+        },
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "stage disk headroom: BYPASSED" in r.stdout + r.stderr
+    assert "STAGE_ROOT_AVAIL_BYTES=999" not in r.stdout
+    assert "STAGE_ROOT_AVAIL_BYTES=\n" in r.stdout
+
+
 def test_bsd_df_arm_posix_format_survives_wrapped_rows(tmp_path):
     """Round 3 (R1/O1): a POSIX long-name WRAP (the row a `df -k` WITHOUT -P
     produces) must not fabricate avail=0. With -P the stub stays single-line
@@ -396,19 +454,25 @@ def test_bsd_df_arm_posix_format_survives_wrapped_rows(tmp_path):
     assert "PASS" in combined
     assert f"avail={BSD_AVAIL} B" in combined
     assert "avail=0 B" not in combined
+    assert "on fs '/'" in combined
 
 
 def test_linux_kernel_keeps_the_gnu_df_arm(tmp_path):
-    """Sanity: with a Linux uname the gate still speaks GNU df — a BSD row
-    shape would otherwise be misparsed as a measurement failure."""
+    """Sanity + arm identity (round 4, R2): with a Linux uname the gate
+    speaks GNU df — the shim's GNU row mounts on `gnu-shim`, so a mutant
+    that sends Linux through the BSD arm (or drops the GNU branch) fails
+    the `on fs 'gnu-shim'` pin."""
     r = _run_gate(
         tmp_path,
         df_stub=("20000000000", False),
         uname_kernel="Linux",
     )
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "PASS" in r.stdout + r.stderr
-    assert "avail=20000000000 B" in r.stdout + r.stderr
+    combined = r.stdout + r.stderr
+    assert "PASS" in combined
+    assert "avail=20000000000 B" in combined
+    assert "on fs 'gnu-shim'" in combined
+    assert "on fs '/'" not in combined
 
 
 def test_gate_refuses_fail_closed_when_df_measurement_fails(tmp_path):

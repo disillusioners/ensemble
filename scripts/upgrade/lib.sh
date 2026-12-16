@@ -70,7 +70,7 @@
 #
 # Bash 3.2 / BSD tools only (macOS). No flock(1).
 # (The stage headroom gate keeps that contract: its df probe dispatches on
-# `uname -s` — portable `df -k` on Darwin/*BSD, `df -B1 --output` on
+# `uname -s` — portable `df -kP` on Darwin/*BSD, `df -B1 --output` on
 # GNU/Linux — see _stage_disk_headroom_gate; both arms are stub-tested.)
 
 # NOTE on patterns: agent dir names contain glob metacharacters (e.g.
