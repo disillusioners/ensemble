@@ -50,7 +50,7 @@
     } @else {
       <fieldset class="options">
         <legend class="visually-hidden">{{ typeLabel() }}</legend>
-        @for (option of question().options; track option) {
+        @for (option of question().options; track $index) {
           <label class="option">
             <input
               [type]="isMulti() ? 'checkbox' : 'radio'"

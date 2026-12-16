@@ -27,7 +27,11 @@
     daemon/services/live_view_qa_render.py:331-332, :1208-1209). They sit at JSON
     VALUE positions, so the JSON-encoded string literal is the whole value.
     A non-executable script type is a data block: CSP ``script-src`` does not apply
-    to it, so no nonce is needed here and the token never becomes a JS global.
+    to it, so it needs no nonce to run. It still CARRIES the per-request nonce attribute
+    DELIBERATELY: the builder copies the root element's nonce onto it, the serve path
+    substitutes the same per-request nonce everywhere, and the harmless attribute is
+    pinned (exactly three occurrences of the placeholder in the built shell). The token
+    never becomes a JS global.
   -->
   <script type="application/json" id="ens-qa-bootstrap">{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>
   <!--

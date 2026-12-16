@@ -16,16 +16,35 @@
  *   * stubs the remaining interactive endpoints with a state fixture,
  * then drives the app with Playwright chromium.
  *
- * Legs:
- *   0. nonce negative control — a nonce-less <style> ⇒ exactly ONE style-src-elem
- *      violation; the same element WITH the served nonce ⇒ zero (S5).
- *   1. main flow — boot, rendering, four answer shapes, commit + notify.
- *   2. TODAY leg (N1b) — the daemon's CURRENT overlay CSP (frame-ancestors 'self'):
- *      the sandboxed frame must be REFUSED; reported as a named DAEMON-DEPENDENCY.
- *   3. END-STATE leg (N1a) — the sanctioned post-daemon-half shape (frame-ancestors
- *      dropped): the frame must COMMIT, render marked+DOMPurify+mermaid, and the
- *      in-document close message must close the dialog through the origin-checked,
- *      source-pinned listener; foreign-source / wrong-payload messages are ignored.
+ * Legs (what actually runs):
+ *   0.  nonce negative control — a nonce-less <style> ⇒ exactly ONE style-src-elem
+ *       violation; the same element WITH the served nonce ⇒ zero.
+ *   0b. load failure (S3) — a 500 on /state renders the load-error panel (never the
+ *       empty state) and Retry re-loads the questions.
+ *   0c. hostile baked view id (O3) — `..` is rejected at boot with NO API request.
+ *   1.  main flow — boot, title/progress from /state, four answer shapes, commit +
+ *       notify.
+ *   1b. save-error isolation (S1) — a failed save marks only its card; another
+ *       card's success does not clear it; the retry clears it.
+ *   1c. request deadline (S2) — a hung /answer fails at the deadline, busy clears.
+ *   1d. POST-HEADERS body stall (S2b) — headers sent, body never completes: the
+ *       armed deadline must abort the read and the UI must recover.
+ *   2.  TODAY leg (N1b) — the daemon's real overlay CSP + real asset headers: the
+ *       detail document renders, the mermaid bundle is CORS-blocked (named [DEP]s).
+ *   2b. negative control — the top-level detail CSP (frame-ancestors 'none') DOES
+ *       refuse the frame, proving ?embed=overlay is load-bearing.
+ *   3.  END-STATE leg (N1a) — overlay CSP with frame-ancestors dropped + ACAO on the
+ *       mermaid asset: the frame renders marked+DOMPurify+mermaid, and the
+ *       in-document close message closes the dialog through the origin-checked,
+ *       source-pinned listener; foreign-source / wrong-payload messages are ignored.
+ *
+ * Named drift surfaces (not provenance claims):
+ *   (a) the mermaid asset headers in the stub server are HAND-COPIED from the
+ *       daemon's `_ASSET_HEADERS` (nosniff + cache-control + default-src 'none');
+ *       the daemon lane will later expose them and this probe should switch to the
+ *       real source then.
+ *   (b) the detail fixture is rendered from the WORKING TREE's daemon modules, not
+ *       from a built artifact or the running service.
  *
  * Exit code 0 = PASS, 1 = FAIL.
  */
@@ -523,14 +542,18 @@ function createProbeServer() {
         requests.push(record);
         if (stallAnswerOnce !== null && body.question_id === stallAnswerOnce) {
           stallAnswerOnce = null;
-          // S2: hold the socket open past the SPA's 15s deadline, then drop it.
+          // S2 body-stall: send the HEADERS and a partial body, then never finish
+          // it. A client that clears its deadline at the headers pins the UI forever;
+          // an abort of the body read must surface as a save failure.
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.write('{"saved_at": "');
           setTimeout(() => {
             try {
               res.destroy();
             } catch {
               /* already gone */
             }
-          }, 25_000);
+          }, 40_000);
           return;
         }
         if (failAnswerOnce !== null && body.question_id === failAnswerOnce) {
@@ -618,15 +641,24 @@ function findRequests(method, suffix) {
 /** CSP violations across EVERY live frame (the detail frame is opaque-origin). */
 async function collectViolations(page) {
   const out = [];
+  const missingCollector = [];
   for (const frame of page.frames()) {
+    let list = null;
     try {
-      const list = await frame.evaluate(() => window.__cspViolations ?? null);
-      if (Array.isArray(list)) {
-        out.push(...list.map((item) => ({ ...item, frameUrl: frame.url() })));
-      }
+      list = await frame.evaluate(() => window.__cspViolations ?? null);
     } catch {
-      // frame navigated away / detached — nothing to read
+      // frame navigated away / detached between frames() and evaluate
+      continue;
     }
+    if (Array.isArray(list)) {
+      out.push(...list.map((item) => ({ ...item, frameUrl: frame.url() })));
+    } else {
+      // A frame WITHOUT the collector would make the violation count vacuous.
+      missingCollector.push(frame.url());
+    }
+  }
+  if (missingCollector.length > 0) {
+    throw new Error(`CSP collector missing in frame(s): `);
   }
   return out;
 }
@@ -712,11 +744,8 @@ async function main() {
     console.log(`overlay CSP    : TODAY   ${todayCsp}`);
     console.log(`overlay CSP    : END-STATE ${endstateCsp}`);
     if (data.shell && typeof data.shell.csp === 'string' && data.shell.csp.length > 0) {
-      shellCspBuilder = () => data.shell.csp.replace(/nonce-[^']+/, `nonce-${detailNonce}`);
-      // The shell CSP carries a per-request nonce; re-derive per response instead.
-      shellCspBuilder = (nonce) => data.shell.csp.replace(data.shell.nonce ?? '', nonce);
-      // Simpler and drift-free: the derived string embeds the derivation nonce, so
-      // rebuild it per response by substituting this response's nonce.
+      // The derived string embeds the derivation nonce; rebuild it per response by
+      // substituting this response's nonce.
       shellCspBuilder = (nonce) => data.shell.csp.split(detailNonce).join(nonce);
       check(
         data.shell.csp.includes(detailNonce) && shellCspBuilder('PROBE').includes('PROBE'),
@@ -729,7 +758,7 @@ async function main() {
         '_shell_csp_value',
         `not derivable at probe time (${data.shell.reason}) — probe used the plan §5.2 D3b spec constant; re-run once the daemon lane lands it`,
       );
-      check('shell CSP falls back to the D3b spec constant', true, 'see the _shell_csp_value dependency line');
+      console.log('  [info] shell CSP = plan §5.2 D3b spec constant (the daemon builder is not landed yet)');
     }
   } else {
     console.error(`[probe] FAILED: ${derived.reason}`);
@@ -896,11 +925,7 @@ async function main() {
   await page.waitForSelector('[data-testid="question-card"]', { timeout: 15_000 });
   const cardCount = await page.locator('[data-testid="question-card"]').count();
   check('app booted and rendered the question list', cardCount === questions.length, `${cardCount} cards`);
-  check(
-    'state fixture questions is a non-empty array',
-    Array.isArray(questions) && questions.length > 0,
-    `${questions.length} fixture questions`,
-  );
+  console.log(`  [info] fixture questions served:  (harness constant, not a check)`);
   const titleText = (await page.locator('[data-testid="view-title"]').textContent())?.trim() ?? '';
   check('view title rendered from /state', titleText === 'Probe: architecture decisions', titleText);
   const progressText = (await page.locator('[data-testid="progress"]').textContent())?.trim() ?? '';
@@ -1040,6 +1065,32 @@ async function main() {
   check('a hung request surfaces as a save failure (network/timeout) instead of hanging forever', timeoutChip === true, `after ~${timeoutElapsed}s`);
   check('the deadline fired near the 15s bound (not an infinite hang)', timeoutElapsed >= 10 && timeoutElapsed <= 30, `${timeoutElapsed}s`);
   check('busy cleared: the commit button is usable again after the abort', (await page.locator('[data-testid="commit-btn"]').isDisabled()) === false);
+
+  // ============ S2b leg — POST-HEADERS body stall (the deadline stays armed) ============
+  console.log('--- leg 1d (S2b): headers sent, body never completes ⇒ deadline aborts the read ---');
+  stallAnswerOnce = 'q4';
+  const bodyStallStartedAt = Date.now();
+  await cardQ4.locator('[data-testid="custom-input"]').fill('This response will stall after its headers.');
+  await cardQ4.locator('[data-testid="custom-input"]').blur();
+  const bodyStallChip = await waitFor(
+    async () => {
+      const chip = cardQ4.locator('[data-testid="save-chip"]');
+      if ((await chip.count()) === 0) {
+        return false;
+      }
+      return ((await chip.textContent()) ?? '').includes('Not saved');
+    },
+    30_000,
+    'q4 post-headers-stall error chip',
+  ).then(() => true).catch(() => false);
+  const bodyStallElapsed = Math.round((Date.now() - bodyStallStartedAt) / 1000);
+  check(
+    'a stall AFTER the response headers still surfaces as a save failure',
+    bodyStallChip === true,
+    `after ~${bodyStallElapsed}s`,
+  );
+  check('the post-headers stall recovered within the deadline bound', bodyStallElapsed >= 10 && bodyStallElapsed <= 30, `${bodyStallElapsed}s`);
+  check('busy cleared after the body-stall abort: the notify button is usable again', (await page.locator('[data-testid="notify-btn"]').isDisabled()) === false);
 
   // commit + notify
   const commitButton = page.locator('[data-testid="commit-btn"]');
@@ -1221,7 +1272,11 @@ async function main() {
       return true;
     })
     .catch(() => false);
-  check('synthetic Escape dispatched inside the detail frame', escapeDispatched === true);
+  // The dispatch itself is setup, not a check: the evidence is the DELIVERED message
+  // plus the close below. Only a dispatch that could not run is a failure.
+  if (escapeDispatched !== true) {
+    check('synthetic Escape could be dispatched inside the detail frame', false, 'frame evaluate failed');
+  }
   const closedByEscape = await waitFor(async () => !(await dialogOpen(page)), 10_000, 'dialog close from the in-document Esc handler').catch(() => false);
   const closeMessages = await page.evaluate(() =>
     (window.__probeMessages ?? []).filter((item) => item.type === 'qa-detail-close'),

@@ -262,6 +262,16 @@ function main() {
     if (external.length > 0) {
       check(false, `${name} references external URL(s): ${[...new Set(external)].slice(0, 3).join(', ')}`);
     }
+    // S8: protocol-relative literals (`//host.tld`) are external too. The `[^:]`
+    // guard keeps `https://` from matching at the second slash; a bare `//` inside
+    // a regex/comment does not match unless it is followed by a hostname shape.
+    const protocolRelative = [...text.matchAll(/(?:^|[^:])\/\/([a-z0-9-]+\.)+[a-z]{2,}/gim)].map((match) =>
+      match[0].slice(1),
+    );
+    const foreignProtocolRelative = protocolRelative.filter((host) => !/^\/\/www\.w3\.org\//i.test(host));
+    if (foreignProtocolRelative.length > 0) {
+      check(false, `${name} references protocol-relative host(s): ${[...new Set(foreignProtocolRelative)].slice(0, 3).join(', ')}`);
+    }
   }
   // CSS url(...) targets must stay local too (a font/image behind an absolute URL).
   for (const name of emittedAssets.filter((item) => item.endsWith('.css'))) {

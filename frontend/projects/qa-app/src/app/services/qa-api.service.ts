@@ -127,34 +127,44 @@ export class QaApiService {
     }
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    let response: Response;
     try {
-      response = await fetch(this.basePath + path, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-        credentials: 'omit',
-        cache: 'no-store',
-        signal: controller.signal,
-      });
-    } catch (error) {
-      // S2: a deadline abort and a connection failure are the same UI state.
-      throw new QaApiError('network', 0);
+      let response: Response;
+      try {
+        response = await fetch(this.basePath + path, {
+          method,
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+          credentials: 'omit',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+      } catch {
+        // S2: a deadline abort and a connection failure are the same UI state.
+        throw new QaApiError('network', 0);
+      }
+      if (!response.ok) {
+        throw this.mapStatus(response);
+      }
+      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      if (!contentType.includes('application/json')) {
+        // 200 + HTML == the passcode interstitial (grant absent), never state.
+        throw new QaApiError('interstitial', response.status);
+      }
+      try {
+        // The deadline stays ARMED through the body read: a stall after the
+        // response headers aborts the stream instead of pinning the caller forever.
+        return (await response.json()) as T;
+      } catch (error) {
+        if (error instanceof QaApiError) {
+          throw error;
+        }
+        if (controller.signal.aborted) {
+          throw new QaApiError('network', 0);
+        }
+        throw new QaApiError('invalid_response', response.status);
+      }
     } finally {
       clearTimeout(deadline);
-    }
-    if (!response.ok) {
-      throw this.mapStatus(response);
-    }
-    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
-    if (!contentType.includes('application/json')) {
-      // 200 + HTML == the passcode interstitial (grant absent), never state.
-      throw new QaApiError('interstitial', response.status);
-    }
-    try {
-      return (await response.json()) as T;
-    } catch {
-      throw new QaApiError('invalid_response', response.status);
     }
   }
 
