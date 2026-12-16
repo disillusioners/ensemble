@@ -75,6 +75,7 @@ module without an import cycle.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -116,6 +117,25 @@ class SystemScheduleDef:
     enabled_default: bool = True
     #: The boot filter's ``autostart`` predicate (always True today).
     autostart_default: bool = True
+    #: The OWNER-SERVICE resolver (M1, system-schedule-row-class fix pass):
+    #: ``() -> Any`` returning the owning service object (or ``None`` when
+    #: it is not armed).  The run-now seam resolves the owner by SYSTEM KEY
+    #: through this field instead of hard-coding one service module, so a
+    #: future member only has to supply its own resolver.  ``None`` (the
+    #: default) means "no run-now authority" → the caller fails closed
+    #: with ``SYSTEM_SCHEDULE_RUN_NOW_UNAVAILABLE``.
+    owner_service_resolver: Callable[[], Any] | None = None
+
+    def resolve_owner_service(self) -> Any:
+        """Call the resolver (``None`` when absent or when it returns
+        ``None``) — never raises: a broken resolver is an UNAVAILABLE
+        owner, not a crash."""
+        if self.owner_service_resolver is None:
+            return None
+        try:
+            return self.owner_service_resolver()
+        except Exception:  # noqa: BLE001 — fail-closed: unarmed owner
+            return None
 
     def config_json(self) -> dict[str, Any]:
         """The FULL config JSON the row carries (the mint shape).
@@ -213,7 +233,21 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
             "Hourly disk-watchdog backstop — fires only while the "
             "watchdog's two-sample sustained-breach verdict is firing."
         ),
+        owner_service_resolver=_disk_watchdog_service,
     )
+
+
+def _disk_watchdog_service() -> Any:
+    """The armed disk-watchdog service handle (``None`` when unarmed).
+
+    Lazy import: the registry imports nothing from the owner at module
+    load (import-safety), and the service module itself imports this
+    registry.
+    """
+    from daemon.services.disk_watchdog import get_disk_watchdog
+
+    return get_disk_watchdog()
+
 
 
 #: THE REGISTRY — every system schedule member, in registration order.

@@ -61,6 +61,10 @@ def _system_row() -> SimpleNamespace:
 @pytest.fixture
 def env(monkeypatch):
     repo = MagicMock()
+    repo.record_execution_start = MagicMock(
+        side_effect=lambda **kw: SimpleNamespace(execution_id=kw.get("execution_id"))
+    )
+    repo.record_execution_complete = MagicMock(return_value=None)
     registry = MagicMock()
     monkeypatch.setattr(scheduling_service._deps, "source_repo", repo)
     monkeypatch.setattr(scheduling_service._deps, "source_registry", registry)
@@ -210,6 +214,185 @@ async def test_system_row_fence_refusals_map_to_typed_codes(
     assert ei.value.code == expected
     # The owner's refusal text is carried in the message.
     assert "REFUSED" in str(ei.value)
+
+
+# ── M1: the owner is resolved by SYSTEM KEY (registry resolver) ───────
+
+
+@pytest.mark.asyncio
+async def test_unregistered_system_key_is_unavailable_and_dispatches_nothing(
+    env, monkeypatch
+):
+    """A forged key-only row (B1 class) cannot reach ANY owner: the registry
+    has no definition for the key -> UNAVAILABLE, fail-closed."""
+    from daemon.services.schedule_row_class import CODE_RUN_NOW_UNAVAILABLE
+
+    repo, registry = env
+    row = _system_row()
+    row.config = {"agent": "ari", "system_key": "forged_key_v1"}
+    repo.get_source_config = MagicMock(return_value=row)
+    svc = SimpleNamespace(run_now=AsyncMock(return_value={"dispatched": True}))
+    _wire_watchdog(monkeypatch, svc)
+    with pytest.raises(SystemScheduleRefused) as ei:
+        await scheduling_service.run_schedule_now(SID, caller_agent_id="ari")
+    assert ei.value.code == CODE_RUN_NOW_UNAVAILABLE
+    assert "not a registered system schedule" in str(ei.value)
+    svc.run_now.assert_not_awaited()
+    # The refusal receipt was written (M2), and nothing dispatched.
+    repo.record_execution_start.assert_called_once()
+    complete = repo.record_execution_complete.call_args.kwargs
+    assert complete["status"] == "failed"
+    assert "SYSTEM_SCHEDULE_RUN_NOW_UNAVAILABLE" in complete["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_registered_key_with_unarmed_resolver_is_unavailable(env, monkeypatch):
+    """The disk member's resolver returns None (service unarmed) ->
+    UNAVAILABLE, nothing dispatched (the previously unverified branch)."""
+    from daemon.services.schedule_row_class import CODE_RUN_NOW_UNAVAILABLE
+    from daemon.services.system_schedules import registry as sysreg
+
+    repo, registry = env
+    repo.get_source_config = MagicMock(return_value=_system_row())
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.get_disk_watchdog", lambda: None
+    )
+    with pytest.raises(SystemScheduleRefused) as ei:
+        await scheduling_service.run_schedule_now(SID, caller_agent_id="ari")
+    assert ei.value.code == CODE_RUN_NOW_UNAVAILABLE
+    assert "not armed" in str(ei.value)
+
+
+@pytest.mark.asyncio
+async def test_disk_key_resolves_the_watchdog_service(env, monkeypatch):
+    """The disk member's OWN resolver yields the watchdog service."""
+    repo, registry = env
+    repo.get_source_config = MagicMock(return_value=_system_row())
+    svc = SimpleNamespace(run_now=AsyncMock(return_value={"dispatched": True, "lane_ref": "j"}))
+    _wire_watchdog(monkeypatch, svc)
+    out = await scheduling_service.run_schedule_now(SID, caller_agent_id="ari")
+    svc.run_now.assert_awaited_once()
+    assert out["owner"] == "system"
+
+
+# ── M2: the manual run-now leaves a ledger receipt (rule-5 audit) ──────
+
+
+@pytest.mark.asyncio
+async def test_dispatched_run_now_writes_the_receipt(env, monkeypatch):
+    repo, registry = env
+    repo.get_source_config = MagicMock(return_value=_system_row())
+    svc = SimpleNamespace(
+        run_now=AsyncMock(return_value={"dispatched": True, "lane_ref": "job-1"})
+    )
+    _wire_watchdog(monkeypatch, svc)
+    out = await scheduling_service.run_schedule_now(SID, caller_agent_id="ari")
+    start = repo.record_execution_start.call_args.kwargs
+    assert start["schedule_id"] == SID
+    assert start["execution_id"].startswith("run-now:")
+    complete = repo.record_execution_complete.call_args.kwargs
+    assert complete["execution_id"] == start["execution_id"]
+    assert complete["status"] == "dispatched"
+    assert out["execution_id"] == start["execution_id"]
+
+
+@pytest.mark.asyncio
+async def test_fence_refused_run_now_writes_a_failed_receipt_with_the_code(
+    env, monkeypatch
+):
+    from daemon.services.schedule_row_class import CODE_RUN_NOW_BACKOFF
+
+    repo, registry = env
+    repo.get_source_config = MagicMock(return_value=_system_row())
+    svc = SimpleNamespace(
+        run_now=AsyncMock(
+            return_value={
+                "dispatched": False,
+                "refused": "post-void backoff: a retry is refused until X",
+            }
+        )
+    )
+    _wire_watchdog(monkeypatch, svc)
+    with pytest.raises(SystemScheduleRefused) as ei:
+        await scheduling_service.run_schedule_now(SID, caller_agent_id="ari")
+    assert ei.value.code == CODE_RUN_NOW_BACKOFF
+    complete = repo.record_execution_complete.call_args.kwargs
+    assert complete["status"] == "failed"
+    assert "SYSTEM_SCHEDULE_RUN_NOW_BACKOFF" in complete["error_message"]
+    assert "backoff" in complete["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_not_authorised_run_now_receipt_is_skipped_by_condition(
+    env, monkeypatch
+):
+    repo, registry = env
+    repo.get_source_config = MagicMock(return_value=_system_row())
+    svc = SimpleNamespace(
+        run_now=AsyncMock(
+            return_value={
+                "dispatched": False,
+                "result": "not authorised: no sustained breach (two-sample rule unmet)",
+            }
+        )
+    )
+    _wire_watchdog(monkeypatch, svc)
+    with pytest.raises(SystemScheduleRefused):
+        await scheduling_service.run_schedule_now(SID, caller_agent_id="ari")
+    complete = repo.record_execution_complete.call_args.kwargs
+    assert complete["status"] == "skipped_by_condition"
+
+
+@pytest.mark.asyncio
+async def test_the_receipt_is_visible_on_the_executions_read(env, monkeypatch):
+    """The receipt row lands in the SAME ledger the executions route reads:
+    the repo's list_schedule_executions sees the written row (fake ledger
+    backed by one dict)."""
+    from daemon.repositories.source.models import ExecutionStatus, ScheduleExecution
+
+    repo, registry = env
+    repo.get_source_config = MagicMock(return_value=_system_row())
+    ledger: dict[str, ScheduleExecution] = {}
+
+    def _start(**kw):
+        ledger[kw["execution_id"]] = ScheduleExecution(
+            schedule_id=kw["schedule_id"],
+            execution_id=kw["execution_id"],
+            status=ExecutionStatus.TRIGGERED.value,
+            triggered_at="2026-12-16T00:00:00+00:00",
+        )
+        return ledger[kw["execution_id"]]
+
+    def _complete(**kw):
+        ledger[kw["execution_id"]].status = kw["status"]
+        ledger[kw["execution_id"]].error_message = kw.get("error_message")
+        return ledger[kw["execution_id"]]
+
+    repo.record_execution_start = MagicMock(side_effect=_start)
+    repo.record_execution_complete = MagicMock(side_effect=_complete)
+    repo.list_schedule_executions = MagicMock(
+        side_effect=lambda schedule_id, limit, offset: [
+            e for e in ledger.values() if e.schedule_id == schedule_id
+        ]
+    )
+    svc = SimpleNamespace(run_now=AsyncMock(return_value={"dispatched": True}))
+    _wire_watchdog(monkeypatch, svc)
+    await scheduling_service.run_schedule_now(SID, caller_agent_id="ari")
+    rows = repo.list_schedule_executions(SID, 100, 0)
+    assert len(rows) == 1
+    assert rows[0].status == "dispatched"
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_write_failure_never_blocks_the_run(env, monkeypatch):
+    repo, registry = env
+    repo.get_source_config = MagicMock(return_value=_system_row())
+    repo.record_execution_start = MagicMock(side_effect=RuntimeError("db down"))
+    svc = SimpleNamespace(run_now=AsyncMock(return_value={"dispatched": True}))
+    _wire_watchdog(monkeypatch, svc)
+    out = await scheduling_service.run_schedule_now(SID, caller_agent_id="ari")
+    assert out["owner"] == "system"
+    svc.run_now.assert_awaited_once()
 
 
 @pytest.mark.asyncio

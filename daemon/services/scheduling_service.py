@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from datetime import datetime, timezone as _stdlib_timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -135,10 +136,10 @@ _VALID_INSTANCE_MODES = ("new_instance", "reuse_instance")
 # (HTTP 403 / house error echo carrying the code).
 #
 # The single explicit operator override is the daemon env
-# ``ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE`` (set at daemon start by the host
-# operator; not reachable from any agent tool).  It is deliberately NOT a
-# request parameter — a request-shaped flag would be reachable by any
-# caller with bash access to the API.
+# ``ENSEMBLE_SYSTEM_OWNED_WRITE_OVERRIDE``, read PER CALL from the process
+# environment by the host operator; not reachable from any agent tool.  It
+# is deliberately NOT a request parameter — a request-shaped flag would be
+# reachable by any caller with bash access to the API.
 from daemon.services.schedule_row_class import (  # noqa: E402,F401  (import block)
     CODE_RUN_NOW_CONFIG_DEGRADED,
     CODE_RUN_NOW_FENCE_REFUSED,
@@ -2004,9 +2005,34 @@ async def run_schedule_now(
             "message": "Schedule triggered successfully",
         }
 
-    # SYSTEM row — route through the owner's run_now (the SAME fence path an
-    # automatic fire uses).  Caller gate first (mirrors the watchdog act
-    # tool's runtime gate): the typed refusal is a NOT_PERMITTED receipt.
+    # M2 (rule-5 audit): a MANUAL run-now writes the SAME ledger receipt an
+    # automatic fire does, so the executions read surface shows it too.
+    # started -> dispatched | skipped_by_condition | refused(+ text).
+    receipt_execution_id = f"run-now:{uuid.uuid4()}"
+    try:
+        await asyncio.to_thread(
+            repo.record_execution_start,
+            schedule_id=row.source_id,
+            instance_id=None,
+            execution_id=receipt_execution_id,
+        )
+    except Exception:  # noqa: BLE001 — the audit write is fail-open ONLY here:
+        # a run-now receipt failure must not turn an ALLOWED manual request
+        # into an error (the fence/authoriser is the authority, not the
+        # ledger) — but it IS said.
+        logger.warning(
+            "run_schedule_now: execution-start receipt failed for %s",
+            row.source_id,
+            exc_info=True,
+        )
+        receipt_execution_id = ""
+
+    # SYSTEM row — route through the OWNER's run_now (the SAME fence path an
+    # automatic fire uses).  The owner is resolved by SYSTEM KEY through the
+    # code-owned registry (M1): a member declares its own service resolver,
+    # so a future member needs no edit HERE.  Caller gate first (mirrors the
+    # watchdog act tool's runtime gate): the typed refusal is a
+    # NOT_PERMITTED receipt.
     try:
         from daemon.tools.disk_watchdog import DISK_WATCHDOG_RUN_NOW_AGENTS
 
@@ -2020,6 +2046,12 @@ async def run_schedule_now(
             row.source_id,
             caller_agent_id or "unknown",
             caller_instance_id or "unknown",
+        )
+        _close_run_now_receipt(
+            repo,
+            receipt_execution_id,
+            status=_EXEC_STATUS_FAILED,
+            error_message=f"{CODE_RUN_NOW_NOT_PERMITTED}: caller not permitted",
         )
         raise SystemScheduleRefused(
             CODE_RUN_NOW_NOT_PERMITTED,
@@ -2035,27 +2067,26 @@ async def run_schedule_now(
             ),
         )
 
-    try:
-        from daemon.services.disk_watchdog import get_disk_watchdog
-
-        svc = get_disk_watchdog()
-    except Exception as exc:  # noqa: BLE001 — house pattern: typed refusal
-        logger.warning(
-            "run_schedule_now: watchdog service resolution failed (%s)",
-            type(exc).__name__,
-        )
-        svc = None
+    # M1: generic owner resolution by system_key (registry -> resolver).
+    # An UNREGISTERED key (a forged key-only row) or a resolver returning
+    # None (owner unarmed) is UNAVAILABLE, fail-closed, NO dispatch.
+    svc, owner_reason = _resolve_system_row_owner(row)
     if svc is None:
+        _close_run_now_receipt(
+            repo,
+            receipt_execution_id,
+            status=_EXEC_STATUS_FAILED,
+            error_message=f"{CODE_RUN_NOW_UNAVAILABLE}: {owner_reason}",
+        )
         raise SystemScheduleRefused(
             CODE_RUN_NOW_UNAVAILABLE,
             VERB_RUN_NOW,
             system_key=system_key_of(row),
             source_id=row.source_id,
             message=(
-                "REFUSED [SYSTEM_SCHEDULE_RUN_NOW_UNAVAILABLE] — the owning "
-                "disk-watchdog service is not armed; run-now cannot dispatch "
-                "on an unarmed owner (the evaluator remains the only "
-                "authoriser)"
+                "REFUSED [SYSTEM_SCHEDULE_RUN_NOW_UNAVAILABLE] — "
+                f"{owner_reason}; run-now cannot dispatch on an unarmed or "
+                "unknown owner (the evaluator remains the only authoriser)"
             ),
         )
 
@@ -2065,10 +2096,17 @@ async def run_schedule_now(
         requester_agent_id=caller_agent_id,
     )
     if isinstance(outcome, dict) and outcome.get("dispatched"):
+        _close_run_now_receipt(
+            repo,
+            receipt_execution_id,
+            status=_EXEC_STATUS_DISPATCHED,
+            error_message=None,
+        )
         return {
             **outcome,
             "owner": OWNER_SYSTEM,
             "source_id": row.source_id,
+            "execution_id": receipt_execution_id or outcome.get("lane_ref"),
         }
 
     # A refusal receipt — classify it onto the closed run-now taxonomy.
@@ -2080,6 +2118,15 @@ async def run_schedule_now(
             or ""
         )
     code = _classify_run_now_outcome(outcome, refused_text)
+    skipped = code == CODE_RUN_NOW_NOT_AUTHORISED and "no sustained" in refused_text.lower()
+    _close_run_now_receipt(
+        repo,
+        receipt_execution_id,
+        status=(
+            _EXEC_STATUS_SKIPPED if skipped else _EXEC_STATUS_FAILED
+        ),
+        error_message=f"{code}: {refused_text or 'no dispatch'}",
+    )
     raise SystemScheduleRefused(
         code,
         VERB_RUN_NOW,
@@ -2091,6 +2138,73 @@ async def run_schedule_now(
             f"service's fence/authoriser: {refused_text or 'no dispatch'}"
         ),
     )
+
+
+#: The ledger statuses the manual run-now receipt writes (closed vocabulary
+#: from ``daemon.repositories.source.models.ExecutionStatus``).
+_EXEC_STATUS_DISPATCHED = "dispatched"
+_EXEC_STATUS_SKIPPED = "skipped_by_condition"
+_EXEC_STATUS_FAILED = "failed"
+
+
+def _close_run_now_receipt(
+    repo: Any,
+    execution_id: str,
+    *,
+    status: str,
+    error_message: str | None,
+) -> None:
+    """Close the manual run-now receipt row (fail-open, never raises)."""
+    if not execution_id:
+        return
+    try:
+        repo.record_execution_complete(
+            execution_id=execution_id,
+            status=status,
+            error_message=error_message,
+        )
+    except Exception:  # noqa: BLE001 — the ledger write never masks the outcome
+        logger.warning(
+            "run_schedule_now: execution-complete receipt failed for %s",
+            execution_id,
+            exc_info=True,
+        )
+
+
+def _resolve_system_row_owner(row: Any) -> tuple[Any, str]:
+    """Resolve the OWNING service of a system row by its system key (M1).
+
+    Returns ``(service, reason)``: ``(svc, "")`` when armed; ``(None,
+    <why>)`` when the key is unregistered OR the member's resolver returns
+    None (owner unarmed).  Never raises.
+    """
+    key = system_key_of(row)
+    if not key:
+        return None, "the row carries no system key (cannot resolve an owner)"
+    try:
+        from daemon.services.system_schedules.registry import get_definition
+
+        definition = get_definition(key)
+    except Exception as exc:  # noqa: BLE001 — fail-closed
+        logger.warning(
+            "run_schedule_now: registry resolution failed for %s (%s)",
+            key,
+            type(exc).__name__,
+        )
+        return None, "the system-schedule registry is unavailable"
+    if definition is None:
+        logger.warning(
+            "run_schedule_now: UNREGISTERED system key %r on %s",
+            key,
+            getattr(row, "source_id", "?"),
+        )
+        return None, f"system key {key!r} is not a registered system schedule"
+    svc = definition.resolve_owner_service()
+    if svc is None:
+        return None, (
+            f"the owning service for {key!r} ({definition.owner}) is not armed"
+        )
+    return svc, ""
 
 
 def _classify_run_now_outcome(outcome: Any, refused_text: str) -> str:
