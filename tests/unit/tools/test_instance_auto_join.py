@@ -37,8 +37,8 @@ FUNNEL: frozenset[tuple[str, int]] = frozenset({
     # (``spawn_instance_async``) is inserted between the sync wrapper and
     # this call ⇒ the site shifts by the facade's length.
     # RE-DERIVED AGAIN (merge 4d14ee26d onto ce7ee1ea9 + Phase-1
-    # 4aa632615): the site sits at 12816 on the merged tree.
-    ("daemon/manager.py", 12816),
+    # 4aa632615): the site sits at 12861 on the merged tree (verified against base a9968bafa; +45 from the Phase B seeder hunk, which adds NO spawn site).
+    ("daemon/manager.py", 12861),
 })
 
 WHITELISTED: frozenset[tuple[str, int]] = frozenset({
@@ -55,13 +55,13 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
     # RE-DERIVED AGAIN (f1-offloop-route): +1 — the sonic_preflight
     # import line added to daemon/manager.py.
     # RE-DERIVED AGAIN (merge 4d14ee26d onto ce7ee1ea9 + Phase-1
-    # 4aa632615): the site sits at 12575 on the merged tree.
-    ("daemon/manager.py", 12575),
+    # 4aa632615): the site sits at 12620 on the merged tree (verified against base a9968bafa; +45 from the Phase B seeder hunk, which adds NO spawn site).
+    ("daemon/manager.py", 12620),
     # ``spawn_instance_async``'s OWN direct forward (the kill-switch /
     # non-sonic branch) — the async facade is not an entry point of its
     # own either; it forwards to the sync spawn, which is classified
     # above.
-    ("daemon/manager.py", 12656),
+    ("daemon/manager.py", 12701),
 })
 
 #: The proven reason for each WHITELISTED site (the one-line reason the
@@ -69,8 +69,8 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
 WHITELIST_REASONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4613): "convene_council — literal agent_id='governor'",
     ("daemon/tools/instance.py", 4825): "convene_council_with_skill — literal agent_id='governor'",
-    ("daemon/manager.py", 12575): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
-    ("daemon/manager.py", 12656): "spawn_instance_async — the async facade's own forward, not an entry point",
+    ("daemon/manager.py", 12620): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
+    ("daemon/manager.py", 12701): "spawn_instance_async — the async facade's own forward, not an entry point",
 }
 
 #: The enclosing function each classified site MUST sit in. The
@@ -86,9 +86,9 @@ CLASSIFIED_SITE_FUNCTIONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4825): "convene_council_with_skill",
     ("daemon/routers/mappings.py", 119): "create_mapping",
     ("daemon/sources/adapters/slack/thread_manager.py", 222): "get_or_create_instance",
-    ("daemon/manager.py", 12816): "spawn_instance_with_mcp",
-    ("daemon/manager.py", 12575): "spawn_instance",
-    ("daemon/manager.py", 12656): "spawn_instance_async",
+    ("daemon/manager.py", 12861): "spawn_instance_with_mcp",
+    ("daemon/manager.py", 12620): "spawn_instance",
+    ("daemon/manager.py", 12701): "spawn_instance_async",
 }
 
 
