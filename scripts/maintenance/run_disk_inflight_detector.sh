@@ -40,18 +40,19 @@
 # ============================================================================
 
 # --- pinned values (re-pin whenever the detector changes) -------------------
-# WHAT THIS PIN COVERS (round-3 re-pin, 2026-12-15): the detector blob at
-# commit c0d9fd0dc — the MESSAGE_QUEUE-CAPABLE build: the message_queue
+# WHAT THIS PIN COVERS (round-6 final re-cut, 2026-12-16): the detector blob
+# at commit 652bf1c75 — the CLEANUP-CHILD-PRECEDENCE build: the message_queue
 # second-ledger carrier (``_mq_sql_psycopg`` / ``MQ_LIVE_STATUSES``) AND the
-# control-plane TRAILER GRAMMAR (``_TRAILING_META_RE`` /
-# ``extract_kind_token``).
+# derived status literals (``_MQ_STATUS_LITERALS_SQL``), the cleanup-child
+# precedence rules (``CLEANUP_KIND_TOKENS``), AND the control-plane TRAILER
+# GRAMMAR (``_TRAILING_META_RE`` / ``extract_kind_token``).
 # Both values MUST move together: the pinned commit MUST CARRY the blob
 # (guard (a): ``cat-file -e <sha>:<path>``) and the sha256 MUST be the blob AT
 # that commit (guard (b)) — a pin naming a commit that does NOT carry the blob
 # makes the whole envelope NON-FUNCTIONAL (its own blob guard refuses before
 # anything runs).
-: "${ENSEMBLE_PINNED_COMMIT_SHA:=c0d9fd0dcd8708b4d8e02c2243c9e07e3b4f4f02}"
-: "${ENSEMBLE_PINNED_BLOB_SHA256:=57ea6f41158f16960bcb4989c8131042bc84b8da41a5040383057e538ffa51f6}"
+: "${ENSEMBLE_PINNED_COMMIT_SHA:=652bf1c756a96bd8048fcda5ad6825a292dd44ab}"
+: "${ENSEMBLE_PINNED_BLOB_SHA256:=0cbc5762d236fce593df2ff64dfbc5a484ef33b55894237fca00edf8335ad38c}"
 : "${ENSEMBLE_PINNED_PATH:=scripts/maintenance/disk_inflight_detector.py}"
 
 # --- arguments --------------------------------------------------------------

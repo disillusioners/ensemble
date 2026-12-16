@@ -56,8 +56,8 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WRAPPER = REPO_ROOT / "scripts" / "maintenance" / "run_disk_inflight_detector.sh"
-PINNED_SHA = "c0d9fd0dcd8708b4d8e02c2243c9e07e3b4f4f02"
-PINNED_BLOB = "57ea6f41158f16960bcb4989c8131042bc84b8da41a5040383057e538ffa51f6"
+PINNED_SHA = "652bf1c756a96bd8048fcda5ad6825a292dd44ab"
+PINNED_BLOB = "0cbc5762d236fce593df2ff64dfbc5a484ef33b55894237fca00edf8335ad38c"
 ENSEMBLE_PINNED_PATH = "scripts/maintenance/disk_inflight_detector.py"
 
 # The ONLY db name the default (non-opt-in) suite may name.  It cannot exist.
@@ -713,10 +713,10 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
 def test_pinned_constants_are_real_and_verifiable():
     """The pinned values must match the committed detector blob (sanity).
 
-    The pinned commit (c0d9fd0dc) IS the blob-carrying commit — at this
-    round-3 re-pin it is HEAD itself, so it is trivially an ancestor of
+    The pinned commit (652bf1c75) IS the blob-carrying commit — at this
+    round-6 re-cut it is HEAD itself, so it is trivially an ancestor of
     HEAD, and the blob AT it is exactly the blob the wrapper executes (the
-    message_queue-capable detector).  The drift guard is
+    cleanup-child-precedence build).  The drift guard is
     test_pinned_blob_is_the_blob_head_actually_runs (blob@HEAD == pin).
     """
     import subprocess as sp
@@ -777,8 +777,8 @@ def test_round3_repin_resolves_to_the_message_queue_capable_detector():
     # Leg (c) — the executed blob carries the message_queue carrier code and
     # the trailer grammar (the C1 fix this re-pin exists for).
     executed = blob.stdout.decode("utf-8")
-    for needle in ("message_queue", "MQ_LIVE_STATUSES", "_TRAILING_META_RE",
-                   "extract_kind_token"):
+    for needle in ("message_queue", "MQ_LIVE_STATUSES", "_MQ_STATUS_LITERALS_SQL",
+                   "CLEANUP_KIND_TOKENS", "_TRAILING_META_RE", "extract_kind_token"):
         assert needle in executed, (
             f"the pinned blob does not carry {needle!r} — the pin names a "
             "detector WITHOUT the message_queue carrier / trailer grammar, "
