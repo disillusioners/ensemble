@@ -223,6 +223,8 @@ scripts/maintenance/retire_stage_trees.sh --apply \
     --census <wt-claim-census.json>
 ```
 
+> HOST-SCOPING (recorded 2026-12-16, commission de5a9be1): on THIS host `--apply` is NOT admissible until the per-removal occupancy leg refuses on UNKNOWN (Half 2 FAIL — the per-removal leg is /proc-only, uid-unscoped, has no open-file check and does NOT refuse on UNKNOWN); the block above is the general rule — this host runs dry-run only.
+
 A scheduler or the promote-success hook can call exactly that; no human
 need remember.
 
@@ -346,6 +348,7 @@ shared_meta_kv            # read-only list — inspection only
 #     apply (:1082-1105).  Dry-run by default: never pass --apply on this host
 #     (Half 2 FAIL, above).
 ( set -euo pipefail; umask 077; unset ENSEMBLE_WT_CENSUS
+for a in "$@"; do case "$a" in --apply*) echo "REFUSED: --apply not admissible on this host (Half 2 FAIL, R1)" >&2; exit 2;; esac; done
 census="$(mktemp)"; trap 'rm -f "$census" "$census.tmp"' EXIT
 PGOPTIONS='-c default_transaction_read_only=on' psql "$READ_ONLY_DSN" -X -q -A -t -v ON_ERROR_STOP=1 --single-transaction -c "
 SELECT jsonb_build_object('scope','whole-table','db',current_database(),'server',coalesce(inet_server_addr()::text,'local'),
@@ -357,9 +360,8 @@ mv "$census.tmp" "$census"
 bash scripts/maintenance/retire_stage_trees.sh --census "$census" "$@" )
 # set -euo pipefail aborts on psql exit 3 (ON_ERROR_STOP) and jq -e 1/2/4; >
 #     truncates so no stale content survives; .server is recorded for the
-#     operator to confirm 10.44.0.2 (pin it too if the connection is direct
-#     rather than tunnelled).  Produce and consume in ONE invocation — the gate
-#     re-reads the census at apply (:1082-1105).
+#     operator — record the observed value.  Produce and consume in ONE
+#     invocation — the gate re-reads the census at apply (:1082-1105).
 # NOTE (measured 2026-12-16, commission de5a9be1): on the registered
 #     ensemble_prod connection inet_server_addr() reported 10.42.3.59, NOT
 #     10.44.0.2 — read the live value before pinning .server.  EMPTY read: the
@@ -403,7 +405,8 @@ SELECT count(*) AS rows_total, count(DISTINCT context_key||'|'||meta_key) AS dis
    AND jsonb_typeof(meta_value)='object' AND meta_value ? 'path';      -- C1: must be equal; rows_total > 0 expected or explained
 SELECT context_key,meta_key,jsonb_typeof(meta_value) FROM public.shared_context_metadata
  WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
-   AND NOT (jsonb_typeof(meta_value)='object' AND meta_value ? 'path');  -- W5: ANY non-scalar row => NO-GO
+   AND (jsonb_typeof(meta_value)='object' AND meta_value ? 'path') IS NOT TRUE  -- W5: exact complement of the view predicate (SQL NULL included)
+   AND NOT (meta_key ~ '\.head$' AND coalesce(jsonb_typeof(meta_value),'null') IN ('string','number','boolean'))
 SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles x ON x.oid=m.member
  WHERE x.rolname='ensemble_prod_ro';                                   -- MUST be 0 rows
 SELECT rolsuper,rolcreaterole,rolcreatedb,rolbypassrls,rolcanlogin FROM pg_roles WHERE rolname='ensemble_prod_ro';
@@ -413,10 +416,20 @@ SELECT has_table_privilege('ensemble_prod_ro','public.shared_context_metadata','
        has_table_privilege('ensemble_prod_ro','public.shared_context_metadata','DELETE') AS must_be_false,
        has_schema_privilege('ensemble','public','CREATE') AS must_be_true;
 SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid='public.shared_context_metadata'::regclass;  -- both false
+SELECT current_setting('server_version_num')::int >= 150000 AS invoker_supported_must_be_true;
+SELECT coalesce(substring(meta_key from '(\.[^.]*)$'), '<none>') AS key_suffix,
+       count(*) AS rows,
+       string_agg(DISTINCT coalesce(jsonb_typeof(meta_value),'sql-null'), ',' ORDER BY coalesce(jsonb_typeof(meta_value),'sql-null')) AS value_types,
+       min(meta_key) AS example_key
+  FROM public.shared_context_metadata
+ WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
+   AND (jsonb_typeof(meta_value)='object' AND meta_value ? 'path') IS NOT TRUE
+ GROUP BY 1 ORDER BY 1;   -- W5 COMPANION measurement (Q-C): every listed suffix must be on the documented exemption list; any unlisted suffix => NO-GO
 ```
 
-W5 DECISION RULE: any shape-excluded `wt.*` row that is NOT a scalar sub-key
-=> **NO-GO**.  Measurement without the rule is not fail-closed.
+W5 DECISION RULE: ANY row returned => NO-GO (SQL-NULL, scalar, object without path). Exemption ONLY by documented sub-key KEY suffix, never by value type; the suffix list MUST be confirmed complete against the writers before the run — an unlisted or unconfirmed suffix fails closed.
+
+W5 COMPANION (last query in Block A): every listed suffix must be on the documented exemption list (KEY suffix `.head` AND a scalar value type — Q-C, strict); any unlisted suffix => NO-GO.
 
 **Block B — ONE invocation as owner.**
 
@@ -441,6 +454,7 @@ SELECT c.relkind::text,c.relowner INTO v_kind,v_owner FROM pg_class c WHERE c.oi
 IF v_kind IS DISTINCT FROM 'v' THEN RAISE EXCEPTION 'not a view: %',v_kind; END IF;
 IF v_owner IS DISTINCT FROM (SELECT oid FROM pg_roles WHERE rolname='ensemble') THEN RAISE EXCEPTION 'owner % not ensemble',v_owner; END IF;
 IF NOT (coalesce((SELECT reloptions FROM pg_class WHERE oid=v_rel),'{}') @> ARRAY['security_barrier=true']) THEN RAISE EXCEPTION 'security_barrier missing'; END IF;
+IF coalesce((SELECT reloptions FROM pg_class WHERE oid=v_rel),'{}') @> ARRAY['security_invoker=true'] THEN RAISE EXCEPTION 'security_invoker=true set'; END IF;
 SELECT oid INTO v_ro FROM pg_roles WHERE rolname='ensemble_prod_ro';
 IF v_ro IS NULL THEN RAISE EXCEPTION 'role ensemble_prod_ro missing'; END IF;
 SELECT count(*), count(*) FILTER (WHERE a.grantee=0),
@@ -483,6 +497,7 @@ SELECT has_schema_privilege('ensemble_prod_ro','public','USAGE') AS t,
        has_table_privilege('ensemble_prod_ro','public.worktree_claims','UPDATE') AS f,
        has_table_privilege('ensemble_prod_ro','public.worktree_claims','DELETE') AS f;
 SELECT count(*) FROM public.worktree_claims;   -- must succeed
+SELECT has_table_privilege('ensemble_prod_ro','public.shared_context_metadata','SELECT') AS f;
 ```
 
 Owner-side after commit: `\dp public.worktree_claims` -> only `ensemble_prod_ro=r` beyond the owner.
@@ -491,7 +506,7 @@ THE REPRODUCTION COMMAND (real registry, read-only, dry-run — the exact
 shape used by the instrument lane's D7 proof):
 
 ```bash
-scripts/maintenance/retire_stage_trees.sh --census /tmp/wt-census.json
+scripts/maintenance/retire_stage_trees.sh --census <census-file-produced-by-THE-CENSUS-RECIPE-above>
 # -> current=<tag> rollback=<tag> staged=<tag> staged-source=journal
 #    apply=False candidates=N keep=3 refuse=K retire=R
 #    proc-census=partial
@@ -501,7 +516,7 @@ scripts/maintenance/retire_stage_trees.sh --census /tmp/wt-census.json
 Without `--census` the ownership gate is `unavailable(no-census-source)`
 and every non-keep tree REFUSES (`retire=0`) — that is the DEFAULT
 invocation's shape, and it is correct: a missing census is an incomplete
-read.  `retire>0` therefore REQUIRES the census file above.
+read.  `retire>0` therefore REQUIRES a census produced by THE CENSUS RECIPE above — never a fixed path.
 
 W4 (census completeness): completeness is **ALL ROWS PARSED**, not
 "non-empty".  A row that is not an object, or that carries no usable
