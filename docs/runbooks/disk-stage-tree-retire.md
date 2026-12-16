@@ -313,25 +313,59 @@ shared_meta_kv            # read-only list — inspection only
 #     THIS whole-table read-only SELECT may produce the marker.  Wrapping a
 #     `shared_meta_kv` partition read in the marker is forbidden and is
 #     exactly the fail-open the marker exists to prevent.
-psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
-  -c "SELECT json_build_object('scope', 'whole-table', 'rows',
-          (SELECT json_object_agg(meta_key, meta_value)
-           FROM shared_context_metadata
-           WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
-             AND jsonb_typeof(meta_value) = 'object'
-             AND meta_value ? 'path'))" \
-  > /tmp/wt-census.json
-
-# EMPTY RESULT (no claim rows at all): json_object_agg returns NULL on zero
-# rows, so the dump becomes `{"scope":"whole-table","rows":null}`.  That is
-# an EMPTY read (incomplete(empty-read)), NOT a JSONDecodeError — handle it
-# by treating a NULL rows field as {} (no claims).  The script already does
-# this: read_census returns None only when the whole file fails to parse; a
-# NULL rows field is caught as census_scope_partition(rows must be a JSON
-# object) -> REFUSE, which is the correct fail-closed answer for a census
-# that returns nothing.  To make an empty read explicit, normalise it:
-jq 'if .rows == null then .rows = {} else . end' /tmp/wt-census.json \
-   > /tmp/wt-census.json.tmp && mv /tmp/wt-census.json.tmp /tmp/wt-census.json
+# R1 READING (front door, 2026-12-16 — commission de5a9be1).  Both halves stand.
+# HALF 1 — R1's "--apply REQUIRES a complete whole-table census" names the
+#   OWNERSHIP census: the artifact must carry scope: whole-table AND a
+#   complete(rows=N) assertion that SURVIVES duplicate keys across
+#   (context_key, meta_key) partitions — i.e. aggregate by the COMPOSITE key
+#   (context_key || '|' || meta_key) and emit row_count = count(*) in the SAME
+#   statement, then assert `jq -e '.row_count == (.rows | length)'` BEFORE the
+#   gate runs.  A plain json_object_agg(meta_key, …) collapses a key present in
+#   several partitions (last wins) and would label a LOSSY read `complete`.
+#   TRUST BOUNDARY: the scope marker is taken from the envelope by the DB-free
+#   tool, which cannot verify coverage — the PRODUCER carries the completeness
+#   burden.  (The census recipe immediately below implements this; Block A /
+#   Block B / Block C follow it.)
+# HALF 2 — the PROCESS census is NOT an apply fence.  The literal
+#   `census=partial` token in the retire-proof string is the PROCESS census and
+#   on this host it is partial BY DESIGN (no privileged /proc scan; D2 was never
+#   granted) — CONDITIONAL on the per-removal occupancy re-read being mandatory
+#   and refusing on UNKNOWN: /proc + lsof, path-resolved, our own uid's
+#   processes, immediately before EACH removal; a tree whose leg cannot be
+#   completed is REFUSED.  RECORDED 2026-12-16 (front door, commission
+#   de5a9be1): Half 2 is a FAIL on this host — the per-removal leg is
+#   /proc-only, uid-unscoped, has no open-file check and does NOT refuse on
+#   UNKNOWN.  --apply is NOT admissible here until that leg refuses on UNKNOWN;
+#   the fix is commissioned as a separate lane.
+# THE CENSUS RECIPE (composite-key + tripwires; SUPERSEDES the lossy
+#     meta_key-only json_object_agg that C1 proved fail-open).  Requires
+#     public.worktree_claims (Block A / Block B / Block C below).  READ_ONLY_DSN
+#     is the ensemble_prod_ro DSN — never the dev .env's.  The census is passed
+#     as --census, never exported (sibling readers take a bare rows object).
+#     Produce and consume in ONE invocation — the gate re-reads the census at
+#     apply (:1082-1105).  Dry-run by default: never pass --apply on this host
+#     (Half 2 FAIL, above).
+( set -euo pipefail; umask 077; unset ENSEMBLE_WT_CENSUS
+census="$(mktemp)"; trap 'rm -f "$census" "$census.tmp"' EXIT
+PGOPTIONS='-c default_transaction_read_only=on' psql "$READ_ONLY_DSN" -X -q -A -t -v ON_ERROR_STOP=1 --single-transaction -c "
+SELECT jsonb_build_object('scope','whole-table','db',current_database(),'server',coalesce(inet_server_addr()::text,'local'),
+'row_count',count(*),'rows',coalesce(jsonb_object_agg(context_key||'|'||meta_key,meta_value),'{}'::jsonb),
+'sep_conflicts',(SELECT count(*) FROM public.worktree_claims WHERE context_key LIKE '%|%' OR meta_key LIKE '%|%'))
+FROM public.worktree_claims" > "$census.tmp"
+jq -e '(.scope=="whole-table") and ((.rows|type)=="object") and (.row_count==(.rows|length)) and (.sep_conflicts==0) and (.db=="ensemble_prod")' "$census.tmp" >/dev/null
+mv "$census.tmp" "$census"
+bash scripts/maintenance/retire_stage_trees.sh --census "$census" "$@" )
+# set -euo pipefail aborts on psql exit 3 (ON_ERROR_STOP) and jq -e 1/2/4; >
+#     truncates so no stale content survives; .server is recorded for the
+#     operator to confirm 10.44.0.2 (pin it too if the connection is direct
+#     rather than tunnelled).  Produce and consume in ONE invocation — the gate
+#     re-reads the census at apply (:1082-1105).
+# NOTE (measured 2026-12-16, commission de5a9be1): on the registered
+#     ensemble_prod connection inet_server_addr() reported 10.42.3.59, NOT
+#     10.44.0.2 — read the live value before pinning .server.  EMPTY read: the
+#     coalesce yields rows {} with row_count 0; the jq assert passes (0 == 0)
+#     and the GATE refuses it as incomplete(empty-read) — an empty read is not
+#     proof that nothing is claimed.
 
 # SCOPE MATTERS, and the census reports it honestly.  Two shapes were
 # measured on the live host (2026-12-15):
@@ -348,6 +382,110 @@ jq 'if .rows == null then .rows = {} else . end' /tmp/wt-census.json \
 #     figures, recorded for provenance; the POST-fix whole-table figures are
 #     pending the final gate's read-only run — do not quote them as current.)
 ```
+
+### The privilege seam (R2): `public.worktree_claims` — Block A → Block B → Block C
+
+The census recipe above reads `public.worktree_claims`: a FILTERED VIEW of the
+worktree-claim rows (`wt.active.%` / `wt.claim.%`, claim shape) granted to
+`ensemble_prod_ro` — NEVER a grant on `public.shared_context_metadata`, which
+also holds agents' shared-context notes.  These blocks are the exact, reviewable
+text an owner runs ONCE; nothing in this runbook applies them.  Run them in
+order and stop at the first expectation that fails.
+
+**Block A (run as `ensemble`, BEFORE Block B).**
+
+```sql
+SELECT to_regclass('public.worktree_claims') IS NULL AS name_free_must_be_true;
+SELECT defaclobjtype,defaclacl FROM pg_default_acl WHERE defaclrole='ensemble'::regrole;  -- W6: expect 0 rows
+SELECT count(*) AS rows_total, count(DISTINCT context_key||'|'||meta_key) AS distinct_composite
+  FROM public.shared_context_metadata
+ WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
+   AND jsonb_typeof(meta_value)='object' AND meta_value ? 'path';      -- C1: must be equal; rows_total > 0 expected or explained
+SELECT context_key,meta_key,jsonb_typeof(meta_value) FROM public.shared_context_metadata
+ WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
+   AND NOT (jsonb_typeof(meta_value)='object' AND meta_value ? 'path');  -- W5: ANY non-scalar row => NO-GO
+SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles x ON x.oid=m.member
+ WHERE x.rolname='ensemble_prod_ro';                                   -- MUST be 0 rows
+SELECT rolsuper,rolcreaterole,rolcreatedb,rolbypassrls,rolcanlogin FROM pg_roles WHERE rolname='ensemble_prod_ro';
+SELECT has_table_privilege('ensemble_prod_ro','public.shared_context_metadata','SELECT') AS must_be_false,
+       has_table_privilege('ensemble_prod_ro','public.shared_context_metadata','INSERT') AS must_be_false,
+       has_table_privilege('ensemble_prod_ro','public.shared_context_metadata','UPDATE') AS must_be_false,
+       has_table_privilege('ensemble_prod_ro','public.shared_context_metadata','DELETE') AS must_be_false,
+       has_schema_privilege('ensemble','public','CREATE') AS must_be_true;
+SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid='public.shared_context_metadata'::regclass;  -- both false
+```
+
+W5 DECISION RULE: any shape-excluded `wt.*` row that is NOT a scalar sub-key
+=> **NO-GO**.  Measurement without the rule is not fail-closed.
+
+**Block B — ONE invocation as owner.**
+
+```bash
+psql "$OWNER_DSN" -X -q -v ON_ERROR_STOP=1 --single-transaction -f blockB.sql
+```
+
+`blockB.sql`:
+
+```sql
+CREATE VIEW public.worktree_claims WITH (security_barrier=true, security_invoker=false) AS
+SELECT context_key, meta_key, meta_value FROM public.shared_context_metadata
+WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
+AND jsonb_typeof(meta_value)='object' AND meta_value ? 'path';
+ALTER VIEW public.worktree_claims OWNER TO ensemble;
+GRANT SELECT ON public.worktree_claims TO ensemble_prod_ro;
+DO $assert$
+DECLARE v_rel oid:='public.worktree_claims'::regclass; v_owner oid; v_ro oid; v_kind text;
+v_n int; v_pub int; v_for int; v_rorows int; v_rook int; v_bad int;
+BEGIN
+SELECT c.relkind::text,c.relowner INTO v_kind,v_owner FROM pg_class c WHERE c.oid=v_rel;
+IF v_kind IS DISTINCT FROM 'v' THEN RAISE EXCEPTION 'not a view: %',v_kind; END IF;
+IF v_owner IS DISTINCT FROM (SELECT oid FROM pg_roles WHERE rolname='ensemble') THEN RAISE EXCEPTION 'owner % not ensemble',v_owner; END IF;
+IF NOT (coalesce((SELECT reloptions FROM pg_class WHERE oid=v_rel),'{}') @> ARRAY['security_barrier=true']) THEN RAISE EXCEPTION 'security_barrier missing'; END IF;
+SELECT oid INTO v_ro FROM pg_roles WHERE rolname='ensemble_prod_ro';
+IF v_ro IS NULL THEN RAISE EXCEPTION 'role ensemble_prod_ro missing'; END IF;
+SELECT count(*), count(*) FILTER (WHERE a.grantee=0),
+count(*) FILTER (WHERE a.grantee<>0 AND a.grantee<>v_owner AND a.grantee<>v_ro),
+count(*) FILTER (WHERE a.grantee=v_ro),
+count(*) FILTER (WHERE a.grantee=v_ro AND a.privilege_type='SELECT' AND NOT a.is_grantable),
+count(*) FILTER (WHERE a.grantee=v_owner AND a.is_grantable)
+INTO v_n,v_pub,v_for,v_rorows,v_rook,v_bad
+FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE c.oid=v_rel;
+IF v_n=0 THEN RAISE EXCEPTION 'relacl IS NULL: GRANT did not land'; END IF;
+IF v_pub<>0 OR v_for<>0 OR v_rorows<>1 OR v_rook<>1 OR v_bad<>0 THEN
+RAISE EXCEPTION 'ACL fail n=% pub=% for=% rorows=% rook=% own_grantopt=%',v_n,v_pub,v_for,v_rorows,v_rook,v_bad; END IF;
+END $assert$;
+DO $proof$
+DECLARE v_shape text[]; v_vo bigint; v_bo bigint;
+BEGIN
+SELECT array_agg(a.attname||':'||a.atttypid||':'||a.atttypmod ORDER BY a.attnum) INTO v_shape
+FROM pg_attribute a WHERE a.attrelid='public.worktree_claims'::regclass AND a.attnum>0 AND NOT a.attisdropped;
+IF v_shape IS DISTINCT FROM (
+SELECT array_agg(b.attname::text||':'||b.atttypid||':'||b.atttypmod ORDER BY array_position(ARRAY['context_key','meta_key','meta_value'],b.attname::text))
+FROM pg_attribute b WHERE b.attrelid='public.shared_context_metadata'::regclass AND b.attnum>0 AND NOT b.attisdropped
+AND b.attname::text=ANY(ARRAY['context_key','meta_key','meta_value']))
+THEN RAISE EXCEPTION 'projection is %',v_shape; END IF;
+SELECT count(*) INTO v_vo FROM (SELECT context_key,meta_key,meta_value FROM public.worktree_claims
+EXCEPT ALL SELECT context_key,meta_key,meta_value FROM public.shared_context_metadata
+WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%') AND jsonb_typeof(meta_value)='object' AND meta_value ? 'path') d;
+SELECT count(*) INTO v_bo FROM (SELECT context_key,meta_key,meta_value FROM public.shared_context_metadata
+WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%') AND jsonb_typeof(meta_value)='object' AND meta_value ? 'path'
+EXCEPT ALL SELECT context_key,meta_key,meta_value FROM public.worktree_claims) d;
+IF v_vo<>0 OR v_bo<>0 THEN RAISE EXCEPTION 'view/predicate mismatch vo=% bo=% (bo>0=view DROPS rows)',v_vo,v_bo; END IF;
+END $proof$;
+```
+
+**Block C (run as `ensemble_prod_ro`, AFTER Block B commits).**
+
+```sql
+SELECT has_schema_privilege('ensemble_prod_ro','public','USAGE') AS t,
+       has_table_privilege('ensemble_prod_ro','public.worktree_claims','SELECT') AS t,
+       has_table_privilege('ensemble_prod_ro','public.worktree_claims','INSERT') AS f,
+       has_table_privilege('ensemble_prod_ro','public.worktree_claims','UPDATE') AS f,
+       has_table_privilege('ensemble_prod_ro','public.worktree_claims','DELETE') AS f;
+SELECT count(*) FROM public.worktree_claims;   -- must succeed
+```
+
+Owner-side after commit: `\dp public.worktree_claims` -> only `ensemble_prod_ro=r` beyond the owner.
 
 THE REPRODUCTION COMMAND (real registry, read-only, dry-run — the exact
 shape used by the instrument lane's D7 proof):
