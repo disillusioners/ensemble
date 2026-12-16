@@ -90,6 +90,19 @@ assert_eq() {
 
 section() { printf '\n== %s ==\n' "$1"; }
 
+# _seed_qa_app_bundle <fake-repo-root> — the qa-app SPA bundle is a REQUIRED
+# stage payload source (qna-angular-spa phase 6): stage.sh REFUSES exit 78
+# unless frontend/dist/frontend/browser/qa-app/{index.html,entry.js,entry.css}
+# all exist. The fixture repo must seed it, or the green-stage section
+# measures the qa-app guard instead of the guidelines payload contract.
+_seed_qa_app_bundle() {
+    local _qa_dir="$1/frontend/dist/frontend/browser/qa-app"
+    mkdir -p "$_qa_dir"
+    printf 'stub-qa-shell\n'     > "$_qa_dir/index.html"
+    printf 'stub-qa-entry-js\n'  > "$_qa_dir/entry.js"
+    printf 'stub-qa-entry-css\n' > "$_qa_dir/entry.css"
+}
+
 # ─── fixture root + escape guard (D7 discipline, enforced up front) ─────────
 FIXTURE="$(mktemp -d "${TMPDIR:-/tmp}/guidelines-payload.XXXXXX")"
 FIXTURE="$(cd "$FIXTURE" && pwd)"
@@ -175,6 +188,7 @@ printf 'stub-agent-definition\n' > "$FAKE_REPO/agents/leader/soul.md"
 printf 'port: ${PORT:-8088}\n' > "$FAKE_REPO/config.yaml"
 printf 'stub-index\n' > "$FAKE_REPO/frontend/dist/frontend/browser/index.html"
 printf 'stub-app\n' > "$FAKE_REPO/frontend/dist/frontend/browser/main.js"
+_seed_qa_app_bundle "$FAKE_REPO"
 printf 'CREATE TABLE x (id int);\n' > "$FAKE_REPO/daemon/migrations/versions/20260101_000001_init.sql"
 
 # The REAL guideline library — the exact files this seam ships (data-only
@@ -184,7 +198,15 @@ cp "$REPO_ROOT"/docs/guidelines/*.md "$FAKE_REPO/docs/guidelines/"
 # Mirror the REAL repo's ignore shape — the FE provenance sidecar must be
 # invisible to `git status --porcelain` or the honest dirty probe classifies
 # the sidecar itself as an uncommitted change (self-referential dirty-build).
-printf 'dist/\n*.build-provenance.json\n' > "$FAKE_REPO/.gitignore"
+# `__pycache__/` + `*.py[cod]` are part of that shape too (real .gitignore:2-3):
+# a SUCCESSFUL stage appends the `staged` journal row via journal_splice.py,
+# which imports its sibling journal_read → CPython writes
+# scripts/upgrade/__pycache__/journal_read.cpython-*.pyc INSIDE the fixture
+# repo. Untracked there, the NEXT `_stage_fresh` records git_dirty=true and
+# the D5 re-stage refuses dirty-build instead of the guidelines hash
+# mismatch under test (latent before the qa-app guard let the green stage
+# run to its journal append; measured 46/3 on the pre-change tree 2eff01759).
+printf 'dist/\n*.build-provenance.json\n__pycache__/\n*.py[cod]\n' > "$FAKE_REPO/.gitignore"
 
 # A stub binary "serving" nothing — staging only, no daemon in unit tests.
 printf '#!/bin/bash\nexit 78\n' > "$FIXTURE/stub-prod"

@@ -2731,11 +2731,35 @@ def _build_asset_client(
     return TestClient(app)
 
 
+def _patch_qa_app_payload(
+    monkeypatch: pytest.MonkeyPatch, path: pathlib.Path
+) -> None:
+    """Patch BOTH qa-app payload seams (F4, round-3 review).
+
+    Same discipline as ``test_live_views_spa_shell.py::_patch_qa_app_payload``:
+    the ROUTER lane reads ``_qa_app_payload_dir`` (the router's own module
+    indirection), while ``daemon/tools/live_view_qa.py::_load_shell_template``
+    and the router's indirection body itself read
+    ``daemon.services.live_views.qa_app_asset_root_dir`` DIRECTLY. A
+    single-seam patch is hermetic only for one lane: on a CLEAN export (no
+    untracked ``frontend/dist/frontend/browser/qa-app`` payload) the other
+    lane falls through to the real derivation. Both seams go to the SAME
+    fixture path — exactly what the production derivation points at.
+    """
+    from daemon.routers import live_views as lv_router_module
+    from daemon.services import live_views as lv_service
+
+    monkeypatch.setattr(
+        lv_router_module, "_qa_app_payload_dir", lambda: path
+    )
+    monkeypatch.setattr(
+        lv_service, "qa_app_asset_root_dir", lambda: path
+    )
+
+
 @pytest.fixture
 def qa_app_payload(tmp_path: pathlib.Path) -> pathlib.Path:
-    """A real qa-app release payload dir + the patched payload-dir seam."""
-    from daemon.routers import live_views as lv_router_module
-
+    """A real qa-app release payload dir + BOTH payload seams patched."""
     payload = tmp_path / "release" / "qa-app"
     payload.mkdir(parents=True)
     (payload / "main-ABC123DE.js").write_text("console.log('bundle');")
@@ -2747,9 +2771,7 @@ def qa_app_payload(tmp_path: pathlib.Path) -> pathlib.Path:
     (payload / "notes.txt").write_text("not an asset extension")
 
     monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(
-        lv_router_module, "_qa_app_payload_dir", lambda: payload
-    )
+    _patch_qa_app_payload(monkeypatch, payload)
     try:
         yield payload
     finally:
@@ -2871,7 +2893,135 @@ class TestAssetLaneLegI:
             "default-src 'none'"
         )
         assert not_modified.headers["X-Content-Type-Options"] == "nosniff"
+        # S9 (round-2 review of 2eff01759): the HEAD 200 mirrors GET's
+        # Content-Type (the entity headers are the entity's).
+        assert resp.headers["Content-Type"] == get.headers["Content-Type"]
+        assert resp.headers["Content-Type"].startswith("application/javascript")
         assert "set-cookie" not in resp.headers
+
+
+class TestExemptAssetPredicateMemoisation:
+    """F5 (round-2 review of 2eff01759) — the exemption predicate is
+    evaluated ONCE per request.
+
+    ``_is_exempt_asset_root`` memoises its verdict on
+    ``request.state.qa_app_exempt_asset_root``
+    (``daemon/routers/live_views.py``, the SINGLE-EVALUATION contract):
+    a public GET evaluates the uncached body (``_compute_exempt_asset_root``)
+    once in ``_public_resolve`` and every later call in the SAME
+    request (``_serve_resolved_target``'s asset-header merge, the HEAD
+    mirror) reuses the memo. The probe counts the UNCACHED body: a
+    memo-less regression doubles the count per request; a GLOBAL cache
+    regression freezes the count across requests.
+    """
+
+    def test_predicate_evaluated_once_per_get(
+        self, asset_client, monkeypatch
+    ):
+        from daemon.routers import live_views as lv_router_module
+
+        calls: list[tuple[str, bool]] = []
+        original = lv_router_module._compute_exempt_asset_root
+
+        def _counting(service, root_name, *, request):
+            calls.append((root_name, True))
+            return original(service, root_name, request=request)
+
+        monkeypatch.setattr(
+            lv_router_module, "_compute_exempt_asset_root", _counting
+        )
+        resp = asset_client.get("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 200
+        # resolve → serve: the uncached body ran EXACTLY once.
+        assert len(calls) == 1, (
+            "the exemption predicate was re-evaluated within ONE GET — "
+            f"the request.state memoisation regressed: {calls!r}"
+        )
+
+    def test_predicate_evaluated_once_per_head(
+        self, asset_client, monkeypatch
+    ):
+        from daemon.routers import live_views as lv_router_module
+
+        calls: list[tuple[str, bool]] = []
+        original = lv_router_module._compute_exempt_asset_root
+
+        def _counting(service, root_name, *, request):
+            calls.append((root_name, True))
+            return original(service, root_name, request=request)
+
+        monkeypatch.setattr(
+            lv_router_module, "_compute_exempt_asset_root", _counting
+        )
+        resp = asset_client.head("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 200
+        assert len(calls) == 1, (
+            "the HEAD lane re-evaluated the predicate: "
+            f"{calls!r}"
+        )
+
+    def test_memo_is_per_request_not_global(
+        self, asset_client, monkeypatch
+    ):
+        """Two requests = two evaluations (the memo cannot leak).
+
+        A module-level cache would serve the second request (and any
+        later config change) from the first request's verdict — the
+        per-request ``request.state`` store is the contract.
+        """
+        from daemon.routers import live_views as lv_router_module
+
+        calls: list[tuple[str, bool]] = []
+        original = lv_router_module._compute_exempt_asset_root
+
+        def _counting(service, root_name, *, request):
+            calls.append((root_name, True))
+            return original(service, root_name, request=request)
+
+        monkeypatch.setattr(
+            lv_router_module, "_compute_exempt_asset_root", _counting
+        )
+        assert asset_client.get("/views/public/qa-app/main-ABC123DE.js").status_code == 200
+        assert asset_client.get("/views/public/qa-app/main-ABC123DE.js").status_code == 200
+        assert len(calls) == 2, (
+            f"expected ONE evaluation per request (2 total), got {calls!r}"
+        )
+
+    def test_memoisation_holds_for_a_refused_root_too(
+        self, qa_app_payload, passcode_service, cipher, monkeypatch,
+        tmp_path,
+    ):
+        """A REFUSAL (False) is memoised the same way.
+
+        ``getattr(request.state, ..., None)`` reads the memo as a
+        plain attribute — a ``False`` verdict MUST short-circuit the
+        re-evaluation exactly like a ``True`` one (the refusal paths
+        are the hot ones: every non-exempt root probes them).
+        """
+        from daemon.routers import live_views as lv_router_module
+
+        non_asset = _build_asset_client(
+            qa_app_payload,
+            allowed_extensions=["js", "css", "woff2", "txt"],
+            passcode_service=passcode_service,
+            cipher=cipher,
+        )
+        calls: list[tuple[str, bool]] = []
+        original = lv_router_module._compute_exempt_asset_root
+
+        def _counting(service, root_name, *, request):
+            calls.append((root_name, original(
+                service, root_name, request=request
+            )))
+            return calls[-1][1]
+
+        monkeypatch.setattr(
+            lv_router_module, "_compute_exempt_asset_root", _counting
+        )
+        resp = non_asset.get("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 404
+        assert calls and calls[0][1] is False
+        assert len(calls) == 1
 
 
 class TestAssetLaneLegII:
@@ -3037,6 +3187,41 @@ class TestAssetLaneLegV:
         reference = _uniform_404_reference(client)
         resp = client.get("/views/public/qa-app/main-ABC123DE.js")
         _assert_uniform_404(resp, reference)
+
+    def test_allow_list_outside_the_closed_asset_set_is_refused(
+        self, qa_app_payload
+    ):
+        """S6 (round-2 review of 2eff01759) — the allow-list must be a
+        SUBSET of the closed build-artifact set.
+
+        The document/media refusals above are a DENY-LIST: a future
+        extension that is neither document-capable nor media would
+        otherwise grant an anonymous lane the asset lockdown never
+        audited. Any extension outside ``QA_APP_ASSET_EXTENSIONS``
+        refuses the exemption and drops onto gate #3's uniform 404.
+        """
+        from daemon.services.live_views import QA_APP_ASSET_EXTENSIONS
+
+        assert "txt" not in QA_APP_ASSET_EXTENSIONS
+        client = _build_asset_client(
+            qa_app_payload,
+            allowed_extensions=["js", "css", "woff2", "txt"],
+        )
+        reference = _uniform_404_reference(client)
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+        _assert_uniform_404(resp, reference)
+
+    def test_the_exact_closed_set_still_qualifies(self, qa_app_payload):
+        """S6 control — the registry's OWN closed set passes the subset
+        gate (the injection shape keeps working)."""
+        from daemon.services.live_views import QA_APP_ASSET_EXTENSIONS
+
+        client = _build_asset_client(
+            qa_app_payload,
+            allowed_extensions=list(QA_APP_ASSET_EXTENSIONS),
+        )
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 200
 
 
 class TestAssetLaneLegVI:
@@ -3391,15 +3576,62 @@ class TestMermaidAssetCors:
         assert resp.status_code == 200
         assert "access-control-allow-origin" not in dict(resp.headers)
 
-    def test_absent_on_every_other_views_lane(self, client):
+    def test_absent_on_every_other_views_lane(
+        self, client, in_memory_store, cipher
+    ):
         # A uniform 404, an interstitial page and a granted page all
         # stay CORS-free — the exemption is the two mermaid routes ONLY.
+        # F3 (round-2 review of 2eff01759): the loop now probes ALL
+        # THREE postures the docstring claims, not just the 404s.
+        from daemon.services.view_passcode_service import generate_passcode
+
         for path in (
             "/views/public/never-registered/nothing.js",
             "/views/assets/planning/ens/no-such-file.html",
         ):
             resp = client.get(path, headers={"Origin": "null"})
-            assert "access-control-allow-origin" not in dict(resp.headers), path
+            assert "access-control-allow-origin" not in dict(resp.headers), (
+                path
+            )
+
+        # The INTERSTITIAL page (a minted row, no grant cookie): 200
+        # HTML — and still no CORS header.
+        plaintext = generate_passcode()
+        in_memory_store.upsert(
+            "planning",
+            "ens/feat/design/mockups/landing.html",
+            wrapped_passcode=cipher.wrap(plaintext.encode("ascii")),
+        )
+        interstitial = client.get(
+            "/views/public/planning/ens/feat/design/mockups/landing.html",
+            headers={"Origin": "null"},
+        )
+        assert interstitial.status_code == 200
+        assert (
+            "access-control-allow-origin"
+            not in dict(interstitial.headers)
+        )
+
+        # The GRANTED page (minted row + valid grant cookie): 200
+        # content — and still no CORS header.
+        from daemon.services.view_passcode_service import issue_grant_cookie
+
+        token = issue_grant_cookie(
+            cipher=cipher,
+            root_name="planning",
+            rel_path="ens/feat/design/mockups/landing.html",
+            generation=1,
+            ttl_seconds=86400,
+        )
+        client.cookies.set(GRANT_COOKIE_NAME, token.decode("ascii"))
+        granted = client.get(
+            "/views/public/planning/ens/feat/design/mockups/landing.html",
+            headers={"Origin": "null"},
+        )
+        assert granted.status_code == 200
+        assert b"Landing" in granted.content
+        assert "access-control-allow-origin" not in dict(granted.headers)
+        client.cookies.clear()
 
 
 # ─────────────────────────────────────────────────────────────────

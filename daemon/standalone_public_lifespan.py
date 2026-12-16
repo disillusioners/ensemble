@@ -128,6 +128,18 @@ def _assert_data_dir_parity(data_dir: Any) -> None:
     wrapper/unit must keep its data-dir handling in lockstep (runbook
     item; never set ``ENSEMBLE_DATA_DIR`` without forwarding it to the
     ``ensemble-views`` unit).
+
+    OP2 RULING (round-2 review of 2eff01759, binding): **THIS IS NOT A
+    PRODUCTION DETECTOR.** The production entry point
+    (``daemon/__main__.py::_serve_public_surface``) calls
+    ``create_public_surface_app(config)`` with NO ``data_dir``, so both
+    sides of the comparison derive from the SAME environment and the
+    assert can never fire in production — it is a TAUTOLOGY there. It
+    stays because it DOES catch an explicit-argument disagreement (a
+    caller passing a ``data_dir`` that contradicts the env). The
+    cross-process residual is carried as an OPERATOR DEPLOY GATE, not
+    code: never set ``ENSEMBLE_DATA_DIR`` (or ``DATA_DIR``) without
+    forwarding it to the ``ensemble-views`` unit.
     """
     from pathlib import Path
 

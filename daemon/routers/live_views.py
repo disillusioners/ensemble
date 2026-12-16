@@ -139,6 +139,17 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from daemon.config import DEFAULT_LIVE_VIEWS_MAX_MEDIA_BYTES
+from daemon.services.live_view_qa_render import (
+    # F1 (round-2 review of 2eff01759): the byte-level shell
+    # discriminator is SINGLE-SOURCED in the services module (which
+    # owns the string form) — the router imports it; the tool lane's
+    # publish-side twin imports the SAME symbols. Re-exported here so
+    # the discriminator's existing import sites (and tests) keep
+    # their names.
+    _SHELL_MARKER,
+    _SHELL_MARKER_SNIFF_BYTES,
+    _is_shell_page,
+)
 
 if TYPE_CHECKING:
     from daemon.auth.context import AuthContext
@@ -356,6 +367,19 @@ def _compute_exempt_asset_root(service, root_name: str, *, request) -> bool:
     # P1 — media types refuse it too: the media lane streams with no
     # document CSP and a Range/206 surface the asset lane never audits.
     if any(is_media_extension(ext) for ext in normalized):
+        return False
+    # S6 (round-2 review of 2eff01759) — the allow-list must be a
+    # SUBSET of the closed build-artifact set (:data:
+    # ``QA_APP_ASSET_EXTENSIONS``). The two refusal sets above are a
+    # DENY-LIST: a FUTURE extension that is neither document-capable
+    # nor media (``svg`` was nearly one) would grant an anonymous lane
+    # the asset lockdown never audited. The closed set is the
+    # ALLOW-SIDE the registry injects (``_ensure_qa_app_asset_root``);
+    # an operator-widened list refuses the exemption and drops back
+    # onto gate #3's uniform 404.
+    from daemon.services.live_views import QA_APP_ASSET_EXTENSIONS
+
+    if not normalized <= {str(ext).lower() for ext in QA_APP_ASSET_EXTENSIONS}:
         return False
     return True
 
@@ -629,14 +653,15 @@ def _shell_csp_value(nonce: str) -> str:
 # the file is a miss → template branch, fail-closed). `reports`-root
 # write access is already the token-at-rest trust boundary (C9) — the
 # marker only SELECTS which CSP applies, it grants nothing.
+#
+# SINGLE-SOURCED (F1, round-2 review of 2eff01759): the byte constant,
+# the sniff window and the predicate live in
+# ``daemon.services.live_view_qa_render`` (which already owns the
+# string form) and are imported HERE — the router may depend on
+# services, and the tool lane's publish-side twin
+# (``tools/live_view_qa.py::_renderer_of_existing_page``) imports the
+# SAME symbols so neither lane can drift.
 # ─────────────────────────────────────────────────────────────────
-
-#: Exact byte string the SPA shell renderer emits (and the template
-#: never does). Keep in lockstep with the qa-app postbuild gate.
-_SHELL_MARKER = b'<meta name="ensemble-view" content="spa-shell">'
-
-#: The sniff window. A marker beyond it is a MISS (template branch).
-_SHELL_MARKER_SNIFF_BYTES = 64 * 1024
 
 #: The static notice served when a shell page's bundle is missing.
 _SPA_UNAVAILABLE_NOTICE = (
@@ -656,20 +681,6 @@ _SPA_UNAVAILABLE_NOTICE = (
     "</body>\n"
     "</html>\n"
 )
-
-
-def _is_shell_page(file_bytes: bytes) -> bool:
-    """Return True iff the page bytes carry the shell marker.
-
-    Bounded to the FIRST :data:`_SHELL_MARKER_SNIFF_BYTES`; any failure
-    (non-bytes input, slicing error) is a MISS — the template branch is
-    today's posture and therefore the safe direction.
-    """
-    try:
-        window = bytes(file_bytes)[:_SHELL_MARKER_SNIFF_BYTES]
-    except Exception:  # noqa: BLE001 — sniff error ⇒ template branch
-        return False
-    return _SHELL_MARKER in window
 
 
 def _qa_app_bundle_available() -> bool:
@@ -3538,6 +3549,10 @@ def build_router() -> APIRouter:
                     **asset_headers,
                     "ETag": etag,
                     "Content-Length": str(len(head_bytes)),
+                    # S9 (round-2 review of 2eff01759): mirror GET's
+                    # Content-Type — a HEAD probe should see the SAME
+                    # entity headers GET serves, MIME included.
+                    "Content-Type": resolved.content_type,
                 }
             else:
                 head_headers = {**asset_headers, **head_headers}

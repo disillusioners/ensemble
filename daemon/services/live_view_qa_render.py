@@ -1178,16 +1178,65 @@ def _render_question(q: dict, idx: int, view_id: str = "") -> str:
 # values are daemon-generated hex strings, and a single pass means a
 # value containing a placeholder name can never be re-substituted.
 
-#: The marker the shell carries (string form; the router owns the
-#: byte-level sniff constant). Single-sourced HERE as the renderer's
-#: contract and imported by the router's tests.
+#: The marker the shell carries (string form; single-sourced HERE as
+#: the renderer's contract and imported by the router's tests).
 SHELL_MARKER = '<meta name="ensemble-view" content="spa-shell">'
+
+# ─────────────────────────────────────────────────────────────────
+# The BYTE-LEVEL SHELL discriminator (qna-angular-spa, D6 = 0) —
+# single-sourced HERE (F1, round-2 review of 2eff01759).
+#
+# The serve-side discriminator (`daemon/routers/live_views.py`) and the
+# publish-side classifier twin (`daemon/tools/live_view_qa.py`
+# `_renderer_of_existing_page`) BOTH import from this module: the HTTP
+# layer may depend on services and a tool may depend on services, but a
+# TOOL must never import from the HTTP layer (the layering rule the
+# tool's own `_notify_job_message` comment states). The marker bytes are
+# the byte form of :data:`SHELL_MARKER` above — one source, two views.
+# ─────────────────────────────────────────────────────────────────
+
+#: Exact byte string the SPA shell renderer emits (and the template
+#: never does). Keep in lockstep with the qa-app postbuild gate.
+_SHELL_MARKER = SHELL_MARKER.encode("utf-8")
+
+#: The sniff window. A marker beyond it is a MISS (template branch).
+_SHELL_MARKER_SNIFF_BYTES = 64 * 1024
+
+
+def _is_shell_page(file_bytes: bytes) -> bool:
+    """Return True iff the page bytes carry the shell marker.
+
+    Bounded to the FIRST :data:`_SHELL_MARKER_SNIFF_BYTES`; any failure
+    (non-bytes input, slicing error) is a MISS — the template branch is
+    today's posture and therefore the safe direction.
+    """
+    try:
+        window = bytes(file_bytes)[:_SHELL_MARKER_SNIFF_BYTES]
+    except Exception:  # noqa: BLE001 — sniff error ⇒ template branch
+        return False
+    return _SHELL_MARKER in window
 
 #: The shell's publish-time placeholders, substituted in ONE pass.
 _SHELL_PLACEHOLDERS = re.compile(r"__VIEW_ID__|__TOKEN__")
 
 #: The per-request nonce placeholder (serve-side substitution).
 _SHELL_NONCE_PLACEHOLDER = "__CSP_NONCE__"
+
+
+def _bake_json_literal(value: Any) -> str:
+    """``json.dumps`` + the ``<`` hard-escape (S7, round-2 review).
+
+    ``json.dumps`` leaves ``<`` and ``</script>`` intact inside a JSON
+    string literal, so a value carrying them would close the inline
+    bootstrap's ``<script>`` element in the BAKED page bytes. The
+    values are daemon-generated (hex view id, hex token) and the bake
+    raises on placeholders surviving substitution — this escape is the
+    belt to that brace: ``\\u003c`` is a VALID JSON escape that the JS
+    string literal decodes to ``<`` at runtime, while the PAGE BYTES
+    carry no raw ``<`` from the value. Only ``<`` is escaped (the
+    ``</script>`` breakout needs it; a lone ``>`` closes nothing).
+    """
+    return json.dumps(str(value)).replace("<", "\\u003c")
 
 
 def render_qa_shell_page(
@@ -1225,8 +1274,8 @@ def render_qa_shell_page(
         )
 
     values = {
-        "__VIEW_ID__": json.dumps(str(view_id)),
-        "__TOKEN__": json.dumps(str(write_token)),
+        "__VIEW_ID__": _bake_json_literal(view_id),
+        "__TOKEN__": _bake_json_literal(write_token),
     }
     shell = _SHELL_PLACEHOLDERS.sub(lambda m: values[m.group(0)], shell_template)
     # One pass: a substituted value cannot be re-scanned.
@@ -1723,6 +1772,9 @@ render_view = render_interactive_page
 __all__ = [
     "CSP_NONCE_PLACEHOLDER",
     "SHELL_MARKER",
+    "_SHELL_MARKER",
+    "_SHELL_MARKER_SNIFF_BYTES",
+    "_is_shell_page",
     "render_interactive_page",
     "render_page",
     "render",

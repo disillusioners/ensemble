@@ -258,6 +258,38 @@ def _public_paths(app) -> set[str]:
 # ─────────────────────────────────────────────────────────────────────
 
 
+@pytest.fixture(autouse=True, scope="module")
+def _scrub_ambient_data_dir_env():
+    """S3 (round-2 review of 2eff01759) — the sidecar fixtures never
+    see a hostile ambient data dir.
+
+    ``_assert_data_dir_parity`` (OP2) refuses to boot when a data-dir
+    env var names a ``reports`` root that disagrees with the explicit
+    ``data_dir`` these fixtures pass. An ambient ``ENSEMBLE_DATA_DIR``
+    or ``DATA_DIR`` (an operator shell, a shared CI runner) therefore
+    turns the sidecar fixtures red — the tests must not depend on the
+    caller's environment.
+
+    MODULE scope, not function scope: ``started_run`` and
+    ``lifespan_sweep_probe`` are MODULE-scoped fixtures, and a
+    function-scoped autouse fixture cannot run before them (pytest
+    instantiates module-scoped fixtures once, outside any function
+    fixture's lifetime) — the hostile env would still reach
+    ``create_public_surface_app`` there. A module-scoped autouse
+    fixture is instantiated FIRST within its scope, so every
+    module-scoped fixture in this file sees the scrubbed env.
+    ``tests/conftest.py`` tracks both names too, so a leak cannot
+    survive the test either.
+    """
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    try:
+        yield
+    finally:
+        monkeypatch.undo()
+
+
 @pytest.fixture(scope="module")
 def scratch_root():
     """A scratch root OUTSIDE the repo and OUTSIDE ``$HOME``.

@@ -66,8 +66,14 @@ _DAEMON_ROOT = pathlib.Path(__file__).resolve().parents[3] / "daemon"
 
 _ATTRS = frozenset({"mint", "refresh"})
 
-#: (file, attribute, root argument source) — the measured census.
-_EXPECTED_CENSUS = {
+#: (file, attribute, root argument source) — the measured census,
+#: DUPLICATES PRESERVED (F2, round-2 review of 2eff01759): ``view_write``
+#: and ``board_link`` each mint TWICE with the same arguments, and a SET
+#: literal collapses those pairs — the census must stay LITERAL (9
+#: sites, exactly as the docstring's table prints). The set-difference
+#: probes run over ``set(_EXPECTED_CENSUS)``; the per-file Counter pin
+#: runs over the full list.
+_EXPECTED_CENSUS: tuple[tuple[str, str, str | None], ...] = (
     ("daemon/tools/view_write.py", "refresh", "REPORTS_ROOT_NAME"),
     ("daemon/tools/view_write.py", "mint", "REPORTS_ROOT_NAME"),
     ("daemon/tools/view_write.py", "mint", "REPORTS_ROOT_NAME"),
@@ -77,11 +83,19 @@ _EXPECTED_CENSUS = {
     ("daemon/tools/board_link.py", "mint", "BOARD_ROOT_NAME"),
     ("daemon/tools/live_views.py", "refresh", "root_name"),
     ("daemon/tools/live_views.py", "mint", "root_name"),
-}
+)
 
 
-def _census() -> set[tuple[str, str, str | None]]:
+def _census() -> list[tuple[str, str, str | None]]:
     """Walk ``daemon/`` and collect every passcode mint/refresh call site.
+
+    The result is a DUPLICATES-PRESERVING LIST (F2, round-2 review of
+    2eff01759): a file can mint twice with the same arguments
+    (``view_write``'s two ``mint`` sites, ``board_link``'s two), and a
+    SET collapses them — the census must stay LITERAL (9 sites, not
+    7 distinct tuples). The material invariant (a NEW site or a changed
+    root argument trips) is unaffected: the set-difference probes run
+    over the same tuples.
 
     Two call shapes exist and both are covered:
 
@@ -91,7 +105,7 @@ def _census() -> set[tuple[str, str, str | None]]:
       actor)`` (the attribute is a bare ARGUMENT of the ``to_thread``
       call, the root is the ARGUMENT AFTER it).
     """
-    found: set[tuple[str, str, str | None]] = set()
+    found: list[tuple[str, str, str | None]] = []
     for py in sorted(_DAEMON_ROOT.rglob("*.py")):
         text = py.read_text(encoding="utf-8", errors="replace")
         try:
@@ -115,7 +129,7 @@ def _census() -> set[tuple[str, str, str | None]]:
                     if node.args
                     else None
                 )
-                found.add((rel, func.attr, root))
+                found.append((rel, func.attr, root))
                 continue
             # DEFERRED shape: the attribute rides an argument position.
             for index, arg in enumerate(node.args):
@@ -130,7 +144,7 @@ def _census() -> set[tuple[str, str, str | None]]:
                         if index + 1 < len(node.args)
                         else None
                     )
-                    found.add((rel, arg.attr, root))
+                    found.append((rel, arg.attr, root))
     return found
 
 
@@ -138,9 +152,17 @@ class TestPasscodeMintCensus:
     """(y) — every passcode mint/refresh caller is enumerated."""
 
     def test_census_matches_the_measured_set(self):
+        """The material invariant — a NEW site or a changed root trips.
+
+        Set arithmetic over the census tuples: the DUPLICATES in the
+        list do not matter here (the per-file Counter pin below owns
+        the literal counts).
+        """
         actual = _census()
-        new_sites = actual - _EXPECTED_CENSUS
-        vanished = _EXPECTED_CENSUS - actual
+        actual_set = set(actual)
+        expected_set = set(_EXPECTED_CENSUS)
+        new_sites = actual_set - expected_set
+        vanished = expected_set - actual_set
         assert not new_sites, (
             "NEW passcode mint/refresh call site(s) — adjudicate against "
             f"the D3b invariant before landing: {sorted(new_sites)}"
@@ -149,6 +171,33 @@ class TestPasscodeMintCensus:
             "expected mint/refresh call site(s) vanished — update the "
             f"census deliberately: {sorted(vanished)}"
         )
+
+    def test_census_is_literal_per_file_and_attribute(self):
+        """F2 — the bookkeeping is LITERAL, not set-collapsed.
+
+        A ``Counter`` over ``(file, attribute)`` pairs pins the
+        duplicate same-arg sites exactly: ``view_write`` refreshes once
+        and mints TWICE, ``board_link`` likewise, ``live_view_qa`` once,
+        ``live_views`` (``view_link``) refresh + mint — 9 sites in 4
+        files, as the module docstring's census table prints. A site
+        added OR removed — even a duplicate of an existing tuple —
+        trips here.
+        """
+        from collections import Counter
+
+        actual_counts = Counter(
+            (file_name, attr) for file_name, attr, _root in _census()
+        )
+        expected_counts = Counter(
+            (file_name, attr) for file_name, attr, _root in _EXPECTED_CENSUS
+        )
+        assert actual_counts == expected_counts, (
+            "the mint/refresh census drifted (the docstring's 9-site "
+            "table is LITERAL): "
+            f"actual={dict(actual_counts)} expected={dict(expected_counts)}"
+        )
+        # The literal total, stated once so the number is greppable.
+        assert sum(actual_counts.values()) == 9
 
     def test_every_site_is_confined_to_the_four_documented_tools(self):
         files = {site[0] for site in _census()}

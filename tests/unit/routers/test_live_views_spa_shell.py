@@ -168,17 +168,39 @@ def qa_bundle_dir(tmp_path: pathlib.Path) -> pathlib.Path:
     return payload
 
 
+def _patch_qa_app_payload(
+    monkeypatch: pytest.MonkeyPatch, path: pathlib.Path
+) -> None:
+    """Patch BOTH qa-app payload seams (S1, round-2 review of 2eff01759).
+
+    The ROUTER lane reads ``_qa_app_payload_dir`` (the router's own
+    module indirection); the TOOL lane's ``_load_shell_template`` reads
+    ``daemon.services.live_views.qa_app_asset_root_dir`` DIRECTLY. A
+    single-seam patch is hermetic only for one lane: on a CLEAN export
+    (no untracked ``frontend/dist/frontend/browser/qa-app`` payload)
+    the other lane falls through to the real derivation and REDS
+    (``the qa-app shell bundle is not built``). Both seams go to the
+    same fixture path — exactly what the production derivation points
+    at.
+    """
+    from daemon.routers import live_views as lv_router_module
+    from daemon.services import live_views as lv_service
+
+    monkeypatch.setattr(
+        lv_router_module, "_qa_app_payload_dir", lambda: path
+    )
+    monkeypatch.setattr(
+        lv_service, "qa_app_asset_root_dir", lambda: path
+    )
+
+
 @pytest.fixture
 def app(
     reports_dir: pathlib.Path,
     qa_bundle_dir: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> FastAPI:
-    from daemon.routers import live_views as lv_router_module
-
-    monkeypatch.setattr(
-        lv_router_module, "_qa_app_payload_dir", lambda: qa_bundle_dir
-    )
+    _patch_qa_app_payload(monkeypatch, qa_bundle_dir)
     cfg = LiveViewsConfig()
     cfg.roots[_ROOT] = LiveViewsRootConfig(
         type="filesystem",
@@ -247,12 +269,47 @@ class TestShellRendererContract:
 
     def test_marker_constants_are_lockstep(self):
         from daemon.routers import live_views as lv_router_module
+        from daemon.services import live_view_qa_render as render_module
 
         assert lv_router_module._SHELL_MARKER == SHELL_MARKER.encode("utf-8")
         assert _SHELL_MARKER == (
             b'<meta name="ensemble-view" content="spa-shell">'
         )
         assert _SHELL_MARKER_SNIFF_BYTES == 64 * 1024
+        # F1 (round-2 review of 2eff01759): the byte discriminator is
+        # SINGLE-SOURCED in the services module — the router's names
+        # ARE the service's objects (no copied constant to drift).
+        assert lv_router_module._SHELL_MARKER is render_module._SHELL_MARKER
+        assert (
+            lv_router_module._SHELL_MARKER_SNIFF_BYTES
+            is render_module._SHELL_MARKER_SNIFF_BYTES
+        )
+        assert lv_router_module._is_shell_page is render_module._is_shell_page
+
+    def test_bake_escapes_angle_bracket_in_values(self):
+        """S7 (round-2 review of 2eff01759) — the bake hard-escapes ``<``.
+
+        ``json.dumps`` leaves ``</script>`` intact inside a JSON string
+        literal, so a value carrying it would close the inline
+        bootstrap's ``<script>`` element in the BAKED bytes. The baked
+        literal carries ``\\u003c`` instead (a valid JSON escape the JS
+        runtime decodes back), and NO raw ``<`` from the value survives.
+        """
+        hostile = "</script><script>alert(1)</script>"
+        out = render_qa_shell_page(
+            _CANONICAL_SHELL,
+            view_id="a" * 32,
+            write_token=hostile,
+        )
+        assert hostile not in out
+        assert "\\u003c" in out
+        # The legitimate (hex-shaped) values still bake verbatim.
+        clean = render_qa_shell_page(
+            _CANONICAL_SHELL,
+            view_id="b" * 32,
+            write_token="t" * 40,
+        )
+        assert json.dumps("t" * 40) in clean
 
     def test_bakes_view_id_and_token_as_json_dumps_values(self):
         out = _published_shell(view_id="abcd1234", token="tok-42")
@@ -568,13 +625,9 @@ class TestT5BundleMissing:
     def test_missing_bundle_serves_the_notice_never_the_template(
         self, app: FastAPI, qa_bundle_dir: pathlib.Path, monkeypatch, caplog
     ):
-        from daemon.routers import live_views as lv_router_module
-
         empty = qa_bundle_dir.parent / "empty"
         empty.mkdir()
-        monkeypatch.setattr(
-            lv_router_module, "_qa_app_payload_dir", lambda: empty
-        )
+        _patch_qa_app_payload(monkeypatch, empty)
         with caplog.at_level("ERROR", logger="daemon.routers.live_views"):
             resp = _fetch(app, _SHELL_REL)
         assert resp.status_code == 200
@@ -618,7 +671,6 @@ class TestRotateSameRendererRule:
     def test_shell_page_rotates_as_a_shell_with_the_new_token(
         self, tmp_path: pathlib.Path, monkeypatch
     ):
-        from daemon.routers import live_views as lv_router_module
         from daemon.tools.live_view_qa import (
             _renderer_of_existing_page,
             _rewrite_published_page,
@@ -629,9 +681,9 @@ class TestRotateSameRendererRule:
         (bundle / "index.html").write_text(_CANONICAL_SHELL, encoding="utf-8")
         (bundle / "entry.js").write_text("e")
         (bundle / "entry.css").write_text("e")
-        monkeypatch.setattr(
-            lv_router_module, "_qa_app_payload_dir", lambda: bundle
-        )
+        # S1: BOTH seams — the rotate path is the TOOL lane, whose
+        # ``_load_shell_template`` reads the SERVICE seam directly.
+        _patch_qa_app_payload(monkeypatch, bundle)
 
         target = tmp_path / "reports" / "spa.html"
         target.parent.mkdir(parents=True, exist_ok=True)

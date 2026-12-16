@@ -400,8 +400,14 @@ def _renderer_of_existing_page(target: Path) -> str:
     The serve-side discriminator's publish-side twin: the shell marker in
     the first 64 KiB means the page was published by the shell renderer.
     An unreadable page classifies as ``template`` (today's posture).
+
+    The byte discriminator is imported from the SERVICES module (F1,
+    round-2 review of 2eff01759) — the same single source the router
+    imports from. A tool module must not depend on the HTTP layer
+    (the convention ``_notify_job_message`` below states); services is
+    the shared, layer-neutral home both lanes may read.
     """
-    from daemon.routers.live_views import _is_shell_page
+    from daemon.services.live_view_qa_render import _is_shell_page
 
     try:
         raw = target.read_bytes()
@@ -487,8 +493,11 @@ def _notify_job_message(view: Any, view_id: str, note: str) -> str:
     Same ``[live-view interactive]`` prefix and the same view-id /
     title skeleton as the HTTP lane's ``_notify_message``
     (``daemon/routers/live_view_interactive.py``), which is the sibling
-    precedent. It is NOT imported from the router (a tool module must
-    not depend on the HTTP layer), and ONE clause differs because the
+    precedent. It is NOT imported from the router — a tool module must
+    not depend on the HTTP layer (the convention the shell
+    discriminator also follows: the byte-level ``_is_shell_page`` lives
+    in ``daemon/services/live_view_qa_render.py``, which both this
+    tool and the router import) — and ONE clause differs because the
     caller here is the AGENT, not a viewer — the message must not claim
     that a viewer asked when none did.
 
