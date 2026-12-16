@@ -51,6 +51,16 @@ trees are NEVER touched (dry-run only against the real repo; --apply runs
 ONLY against the throwaway fixture).  The real-inventory canary asserts the
 PARTITION BY ROLE — never a candidate count, so it stays green as the host
 grows.
+
+THE FRONT-DOOR RULING (2026-12-16) is pinned at the EXECUTOR SEAM too: the
+owner's user-systemd-manager unit (init.scope, every hierarchy line, same
+uid) is OUT OF SCOPE while ANY other unreadable same-uid pid is UNKNOWN =>
+REFUSE, named pid + comm + cgroup.  F1 (an unparseable hold source refuses),
+F2 (a FAILED canonical import is a NAMED refusal, never a NameError
+traceback) and F3 (the TEXT contract: the stable ``occupancy=<verdict>``
+token on stdout, the volatile pid-bearing reason on a per-candidate STDERR
+``occupancy-detail:`` line, and the full machine contract on ``--json``) are
+pinned here as well.
 """
 import ast
 import json
@@ -165,6 +175,42 @@ def fields(line):
     return out
 
 
+#: F3 (2026-12-16): in TEXT mode the occupancy REASON is pid/fd-bearing and
+#: VOLATILE, so it moved OFF stdout to one per-candidate STDERR line —
+#: ``occupancy-detail: <path> occupancy=<verdict> reason=<detail>``.  The
+#: stable ``occupancy=<verdict>`` token stays on the text line, and --json
+#: keeps occupancy / occupancy_reason / occupancy_pids (machine contract).
+_DETAIL_RE = re.compile(
+    r"^occupancy-detail: (?P<path>.+?) occupancy=(?P<occupancy>\S+) "
+    r"reason=(?P<reason>.*)$")
+
+
+def occupancy_details(stderr):
+    """Parse the F3 STDERR detail lines into {path: {occupancy, reason}}.
+
+    WHY this exists: the reason must stay ASSERTED (exactly, per candidate)
+    after the F3 move — reading it from its new surface keeps the pins as
+    strong as before, instead of dropping them to a stdout substring check.
+    """
+    parsed = {}
+    for line in stderr.splitlines():
+        m = _DETAIL_RE.match(line)
+        if m:
+            parsed[m.group("path")] = {
+                "occupancy": m.group("occupancy"),
+                "reason": m.group("reason"),
+            }
+    return parsed
+
+
+def occupancy_detail(stderr, path):
+    """The F3 detail record for ONE candidate path (asserted to exist)."""
+    details = occupancy_details(stderr)
+    assert path in details, (
+        f"no `occupancy-detail:` line for {path} on stderr: {stderr}")
+    return details[path]
+
+
 def git(*args, cwd, check=True):
     r = subprocess.run(["git", "-C", str(cwd), *args],
                        capture_output=True, text=True)
@@ -233,13 +279,19 @@ def write_state(root, doc, release_dirs=()):
 
 def write_proc_entry(root, pid, *, cwd=None, unreadable=False, exe=None,
                       uid=None, status=True, fds=None, maps=None,
-                      cmdline=None, unreadable_fd=False):
+                      cmdline=None, unreadable_fd=False, cgroup=None,
+                      comm=None):
     """A fake /proc/<pid> entry — the shape the UID-SCOPED OCCUPANCY leg reads.
 
     THE LEGS THE OCCUPANCY LEG READS: ``status`` (the ``Uid:`` line — the
     process's SCOPE), ``cwd``, ``exe``, EVERY ``fd/*`` link, ``maps`` and
     ``cmdline``.  Every leg is optional, so one fixture can model ONE leg at
     a time.
+
+    ``cgroup`` (the RAW ``cgroup`` lines — a string written verbatim, or a
+    sequence written one line each) and ``comm`` are THE FRONT-DOOR RULING's
+    EVIDENCE, read only for pids that would otherwise be UNKNOWN.  Both are
+    ABSENT by default, which is the unclassifiable shape (fail closed).
 
     ``uid`` defaults to THIS PROCESS's uid — the same uid that owns the
     fixture trees, so a fixture pid is IN SCOPE by default (the leg's scope
@@ -276,6 +328,14 @@ def write_proc_entry(root, pid, *, cwd=None, unreadable=False, exe=None,
         for path in (maps or []):
             # a maps line's SIXTH field is the pathname (maxsplit=5)
             f.write(f"7f1c00000000-7f1c00002000 r-xp 00000000 08:01 4242 {path}\n")
+    if comm is not None:
+        with open(os.path.join(d, "comm"), "w") as f:
+            f.write(f"{comm}\n")
+    if cgroup is not None:
+        text = (cgroup if isinstance(cgroup, str)
+                else "".join(f"{line}\n" for line in cgroup))
+        with open(os.path.join(d, "cgroup"), "w") as f:
+            f.write(text)
     with open(os.path.join(d, "stat"), "w") as f:
         f.write(f"{pid} (sleeper) R " + " ".join(["1"] * 19) + " 999999\n")
     if unreadable_fd:
@@ -844,6 +904,9 @@ def test_occupancy_held_by_a_cwd_inside_the_tree_refuses(fixture_repo, tmp_path)
 
     The refusal names the pid AND the leg that saw the hold, and the machine
     contract (--json) carries the same verdict, its detail and the pids.
+    F3: in TEXT mode the REASON is on the STDERR ``occupancy-detail:`` line
+    (stdout keeps only the stable ``occupancy=`` token) — so the reason is
+    asserted against THAT surface, at full strength.
     """
     fr = fixture_repo
     args = occupancy_case(fr, tmp_path, "proc-occ-cwd", 42401,
@@ -853,7 +916,10 @@ def test_occupancy_held_by_a_cwd_inside_the_tree_refuses(fixture_repo, tmp_path)
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
     assert f["occupancy"] == "held", line
-    assert f["occupancy_reason"] == "pids:42401:cwd", line
+    assert "occupancy_reason=" not in r.stdout, "F3: the reason is STDERR-only"
+    detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
+    assert detail["occupancy"] == "held", r.stderr
+    assert detail["reason"] == "pids:42401:cwd", r.stderr
     assert "occupancy-held(pids:42401:cwd)" in line, line
     assert "REFUSE" in line, line
     rj = run(*args, "--json")
@@ -882,7 +948,7 @@ def test_occupancy_held_by_an_open_fd_inside_the_tree_refuses(fixture_repo, tmp_
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
     assert f["occupancy"] == "held", line
-    assert f["occupancy_reason"] == "pids:42402:fd", line
+    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "pids:42402:fd", r.stderr
     assert "occupancy-held(pids:42402:fd)" in line, line
     assert "REFUSE" in line, line
 
@@ -904,7 +970,7 @@ def test_occupancy_held_by_a_mapped_file_inside_the_tree_refuses(fixture_repo, t
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
     assert f["occupancy"] == "held", line
-    assert f["occupancy_reason"] == "pids:42403:maps", line
+    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "pids:42403:maps", r.stderr
     assert "occupancy-held(pids:42403:maps)" in line, line
     assert "REFUSE" in line, line
 
@@ -929,7 +995,7 @@ def test_occupancy_not_held_when_every_leg_resolves_outside_the_tree(fixture_rep
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
     assert f["occupancy"] == "not-held", line
-    assert f["occupancy_reason"] == "no-in-scope-holder", line
+    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "no-in-scope-holder", r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
     # the OTHER axes still decide the final verdict
@@ -1019,8 +1085,9 @@ def test_occupancy_ignores_a_process_running_as_another_uid(fixture_repo, tmp_pa
     f = fields(line)
     # the OCCUPANCY leg ignores it: not held, not unknown, and NOT NAMED.
     assert f["occupancy"] == "not-held", line
-    assert f["occupancy_reason"] == "no-in-scope-holder", line
-    assert "42407" not in f["occupancy_reason"], line
+    detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
+    assert detail["reason"] == "no-in-scope-holder", r.stderr
+    assert "42407" not in detail["reason"], r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
     rj = run(*args, "--json")
@@ -1068,9 +1135,258 @@ def test_occupancy_held_when_a_holder_sits_in_the_trees_parent(fixture_repo, tmp
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
     assert f["occupancy"] == "held", line
-    assert f["occupancy_reason"] == "pids:42408:ancestor-cwd", line
+    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "pids:42408:ancestor-cwd", r.stderr
     assert "occupancy-held(pids:42408:ancestor-cwd)" in line, line
     assert "REFUSE" in line, line
+
+
+# --------------------------------------------------------------------------
+# THE FRONT-DOOR RULING (2026-12-16) — an unreadable same-uid pid is
+# classified by its CGROUP, never by its command name
+# --------------------------------------------------------------------------
+#
+# THE RULING: a pid that would be UNKNOWN (leg read errors, or an
+# undeterminable uid) is OUT OF SCOPE only when EVERY hierarchy line of its
+# ``/proc/<pid>/cgroup`` resolves under the tree owner's
+# ``user.slice/user-<uid>.slice/user@<uid>.service/init.scope`` (component-
+# wise, ``init.scope`` LEAF only, the SAME uid as the tree owner; the v2
+# ``0::<path>`` and the v1 ``N:controllers:<path>`` layouts both).  The user
+# systemd manager and its ``(sd-pam)`` helper are that shape — they are the
+# ONLY exemption, because they can never hold a checkout.
+#
+# ANY other unreadable same-uid process, and any pid whose cgroup is itself
+# missing/empty/unparseable/unreadable, is UNKNOWN => REFUSE with a
+# SPACE-FREE reason naming pid + comm + cgroup.  The exemption is NEVER a
+# blanket: a FULLY READABLE pid in init.scope that stands inside the tree
+# still HOLDS it (pinned in the core module's suite).
+
+def owner_init_scope(fr):
+    """The owner-uid init.scope path for the fixture's trees."""
+    uid = os.stat(fr["wts"]["retire"]).st_uid
+    return f"user.slice/user-{uid}.slice/user@{uid}.service/init.scope"
+
+
+def test_occupancy_exempts_the_owners_user_systemd_manager(fixture_repo, tmp_path):
+    """THE RULING'S EXEMPTION — the owner's user-manager unit is OUT OF SCOPE.
+
+    The real shape: the user systemd manager answers ``status`` (so its uid
+    IS the tree owner's) but its ``cwd``/``exe``/``fd``/``maps``/``cmdline``
+    links are NOT readable.  Under the pre-fix code that was UNKNOWN =>
+    REFUSE, so every tree on the host was refused forever.  Now every
+    cgroup hierarchy line sits under the owner's init.scope leaf, so the pid
+    is out of scope exactly like an other-uid process: NOT held, NOT unknown,
+    and NOT named in the occupancy pids — the tree's other axes decide.
+    """
+    fr = fixture_repo
+    root = os.path.join(str(tmp_path), "proc-occ-init-scope")
+    os.makedirs(root)
+    entry = write_proc_entry(root, 42430, cwd=fr["src"],
+                             uid=os.stat(fr["wts"]["retire"]).st_uid,
+                             unreadable_fd=True, comm="systemd",
+                             cgroup=[f"0::{owner_init_scope(fr)}"])
+    try:
+        args = permissive_args(fr, tmp_path)
+        args[args.index("--proc-root") + 1] = root
+        r = run(*args)
+        assert r.returncode == 0, r.stderr
+        line = verdicts(r.stdout)[fr["wts"]["retire"]]
+        f = fields(line)
+        assert f["occupancy"] == "not-held", line
+        detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
+        assert detail["reason"] == "no-in-scope-holder", r.stderr
+        assert "42430" not in detail["reason"], r.stderr
+        assert "occupancy-unknown(" not in line, line
+        assert "occupancy-held(" not in line, line
+        # the exemption does not make the tree permanent: the permissive
+        # context still retires it
+        assert "RETIRE" in line, line
+        # and the machine contract agrees — no pids, no unknown reason
+        cand = occupancy_candidate(json.loads(run(*args, "--json").stdout),
+                                   "retire", fr["wts"]["retire"])
+        assert cand["occupancy"] == "not-held"
+        assert cand["occupancy_pids"] == []
+    finally:
+        os.chmod(os.path.join(entry, "fd"), 0o755)
+
+
+@pytest.mark.parametrize("cgroup,label", [
+    # a session/app scope — this is where a REAL build process sits
+    ("0::user.slice/user-{uid}.slice/user@{uid}.service/app.slice/build.scope",
+     "app-scope"),
+    # the bare service path is NOT the init.scope leaf
+    ("0::user.slice/user-{uid}.slice/user@{uid}.service", "bare-service"),
+    # a sibling component sharing the prefix must never match
+    ("0::user.slice/user-{uid}.slice/user@{uid}.service-foo/init.scope",
+     "sibling-prefix"),
+    # a system-level scope
+    ("0::system.slice/ensemble-main.service", "system-slice"),
+    # v1 multi-line, ONE line outside the leaf
+    ("9:cpuset:user.slice/user-{uid}.slice/user@{uid}.service/init.scope\n"
+     "5:memory:/system.slice/other.service", "v1-one-line-outside"),
+    # no cgroup file at all: unclassifiable => UNKNOWN
+    ("", "absent"),
+])
+def test_occupancy_refuses_a_same_uid_pid_outside_the_init_scope_leaf(
+        fixture_repo, tmp_path, cgroup, label):
+    """ANY other unreadable same-uid process is UNKNOWN => REFUSE.
+
+    The reason NAMES the process (pid + comm + cgroup) and is SPACE-FREE, so
+    the receipt stays parseable.
+    """
+    fr = fixture_repo
+    uid = os.stat(fr["wts"]["retire"]).st_uid
+    root = os.path.join(str(tmp_path), f"proc-occ-ruling-{label}")
+    os.makedirs(root)
+    raw = cgroup.format(uid=uid) if cgroup else None
+    entry = write_proc_entry(root, 42431, cwd=fr["src"], uid=uid,
+                             unreadable_fd=True, comm="build helper",
+                             cgroup=raw)
+    try:
+        args = permissive_args(fr, tmp_path)
+        args[args.index("--proc-root") + 1] = root
+        r = run(*args)
+        assert r.returncode == 0, r.stderr
+        line = verdicts(r.stdout)[fr["wts"]["retire"]]
+        f = fields(line)
+        assert f["occupancy"] == "unknown", line
+        assert "REFUSE" in line, line
+        assert "RETIRE" not in line, line
+        assert "occupancy-unknown(pid=42431;" in line, line
+        detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
+        assert detail["occupancy"] == "unknown"
+        assert "pid=42431" in detail["reason"], detail
+        assert "comm=" in detail["reason"], detail
+        assert "cgroup=" in detail["reason"], detail
+        assert not any(ch.isspace() for ch in detail["reason"]), detail
+    finally:
+        os.chmod(os.path.join(entry, "fd"), 0o755)
+
+
+def test_occupancy_refuses_a_whitespace_bearing_hold_source(fixture_repo, tmp_path):
+    """F1 AT THE SEAM — a hold source that cannot be parsed is UNKNOWN.
+
+    A whitespace-bearing ``cwd`` (legal POSIX, 57 tracked paths in THIS repo
+    carry a space) used to normalise to ``None``, so ``path_is_within`` said
+    "not within" and the pid fell through to not-held: the tree could be
+    removed behind a live holder.  It refuses now, and the leg is NAMED.
+    """
+    fr = fixture_repo
+    args = occupancy_case(fr, tmp_path, "proc-occ-f1", 42432,
+                          cwd="/tmp/hold er/checkout")
+    r = run(*args)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    f = fields(line)
+    assert f["occupancy"] == "unknown", line
+    assert "REFUSE" in line, line
+    detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
+    assert "unparseable-path" in detail["reason"], detail
+    assert "pid=42432" in detail["reason"], detail
+
+
+# --------------------------------------------------------------------------
+# F2 — a FAILED CANONICAL IMPORT is a NAMED refusal, never a traceback
+# --------------------------------------------------------------------------
+
+def test_a_failed_canonical_import_is_a_named_refusal_not_a_traceback(
+        fixture_repo, tmp_path):
+    """F2 — the fail-closed path must not CRASH.
+
+    Every occupancy construction/comparison site uses the imported names; when
+    the canonical import failed they were UNBOUND, so the very branch written
+    to handle the failure raised ``NameError`` — no named refusal, no receipt,
+    a traceback exit.  The executor now installs local stand-ins (only on a
+    failed import) that produce UNKNOWN => REFUSE.
+
+    The import is broken WITHOUT touching the source: the executor is copied
+    to a scratch directory next to a ``disk_reclaim_eligibility.py`` that
+    raises on import (the executor imports from ITS OWN directory).
+    """
+    fr = fixture_repo
+    lane = os.path.join(str(tmp_path), "import-lane")
+    os.makedirs(lane)
+    script_copy = os.path.join(lane, "retire_stage_trees.sh")
+    with open(SCRIPT, "r", encoding="utf-8") as fh:
+        body = fh.read()
+    with open(script_copy, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    with open(os.path.join(lane, "disk_reclaim_eligibility.py"), "w",
+              encoding="utf-8") as fh:
+        # a SPACE-FREE message keeps the refusal token parseable
+        fh.write('raise RuntimeError("test-canonical-import-disabled")\n')
+    args = permissive_args(fr, tmp_path)
+    _assert_not_live_shaped(args)
+    r = subprocess.run(["bash", script_copy, *args],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr
+    # NO unnamed crash: the failure is a RECEIPT, not a traceback
+    assert "Traceback" not in r.stderr, r.stderr
+    assert "NameError" not in r.stderr, r.stderr
+    # every candidate refuses, naming the import failure on the occupancy leg
+    v = verdicts(r.stdout)
+    assert v, r.stdout
+    words = {path: line.split()[0] for path, line in v.items()}
+    # a failed import is NEVER permissive: nothing may be RETIREd (a KEEP by
+    # ROLE is a contradiction of the released state, not a permission) ...
+    assert "RETIRE" not in words.values(), words
+    for path, word in words.items():
+        assert word in ("KEEP", "REFUSE"), v[path]
+        if word == "KEEP":
+            assert fields(v[path])["role"] in ("current-release",
+                                               "rollback-target",
+                                               "staged-release"), v[path]
+    # ... and the otherwise-retirable tree is REFUSED, with the leg NAMED
+    retire_line = v[fr["wts"]["retire"]]
+    assert "REFUSE" in retire_line, retire_line
+    assert "occupancy-unknown(occupancy-vocabulary-import-failed:" in r.stdout, r.stdout
+    assert "test-canonical-import-disabled" in r.stdout, r.stdout
+    assert "ownership-vocabulary=unavailable" in r.stdout, r.stdout
+    # the reason is STDERR-only in TEXT mode (F3) and it names the failure
+    detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
+    assert detail["occupancy"] == "unknown"
+    assert "occupancy-vocabulary-import-failed" in detail["reason"], detail
+
+
+# --------------------------------------------------------------------------
+# F3 — the TEXT output contract: the stable verdict on stdout, the volatile
+# reason on stderr, the machine contract on --json
+# --------------------------------------------------------------------------
+
+def test_text_stdout_has_no_occupancy_reason_and_stderr_names_every_candidate(
+        fixture_repo, tmp_path):
+    """F3 — stdout keeps only ``occupancy=<verdict>``.
+
+    The reason carries live pids and fd numbers, so it is VOLATILE and cannot
+    sit on the byte-identical stdout.  Each candidate gets EXACTLY ONE stderr
+    ``occupancy-detail:`` line, and ``--json`` still carries occupancy /
+    occupancy_reason / occupancy_pids (the machine contract, by design).
+    """
+    fr = fixture_repo
+    args = permissive_args(fr, tmp_path)
+    r = run(*args)
+    assert r.returncode == 0, r.stderr
+    # 1. NO reason on stdout — not as a field, not anywhere
+    assert "occupancy_reason=" not in r.stdout, r.stdout
+    assert "no-in-scope-holder" not in r.stdout, r.stdout
+    # 2. exactly ONE detail line per candidate, and the paths LINE UP
+    candidates = verdicts(r.stdout)
+    detail_lines = [ln for ln in r.stderr.splitlines()
+                    if ln.startswith("occupancy-detail: ")]
+    assert len(detail_lines) == len(candidates), (detail_lines, list(candidates))
+    details = occupancy_details(r.stderr)
+    assert set(details) == set(candidates), (sorted(details), sorted(candidates))
+    # 3. the detail verdict AGREES with the stdout verdict for every candidate
+    for path, line in candidates.items():
+        assert details[path]["occupancy"] == fields(line)["occupancy"], path
+    # 4. --json keeps the machine contract, and it agrees with the stderr detail
+    doc = json.loads(run(*args, "--json").stdout)
+    for bucket in ("keep", "refuse", "retire"):
+        for cand in doc[bucket]:
+            assert "occupancy" in cand, cand
+            assert "occupancy_reason" in cand, cand
+            assert "occupancy_pids" in cand, cand
+            assert cand["occupancy"] == details[cand["path"]]["occupancy"], cand
+            assert cand["occupancy_reason"] == details[cand["path"]]["reason"], cand
 
 
 # --------------------------------------------------------------------------
@@ -1607,6 +1923,13 @@ def test_stdout_is_byte_identical_across_runs(fixture_repo, tmp_path):
     The volatile counters (proc inspected/of/unreadable) live on STDERR
     (leg d); the stdout carries the verdicts, the classification tokens and
     the journal-fact payload — all stable reads.
+
+    F3 EXTENSION: a BLIND IN-SCOPE pid — a same-uid process whose legs are
+    unreadable and whose cgroup is NOT the owner's init.scope leaf — is
+    UNKNOWN => REFUSE, and its reason (pid + comm + cgroup) is exactly the
+    pid-bearing detail F3 moved to stderr.  Two runs over that input are STILL
+    byte-identical, which is the whole point of the move: a refusal that
+    repeats must repeat BYTE-FOR-BYTE on stdout.
     """
     fr = fixture_repo
     args = permissive_args(fr, tmp_path)
@@ -1618,6 +1941,32 @@ def test_stdout_is_byte_identical_across_runs(fixture_repo, tmp_path):
     assert "decision_ts" not in r1.stdout
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
     assert now_iso not in r1.stdout, "a run-time stamp on stdout breaks byte-identity"
+
+    # ---- F3 EXTENSION: the BLIND IN-SCOPE pid ----------------------------
+    root = os.path.join(str(tmp_path), "proc-blind-in-scope")
+    os.makedirs(root)
+    entry = write_proc_entry(root, 42440, cwd=fr["src"],
+                             uid=os.stat(fr["wts"]["retire"]).st_uid,
+                             unreadable_fd=True,
+                             cgroup=["0::/system.slice/blind-build.service"])
+    try:
+        blind_args = permissive_args(fr, tmp_path)
+        blind_args[blind_args.index("--proc-root") + 1] = root
+        b1 = run(*blind_args)
+        b2 = run(*blind_args)
+        assert b1.returncode == 0 and b2.returncode == 0, (b1.stderr, b2.stderr)
+        line = verdicts(b1.stdout)[fr["wts"]["retire"]]
+        # the pid IS blind and IS in scope: the verdict is UNKNOWN => REFUSE
+        assert fields(line)["occupancy"] == "unknown", line
+        assert "REFUSE" in line, line
+        # ... and its pid-bearing detail never reaches stdout
+        assert "occupancy_reason=" not in b1.stdout, b1.stdout
+        assert occupancy_detail(b1.stderr, fr["wts"]["retire"])[
+            "reason"].startswith("pid=42440"), b1.stderr
+        # BYTE-IDENTITY IS NOT WEAKENED BY A REFUSAL
+        assert b1.stdout == b2.stdout, "a blind-pid refusal must still be byte-identical"
+    finally:
+        os.chmod(os.path.join(entry, "fd"), 0o755)
 
 
 # --------------------------------------------------------------------------
