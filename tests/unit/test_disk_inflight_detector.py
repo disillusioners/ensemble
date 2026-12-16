@@ -1593,6 +1593,20 @@ def test_kind_token_extraction_anchoring_and_false_positives():
     assert extract("kind=worktree2") is None
     # underscores are not allowed
     assert extract("kind=worktree_reclaim") is None
+    # the WHOLE-TAIL <meta> trailer (parity with the daemon's
+    # _TRAILING_META_RE — one or more tags, whitespace-tolerant, same-line
+    # OR multi-line; cross-pinned by test_census_carriers.py::
+    # test_cli_mirror_grammar_agrees):
+    assert extract("kind=disk-cleanup ") == "disk-cleanup"
+    assert extract('kind=disk-cleanup <meta>{"a": 1}</meta>') == "disk-cleanup"
+    assert extract('run\n\nkind=disk-cleanup\n\n<meta>{"a": 1}</meta>\n') == "disk-cleanup"
+    assert extract(
+        'run\nkind=disk-cleanup\n<meta>{"a": 1}</meta>\n<meta>{"b": 2}</meta>'
+    ) == "disk-cleanup"
+    # ... and the trailer never rescues a NON-token tail
+    assert extract('kind=disk-cleanup\n<meta>{"a": 1}</meta>\ntrailing') is None
+    # a BACKTICKED token is not a token
+    assert extract("Final line: `kind=disk-cleanup`.") is None
     # the OLD dispatch header form is NOT a token under the new contract
     assert extract("COMMISSION \u2014 kind=worktree-reclaim \u2014 Threshold trigger") is None
     assert extract("COMMISSION - kind=disk-cleanup - run the disk lane") is None
@@ -2310,7 +2324,7 @@ def test_check_fence_refuses_an_empty_allow_list():
 class _FakePsqlRunner:
     """A fake ``psql`` runner for tests — returns canned JSON by SQL shape."""
 
-    def __init__(self, rows, events=None):
+    def __init__(self, rows, events=None, mq_rows=None):
         # transform fixture-shaped rows into the DB-shaped rows the adapter
         # expects (job_id, instance_status, instance_last_activity_at, ...)
         db_rows = []
@@ -2333,6 +2347,7 @@ class _FakePsqlRunner:
             })
         self.rows = db_rows
         self.events = events or {}
+        self.mq_rows = mq_rows or []
         self.calls = []
 
     def __call__(self, cmd, *, capture_output=True, text=True, timeout=None, env=None):
@@ -2343,6 +2358,9 @@ class _FakePsqlRunner:
 
         if "current_database" in sql:
             result.stdout = "fixture_db\n"
+            return result
+        if "FROM message_queue" in sql:
+            result.stdout = json.dumps(self.mq_rows) + "\n"
             return result
         if "job_queue_items" in sql:
             result.stdout = json.dumps(self.rows) + "\n"
@@ -2497,15 +2515,14 @@ def test_candidate_sql_carries_the_scope_filter_and_no_status_filter():
 
 
 def _candidate_sql() -> str:
-    """Extract the candidate query from the adapter source."""
-    source = SCRIPT_PATH.read_text(encoding="utf-8")
-    # the ADAPTER's list_rows (the Protocol's is a bare signature)
-    start = source.index("class PostgresAdapter")
-    start = source.index("def list_rows(self, scope: Scope)", start)
-    chunk = source[start:start + 4000]
-    begin = chunk.index('sql = """') + len('sql = """')
-    end = chunk.index('"""', begin)
-    return chunk[begin:end]
+    """The candidate query the psycopg adapter executes.
+
+    ROUND-2: the adapter's SQL texts moved to module-level constants so the
+    hermetic bind-parity test can walk the SAME objects the adapter passes
+    to ``_fetchall`` (no copies, no drift).  The guard reads the constant —
+    still one source, and now exactly what executes.
+    """
+    return detector._POSTGRES_CANDIDATE_SQL
 
 
 def test_model_vocabulary_matches_the_daemon():
@@ -2680,14 +2697,9 @@ def test_the_verdict_path_never_consults_task_status():
 
 
 def _fixture_capture_sql() -> str:
-    """Extract the fixture-capture query from the adapter source."""
-    source = SCRIPT_PATH.read_text(encoding="utf-8")
-    start = source.index("class PostgresAdapter")
-    start = source.index("def dump_rows(", start)
-    chunk = source[start:start + 4000]
-    begin = chunk.index('sql = """') + len('sql = """')
-    end = chunk.index('"""', begin)
-    return chunk[begin:end]
+    """The fixture-capture query the psycopg adapter executes (ROUND-2: the
+    module-level constant the adapter passes to ``_fetchall``)."""
+    return detector._POSTGRES_DUMP_SQL
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -3744,3 +3756,180 @@ def test_packs_md_row_count_matches_the_collect_only_census():
             f"PACKS.md row records {recorded} nodes but the --collect-only census "
             f"of {path} is {census}"
         )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+# ROUND-5 (N4) — the psql adapter's second ledger (message_queue) end-to-end
+#
+# TRANSPORT SELECTION (factual): PostgresAdapter (psycopg) is the DEFAULT
+# whenever psycopg imports; PsqlAdapter is selected on psycopg ImportError or
+# an explicit --transport psql.  BOTH adapters execute the same detector
+# logic from the same pinned blob, and the psql adapter is the one the
+# wrapper's pinned blob runs when psycopg is absent.  Its ``fetch_mq_rows``
+# must be exercised with NON-EMPTY rows on both paths — a fake runner that
+# falls through to ``[]`` proves nothing.  This block pins:
+#   (a) a psql fetch with message_queue rows classifies the child carrier
+#       end-to-end (work_id -> kind=disk, in_flight non-empty);
+#   (b) ``mq_parent_instance`` refuses the job-event ping source and any
+#       non-UUID parent token.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_psql_adapter_message_queue_rows_classify_end_to_end():
+    """N4 (round 5): the psql transport reads the second ledger.
+
+    The psql adapter's ``fetch_mq_rows`` is the only second-ledger read on
+    the wrapper's default code path (psycopg is optional).  A fake runner
+    that returns ``[]`` for ``message_queue`` would leave it untested, so
+    this runner answers the mq SELECT with the commissioned rows and the
+    candidate SELECT with the job row.
+    """
+    job_id = "a8122194-be86-4fea-852c-9c1f7128acc2"
+    job_text = "REPORT: ... Final line: `kind=disk-cleanup`."
+    mq_content = "DISK RECLAIM\nkind=disk-cleanup\n<meta>{\"load_skill\": \"x\"}</meta>"
+
+    mq_rows = [{
+        "message_id": "d1519538-095d-4fec-b8df-289ba81b9911",
+        "instance_id": "384d868a-6c83-4142-a06c-1c32202a62ae",
+        "source": "internal_agent:45fad377-0bd8-4a8d-a290-0972be921ff0",
+        "content": mq_content,
+    }]
+    job_rows = [{
+        "work_id": job_id,
+        "project_id": PROJECT,
+        "agent_id": "maintenancer",
+        "admission_state": "active",
+        "terminal_reason": None,
+        "deleted_at": None,
+        "instance_id": "45fad377-0bd8-4a8d-a290-0972be921ff0",
+        "job_message": job_text,
+        "created_at": "2026-12-15T10:19:44.706943+00:00",
+        "job_type": "task",
+        "source": None,
+        "instance_status": "running",
+        "instance_last_activity_at": "2026-12-15T10:30:00+00:00",
+        "project_paused": False,
+        "queue_id": None,
+        "queue_paused": None,
+    }]
+    # the psql runner answers the mq SELECT with rows (the fake runner now
+    # serves message_queue rows instead of falling through to [])
+    runner = _FakePsqlRunner(job_rows, mq_rows=mq_rows)
+    adapter = detector.PsqlAdapter("postgresql://u:p@localhost:5432/fixture_db", runner=runner)
+    with adapter:
+        rows = adapter.list_rows(SCOPE)
+    assert rows and rows[0].child_messages == (mq_content,), rows[0].child_messages
+    assert detector.lane_kind(rows[0]) == "disk"
+
+    now = datetime(2026, 12, 15, 10, 30, 0, tzinfo=timezone.utc)
+    detections, _w, _c, _s = detector.detect(SCOPE, adapter, now=now)
+    mine = [d for d in detections if d.work_id == job_id]
+    assert mine and mine[0].live is True, detections
+    assert mine[0].kind == "disk", detections
+    in_flight = [d for d in detections if d.live and d.kind is not None]
+    assert in_flight, "psql transport must report the mq child carrier in flight"
+    assert any("message_queue" in sql for sql in runner.calls)
+
+
+def test_mq_parent_instance_refusal_pins():
+    """N4 (round 5): the child-dispatch provenance parser refuses pings and
+    non-UUID parents (the same rule on the daemon side:
+    daemon/.../storage.py::_parent_instance_from_source)."""
+    assert detector.mq_parent_instance("internal_agent:job_event:abc") is None
+    assert detector.mq_parent_instance("internal_agent:not-a-uuid") is None
+    assert detector.mq_parent_instance("internal_agent:45fad377-0bd8-4a8d-a290-0972be921ff0") == (
+        "45fad377-0bd8-4a8d-a290-0972be921ff0")
+    assert detector.mq_parent_instance(None) is None
+    assert detector.mq_parent_instance("human") is None
+
+
+# ROUND-2 REVIEW FINDING 1 — the psycopg BIND-PARITY surface
+#
+# The psycopg adapter's SQL texts carry ``%s`` placeholders and its call
+# sites pass a params tuple; the two arities MUST agree or psycopg raises
+# ``ProgrammingError: the query has 4 placeholders but 1 parameters were
+# passed`` at run time.  The shipped defect was exactly that: the
+# message_queue fetch built FOUR placeholders and passed ONE wrapped list —
+# on the DEFAULT transport (psycopg is importable in the venv, and the
+# wrapper sets no --transport) the census raised, main() degraded, and
+# ``in_flight`` went null.  Fail-closed, but the CLI census was unusable on
+# the operational path.
+#
+# These tests run EVERY SQL/param pair the adapter can build through
+# psycopg's own converter — no database, no connection.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _psycopg_converter():
+    """psycopg's query converter bound to the postgres adapters map.
+
+    Private modules are the converter's only entry point in psycopg 3.3.x;
+    a version that moves them SKIPS (with this named reason) rather than
+    faking a pass.
+    """
+    psycopg = pytest.importorskip(
+        "psycopg", reason="psycopg is not importable in this test env")
+    try:
+        import psycopg.postgres as pg
+        from psycopg.adapt import AdaptersMap, Transformer
+        from psycopg._queries import PostgresQuery
+    except Exception as exc:  # noqa: BLE001 — a moved private module
+        pytest.skip(
+            f"psycopg {psycopg.__version__} exposes no converter at the "
+            f"expected path ({type(exc).__name__}: {exc})")
+    transformer = Transformer(AdaptersMap(pg.adapters))
+    return lambda sql, params: PostgresQuery(transformer).convert(sql, params)
+
+
+def test_psycopg_bind_parity_every_adapter_site():
+    """EVERY psycopg SQL/param pair the adapter can build converts cleanly.
+
+    The list comes from the adapter's own ``psycopg_bind_sites`` — the SQL
+    texts the production methods execute are the SAME objects — so a site
+    cannot drift out of the test's sight.
+    """
+    convert = _psycopg_converter()
+    scope = detector.Scope(project_id=PROJECT, agents=("leader", "maintenancer"))
+    sites = detector.psycopg_bind_sites(scope)
+    assert {name for name, _sql, _params in sites} == {
+        "candidate_list_rows", "message_queue_live_rows",
+        "event_message_received", "dump_rows",
+    }
+    for name, sql, params in sites:
+        # the assertion IS the absence of an exception (placeholder/param
+        # arity is validated by the converter itself)
+        convert(sql, params)
+
+
+def test_psycopg_mq_site_binds_four_scalars():
+    """The message_queue site passes the FOUR status scalars.
+
+    The ``ANY(%s)`` alternative is NOT equivalent: psycopg adapts a Python
+    list to a composite (``{"(a,b)"}``), not a ``text[]``, so the IN-list
+    must take one scalar per placeholder.
+    """
+    scope = detector.Scope(project_id=PROJECT, agents=("leader", "maintenancer"))
+    sites = {name: (sql, params)
+             for name, sql, params in detector.psycopg_bind_sites(scope)}
+    sql, params = sites["message_queue_live_rows"]
+    assert sql.count("%s") == 4
+    assert params == tuple(detector.MQ_LIVE_STATUSES)
+    assert len(params) == 4
+    assert all(isinstance(p, str) for p in params)
+    _psycopg_converter()(sql, params)  # binds cleanly
+
+
+def test_psycopg_bind_parity_old_mq_shape_still_raises():
+    """THE REGRESSION PIN: the shipped defect shape must keep raising.
+
+    ``([..4 statuses..],)`` binds ONE param to FOUR placeholders.  If a
+    future edit re-introduces it, THIS test goes red instead of the census
+    silently degrading on the default transport.
+    """
+    convert = _psycopg_converter()
+    psycopg = pytest.importorskip("psycopg")
+    with pytest.raises(psycopg.ProgrammingError) as excinfo:
+        convert(detector._mq_sql_psycopg(), ([list(detector.MQ_LIVE_STATUSES)],))
+    assert "placeholders" in str(excinfo.value)
+    assert "1 parameters" in str(excinfo.value)

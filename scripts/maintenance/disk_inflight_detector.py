@@ -193,6 +193,22 @@ A scoped row is LIVE (in flight) iff::
   terminal state in the repo's canonical vocabulary
   (``daemon/services/work_status.py`` ``is_terminal``).
 
+THE CENSUS IS A TWO-LEDGER READ
+------------------------------
+A dispatch lives in BOTH ledgers: the parent-facing ``job_queue_items`` row
+AND the child-facing live ``message_queue`` row (status pending / ready /
+processing / retrying).  ``attribute_child_dispatches`` pairs them (a child
+dispatch is attributed to the job row its ``source=internal_agent:<parent>``
+names; a dispatch mirrored into both tables is de-duplicated), because a
+``send_message(load_skill=...)`` dispatch appends a ``<meta>`` trailer AFTER
+its typed kind token and the child dispatch is the only place that token
+survives.  CONSEQUENCE FOR PRIVILEGES: a DB role without SELECT on
+``message_queue`` makes the WHOLE census fail closed (``measurement:
+degraded``, ``in_flight: null``, ``suppression_reason: ledger_read_failed``,
+EXIT_FAILURE) — a blind census must never read as "nothing in flight".  The
+role needs SELECT on ``job_queue_items``, ``instances``, ``projects``,
+``job_queues``, ``event`` and ``message_queue``.
+
 INSTRUCTION MATCHING (only for scoped + LIVE rows)
 ----------------------------------------------------
 THE LEGACY FALLBACK IS A STEM MATCH, NOT A BARE-WORD MATCH (ruling 1,
@@ -486,7 +502,7 @@ import os
 import re
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Protocol, Sequence
 
@@ -744,21 +760,41 @@ CLEANUP_KIND_TOKENS = frozenset({KIND_TOKEN_RECLAIM, KIND_TOKEN_DISK})
 # copy of the pattern is a second place for the grammar to drift (deep review
 # F13: the old ``KIND_TOKEN_PATTERNS`` tuple was never referenced).
 
+#: The CONTROL-PLANE trailer a dispatch may carry AFTER its typed token line.
+#: ``send_message(load_skill=...)`` appends ``<meta>{"load_skill": ...}</meta>``
+#: to the message it dispatches (daemon/tools/instance.py), so a load_skill
+#: dispatch can NEVER end on its token line.  A WHOLE ``<meta>…</meta>``
+#: trailer block at the TAIL is stripped — one or more tags, whitespace-
+#: tolerant, on the token's own line OR on separate lines — before the
+#: final-line test; the token must still be the final non-empty line of
+#: WHAT REMAINS, standing alone (anchored) there.  Byte-for-byte the
+#: daemon's ``_TRAILING_META_RE`` (daemon/services/disk_watchdog/fences.py):
+#: the production envelope runs this script ALONE from a pinned commit
+#: blob, so it MUST stay import-free — the regex is replicated here and
+#: the parity is pinned by
+#: tests/unit/services/disk_watchdog/test_census_carriers.py::
+#: test_cli_mirror_grammar_agrees.
+_TRAILING_META_RE = re.compile(r"(?s)(?:\s*<meta>.*?</meta>)+\s*$")
+
 
 def extract_kind_token(text: str | None) -> str | None:
     """Extract the typed kind token from a dispatch instruction (or None).
 
     AMENDMENT ROUND 5 (Ari's tightened grammar): the token is recognised
     ONLY in the FINAL NON-EMPTY LINE of the instruction.  Trailing
-    whitespace and trailing blank lines are stripped first; the final line
-    must match ``^kind=[a-z][a-z-]*$`` EXACTLY - nothing before it, nothing
-    after it.  A ``kind=`` mention anywhere else (mid-message, mid-line, or
-    alone on a line that is NOT the final one) DOES NOT COUNT.  The token
-    is lowercase letters and hyphens ONLY (no digits, no underscores).
+    whitespace, trailing blank lines and a trailing control-plane
+    ``<meta>…</meta>`` block — one or more tags, on the token's own line
+    OR on separate lines (appended by ``send_message(load_skill=...)``) —
+    are stripped first; the final line must match ``^kind=[a-z][a-z-]*$``
+    EXACTLY - nothing before it, nothing after it.  A ``kind=`` mention
+    anywhere else (mid-message, mid-line, or alone on a line that is NOT
+    the final one) DOES NOT COUNT.  The token is lowercase letters and
+    hyphens ONLY (no digits, no underscores).
     """
     if not text:
         return None
-    lines = text.rstrip().splitlines()
+    stripped = _TRAILING_META_RE.sub("", text.rstrip())
+    lines = stripped.splitlines()
     while lines and not lines[-1].strip():
         lines.pop()
     if not lines:
@@ -767,6 +803,154 @@ def extract_kind_token(text: str | None) -> str | None:
     match = re.fullmatch(r"kind=([a-z][a-z-]*)", final)
     if match:
         return match.group(1)
+    return None
+
+
+#: The ``message_queue`` statuses that mean a dispatch is IN FLIGHT (the
+#: same set the daemon census uses — daemon/services/disk_watchdog/storage.py
+#: ``MQ_LIVE_STATUSES``): pending/ready are the pre-pickup states,
+#: processing the running turn, retrying the backoff between attempts;
+#: completed/failed are terminal and never in flight.
+MQ_LIVE_STATUSES = ("pending", "ready", "processing", "retrying")
+
+#: The child-dispatch provenance marker (daemon/tools/instance.py:
+#: ``source=f"internal_agent:{caller_instance_id}"``).  A job-event ping
+#: (``internal_agent:job_event:``) is NOT a dispatch.
+_INTERNAL_AGENT_SOURCE = "internal_agent:"
+
+
+def mq_parent_instance(source) -> str | None:
+    """The dispatching parent instance id carried by a message_queue source.
+
+    ``internal_agent:<uuid>`` -> the uuid; ``internal_agent:job_event:…``
+    (a ping, not a dispatch) and every other shape -> None.
+    """
+    if not isinstance(source, str) or not source.startswith(_INTERNAL_AGENT_SOURCE):
+        return None
+    rest = source[len(_INTERNAL_AGENT_SOURCE):]
+    if rest.startswith("job_event:"):
+        return None
+    token = rest.split(":", 1)[0].strip()
+    if len(token) == 36 and token.count("-") == 4:
+        return token
+    return None
+
+
+def attribute_child_dispatches(rows, mq_rows):
+    """Attach the live child dispatches to their parent lane rows (in place
+    of nothing — returns the rows).
+
+    THE SECOND LEDGER (anomaly 6c7690f6): a dispatch lives in BOTH
+    ``job_queue_items`` (the parent-facing row) and ``message_queue`` (the
+    child-facing enqueue).  A child dispatch is attributed to the LIVE job
+    row whose ``instance_id`` the child's ``source`` names
+    (``internal_agent:<parent_instance_id>`` — the dispatching parent), so
+    the lane's typed kind can arrive on its child dispatch.  A message_queue
+    row that MIRRORS a job row's own dispatch (same instance_id + identical
+    text) is THE SAME DISPATCH recorded twice and is DROPPED here — never
+    counted twice.  A child with no live scoped parent row stays
+    unattributed (the CLI is a SCOPED tool; the cross-project guarantee is
+    the daemon fence's job).
+
+    ``rows`` are :class:`CandidateRow`s; ``mq_rows`` are mappings/objects
+    exposing ``instance_id`` / ``content`` / ``source`` (the shape BOTH
+    adapters' ``message_queue`` fetch returns).  Mutates ``rows``
+    (``child_messages``) and returns them for chaining.
+    """
+    def _text(mq):
+        value = mq.get("content") if hasattr(mq, "get") else getattr(mq, "content", None)
+        return value or ""
+
+    def _instance(mq):
+        return mq.get("instance_id") if hasattr(mq, "get") else getattr(mq, "instance_id", None)
+
+    def _source(mq):
+        return mq.get("source") if hasattr(mq, "get") else getattr(mq, "source", None)
+
+    mirror_keys = {(r.instance_id, r.job_message or "") for r in rows}
+    children_by_parent: dict = {}
+    for mq in mq_rows or []:
+        key = (_instance(mq), _text(mq))
+        if key in mirror_keys:
+            continue  # the same dispatch recorded in both ledgers
+        parent = mq_parent_instance(_source(mq))
+        if parent:
+            children_by_parent.setdefault(parent, []).append(_text(mq))
+    if not children_by_parent:
+        return rows
+    out = []
+    for row in rows:
+        children = tuple(children_by_parent.get(row.instance_id, ()))
+        if children and not row.child_messages:
+            out.append(replace(row, child_messages=children))
+        else:
+            out.append(row)
+    return out
+
+
+def _effective_kind_token(row: CandidateRow) -> str | None:
+    """The lane's typed token, by LANE-LEVEL priority.
+
+    A dispatch lives in BOTH ledgers (anomaly 6c7690f6): the parent job row
+    (``job_queue_items``) and the child dispatch (``message_queue``,
+    attributed to the parent by ``source=internal_agent:<parent_instance_id>``
+    in :func:`attribute_child_dispatches`).  A ``send_message(load_skill=...)``
+    dispatch appends a ``<meta>`` control trailer AFTER its typed token, so
+    the token is stripped from the trailer before the anchored final-line
+    test (see :func:`extract_kind_token`).
+
+    THE PRECEDENCE, exactly as coded (``disk-cleanup`` outranks
+    ``worktree-reclaim`` on the CLI's single-token surface):
+
+      1. the OWN token is ``disk-cleanup``                     -> disk-cleanup
+      2. ANY child dispatch carries ``disk-cleanup``           -> disk-cleanup
+      3. the OWN token is ``worktree-reclaim``                 -> worktree-reclaim
+      4. ANY child dispatch carries ``worktree-reclaim``       -> worktree-reclaim
+      5. the OWN token is any other (non-cleanup) kind         -> that token
+      6. the FIRST kinded child dispatch (in dispatch order)   -> its token
+      7. otherwise                                            -> None
+         (``classify()`` then applies the legacy fallback)
+
+    Steps 1-4 are the parity requirement: a lane that dispatches BOTH
+    cleanup kinds must be REPORTED as a cleanup lane whichever token it
+    carries itself, because a reclaim trigger fired beside a cleanup child
+    (or the reverse) is the "never two destructive passes at once"
+    violation the detector exists to prevent.
+
+    STATED DIVERGENCE from the daemon
+    (``daemon/services/disk_watchdog/fences.py::classify_census_carriers``):
+    the daemon counts EACH distinct cleanup kind separately (a both-kinds
+    lane is two in-flight entries); the CLI emits ONE detection per row,
+    carrying the higher-priority cleanup kind (``disk-cleanup``).  The
+    SUPPRESSION GATE is identical: any non-empty ``in_flight`` blocks both
+    ``action_needed`` and ``relay_needed``; only the reported kind set is
+    partial.
+
+    The token is read ONLY from the row's own commission and its attributed
+    child dispatches, NEVER from the instance-scoped event stream.
+    """
+    own = extract_kind_token(row.job_message)
+    children = [extract_kind_token(text) for text in row.child_messages]
+    # 1. own disk-cleanup
+    if own == KIND_TOKEN_DISK:
+        return own
+    # 2. any child disk-cleanup
+    if KIND_TOKEN_DISK in children:
+        return KIND_TOKEN_DISK
+    # 3. own worktree-reclaim
+    if own == KIND_TOKEN_RECLAIM:
+        return own
+    # 4. any child worktree-reclaim
+    if KIND_TOKEN_RECLAIM in children:
+        return KIND_TOKEN_RECLAIM
+    # 5. own non-cleanup token
+    if own is not None:
+        return own
+    # 6. the first kinded child (any kind)
+    for token in children:
+        if token is not None:
+            return token
+    # 7. nothing anywhere
     return None
 
 
@@ -1006,6 +1190,19 @@ class CandidateRow:
     created_at: str | None = None
     job_type: str | None = None
     source: str | None = None
+    #: The CHILD DISPATCH texts attributed to this lane (anomaly 6c7690f6
+    #: round 2): live ``message_queue`` rows whose ``source`` names this
+    #: row's own instance (``internal_agent:<parent_instance_id>``).  A
+    #: load_skill dispatch appends the ``<meta>`` control trailer AFTER the
+    #: typed kind token, and the child dispatch lives in ``message_queue`` —
+    #: a lane whose OWN text carries no bare token but whose child dispatch
+    #: does IS a lane of that kind.  Filled by
+    #: :func:`attribute_child_dispatches` after the candidate fetch; the
+    #: mirrored dispatch (same instance + identical text) is de-duplicated
+    #: there.  The token is parsed from these texts with the SAME anchored
+    #: grammar as ``job_message`` — never from the instance-scoped event
+    #: stream.
+    child_messages: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1515,7 +1712,7 @@ def classify(
     """
     if not liveness.live:
         return Detection(row.work_id, None, False, liveness.reason, row.agent_id)
-    token = extract_kind_token(row.job_message)
+    token = _effective_kind_token(row)
     if token is not None:
         if token == KIND_TOKEN_RECLAIM:
             return Detection(
@@ -1582,11 +1779,12 @@ def lane_kind(row: CandidateRow, *, legacy_cutoff: datetime | None = None) -> st
        ``leader`` whose OWN message matches worktree|reclaim -> ``reclaim``
 
     The token and the keyword are read from the row's OWN commission
-    (``job_queue_items.message``) ONLY — never from the instance-scoped
-    event stream.  An UNDETERMINABLE kind (empty own message, no token, no
-    keyword) is None: it is NEVER guessed.
+    (``job_queue_items.message``) and its attributed child dispatches
+    (``message_queue``, anomaly 6c7690f6) ONLY — never from the
+    instance-scoped event stream.  An UNDETERMINABLE kind (empty own
+    message, no token, no keyword) is None: it is NEVER guessed.
     """
-    token = extract_kind_token(row.job_message)
+    token = _effective_kind_token(row)
     if token is not None:
         if token == KIND_TOKEN_RECLAIM:
             return KIND_RECLAIM
@@ -1681,7 +1879,13 @@ def detect(
         if not in_scope(row, scope):
             continue
         total_scoped += 1
-        token = extract_kind_token(row.job_message)
+        # THE LANE'S TYPED TOKEN: the row's own commission, or the kind its
+        # child dispatch carries (message_queue attribution, anomaly
+        # 6c7690f6).  The pre-screen below must see the SAME token classify()
+        # uses — otherwise a post-boundary row whose kind arrives on its
+        # child dispatch is skipped as "not a cleanup lane" before the
+        # attribution can matter.
+        token = _effective_kind_token(row)
         created = _parse_iso(row.created_at)
         in_window = in_legacy_window(row.created_at, legacy_cutoff)
         if in_window:
@@ -2348,6 +2552,99 @@ def _psql_query(pgenv, sql, timeout_s, runner=None, dsn=None):
         raise RuntimeError("psql returned non-JSON output: " + safe_diagnostic(text[:200], dsn)) from exc
 
 
+#: The second-ledger fetch (the psql transport): live ``message_queue``
+#: rows ONLY — the child dispatches (anomaly 6c7690f6).  The IN-list is
+#: DERIVED from MQ_LIVE_STATUSES (the one source of truth) and interpolated
+#: as quoted literals: the tuple's values are fixed lowercase identifiers,
+#: never user input, so the psql transport's interpolation is safe here
+#: (the psycopg transport binds the same tuple as placeholders).  Adding a
+#: status to the tuple reaches BOTH transports (the parity test pins the
+#: psql literal list against the tuple).
+_MQ_STATUS_LITERALS_SQL = ",".join("'" + s + "'" for s in MQ_LIVE_STATUSES)
+_MQ_SQL_PSQL = (
+    "SELECT coalesce(json_agg(t), '[]'::json) FROM ("
+    "SELECT m.message_id, m.instance_id, m.source, m.content "
+    "FROM message_queue m "
+    f"WHERE m.status IN ({_MQ_STATUS_LITERALS_SQL}) "
+    "ORDER BY m.enqueued_at, m.message_id) t;"
+)
+
+_MQ_COLUMNS = ("message_id", "instance_id", "source", "content")
+
+
+_POSTGRES_CANDIDATE_SQL = """
+            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
+                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
+                   i.status, i.last_activity_at,
+                   p.job_queue_paused, j.queue_id, q.is_paused
+            FROM job_queue_items j
+            LEFT JOIN instances i ON i.instance_id = j.instance_id
+            LEFT JOIN projects p ON p.project_id = j.project_id
+            LEFT JOIN job_queues q ON q.queue_id = j.queue_id
+            WHERE j.project_id = %s AND j.agent_id = ANY(%s)
+            ORDER BY j.created_at, j.job_id
+        """
+
+_POSTGRES_EVENT_MESSAGES_SQL = """
+            SELECT e.data::jsonb->>'role', e.data::jsonb->>'content', e.id, e.created_at
+            FROM event e
+            WHERE e.instance_id = %s AND e.kind = 'message_received'
+            ORDER BY e.created_at, e.id
+        """
+
+_POSTGRES_DUMP_SQL = """
+            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
+                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
+                   i.status, i.last_activity_at,
+                   (SELECT t.status FROM task t WHERE t.work_id = j.job_id
+                     ORDER BY t.created_at DESC LIMIT 1)
+            FROM job_queue_items j
+            LEFT JOIN instances i ON i.instance_id = j.instance_id
+            WHERE (
+                    (j.project_id = %s
+                     AND ((j.agent_id = ANY(%s) AND j.created_at >= %s)
+                          OR j.admission_state IN ('queued', 'active')))
+                    OR j.job_id = ANY(%s)   -- explicitly requested rows (any project)
+                  )
+            ORDER BY j.created_at, j.job_id
+        """
+
+
+def psycopg_bind_sites(scope: "Scope", *,
+                       instance_id: str = "00000000-0000-4000-8000-000000000000",
+                       cutoff: str = "2026-01-01T00:00:00+00:00",
+                       include_job_ids: Sequence[str] = ()) -> list[tuple[str, str, tuple]]:
+    """EVERY psycopg SQL/param pair the adapter can build, as (name, sql,
+    params).
+
+    THE BIND-PARITY SURFACE (round-2 review finding 1): the placeholder count
+    of each SQL text and the arity of the params tuple are two numbers that
+    MUST agree — a mismatch is a ProgrammingError at run time (``the query
+    has 4 placeholders but 1 parameters were passed``), which on the default
+    transport degraded the whole census.  The hermetic test walks THIS list
+    through psycopg's own converter, so the adapter cannot build a pair the
+    test does not see.
+    """
+    return [
+        ("candidate_list_rows", _POSTGRES_CANDIDATE_SQL,
+         (scope.project_id, scope.sql_agents())),
+        ("message_queue_live_rows", _mq_sql_psycopg(), tuple(MQ_LIVE_STATUSES)),
+        ("event_message_received", _POSTGRES_EVENT_MESSAGES_SQL, (instance_id,)),
+        ("dump_rows", _POSTGRES_DUMP_SQL,
+         (scope.project_id, scope.sql_agents(), cutoff, list(include_job_ids))),
+    ]
+
+
+def _mq_sql_psycopg():
+    """The psycopg second-ledger fetch (parameterized, same status set)."""
+    placeholders = ",".join("%s" for _ in MQ_LIVE_STATUSES)
+    return (
+        "SELECT m.message_id, m.instance_id, m.source, m.content "
+        f"FROM message_queue m WHERE m.status IN ({placeholders}) "
+        "ORDER BY m.enqueued_at, m.message_id"
+    )
+
+
 class PsqlAdapter:
     """Read-only psql transport (stdlib-only: shells out to the psql client)."""
 
@@ -2380,6 +2677,18 @@ class PsqlAdapter:
 
     def _run(self, sql):
         return _psql_query(self._pgenv, sql, self._timeout_s, runner=self._runner, dsn=self._dsn)
+
+    def fetch_mq_rows(self):
+        """THE SECOND LEDGER (anomaly 6c7690f6): live ``message_queue`` rows.
+
+        Same status set as the daemon census
+        (``daemon/services/disk_watchdog/storage.py::MQ_LIVE_STATUSES``).
+        Read-ONLY.  A database whose ``message_queue`` table is absent
+        fails LOUD (the whole run degrades) — a census that cannot read one
+        of its two ledgers is UNKNOWN, never a clean "nothing in flight".
+        """
+        data = self._run(_MQ_SQL_PSQL)
+        return list(data or [])
 
     def list_rows(self, scope):
         agents_sql = "ARRAY[" + ",".join("'" + a.replace("'", "''") + "'" for a in scope.sql_agents()) + "]"
@@ -2420,7 +2729,7 @@ class PsqlAdapter:
                 queue_id=row.get("queue_id"),
                 queue_paused=row.get("queue_paused"),
             ))
-        return out
+        return attribute_child_dispatches(out, self.fetch_mq_rows())
 
     def fetch_messages(self, row):
         if not row.instance_id or not _is_uuidish(row.instance_id):
@@ -2541,19 +2850,8 @@ class PostgresAdapter:
         never feed the liveness verdict (leader ruling, 2026-12-01).  The
         fixture capture (``dump_rows``) still reads it, as EVIDENCE only.
         """
-        sql = """
-            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
-                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
-                   i.status, i.last_activity_at,
-                   p.job_queue_paused, j.queue_id, q.is_paused
-            FROM job_queue_items j
-            LEFT JOIN instances i ON i.instance_id = j.instance_id
-            LEFT JOIN projects p ON p.project_id = j.project_id
-            LEFT JOIN job_queues q ON q.queue_id = j.queue_id
-            WHERE j.project_id = %s AND j.agent_id = ANY(%s)
-            ORDER BY j.created_at, j.job_id
-        """
-        rows = self._fetchall(sql, (scope.project_id, scope.sql_agents()))
+        rows = self._fetchall(
+            _POSTGRES_CANDIDATE_SQL, (scope.project_id, scope.sql_agents()))
         out: list[CandidateRow] = []
         for row in rows:
             out.append(
@@ -2576,7 +2874,7 @@ class PostgresAdapter:
                     queue_paused=row[15],
                 )
             )
-        return out
+        return attribute_child_dispatches(out, self.fetch_mq_rows())
 
     def fetch_messages(self, row: CandidateRow) -> list[Message]:
         """The instruction carriers for ONE scoped row.
@@ -2605,13 +2903,31 @@ class PostgresAdapter:
         return messages
 
     def _fetch_event_messages(self, instance_id: str) -> list[tuple]:
-        sql = """
-            SELECT e.data::jsonb->>'role', e.data::jsonb->>'content', e.id, e.created_at
-            FROM event e
-            WHERE e.instance_id = %s AND e.kind = 'message_received'
-            ORDER BY e.created_at, e.id
+        return self._fetchall(_POSTGRES_EVENT_MESSAGES_SQL, (instance_id,))
+
+    def fetch_mq_rows(self) -> list[dict]:
+        """THE SECOND LEDGER (anomaly 6c7690f6): live ``message_queue`` rows.
+
+        Same status set as the daemon census
+        (``daemon/services/disk_watchdog/storage.py::MQ_LIVE_STATUSES``).
+        Read-ONLY (the adapter's transaction is already READ ONLY).  A
+        database whose ``message_queue`` table is absent fails LOUD (the
+        whole run degrades) — a census that cannot read one of its two
+        ledgers is UNKNOWN, never a clean "nothing in flight".
         """
-        return self._fetchall(sql, (instance_id,))
+        # PARAM SHAPE (round-2 review finding 1): the SQL carries ONE ``%s``
+        # per status (four placeholders); psycopg expands a SEQUENCE of
+        # params positionally.  Passing ``([...4 statuses...],)`` bound a
+        # SINGLE param to four placeholders and psycopg raised
+        # ProgrammingError ("the query has 4 placeholders but 1 parameters
+        # were passed") — the fetch failed on the DEFAULT transport and the
+        # whole run degraded.  Four SCALARS is the correct shape (an
+        # ``ANY(%s)`` form with one list param is NOT: psycopg adapts a
+        # Python list to a composite, not a text[]).  Pinned (hermetically,
+        # no DB) by tests/unit/test_disk_inflight_detector.py::
+        # test_psycopg_bind_parity_every_adapter_site and its two siblings.
+        rows = self._fetchall(_mq_sql_psycopg(), tuple(MQ_LIVE_STATUSES))
+        return [dict(zip(_MQ_COLUMNS, row)) for row in rows]
 
     # -- fixture capture ---------------------------------------------------
     def dump_rows(self, scope: Scope, *, window_hours: int = DEFAULT_DUMP_WINDOW_HOURS,
@@ -2627,25 +2943,9 @@ class PostgresAdapter:
         * every NON-TERMINAL row (queued/active) regardless of age — that is
           the set the liveness predicate could ever consider live.
         """
-        sql = """
-            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
-                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
-                   i.status, i.last_activity_at,
-                   (SELECT t.status FROM task t WHERE t.work_id = j.job_id
-                     ORDER BY t.created_at DESC LIMIT 1)
-            FROM job_queue_items j
-            LEFT JOIN instances i ON i.instance_id = j.instance_id
-            WHERE (
-                    (j.project_id = %s
-                     AND ((j.agent_id = ANY(%s) AND j.created_at >= %s)
-                          OR j.admission_state IN ('queued', 'active')))
-                    OR j.job_id = ANY(%s)   -- explicitly requested rows (any project)
-                  )
-            ORDER BY j.created_at, j.job_id
-        """
         cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=window_hours)).isoformat()
         rows = self._fetchall(
-            sql,
+            _POSTGRES_DUMP_SQL,
             (scope.project_id, scope.sql_agents(), cutoff, list(include_job_ids)),
         )
         out: list[CandidateRow] = []

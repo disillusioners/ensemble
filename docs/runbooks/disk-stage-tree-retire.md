@@ -99,20 +99,38 @@ OWNERSHIP CENSUS GATE — the canonical ownership vocabulary
   `disk_reclaim_eligibility.py` cannot be imported, EVERY non-keep tree is
   refused and `--apply` removes nothing.
 
-PROCESS CENSUS COMPLETENESS (fail closed):
+PROCESS CENSUS COMPLETENESS (D7 leg a — loud UNKNOWN, fail closed where it counts)
 
 - an UNREADABLE `/proc/<pid>/cwd` is **UNKNOWN-HELD** — never unheld: a
   process you cannot inspect may be holding the tree (on a nea-space probe,
   root-owned processes are exactly this blind spot);
-- the scan is gated on COMPLETENESS (entries present vs entries inspectable,
-  reusing the decision core's `read_process_table` / `ProcessTable.complete`):
-  a PARTIAL census refuses every non-keep tree —
-  `proc-census-partial(inspected=M/of=P,unreadable=K)+unknown-held` — exactly
-  as the core refuses on a partial `ProcessTable`;
+- the scan is classified into exactly THREE states (entries present vs
+  entries inspectable, reusing the decision core's `read_process_table` /
+  `ProcessTable.complete`):
+  * **complete** — every entry inspected: `held=no` (or `held=yes:<pids>`
+    when a holder is seen);
+  * **partial** — the scan RAN but some entries are blind (the normal state
+    on this host: the privileged scan is not granted).  A partial census
+    **degrades LOUDLY and never refuses by itself**: the verdict line
+    carries `held=unknown(census-partial)` and every RETIRE payload carries
+    `;census=partial`.  It is **never pass-shaped**: it must never read as
+    "no holders".  Refusing every non-keep tree on a permanently-partial
+    census is the `retire=0`-forever state this instrument exists to fix.
+  * **unavailable** — the census could not be read AT ALL (nothing was
+    scanned): **REFUSE**, fail closed
+    (`held=unknown(proc-census-unavailable:<err>)`) — zero evidence is not
+    "no holders";
 - holders that CAN be seen are refused with their pids named
   (`held=pids:<pids>`); the scanner's own pid is excluded;
+- the VOLATILE counters (`inspected=` / `of=` / `unreadable=`) print to
+  **stderr**, never stdout — stdout stays byte-identical across runs;
 - `--proc-root` exists ONLY as a test seam (fixture injection); never pass
   it in production.
+
+NOTE (2026-12-15): the `--apply` behaviour under a PARTIAL census was not
+decided in the instrument lane — a partial census no longer blocks a
+DRY-RUN verdict, and `--apply` remains fenced for this lane; the front door
+owns that decision.
 
 PER-TREE VERIFICATION — all axes recorded for every candidate:
 1. **clean/dirty** — `git status --porcelain`.  A dirty tree is REPORTED as
@@ -232,10 +250,127 @@ Each verdict line records the axes:
 
 ```
 <VERDICT> <path> role=<r|-> tag=<t> head=<sha> dirty=<n>
-    unpushed=<n|unknown> held=<no|yes:pids|unknown>
+    unpushed=<n|unknown> held=<no|yes:pids|unknown(census-partial)|
+    unknown(census-unavailable:<err>)>
     d4=<elsewhere|nowhere-else> ownership=<verdict|unavailable>
     reasons=<comma-separated named reasons>
+    [retire-proof=successor=<tag>;event=<name>;ts=<journal ts>;
+     source=<journal file>;head=<full sha>;tag=<tag>;census=<proc state>]
 ```
+
+A RETIRE verdict carries the `retire-proof=` trailer: the proving promote
+EVENT, the journal SOURCE FILE it was read from (the live
+`releases/state.json` window OR a rotated
+`releases/journal-history/*.json` archive), the git ancestry (full HEAD
+sha + the tree's tag) and the PROC-census state at decision time
+(`complete|partial|unavailable`).
+
+### Census provenance — what the ownership census IS and how to produce it
+
+TWO CENSUSES, TWO LEDGERS.  The ownership census (below) answers "which lane
+owns this checkout"; the PROCESS census answers "does a live process hold
+it" and is a TWO-LEDGER read of its own: the dispatch ledger is
+`job_queue_items` PLUS the live `message_queue` rows (status
+pending/ready/processing/retrying), because a `send_message(load_skill=...)`
+dispatch appends a `<meta>` trailer after its typed kind token and the child
+dispatch is where that token survives.  A DB role without SELECT on
+`message_queue` degrades the WHOLE census — fail-closed: `measurement:
+degraded`, `in_flight: null`, `suppression_reason: ledger_read_failed`,
+EXIT_FAILURE.  A blind census must never read as "nothing in flight".
+
+The operational ownership census is the **shared meta KV** written by the
+git lane's Worktree Mode: the `wt.active.<branch>.<task-id>` and
+`wt.claim.<slug>` rows (each carries `path`, `slug`, `state` — `active` =
+a LIVE claim, `closed|released|done|retired|merged` = a dead lane, anything
+else = UNKNOWN ⇒ REFUSE).  There are exactly two ways to get those rows into
+the file the script takes:
+
+```bash
+# (a) the executor's own tool lane (preferred — the same rows the fence reads)
+#     dump the shared-meta-KV state to a JSON object; the value is already the
+#     `{key: row}` shape the script consumes.
+#     CAVEAT (N2, 2026-12-15): `shared_meta_kv` returns ONE partition (the
+#     tree-root instance's).  A single-partition read is NOT a complete census
+#     on its own — the script REQUIRES the scope marker "whole-table", so a
+#     bare partition read is refused (census_scope_partition).  The operational
+#     census is the WHOLE-TABLE read over shared_context_metadata (route (b)).
+#     The tool lane is useful to INSPECT one lane's claim, never as the census.
+shared_meta_kv            # read-only list — inspection only
+
+# (b) the DB directly (read-only), when the tool lane is unavailable: the KV
+#     rows live in `shared_context_metadata` (context_key / meta_key /
+#     meta_value JSONB — daemon/repositories/shared_meta_kv/models.py:49).
+#     FILTER TO THE CLAIM SHAPE: object-valued rows that carry `path`.  The
+#     wt.* key space also holds SCALAR provenance sub-keys (e.g.
+#     `wt.claim.<slug>.head` = a sha string); those are not claims, and a
+#     raw dump would count them as SKIPPED -> the W4 completeness rule would
+#     (correctly) refuse everything.
+# N2: emit the scope marker so the script accepts the read as complete.
+#     The `rows` object is the claim-shape dump; `scope` is the literal
+#     "whole-table" (anything else — or a bare object — is refused).
+#     THE MARKER IS A TRUSTED PRODUCER DECLARATION: the script is DB-free
+#     by design and cannot verify the read covered the whole table — only
+#     THIS whole-table read-only SELECT may produce the marker.  Wrapping a
+#     `shared_meta_kv` partition read in the marker is forbidden and is
+#     exactly the fail-open the marker exists to prevent.
+psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
+  -c "SELECT json_build_object('scope', 'whole-table', 'rows',
+          (SELECT json_object_agg(meta_key, meta_value)
+           FROM shared_context_metadata
+           WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
+             AND jsonb_typeof(meta_value) = 'object'
+             AND meta_value ? 'path'))" \
+  > /tmp/wt-census.json
+
+# EMPTY RESULT (no claim rows at all): json_object_agg returns NULL on zero
+# rows, so the dump becomes `{"scope":"whole-table","rows":null}`.  That is
+# an EMPTY read (incomplete(empty-read)), NOT a JSONDecodeError — handle it
+# by treating a NULL rows field as {} (no claims).  The script already does
+# this: read_census returns None only when the whole file fails to parse; a
+# NULL rows field is caught as census_scope_partition(rows must be a JSON
+# object) -> REFUSE, which is the correct fail-closed answer for a census
+# that returns nothing.  To make an empty read explicit, normalise it:
+jq 'if .rows == null then .rows = {} else . end' /tmp/wt-census.json \
+   > /tmp/wt-census.json.tmp && mv /tmp/wt-census.json.tmp /tmp/wt-census.json
+
+# SCOPE MATTERS, and the census reports it honestly.  Two shapes were
+# measured on the live host (2026-12-15):
+#   * the CURRENT tree-root context (what `shared_meta_kv` returns) — the
+#     live lane claims of THIS dispatch tree: 2 rows -> retire=14;
+#   * the whole table (all historical contexts) — 206 claim rows, of which 56
+#     still carry `state: active` from long-finished lanes.  A historical
+#     `active` row is READ AS A LIVE CLAIM (that is the fail-closed rule):
+#     the trees it names REFUSE with
+#     `ownership=OWNED_BY_LIVE_LANE(live_lane_owns_candidate:kv_census:…)`,
+#     so the whole-table run retires only 3.  That is the gate doing its job
+#     on stale claims — the cure is CLOSING those claims (giter's Worktree
+#     Mode), never narrowing the gate.  (These are the 2026-12-15 PRE-fix
+#     figures, recorded for provenance; the POST-fix whole-table figures are
+#     pending the final gate's read-only run — do not quote them as current.)
+```
+
+THE REPRODUCTION COMMAND (real registry, read-only, dry-run — the exact
+shape used by the instrument lane's D7 proof):
+
+```bash
+scripts/maintenance/retire_stage_trees.sh --census /tmp/wt-census.json
+# -> current=<tag> rollback=<tag> staged=<tag> staged-source=journal
+#    apply=False candidates=N keep=3 refuse=K retire=R
+#    proc-census=partial
+#    ownership-census=complete(rows=2,skipped=0,scope=whole-table) ...
+```
+
+Without `--census` the ownership gate is `unavailable(no-census-source)`
+and every non-keep tree REFUSES (`retire=0`) — that is the DEFAULT
+invocation's shape, and it is correct: a missing census is an incomplete
+read.  `retire>0` therefore REQUIRES the census file above.
+
+W4 (census completeness): completeness is **ALL ROWS PARSED**, not
+"non-empty".  A row that is not an object, or that carries no usable
+`path`, is counted as SKIPPED — the census summary prints
+`complete(rows=N,skipped=0)` (or `incomplete(unparsed-rows=K/of=N)`), and
+ANY skipped row makes the read INCOMPLETE ⇒ `OWNERSHIP_UNKNOWN` ⇒ REFUSE
+(the unparseable row may be the very claim that owns the candidate).
 
 ## Protection model
 
@@ -248,7 +383,8 @@ Each verdict line records the axes:
 | ownership census LIVE / UNKNOWN | canonical vocabulary, imported | REFUSE, named |
 | census missing / unreadable / empty | INCOMPLETE read ⇒ `OWNERSHIP_UNKNOWN` | REFUSE, named |
 | `/proc` entry unreadable | UNKNOWN-HELD — never unheld | REFUSE, named |
-| process census partial | completeness gate (`ProcessTable.complete`) | REFUSE, named |
+| process census partial | loud UNKNOWN (`held=unknown(census-partial)`, `;census=partial`) | verdict stands; never pass-shaped |
+| process census unavailable | nothing scanned (fail closed) | REFUSE, named |
 | commits exist nowhere else | D4 — ABSOLUTE, not overridable | REFUSE, named |
 | unpushed > 0 | per-tree push truth — ABSOLUTE, not overridable | REFUSE, named |
 | dirty > 0 | REPORTED + refused by default | REFUSE, named |

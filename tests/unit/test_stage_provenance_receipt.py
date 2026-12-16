@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -121,7 +122,8 @@ def _stamp_sidecar(repo, env, artifact, head):
         capture_output=True, text=True, check=False, env={**env, "REPO_ROOT": str(repo)})
 
 
-def _run_stage(repo, home, install_dir, version="v0.0.1", extra_args=""):
+def _run_stage(repo, home, install_dir, version="v0.0.1", extra_args="",
+               extra_env=""):
     out_path = install_dir / "stage_output.txt"
     sentinel = install_dir / "stage_done.txt"
     for f in (out_path, sentinel):
@@ -132,10 +134,21 @@ def _run_stage(repo, home, install_dir, version="v0.0.1", extra_args=""):
         f"ENSEMBLE_INSTALL_DEMO=1 GIT_CONFIG_GLOBAL={repo}/.gitconfig "
         f"GIT_CONFIG_SYSTEM=/dev/null GOMODCACHE=/home/nea/go/pkg/mod "
         f"GOCACHE=/home/nea/.cache/go-build UV_CACHE_DIR=/home/nea/.cache/uv "
-        f"ENSEMBLE_FENCED_TEST_CONTEXT=1; "
+        # the receipt legs are under test, NOT the stage headroom gate —
+        # this host sits BELOW the 12 GiB default, so the test-only
+        # threshold override is set explicitly (the gate prints its PASS
+        # line with the measured avail and the test carries on)
+        f"ENSEMBLE_FENCED_TEST_CONTEXT=1 ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1; "
         f"cd {repo} && bash scripts/upgrade/stage.sh sandbox --skip-build {extra_args} "
         f"> {out_path} 2>&1; echo EXIT=$? >> {out_path}; touch {sentinel}"
     )
+    if extra_env:
+        # extra env rides the SAME export list (VAR=VALUE tokens, space
+        # separated) — appended AFTER the harness's own assignments so it
+        # OVERRIDES them (later assignment wins in bash) — used by the
+        # headroom-bypass arm (round 2, item 5)
+        cmd = cmd.replace("ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1; ",
+                          "ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1 " + extra_env + "; ")
     proc = subprocess.Popen(
         ["bash", "-c", cmd], start_new_session=True,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -204,6 +217,31 @@ def test_receipt_content_byte_for_byte(tmp_path):
                           "frontend" / "dist" / "frontend" / "browser" /
                           "index.html.build-provenance.json")
     assert not fe_payload_sidecar.exists(), "FE sidecar leaked into payload"
+    # stage headroom gate (2026-12-15 lane): the `staged` journal row carries
+    # the ADDITIVE field root_avail_bytes (entry-gate measurement) and the
+    # frozen detail prefix is intact. Round 2 (item 3): the journal value
+    # must EQUAL the gate's printed `avail=<N> B` (value fidelity, not just
+    # positivity). Round 2 (item 5): a NON-bypass stage keeps the round-1
+    # row shape — no headroom_bypassed key.
+    printed = re.findall(r"avail=(\d+) B ", r.stdout)
+    assert len(printed) == 1, (
+        f"expected exactly one gate avail print on the PASS path, got {printed}"
+    )
+    journal = json.loads((install_dir / "releases" / "state.json").read_text())
+    staged = [e for e in journal["history"] if e.get("event") == "staged"]
+    assert staged, "no staged row in the journal"
+    last = staged[-1]
+    assert last["detail"].startswith("release v0.0.1 staged at ")
+    avail = last.get("root_avail_bytes")
+    assert isinstance(avail, int) and avail > 0, (
+        f"root_avail_bytes missing/invalid on the staged row: {last}"
+    )
+    assert avail == int(printed[0]), (
+        f"journal root_avail_bytes ({avail}) != gate-printed avail ({printed[0]})"
+    )
+    assert "headroom_bypassed" not in last, (
+        f"non-bypass stage must keep the round-1 row shape: {last}"
+    )
 
 
 @pytest.mark.timeout(300)
@@ -281,3 +319,43 @@ def test_manifest_heredoc_contains_stage_provenance_key():
     assert "stage_provenance" in text
     heredoc_idx = text.index('cat > "$STAGE_TMP/manifest.json"')
     assert "stage_provenance" in text[heredoc_idx:]
+
+
+@pytest.mark.timeout(300)
+def test_bypassed_stage_records_headroom_bypassed(tmp_path):
+    """Round 2 (item 5), END-TO-END: a full stage that ran the entry gate
+    under the EXPLICIT low-disk bypass (20 TB test-only threshold +
+    ENSEMBLE_STAGE_ALLOW_LOW_DISK=1) succeeds LOUDLY (the bypass note names
+    the override) and its `staged` journal row carries BOTH additive fields —
+    root_avail_bytes (equal to the gate's printed avail, item 3) AND
+    headroom_bypassed:true — while the frozen detail prefix stays intact."""
+    repo, env, home = _scratch_repo(tmp_path)
+    install_dir = tmp_path / "install"
+    install_dir.mkdir()
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    _stamp_sidecar(repo, env, repo / "dist" / "ensemble-prod", head)
+    _stamp_sidecar(repo, env,
+                   repo / "frontend" / "dist" / "frontend" / "browser" / "index.html",
+                   head)
+    r = _run_stage(
+        repo, home, install_dir,
+        extra_env=("ENSEMBLE_STAGE_MIN_AVAIL_BYTES=20000000000000 "
+                   "ENSEMBLE_STAGE_ALLOW_LOW_DISK=1"),
+    )
+    assert r.returncode == 0, r.stdout
+    # the bypass was LOUD: the note names the override verbatim
+    assert "BYPASSED" in r.stdout, r.stdout
+    assert "ENSEMBLE_STAGE_ALLOW_LOW_DISK=1" in r.stdout, r.stdout
+    printed = re.findall(r"avail=(\d+) B ", r.stdout)
+    assert len(printed) == 1, f"expected one gate avail print, got {printed}"
+    journal = json.loads((install_dir / "releases" / "state.json").read_text())
+    staged = [e for e in journal["history"] if e.get("event") == "staged"]
+    assert staged, "no staged row in the journal"
+    last = staged[-1]
+    assert last["detail"].startswith("release v0.0.1 staged at ")
+    assert last.get("root_avail_bytes") == int(printed[0]), last
+    assert last.get("headroom_bypassed") is True, last
+    # key order keeps the additive keys after the core shape
+    assert list(last.keys()) == ["ts", "event", "detail", "root_avail_bytes",
+                                 "headroom_bypassed"], last

@@ -27,6 +27,9 @@ def engine():
         DiskWatchdogWatcher,
     )
     from daemon.repositories.job_queue.models import JobItem  # noqa: F401
+    from daemon.repositories.message_queue.models import (  # noqa: F401
+        MessageQueue,  # the census's second ledger (anomaly 6c7690f6)
+    )
     from daemon.repositories.source.models import SourceConfig  # noqa: F401
 
     engine = create_engine(

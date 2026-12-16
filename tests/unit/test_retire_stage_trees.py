@@ -47,6 +47,7 @@ import json
 import os
 import re
 import subprocess
+from datetime import datetime, timezone
 
 import pytest
 
@@ -71,7 +72,65 @@ _SUCCESS_EVENTS = frozenset({
 })
 
 
-def run(*args, timeout=300):
+#: LIVE-SHAPED roots a SYNTHETIC test must never resolve (W5, round 2).  The
+#: house incident (2026-10-12) is the precedent: an unfenced fixture deleted
+#: the live install twice.  A test that omits `--install-root` silently
+#: inherits the script's real default — the escape guard below makes that a
+#: hard failure instead of a quiet live read.
+# N6 (round 5): the guard is COMPONENT-WISE — the live-shaped family is
+# `/home/nea/ensemble-src` (the shared checkout) and the `/home/nea/ensemble-src-wt-*`
+# SIBLING WORKTREES (the live lanes' own checkouts, e.g. the merge lane's
+# ensemble-src-wt-merge-disk-metric-alert), plus the real install root.  A
+# synthetic test pointing `--repo` at a live sibling must fail the guard.
+LIVE_SHAPED_ROOTS = tuple(
+    os.path.realpath(p) for p in (REAL_REPO, "/home/nea/agents-ensemble")
+)
+
+#: the flags whose NEXT argument is a path the guard inspects
+_PATH_FLAGS = ("--repo", "--install-root", "--proc-root", "--census")
+
+
+def _assert_not_live_shaped(args):
+    """THE ESCAPE GUARD: no path argument may resolve into a live-shaped
+    root (the real repo / the real install root)."""
+    args = list(args)
+    for i, arg in enumerate(args):
+        if arg in _PATH_FLAGS and i + 1 < len(args):
+            value = args[i + 1]
+            resolved = os.path.realpath(value)
+            for root in LIVE_SHAPED_ROOTS:
+                assert not (
+                    resolved == root or resolved.startswith(root + os.sep)
+                ), (
+                    f"ESCAPE GUARD: {arg} resolves to a LIVE-SHAPED path "
+                    f"({resolved}) — synthetic tests must pass a tmp path "
+                    f"(never leave --install-root to the real default)"
+                )
+            # N6 (round 5): the /home/nea/ensemble-src-wt-* SIBLING-WORKTREE
+            # family — LIVE checkouts that sit DIRECTLY under /home/nea (e.g.
+            # /home/nea/ensemble-src-wt-merge-disk-metric-alert).  Only the
+            # top-level family is live-shaped: a path that merely CONTAINS the
+            # substring (pytest's own scratch dir under THIS worktree is at
+            # /home/nea/ensemble-src-wt-.../.pytest-scratch/...) is fine.
+            _parts = resolved.split(os.sep)
+            # /home/nea/ensemble-src-wt-<name> -> ['', 'home', 'nea', 'ensemble-src-wt-<name>'] (4 parts)
+            _is_live_sibling = (
+                len(_parts) == 4
+                and _parts[1] == "home" and _parts[2] == "nea"
+                and _parts[3].startswith("ensemble-src-wt-")
+            )
+            assert not _is_live_sibling, (
+                f"ESCAPE GUARD: {arg} resolves to a live sibling worktree "
+                f"({resolved}) — synthetic tests must pass a tmp path"
+            )
+
+
+def run(*args, timeout=300, fence=True):
+    """Run the script.  ``fence=True`` (the default) enforces the escape
+    guard; ONLY the read-only real-inventory canary opts out (it IS the
+    real dry-run, and it removes nothing)."""
+    if fence:
+        _assert_not_live_shaped(args)
     return subprocess.run([SCRIPT, *args], capture_output=True,
                           text=True, timeout=timeout)
 
@@ -186,8 +245,12 @@ def write_proc_entry(root, pid, *, cwd=None, unreadable=False, exe=None):
 
 def write_census(root, name, rows):
     path = os.path.join(str(root), name)
+    # N2 (round 2): the census input carries the scope marker.  A bare
+    # object is a partitioned read and is refused (census_scope_partition);
+    # the helper always emits the whole-table shape so synthetic tests get a
+    # complete read.  To exercise the scope gate, write the JSON directly.
     with open(path, "w") as f:
-        json.dump(rows, f)
+        json.dump({"scope": "whole-table", "rows": rows}, f)
     return path
 
 
@@ -210,6 +273,27 @@ def journal_walk(state):
                 if m.group(1) in staged:
                     staged.remove(m.group(1))
     return staged, promoted
+
+
+def base_dir(fr, tmp_path, name):
+    """A fresh THROWAWAY install root under tmp (never the real host)."""
+    root = os.path.join(str(tmp_path), name)
+    os.makedirs(root, exist_ok=True)
+    return root
+
+
+def commit_ev(ts="2026-12-06T08:00:00Z", tag="v9.9.9"):
+    """A SUCCESSFUL promote journal row (the successor-proof shape)."""
+    return {"ts": ts, "event": "commit",
+            "detail": f"promote {tag} committed (gate+soak green; "
+                      "previous=v9.9.7; verify_elapsed_s=44s)"}
+
+
+def staged_ev(fr, tag="v9.9.10"):
+    """A `staged` journal row (the ceremony lane's shape)."""
+    return {"ts": "2026-12-06T09:00:00Z", "event": "staged",
+            "detail": f"release {tag} staged at {fr['base']}/releases/{tag} "
+                      "(rollback_safe=true) — awaiting ceremony"}
 
 
 @pytest.fixture(scope="module")
@@ -384,7 +468,9 @@ def permissive_args(fr, tmp_path, *, install="install_full", census=None):
 
 def test_dry_run_is_default_and_removes_nothing(fixture_repo):
     fr = fixture_repo
-    r = run("--repo", fr["src"])
+    # W5: an explicit --install-root — omitting it fell through to the REAL
+    # /home/nea/agents-ensemble default (a live read inside a synthetic run).
+    r = run("--repo", fr["src"], "--install-root", fr["install_full"])
     assert r.returncode == 0, r.stderr
     assert "apply=False" in r.stdout
     assert "removing:" not in r.stdout
@@ -578,22 +664,35 @@ def test_keep_set_by_role_never_retired_even_when_named(fixture_repo, tmp_path):
 # BLOCKER 2 — the process census: unknown-held and completeness
 # --------------------------------------------------------------------------
 
-def test_unreadable_proc_entry_is_unknown_held_and_refused(fixture_repo, tmp_path):
-    """An UNREADABLE /proc/<pid>/cwd is UNKNOWN-HELD — never unheld."""
+def test_unreadable_proc_entry_is_unknown_held_and_recorded(fixture_repo, tmp_path):
+    """An UNREADABLE /proc/<pid>/cwd is UNKNOWN-HELD — never unheld, never
+    pass-shaped, and it is RECORDED on the verdict line (D7 leg a).
+
+    The privileged /proc scan is NOT granted (D2): a partial census degrades
+    LOUDLY to held=unknown(census-partial) — it never reads as "no holders",
+    and it is not a refusal by itself (a census that refused forever would
+    make the class permanent mass; the OTHER proofs still gate the tree).
+    """
     fr = fixture_repo
     args = permissive_args(fr, tmp_path)
     args[args.index("--proc-root") + 1] = fr["proc_unreadable"]
     r = run(*args)
     assert r.returncode == 0, r.stderr
-    assert "proc-census=partial(" in r.stdout
+    assert "proc-census=partial" in r.stdout
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
-    assert "REFUSE" in line
-    assert "proc-census-partial(" in line, line
-    assert "unknown-held" in line, line
+    assert "held=unknown(census-partial)" in line, line
+    assert "unknown(census-partial)" not in line.replace(
+        "held=unknown(census-partial)", ""), line
+    # the blind entry must never read as a clean "no holders"
+    assert "held=no" not in line, line
+    # the NUMBERS are off stdout (byte-identity leg); stdout has the state
+    assert "unreadable=" not in r.stdout and "inspected=" not in r.stdout
+    assert "inspected=" in r.stderr, "the volatile proc numbers belong on stderr"
 
 
-def test_partial_proc_census_refuses_even_with_no_holder(fixture_repo, tmp_path):
-    """Incompleteness ALONE refuses: a blind entry may hold the tree."""
+def test_partial_proc_census_is_loud_unknown_never_pass_shaped(fixture_repo, tmp_path):
+    """Incompleteness ALONE is recorded loudly and does NOT clear the tree:
+    a blind entry may hold the tree, and the record says so."""
     fr = fixture_repo
     root = os.path.join(str(tmp_path), "proc-blind-only")
     os.makedirs(root)
@@ -604,10 +703,31 @@ def test_partial_proc_census_refuses_even_with_no_holder(fixture_repo, tmp_path)
         r = run(*args)
         assert r.returncode == 0, r.stderr
         line = verdicts(r.stdout)[fr["wts"]["retire"]]
-        assert "REFUSE" in line
-        assert "proc-census-partial(" in line and "unknown-held" in line, line
+        assert "held=unknown(census-partial)" in line, line
+        assert "held=no" not in line, line
+        assert "proc-census=partial" in r.stdout
+        # JSON mode still carries the numbers (the machine contract)
+        rj = run(*args, "--json")
+        doc = json.loads(rj.stdout)
+        assert doc["proc_census"]["state"] == "partial"
+        assert doc["proc_census"]["unreadable"] >= 1
+        assert doc["proc_census"]["complete"] is False
     finally:
         os.chmod(blind, 0o755)  # let tmp cleanup remove the entry
+
+
+def test_proc_census_unavailable_refuses_fail_closed(fixture_repo, tmp_path):
+    """A census that could not be READ AT ALL refuses — zero evidence is
+    never "no holders" (fail closed), unlike a PARTIAL census (loud UNKNOWN)."""
+    fr = fixture_repo
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = os.path.join(str(tmp_path), "no-such-proc")
+    r = run(*args)
+    assert r.returncode == 0, r.stderr
+    assert "proc-census=unavailable(" in r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line
+    assert "held=unknown(proc-census-unavailable" in line, line
 
 
 def test_visible_holder_refused_with_pid_named(fixture_repo, tmp_path):
@@ -710,6 +830,143 @@ def test_missing_census_source_refused(fixture_repo, tmp_path):
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     assert "REFUSE" in line
     assert "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+
+def test_n2_scope_marker_required_for_a_complete_read(fixture_repo, tmp_path):
+    """N2 (round 2): a bare object (missing scope) and a non-whole-table
+    scope are PARTITIONED reads — refused (census_scope_partition).  Only
+    `scope: whole-table` proceeds."""
+    fr = fixture_repo
+    # (a) missing scope (bare object) -> refused
+    bare = os.path.join(str(tmp_path), "census-bare.json")
+    with open(bare, "w") as fh:
+        json.dump({"wt.claim.x": {"path": "/elsewhere/other-tree",
+                                  "state": "closed", "slug": "x"}}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=bare))
+    assert r.returncode == 0, r.stderr
+    assert "ownership-census=unavailable(census_scope_partition" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (b) scope: partition -> refused
+    partitioned = os.path.join(str(tmp_path), "census-partition.json")
+    with open(partitioned, "w") as fh:
+        json.dump({"scope": "partition",
+                   "rows": {"wt.claim.x": {"path": "/elsewhere/other-tree",
+                                           "state": "closed", "slug": "x"}}}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=partitioned))
+    assert "ownership-census=unavailable(census_scope_partition" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (c) scope: whole-table -> proceeds (the gate passes)
+    whole = os.path.join(str(tmp_path), "census-whole.json")
+    with open(whole, "w") as fh:
+        json.dump({"scope": "whole-table",
+                   "rows": {"wt.claim.x": {"path": "/elsewhere/other-tree",
+                                           "state": "closed", "slug": "x"}}}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=whole))
+    assert "ownership-census=complete(rows=1,skipped=0,scope=whole-table)" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "RETIRE" in line, line
+
+    # (d) rows: null -> REFUSE (census_scope_partition: rows must be a JSON
+    #     object — read_census checks the scope first, then the rows type)
+    null_rows = os.path.join(str(tmp_path), "census-null-rows.json")
+    with open(null_rows, "w") as fh:
+        json.dump({"scope": "whole-table", "rows": None}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=null_rows))
+    assert "ownership-census=unavailable(census_scope_partition(rows must be a JSON object))" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (e) wrong-typed rows: a LIST and a STRING -> REFUSE (same gate)
+    list_rows = os.path.join(str(tmp_path), "census-list-rows.json")
+    with open(list_rows, "w") as fh:
+        json.dump({"scope": "whole-table",
+                   "rows": [{"path": "/elsewhere/other-tree", "state": "closed"}]}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=list_rows))
+    assert "ownership-census=unavailable(census_scope_partition(rows must be a JSON object))" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    str_rows = os.path.join(str(tmp_path), "census-str-rows.json")
+    with open(str_rows, "w") as fh:
+        json.dump({"scope": "whole-table", "rows": "not-a-rows-object"}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=str_rows))
+    assert "ownership-census=unavailable(census_scope_partition(rows must be a JSON object))" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (f) the rows KEY ABSENT (scope present alone) -> REFUSE (the missing-
+    #     marker branch catches it: "scope" not in loaded OR "rows" not in
+    #     loaded)
+    no_rows_key = os.path.join(str(tmp_path), "census-no-rows-key.json")
+    with open(no_rows_key, "w") as fh:
+        json.dump({"scope": "whole-table"}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=no_rows_key))
+    assert "ownership-census=unavailable(census_scope_partition(scope marker missing" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (g) case-variant scope "WHOLE-TABLE" -> REFUSE (the comparison is the
+    #     EXACT literal; a case variant is not the marker)
+    case_variant = os.path.join(str(tmp_path), "census-case-variant.json")
+    with open(case_variant, "w") as fh:
+        json.dump({"scope": "WHOLE-TABLE",
+                   "rows": {"wt.claim.x": {"path": "/elsewhere/other-tree",
+                                           "state": "closed", "slug": "x"}}}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=case_variant))
+    assert "ownership-census=unavailable(census_scope_partition(scope='WHOLE-TABLE' is not whole-table))" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+
+def test_w4_garbage_census_rows_are_incomplete_and_refuse(fixture_repo, tmp_path):
+    """W4 (round 2): a NON-EMPTY census whose rows cannot all be parsed is
+    an INCOMPLETE read — the unparseable row may be the very claim that owns
+    the candidate.  Skipped rows are counted, printed, and REFUSE."""
+    fr = fixture_repo
+    census = write_census(tmp_path, "census-garbage.json", {
+        "wt.claim.valid-lane": {"path": "/elsewhere/other-tree",
+                                "state": "closed", "slug": "valid-lane"},
+        "wt.claim.truncated": "wt.claim.truncated: {broken json",  # a string
+        "wt.claim.no-path": {"state": "closed", "slug": "no-path"},
+    })
+    r = run(*permissive_args(fr, tmp_path, census=census))
+    assert r.returncode == 0, r.stderr
+    # the summary NAMES the skipped rows
+    assert "ownership-census=incomplete(unparsed-rows=2/of=3)" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line
+    assert "ownership=OWNERSHIP_UNKNOWN" in line and "census_read_incomplete" in line, line
+    # a CLEAN census of the same size is complete (the rule is not blanket)
+    clean = write_census(tmp_path, "census-clean.json", {
+        "wt.claim.valid-lane": {"path": "/elsewhere/other-tree",
+                                "state": "closed", "slug": "valid-lane"},
+    })
+    r2 = run(*permissive_args(fr, tmp_path, census=clean))
+    assert "ownership-census=complete(rows=1,skipped=0,scope=whole-table)" in r2.stdout, r2.stdout
+    assert "RETIRE" in verdicts(r2.stdout)[fr["wts"]["retire"]]
+
+
+def test_w5_escape_guard_rejects_live_shaped_paths(fixture_repo, tmp_path):
+    """W5 (round 2): the runtime escape guard.  A synthetic test may never
+    resolve a live-shaped path (the real repo / the real install root) —
+    calling the runner with one is a hard failure, not a silent live read.
+    The fixture's own args PASS the guard (they are all tmp paths)."""
+    with pytest.raises(AssertionError):
+        # the W5 defect shape: no --install-root (the script would use the
+        # REAL default) + the REAL repo
+        run("--repo", REAL_REPO, "--install-root", "/home/nea/agents-ensemble")
+    with pytest.raises(AssertionError):
+        run("--repo", REAL_REPO)
+    # N6 (round 5): a live SIBLING worktree passes the component-wise
+    # guard but is refused by the wt- prefix family
+    with pytest.raises(AssertionError):
+        run("--repo", "/home/nea/ensemble-src-wt-merge-disk-metric-alert")
+    # and the sanctioned synthetic args still pass
+    _assert_not_live_shaped(permissive_args(fixture_repo, tmp_path))
 
 
 # --------------------------------------------------------------------------
@@ -882,6 +1139,145 @@ def test_json_key_set_and_stdout_print_count_are_unchanged(fixture_repo, tmp_pat
 
 
 # --------------------------------------------------------------------------
+# D7 LEG (c) — the RETIRE payload + the rotated journal archives
+# --------------------------------------------------------------------------
+
+def test_retire_line_carries_the_d7_payload(fixture_repo, tmp_path):
+    """A RETIRE verdict carries the evidence the D7 bars evaluate: the
+    proving promote EVENT (name + successor + ts), the journal SOURCE FILE,
+    and the git ancestry (full HEAD sha + tag)."""
+    fr = fixture_repo
+    r = run(*permissive_args(fr, tmp_path))
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "RETIRE" in line, line
+    f = fields(line)
+    proof = f.get("retire-proof", "")
+    parts = dict(p.split("=", 1) for p in proof.split(";") if "=" in p)
+    assert parts["successor"] == "v9.9.9", proof  # the newer promoted release
+    assert parts["event"] == "commit", proof  # the journal SUCCESS event name
+    assert parts["ts"] == "2026-12-06T08:00:00Z", proof  # the event's OWN ts
+    assert parts["source"] == "releases/state.json", proof  # the journal file
+    # the ancestry: the tree's FULL head sha (40 hex) + its tag
+    assert re.fullmatch(r"[0-9a-f]{40}", parts["head"]), proof
+    assert parts["tag"] == "v9.9.6", proof
+    # C2: the payload records WHAT the holder census could see at decision
+    # time — the fixture uses a COMPLETE proc census (--proc-root proc_empty)
+    assert parts["census"] == "complete", proof
+    # JSON mode carries the same payload, with the journal detail line
+    rj = run(*permissive_args(fr, tmp_path), "--json")
+    doc = json.loads(rj.stdout)
+    assert doc["retire"], "the fixture must produce at least one RETIRE"
+    jp = doc["retire"][0]["retire_proof"]
+    assert jp["successor"] == "v9.9.9" and jp["event"] == "commit"
+    assert jp["ts"] == "2026-12-06T08:00:00Z"
+    assert "promote v9.9.9 committed" in jp["detail"]
+    assert jp["head"] == parts["head"] and jp["tag"] == "v9.9.6"
+    assert jp["census"] == "complete"
+
+
+def test_retire_payload_records_a_partial_census(fixture_repo, tmp_path):
+    """C2: a RETIRE on a host whose /proc scan is PARTIAL records it in the
+    payload (`;census=partial`) — the loud-unknown state travels with the
+    verdict so a D7 reader can see what the holder census could not see."""
+    fr = fixture_repo
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = fr["proc_unreadable"]
+    r = run(*args)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "RETIRE" in line, line
+    proof = fields(line).get("retire-proof", "")
+    parts = dict(p.split("=", 1) for p in proof.split(";") if "=" in p)
+    assert parts["census"] == "partial", proof
+    assert "held=unknown(census-partial)" in line, line
+
+
+def test_successor_proof_reads_the_rotated_journal_archives(fixture_repo, tmp_path):
+    """The promote events ROTATE out of state.json's live history into
+    releases/journal-history/*.json — measured on the real install, where a
+    live-window-only walk found NO successful promote and refused
+    everything.  The walk now covers the archives, and the payload's source
+    file names the archive the event was read from."""
+    fr = fixture_repo
+    root = base_dir(fr, tmp_path, "install-rotated")
+    history_dir = os.path.join(root, "releases", "journal-history")
+    os.makedirs(history_dir)
+    # the live journal window carries ONLY the staged row (the promote has
+    # already rotated away)
+    write_state(root, state_json("v9.9.9", "v9.9.7", [staged_ev(fr)]))
+    archive = [{
+        "ts": "2026-12-06T08:00:00Z", "event": "commit",
+        "detail": "promote v9.9.9 committed (gate+soak green; "
+                  "previous=v9.9.7; verify_elapsed_s=44s)",
+    }]
+    with open(os.path.join(history_dir, "2026-12-06T09:00:00Z.000000.json"),
+              "w") as fh:
+        json.dump(archive, fh)
+    args = ["--repo", fr["src"], "--install-root", root,
+            "--proc-root", fr["proc_empty"]]
+    census = write_census(tmp_path, "census-rotated.json",
+                          {"wt.active.closed-elsewhere": {
+                              "path": "/elsewhere/other", "state": "closed"}})
+    args += ["--census", census]
+    r = run(*args)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "RETIRE" in line, f"the rotated promote must prove the successor: {line}"
+    assert "successor-unproven" not in line, line
+    f = fields(line)
+    parts = dict(p.split("=", 1) for p in f.get("retire-proof", "").split(";")
+                 if "=" in p)
+    assert parts["successor"] == "v9.9.9"
+    assert parts["source"].endswith(
+        "releases/journal-history/2026-12-06T09:00:00Z.000000.json"), parts
+
+
+def test_stale_staged_row_no_longer_pins_the_tree(fixture_repo, tmp_path):
+    """A `staged` row whose tag is OLDER than a successful promote is STALE:
+    it does not keep the tree (the successor proof outranks the pin), and
+    the tree falls to the ladder — which then RETIREs it."""
+    fr = fixture_repo
+    root = base_dir(fr, tmp_path, "install-stale-staged")
+    write_state(root, state_json(
+        "v9.9.9", "v9.9.7",
+        [commit_ev(),  # promotes v9.9.9 — newer than the staged row below
+         staged_ev(fr, tag="v9.9.6")]),  # a stale staged row for the OLD tree
+        release_dirs=("v9.9.6",))  # the dir EXISTS — only the STALENESS
+    # releases the pin (the (D) void record is a different case)
+    args = ["--repo", fr["src"], "--install-root", root,
+            "--proc-root", fr["proc_empty"]]
+    census = write_census(tmp_path, "census-stale.json",
+                          {"wt.active.closed-elsewhere": {
+                              "path": "/elsewhere/other", "state": "closed"}})
+    r = run(*args, "--census", census)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "RETIRE" in line, f"a stale staged pin must not keep the tree: {line}"
+    assert fields(line)["role"] == "-", line
+    assert "staged-release" not in fields(line)["role"], line
+
+
+def test_stdout_is_byte_identical_across_runs(fixture_repo, tmp_path):
+    """D7 leg (e): two runs over the same input print byte-identical stdout.
+
+    The volatile counters (proc inspected/of/unreadable) live on STDERR
+    (leg d); the stdout carries the verdicts, the classification tokens and
+    the journal-fact payload — all stable reads.
+    """
+    fr = fixture_repo
+    args = permissive_args(fr, tmp_path)
+    r1 = run(*args)
+    r2 = run(*args)
+    assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
+    assert r1.stdout == r2.stdout, "stdout must be byte-identical across runs"
+    # the decision-time timestamp never reaches stdout
+    assert "decision_ts" not in r1.stdout
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
+    assert now_iso not in r1.stdout, "a run-time stamp on stdout breaks byte-identity"
+
+
+# --------------------------------------------------------------------------
 # --apply: exact command discipline (DESTRUCTIVE — these run LAST: the
 # whole-class pass retires every fully-proven tree in the fixture, including
 # the module fixture's own v9.9.6 tree, so no dry-run test may follow them
@@ -960,6 +1356,67 @@ def test_apply_with_cold_context_removes_nothing(fixture_repo, tmp_path):
 
 
 # --------------------------------------------------------------------------
+# D14 POSITIVE CONTROL — pointer-copy refused (runs AFTER the --apply tests:
+# it registers extra trees in the module fixture, which must not change the
+# apply tests' own removal counts).
+# --------------------------------------------------------------------------
+
+def test_pointer_copy_of_a_stage_tree_is_refused(fixture_repo, tmp_path):
+    """D14: the /tmp/tmp.YdAEIwlEMC class — a tree whose `.git` is a FILE
+    naming a DIFFERENT registered worktree's admin dir is a second door into
+    a protected tree.  It gets NO keep role (its tag identity resolved
+    through a foreign gitdir) and is REFUSED outright — never removed,
+    never trusted."""
+    fr = fixture_repo
+    # a normal registered stage tree (the ORIGINAL the copy will point at)
+    original = add_stage_worktree(fr["src"], fr["base"] / "wt-stage-d14-original",
+                                  "v9.9.6")
+    # the POINTER COPY: a REGISTERED worktree whose .git file was corrupted
+    # to point at the ORIGINAL's admin dir (the real /tmp/tmp.YdAEIwlEMC
+    # shape: `gitdir: <main>/.git/worktrees/<original-name>`)
+    copy_path = str(fr["base"] / "wt-stage-d14-copy")
+    add_stage_worktree(fr["src"], copy_path, "v9.9.9")
+    original_admin = ""
+    with open(os.path.join(str(original), ".git"), encoding="utf-8") as fh:
+        line = fh.readline().strip()
+    assert line.startswith("gitdir:"), line
+    original_admin = line[len("gitdir:"):].strip()
+    copy_dotgit = os.path.join(copy_path, ".git")
+    with open(copy_dotgit, encoding="utf-8") as fh:
+        own_pointer = fh.read().strip()
+    assert own_pointer.startswith("gitdir:"), own_pointer
+    with open(copy_dotgit, "w") as fh:
+        fh.write(f"gitdir: {original_admin}\n")  # THE pointer-copy corruption
+    r = run(*permissive_args(fr, tmp_path))
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[copy_path]
+    assert "REFUSE" in line, f"the pointer copy must be REFUSED: {line}"
+    assert "pointer-copy(.git-points-elsewhere:" in line, line
+    assert fields(line)["role"] == "-", "no keep role through a foreign gitdir"
+    # and the copy is NEVER a removal candidate
+    assert "removing:" not in r.stdout
+    assert os.path.isdir(copy_path)
+
+
+def test_tree_held_by_role_is_keep_even_when_a_live_lane_claims_it(fixture_repo, tmp_path):
+    """D14 positive control: a tree held by ROLE stays KEEP even when the
+    ownership census names a LIVE lane on it (role outranks every axis)."""
+    fr = fixture_repo
+    census = write_census(tmp_path, "census-role-claim.json", {
+        "wt.claim.claims-rollback": {"path": fr["wts"]["rollback"],
+                                     "state": "active",
+                                     "slug": "claims-rollback",
+                                     "task": "a-live-lane"}})
+    r = run(*permissive_args(fr, tmp_path, census=census),
+            "--current", "v9.9.9", "--rollback", "v9.9.7")
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["rollback"]]
+    assert "KEEP" in line and "rollback-target" in line, line
+    # the live claim is still VISIBLE on the line — loud, not pass-shaped
+    assert "OWNED_BY_LIVE_LANE" in line, line
+
+
+# --------------------------------------------------------------------------
 # real-inventory canary (READ-ONLY: dry-run against the real repo)
 # --------------------------------------------------------------------------
 
@@ -1005,7 +1462,9 @@ def test_real_inventory_partition_canary():
     for t in staged_kept:
         role_tags.append(("staged-release", t))
 
-    r = run("--repo", REAL_REPO)
+    # the canary IS the real read-only dry-run: it opts out of the escape
+    # guard explicitly (and it removes nothing)
+    r = run("--repo", REAL_REPO, fence=False)
     assert r.returncode == 0, r.stderr
     v = verdicts(r.stdout)
     assert v, "no candidates parsed — is the real class gone?"
@@ -1065,10 +1524,12 @@ def test_real_inventory_partition_canary():
              lambda: "D4-protect" in reasons),
             ("held=pids", lambda: f.get("held", "no").startswith("yes"),
              lambda: "held=pids" in reasons),
-            ("held=unknown", lambda: f.get("held") == "unknown",
-             lambda: "unknown-held" in reasons or "held=unknown" in reasons),
-            ("proc-census", lambda: "proc-census" in reasons,
-             lambda: "proc-census" in reasons),
+            # a census that could NOT be read at all is fail-closed
+            ("held=unavailable",
+             lambda: f.get("held") == "unknown(census-unavailable)",
+             lambda: "proc-census-unavailable" in reasons),
+            ("pointer-copy", lambda: "pointer-copy" in f.get("held", ""),
+             lambda: "pointer-copy" in reasons),
             ("ownership=", lambda: "ownership=" in reasons,
              lambda: "ownership=" in reasons),
             ("successor-unproven", lambda: "successor-unproven" in reasons,
@@ -1081,12 +1542,20 @@ def test_real_inventory_partition_canary():
                 assert named(), f"axis {needle} must be NAMED: {line}"
         if verdict == "RETIRE":
             # the cross-check token `staged-release-dir-absent` is a RECORD
-            # of a voided pin, never an axis failure — every AXIS is still
-            # permissive here.
+            # of a voided pin, never an axis failure; a PARTIAL proc census
+            # is LOUD UNKNOWN on the record (held=unknown(census-partial)) —
+            # the privileged /proc scan is not granted on this host (D7 leg
+            # a) — but it is never a silent "no holders".
             assert int(f.get("dirty", "1")) == 0 and f.get("unpushed") == "0" \
-                and f.get("held") == "no" and f.get("d4") == "elsewhere" \
+                and f.get("held") in ("no", "unknown(census-partial)") \
+                and f.get("d4") == "elsewhere" \
                 and reasons in ("-", "staged-release-dir-absent"), \
                 f"RETIRE must be fully permissive: {line}"
+            # THE D7 PAYLOAD: every RETIRE line carries the successor proof
+            # (the proving promote event + journal source + git ancestry)
+            assert "retire-proof=successor=" in line, line
+            assert ";event=" in line and ";ts=" in line and ";source=" in line, \
+                line
 
     # (4) nothing removed
     registered = git("worktree", "list", "--porcelain", cwd=REAL_REPO)

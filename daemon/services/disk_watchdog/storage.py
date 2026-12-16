@@ -15,6 +15,7 @@ contract — callers wrap in their own containment.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -264,15 +265,70 @@ def set_watcher(
         }
 
 
-def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
-    """THE K4(a) IN-PROCESS CENSUS READ.
+#: The message_queue statuses that mean a dispatch is IN FLIGHT.
+#: (daemon/repositories/message_queue/models.py — PENDING/READY are the
+#: pre-pickup states, PROCESSING the running turn, RETRYING the backoff
+#: between attempts; COMPLETED/FAILED are terminal and never in flight.)
+MQ_LIVE_STATUSES: tuple[str, ...] = ("pending", "ready", "processing", "retrying")
 
-    Every LIVE/ACTIVE job_queue_items row across ALL projects (the
-    cross-project ledger read — the daemon's own repositories + pool,
-    never a DSN). Live/active = ``admission_state IN ('queued',
-    'active')`` AND not soft-deleted — the same predicate the CLI
-    detector's dump uses, read HERE in-process. The caller kind-filters
-    by parsing each row's own commission final non-empty line.
+#: The child-dispatch provenance marker (daemon/tools/instance.py et al:
+#: ``source=f"internal_agent:{caller_instance_id}"``). A job-event ping
+#: (``internal_agent:job_event:``) is NOT a dispatch.
+_INTERNAL_AGENT_SOURCE = "internal_agent:"
+_JOB_EVENT_SOURCE = "internal_agent:job_event:"
+
+
+@dataclass(frozen=True)
+class CensusCarrier:
+    """ONE dispatch carrier the census read saw.
+
+    A dispatch lives in BOTH ledgers — the parent-facing
+    ``job_queue_items`` row and the child-facing ``message_queue`` row —
+    so the census returns CARRIERS, not raw rows: the classifier pairs
+    them (a child dispatch is attributed to the live job row its
+    ``source`` names) and de-duplicates the mirrored dispatch.
+
+    ``message`` is the text the token grammar parses (``job_queue_items.message``
+    / ``message_queue.content`` — the FULL text, never a snippet:
+    matching a truncated carrier is forbidden, defect 344c71bf).
+    """
+
+    carrier_id: str
+    source_table: str  # "job_queue_items" | "message_queue"
+    instance_id: str | None
+    message: str
+    #: message_queue only: the dispatching parent instance parsed from
+    #``source = "internal_agent:<parent_instance_id>"`` (None otherwise).
+    parent_instance_id: str | None = None
+
+
+def _parent_instance_from_source(source: Any) -> str | None:
+    """The dispatching parent instance id carried by a message_queue source.
+
+    ``internal_agent:<uuid>`` → the uuid; ``internal_agent:job_event:…``
+    (a ping, not a dispatch) and every other shape → None.
+    """
+    if not isinstance(source, str) or not source.startswith(_INTERNAL_AGENT_SOURCE):
+        return None
+    rest = source[len(_INTERNAL_AGENT_SOURCE):]
+    if rest.startswith("job_event:"):
+        return None
+    token = rest.split(":", 1)[0].strip()
+    if len(token) == 36 and token.count("-") == 4:
+        return token
+    return None
+
+
+def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
+    """THE K4(a) IN-PROCESS CENSUS READ — both dispatch ledgers.
+
+    Every LIVE/ACTIVE row across ALL PROJECTS (the cross-project ledger
+    read — the daemon's own repositories + pool, never a DSN):
+    ``job_queue_items`` where ``admission_state IN ('queued', 'active')``
+    and not soft-deleted, AND ``message_queue`` rows whose status is a
+    LIVE queue status (pending/ready/processing/retrying). The caller
+    kind-filters by parsing each carrier's own commission final
+    non-empty line and pairing the child dispatches with their job rows.
     """
     from sqlmodel import Session, select
 
@@ -280,9 +336,11 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
         AdmissionState,
         JobItem,
     )
+    from daemon.repositories.message_queue.models import MessageQueue
 
+    carriers: list[CensusCarrier] = []
     with Session(engine) as session:
-        stmt = (
+        job_stmt = (
             select(JobItem)
             .where(
                 JobItem.admission_state.in_(
@@ -296,4 +354,29 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
             .order_by(JobItem.created_at.desc())
             .limit(int(limit))
         )
-        return list(session.exec(stmt))
+        for row in session.exec(job_stmt):
+            carriers.append(
+                CensusCarrier(
+                    carrier_id=f"job:{row.job_id}",
+                    source_table="job_queue_items",
+                    instance_id=row.instance_id,
+                    message=row.message or "",
+                )
+            )
+        mq_stmt = (
+            select(MessageQueue)
+            .where(MessageQueue.status.in_(MQ_LIVE_STATUSES))
+            .order_by(MessageQueue.enqueued_at.desc())
+            .limit(int(limit))
+        )
+        for row in session.exec(mq_stmt):
+            carriers.append(
+                CensusCarrier(
+                    carrier_id=f"mq:{row.message_id}",
+                    source_table="message_queue",
+                    instance_id=row.instance_id,
+                    message=row.content or "",
+                    parent_instance_id=_parent_instance_from_source(row.source),
+                )
+            )
+    return carriers
