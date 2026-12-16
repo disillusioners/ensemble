@@ -1351,7 +1351,21 @@ function commitPosts() {
     "got " + saveStateOf("q_req")
   );
 
-  // overlay flow not exercised in this harness revision (see qa-csp/qa-router lanes)
+  // ---------- negative: empty text change sends NO /answer ----------
+  const answerCallsBeforeEmpty = fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+  ).length;
+  textareaReq.value = "";
+  textareaReq.dispatchEvent(new Event("input"));
+  await flush(550);
+  const answerCallsAfterEmpty = fetchCalls.filter(
+    (c) => c.method === "POST" && String(c.url).endsWith("/answer")
+  ).length;
+  check(
+    "negative: empty text sends no /answer",
+    answerCallsAfterEmpty === answerCallsBeforeEmpty,
+    "before=" + answerCallsBeforeEmpty + " after=" + answerCallsAfterEmpty
+  );
   check(
     "negative: empty text marks unsaved",
     saveStateOf("q_req") === "unsaved",
@@ -1361,6 +1375,129 @@ function commitPosts() {
     "negative: empty text says Not saved",
     saveStateTextOf("q_req") === "Not saved",
     "got " + saveStateTextOf("q_req")
+  );
+
+  // ---------- the detail overlay flow (in-page <dialog>) ----------
+  const openedBefore = (global.__openedUrls || []).length;
+  const findDialog = function () {
+    const els = allDescendants(document.body);
+    for (const e of els) {
+      if (e.getAttribute && e.getAttribute("class") === "detail-dialog") return e;
+    }
+    return null;
+  };
+  detailLink.click();
+  await flush(10);
+  const dialog = findDialog();
+  check("overlay: dialog created", !!dialog, "");
+  check(
+    "overlay: dialog role=dialog",
+    !!dialog && dialog.getAttribute("role") === "dialog",
+    ""
+  );
+  check(
+    "overlay: dialog aria-modal=true",
+    !!dialog && dialog.getAttribute("aria-modal") === "true",
+    ""
+  );
+  const overlayFrame = dialog
+    ? dialog.querySelector("iframe.detail-dialog-frame")
+    : null;
+  check(
+    "overlay: iframe src is the overlay url",
+    !!overlayFrame &&
+      overlayFrame.getAttribute("src") ===
+        "/views/public/interactive/v1/detail/3?embed=overlay",
+    overlayFrame ? String(overlayFrame.getAttribute("src")) : ""
+  );
+  check(
+    "overlay: window.open never called",
+    (global.__openedUrls || []).length === openedBefore,
+    JSON.stringify(global.__openedUrls || [])
+  );
+  // Escape on the document closes it
+  global.__dispatchKeydown({ key: "Escape", preventDefault: function () {} });
+  check(
+    "overlay: Escape closes",
+    !!dialog && !dialog.hasAttribute("open"),
+    ""
+  );
+  check(
+    "overlay: focus returned to trigger",
+    global.__focused === detailLink,
+    ""
+  );
+
+  // backdrop click (ev.target === dialog) closes it
+  detailLink.click();
+  await flush(10);
+  const dialog2 = findDialog();
+  if (dialog2) {
+    const listeners = dialog2._listeners["click"] || [];
+    for (const fn of listeners) fn({ target: dialog2 });
+  }
+  check(
+    "overlay: backdrop click closes",
+    !!dialog2 && !dialog2.hasAttribute("open"),
+    ""
+  );
+
+  // the Close button closes it
+  detailLink.click();
+  await flush(10);
+  const dialog3 = findDialog();
+  if (dialog3) {
+    const closeBtn = dialog3.querySelector("button.detail-dialog-close");
+    if (closeBtn) closeBtn.click();
+  }
+  check(
+    "overlay: Close button closes",
+    !!dialog3 && !dialog3.hasAttribute("open"),
+    ""
+  );
+
+  // a cross-origin close message is IGNORED; same-origin closes
+  detailLink.click();
+  await flush(10);
+  const dialog4 = findDialog();
+  global.__dispatchMessage({
+    origin: "http://evil-origin.example",
+    data: { type: "qa-detail-close" },
+  });
+  check(
+    "overlay: cross-origin close message ignored",
+    !!dialog4 && dialog4.hasAttribute("open"),
+    ""
+  );
+  global.__dispatchMessage({
+    origin: global.location.origin,
+    data: { type: "qa-detail-close" },
+  });
+  check(
+    "overlay: same-origin close message closes",
+    !!dialog4 && !dialog4.hasAttribute("open"),
+    ""
+  );
+
+  // a height message from the inline iframe's contentWindow
+  const inlineFrameEl = (function () {
+    const els = allDescendants(document.body);
+    for (const e of els) {
+      if (e.getAttribute && e.getAttribute("class") === "detail-inline") return e;
+    }
+    return null;
+  })();
+  if (inlineFrameEl) {
+    global.__dispatchMessage({
+      origin: global.location.origin,
+      data: { type: "qa-detail-height", height: 321 },
+      source: inlineFrameEl.contentWindow,
+    });
+  }
+  check(
+    "overlay: height message sets inline iframe height",
+    !!inlineFrameEl && inlineFrameEl.style.height === "321px",
+    inlineFrameEl ? String(inlineFrameEl.style.height) : ""
   );
 
   // ---------- keydown Escape is dispatchable without breaking ----------

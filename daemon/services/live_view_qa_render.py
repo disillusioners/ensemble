@@ -1498,38 +1498,6 @@ def render_qa_detail_document(
     question_text: str,
     detail_markdown: str,
     nonce: str | None = None,
-) -> tuple[str, dict[str, str]]:
-    """Return ``(html_body, headers)`` for ONE question's detail document.
-
-    Variant T (decision D1): a top-level, anonymous, data-bearing
-    document at ``/views/public/interactive/{view_id}/detail/{ordinal}``.
-    The caller (the owned interactive router) wraps the pair in a
-    FastAPI ``Response`` — this module stays free of FastAPI imports.
-
-    Args:
-        ordinal: the question's 1-based ordinal (label only — the URL
-            already carries it).
-        question_text: the published question text (the document's
-            heading; escaped here).
-        detail_markdown: the STORED detail (raw markdown; escaped
-            into the article fallback exactly like the shared
-            wrappers).
-        nonce: optional per-request CSP nonce; defaults to a fresh
-            one (``new_csp_nonce`` from the shared module).
-
-    Anonymity (§4.6/A2): the parameters are published content ONLY —
-    the view id, the write token, and any answer/state/creator data
-    are structurally absent (see the module comment above).  The
-    headers carry the §4.4 detail CSP (shared directive set +
-    ``frame-src 'self'``) and the §4.7 header set (nosniff, no-store,
-    no-referrer).
-    """
-def render_qa_detail_document(
-    *,
-    ordinal: int,
-    question_text: str,
-    detail_markdown: str,
-    nonce: str | None = None,
     embed: str | None = None,
 ) -> tuple[str, dict[str, str]]:
     """Return ``(html_body, headers)`` for ONE question's detail document.

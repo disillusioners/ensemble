@@ -521,7 +521,7 @@ def test_detail_visibility_default_collapsed():
 
 
 def test_detail_visibility_expanded_link_without_excerpt():
-    """`expanded` ⇒ NO excerpt line, the link still rendered."""
+    """`expanded` ⇒ inline iframe, NO excerpt line, NO detail-link button."""
     from daemon.services.live_view_qa_render import render_interactive_page
 
     html = render_interactive_page(
@@ -531,11 +531,16 @@ def test_detail_visibility_expanded_link_without_excerpt():
                     "detail_visibility": "expanded"}],
         write_token="tok",
     )
-    assert 'data-detail-visibility="expanded"' in html
-    assert "More detail" not in html
-    assert 'iframe class="detail-inline"' in html or 'class="detail-inline"' in html
-    assert "visible excerpt words" not in html
-    assert "<span class=\"detail-excerpt\">" not in html
+    fs = _fieldset_of(html, "q1")
+    assert 'data-detail-visibility="expanded"' in fs
+    # scoped to the fieldset: the page <style> block legitimately carries
+    # the label text inside its CSS comment
+    assert "More detail" not in fs
+    assert 'class="detail-link"' not in fs
+    assert 'class="detail-inline"' in fs
+    assert "?embed=inline" in fs
+    assert "visible excerpt words" not in fs
+    assert "<span class=\"detail-excerpt\">" not in fs
 
 
 def test_more_detail_label_present_iff_detail():
@@ -955,3 +960,143 @@ def test_real_lane_end_to_end(manager, app, job_service):
     assert rpage3.status_code == 200
     assert 'class="detail"' in rpage3.text
     assert 'data-detail-open="2"' in rpage3.text
+
+
+# ---------- (P4-v2) overlay / inline embed contract ----------
+
+
+def _qa_page(*, detail, visibility=None):
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    q = {"id": "q1", "text": "Q", "type": "text", "required": True,
+         "options": None, "detail": detail}
+    if visibility is not None:
+        q["detail_visibility"] = visibility
+    return render_interactive_page(
+        view_id="v", title="t", questions=[q], write_token="tok"
+    )
+
+
+def test_collapsed_block_has_button_no_link_no_iframe():
+    """collapsed: button.detail-link[data-detail-open], NO target=/href=, no iframe."""
+    html = _qa_page(detail="hi")
+    fs = _fieldset_of(html, "q1")
+    assert '<button type="button" class="detail-link" ' \
+        'data-detail-open="1" aria-haspopup="dialog">More detail</button>' in fs
+    assert "target=" not in fs
+    assert "href=" not in fs
+    assert "<iframe" not in fs
+
+
+def test_expanded_block_is_inline_iframe_no_button():
+    """expanded: iframe.detail-inline with ?embed=inline, NO button/link."""
+    html = _qa_page(detail="hi", visibility="expanded")
+    fs = _fieldset_of(html, "q1")
+    assert '<iframe class="detail-inline" data-detail-inline="1" ' \
+        'src="/views/public/interactive/v/detail/1?embed=inline" ' \
+        'title="Question detail" loading="lazy"></iframe>' in fs
+    assert "More detail" not in fs
+    assert 'class="detail-link"' not in fs
+    assert "sandbox" not in fs
+
+
+def test_absent_detail_detail_block_is_empty_bytes():
+    """None / "" / "   " detail -> the detail block contributes ZERO bytes."""
+    from daemon.services.live_view_qa_render import _detail_block
+
+    for detail in (None, "", "   "):
+        assert _detail_block({"detail": detail}, 0, "v") == ""
+
+
+def test_page_script_never_contains_window_open():
+    """The page <script> body never contains ``window.open``."""
+    import re as _re
+
+    html = _qa_page(detail="hi")
+    m = _re.search(r'<script nonce="[^"]*">\s*(.*?)\s*</script>', html, _re.S)
+    assert m, "inline script not found"
+    assert "window.open" not in m.group(1)
+
+
+def test_detail_bearing_page_nonce_counts():
+    """nonce= count == 2 and __CSP_NONCE__ count == 2 on a detail-bearing page."""
+    html = _qa_page(detail="hi")
+    assert html.count("nonce=") == 2
+    assert html.count("__CSP_NONCE__") == 2
+
+
+def test_detail_document_default_csp_and_topbar():
+    """Default detail doc: CSP == template + topbar present."""
+    from daemon.services.live_view_qa_render import (
+        _QA_DETAIL_CSP_TEMPLATE,
+        render_qa_detail_document,
+    )
+
+    body, headers = render_qa_detail_document(
+        ordinal=1, question_text="Q", detail_markdown="d", nonce="N"
+    )
+    assert headers["Content-Security-Policy"] == _QA_DETAIL_CSP_TEMPLATE.format(nonce="N")
+    assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+    assert 'id="detail-close"' in body  # topbar present
+
+
+def test_detail_document_embed_csp_and_body():
+    """overlay/inline: frame-ancestors 'self', NOT 'none'; topbar absent; body.embed."""
+    from daemon.services.live_view_qa_render import render_qa_detail_document
+
+    for embed in ("overlay", "inline"):
+        body, headers = render_qa_detail_document(
+            ordinal=1, question_text="Q", detail_markdown="d",
+            nonce="N", embed=embed,
+        )
+        csp = headers["Content-Security-Policy"]
+        assert "frame-ancestors 'self'" in csp, embed
+        assert "frame-ancestors 'none'" not in csp, embed
+        assert "frame-src 'self'" in csp, embed
+        assert "'nonce-N" in csp, embed
+        # the SCRIPT-src carries no 'unsafe-inline' (style-src legitimately
+        # keeps it — nonce-free by design, the mermaid CSP3 trap)
+        script_src = csp.split("script-src ")[1].split(";")[0]
+        assert "'unsafe-inline'" not in script_src, embed
+        style_src = csp.split("style-src ")[1].split(";")[0]
+        assert "'unsafe-inline'" in style_src, embed
+        assert "'nonce-" not in style_src, embed
+        assert 'id="detail-close"' not in body, embed  # topbar absent
+        assert 'class="embed"' in body, embed
+        # no sandbox attribute on any iframe in the embed document
+        assert "sandbox=" not in body, embed
+
+
+def test_detail_document_embed_overlay_close_code_inline_height_code():
+    """overlay body carries the postMessage close; inline carries the height code."""
+    from daemon.services.live_view_qa_render import render_qa_detail_document
+
+    overlay_body, _ = render_qa_detail_document(
+        ordinal=1, question_text="Q", detail_markdown="d", embed="overlay"
+    )
+    assert "qa-detail-close" in overlay_body
+    inline_body, _ = render_qa_detail_document(
+        ordinal=1, question_text="Q", detail_markdown="d", embed="inline"
+    )
+    assert "qa-detail-height" in inline_body
+    # default keeps the legacy window.close()/history.back() behaviour
+    default_body, _ = render_qa_detail_document(
+        ordinal=1, question_text="Q", detail_markdown="d"
+    )
+    assert "window.close()" in default_body
+    assert "history.back()" in default_body
+
+
+def test_detail_document_unknown_embed_value_is_default():
+    """An unknown embed value normalizes to the default document."""
+    from daemon.services.live_view_qa_render import (
+        _QA_DETAIL_CSP_TEMPLATE,
+        render_qa_detail_document,
+    )
+
+    body, headers = render_qa_detail_document(
+        ordinal=1, question_text="Q", detail_markdown="d", nonce="N", embed="bogus"
+    )
+    assert headers["Content-Security-Policy"] == _QA_DETAIL_CSP_TEMPLATE.format(nonce="N")
+    assert 'id="detail-close"' in body
+    assert 'class="embed"' not in body
