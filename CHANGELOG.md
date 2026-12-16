@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- v0.32.80: test(packs): harden sonic_embedded_llm_stream_wire_unit_test (0-byte BACKUP restore guard + SCRUB reachability probe); no production change
+
 ### Added — the disk watchdog: a two-sample disk-metric + alert + reclaim-trigger service
 
 - **THE SERVICE.** A lifecycle-owned disk watchdog (sampler -> two-sample evaluator -> fences -> actuation -> alerts -> liveness) arms at daemon startup. The sampler ticks statvfs every ``limits.disk_watchdog_sample_interval_s`` and persists each sample; the evaluator fires ONLY on a sustained (two-sample, span >= ``sustain_s``) breach — one spike never dispatches. Retention prunes samples older than 7 days on a daily tick cadence.
