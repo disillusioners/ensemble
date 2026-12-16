@@ -40,6 +40,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -78,19 +79,155 @@ PARITY_REFRESH_INTERVAL_S = 15.0
 
 
 class BoardServiceShim:
-    """The ``app.state.manager`` shim — it carries ONLY ``.board_service``.
+    """The ``app.state.manager`` shim — the board lane AND the message lane.
 
-    The board page's ONLY manager use is
-    ``daemon/routers/live_views.py``'s ``getattr(app.state.manager,
-    None)`` → ``getattr(manager, "board_service", None)``, and a missing
-    manager degrades to "unavailable" (never a 500). The shim satisfies
-    that defensive contract WITHOUT exposing the agent plane: it has no
-    ``instance_manager`` and its attribute set is exactly
-    ``{"board_service"}``.
+    TWO consumers read ``app.state.manager`` on the public surface:
+
+    * the BOARD page — ``daemon/routers/live_views.py``'s
+      ``getattr(app.state.manager, None)`` → ``getattr(manager,
+      "board_service", None)``; a missing manager degrades to
+      "unavailable" (never a 500);
+    * the INTERACTIVE write lane — ``daemon/routers/live_view_interactive.py``'s
+      ``manager.enqueue_message_job(...)`` on the ``/notify`` path
+      (``_enqueue_creator_job``).  Before D1 the shim carried ONLY
+      ``board_service``, so that attribute lookup raised
+      ``AttributeError`` → the router's ``enqueue_failed`` arm → a
+      permanent **503** on ``/notify``.
+
+    PUBLIC ATTRIBUTE SET — THE CONTRACT
+    (:data:`BOARD_SERVICE_SHIM_ATTRIBUTE_SET`):
+    ``{"board_service", "job_queue_service"}`` plus the
+    :meth:`enqueue_message_job` method. Nothing else is exposed: there
+    is no ``instance_manager`` and no claim surface (the instance
+    read-repository the message lane consults is PRIVATE —
+    ``_instance_repository``).
+
+    :meth:`enqueue_message_job` mirrors
+    ``Manager.enqueue_message_job``'s SIGNATURE (the interactive
+    router's call shape — positionals ``instance_id`` / ``message`` /
+    ``source`` / ``priority`` plus the message-lane keyword-only
+    extras) and delegates to the sidecar's ENQUEUE-ONLY
+    ``JobQueueService.enqueue(job_type="message", ...)``: it resolves
+    the creator instance row (agent_id / project_id / agent_tag — the
+    same resolution ``InstanceMessagingService.enqueue_message_job``
+    performs), writes the MESSAGE JobItem to the SHARED database (the
+    MAIN's worker pool owns claiming), and returns the job handle.
+
+    WHAT THE SIDECAR DOES NOT DO (deliberately): no ``MessageQueue`` /
+    ``Task`` row is written here — that is the full messaging
+    service's ``_prepare_enqueued_message`` prelude, and the messaging
+    service is a claim-side collaborator the public role must not
+    start. The ``ValueError`` on a missing creator instance mirrors the
+    messaging service's own read-back guard (D4(ii/iii),
+    ``instance_messaging.py:3141``) so the router's
+    ``creator_instance_not_found`` mapping keeps the trigger the main
+    has; any other exception surfaces as ``enqueue_failed``.
     """
 
-    def __init__(self, board_service: Any) -> None:
+    def __init__(
+        self,
+        board_service: Any,
+        job_queue_service: Any = None,
+        instance_repository: Any = None,
+    ) -> None:
         self.board_service = board_service
+        self.job_queue_service = job_queue_service
+        self._instance_repository = instance_repository
+
+    async def enqueue_message_job(
+        self,
+        instance_id: str,
+        message: str,
+        source: str = "api",
+        priority: int = 1,
+        images: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+        *,
+        is_deferred: bool = False,
+        is_background: bool = False,
+        queue_id: str | None = None,
+        image_refs: list[str] | None = None,
+        idempotency_key: str | None = None,
+        dispatch_chain: dict[str, Any] | None = None,
+        mission_id: str | None = None,
+        audit_sink: Any = None,
+        work_id: str | None = None,
+    ) -> "SidecarEnqueueResult":
+        """Enqueue a MESSAGE JobItem for the creator on the enqueue-only queue.
+
+        Signature-faithful to ``Manager.enqueue_message_job``
+        (``daemon/manager.py:12922``). The metadata fold
+        (``images`` / ``is_deferred`` / ``is_background``) is the exact
+        fold ``InstanceMessagingService.enqueue_message_job`` applies on
+        its ``enqueue`` call (``instance_messaging.py:4227-4234``).
+        ``mission_id`` / ``image_refs`` / ``audit_sink`` are accepted
+        for SIGNATURE parity only — they land on the
+        MessageQueue/Task rows, which do not exist on this surface (no
+        messaging prelude here; the MAIN's lane owns delivery).
+        """
+        if self.job_queue_service is None:
+            raise RuntimeError(
+                "the enqueue-only job queue service is not wired on this "
+                "surface — the creator notification cannot be enqueued"
+            )
+        instance = None
+        if self._instance_repository is not None:
+            instance = await asyncio.to_thread(
+                self._instance_repository.get, instance_id
+            )
+        if instance is None:
+            # The messaging service's read-back guard shape: raise BEFORE
+            # any row is written; the router maps ValueError to
+            # ``creator_instance_not_found``.
+            raise ValueError(
+                f"ERROR: instance '{instance_id}' not found. "
+                f"Message not enqueued — no creator job was written."
+            )
+        job = await self.job_queue_service.enqueue(
+            agent_id=getattr(instance, "agent_id", None) or "default",
+            message=message,
+            source=source,
+            project_id=getattr(instance, "project_id", None),
+            priority=priority,
+            metadata={
+                **(metadata or {}),
+                "images": images or [],
+                "is_deferred": is_deferred,
+                "is_background": is_background,
+            },
+            queue_id=queue_id,
+            idempotency_key=idempotency_key,
+            job_type="message",
+            instance_id=instance_id,
+            agent_tag=getattr(instance, "agent_tag", None),
+            job_id=work_id,
+            dispatch_chain=dispatch_chain,
+        )
+        return SidecarEnqueueResult(
+            instance_id=instance_id,
+            job_id=str(getattr(job, "job_id", "") or ""),
+            message_id=getattr(job, "message_id", None),
+        )
+
+
+@dataclass(frozen=True)
+class SidecarEnqueueResult:
+    """The sidecar's answer to :meth:`BoardServiceShim.enqueue_message_job`.
+
+    Shape-compatible with what the interactive router reads via
+    ``getattr`` (``job_id`` / ``message_id``), and HONEST about this
+    surface's truth: the creator signal IS a JobItem (``job_id``), and
+    no MessageQueue row exists here, so ``message_id`` is ``None`` until
+    the MAIN's message lane mints and stamps one. (The canonical
+    ``AsyncMessageResult`` requires a non-optional ``message_id`` and
+    carries messaging-lane ``queued`` polarity that does not apply to
+    this JobItem-only lane — hence a local, explicit type.)
+    """
+
+    instance_id: str
+    job_id: str
+    message_id: str | None = None
+    status: str = "queued"
 
 
 def _derive_data_dir() -> Path:
@@ -258,6 +395,36 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     )
     service.set_event_loop(asyncio.get_running_loop())
     service.set_config(getattr(config, "job_system", None))
+
+    # ── the SYSTEM-DEFAULT-PROJECT constant (the MAIN's startup step,
+    #    replayed in this process) ──
+    # ``JobQueueService.enqueue`` normalizes ``project_id=None`` through
+    # ``daemon.services.project_normalizer.normalize_project_id``, which
+    # raises while ``daemon.constants.SYSTEM_DEFAULT_PROJECT_ID`` is
+    # None. The MAIN establishes that constant at ITS startup
+    # (``daemon/api.py:3602`` → ``ensure_system_default_project``) — an
+    # IN-PROCESS write this SEPARATE PROCESS never sees. Without it,
+    # every sidecar enqueue (the /notify creator job, D1) raises
+    # ``RuntimeError``. ``ensure_system_default_project`` is
+    # get-or-create and idempotent against the SHARED database (the
+    # deterministic uuid5 row the main already owns in production).
+    try:
+        from daemon import constants as daemon_constants
+        from daemon.repositories import create_project_repository
+
+        project_repository = create_project_repository(engine=engine)
+        daemon_constants.SYSTEM_DEFAULT_PROJECT_ID = (
+            project_repository.ensure_system_default_project()
+        )
+    except Exception as exc:  # the notify lane degrades; boot continues
+        logger.error(
+            "[LiveViews] the system-default-project constant could NOT be "
+            "initialised — the public surface's /notify enqueue would "
+            "fail: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+
     return service
 
 
@@ -497,19 +664,29 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
                     exc,
                 )
 
-        # ── the board service + the manager shim ──
-        # The board page is one of the public routes; a permanently
-        # "unavailable" board on a public surface is a broken product.
-        from daemon.services.board_service import BoardService
-
-        board_service = BoardService(engine=engine)
-        app.state.manager = BoardServiceShim(board_service)
-        started.append("board_service")
-
-        # ── the enqueue-only job queue service ──
+        # ── the enqueue-only job queue service (built FIRST: the manager
+        #    shim below delegates the /notify message lane to it, D1) ──
         job_queue_service = _build_enqueue_only_queue_service(engine, config)
         app.state.job_queue_service = job_queue_service
         started.append("job_queue_service")
+
+        # ── the board service + the manager shim ──
+        # The board page is one of the public routes; a permanently
+        # "unavailable" board on a public surface is a broken product.
+        # The SAME shim serves the interactive router's message lane
+        # (``enqueue_message_job`` → the enqueue-only queue service); the
+        # instance read-repository backs the shim's creator lookup.
+        from daemon.repositories import create_instance_repository
+        from daemon.services.board_service import BoardService
+
+        board_service = BoardService(engine=engine)
+        instance_repository = create_instance_repository(engine=engine)
+        app.state.manager = BoardServiceShim(
+            board_service,
+            job_queue_service=job_queue_service,
+            instance_repository=instance_repository,
+        )
+        started.append("board_service")
 
         # ── the auth-chain tier-2 fallback copy ──
         # The tripwire compares the CONFIGURED mint base with the
@@ -620,8 +797,14 @@ __all__ = [
     "BoardServiceShim",
     "PARITY_REFRESH_INTERVAL_S",
     "STANDALONE_POOL_SIZE",
+    "SidecarEnqueueResult",
     "public_surface_lifespan",
 ]
 
-#: The shim's attribute set — the CONTRACT (the plan's assertion).
-BOARD_SERVICE_SHIM_ATTRIBUTE_SET = frozenset({"board_service"})
+#: The shim's PUBLIC instance-attribute set — the CONTRACT
+#: (:meth:`BoardServiceShim.__init__` is its single writer; the shim's
+#: ``enqueue_message_job`` METHOD is part of the surface too, pinned by
+#: the unit tests alongside this constant).
+BOARD_SERVICE_SHIM_ATTRIBUTE_SET = frozenset(
+    {"board_service", "job_queue_service"}
+)

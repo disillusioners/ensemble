@@ -2685,3 +2685,411 @@ class TestQaAppRegistrationIsSidecarOnly:
             "daemon/api.py must stay untouched by the E9 asset lane"
         )
         assert "QA_APP_ASSET_ROOT_NAME" not in api_text
+
+
+# ─────────────────────────────────────────────────────────────────────
+# D1 (final test gate) — /notify on the REAL sidecar boot
+#
+# THE DEFECT: the sidecar's ``app.state.manager`` shim carried ONLY
+# ``board_service``. The interactive router's notify path calls
+# ``manager.enqueue_message_job(...)`` (``live_view_interactive.py:962``)
+# → ``AttributeError`` → the router's ``enqueue_failed`` arm → **503**
+# on ``POST /views/public/interactive/<vid>/notify``.
+#
+# THE MASK: ``tests/browser/serve_qa_fixture.py``'s old stand-in
+# manager SUPPLIED ``enqueue_message_job`` — a manager the real sidecar
+# never had, so every fixture-driven notify leg passed over a defect
+# the real boot reproduces.
+#
+# These tests boot via ``create_public_surface_app`` + the REAL
+# role-scoped lifespan — NEVER through the fixture — and pin the
+# fixture/shim parity that made the masking impossible to notice.
+# ─────────────────────────────────────────────────────────────────────
+
+import asyncio
+import contextlib
+import importlib.util
+import uuid as _uuid
+
+
+@contextlib.contextmanager
+def _boot_real_public_surface(scratch_root, tag: str):
+    """Boot the REAL public-surface app (factory + role lifespan), fenced.
+
+    Mirrors ``started_run`` / ``lifespan_sweep_probe``: scratch SQLite
+    inside the scratch root (outside repo and HOME), throwaway Fernet
+    key, install-dir resolution pinned off, and the boot-sweep / RAM
+    guard pinned EXPLICITLY at 0 (never ``env -u``). Yields
+    ``(client, app)``.
+    """
+    from daemon import standalone_public_lifespan as lifespan_module
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv(
+        "SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii")
+    )
+    monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+    monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+    monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    try:
+        root = scratch_root / tag
+        root.mkdir(parents=True, exist_ok=True)
+        cfg = _stub_config(db_path=str(root / "instances.db"))
+        app = create_public_surface_app(cfg, data_dir=root)
+        with TestClient(app) as client:
+            yield client, app
+    finally:
+        monkeypatch.undo()
+
+
+def _seed_creator_instance_and_parallel_queue(scratch_root, tag: str) -> str:
+    """Seed the creator Instance row + the project's system parallel queue.
+
+    Returns the creator instance id. The MAIN provisions system queues at
+    ITS startup; the sidecar only CONSUMES them. A scratch sidecar DB
+    therefore gets its own copy, replayed with the REAL repositories —
+    the same row ``JobQueueMgmtService.auto_provision_system_queues``
+    writes for ``system_parallel_queue`` (the queue a MESSAGE job
+    resolves by ``job_type``).
+    """
+    from daemon.constants import SYSTEM_DEFAULT_PROJECT_ID
+    from daemon.repositories.instance.models import Instance
+    from daemon.repositories.job_queue.queue_repository import JobQueueRepository
+    from sqlmodel import Session
+
+    creator_instance_id = str(_uuid.uuid4())
+    engine = create_engine(str(scratch_root / tag / "instances.db"))
+    try:
+        with Session(engine) as session:
+            session.add(
+                Instance(
+                    instance_id=creator_instance_id,
+                    agent_id="developer",
+                    agent_dir=str((REPO_ROOT / "agents" / "developer").resolve()),
+                )
+            )
+            session.commit()
+        JobQueueRepository(engine=engine).create(
+            project_id=SYSTEM_DEFAULT_PROJECT_ID,
+            queue_name="system_parallel_queue",
+            queue_type="parallel",
+            concurrency_limit=5,
+            is_system=True,
+        )
+    finally:
+        engine.dispose()
+    return creator_instance_id
+
+
+def _define_one_required_question(app, creator_instance_id):
+    """Create a real view + ONE required single-choice question (with detail)."""
+    service = app.state.live_view_interactive_service
+    view_id, write_token = service.create_view(
+        root_name="reports",
+        rel_path="qa-d1-notify.html",
+        title="D1 notify probe",
+        creator_agent_id="developer",
+        creator_instance_id=creator_instance_id,
+    )
+    question_ids = service.define_questions(
+        view_id,
+        [
+            {
+                "type": "single",
+                "text": "Which layout should we ship?",
+                "required": True,
+                "options": ["Option A", "Option B"],
+                "recommended": "Option A",
+                "detail": "A short detail document for the detail route.",
+            }
+        ],
+    )
+    return view_id, write_token, question_ids[0]
+
+
+class TestNotifyOnTheRealSidecarBoot:
+    """THE D1 REGRESSION — the real factory + the real lifespan + notify.
+
+    This test class is the REAL-FACTORY coverage the plan's gate demanded
+    (``tests/browser/serve_qa_fixture.py`` masked the defect). It FAILS on
+    the pre-fix shim: ``/notify`` answers 503 with ``error:
+    enqueue_failed`` because the shim had no ``enqueue_message_job``
+    (``AttributeError`` inside ``_enqueue_creator_job``).
+    """
+
+    def test_answer_commit_and_notify_200_with_a_real_creator_job(
+        self, scratch_root
+    ):
+        with _boot_real_public_surface(scratch_root, "d1notify") as (
+            client,
+            app,
+        ):
+            creator_instance_id = _seed_creator_instance_and_parallel_queue(
+                scratch_root, "d1notify"
+            )
+            view_id, write_token, question_id = _define_one_required_question(
+                app, creator_instance_id
+            )
+            headers = {"X-View-Write-Token": write_token}
+
+            # ── the five NON-NOTIFY endpoints: statuses unchanged ──
+            state = client.get(
+                f"/views/public/interactive/{view_id}/state", headers=headers
+            )
+            assert state.status_code == 200, state.text
+
+            answer = client.post(
+                f"/views/public/interactive/{view_id}/answer",
+                headers=headers,
+                json={"question_id": question_id, "value": "Option A"},
+            )
+            assert answer.status_code == 200, answer.text
+
+            # /commit is D2=K: unchanged. It ALSO auto-signals the creator
+            # (best-effort) — on the pre-fix shim that signal failed
+            # silently but the commit stayed 200; on the fix it enqueues.
+            commit = client.post(
+                f"/views/public/interactive/{view_id}/commit",
+                headers=headers,
+                json={},
+            )
+            assert commit.status_code == 200, commit.text
+
+            detail = client.get(
+                f"/views/public/interactive/{view_id}/detail/1"
+            )
+            assert detail.status_code == 200, detail.text
+
+            # The embed route serves MATERIALIZED embeds only; this view
+            # has none, so the uniform 404 is the unchanged contract.
+            embed = client.get(
+                f"/views/public/interactive/{view_id}/embed/1/0"
+            )
+            assert embed.status_code == 404, embed.text
+
+            # ── the commit's auto-signal LANDED (the shim's message lane) ──
+            service = app.state.live_view_interactive_service
+            state_after_commit = service.read_state(view_id)
+            committed_hash = commit.json().get("answer_set_hash")
+            assert state_after_commit.get("last_notified_hash") == (
+                committed_hash
+            ), (
+                "the commit's best-effort auto-signal did not record "
+                f"last_notified: {state_after_commit!r}"
+            )
+
+            # ── /notify on an UNCHANGED answer set: the dedup 200 ──
+            dedup_notify = client.post(
+                f"/views/public/interactive/{view_id}/notify",
+                headers=headers,
+                json={"message": "same answers"},
+            )
+            assert dedup_notify.status_code == 200, dedup_notify.text
+            assert dedup_notify.json().get("notified") is False
+            assert dedup_notify.json().get("reason") == (
+                "no_changes_since_last_notify"
+            )
+
+            # ── THE DEFECT'S ENDPOINT: /notify enqueues + 200 ──
+            # Change the answer so /notify has NEW work to signal.
+            changed = client.post(
+                f"/views/public/interactive/{view_id}/answer",
+                headers=headers,
+                json={"question_id": question_id, "value": "Option B"},
+            )
+            assert changed.status_code == 200, changed.text
+            notify = client.post(
+                f"/views/public/interactive/{view_id}/notify",
+                headers=headers,
+                json={"message": "please check the answers"},
+            )
+            assert notify.status_code == 200, (
+                "D1: /notify on the REAL sidecar boot did not enqueue the "
+                f"creator job — status={notify.status_code} body={notify.text}"
+            )
+            body = notify.json()
+            assert body.get("notified") is True
+            assert isinstance(body.get("job_id"), str) and body["job_id"], (
+                f"notify returned no job handle: {body!r}"
+            )
+
+            # ── the job ACTUALLY LANDED in the enqueue-only service ──
+            job = asyncio.run(
+                app.state.job_queue_service.get_job(body["job_id"])
+            )
+            assert job is not None, (
+                "the notify job did not land in the sidecar's enqueue-only "
+                f"job queue (job_id={body['job_id']!r})"
+            )
+            assert job.job_type == "message", job.job_type
+            assert job.instance_id == creator_instance_id
+            assert job.source == "live-view-interactive"
+
+            # ── last_notified is stamped for the committed answer set ──
+            state_after = service.read_state(view_id)
+            assert state_after.get("last_notified_hash") == body.get(
+                "answer_set_hash"
+            )
+            assert state_after.get("last_notified_at") is not None, (
+                f"last_notified_at not recorded: {state_after!r}"
+            )
+
+    def test_missing_creator_instance_maps_to_creator_instance_not_found(
+        self, scratch_root
+    ):
+        """A view whose creator instance row is GONE → 503 with the
+        ``creator_instance_not_found`` row (the ValueError arm), NOT
+        ``enqueue_failed``. The fix preserves the router's mapping."""
+        with _boot_real_public_surface(scratch_root, "d1absent") as (
+            client,
+            app,
+        ):
+            # NOTE: NO instance row seeded for this creator id.
+            ghost_id = str(_uuid.uuid4())
+            view_id, write_token, question_id = _define_one_required_question(
+                app, ghost_id
+            )
+            headers = {"X-View-Write-Token": write_token}
+            assert (
+                client.post(
+                    f"/views/public/interactive/{view_id}/answer",
+                    headers=headers,
+                    json={"question_id": question_id, "value": "Option A"},
+                ).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    f"/views/public/interactive/{view_id}/commit",
+                    headers=headers,
+                    json={},
+                ).status_code
+                == 200
+            )
+            notify = client.post(
+                f"/views/public/interactive/{view_id}/notify",
+                headers=headers,
+                json={"message": "hello"},
+            )
+            assert notify.status_code == 503, notify.text
+            assert notify.json().get("error") == (
+                "creator_instance_not_found"
+            ), notify.text
+
+
+class TestBoardServiceShimMessageLane:
+    """Unit leg — the shim's ``enqueue_message_job`` delegation + contract.
+
+    Fast and deterministic; the real boot above is the heavyweight leg.
+    """
+
+    @staticmethod
+    def _make_shim(recorded: dict, *, instance=None):
+        from daemon.standalone_public_lifespan import BoardServiceShim
+
+        class _QueueDouble:
+            async def enqueue(self, **kwargs):
+                recorded.update(kwargs)
+                return types.SimpleNamespace(
+                    job_id="job-abc", message_id=None
+                )
+
+        class _InstanceRepoDouble:
+            def get(self, instance_id):
+                if instance is None:
+                    return None
+                return types.SimpleNamespace(**instance)
+
+        return BoardServiceShim(
+            None,
+            job_queue_service=_QueueDouble(),
+            instance_repository=_InstanceRepoDouble(),
+        )
+
+    def test_delegates_to_the_enqueue_only_queue_service(self):
+        recorded: dict = {}
+        shim = self._make_shim(
+            recorded,
+            instance={
+                "agent_id": "developer",
+                "project_id": "proj-1",
+                "agent_tag": None,
+            },
+        )
+        result = asyncio.run(
+            shim.enqueue_message_job(
+                instance_id="inst-1",
+                message="hello",
+                source="live-view-interactive",
+                priority=5,
+                idempotency_key="qa-notify:v:h",
+            )
+        )
+        assert result.job_id == "job-abc"
+        assert recorded["job_type"] == "message"
+        assert recorded["instance_id"] == "inst-1"
+        assert recorded["agent_id"] == "developer"
+        assert recorded["project_id"] == "proj-1"
+        assert recorded["source"] == "live-view-interactive"
+        assert recorded["priority"] == 5
+        assert recorded["idempotency_key"] == "qa-notify:v:h"
+        # The messaging lane's metadata fold (images / flags) is preserved.
+        assert recorded["metadata"]["images"] == []
+        assert recorded["metadata"]["is_deferred"] is False
+        assert recorded["metadata"]["is_background"] is False
+
+    def test_missing_instance_raises_value_error(self):
+        shim = self._make_shim({}, instance=None)
+        with pytest.raises(ValueError):
+            asyncio.run(
+                shim.enqueue_message_job(
+                    instance_id="ghost", message="hello"
+                )
+            )
+
+    def test_attribute_contract_constant_matches_the_shim(self):
+        """``BOARD_SERVICE_SHIM_ATTRIBUTE_SET`` IS the shim's public
+        instance-attribute set — the contract cannot drift silently."""
+        from daemon.standalone_public_lifespan import (
+            BOARD_SERVICE_SHIM_ATTRIBUTE_SET,
+            BoardServiceShim,
+        )
+
+        shim = BoardServiceShim(None)
+        public_attrs = {
+            name for name in vars(shim) if not name.startswith("_")
+        }
+        assert public_attrs == set(BOARD_SERVICE_SHIM_ATTRIBUTE_SET)
+        assert callable(getattr(shim, "enqueue_message_job", None))
+
+
+def test_serve_qa_fixture_manager_is_the_real_shim():
+    """THE MASKING ROOT — the browser fixture must wire the REAL shim.
+
+    The old ``_FixtureManager`` supplied ``enqueue_message_job`` while
+    the real sidecar shim lacked it; every fixture-driven notify leg
+    passed over the 503 the real boot reproduces. Wiring the real class
+    makes the fixture's manager the same attribute surface the sidecar
+    boots, and this pin keeps it that way.
+    """
+    from daemon.standalone_public_lifespan import (
+        BOARD_SERVICE_SHIM_ATTRIBUTE_SET,
+        BoardServiceShim,
+    )
+
+    fixture_path = REPO_ROOT / "tests" / "browser" / "serve_qa_fixture.py"
+    spec = importlib.util.spec_from_file_location(
+        "serve_qa_fixture_d1_probe", fixture_path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    manager = module.build_fixture_manager()
+    assert type(manager) is BoardServiceShim, (
+        "the fixture manager is a stand-in, not the real sidecar shim — "
+        "this is exactly how D1 was masked"
+    )
+    assert {
+        name for name in vars(manager) if not name.startswith("_")
+    } == set(BOARD_SERVICE_SHIM_ATTRIBUTE_SET)
+    assert callable(getattr(manager, "enqueue_message_job", None))
