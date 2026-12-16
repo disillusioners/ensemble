@@ -267,6 +267,17 @@ sha + the tree's tag) and the PROC-census state at decision time
 
 ### Census provenance — what the ownership census IS and how to produce it
 
+TWO CENSUSES, TWO LEDGERS.  The ownership census (below) answers "which lane
+owns this checkout"; the PROCESS census answers "does a live process hold
+it" and is a TWO-LEDGER read of its own: the dispatch ledger is
+`job_queue_items` PLUS the live `message_queue` rows (status
+pending/ready/processing/retrying), because a `send_message(load_skill=...)`
+dispatch appends a `<meta>` trailer after its typed kind token and the child
+dispatch is where that token survives.  A DB role without SELECT on
+`message_queue` degrades the WHOLE census — fail-closed: `measurement:
+degraded`, `in_flight: null`, `suppression_reason: ledger_read_failed`,
+EXIT_FAILURE.  A blind census must never read as "nothing in flight".
+
 The operational ownership census is the **shared meta KV** written by the
 git lane's Worktree Mode: the `wt.active.<branch>.<task-id>` and
 `wt.claim.<slug>` rows (each carries `path`, `slug`, `state` — `active` =

@@ -3762,10 +3762,13 @@ def test_packs_md_row_count_matches_the_collect_only_census():
 # ─────────────────────────────────────────────────────────────────────────────
 # ROUND-5 (N4) — the psql adapter's second ledger (message_queue) end-to-end
 #
-# The psql adapter is the DEFAULT transport's fallback and the one the
-# wrapper actually executes (it pins the detector blob).  Its
-# ``fetch_mq_rows`` must be exercised with NON-EMPTY rows — a fake runner
-# that falls through to ``[]`` proves nothing.  This block pins:
+# TRANSPORT SELECTION (factual): PostgresAdapter (psycopg) is the DEFAULT
+# whenever psycopg imports; PsqlAdapter is selected on psycopg ImportError or
+# an explicit --transport psql.  BOTH adapters execute the same detector
+# logic from the same pinned blob, and the psql adapter is the one the
+# wrapper's pinned blob runs when psycopg is absent.  Its ``fetch_mq_rows``
+# must be exercised with NON-EMPTY rows on both paths — a fake runner that
+# falls through to ``[]`` proves nothing.  This block pins:
 #   (a) a psql fetch with message_queue rows classifies the child carrier
 #       end-to-end (work_id -> kind=disk, in_flight non-empty);
 #   (b) ``mq_parent_instance`` refuses the job-event ping source and any

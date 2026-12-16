@@ -362,10 +362,20 @@ def test_cli_verbatim_terminal_snapshot_is_not_in_flight(real_rows):
     in_flight = [d for d in detections if d.live and d.kind is not None]
     assert in_flight == [], (
         "a terminal snapshot must not be in flight: %r" % in_flight)
-    assert coverage["stamped"] == coverage["unstamped"] == 0 or True
-    # measurement is ok (the read succeeded) — not degraded
-    # (the detector's measurement token lives on the payload; the verdict
-    # path returns detections, not measurement — assert via the row coverage)
+    # the row's own backticked text is NOT a typed stamp, but its attributed
+    # child dispatch IS: detect()'s pre-screen counts the EFFECTIVE lane token
+    # (the same value classify() uses), so the row counts as STAMPED.  The
+    # terminal verdict is unaffected (liveness decides it, not the token).
+    assert coverage["stamped"] == 1
+    assert coverage["unstamped"] == 0
+    assert coverage["stamped"] + coverage["unstamped"] == coverage["total_scoped"] == 1
+    # measurement: the detector's `measurement` token lives on the CLI PAYLOAD
+    # (emit sites in main()), not on detect()'s return tuple (detections,
+    # warnings, token_coverage, seam) — so it is NOT asserted at this layer.
+    # What this layer CAN prove about the honest terminal read: the row was
+    # scanned (it produced a detection), and every detection for it is
+    # NOT live.
+    assert detections, "the terminal row must still be scanned and reported"
     assert all(not d.live for d in detections if d.work_id == job_row["work_id"]), detections
 
 
@@ -485,8 +495,99 @@ def test_mq_live_statuses_parity_with_daemon():
 
     assert cli.MQ_LIVE_STATUSES == daemon_statuses
     assert list(cli.MQ_LIVE_STATUSES) == ["pending", "ready", "processing", "retrying"]
+    assert list(daemon_statuses) == list(cli.MQ_LIVE_STATUSES)
     # the SQL literals are DERIVED from the tuple (not a second source of truth)
     assert cli._mq_sql_psycopg().count("%s") == len(cli.MQ_LIVE_STATUSES)
+    # BOTH transports: the psql IN-list is parsed back out of the SQL text
+    # and must equal the tuple (so adding a status reaches BOTH transports
+    # or this test goes red)
+    import re as _re
+    psql_sql = cli._MQ_SQL_PSQL
+    match = _re.search(r"m\.status IN \(([^)]*)\)", psql_sql)
+    assert match, psql_sql
+    literal_list = [s.strip().strip("'") for s in match.group(1).split(",")]
+    assert literal_list == list(cli.MQ_LIVE_STATUSES)
+    assert literal_list == list(daemon_statuses)
+    # and the psycopg transport's placeholder count matches the same tuple
+    assert cli._mq_sql_psycopg().count("%s") == len(daemon_statuses)
+
+
+def test_cli_disk_cleanup_outranks_own_reclaim_token(real_rows):
+    """A (round 5): own token ``kind=worktree-reclaim`` + children
+    ``[worktree-reclaim, disk-cleanup]``.
+
+    The OWN token being a cleanup kind must NOT short-circuit: the
+    disk-cleanup child is a separate destructive pass and the CLI must
+    report it, exactly as the daemon's classifier does.  The lane-level
+    priority is disk-cleanup > worktree-reclaim across the own token AND
+    every child dispatch.
+    """
+    job_row = _row(real_rows, "job_a8122194")
+
+    # -- the DAEMON path ---------------------------------------------------
+    job = CensusCarrier(
+        carrier_id="job:n1-own-reclaim",
+        source_table="job_queue_items",
+        instance_id=job_row["instance_id"],
+        message="reclaim lane\nkind=worktree-reclaim",
+    )
+    child_reclaim = CensusCarrier(
+        carrier_id="mq:n1b-reclaim",
+        source_table="message_queue",
+        instance_id="384d868a-6c83-4142-a06c-1c32202a62ae",
+        message="reclaim again\nkind=worktree-reclaim",
+        parent_instance_id=job_row["instance_id"],
+    )
+    child_disk = CensusCarrier(
+        carrier_id="mq:n1b-disk",
+        source_table="message_queue",
+        instance_id="384d868a-6c83-4142-a06c-1c32202a62ae",
+        message="cleanup lane\nkind=disk-cleanup\n"
+                '<meta>{"load_skill": "guarded-tmp-reclaim-lane"}</meta>',
+        parent_instance_id=job_row["instance_id"],
+    )
+    daemon = classify_census_carriers([job, child_reclaim, child_disk])
+    assert "disk-cleanup" in daemon.counts, daemon.counts
+    assert daemon.kind_by_carrier["mq:n1b-disk"] == "disk-cleanup"
+
+    # -- the CLI path ------------------------------------------------------
+    spec = importlib.util.spec_from_file_location(
+        "disk_inflight_detector_n1b", CLI_DETECTOR)
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = cli
+    spec.loader.exec_module(cli)
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 15, 10, 30, 0, tzinfo=timezone.utc)
+    job_cli = cli.CandidateRow(
+        work_id="n1-own-reclaim",
+        project_id="83da04de-a410-4fb5-9e92-251a99d28a52",
+        agent_id="maintenancer", admission_state="active",
+        instance_id=job_row["instance_id"],
+        job_message="reclaim lane\nkind=worktree-reclaim",
+        instance_status="running", instance_last_activity_at=now.isoformat(),
+        created_at=job_row["created_at"],
+        child_messages=(
+            "reclaim again\nkind=worktree-reclaim",
+            "cleanup lane\nkind=disk-cleanup\n"
+            '<meta>{"load_skill": "guarded-tmp-reclaim-lane"}</meta>',
+        ),
+    )
+    assert cli._effective_kind_token(job_cli) == "disk-cleanup"
+    assert cli.lane_kind(job_cli) == "disk"
+    scope = cli.Scope(
+        project_id="83da04de-a410-4fb5-9e92-251a99d28a52",
+        agents=("leader", "maintenancer"),
+    )
+    detections, _w, _c, _s = cli.detect(
+        scope, _CliFixtureAdapter([job_cli]), now=now)
+    mine = [d for d in detections if d.work_id == "n1-own-reclaim"]
+    assert mine and mine[0].live is True, detections
+    assert mine[0].kind == "disk", detections
+    assert mine[0].kind_token == "disk-cleanup", detections
+    in_flight = [d for d in detections if d.live and d.kind is not None]
+    assert [d.kind for d in in_flight] == ["disk"], in_flight
 
 
 def test_cli_dedupes_the_mirrored_dispatch(real_rows):

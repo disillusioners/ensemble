@@ -193,6 +193,22 @@ A scoped row is LIVE (in flight) iff::
   terminal state in the repo's canonical vocabulary
   (``daemon/services/work_status.py`` ``is_terminal``).
 
+THE CENSUS IS A TWO-LEDGER READ
+------------------------------
+A dispatch lives in BOTH ledgers: the parent-facing ``job_queue_items`` row
+AND the child-facing live ``message_queue`` row (status pending / ready /
+processing / retrying).  ``attribute_child_dispatches`` pairs them (a child
+dispatch is attributed to the job row its ``source=internal_agent:<parent>``
+names; a dispatch mirrored into both tables is de-duplicated), because a
+``send_message(load_skill=...)`` dispatch appends a ``<meta>`` trailer AFTER
+its typed kind token and the child dispatch is the only place that token
+survives.  CONSEQUENCE FOR PRIVILEGES: a DB role without SELECT on
+``message_queue`` makes the WHOLE census fail closed (``measurement:
+degraded``, ``in_flight: null``, ``suppression_reason: ledger_read_failed``,
+EXIT_FAILURE) — a blind census must never read as "nothing in flight".  The
+role needs SELECT on ``job_queue_items``, ``instances``, ``projects``,
+``job_queues``, ``event`` and ``message_queue``.
+
 INSTRUCTION MATCHING (only for scoped + LIVE rows)
 ----------------------------------------------------
 THE LEGACY FALLBACK IS A STEM MATCH, NOT A BARE-WORD MATCH (ruling 1,
@@ -873,59 +889,68 @@ def attribute_child_dispatches(rows, mq_rows):
 
 
 def _effective_kind_token(row: CandidateRow) -> str | None:
-    """The lane's typed token.
+    """The lane's typed token, by LANE-LEVEL priority.
 
-    PRECEDENCE (N1, 2026-12-15): a CLEANUP child dispatch
-    (``kind=disk-cleanup`` or ``kind=worktree-reclaim``) holds the lane
-    EVEN WHEN the row's own token (or the first child in dispatch order) is
-    another kind.  The daemon (daemon/services/disk_watchdog/fences.py::
-    classify_census_carriers) counts a child of a DIFFERENT kind as its own
-    destructive pass — a job carrying ``kind=worktree-reclaim`` (or no token)
-    that also dispatches a ``kind=disk-cleanup`` child is BOTH a reclaim
-    lane AND a disk lane, so the lane MUST be reported as ``disk`` for the
-    ``in_flight``/``action_needed``/``relay_needed`` gates the wrapper and
-    the ari skill act on ("never two destructive passes at once").  This
-    differs from the prior "first kinded child" rule, which silently dropped
-    the cleanup child whenever an earlier non-cleanup token existed.
+    A dispatch lives in BOTH ledgers (anomaly 6c7690f6): the parent job row
+    (``job_queue_items``) and the child dispatch (``message_queue``,
+    attributed to the parent by ``source=internal_agent:<parent_instance_id>``
+    in :func:`attribute_child_dispatches`).  A ``send_message(load_skill=...)``
+    dispatch appends a ``<meta>`` control trailer AFTER its typed token, so
+    the token is stripped from the trailer before the anchored final-line
+    test (see :func:`extract_kind_token`).
 
-    Algorithm (mirrors the daemon's lane_kind attribution):
-      1. the row's OWN token (if present);
-      2. otherwise, the FIRST child token that belongs to
-         CLEANUP_KIND_TOKENS (a cleanup child outranks any other token);
-      3. otherwise, the first kinded child token (any kind) — so a lane
-         whose children are all non-cleanup kinds is still reported with its
-         first non-cleanup kind for the reporting-only paths;
-      4. None (no token anywhere) -> the legacy fallback in classify().
+    THE PRECEDENCE, exactly as coded (``disk-cleanup`` outranks
+    ``worktree-reclaim`` on the CLI's single-token surface):
+
+      1. the OWN token is ``disk-cleanup``                     -> disk-cleanup
+      2. ANY child dispatch carries ``disk-cleanup``           -> disk-cleanup
+      3. the OWN token is ``worktree-reclaim``                 -> worktree-reclaim
+      4. ANY child dispatch carries ``worktree-reclaim``       -> worktree-reclaim
+      5. the OWN token is any other (non-cleanup) kind         -> that token
+      6. the FIRST kinded child dispatch (in dispatch order)   -> its token
+      7. otherwise                                            -> None
+         (``classify()`` then applies the legacy fallback)
+
+    Steps 1-4 are the parity requirement: a lane that dispatches BOTH
+    cleanup kinds must be REPORTED as a cleanup lane whichever token it
+    carries itself, because a reclaim trigger fired beside a cleanup child
+    (or the reverse) is the "never two destructive passes at once"
+    violation the detector exists to prevent.
+
+    STATED DIVERGENCE from the daemon
+    (``daemon/services/disk_watchdog/fences.py::classify_census_carriers``):
+    the daemon counts EACH distinct cleanup kind separately (a both-kinds
+    lane is two in-flight entries); the CLI emits ONE detection per row,
+    carrying the higher-priority cleanup kind (``disk-cleanup``).  The
+    SUPPRESSION GATE is identical: any non-empty ``in_flight`` blocks both
+    ``action_needed`` and ``relay_needed``; only the reported kind set is
+    partial.
 
     The token is read ONLY from the row's own commission and its attributed
     child dispatches, NEVER from the instance-scoped event stream.
     """
     own = extract_kind_token(row.job_message)
-    # (1) own token wins when it is a cleanup kind
-    if own in CLEANUP_KIND_TOKENS:
+    children = [extract_kind_token(text) for text in row.child_messages]
+    # 1. own disk-cleanup
+    if own == KIND_TOKEN_DISK:
         return own
-    # (2) a cleanup child holds the lane even when the own/first token is
-    #     another kind (N1).  disk-cleanup OUTRANKS worktree-reclaim on the
-    #     CLI's single-token surface: a lane that dispatches BOTH cleanup
-    #     kinds must report disk-cleanup so a reclaim trigger is suppressed
-    #     while a cleanup child runs (the "never two destructive passes at
-    #     once" invariant).  The daemon counts them SEPARATELY (two
-    #     in-flight entries); the CLI reports the higher-priority one — the
-    #     suppression gate is identical (any non-empty in_flight blocks both
-    #     triggers), only the reported kind set is partial.  Named here.
-    for preferred in ("disk-cleanup", "worktree-reclaim"):
-        for text in row.child_messages:
-            token = extract_kind_token(text)
-            if token == preferred:
-                return token
-    # (3) fall back to the own token (non-cleanup)
+    # 2. any child disk-cleanup
+    if KIND_TOKEN_DISK in children:
+        return KIND_TOKEN_DISK
+    # 3. own worktree-reclaim
+    if own == KIND_TOKEN_RECLAIM:
+        return own
+    # 4. any child worktree-reclaim
+    if KIND_TOKEN_RECLAIM in children:
+        return KIND_TOKEN_RECLAIM
+    # 5. own non-cleanup token
     if own is not None:
         return own
-    # (4) then the first kinded child (any kind)
-    for text in row.child_messages:
-        token = extract_kind_token(text)
+    # 6. the first kinded child (any kind)
+    for token in children:
         if token is not None:
             return token
+    # 7. nothing anywhere
     return None
 
 
@@ -2528,14 +2553,19 @@ def _psql_query(pgenv, sql, timeout_s, runner=None, dsn=None):
 
 
 #: The second-ledger fetch (the psql transport): live ``message_queue``
-#: rows ONLY — the child dispatches (anomaly 6c7690f6).  Status literals are
-#: module constants, never user input, so the inline list is safe (the psql
-#: transport interpolates; the psycopg transport binds).
+#: rows ONLY — the child dispatches (anomaly 6c7690f6).  The IN-list is
+#: DERIVED from MQ_LIVE_STATUSES (the one source of truth) and interpolated
+#: as quoted literals: the tuple's values are fixed lowercase identifiers,
+#: never user input, so the psql transport's interpolation is safe here
+#: (the psycopg transport binds the same tuple as placeholders).  Adding a
+#: status to the tuple reaches BOTH transports (the parity test pins the
+#: psql literal list against the tuple).
+_MQ_STATUS_LITERALS_SQL = ",".join("'" + s + "'" for s in MQ_LIVE_STATUSES)
 _MQ_SQL_PSQL = (
     "SELECT coalesce(json_agg(t), '[]'::json) FROM ("
     "SELECT m.message_id, m.instance_id, m.source, m.content "
     "FROM message_queue m "
-    "WHERE m.status IN ('pending','ready','processing','retrying') "
+    f"WHERE m.status IN ({_MQ_STATUS_LITERALS_SQL}) "
     "ORDER BY m.enqueued_at, m.message_id) t;"
 )
 
