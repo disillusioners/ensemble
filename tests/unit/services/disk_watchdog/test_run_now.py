@@ -2,19 +2,91 @@
 
 A manual run is a REQUEST into the same fence the scheduled fire takes
 (rule 6 binds it; the CLI detector is suppress-only).
+
+HERMETICITY (FIX PASS #2, item 2)
+----------------------------------
+``run_now`` performs ONE fresh tick (``sampler.tick()`` →
+``statvfs_sample(mount)``). That tick MUST NOT read the live host disk
+inside a unit test — the verdict must be driven by FIXED samples, never
+by ``/`` usage. Two stubs are exercised here:
+
+* ``STUB_BREACH`` (0.99) — a SUSTAINED breach: the three fence tests
+  (rule-6 refusal, UNKNOWN census refusal, clear-fences dispatch) need
+  a sustained verdict to reach the fence logic.
+* ``STUB_QUIET``  (0.50) — a NO-BREACH sample: the
+  ``test_run_now_no_breach_dispatches_nothing`` leg needs a quiet tick.
+
+The spy guard (``no_real_disk``, autouse) patches ``os.statvfs`` at the
+seam the production code honors and FAILS (``AssertionError``) if the
+real disk is ever consulted — that is the mutation proof: removing the
+stub re-introduces the real read and the guard goes RED.
 """
 
 from __future__ import annotations
+
+import os
 
 import pytest
 
 from daemon.services.disk_watchdog.config import WatchdogConfig
 from daemon.services.disk_watchdog.service import DiskWatchdogService
-from daemon.services.disk_watchdog.sampler import DiskSampler
+from daemon.services.disk_watchdog.sampler import (
+    DiskSampler,
+    Sample,
+    storage,
+    statvfs_sample as _real_statvfs_sample,  # kept for the mutation proof only
+)
 from daemon.services.disk_watchdog.evaluator import Evaluator
 from daemon.services.disk_watchdog.fences import Fences
 
 from .conftest import FakeManager, FakeJobQueueService, make_sample
+
+
+# ── the two stubs the file exercises (NEVER the live host disk) ────────
+STUB_BREACH = 0.99  # sustained breach (>= cap_ratio 0.91)
+STUB_QUIET = 0.50  # no breach
+
+
+def _stub_statvfs(used_ratio):
+    """The narrowest seam the production code honors: ``sampler.tick``
+    calls ``statvfs_sample(mount)`` (a module global resolved at call
+    time), so replacing it makes the tick produce a DETERMINISTIC sample
+    without ever touching ``os.statvfs``."""
+
+    def _stub(mount, *, clock=None):
+        size = 100_000_000_000  # 100 GB (matches make_sample)
+        used = int(size * used_ratio)
+        return Sample(
+            mount=mount,
+            ts=storage.now_iso(),
+            size_bytes=size,
+            used_bytes=used,
+            avail_bytes=size - used,
+            used_ratio=used_ratio,
+        )
+
+    return _stub
+
+
+@pytest.fixture(autouse=True)
+def no_real_disk(monkeypatch):
+    """Spy guard — the real host disk must NEVER be consulted.
+
+    The production path goes through ``statvfs_sample`` (stubbed per
+    test). If any code path bypasses the stub and calls ``os.statvfs``
+    directly, this spy raises and the test goes RED — the mutation
+    proof that the hermeticity holds.
+    """
+    calls = {"n": 0}
+
+    def _spy(*_a, **_k):
+        calls["n"] += 1
+        raise AssertionError("REAL DISK CONSULTED — hermeticity violated")
+
+    monkeypatch.setattr("daemon.services.disk_watchdog.sampler.os.statvfs", _spy)
+    monkeypatch.setattr("os.statvfs", _spy, raising=False)
+    yield calls
+    assert calls["n"] == 0, "the real host disk was consulted during the test"
 
 
 def _cfg(**overrides):
@@ -156,9 +228,13 @@ def _make_service_with_samples(engine, samples):
 
 
 @pytest.mark.asyncio
-async def test_run_now_inside_24h_refused_with_rule6_text(engine):
+async def test_run_now_inside_24h_refused_with_rule6_text(engine, monkeypatch):
     """A manual run inside the 24h window is REFUSED with the rule-6
     text (a manual run is bound by the same fence)."""
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.sampler.statvfs_sample",
+        _stub_statvfs(STUB_BREACH),
+    )
     jobs = FakeJobQueueService()
     svc = _service(engine, job_service=jobs)
     svc.fences.record_anchor("disk-cleanup", "job-earlier")
@@ -185,9 +261,13 @@ async def test_run_now_inside_24h_refused_with_rule6_text(engine):
 
 
 @pytest.mark.asyncio
-async def test_run_now_unknown_census_refused(engine):
+async def test_run_now_unknown_census_refused(engine, monkeypatch):
     """A census that cannot be read (UNKNOWN) REFUSES a manual run —
     never 'none'."""
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.sampler.statvfs_sample",
+        _stub_statvfs(STUB_BREACH),
+    )
     jobs = FakeJobQueueService()
     svc = _service(engine, job_service=jobs, live_rows="UNREADABLE")
     _make_service_with_samples(
@@ -207,8 +287,12 @@ async def test_run_now_unknown_census_refused(engine):
 
 
 @pytest.mark.asyncio
-async def test_run_now_no_breach_dispatches_nothing(engine):
+async def test_run_now_no_breach_dispatches_nothing(engine, monkeypatch):
     """A manual run without a sustained breach dispatches NOTHING."""
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.sampler.statvfs_sample",
+        _stub_statvfs(STUB_QUIET),
+    )
     jobs = FakeJobQueueService()
     svc = _service(engine, job_service=jobs)
     result = await svc.run_now(reason="routine", requester_agent_id="ari")
@@ -218,9 +302,13 @@ async def test_run_now_no_breach_dispatches_nothing(engine):
 
 
 @pytest.mark.asyncio
-async def test_run_now_clear_fences_dispatches(engine):
+async def test_run_now_clear_fences_dispatches(engine, monkeypatch):
     """A manual run over a sustained breach with open fences dispatches
     through the daemon's queue (the authorised path)."""
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.sampler.statvfs_sample",
+        _stub_statvfs(STUB_BREACH),
+    )
     jobs = FakeJobQueueService()
     svc = _service(engine, job_service=jobs, live_rows=[])
     _make_service_with_samples(
