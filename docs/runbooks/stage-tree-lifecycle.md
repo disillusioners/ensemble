@@ -343,6 +343,69 @@ The count must be 0 — **COUNT THE MATCHES, NOT THE EXIT STATUS** (`grep -c` ex
 zero count, so the `|| true` is load-bearing). Run the scan from a cwd OUTSIDE the tree;
 boundary-anchored (a sibling sharing the prefix is NOT a hit).
 
+### S4b — THE EXECUTOR'S UID-SCOPED OCCUPANCY LEG (the closing gate's holder census)
+
+The snippet above is the MANUAL scan. The closing gate runs the MACHINE version of the same
+question, and the machine version is stricter on purpose: the manual scan reads `cwd` only,
+and on this host a `cwd`-only scan is a BLIND scan.
+
+**THE LEG, IN FULL.** The executor (`scripts/maintenance/retire_stage_trees.sh`) asks the
+decision core (`scripts/maintenance/disk_reclaim_eligibility.py`) for one verdict per
+candidate tree:
+
+1. **SCOPE — the tree OWNER's UID.** `owner_uid = os.stat(<tree>).st_uid`. A pid is IN SCOPE
+   only when its uid equals the owner's. The owner's uid comes from the `Uid:` line of
+   `/proc/<pid>/status` (first field = the REAL uid); when `status` is ABSENT the pid dir's
+   own owner is the fallback; when `status` is present but UNREADABLE — or neither source
+   works — that pid's uid is UNKNOWN and the verdict is UNKNOWN.
+2. **OTHER-UID PROCESSES ARE OUT OF SCOPE BY CONSTRUCTION.** A process running as another uid
+   cannot hold a nea-owned checkout, so it is neither a holder nor a blind spot: it never
+   enters the verdict. This is also what makes a COMPLETE scan possible on this host — the
+   root-owned `/proc` entries that are permanently unreadable to an unprivileged run are
+   out of scope, not inside it. The permanent PARTIAL census is a PRIVILEGE artifact, not a
+   reason to keep scanning blind.
+3. **LEGS — five per in-scope pid:** the `cwd` link, the `exe` link, EVERY
+   `/proc/<pid>/fd/*` link, the `maps` file (each line parsed with `maxsplit=5`; the 6th
+   field, when present, is the pathname) and the `cmdline` (ABSOLUTE-PATH tokens only).
+   Bracketed pseudo-paths (`[heap]`, `[stack]`, …) and non-absolute tokens are ignored. Every
+   path is resolved with `realpath` AFTER the trailing `" (deleted)"` suffix is stripped — a
+   deleted file is still a hold source, because the kernel keeps the inode alive.
+   The `exe`/`fd`/`maps`/`cmdline` legs close the ENSEMBLE-49 blind spot: a tree-local
+   interpreter is nobody's `cwd`, so a `cwd`-only scan cannot see it.
+4. **HELD** iff a resolved hold source lies WITHIN the tree, or — the **ANCESTOR-CWD CLAUSE**
+   (`OCCUPANCY_ANCESTOR_CWD_HOLDS`, a named constant in the core, so a future ruling is a
+   one-line change) — the tree lies WITHIN a process's resolved `cwd`. The scanner's OWN
+   process tree (itself, its direct children, its ancestors) is EXCLUDED: a scan must never
+   hold itself.
+5. **UNKNOWN ⇒ REFUSE.** A leg that cannot be read for any reason other than "the entry is
+   gone" (a `PermissionError`, any other `OSError`, an undeterminable uid, a failed scan) is
+   UNKNOWN, and UNKNOWN REFUSES: the tree is never removed behind an incomplete scan. `ENOENT`
+   is a RACE (the pid vanished mid-scan) — it is counted as vanished (telemetry, STDERR only)
+   and it is not a refusal.
+6. **THE RECEIPT.** Per candidate the verdict is `held` / `not-held` / `unknown`, printed on
+   the text line as `occupancy=<verdict>` (with its reason) and carried in `--json` as
+   `occupancy` / `occupancy_reason` / `occupancy_pids`. A refusal carries the token
+   `occupancy-held(<detail>)` or `occupancy-unknown(<detail>)`, which makes the verdict REFUSE
+   in BOTH dry-run and apply; in apply mode the fresh per-removal re-decision prints
+   `REFUSE(occupancy-unknown) <path> reason=<detail>` on STDERR and the tree is NEVER removed.
+
+**WHAT DID NOT CHANGE.** The D7 `held=` leg stays exactly as it is: the unscoped, `cwd`-only,
+tri-state census whose PARTIAL state degrades LOUDLY to `held=unknown(census-partial)`. The
+occupancy leg is ADDITIONAL and fails closed where the tri-state leg degrades loudly — the two
+coexist, and the stricter one decides the removal.
+
+**MEASURED ON THIS HOST (2026-12-16, dry-run from `/tmp`, real repo, no `--apply`).**
+uid-scoping collapses the blind set from 253 unscoped unreadable entries to **2 in-scope**
+ones: `2327019` (`systemd --user`) and `2327020` (`(sd-pam)`) — both same-uid (1000) but
+NON-DUMPABLE, so their `cwd`/`exe`/`fd`/`maps` are unreadable to the `nea` user even though
+their `status` is readable. Under §5 that makes the occupancy verdict **UNKNOWN** for every
+candidate, so the closing gate refuses all 17 candidates (`retire=0`) while those two
+processes live. The refusal is the SAFE direction, but it does mean the reclaim lane is
+BLOCKED on this host until the user-systemd manager exits or the ruling is refined (a
+refinement is a RULING change, not an implementation change — the leg is implemented
+literally). The ancestor-cwd clause did NOT fire on this host: no in-scope process had a cwd
+covering a candidate tree.
+
 ### S5 CLEAN
 `git -C <path> status --porcelain` prints nothing. Gitignored build outputs (`dist/`,
 `build/`, `frontend/node_modules/`, `frontend/dist/`, `.env`) do NOT count and are removed
