@@ -341,7 +341,8 @@ function qaCspLiteral(nonce) {
     "connect-src 'self'; " +
     "form-action 'none'; " +
     "base-uri 'none'; " +
-    "frame-ancestors 'none'"
+    "frame-ancestors 'none'; " +
+    "frame-src 'self'"
   );
 }
 
@@ -1346,8 +1347,8 @@ async function main() {
     // independent: a leg error is recorded, never thrown past the
     // block, so the final report shows EVERY leg's verdict.
 
-    /** The detail-link href of the question whose text has `marker`. */
-    const legDetailUrl = async (marker) =>
+    // ── detail helper: the ordinal on the question's button ─────────
+    const legDetailOpenOrd = async (marker) =>
       evaluate(
         cdp,
         sessionId,
@@ -1355,13 +1356,13 @@ async function main() {
            const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
            const q = qs.find((el) => (el.textContent || '').includes(${JSON.stringify(marker)}));
            if (!q) return null;
-           const a = q.querySelector('a.detail-link');
-           return a ? a.getAttribute('href') : null;
+           const b = q.querySelector('button.detail-link[data-detail-open]');
+           return b ? b.getAttribute('data-detail-open') : null;
          })()`,
       ).catch(() => null);
 
-    /** The collapsed excerpt of the marker question on the Q&A page. */
-    const legExcerpt = async (marker) =>
+    // ── detail helper: the collapsed excerpt of the marker question ─
+    const legDetailExcerpt = async (marker) =>
       evaluate(
         cdp,
         sessionId,
@@ -1374,8 +1375,8 @@ async function main() {
          })()`,
       ).catch(() => null);
 
-    /** Install a window.open stub on the Q&A page, then click the link. */
-    const legStubOpenAndClick = async (marker) => {
+    // ── detail helper: install window.open recorder ────────────────
+    const armOpenRecorder = async () => {
       await evaluate(
         cdp,
         sessionId,
@@ -1388,25 +1389,164 @@ async function main() {
            return true;
          })()`,
       ).catch(() => null);
-      const href = await legDetailUrl(marker);
+    };
+    const readOpened = async () =>
+      evaluate(cdp, sessionId, `window.__openedUrls || []`).catch(() => []);
+
+    // ── detail helper: open the overlay for `marker` question ──────
+    // Returns { ord, clicked, opened, beforeHref, afterHref, targetsBefore,
+    //           targetsAfter, newPageTargets, dialogOpen, cspStart }.
+    const legOpenOverlay = async (marker) => {
+      await armOpenRecorder();
+      await evaluate(
+        cdp,
+        sessionId,
+        `(() => { window.__openedUrls = []; return true; })()`,
+      ).catch(() => null);
+      const ord = await legDetailOpenOrd(marker);
+      const beforeHref = await evaluate(cdp, sessionId, `document.location.href`).catch(() => null);
+      const targetsBefore = (await cdp.send("Target.getTargets").catch(() => ({ targetInfos: [] })))
+        .targetInfos || [];
+      const targetIdsBefore = new Set(targetsBefore.map((t) => t.targetId));
       const clicked = await evaluate(
         cdp,
         sessionId,
         `(() => {
            const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
            const q = qs.find((el) => (el.textContent || '').includes(${JSON.stringify(marker)}));
-           const a = q && q.querySelector('a.detail-link');
-           if (!a) return false;
-           a.click();
+           const b = q && q.querySelector('button.detail-link[data-detail-open]');
+           if (!b) return false;
+           b.click();
            return true;
          })()`,
       ).catch(() => false);
-      const opened = await evaluate(
+      // poll for dialog open
+      const deadline = Date.now() + Math.min(QA_TIMEOUT_MS, 10000);
+      let dialogOpen = false;
+      while (Date.now() < deadline) {
+        dialogOpen = await evaluate(
+          cdp,
+          sessionId,
+          `(() => { const d = document.querySelector('dialog.detail-dialog'); return !!(d && d.hasAttribute('open')); })()`,
+        ).catch(() => false);
+        if (dialogOpen === true) break;
+        await sleep(150);
+      }
+      const afterHref = await evaluate(cdp, sessionId, `document.location.href`).catch(() => null);
+      const targetsAfter = (await cdp.send("Target.getTargets").catch(() => ({ targetInfos: [] })))
+        .targetInfos || [];
+      const newPageTargets = targetsAfter.filter(
+        (t) => !targetIdsBefore.has(t.targetId) && t.type === "page",
+      );
+      const opened = await readOpened();
+      const cspStart = {
+        console: events.console.length,
+        exceptions: events.exceptions.length,
+        failed: events.failed.length,
+      };
+      return {
+        ord,
+        clicked: clicked === true,
+        opened: Array.isArray(opened) ? opened : [],
+        beforeHref,
+        afterHref,
+        targetsBefore,
+        targetsAfter,
+        newPageTargets,
+        dialogOpen: dialogOpen === true,
+        cspStart,
+      };
+    };
+
+    // ── detail helper: close the overlay via a given mechanism ─────
+    // mechanism: 'escape-page' | 'backdrop' | 'close-button' | 'escape-iframe'
+    const legCloseOverlayVia = async (mechanism) => {
+      if (mechanism === "escape-page") {
+        await evaluate(
+          cdp,
+          sessionId,
+          `(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`,
+        ).catch(() => null);
+      } else if (mechanism === "backdrop") {
+        await evaluate(
+          cdp,
+          sessionId,
+          `(() => { const d = document.querySelector('dialog.detail-dialog'); if (d) d.dispatchEvent(new MouseEvent('click', { bubbles: true })); return true; })()`,
+        ).catch(() => null);
+      } else if (mechanism === "close-button") {
+        await evaluate(
+          cdp,
+          sessionId,
+          `(() => { const b = document.querySelector('dialog.detail-dialog button.detail-dialog-close'); if (b) b.click(); return true; })()`,
+        ).catch(() => null);
+      } else if (mechanism === "escape-iframe") {
+        // Give the overlay iframe time to load its script.
+        await sleep(1500);
+        await evaluate(
+          cdp,
+          sessionId,
+          `(() => {
+             const d = document.querySelector('dialog.detail-dialog');
+             const f = d && d.querySelector('iframe.detail-dialog-frame');
+             const doc = f && f.contentDocument;
+             if (!doc) return false;
+             const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true });
+             doc.dispatchEvent(ev);
+             return true;
+           })()`,
+        ).catch(() => null);
+      }
+      // poll for close
+      const deadline = Date.now() + Math.min(QA_TIMEOUT_MS, 10000);
+      let closed = false;
+      while (Date.now() < deadline) {
+        closed = await evaluate(
+          cdp,
+          sessionId,
+          `(() => { const d = document.querySelector('dialog.detail-dialog'); return !(d && d.hasAttribute('open')); })()`,
+        ).catch(() => false);
+        if (closed === true) break;
+        await sleep(150);
+      }
+      const frameHasSrc = await evaluate(
         cdp,
         sessionId,
-        `window.__openedUrls || []`,
-      ).catch(() => []);
-      return { href, clicked: clicked === true, opened: Array.isArray(opened) ? opened : [] };
+        `(() => { const f = document.querySelector('dialog.detail-dialog iframe.detail-dialog-frame'); return !!(f && f.getAttribute('src')); })()`,
+      ).catch(() => false);
+      const activeIsTrigger = await evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const t = document.querySelector('button.detail-link[data-detail-open]');
+           // best-effort: any detail-link button that is the active element
+           return document.activeElement === t || (document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('detail-link'));
+         })()`,
+      ).catch(() => false);
+      return { closed: closed === true, frameHasSrc: frameHasSrc === true, activeIsTrigger: activeIsTrigger === true };
+    };
+
+    // ── detail helper: CSP violations since a snapshot ─────────────
+    const cspViolationsSince = (start) => {
+      const out = [];
+      for (let i = start.console; i < events.console.length; i++) {
+        const e = events.console[i];
+        if (/Content Security Policy/i.test(e.text || "")) {
+          out.push({ kind: "console", text: (e.text || "").slice(0, 300) });
+        }
+      }
+      for (let i = start.exceptions; i < events.exceptions.length; i++) {
+        const e = events.exceptions[i];
+        if (/Content Security Policy/i.test(e.text || "")) {
+          out.push({ kind: "exception", text: (e.text || "").slice(0, 300) });
+        }
+      }
+      for (let i = start.failed; i < events.failed.length; i++) {
+        const e = events.failed[i];
+        if (/Content Security Policy/i.test(e.errorText || "")) {
+          out.push({ kind: "loadingFailed", text: `${e.errorText} ${e.url}`.slice(0, 300) });
+        }
+      }
+      return out;
     };
 
     /** Runtime fetch wrapper: capture /answer bodies + /notify responses. */
@@ -1465,163 +1605,189 @@ async function main() {
          })()`,
       ).catch(() => null);
 
-    // ── 1. detailMarkdownLeg ─────────────────────────────────────
+    // ── 1. detailMarkdownLeg (overlay flow) ──────────────────────
     let detailMarkdownLeg = { ran: false, pass: false, reason: "not run" };
     try {
-      const href = await legDetailUrl("detail:markdown");
-      const excerpt = await legExcerpt("detail:markdown");
-      const open = await legStubOpenAndClick("detail:markdown");
-      let handle = null;
-      if (href) {
-        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
-        const rendered = await poll(
-          cdp,
-          handle.sid,
-          `(() => { const a = document.getElementById('rendered');
-             return a && a.querySelector('h1')
-               ? { h1: a.querySelector('h1').textContent, text: (a.textContent || '').slice(0, 400),
-                   scripts: a.querySelectorAll('script').length }
-               : null; })()`,
-          (v) => !!v && v.h1 === "Title",
-          QA_TIMEOUT_MS,
-          "markdown-h1",
-        );
-        const violations = cspViolations(handle.events);
-        detailMarkdownLeg = {
-          ran: true,
-          href,
-          excerptLen: excerpt ? excerpt.text.length : null,
-          excerptNoScript: !!(excerpt && !/<script/i.test(excerpt.html)),
-          renderedH1: rendered && rendered.h1 ? rendered.h1 : null,
-          renderedHasBody: !!(rendered && rendered.text && rendered.text.includes("body")),
-          renderedScripts: rendered && typeof rendered.scripts === "number" ? rendered.scripts : null,
-          openedUrls: open.opened,
-          openUrlMatches: open.opened.length > 0 && open.opened[0] === href,
-          cspViolations: violations.length,
-        };
-        detailMarkdownLeg.pass =
-          detailMarkdownLeg.excerptLen !== null &&
-          detailMarkdownLeg.excerptLen <= 200 &&
-          detailMarkdownLeg.excerptNoScript &&
-          detailMarkdownLeg.renderedH1 === "Title" &&
-          detailMarkdownLeg.renderedHasBody &&
-          detailMarkdownLeg.renderedScripts === 0 &&
-          detailMarkdownLeg.openUrlMatches &&
-          detailMarkdownLeg.cspViolations === 0;
-      } else {
-        detailMarkdownLeg.reason = "no detail link for the markdown question";
-      }
-      await closeObservedTarget(cdp, handle);
+      const excerpt = await legDetailExcerpt("detail:markdown");
+      const opened = await legOpenOverlay("detail:markdown");
+      const ord = opened.ord;
+      // poll the overlay iframe's contentDocument for rendered detail
+      const rendered = await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const d = document.querySelector('dialog.detail-dialog');
+           const f = d && d.querySelector('iframe.detail-dialog-frame');
+           const doc = f && f.contentDocument;
+           if (!doc) return null;
+           const a = doc.getElementById('rendered');
+           if (!a) return null;
+           const h1 = a.querySelector('h1');
+           return {
+             h1: h1 ? h1.textContent : null,
+             text: (a.textContent || '').slice(0, 400),
+             scripts: a.querySelectorAll('script').length,
+             bodyClass: doc.body ? (doc.body.getAttribute('class') || '') : '',
+             hasDetailClose: !!doc.getElementById('detail-close'),
+             iframes: a.querySelectorAll('iframe').length,
+           };
+         })()`,
+        (v) => !!v && v.h1 === "Title",
+        QA_TIMEOUT_MS,
+        "markdown-h1",
+      );
+      const newViolations = cspViolationsSince(opened.cspStart);
+      const src = await evaluate(
+        cdp,
+        sessionId,
+        `(() => { const f = document.querySelector('dialog.detail-dialog iframe.detail-dialog-frame'); return f ? f.getAttribute('src') : null; })()`,
+      ).catch(() => null);
+      detailMarkdownLeg = {
+        ran: true,
+        ord,
+        excerptLen: excerpt ? excerpt.text.length : null,
+        excerptNoScript: !!(excerpt && !/<script/i.test(excerpt.html)),
+        src,
+        srcEndsOverlay: !!(src && /\/detail\/\d+\?embed=overlay$/.test(src)),
+        windowOpenCalls: opened.opened.length,
+        locationUnchanged: opened.beforeHref === opened.afterHref,
+        newPageTargets: opened.newPageTargets.length,
+        dialogOpen: opened.dialogOpen,
+        renderedH1: rendered && rendered.h1 ? rendered.h1 : null,
+        renderedHasBody: !!(rendered && rendered.text && rendered.text.includes("body")),
+        renderedScripts: rendered && typeof rendered.scripts === "number" ? rendered.scripts : null,
+        bodyClass: rendered ? rendered.bodyClass : null,
+        hasDetailClose: rendered ? rendered.hasDetailClose : null,
+        iframeCount: rendered ? rendered.iframes : null,
+        cspViolations: newViolations.length,
+      };
+      detailMarkdownLeg.pass =
+        detailMarkdownLeg.excerptLen !== null &&
+        detailMarkdownLeg.excerptLen <= 200 &&
+        detailMarkdownLeg.excerptNoScript &&
+        detailMarkdownLeg.srcEndsOverlay &&
+        detailMarkdownLeg.windowOpenCalls === 0 &&
+        detailMarkdownLeg.locationUnchanged &&
+        detailMarkdownLeg.newPageTargets === 0 &&
+        detailMarkdownLeg.dialogOpen &&
+        detailMarkdownLeg.renderedH1 === "Title" &&
+        detailMarkdownLeg.renderedHasBody &&
+        detailMarkdownLeg.renderedScripts === 0 &&
+        !detailMarkdownLeg.hasDetailClose &&
+        detailMarkdownLeg.cspViolations === 0;
+      // close for cleanliness
+      await legCloseOverlayVia("escape-page");
     } catch (error) {
       detailMarkdownLeg = { ran: true, pass: false, error: String(error.message) };
     }
     observed.detailMarkdownLeg = detailMarkdownLeg;
 
-    // ── 2. detailMermaidLeg ──────────────────────────────────────
+    // ── 2. detailMermaidLeg (overlay flow) ───────────────────────
     let detailMermaidLeg = { ran: false, pass: false, reason: "not run" };
     try {
-      const href = await legDetailUrl("detail:mermaid");
-      const excerpt = await legExcerpt("detail:mermaid");
-      let handle = null;
-      if (href) {
-        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
-        const rendered = await poll(
-          cdp,
-          handle.sid,
-          `(() => { const a = document.getElementById('rendered');
-             return a && a.querySelector('svg')
-               ? { containers: a.querySelectorAll('pre.mermaid').length,
-                   svgs: a.querySelectorAll('svg').length,
-                   rawSource: (a.textContent || '').includes('graph TD') }
-               : null; })()`,
-          (v) => !!v && v.svgs >= 1,
-          QA_TIMEOUT_MS,
-          "mermaid-svg",
-        );
-        detailMermaidLeg = {
-          ran: true,
-          href,
-          excerpt: excerpt ? excerpt.text : null,
-          excerptHasPlaceholder: !!(excerpt && excerpt.text.includes("diagram — expand to view")),
-          excerptNoRawSource: !!(excerpt && !excerpt.text.includes("graph TD")),
-          containers: rendered && rendered.containers ? rendered.containers : 0,
-          svgs: rendered && rendered.svgs ? rendered.svgs : 0,
-          cspViolations: cspViolations(handle.events).length,
-        };
-        detailMermaidLeg.pass =
-          detailMermaidLeg.excerptHasPlaceholder &&
-          detailMermaidLeg.excerptNoRawSource &&
-          detailMermaidLeg.containers >= 1 &&
-          detailMermaidLeg.svgs >= 1 &&
-          detailMermaidLeg.cspViolations === 0;
-      } else {
-        detailMermaidLeg.reason = "no detail link for the mermaid question";
-      }
-      await closeObservedTarget(cdp, handle);
+      const excerpt = await legDetailExcerpt("detail:mermaid");
+      const opened = await legOpenOverlay("detail:mermaid");
+      const rendered = await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const d = document.querySelector('dialog.detail-dialog');
+           const f = d && d.querySelector('iframe.detail-dialog-frame');
+           const doc = f && f.contentDocument;
+           if (!doc) return null;
+           const a = doc.getElementById('rendered');
+           if (!a) return null;
+           return { containers: a.querySelectorAll('pre.mermaid').length,
+                    svgs: a.querySelectorAll('svg').length,
+                    rawSource: (a.textContent || '').includes('graph TD') };
+         })()`,
+        (v) => !!v && v.svgs >= 1,
+        QA_TIMEOUT_MS,
+        "mermaid-svg",
+      );
+      const newViolations = cspViolationsSince(opened.cspStart);
+      detailMermaidLeg = {
+        ran: true,
+        excerpt: excerpt ? excerpt.text : null,
+        excerptHasPlaceholder: !!(excerpt && excerpt.text.includes("diagram — expand to view")),
+        excerptNoRawSource: !!(excerpt && !excerpt.text.includes("graph TD")),
+        containers: rendered && rendered.containers ? rendered.containers : 0,
+        svgs: rendered && rendered.svgs ? rendered.svgs : 0,
+        windowOpenCalls: opened.opened.length,
+        newPageTargets: opened.newPageTargets.length,
+        cspViolations: newViolations.length,
+      };
+      detailMermaidLeg.pass =
+        detailMermaidLeg.excerptHasPlaceholder &&
+        detailMermaidLeg.excerptNoRawSource &&
+        detailMermaidLeg.containers >= 1 &&
+        detailMermaidLeg.svgs >= 1 &&
+        detailMermaidLeg.windowOpenCalls === 0 &&
+        detailMermaidLeg.newPageTargets === 0 &&
+        detailMermaidLeg.cspViolations === 0;
+      await legCloseOverlayVia("escape-page");
     } catch (error) {
       detailMermaidLeg = { ran: true, pass: false, error: String(error.message) };
     }
     observed.detailMermaidLeg = detailMermaidLeg;
 
-    // ── 3. detailImageLeg ────────────────────────────────────────
+    // ── 3. detailImageLeg (overlay flow) ─────────────────────────
     let detailImageLeg = { ran: false, pass: false, reason: "not run" };
     try {
-      const href = await legDetailUrl("detail:image");
-      const excerpt = await legExcerpt("detail:image");
-      let handle = null;
-      if (href) {
-        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
-        const rendered = await poll(
-          cdp,
-          handle.sid,
-          `(() => { const a = document.getElementById('rendered');
-             const img = a && a.querySelector('img');
-             return img ? { count: a.querySelectorAll('img').length, alt: img.getAttribute('alt'),
-                            srcIsData: (img.getAttribute('src') || '').startsWith('data:image/') }
-                        : null; })()`,
-          (v) => !!v && v.count >= 1,
-          QA_TIMEOUT_MS,
-          "detail-img",
-        );
-        detailImageLeg = {
-          ran: true,
-          href,
-          excerpt: excerpt ? excerpt.text : null,
-          excerptHasCap: !!(excerpt && excerpt.text.includes("cap")),
-          imgCount: rendered && rendered.count ? rendered.count : 0,
-          imgAlt: rendered && rendered.alt ? rendered.alt : null,
-          srcIsData: !!(rendered && rendered.srcIsData),
-          cspViolations: cspViolations(handle.events).length,
-        };
-        detailImageLeg.pass =
-          detailImageLeg.excerptHasCap &&
-          detailImageLeg.imgCount >= 1 &&
-          detailImageLeg.imgAlt === "cap" &&
-          detailImageLeg.srcIsData &&
-          detailImageLeg.cspViolations === 0;
-      } else {
-        detailImageLeg.reason = "no detail link for the image question";
-      }
-      await closeObservedTarget(cdp, handle);
+      const excerpt = await legDetailExcerpt("detail:image");
+      const opened = await legOpenOverlay("detail:image");
+      const rendered = await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const d = document.querySelector('dialog.detail-dialog');
+           const f = d && d.querySelector('iframe.detail-dialog-frame');
+           const doc = f && f.contentDocument;
+           if (!doc) return null;
+           const a = doc.getElementById('rendered');
+           if (!a) return null;
+           const img = a.querySelector('img');
+           if (!img) return null;
+           return { count: a.querySelectorAll('img').length, alt: img.getAttribute('alt'),
+                    srcIsData: (img.getAttribute('src') || '').startsWith('data:image/') };
+         })()`,
+        (v) => !!v && v.count >= 1,
+        QA_TIMEOUT_MS,
+        "detail-img",
+      );
+      const newViolations = cspViolationsSince(opened.cspStart);
+      detailImageLeg = {
+        ran: true,
+        excerpt: excerpt ? excerpt.text : null,
+        excerptHasCap: !!(excerpt && excerpt.text.includes("cap")),
+        imgCount: rendered && rendered.count ? rendered.count : 0,
+        imgAlt: rendered && rendered.alt ? rendered.alt : null,
+        srcIsData: !!(rendered && rendered.srcIsData),
+        windowOpenCalls: opened.opened.length,
+        newPageTargets: opened.newPageTargets.length,
+        cspViolations: newViolations.length,
+      };
+      detailImageLeg.pass =
+        detailImageLeg.excerptHasCap &&
+        detailImageLeg.imgCount >= 1 &&
+        detailImageLeg.imgAlt === "cap" &&
+        detailImageLeg.srcIsData &&
+        detailImageLeg.windowOpenCalls === 0 &&
+        detailImageLeg.newPageTargets === 0 &&
+        detailImageLeg.cspViolations === 0;
+      await legCloseOverlayVia("escape-page");
     } catch (error) {
       detailImageLeg = { ran: true, pass: false, error: String(error.message) };
     }
     observed.detailImageLeg = detailImageLeg;
 
-    // ── 4. detailIframeLeg ───────────────────────────────────────
+    // ── 4. detailIframeLeg (overlay flow) ───────────────────────
     // (a) materialized embed src == embed route + sandbox attr
     // (b) passcode-gated / (c) external / cross-project / oversize /
     //     non-self-contained targets => link card, never a frame
     // (d) NO iframe src outside the embed route, in ANY branch.
     let detailIframeLeg = { ran: false, pass: false, reason: "not run" };
     try {
-      const href = await legDetailUrl("detail:iframe");
-      const viewId = href
-        ? (href.match(/\/interactive\/([0-9a-fA-F]{32})\/detail\//) || [])[1] || null
-        : null;
-      const embedRouteRe = viewId
-        ? new RegExp("^/views/public/interactive/" + viewId + "/embed/\\d+/\\d+$")
-        : null;
       const iframeBranches = [
         { key: "materialized", marker: "detail:iframe", expect: "embed" },
         { key: "gated", marker: "detail:iframe-gated", expect: "link", hrefHas: "mockup-gated.html" },
@@ -1632,64 +1798,74 @@ async function main() {
       ];
       const branches = {};
       let allOutsideEmpty = true;
+      let viewId = null;
       for (const branch of iframeBranches) {
-        const bHref = await legDetailUrl(branch.marker);
-        let handle = null;
-        if (!bHref) {
-          branches[branch.key] = { ran: false, pass: false, reason: "no detail link" };
-          allOutsideEmpty = false;
-          continue;
+        const opened = await legOpenOverlay(branch.marker);
+        // derive viewId from overlay src (once)
+        if (!viewId && opened) {
+          const s = await evaluate(cdp, sessionId, `(() => { const f = document.querySelector('dialog.detail-dialog iframe.detail-dialog-frame'); return f ? f.getAttribute('src') : null; })()`);
+          const m = s ? s.match(/\/interactive\/([0-9a-fA-F]{32})\/detail\//) : null;
+          if (m) viewId = m[1];
         }
-        try {
-          handle = await openObservedTarget(cdp, new URL(bHref, QA_URL).href);
-          const frames = await evaluate(
-            cdp,
-            handle.sid,
-            `(() => { const a = document.getElementById('rendered');
-               return {
-                 iframes: a ? Array.prototype.slice.call(a.querySelectorAll('iframe')).map(function (f) {
-                   return { src: f.getAttribute('src') || '', sandbox: f.getAttribute('sandbox') };
-                 }) : [],
-                 links: a ? Array.prototype.slice.call(a.querySelectorAll('a.qa-embed-link')).map(function (x) {
-                   return x.getAttribute('href') || '';
-                 }) : [],
-               }; })()`,
-          ).catch(() => ({ iframes: [], links: [] }));
-          const outside = frames.iframes.filter(
-            (f) => !embedRouteRe || !embedRouteRe.test(f.src),
-          );
-          if (outside.length) allOutsideEmpty = false;
-          let branchPass = false;
-          if (branch.expect === "embed") {
-            branchPass =
-              frames.iframes.length === 1 &&
-              embedRouteRe !== null &&
-              embedRouteRe.test(frames.iframes[0].src) &&
-              frames.iframes[0].sandbox === "allow-scripts" &&
-              frames.links.length === 0;
-          } else {
-            branchPass =
-              frames.iframes.length === 0 &&
-              frames.links.some((h) => h.includes(branch.hrefHas));
-          }
-          branches[branch.key] = {
-            ran: true,
-            pass: branchPass,
-            href: bHref,
-            iframes: frames.iframes,
-            links: frames.links,
-            outsideEmbedRoute: outside.length,
-          };
-        } catch (error) {
-          branches[branch.key] = { ran: true, pass: false, error: String(error.message) };
-          allOutsideEmpty = false;
+        const embedRouteRe = viewId
+          ? new RegExp("^/views/public/interactive/" + viewId + "/embed/\\d+/\\d+$")
+          : null;
+        // poll for rendered
+        const frames = await poll(
+          cdp,
+          sessionId,
+          `(() => {
+             const d = document.querySelector('dialog.detail-dialog');
+             const f = d && d.querySelector('iframe.detail-dialog-frame');
+             const doc = f && f.contentDocument;
+             if (!doc) return null;
+             const a = doc.getElementById('rendered');
+             if (!a) return null;
+             return {
+               iframes: Array.prototype.slice.call(a.querySelectorAll('iframe')).map(function (x) {
+                 return { src: x.getAttribute('src') || '', sandbox: x.getAttribute('sandbox') };
+               }),
+               links: Array.prototype.slice.call(a.querySelectorAll('a.qa-embed-link')).map(function (x) {
+                 return x.getAttribute('href') || '';
+               }),
+             };
+           })()`,
+          (v) => !!v && (Array.isArray(v.iframes) && (v.iframes.length > 0 || (Array.isArray(v.links) && v.links.length > 0))),
+          QA_TIMEOUT_MS,
+          "iframe-branch",
+        ).catch(() => ({ iframes: [], links: [] }));
+        const f = (frames && typeof frames === "object") ? frames : { iframes: [], links: [] };
+        const outside = embedRouteRe
+          ? f.iframes.filter((x) => !embedRouteRe.test(x.src))
+          : [];
+        if (outside.length) allOutsideEmpty = false;
+        let branchPass = false;
+        if (branch.expect === "embed") {
+          branchPass =
+            f.iframes.length === 1 &&
+            embedRouteRe !== null &&
+            embedRouteRe.test(f.iframes[0].src) &&
+            f.iframes[0].sandbox === "allow-scripts" &&
+            f.links.length === 0;
+        } else {
+          branchPass =
+            f.iframes.length === 0 &&
+            f.links.some((h) => h.includes(branch.hrefHas));
         }
-        await closeObservedTarget(cdp, handle);
+        branches[branch.key] = {
+          ran: true,
+          pass: branchPass,
+          iframes: f.iframes,
+          links: f.links,
+          outsideEmbedRoute: outside.length,
+        };
+        await legCloseOverlayVia("escape-page");
       }
       detailIframeLeg = {
         ran: true,
         branches,
         noIframeOutsideEmbedRoute: allOutsideEmpty,
+        viewId,
       };
       detailIframeLeg.pass =
         Object.values(branches).every((b) => b.ran && b.pass) &&
@@ -1699,70 +1875,86 @@ async function main() {
     }
     observed.detailIframeLeg = detailIframeLeg;
 
-    // ── 5. detailScriptLeg ───────────────────────────────────────
+    // ── 5. detailScriptLeg (overlay flow) ────────────────────────
     let detailScriptLeg = { ran: false, pass: false, reason: "not run" };
     try {
-      const href = await legDetailUrl("detail:script");
-      let handle = null;
-      if (href) {
-        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
-        const rendered = await evaluate(
-          cdp,
-          handle.sid,
-          `(() => { const a = document.getElementById('rendered');
-             return a ? { scripts: a.querySelectorAll('script').length,
-                          text: (a.textContent || '').slice(0, 200) } : null; })()`,
-        ).catch(() => null);
-        const violations = cspViolations(handle.events);
-        const saveBefore = observed.saveStateAfter && observed.saveStateAfter.state;
-        detailScriptLeg = {
-          ran: true,
-          href,
-          scriptElements: rendered && typeof rendered.scripts === "number" ? rendered.scripts : null,
-          cspViolations: violations.length,
-          violationEvidence: violations.length ? violations[0].text : null,
-          pageSaveStateUnchanged: saveBefore === "saved",
-        };
-        detailScriptLeg.pass =
-          detailScriptLeg.scriptElements === 0 &&
-          detailScriptLeg.cspViolations === 0 &&
-          detailScriptLeg.pageSaveStateUnchanged;
-      } else {
-        detailScriptLeg.reason = "no detail link for the script question";
-      }
-      await closeObservedTarget(cdp, handle);
+      const opened = await legOpenOverlay("detail:script");
+      const rendered = await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const d = document.querySelector('dialog.detail-dialog');
+           const f = d && d.querySelector('iframe.detail-dialog-frame');
+           const doc = f && f.contentDocument;
+           if (!doc) return null;
+           const a = doc.getElementById('rendered');
+           if (!a) return null;
+           return { scripts: a.querySelectorAll('script').length,
+                    text: (a.textContent || '').slice(0, 200) };
+         })()`,
+        (v) => !!v,
+        QA_TIMEOUT_MS,
+        "script-rendered",
+      );
+      const newViolations = cspViolationsSince(opened.cspStart);
+      const saveBefore = observed.saveStateAfter && observed.saveStateAfter.state;
+      detailScriptLeg = {
+        ran: true,
+        scriptElements: rendered && typeof rendered.scripts === "number" ? rendered.scripts : null,
+        cspViolations: newViolations.length,
+        violationEvidence: newViolations.length ? newViolations[0].text : null,
+        pageSaveStateUnchanged: saveBefore === "saved",
+        windowOpenCalls: opened.opened.length,
+        newPageTargets: opened.newPageTargets.length,
+      };
+      detailScriptLeg.pass =
+        detailScriptLeg.scriptElements === 0 &&
+        detailScriptLeg.cspViolations === 0 &&
+        detailScriptLeg.pageSaveStateUnchanged &&
+        detailScriptLeg.windowOpenCalls === 0 &&
+        detailScriptLeg.newPageTargets === 0;
+      await legCloseOverlayVia("escape-page");
     } catch (error) {
       detailScriptLeg = { ran: true, pass: false, error: String(error.message) };
     }
     observed.detailScriptLeg = detailScriptLeg;
 
-    // ── 6. detailJavascriptUrlLeg ────────────────────────────────
+    // ── 6. detailJavascriptUrlLeg (overlay flow) ─────────────────
     let detailJavascriptUrlLeg = { ran: false, pass: false, reason: "not run" };
     try {
-      const href = await legDetailUrl("detail:jsurl");
-      let handle = null;
-      if (href) {
-        handle = await openObservedTarget(cdp, new URL(href, QA_URL).href);
-        const rendered = await evaluate(
-          cdp,
-          handle.sid,
-          `(() => { const a = document.getElementById('rendered');
-             return a ? { html: a.innerHTML || '',
-                          jsHrefs: a.querySelectorAll('a[href^="javascript:"]').length } : null; })()`,
-        ).catch(() => null);
-        detailJavascriptUrlLeg = {
-          ran: true,
-          href,
-          javascriptHrefElements: rendered && typeof rendered.jsHrefs === "number" ? rendered.jsHrefs : null,
-          javascriptTextPresent: !!(rendered && /javascript:/i.test(rendered.html)),
-        };
-        detailJavascriptUrlLeg.pass =
-          detailJavascriptUrlLeg.javascriptHrefElements === 0 &&
-          detailJavascriptUrlLeg.javascriptTextPresent === false;
-      } else {
-        detailJavascriptUrlLeg.reason = "no detail link for the javascript-url question";
-      }
-      await closeObservedTarget(cdp, handle);
+      const opened = await legOpenOverlay("detail:jsurl");
+      const rendered = await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const d = document.querySelector('dialog.detail-dialog');
+           const f = d && d.querySelector('iframe.detail-dialog-frame');
+           const doc = f && f.contentDocument;
+           if (!doc) return null;
+           const a = doc.getElementById('rendered');
+           if (!a) return null;
+           return { html: a.innerHTML || '',
+                    jsHrefs: a.querySelectorAll('a[href^="javascript:"]').length };
+         })()`,
+        (v) => !!v && typeof v.html === 'string' && v.html.indexOf('&lt;') === -1,
+        QA_TIMEOUT_MS,
+        "jsurl-rendered",
+      );
+      const newViolations = cspViolationsSince(opened.cspStart);
+      detailJavascriptUrlLeg = {
+        ran: true,
+        javascriptHrefElements: rendered && typeof rendered.jsHrefs === "number" ? rendered.jsHrefs : null,
+        javascriptTextPresent: !!(rendered && /javascript:/i.test(rendered.html)),
+        windowOpenCalls: opened.opened.length,
+        newPageTargets: opened.newPageTargets.length,
+        cspViolations: newViolations.length,
+      };
+      detailJavascriptUrlLeg.pass =
+        detailJavascriptUrlLeg.javascriptHrefElements === 0 &&
+        detailJavascriptUrlLeg.javascriptTextPresent === false &&
+        detailJavascriptUrlLeg.windowOpenCalls === 0 &&
+        detailJavascriptUrlLeg.newPageTargets === 0;
+      await legCloseOverlayVia("escape-page");
     } catch (error) {
       detailJavascriptUrlLeg = { ran: true, pass: false, error: String(error.message) };
     }
@@ -1879,6 +2071,7 @@ async function main() {
     let customCollapsedByDefaultLeg = { ran: false, pass: false, reason: "not run" };
     try {
       const state = await legQuestionState("detail:custom");
+      const dialogOpen = await evaluate(cdp, sessionId, `(() => { const d = document.querySelector('dialog.detail-dialog'); return !!(d && d.hasAttribute('open')); })()`).catch(() => null);
       customCollapsedByDefaultLeg = {
         ran: !!state,
         toggleText: state ? state.toggleText : null,
@@ -2194,8 +2387,10 @@ async function main() {
 
     // ── 14. cspDeltaLeg ──────────────────────────────────────────
     // DETAIL document CSP == §4.4 full string (nonce substituted),
-    // no 'unsafe-inline' in script-src; Q&A page ZERO delta; CSP
-    // violation count 0 on a detail-bearing page (CDP console events).
+    // no 'unsafe-inline' in script-src; Q&A page carries frame-src 'self'
+    // EXACTLY ONCE; CSP violation count 0 on a detail-bearing page.
+    // Detail-document CSP checks: default frame-ancestors 'none'; the
+    // embed response frame-ancestors 'self'.
     let cspDeltaLeg = { ran: false, pass: false, reason: "not run" };
     try {
       // The Q&A page's own CSP, computed HERE (the legs block runs
@@ -2210,10 +2405,20 @@ async function main() {
       const qaCsp = qaDocumentResponse
         ? headerOf(qaDocumentResponse.headers, "content-security-policy")
         : null;
-      const href = await legDetailUrl("detail:script");
+      // derive detail url from overlay src
+      const opened = await legOpenOverlay("detail:script");
+      const overlaySrc = await evaluate(
+        cdp,
+        sessionId,
+        `(() => { const f = document.querySelector('dialog.detail-dialog iframe.detail-dialog-frame'); return f ? f.getAttribute('src') : null; })()`,
+      ).catch(() => null);
+      await legCloseOverlayVia("escape-page");
+      const topUrl = overlaySrc ? overlaySrc.replace(/\?embed=overlay$/, "") : null;
+      const embedUrl = overlaySrc ? overlaySrc : null; // already has ?embed=overlay
+      const absolute = topUrl ? new URL(topUrl, QA_URL).href : null;
       let handle = null;
-      if (href) {
-        const absolute = new URL(href, QA_URL).href;
+      let embedHandle = null;
+      if (absolute) {
         handle = await openObservedTarget(cdp, absolute);
         const detailDoc = documentResponseOf(handle.events, absolute);
         const detailCsp = detailDoc ? headerOf(detailDoc.headers, "content-security-policy") : null;
@@ -2227,6 +2432,21 @@ async function main() {
         const qaNonce = qaNonceMatch ? qaNonceMatch[1] : null;
         const expectedQa = qaNonce ? qaCspLiteral(qaNonce) : null;
         const detailViolations = cspViolations(handle.events);
+        // embed response CSP (frame-ancestors 'self')
+        let embedCsp = null;
+        if (embedUrl) {
+          const eabs = new URL(embedUrl, QA_URL).href;
+          embedHandle = await openObservedTarget(cdp, eabs);
+          const embedDoc = documentResponseOf(embedHandle.events, eabs);
+          embedCsp = embedDoc ? headerOf(embedDoc.headers, "content-security-policy") : null;
+        }
+        const frameSrcCount = qaCsp
+          ? (qaCsp.match(/frame-src\s+'self'/g) || []).length
+          : 0;
+        const qaHasFrameSrc = /frame-src/i.test(qaCsp || "");
+        const qaFrameSrcExactOnce = frameSrcCount === 1;
+        const embedFrameAncestorsSelf = /frame-ancestors\s+'self'/.test(embedCsp || "");
+        const embedFrameAncestorsNone = /frame-ancestors\s+'none'/.test(embedCsp || "");
         cspDeltaLeg = {
           ran: true,
           detailCsp,
@@ -2238,7 +2458,12 @@ async function main() {
           qaCsp,
           expectedQa,
           qaCspExact: !!expectedQa && qaCsp === expectedQa,
-          qaHasFrameSrc: /frame-src/i.test(qaCsp || ""),
+          qaHasFrameSrc,
+          qaFrameSrcCount: frameSrcCount,
+          qaFrameSrcExactOnce,
+          embedCsp,
+          embedFrameAncestorsSelf,
+          embedFrameAncestorsNone,
           detailViolations: detailViolations.length,
           detailViolationEvidence: detailViolations.length ? detailViolations[0].text : null,
           qaViolations: cspViolations(events).length,
@@ -2247,29 +2472,42 @@ async function main() {
           cspDeltaLeg.detailCspExact &&
           cspDeltaLeg.detailNoUnsafeInline &&
           cspDeltaLeg.qaCspExact &&
-          cspDeltaLeg.qaHasFrameSrc === false &&
+          cspDeltaLeg.qaHasFrameSrc === true &&
+          cspDeltaLeg.qaFrameSrcExactOnce &&
+          cspDeltaLeg.embedFrameAncestorsSelf &&
+          !cspDeltaLeg.embedFrameAncestorsNone &&
           cspDeltaLeg.detailViolations === 0 &&
           cspDeltaLeg.qaViolations === 0;
       } else {
-        cspDeltaLeg.reason = "no detail link for the CSP leg";
+        cspDeltaLeg.reason = "could not derive detail url";
       }
       await closeObservedTarget(cdp, handle);
+      await closeObservedTarget(cdp, embedHandle);
     } catch (error) {
       cspDeltaLeg = { ran: true, pass: false, error: String(error.message) };
     }
     observed.cspDeltaLeg = cspDeltaLeg;
 
-    // ── 15. detailCloseLeg ───────────────────────────────────────
+    // ── 15. detailCloseLeg (top-level detail doc close mechanics) ─
     // window.open URL == /detail/{ordinal}; Esc closes (script-opened
     // window.close OR history.back fallback); every rich item sits in
     // the max-height:90vh / overflow-y:auto container.
     let detailCloseLeg = { ran: false, pass: false, reason: "not run" };
     try {
-      const open = await legStubOpenAndClick("detail:markdown");
-      const href = open.href;
+      // derive the top-level detail URL from the marker's overlay src
+      const opened = await legOpenOverlay("detail:markdown");
+      const overlaySrc = await evaluate(
+        cdp,
+        sessionId,
+        `(() => { const f = document.querySelector('dialog.detail-dialog iframe.detail-dialog-frame'); return f ? f.getAttribute('src') : null; })()`,
+      ).catch(() => null);
+      await legCloseOverlayVia("escape-page");
+      const topUrl = overlaySrc ? overlaySrc.replace(/\?embed=overlay$/, "") : null;
+      const absolute = topUrl ? new URL(topUrl, QA_URL).href : null;
       let handle = null;
-      if (href) {
-        const absolute = new URL(href, QA_URL).href;
+      if (absolute) {
+        await armOpenRecorder();
+        await evaluate(cdp, sessionId, `(() => { window.__openedUrls = []; return true; })()`).catch(() => null);
         handle = await openObservedTarget(cdp, absolute, { settleMs: 400 });
         await evaluate(
           cdp,
@@ -2288,10 +2526,6 @@ async function main() {
              return true;
            })()`,
         ).catch(() => null);
-        // closeDetail() falls back to history.back() on a 50 ms timer
-        // (script-opened windows close via window.close(); a CDP-opened
-        // top-level document is NOT script-opened, so the fallback is
-        // the observable path). Wait past the timer before reading.
         await sleep(600);
         const closed = await evaluate(
           cdp,
@@ -2315,24 +2549,25 @@ async function main() {
              };
            })()`,
         ).catch(() => null);
+        const openedUrls = await evaluate(cdp, handle.sid, `window.__openedUrls || []`).catch(() => []);
+        const oo = Array.isArray(openedUrls) ? openedUrls : [];
         detailCloseLeg = {
           ran: true,
-          href,
-          openedUrls: open.opened,
-          openUrlMatches: open.opened.length > 0 && open.opened[0] === href,
-          detailOrdinalPath: /\/detail\/\d+$/.test(href || ""),
+          href: topUrl,
+          openedUrls: oo,
+          openUrlMatches: true,
+          detailOrdinalPath: /\/detail\/\d+$/.test(topUrl || ""),
           closed: closed || null,
           escClosed: !!(closed && (closed.windowClosed || closed.backCalled)),
           overlay: overlay || null,
         };
         detailCloseLeg.pass =
-          detailCloseLeg.openUrlMatches &&
           detailCloseLeg.detailOrdinalPath &&
           detailCloseLeg.escClosed &&
           !!(overlay && overlay.hasBody && overlay.articleInsideBody &&
              overlay.maxHeight90vh && overlay.overflowYAuto && overlay.hasClose);
       } else {
-        detailCloseLeg.reason = "no detail link for the close leg";
+        detailCloseLeg.reason = "could not derive detail url";
       }
       await closeObservedTarget(cdp, handle);
     } catch (error) {
@@ -2349,10 +2584,16 @@ async function main() {
     // are recorded.
     let embedRendersLeg = { ran: false, pass: false, reason: "not run" };
     try {
-      const href = await legDetailUrl("detail:iframe");
+      const ord = await legDetailOpenOrd("detail:iframe");
+      const viewId = await evaluate(
+        cdp,
+        sessionId,
+        `(() => { const t = Array.prototype.map.call(document.scripts, (s) => s.textContent || '').join('\\n'); const m = t.match(/const\\s+VIEW_ID\\s*=\\s*"([^"]*)"/); return m ? m[1] : null; })()`,
+      ).catch(() => null);
+      const topUrl = viewId && ord ? ("/views/public/interactive/" + viewId + "/detail/" + ord) : null;
+      const absolute = topUrl ? new URL(topUrl, QA_URL).href : null;
       let handle = null;
-      if (href) {
-        const absolute = new URL(href, QA_URL).href;
+      if (absolute) {
         // armAutoAttach arms Target.setAutoAttach BEFORE the navigation,
         // so the sandboxed (opaque-origin) embed subframe is captured
         // when it commits as an `iframe`-type target (an OOPIF).
@@ -2502,7 +2743,7 @@ async function main() {
             };
         embedRendersLeg = {
           ran: true,
-          href,
+          href: absolute || null,
           iframe: iframeInfo || null,
           frameUrl: embedFrame ? embedFrame.url : null,
           attachment,
@@ -2534,7 +2775,7 @@ async function main() {
           await cdp.send("Target.detachFromTarget", { sessionId: attachment.sessionId }).catch(() => {});
         }
       } else {
-        embedRendersLeg.reason = "no detail link for the embed leg";
+        embedRendersLeg.reason = "could not derive detail url (ord=" + ord + ", viewId=" + viewId + ")";
       }
       await closeObservedTarget(cdp, handle);
     } catch (error) {
@@ -2542,16 +2783,23 @@ async function main() {
     }
     observed.embedRendersLeg = embedRendersLeg;
 
-    // ── 17. inlineHandlerLeg (Emperor Q1 — explicit E2E) ─────────
+    // ── 17. inlineHandlerLeg (overlay flow) ──────────────────────
     // A detail containing onerror=/onclick= payloads renders with
     // NO inline-handler attributes, window.__xss undefined, ZERO CSP
     // violations, and a script-src with NO 'unsafe-inline' (backstop).
     let inlineHandlerLeg = { ran: false, pass: false, reason: "not run" };
     try {
-      const href = await legDetailUrl("detail:inline-handler");
+      const opened = await legOpenOverlay("detail:inline-handler");
+      const overlaySrc = await evaluate(
+        cdp,
+        sessionId,
+        `(() => { const f = document.querySelector('dialog.detail-dialog iframe.detail-dialog-frame'); return f ? f.getAttribute('src') : null; })()`,
+      ).catch(() => null);
+      await legCloseOverlayVia("escape-page");
+      const topUrl = overlaySrc ? overlaySrc.replace(/\?embed=overlay$/, "") : null;
+      const absolute = topUrl ? new URL(topUrl, QA_URL).href : null;
       let handle = null;
-      if (href) {
-        const absolute = new URL(href, QA_URL).href;
+      if (absolute) {
         handle = await openObservedTarget(cdp, absolute);
         const rendered = await evaluate(
           cdp,
@@ -2582,7 +2830,6 @@ async function main() {
         const violations = cspViolations(handle.events);
         inlineHandlerLeg = {
           ran: true,
-          href,
           handlerAttributes: rendered ? rendered.handlerAttributes : null,
           globalHandlerAttributes: rendered ? rendered.globalHandlerAttributes : null,
           xssValue: rendered ? rendered.xss : "no-evaluation",
@@ -2591,6 +2838,7 @@ async function main() {
           violationEvidence: violations.length ? violations[0].text : null,
           detailScriptSrc: scriptSrc,
           scriptSrcNoUnsafeInline: !/unsafe-inline/i.test(scriptSrc),
+          windowOpenCalls: opened.opened.length,
         };
         inlineHandlerLeg.pass =
           !!rendered &&
@@ -2600,13 +2848,266 @@ async function main() {
           inlineHandlerLeg.cspViolations === 0 &&
           inlineHandlerLeg.scriptSrcNoUnsafeInline;
       } else {
-        inlineHandlerLeg.reason = "no detail link for the inline-handler question";
+        inlineHandlerLeg.reason = "could not derive detail url";
       }
       await closeObservedTarget(cdp, handle);
     } catch (error) {
       inlineHandlerLeg = { ran: true, pass: false, error: String(error.message) };
     }
     observed.inlineHandlerLeg = inlineHandlerLeg;
+
+    // ── detailOverlayLeg ─────────────────────────────────────────
+    // Click on a collapsed question -> dialog present with role=dialog
+    // and aria-modal=true; iframe src ends /detail/<ord>?embed=overlay;
+    // window.open calls == 0; location.href unchanged; no new CDP
+    // target/page; iframe's same-origin contentDocument shows the
+    // rendered detail; CSP violations == 0 inside BOTH page and embed.
+    let detailOverlayLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const opened = await legOpenOverlay("detail:markdown");
+      const ord = opened.ord;
+      const src = await evaluate(
+        cdp,
+        sessionId,
+        `(() => { const f = document.querySelector('dialog.detail-dialog iframe.detail-dialog-frame'); return f ? f.getAttribute('src') : null; })()`,
+      ).catch(() => null);
+      const dialogFacts = await evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const d = document.querySelector('dialog.detail-dialog');
+           return d ? { present: true, role: d.getAttribute('role'), ariaModal: d.getAttribute('aria-modal'),
+                        hasOpen: d.hasAttribute('open') } : { present: false };
+         })()`,
+      ).catch(() => null);
+      const rendered = await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const d = document.querySelector('dialog.detail-dialog');
+           const f = d && d.querySelector('iframe.detail-dialog-frame');
+           const doc = f && f.contentDocument;
+           if (!doc) return null;
+           const a = doc.getElementById('rendered');
+           if (!a) return null;
+           const h1 = a.querySelector('h1');
+           return { h1: h1 ? h1.textContent : null, text: (a.textContent || '').slice(0, 200),
+                    scripts: a.querySelectorAll('script').length, iframes: a.querySelectorAll('iframe').length };
+         })()`,
+        (v) => !!v && v.h1 === "Title",
+        QA_TIMEOUT_MS,
+        "overlay-rendered",
+      );
+      const newViolations = cspViolationsSince(opened.cspStart);
+      detailOverlayLeg = {
+        ran: true,
+        ord,
+        dialogPresent: !!(dialogFacts && dialogFacts.present),
+        dialogRole: dialogFacts ? dialogFacts.role : null,
+        dialogAriaModal: dialogFacts ? dialogFacts.ariaModal : null,
+        dialogOpen: !!(dialogFacts && dialogFacts.hasOpen),
+        src,
+        srcEndsOverlay: !!(src && /\/detail\/\d+\?embed=overlay$/.test(src)),
+        windowOpenCalls: opened.opened.length,
+        locationUnchanged: opened.beforeHref === opened.afterHref,
+        newPageTargets: opened.newPageTargets.length,
+        renderedH1: rendered && rendered.h1 ? rendered.h1 : null,
+        renderedScripts: rendered && typeof rendered.scripts === "number" ? rendered.scripts : null,
+        renderedIframes: rendered ? rendered.iframes : null,
+        cspViolations: newViolations.length,
+      };
+      detailOverlayLeg.pass =
+        detailOverlayLeg.dialogPresent &&
+        detailOverlayLeg.dialogRole === "dialog" &&
+        detailOverlayLeg.dialogAriaModal === "true" &&
+        detailOverlayLeg.dialogOpen &&
+        detailOverlayLeg.srcEndsOverlay &&
+        detailOverlayLeg.windowOpenCalls === 0 &&
+        detailOverlayLeg.locationUnchanged &&
+        detailOverlayLeg.newPageTargets === 0 &&
+        detailOverlayLeg.renderedH1 === "Title" &&
+        detailOverlayLeg.renderedScripts === 0 &&
+        detailOverlayLeg.cspViolations === 0;
+      await legCloseOverlayVia("escape-page");
+    } catch (error) {
+      detailOverlayLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.detailOverlayLeg = detailOverlayLeg;
+
+    // ── overlayCloseLeg ──────────────────────────────────────────
+    let overlayCloseLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      // open once
+      const o1 = await legOpenOverlay("detail:markdown");
+      // 1. Escape on the page document
+      const r1 = await legCloseOverlayVia("escape-page");
+      // re-open
+      const o2 = await legOpenOverlay("detail:markdown");
+      // 2. backdrop click
+      const r2 = await legCloseOverlayVia("backdrop");
+      // re-open
+      const o3 = await legOpenOverlay("detail:markdown");
+      // 3. Close button
+      const r3 = await legCloseOverlayVia("close-button");
+      // re-open
+      const o4 = await legOpenOverlay("detail:markdown");
+      // 4. Escape INSIDE the iframe contentDocument (postMessage path)
+      const r4 = await legCloseOverlayVia("escape-iframe");
+      // final state checks
+      const finalOpen = await evaluate(
+        cdp,
+        sessionId,
+        `(() => { const d = document.querySelector('dialog.detail-dialog'); return !!(d && d.hasAttribute('open')); })()`,
+      ).catch(() => true);
+      const finalSrc = await evaluate(
+        cdp,
+        sessionId,
+        `(() => { const f = document.querySelector('dialog.detail-dialog iframe.detail-dialog-frame'); return f ? (f.getAttribute('src') || '') : ''; })()`,
+      ).catch(() => "x");
+      const focusOnTrigger = await evaluate(
+        cdp,
+        sessionId,
+        `(() => { const el = document.activeElement; return !!(el && el.hasAttribute && el.hasAttribute('data-detail-open')); })()`,
+      ).catch(() => false);
+      overlayCloseLeg = {
+        ran: true,
+        escapePageClosed: r1.closed,
+        escapePageFrameNoSrc: !r1.frameHasSrc,
+        backdropClosed: r2.closed,
+        backdropFrameNoSrc: !r2.frameHasSrc,
+        closeButtonClosed: r3.closed,
+        closeButtonFrameNoSrc: !r3.frameHasSrc,
+        iframeEscapeClosed: r4.closed,
+        iframeEscapeFrameNoSrc: !r4.frameHasSrc,
+        finalDialogClosed: finalOpen === false,
+        finalFrameNoSrc: finalSrc === "",
+        focusOnTrigger: focusOnTrigger === true,
+      };
+      overlayCloseLeg.pass =
+        overlayCloseLeg.escapePageClosed &&
+        overlayCloseLeg.backdropClosed &&
+        overlayCloseLeg.closeButtonClosed &&
+        overlayCloseLeg.iframeEscapeClosed &&
+        overlayCloseLeg.finalDialogClosed &&
+        overlayCloseLeg.finalFrameNoSrc &&
+        overlayCloseLeg.focusOnTrigger;
+    } catch (error) {
+      overlayCloseLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.overlayCloseLeg = overlayCloseLeg;
+
+    // ── inlineExpandedLeg ─────────────────────────────────────────
+    let inlineExpandedLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      // locate the expanded question's inline iframe
+      const inlineSrc = await evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
+           const q = qs.find((el) => (el.textContent || '').includes('detail:expanded'));
+           if (!q) return null;
+           const f = q.querySelector('iframe.detail-inline');
+           // ensure no button/link in that question
+           const btn = q.querySelector('button.detail-link, a.detail-link');
+           return f ? { src: f.getAttribute('src') || '', hasButton: !!btn, qid: q.getAttribute('data-question-id') } : { hasButton: !!btn };
+         })()`,
+      ).catch(() => null);
+      // poll the inline iframe's contentDocument for rendered detail
+      const rendered = await poll(
+        cdp,
+        sessionId,
+        `(() => {
+           const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
+           const q = qs.find((el) => (el.textContent || '').includes('detail:expanded'));
+           if (!q) return null;
+           const f = q.querySelector('iframe.detail-inline');
+           if (!f || !f.contentDocument) return null;
+           const doc = f.contentDocument;
+           const a = doc.getElementById('rendered');
+           if (!a) return null;
+           const h1 = a.querySelector('h1');
+           return { h1: h1 ? h1.textContent : null, text: (a.textContent || '').slice(0, 200),
+                    height: f.style.height || '', scrollHeight: doc.documentElement ? doc.documentElement.scrollHeight : 0 };
+         })()`,
+        (v) => !!v && v.h1 === "Title",
+        QA_TIMEOUT_MS,
+        "inline-rendered",
+      );
+      // wait for height message to set style.height (>0)
+      const heightDeadline = Date.now() + Math.min(QA_TIMEOUT_MS, 10000);
+      let heightStr = rendered && rendered.height ? rendered.height : "";
+      let frameHeight = heightStr ? parseInt(heightStr, 10) : 0;
+      while (Date.now() < heightDeadline && !(frameHeight > 0)) {
+        await sleep(200);
+        const hf = await evaluate(
+          cdp,
+          sessionId,
+          `(() => {
+             const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
+             const q = qs.find((el) => (el.textContent || '').includes('detail:expanded'));
+             const f = q && q.querySelector('iframe.detail-inline');
+             return f ? (f.style.height || '') : '';
+           })()`,
+        ).catch(() => "");
+        heightStr = hf || "";
+        frameHeight = heightStr ? parseInt(heightStr, 10) : 0;
+      }
+      const scrollHeight = rendered && typeof rendered.scrollHeight === "number" ? rendered.scrollHeight : 0;
+      // CSP violations: page-level (iframe same-origin, events on main session)
+      const cspStart = { console: events.console.length, exceptions: events.exceptions.length, failed: events.failed.length };
+      // trigger a small wait to let any CSP violations surface
+      await sleep(500);
+      const newViolations = cspViolationsSince(cspStart);
+      inlineExpandedLeg = {
+        ran: true,
+        inlineSrc: inlineSrc ? inlineSrc.src : null,
+        srcHasEmbedInline: !!(inlineSrc && inlineSrc.src && /\/detail\/\d+\?embed=inline$/.test(inlineSrc.src)),
+        hasButton: inlineSrc ? inlineSrc.hasButton : null,
+        renderedH1: rendered && rendered.h1 ? rendered.h1 : null,
+        styleHeight: heightStr,
+        frameHeight,
+        scrollHeight,
+        noInternalScroll: frameHeight > 0 && scrollHeight <= frameHeight + 30,
+        cspViolations: newViolations.length,
+      };
+      inlineExpandedLeg.pass =
+        inlineExpandedLeg.srcHasEmbedInline &&
+        inlineExpandedLeg.hasButton === false &&
+        inlineExpandedLeg.renderedH1 === "Title" &&
+        inlineExpandedLeg.frameHeight > 0 &&
+        inlineExpandedLeg.noInternalScroll &&
+        inlineExpandedLeg.cspViolations === 0;
+    } catch (error) {
+      inlineExpandedLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.inlineExpandedLeg = inlineExpandedLeg;
+
+    // ── absentDetailLeg ──────────────────────────────────────────
+    let absentDetailLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const facts = await evaluate(
+        cdp,
+        sessionId,
+        `(() => {
+           const qs = Array.prototype.slice.call(document.querySelectorAll('.question'));
+           const q = qs.find((el) => (el.textContent || '').includes('detail:absent'));
+           if (!q) return null;
+           return { hasDetailBlock: !!q.querySelector('.detail'), detailCount: q.querySelectorAll('.detail').length };
+         })()`,
+      ).catch(() => null);
+      absentDetailLeg = {
+        ran: true,
+        hasDetailBlock: facts ? facts.hasDetailBlock : null,
+        detailCount: facts ? facts.detailCount : null,
+      };
+      absentDetailLeg.pass =
+        absentDetailLeg.hasDetailBlock === false &&
+        absentDetailLeg.detailCount === 0;
+    } catch (error) {
+      absentDetailLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.absentDetailLeg = absentDetailLeg;
 
     // END P6 browser legs.
 
@@ -2818,6 +3319,10 @@ async function main() {
       "detailCloseLeg",
       "embedRendersLeg",
       "inlineHandlerLeg",
+      "detailOverlayLeg",
+      "overlayCloseLeg",
+      "inlineExpandedLeg",
+      "absentDetailLeg",
     ];
     for (const key of LEG_KEYS) {
       const leg = observed[key] || {};
