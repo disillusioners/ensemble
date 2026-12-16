@@ -278,13 +278,13 @@ the file the script takes:
 # (a) the executor's own tool lane (preferred — the same rows the fence reads)
 #     dump the shared-meta-KV state to a JSON object; the value is already the
 #     `{key: row}` shape the script consumes.
-#     The KV surface is `shared_meta_kv` (the daemon tool); its JSON return
-#     IS the census once the `wt.disk-baseline.*` bookkeeping row is dropped
-#     (that row is neither `wt.active.*` nor `wt.claim.*`).
-shared_meta_kv            # read-only list — paste the object into the file
-#     -> filter it to the wt.active.* / wt.claim.* keys, e.g. with jq:
-shared_meta_kv | jq 'with_entries(select(.key|test("^wt\.(active|claim)\.")))' \
-    > /tmp/wt-census.json
+#     CAVEAT (N2, 2026-12-15): `shared_meta_kv` returns ONE partition (the
+#     tree-root instance's).  A single-partition read is NOT a complete census
+#     on its own — the script REQUIRES the scope marker "whole-table", so a
+#     bare partition read is refused (census_scope_partition).  The operational
+#     census is the WHOLE-TABLE read over shared_context_metadata (route (b)).
+#     The tool lane is useful to INSPECT one lane's claim, never as the census.
+shared_meta_kv            # read-only list — inspection only
 
 # (b) the DB directly (read-only), when the tool lane is unavailable: the KV
 #     rows live in `shared_context_metadata` (context_key / meta_key /
@@ -294,13 +294,28 @@ shared_meta_kv | jq 'with_entries(select(.key|test("^wt\.(active|claim)\.")))' \
 #     `wt.claim.<slug>.head` = a sha string); those are not claims, and a
 #     raw dump would count them as SKIPPED -> the W4 completeness rule would
 #     (correctly) refuse everything.
+# N2: emit the scope marker so the script accepts the read as complete.
+#     The `rows` object is the claim-shape dump; `scope` is the literal
+#     "whole-table" (anything else — or a bare object — is refused).
 psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
-  -c "SELECT json_object_agg(meta_key, meta_value)
-      FROM shared_context_metadata
-      WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
-        AND jsonb_typeof(meta_value) = 'object'
-        AND meta_value ? 'path'" \
+  -c "SELECT json_build_object('scope', 'whole-table', 'rows',
+          (SELECT json_object_agg(meta_key, meta_value)
+           FROM shared_context_metadata
+           WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
+             AND jsonb_typeof(meta_value) = 'object'
+             AND meta_value ? 'path'))" \
   > /tmp/wt-census.json
+
+# EMPTY RESULT (no claim rows at all): json_object_agg returns NULL on zero
+# rows, so the dump becomes `{"scope":"whole-table","rows":null}`.  That is
+# an EMPTY read (incomplete(empty-read)), NOT a JSONDecodeError — handle it
+# by treating a NULL rows field as {} (no claims).  The script already does
+# this: read_census returns None only when the whole file fails to parse; a
+# NULL rows field is caught as census_scope_partition(rows must be a JSON
+# object) -> REFUSE, which is the correct fail-closed answer for a census
+# that returns nothing.  To make an empty read explicit, normalise it:
+jq 'if .rows == null then .rows = {} else . end' /tmp/wt-census.json \
+   > /tmp/wt-census.json.tmp && mv /tmp/wt-census.json.tmp /tmp/wt-census.json
 
 # SCOPE MATTERS, and the census reports it honestly.  Two shapes were
 # measured on the live host (2026-12-15):

@@ -497,7 +497,15 @@ def successor_gate(tag, state_present, promoted, promote_events=None):
 
 
 def read_census(census_path):
-    """Load the `wt.active.*` / `wt.claim.*` census rows (JSON object)."""
+    """Load the `wt.active.*` / `wt.claim.*` census rows (JSON object).
+
+    N2 (2026-12-15): the census input is a JSON OBJECT of the form
+    {"scope": "whole-table", "rows": {<kv rows>}}.  A bare {<kv rows>}
+    object (no scope key) is a PARTITIONED read — shared_meta_kv returns
+    ONE partition, so a bare object cannot prove it covers every lane; it
+    is refused (census_scope_partition).  The scope marker must be the
+    literal "whole-table".
+    """
     if not census_path:
         return None, "no-census-source"
     try:
@@ -507,7 +515,15 @@ def read_census(census_path):
         return None, f"census-unreadable:{type(exc).__name__}"
     if not isinstance(loaded, dict):
         return None, "census-not-a-json-object"
-    return loaded, None
+    # N2: a legacy bare object (no scope key) is a partitioned read.
+    if "scope" not in loaded or "rows" not in loaded:
+        return None, "census_scope_partition(scope marker missing -> the input is a single-partition read)"
+    if loaded.get("scope") != "whole-table":
+        return None, f"census_scope_partition(scope={loaded.get('scope')!r} is not whole-table)"
+    rows = loaded.get("rows")
+    if not isinstance(rows, dict):
+        return None, "census_scope_partition(rows must be a JSON object)"
+    return rows, None
 
 
 def scan_proc(root, exclude):
@@ -554,6 +570,8 @@ class Ctx:
             self.staged_source = "none"
         self.census_rows, self.census_err = read_census(census_arg)
         self.census_skipped = 0
+        self.census_scope = "whole-table" if (self.census_err is None
+                                             and self.census_rows is not None) else None
         if VOCAB_OK and self.census_rows is not None:
             self.ownerships = lane_ownerships_from_kv_rows(self.census_rows)
             # W4: completeness is ALL-ROWS-PARSED, not "non-empty".  A
@@ -999,10 +1017,9 @@ else:
 if ctx.census_rows is None:
     census_disp = f"unavailable({ctx.census_err})"
 elif ctx.census_complete:
-    census_disp = f"complete(rows={len(ctx.census_rows)},skipped={ctx.census_skipped})"
+    census_disp = (f"complete(rows={len(ctx.census_rows)},"
+                   f"skipped={ctx.census_skipped},scope=whole-table)")
 elif ctx.census_skipped:
-    # a non-empty census whose rows cannot all be parsed is INCOMPLETE — the
-    # unparseable rows may hold the claim (W4)
     census_disp = (f"incomplete(unparsed-rows={ctx.census_skipped}"
                    f"/of={len(ctx.census_rows)})")
 else:

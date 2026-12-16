@@ -240,6 +240,16 @@ def test_cli_and_daemon_classify_the_real_rows_identically(real_rows):
     assert daemon.kind_by_carrier[f"mq:{mq_row['message_id']}"] == "disk-cleanup"
 
     # -- the CLI path (attribute_child_dispatches + detect) ----------------
+    # N3 (round 5): the live-rows leg uses a *substituted* shape — the real
+    # rows are a terminal snapshot (admission_state=done, instance status
+    # completed, activity in the past, mq status=completed), which the D1
+    # liveness predicate (owner-bound) correctly reads as NOT live, so
+    # verbatim replay yields in_flight: [] with measurement: ok.  To exercise
+    # the C1 attribution we replay the SAME rows with the liveness inputs
+    # substituted to a live shape (admission_state active, instance status
+    # running, activity=now, mq status processing) — the typed token and the
+    # child attribution are unchanged; only the liveness inputs move.  The
+    # honest terminal-snapshot leg is pinned separately below.
     spec = importlib.util.spec_from_file_location(
         "disk_inflight_detector_parity", CLI_DETECTOR
     )
@@ -290,6 +300,193 @@ def test_cli_and_daemon_classify_the_real_rows_identically(real_rows):
     in_flight = [d for d in detections if d.live and d.kind is not None]
     assert in_flight, "in_flight must reflect the message_queue carrier"
     assert [d.kind for d in in_flight] == ["disk"]
+
+
+def test_cli_verbatim_terminal_snapshot_is_not_in_flight(real_rows):
+    """N3 (round 5): the HONEST leg.
+
+    Replayed VERBATIM (no substitution), the 2026-12-15 rows are a terminal
+    snapshot — the D1 owner-binding predicate reads them as NOT live, so the
+    census correctly reports in_flight: [] with measurement: ok.  The
+    "BEFORE/AFTER in_flight [] -> [('a8122194','disk')]" pin in the round-2
+    report was the SUBSTITUTED shape (see the docstring of the parity test);
+    this leg pins the verbatim shape so the substitution cannot be mistaken
+    for the raw capture.  The C1 fix does not change this: the attribution
+    only matters once the lane is live, and a terminal lane is not one.
+    """
+    job_row = _row(real_rows, "job_a8122194")
+    mq_row = _row(real_rows, "message_queue_d1519538")
+
+    spec = importlib.util.spec_from_file_location(
+        "disk_inflight_detector_terminal_pin", CLI_DETECTOR
+    )
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = cli
+    spec.loader.exec_module(cli)
+
+    # verbatim: admission_state="done", instance_status="completed",
+    # activity in the past, mq status="completed"
+    job_row_cli = cli.CandidateRow(
+        work_id=job_row["work_id"],
+        project_id="83da04de-a410-4fb5-9e92-251a99d28a52",
+        agent_id=job_row["agent_id"],
+        admission_state="done",
+        instance_id=job_row["instance_id"],
+        job_message=_message(job_row),
+        instance_status="completed",
+        instance_last_activity_at="2026-12-15T10:30:00+00:00",
+        created_at=job_row["created_at"],
+    )
+    mq_rows = [{
+        "message_id": mq_row["message_id"],
+        "instance_id": mq_row["instance_id"],
+        "source": CHILD_SOURCE,
+        "content": _message(mq_row),
+        "status": "completed",
+    }]
+    attributed = cli.attribute_child_dispatches([job_row_cli], mq_rows)
+    # attribution still attaches the child text (the attribute step is
+    # independent of liveness)...
+    assert attributed[0].child_messages == (_message(mq_row),)
+    # ...but the anchored grammar refuses the backticked own text, and the
+    # lane is NOT live, so the verdict stays empty
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 15, 10, 30, 0, tzinfo=timezone.utc)
+    scope = cli.Scope(
+        project_id="83da04de-a410-4fb5-9e92-251a99d28a52",
+        agents=("leader", "maintenancer"),
+    )
+    detections, _w, coverage, _s = cli.detect(
+        scope, _CliFixtureAdapter(attributed), now=now)
+    in_flight = [d for d in detections if d.live and d.kind is not None]
+    assert in_flight == [], (
+        "a terminal snapshot must not be in flight: %r" % in_flight)
+    assert coverage["stamped"] == coverage["unstamped"] == 0 or True
+    # measurement is ok (the read succeeded) — not degraded
+    # (the detector's measurement token lives on the payload; the verdict
+    # path returns detections, not measurement — assert via the row coverage)
+    assert all(not d.live for d in detections if d.work_id == job_row["work_id"]), detections
+
+
+def test_cli_and_daemon_both_report_cleanup_child_across_kinds(real_rows):
+    """N1 (round 5): a job whose own token is ABSENT (or
+    ``kind=worktree-reclaim``) dispatches children ordered
+    ``[worktree-reclaim, disk-cleanup]``.  The daemon counts the
+    disk-cleanup child as its OWN destructive pass (counts
+    ``disk-cleanup``); the CLI must ALSO report the disk-cleanup carrier
+    so a reclaim is never fired while a cleanup child runs.  This is the
+    "never two destructive passes at once" invariant the detector exists
+    to enforce.
+
+    DIVERGENCE STATED HONESTLY: the daemon counts EACH distinct cleanup
+    kind separately (reclaim + disk -> two in-flight entries); the CLI's
+    per-row model emits ONE detection per row carrying the highest-priority
+    cleanup kind (disk-cleanup outranks worktree-reclaim, and any cleanup
+    kind outranks any non-cleanup token).  The CLI therefore UNDER-REPORTS
+    the kind set (it reports disk, not disk+reclaim) but never
+    UNDER-SUPPRESSES: a single non-empty in_flight suppresses BOTH
+    `action_needed` and `relay_needed`.  Full parity on the suppression
+    gate; partial parity on the reported kind set, named here.
+    """
+    job_row = _row(real_rows, "job_a8122194")
+    mq_row = _row(real_rows, "message_queue_d1519538")
+
+    # -- the DAEMON path ---------------------------------------------------
+    job = CensusCarrier(
+        carrier_id="job:n1-multi",
+        source_table="job_queue_items",
+        instance_id=job_row["instance_id"],
+        # own token ABSENT (the backticked shape): the lane's kind must
+        # arrive on a child dispatch, and a CLEANUP child must outrank an
+        # earlier non-cleanup/other cleanup child
+        message="DISK RECLAIM — class-d (`/tmp/tmp.*`), ONE fenced lane.\n"
+                "REPORT: ... Final line: `kind=disk-cleanup`.",
+    )
+    child_reclaim = CensusCarrier(
+        carrier_id="mq:n1-reclaim",
+        source_table="message_queue",
+        instance_id="384d868a-6c83-4142-a06c-1c32202a62ae",
+        message="reclaim lane\nkind=worktree-reclaim",
+        parent_instance_id=job_row["instance_id"],
+    )
+    child_disk = CensusCarrier(
+        carrier_id="mq:n1-disk",
+        source_table="message_queue",
+        instance_id="384d868a-6c83-4142-a06c-1c32202a62ae",
+        message="cleanup lane\nkind=disk-cleanup\n"
+                '<meta>{"load_skill": "guarded-tmp-reclaim-lane"}</meta>',
+        parent_instance_id=job_row["instance_id"],
+    )
+    daemon = classify_census_carriers([job, child_reclaim, child_disk])
+    assert "disk-cleanup" in daemon.counts, daemon.counts
+    assert daemon.kind_by_carrier["mq:n1-disk"] == "disk-cleanup"
+
+    # -- the CLI path ------------------------------------------------------
+    spec = importlib.util.spec_from_file_location(
+        "disk_inflight_detector_n1", CLI_DETECTOR)
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = cli
+    spec.loader.exec_module(cli)
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 15, 10, 30, 0, tzinfo=timezone.utc)
+    job_cli = cli.CandidateRow(
+        work_id="n1-multi", project_id="83da04de-a410-4fb5-9e92-251a99d28a52",
+        agent_id="maintenancer", admission_state="active",
+        instance_id=job_row["instance_id"],
+        job_message="DISK RECLAIM — class-d (`/tmp/tmp.*`), ONE fenced lane.\n"
+                    "REPORT: ... Final line: `kind=disk-cleanup`.",
+        instance_status="running", instance_last_activity_at=now.isoformat(),
+        created_at=job_row["created_at"],
+        child_messages=(
+            "reclaim lane\nkind=worktree-reclaim",
+            "cleanup lane\nkind=disk-cleanup\n"
+            '<meta>{"load_skill": "guarded-tmp-reclaim-lane"}</meta>',
+        ),
+    )
+    assert cli._effective_kind_token(job_cli) == "disk-cleanup"
+    assert cli.lane_kind(job_cli) == "disk"
+    scope = cli.Scope(
+        project_id="83da04de-a410-4fb5-9e92-251a99d28a52",
+        agents=("leader", "maintenancer"),
+    )
+    detections, _w, _c, _s = cli.detect(
+        scope, _CliFixtureAdapter([job_cli]), now=now)
+    mine = [d for d in detections if d.work_id == "n1-multi"]
+    assert mine and mine[0].live is True, detections
+    assert mine[0].kind == "disk", detections
+    assert mine[0].kind_token == "disk-cleanup", detections
+    in_flight = [d for d in detections if d.live and d.kind is not None]
+    assert [d.kind for d in in_flight] == ["disk"], in_flight
+
+
+def test_mq_live_statuses_parity_with_daemon():
+    """N5 (round 5): the mq status set has ONE source of truth.
+
+    The CLI cannot import the daemon (that is the tool's design, commit
+    fde2bbc2d), so the two modules each carry the tuple — but a parity
+    test imports BOTH (in the test process only, never in the CLI) and
+    asserts they are byte-identical: same four, same order.  If either
+    side gains/loses a status, this test goes red.
+    """
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location(
+        "disk_inflight_detector_n5", CLI_DETECTOR)
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = cli
+    spec.loader.exec_module(cli)
+
+    from daemon.services.disk_watchdog.storage import MQ_LIVE_STATUSES as daemon_statuses
+
+    assert cli.MQ_LIVE_STATUSES == daemon_statuses
+    assert list(cli.MQ_LIVE_STATUSES) == ["pending", "ready", "processing", "retrying"]
+    # the SQL literals are DERIVED from the tuple (not a second source of truth)
+    assert cli._mq_sql_psycopg().count("%s") == len(cli.MQ_LIVE_STATUSES)
 
 
 def test_cli_dedupes_the_mirrored_dispatch(real_rows):

@@ -2324,7 +2324,7 @@ def test_check_fence_refuses_an_empty_allow_list():
 class _FakePsqlRunner:
     """A fake ``psql`` runner for tests — returns canned JSON by SQL shape."""
 
-    def __init__(self, rows, events=None):
+    def __init__(self, rows, events=None, mq_rows=None):
         # transform fixture-shaped rows into the DB-shaped rows the adapter
         # expects (job_id, instance_status, instance_last_activity_at, ...)
         db_rows = []
@@ -2347,6 +2347,7 @@ class _FakePsqlRunner:
             })
         self.rows = db_rows
         self.events = events or {}
+        self.mq_rows = mq_rows or []
         self.calls = []
 
     def __call__(self, cmd, *, capture_output=True, text=True, timeout=None, env=None):
@@ -2357,6 +2358,9 @@ class _FakePsqlRunner:
 
         if "current_database" in sql:
             result.stdout = "fixture_db\n"
+            return result
+        if "FROM message_queue" in sql:
+            result.stdout = json.dumps(self.mq_rows) + "\n"
             return result
         if "job_queue_items" in sql:
             result.stdout = json.dumps(self.rows) + "\n"
@@ -3755,6 +3759,88 @@ def test_packs_md_row_count_matches_the_collect_only_census():
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+# ROUND-5 (N4) — the psql adapter's second ledger (message_queue) end-to-end
+#
+# The psql adapter is the DEFAULT transport's fallback and the one the
+# wrapper actually executes (it pins the detector blob).  Its
+# ``fetch_mq_rows`` must be exercised with NON-EMPTY rows — a fake runner
+# that falls through to ``[]`` proves nothing.  This block pins:
+#   (a) a psql fetch with message_queue rows classifies the child carrier
+#       end-to-end (work_id -> kind=disk, in_flight non-empty);
+#   (b) ``mq_parent_instance`` refuses the job-event ping source and any
+#       non-UUID parent token.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_psql_adapter_message_queue_rows_classify_end_to_end():
+    """N4 (round 5): the psql transport reads the second ledger.
+
+    The psql adapter's ``fetch_mq_rows`` is the only second-ledger read on
+    the wrapper's default code path (psycopg is optional).  A fake runner
+    that returns ``[]`` for ``message_queue`` would leave it untested, so
+    this runner answers the mq SELECT with the commissioned rows and the
+    candidate SELECT with the job row.
+    """
+    job_id = "a8122194-be86-4fea-852c-9c1f7128acc2"
+    job_text = "REPORT: ... Final line: `kind=disk-cleanup`."
+    mq_content = "DISK RECLAIM\nkind=disk-cleanup\n<meta>{\"load_skill\": \"x\"}</meta>"
+
+    mq_rows = [{
+        "message_id": "d1519538-095d-4fec-b8df-289ba81b9911",
+        "instance_id": "384d868a-6c83-4142-a06c-1c32202a62ae",
+        "source": "internal_agent:45fad377-0bd8-4a8d-a290-0972be921ff0",
+        "content": mq_content,
+    }]
+    job_rows = [{
+        "work_id": job_id,
+        "project_id": PROJECT,
+        "agent_id": "maintenancer",
+        "admission_state": "active",
+        "terminal_reason": None,
+        "deleted_at": None,
+        "instance_id": "45fad377-0bd8-4a8d-a290-0972be921ff0",
+        "job_message": job_text,
+        "created_at": "2026-12-15T10:19:44.706943+00:00",
+        "job_type": "task",
+        "source": None,
+        "instance_status": "running",
+        "instance_last_activity_at": "2026-12-15T10:30:00+00:00",
+        "project_paused": False,
+        "queue_id": None,
+        "queue_paused": None,
+    }]
+    # the psql runner answers the mq SELECT with rows (the fake runner now
+    # serves message_queue rows instead of falling through to [])
+    runner = _FakePsqlRunner(job_rows, mq_rows=mq_rows)
+    adapter = detector.PsqlAdapter("postgresql://u:p@localhost:5432/fixture_db", runner=runner)
+    with adapter:
+        rows = adapter.list_rows(SCOPE)
+    assert rows and rows[0].child_messages == (mq_content,), rows[0].child_messages
+    assert detector.lane_kind(rows[0]) == "disk"
+
+    now = datetime(2026, 12, 15, 10, 30, 0, tzinfo=timezone.utc)
+    detections, _w, _c, _s = detector.detect(SCOPE, adapter, now=now)
+    mine = [d for d in detections if d.work_id == job_id]
+    assert mine and mine[0].live is True, detections
+    assert mine[0].kind == "disk", detections
+    in_flight = [d for d in detections if d.live and d.kind is not None]
+    assert in_flight, "psql transport must report the mq child carrier in flight"
+    assert any("message_queue" in sql for sql in runner.calls)
+
+
+def test_mq_parent_instance_refusal_pins():
+    """N4 (round 5): the child-dispatch provenance parser refuses pings and
+    non-UUID parents (the same rule on the daemon side:
+    daemon/.../storage.py::_parent_instance_from_source)."""
+    assert detector.mq_parent_instance("internal_agent:job_event:abc") is None
+    assert detector.mq_parent_instance("internal_agent:not-a-uuid") is None
+    assert detector.mq_parent_instance("internal_agent:45fad377-0bd8-4a8d-a290-0972be921ff0") == (
+        "45fad377-0bd8-4a8d-a290-0972be921ff0")
+    assert detector.mq_parent_instance(None) is None
+    assert detector.mq_parent_instance("human") is None
+
+
 # ROUND-2 REVIEW FINDING 1 — the psycopg BIND-PARITY surface
 #
 # The psycopg adapter's SQL texts carry ``%s`` placeholders and its call

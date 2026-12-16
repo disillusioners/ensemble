@@ -873,13 +873,55 @@ def attribute_child_dispatches(rows, mq_rows):
 
 
 def _effective_kind_token(row: CandidateRow) -> str | None:
-    """The lane's typed token: the row's OWN commission, or — when the own
-    text carries none — the FIRST kinded child dispatch (anomaly 6c7690f6).
+    """The lane's typed token.
+
+    PRECEDENCE (N1, 2026-12-15): a CLEANUP child dispatch
+    (``kind=disk-cleanup`` or ``kind=worktree-reclaim``) holds the lane
+    EVEN WHEN the row's own token (or the first child in dispatch order) is
+    another kind.  The daemon (daemon/services/disk_watchdog/fences.py::
+    classify_census_carriers) counts a child of a DIFFERENT kind as its own
+    destructive pass — a job carrying ``kind=worktree-reclaim`` (or no token)
+    that also dispatches a ``kind=disk-cleanup`` child is BOTH a reclaim
+    lane AND a disk lane, so the lane MUST be reported as ``disk`` for the
+    ``in_flight``/``action_needed``/``relay_needed`` gates the wrapper and
+    the ari skill act on ("never two destructive passes at once").  This
+    differs from the prior "first kinded child" rule, which silently dropped
+    the cleanup child whenever an earlier non-cleanup token existed.
+
+    Algorithm (mirrors the daemon's lane_kind attribution):
+      1. the row's OWN token (if present);
+      2. otherwise, the FIRST child token that belongs to
+         CLEANUP_KIND_TOKENS (a cleanup child outranks any other token);
+      3. otherwise, the first kinded child token (any kind) — so a lane
+         whose children are all non-cleanup kinds is still reported with its
+         first non-cleanup kind for the reporting-only paths;
+      4. None (no token anywhere) -> the legacy fallback in classify().
+
     The token is read ONLY from the row's own commission and its attributed
-    child dispatches, NEVER from the instance-scoped event stream."""
-    token = extract_kind_token(row.job_message)
-    if token is not None:
-        return token
+    child dispatches, NEVER from the instance-scoped event stream.
+    """
+    own = extract_kind_token(row.job_message)
+    # (1) own token wins when it is a cleanup kind
+    if own in CLEANUP_KIND_TOKENS:
+        return own
+    # (2) a cleanup child holds the lane even when the own/first token is
+    #     another kind (N1).  disk-cleanup OUTRANKS worktree-reclaim on the
+    #     CLI's single-token surface: a lane that dispatches BOTH cleanup
+    #     kinds must report disk-cleanup so a reclaim trigger is suppressed
+    #     while a cleanup child runs (the "never two destructive passes at
+    #     once" invariant).  The daemon counts them SEPARATELY (two
+    #     in-flight entries); the CLI reports the higher-priority one — the
+    #     suppression gate is identical (any non-empty in_flight blocks both
+    #     triggers), only the reported kind set is partial.  Named here.
+    for preferred in ("disk-cleanup", "worktree-reclaim"):
+        for text in row.child_messages:
+            token = extract_kind_token(text)
+            if token == preferred:
+                return token
+    # (3) fall back to the own token (non-cleanup)
+    if own is not None:
+        return own
+    # (4) then the first kinded child (any kind)
     for text in row.child_messages:
         token = extract_kind_token(text)
         if token is not None:

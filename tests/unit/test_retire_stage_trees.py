@@ -77,6 +77,11 @@ _SUCCESS_EVENTS = frozenset({
 #: the live install twice.  A test that omits `--install-root` silently
 #: inherits the script's real default — the escape guard below makes that a
 #: hard failure instead of a quiet live read.
+# N6 (round 5): the guard is COMPONENT-WISE — the live-shaped family is
+# `/home/nea/ensemble-src` (the shared checkout) and the `/home/nea/ensemble-src-wt-*`
+# SIBLING WORKTREES (the live lanes' own checkouts, e.g. the merge lane's
+# ensemble-src-wt-merge-disk-metric-alert), plus the real install root.  A
+# synthetic test pointing `--repo` at a live sibling must fail the guard.
 LIVE_SHAPED_ROOTS = tuple(
     os.path.realpath(p) for p in (REAL_REPO, "/home/nea/agents-ensemble")
 )
@@ -101,6 +106,23 @@ def _assert_not_live_shaped(args):
                     f"({resolved}) — synthetic tests must pass a tmp path "
                     f"(never leave --install-root to the real default)"
                 )
+            # N6 (round 5): the /home/nea/ensemble-src-wt-* SIBLING-WORKTREE
+            # family — LIVE checkouts that sit DIRECTLY under /home/nea (e.g.
+            # /home/nea/ensemble-src-wt-merge-disk-metric-alert).  Only the
+            # top-level family is live-shaped: a path that merely CONTAINS the
+            # substring (pytest's own scratch dir under THIS worktree is at
+            # /home/nea/ensemble-src-wt-.../.pytest-scratch/...) is fine.
+            _parts = resolved.split(os.sep)
+            # /home/nea/ensemble-src-wt-<name> -> ['', 'home', 'nea', 'ensemble-src-wt-<name>'] (4 parts)
+            _is_live_sibling = (
+                len(_parts) == 4
+                and _parts[1] == "home" and _parts[2] == "nea"
+                and _parts[3].startswith("ensemble-src-wt-")
+            )
+            assert not _is_live_sibling, (
+                f"ESCAPE GUARD: {arg} resolves to a live sibling worktree "
+                f"({resolved}) — synthetic tests must pass a tmp path"
+            )
 
 
 def run(*args, timeout=300, fence=True):
@@ -223,8 +245,12 @@ def write_proc_entry(root, pid, *, cwd=None, unreadable=False, exe=None):
 
 def write_census(root, name, rows):
     path = os.path.join(str(root), name)
+    # N2 (round 2): the census input carries the scope marker.  A bare
+    # object is a partitioned read and is refused (census_scope_partition);
+    # the helper always emits the whole-table shape so synthetic tests get a
+    # complete read.  To exercise the scope gate, write the JSON directly.
     with open(path, "w") as f:
-        json.dump(rows, f)
+        json.dump({"scope": "whole-table", "rows": rows}, f)
     return path
 
 
@@ -806,6 +832,45 @@ def test_missing_census_source_refused(fixture_repo, tmp_path):
     assert "ownership=OWNERSHIP_UNKNOWN" in line, line
 
 
+def test_n2_scope_marker_required_for_a_complete_read(fixture_repo, tmp_path):
+    """N2 (round 2): a bare object (missing scope) and a non-whole-table
+    scope are PARTITIONED reads — refused (census_scope_partition).  Only
+    `scope: whole-table` proceeds."""
+    fr = fixture_repo
+    # (a) missing scope (bare object) -> refused
+    bare = os.path.join(str(tmp_path), "census-bare.json")
+    with open(bare, "w") as fh:
+        json.dump({"wt.claim.x": {"path": "/elsewhere/other-tree",
+                                  "state": "closed", "slug": "x"}}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=bare))
+    assert r.returncode == 0, r.stderr
+    assert "ownership-census=unavailable(census_scope_partition" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (b) scope: partition -> refused
+    partitioned = os.path.join(str(tmp_path), "census-partition.json")
+    with open(partitioned, "w") as fh:
+        json.dump({"scope": "partition",
+                   "rows": {"wt.claim.x": {"path": "/elsewhere/other-tree",
+                                           "state": "closed", "slug": "x"}}}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=partitioned))
+    assert "ownership-census=unavailable(census_scope_partition" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (c) scope: whole-table -> proceeds (the gate passes)
+    whole = os.path.join(str(tmp_path), "census-whole.json")
+    with open(whole, "w") as fh:
+        json.dump({"scope": "whole-table",
+                   "rows": {"wt.claim.x": {"path": "/elsewhere/other-tree",
+                                           "state": "closed", "slug": "x"}}}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=whole))
+    assert "ownership-census=complete(rows=1,skipped=0,scope=whole-table)" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "RETIRE" in line, line
+
+
 def test_w4_garbage_census_rows_are_incomplete_and_refuse(fixture_repo, tmp_path):
     """W4 (round 2): a NON-EMPTY census whose rows cannot all be parsed is
     an INCOMPLETE read — the unparseable row may be the very claim that owns
@@ -830,7 +895,7 @@ def test_w4_garbage_census_rows_are_incomplete_and_refuse(fixture_repo, tmp_path
                                 "state": "closed", "slug": "valid-lane"},
     })
     r2 = run(*permissive_args(fr, tmp_path, census=clean))
-    assert "ownership-census=complete(rows=1,skipped=0)" in r2.stdout, r2.stdout
+    assert "ownership-census=complete(rows=1,skipped=0,scope=whole-table)" in r2.stdout, r2.stdout
     assert "RETIRE" in verdicts(r2.stdout)[fr["wts"]["retire"]]
 
 
@@ -845,6 +910,12 @@ def test_w5_escape_guard_rejects_live_shaped_paths(fixture_repo, tmp_path):
         run("--repo", REAL_REPO, "--install-root", "/home/nea/agents-ensemble")
     with pytest.raises(AssertionError):
         run("--repo", REAL_REPO)
+    # N6 (round 5): a live SIBLING worktree passes the component-wise
+    # guard but is refused by the wt- prefix family
+    with pytest.raises(AssertionError):
+        run("--repo", "/home/nea/ensemble-src-wt-merge-disk-metric-alert")
+    # and the sanctioned synthetic args still pass
+    _assert_not_live_shaped(permissive_args(fixture_repo, tmp_path))
     # and the sanctioned synthetic args pass
     _assert_not_live_shaped(permissive_args(fixture_repo, tmp_path))
 
