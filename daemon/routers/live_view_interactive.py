@@ -1244,10 +1244,12 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                     type(exc).__name__,
                 )
                 question_text = ""
+        embed = request.query_params.get("embed")
         body, headers = render_qa_detail_document(
             ordinal=ordinal_int,
             question_text=question_text,
             detail_markdown=detail_markdown,
+            embed=embed if embed in ("overlay", "inline") else None,
         )
         return Response(
             content=body.encode("utf-8"),

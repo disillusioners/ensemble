@@ -532,7 +532,8 @@ def test_detail_visibility_expanded_link_without_excerpt():
         write_token="tok",
     )
     assert 'data-detail-visibility="expanded"' in html
-    assert "More detail" in html
+    assert "More detail" not in html
+    assert 'iframe class="detail-inline"' in html or 'class="detail-inline"' in html
     assert "visible excerpt words" not in html
     assert "<span class=\"detail-excerpt\">" not in html
 
@@ -552,8 +553,8 @@ def test_more_detail_label_present_iff_detail():
                     "options": None}],
         write_token="tok",
     )
-    assert with_detail.count(">More detail</a>") == 1
-    assert ">More detail</a>" not in without_detail
+    assert with_detail.count(">More detail</button>") == 1
+    assert ">More detail</button>" not in without_detail
 
 
 def test_more_detail_link_shape_and_url():
@@ -567,9 +568,8 @@ def test_more_detail_link_shape_and_url():
         write_token="tok",
     )
     assert (
-        '<a class="detail-link" '
-        'href="/views/public/interactive/0123abcd0123abcd0123abcd0123abcd/detail/1" '
-        'target="_blank" rel="noopener">More detail</a>'
+        '<button type="button" class="detail-link" '
+        'data-detail-open="1" aria-haspopup="dialog">More detail</button>'
     ) in html
 
 
@@ -730,8 +730,8 @@ def test_detail_question_gets_view_ordinal_url():
         ],
         write_token="tok",
     )
-    assert "/detail/1" in _fieldset_of(html, "q1")
-    assert "/detail/2" in _fieldset_of(html, "q2")
+    assert 'data-detail-open="1"' in _fieldset_of(html, "q1")
+    assert 'data-detail-open="2"' in _fieldset_of(html, "q2")
 
 
 # ---------- (c) behavioural page-script test (node) ----------
@@ -954,4 +954,4 @@ def test_real_lane_end_to_end(manager, app, job_service):
     rpage3 = client.get(page_path)
     assert rpage3.status_code == 200
     assert 'class="detail"' in rpage3.text
-    assert "/detail/2" in rpage3.text
+    assert 'data-detail-open="2"' in rpage3.text
