@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- v0.32.80: test(packs): harden sonic_embedded_llm_stream_wire_unit_test (0-byte BACKUP restore guard + SCRUB reachability probe); no production change
+
 ### Added — the disk watchdog: a two-sample disk-metric + alert + reclaim-trigger service
 
 - **THE SERVICE.** A lifecycle-owned disk watchdog (sampler -> two-sample evaluator -> fences -> actuation -> alerts -> liveness) arms at daemon startup. The sampler ticks statvfs every ``limits.disk_watchdog_sample_interval_s`` and persists each sample; the evaluator fires ONLY on a sustained (two-sample, span >= ``sustain_s``) breach — one spike never dispatches. Retention prunes samples older than 7 days on a daily tick cadence.
@@ -21,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MIGRATION DISCIPLINE.** The two migration files apply ONLY through the migration runner (UP/DOWN split). A literal ``psql -f <file>`` would execute the ``-- DOWN`` block too (add-then-drop in one shot) — never run them that way.
 - **SETTINGS.** Six operator-only managed knobs (``limits.disk_watchdog_*``), boot-applied; ``cap_ratio < relay_ratio <= 1.0`` is enforced as config validity, and a nonexistent mount degrades NEUTRAL with a loud reason.
 - **TESTS.** The disk-watchdog unit suite (201 tests at this tip) plus the sources/system-owned guard suites (48) green; per-ID A/B against the base tree: net-new reds = 0.
+
+## [v0.32.81] — 2026-12-16
+
+### Fixed — the interactive Q&A live-view detail control now opens IN-PAGE (dialog overlay + inline expanded)
+
+- **OVERLAY + INLINE.** The collapsed question detail now opens an in-page `<dialog>` overlay, and the `expanded` state renders the detail inline under the question — both load the detail document as a same-origin iframe (`?embed=overlay`) on `/views/public/interactive/<id>/detail/<ordinal>` instead of jumping off-page. A page with no detail block is unchanged.
+- **CSP — ONE DIRECTIVE.** The interactive page's Content-Security-Policy gains exactly one directive, `frame-src 'self'`, appended last after `frame-ancestors 'none'` so the page may frame the same-origin detail document. Every other directive is byte-identical to the pre-overlay posture.
+- **TESTS.** `tests/unit/services/test_live_view_qa_render.py`, `tests/unit/routers/test_live_view_interactive_router.py` and `tests/unit/routers/test_live_view_interactive_csp.py` cover overlay/inline/embed-mode rendering and the pinned CSP directive order.
+
+- **NO NEW MIGRATION.** v0.32.81 adds no migration and no schema change relative to v0.32.80.
 
 ## [v0.32.77] — 2026-12-15
 

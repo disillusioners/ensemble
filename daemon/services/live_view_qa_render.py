@@ -50,10 +50,9 @@ The UX contract the page implements:
   A failed save keeps the value editable and re-arms on the next
   change.
 * questions with a ``detail`` carry the collapsed detail control
-  (server-flattened bounded excerpt + a ``More detail`` link that
-  opens the top-level detail document via ``window.open``).  The
-  control is gated on RAW-detail presence — an absent detail emits
-  ZERO bytes (security-design §2.4).  There is NO inline expand.
+  (server-flattened bounded excerpt + a ``More detail`` button that
+  opens an in-page overlay).  The control is gated on RAW-detail
+  presence — an absent detail emits ZERO bytes (security-design §2.4).
 * the page has exactly ONE primary action: ``#notify-btn`` labelled
   ``Notify the creator``, calling ``POST /notify`` (commit + signal +
   dedup in one request).  The old ``Commit answers`` button is REMOVED.
@@ -289,14 +288,20 @@ h1 { font-size: 1.25rem; margin: 0 0 16px; }
 button { font: inherit; padding: 8px 14px; margin: 4px 8px 0 0; }
 button[disabled] { opacity: .55; cursor: not-allowed; }
 .error { color: #b42318; margin-top: 12px; }
-/* Detail control (P4): collapsed excerpt + "More detail" link. The
-   excerpt is server-flattened plain text; the link opens the Variant T
-   detail document (top-level, window.open). Visibility is driven by
+/* Detail control (P4): collapsed excerpt + "More detail" button. The
+   excerpt is server-flattened plain text; the button opens an in-page
+   overlay (no new tab, no navigation). Visibility is driven by
    the `hidden` CONTENT attribute — no inline style attributes (the
    page CSP is style-src 'nonce-<n>'). */
 .detail { margin-top: 8px; }
 .detail-excerpt { font-size: 12px; color: #666; display: block; margin: 0 0 2px; }
 .detail-link { font-size: 13px; }
+.detail-inline { display:block; width:100%; border:1px solid #dfe2e5; border-radius:4px; min-height:120px; background:#fff; }
+.detail-dialog { width:min(760px,94vw); max-width:94vw; height:min(86vh,900px); max-height:86vh; padding:0; border:1px solid #8884; border-radius:8px; }
+.detail-dialog::backdrop { background:rgba(0,0,0,.45); }
+.detail-dialog-head { display:flex; justify-content:flex-end; gap:8px; padding:6px 8px; }
+.detail-dialog-frame { display:block; width:100%; height:calc(100% - 48px); border:0; }
+@media (max-width:600px){ .detail-dialog{ width:100vw; max-width:100vw; height:100vh; max-height:100vh; border-radius:0; } }
 /* Custom answer control (P4): collapsed by default on choice types;
    the textarea rides the same .text-input sizing and starts hidden. */
 .custom-answer { margin-top: 8px; }
@@ -766,21 +771,104 @@ _PAGE_SCRIPT = r"""
   }
 
   // ── detail links (Variant T) ───────────────────────────────────
-  // "More detail" opens the top-level detail document via
-  // window.open; if the popup is BLOCKED the anchor's own
-  // target="_blank" navigation proceeds (the default is only
-  // prevented when the scripted open SUCCEEDED).
-  function wireDetailLinks() {
-    const links = all("a.detail-link");
-    for (let i = 0; i < links.length; i++) {
-      const link = links[i];
-      link.addEventListener("click", function (ev) {
-        const href = link.getAttribute("href");
-        if (!href) return;
-        const opened = window.open(href, "_blank", "noopener");
-        if (opened && ev && typeof ev.preventDefault === "function") {
-          ev.preventDefault();
+  // "More detail" opens an IN-PAGE <dialog> overlay; the detail
+  // document is loaded in a same-origin iframe with ?embed=overlay.
+  // No navigation.
+  let __detailDialog = null;
+  let __detailTrigger = null;
+
+  function openDetailOverlay(ord, trigger) {
+    if (!__detailDialog) {
+      __detailDialog = document.createElement("dialog");
+      __detailDialog.setAttribute("class", "detail-dialog");
+      __detailDialog.setAttribute("role", "dialog");
+      __detailDialog.setAttribute("aria-modal", "true");
+      __detailDialog.setAttribute("aria-label", "Question detail");
+      const head = document.createElement("div");
+      head.setAttribute("class", "detail-dialog-head");
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("class", "detail-dialog-close");
+      closeBtn.textContent = "Close";
+      head.appendChild(closeBtn);
+      const frame = document.createElement("iframe");
+      frame.setAttribute("class", "detail-dialog-frame");
+      frame.title = "Question detail";
+      __detailDialog.appendChild(head);
+      __detailDialog.appendChild(frame);
+      document.body.appendChild(__detailDialog);
+      closeBtn.addEventListener("click", closeDetailOverlay);
+      __detailDialog.addEventListener("click", function (ev) {
+        if (ev && ev.target === __detailDialog) closeDetailOverlay();
+      });
+      __detailDialog.addEventListener("cancel", function (ev) {
+        if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+        closeDetailOverlay();
+      });
+    }
+    __detailTrigger = trigger || null;
+    const frame = __detailDialog.querySelector("iframe.detail-dialog-frame");
+    if (frame) frame.setAttribute("src", BASE + "/detail/" + ord + "?embed=overlay");
+    if (typeof __detailDialog.showModal === "function") {
+      __detailDialog.showModal();
+    } else {
+      __detailDialog.setAttribute("open", "");
+    }
+    const closeBtn = __detailDialog.querySelector("button.detail-dialog-close");
+    if (closeBtn && typeof closeBtn.focus === "function") closeBtn.focus();
+  }
+
+  function closeDetailOverlay() {
+    if (!__detailDialog) return;
+    if (typeof __detailDialog.close === "function" && __detailDialog.hasAttribute("open")) {
+      __detailDialog.close();
+    } else {
+      __detailDialog.removeAttribute("open");
+    }
+    const frame = __detailDialog.querySelector("iframe.detail-dialog-frame");
+    if (frame) frame.removeAttribute("src");
+    if (__detailTrigger && typeof __detailTrigger.focus === "function") __detailTrigger.focus();
+    __detailTrigger = null;
+  }
+
+  // backdrop + Escape close handled above/below.
+  document.addEventListener("keydown", function (ev) {
+    if (ev && (ev.key === "Escape" || ev.key === "Esc")) {
+      if (__detailDialog && __detailDialog.hasAttribute("open")) {
+        if (typeof ev.preventDefault === "function") ev.preventDefault();
+        closeDetailOverlay();
+      }
+    }
+  });
+
+  // message handler (ALWAYS origin-check).
+  window.addEventListener("message", function (ev) {
+    if (!ev || ev.origin !== window.location.origin) return;
+    const data = ev.data;
+    if (!data || typeof data !== "object") return;
+    if (data.type === "qa-detail-close") {
+      closeDetailOverlay();
+      return;
+    }
+    if (data.type === "qa-detail-height") {
+      const frames = all("iframe.detail-inline");
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        if (f.contentWindow === ev.source) {
+          f.style.height = Math.max(80, Math.ceil(Number(data.height) || 0)) + "px";
+          return;
         }
+      }
+    }
+  });
+
+  function wireDetailLinks() {
+    const btns = all("button.detail-link[data-detail-open]");
+    for (let i = 0; i < btns.length; i++) {
+      const btn = btns[i];
+      btn.addEventListener("click", function () {
+        const ord = btn.getAttribute("data-detail-open");
+        openDetailOverlay(ord, btn);
       });
     }
   }
@@ -960,8 +1048,8 @@ def _detail_block(q: dict, idx: int, view_id: str) -> str:
       (the flattener returns unescaped text by contract);
     * absent detail → ZERO bytes (the caller gets an empty string).
 
-    There is NO inline expand: the link opens the Variant T top-level
-    detail document (window.open; Esc closes inside that document).
+    There is NO inline expand: the button opens an in-page overlay
+    (iframe with ?embed=overlay).
     """
     detail = q.get("detail")
     if detail is None or str(detail).strip() == "":
@@ -976,16 +1064,24 @@ def _detail_block(q: dict, idx: int, view_id: str) -> str:
         + "/detail/"
         + str(idx + 1)
     )
+    ord_str = str(idx + 1)
     parts = [
         '<div class="detail" data-detail="true" '
         f'data-detail-visibility="{_html.escape(visibility)}">'
     ]
-    if excerpt and visibility == "collapsed":
-        parts.append(f'<span class="detail-excerpt">{_html.escape(excerpt)}</span>')
-    parts.append(
-        f'<a class="detail-link" href="{detail_url}" target="_blank" '
-        'rel="noopener">More detail</a>'
-    )
+    if visibility == "collapsed":
+        if excerpt:
+            parts.append(f'<span class="detail-excerpt">{_html.escape(excerpt)}</span>')
+        parts.append(
+            f'<button type="button" class="detail-link" '
+            f'data-detail-open="{ord_str}" aria-haspopup="dialog">More detail</button>'
+        )
+    else:
+        parts.append(
+            f'<iframe class="detail-inline" data-detail-inline="{ord_str}" '
+            f'src="{detail_url}?embed=inline" title="Question detail" '
+            f'loading="lazy"></iframe>'
+        )
     parts.append("</div>")
     return "".join(parts)
 
@@ -1195,6 +1291,19 @@ def render_interactive_page(*args: Any, **kwargs: Any) -> str:
 # (security-design §3, decisions D3 risk 2); keep it.
 _QA_DETAIL_CSP_TEMPLATE = _DETAIL_SHARED_CSP_TEMPLATE + "; frame-src 'self'"
 
+# Embed variant: the same directive set with ``frame-ancestors 'none'``
+# replaced by ``frame-ancestors 'self'`` so the detail document can be
+# framed by its same-origin parent.  Built by an explicit replace; the
+# assert guards against a silent no-op leaving 'none' in place.
+_QA_DETAIL_EMBED_CSP_TEMPLATE = _QA_DETAIL_CSP_TEMPLATE.replace(
+    "frame-ancestors 'none'", "frame-ancestors 'self'"
+)
+assert _QA_DETAIL_EMBED_CSP_TEMPLATE != _QA_DETAIL_CSP_TEMPLATE, (
+    "embed CSP replace was a no-op"
+)
+assert "frame-ancestors 'self'" in _QA_DETAIL_EMBED_CSP_TEMPLATE
+assert "frame-ancestors 'none'" not in _QA_DETAIL_EMBED_CSP_TEMPLATE
+
 # The document body.  The raw markdown rides in the SAME escaped
 # ``<article><pre>`` shape the shared wrappers use (readable no-JS
 # fallback; the bootstrap rewrites the article from
@@ -1214,6 +1323,7 @@ _QA_DETAIL_DOCUMENT_HTML = """<!DOCTYPE html>
   .topbar .title {{ font-weight: 600; min-width: 0; flex: 1 1 auto; }}
   .topbar button {{ font: inherit; padding: 0.4em 0.7em; }}
   .detail-body {{ max-height: 90vh; overflow-y: auto; padding: 1em; box-sizing: border-box; }}
+{embed_css}
   article {{ line-height: 1.6; overflow-x: auto; }}
   article h1, article h2, article h3 {{ line-height: 1.25; margin-top: 1.5em; }}
   article code {{ background: #f6f8fa; padding: 0.15em 0.3em; border-radius: 3px; }}
@@ -1228,12 +1338,8 @@ _QA_DETAIL_DOCUMENT_HTML = """<!DOCTYPE html>
   article table th, article table td {{ border: 1px solid #dfe2e5; padding: 0.4em 0.8em; }}
 </style>
 </head>
-<body>
-<div class="topbar">
-  <span class="title">{title}</span>
-  <button type="button" id="detail-close">Close</button>
-</div>
-<div class="detail-body" id="detail-body">
+<body{body_class_attr}>
+{topbar_block}<div class="detail-body" id="detail-body">
 <h1 class="detail-question">{question_text}</h1>
 <article id="rendered"><pre>{escaped_markdown}</pre></article>
 </div>
@@ -1242,24 +1348,7 @@ _QA_DETAIL_DOCUMENT_HTML = """<!DOCTYPE html>
 <script src="{mermaid_url}" integrity="{mermaid_integrity}" crossorigin="anonymous" nonce="{nonce}"></script>
 <script nonce="{nonce}">
 (function() {{
-  // ── Esc + Close (Variant T full-screen mechanics) ───────────────
-  // window.close() works for SCRIPT-OPENED windows (the Q&A page
-  // opens this document with window.open); history.back() is the
-  // fallback for any other entry path.
-  function closeDetail() {{
-    try {{ window.close(); }} catch (e) {{}}
-    setTimeout(function () {{
-      try {{ if (!window.closed && window.history) window.history.back(); }} catch (e) {{}}
-    }}, 50);
-  }}
-  var closeBtn = document.getElementById('detail-close');
-  if (closeBtn) {{ closeBtn.addEventListener('click', closeDetail); }}
-  document.addEventListener('keydown', function (ev) {{
-    if (ev && (ev.key === 'Escape' || ev.key === 'Esc')) {{
-      if (typeof ev.preventDefault === 'function') ev.preventDefault();
-      closeDetail();
-    }}
-  }});
+  {close_and_esc_block}
 
   var article = document.getElementById('rendered');
   if (!article) {{ return; }}
@@ -1395,6 +1484,7 @@ _QA_DETAIL_DOCUMENT_HTML = """<!DOCTYPE html>
     pre.textContent = raw;
     article.appendChild(pre);
   }}
+{height_reporting_block}
 }})();
 </script>
 </body>
@@ -1408,6 +1498,7 @@ def render_qa_detail_document(
     question_text: str,
     detail_markdown: str,
     nonce: str | None = None,
+    embed: str | None = None,
 ) -> tuple[str, dict[str, str]]:
     """Return ``(html_body, headers)`` for ONE question's detail document.
 
@@ -1426,6 +1517,9 @@ def render_qa_detail_document(
             wrappers).
         nonce: optional per-request CSP nonce; defaults to a fresh
             one (``new_csp_nonce`` from the shared module).
+        embed: ``"overlay"`` / ``"inline"`` for embed mode, or
+            ``None`` for the default top-level document.  Unknown
+            values normalize to ``None``.
 
     Anonymity (§4.6/A2): the parameters are published content ONLY —
     the view id, the write token, and any answer/state/creator data
@@ -1434,28 +1528,103 @@ def render_qa_detail_document(
     ``frame-src 'self'``) and the §4.7 header set (nosniff, no-store,
     no-referrer).
     """
+    embed = embed if embed in ("overlay", "inline") else None
     nonce = nonce or _detail_new_csp_nonce()
     title = f"Question detail ({ordinal})"
+    esc_title = _html.escape(title)
+    esc_question_text = _html.escape(str(question_text or ""))
+
+    if embed is None:
+        topbar_block = (
+            '<div class="topbar">\n'
+            f'  <span class="title">{esc_title}</span>\n'
+            '  <button type="button" id="detail-close">Close</button>\n'
+            '</div>\n'
+        )
+        body_class_attr = ""
+        embed_css = ""
+        close_and_esc_block = (
+            "  // ── Esc + Close (Variant T full-screen mechanics) ───────────────\n"
+            "  // window.close() works for windows opened by the parent;\n"
+            "  function closeDetail() {\n"
+            "    try { window.close(); } catch (e) {}\n"
+            "    setTimeout(function () {\n"
+            "      try { if (!window.closed && window.history) window.history.back(); } catch (e) {}\n"
+            "    }, 50);\n"
+            "  }\n"
+            "  var closeBtn = document.getElementById('detail-close');\n"
+            "  if (closeBtn) { closeBtn.addEventListener('click', closeDetail); }\n"
+            "  document.addEventListener('keydown', function (ev) {\n"
+            "    if (ev && (ev.key === 'Escape' || ev.key === 'Esc')) {\n"
+            "      if (typeof ev.preventDefault === 'function') ev.preventDefault();\n"
+            "      closeDetail();\n"
+            "    }\n"
+            "  });\n"
+        )
+        height_reporting_block = ""
+        csp_template = _QA_DETAIL_CSP_TEMPLATE
+    else:
+        topbar_block = ""
+        body_class_attr = ' class="embed"'
+        embed_css = "  body.embed .detail-body { max-height: none; }\n"
+        if embed == "overlay":
+            close_and_esc_block = (
+                "  // ── Esc + Close (embed overlay): post close to parent.\n"
+                "  function closeDetail() {\n"
+                "    if (window.parent === window) return;\n"
+                "    try { window.parent.postMessage({ type: 'qa-detail-close' }, window.location.origin); } catch (e) {}\n"
+                "  }\n"
+                "  document.addEventListener('keydown', function (ev) {\n"
+                "    if (ev && (ev.key === 'Escape' || ev.key === 'Esc')) {\n"
+                "      if (typeof ev.preventDefault === 'function') ev.preventDefault();\n"
+                "      closeDetail();\n"
+                "    }\n"
+                "  });\n"
+            )
+        else:
+            close_and_esc_block = ""
+        height_reporting_block = (
+            "  // Height reporting for embed modes.\n"
+            "  function reportHeight() {\n"
+            "    if (window.parent === window) return;\n"
+            "    try {\n"
+            "      window.parent.postMessage(\n"
+            "        { type: 'qa-detail-height', height: document.documentElement.scrollHeight },\n"
+            "        window.location.origin\n"
+            "      );\n"
+            "    } catch (e) {}\n"
+            "  }\n"
+            "  reportHeight();\n"
+            "  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {\n"
+            "    window.addEventListener('load', reportHeight);\n"
+            "  }\n"
+            "  if (typeof ResizeObserver !== 'undefined') {\n"
+            "    try { new ResizeObserver(reportHeight).observe(document.documentElement); } catch (e) {}\n"
+            "  }\n"
+        )
+        csp_template = _QA_DETAIL_EMBED_CSP_TEMPLATE
+
     body = _QA_DETAIL_DOCUMENT_HTML.format(
-        title=_html.escape(title),
+        title=esc_title,
         escaped_markdown=_html.escape(detail_markdown or ""),
         nonce=_html.escape(nonce, quote=True),
         marked_url=_DETAIL_MARKED_URL,
         marked_integrity=_DETAIL_MARKED_INTEGRITY,
         dompurify_url=_DETAIL_DOMPURIFY_URL,
         dompurify_integrity=_DETAIL_DOMPURIFY_INTEGRITY,
-        # The PUBLIC alias — this document is served on the anonymous
-        # public prefix, so the vendored bundle must ride the
-        # public-lane exemption (same choice the shared public
-        # wrappers make).
         mermaid_url=_html.escape(_detail_mermaid_asset_url(public=True), quote=True),
         mermaid_integrity=_html.escape(_DETAIL_MERMAID_INTEGRITY),
-        question_text=_html.escape(str(question_text or "")),
+        question_text=esc_question_text,
+        body_class_attr=body_class_attr,
+        topbar_block=topbar_block,
+        embed_css=embed_css,
+        close_and_esc_block=close_and_esc_block,
+        height_reporting_block=height_reporting_block,
     )
     headers: dict[str, str] = {
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
-        "Content-Security-Policy": _QA_DETAIL_CSP_TEMPLATE.format(nonce=nonce),
+        "Content-Security-Policy": csp_template.format(nonce=nonce),
         "Referrer-Policy": "no-referrer",
     }
     return body, headers

@@ -120,3 +120,50 @@ none. No raise was requested or consumed. Note for the record: the `els-memoir` 
 - `feature/v3236-item2-pok-gate` — 1 ahead, touches `pok_gate.py` => POK judge NOT migrated (also semantically incompatible, see Known risks).
 - `origin/feature/llm-retry-resilience` — checked per the dispatch note; last commit 2026-04-04 (dead), touches `graph.py`/`config.py`/`api.py`, NOT `llm_failover.py` => no overlap with this diff.
 - `sonic/pok-gate-judge-cap` (+m1/m2), `sonic/compact-fresh-swap`, `feature/snapshot-guardrails` — touch tests/planning/scripts only => no overlap.
+
+---
+
+# FIX ATTEMPT (re-dispatch 1) — supersedes `## Release state (Phase E)` and `## What is UNTESTED` above where they conflict
+
+The commission's ONE fix attempt (leader rule 6) after `REVIEW: PASS` + `TEST: FAIL` on tip `06d80bba1` (tag v0.32.78). A FRESH reviewer + FRESH tester re-verify the new tip; if that fails the commission closes `SONIC-VERDICT: FAIL`.
+
+**Fix range**: `06d80bba1..` the commit tagged **v0.32.79** — module `els-fix` (branch `sonic/els-fix`: `c7ed296c9` fix + `ed5af989e` registry rows), 9 files, +832/-21.
+
+## Defect A closed — the 7 net-new adversarial reds
+
+Cause (tester; I reproduced the counts myself): the migration removed the module-level `import openai` from `daemon/services/skill_search_service.py` and `daemon/services/skill_evolution_service.py` (1 at base / 0 at tip in BOTH), and `tests/unit/test_llm_failover_v2_adversarial.py::_patch_raw_openai` reads `module.openai` -> AttributeError. A merge seam no per-module report could see.
+
+Fix: `_patch_raw_openai` now resolves `getattr(module, "openai", openai)` — the site symbol when present, else the `openai` PACKAGE, which is the exact seam `langchain_openai` builds `ThinkingChatOpenAI` clients from. The 2 stale nodes now assert exactly ONE call through the site's `stream_text` and feed the backup leg a proxy-shaped SSE chunk stream, keeping every original assertion.
+
+**DEVIATION (accepted, with the measurement that forced it):** the brief said to re-add `import openai` to the two service modules. The module measured it — that turns `tests/unit/test_skill_embedded_stream_migration.py::test_no_raw_sdk_chat_construction_left_on_migrated_modules` RED (mutant 1 failed / restored 1 passed): a net-new red against the same brief's zero-net-new-reds gate, and it would rewrite a design pin authored by the migration in a file outside the module's file list. The two brief deliverables cannot both hold, so the test-side seam was chosen — no dead production import, every production pin intact, all 7 reds closed on the NEW path. The alternative stays available if the leader rules otherwise: add the import and relax that pin to construction-only.
+
+### Red-vs-base table (B8 + B9) at the new tip
+| surface | base `3549ef811` | tip `06d80bba1` | new tip (tag v0.32.79) |
+|---|---|---|---|
+| `test_llm_failover_v2_adversarial.py` | 48 passed | 7 failed / 41 passed | **48 passed** |
+| `llm_failover_v2_adversarial_unit_test` pack | — | 7F / 41P | **PASS (48P)** |
+| `buffer_response_header_family_unit_test` pack | 1 failed / 160 passed | 1 failed / 160 passed | **1 failed / 160 passed — unchanged** (the pre-existing `test_skill_search_falls_back_to_degraded_select_when_facade_exhausts`) |
+
+Mutation legs for the 2 updated nodes (each RED -> byte-identical restore -> GREEN): drop `base_url_backup` from skill_search `failover_config`; the same in skill_evolution; short-circuit before the `stream_text` call in both.
+
+## Defect B closed — the gate-coverage gap
+
+`tests/unit/test_embedded_llm_stream.py` (24 nodes) and `tests/unit/test_skill_embedded_stream_migration.py` (4 nodes) were in NO registered pack. Two packs landed and are registered in `.agents/tester/PACKS.md`:
+- `sonic_embedded_llm_stream_wire_unit_test` (adopted from the tester's draft, sha `9f65bc29...`) — LEG A wire identity + `stream:true`, LEG B interleaved heartbeats, LEG C deadline separation, plus a discriminating mutation leg.
+- `sonic_embedded_llm_stream_unit_test` (new) — the 28 unregistered nodes.
+
+Both rows carry the verdict actually OBSERVED on the tip they cite, never a copied one. The stale uncommitted row in the shared checkout — which claimed PASS at `06d80bba1` / v0.32.78 and was written against a detached HEAD — was deliberately NOT carried.
+
+## Reviewer disclosures (REVIEW: PASS, non-blocking — now recorded)
+
+1. `daemon/services/sonic_preflight.py:963-976` — `default_probe` issues a raw NON-streamed httpx POST to `{base}/chat/completions`; it is the one embedded chat caller absent from the audit table. NOT a miss: the deadline is `min(probe_timeout_s, 5.0, remaining)` at :1434 and `interpret_response` (:900-940) needs the non-streamed JSON shape.
+2. `embedded_llm_stream.py:431-443` — the abandoned worker is not cancelled, and with a `: heartbeat` every 5 s the read deadline never fires, so a never-completing heartbeating stream leaks one daemon thread + socket until daemon exit (bounded by call rate; `daemon=True` pinned).
+3. `daemon/llm_error_classifier.py:988` runs `validate_llm_response` INSIDE the retry scope -> `response_validation.py:455-462` now RAISES on `finish_reason == "length"` where the raw SDK returned partial text.
+
+## Release state (fix attempt)
+
+- Version `0.32.78 -> 0.32.79` (4 canonical files, +4/-4).
+- Tag slot **v0.32.79**, derived live from origin tags. v0.32.78 is PUSHED and is never re-cut.
+- **Staging still FENCED** (Ari steer `de5a9be1`): not staged, no promote, no artifact sha256. The disk read is reported verbatim in the integration report.
+- The tester's `RESULTS/sonic-embedded-llm-streaming-results.md` is carried into the tip VERBATIM — this house keeps RESULTS under version control (2,574 tracked files under `.agents/tester/RESULTS/`). It records `TEST: FAIL` on `06d80bba1`; that is the honest history this fix supersedes.
+- **Lint could not be run**: no Python linter exists in this repo (no ruff/flake8, no lint target, no CI workflow). The substitute evidence is `py_compile` rc=0 on the touched files plus both service modules byte-identical to base.

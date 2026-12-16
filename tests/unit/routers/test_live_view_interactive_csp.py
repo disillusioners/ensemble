@@ -342,7 +342,8 @@ class TestInteractivePageCsp:
             "connect-src 'self'; "
             "form-action 'none'; "
             "base-uri 'none'; "
-            "frame-ancestors 'none'"
+            "frame-ancestors 'none'; "
+            "frame-src 'self'"
         )
 
     def test_declared_external_base_joins_connect_src(
@@ -582,7 +583,8 @@ class TestServiceLookup:
 
 
 # ─────────────────────────────────────────────────────────────────
-# Group G — the EMBED document's CSP (P5) + the Q&A page's zero delta
+# Group G — the EMBED document's CSP (P5) + the Q&A page's single
+# same-origin frame-src delta
 # ─────────────────────────────────────────────────────────────────
 #
 # The embed document is the SECOND anonymous surface of the
@@ -606,9 +608,10 @@ from daemon.routers.live_view_interactive import (  # noqa: E402
 #: gives the frame an opaque origin, so 'self' matches nothing and the
 #: embed never commits a child frame); the spec's sanctioned fallback
 #: drops the directive, and the residual is bounded by ``frame-src``:
-#: only the owned detail document's CSP carries ``frame-src 'self'``
-#: (the Q&A page has none), so only a same-origin detail document can
-#: frame the embed route.
+#: the same-origin documents whose OWN policy carries
+#: ``frame-src 'self'`` — the owned detail document's CSP, and (since
+#: the overlay/inline lane) the Q&A page's CSP, which now carries the
+#: SAME single directive.
 _EMBED_CSP = (
     "default-src 'none'; "
     "script-src 'unsafe-inline'; "
@@ -687,8 +690,9 @@ class TestEmbedDocumentCsp:
         originally specified ``frame-ancestors 'self'`` was refused by
         the real-browser leg (the iframe attribute's opaque origin
         defeats 'self'); the residual is bounded by ``frame-src`` —
-        only the detail document's CSP carries ``frame-src 'self'``,
-        the Q&A page has none.
+        same-origin framers only: the detail document's CSP and the Q&A
+        page's CSP each carry the single ``frame-src 'self'``
+        directive.
         """
         resp = TestClient(embed_app).get(_embed_url())
         assert resp.status_code == 200
@@ -768,23 +772,50 @@ class TestEmbedDocumentCsp:
             ) in paths
 
 
-class TestQaPageCspZeroDelta:
-    """The Q&A page's CSP is UNCHANGED by the embed surface (B7).
+class TestQaPageCspFrameDelta:
+    """The Q&A page's CSP delta from the embed surface (B7) is the
+    SINGLE same-origin ``frame-src`` directive.
 
-    The page hosts no iframe (the detail DOCUMENT does), so its CSP
-    keeps its exact shape — ``frame-src`` stays ABSENT (the page's
-    ``default-src 'none'`` blocks every frame, including same-origin
-    ones) and the nonce count stays at 2.
+    The page now hosts the detail DOCUMENT itself (the overlay /
+    inline-expanded question detail), so its CSP appends EXACTLY ONE
+    directive — ``frame-src 'self'`` — LAST, after
+    ``frame-ancestors 'none'``. Every other directive is byte-identical:
+    no ``unsafe-inline``, no ``sandbox``, the nonce count stays at 2.
     """
 
-    def test_page_csp_has_no_frame_src(self, app: FastAPI, cipher: ViewPasscodeCipher):
+    def test_page_csp_frames_only_same_origin(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
         app.state.live_view_interactive_service = _FakeInteractiveService(
             {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
         )
         resp = _fetch(app, cipher, _INTERACTIVE_REL)
         assert resp.status_code == 200
         csp = resp.headers["content-security-policy"]
-        assert "frame-src" not in csp
+        # The delta is the SINGLE same-origin frame-src: present exactly
+        # once, naming 'self' only.
+        assert csp.count("frame-src") == 1
+        assert csp.count("frame-src 'self'") == 1
+        # …and it rides LAST, directly after frame-ancestors 'none'.
+        assert csp.endswith("frame-ancestors 'none'; frame-src 'self'")
+
+    def test_page_csp_posture_is_unchanged_but_for_the_frame_delta(
+        self, app: FastAPI, cipher: ViewPasscodeCipher
+    ):
+        """Everything EXCEPT the one frame-src directive is unchanged:
+        NO ``unsafe-inline`` (the nonce is the authorisation), NO
+        ``sandbox`` (the page keeps its normal origin), and exactly two
+        ``nonce-`` occurrences (script-src + style-src) as before."""
+        app.state.live_view_interactive_service = _FakeInteractiveService(
+            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+        )
+        resp = _fetch(app, cipher, _INTERACTIVE_REL)
+        assert resp.status_code == 200
+        csp = resp.headers["content-security-policy"]
+        assert "unsafe-inline" not in csp
+        assert "unsafe-eval" not in csp
+        assert "sandbox" not in csp
+        assert csp.count("'nonce-") == 2
 
     def test_detail_bearing_page_keeps_two_nonces(self):
         """A page whose question carries a detail STILL has exactly two
