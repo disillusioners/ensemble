@@ -241,7 +241,15 @@ def _interactive_csp_value(request: Request, nonce: str) -> str:
 
         default-src 'none'; script-src 'nonce-<n>'; style-src 'nonce-<n>';
         connect-src 'self'<origins>; form-action 'none'; base-uri 'none';
-        frame-ancestors 'none'
+        frame-ancestors 'none'; frame-src 'self'
+
+    WHY ``frame-src 'self'`` (the ONE added directive, appended LAST
+    after ``frame-ancestors 'none'``): the page now hosts the same-origin
+    detail document ITSELF — the overlay / inline-expanded question
+    detail — so it must be able to frame
+    ``/views/public/interactive/<id>/detail/<ordinal>``. That is the
+    single, minimal delta: one same-origin ``frame-src``; every other
+    directive is byte-identical to the pre-overlay posture.
 
     ``<origins>`` = the operator-DECLARED API origins, each reduced to
     ``scheme://host[:port]``, deduped, and SKIPPED when unset. The
@@ -308,7 +316,8 @@ def _interactive_csp_value(request: Request, nonce: str) -> str:
         f"connect-src {connect}; "
         "form-action 'none'; "
         "base-uri 'none'; "
-        "frame-ancestors 'none'"
+        "frame-ancestors 'none'; "
+        "frame-src 'self'"
     )
 
 
