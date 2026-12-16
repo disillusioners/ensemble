@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!--
+    SHELL MARKER (qna-angular-spa D6=0 discriminator).
+    The daemon sniffs the published page bytes for this EXACT byte string within the
+    first 64 KiB. It MUST stay inside the head and BEFORE every script element —
+    that placement is the publish-side renderer contract. A missing marker means the
+    daemon serves the page under the legacy template CSP (fail-closed), which blocks
+    this bundle's same-origin chunks.
+  -->
+  <meta name="ensemble-view" content="spa-shell">
+  <title>Q&amp;A</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0f172a">
+  <!-- Self-hosted-only fonts: no external stylesheet/font request is permitted under
+       the shell CSP (font-src 'self' data:). Icon is an inline data-URI SVG. -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f172a'/%3E%3Cpath d='M9 11h14M9 16h14M9 21h8' stroke='%2338bdf8' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+  <!--
+    BOOTSTRAP DATA BLOCK (D3=T, viewId + token baked at publish).
+    The daemon's shell renderer replaces the two bare placeholders with
+    ``json.dumps(str(view_id))`` / ``json.dumps(str(write_token))`` (precedent:
+    daemon/services/live_view_qa_render.py:331-332, :1208-1209). They sit at JSON
+    VALUE positions, so the JSON-encoded string literal is the whole value.
+    A non-executable script type is a data block: CSP ``script-src`` does not apply
+    to it, so no nonce is needed here and the token never becomes a JS global.
+  -->
+  <script type="application/json" id="ens-qa-bootstrap">{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>
+  <!-- ngCspNonce: the serve path substitutes __CSP_NONCE__ per request in the served
+       copy (routers/live_views.py:374-376). The literal MUST survive the build. -->
+  <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>
+</body>
+</html>
