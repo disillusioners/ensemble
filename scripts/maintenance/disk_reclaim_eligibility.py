@@ -140,6 +140,33 @@ D4 AND UNPUSHED ARE DIFFERENT CLASSES.  Unpushed is relative to ONE upstream
 unpushed LOCAL branch is unpushed AND D4-clear; a head no ref reaches is
 BOTH.
 
+THE UID-SCOPED OCCUPANCY LEG
+-----------------------------
+The holder census is the leg that answers "is a LIVE PROCESS standing in a
+tree that is about to be removed?".  It used to be a cwd-only, uid-UNSCOPED
+read, and that shape had two holes:
+
+  * it could not see an interpreter running FROM the tree, a file handle
+    opened inside it, or a mapped file under it (ENSEMBLE-49: the exe leg
+    misses tree-local interpreters, so exe-leg silence is NOT unoccupied);
+  * the host's PERMANENT partial census (root-owned /proc entries are
+    unreadable to an unprivileged run) degraded to "unknown" WITHOUT
+    refusing — so a tree could be removed behind a blind holder scan.
+
+The leg is now OWNER-UID-SCOPED and FAILS CLOSED:
+
+  * the SCOPE is the tree OWNER's uid.  A process running as another uid
+    cannot hold a nea-owned checkout, so it is OUT OF SCOPE BY CONSTRUCTION
+    — and that is exactly what makes a COMPLETE scan possible on this
+    host: the root-owned blind spot is no longer inside the scope at all;
+  * the LEGS are ``cwd`` + ``exe`` + EVERY ``/proc/<pid>/fd/*`` link + the
+    ``maps`` file + the ``cmdline`` (absolute-path tokens only);
+  * an UNREADABLE leg is UNKNOWN, and UNKNOWN REFUSES.  "We could not
+    tell" is never "it is fine", and a tree is never removed behind an
+    incomplete scan;
+  * the scanner's OWN process tree (self, direct children, ancestors) is
+    excluded, so the scan cannot hold itself.
+
 SHIP NOTE (2026-12-05 — CORRECTED 2026-12-05)
 -----------------------------------------------
 The promote payload ships scripts through the fail-CLOSED executor family
@@ -191,6 +218,10 @@ __all__ = [
     "D4_NOWHERE_ELSE",
     "D4_UNKNOWN",
     "D4_REFUSAL_REASON",
+    "OCCUPANCY_HELD",
+    "OCCUPANCY_NOT_HELD",
+    "OCCUPANCY_UNKNOWN",
+    "OCCUPANCY_ANCESTOR_CWD_HOLDS",
     "RECLAIMABLE",
     "REFUSED",
     "REFUSED_UNKNOWN",
@@ -208,6 +239,9 @@ __all__ = [
     "UnpushedDecision",
     "D4Evidence",
     "D4Decision",
+    "OccupancyPidRow",
+    "OccupancyScan",
+    "OccupancyDecision",
     "CandidateSize",
     "CeilingBudget",
     "SelectionPlan",
@@ -228,11 +262,14 @@ __all__ = [
     "census_skipped_rows",
     "evaluate_unpushed_commits",
     "evaluate_d4_reachability",
+    "evaluate_occupancy",
     "compute_ceiling_budget",
     "select_by_bytes",
     "decide_reclaim_eligibility",
     # collectors (read-only)
     "read_process_table",
+    "tree_owner_uid",
+    "collect_occupancy_scan",
     "parse_progress_file",
     "collect_liveness_evidence",
     "max_descendant_mtime",
@@ -381,6 +418,38 @@ D4_UNKNOWN = "REACHABILITY_UNKNOWN"
 #: candidate's content exists nowhere else" apart from "this candidate
 #: holds unpushed commits".
 D4_REFUSAL_REASON = "d4:content_exists_nowhere_else"
+
+# ── THE OCCUPANCY VOCABULARY (the uid-scoped holder census) ────────────────
+# WHY a vocabulary of its own: the holder census answers a DIFFERENT question
+# from the D4 class ("is a live process standing in the tree?"), it fails
+# CLOSED where D4 fails closed, and a census must be able to tell the two
+# classes apart.  The three verdicts mirror the house rule of this module: a
+# leg that cannot be evaluated is UNKNOWN, and UNKNOWN refuses.
+
+#: An in-scope process HOLDS the tree — a resolved hold source lies inside
+#: the tree, or the tree lies inside that process's cwd.  A REFUSAL.
+OCCUPANCY_HELD = "held"
+
+#: No in-scope process holds the tree, and every in-scope leg was READABLE.
+#: Permissive.
+OCCUPANCY_NOT_HELD = "not-held"
+
+#: The occupancy question could NOT be answered — the owner's uid, a pid's
+#: uid, or one of the legs could not be read.  A REFUSAL (fail closed):
+#: "we could not tell" must never read as "it is free".
+OCCUPANCY_UNKNOWN = "unknown"
+
+#: THE ANCESTOR-CWD CLAUSE — a process whose cwd is an ANCESTOR of the tree
+#: HOLDS it (removing the tree removes a directory that process is sitting
+#: in).  It is a NAMED CONSTANT so that a future ruling is a ONE-LINE change
+#: here, and not a hunt through the executor.
+#:
+#: THE RULING IS LITERAL: the clause is ON.  It is also the clause with the
+#: widest reach — a process whose cwd is "/" is an ancestor of every tree —
+#: which is why the scanner's OWN process tree is excluded from the scan
+#: (self, direct children, ancestors) and why the clause lives here, visible,
+#: instead of inside a comprehension nobody can find.
+OCCUPANCY_ANCESTOR_CWD_HOLDS = True
 
 RECLAIMABLE = "RECLAIMABLE"
 REFUSED = "REFUSED"
@@ -686,6 +755,108 @@ class D4Decision:
     def unknown(self) -> bool:
         """True when the reachability question could not be answered."""
         return self.verdict == D4_UNKNOWN
+
+
+@dataclass(frozen=True)
+class OccupancyPidRow:
+    """ONE process, as the uid-scoped occupancy scan saw it.
+
+    ``uid`` is the process's REAL uid (the first field of the ``Uid:`` line in
+    ``/proc/<pid>/status``).  ``uid is None`` means the uid could NOT be
+    determined — the process's SCOPE is then unknown, which is a refusal, not
+    a clearance.
+
+    The leg results are the RESOLVED hold sources of this process:
+
+    * ``cwd`` — the resolved ``/proc/<pid>/cwd`` target;
+    * ``exe`` — the resolved ``/proc/<pid>/exe`` target;
+    * ``fd_paths`` — every resolved ``/proc/<pid>/fd/*`` link target;
+    * ``maps_paths`` — every resolved pathname in ``/proc/<pid>/maps``;
+    * ``cmdline_paths`` — every resolved ABSOLUTE-PATH token in
+      ``/proc/<pid>/cmdline``.
+
+    ``leg_errors`` names the pid AND the leg that could not be read (a
+    PermissionError, an OSError, anything that is not "the entry is gone").
+    ``vanished`` counts the legs that were GONE mid-scan — a race, not a blind
+    spot, and a counter (telemetry), never a refusal on its own.
+    """
+
+    pid: int
+    uid: int | None = None
+    uid_error: str | None = None
+    cwd: str | None = None
+    exe: str | None = None
+    fd_paths: tuple[str, ...] = ()
+    maps_paths: tuple[str, ...] = ()
+    cmdline_paths: tuple[str, ...] = ()
+    leg_errors: tuple[str, ...] = ()
+    vanished: int = 0
+
+
+@dataclass(frozen=True)
+class OccupancyScan:
+    """The uid-scoped process scan — the occupancy leg's EVIDENCE.
+
+    One scan serves every tree whose owner shares a uid, so the /proc read is
+    done ONCE per owner uid and per decision pass.  ``rows`` carries EVERY
+    scanned pid (each with its uid), because a pid whose uid could not be
+    determined is itself a refusal input: its SCOPE is unknown.
+
+    ``excluded_pids`` is the scanner's OWN process tree (self, direct
+    children, ancestors) — never scanned, because the scan must not hold
+    itself.
+
+    ``vanished_pids`` are the pids that were GONE by the time their uid was
+    read (the listing won the race, the read lost it).  They contribute
+    NOTHING — a reaped process holds nothing — and they are counted, not
+    refused.
+
+    ``scan_error`` is set when the scan ITSELF failed (the proc root could not
+    be listed): that is UNKNOWN, and UNKNOWN refuses.
+    """
+
+    rows: tuple[OccupancyPidRow, ...] = ()
+    excluded_pids: tuple[int, ...] = ()
+    vanished_pids: tuple[int, ...] = ()
+    scan_error: str | None = None
+
+
+@dataclass(frozen=True)
+class OccupancyDecision:
+    """The occupancy verdict for ONE candidate tree.
+
+    ``verdict`` is one of :data:`OCCUPANCY_HELD` (a refusal),
+    :data:`OCCUPANCY_NOT_HELD` (permissive) or :data:`OCCUPANCY_UNKNOWN`
+    (a refusal — fail closed).
+
+    ``reason`` is the named detail: the holder pids AND the leg that saw the
+    hold for a HOLD (``pids:<pid>:<leg>`` — the leg is one of ``cwd``,
+    ``exe``, ``fd``, ``maps``, ``cmdline``, ``ancestor-cwd``), the
+    pid-and-leg names for an UNKNOWN, and a stable marker for a clear.
+    ``held_pids`` names the HOLDERS (empty when the verdict is not a hold).
+    ``unknown_reasons`` names every leg that could not be evaluated.
+
+    NOTE ON OTHER-UID PROCESSES: they are OUT OF SCOPE BY CONSTRUCTION — a
+    process running as another uid cannot hold a nea-owned checkout, so it
+    never enters the verdict (and never becomes a refusal either).
+    """
+
+    verdict: str
+    reason: str = ""
+    held_pids: tuple[int, ...] = ()
+    unknown_reasons: tuple[str, ...] = ()
+    in_scope_pids: tuple[int, ...] = ()
+    vanished: int = 0
+
+    @property
+    def held(self) -> bool:
+        """True when an in-scope process holds the tree (a refusal)."""
+        return self.verdict == OCCUPANCY_HELD
+
+    @property
+    def unknown(self) -> bool:
+        """True when the occupancy question could not be answered."""
+        return self.verdict == OCCUPANCY_UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -1572,6 +1743,136 @@ def evaluate_d4_reachability(evidence: D4Evidence) -> D4Decision:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# STEP 4c — THE UID-SCOPED OCCUPANCY LEG (the holder census)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def evaluate_occupancy(
+    scan: OccupancyScan,
+    tree_real_path: str,
+    *,
+    owner_uid: int | None = None,
+    owner_uid_error: str | None = None,
+) -> OccupancyDecision:
+    """Decide whether an in-scope process HOLDS the tree.
+
+    THE SCOPE IS THE TREE OWNER'S UID.  A pid is IN SCOPE only when its uid
+    equals the tree owner's uid.  OTHER-UID PROCESSES ARE OUT OF SCOPE BY
+    CONSTRUCTION: a process running as another uid cannot hold a nea-owned
+    checkout, so it is neither a holder nor a blind spot — and that is what
+    makes a COMPLETE scan possible on a host whose root-owned /proc entries
+    are permanently unreadable to an unprivileged run.
+
+    THE FIVE LEGS, per in-scope pid: the ``cwd`` link, the ``exe`` link,
+    EVERY ``/proc/<pid>/fd/*`` link, the ``maps`` file and the ``cmdline``.
+    The exe/fd/maps/cmdline legs exist because a cwd-only scan misses a
+    tree-local interpreter, an open handle and a mapped file (ENSEMBLE-49).
+
+    HELD iff a resolved hold source lies WITHIN the tree, or (with
+    :data:`OCCUPANCY_ANCESTOR_CWD_HOLDS`) the tree lies WITHIN the
+    process's resolved cwd — a process whose cwd is an ancestor of the tree
+    holds it.
+
+    UNKNOWN iff a leg could not be read for a reason OTHER than "the entry is
+    gone": a PermissionError, any other OSError, an undeterminable uid, or a
+    failed scan.  ENOENT is a race (the pid vanished mid-scan) and is counted
+    as VANISHED — telemetry, never a refusal.  UNKNOWN IS A REFUSAL: the tree
+    is never removed behind an incomplete scan.
+
+    THE OWNER EVIDENCE IS AN INPUT: ``owner_uid`` is the tree owner's uid
+    (the caller stats it once per tree, so the /proc scan can be shared by
+    every tree of the same owner) and ``owner_uid_error`` names a stat
+    failure.  A missing owner is UNKNOWN, never a clearance.
+    """
+    tree = normalise_path(tree_real_path)
+    if not tree:
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason="tree-path-unparseable",
+        )
+    if scan.scan_error:
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason=f"scan-error:{scan.scan_error}",
+        )
+    if owner_uid is None:
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason=owner_uid_error or "owner-uid-unknown",
+        )
+
+    in_scope: list[int] = []
+    unknown_reasons: list[str] = []
+    held_pids: list[int] = []
+    hold_legs: list[tuple[int, str]] = []
+    vanished = 0
+
+    for row in scan.rows:
+        if row.uid is None:
+            # THIS PID'S SCOPE IS UNKNOWN — we cannot say whether it is in
+            # scope, so the scan cannot rule it out.  Fail closed.
+            unknown_reasons.append(f"pid={row.pid};uid={row.uid_error or 'uid-unknown'}")
+            vanished += row.vanished
+            continue
+        if row.uid != owner_uid:
+            # OTHER-UID PROCESSES ARE OUT OF SCOPE BY CONSTRUCTION.
+            continue
+        in_scope.append(row.pid)
+        vanished += row.vanished
+        if row.leg_errors:
+            unknown_reasons.extend(row.leg_errors)
+
+        # THE FIVE LEGS, in a fixed order, so the receipt always names the
+        # leg that saw the hold.
+        legs: tuple[tuple[str, tuple[str, ...]], ...] = (
+            ("cwd", (row.cwd,) if row.cwd else ()),
+            ("exe", (row.exe,) if row.exe else ()),
+            ("fd", row.fd_paths),
+            ("maps", row.maps_paths),
+            ("cmdline", row.cmdline_paths),
+        )
+        trigger: str | None = None
+        for leg, sources in legs:
+            if any(path_is_within(source, tree) for source in sources):
+                trigger = leg
+                break
+        if trigger is None and OCCUPANCY_ANCESTOR_CWD_HOLDS and row.cwd:
+            # THE ANCESTOR-CWD CLAUSE — the tree lies inside this process's
+            # cwd, so the process is standing in the tree's parent.
+            if path_is_within(tree, row.cwd):
+                trigger = "ancestor-cwd"
+        if trigger is not None:
+            held_pids.append(row.pid)
+            hold_legs.append((row.pid, trigger))
+
+    if unknown_reasons:
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason=";".join(unknown_reasons),
+            held_pids=tuple(sorted(set(held_pids))),
+            unknown_reasons=tuple(unknown_reasons),
+            in_scope_pids=tuple(sorted(in_scope)),
+            vanished=vanished,
+        )
+    if held_pids:
+        pids = tuple(sorted(set(held_pids)))
+        return OccupancyDecision(
+            verdict=OCCUPANCY_HELD,
+            reason="pids:" + ",".join(
+                f"{pid}:{leg}" for pid, leg in sorted(set(hold_legs))),
+            held_pids=pids,
+            in_scope_pids=tuple(sorted(in_scope)),
+            vanished=vanished,
+        )
+    return OccupancyDecision(
+        verdict=OCCUPANCY_NOT_HELD,
+        reason="no-in-scope-holder",
+        in_scope_pids=tuple(sorted(in_scope)),
+        vanished=vanished,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # STEP 5 — the byte-vs-percentage selection
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -1914,6 +2215,366 @@ def _read_process_start_time(pid_dir: str) -> float | None:
         return float(fields[19])
     except ValueError:
         return None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The UID-SCOPED OCCUPANCY SCAN (READ-ONLY)
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: The bound on the ancestor walk of the scanner's own process tree (hops).
+_OCCUPANCY_ANCESTOR_HOPS = 64
+
+
+def tree_owner_uid(tree_real_path: str) -> tuple[int | None, str | None]:
+    """The tree OWNER's uid — the occupancy leg's SCOPE.
+
+    Returns ``(uid, error)``.  A stat failure is an ERROR, never a default:
+    the caller turns it into an UNKNOWN verdict, because "we could not read
+    the tree's owner" is not "the tree is free".
+    """
+    path = normalise_path(tree_real_path)
+    if not path:
+        return None, "owner-uid:tree-path-unparseable"
+    try:
+        info = os.stat(path)
+    except OSError as exc:
+        return None, f"owner-uid-unreadable:{type(exc).__name__}"
+    return int(info.st_uid), None
+
+
+def _read_pid_uid(pid_dir: str) -> tuple[int | None, str | None]:
+    """The process's REAL uid — the first field of the ``Uid:`` line in
+    ``/proc/<pid>/status``.
+
+    WHY ``status`` AND NOT THE LINKS: ``status`` is readable for processes
+    whose ``cwd``/``exe``/``fd`` links are NOT — which is exactly the
+    root-owned blind spot this leg scopes OUT.  Reading the uid first is what
+    turns that blind spot into a non-event.
+
+    THE FALLBACK: when ``status`` is ABSENT the pid dir's own owner is used.
+    When ``status`` is present but UNREADABLE the uid is UNKNOWN — the
+    fallback is for an ABSENT file, never for an unreadable one.
+    """
+    try:
+        with open(
+            os.path.join(pid_dir, "status"), "r", encoding="utf-8", errors="replace"
+        ) as handle:
+            raw = handle.read()
+    except FileNotFoundError:
+        try:
+            return int(os.stat(pid_dir).st_uid), None
+        except FileNotFoundError:
+            return None, "pid-vanished"
+        except OSError as exc:
+            return None, f"owner-unreadable:{type(exc).__name__}"
+    except OSError as exc:
+        return None, f"status-unreadable:{type(exc).__name__}"
+
+    for line in raw.splitlines():
+        if not line.startswith("Uid:"):
+            continue
+        parts = line.split()
+        if len(parts) >= 2:
+            try:
+                return int(parts[1]), None
+            except ValueError:
+                return None, "uid-unparseable"
+        return None, "uid-unparseable"
+    return None, "status-no-uid-line"
+
+
+def _read_pid_ppid(pid_dir: str) -> int | None:
+    """The parent pid from ``/proc/<pid>/stat`` (field 4).
+
+    ``None`` means UNREADABLE — and an unreadable ppid means the pid is NOT
+    excluded from the scan (fail closed: it is scanned, and a scan that
+    cannot place a process may still see it holding the tree).
+    """
+    try:
+        with open(os.path.join(pid_dir, "stat"), "rb") as handle:
+            raw = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    close = raw.rfind(")")
+    if close == -1:
+        return None
+    fields = raw[close + 2 :].split()
+    if len(fields) < 2:
+        return None
+    try:
+        return int(fields[1])
+    except ValueError:
+        return None
+
+
+def _own_process_tree(proc_root: str, own_pid: int) -> set[int]:
+    """The scanner's OWN process tree: itself, its direct children and its
+    ancestors.
+
+    WHY: a scan that runs alongside a ``git -C`` on the same tree sees the
+    scan's own child sitting in the tree and reports the tree as held — the
+    ``git -C`` cwd trap.  The ancestors matter for the same reason: the
+    scanner's parent chain is standing wherever the scanner was started.
+
+    The walk is bounded (:data:`_OCCUPANCY_ANCESTOR_HOPS` hops) and STOPS AT
+    PID 1 — init is not the scanner's tree, and init's cwd is ``/``, which
+    the ancestor-cwd clause would otherwise read as holding every tree.
+    """
+    excluded = {own_pid}
+    try:
+        entries = [entry for entry in os.listdir(proc_root) if entry.isdigit()]
+    except OSError:
+        entries = []
+    for entry in entries:
+        if _read_pid_ppid(os.path.join(proc_root, entry)) == own_pid:
+            excluded.add(int(entry))
+    current = own_pid
+    for _ in range(_OCCUPANCY_ANCESTOR_HOPS):
+        if current <= 1:
+            break
+        ppid = _read_pid_ppid(os.path.join(proc_root, str(current)))
+        if ppid is None:
+            break
+        if ppid == 1:
+            break
+        if ppid in excluded:
+            break
+        excluded.add(ppid)
+        current = ppid
+    return excluded
+
+
+def _resolve_hold_path(raw: str | None) -> str | None:
+    """Resolve a hold source to an absolute real path.
+
+    The trailing ``" (deleted)"`` suffix is stripped FIRST — a deleted file
+    is still a hold source (the kernel keeps the inode alive) — and only
+    ABSOLUTE paths are hold sources at all.
+    """
+    if not raw:
+        return None
+    text = raw.strip()
+    if text.endswith(" (deleted)"):
+        text = text[: -len(" (deleted)")].rstrip()
+    if not text.startswith("/"):
+        return None
+    return os.path.realpath(text)
+
+
+def _read_link(path: str) -> tuple[str | None, str | None, bool]:
+    """``(target, error, vanished)`` for one symlink.
+
+    ENOENT is VANISHED — the entry is gone (a race), not a blind spot.
+    Anything else is an ERROR, and an error is UNKNOWN, and UNKNOWN refuses.
+    """
+    try:
+        return os.readlink(path), None, False
+    except FileNotFoundError:
+        return None, None, True
+    except OSError as exc:
+        return None, f"{type(exc).__name__}", False
+
+
+def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], int]:
+    """EVERY open file descriptor's target — ``(paths, errors, vanished)``.
+
+    The fd leg is what catches a process holding a file INSIDE the tree
+    without its cwd being there (a daemon with the tree's config open, a
+    build with the tree's output open).
+    """
+    fd_dir = os.path.join(pid_dir, "fd")
+    try:
+        names = sorted(os.listdir(fd_dir))
+    except FileNotFoundError:
+        return (), [], 1
+    except OSError as exc:
+        return (), [f"pid={pid};leg=fd:{type(exc).__name__}"], 0
+    paths: list[str] = []
+    errors: list[str] = []
+    vanished = 0
+    for name in names:
+        target, error, gone = _read_link(os.path.join(fd_dir, name))
+        if error:
+            errors.append(f"pid={pid};leg=fd/{name}:{error}")
+            continue
+        if gone:
+            vanished += 1
+            continue
+        resolved = _resolve_hold_path(target)
+        if resolved:
+            paths.append(resolved)
+    return tuple(paths), errors, vanished
+
+
+def _read_maps_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], int]:
+    """Every mapped file under the tree — ``(paths, errors, vanished)``.
+
+    A mapped file inside the tree is a hold source the cwd leg cannot see:
+    the process may have opened it long ago and moved on.
+    """
+    maps_path = os.path.join(pid_dir, "maps")
+    try:
+        with open(maps_path, "r", encoding="utf-8", errors="replace") as handle:
+            raw = handle.read()
+    except FileNotFoundError:
+        return (), [], 1
+    except OSError as exc:
+        return (), [f"pid={pid};leg=maps:{type(exc).__name__}"], 0
+    paths: list[str] = []
+    for line in raw.splitlines():
+        parts = line.split(None, 5)
+        if len(parts) < 6:
+            continue
+        pathname = parts[5].strip()
+        if not pathname or pathname.startswith("["):
+            continue  # [heap], [stack], [vdso] — pseudo paths, not files
+        resolved = _resolve_hold_path(pathname)
+        if resolved:
+            paths.append(resolved)
+    return tuple(paths), [], 0
+
+
+def _read_cmdline_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], int]:
+    """Every ABSOLUTE-PATH token in the cmdline — ``(paths, errors, vanished)``.
+
+    A relative token ("python3", "pytest") is not a path and is ignored; an
+    absolute token is a hold source (a tree-local interpreter's path is how
+    ENSEMBLE-49's blind spot shows up in a cmdline).
+
+    The cmdline is ALSO A READ-HEALTH LEG: an unreadable cmdline is an
+    unknown leg, not a silent skip.
+    """
+    cmdline_path = os.path.join(pid_dir, "cmdline")
+    try:
+        with open(cmdline_path, "rb") as handle:
+            raw = handle.read()
+    except FileNotFoundError:
+        return (), [], 1
+    except OSError as exc:
+        return (), [f"pid={pid};leg=cmdline:{type(exc).__name__}"], 0
+    paths: list[str] = []
+    for part in raw.split(b"\x00"):
+        token = part.decode("utf-8", "replace").strip()
+        if not token or not token.startswith("/"):
+            continue
+        resolved = _resolve_hold_path(token)
+        if resolved:
+            paths.append(resolved)
+    return tuple(paths), [], 0
+
+
+def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
+    """Read the FIVE legs of ONE process and fold them into its row."""
+    errors: list[str] = []
+    vanished = 0
+    cwd: str | None = None
+    exe: str | None = None
+
+    target, error, gone = _read_link(os.path.join(pid_dir, "cwd"))
+    if error:
+        errors.append(f"pid={row.pid};leg=cwd:{error}")
+    elif gone:
+        vanished += 1
+    else:
+        cwd = _resolve_hold_path(target)
+
+    target, error, gone = _read_link(os.path.join(pid_dir, "exe"))
+    if error:
+        errors.append(f"pid={row.pid};leg=exe:{error}")
+    elif gone:
+        vanished += 1
+    else:
+        exe = _resolve_hold_path(target)
+
+    fd_paths, fd_errors, fd_gone = _read_fd_paths(pid_dir, row.pid)
+    errors.extend(fd_errors)
+    vanished += fd_gone
+
+    maps_paths, maps_errors, maps_gone = _read_maps_paths(pid_dir, row.pid)
+    errors.extend(maps_errors)
+    vanished += maps_gone
+
+    cmdline_paths, cmdline_errors, cmdline_gone = _read_cmdline_paths(pid_dir, row.pid)
+    errors.extend(cmdline_errors)
+    vanished += cmdline_gone
+
+    return OccupancyPidRow(
+        pid=row.pid,
+        uid=row.uid,
+        uid_error=row.uid_error,
+        cwd=cwd,
+        exe=exe,
+        fd_paths=fd_paths,
+        maps_paths=maps_paths,
+        cmdline_paths=cmdline_paths,
+        leg_errors=tuple(errors),
+        vanished=vanished,
+    )
+
+
+def collect_occupancy_scan(
+    proc_root: str = "/proc",
+    *,
+    exclude_pids: Sequence[int] = (),
+    uids: Sequence[int] | None = None,
+) -> OccupancyScan:
+    """The UID-SCOPED process scan (READ-ONLY).
+
+    Every pid's uid is read first; the FIVE LEGS are then read only for the
+    pids whose uid is in ``uids`` (the tree owner's uid).  That ordering is
+    the whole point of the leg: a root-owned process — whose links are
+    permanently unreadable to an unprivileged run — is OUT OF SCOPE for a
+    nea-owned tree, so its unreadable links are never a blind spot.
+
+    OTHER-UID PROCESSES ARE OUT OF SCOPE BY CONSTRUCTION: a process running
+    as another uid cannot hold a nea-owned checkout.
+
+    The scanner's OWN process tree (self, direct children, ancestors) is
+    excluded, so the scan can never hold itself.
+
+    A proc root that cannot be listed is a ``scan_error`` — UNKNOWN, and
+    UNKNOWN refuses.
+    """
+    try:
+        entries = sorted(entry for entry in os.listdir(proc_root) if entry.isdigit())
+    except OSError as exc:
+        return OccupancyScan(scan_error=f"proc-census-unreadable:{type(exc).__name__}")
+
+    excluded = {int(pid) for pid in exclude_pids}
+    excluded |= _own_process_tree(proc_root, os.getpid())
+    wanted = None if uids is None else {int(uid) for uid in uids}
+
+    rows: list[OccupancyPidRow] = []
+    vanished_pids: list[int] = []
+    for entry in entries:
+        pid = int(entry)
+        if pid in excluded:
+            continue
+        pid_dir = os.path.join(proc_root, entry)
+        uid, uid_error = _read_pid_uid(pid_dir)
+        if uid_error == "pid-vanished":
+            # THE ENTRY IS GONE (the listing won the race, the read lost it):
+            # it contributes NOTHING and is counted, not refused.  A reaped
+            # process holds nothing.
+            vanished_pids.append(pid)
+            continue
+        row = OccupancyPidRow(pid=pid, uid=uid, uid_error=uid_error)
+        if uid is None:
+            # The pid's SCOPE is unknown: its legs are not read (the verdict
+            # is already UNKNOWN), but the pid IS recorded — the refusal
+            # names it.
+            rows.append(row)
+            continue
+        if wanted is not None and uid not in wanted:
+            rows.append(row)
+            continue
+        rows.append(_scan_pid_legs(pid_dir, row))
+
+    return OccupancyScan(
+        rows=tuple(rows),
+        excluded_pids=tuple(sorted(excluded)),
+        vanished_pids=tuple(sorted(vanished_pids)),
+    )
 
 
 def parse_progress_file(path: str | None) -> ProgressState:

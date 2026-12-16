@@ -122,6 +122,38 @@
 #   A VISIBLE holder always REFUSES (held=pids:<pids>).
 #   --proc-root exists ONLY as a test seam.
 #
+# THE UID-SCOPED OCCUPANCY LEG (per-removal holder census, FAIL-CLOSED):
+#   the D7 `held=` leg above is the UNSCOPED, cwd-only, tri-state census and
+#   it STAYS EXACTLY AS IT IS (a PARTIAL census degrades LOUDLY to
+#   held=unknown(census-partial) and is not a refusal by itself).  THIS leg
+#   is ADDITIONAL, and it FAILS CLOSED:
+#     * SCOPE: the TREE OWNER'S UID (os.stat(<tree>).st_uid).  A pid is IN
+#       SCOPE only when its uid equals the owner's.  OTHER-UID PROCESSES
+#       ARE OUT OF SCOPE BY CONSTRUCTION — a process running as another uid
+#       cannot hold a nea-owned checkout, so it is neither a holder nor a
+#       blind spot.  That is also what makes a COMPLETE scan possible on
+#       this host, whose root-owned /proc entries are permanently unreadable
+#       to an unprivileged run: the blind spot is out of scope, not inside
+#       it.
+#     * LEGS: cwd + exe + EVERY /proc/<pid>/fd/* link + the maps file + the
+#       cmdline (absolute-path tokens only).  The exe/fd/maps/cmdline legs
+#       close the ENSEMBLE-49 blind spot: a tree-local interpreter is not
+#       anybody's cwd, so a cwd-only scan cannot see it.
+#     * VERDICT: held | not-held | unknown, per candidate — `occupancy=<verdict>`
+#       on the text line, and occupancy / occupancy_reason / occupancy_pids
+#       per candidate in --json.
+#     * REFUSAL: `occupancy-held(<detail>)` and `occupancy-unknown(<detail>)`
+#       are appended to `reasons`, so the verdict is REFUSE in BOTH dry-run
+#       and apply.  UNKNOWN => REFUSE, NEVER RETIRE — "we could not tell" is
+#       never "it is free", and a tree is never removed behind an incomplete
+#       scan.
+#     * the scanner's OWN process tree (itself, its direct children, its
+#       ancestors) is EXCLUDED: a scan must never hold itself.
+#     * the ANCESTOR-CWD CLAUSE (a process whose cwd is an ANCESTOR of the
+#       tree holds it) is ON, as a NAMED CONSTANT in the core
+#       (OCCUPANCY_ANCESTOR_CWD_HOLDS) so a future ruling is a one-line
+#       change and not a hunt through this file.
+#
 # RELEASE JOURNAL — LIVE WINDOW + ROTATED ARCHIVES (D7 leg c, 2026-12-15):
 #   the promote events rotate OUT of releases/state.json's live history into
 #   releases/journal-history/*.json (the `history_rotated` events); a
@@ -224,7 +256,7 @@ while [[ $# -gt 0 ]]; do
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
-    --help|-h) sed -n '1,106p' "$0"; exit 0 ;;
+    --help|-h) sed -n '1,233p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -277,14 +309,21 @@ VOCAB_OK, VOCAB_ERR = True, None
 try:
     sys.path.insert(0, script_dir)
     from disk_reclaim_eligibility import (  # noqa: PLC0415 - canonical vocabulary
+        OCCUPANCY_HELD,
+        OCCUPANCY_NOT_HELD,
+        OCCUPANCY_UNKNOWN,
         OWNERSHIP_LIVE_LANE,
         OWNERSHIP_UNKNOWN,
+        OccupancyDecision,
         census_read_is_complete,
         census_skipped_rows,
+        collect_occupancy_scan,
         evaluate_lane_ownership,
+        evaluate_occupancy,
         lane_ownerships_from_kv_rows,
         path_is_within,
         read_process_table,
+        tree_owner_uid,
     )
 except Exception as exc:  # fail closed — refuse, never guess
     VOCAB_OK, VOCAB_ERR = False, f"{type(exc).__name__}: {exc}"
@@ -612,6 +651,56 @@ class Ctx:
             self.proc_state = "partial"
         else:
             self.proc_state = "complete"
+        # ── THE UID-SCOPED OCCUPANCY SCAN — one /proc read per OWNER UID,
+        # per decision pass (every tree of the same owner shares it).  Built
+        # LAZILY: a pass that never asks for an occupancy verdict never pays
+        # for the scan.
+        self._occupancy_scans: dict = {}
+
+    def occupancy_scan(self, owner_uid):
+        """The uid-scoped /proc scan for ONE owner uid (cached per pass).
+
+        The scan is scoped to the tree OWNER's uid: OTHER-UID PROCESSES ARE
+        OUT OF SCOPE BY CONSTRUCTION — they cannot hold a nea-owned
+        checkout, so they are not scanned and never become a blind spot.
+        """
+        scan = self._occupancy_scans.get(owner_uid)
+        if scan is None:
+            scan = collect_occupancy_scan(
+                proc_root,
+                exclude_pids={os.getpid()},
+                uids={owner_uid},
+            )
+            self._occupancy_scans[owner_uid] = scan
+        return scan
+
+    def occupancy(self, real_path):
+        """THE UID-SCOPED OCCUPANCY LEG — the verdict for ONE tree.
+
+        SCOPE: the tree OWNER's uid.  OTHER-UID PROCESSES ARE OUT OF SCOPE
+        BY CONSTRUCTION (a process running as another uid cannot hold a
+        nea-owned checkout).
+
+        FAIL CLOSED: an UNREADABLE leg, an undeterminable uid and an
+        unreadable owner are all UNKNOWN — and UNKNOWN refuses.  The tree is
+        never removed behind an incomplete scan.
+        """
+        if not VOCAB_OK:
+            return OccupancyDecision(
+                verdict=OCCUPANCY_UNKNOWN,
+                reason=f"occupancy-vocabulary-import-failed:{VOCAB_ERR}",
+            )
+        owner_uid, owner_error = tree_owner_uid(real_path)
+        if owner_uid is None:
+            # The tree's OWNER could not be read: the SCOPE is unknown, so
+            # the scan cannot be scoped at all.  Fail closed.
+            return OccupancyDecision(
+                verdict=OCCUPANCY_UNKNOWN,
+                reason=owner_error or "owner-uid-unknown",
+            )
+        scan = self.occupancy_scan(owner_uid)
+        return evaluate_occupancy(
+            scan, real_path, owner_uid=owner_uid, owner_uid_error=owner_error)
 
     def held_pids(self, real_path):
         """Live pids whose cwd is under the tree; None when unknowable.
@@ -637,6 +726,24 @@ class Ctx:
         that could not be read AT ALL still refuses.
         """
         return f"held=unknown(proc-census-unavailable:{self.proc_err})"
+
+    def occupancy_telemetry(self):
+        """The occupancy leg's VOLATILE counters — STDERR ONLY (D7 leg d).
+
+        stdout carries the STABLE classification tokens (``occupancy=``);
+        the counters (how many pids were scanned, how many legs were gone
+        mid-scan) move, so they never reach stdout.
+        """
+        if not self._occupancy_scans:
+            return "state=not-scanned"
+        parts = []
+        for uid in sorted(self._occupancy_scans):
+            scan = self._occupancy_scans[uid]
+            vanished = sum(row.vanished for row in scan.rows)
+            parts.append(f"uid={uid}:scanned={len(scan.rows)};"
+                         f"excluded={len(scan.excluded_pids)};"
+                         f"vanished={vanished + len(scan.vanished_pids)}")
+        return ";".join(parts)
 
     def ownership_reason(self, path):
         """Named refusal for the ownership gate, or None when permissive."""
@@ -784,8 +891,18 @@ def evaluate_tree(block, ctx):
         unpushed = None
     else:
         unpushed = int(git("rev-list", "--count", "origin/latest..HEAD", cwd=path))
-    # AXIS 3: held/unheld (+ census completeness)
+    # AXIS 3: held/unheld (+ census completeness) — UNCHANGED (D7 leg a)
     held = ctx.held_pids(real) if not pointer_err else []
+    # AXIS 3b: THE UID-SCOPED OCCUPANCY LEG (new; fail-closed on UNKNOWN).
+    # A pointer-copy tree's identity is untrusted, so its occupancy is not
+    # evaluated at all — the pointer-copy guard refuses it outright.
+    if pointer_err:
+        occ = OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason="pointer-copy(identity-untrusted)",
+        )
+    else:
+        occ = ctx.occupancy(real)
     # AXIS 4: D4 — content exists elsewhere?
     d4_count = int(git("rev-list", "--count", head,
                        "--not", "--branches", "--tags", "--remotes", cwd=path)) \
@@ -881,6 +998,16 @@ def evaluate_tree(block, ctx):
             reasons.append(ctx.proc_unavailable_reason())
         elif held:
             reasons.append("held=pids:" + ",".join(map(str, held)))
+        # THE UID-SCOPED OCCUPANCY LEG — a HOLD refuses (the pids are named)
+        # and an UNKNOWN refuses (fail closed: the tree is never removed
+        # behind an incomplete scan).  The token carries the detail.
+        if occ.verdict == OCCUPANCY_UNKNOWN:
+            reasons.append(f"occupancy-unknown({occ.reason})")
+        elif occ.verdict == OCCUPANCY_HELD:
+            reasons.append(f"occupancy-held({occ.reason})")
+        elif occ.verdict != OCCUPANCY_NOT_HELD:
+            # An UNRECOGNISED verdict is never a clearance (the house rule).
+            reasons.append(f"occupancy-unknown(unrecognised-verdict:{occ.verdict})")
         # ownership census gate (a census we cannot read REFUSES — the
         # ownership vocabulary's OWN fail-closed rule, never relaxed here)
         own_reason = ctx.ownership_reason(path)
@@ -936,6 +1063,13 @@ def evaluate_tree(block, ctx):
         "detached": bool(block.get("detached")), "locked": bool(block.get("locked")),
         "dirty": dirty, "unpushed": unpushed, "held_pids": held if held else [],
         "held_state": held_state,
+        #: THE UID-SCOPED OCCUPANCY LEG's verdict for this candidate:
+        #: "held" | "not-held" | "unknown", its named reason and the pids
+        #: that hold it.  UNKNOWN IS A REFUSAL (the reasons carry the
+        #: occupancy-unknown(...) token).
+        "occupancy": occ.verdict,
+        "occupancy_reason": occ.reason,
+        "occupancy_pids": list(occ.held_pids),
         #: the PROC-census state at decision time (complete / partial /
         #: unavailable) — carried into the retire-proof payload so a RETIRE
         #: records WHAT the holder census could see (D7 leg a, C2).
@@ -996,6 +1130,7 @@ def fmt(c):
             f"tag={c['tag'] or '-'} head={c['head']} "
             f"dirty={c['dirty']} unpushed={c['unpushed'] if c['unpushed'] is not None else 'unknown'} "
             f"held={held_disp} "
+            f"occupancy={c['occupancy']} occupancy_reason={c['occupancy_reason']} "
             f"d4={'elsewhere' if c['d4_elsewhere'] else 'nowhere-else'} "
             f"ownership={c['ownership']} "
             f"reasons={','.join(c['reasons']) or '-'}")
@@ -1045,6 +1180,7 @@ archive_note = (f"journal-archives: fragments={len(ctx.fragments)} "
                 f"promoted-known={len(ctx.promoted)} "
                 f"errors={';'.join(ctx.archive_errors) or 'none'}")
 sys.stderr.write(proc_detail + "\n")
+sys.stderr.write(f"occupancy-census telemetry: {ctx.occupancy_telemetry()}\n")
 sys.stderr.write(archive_note + "\n")
 
 if json_mode:
@@ -1097,6 +1233,19 @@ if apply_mode:
             why = "unregistered" if fresh is None else fresh["verdict"]
             frs = ",".join(fresh["reasons"]) if fresh else "-"
             print(f"REFUSE(now-{why}) {c['path']} reasons={frs}", file=sys.stderr)
+            # THE OCCUPANCY REFUSAL GETS ITS OWN LINE: the fresh per-removal
+            # re-decision is the LAST word before a removal, so an UNKNOWN
+            # occupancy (or a HOLD) must be impossible to miss — and the tree
+            # is NEVER removed.
+            for _token in (fresh or {}).get("reasons", []):
+                if _token.startswith("occupancy-unknown("):
+                    print(f"REFUSE(occupancy-unknown) {c['path']} "
+                          f"reason={_token[len('occupancy-unknown('):-1]}",
+                          file=sys.stderr)
+                elif _token.startswith("occupancy-held("):
+                    print(f"REFUSE(occupancy-held) {c['path']} "
+                          f"reason={_token[len('occupancy-held('):-1]}",
+                          file=sys.stderr)
             rc = 4
             continue
         print(f"removing: git worktree remove {c['path']}")
