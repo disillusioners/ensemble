@@ -274,8 +274,27 @@ def _effective_base_tier(
     )
     if declared:
         env_value = os.environ.get("ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL")
-        if env_value and env_value.strip() == str(declared).strip():
-            return "env"
+        if env_value:
+            # F-8: compare the NORMALIZED values. The config field holds
+            # the D1b-injected NORMALIZED base (trailing slash stripped,
+            # scheme lowercased), so comparing it against the RAW env
+            # string mislabelled the tier as ``yaml`` for a trailing
+            # "/" or an uppercase scheme — even though the ENV tier
+            # drove the value. The oracle is the SAME one the config
+            # tier uses (``_validate_external_base_url_shape`` ⇒ the
+            # service's own normalization), so the two tiers can never
+            # disagree about spelling.
+            from daemon.config import _validate_external_base_url_shape
+
+            env_normalized = _validate_external_base_url_shape(env_value)
+            declared_normalized = _validate_external_base_url_shape(
+                str(declared)
+            )
+            if (
+                env_normalized is not None
+                and env_normalized == declared_normalized
+            ):
+                return "env"
         return "yaml"
     try:
         if recorder is not None and recorder.latest() is not None:

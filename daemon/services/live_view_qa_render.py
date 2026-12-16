@@ -1335,9 +1335,17 @@ def render_interactive_page(*args: Any, **kwargs: Any) -> str:
     # daemon-generated hex strings (a view id and a write token), never
     # agent prose.  One pass, so a value that itself contained a
     # placeholder name cannot be re-substituted.
+    #
+    # F-4: the bake goes through ``_bake_json_literal`` — the SAME
+    # ``<`` hard-escape the shell lane uses (S7) — so a value carrying
+    # ``</script>`` cannot close the inline bootstrap's ``<script>``
+    # element in the TEMPLATE's baked bytes. The template lane stays
+    # live through the soak (until Phase 9), so it must carry the same
+    # escape as the shell. Legitimate values (alphanumeric ids and
+    # tokens) bake byte-identically: ``<`` never occurs in them.
     _values = {
-        "__VIEW_ID__": json.dumps(str(view_id)),
-        "__TOKEN__": json.dumps(str(write_token)),
+        "__VIEW_ID__": _bake_json_literal(view_id),
+        "__TOKEN__": _bake_json_literal(write_token),
     }
     script = _SCRIPT_PLACEHOLDERS.sub(lambda m: _values[m.group(0)], _PAGE_SCRIPT)
 

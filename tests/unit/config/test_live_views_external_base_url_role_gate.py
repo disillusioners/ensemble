@@ -20,9 +20,13 @@ THE CONTRACT (plan.md §3.5 D1b = CO; decisions.md D1b; the
   - yaml ``standalone_role`` forged + a main env ⇒ main unchanged;
   - a padded / case-folded role env does NOT arm (the dispatch's
     exact-env rule).
-* **Malformed tiers:** a malformed ENV value is IGNORED + reported
-  LOUD (the anchor's absent-config resolution is NEUTRAL); a malformed
-  YAML value RAISES (fail-loud for operator-authored yaml).
+* **Malformed tiers (F-2):** in the ARMED branch a malformed ENV value
+  RAISES (fail-loud, mirroring the malformed YAML value — a silent
+  fallback to the ``www`` default is indistinguishable from "the
+  wrapper never landed at all"); the EMPTY env stays SILENT (the
+  legitimate "not armed" case), and a malformed ENV value in a
+  NOT-armed process is IGNORED (the carve-out adds no new main-side
+  failure mode).
 
 HTTP-layer probes (passcode POST 303/403, CSP, boot line) live in
 ``tests/unit/routers/test_live_views_origin_role_gate.py``.
@@ -314,9 +318,17 @@ class TestLoadConfigArmedBranch:
         assert _VIEW_BASE in lines[0]
         assert "source=env" in lines[0]
 
-    def test_sidecar_malformed_env_is_ignored_with_loud_report(
-        self, tmp_path, monkeypatch, caplog
+    def test_sidecar_malformed_env_raises_naming_the_variable(
+        self, tmp_path, monkeypatch
     ):
+        """F-2: a malformed ARMED-sidecar env value is a CONFIG ERROR.
+
+        The old behaviour (a WARNING + the ``www`` default) was SILENT
+        in the one way that hurts: its end state is indistinguishable
+        from "the wrapper never landed at all" (a 403 storm that reads
+        as an attack). The armed branch now RAISES — mirroring the yaml
+        tier, which has always raised there.
+        """
         path = _write_yaml(
             tmp_path,
             f"live_views:\n  external_base_url: {_WWW_BASE}\n",
@@ -325,17 +337,32 @@ class TestLoadConfigArmedBranch:
         monkeypatch.setenv(
             ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL, "ftp://nope.example"
         )
-        with caplog.at_level(logging.WARNING, logger="daemon.config"):
-            cfg = load_config(str(path))
-        # The malformed env tier is treated as silent ⇒ the yaml value.
+        with pytest.raises(ValueError) as excinfo:
+            load_config(str(path))
+        message = str(excinfo.value)
+        # The VARIABLE is named ...
+        assert ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL in message
+        # ... and the RAW VALUE IS NOT echoed: an operator-set env value
+        # can carry secret-shaped text.
+        assert "ftp://nope.example" not in message
+
+    def test_sidecar_empty_env_stays_silent(
+        self, tmp_path, monkeypatch
+    ):
+        """F-2: the EMPTY env is the legitimate "not armed" case.
+
+        An empty env value is NOT a malformed value (the
+        ``_clean_env_value`` contract: a bare ``KEY=`` line normalizes
+        to UNSET) — it must never raise.
+        """
+        path = _write_yaml(
+            tmp_path,
+            f"live_views:\n  external_base_url: {_WWW_BASE}\n",
+        )
+        monkeypatch.setenv(_STANDALONE_ROLE_ENV, "public-surface")
+        monkeypatch.setenv(ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL, "")
+        cfg = load_config(str(path))
         assert cfg.live_views.external_base_url == _WWW_BASE
-        warnings = [
-            r.getMessage()
-            for r in caplog.records
-            if "NOT a valid base URL" in r.getMessage()
-        ]
-        assert warnings, "the malformed-env report did not fire"
-        assert "ftp://nope.example" in warnings[0]
 
     def test_sidecar_malformed_yaml_raises_naming_the_value(
         self, tmp_path, monkeypatch
@@ -453,6 +480,26 @@ class TestLoadConfigNotArmedBranch:
         cfg = load_config(str(path))
         assert cfg.live_views.external_base_url == "not-a-url"
 
+    def test_malformed_env_in_a_main_process_is_ignored(
+        self, tmp_path, monkeypatch
+    ):
+        """F-2: the malformed-env raise belongs to the ARMED branch only.
+
+        A main process (gate off) with a malformed sidecar env value
+        keeps today's behavior — the yaml tier stands untouched and the
+        boot does not fail. The carve-out adds NO new main-side failure
+        mode (the env tier is not even consulted when the gate is off).
+        """
+        path = _write_yaml(
+            tmp_path,
+            f"live_views:\n  external_base_url: {_WWW_BASE}\n",
+        )
+        monkeypatch.setenv(
+            ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL, "ftp://nope.example"
+        )
+        cfg = load_config(str(path))
+        assert cfg.live_views.external_base_url == _WWW_BASE
+
 
 # ─────────────────────────────────────────────────────────────────
 # The mint origin — view_link's host on BOTH processes (F5, round 3)
@@ -548,7 +595,7 @@ class TestMainViewLinkMintHost:
 class TestEnvVarNameContract:
     """The D1b env var name matches the pydantic env prefix + field."""
 
-    def test_env_var_name_is_prefix_plus_field(self):
+    def test_env_var_name_is_prefix_plus_field(self, monkeypatch):
         from daemon.config import LiveViewsConfig
 
         # ``model_config`` on pydantic-settings v2 is a dict; the env
@@ -561,7 +608,14 @@ class TestEnvVarNameContract:
         assert ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL == (
             "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL"
         )
-        # The binding is real, not nominal: an env-only value reaches
-        # the field (the not-armed/main path keeps today's behavior).
-        cfg = LiveViewsConfig(external_base_url=None)
-        assert cfg.external_base_url is None
+        # The binding is real, not nominal (F-6: the prior final assert
+        # passed the value IN as an init kwarg and asserted the same
+        # value back — vacuous, it could not fail). Here the value
+        # reaches the field through the ENVIRONMENT ALONE: the
+        # constructor is called with NO init kwarg, so the env binding
+        # is the only way the field can carry the value.
+        monkeypatch.setenv(
+            ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL, _VIEW_BASE
+        )
+        cfg = LiveViewsConfig()
+        assert cfg.external_base_url == _VIEW_BASE

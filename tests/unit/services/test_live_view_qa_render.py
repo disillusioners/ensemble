@@ -334,6 +334,58 @@ def test_typed_fields_are_escaped():
     assert html.count("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;") >= 2
 
 
+def test_template_bake_escapes_angle_bracket_in_the_token():
+    """F-4: the LEGACY TEMPLATE baker escapes ``<`` like the shell baker.
+
+    ``json.dumps`` leaves ``</script>`` intact inside a JSON string
+    literal, so a value carrying it would close the inline bootstrap's
+    ``<script>`` element in the BAKED bytes. The template lane stays
+    live through the soak (until Phase 9), so it must carry the SAME
+    ``\\u003c`` hard-escape the shell lane carries (S7) — a valid JSON
+    escape the JS runtime decodes back to ``<``.
+    """
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    hostile = "</script><script>alert(1)</script>"
+    html = render_interactive_page(
+        view_id="v" * 32, title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token=hostile,
+    )
+    assert hostile not in html
+    assert "\\u003c" in html
+    # The baked literal carries the escape (the token's ONLY home is the
+    # inline script's TOKEN assignment).
+    assert (
+        'const TOKEN = "\\u003c/script>\\u003cscript>alert(1)\\u003c/script>";'
+        in html
+    )
+
+
+def test_template_bake_leaves_legitimate_values_byte_identical():
+    """F-4: the escape fires only on a value that carries a ``<``.
+
+    An id or a token never does, so the published bytes of a
+    legitimate page are UNCHANGED by the escape (the baked literal IS
+    the bare ``json.dumps`` form).
+    """
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    view_id = "a" * 32
+    token = "t" * 40
+    html = render_interactive_page(
+        view_id=view_id, title="t",
+        questions=[{"id": "q1", "text": "Q", "type": "text", "required": True,
+                    "options": None}],
+        write_token=token,
+    )
+    assert json.dumps(token) in html
+    assert json.dumps(view_id) in html
+    assert f'const TOKEN = "{token}";' in html
+    assert f'const VIEW_ID = "{view_id}";' in html
+
+
 def test_recommended_not_in_options_rejected():
     qs = [{"id": "q1", "text": "Pick", "type": "single", "required": True,
            "options": ["a", "b"], "recommended": "z"}]

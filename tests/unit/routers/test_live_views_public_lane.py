@@ -2997,6 +2997,16 @@ class TestExemptAssetPredicateMemoisation:
         plain attribute — a ``False`` verdict MUST short-circuit the
         re-evaluation exactly like a ``True`` one (the refusal paths
         are the hot ones: every non-exempt root probes them).
+
+        **F-9: THE CALL COUNT ALONE DOES NOT DISCRIMINATE.** A refused
+        root's route consults the predicate exactly ONCE, so the count
+        is 1 whether the memo was written or not — the old assertion
+        passed with the memoisation removed. The counting double now
+        CAPTURES THE REQUEST, so the discriminating leg is the MEMO
+        WRITE itself: the refusal must be STORED on ``request.state``
+        as ``False`` (a falsy verdict that was never stored leaves the
+        attribute ABSENT — the same absence a removed memoisation
+        would leave).
         """
         from daemon.routers import live_views as lv_router_module
 
@@ -3007,13 +3017,14 @@ class TestExemptAssetPredicateMemoisation:
             cipher=cipher,
         )
         calls: list[tuple[str, bool]] = []
+        captured: list = []
         original = lv_router_module._compute_exempt_asset_root
 
         def _counting(service, root_name, *, request):
-            calls.append((root_name, original(
-                service, root_name, request=request
-            )))
-            return calls[-1][1]
+            verdict = original(service, root_name, request=request)
+            calls.append((root_name, verdict))
+            captured.append(request)
+            return verdict
 
         monkeypatch.setattr(
             lv_router_module, "_compute_exempt_asset_root", _counting
@@ -3022,6 +3033,17 @@ class TestExemptAssetPredicateMemoisation:
         assert resp.status_code == 404
         assert calls and calls[0][1] is False
         assert len(calls) == 1
+        # The REFUSAL WAS MEMOISED: the falsy verdict is STORED on the
+        # request state (an absent attribute means the memo was never
+        # written — the discriminating leg).
+        assert captured, "the predicate was never consulted"
+        memo = getattr(
+            captured[0].state, "qa_app_exempt_asset_root", None
+        )
+        assert memo is False, (
+            "the refusal was NOT memoised on request.state: "
+            f"{memo!r}"
+        )
 
 
 class TestAssetLaneLegII:

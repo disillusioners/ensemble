@@ -1,10 +1,17 @@
-"""D1b HTTP-layer probes — the per-process public origin
-(qna-angular-spa, plan.md §3.5 probe set, BOTH processes).
+"""D1b HTTP-layer probes — the per-ROLE public origin
+(qna-angular-spa, plan.md §3.5 probe set, BOTH roles).
+
+**F-10: "TWO ROLES", NOT "TWO PROCESSES"** — this module builds TWO
+APPS IN ONE PROCESS (a ``public-surface`` app and a main app, each
+carrying its own ``public_surface_role`` state). The DISCRIMINATOR is
+the ROLE an app carries — the same discriminator the production pair
+uses — but the probe set does NOT observe OS-level process isolation
+(a real second daemon process is out of scope here).
 
 THE PROBE SET (plan §3.5, decisions.md D1b acceptance = observation on
-BOTH processes, not inspection of config):
+BOTH roles, not inspection of config):
 
-* **Sidecar positive** (the process whose ENV-resolved role is
+* **Sidecar positive** (the role whose ENV-resolved role is
   ``public-surface`` and whose resolved ``external_base_url`` is
   ``https://view.ensem.dev``):
   - the boot line names ``role=public-surface …
@@ -71,7 +78,7 @@ _TEST_FERNET_KEY: bytes = (
     b"Z6gPqrtSzfIcd1aVvbiGoeY9N-99lxx7dx1lzh4fDoE="
 )
 
-#: The two per-process origins D1b exists to split.
+#: The two per-ROLE origins D1b exists to split.
 _VIEW_BASE = "https://view.ensem.dev"
 _WWW_BASE = "https://www.ensem.dev"
 
@@ -216,7 +223,7 @@ def _build_views_service(
 ) -> LiveViewsService:
     """A ``LiveViewsService`` with the reports root + a DECLARED base.
 
-    ``external_base_url`` IS the per-process resolution D1b injects:
+    ``external_base_url`` IS the per-ROLE resolution D1b injects:
     the sidecar's service declares ``view.ensem.dev``, the main's
     declares the shared yaml ``www``.
     """
@@ -241,7 +248,7 @@ def _build_app(
 
     ``public_surface_role=True`` is the SIDECAR shape (the factory sets
     it; the main never does) — it does not affect the POST lane, but
-    carrying it makes each app the process shape it probes.
+    carrying it makes each app the role shape it probes.
     """
     app = FastAPI()
     app.include_router(build_router())
@@ -355,7 +362,7 @@ class TestSidecarBootLine:
 
 
 # ─────────────────────────────────────────────────────────────────
-# The passcode POST probes — BOTH processes
+# The passcode POST probes — BOTH roles
 # ─────────────────────────────────────────────────────────────────
 
 

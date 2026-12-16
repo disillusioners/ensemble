@@ -10165,10 +10165,13 @@ class LiveViewsExternalBaseResolution(NamedTuple):
         env_raw: The cleaned env string, or ``None`` when absent.
         yaml_raw: The raw yaml value (or ``None``).
         env_malformed: True when the env tier carried a non-empty value
-            that is not a valid base. A malformed ENV value does NOT
-            crash the boot (the anchor's absent-config resolution is
-            NEUTRAL): it is IGNORED (the tier treated as silent) and
-            reported LOUDLY by the caller.
+            that is not a valid base. The RESOLVER ignores it (the tier
+            is treated as silent) and FLAGS it; the CALLER decides: in
+            the ARMED branch (the only production caller) a malformed
+            env value RAISES (F-2 — the house's fail-loud convention,
+            mirroring the yaml tier), because a silent fallback to the
+            ``www`` default is indistinguishable from "the wrapper never
+            landed at all".
         yaml_malformed: True when the yaml carries a value that is not
             a valid base. A malformed YAML value RAISES in the caller
             (the house's fail-loud convention for operator-authored
@@ -10217,11 +10220,13 @@ def _resolve_live_views_external_base_url(
     normalization — trailing slash, scheme case) so ``…dev`` and
     ``…dev/`` are the SAME value.
 
-    A MALFORMED ENV value does not crash the boot: it is IGNORED (the
-    env tier treated as silent) and the caller reports it LOUDLY. A
-    MALFORMED YAML value RAISES in the caller (the house's fail-loud
-    convention for an operator-authored yaml — the boot fails with the
-    value named).
+    A MALFORMED ENV value is IGNORED by the resolver (the env tier is
+    treated as silent) and FLAGGED; the CALLER decides — in the ARMED
+    branch it RAISES (F-2: a malformed armed-sidecar env value is a
+    config error, mirroring the MALFORMED YAML value, which RAISES in
+    the caller — the house's fail-loud convention for operator-authored
+    values). The EMPTY env stays silent (the legitimate "not armed"
+    case).
 
     Empty-string safe on the env tier (the ``_clean_env_value``
     contract: a bare ``KEY=`` line in ``.env`` normalizes to UNSET).
@@ -11472,14 +11477,23 @@ def load_config(config_path: str | None = None) -> Config:
                 f"http(s):// base URL with no path or userinfo"
             )
         if _lv_external_base.env_malformed:
-            logger.warning(
-                "[LiveViews] the ENV tier's %s value (%r) is NOT a valid "
-                "base URL — it is IGNORED (the accepted shape is "
-                "scheme://host[:port], no path, no userinfo). The "
-                "external_base_url anchor resolves from source=%s.",
-                ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL,
-                _lv_external_base.env_raw,
-                _lv_external_base.source,
+            # F-2 (final small round): a malformed ARMED-sidecar env
+            # value is a CONFIG ERROR — it RAISES, mirroring the yaml
+            # tier (which raises in the armed branch only). The old
+            # behaviour (a WARNING + the ``www`` default) was SILENT
+            # in the one way that hurts: its end state is
+            # INDISTINGUISHABLE from "the wrapper never landed at
+            # all" (a 403 storm that reads as an attack). The EMPTY
+            # env stays SILENT — that is the legitimate "not armed"
+            # case, not a malformed one.
+            #
+            # The RAW VALUE IS NOT ECHOED: an operator-set env value
+            # can carry secret-shaped text, so the error NAMES THE
+            # VARIABLE and the expected shape only.
+            raise ValueError(
+                f"Invalid {ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL} value — "
+                f"expected an http(s):// base URL with no path or "
+                f"userinfo (the accepted shape is scheme://host[:port])"
             )
         if (
             _lv_external_base.env_raw is not None

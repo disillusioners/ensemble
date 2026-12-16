@@ -723,6 +723,55 @@ def test_boot_log_reports_the_resolved_role_and_its_tier(
         )
 
 
+def test_effective_base_tier_normalises_before_comparing(monkeypatch):
+    """F-8: THE TIER LABELLER COMPARES THE NORMALIZED VALUES.
+
+    The config field carries the D1b-injected NORMALIZED base (trailing
+    slash stripped, scheme lowercased), so comparing it against the RAW
+    env string mislabelled the tier as ``yaml`` for a trailing ``/`` or
+    an uppercase scheme — even though the ENV tier drove the value.
+    The oracle is the SAME one the config tier uses
+    (``_validate_external_base_url_shape`` ⇒ the service's own
+    normalization), so the two tiers can never disagree about spelling.
+
+    A genuinely DIFFERENT value still labels as ``yaml`` (the label is
+    not weakened — only the comparison is normalised).
+    """
+    from daemon.standalone_public_lifespan import _effective_base_tier
+
+    class _Cfg:
+        class live_views:
+            external_base_url = "https://view.ensem.dev"
+
+    # The trailing slash the NORMALIZED field never carries.
+    monkeypatch.setenv(
+        "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL",
+        "https://view.ensem.dev/",
+    )
+    assert _effective_base_tier(_Cfg, None, None) == "env"
+
+    # The uppercase scheme the NORMALIZED field never carries.
+    monkeypatch.setenv(
+        "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL",
+        "HTTPS://view.ensem.dev",
+    )
+    assert _effective_base_tier(_Cfg, None, None) == "env"
+
+    # A DIFFERENT value is still the yaml tier (the label is not
+    # weakened by the normalisation).
+    monkeypatch.setenv(
+        "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL",
+        "https://www.ensem.dev",
+    )
+    assert _effective_base_tier(_Cfg, None, None) == "yaml"
+
+    # No env at all ⇒ the yaml tier (the env tier is silent).
+    monkeypatch.delenv(
+        "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL", raising=False
+    )
+    assert _effective_base_tier(_Cfg, None, None) == "yaml"
+
+
 # ─────────────────────────────────────────────────────────────────────
 # AC13 — the import ban. THE GUARD COMES FIRST, THEN THE DETECTOR.
 # ─────────────────────────────────────────────────────────────────────
