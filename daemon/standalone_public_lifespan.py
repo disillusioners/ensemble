@@ -249,6 +249,10 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
         )
 
     started: list[str] = []
+    # Live-view REGISTRY entries this lifespan injected (reports,
+    # qa-app) — observed for the boot log only; never part of the
+    # service manifest.
+    _injected_roots: list[str] = []
     engine: Any = None
     parity_task: asyncio.Task | None = None
 
@@ -297,6 +301,40 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
 
         # ── the manager-free shortname resolver ──
         shortname_resolver = _build_shortname_resolver(engine)
+
+        # ── the daemon-injected live-view roots — BEFORE the service ──
+        # R-SIDECAR-REPORTS (qna-angular-spa Phase 1): the MAIN lifespan
+        # injects the ``reports`` root (``daemon/api.py``) because its
+        # path derives from the RUNTIME data_dir and an operator
+        # ``live_views.roots:`` block REPLACES the seed dict. The
+        # sidecar's lifespan never ran that injection, so a published
+        # Q&A page answered RootNotFoundError (uniform 404) on the
+        # public origin. Same semantics, same helper shape (idempotent,
+        # never overrides an operator-declared entry, fail-soft on a
+        # None data_dir, ``.resolve()`` on the path).
+        #
+        # R-ASSET-GATE / E9 part (1): the ``qa-app`` asset root is
+        # registered HERE (sidecar only — the main app never sees it)
+        # and must be registered BEFORE the LiveViewsService is built:
+        # the service snapshots the config tree at construction, and an
+        # operator-declared ``qa-app`` entry is honoured verbatim.
+        from daemon.services.live_views import (
+            inject_qa_app_asset_root,
+            inject_reports_live_view_root,
+        )
+
+        if inject_reports_live_view_root(config, data_dir):
+            _injected_roots.append("reports")
+        if inject_qa_app_asset_root(config):
+            _injected_roots.append("qa-app")
+        if _injected_roots:
+            # Roots are REGISTRY entries, not services — deliberately NOT
+            # added to ``started`` (the [STARTUP-MANIFEST] service set is
+            # an allowlist contract). One line keeps the boot evidence.
+            logger.info(
+                "[LiveViews] public-surface live-view roots injected: %s",
+                ", ".join(_injected_roots),
+            )
 
         # ── the live-views service ──
         bind_host = (

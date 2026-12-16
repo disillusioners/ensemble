@@ -2661,3 +2661,435 @@ class TestWRotationFailPin:
         # WRONG path → failure page (the strike counter
         # ticked; rotation does NOT bypass the lockout).
         assert "<form" in body
+
+# ─────────────────────────────────────────────────────────────────
+# Group J — qna-angular-spa ASSET LANE (R-ASSET-GATE / E9)
+#
+# The 8-leg contract from `.agents/shared/planning/qna-angular-spa/
+# plan.md` §3.3, plus the asset-lane closeouts (C5): the cache-header
+# MERGE ORDER, the explicit `default-src 'none'` CSP, the `woff2`
+# MIME, and the ETag on the NON-media serve path.
+#
+# Harness shape: a REAL `LiveViewsService` over a tmp release payload
+# dir, with the router's payload-dir indirection
+# (`daemon.routers.live_views._qa_app_payload_dir`) patched at the
+# SAME directory the `qa-app` root points at. Everything else — the
+# guard chain, the gate order, the uniform 404 envelope — is the
+# production code path.
+# ─────────────────────────────────────────────────────────────────
+
+
+def _build_asset_client(
+    payload: pathlib.Path,
+    *,
+    root_name: str = "qa-app",
+    read_only: bool = True,
+    allowed_extensions=None,
+    root_path=None,
+    passcode_service=None,
+    cipher=None,
+    extra_roots=None,
+):
+    """Mount the public lane over a configurable ``qa-app`` root.
+
+    Every knob is a REFUSAL input: ``read_only``, the allow-list, the
+    root name and the configured path are exactly the four conditions
+    the exemption asserts, so one helper covers legs (i)–(viii).
+    """
+    from daemon.routers import live_views as lv_router_module
+    from daemon.services.live_views import QA_APP_ASSET_EXTENSIONS
+
+    if allowed_extensions is None:
+        allowed_extensions = list(QA_APP_ASSET_EXTENSIONS)
+
+    cfg = LiveViewsConfig()
+    cfg.roots[root_name] = LiveViewsRootConfig(
+        type="filesystem",
+        path=str(root_path if root_path is not None else payload),
+        allowed_extensions=list(allowed_extensions),
+        read_only=read_only,
+    )
+    for name, entry in (extra_roots or {}).items():
+        cfg.roots[name] = entry
+
+    service = LiveViewsService(config=cfg)
+    app = FastAPI()
+    app.include_router(build_router())
+    app.state.live_views_service = service
+    if passcode_service is not None:
+        app.state.view_passcode_service = passcode_service
+    if cipher is not None:
+        app.state.view_passcode_cipher = cipher
+        app.state.view_passcode_grant_ttl_seconds = 86400
+    return TestClient(app)
+
+
+@pytest.fixture
+def qa_app_payload(tmp_path: pathlib.Path) -> pathlib.Path:
+    """A real qa-app release payload dir + the patched payload-dir seam."""
+    from daemon.routers import live_views as lv_router_module
+
+    payload = tmp_path / "release" / "qa-app"
+    payload.mkdir(parents=True)
+    (payload / "main-ABC123.js").write_text("console.log('bundle');")
+    (payload / "styles-DEF456.css").write_text("body{color:#000}")
+    (payload / "entry.js").write_text("console.log('entry');")
+    (payload / "entry.css").write_text("/* entry */")
+    (payload / "inter-var.woff2").write_bytes(b"\x00\x01\x02woff2-bytes")
+    (payload / "index.html").write_text("<html>never served</html>")
+    (payload / "notes.txt").write_text("not an asset extension")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(
+        lv_router_module, "_qa_app_payload_dir", lambda: payload
+    )
+    try:
+        yield payload
+    finally:
+        monkeypatch.undo()
+
+
+@pytest.fixture
+def asset_client(qa_app_payload, passcode_service, cipher):
+    """The public lane with the exempt ``qa-app`` root (no rows minted)."""
+    return _build_asset_client(
+        qa_app_payload,
+        passcode_service=passcode_service,
+        cipher=cipher,
+    )
+
+
+def _uniform_404_reference(client: TestClient) -> tuple[int, bytes]:
+    """The byte-identical uniform 404 (an unregistered root, no row)."""
+    resp = client.get("/views/public/never-registered/nothing.js")
+    assert resp.status_code == 404
+    return resp.status_code, resp.content
+
+
+class TestAssetLaneLegI:
+    """(i) 200 for a ``qa-app`` asset with NO passcode row + header set."""
+
+    def test_asset_served_without_passcode_row(self, asset_client):
+        resp = asset_client.get("/views/public/qa-app/main-ABC123.js")
+
+        assert resp.status_code == 200, resp.text[:200]
+        assert resp.headers["Content-Type"].startswith("application/javascript")
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        # Cache-Control OVERRIDES the catch-all `private, max-age=60`
+        # (merge order: `_HARDENING_HEADERS` first, asset set last).
+        assert resp.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+        assert resp.headers["Content-Security-Policy"] == "default-src 'none'"
+        assert "set-cookie" not in resp.headers
+        assert "console.log('bundle');" in resp.text
+
+    def test_asset_served_withOUT_any_passcode_service_wired(
+        self, qa_app_payload
+    ):
+        """The gate-bypass is TOTAL: no passcode service at all ⇒ still 200.
+
+        The exemption runs BEFORE gate #3, so a sidecar whose passcode
+        subsystem failed to wire still serves the bundle (the lane must
+        not depend on the gate it bypasses).
+        """
+        client = _build_asset_client(qa_app_payload)
+        resp = client.get("/views/public/qa-app/main-ABC123.js")
+        assert resp.status_code == 200
+
+    def test_head_mirrors_get_headers(self, asset_client):
+        resp = asset_client.head("/views/public/qa-app/main-ABC123.js")
+        assert resp.status_code == 200
+        assert resp.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+        assert resp.headers["Content-Security-Policy"] == "default-src 'none'"
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        assert resp.headers["Content-Length"] == "0"
+        assert "set-cookie" not in resp.headers
+
+
+class TestAssetLaneLegII:
+    """(ii) a non-exempt root with no row → byte-identical uniform 404."""
+
+    def test_reports_root_without_row_is_uniform_404(
+        self, qa_app_payload, passcode_service, cipher, tmp_path
+    ):
+        reports = tmp_path / "reports"
+        reports.mkdir()
+        (reports / "page.html").write_text("<h1>report</h1>")
+        client = _build_asset_client(
+            qa_app_payload,
+            passcode_service=passcode_service,
+            cipher=cipher,
+            extra_roots={
+                "reports": LiveViewsRootConfig(
+                    type="filesystem",
+                    path=str(reports.resolve()),
+                    allowed_extensions=["html"],
+                )
+            },
+        )
+        ref_status, ref_body = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/reports/page.html")
+
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+    def test_asset_shaped_path_on_non_exempt_root_is_uniform_404(
+        self, qa_app_payload, passcode_service, cipher
+    ):
+        """The SAME `.js` name on a non-exempt root is not exempt."""
+        client = _build_asset_client(
+            qa_app_payload,
+            passcode_service=passcode_service,
+            cipher=cipher,
+            extra_roots={
+                "assets": LiveViewsRootConfig(
+                    type="filesystem",
+                    path=str(qa_app_payload),
+                    allowed_extensions=["js"],
+                )
+            },
+        )
+        ref_status, ref_body = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/assets/main-ABC123.js")
+
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+
+class TestAssetLaneLegIII:
+    """(iii) html / out-of-allow-list extensions 404."""
+
+    def test_html_in_payload_dir_is_refused(self, asset_client):
+        ref_status, ref_body = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/index.html")
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+    def test_out_of_allow_list_extension_is_refused(self, asset_client):
+        ref_status, ref_body = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/notes.txt")
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+
+class TestAssetLaneLegIV:
+    """(iv) traversal / encoded traversal / symlink escape 404."""
+
+    def test_dotdot_traversal_is_refused(self, asset_client):
+        ref_status, ref_body = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/../secret.js")
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+    def test_encoded_traversal_is_refused(self, asset_client):
+        ref_status, ref_body = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/%2e%2e/secret.js")
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+    def test_symlink_escape_is_refused(
+        self, qa_app_payload, asset_client, tmp_path
+    ):
+        outside = tmp_path / "outside-secret.js"
+        outside.write_text("secret();")
+        (qa_app_payload / "leak.js").symlink_to(outside)
+
+        ref_status, ref_body = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/leak.js")
+
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+
+class TestAssetLaneLegV:
+    """(v) an html-capable allow-list cannot obtain the exemption."""
+
+    def test_allow_list_containing_html_is_refused(self, qa_app_payload):
+        client = _build_asset_client(
+            qa_app_payload,
+            allowed_extensions=["js", "css", "html"],
+        )
+        ref_status, ref_body = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/qa-app/main-ABC123.js")
+
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+    def test_allow_list_of_none_is_refused(self, qa_app_payload):
+        """``None`` = NO extension gate ⇒ html would be servable ⇒ refuse."""
+        cfg = LiveViewsConfig()
+        cfg.roots["qa-app"] = LiveViewsRootConfig(
+            type="filesystem",
+            path=str(qa_app_payload),
+            allowed_extensions=None,
+            read_only=True,
+        )
+        app = FastAPI()
+        app.include_router(build_router())
+        app.state.live_views_service = LiveViewsService(config=cfg)
+        client = TestClient(app)
+
+        ref_status, ref_body = _uniform_404_reference(client)
+        resp = client.get("/views/public/qa-app/main-ABC123.js")
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+
+class TestAssetLaneLegVI:
+    """(vi) POST to the exempt root → uniform 404."""
+
+    def test_post_is_uniform_404(self, asset_client):
+        ref_status, ref_body = _uniform_404_reference(asset_client)
+        resp = asset_client.post(
+            "/views/public/qa-app/main-ABC123.js",
+            data={"code": "anything"},
+            follow_redirects=False,
+        )
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+
+class TestAssetLaneLegVII:
+    """(vii) the root exists on the SIDECAR only — main app 404s."""
+
+    def test_main_app_has_no_qa_app_root(self, client):
+        """``client`` = the main-shaped app (planning root only)."""
+        ref_status, ref_body = _uniform_404_reference(client)
+        resp = client.get("/views/public/qa-app/main-ABC123.js")
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+
+class TestAssetLaneLegVIII:
+    """(viii) read_only / exact-path / root-name are REFUSALS."""
+
+    def test_root_without_read_only_is_refused(self, qa_app_payload):
+        client = _build_asset_client(qa_app_payload, read_only=False)
+        ref_status, ref_body = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/qa-app/main-ABC123.js")
+
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+    def test_root_at_a_different_path_is_refused(
+        self, qa_app_payload, tmp_path
+    ):
+        other = tmp_path / "somewhere-else"
+        other.mkdir()
+        (other / "main-ABC123.js").write_text("console.log('other');")
+
+        client = _build_asset_client(
+            qa_app_payload, read_only=True, root_path=other
+        )
+        ref_status, ref_body = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/qa-app/main-ABC123.js")
+
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+    def test_another_root_name_with_the_exact_conditions_is_refused(
+        self, qa_app_payload
+    ):
+        """Root-KEYED: the right shape under a different name is not exempt."""
+        client = _build_asset_client(qa_app_payload, root_name="assets")
+        ref_status, ref_body = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/assets/main-ABC123.js")
+
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+    def test_disabled_root_is_refused(self, qa_app_payload):
+        cfg = LiveViewsConfig()
+        # A disabled root SKIPS the shape validator; set enabled=False on
+        # the constructed entry via model_copy (a disabled root never
+        # resolves, so the exemption must refuse it).
+        entry = LiveViewsRootConfig(
+            type="filesystem",
+            path=str(qa_app_payload),
+            allowed_extensions=["js"],
+            read_only=True,
+        ).model_copy(update={"enabled": False})
+        cfg.roots["qa-app"] = entry
+        app = FastAPI()
+        app.include_router(build_router())
+        app.state.live_views_service = LiveViewsService(config=cfg)
+        client = TestClient(app)
+
+        ref_status, ref_body = _uniform_404_reference(client)
+        resp = client.get("/views/public/qa-app/main-ABC123.js")
+        assert resp.status_code == ref_status
+        assert resp.content == ref_body
+
+
+class TestAssetLaneCloseouts:
+    """C5 closeouts: R-ASSET-PIN entry names, ETag, woff2 MIME, merge order."""
+
+    def test_stable_entry_name_is_no_cache_with_etag(self, asset_client):
+        resp = asset_client.get("/views/public/qa-app/entry.js")
+
+        assert resp.status_code == 200
+        assert resp.headers["Cache-Control"] == "no-cache"
+        assert resp.headers["ETag"]
+
+    def test_conditional_304_on_the_non_media_path(self, asset_client):
+        first = asset_client.get("/views/public/qa-app/entry.css")
+        assert first.status_code == 200
+        etag = first.headers["ETag"]
+        assert etag
+
+        second = asset_client.get(
+            "/views/public/qa-app/entry.css",
+            headers={"If-None-Match": etag},
+        )
+        assert second.status_code == 304
+        assert second.headers["ETag"] == etag
+        assert second.headers["Cache-Control"] == "no-cache"
+        assert second.content == b""
+
+    def test_woff2_mime_is_served_from_the_closed_map(self, asset_client):
+        from daemon.services.live_views import mime_for_extension
+
+        assert mime_for_extension("woff2") == "font/woff2"
+        resp = asset_client.get("/views/public/qa-app/inter-var.woff2")
+        assert resp.status_code == 200
+        assert resp.headers["Content-Type"] == "font/woff2"
+
+    def test_cache_control_merge_order_overrides_the_hardening_set(
+        self, asset_client
+    ):
+        """The asset header set is merged AFTER ``_HARDENING_HEADERS``.
+
+        Mutation that flips this RED: swap the merge order in
+        ``_serve_resolved_target`` — the response then carries the
+        catch-all's ``private, max-age=60`` and a 60s cache horizon
+        replaces the immutable one.
+        """
+        from daemon.routers.live_views import _HARDENING_HEADERS
+
+        resp = asset_client.get("/views/public/qa-app/main-ABC123.js")
+
+        assert _HARDENING_HEADERS["Cache-Control"] == "private, max-age=60"
+        assert resp.headers["Cache-Control"] != _HARDENING_HEADERS["Cache-Control"]
+        assert resp.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+
+    def test_non_asset_root_keeps_byte_identical_headers(self, client):
+        """A granted-style serve on a NON-asset root is unchanged.
+
+        No ETag is added and the catch-all cache header still applies —
+        the asset branch is invisible outside the exempt root.
+        """
+        resp = client.get("/views/public/never-registered/nothing.js")
+        assert resp.status_code == 404
+        assert resp.headers["Cache-Control"] == "private, max-age=60"
+        assert "etag" not in resp.headers

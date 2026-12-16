@@ -6181,6 +6181,24 @@ class LiveViewsRootConfig(BaseModel):
         default=True,
         description="When false, the root is registered but every request 404s.",
     )
+    # R-ASSET-GATE / E9 (qna-angular-spa, 2026-12-16): the ONLY field the
+    # anonymous asset-lane exemption asserts. A root flagged read-only is
+    # a build artifact tree (the `qa-app` SPA bundle) the daemon never
+    # writes; the public-lane exemption in `daemon/routers/live_views.py`
+    # REFUSES a root that does not set it. Default False keeps every
+    # existing seed root and every operator config byte-identical
+    # (serialization-compatible: the default is omitted on dump only
+    # when the caller asks for defaults; the field itself is additive).
+    read_only: bool = Field(
+        default=False,
+        description=(
+            "Mark the root as read-only daemon-owned asset storage. The "
+            "public-lane asset exemption (root-keyed, `qa-app` ONLY) "
+            "REFUSES a root without this flag — a writable root must never "
+            "obtain an anonymous serve lane. Default False: every "
+            "operator-declared and seeded root stays exactly as before."
+        ),
+    )
     allowed_extensions: list[str] | None = Field(
         default=None,
         description=(

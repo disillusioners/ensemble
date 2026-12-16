@@ -2318,3 +2318,263 @@ def create_engine(db_path: str):
     from sqlalchemy import create_engine as _create_engine
 
     return _create_engine(f"sqlite:///{db_path}")
+
+
+# ─────────────────────────────────────────────────────────────────────
+# qna-angular-spa Phase 1 — R-SIDECAR-REPORTS + the qa-app asset root
+# (plan §2.1 / §3.3 conditions 2 and 3; decisions.md E9)
+#
+# The sidecar lifespan must serve what the MAIN lifespan serves for
+# published pages (the ``reports`` root) and must register the
+# read-only ``qa-app`` asset root — BOTH before the ``LiveViewsService``
+# is built, because the service snapshots the config tree.
+# ─────────────────────────────────────────────────────────────────────
+
+
+def _inject_helper():
+    from daemon.services.live_views import inject_reports_live_view_root
+
+    return inject_reports_live_view_root
+
+
+class TestSidecarReportsRootInjection:
+    """``inject_reports_live_view_root`` — the MAIN's semantics, sidecar side."""
+
+    def test_injects_an_absolute_resolved_path(self, scratch_root):
+        cfg = _stub_config()
+        injected = _inject_helper()(cfg, scratch_root / "data")
+
+        assert injected is True
+        entry = cfg.live_views.roots["reports"]
+        expected = str((scratch_root / "data" / "reports").resolve())
+        assert entry.path == expected
+        assert Path(entry.path).is_absolute(), (
+            "the .resolve() is LOAD-BEARING — a relative default './data' "
+            "would otherwise yield a non-absolute root and every page 404s"
+        )
+        assert entry.allowed_extensions == ["html"]
+        assert entry.type == "filesystem"
+        assert entry.read_only is False
+
+    def test_relative_data_dir_is_resolved(self, monkeypatch, scratch_root):
+        """A RELATIVE data_dir still yields an absolute root path."""
+        monkeypatch.chdir(scratch_root)
+        cfg = _stub_config()
+
+        assert _inject_helper()(cfg, Path("./data")) is True
+        assert Path(cfg.live_views.roots["reports"].path).is_absolute()
+
+    def test_is_idempotent(self, scratch_root):
+        cfg = _stub_config()
+        assert _inject_helper()(cfg, scratch_root / "data") is True
+        first = cfg.live_views.roots["reports"]
+
+        assert _inject_helper()(cfg, scratch_root / "other") is False
+        assert cfg.live_views.roots["reports"] is first, (
+            "a second injection REPLACED the root — it must be idempotent"
+        )
+
+    def test_never_overrides_an_operator_declared_entry(self, scratch_root):
+        from daemon.config import LiveViewsRootConfig
+
+        cfg = _stub_config()
+        operator_entry = LiveViewsRootConfig(
+            type="filesystem",
+            path=str((scratch_root / "operator-reports").resolve()),
+            allowed_extensions=["html", "md"],
+        )
+        cfg.live_views.roots["reports"] = operator_entry
+
+        assert _inject_helper()(cfg, scratch_root / "data") is False
+        assert cfg.live_views.roots["reports"] is operator_entry
+
+    def test_fails_soft_on_none_data_dir(self):
+        cfg = _stub_config()
+        assert _inject_helper()(cfg, None) is False
+        assert "reports" not in cfg.live_views.roots
+
+    def test_fails_soft_without_a_roots_mapping(self):
+        cfg = _stub_config()
+        cfg.live_views.roots = None
+        assert _inject_helper()(cfg, "/tmp/whatever") is False
+
+
+class TestSidecarQaAppAssetRoot:
+    """``inject_qa_app_asset_root`` — the sidecar-ONLY read-only root."""
+
+    def test_registers_the_read_only_qa_app_root(self):
+        from daemon.config import LiveViewsRootConfig
+        from daemon.services.live_views import (
+            QA_APP_ASSET_EXTENSIONS,
+            inject_qa_app_asset_root,
+            qa_app_asset_root_dir,
+        )
+
+        cfg = _stub_config()
+        assert inject_qa_app_asset_root(cfg) is True
+
+        entry = cfg.live_views.roots["qa-app"]
+        assert isinstance(entry, LiveViewsRootConfig)
+        assert entry.read_only is True
+        assert entry.type == "filesystem"
+        assert entry.path == str(qa_app_asset_root_dir())
+        assert entry.path.endswith("frontend/dist/frontend/browser/qa-app")
+        assert "html" not in entry.allowed_extensions
+        assert "htm" not in entry.allowed_extensions
+        assert set(entry.allowed_extensions) == set(QA_APP_ASSET_EXTENSIONS)
+
+    def test_qa_app_is_not_a_reserved_root_name(self):
+        from daemon.services.live_views import is_reserved_root_name
+
+        assert is_reserved_root_name("qa-app") is False
+
+    def test_is_idempotent_and_never_overrides_operator_entry(self):
+        from daemon.config import LiveViewsRootConfig
+        from daemon.services.live_views import inject_qa_app_asset_root
+
+        cfg = _stub_config()
+        operator_entry = LiveViewsRootConfig(
+            type="filesystem", path="/operator/qa-app", allowed_extensions=["js"]
+        )
+        cfg.live_views.roots["qa-app"] = operator_entry
+
+        assert inject_qa_app_asset_root(cfg) is False
+        assert cfg.live_views.roots["qa-app"] is operator_entry
+
+
+class TestLifespanInjectsTheRoots:
+    """THE RUNTIME HALF — the lifespan itself injects both roots."""
+
+    def test_lifespan_registers_reports_and_qa_app(self, scratch_root):
+        from daemon.services.live_views import qa_app_asset_root_dir
+
+        monkeypatch = pytest.MonkeyPatch()
+        monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+        monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+        monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+        from daemon import standalone_public_lifespan as lifespan_module
+
+        monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+        try:
+            data_dir = scratch_root / "inject" / "data"
+            (data_dir).mkdir(parents=True, exist_ok=True)
+            cfg = _stub_config(db_path=str(scratch_root / "inject" / "instances.db"))
+            app = create_public_surface_app(cfg, data_dir=data_dir)
+            with TestClient(app):
+                pass  # entering the client runs the role-scoped lifespan
+        finally:
+            monkeypatch.undo()
+
+        roots = cfg.live_views.roots
+        assert "reports" in roots, (
+            "R-SIDECAR-REPORTS: the sidecar lifespan did not inject the "
+            "reports root — every published page would 404 on the public origin"
+        )
+        assert roots["reports"].path == str((data_dir / "reports").resolve())
+        assert roots["reports"].allowed_extensions == ["html"]
+
+        assert "qa-app" in roots, (
+            "R-ASSET-GATE part (1): the sidecar lifespan did not register the "
+            "qa-app asset root"
+        )
+        assert roots["qa-app"].read_only is True
+        assert roots["qa-app"].path == str(qa_app_asset_root_dir())
+
+    def test_granted_page_on_the_reports_root_serves_200(self, scratch_root):
+        """A published page + a passcode grant serve 200 over the sidecar app.
+
+        This is the R-SIDECAR-REPORTS proof in-process: before the fix the
+        injected root did not exist on the sidecar, so
+        ``resolve_for_instance`` raised ``RootNotFoundError`` and the granted
+        GET collapsed to the uniform 404. The grant cookie is issued
+        DIRECTLY (the ``Secure`` attribute would be filtered by an httpx
+        cookie jar over the plain-HTTP test transport) — the resolution +
+        serving path under test is unchanged.
+        """
+        from daemon.services.view_passcode_service import issue_grant_cookie
+
+        monkeypatch = pytest.MonkeyPatch()
+        monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+        monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+        monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+        from daemon import standalone_public_lifespan as lifespan_module
+
+        monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+        try:
+            data_dir = scratch_root / "granted" / "data"
+            reports_dir = data_dir / "reports"
+            reports_dir.mkdir(parents=True, exist_ok=True)
+            rel = "qa-probe.html"
+            (reports_dir / rel).write_text("<html><body>published page</body></html>")
+
+            cfg = _stub_config(db_path=str(scratch_root / "granted" / "instances.db"))
+            app = create_public_surface_app(cfg, data_dir=data_dir)
+            with TestClient(app) as client:
+                passcode_service = app.state.view_passcode_service
+                cipher = app.state.view_passcode_cipher
+                minted = passcode_service.mint("reports", rel, actor="probe")
+                row = passcode_service.get_row("reports", rel)
+                assert row is not None
+
+                token = issue_grant_cookie(
+                    cipher=cipher,
+                    root_name="reports",
+                    rel_path=rel,
+                    generation=row.generation,
+                    ttl_seconds=86400,
+                )
+                # ``issue_grant_cookie`` returns the Fernet ciphertext
+                # BYTES (URL-safe base64) — the cookie value is its
+                # ASCII decode, exactly what the router's
+                # ``Set-Cookie`` emits.
+                cookie_value = (
+                    token.decode("ascii") if isinstance(token, bytes) else token
+                )
+
+                response = client.get(
+                    f"/views/public/reports/{rel}",
+                    headers={"Cookie": f"view_grant={cookie_value}"},
+                )
+                assert response.status_code == 200, (
+                    "R-SIDECAR-REPORTS: a granted page on the sidecar's "
+                    f"reports root did not serve (status={response.status_code})"
+                )
+                assert "published page" in response.text
+                assert minted.passcode
+        finally:
+            monkeypatch.undo()
+
+
+class TestQaAppRegistrationIsSidecarOnly:
+    """(vii) STRUCTURAL half — the root is registered by the sidecar ONLY.
+
+    The behavioural half (a public-lane app without the root 404s) lives
+    in ``tests/unit/routers/test_live_views_public_lane.py``. This pin
+    closes the other direction: NO non-test daemon module other than the
+    sidecar lifespan calls ``inject_qa_app_asset_root`` — so the main app
+    can never grow the asset root by accident (E9 part (1) is
+    sidecar-scoped by construction).
+    """
+
+    def test_only_the_sidecar_lifespan_calls_the_injector(self):
+        definition_module = DAEMON_PKG / "services" / "live_views.py"
+        callers: set[str] = set()
+
+        for path in DAEMON_PKG.rglob("*.py"):
+            if path == definition_module:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if "inject_qa_app_asset_root(" in text:
+                callers.add(str(path.relative_to(REPO_ROOT)))
+
+        assert callers == {"daemon/standalone_public_lifespan.py"}, (
+            "the qa-app asset root must be registered by the public-surface "
+            f"sidecar ONLY; callers found: {sorted(callers)}"
+        )
+
+    def test_the_main_app_module_does_not_mention_the_asset_root(self):
+        api_text = (DAEMON_PKG / "api.py").read_text(encoding="utf-8")
+        assert "qa-app" not in api_text, (
+            "daemon/api.py must stay untouched by the E9 asset lane"
+        )
+        assert "QA_APP_ASSET_ROOT_NAME" not in api_text

@@ -205,6 +205,171 @@ def _raw_lane_csp_headers(root_name: str) -> dict[str, str]:
 
 
 # ─────────────────────────────────────────────────────────────────
+# The qa-app ASSET LANE (qna-angular-spa, R-ASSET-GATE / E9).
+#
+# The Angular SPA's build artifacts ride the EXISTING public catch-all
+# from a READ-ONLY, sidecar-only root (``qa-app``, registered by
+# ``daemon/standalone_public_lifespan.py``). Gate #3 of
+# ``_public_resolve`` demands a passcode row for every
+# ``(root, rel)``, and an injected asset root has none — so the lane
+# needs a ROOT-KEYED EXEMPTION branch. The branch is deliberately
+# narrow; every condition below is REFUSAL-ON-FAILURE and every
+# failure collapses to the uniform 404:
+#
+#   1. the root name is EXACTLY ``qa-app`` (no prefix matching, no
+#      second exempt name, no new path string — D1=S);
+#   2. the CONFIGURED entry is ``read_only`` (R-ASSET-WRITABLE: a
+#      writable root must never obtain an anonymous serve lane);
+#   3. the CONFIGURED path is EXACTLY the release payload directory
+#      (:func:`daemon.services.live_views.qa_app_asset_root_dir`);
+#   4. the allow-list is declared AND free of ``html`` / ``htm``
+#      (an html-capable root would be an anonymous HTML lane).
+#
+# The branch never reads cookies or the operator session, and POST is
+# untouched (the verify handler's row lookup 404s for a row-less root).
+# ─────────────────────────────────────────────────────────────────
+
+
+def _qa_app_payload_dir():
+    """The qa-app release payload dir (single-sourced in the service).
+
+    Thin module-level indirection so the exemption predicate and the
+    leak-proof unit tests read ONE derivation. Tests that need a real
+    fixture directory monkeypatch THIS attribute (never the service
+    helper) — the production value stays
+    ``<BASE_DIR>/frontend/dist/frontend/browser/qa-app``.
+    """
+    from daemon.services.live_views import qa_app_asset_root_dir
+
+    return qa_app_asset_root_dir()
+
+
+def _is_exempt_asset_root(service, root_name: str) -> bool:
+    """Return True iff ``root_name`` qualifies for the anonymous asset lane.
+
+    ROOT-KEYED: only the literal ``qa-app`` name is considered, and only
+    when the CONFIGURED entry passes all four conditions documented
+    above. Any doubt (missing service, missing entry, disabled root,
+    non-filesystem type, unresolvable path, missing/None allow-list) is
+    a REFUSAL — ``False``, which drops the request back onto gate #3 and
+    its uniform 404.
+    """
+    from pathlib import Path
+
+    from daemon.services.live_views import (
+        QA_APP_ASSET_ROOT_NAME,
+        is_reserved_root_name,
+    )
+
+    if service is None or root_name != QA_APP_ASSET_ROOT_NAME:
+        return False
+    if is_reserved_root_name(root_name):
+        return False
+
+    root_config = getattr(service, "root_config", None)
+    if not callable(root_config):
+        return False
+    entry = root_config(root_name)
+    if entry is None:
+        return False
+    if not getattr(entry, "enabled", False):
+        return False
+    if getattr(entry, "type", None) != "filesystem":
+        return False
+    if getattr(entry, "read_only", False) is not True:
+        return False
+
+    declared_path = getattr(entry, "path", None)
+    if not declared_path:
+        return False
+    try:
+        if Path(declared_path).resolve() != Path(_qa_app_payload_dir()).resolve():
+            return False
+    except OSError:  # pragma: no cover - unresolvable path is a refusal
+        return False
+
+    allowed = getattr(entry, "allowed_extensions", None)
+    if not allowed:
+        # ``None`` = NO extension gate ⇒ html would be servable; an
+        # empty list is a misconfiguration. Both refuse.
+        return False
+    normalized = {str(ext).lstrip(".").lower() for ext in allowed}
+    if "html" in normalized or "htm" in normalized:
+        return False
+    return True
+
+
+def _asset_lane_headers(rel_path: str) -> dict[str, str]:
+    """Per-response headers for an EXEMPT asset (R-ASSET-PIN / C5).
+
+    The returned dict is merged AFTER :data:`_HARDENING_HEADERS` by
+    every consumer, so ``Cache-Control`` here OVERRIDES the catch-all's
+    ``private, max-age=60`` (the merge ORDER is the contract; pinned by
+    a test).
+
+    * hashed chunks (the default: ``outputHashing: all``) →
+      ``public, max-age=31536000, immutable``;
+    * the stable entry names (``entry.js`` / ``entry.css``, R-ASSET-PIN)
+      → ``no-cache`` so a re-deploy is picked up immediately (their
+      freshness rides the ETag added on the non-media serve path).
+
+    ``Content-Security-Policy: default-src 'none'`` is set EXPLICITLY:
+    :func:`_raw_lane_csp_headers` returns ``{}`` for non-``reports``
+    roots, and an asset document must never be a fetch or script
+    surface of its own. ``X-Content-Type-Options`` already comes from
+    the hardening set; no cookie is ever set on this lane.
+    """
+    from pathlib import PurePosixPath
+
+    from daemon.services.live_views import QA_APP_STABLE_ENTRY_NAMES
+
+    basename = PurePosixPath(rel_path).name
+    if basename in QA_APP_STABLE_ENTRY_NAMES:
+        cache_control = "no-cache"
+    else:
+        cache_control = "public, max-age=31536000, immutable"
+    return {
+        "Cache-Control": cache_control,
+        "Content-Security-Policy": "default-src 'none'",
+    }
+
+
+def _content_etag(data: bytes) -> str:
+    """Return a strong ``ETag`` value for ``data`` (non-media lane).
+
+    ``.js`` / ``.css`` / ``.woff2`` take the fd-read + plain ``Response``
+    path, which historically carried NO validator — a ``no-cache`` entry
+    would therefore be a full re-download on every load. The digest is
+    computed over the bytes we are ABOUT to serve (the fd read), so the
+    validator can never disagree with the body.
+    """
+    import hashlib
+
+    return '"' + hashlib.sha256(data).hexdigest() + '"'
+
+
+def _if_none_match_hit(request: Request, etag: str) -> bool:
+    """Return True iff the request's ``If-None-Match`` covers ``etag``.
+
+    Weak/strong comparison is deliberately simple (exact token or ``*``):
+    the validator is content-derived and strong, so an exact match — or
+    the wildcard — is the 304 case; anything else revalidates with 200.
+    """
+    header = request.headers.get("if-none-match")
+    if not header:
+        return False
+    for candidate in header.split(","):
+        token = candidate.strip()
+        if token == "*":
+            return True
+        if token == etag:
+            return True
+        if token.startswith("W/") and token[2:].strip() == etag:
+            return True
+    return False
+
+
+# ─────────────────────────────────────────────────────────────────
 # The interactive (Q&A) page — its OWN per-page CSP.
 #
 # MEASURED MECHANISM (the reason this lane exists): the Q&A page
@@ -2242,6 +2407,15 @@ def _serve_resolved_target(
         new_csp_nonce,
     )
 
+    # qna-angular-spa asset lane (R-ASSET-GATE / E9): an EXEMPT asset
+    # root gets its own cache + CSP header set. Computed ONCE here; every
+    # consumer below merges it AFTER ``_HARDENING_HEADERS`` so the
+    # immutable/no-cache decision OVERRIDES the catch-all's
+    # ``private, max-age=60`` (merge ORDER is the contract).
+    asset_headers: dict[str, str] = {}
+    if root_name and _is_exempt_asset_root(_resolve_service(request), root_name):
+        asset_headers = _asset_lane_headers(rel_path)
+
     if resolved.root_type == "tmp_images":
         service = _resolve_service(request)
         open_result = (
@@ -2333,6 +2507,36 @@ def _serve_resolved_target(
     )
     if interactive is not None:
         return interactive
+
+    # qna-angular-spa asset lane: the non-media serve path (``.js`` /
+    # ``.css`` / ``.woff2``) historically carried NO validator, so a
+    # ``no-cache`` entry would be a full re-download every load. For an
+    # EXEMPT asset root add a content-derived ETag + the conditional-304
+    # short-circuit (R-ASSET-PIN / C5.3). ``asset_headers`` stays empty
+    # for every other root — their responses are byte-identical to
+    # before.
+    if asset_headers:
+        etag = _content_etag(file_bytes)
+        if _if_none_match_hit(request, etag):
+            return Response(
+                status_code=304,
+                headers={
+                    **_HARDENING_HEADERS,
+                    **asset_headers,
+                    "ETag": etag,
+                },
+            )
+        return Response(
+            content=file_bytes,
+            media_type=resolved.content_type,
+            status_code=200,
+            headers={
+                **_HARDENING_HEADERS,
+                **asset_headers,
+                "ETag": etag,
+                "Content-Length": str(len(file_bytes)),
+            },
+        )
 
     return Response(
         content=file_bytes,
@@ -2729,6 +2933,12 @@ def build_router() -> APIRouter:
 
         1. well-formed root / rel
         2. root configured + enabled
+        2b. qa-app ASSET EXEMPTION (qna-angular-spa R-ASSET-GATE /
+           E9 — root-keyed, ``read_only`` + exact payload path +
+           html-free allow-list, or the request falls through): an
+           exempt asset resolves through ``resolve_for_instance``
+           and is returned WITHOUT touching gates #3-#5. Never reads
+           cookies or the operator session.
         3. passcode row exists (any miss → uniform 404; NO
            row is created for unminted paths — ADR T7
            write-amplification pin)
@@ -2762,6 +2972,38 @@ def build_router() -> APIRouter:
         service = _resolve_service(request)
         if service is None or not service.enabled():
             return _uniform_404(request)
+        # ── qa-app ASSET EXEMPTION (qna-angular-spa R-ASSET-GATE / E9) ──
+        # Placed AFTER the root-name / rel-shape / service-enabled checks
+        # (so every syntactic refusal still fires first) and BEFORE gate
+        # #3 (the passcode-row existence check) — an injected asset root
+        # has no rows, so the gate would 404 every asset.
+        #
+        # The branch NEVER reads cookies or the operator session, and it
+        # serves through the SAME ``resolve_for_instance`` guard chain the
+        # granted path uses (path-shape, realpath containment, extension
+        # allow-list, regular file, 32 MiB cap, closed MIME map). Every
+        # typed miss collapses to the byte-identical uniform 404.
+        if _is_exempt_asset_root(service, root_name):
+            from daemon.services.live_views import (
+                PathNotFoundError,
+                RootNotFoundError,
+                ServedFileTooLargeError,
+                TraversalError,
+            )
+
+            try:
+                return service.resolve_for_instance(
+                    root_name,
+                    rel_path,
+                    calling_instance_id=None,
+                )
+            except (
+                RootNotFoundError,
+                TraversalError,
+                PathNotFoundError,
+                ServedFileTooLargeError,
+            ):
+                return _uniform_404(request)
         # Passcode row existence check — gate #3. ANY miss
         # here is uniform 404 (the row existence is NEVER
         # disclosed to the client; no leaked signal even to a
@@ -2961,12 +3203,18 @@ def build_router() -> APIRouter:
                     "Accept-Ranges": "bytes",
                 },
             )
-        # Granted non-media: keep historical CL 0.
+        # Granted non-media: keep historical CL 0. The qa-app ASSET lane
+        # (qna-angular-spa) mirrors the GET headers — cache policy, CSP
+        # and nosniff — so a HEAD probe sees the same lane a GET would
+        # (the ETag is a body-derived validator and therefore GET-only).
+        head_headers: dict[str, str] = {"Content-Length": "0"}
+        if _is_exempt_asset_root(_resolve_service(request), root_name):
+            head_headers = {**_asset_lane_headers(rel_path), **head_headers}
         return Response(
             status_code=200,
             headers={
                 **_HARDENING_HEADERS,
-                "Content-Length": "0",
+                **head_headers,
             },
         )
 
