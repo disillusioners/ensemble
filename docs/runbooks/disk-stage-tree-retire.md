@@ -241,7 +241,7 @@ scripts/maintenance/retire_stage_trees.sh \
 # with the ownership census (JSON object of wt.active.* / wt.claim.* rows)
 scripts/maintenance/retire_stage_trees.sh --census <census.json>
 
-# act (promote-success event / scheduler)
+# act (promote-success event / scheduler) — NOT admissible on this host (see HOST-SCOPING above); dry-run only
 scripts/maintenance/retire_stage_trees.sh --apply --census <census.json>
 
 # machine-readable verdicts
@@ -364,7 +364,7 @@ bash scripts/maintenance/retire_stage_trees.sh --census "$census" "$@" )
 #     invocation — the gate re-reads the census at apply (:1082-1105).
 # NOTE (measured 2026-12-16, commission de5a9be1): on the registered
 #     ensemble_prod connection inet_server_addr() reported 10.42.3.59, NOT
-#     10.44.0.2 — read the live value before pinning .server.  EMPTY read: the
+#     10.44.0.2 — read the live value and record it.  EMPTY read: the
 #     coalesce yields rows {} with row_count 0; the jq assert passes (0 == 0)
 #     and the GATE refuses it as incomplete(empty-read) — an empty read is not
 #     proof that nothing is claimed.
@@ -406,7 +406,7 @@ SELECT count(*) AS rows_total, count(DISTINCT context_key||'|'||meta_key) AS dis
 SELECT context_key,meta_key,jsonb_typeof(meta_value) FROM public.shared_context_metadata
  WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
    AND (jsonb_typeof(meta_value)='object' AND meta_value ? 'path') IS NOT TRUE  -- W5: exact complement of the view predicate (SQL NULL included)
-   AND NOT (meta_key ~ '\.head$' AND coalesce(jsonb_typeof(meta_value),'null') IN ('string','number','boolean'))
+   AND NOT (meta_key ~ '\.head$' AND coalesce(jsonb_typeof(meta_value),'null') IN ('string','number','boolean'));  -- W5 exemption: documented sub-key suffix AND scalar value type together (Q-C strict)
 SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles x ON x.oid=m.member
  WHERE x.rolname='ensemble_prod_ro';                                   -- MUST be 0 rows
 SELECT rolsuper,rolcreaterole,rolcreatedb,rolbypassrls,rolcanlogin FROM pg_roles WHERE rolname='ensemble_prod_ro';
@@ -425,9 +425,10 @@ SELECT coalesce(substring(meta_key from '(\.[^.]*)$'), '<none>') AS key_suffix,
  WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
    AND (jsonb_typeof(meta_value)='object' AND meta_value ? 'path') IS NOT TRUE
  GROUP BY 1 ORDER BY 1;   -- W5 COMPANION measurement (Q-C): every listed suffix must be on the documented exemption list; any unlisted suffix => NO-GO
+SELECT coalesce(substring(meta_key from '^(wt\.[^.]+)'), '<none>') AS top_segment, count(*) AS rows, count(*) FILTER (WHERE jsonb_typeof(meta_value)='object' AND meta_value ? 'path') AS claim_shaped FROM public.shared_context_metadata WHERE meta_key LIKE 'wt.%' GROUP BY 1 ORDER BY 1;  -- any top_segment ≠ wt.active/wt.claim with claim_shaped>0 must be adjudicated before the run
 ```
 
-W5 DECISION RULE: ANY row returned => NO-GO (SQL-NULL, scalar, object without path). Exemption ONLY by documented sub-key KEY suffix, never by value type; the suffix list MUST be confirmed complete against the writers before the run — an unlisted or unconfirmed suffix fails closed.
+W5 DECISION RULE: ANY row returned => NO-GO (SQL-NULL, scalar, object without path). Exemption requires BOTH the documented sub-key KEY suffix AND a scalar value type — neither alone exempts (a `.head` row with a SQL-NULL or non-scalar value is NO-GO); the suffix list MUST be confirmed complete against the writers before the run — an unlisted or unconfirmed suffix fails closed.
 
 W5 COMPANION (last query in Block A): every listed suffix must be on the documented exemption list (KEY suffix `.head` AND a scalar value type — Q-C, strict); any unlisted suffix => NO-GO.
 
