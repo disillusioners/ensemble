@@ -1504,3 +1504,250 @@ class TestOwnershipNotApplicable:
         assert unknown.verdict == core.OWNERSHIP_UNKNOWN
         not_owned = core.evaluate_lane_ownership("/t", [], census_complete=True)
         assert not_owned.verdict == core.OWNERSHIP_NOT_OWNED
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE UID-SCOPED OCCUPANCY LEG — the holder census (fail-closed on UNKNOWN)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _fake_proc_pid(root, pid, *, uid=None, cwd=None, exe=None, fds=None,
+                   maps=None, cmdline=None, status=True, unreadable=False,
+                   unreadable_fd=False):
+    """ONE fake /proc/<pid> entry — the shape the occupancy scan reads.
+
+    THE LEGS: ``status`` (the ``Uid:`` line — the process's SCOPE), ``cwd``,
+    ``exe``, every ``fd/*`` link, ``maps`` and ``cmdline``.  Every leg is
+    optional, so one fixture can model ONE leg at a time.
+
+    ``uid`` defaults to THIS PROCESS's uid — the same uid that owns the
+    fixture tree, so a fixture pid is IN SCOPE by default.  ``status=False``
+    models the ABSENT-status fallback (the pid dir's own owner), which is
+    the SAME uid — so the scope does not change with the fixture's shape.
+
+    ``unreadable=True`` models the root-owned blind spot (mode 000 on the pid
+    dir: the ``status`` cannot be read, so the uid is UNDETERMINABLE).
+    ``unreadable_fd=True`` models the other blind spot: a READABLE ``status``
+    (the uid IS known) with an UNREADABLE ``fd`` directory.
+    """
+    d = Path(root) / str(pid)
+    d.mkdir(parents=True)
+    real_uid = os.getuid() if uid is None else int(uid)
+    if status:
+        (d / "status").write_text(
+            f"Name:\tsleeper\nState:\tS (sleeping)\n"
+            f"Uid:\t{real_uid}\t{real_uid}\t{real_uid}\t{real_uid}\n",
+            encoding="utf-8")
+    tokens = ["sleeper", "arg"] + list(cmdline or [])
+    (d / "cmdline").write_bytes(
+        b"".join(t.encode("utf-8") + b"\x00" for t in tokens))
+    if cwd:
+        os.symlink(cwd, d / "cwd")
+    if exe:
+        os.symlink(exe, d / "exe")
+    fd_dir = d / "fd"
+    fd_dir.mkdir()
+    for name, target in (fds or {}).items():
+        os.symlink(target, fd_dir / str(name))
+    (d / "maps").write_text(
+        "".join(f"7f1c00000000-7f1c00002000 r-xp 00000000 08:01 4242 {p}\n"
+                for p in (maps or [])), encoding="utf-8")
+    if unreadable_fd:
+        os.chmod(fd_dir, 0o000)
+    if unreadable:
+        os.chmod(d, 0o000)
+    return d
+
+
+class TestOccupancyLeg:
+    """THE UID-SCOPED OCCUPANCY LEG — the holder census.
+
+    THE RULING: the SCOPE is the tree OWNER's uid; a process running as
+    another uid is OUT OF SCOPE BY CONSTRUCTION; an UNREADABLE leg, an
+    undeterminable uid, a failed owner stat or a failed scan is UNKNOWN; and
+    UNKNOWN REFUSES — "we could not tell" must never read as "it is free".
+    """
+
+    @staticmethod
+    def _fixture(tmp_path):
+        """A tree, a directory that is NOT inside it, and a fake /proc root."""
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        return tree, outside, proc
+
+    @staticmethod
+    def _decide(proc, tree, *, uids=None):
+        scan = core.collect_occupancy_scan(str(proc), uids=uids)
+        owner_uid, owner_error = core.tree_owner_uid(str(tree))
+        return core.evaluate_occupancy(scan, str(tree), owner_uid=owner_uid,
+                                       owner_uid_error=owner_error)
+
+    def test_a_cwd_inside_the_tree_is_a_hold(self, tmp_path):
+        """CASE 1 — an in-scope pid whose cwd resolves INSIDE the tree."""
+        tree, _outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 42401, cwd=str(tree))
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held is True
+        assert decision.held_pids == (42401,)
+        assert decision.reason == "pids:42401:cwd"
+        assert decision.in_scope_pids == (42401,)
+
+    def test_an_open_fd_inside_the_tree_is_a_hold(self, tmp_path):
+        """CASE 2 — an OPEN FILE DESCRIPTOR inside the tree holds it, even
+        though that process's cwd is OUTSIDE the tree."""
+        tree, outside, proc = self._fixture(tmp_path)
+        handle = tree / "config.yaml"
+        handle.write_text("x: 1\n", encoding="utf-8")
+        _fake_proc_pid(proc, 42402, cwd=str(outside), fds={"3": str(handle)})
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held_pids == (42402,)
+        assert decision.reason == "pids:42402:fd"
+
+    def test_a_mapped_file_inside_the_tree_is_a_hold(self, tmp_path):
+        """CASE 2 (sibling) — a MAPPED file inside the tree holds it: the
+        process may have mapped it long ago and moved on."""
+        tree, outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 42403, cwd=str(outside),
+                       maps=[str(tree / "lib.so")])
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.reason == "pids:42403:maps"
+
+    def test_a_cmdline_token_inside_the_tree_is_a_hold(self, tmp_path):
+        """CASE 2 (sibling) — an ABSOLUTE-PATH token in the cmdline holds
+        it: a tree-local interpreter is how the exe-leg blind spot shows up."""
+        tree, outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 42405, cwd=str(outside),
+                       cmdline=[str(tree / "bin" / "runner")])
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.reason == "pids:42405:cmdline"
+
+    def test_every_leg_outside_the_tree_is_not_held(self, tmp_path):
+        """CASE 3 — an in-scope pid whose cwd/exe/fd/maps/cmdline ALL resolve
+        OUTSIDE the tree is NOT a holder."""
+        tree, outside, proc = self._fixture(tmp_path)
+        handle = outside / "handle"
+        handle.write_text("x\n", encoding="utf-8")
+        _fake_proc_pid(proc, 42404, cwd=str(outside), exe="/bin/true",
+                       fds={"3": str(handle)},
+                       maps=["/lib/x86_64-linux-gnu/libc.so.6"],
+                       cmdline=["/bin/sleeper"])
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.held_pids == ()
+        assert decision.unknown_reasons == ()
+        assert decision.in_scope_pids == (42404,)
+        assert decision.reason == "no-in-scope-holder"
+
+    def test_an_unreadable_leg_is_unknown_never_a_clearance(self, tmp_path):
+        """CASE 4 — a READABLE status (the uid IS known) with an UNREADABLE
+        fd directory: the leg that could not be evaluated is UNKNOWN, and it
+        is never a silent skip."""
+        tree, outside, proc = self._fixture(tmp_path)
+        entry = _fake_proc_pid(proc, 42406, cwd=str(outside), unreadable_fd=True)
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN
+            assert decision.unknown is True
+            assert decision.held_pids == ()
+            assert decision.unknown_reasons, "the refusal must NAME the leg"
+            assert "pid=42406" in decision.reason
+            assert "leg=fd" in decision.reason
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+    def test_an_undeterminable_uid_is_unknown(self, tmp_path):
+        """CASE 4 — the blind spot: the ``status`` cannot be read, so the
+        uid is UNDETERMINABLE, so the pid's SCOPE is unknown, so the scan
+        cannot rule it out.  Fail closed."""
+        tree, _outside, proc = self._fixture(tmp_path)
+        entry = _fake_proc_pid(proc, 42407, cwd=str(tree), unreadable=True)
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN
+            assert decision.unknown_reasons
+            assert "pid=42407" in decision.reason
+            assert "uid=" in decision.reason
+        finally:
+            os.chmod(entry, 0o755)
+
+    def test_a_process_running_as_another_uid_is_out_of_scope(self, tmp_path):
+        """CASE 5 — a pid whose status carries a DIFFERENT uid is OUT OF
+        SCOPE: it is neither a holder nor a blind spot.
+
+        A process running as another uid cannot hold a nea-owned checkout,
+        so its cwd INSIDE the tree must not make the tree held — and it must
+        not make the scan unknown either.
+        """
+        tree, _outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 42408, cwd=str(tree), uid=0)
+        owner_uid = tree.stat().st_uid
+        # the SCOPED scan never reads the other uid's legs ...
+        scoped = self._decide(proc, tree, uids={owner_uid})
+        assert scoped.verdict == core.OCCUPANCY_NOT_HELD
+        assert scoped.in_scope_pids == ()
+        assert scoped.held_pids == ()
+        assert "42408" not in scoped.reason
+        # ... and the DECISION ignores it even when every leg IS read.
+        unscoped = self._decide(proc, tree, uids=None)
+        assert unscoped.verdict == core.OCCUPANCY_NOT_HELD
+        assert unscoped.in_scope_pids == ()
+        assert unscoped.held_pids == ()
+        assert "42408" not in unscoped.reason
+
+    def test_a_cwd_that_is_the_trees_ancestor_is_a_hold(self, tmp_path):
+        """CASE 6 — the ANCESTOR-CWD clause: a process whose cwd is the
+        tree's PARENT holds the tree (removing the tree removes a directory
+        that process is standing in)."""
+        parent = tmp_path / "parent"
+        parent.mkdir()
+        tree = parent / "tree"
+        tree.mkdir()
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        _fake_proc_pid(proc, 42409, cwd=str(parent))
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held_pids == (42409,)
+        assert decision.reason == "pids:42409:ancestor-cwd"
+
+    def test_the_ancestor_cwd_clause_is_a_named_constant(self):
+        """The clause is ON, and it is a NAMED CONSTANT — so a future ruling
+        is a one-line change here, not a hunt through the executor."""
+        assert core.OCCUPANCY_ANCESTOR_CWD_HOLDS is True
+
+    def test_a_vanished_leg_is_telemetry_never_a_refusal(self, tmp_path):
+        """ENOENT is a RACE (the process died mid-scan), not a blind spot:
+        it is counted, and it never refuses on its own."""
+        tree, outside, proc = self._fixture(tmp_path)
+        entry = _fake_proc_pid(proc, 42410, cwd=str(outside))
+        os.unlink(entry / "cwd")  # the entry is gone mid-scan
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.vanished >= 1
+        assert decision.unknown_reasons == ()
+
+    def test_the_scan_cannot_hold_itself(self, tmp_path):
+        """The scanner's OWN process tree is excluded.
+
+        A scan that saw its own child sitting in the tree would report every
+        tree as held (the ``git -C`` cwd trap) — the exclusion is what makes
+        the verdict mean anything.
+        """
+        tree, _outside, proc = self._fixture(tmp_path)
+        entry = _fake_proc_pid(proc, 42411, cwd=str(tree))
+        # the entry claims to be a DIRECT CHILD of the scanner
+        (entry / "stat").write_text(
+            f"42411 (sleeper) R {os.getpid()} " + " ".join(["1"] * 18)
+            + " 999999\n", encoding="utf-8")
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.held_pids == ()
+        assert 42411 not in decision.in_scope_pids
